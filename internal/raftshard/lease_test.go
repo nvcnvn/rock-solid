@@ -477,7 +477,7 @@ func TestMatchesReportFortification(t *testing.T) {
 	lives := func() []bool {
 		ctx := n.ctx(0)
 		var out []bool
-		n.r[0].s.Matches(&ctx, func(_, _ uint64, live bool) { out = append(out, live) })
+		n.r[0].s.Matches(&ctx, func(_, _ uint64, live, _ bool) { out = append(out, live) })
 		return out
 	}
 	if l := lives(); len(l) != 2 || !l[0] || !l[1] {

@@ -632,18 +632,22 @@ func (v *view) controlGroup() GroupStatus {
 	switch {
 	case lead != nil:
 		s.Up, s.Halted = 1, uint32(len(halted))
+		n := uint32(1)
 		for _, fl := range lead.Followers {
-			if fl.Live {
-				s.Up++
+			if !fl.Learner {
+				n++
+				if fl.Live {
+					s.Up++
+				}
 			}
 		}
 		live := s.Up
 		for _, id := range halted {
-			if id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live }) {
+			if id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live && !fl.Learner }) {
 				live--
 			}
 		}
-		s.rate(uint32(1+len(lead.Followers)), live)
+		s.rate(n, live)
 		if s.Health == Healthy {
 			s.Text = "leader under its lease"
 		} else {

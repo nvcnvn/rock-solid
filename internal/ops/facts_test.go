@@ -172,7 +172,7 @@ func sample() Facts {
 		Map:        Map{Epoch: 3, Sessions: 4, ShardMap: 5, ReportsTo: 1},
 		Disks:      []Disk{{Loop: 1, Path: "/dev/disk/by-id/a", Device: 1<<64 - 1, State: "open", Disk: 4, Log: 7, MemberAckUs: []Latency{{4, 100}}}},
 		Members:    []Member{{Disk: 4, Pool: 1, PG: 2, Interval: 3, Role: "primary", Active: true}},
-		Replicas:   []Replica{{Group: 2, ID: 9, Loop: 1, Term: 3, Leader: 9, Commit: 10, Applied: 10, Lease: true, Followers: []Follower{{8, 10, true}}}},
+		Replicas:   []Replica{{Group: 2, ID: 9, Loop: 1, Term: 3, Leader: 9, Commit: 10, Applied: 10, Lease: true, Followers: []Follower{{ID: 8, Match: 10, Live: true}}}},
 		Session:    Session{ID: 5, Incarnation: 1, LeaseLeftUs: 3_000_000},
 		Mounts:     []Mount{{1, "/mnt/v"}},
 		Unanswered: []uint32{3},

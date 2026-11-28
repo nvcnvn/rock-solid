@@ -199,13 +199,17 @@ type SavedNodes struct {
 }
 
 // Saved is the list to save after a full read: prev, the list saved before, and every admin
-// address that answered or that a host list named a node at.
+// address that answered or that a host list named a node at, less the addresses of nodes the
+// cluster map marks gone.
 func (d *Discovery) Saved(prev []string) SavedNodes {
-	s := SavedNodes{Schema: NodesV1, Nodes: slices.Clone(prev)}
+	s := SavedNodes{Schema: NodesV1}
 	add := func(a string) {
-		if !slices.Contains(s.Nodes, a) {
+		if !slices.Contains(s.Nodes, a) && !d.gone(d.nodeAt(a)) {
 			s.Nodes = append(s.Nodes, a)
 		}
+	}
+	for _, a := range prev {
+		add(a)
 	}
 	for _, r := range d.reads {
 		if r.Facts != nil {
@@ -218,6 +222,16 @@ func (d *Discovery) Saved(prev []string) SavedNodes {
 		}
 	}
 	return s
+}
+
+// gone reports whether a cluster map read records disks of node and marks every one gone.
+func (d *Discovery) gone(node uint32) bool {
+	for _, r := range d.reads {
+		if k := r.Facts; node != 0 && k != nil && k.Ctl != nil && slices.ContainsFunc(k.Ctl.Disks, func(x RecordedDisk) bool { return x.Node == node }) {
+			return !slices.ContainsFunc(k.Ctl.Disks, func(x RecordedDisk) bool { return x.Node == node && !x.Gone })
+		}
+	}
+	return false
 }
 
 // DecodeSaved decodes a saved node list.

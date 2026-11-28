@@ -288,12 +288,13 @@ type Replica struct {
 	Followers []Follower `json:"followers,omitempty"`
 }
 
-// Follower is a follower's match index, as its leader tracks it, and whether its fortification
-// of the leader's term runs now.
+// Follower is a follower's match index, as its leader tracks it, whether its fortification of
+// the leader's term runs now, and whether it is a learner, which counts toward no majority.
 type Follower struct {
-	ID    uint64 `json:"id"`
-	Match uint64 `json:"match"`
-	Live  bool   `json:"live"`
+	ID      uint64 `json:"id"`
+	Match   uint64 `json:"match"`
+	Live    bool   `json:"live"`
+	Learner bool   `json:"learner,omitempty"`
 }
 
 // Session is the client session the node holds, its renewal age on CLOCK_MONOTONIC_RAW and 0 before one.

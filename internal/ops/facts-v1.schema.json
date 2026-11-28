@@ -645,6 +645,9 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "learner": {
+                  "type": "boolean"
+                },
                 "live": {
                   "type": "boolean"
                 },

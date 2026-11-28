@@ -232,6 +232,11 @@ func TestDiscoveryWithoutKubernetes(t *testing.T) {
 	if s := c.discover(admin(2)).Saved(append(saved.Nodes, "10.0.0.30:9400")).Nodes; !slices.Contains(s, "10.0.0.30:9400") || !slices.Contains(s, admin(1)) {
 		t.Fatalf("a read merged with the saved list drops its nodes: %v", s)
 	}
+	c.unread = nil
+	c.node(10).Ctl.Disks[2].Gone = true
+	if s := c.discover(admin(2)).Saved(saved.Nodes).Nodes; slices.Contains(s, admin(3)) || !slices.Contains(s, admin(1)) {
+		t.Fatalf("the saved list keeps node 3, which the cluster map marks gone: %v", s)
+	}
 }
 
 func TestHealthStates(t *testing.T) {
@@ -261,6 +266,11 @@ func TestHealthStates(t *testing.T) {
 		}, Unavailable, 1},
 		{"a control-plane voter the leader does not hear from", func(c *cluster) {
 			c.node(10).Replicas[0].Followers[1].Live = false
+		}, Degraded, 3},
+		{"a control-plane learner and a voter the leader does not hear from", func(c *cluster) {
+			f := &c.node(10).Replicas[0].Followers
+			(*f)[1].Live = false
+			*f = append(*f, Follower{ID: 4, Learner: true})
 		}, Degraded, 3},
 		{"a control-plane voter halted", func(c *cluster) { c.node(11).Replicas[0].HaltIndex = 9 }, Degraded, 3},
 		{"a stopped PG", func(c *cluster) {

@@ -168,8 +168,8 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 			r.HaltAgeUs = ctx.Now - min(h.Since, ctx.Now)
 		}
 	}
-	sh.Raft().Matches(ctx, func(id, match uint64, live bool) {
-		r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match, Live: live})
+	sh.Raft().Matches(ctx, func(id, match uint64, live, learner bool) {
+		r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match, Live: live, Learner: learner})
 	})
 	return dst
 }
