@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -42,7 +43,9 @@ func (o *CtlHostOutput) Reset() {
 // intervals, and the chunkstore frames of replicas (reports, member timeouts, probe replies); it steps its Control every StepInterval and
 // after each answer, proposing what the Control asks, and sends the nodes that reported the
 // placement tables and session tables the Control hands out, a session table pushed with token 0.
-// Without a Control it answers a node's report or fetch with the leader it knows. It keeps its
+// Without a Control it answers a node's report or fetch with the leader it knows. It renews its
+// loop's leases with the loop of every other replica of its configuration, as a storage replica
+// renews its loop's, and ends those it holds on Resumed. It keeps its
 // group's log on a disk log of its own and tells the replica a round is durable only once the
 // disk is. Once max_replay_bytes of records follow the last manifest it checkpoints the group's
 // tree and compacts the log to what the tree's runs hold; a restart loads the runs and replays the
@@ -86,6 +89,8 @@ type CtlHost struct {
 	// grantor is the loop's, whose run ID every answer to a session heartbeat carries; beat and
 	// renewed are the last heartbeat taken and its answer.
 	grantor *lease.Grantor
+	leases  voterLeases
+	rng     *rand.Rand
 	beat    SessionBeat
 	renewed SessionAnswer
 	member  Membership
@@ -208,9 +213,11 @@ func (h *CtlHost) start(ctx *core.Context, out *CtlHostOutput) error {
 	if err != nil {
 		return err
 	}
-	h.shard, h.grantor, h.cfg = s, h.cfg.Raft.Grantor, Config{}
+	h.shard, h.grantor, h.leases.holder, h.rng = s, h.cfg.Raft.Grantor, h.cfg.Raft.Holder, rand.New(rand.NewPCG(h.cfg.Raft.Seed, h.id))
+	h.cfg = Config{}
 	h.shard.Start(ctx, &h.sout)
 	h.arm(ctx, out)
+	h.armLeases(ctx, out)
 	return nil
 }
 
@@ -254,6 +261,8 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 		h.disk.Log.OnEvent(ctx, ev, &h.lout)
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group():
 		h.recvGroup(ctx, ev, out)
+	case ev.Kind == core.EvNetRecv && isLease(ctx, &ev.Msg):
+		h.leaseMsg(ctx, ev, out)
 	case ev.Kind == core.EvNetRecv && h.ctl != nil:
 		out.Actions = h.ctl.OnEvent(ctx, ev, out.Actions)
 	case ev.Kind == core.EvNetRecv:
@@ -268,10 +277,16 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 			if !h.deletion.Deleted {
 				h.reportOwn(ctx, out)
 				h.step(ctx, out)
+				h.armLeases(ctx, out)
 			}
 		}
 	case h.deletion.Deleted:
+	case ev.Kind == core.EvTimer && ev.Timer == chunkstore.LeaseTimer:
+		h.leaseTick(ctx, out)
 	default:
+		if ev.Kind == core.EvResumed {
+			h.leasesResumed(ctx, out)
+		}
 		h.shard.OnEvent(ctx, ev, &h.sout)
 		if h.ctl != nil {
 			out.Actions = h.ctl.OnEvent(ctx, ev, out.Actions)
