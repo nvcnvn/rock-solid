@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"log"
 	"math/rand/v2"
 	"net/netip"
@@ -116,14 +115,6 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 func (p *storageNode) pgFacts(i int, pf *ops.PGFacts) bool {
 	dm := p.loops[i].dm
 	return dm != nil && dm.d != nil && dm.d.PGFacts(pf)
-}
-
-// deviceID is the device's stable identity: its path, which names the same drive at every start,
-// as a /dev/disk/by-id link does.
-func deviceID(path string) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(path))
-	return h.Sum64()
 }
 
 // add starts the next loop: the node's for a nil dm, else dm's on the device at path, each with

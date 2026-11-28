@@ -1,0 +1,85 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// image writes what d's blocks read as now to a file under the test's directory.
+func image(t *testing.T, d *storetest.SimDisk) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "image")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := f.Truncate(int64(d.Blocks()) * core.BlockSize); err != nil {
+		t.Fatal(err)
+	}
+	zero := make([]byte, core.BlockSize)
+	for lba := range core.LBA(d.Blocks()) {
+		if b := d.D.Read(lba, 1); !bytes.Equal(b, zero) {
+			if _, err := f.WriteAt(b, int64(lba)*core.BlockSize); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return path
+}
+
+func digest(t *testing.T, path string) [sha256.Size]byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha256.Sum256(b)
+}
+
+// An inspect leaves the device's bytes as they were, on a cleanly stopped disk and on one whose
+// crash tore its tail, which the recovery it runs erases in memory alone and reads as unclean.
+func TestInspectNeverWrites(t *testing.T) {
+	check := func(d *storetest.SimDisk, clean bool) bool {
+		t.Helper()
+		path := image(t, d)
+		before := digest(t, path)
+		in, err := inspect(path, 1)
+		if digest(t, path) != before {
+			t.Fatalf("inspect changed the device's bytes (clean %v)", clean)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.Clean == clean
+	}
+	d := storetest.NewSimDisk(1)
+	r := storetest.NewRig(t, d, storetest.Config())
+	r.OK(r.Write(storetest.Chunk(1), 0, storetest.Fill(3*core.BlockSize, 1), 0))
+	if !check(d, true) {
+		t.Fatal("a disk with nothing in flight read as unclean")
+	}
+	for seed := uint64(1); !t.Failed(); seed++ {
+		if seed > 200 {
+			t.Fatal("no crash tore a tail for recovery to erase")
+		}
+		d := storetest.NewSimDisk(seed)
+		r := storetest.NewRig(t, d, storetest.Config())
+		rnd := core.NewRand(seed)
+		for i := range 4 {
+			r.Write(storetest.Chunk(uint32(i+1)), 0, storetest.Fill(int(rnd.Range(1, 3))*core.BlockSize, byte(i+1)), 0)
+		}
+		for k := rnd.Below(6); k > 0 && r.Step(); k-- {
+		}
+		d.Crash(rnd)
+		if check(d, false) {
+			return
+		}
+	}
+}

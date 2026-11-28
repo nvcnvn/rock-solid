@@ -19,6 +19,13 @@ import (
 // runNode runs a node of cfg in the test process, its admin port on a port of its own.
 func runNode(t *testing.T, cfg nodeConfig) *storageNode {
 	t.Helper()
+	p, _ := runNodeStop(t, cfg)
+	return p
+}
+
+// runNodeStop is runNode, and returns what stops it as well.
+func runNodeStop(t *testing.T, cfg nodeConfig) (*storageNode, func()) {
+	t.Helper()
 	cfg.Admin = "127.0.0.1:0"
 	p, err := newNode(cfg)
 	if err != nil {
@@ -26,13 +33,14 @@ func runNode(t *testing.T, cfg nodeConfig) *storageNode {
 	}
 	done := make(chan error, 1)
 	go func() { done <- p.Run() }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		p.Stop()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
 	})
-	return p
+	t.Cleanup(stop)
+	return p, stop
 }
 
 // get is the answer on path from the admin port s listens on, an error unless 200 OK.
