@@ -200,7 +200,7 @@ type SavedNodes struct {
 
 // Saved is the list to save after a full read: prev, the list saved before, and every admin
 // address that answered or that a host list named a node at, less the addresses of nodes the
-// cluster map marks gone.
+// cluster map marks gone that did not answer.
 func (d *Discovery) Saved(prev []string) SavedNodes {
 	s := SavedNodes{Schema: NodesV1}
 	add := func(a string) {
@@ -224,8 +224,12 @@ func (d *Discovery) Saved(prev []string) SavedNodes {
 	return s
 }
 
-// gone reports whether a cluster map read records disks of node and marks every one gone.
+// gone reports whether node did not answer and a cluster map read records disks of it and marks
+// every one gone.
 func (d *Discovery) gone(node uint32) bool {
+	if slices.ContainsFunc(d.reads, func(r Read) bool { return r.Facts != nil && r.Node == node }) {
+		return false
+	}
 	for _, r := range d.reads {
 		if k := r.Facts; node != 0 && k != nil && k.Ctl != nil && slices.ContainsFunc(k.Ctl.Disks, func(x RecordedDisk) bool { return x.Node == node }) {
 			return !slices.ContainsFunc(k.Ctl.Disks, func(x RecordedDisk) bool { return x.Node == node && !x.Gone })

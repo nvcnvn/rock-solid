@@ -676,6 +676,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "joint_incoming": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "joint_outgoing": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "leader": {
             "minimum": 0,
             "type": "integer"

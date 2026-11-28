@@ -232,10 +232,14 @@ func TestDiscoveryWithoutKubernetes(t *testing.T) {
 	if s := c.discover(admin(2)).Saved(append(saved.Nodes, "10.0.0.30:9400")).Nodes; !slices.Contains(s, "10.0.0.30:9400") || !slices.Contains(s, admin(1)) {
 		t.Fatalf("a read merged with the saved list drops its nodes: %v", s)
 	}
-	c.unread = nil
+	c.unread = []uint32{3}
 	c.node(10).Ctl.Disks[2].Gone = true
 	if s := c.discover(admin(2)).Saved(saved.Nodes).Nodes; slices.Contains(s, admin(3)) || !slices.Contains(s, admin(1)) {
-		t.Fatalf("the saved list keeps node 3, which the cluster map marks gone: %v", s)
+		t.Fatalf("the saved list keeps node 3, which the cluster map marks gone and did not answer: %v", s)
+	}
+	c.unread = nil
+	if s := c.discover(admin(2)).Saved(saved.Nodes).Nodes; !slices.Contains(s, admin(3)) {
+		t.Fatalf("the saved list drops node 3, which the cluster map marks gone but answered: %v", s)
 	}
 }
 
@@ -270,7 +274,13 @@ func TestHealthStates(t *testing.T) {
 		{"a control-plane learner and a voter the leader does not hear from", func(c *cluster) {
 			f := &c.node(10).Replicas[0].Followers
 			(*f)[1].Live = false
-			*f = append(*f, Follower{ID: 4, Learner: true})
+			*f = append(*f, Follower{ID: 4, Live: true, Learner: true})
+		}, Degraded, 3},
+		{"a joint control-plane configuration, each half short a voter", func(c *cluster) {
+			r := &c.node(10).Replicas[0]
+			r.Followers[1].Live = false
+			r.Followers = append(r.Followers, Follower{ID: 4})
+			r.Incoming, r.Outgoing = []uint64{1, 2, 4}, []uint64{1, 2, 3}
 		}, Degraded, 3},
 		{"a control-plane voter halted", func(c *cluster) { c.node(11).Replicas[0].HaltIndex = 9 }, Degraded, 3},
 		{"a stopped PG", func(c *cluster) {

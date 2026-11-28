@@ -162,7 +162,7 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	group, id := sh.Name()
 	st := sh.Raft().Status()
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: st.Applied,
-		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), Followers: r.Followers[:0]}
+		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), Followers: r.Followers[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
 	for _, h := range halts {
 		if h.Group == group && h.ID == id && h.Index == r.HaltIndex {
 			r.HaltAgeUs = ctx.Now - min(h.Since, ctx.Now)
@@ -171,6 +171,9 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	sh.Raft().Matches(ctx, func(id, match uint64, live, learner bool) {
 		r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match, Live: live, Learner: learner})
 	})
+	if _, cs := sh.Raft().Applied(); st.Lead == id && len(cs.VotersOutgoing) > 0 {
+		r.Incoming, r.Outgoing = append(r.Incoming, cs.Voters...), append(r.Outgoing, cs.VotersOutgoing...)
+	}
 	return dst
 }
 

@@ -584,8 +584,9 @@ func (v *view) groups() []GroupStatus {
 }
 
 // controlGroup is the control-plane group as its voters answered: a leader under its lease and the
-// followers whose fortification of it runs, or how long none has been seen. Up is the voters live
-// under the leader, without one those that answered.
+// followers whose fortification of it runs, or how long none has been seen, each half of a joint
+// configuration rated by its own majority. Up is the voters live under the leader, without one those
+// that answered.
 func (v *view) controlGroup() GroupStatus {
 	s := GroupStatus{Control: true}
 	var lead *Replica
@@ -632,22 +633,37 @@ func (v *view) controlGroup() GroupStatus {
 	switch {
 	case lead != nil:
 		s.Up, s.Halted = 1, uint32(len(halted))
-		n := uint32(1)
+		voters := []uint64{lead.ID}
 		for _, fl := range lead.Followers {
 			if !fl.Learner {
-				n++
+				voters = append(voters, fl.ID)
 				if fl.Live {
 					s.Up++
 				}
 			}
 		}
-		live := s.Up
-		for _, id := range halted {
-			if id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live && !fl.Learner }) {
-				live--
+		halves := [][]uint64{voters}
+		if len(lead.Outgoing) > 0 {
+			halves = [][]uint64{lead.Incoming, lead.Outgoing}
+		}
+		worst := s
+		for i, half := range halves {
+			var live uint32
+			for _, id := range half {
+				if (id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live })) && !slices.Contains(halted, id) {
+					live++
+				}
+			}
+			h := s
+			h.rate(uint32(len(half)), live)
+			if len(halves) > 1 {
+				h.Text = [...]string{"incoming half: ", "outgoing half: "}[i] + h.Text
+			}
+			if i == 0 || h.Health > worst.Health {
+				worst = h
 			}
 		}
-		s.rate(n, live)
+		s.Health, s.Text = worst.Health, worst.Text
 		if s.Health == Healthy {
 			s.Text = "leader under its lease"
 		} else {
