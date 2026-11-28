@@ -385,8 +385,9 @@ type Store struct {
 	freeFetch []int32
 	flushes   []flushWait
 
-	// erased is the record headers recovery erased past the durable end.
+	// erased is the record headers recovery erased past the durable end; gated is Gated's counts.
 	erased int
+	gated  []uint32
 
 	checkpointing bool
 	piece         disklog.Ticket
@@ -1355,52 +1356,73 @@ func (s *Store) Unsettled(dst []core.ChunkID) []core.ChunkID {
 	return dst
 }
 
-// Held counts the gated writes and punches ordered of the chunks of PG pg of the pool's pgs PGs
-// and neither mapped nor dropped: a primary's waiting for peering's decision, and those replay held
-// past the PG's newest decision, which the next one settles.
-func (s *Store) Held(pg, pgs uint32) uint32 {
-	var n uint32
+// Gated counts, for each PG of the store's pool under pgs PGs, the gated writes and punches
+// ordered of its chunks and neither mapped nor dropped: a primary's in flight until it commits
+// them, and after a restart those replay held past the PG's newest decision, which the next one
+// settles. The counts are the store's, valid until the next call.
+func (s *Store) Gated(pgs uint32) []uint32 {
+	s.gated = slices.Grow(s.gated[:0], int(pgs))[:pgs]
+	clear(s.gated)
 	for i := range s.chunks {
 		cs := &s.chunks[i]
-		if !cs.live || core.PGIndexOf(cs.id.Hash(), pgs) != pg {
+		if !cs.live || len(cs.pending) == 0 {
 			continue
 		}
+		pg := core.PGIndexOf(cs.id.Hash(), pgs)
 		for _, oi := range cs.pending {
 			if o := &s.ops[oi]; o.req.Gated && !o.dropped {
-				n++
+				s.gated[pg]++
 			}
 		}
 	}
-	return n
+	return s.gated
 }
 
 // DiskPG is what the disk holds of one PG of the store's pool: the newest interval whose decision
-// it persisted, the writes it holds (Held) and the chunks its missing lists name, each with the
-// version its list kept.
+// it persisted, the writes replay holds of it (Gated) and the chunks its missing lists name, each
+// with the version its list kept.
 type DiskPG struct {
-	PG, PGs, Decided, Held uint32
-	Listed                 []ChunkPeer
+	PG, Decided, Gated uint32
+	Listed             []ChunkPeer
 }
 
-// DiskPGs is what the disk holds of each PG of the store's pool, numbered under the largest PG
-// count it persisted a decision under, for the PGs it persisted a decision for or holds a chunk of;
-// it reads the whole index, so it is for an offline inspect, not a serving store.
-func (s *Store) DiskPGs() []DiskPG {
-	var pgs []DiskPG
-	n := s.ix.DecidedPGCount(s.cfg.Pool)
+// DiskPGs is what the disk holds of each PG of the store's pool it persisted a decision for or
+// holds a chunk of, numbered under pgs, the largest PG count it persisted a decision under, and
+// how many chunks of the pool it holds, mapped or held by replay alone. A disk that persisted no decision has pgs 0 and no PG,
+// its chunks counted alone. It reads the whole index, so it is for an offline inspect, not a
+// serving store.
+func (s *Store) DiskPGs() (pgs []DiskPG, n uint32, chunks uint32) {
+	pool := s.cfg.Pool
+	for _, c := range s.ix.PGChunks(nil, pool, 0, 1) {
+		if c.Logged != 0 {
+			chunks++
+		}
+	}
+	for i := range s.chunks {
+		if cs := &s.chunks[i]; cs.live && len(cs.pending) > 0 {
+			if ch, _ := s.ix.Chunk(pool, cs.id); ch.Version == 0 {
+				chunks++
+			}
+		}
+	}
+	n = s.ix.DecidedPGCount(pool)
+	if n == 0 {
+		return nil, 0, chunks
+	}
+	gated := s.Gated(n)
 	for pg := range n {
-		d := DiskPG{PG: pg, PGs: n, Decided: s.ix.Decided(s.cfg.Pool, pg, n), Held: s.Held(pg, n)}
-		chunks := s.ix.PGChunks(nil, s.cfg.Pool, pg, n)
-		for _, c := range chunks {
+		d := DiskPG{PG: pg, Decided: s.ix.Decided(pool, pg, n), Gated: gated[pg]}
+		held := s.ix.PGChunks(nil, pool, pg, n)
+		for _, c := range held {
 			if c.Listed {
 				d.Listed = append(d.Listed, c)
 			}
 		}
-		if d.Decided != 0 || d.Held != 0 || len(chunks) > 0 {
+		if d.Decided != 0 || d.Gated != 0 || len(held) > 0 {
 			pgs = append(pgs, d)
 		}
 	}
-	return pgs
+	return pgs, n, chunks
 }
 
 // Persist logs the missing list the peering of interval decided for PG pg of the pool's pgs PGs,

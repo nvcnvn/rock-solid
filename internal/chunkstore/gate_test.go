@@ -69,6 +69,10 @@ func TestAGatedWriteIsMappedOnlyOnceCommitted(t *testing.T) {
 	if _, ok := h.replies[w]; ok {
 		t.Fatal("a gated write was answered before its commit")
 	}
+	pg := core.PGIndexOf(chunkC.Hash(), 4)
+	if g := h.s.Gated(4); g[pg] != 1 {
+		t.Fatalf("PG %d counts %v gated writes before the commit, want 1", pg, g)
+	}
 	lg, ok := h.durableAt[w]
 	if !ok || lg.Err != nil || lg.Version != MakeVersion(7, 1) {
 		t.Fatalf("logged %+v %v, want 7.1", lg, ok)
@@ -87,6 +91,9 @@ func TestAGatedWriteIsMappedOnlyOnceCommitted(t *testing.T) {
 	h.settle()
 	if v := h.ok(w); v != lg.Version {
 		t.Fatalf("answered %#x, want %#x", v, lg.Version)
+	}
+	if g := h.s.Gated(4); g[pg] != 0 {
+		t.Fatalf("PG %d counts %v gated writes after the commit, want 0", pg, g)
 	}
 	if got := h.readNow(chunkC, 99, 4); !bytes.Equal(got, []byte{1, 9, 9, 1}) {
 		t.Fatalf("read after the commit returns % x", got)

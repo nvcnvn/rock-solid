@@ -16,11 +16,14 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
-// errHeld refuses a disk a daemon holds.
-var errHeld = errors.New("the disk is held, by its daemon or another inspect: stop it first")
+// errHeld refuses a disk something else holds open exclusively.
+var errHeld = errors.New("the disk is held, by its daemon, another inspect, a mounted filesystem or an md or dm device: stop it first")
 
 // runInspect prints what inspect reads of the disk args name, as JSON.
 func runInspect(args []string, stdout, stderr io.Writer) int {
@@ -49,7 +52,8 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 }
 
 // inspect reads the disk at path, whose daemon is stopped, by running its store's own recovery on
-// a disk whose writes go to memory, so nothing it does reaches the device.
+// a disk whose writes go to memory, so nothing it does reaches the device, and restoring each
+// MetaStore replica from the runs and Raft records that recovery mails it.
 func inspect(path string, pool uint32) (ops.Inspect, error) {
 	f, err := openExclusive(path)
 	if err != nil {
@@ -66,30 +70,95 @@ func inspect(path string, pool uint32) (ops.Inspect, error) {
 	}
 	defer func() { _ = bufs.Close() }()
 	d := &memWrites{f: f, blocks: uint64(size) / core.BlockSize, pool: bufs, written: map[core.LBA][]byte{}}
-	var replicas []ops.Replica
 	cfg := chunkstore.Config{Log: disklog.DefaultConfig(), Pool: core.PoolID(pool), MergeCache: chunkstore.DefaultMergeCache}
-	cfg.Replicas = func(owner uint32, rep disklog.Replica, _ uint64) error {
-		d.st.AddRemote(owner, 0, uint32(len(replicas)), rep)
-		replicas = append(replicas, ops.Replica{Group: rep.Group, ID: rep.ID})
+	cfg.Replicas = func(owner uint32, rep disklog.Replica, maxBlob uint64) error {
+		d.st.AddRemote(owner, 0, uint32(len(d.replicas)), rep)
+		d.replicas = append(d.replicas, &restoring{rep: rep, owner: owner, maxBlob: maxBlob, tree: metaTree(cfg), st: raftshard.NewStorage()})
 		return nil
 	}
 	st, err := d.recover(cfg)
+	defer d.close()
 	if err != nil {
 		return ops.Inspect{}, err
 	}
 	defer st.Close()
 	lg, sb := st.Log(), st.Log().Superblock()
-	in := ops.Inspect{Schema: ops.InspectV1, Path: path, Wall: time.Now().UTC().Format(time.RFC3339Nano), Clean: st.Erased() == 0,
-		Facts: ops.Facts{Schema: ops.FactsV1, Replicas: replicas, Disks: []ops.Disk{{Path: path, Device: deviceID(path), State: "open",
-			Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: uint64(lg.Reserve()) * uint64(sb.SegmentBlocks), Fill: lg.LiveBlocks()}}}}
-	for _, pg := range st.DiskPGs() {
-		in.Facts.Members = append(in.Facts.Members, ops.Member{Pool: pool, PG: pg.PG, Held: pg.Held, Decided: pg.Decided})
+	for _, r := range d.replicas {
+		if r.rs != nil {
+			if err := lg.RaftBlobsDead(r.rs.Dead(nil)); err != nil {
+				return ops.Inspect{}, err
+			}
+		}
+	}
+	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()),
+		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: lg.LiveBlocks()},
+		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}}
+	var pgs []chunkstore.DiskPG
+	pgs, in.PGCount, in.Chunks = st.DiskPGs()
+	for _, pg := range pgs {
+		in.Members = append(in.Members, ops.InspectMember{Pool: pool, PG: pg.PG, Decided: pg.Decided, SinceDecision: pg.Gated})
 		for _, c := range pg.Listed {
 			in.Listed = append(in.Listed, ops.Listed{Pool: pool, PG: pg.PG, Kept: c.Kept,
 				Chunk: ops.Chunk{Volume: uint32(c.Chunk.Volume), Inode: uint64(c.Chunk.Inode), Index: c.Chunk.Index}})
 		}
 	}
+	for _, r := range d.replicas {
+		if r.err != nil {
+			return ops.Inspect{}, fmt.Errorf("MetaStore replica %d of group %d does not restore: %w", r.rep.ID, r.rep.Group, r.err)
+		}
+		hs := r.st.HardState()
+		last, _ := r.st.LastIndex()
+		in.Replicas = append(in.Replicas, ops.InspectReplica{Group: r.rep.Group, ID: r.rep.ID, Term: hs.Term, Vote: hs.Vote, Commit: hs.Commit,
+			Last: last, Base: r.st.Base().Index})
+	}
 	return in, nil
+}
+
+// restoring is a MetaStore replica restored as meta.RoundShard restores one at a restart, from
+// the runs and Raft blobs its disk's replay mails it, with no loop to run it on.
+type restoring struct {
+	rep     disklog.Replica
+	owner   uint32
+	maxBlob uint64
+	tree    lsm.Config
+	state   *meta.State
+	st      *raftshard.Storage
+	rs      *raftshard.Rounds
+	err     error
+}
+
+func (r *restoring) mail(m *raftshard.Mail) {
+	if r.err != nil {
+		return
+	}
+	switch m.Kind {
+	case raftshard.MailRun:
+		r.state, r.err = meta.LoadRun(r.state, r.tree, m.Ref, m.Bound, m.Pieces)
+	case raftshard.MailReplayed:
+		if r.restore() {
+			r.err = r.rs.Replay(m.Ref, m.Blob, m.Data)
+		}
+	case raftshard.MailRecovered:
+		if r.restore() {
+			r.rs.Replayed()
+		}
+	}
+}
+
+// restore makes the base the loaded runs record the storage's, once, before the replay.
+func (r *restoring) restore() bool {
+	if r.rs == nil {
+		if r.state != nil {
+			r.err = meta.RestoreBase(r.state, r.st)
+		}
+		r.rs = raftshard.NewRounds(r.owner, r.st, r.maxBlob)
+	}
+	return r.err == nil
+}
+
+// metaTree is the tree a MetaStore replica's state keeps on a disk whose store cfg configures.
+func metaTree(cfg chunkstore.Config) lsm.Config {
+	return lsm.Config{MaxPiece: 32 << 10, StepBytes: int(cfg.Log.CompactionStepBytes), Pages: cfg.Pages}
 }
 
 // deviceID is the device's stable identity: its path, which names the same drive at every start,
@@ -138,8 +207,18 @@ type memWrites struct {
 	blocks  uint64
 	pool    core.BufPool
 	written map[core.LBA][]byte
-	// st is the store recovering on d, which Config.Replicas restores the disk's replicas to.
-	st *chunkstore.Store
+	// st is the store recovering on d, which Config.Replicas restores the disk's replicas to, and
+	// replicas what its recovery mails them restores, by the shard ID AddRemote gave each.
+	st       *chunkstore.Store
+	replicas []*restoring
+}
+
+func (d *memWrites) close() {
+	for _, r := range d.replicas {
+		if r.state != nil {
+			r.state.Close()
+		}
+	}
 }
 
 // recover runs a store's recovery on d to its end, executing each action at once.
@@ -152,7 +231,15 @@ func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 	}
 	d.st = st
 	var evs []core.Event
-	for !st.Serving() && st.Err() == nil {
+	for {
+		for i := range out.Mail {
+			if m := &out.Mail[i]; int(m.Shard) < len(d.replicas) {
+				d.replicas[m.Shard].mail(m)
+			}
+		}
+		if st.Serving() || st.Err() != nil {
+			break
+		}
 		evs = evs[:0]
 		for i := range out.Actions {
 			if a := &out.Actions[i]; a.Kind != core.ActSetTimer {

@@ -10,7 +10,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
-// A disk its daemon holds is refused, and the inspect reads nothing of it.
+// A disk its daemon holds is refused, and the inspect reads nothing of it. Only a file device is
+// tried: a block device's O_EXCL claim needs root and a real or loop device.
 func TestInspectRefusesHeldDisk(t *testing.T) {
 	dir := testDir(t)
 	a := filepath.Join(dir, "inspect-held-dev")
@@ -22,14 +23,18 @@ func TestInspectRefusesHeldDisk(t *testing.T) {
 	}
 }
 
-// A disk inspected once its daemon stopped reports what the daemon last reported of it: its log,
-// size, reserve and fill, each PG member's newest decision and held writes, and its replicas.
+// A disk inspected once its daemon stopped, after a few writes to one block of one chunk, reports
+// what the daemon last reported of it: its log, size and reserve; its fill less the block those
+// writes map, as replay holds them for the next decision; each PG's newest decision, with the
+// writes logged since in PG 0 and none in flight; and its MetaStore replica's term, vote and
+// commit, at or below the commit and applied index the daemon reported.
 func TestInspectMatchesLastFacts(t *testing.T) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
 	a := filepath.Join(dir, "inspect-dev")
 	device(t, a, false)
-	p, stop := runNodeStop(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+	base := freeBase(t, 2)
+	p, stop := runNodeStop(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a},
 		Class: "ssd", Pool: 1})
 	var f ops.Facts
 	if !within(60*time.Second, func() bool {
@@ -49,8 +54,25 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	}) {
 		t.Fatalf("the node never led the pool's PGs: %+v", f)
 	}
-	time.Sleep(time.Second)
-	f = getFacts(t, &p.facts)
+	cl := newClient(t, c.Port, base)
+	session, ok := cl.start(10 * time.Second)
+	if !ok {
+		t.Fatal("no session started")
+	}
+	const writes = 3
+	for range writes {
+		if rp, ok := writeOK(t, c, cl, []string{a}, session, 8*time.Second); !ok {
+			t.Fatalf("a write was never acknowledged, the last answer %+v", rp)
+		}
+	}
+	if !within(20*time.Second, func() bool {
+		was := f.Disks[0].Fill
+		time.Sleep(time.Second)
+		f = getFacts(t, &p.facts)
+		return f.Disks[0].Fill == was && f.Replicas[0].Commit == f.Replicas[0].Applied && f.Replicas[0].Term > 0
+	}) {
+		t.Fatalf("the daemon's fill and replica never settled: %+v", f)
+	}
 	stop()
 	var in ops.Inspect
 	var err error
@@ -60,21 +82,27 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	}) || err != nil {
 		t.Fatalf("inspecting the stopped node's disk: %v", err)
 	}
-	k, g := f.Disks[0], in.Facts.Disks[0]
-	if !in.Clean || in.Schema != ops.InspectV1 || in.Facts.Schema != ops.FactsV1 || g.Path != a || g.Device != k.Device ||
-		g.Log != k.Log || g.Blocks != k.Blocks || g.Reserve != k.Reserve || g.Fill != k.Fill {
-		t.Fatalf("inspect read the disk as %+v (clean %v), its daemon last reported %+v", g, in.Clean, k)
+	k, g := f.Disks[0], in.Disk
+	if in.Torn != 0 || in.Schema != ops.InspectV1 || g.Path != a || g.Device != k.Device || g.Log != k.Log || g.Blocks != k.Blocks ||
+		g.Reserve != k.Reserve || g.Fill+1 != k.Fill {
+		t.Fatalf("inspect read the disk as %+v (%d torn records), its daemon last reported %+v", g, in.Torn, k)
 	}
-	if len(in.Facts.Members) != len(f.Members) {
-		t.Fatalf("inspect read members %+v, the daemon reported %+v", in.Facts.Members, f.Members)
+	if in.PGCount != uint32(len(f.Members)) || in.Chunks != 1 || len(in.Members) != len(f.Members) {
+		t.Fatalf("inspect read %d chunks and members %+v of %d PGs, the daemon reported %+v", in.Chunks, in.Members, in.PGCount, f.Members)
 	}
 	for i, m := range f.Members {
-		if o := in.Facts.Members[i]; o.Pool != m.Pool || o.PG != m.PG || o.Decided != m.Decided || o.Held != m.Held {
+		since := uint32(0)
+		if m.PG == 0 {
+			since = writes
+		}
+		if o := in.Members[i]; o.Pool != m.Pool || o.PG != m.PG || o.Decided != m.Decided || o.SinceDecision != since || m.InFlight != 0 {
 			t.Fatalf("member %d: inspect read %+v, the daemon reported %+v", i, o, m)
 		}
 	}
-	if len(in.Facts.Replicas) != len(f.Replicas) || in.Facts.Replicas[0].Group != f.Replicas[0].Group || in.Facts.Replicas[0].ID != f.Replicas[0].ID {
-		t.Fatalf("inspect read replicas %+v, the daemon reported %+v", in.Facts.Replicas, f.Replicas)
+	r, o := f.Replicas[0], in.Replicas
+	if len(o) != 1 || o[0].Group != r.Group || o[0].ID != r.ID || o[0].Term != r.Term || o[0].Vote != r.Leader ||
+		o[0].Commit == 0 || o[0].Commit > r.Commit || o[0].Last < r.Commit || o[0].Base > r.Applied {
+		t.Fatalf("inspect read replicas %+v, the daemon reported %+v", o, f.Replicas)
 	}
 	if len(in.Listed) != 0 {
 		t.Fatalf("a single member's PGs list nothing missing, inspect read %+v", in.Listed)

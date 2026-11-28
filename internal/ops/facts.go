@@ -93,8 +93,8 @@ type Latency struct {
 }
 
 // Member is a PG member on one of the node's disks: its role (primary, member or leaving) and, as
-// primary, its state now; the writes its disk holds for a decision to settle, the newest interval
-// whose decision its disk persisted and its table's last activated interval.
+// primary, its state now and its writes in flight, ordered and not yet committed or dropped; the
+// newest interval whose decision its disk persisted and its table's last activated interval.
 type Member struct {
 	Disk      uint32 `json:"disk"`
 	Pool      uint32 `json:"pool"`
@@ -104,7 +104,7 @@ type Member struct {
 	Active    bool   `json:"active"`
 	Unfound   uint32 `json:"unfound"`
 	Lacking   uint32 `json:"lacking"`
-	Held      uint32 `json:"held_writes"`
+	InFlight  uint32 `json:"in_flight_writes"`
 	Decided   uint32 `json:"decided"`
 	Activated uint32 `json:"activated"`
 }
@@ -163,17 +163,53 @@ type Chunk struct {
 	Index  uint32 `json:"index"`
 }
 
-// Inspect is one disk read with its daemon stopped, at Wall: whether its last stop cut no write
-// short, the disk's part of its node's facts, and each chunk its PGs' missing lists name. Its
-// members carry what the disk holds, numbered under the largest PG count it persisted a decision
-// under, and its replicas only the group and replica ID its manifest names.
+// Inspect is one disk read with its daemon stopped, at Wall: the records its recovery erased as
+// a crash's torn tail, the disk, the PGs and MetaStore replicas it holds, and each chunk its PGs'
+// missing lists name. It holds only what the disk can say: what lives in a node's table or memory
+// (the node, its map, roles, intervals, leaders) is absent, not zero.
 type Inspect struct {
-	Schema string   `json:"schema" name:"no"`
-	Path   string   `json:"path" name:"yes"`
-	Wall   string   `json:"wall" name:"no"`
-	Clean  bool     `json:"clean_stop"`
-	Facts  Facts    `json:"facts"`
-	Listed []Listed `json:"listed"`
+	Schema   string           `json:"schema" name:"no"`
+	Wall     string           `json:"wall" name:"no"`
+	Torn     uint32           `json:"torn_records"`
+	Disk     InspectDisk      `json:"disk"`
+	PGCount  uint32           `json:"pg_count"`
+	Chunks   uint32           `json:"chunks"`
+	Members  []InspectMember  `json:"members"`
+	Replicas []InspectReplica `json:"replicas"`
+	Listed   []Listed         `json:"listed"`
+}
+
+// InspectDisk is the disk as its superblock and recovered log say; Fill leaves out the blocks of
+// the writes replay holds, which only the next decision maps.
+type InspectDisk struct {
+	Path    string `json:"path" name:"yes"`
+	Device  uint64 `json:"device,string" name:"yes"`
+	Log     uint64 `json:"log,string" name:"no"`
+	Blocks  uint64 `json:"blocks"`
+	Reserve uint64 `json:"reserve_blocks"`
+	Fill    uint64 `json:"fill_blocks"`
+}
+
+// InspectMember is a PG the disk persisted a decision for or holds a chunk of, numbered under
+// Inspect.PGCount: the newest interval whose decision it persisted and the writes logged since
+// that replay found past the disk's last checkpoint, held for the next decision to settle.
+type InspectMember struct {
+	Pool          uint32 `json:"pool"`
+	PG            uint32 `json:"pg"`
+	Decided       uint32 `json:"decided"`
+	SinceDecision uint32 `json:"writes_since_decision"`
+}
+
+// InspectReplica is a MetaStore replica the disk holds, as its runs and Raft records restore it:
+// its durable hard state, its last index and the base its runs hold.
+type InspectReplica struct {
+	Group  uint64 `json:"group"`
+	ID     uint64 `json:"id"`
+	Term   uint64 `json:"term"`
+	Vote   uint64 `json:"vote"`
+	Commit uint64 `json:"commit"`
+	Last   uint64 `json:"last_index"`
+	Base   uint64 `json:"base_index"`
 }
 
 // Listed is a chunk the missing list of a PG names, with the version the list kept.

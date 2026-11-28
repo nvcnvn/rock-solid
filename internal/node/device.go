@@ -471,7 +471,7 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 		sb := d.st.Log().Superblock()
 		d.log = sb.LogID
 		d.opened = meta.OpenedDisk{Device: d.cfg.Device, Log: d.log, Blocks: sb.DiskBlocks(),
-			Reserve: uint64(d.st.Log().Reserve()) * uint64(sb.SegmentBlocks), Class: d.cfg.Class, Loop: d.cfg.Loop}
+			Reserve: d.st.Log().ReserveBlocks(), Class: d.cfg.Class, Loop: d.cfg.Loop}
 		out.Opened = &d.opened
 		d.restarted = d.phase == recovering
 		d.phase = opened

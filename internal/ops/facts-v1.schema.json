@@ -124,7 +124,7 @@
             "minimum": 0,
             "type": "integer"
           },
-          "held_writes": {
+          "in_flight_writes": {
             "minimum": 0,
             "type": "integer"
           },

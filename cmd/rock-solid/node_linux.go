@@ -15,7 +15,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/loop"
-	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -316,7 +315,7 @@ func (m *deviceMachine) take(ctx *core.Context, o *node.Output) {
 		}
 		m.cfg.Meta = meta.RoundConfig{Shard: meta.Config{
 			Raft: raftshard.Config{Seed: rand.Uint64(), Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rand.Uint64(), lease.Now(ctx))},
-			Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(m.cfg.Store.Log.CompactionStepBytes), Pages: m.cfg.Store.Pages},
+			Tree: metaTree(m.cfg.Store),
 		}}
 		m.cfg.Metas = node.MetaSettingsOf(m.cfg.Meta, m.cfg.Group, o.Plans, o.Disks)
 		m.d = node.NewDevice(ctx, m.cfg, &m.out)

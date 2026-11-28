@@ -12,6 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
@@ -369,18 +370,34 @@ func (a *RoundShard) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []
 // loadRun loads a run the manifest a restart loaded names into the state's tree.
 func (a *RoundShard) loadRun(m *loop.Mail) {
 	a.replayed = true
-	if a.state == nil {
+	var err error
+	a.state, err = LoadRun(a.state, a.cfg.Shard.Tree, m.Ref, m.Bound, m.Pieces)
+	a.fail(err)
+}
+
+// LoadRun loads into s, or a new state on tree when s is nil, the run at ref whose pieces a
+// restart's manifest names, those past bound's dead ones if a merge bounds it.
+func LoadRun(s *State, tree lsm.Config, ref disklog.BlobRef, bound *disklog.MergeBound, pieces [][]byte) (*State, error) {
+	if s == nil {
 		var err error
-		if a.state, err = NewState(a.cfg.Shard.Tree, 0); err != nil {
-			a.fail(err)
-			return
+		if s, err = NewState(tree, 0); err != nil {
+			return nil, err
 		}
 	}
-	if m.Bound != nil {
-		a.fail(a.state.Tree().LoadBoundedRun(*m.Bound, m.Pieces))
-	} else {
-		a.fail(a.state.Tree().LoadRun(m.Ref, m.Pieces))
+	if bound != nil {
+		return s, s.Tree().LoadBoundedRun(*bound, pieces)
 	}
+	return s, s.Tree().LoadRun(ref, pieces)
+}
+
+// RestoreBase makes the base the runs loaded into s record st's, as a restart does once before
+// its replay.
+func RestoreBase(s *State, st *raftshard.Storage) error {
+	base, err := s.Loaded()
+	if err == nil && base.Index > 0 {
+		err = st.ApplySnapshot(raftpb.Snapshot{Metadata: base})
+	}
+	return err
 }
 
 // restore makes the base the loaded runs' mark records the storage's, once, before the replay.
@@ -390,11 +407,7 @@ func (a *RoundShard) restore() {
 		return
 	}
 	a.restored = true
-	base, err := a.state.Loaded()
-	if err == nil && base.Index > 0 {
-		err = a.st.ApplySnapshot(raftpb.Snapshot{Metadata: base})
-	}
-	a.fail(err)
+	a.fail(RestoreBase(a.state, a.st))
 	a.rs = raftshard.NewRounds(a.cfg.Owner, a.st, a.cfg.MaxBlob)
 	a.rs.SetShare(a.share)
 }

@@ -57,7 +57,7 @@ func TestInspectNeverWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return in.Clean == clean
+		return (in.Torn == 0) == clean
 	}
 	d := storetest.NewSimDisk(1)
 	r := storetest.NewRig(t, d, storetest.Config())

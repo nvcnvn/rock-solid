@@ -93,6 +93,7 @@ func members(r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool)
 	disk := r.Disk()
 	for _, p := range r.Table().Pools {
 		pgs := uint32(len(p.PGs))
+		var gated []uint32
 		for i := range p.PGs {
 			pg := core.PGID{Pool: p.ID, Index: uint32(i)}
 			if !want(pg) {
@@ -103,8 +104,11 @@ func members(r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool)
 				if m.Disk != disk {
 					continue
 				}
+				if gated == nil {
+					gated = r.Store().Gated(pgs)
+				}
 				mf := ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
-					Held: r.Store().Held(uint32(i), pgs), Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated}
+					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated}
 				if m.Leaving {
 					mf.Role = "leaving"
 				}

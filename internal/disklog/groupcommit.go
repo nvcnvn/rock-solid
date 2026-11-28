@@ -802,6 +802,9 @@ func (l *Log) LiveBlocks() uint64 {
 // Reserve is the free segments only checkpoints may open, sized for a checkpoint, the merge steps and a cleaner pass.
 func (l *Log) Reserve() uint32 { return l.reserve }
 
+// ReserveBlocks is Reserve in blocks.
+func (l *Log) ReserveBlocks() uint64 { return uint64(l.reserve) * uint64(l.sb.SegmentBlocks) }
+
 // DurableLSN is the LSN of the newest durable record.
 func (l *Log) DurableLSN() uint64 { return l.durableLSN }
 
