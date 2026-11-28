@@ -296,7 +296,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 
 // Every voter answers on its admin port; a follower reports its replica supporting the leader, and
 // copies its cluster map again only once its applied index moves, so a second answer allocates
-// nothing; the leader reports each follower's fortification live.
+// nothing.
 func TestFactsOfAFollowingVoter(t *testing.T) {
 	dir := testDir(t)
 	base := freeBase(t, 3)
@@ -340,11 +340,8 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 			if len(f.Replicas) != 1 || f.Replicas[0].Leader == 0 || f.Replicas[0].Leader != fs[0].Replicas[0].Leader {
 				return false
 			}
-			if r := f.Replicas[0]; r.Leader == r.ID {
+			if f.Replicas[0].Leader == f.Replicas[0].ID {
 				leaders++
-				if len(r.Followers) != 2 || slices.ContainsFunc(r.Followers, func(fl ops.Follower) bool { return !fl.Live }) {
-					return false
-				}
 			}
 		}
 		return leaders == 1

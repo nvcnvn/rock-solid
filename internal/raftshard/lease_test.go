@@ -467,3 +467,24 @@ func TestASingleVoterElectsItselfAndLeases(t *testing.T) {
 		t.Fatal("the lone voter does not lease once an entry of its term committed")
 	}
 }
+
+// A leader reports each follower's fortification of its term live while it runs, and not once
+// the follower's grant lapsed.
+func TestMatchesReportFortification(t *testing.T) {
+	n := newNet(t, 3, 1)
+	n.leases(0, 1, 2)
+	n.elect(0)
+	lives := func() []bool {
+		ctx := n.ctx(0)
+		var out []bool
+		n.r[0].s.Matches(&ctx, func(_, _ uint64, live bool) { out = append(out, live) })
+		return out
+	}
+	if l := lives(); len(l) != 2 || !l[0] || !l[1] {
+		t.Fatalf("a fortified leader reports its followers live %v", l)
+	}
+	n.lapse(1, nil)
+	if l := lives(); len(l) != 2 || l[0] {
+		t.Fatalf("after follower 1's grant lapsed the leader reports %v", l)
+	}
+}
