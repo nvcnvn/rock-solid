@@ -68,7 +68,8 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Disk != 5 || k.Log != d.opened.Log || k.Blocks != devBlocks || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {
 		t.Fatalf("disk %+v", f.Disks)
 	}
-	want := []ops.Member{{Disk: 5, Pool: 1, PG: 0, Interval: 1, Role: "primary", Active: true}, {Disk: 5, Pool: 1, PG: 1, Interval: 1, Role: "member"}}
+	want := []ops.Member{{Disk: 5, Pool: 1, PG: 0, Interval: 1, Role: "primary", Active: true, Decided: 1, Activated: 1},
+		{Disk: 5, Pool: 1, PG: 1, Interval: 1, Role: "member", Activated: 1}}
 	if !slices.Equal(f.Members, want) {
 		t.Fatalf("members %+v, before the replica's first heartbeat", f.Members)
 	}
