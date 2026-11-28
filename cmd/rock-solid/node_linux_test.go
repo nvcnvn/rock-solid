@@ -137,6 +137,52 @@ func runCtlOn(t *testing.T, dir string, port int, format bool) (*ctl, func()) {
 	return p, stop
 }
 
+// runVoters runs a control-plane group of n voters, nodes 1 to n, in the test process, each
+// formatting a disk file of its own, and returns them, what stops each, and their addresses.
+func runVoters(t *testing.T, n int) ([]*ctl, []func(), []voter) {
+	dir := testDir(t)
+	base := freeBase(t, n)
+	var vs []voter
+	for i := range n {
+		vs = append(vs, voter{uint32(i + 1), local(base + i)})
+	}
+	var cs []*ctl
+	var stops []func()
+	for _, v := range vs {
+		disk := filepath.Join(dir, fmt.Sprintf("voter-%d", v.Node))
+		t.Cleanup(func() { _ = os.Remove(disk) })
+		p, err := newCtl(ctlConfig{Node: v.Node, Voters: vs, Group: ctlGroup, Listen: v.Addr, Disk: disk,
+			Format: true, DiskBytes: 512 << 20, MaxReplayBytes: 64 << 20, Admin: "127.0.0.1:0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- p.Run() }()
+		stop := sync.OnceFunc(func() {
+			p.Stop()
+			<-done
+		})
+		t.Cleanup(stop)
+		cs, stops = append(cs, p), append(stops, stop)
+	}
+	return cs, stops, vs
+}
+
+// leading is the index of the voter in cs whose Control runs, waiting up to d for one, or -1.
+func leading(t *testing.T, cs []*ctl, skip int, d time.Duration) int {
+	at := -1
+	within(d, func() bool {
+		for i, p := range cs {
+			if i != skip && onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil }) {
+				at = i
+				return true
+			}
+		}
+		return false
+	})
+	return at
+}
+
 // onCtl runs f on the voter's loop with its Control, nil while it does not lead.
 func onCtl[T any](t *testing.T, p *ctl, f func(ctx *core.Context, c *meta.Control) T) T {
 	t.Helper()

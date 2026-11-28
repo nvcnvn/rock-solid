@@ -445,3 +445,17 @@ func TestALeaderPastItsLeaseAnswersAReportWithNoMembership(t *testing.T) {
 		t.Fatal("a leader past its lease sent a membership")
 	}
 }
+
+// Voters renew their loops' leases with each other by themselves: a group of three leads under a
+// lease with a Control, and once its leader's host goes down the others elect one that does, after
+// the leader's grants lapse.
+func TestThreeVotersLeaseEachOther(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.renewing = true })
+	first := r.controlled()
+	r.down[first] = true
+	down := r.now
+	next := r.controlled()
+	if next == first || r.now-down < lease.DefaultConfig.Lease {
+		t.Fatalf("host %d took over from host %d %d µs after it went down, within its grants' lease", next, first, r.now-down)
+	}
+}

@@ -79,6 +79,8 @@ type hostRun struct {
 	grantors []*lease.Grantor
 	leaseID  uint64
 	leasing  bool
+	// renewing fires each host's chunkstore.LeaseTimer, so the hosts renew their leases themselves.
+	renewing bool
 	down     []bool
 	paused   []bool
 	pass     func(w *hostWork) bool
@@ -276,8 +278,8 @@ func (r *hostRun) run(d core.Tick) {
 			r.renewLeases()
 		}
 		for i, h := range r.hs {
-			for _, timer := range []core.TimerID{1, StepTimer} {
-				if r.down[i] || r.paused[i] && timer == 1 {
+			for _, timer := range []core.TimerID{1, StepTimer, chunkstore.LeaseTimer} {
+				if r.down[i] || r.paused[i] && timer == 1 || timer == chunkstore.LeaseTimer && !r.renewing {
 					continue
 				}
 				r.do(i, func(ctx *core.Context, out *CtlHostOutput) {

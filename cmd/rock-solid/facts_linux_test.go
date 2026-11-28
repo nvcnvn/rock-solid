@@ -296,42 +296,36 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 
 // Every voter answers on its admin port; a follower reports its replica supporting the leader, and
 // copies its cluster map again only once its applied index moves, so a second answer allocates
-// nothing.
+// nothing. The leader, under its lease, reads each follower live while its fortification runs, and
+// a stopped follower not live once its grants lapse.
 func TestFactsOfAFollowingVoter(t *testing.T) {
-	dir := testDir(t)
-	base := freeBase(t, 3)
-	var vs []voter
-	for i := range 3 {
-		vs = append(vs, voter{uint32(i + 1), local(base + i)})
-	}
-	var cs []*ctl
-	var stops []func()
-	for i, v := range vs {
-		p, err := newCtl(ctlConfig{Node: v.Node, Voters: vs, Group: ctlGroup, Listen: v.Addr, Disk: filepath.Join(dir, fmt.Sprintf("facts-voter-%d", i)),
-			Format: true, DiskBytes: 512 << 20, MaxReplayBytes: 64 << 20, Admin: "127.0.0.1:0"})
+	cs, stops, _ := runVoters(t, 3)
+	read := func(p *ctl) (ops.Facts, bool) {
+		b, err := get(&p.facts, "/facts")
+		if err != nil {
+			return ops.Facts{}, false
+		}
+		f, err := ops.DecodeFacts(b)
 		if err != nil {
 			t.Fatal(err)
 		}
-		done := make(chan error, 1)
-		go func() { done <- p.Run() }()
-		stop := sync.OnceFunc(func() {
-			p.Stop()
-			<-done
-		})
-		t.Cleanup(stop)
-		cs, stops = append(cs, p), append(stops, stop)
+		return f, true
+	}
+	live := func(f ops.Facts) (n int) {
+		for _, fl := range f.Replicas[0].Followers {
+			if fl.Live {
+				n++
+			}
+		}
+		return n
 	}
 	var fs []ops.Facts
 	if !within(60*time.Second, func() bool {
 		fs = fs[:0]
 		for _, p := range cs {
-			b, err := get(&p.facts, "/facts")
-			if err != nil {
+			f, ok := read(p)
+			if !ok {
 				return false
-			}
-			f, err := ops.DecodeFacts(b)
-			if err != nil {
-				t.Fatal(err)
 			}
 			fs = append(fs, f)
 		}
@@ -340,7 +334,7 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 			if len(f.Replicas) != 1 || f.Replicas[0].Leader == 0 || f.Replicas[0].Leader != fs[0].Replicas[0].Leader {
 				return false
 			}
-			if f.Replicas[0].Leader == f.Replicas[0].ID {
+			if r := f.Replicas[0]; r.Leader == r.ID && r.Lease && live(f) == 2 {
 				leaders++
 			}
 		}
@@ -356,11 +350,19 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 		}
 	}
 	follower := slices.IndexFunc(fs, func(f ops.Facts) bool { return f.Replicas[0].Leader != f.Replicas[0].ID })
-	for i, stop := range stops {
-		if i != follower {
-			stop()
-		}
+	lead := slices.IndexFunc(fs, func(f ops.Facts) bool { return f.Replicas[0].Leader == f.Replicas[0].ID })
+	other := 3 - follower - lead
+	stops[other]()
+	var f ops.Facts
+	if !within(10*time.Second, func() bool {
+		var ok bool
+		f, ok = read(cs[lead])
+		return ok && len(f.Replicas) == 1 && len(f.Replicas[0].Followers) == 2 && live(f) == 1 &&
+			slices.ContainsFunc(f.Replicas[0].Followers, func(fl ops.Follower) bool { return fl.ID == uint64(other+1) && !fl.Live })
+	}) {
+		t.Fatalf("with voter %d stopped the leader reads its followers %+v", other+1, f.Replicas)
 	}
+	stops[lead]()
 	p := cs[follower]
 	allocs := make(chan float64)
 	p.call(func(ctx *core.Context, h *meta.CtlHost) {

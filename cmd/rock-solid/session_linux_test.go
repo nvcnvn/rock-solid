@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 const clientTimer core.TimerID = 2
@@ -389,5 +390,60 @@ func TestAClientNodeRenewsItsSessionOverTCP(t *testing.T) {
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
 	if now := live(); len(first) != 1 || len(now) != 1 || now[0] != first[0] {
 		t.Fatalf("live sessions %v at the start, %v past dead_wait", first, now)
+	}
+}
+
+// liveSessions is the unfenced sessions of node in p's session table, none while p does not lead.
+func liveSessions(t *testing.T, p *ctl, node uint32) []uint64 {
+	return onCtl(t, p, func(_ *core.Context, c *meta.Control) []uint64 {
+		if c == nil {
+			return nil
+		}
+		var ids []uint64
+		for _, e := range c.SessionTable().Sessions {
+			if e.Node == node && e.Fenced == 0 {
+				ids = append(ids, e.ID)
+			}
+		}
+		return ids
+	})
+}
+
+// threeVotersAndASession runs a control plane of three voters and a node holding a session, and
+// returns them once the leader's Control holds the session: the voters, what stops each, the one
+// leading and the session.
+func threeVotersAndASession(t *testing.T) ([]*ctl, []func(), int, uint64) {
+	cs, stops, vs := runVoters(t, 3)
+	lead := leading(t, cs, -1, 60*time.Second)
+	if lead < 0 {
+		t.Fatal("three voters elected no leader under its lease")
+	}
+	runNode(t, nodeConfig{Node: 4, Ctls: vs, Group: ctlGroup, Listen: local(freeBase(t, 1)), Client: true, Session: true})
+	var ids []uint64
+	if !within(30*time.Second, func() bool { ids = liveSessions(t, cs[lead], 4); return len(ids) != 0 }) || len(ids) != 1 {
+		t.Fatalf("the leader holds sessions %v of the node", ids)
+	}
+	return cs, stops, lead, ids[0]
+}
+
+// Three voters elect a leader that holds its lease, so its Control serves the tables and a node's
+// session.
+func TestThreeVotersServeASession(t *testing.T) {
+	threeVotersAndASession(t)
+}
+
+// Once the leading voter is killed, another leads with a Control within a failover's budget, and
+// the node's session, renewed with it, is still live past dead_wait.
+func TestThreeVotersSurviveALeaderKill(t *testing.T) {
+	cs, stops, lead, id := threeVotersAndASession(t)
+	stops[lead]()
+	killed := time.Now()
+	next := leading(t, cs, lead, 2*ops.Failover)
+	if took := time.Since(killed); next < 0 || took > ops.Failover {
+		t.Fatalf("voter %d took over %v after the leader's kill, past a failover's %v", next, took, ops.Failover)
+	}
+	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
+	if ids := liveSessions(t, cs[next], 4); len(ids) != 1 || ids[0] != id {
+		t.Fatalf("live sessions %v past dead_wait after the failover, the node's was %d", ids, id)
 	}
 }
