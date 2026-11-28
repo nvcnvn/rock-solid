@@ -1,6 +1,8 @@
 package node
 
 import (
+	"slices"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
@@ -58,6 +60,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.MemberAckUs = append(k.MemberAckUs, ops.Latency{Disk: l.Disk, Us: l.Latency})
 		}
 		f.Members = members(r, f.Members, func(core.PGID) bool { return true })
+		copyTable(&f.Table, r.Table())
 	}
 	for i := range d.metas {
 		if sh := d.running(i); sh != nil {
@@ -113,13 +116,40 @@ func members(r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool)
 					mf.Role = "leaving"
 				}
 				if l, ok := r.Lead(pg, e.Interval); ok {
-					mf.Role, mf.Active, mf.Unfound, mf.Lacking = "primary", l.Active, l.Unfound, l.Lacking
+					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
+					switch {
+					case l.Active && e.Recovered:
+						mf.State = "recovered"
+					case l.Active:
+						mf.State = "active"
+					}
 				}
 				dst = append(dst, mf)
 			}
 		}
 	}
 	return dst
+}
+
+var marks = [...]string{chunkstore.MarkUp: "up", chunkstore.MarkDown: "down", chunkstore.MarkMaint: "maintenance"}
+
+// copyTable copies t into dst with every member's mark, reusing dst's arrays.
+func copyTable(dst *ops.Table, t *chunkstore.Table) {
+	dst.Epoch, dst.Pools = t.Epoch, dst.Pools[:0]
+	for _, p := range t.Pools {
+		var q *ops.PoolTable
+		dst.Pools, q = grow(dst.Pools)
+		q.Pool, q.Replicas, q.MinLive, q.PGs = uint32(p.ID), p.Replicas, p.MinLive, q.PGs[:0]
+		for i := range p.PGs {
+			e := &p.PGs[i]
+			var g *ops.PG
+			q.PGs, g = grow(q.PGs)
+			g.Interval, g.Activated, g.Recovered, g.Members = e.Interval, e.Activated, e.Recovered, g.Members[:0]
+			for _, m := range e.Members {
+				g.Members = append(g.Members, ops.TableMember{Disk: m.Disk, Mark: marks[m.Mark], Leaving: m.Leaving})
+			}
+		}
+	}
 }
 
 // replicaFacts appends replica sh's facts, hosted on loop, its halt's age from halts.
@@ -139,17 +169,91 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	return dst
 }
 
-// CtlFacts copies a control-plane voter's facts into f: its replica and, while it leads, its cluster map.
+// CtlFacts copies a control-plane voter's facts into f: its replica, the committed ctl/ state it
+// applied and, while it leads, the leader's soft state.
 func CtlFacts(ctx *core.Context, h *meta.CtlHost, node, release uint32, f *ops.Facts) {
 	f.Node.ID, f.Node.Release, f.Node.BootUs, f.Node.RawUs = node, release, ctx.Now, ctx.Raw
 	f.Node.Roles = append(f.Node.Roles, "control-plane")
 	if h == nil {
 		return
 	}
-	if sh := h.Shard(); sh != nil {
-		f.Replicas = replicaFacts(ctx, sh, 0, nil, f.Replicas)
+	sh := h.Shard()
+	if sh == nil {
+		return
 	}
-	if c := h.Control(); c != nil {
-		f.Map = ops.Map{Epoch: c.Table().Epoch, Sessions: c.SessionTable().Version, Format: c.Format(), ReportsTo: node}
+	f.Replicas = replicaFacts(ctx, sh, 0, nil, f.Replicas)
+	lead := h.Control()
+	c := lead
+	if c == nil {
+		var err error
+		if c, err = meta.NewControl(sh.State(), 0); err != nil {
+			return
+		}
 	}
+	f.Map = ops.Map{Epoch: c.Table().Epoch, Sessions: c.SessionTable().Version, ShardMap: c.ShardMapVersion(), Format: c.Format()}
+	f.Ctl = committed(c)
+	if lead != nil {
+		f.Map.ReportsTo, f.Leader = node, soft(ctx.Now, lead)
+	}
+}
+
+// committed is c's committed state.
+func committed(c *meta.Control) *ops.Ctl {
+	k := &ops.Ctl{Format: c.Format(), MapV: c.ShardMapVersion()}
+	for _, p := range c.Pools() {
+		k.Pools = append(k.Pools, ops.Pool{Pool: uint32(p.ID), Replicas: uint32(p.Pool.Replicas), MinLive: uint32(p.Pool.MinLive), Data: uint32(p.Pool.Data),
+			Parity: uint32(p.Pool.Parity), FailureDomain: p.Pool.FailureDomain, DiskClass: p.Pool.DiskClass, PGCount: p.Pool.PGCount})
+	}
+	copyTable(&k.Table, c.Table())
+	for _, d := range c.Disks() {
+		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: d.Log, Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain})
+	}
+	st := c.SessionTable()
+	k.Sessions = ops.SessionTable{Version: st.Version, Acked: st.Acked, Next: st.Next}
+	for _, e := range st.Sessions {
+		k.Sessions.Sessions = append(k.Sessions.Sessions, ops.SessionEntry{ID: e.ID, Node: e.Node, Incarnation: e.Incarnation, Fenced: e.Fenced})
+	}
+	for _, g := range c.ShardMap().Groups {
+		og := ops.Group{Group: g.ID}
+		for _, v := range g.Voters {
+			og.Voters = append(og.Voters, ops.Voter{ID: v.ID, Node: v.Node, Disk: v.Disk})
+		}
+		k.Groups = append(k.Groups, og)
+	}
+	return k
+}
+
+// soft is leader c's soft state at now.
+func soft(now core.Tick, c *meta.Control) *ops.Leader {
+	l := &ops.Leader{}
+	if det := c.Detector(); det != nil {
+		for _, d := range c.Disks() {
+			heard, flaps, ok := det.Heard(d.ID)
+			if !ok {
+				continue
+			}
+			mark, since := det.Mark(d.ID)
+			ld := ops.LeaderDisk{Disk: d.ID, Mark: marks[mark], HeardAgeUs: now - min(heard, now), Flaps: uint32(flaps)}
+			if mark == chunkstore.MarkDown {
+				ld.DownAgeUs = now - min(since, now)
+			}
+			l.Disks = append(l.Disks, ld)
+		}
+	}
+	for _, p := range c.Table().Pools {
+		for i := range p.PGs {
+			if s := c.Lead(core.PGID{Pool: p.ID, Index: uint32(i)}); s != nil {
+				l.PGs = append(l.PGs, ops.LeadPG{Pool: uint32(p.ID), PG: uint32(i), Interval: s.Interval, Active: s.Active, Unfound: s.Unfound, Lacking: s.Lacking, Short: s.Short})
+			}
+		}
+	}
+	for _, p := range c.Pools() {
+		ps := ops.PoolState{Pool: uint32(p.ID)}
+		if fig, cond, ok := c.Capacity(p.ID); ok {
+			ps.Ready, ps.Full, ps.NearFull, ps.Stuck = true, cond.Full, cond.NearFull, slices.Clone(cond.Stuck)
+			ps.Capacity, ps.Held, ps.Available = fig.Capacity, fig.Held, fig.Available
+		}
+		l.Pools = append(l.Pools, ps)
+	}
+	return l
 }

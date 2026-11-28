@@ -334,8 +334,10 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 		t.Fatalf("the voters never agreed on one leader: %+v", fs)
 	}
 	for _, f := range fs {
-		if r := f.Replicas[0]; r.Leader != r.ID && (r.Group != ctlGroup || f.Map.ReportsTo != 0 || len(r.Followers) != 0 || r.Term == 0) {
+		if r := f.Replicas[0]; r.Leader != r.ID && (r.Group != ctlGroup || f.Map.ReportsTo != 0 || len(r.Followers) != 0 || r.Term == 0 || f.Ctl == nil || f.Leader != nil) {
 			t.Fatalf("a follower's answer: %+v", f)
+		} else if r.Leader == r.ID && (f.Ctl == nil || f.Leader == nil) {
+			t.Fatalf("the leader's answer lacks its cluster map: %+v", f)
 		}
 	}
 }

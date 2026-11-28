@@ -44,6 +44,14 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "short": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "unfound": {
             "minimum": 0,
             "type": "integer"

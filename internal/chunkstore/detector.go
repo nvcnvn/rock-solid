@@ -93,6 +93,14 @@ func (d *Detector) Mark(id uint32) (Mark, core.Tick) {
 	return MarkUp, 0
 }
 
+// Heard is when disk id was last heard from and its marks within its last FlapCount, false for a disk the detector does not watch.
+func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
+	if w := d.watch(id); w != nil {
+		return w.heard, len(w.marks), true
+	}
+	return 0, 0, false
+}
+
 // Changes counts the marks the detector has changed.
 func (d *Detector) Changes() uint64 { return d.changes }
 

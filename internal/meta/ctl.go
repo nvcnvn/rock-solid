@@ -176,6 +176,15 @@ func (c *Control) Pools() []PoolRecord { return c.pools }
 // ShardMap is the committed shard map.
 func (c *Control) ShardMap() *ShardMap { return &c.smap }
 
+// ShardMapVersion is the committed shard map's version.
+func (c *Control) ShardMapVersion() uint64 { return c.smapV }
+
+// Detector is the leader's failure detection, nil before its first step.
+func (c *Control) Detector() *chunkstore.Detector { return c.det }
+
+// Lead is what PG pg's primary last reported of it in a heartbeat, nil for none of the table's pg_count.
+func (c *Control) Lead(pg core.PGID) *chunkstore.LeadState { return c.watch.Lead(&c.table, pg) }
+
 // SetPool checks a pool's create or update against the pool rules and the committed pool, and
 // stages it for the next commit in place of any change of the pool staged before; an update keeps
 // each setting spec leaves out as the next commit gives it. disks are the cluster's, each at the

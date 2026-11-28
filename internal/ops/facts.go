@@ -27,6 +27,11 @@ type Facts struct {
 	Replicas []Replica `json:"replicas"`
 	Session  Session   `json:"session,omitzero"`
 	Mounts   []Mount   `json:"mounts"`
+	// Table is the newest placement table the node's disks hold.
+	Table Table `json:"table,omitzero"`
+	// Ctl is a control-plane voter's committed ctl/ state, and Leader the soft state it holds while it leads.
+	Ctl    *Ctl    `json:"ctl,omitempty"`
+	Leader *Leader `json:"leader,omitempty"`
 	// Unanswered are the loops that did not answer within the node's wait: their disks, members
 	// and replicas are missing from the answer, not absent from the node.
 	Unanswered []uint32 `json:"unanswered_loops"`
@@ -93,8 +98,10 @@ type Latency struct {
 }
 
 // Member is a PG member on one of the node's disks: its role (primary, member or leaving) and, as
-// primary, its state now and its writes in flight, ordered and not yet committed or dropped; the
-// newest interval whose decision its disk persisted and its table's last activated interval.
+// primary, its state now: peering, active or recovered (its interval reported recovered), the copies
+// its members lack, Short's bit p set for the member at place p of the interval's members while it
+// lacks any, and its writes in flight, ordered and not yet committed or dropped; the newest interval
+// whose decision its disk persisted and its table's last activated interval.
 type Member struct {
 	Disk      uint32 `json:"disk"`
 	Pool      uint32 `json:"pool"`
@@ -107,6 +114,152 @@ type Member struct {
 	InFlight  uint32 `json:"in_flight_writes"`
 	Decided   uint32 `json:"decided"`
 	Activated uint32 `json:"activated"`
+	State     string `json:"state" name:"no"`
+	Short     uint8  `json:"short"`
+}
+
+// Recovering reports a primary's recovery under way: it is active and its members still lack copies.
+func (m *Member) Recovering() bool { return m.Active && m.Lacking > 0 }
+
+// Table is a placement table with every member's mark: up, down or maintenance.
+type Table struct {
+	Epoch uint64      `json:"epoch"`
+	Pools []PoolTable `json:"pools"`
+}
+
+// IsZero reports a node that holds no table.
+func (t Table) IsZero() bool { return t.Epoch == 0 }
+
+// PoolTable is a pool's part of a table.
+type PoolTable struct {
+	Pool     uint32 `json:"pool"`
+	Replicas uint8  `json:"replicas"`
+	MinLive  uint8  `json:"min_live"`
+	PGs      []PG   `json:"pgs"`
+}
+
+// PG is a PG's entry: its members with the primary first, its interval, its last activated one and
+// whether its primary reported the interval recovered.
+type PG struct {
+	Interval  uint32        `json:"interval"`
+	Activated uint32        `json:"activated"`
+	Recovered bool          `json:"recovered"`
+	Members   []TableMember `json:"members"`
+}
+
+// TableMember is a member's disk, its mark and whether it is leaving.
+type TableMember struct {
+	Disk    uint32 `json:"disk"`
+	Mark    string `json:"mark" name:"no"`
+	Leaving bool   `json:"leaving"`
+}
+
+// Ctl is the control plane's committed state as a voter's replica holds it.
+type Ctl struct {
+	Format   uint32         `json:"format_level"`
+	Pools    []Pool         `json:"pools"`
+	Table    Table          `json:"table"`
+	Disks    []RecordedDisk `json:"disk_record"`
+	Sessions SessionTable   `json:"session_table"`
+	MapV     uint64         `json:"shard_map_version"`
+	Groups   []Group        `json:"shard_map"`
+}
+
+// Pool is a pool's settings.
+type Pool struct {
+	Pool          uint32 `json:"pool"`
+	Replicas      uint32 `json:"replicas"`
+	MinLive       uint32 `json:"min_live"`
+	Data          uint32 `json:"data"`
+	Parity        uint32 `json:"parity"`
+	FailureDomain string `json:"failure_domain" name:"no"`
+	DiskClass     string `json:"disk_class" name:"no"`
+	PGCount       uint32 `json:"pg_count"`
+}
+
+// RecordedDisk is a disk in the disk record: its node and device, up, gone, its class, its age
+// while down, and its drain.
+type RecordedDisk struct {
+	Disk      uint32    `json:"disk"`
+	Log       uint64    `json:"log,string" name:"no"`
+	Node      uint32    `json:"node"`
+	Device    uint64    `json:"device,string" name:"yes"`
+	Up        bool      `json:"up"`
+	Gone      bool      `json:"gone"`
+	Class     string    `json:"class" name:"no"`
+	DownAgeUs core.Tick `json:"down_age_us"`
+	Drain     bool      `json:"drain"`
+}
+
+// SessionTable is the committed session table; a session's Fenced is the version that fenced it, 0 while live.
+type SessionTable struct {
+	Version  uint64         `json:"version"`
+	Acked    uint64         `json:"acked"`
+	Next     uint64         `json:"next"`
+	Sessions []SessionEntry `json:"sessions"`
+}
+
+// SessionEntry is one session of the table.
+type SessionEntry struct {
+	ID          uint64 `json:"id"`
+	Node        uint32 `json:"node"`
+	Incarnation uint64 `json:"incarnation"`
+	Fenced      uint64 `json:"fenced"`
+}
+
+// Group is a metadata group's voters in the shard map.
+type Group struct {
+	Group  uint64  `json:"group"`
+	Voters []Voter `json:"voters"`
+}
+
+// Voter is a group's voter: its replica ID, node and disk.
+type Voter struct {
+	ID   uint64 `json:"id"`
+	Node uint32 `json:"node"`
+	Disk uint32 `json:"disk"`
+}
+
+// Leader is the control-plane leader's soft state: each disk's heartbeat age, mark and flaps, what
+// each primary's heartbeat last said of its PGs, and each pool's conditions and capacity.
+type Leader struct {
+	Disks []LeaderDisk `json:"disks"`
+	PGs   []LeadPG     `json:"pgs"`
+	Pools []PoolState  `json:"pools"`
+}
+
+// LeaderDisk is a disk as the leader's failure detection holds it: its mark, the age of its last
+// heartbeat and of its down mark, and its marks within flap_window.
+type LeaderDisk struct {
+	Disk       uint32    `json:"disk"`
+	Mark       string    `json:"mark" name:"no"`
+	HeardAgeUs core.Tick `json:"heard_age_us"`
+	DownAgeUs  core.Tick `json:"down_age_us"`
+	Flaps      uint32    `json:"flaps"`
+}
+
+// LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.
+type LeadPG struct {
+	Pool     uint32 `json:"pool"`
+	PG       uint32 `json:"pg"`
+	Interval uint32 `json:"interval"`
+	Active   bool   `json:"active"`
+	Unfound  uint32 `json:"unfound"`
+	Lacking  uint32 `json:"lacking"`
+	Short    uint8  `json:"short"`
+}
+
+// PoolState is a pool's conditions and capacity figures in blocks, Ready false before the leader
+// has a fill of every disk holding a member of it.
+type PoolState struct {
+	Pool      uint32   `json:"pool"`
+	Ready     bool     `json:"ready"`
+	Full      bool     `json:"full"`
+	NearFull  bool     `json:"near_full"`
+	Stuck     []uint32 `json:"stuck"`
+	Capacity  uint64   `json:"capacity_blocks"`
+	Held      uint64   `json:"held_blocks"`
+	Available uint64   `json:"available_blocks"`
 }
 
 // Replica is a metadata or control-plane replica's Raft state; a leader adds its followers' match indexes.
@@ -220,17 +373,21 @@ type Listed struct {
 	Kept  uint64 `json:"kept,string" name:"no"`
 }
 
-// Add appends p's parts that one loop answers: its disks, members and replicas.
+// Add appends p's parts that one loop answers: its disks, members and replicas, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	f.Disks = append(f.Disks, p.Disks...)
 	f.Members = append(f.Members, p.Members...)
 	f.Replicas = append(f.Replicas, p.Replicas...)
+	if p.Table.Epoch > f.Table.Epoch {
+		f.Table = p.Table
+	}
 }
 
 // Reset empties f for reuse, keeping its slices' arrays.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0]}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0],
+		Table: Table{Pools: f.Table.Pools[:0]}}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

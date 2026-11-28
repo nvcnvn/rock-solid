@@ -235,7 +235,7 @@ func (s *facts) facts() ([]byte, error) {
 	f := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: s.node}, Mounts: s.mounts, Unanswered: late}
 	if !slices.Contains(late, 0) {
 		p := &s.parts[0]
-		f.Node, f.Map, f.Session = p.Node, p.Map, p.Session
+		f.Node, f.Map, f.Session, f.Ctl, f.Leader = p.Node, p.Map, p.Session, p.Ctl, p.Leader
 	}
 	f.Node.Run, f.Node.UptimeUs, f.Node.Wall = s.run, s.now(), time.Now().UTC().Format(time.RFC3339Nano)
 	f.Node.Flags, f.Node.Hosts = s.flags, s.hosts

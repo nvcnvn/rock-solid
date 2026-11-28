@@ -27,6 +27,242 @@
       },
       "type": "object"
     },
+    "ctl": {
+      "properties": {
+        "disk_record": {
+          "items": {
+            "properties": {
+              "class": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "device": {
+                "pattern": "^[0-9]+$",
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "down_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "drain": {
+                "type": "boolean"
+              },
+              "gone": {
+                "type": "boolean"
+              },
+              "log": {
+                "pattern": "^[0-9]+$",
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "up": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "format_level": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pools": {
+          "items": {
+            "properties": {
+              "data": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "disk_class": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "failure_domain": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "min_live": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "parity": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pg_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "replicas": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "session_table": {
+          "properties": {
+            "acked": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sessions": {
+              "items": {
+                "properties": {
+                  "fenced": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "incarnation": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "node": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "version": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "shard_map": {
+          "items": {
+            "properties": {
+              "group": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "voters": {
+                "items": {
+                  "properties": {
+                    "disk": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "node": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "shard_map_version": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "table": {
+          "properties": {
+            "epoch": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pools": {
+              "items": {
+                "properties": {
+                  "min_live": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pgs": {
+                    "items": {
+                      "properties": {
+                        "activated": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "interval": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "members": {
+                          "items": {
+                            "properties": {
+                              "disk": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "leaving": {
+                                "type": "boolean"
+                              },
+                              "mark": {
+                                "type": "string",
+                                "x-rock-solid-name": false
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "recovered": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "pool": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "replicas": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "disks": {
       "items": {
         "properties": {
@@ -106,6 +342,114 @@
       },
       "type": "array"
     },
+    "leader": {
+      "properties": {
+        "disks": {
+          "items": {
+            "properties": {
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "down_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "flaps": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "heard_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "mark": {
+                "type": "string",
+                "x-rock-solid-name": false
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "pgs": {
+          "items": {
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "interval": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lacking": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pg": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "short": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unfound": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "pools": {
+          "items": {
+            "properties": {
+              "available_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "capacity_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "full": {
+                "type": "boolean"
+              },
+              "held_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "near_full": {
+                "type": "boolean"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "ready": {
+                "type": "boolean"
+              },
+              "stuck": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "members": {
       "items": {
         "properties": {
@@ -145,6 +489,14 @@
             "type": "integer"
           },
           "role": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "short": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
             "type": "string",
             "x-rock-solid-name": false
           },
@@ -333,6 +685,73 @@
         "renewal_age_us": {
           "minimum": 0,
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "table": {
+      "properties": {
+        "epoch": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pools": {
+          "items": {
+            "properties": {
+              "min_live": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pgs": {
+                "items": {
+                  "properties": {
+                    "activated": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "interval": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "members": {
+                      "items": {
+                        "properties": {
+                          "disk": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "leaving": {
+                            "type": "boolean"
+                          },
+                          "mark": {
+                            "type": "string",
+                            "x-rock-solid-name": false
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "recovered": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "replicas": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"
