@@ -8,6 +8,7 @@ import (
 
 	"go.etcd.io/raft/v3/raftpb"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
@@ -447,15 +448,85 @@ func TestALeaderPastItsLeaseAnswersAReportWithNoMembership(t *testing.T) {
 }
 
 // Voters renew their loops' leases with each other by themselves: a group of three leads under a
-// lease with a Control, and once its leader's host goes down the others elect one that does, after
-// the leader's grants lapse.
+// lease with a Control, and once its leader is cut off from both followers, at a point anywhere in
+// its renewal cycle, no two hosts read under a lease on any tick, and another takes over with a
+// Control within the failover budget of "Timing" in design.md: 3.2 to 4.3 s from a crash to a new
+// leader, and up to 2 s more for campaigns that collide.
 func TestThreeVotersLeaseEachOther(t *testing.T) {
-	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.renewing = true })
-	first := r.controlled()
-	r.down[first] = true
-	down := r.now
-	next := r.controlled()
-	if next == first || r.now-down < lease.DefaultConfig.Lease {
-		t.Fatalf("host %d took over from host %d %d µs after it went down, within its grants' lease", next, first, r.now-down)
+	const budget = core.Tick(4_300_000 + 2_000_000)
+	for _, delay := range []core.Tick{0, 200_000, 400_000, 600_000, 800_000} {
+		r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.renewing = true })
+		first := r.controlled()
+		r.run(delay)
+		cut := r.now
+		r.pass = func(w *hostWork) bool { return w.from != first && w.at != first }
+		next := -1
+		for next < 0 && r.now-cut <= budget {
+			r.run(raftshard.TickInterval)
+			var who []int
+			for i, h := range r.hs {
+				if h.Shard().Raft().LeaseRead(&core.Context{Now: r.now, Raw: r.now, Pool: r.pool}) {
+					who = append(who, i)
+				}
+			}
+			if len(who) > 1 {
+				t.Fatalf("cut %d µs into the cycle: hosts %v read under a lease at once, %d µs after the cut", delay, who, r.now-cut)
+			}
+			if len(who) == 1 && who[0] != first && r.hs[who[0]].Control() != nil {
+				next = who[0]
+			}
+		}
+		if next < 0 {
+			t.Fatalf("cut %d µs into the cycle: no host took over from host %d within %d µs", delay, first, budget)
+		}
 	}
+}
+
+// A voter's loop takes a lease ask, a peer's heartbeat and its lease timer with no allocation.
+func TestAVotersLeaseFramesAllocateNothing(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.renewing = true })
+	r.controlled()
+	msg := func(frame []byte) core.Msg {
+		m := core.Msg{Buf: core.NoBuf}
+		m.Len = uint16(copy(m.Body[:], frame))
+		return m
+	}
+	ask := msg(chunkstore.AppendLeaseRequest(nil, &chunkstore.LeaseRequest{ID: 1}))
+	beat := msg(chunkstore.AppendHeartbeat(nil, &chunkstore.Heartbeat{Run: r.hs[1].grantor.Run(), Raw: r.now}))
+	var out CtlHostOutput
+	var ctx core.Context
+	var ev core.Event
+	for _, c := range []struct {
+		name string
+		ev   core.Event
+	}{
+		{"an ask", core.Event{Kind: core.EvNetRecv, Peer: voterNode(2), Msg: ask}},
+		{"a heartbeat", core.Event{Kind: core.EvNetRecv, Peer: voterNode(2), Msg: beat}},
+		{"the lease timer", core.Event{Kind: core.EvTimer, Timer: chunkstore.LeaseTimer}},
+	} {
+		n := testing.AllocsPerRun(1000, func() {
+			r.now += 1000
+			ctx, ev = core.Context{Now: r.now, Raw: r.now, Pool: r.pool}, c.ev
+			out.Reset()
+			r.hs[0].OnEvent(&ctx, &ev, &out)
+		})
+		if n != 0 {
+			t.Errorf("%s: %.1f allocations", c.name, n)
+		}
+	}
+}
+
+// Resumed ends the leases a voter's loop holds, so its leader reads under none, and draws a new run
+// ID for its grants.
+func TestAResumedVoterEndsItsLeasesAndDrawsARunID(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.renewing = true })
+	l := r.controlled()
+	h := r.hs[l]
+	run := h.grantor.Run()
+	r.do(l, func(ctx *core.Context, out *CtlHostOutput) {
+		h.OnEvent(ctx, &core.Event{Kind: core.EvResumed}, out)
+		if h.Shard().Raft().LeaseRead(ctx) || h.grantor.Run() == run {
+			t.Fatalf("after Resumed the leader reads under a lease %v, its run ID %d was %d", h.Shard().Raft().LeaseRead(ctx), h.grantor.Run(), run)
+		}
+	})
 }
