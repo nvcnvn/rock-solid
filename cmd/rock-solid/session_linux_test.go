@@ -1,9 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"net/http"
 	"net/netip"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -393,37 +399,96 @@ func TestAClientNodeRenewsItsSessionOverTCP(t *testing.T) {
 	}
 }
 
-// liveSessions is the unfenced sessions of node in p's session table, none while p does not lead.
-func liveSessions(t *testing.T, p *ctl, node uint32) []uint64 {
-	return onCtl(t, p, func(_ *core.Context, c *meta.Control) []uint64 {
-		if c == nil {
-			return nil
-		}
-		var ids []uint64
-		for _, e := range c.SessionTable().Sessions {
-			if e.Node == node && e.Fenced == 0 {
-				ids = append(ids, e.ID)
-			}
-		}
-		return ids
-	})
+// startVoters starts a control-plane group of n voters, nodes 1 to n, each a `rock-solid ctl`
+// process formatting a disk file of its own, and returns the processes, their admin addresses and
+// their addresses.
+func startVoters(t *testing.T, n int) ([]*exec.Cmd, []string, []voter) {
+	dir := testDir(t)
+	base := freeBase(t, 2*n)
+	var vs []voter
+	var list []string
+	for i := range n {
+		vs = append(vs, voter{uint32(i + 1), local(base + i)})
+		list = append(list, fmt.Sprintf("%d=%s", i+1, local(base+i)))
+	}
+	var cmds []*exec.Cmd
+	var admins []string
+	for i, v := range vs {
+		disk := filepath.Join(dir, fmt.Sprintf("ctl-voter-%d", v.Node))
+		t.Cleanup(func() { _ = os.Remove(disk) })
+		admin := local(base + n + i).String()
+		cmds = append(cmds, startCtl(t, fmt.Sprintf("-node %d -voters %s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format",
+			v.Node, strings.Join(list, ","), ctlGroup, disk, 512<<20, 64<<20, admin), &bytes.Buffer{}))
+		admins = append(admins, admin)
+	}
+	return cmds, admins, vs
 }
 
-// threeVotersAndASession runs a control plane of three voters and a node holding a session, and
-// returns them once the leader's Control holds the session: the voters, what stops each, the one
-// leading and the session.
-func threeVotersAndASession(t *testing.T) ([]*ctl, []func(), int, uint64) {
-	cs, stops, vs := runVoters(t, 3)
-	lead := leading(t, cs, -1, 60*time.Second)
+// leaderFacts is the facts the voter at admin address addr answers while it leads under its lease.
+func leaderFacts(addr string) (ops.Facts, bool) {
+	rp, err := http.Get("http://" + addr + "/facts")
+	if err != nil {
+		return ops.Facts{}, false
+	}
+	defer func() { _ = rp.Body.Close() }()
+	b, err := io.ReadAll(rp.Body)
+	if err != nil || rp.StatusCode != http.StatusOK {
+		return ops.Facts{}, false
+	}
+	f, err := ops.DecodeFacts(b)
+	if err != nil || len(f.Replicas) != 1 || f.Replicas[0].Leader != f.Replicas[0].ID || !f.Replicas[0].Lease || f.Ctl == nil {
+		return ops.Facts{}, false
+	}
+	return f, true
+}
+
+// leadingAt is the index of the admin address in admins, skip aside, whose voter leads under its
+// lease, waiting up to d for one, or -1.
+func leadingAt(admins []string, skip int, d time.Duration) int {
+	at := -1
+	within(d, func() bool {
+		for i, a := range admins {
+			if _, ok := leaderFacts(a); ok && i != skip {
+				at = i
+				return true
+			}
+		}
+		return false
+	})
+	return at
+}
+
+// liveSessions is the unfenced sessions of node in the committed session table of the voter at
+// admin address addr, none while it does not lead under its lease.
+func liveSessions(addr string, node uint32) []uint64 {
+	f, ok := leaderFacts(addr)
+	if !ok {
+		return nil
+	}
+	var ids []uint64
+	for _, e := range f.Ctl.Sessions.Sessions {
+		if e.Node == node && e.Fenced == 0 {
+			ids = append(ids, e.ID)
+		}
+	}
+	return ids
+}
+
+// threeVotersAndASession starts a control plane of three `rock-solid ctl` processes and runs a
+// node holding a session, and returns them once the leader's committed table holds the session:
+// the processes, their admin addresses, the one leading and the session.
+func threeVotersAndASession(t *testing.T) ([]*exec.Cmd, []string, int, uint64) {
+	cmds, admins, vs := startVoters(t, 3)
+	lead := leadingAt(admins, -1, 60*time.Second)
 	if lead < 0 {
 		t.Fatal("three voters elected no leader under its lease")
 	}
 	runNode(t, nodeConfig{Node: 4, Ctls: vs, Group: ctlGroup, Listen: local(freeBase(t, 1)), Client: true, Session: true})
 	var ids []uint64
-	if !within(30*time.Second, func() bool { ids = liveSessions(t, cs[lead], 4); return len(ids) != 0 }) || len(ids) != 1 {
+	if !within(30*time.Second, func() bool { ids = liveSessions(admins[lead], 4); return len(ids) != 0 }) || len(ids) != 1 {
 		t.Fatalf("the leader holds sessions %v of the node", ids)
 	}
-	return cs, stops, lead, ids[0]
+	return cmds, admins, lead, ids[0]
 }
 
 // Three voters elect a leader that holds its lease, so its Control serves the tables and a node's
@@ -432,29 +497,22 @@ func TestThreeVotersServeASession(t *testing.T) {
 	threeVotersAndASession(t)
 }
 
-// Once the leading voter is killed, another leads with a Control within a failover's budget, and
-// the node's session, renewed with it, is still live past dead_wait.
+// Once the leading voter's process is killed, another leads under its lease within a failover's
+// budget, and the node's session, renewed with it, is still live past dead_wait.
 func TestThreeVotersSurviveALeaderKill(t *testing.T) {
-	cs, stops, lead, id := threeVotersAndASession(t)
-	stops[lead]()
+	cmds, admins, lead, id := threeVotersAndASession(t)
+	if err := cmds[lead].Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
 	killed := time.Now()
-	next := leading(t, cs, lead, 2*ops.Failover)
+	_ = cmds[lead].Wait()
+	next := leadingAt(admins, lead, 2*ops.Failover)
 	if took := time.Since(killed); next < 0 || took > ops.Failover {
-		t.Fatalf("voter %d took over %v after the leader's kill, past a failover's %v", next, took, ops.Failover)
+		t.Fatalf("voter %d took over %v after the leader's kill, past a failover's %v", next+1, took, ops.Failover)
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
-	if ids := liveSessions(t, cs[next], 4); len(ids) != 1 || ids[0] != id {
-		var held []string
-		for i, p := range cs {
-			if i != lead {
-				held = append(held, onCtl(t, p, func(_ *core.Context, c *meta.Control) string {
-					if c == nil {
-						return fmt.Sprintf("voter %d: no Control", i+1)
-					}
-					return fmt.Sprintf("voter %d: %+v", i+1, c.SessionTable().Sessions)
-				}))
-			}
-		}
-		t.Fatalf("live sessions %v past dead_wait after the failover, the node's was %d: %v", ids, id, held)
+	if ids := liveSessions(admins[next], 4); len(ids) != 1 || ids[0] != id {
+		f, _ := leaderFacts(admins[next])
+		t.Fatalf("live sessions %v past dead_wait after the failover, the node's was %d; the leader answers %+v", ids, id, f.Ctl)
 	}
 }

@@ -168,21 +168,6 @@ func runVoters(t *testing.T, n int) ([]*ctl, []func(), []voter) {
 	return cs, stops, vs
 }
 
-// leading is the index of the voter in cs whose Control runs, waiting up to d for one, or -1.
-func leading(t *testing.T, cs []*ctl, skip int, d time.Duration) int {
-	at := -1
-	within(d, func() bool {
-		for i, p := range cs {
-			if i != skip && onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil }) {
-				at = i
-				return true
-			}
-		}
-		return false
-	})
-	return at
-}
-
 // onCtl runs f on the voter's loop with its Control, nil while it does not lead.
 func onCtl[T any](t *testing.T, p *ctl, f func(ctx *core.Context, c *meta.Control) T) T {
 	t.Helper()
