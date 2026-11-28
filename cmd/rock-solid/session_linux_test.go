@@ -444,6 +444,17 @@ func TestThreeVotersSurviveALeaderKill(t *testing.T) {
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
 	if ids := liveSessions(t, cs[next], 4); len(ids) != 1 || ids[0] != id {
-		t.Fatalf("live sessions %v past dead_wait after the failover, the node's was %d", ids, id)
+		var held []string
+		for i, p := range cs {
+			if i != lead {
+				held = append(held, onCtl(t, p, func(_ *core.Context, c *meta.Control) string {
+					if c == nil {
+						return fmt.Sprintf("voter %d: no Control", i+1)
+					}
+					return fmt.Sprintf("voter %d: %+v", i+1, c.SessionTable().Sessions)
+				}))
+			}
+		}
+		t.Fatalf("live sessions %v past dead_wait after the failover, the node's was %d: %v", ids, id, held)
 	}
 }
