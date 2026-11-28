@@ -109,10 +109,22 @@
     "members": {
       "items": {
         "properties": {
+          "activated": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "active": {
             "type": "boolean"
           },
+          "decided": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "disk": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held_writes": {
             "minimum": 0,
             "type": "integer"
           },

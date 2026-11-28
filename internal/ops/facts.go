@@ -9,10 +9,12 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// FactsV1 is the schema every v1 answer of GET /facts names; PGFactsV1 that of /facts/pg/<pool>.<pg>.
+// FactsV1 is the schema every v1 answer of GET /facts names; PGFactsV1 that of /facts/pg/<pool>.<pg>;
+// InspectV1 that of what `rock-solid inspect` prints.
 const (
 	FactsV1   = "rock-solid.io/facts/v1"
 	PGFactsV1 = "rock-solid.io/facts-pg/v1"
+	InspectV1 = "rock-solid.io/inspect/v1"
 )
 
 // Facts is what a node reports of itself; within v1 fields are only added, and a string's name tag drives redaction.
@@ -90,16 +92,21 @@ type Latency struct {
 	Us   core.Tick `json:"us"`
 }
 
-// Member is a PG member on one of the node's disks: its role (primary, member or leaving) and, as primary, its state now.
+// Member is a PG member on one of the node's disks: its role (primary, member or leaving) and, as
+// primary, its state now; the writes its disk holds for a decision to settle, the newest interval
+// whose decision its disk persisted and its table's last activated interval.
 type Member struct {
-	Disk     uint32 `json:"disk"`
-	Pool     uint32 `json:"pool"`
-	PG       uint32 `json:"pg"`
-	Interval uint32 `json:"interval"`
-	Role     string `json:"role" name:"no"`
-	Active   bool   `json:"active"`
-	Unfound  uint32 `json:"unfound"`
-	Lacking  uint32 `json:"lacking"`
+	Disk      uint32 `json:"disk"`
+	Pool      uint32 `json:"pool"`
+	PG        uint32 `json:"pg"`
+	Interval  uint32 `json:"interval"`
+	Role      string `json:"role" name:"no"`
+	Active    bool   `json:"active"`
+	Unfound   uint32 `json:"unfound"`
+	Lacking   uint32 `json:"lacking"`
+	Held      uint32 `json:"held_writes"`
+	Decided   uint32 `json:"decided"`
+	Activated uint32 `json:"activated"`
 }
 
 // Replica is a metadata or control-plane replica's Raft state; a leader adds its followers' match indexes.
@@ -154,6 +161,27 @@ type Chunk struct {
 	Volume uint32 `json:"volume"`
 	Inode  uint64 `json:"inode,string" name:"no"`
 	Index  uint32 `json:"index"`
+}
+
+// Inspect is one disk read with its daemon stopped, at Wall: whether its last stop cut no write
+// short, the disk's part of its node's facts, and each chunk its PGs' missing lists name. Its
+// members carry what the disk holds, numbered under the largest PG count it persisted a decision
+// under, and its replicas only the group and replica ID its manifest names.
+type Inspect struct {
+	Schema string   `json:"schema" name:"no"`
+	Path   string   `json:"path" name:"yes"`
+	Wall   string   `json:"wall" name:"no"`
+	Clean  bool     `json:"clean_stop"`
+	Facts  Facts    `json:"facts"`
+	Listed []Listed `json:"listed"`
+}
+
+// Listed is a chunk the missing list of a PG names, with the version the list kept.
+type Listed struct {
+	Pool  uint32 `json:"pool"`
+	PG    uint32 `json:"pg"`
+	Chunk Chunk  `json:"chunk"`
+	Kept  uint64 `json:"kept,string" name:"no"`
 }
 
 // Add appends p's parts that one loop answers: its disks, members and replicas.

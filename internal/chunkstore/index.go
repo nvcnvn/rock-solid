@@ -466,6 +466,21 @@ func (x *Index) Decided(pool core.PoolID, pg, pgs uint32) uint32 {
 	}
 }
 
+// DecidedPGCount is the largest PG count of the pool's whose PGs the disk persisted a decision of, 0 for none.
+func (x *Index) DecidedPGCount(pool core.PoolID) uint32 {
+	x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(DecisionPool)), uint32(pool))
+	var n uint32
+	x.tree.Iter(&x.it)
+	for ok := x.it.SeekGE(x.lo); ok; ok = x.it.Next() {
+		k := x.it.Key()
+		if len(k) != decisionSize || !bytes.HasPrefix(k, x.lo) {
+			break
+		}
+		n = max(n, 1<<k[8])
+	}
+	return n
+}
+
 // EndReplay forgets the missing-list entries no decision marker followed and the resend entries
 // no recovered entry did: a crash cut short the list or the recovery write they belong to.
 func (x *Index) EndReplay() { x.unmarked, x.copies = x.unmarked[:0], x.copies[:0] }

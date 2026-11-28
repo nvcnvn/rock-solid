@@ -385,6 +385,9 @@ type Store struct {
 	freeFetch []int32
 	flushes   []flushWait
 
+	// erased is the record headers recovery erased past the durable end.
+	erased int
+
 	checkpointing bool
 	piece         disklog.Ticket
 	inPiece       bool
@@ -481,6 +484,10 @@ func (s *Store) Serving() bool { return s.phase == serving }
 
 // Err is why the store stopped serving for good, or nil.
 func (s *Store) Err() error { return s.err }
+
+// Erased is how many record headers past the durable end the store's recovery erased: none when
+// the last stop cut no write short.
+func (s *Store) Erased() int { return s.erased }
 
 // Index is the store's chunk index: nil until recovery loads the manifest, partial until Serving.
 func (s *Store) Index() *Index { return s.ix }
@@ -1348,6 +1355,54 @@ func (s *Store) Unsettled(dst []core.ChunkID) []core.ChunkID {
 	return dst
 }
 
+// Held counts the gated writes and punches ordered of the chunks of PG pg of the pool's pgs PGs
+// and neither mapped nor dropped: a primary's waiting for peering's decision, and those replay held
+// past the PG's newest decision, which the next one settles.
+func (s *Store) Held(pg, pgs uint32) uint32 {
+	var n uint32
+	for i := range s.chunks {
+		cs := &s.chunks[i]
+		if !cs.live || core.PGIndexOf(cs.id.Hash(), pgs) != pg {
+			continue
+		}
+		for _, oi := range cs.pending {
+			if o := &s.ops[oi]; o.req.Gated && !o.dropped {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// DiskPG is what the disk holds of one PG of the store's pool: the newest interval whose decision
+// it persisted, the writes it holds (Held) and the chunks its missing lists name, each with the
+// version its list kept.
+type DiskPG struct {
+	PG, PGs, Decided, Held uint32
+	Listed                 []ChunkPeer
+}
+
+// DiskPGs is what the disk holds of each PG of the store's pool, numbered under the largest PG
+// count it persisted a decision under, for the PGs it persisted a decision for or holds a chunk of;
+// it reads the whole index, so it is for an offline inspect, not a serving store.
+func (s *Store) DiskPGs() []DiskPG {
+	var pgs []DiskPG
+	n := s.ix.DecidedPGCount(s.cfg.Pool)
+	for pg := range n {
+		d := DiskPG{PG: pg, PGs: n, Decided: s.ix.Decided(s.cfg.Pool, pg, n), Held: s.Held(pg, n)}
+		chunks := s.ix.PGChunks(nil, s.cfg.Pool, pg, n)
+		for _, c := range chunks {
+			if c.Listed {
+				d.Listed = append(d.Listed, c)
+			}
+		}
+		if d.Decided != 0 || d.Held != 0 || len(chunks) > 0 {
+			pgs = append(pgs, d)
+		}
+	}
+	return pgs
+}
+
 // Persist logs the missing list the peering of interval decided for PG pg of the pool's pgs PGs,
 // each chunk's kept version, with the image flag on the entries image holds, and after it the PG's decision marker, and answers id once all are
 // durable, as the index takes them together: replay after a crash takes a list only with its
@@ -2055,6 +2110,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			}
 		}
 	case disklog.Recovered:
+		s.erased = s.rec.Erased()
 		log, err := s.rec.Log(ctx)
 		if err != nil {
 			s.recoveryFailed(ctx, err)
