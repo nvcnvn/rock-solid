@@ -273,6 +273,15 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		}) {
 			t.Fatalf("the node never led the pool's PGs: %+v", f)
 		}
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		col := collector{cluster: "test", nodes: c.facts.ln.Addr().String() + "," + p.facts.ln.Addr().String(), kubectl: "/nonexistent", timeout: 3 * time.Second}
+		var st *ops.Status
+		if !within(30*time.Second, func() bool {
+			st = col.collect()
+			return st.State == ops.Healthy && st.Map.From == "leader" && len(st.PGs) == 4 && len(st.Nodes) == 2
+		}) {
+			t.Fatalf("the collector reads the running cluster as %s:\n%s", st.Name, st.Text())
+		}
 		stop()
 		time.Sleep(2 * time.Second)
 		g := getFacts(t, &p.facts)
@@ -336,8 +345,8 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 	for _, f := range fs {
 		if r := f.Replicas[0]; r.Leader != r.ID && (r.Group != ctlGroup || f.Map.ReportsTo != 0 || len(r.Followers) != 0 || r.Term == 0 || f.Ctl == nil || f.Leader != nil) {
 			t.Fatalf("a follower's answer: %+v", f)
-		} else if r.Leader == r.ID && (f.Ctl == nil || f.Leader == nil) {
-			t.Fatalf("the leader's answer lacks its cluster map: %+v", f)
+		} else if r.Leader == r.ID && (f.Ctl == nil || f.Leader != nil && !r.Lease) {
+			t.Fatalf("the leader's answer lacks its cluster map, or holds soft state without its lease: %+v", f)
 		}
 	}
 }

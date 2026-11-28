@@ -1,0 +1,449 @@
+{
+  "$id": "rock-solid.io/status/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "action": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "at": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "cluster": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "cluster_map": {
+      "properties": {
+        "applied": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "node": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "table_epoch": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "coming_up": {
+      "items": {
+        "properties": {
+          "explain": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "state": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "disks": {
+      "items": {
+        "properties": {
+          "disk": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "down_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "drain": {
+            "type": "boolean"
+          },
+          "flaps": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "heard_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mark": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "groups": {
+      "items": {
+        "properties": {
+          "control_plane": {
+            "type": "boolean"
+          },
+          "group": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "halted": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "health": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "leader": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "up": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "voters": {
+            "items": {
+              "properties": {
+                "disk": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "node": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "mounts": {
+      "items": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "pod": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "session": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "volume": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "nodes": {
+      "items": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "admin_port": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "kubernetes": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "loop_port": {
+            "type": "boolean"
+          },
+          "mark": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "name": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "release": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "roles": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": false
+            },
+            "type": "array"
+          },
+          "unanswered_loops": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "now": {
+      "items": {
+        "properties": {
+          "explain": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "state": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "pgs": {
+      "items": {
+        "properties": {
+          "clean": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "from": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "health": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interval": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "known": {
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "properties": {
+                "disk": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "leaving": {
+                  "type": "boolean"
+                },
+                "mark": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "node": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "short": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "min_live": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recovering": {
+            "type": "boolean"
+          },
+          "replicas": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "unfound": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "up": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "pools": {
+      "items": {
+        "properties": {
+          "available_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "capacity_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "full": {
+            "type": "boolean"
+          },
+          "held_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "near_full": {
+            "type": "boolean"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "stuck": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "sessions": {
+      "items": {
+        "properties": {
+          "fenced": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "incarnation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "state": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "state_name": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "summary": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "violations": {
+      "items": {
+        "properties": {
+          "check": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}

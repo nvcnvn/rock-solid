@@ -170,8 +170,12 @@ func main() {
 		os.Exit(runInspect(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "volume":
 		os.Exit(runVolume(os.Args[1:], os.Stdout, os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "status":
+		os.Exit(runStatus(os.Args[2:], os.Stdout, os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "explain":
+		os.Exit(runExplain(os.Args[2:], os.Stdout, os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain [flags]")
 		os.Exit(2)
 	}
 	if err != nil {

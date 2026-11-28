@@ -1,0 +1,29 @@
+homelab · 2026-11-28 14:06:30 UTC · read 2 of 4 nodes
+releases  node-1 7, node-2 (can't reach), node-3 (can't reach), node-10 7
+AT RISK
+One more failure can lose acknowledged writes. 1 PG with one clean copy of some chunk. Next: rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns.
+→ next: rock-solid explain pg 1.1
+now
+  ■ 1 PG with one clean copy of some chunk
+      → rock-solid explain pg 1.1
+  ■ 5 PGs with fewer clean copies than they should have
+      → rock-solid explain pg 1.0
+  ■ metadata group 2: short a voter: 2 of 3 up
+      → rock-solid explain group 2
+  ■ node-3 is down in the cluster map
+      → rock-solid explain node node-3
+  ■ web/web-0's mount of volume web/shared on node-1 is cut off
+      → rock-solid explain mount web/web-0
+  ■ can't reach node-2, which the cluster map marks up
+      → rock-solid explain node node-2
+coming up
+  ■ rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
+      → rock-solid explain disk 3
+nodes     2 up, node-3 down (cluster map); can't reach node-2, node-3
+pgs       6: 0 with all copies, 5 short, 1 at risk, 0 unavailable, 0 unknown; 1 recovering
+groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
+mounts    1: 0 working, 1 cut off, 0 on nodes this collector can't reach
+map       the leading voter node-10's, applied index 119, table 7
+
+homelab · 2026-11-28 14:06:30 UTC
+cut off      node-1     web/web-0's mount of volume web/shared

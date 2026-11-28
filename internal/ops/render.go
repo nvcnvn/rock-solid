@@ -1,0 +1,299 @@
+package ops
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (n *NodeStatus) name() string {
+	if n.Node == 0 {
+		return n.Addr
+	}
+	return NodeName(n.Node)
+}
+
+// reach is why an unread node was not read, kept apart from the cluster map's mark.
+func (n *NodeStatus) reach() string {
+	port := func(ok bool) string { return map[bool]string{true: "open", false: "closed"}[ok] }
+	return fmt.Sprintf("can't reach (Kubernetes: %s; loop port %s, admin port %s)", n.Kube, port(n.LoopPort), port(n.AdminPort))
+}
+
+// Text is st as `rock-solid status` prints it.
+func (st *Status) Text() string {
+	var b strings.Builder
+	read := 0
+	var rel []string
+	for _, n := range st.Nodes {
+		if n.Read {
+			read++
+			rel = append(rel, fmt.Sprintf("%s %d", n.name(), n.Release))
+		} else {
+			rel = append(rel, n.name()+" (can't reach)")
+		}
+	}
+	b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes\n", st.Cluster, st.At, read, len(st.Nodes)))
+	b.WriteString(fmt.Sprintf("releases  %s\n", strings.Join(rel, ", ")))
+	b.WriteString(fmt.Sprintf("%s\n%s\n", strings.ToUpper(st.Name), st.Summary))
+	if st.Action != "" {
+		b.WriteString(fmt.Sprintf("→ next: %s\n", st.Action))
+	}
+	items := func(title string, its []Item) {
+		b.WriteString(title + "\n")
+		if len(its) == 0 {
+			b.WriteString("  nothing\n")
+		}
+		for _, it := range its {
+			b.WriteString(fmt.Sprintf("  ■ %s\n", it.Text))
+			if it.Explain != "" {
+				b.WriteString(fmt.Sprintf("      → %s\n", it.Explain))
+			}
+		}
+	}
+	items("now", st.Now)
+	items("coming up", st.Coming)
+	if len(st.Violations) > 0 {
+		b.WriteString("violations\n")
+		for _, v := range st.Violations {
+			b.WriteString(fmt.Sprintf("  ■ %s: %s\n", v.Check, v.Text))
+		}
+	}
+	var marks, unread []string
+	up := 0
+	for _, n := range st.Nodes {
+		switch {
+		case n.Mark == "up":
+			up++
+		case n.Mark != "":
+			marks = append(marks, n.name()+" "+n.Mark)
+		}
+		if !n.Read {
+			unread = append(unread, n.name())
+		}
+	}
+	line := fmt.Sprintf("%d up", up)
+	if len(marks) > 0 {
+		line += ", " + strings.Join(marks, ", ") + " (cluster map)"
+	}
+	if len(unread) > 0 {
+		line += "; can't reach " + strings.Join(unread, ", ")
+	}
+	b.WriteString(fmt.Sprintf("nodes     %s\n", line))
+	var full, short, risk, gone, unknown, recovering int
+	for _, p := range st.PGs {
+		switch {
+		case p.Health == Unavailable:
+			gone++
+		case !p.Known:
+			unknown++
+		case p.Health == AtRisk:
+			risk++
+		case p.Health == Degraded:
+			short++
+		default:
+			full++
+		}
+		if p.Recovering {
+			recovering++
+		}
+	}
+	b.WriteString(fmt.Sprintf("pgs       %d: %d with all copies, %d short, %d at risk, %d unavailable, %d unknown; %d recovering\n",
+		len(st.PGs), full, short, risk, gone, unknown, recovering))
+	var healthy, halted, other int
+	ctl := ""
+	for _, g := range st.Groups {
+		switch {
+		case g.Control:
+			ctl = g.Text
+		case g.Health == Healthy:
+			healthy++
+		case g.Halted > 0:
+			halted++
+		default:
+			other++
+		}
+	}
+	b.WriteString(fmt.Sprintf("groups    %d: %d healthy, %d short or without a majority, %d halted; control plane: %s\n", len(st.Groups)-1, healthy, other, halted, ctl))
+	var working, cut, unreached int
+	for _, m := range st.Mounts {
+		switch m.State {
+		case "working":
+			working++
+		case "cut off":
+			cut++
+		default:
+			unreached++
+		}
+	}
+	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d on nodes this collector can't reach\n", len(st.Mounts), working, cut, unreached))
+	b.WriteString(fmt.Sprintf("map       %s\n", st.Map.text()))
+	return b.String()
+}
+
+func (m MapSource) text() string {
+	switch m.From {
+	case "leader":
+		return fmt.Sprintf("the leading voter %s's, applied index %d, table %d", NodeName(m.Node), m.Applied, m.Epoch)
+	case "voter":
+		return fmt.Sprintf("%s's view, no leader: the highest applied index read, %d, table %d", NodeName(m.Node), m.Applied, m.Epoch)
+	case "table":
+		return fmt.Sprintf("%s's table %d, the newest read: no sessions or groups", NodeName(m.Node), m.Epoch)
+	}
+	return "none read"
+}
+
+// MountsText is st's mounts as `rock-solid status mounts` prints them.
+func (st *Status) MountsText() string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("%s · %s\n", st.Cluster, st.At))
+	if len(st.Mounts) == 0 {
+		b.WriteString("no mounts\n")
+	}
+	for _, m := range st.Mounts {
+		b.WriteString(fmt.Sprintf("%-12s %-10s %s\n", m.State, NodeName(m.Node), mountName(m)))
+	}
+	return b.String()
+}
+
+// ErrExplain is an explain of a kind or a name the status does not hold.
+var ErrExplain = errors.New("ops: nothing to explain")
+
+// Explain is `rock-solid explain <kind> <name>` of st: kind pg, mount, node, disk, group or volume.
+func (st *Status) Explain(kind, name string) (string, error) {
+	var b strings.Builder
+	at, _ := time.Parse("2006-01-02 15:04:05 UTC", st.At)
+	ago := func(us int64) string { return Stamp(at.Add(-time.Duration(us) * time.Microsecond)) }
+	switch kind {
+	case "pg":
+		pool, pg, ok := strings.Cut(name, ".")
+		i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return strconv.Itoa(int(p.Pool)) == pool && strconv.Itoa(int(p.PG)) == pg })
+		if !ok || i < 0 {
+			return "", fmt.Errorf("%w: no PG %s in the cluster map", ErrExplain, name)
+		}
+		p := st.PGs[i]
+		copies := fmt.Sprintf("%d of %d clean copies", p.Clean, p.Replicas)
+		if !p.Known {
+			copies = "copies unknown"
+		}
+		b.WriteString(fmt.Sprintf("PG %s  %s, %s\n", name, copies, StateName(p.Health)))
+		from := map[string]string{"primary": "its primary's report", "leader": "what its primary's last heartbeat told the leader", "": "neither its primary nor the leader was read"}[p.From]
+		b.WriteString(fmt.Sprintf("from     %s\n", from))
+		state := p.State
+		if p.Recovering {
+			state += ", recovery under way"
+		}
+		if p.Unfound > 0 {
+			state += fmt.Sprintf(", %d unfound chunks", p.Unfound)
+		}
+		b.WriteString(fmt.Sprintf("state    %s; min_live %d, %d members up\n", state, p.MinLive, p.Up))
+		b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", "copy", "mark", "data"))
+		for k, m := range p.Members {
+			role, data := "copy", "clean"
+			switch {
+			case k == 0:
+				role = "primary"
+			case m.Leaving:
+				role = "leaving"
+			}
+			switch {
+			case !p.Known:
+				data = "unknown"
+			case m.Short:
+				data = "lacks copies"
+			case m.Mark != "up":
+				data = "-"
+			}
+			b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data))
+		}
+		b.WriteString(fmt.Sprintf("raw      interval %d\n", p.Interval))
+	case "node":
+		id := strings.TrimPrefix(name, "node-")
+		i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return strconv.Itoa(int(n.Node)) == id || n.Addr == name })
+		if i < 0 {
+			return "", fmt.Errorf("%w: no node %s", ErrExplain, name)
+		}
+		n := st.Nodes[i]
+		b.WriteString(fmt.Sprintf("%s  %s\n", n.name(), cmp.Or(n.Mark, "no mark in the cluster map")))
+		if n.Read {
+			b.WriteString(fmt.Sprintf("report   read from %s, release %d, roles %s\n", n.Addr, n.Release, strings.Join(n.Roles, ", ")))
+		} else {
+			b.WriteString(fmt.Sprintf("report   %s\n", n.reach()))
+		}
+		if n.Error != "" {
+			b.WriteString(fmt.Sprintf("error    %s\n", n.Error))
+		}
+		if len(n.Unanswered) > 0 {
+			b.WriteString(fmt.Sprintf("loops    %v did not answer in time: their parts are unanswered, not absent\n", n.Unanswered))
+		}
+		for _, d := range st.Disks {
+			if d.Node == n.Node {
+				b.WriteString(fmt.Sprintf("%s\n", strings.TrimSpace(fmt.Sprintf("disk %-4d %s %s", d.Disk, d.Mark, d.Path))))
+			}
+		}
+	case "disk":
+		i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return strconv.Itoa(int(d.Disk)) == name })
+		if i < 0 {
+			return "", fmt.Errorf("%w: no disk %s in the disk record", ErrExplain, name)
+		}
+		d := st.Disks[i]
+		b.WriteString(fmt.Sprintf("%s\n", strings.TrimSpace(fmt.Sprintf("disk %d  %s, on %s %s", d.Disk, d.Mark, NodeName(d.Node), d.Path))))
+		if d.Mark == "down" {
+			b.WriteString(fmt.Sprintf("down     since %s\n", ago(int64(d.DownAgeUs))))
+		}
+		if d.HeardAgeUs != 0 || d.Mark == "up" {
+			b.WriteString(fmt.Sprintf("heard    %s, %d marks within flap_window\n", ago(int64(d.HeardAgeUs)), d.Flaps))
+		}
+		if d.Drain {
+			b.WriteString("drain    under way\n")
+		}
+		var pgs []string
+		for _, p := range st.PGs {
+			if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk }) {
+				pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
+			}
+		}
+		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(strings.Join(pgs, " "), "none")))
+	case "group":
+		i := slices.IndexFunc(st.Groups, func(g GroupStatus) bool {
+			return g.Control && name == "control-plane" || !g.Control && strconv.FormatUint(g.Group, 10) == name
+		})
+		if i < 0 {
+			return "", fmt.Errorf("%w: no group %s", ErrExplain, name)
+		}
+		g := st.Groups[i]
+		title := "metadata group " + name
+		if g.Control {
+			title = "control-plane group"
+		}
+		b.WriteString(fmt.Sprintf("%s  %s, %s\n", title, g.Text, StateName(g.Health)))
+		for _, v := range g.Voters {
+			b.WriteString(fmt.Sprintf("voter    %s replica %d", NodeName(v.Node), v.ID))
+			if v.Disk != 0 {
+				b.WriteString(fmt.Sprintf(" on disk %d", v.Disk))
+			}
+			if v.ID != 0 && v.ID == g.Leader {
+				b.WriteString(", leader")
+			}
+			b.WriteString("\n")
+		}
+	case "mount", "volume":
+		found := false
+		for _, m := range st.Mounts {
+			if kind == "mount" && (m.Pod == name || strconv.Itoa(int(m.Volume)) == name) || kind == "volume" && (m.Name == name || strconv.Itoa(int(m.Volume)) == name) {
+				found = true
+				b.WriteString(fmt.Sprintf("%s on %s  %s\n", mountName(m), NodeName(m.Node), m.State))
+				b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("%w: no %s %s", ErrExplain, kind, name)
+		}
+	default:
+		return "", fmt.Errorf("%w: explain pg|mount|node|disk|group|volume, not %q", ErrExplain, kind)
+	}
+	return b.String(), nil
+}

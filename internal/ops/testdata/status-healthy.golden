@@ -1,0 +1,13 @@
+homelab · 2026-11-28 14:06:30 UTC · read 4 of 4 nodes
+releases  node-1 7, node-2 7, node-3 7, node-10 7
+HEALTHY
+Every PG has all its copies and every group all its voters.
+now
+  nothing
+coming up
+  nothing
+nodes     3 up
+pgs       6: 6 with all copies, 0 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
+groups    1: 1 healthy, 0 short or without a majority, 0 halted; control plane: leader under its lease
+mounts    1: 1 working, 0 cut off, 0 on nodes this collector can't reach
+map       the leading voter node-10's, applied index 119, table 7

@@ -1,0 +1,255 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/ops"
+)
+
+// collector is the I/O of `rock-solid status` and `explain`: it reads every node it finds from its
+// seeds, and Kubernetes through kubectl, and hands what it read to ops.
+type collector struct {
+	cluster, nodes, port, kubectl string
+	timeout                       time.Duration
+	// noLeader is when this collector first read the control plane without a leader, zero while it has one.
+	noLeader time.Time
+}
+
+func (c *collector) flags(fs *flag.FlagSet) {
+	fs.StringVar(&c.cluster, "cluster", "default", "the cluster's name, which names its saved node list")
+	fs.StringVar(&c.nodes, "nodes", "", "comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes")
+	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
+	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context")
+	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
+}
+
+func (c *collector) savedPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "rock-solid", c.cluster+".json")
+}
+
+// kube is what kubectl gives, nil without kubectl or with the API down.
+func (c *collector) kube() *ops.Kube {
+	var out [3][]byte
+	for i, what := range [][]string{{"nodes"}, {"pods", "-A"}, {"pv"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		b, err := exec.CommandContext(ctx, c.kubectl, append(append([]string{"get"}, what...), "-o", "json")...).Output()
+		cancel()
+		if err != nil {
+			return nil
+		}
+		out[i] = b
+	}
+	k, err := ops.DecodeKube(out[0], out[1], out[2])
+	if err != nil {
+		return nil
+	}
+	return k
+}
+
+// read is one node's answer to GET /facts, or which of its ports accept a connection.
+func (c *collector) read(addr, loop string) ops.Read {
+	r := ops.Read{Addr: addr}
+	cl := http.Client{Timeout: c.timeout}
+	resp, err := cl.Get("http://" + addr + "/facts")
+	if err == nil {
+		var b []byte
+		b, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		resp.Body.Close()
+		if err == nil && resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("%s answered %s", addr, resp.Status)
+		}
+		if err == nil {
+			var f ops.Facts
+			if f, err = ops.DecodeFacts(b); err == nil {
+				r.Facts, r.LoopPort, r.AdminPort = &f, true, true
+				return r
+			}
+		}
+	}
+	r.Err = err.Error()
+	dials := func(a string) bool {
+		if a == "" {
+			return false
+		}
+		conn, err := net.DialTimeout("tcp", a, time.Second)
+		if err == nil {
+			conn.Close()
+		}
+		return err == nil
+	}
+	r.AdminPort, r.LoopPort = dials(addr), dials(loop)
+	return r
+}
+
+// collect reads the cluster once and computes its status.
+func (c *collector) collect() *ops.Status {
+	k := c.kube()
+	var saved []string
+	if b, err := os.ReadFile(c.savedPath()); err == nil {
+		if s, err := ops.DecodeSaved(b); err == nil {
+			saved = s.Nodes
+		}
+	}
+	var hosts []string
+	if k != nil {
+		hosts = k.Hosts()
+	}
+	d := ops.NewDiscovery(ops.Seeds(c.nodes, os.Getenv("ROCK_SOLID_NODES"), saved, hosts), c.port)
+	for next := d.Next(); len(next) > 0; next = d.Next() {
+		reads := make([]ops.Read, len(next))
+		var wg sync.WaitGroup
+		for i, a := range next {
+			wg.Go(func() { reads[i] = c.read(a, d.LoopAddr(a)) })
+		}
+		wg.Wait()
+		for _, r := range reads {
+			d.Took(r)
+		}
+	}
+	if d.Full() {
+		if b, err := json.Marshal(d.Saved()); err == nil && os.MkdirAll(filepath.Dir(c.savedPath()), 0o755) == nil {
+			_ = os.WriteFile(c.savedPath(), b, 0o644)
+		}
+	}
+	now := time.Now()
+	in := ops.Input{Cluster: c.cluster, At: now, Reads: d.Reads(), Kube: k}
+	st := ops.Assess(&in)
+	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
+		c.noLeader = time.Time{}
+		return st
+	}
+	if c.noLeader.IsZero() {
+		c.noLeader = now
+	}
+	in.NoLeaderFor = now.Sub(c.noLeader)
+	return ops.Assess(&in)
+}
+
+// collectOnce is a one-shot read: a control plane read without a leader is read again after a
+// failover, since no node reports how long its group has had none.
+func (c *collector) collectOnce() *ops.Status {
+	st := c.collect()
+	if !c.noLeader.IsZero() {
+		time.Sleep(ops.Failover)
+		st = c.collect()
+	}
+	return st
+}
+
+// runStatus is `rock-solid status [mounts] [flags]`: its exit code is the state, 64 for a command
+// line it cannot parse.
+func runStatus(args []string, stdout, stderr io.Writer) int {
+	mounts := len(args) > 0 && args[0] == "mounts"
+	if mounts {
+		args = args[1:]
+	}
+	var c collector
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	c.flags(fs)
+	out := fs.String("o", "text", "the output: text or json")
+	watch := fs.Bool("watch", false, "redraw every 2 s, with a line per change of state")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *out != "text" && *out != "json" {
+		if err == nil {
+			fmt.Fprintln(stderr, "usage: rock-solid status [mounts] [-o text|json] [--watch] [flags]")
+		}
+		return ops.ExitUsage
+	}
+	print := func(st *ops.Status) {
+		switch {
+		case *out == "json":
+			b, _ := json.MarshalIndent(st, "", "  ")
+			fmt.Fprintf(stdout, "%s\n", b)
+		case mounts:
+			fmt.Fprint(stdout, st.MountsText())
+		default:
+			fmt.Fprint(stdout, st.Text())
+		}
+	}
+	if !*watch {
+		st := c.collectOnce()
+		print(st)
+		return int(st.State)
+	}
+	st := c.collect()
+	print(st)
+	for {
+		time.Sleep(2 * time.Second)
+		next := c.collect()
+		for _, l := range changes(st, next) {
+			fmt.Fprintf(stdout, "%s  %s\n", next.At, l)
+		}
+		st = next
+	}
+}
+
+// changes is a line per change between two statuses: the state, and each item that came or went.
+func changes(was, now *ops.Status) []string {
+	var out []string
+	if was.State != now.State {
+		out = append(out, fmt.Sprintf("%s: %s", now.Name, now.Summary))
+	}
+	texts := func(its []ops.Item) []string {
+		var t []string
+		for _, it := range its {
+			t = append(t, it.Text)
+		}
+		return t
+	}
+	w, n := texts(was.Now), texts(now.Now)
+	for _, t := range n {
+		if !slices.Contains(w, t) {
+			out = append(out, t)
+		}
+	}
+	for _, t := range w {
+		if !slices.Contains(n, t) {
+			out = append(out, "no longer: "+t)
+		}
+	}
+	return out
+}
+
+// runExplain is `rock-solid explain pg|mount|node|disk|group|volume <name> [flags]`.
+func runExplain(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 2 {
+		fmt.Fprintln(stderr, "usage: rock-solid explain pg|mount|node|disk|group|volume <name> [flags]")
+		return ops.ExitUsage
+	}
+	kind, name := args[0], args[1]
+	var c collector
+	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	c.flags(fs)
+	if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
+		return ops.ExitUsage
+	}
+	s, err := c.collectOnce().Explain(kind, name)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		if errors.Is(err, ops.ErrExplain) && !slices.Contains([]string{"pg", "mount", "node", "disk", "group", "volume"}, kind) {
+			return ops.ExitUsage
+		}
+		return 1
+	}
+	fmt.Fprint(stdout, s)
+	return 0
+}
