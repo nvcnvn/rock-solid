@@ -17,6 +17,14 @@ func (n *NodeStatus) name() string {
 	return NodeName(n.Node)
 }
 
+// release is the node's release, unknown while its loop 0 did not answer.
+func (n *NodeStatus) release() string {
+	if n.Release == 0 {
+		return "unknown"
+	}
+	return strconv.FormatUint(uint64(n.Release), 10)
+}
+
 // reach is why an unread node was not read, kept apart from the cluster map's mark.
 func (n *NodeStatus) reach() string {
 	port := func(ok bool) string { return map[bool]string{true: "open", false: "closed"}[ok] }
@@ -29,11 +37,15 @@ func (st *Status) Text() string {
 	read := 0
 	var rel []string
 	for _, n := range st.Nodes {
-		if n.Read {
-			read++
-			rel = append(rel, fmt.Sprintf("%s %d", n.name(), n.Release))
-		} else {
+		switch {
+		case !n.Read:
 			rel = append(rel, n.name()+" (can't reach)")
+		case n.Release == 0:
+			read++
+			rel = append(rel, n.name()+" (release unknown)")
+		default:
+			read++
+			rel = append(rel, n.name()+" "+n.release())
 		}
 	}
 	b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes\n", st.Cluster, st.At, read, len(st.Nodes)))
@@ -219,7 +231,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		n := st.Nodes[i]
 		b.WriteString(fmt.Sprintf("%s  %s\n", n.name(), cmp.Or(n.Mark, "no mark in the cluster map")))
 		if n.Read {
-			b.WriteString(fmt.Sprintf("report   read from %s, release %d, roles %s\n", n.Addr, n.Release, strings.Join(n.Roles, ", ")))
+			b.WriteString(fmt.Sprintf("report   read from %s, release %s, roles %s\n", n.Addr, n.release(), strings.Join(n.Roles, ", ")))
 		} else {
 			b.WriteString(fmt.Sprintf("report   %s\n", n.reach()))
 		}
@@ -271,7 +283,10 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		b.WriteString(fmt.Sprintf("%s  %s, %s\n", title, g.Text, StateName(g.Health)))
 		for _, v := range g.Voters {
-			b.WriteString(fmt.Sprintf("voter    %s replica %d", NodeName(v.Node), v.ID))
+			b.WriteString("voter    " + NodeName(v.Node))
+			if v.ID != 0 {
+				b.WriteString(fmt.Sprintf(" replica %d", v.ID))
+			}
 			if v.Disk != 0 {
 				b.WriteString(fmt.Sprintf(" on disk %d", v.Disk))
 			}

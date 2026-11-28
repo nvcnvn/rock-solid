@@ -57,7 +57,8 @@ type Flag struct {
 	Value string `json:"value" name:"yes"`
 }
 
-// Host is a daemon the node knows the address of, by node ID.
+// Host is a daemon the node knows the address of, by node ID: its loop address, port 0 for one a
+// voter knows only as the peer that dialed it.
 type Host struct {
 	Node uint32 `json:"node"`
 	Addr string `json:"addr" name:"yes"`
@@ -252,14 +253,24 @@ type LeadPG struct {
 // PoolState is a pool's conditions and capacity figures in blocks, Ready false before the leader
 // has a fill of every disk holding a member of it.
 type PoolState struct {
-	Pool      uint32   `json:"pool"`
-	Ready     bool     `json:"ready"`
-	Full      bool     `json:"full"`
-	NearFull  bool     `json:"near_full"`
-	Stuck     []uint32 `json:"stuck"`
-	Capacity  uint64   `json:"capacity_blocks"`
-	Held      uint64   `json:"held_blocks"`
-	Available uint64   `json:"available_blocks"`
+	Pool      uint32    `json:"pool"`
+	Ready     bool      `json:"ready"`
+	Full      bool      `json:"full"`
+	NearFull  bool      `json:"near_full"`
+	Stuck     []uint32  `json:"stuck"`
+	Capacity  uint64    `json:"capacity_blocks"`
+	Held      uint64    `json:"held_blocks"`
+	Available uint64    `json:"available_blocks"`
+	Blocked   []Blocked `json:"blocked"`
+}
+
+// Blocked is a PG of the pool's Blocked condition: its unfound chunks, unknown while Stopped (no
+// active primary reports its current interval), and its candidates, the members' disks down or in maintenance.
+type Blocked struct {
+	PG         uint32   `json:"pg"`
+	Unfound    uint32   `json:"unfound"`
+	Stopped    bool     `json:"stopped"`
+	Candidates []uint32 `json:"candidates"`
 }
 
 // Replica is a metadata or control-plane replica's Raft state; a leader adds its followers' match indexes.
@@ -277,10 +288,12 @@ type Replica struct {
 	Followers []Follower `json:"followers,omitempty"`
 }
 
-// Follower is a follower's match index, as its leader tracks it.
+// Follower is a follower's match index, as its leader tracks it, and whether its fortification
+// of the leader's term runs now.
 type Follower struct {
 	ID    uint64 `json:"id"`
 	Match uint64 `json:"match"`
+	Live  bool   `json:"live"`
 }
 
 // Session is the client session the node holds, its renewal age on CLOCK_MONOTONIC_RAW and 0 before one.
@@ -383,11 +396,11 @@ func (f *Facts) Add(p *Facts) {
 	}
 }
 
-// Reset empties f for reuse, keeping its slices' arrays.
+// Reset empties f for reuse, keeping its slices' arrays; its Table, Ctl and Leader go, since a part
+// hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0],
-		Table: Table{Pools: f.Table.Pools[:0]}}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0]}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

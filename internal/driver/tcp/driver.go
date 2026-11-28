@@ -3,6 +3,7 @@ package tcp
 import (
 	"cmp"
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"golang.org/x/sys/unix"
@@ -62,9 +63,11 @@ type Driver struct {
 }
 
 // peer is a peer loop: its connection while one is up, whether this side dialed it, the
-// incarnation the peer named in its hello on it, if heard, and the backoff after failed dials.
+// incarnation the peer named in its hello on it, if heard, the address an accepted connection
+// came from, and the backoff after failed dials.
 type peer struct {
 	id      core.NodeID
+	from    netip.Addr
 	conn    loop.ConnID
 	up      bool
 	dialed  bool
@@ -75,9 +78,11 @@ type peer struct {
 	lost    bool
 }
 
-// conn is a connection's state: its ID, its peer's index once named, -1 before, and its decoder.
+// conn is a connection's state: its ID, its peer's index once named, -1 before, the address an
+// accepted one came from, and its decoder.
 type conn struct {
 	id     loop.ConnID
+	from   netip.Addr
 	open   bool
 	listen bool
 	fd     int
@@ -142,7 +147,7 @@ var accept = unix.Accept
 func (d *Driver) Accept(c loop.ConnID) {
 	lfd := d.conns[c.Slot()].fd
 	for range acceptBudget {
-		fd, _, err := accept(lfd)
+		fd, sa, err := accept(lfd)
 		switch err {
 		case nil:
 			d.acceptFails = 0
@@ -167,7 +172,26 @@ func (d *Driver) Accept(c loop.ConnID) {
 			return
 		}
 		d.L.Own(id)
-		d.add(id, conn{fd: fd, peer: -1})
+		d.add(id, conn{fd: fd, peer: -1, from: addrOf(sa)})
+	}
+}
+
+func addrOf(sa unix.Sockaddr) netip.Addr {
+	switch a := sa.(type) {
+	case *unix.SockaddrInet4:
+		return netip.AddrFrom4(a.Addr)
+	case *unix.SockaddrInet6:
+		return netip.AddrFrom16(a.Addr).Unmap()
+	}
+	return netip.Addr{}
+}
+
+// Peers calls visit with each peer whose connection is up and was accepted, and the address it came from.
+func (d *Driver) Peers(visit func(id core.NodeID, from netip.Addr)) {
+	for _, p := range d.peers {
+		if p.up && !p.dialed && p.from.IsValid() {
+			visit(p.id, p.from)
+		}
 	}
 }
 
@@ -256,7 +280,7 @@ func (d *Driver) named(c loop.ConnID) {
 		return
 	}
 	p = &d.peers[i]
-	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt = c, true, false, true, inc, 0, 0
+	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt, p.from = c, true, false, true, inc, 0, 0, d.conns[c.Slot()].from
 	if replace {
 		d.L.Close(old)
 		d.conns[old.Slot()].dec.reset(d.L.Context().Pool)

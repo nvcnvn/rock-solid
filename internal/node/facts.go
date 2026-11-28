@@ -60,7 +60,10 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.MemberAckUs = append(k.MemberAckUs, ops.Latency{Disk: l.Disk, Us: l.Latency})
 		}
 		f.Members = members(r, f.Members, func(core.PGID) bool { return true })
-		copyTable(&f.Table, r.Table())
+		if t := r.Table(); t.Epoch != d.tableFacts.Epoch {
+			copyTable(&d.tableFacts, t)
+		}
+		f.Table = d.tableFacts
 	}
 	for i := range d.metas {
 		if sh := d.running(i); sh != nil {
@@ -165,13 +168,23 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 			r.HaltAgeUs = ctx.Now - min(h.Since, ctx.Now)
 		}
 	}
-	sh.Raft().Matches(func(id, match uint64) { r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match}) })
+	sh.Raft().Matches(ctx, func(id, match uint64, live bool) {
+		r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match, Live: live})
+	})
 	return dst
 }
 
-// CtlFacts copies a control-plane voter's facts into f: its replica, the committed ctl/ state it
+// CtlReport copies a control-plane voter's facts, keeping its copy of the cluster map between
+// answers: a follower decodes its applied ctl/ state again only once its applied index moves.
+type CtlReport struct {
+	ctl     ops.Ctl
+	applied uint64
+	held    bool
+}
+
+// Facts copies a control-plane voter's facts into f: its replica, the committed ctl/ state it
 // applied and, while it leads, the leader's soft state.
-func CtlFacts(ctx *core.Context, h *meta.CtlHost, node, release uint32, f *ops.Facts) {
+func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint32, f *ops.Facts) {
 	f.Node.ID, f.Node.Release, f.Node.BootUs, f.Node.RawUs = node, release, ctx.Now, ctx.Raw
 	f.Node.Roles = append(f.Node.Roles, "control-plane")
 	if h == nil {
@@ -182,24 +195,31 @@ func CtlFacts(ctx *core.Context, h *meta.CtlHost, node, release uint32, f *ops.F
 		return
 	}
 	f.Replicas = replicaFacts(ctx, sh, 0, nil, f.Replicas)
+	applied := f.Replicas[len(f.Replicas)-1].Applied
 	lead := h.Control()
-	c := lead
-	if c == nil {
-		var err error
-		if c, err = meta.NewControl(sh.State(), 0); err != nil {
+	switch {
+	case lead != nil:
+		committed(lead, &r.ctl)
+		r.held = false
+	case !r.held || r.applied != applied:
+		c, err := meta.NewControl(sh.State(), 0)
+		if err != nil {
 			return
 		}
+		committed(c, &r.ctl)
+		r.held, r.applied = true, applied
 	}
-	f.Map = ops.Map{Epoch: c.Table().Epoch, Sessions: c.SessionTable().Version, ShardMap: c.ShardMapVersion(), Format: c.Format()}
-	f.Ctl = committed(c)
+	k := &r.ctl
+	f.Map = ops.Map{Epoch: k.Table.Epoch, Sessions: k.Sessions.Version, ShardMap: k.MapV, Format: k.Format}
+	f.Ctl = k
 	if lead != nil {
 		f.Map.ReportsTo, f.Leader = node, soft(ctx.Now, lead)
 	}
 }
 
-// committed is c's committed state.
-func committed(c *meta.Control) *ops.Ctl {
-	k := &ops.Ctl{Format: c.Format(), MapV: c.ShardMapVersion()}
+// committed copies c's committed state into k, reusing k's arrays.
+func committed(c *meta.Control, k *ops.Ctl) {
+	k.Format, k.MapV, k.Pools, k.Disks = c.Format(), c.ShardMapVersion(), k.Pools[:0], k.Disks[:0]
 	for _, p := range c.Pools() {
 		k.Pools = append(k.Pools, ops.Pool{Pool: uint32(p.ID), Replicas: uint32(p.Pool.Replicas), MinLive: uint32(p.Pool.MinLive), Data: uint32(p.Pool.Data),
 			Parity: uint32(p.Pool.Parity), FailureDomain: p.Pool.FailureDomain, DiskClass: p.Pool.DiskClass, PGCount: p.Pool.PGCount})
@@ -209,18 +229,19 @@ func committed(c *meta.Control) *ops.Ctl {
 		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: d.Log, Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain})
 	}
 	st := c.SessionTable()
-	k.Sessions = ops.SessionTable{Version: st.Version, Acked: st.Acked, Next: st.Next}
+	k.Sessions = ops.SessionTable{Version: st.Version, Acked: st.Acked, Next: st.Next, Sessions: k.Sessions.Sessions[:0]}
 	for _, e := range st.Sessions {
 		k.Sessions.Sessions = append(k.Sessions.Sessions, ops.SessionEntry{ID: e.ID, Node: e.Node, Incarnation: e.Incarnation, Fenced: e.Fenced})
 	}
+	k.Groups = k.Groups[:0]
 	for _, g := range c.ShardMap().Groups {
-		og := ops.Group{Group: g.ID}
+		var og *ops.Group
+		k.Groups, og = grow(k.Groups)
+		og.Group, og.Voters = g.ID, og.Voters[:0]
 		for _, v := range g.Voters {
 			og.Voters = append(og.Voters, ops.Voter{ID: v.ID, Node: v.Node, Disk: v.Disk})
 		}
-		k.Groups = append(k.Groups, og)
 	}
-	return k
 }
 
 // soft is leader c's soft state at now.
@@ -251,6 +272,9 @@ func soft(now core.Tick, c *meta.Control) *ops.Leader {
 		ps := ops.PoolState{Pool: uint32(p.ID)}
 		if fig, cond, ok := c.Capacity(p.ID); ok {
 			ps.Ready, ps.Full, ps.NearFull, ps.Stuck = true, cond.Full, cond.NearFull, slices.Clone(cond.Stuck)
+			for _, b := range cond.Blocked {
+				ps.Blocked = append(ps.Blocked, ops.Blocked{PG: b.PG, Unfound: b.Unfound, Stopped: b.Stopped, Candidates: slices.Clone(b.Candidates)})
+			}
 			ps.Capacity, ps.Held, ps.Available = fig.Capacity, fig.Held, fig.Available
 		}
 		l.Pools = append(l.Pools, ps)

@@ -57,6 +57,9 @@ type ctlMachine struct {
 	disk *uring.Disk
 	h    *meta.CtlHost
 	out  meta.CtlHostOutput
+	td   *tcp.Driver
+	// report is the voter's facts, kept between answers.
+	report node.CtlReport
 	// fits is set once the served log's formatted size passed replayFits: a file grown since its
 	// format holds no more log.
 	fits bool
@@ -105,7 +108,7 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 		}
 		return tcp.DialTCP(ap)
 	}})
-	p.m = &ctlMachine{p: p, disk: disk}
+	p.m = &ctlMachine{p: p, disk: disk, td: td}
 	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool}, p.k, p.m, loopDriver{td, disk})
 	td.L, p.mail.in = p.l, p.l.Inbox()
 	if err := p.l.AttachDisk(p.ring); err != nil {
@@ -121,7 +124,7 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	}
 	p.Port = port
 	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: hostsOf(cfg.Voters, true), mails: []*mail{&p.mail},
-		fill: func(_ int, ctx *core.Context, f *ops.Facts) { node.CtlFacts(ctx, p.m.h, cfg.Node, release, f) }, pg: func(int, *ops.PGFacts) bool { return false }}
+		fill: func(_ int, ctx *core.Context, f *ops.Facts) { p.m.facts(ctx, cfg.Node, release, f) }, pg: func(int, *ops.PGFacts) bool { return false }}
 	if err := p.facts.listen(cfg.Admin); err != nil {
 		return nil, err
 	}
@@ -255,6 +258,15 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 		}
 	}
 	return append(acts, m.out.Actions...)
+}
+
+// facts copies the voter's facts into f, with the address each node that dialed it dialed from, the
+// one place a client-only node's address is held.
+func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts) {
+	m.report.Facts(ctx, m.h, node, release, f)
+	m.td.Peers(func(id core.NodeID, from netip.Addr) {
+		f.Node.Hosts = append(f.Node.Hosts, ops.Host{Node: id.Node, Addr: netip.AddrPortFrom(from, 0).String()})
+	})
 }
 
 // boot formats the disk or recovers it, the replica's boot state the configuration of the voters,

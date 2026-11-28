@@ -47,7 +47,7 @@ func newCluster(ctls int) *cluster {
 	tb := Table{Epoch: 7, Pools: []PoolTable{{Pool: 1, Replicas: 3, MinLive: 2}}}
 	k := &Ctl{Format: 1, Pools: []Pool{{Pool: 1, Replicas: 3, MinLive: 2, PGCount: 6}}, MapV: 3,
 		Sessions: SessionTable{Version: 4, Next: 9, Sessions: []SessionEntry{{ID: 8, Node: 1, Incarnation: 1}}},
-		Groups:   []Group{{Group: 1, Voters: []Voter{{1, 10, 0}}}, {Group: 2, Voters: []Voter{{1, 1, 1}, {2, 2, 2}, {3, 3, 3}}}}}
+		Groups:   []Group{{Group: 1}, {Group: 2, Voters: []Voter{{1, 1, 1}, {2, 2, 2}, {3, 3, 3}}}}}
 	l := &Leader{Pools: []PoolState{{Pool: 1, Ready: true, Capacity: 3 << 20, Held: 1 << 20, Available: 2 << 20}}}
 	for j := range uint32(6) {
 		var ms []TableMember
@@ -62,12 +62,19 @@ func newCluster(ctls int) *cluster {
 		l.Disks = append(l.Disks, LeaderDisk{Disk: n, Mark: "up", HeardAgeUs: 400_000})
 	}
 	k.Table = tb
+	var followers []Follower
+	for i := range ctls {
+		k.Groups[0].Voters = append(k.Groups[0].Voters, Voter{ID: uint64(i + 1), Node: uint32(10 + i)})
+		if i > 0 {
+			followers = append(followers, Follower{ID: uint64(i + 1), Match: 119 - uint64(i), Live: true})
+		}
+	}
 	for i := range ctls {
 		id := uint64(i + 1)
 		f := &Facts{Schema: FactsV1, Node: Node{ID: uint32(10 + i), Release: 7, Roles: []string{"control-plane"}, Hosts: hosts},
 			Replicas: []Replica{{Group: 1, ID: id, Leader: 1, Lease: i == 0, Applied: 120 - id}}, Ctl: k}
 		if i == 0 {
-			f.Leader = l
+			f.Leader, f.Replicas[0].Followers = l, followers
 		}
 		c.facts = append(c.facts, f)
 	}
@@ -181,11 +188,25 @@ func TestDiscoveryFromOneNode(t *testing.T) {
 	if !slices.Equal(got, []uint32{1, 2, 3, 10, 11, 12}) || !d.Full() {
 		t.Fatalf("from one node the collector read %v of every node", got)
 	}
+
+	c = newCluster(1)
+	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 20, Release: 7, Roles: []string{"client"}}, Session: Session{ID: 9, Incarnation: 1}})
+	k := c.node(10).Ctl
+	k.Sessions.Sessions = append(k.Sessions.Sessions, SessionEntry{ID: 9, Node: 20, Incarnation: 1})
+	if d := c.discover(admin(2)); d.Full() || slices.Contains(d.Saved(nil).Nodes, admin(20)) {
+		t.Fatalf("a read that never found client-only node 20, which the session table names, is full: %v", d.Saved(nil).Nodes)
+	}
+	v := c.node(10)
+	v.Node.Hosts = append(slices.Clone(v.Node.Hosts), Host{Node: 20, Addr: "10.0.0.20:0"})
+	d = c.discover(admin(2))
+	if !d.Full() || !slices.Contains(d.Saved(nil).Nodes, admin(20)) || !slices.ContainsFunc(d.Reads(), func(r Read) bool { return r.Node == 20 && r.Facts != nil }) {
+		t.Fatalf("client-only node 20, which its voter saw dial in, is not read: full %v, saved %v", d.Full(), d.Saved(nil).Nodes)
+	}
 }
 
 func TestDiscoveryWithoutKubernetes(t *testing.T) {
 	c := newCluster(1)
-	b, err := json.Marshal(c.discover(admin(1)).Saved())
+	b, err := json.Marshal(c.discover(admin(1)).Saved(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +229,9 @@ func TestDiscoveryWithoutKubernetes(t *testing.T) {
 	if s := Seeds("10.0.0.9", "10.0.0.8", saved.Nodes, []string{"10.0.0.7"}); !slices.Equal(s, []string{"10.0.0.9"}) {
 		t.Fatalf("--nodes does not override the other seeds: %v", s)
 	}
+	if s := c.discover(admin(2)).Saved(append(saved.Nodes, "10.0.0.30:9400")).Nodes; !slices.Contains(s, "10.0.0.30:9400") || !slices.Contains(s, admin(1)) {
+		t.Fatalf("a read merged with the saved list drops its nodes: %v", s)
+	}
 }
 
 func TestHealthStates(t *testing.T) {
@@ -215,25 +239,42 @@ func TestHealthStates(t *testing.T) {
 		name  string
 		setup func(c *cluster)
 		want  State
+		ctls  int
 	}{
-		{"healthy", func(*cluster) {}, Healthy},
-		{"a member down", func(c *cluster) { c.down(3, 30_000_000) }, Degraded},
-		{"a member listing chunks", func(c *cluster) { c.short(1, 2) }, Degraded},
+		{"healthy", func(*cluster) {}, Healthy, 1},
+		{"a member down", func(c *cluster) { c.down(3, 30_000_000) }, Degraded, 1},
+		{"a member listing chunks", func(c *cluster) { c.short(1, 2) }, Degraded, 1},
 		{"a metadata group short a voter", func(c *cluster) {
 			c.node(10).Ctl.Groups[1].Voters[2].Disk = 9
-		}, Degraded},
-		{"one clean copy", func(c *cluster) { c.down(3, 30_000_000); c.short(0, 1) }, AtRisk},
-		{"below min_live", func(c *cluster) { c.down(2, 30_000_000); c.down(3, 30_000_000) }, Unavailable},
-		{"unfound chunks", func(c *cluster) { c.node(1).Members[0].Unfound = 2 }, Unavailable},
-		{"a pool full", func(c *cluster) { c.node(10).Leader.Pools[0].Full = true }, Unavailable},
+		}, Degraded, 1},
+		{"one clean copy", func(c *cluster) { c.down(3, 30_000_000); c.short(0, 1) }, AtRisk, 1},
+		{"below min_live", func(c *cluster) { c.down(2, 30_000_000); c.down(3, 30_000_000) }, Unavailable, 1},
+		{"unfound chunks", func(c *cluster) { c.node(1).Members[0].Unfound = 2 }, Unavailable, 1},
+		{"a pool full", func(c *cluster) { c.node(10).Leader.Pools[0].Full = true }, Unavailable, 1},
 		{"a group without a majority", func(c *cluster) {
 			v := c.node(10).Ctl.Groups[1].Voters
 			v[1].Disk, v[2].Disk = 8, 9
-		}, Unavailable},
-		{"a safety check failed", func(c *cluster) { c.violate = []Violation{{"OneWriter", "two writers of volume 3"}} }, SafetyFailed},
-		{"not enough read", func(c *cluster) { c.unread = []uint32{2, 3, 10} }, NotEnoughRead},
+		}, Unavailable, 1},
+		{"a group with a voter halted and one down", func(c *cluster) {
+			c.node(1).Replicas[0].HaltIndex = 50
+			c.node(10).Ctl.Groups[1].Voters[1].Disk = 9
+		}, Unavailable, 1},
+		{"a control-plane voter the leader does not hear from", func(c *cluster) {
+			c.node(10).Replicas[0].Followers[1].Live = false
+		}, Degraded, 3},
+		{"a control-plane voter halted", func(c *cluster) { c.node(11).Replicas[0].HaltIndex = 9 }, Degraded, 3},
+		{"a stopped PG", func(c *cluster) {
+			c.node(10).Leader.Pools[0].Blocked = []Blocked{{PG: 1, Stopped: true}}
+			c.node(2).Members[0].Active, c.node(2).Members[0].State = false, "peering"
+		}, Unavailable, 1},
+		{"a cut-off mount on a node out of reach", func(c *cluster) {
+			c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4
+			c.unread = []uint32{1}
+		}, Degraded, 1},
+		{"a safety check failed", func(c *cluster) { c.violate = []Violation{{"OneWriter", "two writers of volume 3"}} }, SafetyFailed, 1},
+		{"not enough read", func(c *cluster) { c.unread = []uint32{2, 3, 10} }, NotEnoughRead, 1},
 	} {
-		c := newCluster(1)
+		c := newCluster(tc.ctls)
 		tc.setup(c)
 		if st := c.status(); st.State != tc.want {
 			t.Errorf("%s: state %s, not %s: %+v", tc.name, st.Name, StateName(tc.want), st.Now)
@@ -278,6 +319,10 @@ func TestUnreachableIsNotDown(t *testing.T) {
 	if strings.Contains(text, "node-2 down") || !strings.Contains(text, "can't reach node-2") {
 		t.Fatalf("node 2 shown as down, or not as can't reach:\n%s", text)
 	}
+	c.node(3).Node.Release, c.node(3).Unanswered = 0, []uint32{0}
+	if text := c.status().Text(); !strings.Contains(text, "node-3 (release unknown)") {
+		t.Fatalf("node 3, its loop 0 unanswered, is not shown with its release unknown:\n%s", text)
+	}
 }
 
 func TestUnreadPGsUnknown(t *testing.T) {
@@ -300,6 +345,25 @@ func TestUnreadPGsUnknown(t *testing.T) {
 	if unknown != 2 || !strings.Contains(st.Now[0].Text, "2 PGs unknown") {
 		t.Fatalf("%d PGs unknown, items %+v", unknown, st.Now)
 	}
+
+	c = newCluster(1)
+	c.node(10).Leader.PGs = nil
+	c.down(3, 30_000_000)
+	c.unread = append(c.unread, 2)
+	if st := c.status(); st.State != Degraded || strings.HasPrefix(st.Summary, "Data is safe") {
+		t.Fatalf("unknown PGs with a member down in the cluster map give %s: %q", st.Name, st.Summary)
+	}
+	c = newCluster(1)
+	c.node(10).Ctl.Table.Pools[0].MinLive = 1
+	c.node(10).Leader.PGs = nil
+	c.down(2, 30_000_000)
+	c.down(3, 30_000_000)
+	c.unread = append(c.unread, 1)
+	for _, p := range c.status().PGs {
+		if p.Known || p.Health != AtRisk {
+			t.Fatalf("PG %d.%d, unknown with one member of three up, is %s", p.Pool, p.PG, StateName(p.Health))
+		}
+	}
 }
 
 func TestNoLeaderIsUnavailable(t *testing.T) {
@@ -316,6 +380,12 @@ func TestNoLeaderIsUnavailable(t *testing.T) {
 		if st.State != tc.want || st.Map.From != "voter" || st.Map.Node != 10 {
 			t.Errorf("no leader for %v: %s from %+v, not %s", tc.for_, st.Name, st.Map, StateName(tc.want))
 		}
+	}
+	c := newCluster(3)
+	c.node(10).Replicas[0].Lease = false
+	c.noLead = Failover + time.Second
+	if st := c.status(); st.State != Unavailable || st.Map.From != "voter" || st.Groups[0].Leader != 0 {
+		t.Errorf("a leader whose lease lapsed is read as the leader: %s from %+v, %s", st.Name, st.Map, st.Groups[0].Text)
 	}
 }
 

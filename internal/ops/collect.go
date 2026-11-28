@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -22,11 +23,18 @@ type Read struct {
 // port is the one every node shares, the port of the address that answered.
 type Discovery struct {
 	port    string
-	asked   []string
+	asked   []asked
 	pending []string
 	reads   []Read
 	// hosts are the nodes the answers named, by node ID, with their loop addresses.
 	hosts []Host
+}
+
+// asked is an admin address asked and its node: the one that answered there, else the one a host
+// list named at it, 0 for a seed neither names.
+type asked struct {
+	addr string
+	node uint32
 }
 
 // NewDiscovery starts from seeds, host:port admin addresses; a seed without a port takes port.
@@ -36,16 +44,18 @@ func NewDiscovery(seeds []string, port string) *Discovery {
 		if _, _, ok := splitPort(s); !ok {
 			s = joinPort(s, port)
 		}
-		d.ask(s)
+		d.ask(s, 0)
 	}
 	return d
 }
 
-func (d *Discovery) ask(addr string) {
-	if !slices.Contains(d.asked, addr) {
-		d.asked = append(d.asked, addr)
-		d.pending = append(d.pending, addr)
+func (d *Discovery) ask(addr string, node uint32) {
+	if i := slices.IndexFunc(d.asked, func(a asked) bool { return a.addr == addr }); i >= 0 {
+		d.asked[i].node = cmp.Or(d.asked[i].node, node)
+		return
 	}
+	d.asked = append(d.asked, asked{addr, node})
+	d.pending = append(d.pending, addr)
 }
 
 // Next is the admin addresses to read now, none once every node named has been asked.
@@ -55,14 +65,18 @@ func (d *Discovery) Next() []string {
 	return p
 }
 
-// Took records r, the read of an address Next gave, and asks every host its answer names.
+// Took records r, the read of an address Next gave, and asks every host its answer names. A host
+// named with a port 0 gives way to one naming its loop address.
 func (d *Discovery) Took(r Read) {
 	if r.Facts == nil {
 		d.reads = append(d.reads, r)
 		return
 	}
 	r.Node = r.Facts.Node.ID
-	if slices.ContainsFunc(d.reads, func(x Read) bool { return x.Facts != nil && x.Node == r.Node }) {
+	if i := slices.IndexFunc(d.asked, func(a asked) bool { return a.addr == r.Addr }); i >= 0 {
+		d.asked[i].node = r.Node
+	}
+	if d.answered(r.Node) {
 		return
 	}
 	d.reads = append(d.reads, r)
@@ -71,43 +85,54 @@ func (d *Discovery) Took(r Read) {
 		port = d.port
 	}
 	for _, h := range r.Facts.Node.Hosts {
-		if !slices.ContainsFunc(d.hosts, func(x Host) bool { return x.Node == h.Node }) {
+		switch i := slices.IndexFunc(d.hosts, func(x Host) bool { return x.Node == h.Node }); {
+		case i < 0:
 			d.hosts = append(d.hosts, h)
+		case loopPort(d.hosts[i].Addr) == "" && loopPort(h.Addr) != "":
+			d.hosts[i].Addr = h.Addr
 		}
 		if host, _, ok := splitPort(h.Addr); ok && !d.answered(h.Node) {
-			d.ask(joinPort(host, port))
+			d.ask(joinPort(host, port), h.Node)
 		}
 	}
+}
+
+// loopPort is the port of a host's address, "" for none or 0.
+func loopPort(addr string) string {
+	if _, p, ok := splitPort(addr); ok && p != "0" {
+		return p
+	}
+	return ""
 }
 
 func (d *Discovery) answered(node uint32) bool {
 	return slices.ContainsFunc(d.reads, func(x Read) bool { return x.Facts != nil && x.Node == node })
 }
 
+// nodeAt is the node a host list named at admin address addr, 0 for none.
+func (d *Discovery) nodeAt(addr string) uint32 {
+	if i := slices.IndexFunc(d.asked, func(a asked) bool { return a.addr == addr }); i >= 0 {
+		return d.asked[i].node
+	}
+	return 0
+}
+
 // LoopAddr is the loop address the answers name for the node at admin address addr, "" for none.
 func (d *Discovery) LoopAddr(addr string) string {
-	host, _, _ := splitPort(addr)
-	for _, h := range d.hosts {
-		if hh, _, _ := splitPort(h.Addr); hh == host {
-			return h.Addr
-		}
+	node := d.nodeAt(addr)
+	if i := slices.IndexFunc(d.hosts, func(h Host) bool { return h.Node == node }); node != 0 && i >= 0 && loopPort(d.hosts[i].Addr) != "" {
+		return d.hosts[i].Addr
 	}
 	return ""
 }
 
-// Reads is every read taken, one per node that answered, each unanswered address named by node
-// where an answer named its host; an unanswered address of a node that answered elsewhere is dropped.
+// Reads is every read taken, one per node that answered, each unanswered address named by the
+// node a host list named at it; an unanswered address of a node that answered elsewhere is dropped.
 func (d *Discovery) Reads() []Read {
 	var out []Read
 	for _, r := range d.reads {
 		if r.Facts == nil {
-			host, _, _ := splitPort(r.Addr)
-			for _, h := range d.hosts {
-				if hh, _, _ := splitPort(h.Addr); hh == host {
-					r.Node = h.Node
-				}
-			}
-			if r.Node != 0 && d.answered(r.Node) {
+			if r.Node = d.nodeAt(r.Addr); r.Node != 0 && d.answered(r.Node) {
 				continue
 			}
 		}
@@ -116,14 +141,35 @@ func (d *Discovery) Reads() []Read {
 	return out
 }
 
-// Full reports whether every node an answer named answered.
+// Full reports whether this collector holds every node: a voter's cluster map was read, and every
+// node it names (the disk record's and the session table's) and every host an answer named
+// answered or has an address.
 func (d *Discovery) Full() bool {
+	var named []uint32
+	for _, r := range d.reads {
+		if k := r.Facts; k != nil && k.Ctl != nil {
+			for _, x := range k.Ctl.Disks {
+				if !x.Gone {
+					named = append(named, x.Node)
+				}
+			}
+			for _, e := range k.Ctl.Sessions.Sessions {
+				named = append(named, e.Node)
+			}
+		}
+	}
+	if len(named) == 0 {
+		return false
+	}
 	for _, h := range d.hosts {
-		if !d.answered(h.Node) {
+		named = append(named, h.Node)
+	}
+	for _, n := range named {
+		if !d.answered(n) && !slices.ContainsFunc(d.asked, func(a asked) bool { return a.node == n }) {
 			return false
 		}
 	}
-	return len(d.reads) > 0
+	return true
 }
 
 // Seeds is where a collector starts: --nodes, else ROCK_SOLID_NODES, else the saved node list and
@@ -152,12 +198,23 @@ type SavedNodes struct {
 	Nodes  []string `json:"nodes" name:"yes"`
 }
 
-// Saved is the list to save after a full read: every admin address that answered.
-func (d *Discovery) Saved() SavedNodes {
-	s := SavedNodes{Schema: NodesV1}
+// Saved is the list to save after a full read: prev, the list saved before, and every admin
+// address that answered or that a host list named a node at.
+func (d *Discovery) Saved(prev []string) SavedNodes {
+	s := SavedNodes{Schema: NodesV1, Nodes: slices.Clone(prev)}
+	add := func(a string) {
+		if !slices.Contains(s.Nodes, a) {
+			s.Nodes = append(s.Nodes, a)
+		}
+	}
 	for _, r := range d.reads {
 		if r.Facts != nil {
-			s.Nodes = append(s.Nodes, r.Addr)
+			add(r.Addr)
+		}
+	}
+	for _, a := range d.asked {
+		if a.node != 0 {
+			add(a.addr)
 		}
 	}
 	return s

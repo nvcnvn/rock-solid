@@ -14,6 +14,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
@@ -127,6 +128,8 @@ type Device struct {
 	rout    chunkstore.ReplicaOutput
 	rp      chunkstore.Report
 	frame   []byte
+	// tableFacts is the replica's table as the facts last copied it, copied again at a new epoch only.
+	tableFacts ops.Table
 	// metas are the MetaStore replicas by the slot their Raft timer names, a removed one keeping
 	// its slot, taking no event, until the store takes its removal, and nil in a free slot (a timer
 	// it armed may reach the next one there, harmless as a replica ticks by the clock); groups

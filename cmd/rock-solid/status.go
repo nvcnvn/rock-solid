@@ -26,6 +26,16 @@ type collector struct {
 	timeout                       time.Duration
 	// noLeader is when this collector first read the control plane without a leader, zero while it has one.
 	noLeader time.Time
+	// clock and sleep stand in for time.Now and time.Sleep, nil for those.
+	clock func() time.Time
+	sleep func(time.Duration)
+}
+
+func (c *collector) now() time.Time {
+	if c.clock == nil {
+		return time.Now()
+	}
+	return c.clock()
 }
 
 func (c *collector) flags(fs *flag.FlagSet) {
@@ -125,11 +135,11 @@ func (c *collector) collect() *ops.Status {
 		}
 	}
 	if d.Full() {
-		if b, err := json.Marshal(d.Saved()); err == nil && os.MkdirAll(filepath.Dir(c.savedPath()), 0o755) == nil {
+		if b, err := json.Marshal(d.Saved(saved)); err == nil && os.MkdirAll(filepath.Dir(c.savedPath()), 0o755) == nil {
 			_ = os.WriteFile(c.savedPath(), b, 0o644)
 		}
 	}
-	now := time.Now()
+	now := c.now()
 	in := ops.Input{Cluster: c.cluster, At: now, Reads: d.Reads(), Kube: k}
 	st := ops.Assess(&in)
 	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
@@ -148,7 +158,11 @@ func (c *collector) collect() *ops.Status {
 func (c *collector) collectOnce() *ops.Status {
 	st := c.collect()
 	if !c.noLeader.IsZero() {
-		time.Sleep(ops.Failover)
+		if c.sleep == nil {
+			time.Sleep(ops.Failover)
+		} else {
+			c.sleep(ops.Failover)
+		}
 		st = c.collect()
 	}
 	return st
@@ -166,7 +180,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	c.flags(fs)
 	out := fs.String("o", "text", "the output: text or json")
-	watch := fs.Bool("watch", false, "redraw every 2 s, with a line per change of state")
+	watch := fs.Bool("watch", false, "redraw every 2 s, with a line per change of state; with -o json, a document per line")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *out != "text" && *out != "json" {
 		if err == nil {
 			fmt.Fprintln(stderr, "usage: rock-solid status [mounts] [-o text|json] [--watch] [flags]")
@@ -190,6 +204,12 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return int(st.State)
 	}
 	st := c.collect()
+	if *out == "json" {
+		for enc := json.NewEncoder(stdout); ; st = c.collect() {
+			_ = enc.Encode(st)
+			time.Sleep(2 * time.Second)
+		}
+	}
 	print(st)
 	for {
 		time.Sleep(2 * time.Second)

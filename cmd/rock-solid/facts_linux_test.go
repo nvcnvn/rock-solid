@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -104,7 +105,8 @@ func countFills(s *facts) func() map[int]int {
 
 // A storage node's answer holds each loop's part, each copied by one call on its loop per request:
 // the node machine's on loop 0, each device's disk and the MetaStore replica the shard map places
-// on it on the device's loop; a control-plane voter's holds its replica and, as leader, the table.
+// on it on the device's loop; a control-plane voter's holds its replica, as leader the table, and the
+// address each node that dialed it came from.
 func TestFactsAnsweredByEachLoop(t *testing.T) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
@@ -140,8 +142,8 @@ func TestFactsAnsweredByEachLoop(t *testing.T) {
 
 	v := getFacts(t, &c.facts)
 	if len(v.Replicas) != 1 || v.Replicas[0].Group != ctlGroup || v.Replicas[0].Leader != 1 || v.Map.ReportsTo != 1 ||
-		!slices.Equal(v.Node.Roles, []string{"control-plane"}) {
-		t.Fatalf("the voter's answer: %+v", v)
+		!slices.Equal(v.Node.Roles, []string{"control-plane"}) || !slices.Contains(v.Node.Hosts, ops.Host{Node: 2, Addr: "127.0.0.1:0"}) {
+		t.Fatalf("the voter's answer, which names the node that dialed it: %+v", v)
 	}
 }
 
@@ -292,7 +294,9 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 	})
 }
 
-// Every voter answers on its admin port; a follower reports its replica supporting the leader.
+// Every voter answers on its admin port; a follower reports its replica supporting the leader, and
+// copies its cluster map again only once its applied index moves, so a second answer allocates
+// nothing; the leader reports each follower's fortification live.
 func TestFactsOfAFollowingVoter(t *testing.T) {
 	dir := testDir(t)
 	base := freeBase(t, 3)
@@ -301,6 +305,7 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 		vs = append(vs, voter{uint32(i + 1), local(base + i)})
 	}
 	var cs []*ctl
+	var stops []func()
 	for i, v := range vs {
 		p, err := newCtl(ctlConfig{Node: v.Node, Voters: vs, Group: ctlGroup, Listen: v.Addr, Disk: filepath.Join(dir, fmt.Sprintf("facts-voter-%d", i)),
 			Format: true, DiskBytes: 512 << 20, MaxReplayBytes: 64 << 20, Admin: "127.0.0.1:0"})
@@ -309,11 +314,12 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() { done <- p.Run() }()
-		t.Cleanup(func() {
+		stop := sync.OnceFunc(func() {
 			p.Stop()
 			<-done
 		})
-		cs = append(cs, p)
+		t.Cleanup(stop)
+		cs, stops = append(cs, p), append(stops, stop)
 	}
 	var fs []ops.Facts
 	if !within(60*time.Second, func() bool {
@@ -334,8 +340,11 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 			if len(f.Replicas) != 1 || f.Replicas[0].Leader == 0 || f.Replicas[0].Leader != fs[0].Replicas[0].Leader {
 				return false
 			}
-			if f.Replicas[0].Leader == f.Replicas[0].ID {
+			if r := f.Replicas[0]; r.Leader == r.ID {
 				leaders++
+				if len(r.Followers) != 2 || slices.ContainsFunc(r.Followers, func(fl ops.Follower) bool { return !fl.Live }) {
+					return false
+				}
 			}
 		}
 		return leaders == 1
@@ -348,5 +357,24 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 		} else if r.Leader == r.ID && (f.Ctl == nil || f.Leader != nil && !r.Lease) {
 			t.Fatalf("the leader's answer lacks its cluster map, or holds soft state without its lease: %+v", f)
 		}
+	}
+	follower := slices.IndexFunc(fs, func(f ops.Facts) bool { return f.Replicas[0].Leader != f.Replicas[0].ID })
+	for i, stop := range stops {
+		if i != follower {
+			stop()
+		}
+	}
+	p := cs[follower]
+	allocs := make(chan float64)
+	p.call(func(ctx *core.Context, h *meta.CtlHost) {
+		var f ops.Facts
+		fill := func() {
+			f.Reset()
+			p.m.report.Facts(ctx, h, p.cfg.Node, 0, &f)
+		}
+		allocs <- testing.AllocsPerRun(20, fill)
+	})
+	if n := <-allocs; n != 0 {
+		t.Fatalf("a follower's facts allocate %v times per answer", n)
 	}
 }

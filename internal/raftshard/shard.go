@@ -361,14 +361,18 @@ func (s *Shard) Node(id uint64) (core.NodeID, bool) {
 // Status is the replica's term, the leader it supports, its commit and applied index and its role.
 func (s *Shard) Status() raft.BasicStatus { return s.rn.BasicStatus() }
 
-// Matches calls visit with each follower's match index while the replica leads, in ID order.
-func (s *Shard) Matches(visit func(id, match uint64)) {
-	if s.rn.BasicStatus().RaftState != raft.StateLeader {
+// Matches calls visit with each follower's match index while the replica leads, in ID order, and
+// whether its fortification of the leader's term runs now.
+func (s *Shard) Matches(ctx *core.Context, visit func(id, match uint64, live bool)) {
+	st := s.rn.BasicStatus()
+	if st.RaftState != raft.StateLeader {
 		return
 	}
+	t := lease.Now(ctx)
 	s.rn.WithProgress(func(id uint64, _ raft.ProgressType, pr tracker.Progress) {
 		if id != s.cfg.ID {
-			visit(id, pr.Match)
+			i := s.peer(id)
+			visit(id, pr.Match, i >= 0 && s.fortifies(i, st.Term, t))
 		}
 	})
 }

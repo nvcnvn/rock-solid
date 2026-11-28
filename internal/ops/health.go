@@ -476,7 +476,10 @@ func (v *view) pgs() []PGStatus {
 			s := PGStatus{Pool: p.Pool, PG: uint32(i), Interval: e.Interval, Replicas: uint32(p.Replicas), MinLive: uint32(p.MinLive)}
 			rep, from := v.report(p.Pool, uint32(i), e.Interval)
 			s.From, s.Known, s.Unfound = from, from != "" && rep.Active, rep.Unfound
+			stopped := !s.Known && v.stopped(p.Pool, uint32(i))
 			switch {
+			case stopped:
+				s.State = "stopped"
 			case from == "":
 				s.State = "unknown"
 			case !rep.Active:
@@ -497,19 +500,48 @@ func (v *view) pgs() []PGStatus {
 				s.Members = append(s.Members, pm)
 			}
 			switch {
-			case s.Up < s.MinLive, s.Known && s.Unfound > 0:
+			case s.Up < s.MinLive, stopped, s.Known && s.Unfound > 0:
 				s.Health = Unavailable
-			case !s.Known:
-				s.Health = Degraded
 			case s.Clean < s.Replicas && s.Replicas >= 2 && s.Clean <= 1:
 				s.Health = AtRisk
-			case s.Clean < s.Replicas:
+			case s.Clean < s.Replicas, !s.Known:
 				s.Health = Degraded
 			}
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// stopped reports whether the leader holds PG pool.pg stopped: no active primary reports its current interval.
+func (v *view) stopped(pool, pg uint32) bool {
+	if v.leader == nil {
+		return false
+	}
+	for _, p := range v.leader.Pools {
+		if p.Pool == pool && slices.ContainsFunc(p.Blocked, func(b Blocked) bool { return b.PG == pg && b.Stopped }) {
+			return true
+		}
+	}
+	return false
+}
+
+// rate is s's health from its n voters, live of them up and not halted.
+func (s *GroupStatus) rate(n, live uint32) {
+	switch {
+	case 2*live <= n:
+		s.Health, s.Text = Unavailable, fmt.Sprintf("%d of %d voters up", live, n)
+		if s.Halted > 0 {
+			s.Text += " and not halted"
+		}
+		s.Text += ", no majority"
+	case s.Halted > 0:
+		s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted", s.Halted, n)
+	case live < n:
+		s.Health, s.Text = Degraded, fmt.Sprintf("short a voter: %d of %d up", live, n)
+	default:
+		s.Health, s.Text = Healthy, "healthy"
+	}
 }
 
 func (v *view) groups() []GroupStatus {
@@ -523,41 +555,41 @@ func (v *view) groups() []GroupStatus {
 			continue
 		}
 		s := GroupStatus{Group: g.Group, Voters: g.Voters}
+		var live uint32
 		for _, vt := range g.Voters {
-			if i := slices.IndexFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk }); i >= 0 && v.ctl.Disks[i].Up && !v.ctl.Disks[i].Gone {
-				s.Up++
-			}
+			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
+			halted := false
 			for _, f := range v.read {
 				for _, r := range f.Replicas {
 					if r.Group == g.Group && r.ID == vt.ID {
-						if r.HaltIndex != 0 {
-							s.Halted++
-						}
+						halted = halted || r.HaltIndex != 0
 						s.Leader = max(s.Leader, r.Leader)
 					}
 				}
 			}
+			if up {
+				s.Up++
+			}
+			if halted {
+				s.Halted++
+			}
+			if up && !halted {
+				live++
+			}
 		}
-		n := uint32(len(g.Voters))
-		switch {
-		case s.Halted > 0:
-			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted", s.Halted, n)
-		case 2*s.Up <= n:
-			s.Health, s.Text = Unavailable, fmt.Sprintf("%d of %d voters up, no majority", s.Up, n)
-		case s.Up < n:
-			s.Health, s.Text = Degraded, fmt.Sprintf("short a voter: %d of %d up", s.Up, n)
-		default:
-			s.Text = "healthy"
-		}
+		s.rate(uint32(len(g.Voters)), live)
 		out = append(out, s)
 	}
 	return out
 }
 
-// controlGroup is the control-plane group as its voters answered: a leader under its lease, or how
-// long none has been seen. A voter this collector cannot reach is never counted down.
+// controlGroup is the control-plane group as its voters answered: a leader under its lease and the
+// followers whose fortification of it runs, or how long none has been seen. Up is the voters live
+// under the leader, without one those that answered.
 func (v *view) controlGroup() GroupStatus {
 	s := GroupStatus{Control: true}
+	var lead *Replica
+	var halted []uint64
 	for _, f := range v.read {
 		if !slices.Contains(f.Node.Roles, "control-plane") {
 			for _, h := range f.Node.Hosts {
@@ -578,7 +610,10 @@ func (v *view) controlGroup() GroupStatus {
 				s.Voters[i].ID = r.ID
 			}
 			if r.Leader == r.ID && r.Lease {
-				s.Leader = r.ID
+				s.Leader, lead = r.ID, &f.Replicas[0]
+			}
+			if r.HaltIndex != 0 {
+				halted = append(halted, r.ID)
 			}
 		}
 	}
@@ -595,8 +630,25 @@ func (v *view) controlGroup() GroupStatus {
 	}
 	slices.SortFunc(s.Voters, func(a, b Voter) int { return cmp.Compare(a.Node, b.Node) })
 	switch {
-	case s.Leader != 0:
-		s.Text = "leader under its lease"
+	case lead != nil:
+		s.Up, s.Halted = 1, uint32(len(halted))
+		for _, fl := range lead.Followers {
+			if fl.Live {
+				s.Up++
+			}
+		}
+		live := s.Up
+		for _, id := range halted {
+			if id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live }) {
+				live--
+			}
+		}
+		s.rate(uint32(1+len(lead.Followers)), live)
+		if s.Health == Healthy {
+			s.Text = "leader under its lease"
+		} else {
+			s.Text = "leader under its lease; " + s.Text
+		}
 	case s.Up == 0:
 		s.Health, s.Text = Degraded, "no voter answered"
 	case v.in.NoLeaderFor > Failover:
@@ -633,7 +685,11 @@ func (v *view) mounts() []MountStatus {
 	if v.ctl != nil {
 		for _, e := range v.ctl.Sessions.Sessions {
 			if v.facts(e.Node) == nil {
-				out = append(out, MountStatus{Node: e.Node, Session: e.ID, State: "can't reach"})
+				m := MountStatus{Node: e.Node, Session: e.ID, State: "can't reach"}
+				if e.Fenced != 0 {
+					m.State = "cut off"
+				}
+				out = append(out, m)
 			}
 		}
 	}
@@ -652,14 +708,18 @@ func (v *view) fenced(session uint64) bool {
 func NodeName(id uint32) string { return fmt.Sprintf("node-%d", id) }
 
 func (v *view) items(st *Status) {
-	var unknown, peering, short, risk, below, unfound []string
+	var unknown, peering, short, risk, riskUnknown, below, stopped, unfound []string
 	for _, p := range st.PGs {
 		name := fmt.Sprintf("%d.%d", p.Pool, p.PG)
 		switch {
 		case p.Up < p.MinLive:
 			below = append(below, name)
+		case p.State == "stopped":
+			stopped = append(stopped, name)
 		case p.Known && p.Unfound > 0:
 			unfound = append(unfound, name)
+		case p.Health == AtRisk && !p.Known:
+			riskUnknown = append(riskUnknown, name)
 		case p.State == "unknown":
 			unknown = append(unknown, name)
 		case p.State == "peering":
@@ -676,8 +736,10 @@ func (v *view) items(st *Status) {
 		}
 	}
 	pgItem(Unavailable, below, "below min_live: their writes stop")
+	pgItem(Unavailable, stopped, "stopped: no active primary serves their current interval")
 	pgItem(Unavailable, unfound, "with unfound chunks")
 	pgItem(AtRisk, risk, "with one clean copy of some chunk")
+	pgItem(AtRisk, riskUnknown, "with one member up, their copies unknown")
 	pgItem(Degraded, short, "with fewer clean copies than they should have")
 	pgItem(Degraded, peering, "peering")
 	pgItem(Degraded, unknown, "unknown: neither their primary nor the leader was read")
@@ -719,14 +781,17 @@ func (v *view) items(st *Status) {
 		if d.Mark != "down" {
 			continue
 		}
-		n := 0
+		n, after := 0, chunkstore.RefillAfter
 		for _, p := range st.PGs {
 			if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk && !m.Leaving }) {
 				n++
+				if p.Up < p.MinLive {
+					after = chunkstore.DegradedRefillAfter
+				}
 			}
 		}
 		if n > 0 {
-			at := v.in.At.Add(time.Duration(max(chunkstore.RefillAfter-d.DownAgeUs, 0)) * time.Microsecond)
+			at := v.in.At.Add(time.Duration(max(after-d.DownAgeUs, 0)) * time.Microsecond)
 			st.Coming = append(st.Coming, Item{State: Degraded, Text: fmt.Sprintf("rebuild of %s on disk %d (%s) starts %s unless it returns", count(n, "PG"), d.Disk, NodeName(d.Node), Stamp(at)),
 				Explain: "rock-solid explain disk " + strconv.FormatUint(uint64(d.Disk), 10)})
 		}
@@ -769,7 +834,14 @@ func (v *view) summary(st *Status) string {
 	var b strings.Builder
 	switch st.State {
 	case Degraded:
-		b.WriteString("Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps.")
+		switch {
+		case !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }):
+			b.WriteString("Whether the data is safe is not known: no PG's copies are known.")
+		case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known && p.Up < p.Replicas }):
+			b.WriteString("Whether the data is safe is not known: some PG with a member down in the cluster map has its copies unknown.")
+		default:
+			b.WriteString("Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps.")
+		}
 	case AtRisk:
 		b.WriteString("One more failure can lose acknowledged writes.")
 	case Unavailable:

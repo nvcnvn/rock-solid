@@ -238,7 +238,7 @@ func (s *facts) facts() ([]byte, error) {
 		f.Node, f.Map, f.Session, f.Ctl, f.Leader = p.Node, p.Map, p.Session, p.Ctl, p.Leader
 	}
 	f.Node.Run, f.Node.UptimeUs, f.Node.Wall = s.run, s.now(), time.Now().UTC().Format(time.RFC3339Nano)
-	f.Node.Flags, f.Node.Hosts = s.flags, s.hosts
+	f.Node.Flags, f.Node.Hosts = s.flags, append(slices.Clip(s.hosts), f.Node.Hosts...)
 	for i := range s.parts {
 		if !slices.Contains(late, uint32(i)) {
 			f.Add(&s.parts[i])

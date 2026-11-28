@@ -355,6 +355,32 @@
             "minimum": 0,
             "type": "integer"
           },
+          "blocked": {
+            "items": {
+              "properties": {
+                "candidates": {
+                  "items": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "pg": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stopped": {
+                  "type": "boolean"
+                },
+                "unfound": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "capacity_blocks": {
             "minimum": 0,
             "type": "integer"
