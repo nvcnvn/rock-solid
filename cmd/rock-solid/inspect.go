@@ -66,15 +66,15 @@ func inspect(path string, pool uint32) (ops.Inspect, error) {
 	}
 	defer func() { _ = bufs.Close() }()
 	d := &memWrites{f: f, blocks: uint64(size) / core.BlockSize, pool: bufs, written: map[core.LBA][]byte{}}
-	var st *chunkstore.Store
 	var replicas []ops.Replica
 	cfg := chunkstore.Config{Log: disklog.DefaultConfig(), Pool: core.PoolID(pool), MergeCache: chunkstore.DefaultMergeCache}
 	cfg.Replicas = func(owner uint32, rep disklog.Replica, _ uint64) error {
-		st.AddRemote(owner, 0, uint32(len(replicas)), rep)
+		d.st.AddRemote(owner, 0, uint32(len(replicas)), rep)
 		replicas = append(replicas, ops.Replica{Group: rep.Group, ID: rep.ID})
 		return nil
 	}
-	if st, err = d.recover(cfg); err != nil {
+	st, err := d.recover(cfg)
+	if err != nil {
 		return ops.Inspect{}, err
 	}
 	defer st.Close()
@@ -138,6 +138,8 @@ type memWrites struct {
 	blocks  uint64
 	pool    core.BufPool
 	written map[core.LBA][]byte
+	// st is the store recovering on d, which Config.Replicas restores the disk's replicas to.
+	st *chunkstore.Store
 }
 
 // recover runs a store's recovery on d to its end, executing each action at once.
@@ -148,6 +150,7 @@ func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	d.st = st
 	var evs []core.Event
 	for !st.Serving() && st.Err() == nil {
 		evs = evs[:0]

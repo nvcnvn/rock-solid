@@ -240,7 +240,8 @@ type Disk struct {
 }
 
 // Open opens the file or block device at path for the ring; fua makes it a durability: fua disk,
-// whose writes carry FUA and whose flushes submit nothing. A block device is opened O_EXCL, and
+// whose writes carry FUA and whose flushes submit nothing. A block device is opened O_EXCL and a
+// file under an exclusive flock, so a second holder, another daemon or an inspect, gets EBUSY.
 func (r *Ring) Open(path string, fua bool) (*Disk, error) {
 	var st unix.Stat_t
 	if err := unix.Stat(path, &st); err != nil {
@@ -257,6 +258,15 @@ func (r *Ring) open(path string, flags int, fua bool) (*Disk, error) {
 	fd, err := unix.Open(path, flags, 0)
 	if err != nil {
 		return nil, fmt.Errorf("uring: opening %s: %w", path, err)
+	}
+	if flags&unix.O_EXCL == 0 {
+		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			_ = unix.Close(fd)
+			if errors.Is(err, unix.EWOULDBLOCK) {
+				err = unix.EBUSY
+			}
+			return nil, fmt.Errorf("uring: locking %s: %w", path, err)
+		}
 	}
 	d := &Disk{r: r, raw: fd, t: target{fd: int32(fd), fua: fua}}
 	size, err := d.size()
