@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +102,27 @@ func TestRecorderRecordsAStall(t *testing.T) {
 		})
 	}) {
 		t.Fatalf("no stall of about 4 s in %+v:\n%s", sc.Faults, read())
+	}
+}
+
+// GET /rings names a loop that answers after the wait and never reads its dump, which the loop
+// writes when it runs the call; under -race a read of it fails the test.
+func TestRingsLeaveALateLoopsDump(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "late-dev-a")
+	device(t, a, false)
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Pool: 1, Recorder: recorderConfig{Records: 1 << 12}})
+	p.facts.wait = 100 * time.Millisecond
+	p.loops[1].mail.post(func(*core.Context) { time.Sleep(time.Second) })
+	w := httptest.NewRecorder()
+	p.facts.serveRings(w)
+	if got := w.Header().Get("X-Unanswered-Loops"); got != "1" {
+		t.Fatalf("X-Unanswered-Loops %q, want the sleeping loop 1", got)
+	}
+	if !within(10*time.Second, func() bool { return !p.facts.late[1].Load() }) {
+		t.Fatal("loop 1 never ran the dump")
 	}
 }
 
