@@ -2,7 +2,7 @@
 \* Freeing space (docs/design.md): the inodes of one slot, their sizes, alloc_end and
 \* chunk bytes, the slot's purge list and its purger, writes from client daemons on
 \* several nodes, truncates, unlinks and orphans, an inode owner that fails over, sessions
-\* that are fenced, and crashes of daemons and of the purger.
+\* that are fenced, crashes of daemons and of the purger, and changes of a chunk's primary.
 \*
 \* Bytes hold 0 or 1 (non-zero). A chunk is ChunkBlocks blocks of BlockBytes bytes, and a
 \* missing chunk reads as zeros. Chunk writes and the purger's punches travel as messages
@@ -20,7 +20,8 @@ CONSTANTS
     InitSize,       \* every file starts this many bytes long, its bytes written
     WriteOffsets,   \* the bytes a write may target
     TruncSizes,     \* the sizes a truncate may set
-    MaxWrites, MaxTruncates, MaxUnlinks, MaxCrashes, MaxFences, MaxFailovers
+    MaxWrites, MaxTruncates, MaxUnlinks, MaxCrashes, MaxFences, MaxFailovers,
+    MaxPrimaryChanges
 
 CONSTANTS
     TruncEntryAtByte,       \* a truncate's entry starts at the new size, not the next chunk
@@ -32,6 +33,7 @@ CONSTANTS
     RaiseBeforeWrite,       \* alloc_end is raised before the chunk write, not after
     MissingPunchSucceeds,   \* a punch to a missing chunk succeeds
     PurgerTermFence,        \* a primary rejects punches from an older term of the purger
+    PurgerLease,            \* a purger sends and resends punches only under its lease
     IncarnationFence,       \* a crashed daemon's writes are fenced before its files are released
     OrphanWhileOpen,        \* unlink makes an orphan, freed at its last close
     OrphanAfterGrace,       \* an orphan moves to the purge list only after the grace period
@@ -85,7 +87,7 @@ VARIABLES
     grace, rereg,       \* the owner's grace period, and who re-registered in it
     fence,              \* node -> "live", "committed", "applied" (by storage) or "acked"
     inc,                \* node -> "ok", or "fencing" while a crashed daemon's writes may land
-    purger,             \* the purger: [on, term, read, run, done, step, wait]
+    purger,             \* the purger: [on, term, read, run, done, step, out]
     budget,             \* operations and faults left
     ghost,              \* history: per byte, cut by a truncate or unlink, junk, acknowledged
     flags               \* history: rerunFailed, lost, exposed
@@ -117,9 +119,9 @@ Init ==
     /\ fence = [n \in Nodes |-> "live"]
     /\ inc = [n \in Nodes |-> "ok"]
     /\ purger = [on |-> FALSE, term |-> 1, read |-> [i \in Inodes |-> None], run |-> {},
-                 done |-> {}, step |-> 0, wait |-> FALSE]
+                 done |-> {}, step |-> 0, out |-> 0]
     /\ budget = [w |-> MaxWrites, t |-> MaxTruncates, u |-> MaxUnlinks, c |-> MaxCrashes,
-                 f |-> MaxFences, o |-> MaxFailovers]
+                 f |-> MaxFences, o |-> MaxFailovers, p |-> MaxPrimaryChanges]
     /\ ghost = [cut |-> [i \in Inodes |-> [b \in Bytes |-> FALSE]],
                 junk |-> [i \in Inodes |-> [b \in Bytes |-> FALSE]],
                 acked |-> [i \in Inodes |-> [b \in Bytes |-> b < InitSize]]]
@@ -441,33 +443,40 @@ FenceIncarnation(n) ==
                    ghost, flags>>
 
 -----------------------------------------------------------------------------
-\* The purger: the slot's shard leader works through the purge list, one punch at a time.
+\* The purger: the slot's shard leader works through the purge list, with up to
+\* PurgeWindow punches of an entry in flight.
+PurgeWindow == 2
 
-\* It reads the list and takes the run of every pending entry, in key order, leaving out
-\* an inode whose drain has not finished: every node that has the file open takes the new
-\* size and answers once each chunk write it sent under an older size has returned.
+\* It reads the list and takes a run of pending entries in key order, from the first up to
+\* any one, as a bounded read of a long list does, leaving out an inode whose drain has not
+\* finished: every node that has the file open takes the new size and answers once each
+\* chunk write it sent under an older size has returned.
 Drained(i) == ~(DrainBeforePurge /\ \E w \in writes : w.i = i /\ w.st = "land" /\ w.av < aver[i])
+Pending == {i \in Inodes : entry[i] # None /\ Drained(i)}
 Scan ==
     /\ ~purger.on
-    /\ \E i \in Inodes : entry[i] # None /\ Drained(i)
-    /\ purger' = [purger EXCEPT !.on = TRUE, !.read = entry,
-                                !.run = {i \in Inodes : entry[i] # None /\ Drained(i)},
-                                !.done = {}, !.step = 0, !.wait = FALSE]
+    /\ \E hi \in Pending :
+          purger' = [purger EXCEPT !.on = TRUE, !.read = entry,
+                                   !.run = {i \in Pending : i <= hi},
+                                   !.done = {}, !.step = 0, !.out = 0]
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, tailPunch,
                    memTail, writes, punches, opens, opening, reg, grace, rereg, fence, inc, budget,
                    ghost, flags>>
 
 \* It sends the next punch of the lowest entry of the run it has not finished, tagged with
-\* its term, and waits for it to complete.
+\* its term, while fewer than PurgeWindow are in flight, and moves to the next entry once
+\* every punch of this one completed.
 PurgeSend ==
-    /\ purger.on /\ ~purger.wait /\ purger.run # purger.done
+    /\ purger.on /\ purger.run # purger.done
     /\ LET i == SetMin(purger.run \ purger.done)
            en == purger.read[i]
        IN IF purger.step < NPunches(en)
-          THEN /\ punches' = punches \cup {[i |-> i, c |-> ChunkOf(en[1]) + purger.step,
+          THEN /\ purger.out < PurgeWindow
+               /\ punches' = punches \cup {[i |-> i, c |-> ChunkOf(en[1]) + purger.step,
                                             lo |-> PunchFrom(en, purger.step), term |-> purger.term]}
-               /\ purger' = [purger EXCEPT !.step = @ + 1, !.wait = TRUE]
-          ELSE /\ purger' = [purger EXCEPT !.done = @ \cup {i}, !.step = 0]
+               /\ purger' = [purger EXCEPT !.step = @ + 1, !.out = @ + 1]
+          ELSE /\ purger.out = 0
+               /\ purger' = [purger EXCEPT !.done = @ \cup {i}, !.step = 0]
                /\ UNCHANGED punches
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, tailPunch,
                    memTail, writes, opens, opening, reg, grace, rereg, fence, inc, budget, ghost,
@@ -481,7 +490,7 @@ PunchLand(p) ==
        THEN UNCHANGED <<data, exists, seen, flags>>
        ELSE /\ ApplyPunch(p.i, p.c, p.lo)
             /\ seen' = [seen EXCEPT ![p.i][p.c] = Max(@, p.term)]
-    /\ purger' = IF purger.on /\ p.term = purger.term THEN [purger EXCEPT !.wait = FALSE] ELSE purger
+    /\ purger' = IF purger.on /\ p.term = purger.term THEN [purger EXCEPT !.out = @ - 1] ELSE purger
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, entry, tailPunch, memTail, writes,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost>>
 
@@ -490,7 +499,7 @@ PunchLand(p) ==
 \* check sends the purger back to the list.
 RecordProgress ==
     /\ purger.on /\ purger.run # purger.done
-    /\ ProgressAfterPunch => ~purger.wait
+    /\ ProgressAfterPunch => purger.out = 0
     /\ LET i == SetMin(purger.run \ purger.done)
            en == purger.read[i]
            new == <<(ChunkOf(en[1]) + purger.step) * ChunkBytes, en[2]>>
@@ -508,7 +517,7 @@ RecordProgress ==
 \* what it read and that each gap between them is empty. A failed check removes nothing,
 \* and the purger reads the list again.
 RemoveRun ==
-    /\ purger.on /\ ~purger.wait /\ purger.run = purger.done
+    /\ purger.on /\ purger.out = 0 /\ purger.run = purger.done
     /\ LET lo == SetMin(purger.run)
            hi == SetMax(purger.run)
            inRun == {i \in Inodes : lo <= i /\ i <= hi}
@@ -527,10 +536,27 @@ RemoveRun ==
 \* punch the old one sent can still arrive.
 CrashPurger ==
     /\ purger.on /\ budget.c > 0
-    /\ purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.wait = FALSE]
+    /\ purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.out = 0]
     /\ budget' = [budget EXCEPT !.c = @ - 1]
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, tailPunch,
                    memTail, writes, punches, opens, opening, reg, grace, rereg, fence, inc, ghost,
+                   flags>>
+
+\* A chunk's primary changes, or its store restarts: the new one has seen no purger term. Under
+\* its lease rule a purger sends and resends a punch only while its lease holds, and its host
+\* drops the term's client once that lease ends, so a punch of a term older than the purger's
+\* was sent before the newer term read the list and dies with its connection to the old
+\* primary; one of the purger's own term is resent to the new primary. Without the rule an
+\* older term's punch is resent there too.
+PrimaryChange(i, c) ==
+    /\ budget.p > 0 /\ seen[i][c] # 0
+    /\ seen' = [seen EXCEPT ![i][c] = 0]
+    /\ punches' = IF PurgerLease
+                  THEN {p \in punches : ~(p.i = i /\ p.c = c /\ p.term < purger.term)}
+                  ELSE punches
+    /\ budget' = [budget EXCEPT !.p = @ - 1]
+    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, entry, tailPunch,
+                   memTail, writes, opens, opening, reg, grace, rereg, fence, inc, purger, ghost,
                    flags>>
 
 -----------------------------------------------------------------------------
@@ -547,6 +573,7 @@ Next ==
     \/ OwnerFailover \/ EndGrace
     \/ Scan \/ PurgeSend \/ RecordProgress \/ RemoveRun \/ CrashPurger
     \/ \E p \in punches : PunchLand(p)
+    \/ \E i \in Inodes, c \in ChunkIds : PrimaryChange(i, c)
 
 Spec == Init /\ [][Next]_vars
 
