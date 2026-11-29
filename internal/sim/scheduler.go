@@ -751,26 +751,33 @@ func (n *Node) feed(l uint32, ev *core.Event) {
 }
 
 // pass is one pass of loop l: Resumed first if core.Resumed sees a suspend or marker change since the loop's last pass, then ev or f.
+// Each one's actions are taken before the next runs, as loop.Deliver executes them, so a buffer
+// Resumed sends may be freed by ev.
 func (n *Node) pass(l uint32, ev *core.Event, f func(ctx *core.Context, out []core.Action) []core.Action) {
 	s := n.s
 	n.passes[l]++
 	ctx := n.Context()
 	lp := &n.loops[l]
-	s.out = s.out[:0]
 	cur := n.clock.Read(s.now)
 	if core.Resumed(lp.last, cur, core.ResumeThreshold) {
 		resumed := core.Event{Kind: core.EvResumed}
 		s.record(n, l, ctx.Now, trace.EventRecord(&resumed, s.set.MsgType))
-		s.out = lp.m.OnEvent(&ctx, &resumed, s.out)
+		n.take(l, &ctx, lp.m.OnEvent(&ctx, &resumed, s.out[:0]))
 	}
 	lp.last = cur
 	if ev != nil {
 		s.record(n, l, ctx.Now, trace.EventRecord(ev, s.set.MsgType))
-		s.out = lp.m.OnEvent(&ctx, ev, s.out)
+		n.take(l, &ctx, lp.m.OnEvent(&ctx, ev, s.out[:0]))
 	} else {
-		s.out = f(&ctx, s.out)
+		n.take(l, &ctx, f(&ctx, s.out[:0]))
 	}
-	rounder, _ := lp.m.(Rounder)
+}
+
+// take records and absorbs the actions loop l output.
+func (n *Node) take(l uint32, ctx *core.Context, out []core.Action) {
+	s := n.s
+	s.out = out
+	rounder, _ := n.loops[l].m.(Rounder)
 	for i := range s.out {
 		r := trace.ActionRecord(&s.out[i], s.set.MsgType)
 		if rounder != nil && (r.Name == trace.ActDiskWrite || r.Name == trace.ActDiskFsync) {
