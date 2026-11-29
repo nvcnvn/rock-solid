@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -86,5 +87,16 @@ func TestRecorderWriteFailureLeavesAGap(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(w.dir, t0.Format(stemLayout)+traceSuffix))
 	if want := head + "7 65535 output pass=0 Gap lost=3\n13 1 event pass=4 Resumed\n"; err != nil || string(b) != want {
 		t.Fatalf("the file holds %q (%v), want %q", b, err, want)
+	}
+}
+
+// Two facts documents that differ only in clocks, ages, fill levels, latencies and log indexes
+// are one steady state, which the recorder does not write again; any other change is a new one.
+func TestRecorderFactsSteady(t *testing.T) {
+	a := `{"node":{"id":2,"uptime_us":5,"wall":"10:00"},"disks":[{"state":"up","fill_blocks":7,"oldest_io_age_us":1,"member_ack_p99":[{"disk":3,"us":40}]}],"replicas":[{"leader":4,"commit":9,"applied":9,"followers":[{"id":5,"match":9}]}]}`
+	b := `{"node":{"id":2,"uptime_us":6,"wall":"10:01"},"disks":[{"state":"up","fill_blocks":8,"oldest_io_age_us":2,"member_ack_p99":[{"disk":3,"us":41}]}],"replicas":[{"leader":4,"commit":10,"applied":10,"followers":[{"id":5,"match":10}]}]}`
+	c := strings.Replace(b, `"leader":4`, `"leader":5`, 1)
+	if !bytes.Equal(steady([]byte(a)), steady([]byte(b))) || bytes.Equal(steady([]byte(b)), steady([]byte(c))) {
+		t.Fatalf("steady states %s, %s and, with a new leader, %s", steady([]byte(a)), steady([]byte(b)), steady([]byte(c)))
 	}
 }

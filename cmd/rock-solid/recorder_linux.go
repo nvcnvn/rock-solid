@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -91,14 +92,15 @@ func (s *facts) startRecorder(c recorderConfig) chan struct{} {
 
 // record writes the recorder's files until stop closes: each second every loop's new kept records,
 // and each minute, at the head of each file and after a stall a clock line, read on loop 0, and
-// each minute the facts. Loop 0 measures a stall, of the process or of itself, as the time from the
+// the facts, read each minute, at the head of each file and whenever their steady state changed. Loop 0 measures a stall, of the process or of itself, as the time from the
 // writer's last pass to its running the call, less the writer's second; nothing is written until a
 // clock line has been read.
 func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	defer rec.close()
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var lines, clock []byte
+	var lines, clock, factsWritten []byte
+	var factsStem string
 	var minute, ended time.Time
 	var at core.Tick
 	var failed error
@@ -150,7 +152,11 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		if err == nil && facts {
 			var doc []byte
 			if doc, err = s.answer(stop, factsKey{}, s.facts); err == nil {
-				err = rec.writeFacts(doc)
+				if k := steady(doc); rec.stem != factsStem || !bytes.Equal(k, factsWritten) {
+					if err = rec.writeFacts(doc); err == nil {
+						factsWritten, factsStem = k, rec.stem
+					}
+				}
 			}
 		}
 		if err != nil && failed == nil {

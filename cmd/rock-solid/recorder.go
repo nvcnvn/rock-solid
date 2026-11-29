@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -126,6 +127,39 @@ func (r *recWriter) close() {
 	if r.f != nil {
 		_ = r.f.Close()
 	}
+}
+
+// unsteady are the facts keys, beside those ending in _us, whose values move while the cluster's
+// state stays: clocks, ages, fill levels, latencies and log indexes.
+var unsteady = map[string]bool{"wall": true, "us": true, "fill_blocks": true, "commit": true, "applied": true, "match": true, "in_flight_writes": true}
+
+// steady is a facts document with its unsteady keys left out, so two documents of one state are
+// equal; a document that does not decode is itself.
+func steady(doc []byte) []byte {
+	var v any
+	if json.Unmarshal(doc, &v) != nil {
+		return doc
+	}
+	var cut func(any)
+	cut = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				if unsteady[k] || strings.HasSuffix(k, "_us") {
+					delete(x, k)
+				} else {
+					cut(e)
+				}
+			}
+		case []any:
+			for _, e := range x {
+				cut(e)
+			}
+		}
+	}
+	cut(v)
+	b, _ := json.Marshal(v)
+	return b
 }
 
 // recFile is a recorder file: its name, size, and the span it covers, from its opening to the
