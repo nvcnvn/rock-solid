@@ -308,7 +308,8 @@ func readBundle(path string) (map[string][]byte, error) {
 const debugUsage = `usage: rock-solid debug check <bundle> | debug replay [-seeds N] [-o <file>] <bundle>
 
 check runs the trace rules a daemon's lines keep over each ring dump and recorder trace file of
-the bundle and prints {"files":[{"file","error"}],"ok"} as JSON, exiting 1 if any breaks one.
+the bundle and prints {"files":[{"file","error","torn_bytes"}],"ok"} as JSON, exiting 1 if any
+breaks one; a file's torn last line, which a crash leaves, is skipped and its bytes counted.
 
 replay rebuilds the bundle's storage nodes and the faults their recorder lines show (restarts,
 resumes, lost connections) as a simulator scenario, JSON {"nodes":[...],"faults":[{"at_us","kind",
@@ -379,6 +380,7 @@ func debugCheck(files map[string][]byte, stdout io.Writer) int {
 	type result struct {
 		File  string `json:"file"`
 		Error string `json:"error,omitempty"`
+		Torn  int    `json:"torn_bytes,omitempty"`
 	}
 	res := struct {
 		Files []result `json:"files"`
@@ -388,8 +390,9 @@ func debugCheck(files map[string][]byte, stdout io.Writer) int {
 		if !strings.HasSuffix(name, traceSuffix) {
 			continue
 		}
-		r := result{File: name}
-		if err := trace.Check(files[name], daemonRules()...); err != nil {
+		lines := whole(files[name])
+		r := result{File: name, Torn: len(files[name]) - len(lines)}
+		if err := trace.Check(lines, daemonRules()...); err != nil {
 			r.Error, res.OK = err.Error(), false
 		}
 		res.Files = append(res.Files, r)
@@ -425,7 +428,7 @@ func bundleScenario(files map[string][]byte) (trace.Scenario, error) {
 		var text []byte
 		for _, t := range slices.Sorted(maps.Keys(files)) {
 			if path.Dir(t) == dir+"recorder" && strings.HasSuffix(t, traceSuffix) {
-				text = append(text, files[t]...)
+				text = append(text, whole(files[t])...)
 			}
 		}
 		if err := sc.Add(f.Node.ID, text); err != nil {
@@ -435,6 +438,9 @@ func bundleScenario(files map[string][]byte) (trace.Scenario, error) {
 	sc.Finish()
 	return sc, nil
 }
+
+// whole is b through its last newline, leaving out a torn last line.
+func whole(b []byte) []byte { return b[:bytes.LastIndexByte(b, '\n')+1] }
 
 // moduleRoot is the directory of the rock-solid module that holds the working directory, "" if none does.
 func moduleRoot() string {

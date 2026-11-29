@@ -190,8 +190,10 @@ const (
 	OutResendEntry
 	// OutPastRefused, a member refusing a client version of an interval of its PG it has left: chunk version.
 	OutPastRefused
-	// OutClock, a daemon's recorder pairing its clocks: boot raw wall run; boot is CLOCK_BOOTTIME and
-	// raw CLOCK_MONOTONIC_RAW in ticks, wall the wall clock in µs since 1970, run the process's run ID.
+	// OutClock, a daemon's recorder pairing its clocks: boot raw wall run stalled; boot is
+	// CLOCK_BOOTTIME and raw CLOCK_MONOTONIC_RAW in ticks, wall the wall clock in µs since 1970, run
+	// the process's run ID, and stalled, in ticks, how long before it the process or its loop 0 ran
+	// nothing, 0 for no stall.
 	OutClock
 	// OutGap, a recorder finding records of the loop overwritten before it read them: lost.
 	OutGap
@@ -333,7 +335,7 @@ var schemas = [numNames]schema{
 	OutResends:        {"Resends", KindOutput, []field{fDisk}},
 	OutResendEntry:    {"ResendEntry", KindOutput, []field{fDisk, fChunk, fVer, {"identity", typeNum}, {"request", typeNum}}},
 	OutPastRefused:    {"PastRefused", KindOutput, []field{fChunk, fVer}},
-	OutClock:          {"Clock", KindOutput, []field{{"boot", typeNum}, {"raw", typeNum}, {"wall", typeNum}, {"run", typeNum}}},
+	OutClock:          {"Clock", KindOutput, []field{{"boot", typeNum}, {"raw", typeNum}, {"wall", typeNum}, {"run", typeNum}, {"stalled", typeNum}}},
 	OutGap:            {"Gap", KindOutput, []field{{"lost", typeNum}}},
 }
 

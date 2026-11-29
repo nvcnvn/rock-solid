@@ -83,7 +83,7 @@ var everyName = []string{
 	"1000261 2 output pass=87 Resends disk=1",
 	"1000262 2 output pass=88 ResendEntry disk=1 chunk=9 version=4294967298 identity=4294967297 request=5",
 	"1000263 2 output pass=89 PastRefused chunk=9 version=4294967298",
-	"1000264 65535 output pass=0 Clock boot=1000264 raw=1000200 wall=1764410000000000 run=7",
+	"1000264 65535 output pass=0 Clock boot=1000264 raw=1000200 wall=1764410000000000 run=7 stalled=0",
 	"1000265 2 output pass=90 Gap lost=12",
 }
 

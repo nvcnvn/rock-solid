@@ -198,17 +198,18 @@ func bundled(t *testing.T, man ops.BundleManifest, files []bundleFile, red *ops.
 }
 
 // debug replay reads the scenario of a bundle's storage nodes alone, from their recorder trace
-// files in name order, and debug check names a trace file that breaks a rule.
+// files in name order, and debug check names a trace file that breaks a rule; both skip a file's
+// torn last line, which a crash leaves.
 func TestDebugReadsABundle(t *testing.T) {
 	facts := func(id int, role string) []byte {
 		return fmt.Appendf(nil, `{"schema":%q,"node":{"id":%d,"roles":[%q]}}`, ops.FactsV1, id, role)
 	}
 	files := map[string][]byte{
 		"nodes/1/facts.json":       facts(1, "control-plane"),
-		"nodes/1/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=5000000 run=1\n9 0 event pass=1 Resumed\n"),
+		"nodes/1/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=5000000 run=1 stalled=0\n9 0 event pass=1 Resumed\n"),
 		"nodes/2/facts.json":       facts(2, "storage"),
-		"nodes/2/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=1000000 run=1\n"),
-		"nodes/2/recorder/b.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=3000000 run=2\n500 1 event pass=2 PeerLost peer=1\n"),
+		"nodes/2/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=1000000 run=1 stalled=0\n7 1 event pa"),
+		"nodes/2/recorder/b.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=3000000 run=2 stalled=0\n500 1 event pass=2 PeerLost peer=1\n"),
 		"nodes/2/rings.trace":      []byte("1 1 syscall pass=4 epoll_wait ready=0\n1 1 syscall pass=4 epoll_wait ready=1\n"),
 	}
 	sc, err := bundleScenario(files)
@@ -220,7 +221,7 @@ func TestDebugReadsABundle(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if code := debugCheck(files, &out); code != 1 || !strings.Contains(out.String(), `"file": "nodes/2/rings.trace",
-      "error": "line 2 breaks`) {
+      "error": "line 2 breaks`) || strings.Count(out.String(), `"error"`) != 1 || !strings.Contains(out.String(), `"torn_bytes": 12`) {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
 }

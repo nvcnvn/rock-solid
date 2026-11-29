@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,17 +21,17 @@ import (
 const (
 	// keptRecords is the records a loop's kept ring holds, its persisted records of about a second.
 	keptRecords = 4096
-	// recorderLoop is the loop number the recorder's own lines carry.
-	recorderLoop = math.MaxUint16
 )
 
-// rings are a loop's trace ring and its kept ring, in memory mapped outside the Go heap, and what
-// its recorder drained of the kept ring but has not yet written.
+// rings are a loop's trace ring and its kept ring, in memory mapped outside the Go heap, what its
+// recorder drained of the kept ring but has not yet written, and on loop 0 the longest stall its
+// recorder's calls found since the writer last read it.
 type rings struct {
 	ring, kept *trace.Ring
 	mem        [2][]byte
 	from       uint64
 	drained    []byte
+	stalled    time.Duration
 }
 
 // newRings maps the rings of a loop whose ring holds records, trace.DefaultRecords if 0, counted in limit.
@@ -66,11 +65,16 @@ func (r *rings) drain(ctx *core.Context, loop uint16) {
 	r.drained, r.from = r.kept.Drain(r.drained, r.from, trace.Record{Tick: ctx.Now, Loop: loop})
 }
 
-// clockLine appends the line pairing the clocks, by the process's run ID.
-func clockLine(b []byte, boot, raw core.Tick, wall time.Time, run uint64) []byte {
-	r := trace.Record{Tick: boot, Loop: recorderLoop, Name: trace.OutClock, Fields: [trace.MaxFields]uint64{uint64(boot), uint64(raw), uint64(wall.UnixMicro()), run}}
+// clockLine appends the line pairing the clocks, by the process's run ID, with the stall before it.
+func clockLine(b []byte, boot, raw core.Tick, wall time.Time, run uint64, stalled time.Duration) []byte {
+	r := trace.Record{Tick: boot, Loop: recorderLoop, Name: trace.OutClock,
+		Fields: [trace.MaxFields]uint64{uint64(boot), uint64(raw), uint64(wall.UnixMicro()), run, uint64(stalled.Microseconds())}}
 	return append(r.Append(b), '\n')
 }
+
+// stallLine is the time, past the writer's second, that loop 0 can have run no call of the
+// recorder's before a clock line records it as a stall.
+const stallLine = 2 * time.Second
 
 func (c recorderConfig) writer() *recWriter {
 	return &recWriter{dir: c.Dir, keep: c.Keep, bytes: c.Bytes}
@@ -86,13 +90,17 @@ func (s *facts) startRecorder(c recorderConfig) chan struct{} {
 }
 
 // record writes the recorder's files until stop closes: each second every loop's new kept records,
-// and each minute and at each new file a clock line, read on loop 0, and each minute the facts.
+// and each minute, at the head of each file and after a stall a clock line, read on loop 0, and
+// each minute the facts. Loop 0 measures a stall, of the process or of itself, as the time from the
+// writer's last pass to its running the call, less the writer's second; nothing is written until a
+// clock line has been read.
 func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	defer rec.close()
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	var lines, clock []byte
-	var minute time.Time
+	var minute, ended time.Time
+	var at core.Tick
 	var failed error
 	for {
 		select {
@@ -102,20 +110,35 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		}
 		var boot, raw core.Tick
 		var wall time.Time
+		since := ended
 		late := s.gather(func(i int, ctx *core.Context) {
 			s.rings[i].drain(ctx, uint16(i))
 			if i == 0 {
 				boot, raw, wall = ctx.Now, ctx.Raw, time.Now()
+				if !since.IsZero() {
+					s.rings[0].stalled = max(s.rings[0].stalled, wall.Sub(since)-time.Second)
+				}
 			}
 		})
 		now := time.Now()
+		var stalled time.Duration
 		if !slices.Contains(late, 0) {
-			clock = clockLine(clock[:0], boot, raw, wall, s.run)
+			if stalled, s.rings[0].stalled = s.rings[0].stalled, 0; stalled <= stallLine {
+				stalled = 0
+			}
+			clock, at = clockLine(clock[:0], boot, raw, wall, s.run, stalled), boot
+		}
+		if len(clock) == 0 {
+			ended = time.Now()
+			continue
 		}
 		lines = lines[:0]
 		facts := now.Sub(minute) >= time.Minute
-		if facts || rec.opens(now) {
-			lines, minute = append(lines, clock...), now
+		if facts || stalled > 0 || rec.opens(now) || rec.size == 0 {
+			lines = append(lines, clock...)
+		}
+		if facts {
+			minute = now
 		}
 		for i, r := range s.rings {
 			if !slices.Contains(late, uint32(i)) {
@@ -123,7 +146,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 				r.drained = r.drained[:0]
 			}
 		}
-		err := rec.write(now, lines)
+		err := rec.write(now, at, lines)
 		if err == nil && facts {
 			var doc []byte
 			if doc, err = s.answer(stop, factsKey{}, s.facts); err == nil {
@@ -134,6 +157,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 			log.Printf("recorder: %v", err)
 		}
 		failed = err
+		ended = time.Now()
 	}
 }
 

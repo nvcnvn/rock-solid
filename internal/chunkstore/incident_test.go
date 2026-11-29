@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -14,15 +15,17 @@ import (
 )
 
 // schedule is a scenario's faults on the fault run's three nodes, the scenario's first three, in
-// order: each applied once the run's time since begin passes its time.
+// order: each taken once the run's time since begin passes its time, and applied unless its node
+// is down; applied counts those, outside those of a node or peer the run lacks.
 type schedule struct {
-	faults  []trace.Fault
-	nodes   []uint32
-	start   core.Tick
-	applied int
+	faults           []trace.Fault
+	nodes            []uint32
+	start            core.Tick
+	next             int
+	applied, outside int
 }
 
-func (s *schedule) pending() bool { return s != nil && s.applied < len(s.faults) }
+func (s *schedule) pending() bool { return s != nil && s.next < len(s.faults) }
 
 func (s *schedule) begin(now core.Tick) {
 	if s != nil {
@@ -31,52 +34,54 @@ func (s *schedule) begin(now core.Tick) {
 }
 
 // apply applies the faults due: a restart crashes its node, which restarts, a resume stalls it for
-// a second, and a cut partitions it from its peer for up to 30 ms.
+// its length or a second, and a cut partitions it from its peer for up to 30 ms.
 func (s *schedule) apply(f *faultRun) {
-	for s.pending() && f.c.s.Time()-s.start >= core.Tick(s.faults[s.applied].At) {
-		ft := s.faults[s.applied]
-		s.applied++
+	for s.pending() && f.c.s.Time()-s.start >= core.Tick(s.faults[s.next].At) {
+		ft := s.faults[s.next]
+		s.next++
 		n, peer := slices.Index(s.nodes, ft.Node), slices.Index(s.nodes, ft.Peer)
-		if n < 0 || !f.c.s.Node(uint32(n)).Up() {
-			continue
-		}
-		switch ft.Kind {
-		case trace.FaultRestart:
+		switch {
+		case n < 0 || ft.Kind == trace.FaultCut && (peer < 0 || peer == n):
+			s.outside++
+		case !f.c.s.Node(uint32(n)).Up():
+		case ft.Kind == trace.FaultRestart:
 			if !f.rotted(n) {
 				f.crash(n)
+				s.applied++
 			}
-		case trace.FaultResume:
-			f.c.s.Pause(uint32(n), clock.PauseCounted, 1_000_000, false)
-		case trace.FaultCut:
-			if peer >= 0 && peer != n {
-				f.cut(n, peer, 30_000)
-			}
+		case ft.Kind == trace.FaultResume:
+			f.c.s.Pause(uint32(n), clock.PauseCounted, core.Tick(cmp.Or(ft.Dur, 1_000_000)), false)
+			s.applied++
+		case ft.Kind == trace.FaultCut:
+			f.cut(n, peer, 30_000)
+			s.applied++
 		}
 	}
 }
 
-// incident is three nodes' recorder lines from an incident: node 3 restarts, node 4 stalls and
-// loses its connections to node 3's loops twice within a second, node 5 loses node 4 and the
-// control-plane voter, node 1, which the run has no node for.
+// incident is three nodes' recorder lines from an incident: node 3 restarts, node 4 resumes,
+// loses its connections to node 3's loops twice within a second and later stalls for 3 s, node 5
+// loses node 4 and the control-plane voter, node 1, which the run has no node for.
 var incident = map[uint32]string{
-	3: `1000 65535 output pass=0 Clock boot=1000 raw=990 wall=1764410000000000 run=7
+	3: `1000 65535 output pass=0 Clock boot=1000 raw=990 wall=1764410000000000 run=7 stalled=0
 2001000 1 event pass=40 PeerLost peer=4.1
-2000000 65535 output pass=0 Clock boot=2000000 raw=1999990 wall=1764410003000000 run=8
+2000000 65535 output pass=0 Clock boot=2000000 raw=1999990 wall=1764410003000000 run=8 stalled=0
 `,
-	4: `5000 65535 output pass=0 Clock boot=5000 raw=4990 wall=1764410000500000 run=9
+	4: `5000 65535 output pass=0 Clock boot=5000 raw=4990 wall=1764410000500000 run=9 stalled=0
 905000 0 event pass=12 Resumed
 1005000 1 event pass=30 PeerLost peer=3.1
 1005100 2 event pass=31 PeerLost peer=3.2
 1805000 1 event pass=50 PeerLost peer=3.1
+5805000 65535 output pass=0 Clock boot=5805000 raw=5804990 wall=1764410006300000 run=9 stalled=3000000
 `,
-	5: `0 65535 output pass=0 Clock boot=0 raw=0 wall=1764410001000000 run=11
+	5: `0 65535 output pass=0 Clock boot=0 raw=0 wall=1764410001000000 run=11 stalled=0
 2000000 1 event pass=90 PeerLost peer=4.1
 2100000 0 event pass=91 PeerLost peer=1
 `,
 }
 
 // A bundle's recorder lines rebuild as the fault schedule they show, which the fault run's seeds
-// then run under its invariants, every fault applied. With ROCK_SOLID_SCENARIO naming a file of
+// then run under its invariants, every fault of the run's nodes applied. With ROCK_SOLID_SCENARIO naming a file of
 // `rock-solid debug replay`, the run takes that scenario instead.
 func TestReplayBuildsScenario(t *testing.T) {
 	var sc trace.Scenario
@@ -102,6 +107,7 @@ func TestReplayBuildsScenario(t *testing.T) {
 			{At: 1_600_000, Kind: trace.FaultRestart, Node: 3},
 			{At: 1_600_000, Kind: trace.FaultCut, Node: 5, Peer: 4},
 			{At: 1_700_000, Kind: trace.FaultCut, Node: 5, Peer: 1},
+			{At: 1_900_000, Kind: trace.FaultResume, Node: 4, Dur: 3_000_000},
 		}
 		if !reflect.DeepEqual(sc.Faults, want) || !slices.Equal(sc.Nodes, []uint32{3, 4, 5}) {
 			t.Fatalf("scenario %+v, want faults %+v", sc, want)
@@ -112,8 +118,8 @@ func TestReplayBuildsScenario(t *testing.T) {
 		if _, err := runFaultsWith(t, seed, 2, 24, nil, false, true, s); err != nil {
 			t.Fatal(err)
 		}
-		if s.applied != len(s.faults) {
-			t.Fatalf("seed %d applied %d of the scenario's %d faults", seed, s.applied, len(s.faults))
+		if s.applied+s.outside != len(s.faults) {
+			t.Fatalf("seed %d applied %d of the scenario's %d faults, %d outside the run", seed, s.applied, len(s.faults), s.outside)
 		}
 	})
 }

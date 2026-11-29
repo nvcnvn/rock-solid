@@ -15,12 +15,13 @@ const (
 )
 
 // Fault is a fault a node's recorder lines show: at, in µs from the scenario's first fault, a node
-// restarted, resumed from a stall, or lost its connection to peer.
+// restarted, stalled, for dur µs if its recorder measured it, or lost its connection to peer.
 type Fault struct {
 	At   int64  `json:"at_us"`
 	Kind string `json:"kind"`
 	Node uint32 `json:"node"`
 	Peer uint32 `json:"peer,omitempty"`
+	Dur  int64  `json:"dur_us,omitempty"`
 }
 
 // Scenario is the nodes and the fault schedule of an incident, read from its nodes' recorder lines,
@@ -36,8 +37,9 @@ type Scenario struct {
 var errNoClock = errors.New("a record before any clock line")
 
 // Add reads node's recorder lines, oldest first, into s: a clock line naming a run other than the
-// one before it is a restart, a Resumed a resume, and a PeerLost a cut from the peer's node, once
-// per pair within a second. Each is placed on the wall clock by the clock line before it.
+// one before it is a restart, one that counts a stall a resume from a stall that long, a Resumed a
+// resume, and a PeerLost a cut from the peer's node, once per pair within a second. Each is placed
+// on the wall clock by the clock line before it, a stall at its start.
 func (s *Scenario) Add(node uint32, text []byte) error {
 	if !slices.Contains(s.Nodes, node) {
 		s.Nodes = append(s.Nodes, node)
@@ -59,6 +61,9 @@ func (s *Scenario) Add(node uint32, text []byte) error {
 		if r.Name == OutClock {
 			if run != 0 && r.Fields[3] != run {
 				s.add(int64(r.Fields[2]), Fault{Kind: FaultRestart, Node: node})
+			}
+			if d := int64(r.Fields[4]); d > 0 {
+				s.add(int64(r.Fields[2])-d, Fault{Kind: FaultResume, Node: node, Dur: d})
 			}
 			run, clock = r.Fields[3], &r
 			continue

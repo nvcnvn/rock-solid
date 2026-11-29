@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -18,7 +21,7 @@ func TestRecorderRetention(t *testing.T) {
 		defer w.close()
 		for i := range 10 {
 			at := t0.Add(time.Duration(i) * time.Hour)
-			if err := w.write(at, line); err != nil {
+			if err := w.write(at, 0, line); err != nil {
 				t.Fatal(err)
 			}
 			if i%2 == 0 {
@@ -50,5 +53,38 @@ func TestRecorderRetention(t *testing.T) {
 	all, left = run(time.Nanosecond, 1)
 	if !slices.Equal(left, all[9:]) {
 		t.Fatalf("limits nothing meets kept %v, want the file being written", left)
+	}
+}
+
+// A write the disk refuses part way, here past the file size limit, is cut back off the file, so
+// no partial line stays, and the next write opens with a Gap line counting the lines it lost.
+func TestRecorderWriteFailureLeavesAGap(t *testing.T) {
+	w := &recWriter{dir: t.TempDir(), keep: time.Hour, bytes: 1 << 30}
+	defer w.close()
+	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	head := "0 65535 output pass=0 Clock boot=0 raw=0 wall=1 run=1 stalled=0\n"
+	if err := w.write(t0, 5, []byte(head)); err != nil {
+		t.Fatal(err)
+	}
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: uint64(len(head)) + 30, Max: old.Max}); err != nil {
+		t.Fatal(err)
+	}
+	err := w.write(t0.Add(time.Second), 6, []byte("10 1 event pass=1 Resumed\n11 1 event pass=2 Resumed\n12 1 event pass=3 Resumed\n"))
+	if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
+		t.Fatal(rerr)
+	}
+	if err == nil {
+		t.Fatal("a write past the file size limit succeeded")
+	}
+	if err := w.write(t0.Add(2*time.Second), 7, []byte("13 1 event pass=4 Resumed\n")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(w.dir, t0.Format(stemLayout)+traceSuffix))
+	if want := head + "7 65535 output pass=0 Gap lost=3\n13 1 event pass=4 Resumed\n"; err != nil || string(b) != want {
+		t.Fatalf("the file holds %q (%v), want %q", b, err, want)
 	}
 }

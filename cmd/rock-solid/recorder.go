@@ -1,15 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -21,6 +24,8 @@ const (
 	// Recorder file suffixes: trace lines, and facts snapshots, one JSON document per line.
 	traceSuffix = ".trace"
 	factsSuffix = ".facts"
+	// recorderLoop is the loop number the recorder's own lines carry.
+	recorderLoop = math.MaxUint16
 )
 
 // recWriter writes a daemon's recorder files under dir, rotated every rotateAfter or bytes/16, and
@@ -33,6 +38,8 @@ type recWriter struct {
 	stem  string
 	at    time.Time
 	size  int64
+	// lost counts the lines of writes that failed, for the next write's Gap line.
+	lost uint64
 }
 
 // opens reports whether a write at now opens a new file.
@@ -40,8 +47,42 @@ func (r *recWriter) opens(now time.Time) bool {
 	return r.f == nil || now.Sub(r.at) >= rotateAfter || r.size >= max(r.bytes/16, 1)
 }
 
-// write appends lines to the current trace file, opening a new one first when opens says so.
-func (r *recWriter) write(now time.Time, lines []byte) error {
+// write appends lines to the current trace file and syncs it, opening a new one first when opens
+// says so. A write that fails is cut back off the file, so no partial line stays, and the next
+// write's lines follow a Gap line at tick, on the recorder's loop, counting the lines lost.
+func (r *recWriter) write(now time.Time, tick core.Tick, lines []byte) error {
+	n := uint64(bytes.Count(lines, []byte("\n")))
+	if r.lost > 0 {
+		gap := trace.Record{Tick: tick, Loop: recorderLoop, Name: trace.OutGap, Fields: [trace.MaxFields]uint64{r.lost}}
+		lines = append(append(gap.Append(nil), '\n'), lines...)
+	}
+	err := r.open(now)
+	if err == nil {
+		err = appendSynced(r.f, r.size, lines)
+	}
+	if err != nil {
+		r.lost += n
+		return err
+	}
+	r.size += int64(len(lines))
+	r.lost = 0
+	return nil
+}
+
+// appendSynced appends b to f, size bytes long, and syncs it; on a failure it cuts f back to size.
+func appendSynced(f *os.File, size int64, b []byte) error {
+	_, err := f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		err = errors.Join(err, f.Truncate(size))
+	}
+	return err
+}
+
+// open opens a new trace file when opens says so.
+func (r *recWriter) open(now time.Time) error {
 	if r.opens(now) {
 		if r.f != nil {
 			_ = r.f.Close()
@@ -56,13 +97,9 @@ func (r *recWriter) write(now time.Time, lines []byte) error {
 			return err
 		}
 		r.f, r.stem, r.at, r.size = f, stem, now, 0
-		if err := r.prune(now); err != nil {
-			return err
-		}
+		return r.prune(now)
 	}
-	n, err := r.f.Write(lines)
-	r.size += int64(n)
-	return err
+	return nil
 }
 
 // writeFacts appends a facts document to the current file's facts file.
@@ -74,8 +111,13 @@ func (r *recWriter) writeFacts(doc []byte) error {
 	if err != nil {
 		return err
 	}
-	n, err := f.Write(append(slices.Clip(doc), '\n'))
-	r.size += int64(n)
+	info, err := f.Stat()
+	if err == nil {
+		line := append(slices.Clip(doc), '\n')
+		if err = appendSynced(f, info.Size(), line); err == nil {
+			r.size += int64(len(line))
+		}
+	}
 	return errors.Join(err, f.Close())
 }
 

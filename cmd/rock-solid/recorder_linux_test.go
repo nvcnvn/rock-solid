@@ -15,8 +15,10 @@ import (
 )
 
 // A node's recorder files and its rings' dump are trace lines the checker reads unchanged, under
-// the rules `debug check` runs: the files hold a clock line and a persisted record a device's loop
-// noted, both served on the admin port. A lone node takes no table, so the test notes the Adopt.
+// the rules `debug check` runs: the files hold a clock line and a persisted record of a device's
+// output, both served on the admin port. A lone node takes no table, so the test puts the Adopt in
+// the device's output. The rules are about syscalls, which only the dump holds, so over the files
+// the check shows they parse.
 func TestRecorderLinesParse(t *testing.T) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
@@ -27,7 +29,7 @@ func TestRecorderLinesParse(t *testing.T) {
 		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
 	dev := p.loops[1]
 	dev.mail.post(func(*core.Context) {
-		dev.l.Note(trace.Record{Name: trace.OutAdopt, Fields: [trace.MaxFields]uint64{99}})
+		dev.dm.out.Trace = append(dev.dm.out.Trace, trace.Record{Name: trace.OutAdopt, Fields: [trace.MaxFields]uint64{99}})
 	})
 	var text []byte
 	if !within(60*time.Second, func() bool {
@@ -65,6 +67,40 @@ func TestRecorderLinesParse(t *testing.T) {
 	}
 	if err := trace.Check(dump, daemonRules()...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A loop 0 that runs nothing for 4 s, as in a stopped process or a stuck pass, leaves a clock line
+// counting the stall, which debug replay reads as a stall of about that length.
+func TestRecorderRecordsAStall(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "stall-dev-a")
+	device(t, a, false)
+	rec := filepath.Join(t.TempDir(), "recorder")
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+	read := func() []byte {
+		var text []byte
+		fs, _ := filepath.Glob(filepath.Join(rec, "*"+traceSuffix))
+		for _, f := range fs {
+			b, _ := os.ReadFile(f)
+			text = append(text, b...)
+		}
+		return text
+	}
+	if !within(30*time.Second, func() bool { return bytes.Contains(read(), []byte(" Clock boot=")) }) {
+		t.Fatal("the recorder never wrote a clock line")
+	}
+	p.loops[0].mail.post(func(*core.Context) { time.Sleep(4 * time.Second) })
+	var sc trace.Scenario
+	if !within(30*time.Second, func() bool {
+		sc = trace.Scenario{}
+		return sc.Add(2, read()) == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
+			return f.Kind == trace.FaultResume && f.Dur >= 2_500_000 && f.Dur <= 4_500_000
+		})
+	}) {
+		t.Fatalf("no stall of about 4 s in %+v:\n%s", sc.Faults, read())
 	}
 }
 
