@@ -126,6 +126,9 @@ func (x *Index) writer(e *disklog.Entry) {
 	pgs := uint32(e.Length)
 	top := uint8(bits.TrailingZeros32(pgs))
 	pg := core.PGIndexOf(e.Chunk.Hash(), pgs)
+	if e.Session >= purgerSessions {
+		x.forgetOlderTerms(e)
+	}
 	wm := x.watermark(e.Pool, e.Chunk, pgs, e.Session, e.Incarnation)
 	if e.Request > wm {
 		k := binary.BigEndian.AppendUint64(x.watermarkKey(e.Pool, top, pg, e.Session, e.Incarnation), e.Request)
@@ -133,6 +136,21 @@ func (x *Index) writer(e *disklog.Entry) {
 		x.must(x.tree.Put(k, x.val))
 	}
 	x.trim(e, wm)
+}
+
+// forgetOlderTerms removes purger entry e's session's entries and watermarks of older
+// incarnations, its shard's older terms, in e's PG and its ancestors: their punches are fenced or
+// never resent, and no session table fences a purger's session, which would forget them.
+func (x *Index) forgetOlderTerms(e *disklog.Entry) {
+	x.ancestors(e.Pool, e.Chunk, uint32(e.Length), func(level uint8, pg uint32) bool {
+		x.lo = append(x.lo[:0], x.watermarkKey(e.Pool, level, pg, e.Session, 0)...)
+		x.hi = append(x.hi[:0], x.watermarkKey(e.Pool, level, pg, e.Session, e.Incarnation)...)
+		x.tree.Iter(&x.it)
+		if x.it.SeekGE(x.lo) && bytes.Compare(x.it.Key(), x.hi) < 0 {
+			x.must(x.tree.DeleteRange(x.lo, x.hi))
+		}
+		return true
+	})
 }
 
 // trim removes writer entry e's session's entries in its PG and its ancestors below its oldest

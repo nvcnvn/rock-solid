@@ -97,6 +97,8 @@ type Rig struct {
 	// node adds its shards; Mail is handed the store's Mail, for the shards on the round driver.
 	Opened func(*chunkstore.Store)
 	Mail   func(*raftshard.Mail)
+	// NoModel keeps no model, for a caller that checks many chunks against an oracle of its own.
+	NoModel bool
 }
 
 type change struct {
@@ -295,6 +297,9 @@ func (r *Rig) id() uint64 {
 }
 
 func (r *Rig) apply(ch change) {
+	if r.NoModel {
+		return
+	}
 	b, ok := r.model[ch.c]
 	if !ok {
 		b = make([]byte, core.ChunkSize)
@@ -341,6 +346,17 @@ func (r *Rig) Punch(c core.ChunkID, off, n uint32, epoch uint64) uint64 {
 	id := r.id()
 	r.sent[id] = change{c: c, off: off, n: n}
 	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Chunk: c, Off: off, Len: n, Epoch: epoch}, &r.out)
+	r.take()
+	return id
+}
+
+// PunchAs sends a punch of n bytes at off in chunk c from incarnation inc of session, which the
+// store sees first, as a primary does on its arrival.
+func (r *Rig) PunchAs(c core.ChunkID, off, n uint32, session, inc uint64) uint64 {
+	id := r.id()
+	r.sent[id] = change{c: c, off: off, n: n}
+	r.S.SeeIncarnation(session, inc)
+	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Chunk: c, Off: off, Len: n, Session: session, Incarnation: inc}, &r.out)
 	r.take()
 	return id
 }

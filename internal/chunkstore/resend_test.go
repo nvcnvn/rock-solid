@@ -560,3 +560,42 @@ func TestATrimHoldsWhenReplayHoldsOrDropsItsVersion(t *testing.T) {
 	h.settleChunk(c, MakeVersion(2, 1))
 	stale("2.2 dropped")
 }
+
+// A purger's entries and watermark in a PG are forgotten once a punch of a newer term of its
+// shard is logged there, on the live index and after a rebuild replays the punches: an older
+// term's punches are fenced or never resent, so its records only take room, and a purger
+// session is never fenced by the session table, which would forget them.
+func TestANewerPurgerTermForgetsTheOlderTermsRecords(t *testing.T) {
+	h := newHarness(t, testConfig())
+	h.s.SetSessions(SessionTable{Version: 1, Next: 10})
+	h.sync(h.write(chunkC, 0, fill(3*core.BlockSize, 1), 0))
+	purger := PurgerSession(7)
+	punch := func(term uint64) {
+		h.s.SeeIncarnation(purger, term)
+		id := h.change(chunkC)
+		h.send(id, change{c: chunkC, off: core.BlockSize, n: core.BlockSize})
+		h.s.Punch(&h.ctx, Request{ID: id, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: term,
+			Request: 5, Oldest: 5, PGs: 1}, &h.out)
+		h.take()
+		h.sync(id)
+	}
+	punch(3)
+	if v, _ := h.s.Index().Resent(testPool, chunkC, 1, purger, 3, 5); v == 0 {
+		t.Fatal("term 3's punch left no entry")
+	}
+	punch(4)
+	check := func(when string) {
+		t.Helper()
+		for _, req := range []uint64{4, 5} {
+			if v, stale := h.s.Index().Resent(testPool, chunkC, 1, purger, 3, req); v != 0 || stale {
+				t.Fatalf("%s: term 3's request %d names %#x, stale %v", when, req, v, stale)
+			}
+		}
+		if v, _ := h.s.Index().Resent(testPool, chunkC, 1, purger, 4, 5); v == 0 {
+			t.Fatalf("%s: term 4 lost its entry", when)
+		}
+	}
+	check("live")
+	h.rebuild()
+	check("rebuilt")
+}

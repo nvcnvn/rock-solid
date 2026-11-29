@@ -449,3 +449,51 @@ func TestARebuildLeavesAPendingGatedWriteInDoubt(t *testing.T) {
 	h.commit(chunkC, MakeVersion(4, 1))
 	h.settle()
 }
+
+// A punch of a shard's purger is fenced once a newer term's punch arrived, whatever the session
+// table says: the table names no purger, so its punches wait for no newer table and are fenced
+// by none (the purge model's PurgerTermFence).
+func TestAPunchOfAnOlderPurgerTermIsFencedWhenOrdered(t *testing.T) {
+	h := newHarness(t, testConfig())
+	h.sync(h.write(chunkC, 0, fill(3*core.BlockSize, 1), 0))
+	h.s.SetSessions(SessionTable{Version: 1, Next: 10})
+	purger := PurgerSession(7)
+	if h.s.Sessions().Newer(purger) || h.s.Sessions().Fenced(purger) {
+		t.Fatal("the session table counts a purger's session among its own")
+	}
+	h.s.SeeIncarnation(purger, 4)
+	cur := h.change(chunkC)
+	h.send(cur, change{c: chunkC, off: core.BlockSize, n: core.BlockSize})
+	h.s.Punch(&h.ctx, Request{ID: cur, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: 4}, &h.out)
+	h.take()
+	h.sync(cur)
+	old := h.change(chunkC)
+	h.send(old, change{c: chunkC, n: core.BlockSize})
+	h.s.Punch(&h.ctx, Request{ID: old, Chunk: chunkC, Off: 0, Len: core.BlockSize, Session: purger, Incarnation: 3}, &h.out)
+	h.take()
+	h.settle()
+	if r := h.reply(old); !errors.Is(r.Err, ErrFenced) {
+		t.Fatalf("a punch of term 3 after term 4's answered %+v", r)
+	}
+}
+
+// A purge run again after a crash punches chunks it already deleted, and chunks below alloc_end
+// that were never written: each punch succeeds (the purge model's RerunSafe). Planted, a punch of
+// a chunk with no entry fails (neg-missing-punch-fails).
+func TestAPurgeRunAgainPunchesMissingChunks(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		h := newHarness(t, testConfig())
+		h.s.plant.missingPunchFails = plant
+		h.sync(h.write(chunkC, 0, fill(3*core.BlockSize, 1), 0))
+		h.sync(h.punch(chunkC, 0, core.ChunkSize, 0))
+		again := h.punch(chunkC, 0, core.ChunkSize, 0)
+		never := h.punch(core.ChunkID{Volume: 1, Inode: 7, Index: 4}, 0, core.ChunkSize, 0)
+		h.settle()
+		if r := h.reply(again); r.Err != nil {
+			t.Fatalf("plant %v: a whole punch of a deleted chunk answered %+v", plant, r)
+		}
+		if r := h.reply(never); (r.Err != nil) != plant {
+			t.Fatalf("plant %v: a whole punch of a chunk never written answered %+v", plant, r)
+		}
+	}
+}

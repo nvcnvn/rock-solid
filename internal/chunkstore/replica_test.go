@@ -641,3 +641,54 @@ func (c *rcluster) address(rep *Replica) {
 		}
 	}
 }
+
+// A purger's punch sent by a Client carries its shard and term; though its session is above any
+// the session table names, the primary neither parks it for a newer table nor refuses it as
+// fenced, and once a newer term's punch was ordered an older term's is refused.
+func TestAPurgersPunchFromItsClientIsFencedByItsTerm(t *testing.T) {
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{1}, 2*core.BlockSize))
+	c.settle()
+	punch := func(term uint64) Response {
+		t.Helper()
+		cl := NewClient(ClientConfig{Session: PurgerSession(7), Incarnation: term, IDBase: core.RequestID(term) << 40})
+		var out ClientOutput
+		var id core.RequestID
+		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+			for k, d := range c.ids {
+				cl.SetAddr(d, core.NodeID{Node: uint32(k)})
+			}
+			cl.SetTable(ctx, c.table, &out)
+			if err := cl.Punch(ctx, 1, File{Pool: pg0.Pool, Volume: ch.Volume, Inode: ch.Inode}, uint64(ch.Index)*core.ChunkSize, core.BlockSize, &out); err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range out.Actions {
+				var u Update
+				if a.Kind != core.ActNetSend || Kind(a.Msg.Body[1]) != KindPunch {
+					continue
+				}
+				if err := DecodeUpdate(a.Msg.Inline(), 0, &u); err != nil || u.Shard != 7 || u.Term != term {
+					t.Fatalf("the client sent %+v, %v", u, err)
+				}
+				id = u.ID
+				if c.updated == nil {
+					c.updated = map[core.RequestID]core.ChunkID{}
+				}
+				c.updated[id] = ch
+				c.hist.invoke(ctx, 0, &a)
+				c.noteSends([]core.Action{a})
+				acts = append(acts, a)
+			}
+			return acts
+		})
+		c.until(id)
+		return c.reply(id)
+	}
+	if rp := punch(4); rp.Status != StatusOK {
+		t.Fatalf("term 4's punch answered %+v", rp)
+	}
+	if rp := punch(3); rp.Status == StatusOK {
+		t.Fatalf("term 3's punch after term 4's answered %+v", rp)
+	}
+}

@@ -306,6 +306,10 @@ type plants struct {
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
 	replayCopyAsWrite bool
 	mergeCommitted    bool
+	// missingPunchFails answers a punch of a chunk with no entry ErrNoVersion, so a purge run
+	// again fails on the chunks it deleted or never had written (the purge model's
+	// neg-missing-punch-fails).
+	missingPunchFails bool
 	failCheck         bool
 	failMerge         bool
 	// failChecks fails every flush's run check.
@@ -584,6 +588,12 @@ func (s *Store) Punch(ctx *core.Context, r Request, out *Output) {
 	if r.Version == 0 {
 		r.Buf = core.NoBuf
 	}
+	if s.plant.missingPunchFails && s.unavailable() == nil {
+		if _, ok := s.ix.Chunk(s.cfg.Pool, r.Chunk); !ok {
+			out.Replies = append(out.Replies, Reply{ID: r.ID, Err: ErrNoVersion})
+			return
+		}
+	}
 	if s.plant.punchKeepsHead && r.Off%core.BlockSize != 0 && r.Len > core.BlockSize {
 		r.Off, r.Len = r.Off+core.BlockSize-r.Off%core.BlockSize, r.Len-(core.BlockSize-r.Off%core.BlockSize)
 	}
@@ -791,6 +801,14 @@ func (s *Store) startBases(ctx *core.Context, oi int32) bool {
 		o.err = ErrVersion
 		return false
 	}
+	// A partial punch of a deleted chunk merges its edge against zeros and writes a zero block,
+	// where the purge model's punch of a missing chunk does nothing. It reads as the tombstone
+	// did and later writes order above it, and it never outlives its inode: a purger's next run,
+	// which an unlink's whole-chunk punch belongs to, starts once this punch is answered, and a
+	// punch of an older term, sent under that term's lease before the newer one read the list,
+	// lands before the newer term's punch of the chunk, is fenced by a primary that saw it, or
+	// dies with its connection to a primary that changed. Were those rules broken, the block
+	// would leak on a deleted inode; it never holds data, as the chunk was deleted.
 	if o.kind == opPunch && cs.version == 0 && !o.req.Lacking {
 		return false
 	}
@@ -1699,7 +1717,15 @@ func (t *SessionTable) Fenced(id uint64) bool {
 }
 
 // Newer reports whether session id started after the table: its writes wait for a newer one.
-func (t *SessionTable) Newer(id uint64) bool { return id != 0 && id >= t.Next }
+func (t *SessionTable) Newer(id uint64) bool { return id != 0 && id >= t.Next && id < purgerSessions }
+
+// purgerSessions is the first purger session, above any the control plane hands out.
+const purgerSessions = 1 << 63
+
+// PurgerSession is the session of the purger of MetaStore shard group: its punches carry the
+// shard's Raft term as their incarnation, so a primary that has seen a newer term refuses an older
+// one's with ErrFenced when it orders them, as it does an older incarnation's.
+func PurgerSession(group uint64) uint64 { return purgerSessions | group }
 
 // newer reports whether t is newer than u: a later version, or the same with later starts.
 func (t *SessionTable) newer(u *SessionTable) bool {

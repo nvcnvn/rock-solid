@@ -409,8 +409,12 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 	if op.kind == KindRead {
 		c.frame = AppendRead(c.frame[:0], &Read{ID: op.id, PG: f, Chunk: op.chunk, Off: op.off, Len: op.n})
 	} else {
-		c.frame = AppendUpdate(c.frame[:0], &Update{Kind: op.kind, ID: op.id, PG: f, Session: c.cfg.Session, Incarnation: c.cfg.Incarnation,
-			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, Oldest: uint64(c.oldest(op))})
+		u := Update{Kind: op.kind, ID: op.id, PG: f, Session: c.cfg.Session, Incarnation: c.cfg.Incarnation,
+			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, Oldest: uint64(c.oldest(op))}
+		if c.cfg.Session >= purgerSessions && op.kind == KindPunch {
+			u.Shard, u.Term = c.cfg.Session&^purgerSessions, c.cfg.Incarnation
+		}
+		c.frame = AppendUpdate(c.frame[:0], &u)
 	}
 	c.emit(to, op.buf, out)
 	op.sent, op.peer, op.at = true, to, ctx.Now+ClientResendAfter

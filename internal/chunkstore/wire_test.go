@@ -47,8 +47,8 @@ func wireCases() []wireCase {
 		{"punch", upd(KindPunch, 0, core.ChunkSize, 0, false, 0), 0},
 		{"punch_expect_absent_chunk", upd(KindPunch, 8192, 1, 0, true, 0), 0},
 		{"replica_punch", upd(KindReplicaPunch, 0, core.ChunkSize, v, false, 0), 0},
-		{"purger_punch", &Update{Kind: KindPunch, ID: 5, PG: wirePG, Session: 9, Incarnation: 1_000_000, Chunk: wireChunk,
-			Len: core.ChunkSize, Snapshot: 2, Shard: 0x51, Term: 6, Oldest: 3}, 0},
+		{"purger_punch", &Update{Kind: KindPunch, ID: 5, PG: wirePG, Session: PurgerSession(0x51), Incarnation: 6,
+			Chunk: wireChunk, Len: core.ChunkSize, Snapshot: 2, Shard: 0x51, Term: 6, Oldest: 3}, 0},
 		{"ack", &Response{Kind: KindAck, ID: 5, Version: v, Fill: 123_456}, 0},
 		{"ack_no_space", &Response{Kind: KindAck, ID: 5, Status: StatusNoSpace, Fill: 900_000}, 0},
 		{"reply", &Response{Kind: KindReply, ID: 5, Version: v}, 0},
@@ -434,6 +434,9 @@ func TestWireRejectsBadFields(t *testing.T) {
 	}
 	mustMalformed(t, "an expected version on a recovery write", AppendUpdate(nil, &Update{Kind: KindRecover, PG: wirePG, Len: core.ChunkSize, Version: MakeVersion(1, 1), HasExpect: true, Expect: MakeVersion(1, 1)}), 0)
 	mustMalformed(t, "a purger's shard on a write", AppendUpdate(nil, &Update{Kind: KindWrite, PG: wirePG, Session: 1, Len: 1, Shard: 1}), core.BlockSize)
+	mustMalformed(t, "a purger's shard on another session's punch", AppendUpdate(nil, &Update{Kind: KindPunch, PG: wirePG, Session: 1, Len: 1, Shard: 1}), 0)
+	mustMalformed(t, "a purger's punch without its shard", AppendUpdate(nil, &Update{Kind: KindPunch, PG: wirePG, Session: PurgerSession(3), Incarnation: 4, Len: 1, Term: 4}), 0)
+	mustMalformed(t, "a purger's punch whose term is not its incarnation", AppendUpdate(nil, &Update{Kind: KindPunch, PG: wirePG, Session: PurgerSession(3), Incarnation: 4, Len: 1, Shard: 3, Term: 5}), 0)
 	mustMalformed(t, "a purger's term on a member write", AppendUpdate(nil, &Update{Kind: KindReplicaWrite, PG: wirePG, Len: 1, Version: 1<<32 | 1, Term: 1}), core.BlockSize)
 	mustMalformed(t, "a grant neither granted nor refused", AppendGrant(nil, &Grant{Status: StatusNoSpace}), 0)
 	many := make([]PoolLive, MaxDiskPools+1)

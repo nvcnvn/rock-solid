@@ -124,7 +124,7 @@ type Hello struct {
 	Incarnation uint64
 }
 
-// Update is a chunk write or punch, from a client to the primary or, with the version it ordered, from the primary to a member, a member's punch carrying the edge blocks the primary merged; a purger's punch names its shard and Raft term. A recovery write (KindRecover) covers the whole chunk at the version, 0 for an absent chunk, it brings the member to, and carries a recovery buffer, or none when it only ends the chunk's listing; Source is the disk its image was read from, 0 when it needed none.
+// Update is a chunk write or punch, from a client to the primary or, with the version it ordered, from the primary to a member, a member's punch carrying the edge blocks the primary merged; a purger's punch names its shard and Raft term, which its session and incarnation hold too, and no other update names either. A recovery write (KindRecover) covers the whole chunk at the version, 0 for an absent chunk, it brings the member to, and carries a recovery buffer, or none when it only ends the chunk's listing; Source is the disk its image was read from, 0 when it needed none.
 type Update struct {
 	Kind        Kind
 	ID          core.RequestID
@@ -437,6 +437,12 @@ func DecodeUpdate(b []byte, data int, u *Update) error {
 	if !validRange(u.Off, u.Len) || data != want || !validVersion(u.Version) || replica != (u.Version != 0) && u.Kind != KindRecover ||
 		!replica && u.Session == 0 || write && (u.Shard != 0 || u.Term != 0) {
 		r.bad = true
+	}
+	if shard, term := uint64(0), uint64(0); u.Kind == KindPunch {
+		if u.Session >= purgerSessions {
+			shard, term = u.Session&^purgerSessions, u.Incarnation
+		}
+		r.bad = r.bad || u.Shard != shard || u.Term != term
 	}
 	return r.done(err)
 }
