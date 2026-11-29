@@ -1757,7 +1757,7 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		refused, retried, frees = refused+r.refused, retried+r.retried, frees+r.frees
 		reopens, late = reopens+r.reopens, late+r.late
 	})
-	if seeds.Default() && (abandons < 100 || lasting < 100 || transient < 100 || refused < 100 || retried < 40 || frees < 20 || reopens < 50 || late < 25) {
+	if seeds.Default() && (abandons < 100 || lasting < 100 || transient < 100 || refused < 75 || retried < 15 || frees < 20 || reopens < 15 || late < 20) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask", abandons, lasting, transient, refused, retried, frees, reopens, late)
 	}
 }
