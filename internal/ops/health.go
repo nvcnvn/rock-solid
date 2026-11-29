@@ -3,6 +3,7 @@ package ops
 import (
 	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,6 +114,9 @@ type NodeStatus struct {
 	AdminPort  bool     `json:"admin_port"`
 	Error      string   `json:"error" name:"yes"`
 	Unanswered []uint32 `json:"unanswered_loops"`
+	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
+	Hosts    []uint32 `json:"hosts"`
+	Recorder Recorder `json:"recorder"`
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -290,7 +294,31 @@ func Assess(in *Input) *Status {
 	if len(st.Now) > 0 {
 		st.Action = st.Now[0].Explain
 	}
+	noNull(reflect.ValueOf(st))
 	return st
+}
+
+// noNull makes every nil slice under v empty, so -o json gives [] for an empty list, never null.
+func noNull(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			noNull(v.Elem())
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				noNull(v.Field(i))
+			}
+		}
+	case reflect.Slice:
+		if v.IsNil() {
+			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
+		}
+		for i := range v.Len() {
+			noNull(v.Index(i))
+		}
+	}
 }
 
 // Stamp is t as the command line prints every time: absolute, in UTC.
@@ -336,7 +364,10 @@ func (v *view) nodes() []NodeStatus {
 		n := add(r.Node)
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
 		if f := r.Facts; f != nil {
-			n.Release, n.Roles, n.Unanswered = f.Node.Release, f.Node.Roles, f.Unanswered
+			n.Release, n.Roles, n.Unanswered, n.Recorder = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder
+			for _, h := range f.Node.Hosts {
+				n.Hosts = append(n.Hosts, h.Node)
+			}
 		}
 	}
 	for _, f := range v.read {
@@ -528,6 +559,9 @@ func (v *view) stopped(pool, pg uint32) bool {
 	return false
 }
 
+// groupVoters is meta.Voters, the voters the leader places in every metadata group.
+const groupVoters = 3
+
 // rate is s's health from its n voters, live of them up and not halted.
 func (s *GroupStatus) rate(n, live uint32) {
 	switch {
@@ -580,6 +614,9 @@ func (v *view) groups() []GroupStatus {
 			}
 		}
 		s.rate(uint32(len(g.Voters)), live)
+		if n := len(g.Voters); s.Health == Healthy && n < groupVoters {
+			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata", n, groupVoters)
+		}
 		out = append(out, s)
 	}
 	return out
@@ -783,7 +820,7 @@ func (v *view) items(st *Status) {
 		case n.Mark == "down":
 			st.Now = append(st.Now, Item{State: Degraded, Text: NodeName(n.Node) + " is down in the cluster map", Explain: "rock-solid explain node " + NodeName(n.Node)})
 		case !n.Read && n.Mark != "":
-			st.Now = append(st.Now, Item{State: Healthy, Text: fmt.Sprintf("can't reach %s, which the cluster map marks %s", NodeName(n.Node), n.Mark), Explain: "rock-solid explain node " + NodeName(n.Node)})
+			st.Now = append(st.Now, Item{State: Healthy, Text: n.CantReach(), Explain: "rock-solid explain node " + NodeName(n.Node)})
 		case len(n.Unanswered) > 0:
 			st.Now = append(st.Now, Item{State: Healthy, Text: fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), Explain: "rock-solid explain node " + NodeName(n.Node)})
 		}
@@ -853,6 +890,9 @@ func count(n int, what string) string {
 func (v *view) summary(st *Status) string {
 	switch st.State {
 	case Healthy:
+		if len(st.PGs) == 0 {
+			return "No pool yet, so no PG holds data; every group has all its voters."
+		}
 		return "Every PG has all its copies and every group all its voters."
 	case NotEnoughRead:
 		return "No control-plane voter answered and the nodes that did hold fewer than half the newest table's disks: this collector cannot tell a current cluster map from a stale one."
@@ -862,14 +902,7 @@ func (v *view) summary(st *Status) string {
 	var b strings.Builder
 	switch st.State {
 	case Degraded:
-		switch {
-		case !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }):
-			b.WriteString("Whether the data is safe is not known: no PG's copies are known.")
-		case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known && p.Up < p.Replicas }):
-			b.WriteString("Whether the data is safe is not known: some PG with a member down in the cluster map has its copies unknown.")
-		default:
-			b.WriteString("Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps.")
-		}
+		b.WriteString(pgSafety(st))
 	case AtRisk:
 		b.WriteString("One more failure can lose acknowledged writes.")
 	case Unavailable:
@@ -877,9 +910,27 @@ func (v *view) summary(st *Status) string {
 	}
 	if len(st.Now) > 0 {
 		b.WriteString(" " + st.Now[0].Text + ".")
+		if st.State != Degraded && !strings.HasPrefix(st.Now[0].Explain, "rock-solid explain pg ") {
+			b.WriteString(" PGs: " + pgSafety(st))
+		}
 	}
 	if len(st.Coming) > 0 {
 		b.WriteString(" Next: " + st.Coming[0].Text + ".")
 	}
 	return b.String()
+}
+
+// pgSafety is whether the PGs' data is safe, as far as this collector knows.
+func pgSafety(st *Status) string {
+	switch {
+	case len(st.PGs) == 0:
+		return "No pool yet, so no PG holds data."
+	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Health >= AtRisk }):
+		return "Some PG can lose acknowledged writes to one more failure, or cannot be read or written."
+	case !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }):
+		return "Whether the data is safe is not known: no PG's copies are known."
+	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known && p.Up < p.Replicas }):
+		return "Whether the data is safe is not known: some PG with a member down in the cluster map has its copies unknown."
+	}
+	return "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
 }

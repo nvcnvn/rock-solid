@@ -146,6 +146,8 @@ func rowChanges(was, now *ops.Diff) []string {
 	same := func(r ops.Row) func(ops.Row) bool {
 		return func(x ops.Row) bool { return x.Kind == r.Kind && x.Node == r.Node && x.Subject == r.Subject }
 	}
+	held := func(df *ops.Diff) bool { return df.Map.From == "leader" || df.Map.From == "voter" }
+	lostMap := held(was) && !held(now)
 	var out []string
 	for _, r := range now.Rows {
 		if i := slices.IndexFunc(was.Rows, same(r)); i >= 0 && was.Rows[i].Class == r.Class {
@@ -155,7 +157,7 @@ func rowChanges(was, now *ops.Diff) []string {
 		if r.Class == ops.Settling {
 			l += "; deadline " + cmp.Or(r.Deadline, "none")
 		} else {
-			l += " → " + r.Action
+			l += " → " + strings.ReplaceAll(r.Action, "\n", " ")
 		}
 		out = append(out, l)
 	}
@@ -164,6 +166,8 @@ func rowChanges(was, now *ops.Diff) []string {
 		case slices.ContainsFunc(now.Rows, same(r)):
 		case r.Node != 0 && slices.Contains(now.Unread, r.Node):
 			out = append(out, "no longer read: "+r.Text)
+		case lostMap:
+			out = append(out, "unknown (no cluster map with disk records read): "+r.Text)
 		default:
 			out = append(out, "no longer: "+r.Text)
 		}

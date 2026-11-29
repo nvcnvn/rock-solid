@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +22,21 @@ func TestStatusUsageExits64(t *testing.T) {
 	}
 	if code := runExplain([]string{"pg"}, io.Discard, io.Discard); code != ops.ExitUsage {
 		t.Errorf("explain without a name exits %d", code)
+	}
+}
+
+// Flags come before, between or after a command's arguments.
+func TestFlagsInAnyOrder(t *testing.T) {
+	for _, args := range [][]string{{"--nodes", "a:1", "pg", "1.0"}, {"pg", "--nodes", "a:1", "1.0"}, {"pg", "1.0", "--nodes", "a:1"}} {
+		var c collector
+		fs := flag.NewFlagSet("explain", flag.ContinueOnError)
+		c.flags(fs)
+		if pos, err := parseAnyOrder(fs, args); err != nil || !slices.Equal(pos, []string{"pg", "1.0"}) || c.nodes != "a:1" {
+			t.Errorf("%q: %q %v, nodes %q", args, pos, err, c.nodes)
+		}
+	}
+	if code := runStatus([]string{"mounts", "extra"}, io.Discard, io.Discard); code != ops.ExitUsage {
+		t.Errorf("status mounts extra exits %d", code)
 	}
 }
 

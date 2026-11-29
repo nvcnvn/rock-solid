@@ -199,6 +199,13 @@
             "type": "string",
             "x-rock-solid-name": true
           },
+          "hosts": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "kubernetes": {
             "type": "string",
             "x-rock-solid-name": false
@@ -220,6 +227,23 @@
           },
           "read": {
             "type": "boolean"
+          },
+          "recorder": {
+            "properties": {
+              "dir": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "error": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "lines_lost": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
           "release": {
             "minimum": 0,

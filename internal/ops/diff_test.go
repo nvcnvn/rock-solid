@@ -508,13 +508,10 @@ func TestUnreadNodesUnknown(t *testing.T) {
 		t.Fatalf("node-2 unread: %q\n%s", df.Unknown, df.Text())
 	}
 	c.unread = []uint32{1, 2, 3, 10, 11, 12}
-	var s Seen
-	df = c.diff(&s, at)
-	if strings.Contains(df.Text(), "no disagreement") || df.Wait() == 0 {
-		t.Fatalf("nothing read:\n%s", df.Text())
-	}
-	if df = c.diff(&s, at.Add(df.Wait())); !df.Shown() {
-		t.Fatalf("nothing read at two reads exits 0:\n%s", df.Text())
+	df = c.diff(&Seen{}, at)
+	if txt := df.Text(); strings.Contains(txt, "no disagreement") || !strings.Contains(txt, "ACT      no node answered") || !df.Shown() || df.Wait() != 0 ||
+		!strings.Contains(txt, "UNKNOWN  4 nodes or addresses did not answer") {
+		t.Fatalf("nothing read is act at once, its unread nodes on one line, wait %s:\n%s", df.Wait(), txt)
 	}
 }
 

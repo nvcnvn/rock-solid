@@ -257,6 +257,10 @@ func TestHealthStates(t *testing.T) {
 		{"a metadata group short a voter", func(c *cluster) {
 			c.node(10).Ctl.Groups[1].Voters[2].Disk = 9
 		}, Degraded, 1},
+		{"a metadata group placed on two voters", func(c *cluster) {
+			g := &c.node(10).Ctl.Groups[1]
+			g.Voters = g.Voters[:2]
+		}, Degraded, 1},
 		{"one clean copy", func(c *cluster) { c.down(3, 30_000_000); c.short(0, 1) }, AtRisk, 1},
 		{"below min_live", func(c *cluster) { c.down(2, 30_000_000); c.down(3, 30_000_000) }, Unavailable, 1},
 		{"unfound chunks", func(c *cluster) { c.node(1).Members[0].Unfound = 2 }, Unavailable, 1},
@@ -354,6 +358,70 @@ func TestRecorderNotWritingWarns(t *testing.T) {
 	st := c.status()
 	if text := st.Text(); st.State != Healthy || !strings.Contains(text, "node-3: the flight recorder is not writing: mkdir /var/lib/rock-solid: permission denied, 12 lines lost") {
 		t.Fatalf("%s:\n%s", st.Name, text)
+	}
+}
+
+// A lone node before any pool is healthy with no pool yet, and its -o json lists are [], not null.
+func TestNoPoolYet(t *testing.T) {
+	f := &Facts{Schema: FactsV1, Node: Node{ID: 1, Release: 7, Roles: []string{"control-plane", "storage"}},
+		Replicas: []Replica{{Group: 1, ID: 1, Leader: 1, Lease: true, Applied: 5}},
+		Ctl:      &Ctl{Format: 1, Groups: []Group{{Group: 1, Voters: []Voter{{ID: 1, Node: 1}}}}}, Leader: &Leader{}}
+	st := Assess(&Input{Cluster: "homelab", At: at, Reads: []Read{{Addr: admin(1), Node: 1, Facts: f}}})
+	if text := st.Text(); st.State != Healthy || !strings.Contains(st.Summary, "No pool yet") || !strings.Contains(text, "pgs       none: no pool yet") {
+		t.Fatalf("%s:\n%s", st.Name, text)
+	}
+	if b := mustJSON(t, st); bytes.Contains(b, []byte("null")) {
+		t.Fatalf("-o json holds a null:\n%s", b)
+	}
+}
+
+// A headline that is not a PG's says whether the PGs' data is safe beside it.
+func TestDataSafetyBesideAnotherHeadline(t *testing.T) {
+	c := newCluster(1)
+	v := c.node(10).Ctl.Groups[1].Voters
+	v[1].Disk, v[2].Disk = 8, 9
+	if st := c.status(); st.State != Unavailable || !strings.Contains(st.Summary, "metadata group 2: 1 of 3 voters up, no majority. PGs: Data is safe") {
+		t.Fatalf("%s: %q", st.Name, st.Summary)
+	}
+	c = newCluster(1)
+	c.down(2, 30_000_000)
+	c.down(3, 30_000_000)
+	if st := c.status(); strings.Contains(st.Summary, "PGs:") {
+		t.Fatalf("a PG headline repeats the PGs' safety: %q", st.Summary)
+	}
+}
+
+// A seed address that does not answer and that no node names is no node: outside the count, as an address.
+func TestAnUnnamedSeedIsNoNode(t *testing.T) {
+	c := newCluster(1)
+	d := c.discover(admin(1), "10.0.0.99:9400")
+	st := Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads()})
+	if text := st.Text(); !strings.Contains(text, "read 4 of 4 nodes; no answer at 10.0.0.99:9400, which no node names\n") || strings.Contains(text, "can't reach 10.0.0.99") {
+		t.Fatalf("%s", text)
+	}
+}
+
+// explain pg names the members' nodes the primary's node has no address for, and explain node the recorder.
+func TestExplainNamesPeersAndRecorder(t *testing.T) {
+	c := newCluster(1)
+	c.node(10).Leader.Pools[0].Blocked = []Blocked{{PG: 0, Stopped: true}}
+	c.node(1).Members[0].Active = false
+	for _, n := range []uint32{1, 2, 3} {
+		c.node(n).Node.Hosts = slices.DeleteFunc(slices.Clone(c.node(n).Node.Hosts), func(h Host) bool { return !h.Ctl && h.Node != n })
+	}
+	c.node(1).Recorder = Recorder{Dir: "/var/lib/rock-solid/recorder"}
+	st := c.status()
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-1, which holds the primary's copy, has no address for node-2, node-3 in its -peers") {
+		t.Fatalf("%v:\n%s", err, s)
+	}
+	if s, err := st.Explain("pg", "1.1"); err != nil || strings.Contains(s, "peers") {
+		t.Fatalf("a healthy PG names peers: %v:\n%s", err, s)
+	}
+	if s, _ := st.Explain("node", "node-1"); !strings.Contains(s, "recorder writing to /var/lib/rock-solid/recorder\n") {
+		t.Fatalf("%s", s)
+	}
+	if s, _ := st.Explain("node", "node-2"); !strings.Contains(s, "recorder off\n") {
+		t.Fatalf("%s", s)
 	}
 }
 

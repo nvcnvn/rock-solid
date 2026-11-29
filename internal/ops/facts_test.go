@@ -50,6 +50,9 @@ func schemaOf(t reflect.Type, tag reflect.StructTag, path string) (map[string]an
 		props := map[string]any{}
 		for i := range t.NumField() {
 			f := t.Field(i)
+			if !f.IsExported() {
+				continue
+			}
 			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 			s, err := schemaOf(f.Type, f.Tag, path+"."+name)
 			if err != nil {

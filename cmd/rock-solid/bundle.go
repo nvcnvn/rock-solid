@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -102,8 +103,10 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	files, man := c.bundle(from)
 	man.Since, man.Made = from.Format(time.RFC3339), now.Format(time.RFC3339)
 	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	var byFile map[string]uint64
 	if err == nil {
-		err = errors.Join(writeBundle(f, &man, files, red, now), f.Close())
+		byFile, err = writeBundle(f, &man, files, red, now)
+		err = errors.Join(err, f.Close())
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -115,7 +118,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 			reached++
 		}
 	}
-	sum := map[string]any{"bundle": *out, "redacted": red != nil, "dropped": man.Dropped, "nodes_found": len(man.Nodes), "nodes_answered": reached, "kubectl_errors": len(man.Kube)}
+	sum := map[string]any{"bundle": *out, "redacted": red != nil, "dropped": man.Dropped, "dropped_by_file": byFile, "nodes_found": len(man.Nodes), "nodes_answered": reached, "kubectl_errors": len(man.Kube)}
 	if red != nil {
 		sum["key"] = *out + ".key"
 	}
@@ -184,8 +187,11 @@ func (c *collector) bundle(from time.Time) ([]bundleFile, ops.BundleManifest) {
 		b, err := exec.CommandContext(ctx, c.kubectl, "get", k[0], "-A", "-o", "json").Output()
 		timedOut := ctx.Err() != nil
 		cancel()
-		if err != nil {
-			man.Kube = append(man.Kube, k[0]+": "+kubectlFailure(err, timedOut))
+		if why := kubectlFailure(err, timedOut); why == "not run" {
+			man.Kube = append(man.Kube, "kubectl: not run, so the bundle holds no Kubernetes object")
+			break
+		} else if err != nil {
+			man.Kube = append(man.Kube, k[0]+": "+why)
 			continue
 		}
 		files = append(files, bundleFile{path: "kube/" + k[1] + ".json", data: b, kube: k[1]})
@@ -202,6 +208,8 @@ func kubectlFailure(err error, timedOut bool) string {
 		return "timeout"
 	case errors.As(err, &exit):
 		return "exit " + strconv.Itoa(exit.ExitCode())
+	case err == nil:
+		return ""
 	}
 	return "not run"
 }
@@ -264,21 +272,26 @@ func (c *collector) get(addr, path string) ([]byte, http.Header, error) {
 }
 
 // writeBundle writes man and files as a tar.gz, each redacted by red, or with names kept if red is
-// nil; the Kubernetes lists are cut to the allowlist either way. man counts what redaction cut.
-func writeBundle(w io.Writer, man *ops.BundleManifest, files []bundleFile, red *ops.Redactor, made time.Time) error {
+// nil; the Kubernetes lists are cut to the allowlist either way. man counts what redaction cut, and
+// the map by file.
+func writeBundle(w io.Writer, man *ops.BundleManifest, files []bundleFile, red *ops.Redactor, made time.Time) (map[string]uint64, error) {
 	datas := make([][]byte, len(files))
+	byFile := map[string]uint64{}
 	for i, f := range files {
 		data, dropped, err := redactFile(f, red)
 		if err != nil {
-			return fmt.Errorf("%s: %w", f.path, err)
+			return nil, fmt.Errorf("%s: %w", f.path, err)
 		}
 		datas[i], man.Dropped = data, man.Dropped+dropped
+		if dropped > 0 {
+			byFile[f.path] = dropped
+		}
 	}
 	man.Redacted = red != nil
 	mb, _ := json.Marshal(man)
 	mb, _, err := red.RedactJSON(mb, reflect.TypeFor[ops.BundleManifest]())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
@@ -288,13 +301,13 @@ func writeBundle(w io.Writer, man *ops.BundleManifest, files []bundleFile, red *
 			data = datas[i-1]
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: f.path, Mode: 0o644, Size: int64(len(data)), ModTime: made, Typeflag: tar.TypeReg}); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tw.Write(data); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return errors.Join(tw.Close(), gz.Close())
+	return byFile, errors.Join(tw.Close(), gz.Close())
 }
 
 // redactFile is f redacted by red and the count of keys and values it cut; a line of a lines file
@@ -361,11 +374,13 @@ which a crash leaves, is skipped and its bytes counted.
 
 replay rebuilds the bundle's storage nodes and the faults their recorder lines show (restarts,
 resumes, lost connections) as a simulator scenario, JSON {"nodes":[...],"faults":[{"at_us","kind",
-"node","peer"}]}, written to -o (default <bundle>.scenario.json), and, run inside the rock-solid
-source tree, runs N seeds of the fault run on it under the simulator's invariants:
+"node","peer","dur_us"}],"left_out":[...]}, written to -o (default <bundle>.scenario.json), prints
+one line with its nodes and its faults by kind, and, run inside the rock-solid source tree, runs N
+seeds of the fault run on it under the simulator's invariants:
   ROCK_SOLID_SCENARIO=<file> go test ./internal/chunkstore -run '^TestReplayBuildsScenario$' -args -seeds N
 The fault run has three nodes, the scenario's first three; faults of other nodes are left out.
-A node whose facts or recorder lines do not parse is left out, named with its error.
+A node whose facts or recorder lines do not parse is left out, named with its error and the file
+and line that break, as check names them.
 `
 
 // writeKey writes key to a new file at path, readable by its owner alone: a file there before
@@ -393,13 +408,14 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, debugUsage); fs.PrintDefaults() }
 	seedsN := fs.Int("seeds", 20, "replay: the seeds to run")
 	out := fs.String("o", "", "replay: the scenario's file (default <bundle>.scenario.json)")
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
+	pos, err := parseAnyOrder(fs, args[1:])
+	if err != nil || len(pos) != 1 {
 		if err == nil {
 			fs.Usage()
 		}
 		return ops.ExitUsage
 	}
-	files, err := readBundle(fs.Arg(0))
+	files, err := readBundle(pos[0])
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -412,14 +428,14 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "warning: left out %s\n", s)
 	}
 	if *out == "" {
-		*out = fs.Arg(0) + ".scenario.json"
+		*out = pos[0] + ".scenario.json"
 	}
-	b, _ := json.MarshalIndent(&sc, "", "  ")
-	if err := os.WriteFile(*out, append(b, '\n'), 0o644); err != nil {
+	line, err := writeScenario(*out, sc, skipped)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "%s\n", b)
+	fmt.Fprintln(stdout, line)
 	run := sc.Nodes[:min(len(sc.Nodes), 3)]
 	outside := 0
 	for _, f := range sc.Faults {
@@ -446,6 +462,26 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// writeScenario writes sc with the nodes left out of it to path, and is the line that says what it holds.
+func writeScenario(path string, sc trace.Scenario, leftOut []string) (string, error) {
+	b, _ := json.MarshalIndent(struct {
+		trace.Scenario
+		LeftOut []string `json:"left_out"`
+	}{sc, append([]string{}, leftOut...)}, "", "  ")
+	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+		return "", err
+	}
+	kinds := map[string]int{}
+	for _, f := range sc.Faults {
+		kinds[f.Kind]++
+	}
+	var counts []string
+	for _, k := range slices.Sorted(maps.Keys(kinds)) {
+		counts = append(counts, fmt.Sprintf("%d %s", kinds[k], k))
+	}
+	return fmt.Sprintf("scenario %s: nodes %v, %d faults (%s), %d left out", path, sc.Nodes, len(sc.Faults), cmp.Or(strings.Join(counts, ", "), "none"), len(leftOut)), nil
 }
 
 // debugCheck checks every trace file of a bundle.
@@ -509,17 +545,36 @@ func bundleScenario(files map[string][]byte) (sc trace.Scenario, skipped []strin
 			continue
 		}
 		var text []byte
+		var names []string
+		var starts []int
 		for _, t := range slices.Sorted(maps.Keys(files)) {
 			if path.Dir(t) == dir+"recorder" && strings.HasSuffix(t, traceSuffix) {
+				names, starts = append(names, t), append(starts, bytes.Count(text, []byte("\n"))+1)
 				text = append(text, whole(files[t])...)
 			}
 		}
 		if err := sc.Add(f.Node.ID, text); err != nil {
-			skipped = append(skipped, fmt.Sprintf("%s: %v", dir, err))
+			skipped = append(skipped, fileLine(err.Error(), names, starts))
 		}
 	}
 	sc.Finish()
 	return sc, skipped
+}
+
+// fileLine is msg, an error of trace.Scenario.Add naming a line of a node's recorder files read
+// as one text, with that line named in the file it is in: names start at line starts[i].
+func fileLine(msg string, names []string, starts []int) string {
+	var node uint32
+	var line int
+	if _, err := fmt.Sscanf(msg, "node %d line %d:", &node, &line); err != nil || len(names) == 0 {
+		return msg
+	}
+	i := 0
+	for i+1 < len(starts) && starts[i+1] <= line {
+		i++
+	}
+	_, why, _ := strings.Cut(msg, ": ")
+	return fmt.Sprintf("%s line %d: %s", names[i], line-starts[i]+1, why)
 }
 
 // whole is b through its last newline, leaving out a torn last line.

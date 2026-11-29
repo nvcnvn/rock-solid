@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"cmp"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -154,6 +155,21 @@ func TestPoolCreationRules(t *testing.T) {
 		if f := c.pool.Capacity(c.disks, 0, 0); c.ok && f.SpareDomain != c.spare {
 			t.Fatalf("%s: spare domain %v", c.name, f.SpareDomain)
 		}
+	}
+}
+
+// A pool too wide for its disks says what it lacks: no disk of its class at all, or too few domains.
+func TestATooWidePoolSaysWhy(t *testing.T) {
+	p, err := NewPool(PoolSpec{DiskClass: "ssd"}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.CheckLayout(nil); err == nil || !strings.HasSuffix(err.Error(), ": no disk of class ssd has joined yet") {
+		t.Fatalf("no disk: %v", err)
+	}
+	if _, err := p.CheckLayout([]Disk{{ID: 0, Node: 0, Class: "ssd"}, {ID: 1, Node: 1, Class: "ssd"}}); err == nil ||
+		!strings.HasSuffix(err.Error(), ": its width of 3 needs 3 nodes with disks of class ssd, and 2 have them") {
+		t.Fatalf("two nodes: %v", err)
 	}
 }
 

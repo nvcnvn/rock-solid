@@ -14,7 +14,7 @@ now
       → rock-solid explain node node-3
   ■ web/web-0's mount of volume web/shared on node-1 is cut off
       → rock-solid explain mount web/web-0
-  ■ can't reach node-2, which the cluster map marks up
+  ■ can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port closed)
       → rock-solid explain node node-2
 coming up
   ■ rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns

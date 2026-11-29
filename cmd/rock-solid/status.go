@@ -210,17 +210,15 @@ func (c *collector) wait(d time.Duration) {
 // runStatus is `rock-solid status [mounts] [flags]`: its exit code is the state, 64 for a command
 // line it cannot parse.
 func runStatus(args []string, stdout, stderr io.Writer) int {
-	mounts := len(args) > 0 && args[0] == "mounts"
-	if mounts {
-		args = args[1:]
-	}
 	var c collector
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
 	out := fs.String("o", "text", "the output: text or json")
 	watch := fs.Bool("watch", false, "redraw every 2 s, with a line per change of state; with -o json, a document per line")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *out != "text" && *out != "json" {
+	pos, err := parseAnyOrder(fs, args)
+	mounts := len(pos) == 1 && pos[0] == "mounts"
+	if err != nil || len(pos) != 0 && !mounts || *out != "text" && *out != "json" {
 		if err == nil {
 			fmt.Fprintln(stderr, "usage: rock-solid status [mounts] [-o text|json] [--watch] [flags]")
 		}
@@ -248,6 +246,20 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	redraw(stdout, *out == "json", c.collect, text, func(st *ops.Status) string { return st.At }, changes)
 	return 0
+}
+
+// parseAnyOrder parses args with flags before, between or after the arguments, and returns the arguments.
+func parseAnyOrder(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return pos, nil
+		}
+		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
 }
 
 // redraw reads every 2 s for good: with asJSON it prints a document per read, otherwise the first
@@ -300,18 +312,18 @@ func changes(was, now *ops.Status) []string {
 
 // runExplain is `rock-solid explain pg|mount|node|disk|group|volume <name> [flags]`.
 func runExplain(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: rock-solid explain pg|mount|node|disk|group|volume <name> [flags]")
-		return ops.ExitUsage
-	}
-	kind, name := args[0], args[1]
 	var c collector
 	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
-	if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
+	pos, err := parseAnyOrder(fs, args)
+	if err != nil || len(pos) != 2 {
+		if err == nil {
+			fmt.Fprintln(stderr, "usage: rock-solid explain pg|mount|node|disk|group|volume <name> [flags]")
+		}
 		return ops.ExitUsage
 	}
+	kind, name := pos[0], pos[1]
 	s, err := c.collectOnce().Explain(kind, name)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

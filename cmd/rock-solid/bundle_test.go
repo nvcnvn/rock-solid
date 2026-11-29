@@ -188,8 +188,14 @@ func TestBundleCollectionRedacts(t *testing.T) {
 		}
 		var man ops.BundleManifest
 		if err := json.Unmarshal(got["manifest.json"], &man); err != nil || len(man.Nodes) != 1 || !slices.Equal(man.Nodes[0].Unanswered, []uint32{3}) ||
-			man.Dropped != 2 || len(man.Kube) != 4 && len(man.Kube) != 5 {
+			man.Dropped != 2 || len(man.Kube) != map[bool]int{true: 4, false: 1}[k == kubectl] {
 			t.Fatalf("with kubectl %s the manifest: %v %s", k, err, got["manifest.json"])
+		}
+		var sum struct {
+			ByFile map[string]uint64 `json:"dropped_by_file"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &sum); err != nil || len(sum.ByFile) == 0 {
+			t.Fatalf("with kubectl %s the summary names no file redaction cut from: %v %s", k, err, stdout.String())
 		}
 		if _, ok := got["kube/Pod.json"]; ok == (k != kubectl) {
 			t.Fatalf("with kubectl %s, kube/Pod.json is there: %v", k, ok)
@@ -207,7 +213,7 @@ func bundled(t *testing.T, man ops.BundleManifest, files []bundleFile, red *ops.
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "b.tar.gz")
 	var buf bytes.Buffer
-	if err := writeBundle(&buf, &man, files, red, time.Unix(0, 0)); err != nil {
+	if _, err := writeBundle(&buf, &man, files, red, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
@@ -236,6 +242,7 @@ func TestDebugReadsABundle(t *testing.T) {
 		"nodes/2/recorder/b.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=3000000 run=2 stalled=0\n500 1 event pass=2 PeerLost peer=1\n"),
 		"nodes/2/rings.trace":      []byte("1 1 syscall pass=4 epoll_wait ready=0\n1 1 syscall pass=4 epoll_wait ready=1\n"),
 		"nodes/3/facts.json":       facts(3, "storage"),
+		"nodes/3/recorder/0.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=1000000 run=1 stalled=0\n"),
 		"nodes/3/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=2000000 run=1 stalled=0\n9 0 event pass=1 Resumed\n7 1 event pass=1 7 65535\n"),
 		"nodes/4/facts.json":       []byte(`{"node":`),
 	}
@@ -243,8 +250,18 @@ func TestDebugReadsABundle(t *testing.T) {
 	if want := (trace.Scenario{Nodes: []uint32{2}, Faults: []trace.Fault{{At: 0, Kind: trace.FaultRestart, Node: 2}, {At: 500, Kind: trace.FaultCut, Node: 2, Peer: 1}}}); !reflect.DeepEqual(sc, want) {
 		t.Fatalf("scenario %+v, want %+v", sc, want)
 	}
-	if len(skipped) != 2 || !strings.HasPrefix(skipped[0], "nodes/3/: node 3 line 3: ") || !strings.HasPrefix(skipped[1], "nodes/4/facts.json: ") {
+	if len(skipped) != 2 || !strings.HasPrefix(skipped[0], "nodes/3/recorder/a.trace line 3: ") || !strings.HasPrefix(skipped[1], "nodes/4/facts.json: ") {
 		t.Fatalf("left out %q, want nodes 3 and 4 with their errors", skipped)
+	}
+	p := filepath.Join(t.TempDir(), "s.json")
+	line, err := writeScenario(p, sc, skipped)
+	b, _ := os.ReadFile(p)
+	var back struct {
+		Faults  []trace.Fault `json:"faults"`
+		LeftOut []string      `json:"left_out"`
+	}
+	if err != nil || line != "scenario "+p+": nodes [2], 2 faults (1 cut, 1 restart), 2 left out" || json.Unmarshal(b, &back) != nil || len(back.Faults) != 2 || !slices.Equal(back.LeftOut, skipped) {
+		t.Fatalf("%v %q: %s", err, line, b)
 	}
 	delete(files, "nodes/3/recorder/a.trace")
 	var out bytes.Buffer

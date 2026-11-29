@@ -206,7 +206,14 @@ func (p Pool) CheckLayout(disks []Disk) (Layout, error) {
 	}
 	l := Layout{Domains: len(keys)}
 	if l.Domains < p.width() {
-		return l, fmt.Errorf("%w: width %d, %d domains with disks of the class", ErrTooFewDomains, p.width(), l.Domains)
+		class := ""
+		if p.DiskClass != "" {
+			class = " of class " + p.DiskClass
+		}
+		if l.Domains == 0 {
+			return l, fmt.Errorf("%w: no disk%s has joined yet", ErrTooFewDomains, class)
+		}
+		return l, fmt.Errorf("%w: its width of %d needs %d %ss with disks%s, and %d have them", ErrTooFewDomains, p.width(), p.width(), p.FailureDomain, class, l.Domains)
 	}
 	// With disks as the domains, nothing keeps a PG's copies on distinct nodes.
 	if p.FailureDomain == DomainNode {

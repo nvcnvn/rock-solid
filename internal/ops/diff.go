@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,8 @@ type Diff struct {
 	// Kubernetes is why no Kubernetes object was read, "" when they were.
 	Kubernetes string      `json:"kubernetes" name:"yes"`
 	Inspected  []Inspected `json:"inspected"`
+	// reach names the nodes whose can't-reach lines open Unknown.
+	reach []string
 }
 
 // Row is one disagreement: what disagrees and where, its class, since when (from a fact, or this
@@ -166,7 +169,7 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 	s.rows = d.now
 	order := map[string]int{Never: 0, Act: 1, Settling: 2}
 	slices.SortStableFunc(d.rows, func(a, b Row) int { return cmp.Compare(order[a.Class], order[b.Class]) })
-	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: append([]Row{}, d.rows...), Unknown: []string{}, Unread: []uint32{}, Inspected: []Inspected{}}
+	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: d.rows}
 	for _, n := range d.st.Nodes {
 		if n.Read {
 			continue
@@ -174,14 +177,8 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 		if n.Node != 0 {
 			out.Unread = append(out.Unread, n.Node)
 		}
-		u := "can't reach " + n.name()
-		if n.Mark != "" {
-			u += ", which the cluster map marks " + n.Mark
-		}
-		if n.Error != "" {
-			u += " (" + n.Error + ")"
-		}
-		out.Unknown = append(out.Unknown, u+", so its reports are not checked")
+		out.Unknown = append(out.Unknown, n.CantReach()+", so its reports are not checked")
+		out.reach = append(out.reach, n.name())
 	}
 	switch k := in.Kube; {
 	case k == nil:
@@ -192,6 +189,7 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 	for i := range added {
 		out.Inspected = append(out.Inspected, d.inspected(&added[i]))
 	}
+	noNull(reflect.ValueOf(out))
 	return out
 }
 
@@ -248,15 +246,22 @@ func (d *differ) add(r row) {
 }
 
 // noLeader is a row for a control plane with no leader this collector reads, which settles within
-// a failover, as status's "electing a leader" does.
+// a failover, as status's "electing a leader" does; with no node read it is act at once, as
+// status's state 5 is, since no node answering is no election to wait out.
 func (d *differ) noLeader() {
 	if d.v.src.From == "leader" {
 		return
 	}
-	d.add(row{Row: Row{Kind: "no-leader", Class: Settling, Subject: "the control plane",
+	r := row{Row: Row{Kind: "no-leader", Class: Settling, Subject: "the control plane",
 		Text:    "no control-plane leader answers this collector; the cluster map is " + d.v.src.text(),
 		Meaning: "while no leader leads, the control plane commits nothing: no table delta, mark, refill, fence or session renewal, so the rows that wait on it have no deadline; a leader unreachable from here alone reads the same",
-		Action:  "rock-solid explain group control-plane"}, age: -1, settle: Failover})
+		Action:  "rock-solid explain group control-plane"}, age: -1, settle: Failover}
+	if len(d.v.read) == 0 {
+		r.Class, r.settle, r.Text = Act, 0, "no node answered this collector, so it read no cluster map and no report"
+		r.Meaning = "this collector knows nothing of the cluster: not whether its data is safe, nor whether its nodes are down or only out of this machine's reach"
+		r.Action = "check that this machine reaches the nodes' admin ports (--nodes, --admin-port), then rock-solid status"
+	}
+	d.add(r)
 }
 
 func us(t core.Tick) time.Duration { return time.Duration(t) * time.Microsecond }
@@ -570,9 +575,9 @@ func (d *differ) attached() {
 		n := NodeName(node)
 		x := row{Row: Row{Kind: "attached-to-fenced", Class: Act, Node: node, Subject: "volume " + vol,
 			Text: fmt.Sprintf("Kubernetes attaches volume %s to %s (%s), whose session the cluster map fenced", vol, a.Node, n),
-			Meaning: fmt.Sprintf("its mount on %s is cut off, and Kubernetes keeps a StatefulSet's pod off other nodes until %s returns or is marked out of service (a Deployment's pod is replaced elsewhere regardless, and a ReadWriteMany volume attaches to each node that uses it)",
-				n, n),
-			Action: fmt.Sprintf("bring %s back; if it will not return, power it off and keep it off until its pods run elsewhere, since a node that comes back starts a new session and its old pods' processes would reopen their files, then mark it out of service: kubectl taint nodes %s node.kubernetes.io/out-of-service=nodeshutdown:NoExecute, and remove the taint once it returns",
+			Meaning: fmt.Sprintf("its mount on %s is cut off, and Kubernetes keeps a StatefulSet's pod off other nodes until %s returns or is marked out of service (a Deployment's pod is replaced elsewhere regardless, and a ReadWriteMany volume attaches to each node that uses it); the mark is safe only while %s stays off, since a node that comes back starts a new session and its old pods' processes would reopen their files",
+				n, n, n),
+			Action: fmt.Sprintf("bring %s back; if it will not return, power it off, keep it off until its pods run elsewhere, and mark it out of service, removing the taint once it returns:\nkubectl taint nodes %s node.kubernetes.io/out-of-service=nodeshutdown:NoExecute",
 				n, a.Node)}, age: -1}
 		if slices.ContainsFunc(d.rows, func(r Row) bool { return r.Kind == "fenced-session" && r.Node == node }) {
 			x.Class, x.settle, x.leader = Settling, 2*SessionHeartbeat, true
@@ -648,7 +653,7 @@ func (df *Diff) Text() string {
 		if r.Deadline != "" {
 			w(", deadline %s", r.Deadline)
 		}
-		w("\n         %s\n         → %s\n", r.Meaning, r.Action)
+		w("\n         %s\n         → %s\n", r.Meaning, strings.ReplaceAll(r.Action, "\n", "\n           "))
 	}
 	switch {
 	case settling > 0:
@@ -668,7 +673,12 @@ func (df *Diff) Text() string {
 	if df.Kubernetes != "" {
 		w("%s\n", df.Kubernetes)
 	}
-	for _, u := range df.Unknown {
+	unknown := df.Unknown
+	if len(df.reach) > 3 {
+		w("%-8s %d nodes or addresses did not answer, so their reports are not checked: %s (rock-solid status -o json says how each failed)\n", "UNKNOWN", len(df.reach), strings.Join(df.reach, ", "))
+		unknown = unknown[len(df.reach):]
+	}
+	for _, u := range unknown {
 		w("%-8s %s\n", "UNKNOWN", u)
 	}
 	for _, in := range df.Inspected {

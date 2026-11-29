@@ -25,19 +25,35 @@ func (n *NodeStatus) release() string {
 	return strconv.FormatUint(uint64(n.Release), 10)
 }
 
-// reach is why an unread node was not read, kept apart from the cluster map's mark.
-func (n *NodeStatus) reach() string {
+// CantReach is why this collector holds no report of n, in the words every screen uses: the
+// cluster map's mark kept apart, its Kubernetes node and which of its ports accept a connection.
+func (n *NodeStatus) CantReach() string {
+	if n.Node == 0 {
+		return "no answer at " + n.Addr + ", an address no node names"
+	}
+	s := "can't reach " + n.name()
+	if n.Mark != "" {
+		s += ", which the cluster map marks " + n.Mark
+	}
+	if n.Addr == "" {
+		return s + " (Kubernetes: " + n.Kube + "; no address known)"
+	}
 	port := func(ok bool) string { return map[bool]string{true: "open", false: "closed"}[ok] }
-	return fmt.Sprintf("can't reach (Kubernetes: %s; loop port %s, admin port %s)", n.Kube, port(n.LoopPort), port(n.AdminPort))
+	return fmt.Sprintf("%s (Kubernetes: %s; loop port %s, admin port %s)", s, n.Kube, port(n.LoopPort), port(n.AdminPort))
 }
 
 // Text is st as `rock-solid status` prints it.
 func (st *Status) Text() string {
 	var b strings.Builder
-	read := 0
-	var rel []string
+	read, known := 0, 0
+	var rel, addrs []string
 	for _, n := range st.Nodes {
+		if n.Node != 0 {
+			known++
+		}
 		switch {
+		case n.Node == 0:
+			addrs = append(addrs, n.Addr)
 		case !n.Read:
 			rel = append(rel, n.name()+" (can't reach)")
 		case n.Release == 0:
@@ -48,7 +64,11 @@ func (st *Status) Text() string {
 			rel = append(rel, n.name()+" "+n.release())
 		}
 	}
-	b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes\n", st.Cluster, st.At, read, len(st.Nodes)))
+	b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes", st.Cluster, st.At, read, known))
+	if len(addrs) > 0 {
+		b.WriteString(fmt.Sprintf("; no answer at %s, which no node names", strings.Join(addrs, ", ")))
+	}
+	b.WriteString("\n")
 	b.WriteString(fmt.Sprintf("releases  %s\n", strings.Join(rel, ", ")))
 	b.WriteString(fmt.Sprintf("%s\n%s\n", strings.ToUpper(st.Name), st.Summary))
 	if st.Action != "" {
@@ -83,7 +103,7 @@ func (st *Status) Text() string {
 		case n.Mark != "":
 			marks = append(marks, n.name()+" "+n.Mark)
 		}
-		if !n.Read {
+		if !n.Read && n.Node != 0 {
 			unread = append(unread, n.name())
 		}
 	}
@@ -113,8 +133,12 @@ func (st *Status) Text() string {
 			recovering++
 		}
 	}
-	b.WriteString(fmt.Sprintf("pgs       %d: %d with all copies, %d short, %d at risk, %d unavailable, %d unknown; %d recovering\n",
-		len(st.PGs), full, short, risk, gone, unknown, recovering))
+	if len(st.PGs) == 0 {
+		b.WriteString("pgs       none: no pool yet\n")
+	} else {
+		b.WriteString(fmt.Sprintf("pgs       %d: %d with all copies, %d short, %d at risk, %d unavailable, %d unknown; %d recovering\n",
+			len(st.PGs), full, short, risk, gone, unknown, recovering))
+	}
 	var healthy, halted, other int
 	ctl := ""
 	for _, g := range st.Groups {
@@ -144,6 +168,25 @@ func (st *Status) Text() string {
 	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d on nodes this collector can't reach\n", len(st.Mounts), working, cut, unreached))
 	b.WriteString(fmt.Sprintf("map       %s\n", st.Map.text()))
 	return b.String()
+}
+
+// peersLine names the nodes of members that node, which holds a PG's primary copy, has no address
+// for in its -peers, so it cannot reach their copies; "" when it has them all or was not read.
+func (st *Status) peersLine(node uint32, members []PGMember) string {
+	i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == node })
+	if i < 0 || !st.Nodes[i].Read {
+		return ""
+	}
+	var missing []string
+	for _, m := range members {
+		if m.Node != node && m.Node != 0 && !slices.Contains(st.Nodes[i].Hosts, m.Node) && !slices.Contains(missing, NodeName(m.Node)) {
+			missing = append(missing, NodeName(m.Node))
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("peers    %s, which holds the primary's copy, has no address for %s in its -peers, so it cannot reach their copies\n", NodeName(node), strings.Join(missing, ", "))
 }
 
 func (m MapSource) text() string {
@@ -221,6 +264,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data))
 		}
+		if p.Health != Healthy && len(p.Members) > 0 {
+			b.WriteString(st.peersLine(p.Members[0].Node, p.Members))
+		}
 		b.WriteString(fmt.Sprintf("raw      interval %d\n", p.Interval))
 	case "node":
 		id := strings.TrimPrefix(name, "node-")
@@ -233,13 +279,22 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if n.Read {
 			b.WriteString(fmt.Sprintf("report   read from %s, release %s, roles %s\n", n.Addr, n.release(), strings.Join(n.Roles, ", ")))
 		} else {
-			b.WriteString(fmt.Sprintf("report   %s\n", n.reach()))
+			b.WriteString(fmt.Sprintf("report   %s\n", n.CantReach()))
 		}
 		if n.Error != "" {
 			b.WriteString(fmt.Sprintf("error    %s\n", n.Error))
 		}
 		if len(n.Unanswered) > 0 {
 			b.WriteString(fmt.Sprintf("loops    %v did not answer in time: their parts are unanswered, not absent\n", n.Unanswered))
+		}
+		switch r := n.Recorder; {
+		case !n.Read:
+		case r.Dir == "":
+			b.WriteString("recorder off\n")
+		case r.Error != "":
+			b.WriteString(fmt.Sprintf("recorder not writing to %s: %s, %d lines lost\n", r.Dir, r.Error, r.LinesLost))
+		default:
+			b.WriteString(fmt.Sprintf("recorder writing to %s\n", r.Dir))
 		}
 		for _, d := range st.Disks {
 			if d.Node == n.Node {
@@ -261,6 +316,11 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if d.Drain {
 			b.WriteString("drain    under way\n")
+		}
+		for _, it := range st.Coming {
+			if it.Explain == "rock-solid explain disk "+name {
+				b.WriteString(fmt.Sprintf("next     %s\n", it.Text))
+			}
 		}
 		var pgs []string
 		for _, p := range st.PGs {
