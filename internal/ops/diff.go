@@ -24,13 +24,18 @@ const (
 	Never    = "never"
 )
 
-// heartbeat is how often a node reports to the control-plane leader and a client daemon renews
-// its session (chunkstore.RetryAfter, meta.ClientLease.Heartbeat).
+// heartbeat is how often a node reports to the control-plane leader (chunkstore.RetryAfter).
 const heartbeat = time.Duration(chunkstore.RetryAfter) * time.Microsecond
+
+// SessionHeartbeat is how often a client daemon renews its session, meta.ClientLease.Heartbeat.
+const SessionHeartbeat = time.Second
 
 // ReadAgain is how long a one-shot read waits to read again when a row's age is this collector's
 // own: two heartbeats, the shortest deadline the design gives.
 const ReadAgain = 2 * heartbeat
+
+// seenOnce ends the text of a never row only one read holds.
+const seenOnce = " (seen once)"
 
 // lagStall is the collector's own rule for a replica catching up: act once its lag has not shrunk
 // for this long.
@@ -44,6 +49,7 @@ type Diff struct {
 	At        string      `json:"at" name:"no"`
 	Map       MapSource   `json:"cluster_map"`
 	Rows      []Row       `json:"rows"`
+	Unknown   []string    `json:"unknown" name:"yes"`
 	Inspected []Inspected `json:"inspected"`
 }
 
@@ -54,12 +60,15 @@ type Row struct {
 	Class     string `json:"class" name:"no"`
 	Node      uint32 `json:"node"`
 	Subject   string `json:"subject" name:"yes"`
+	Epoch     uint64 `json:"epoch"`
+	Lag       uint64 `json:"lag"`
 	Text      string `json:"text" name:"yes"`
 	Since     string `json:"since" name:"no"`
 	SinceFrom string `json:"since_from" name:"no"`
 	Deadline  string `json:"deadline" name:"no"`
 	Meaning   string `json:"meaning" name:"yes"`
 	Action    string `json:"action" name:"yes"`
+	Meanwhile string `json:"meanwhile" name:"yes"`
 }
 
 // Inspected is a disk read with its daemon stopped, set beside the cluster map as its node's
@@ -104,7 +113,12 @@ type InspectedReplica struct {
 
 // Seen is what a collector remembers between its reads: when it first saw each disagreement no
 // fact dates, and the lag of each replica catching up.
-type Seen struct{ rows []seen }
+type Seen struct {
+	// Watch is set for a collector that reads every few seconds for good, which alone can judge a
+	// lag's minute.
+	Watch bool
+	rows  []seen
+}
 
 type seen struct {
 	key string
@@ -113,26 +127,28 @@ type seen struct {
 }
 
 // row is a Row being built: its age from a fact, or -1 for this collector's first sight; its
-// deadline after since, 0 for none; the lag of a replica catching up.
+// deadline after since, 0 for none; whether the control-plane leader keeps that deadline.
 type row struct {
 	Row
 	age    time.Duration
 	settle time.Duration
-	lag    uint64
+	leader bool
 }
 
 type differ struct {
-	v    *view
-	st   *Status
-	at   time.Time
-	was  []seen
-	now  []seen
-	rows []Row
+	v     *view
+	st    *Status
+	at    time.Time
+	was   []seen
+	now   []seen
+	rows  []Row
+	watch bool
 }
 
 // Diff compares in's reads with its cluster map, setting the disks of added beside it.
 func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
-	d := &differ{v: newView(in), st: Assess(in), at: in.At, was: s.rows}
+	d := &differ{v: newView(in), st: Assess(in), at: in.At, was: s.rows, watch: s.Watch}
+	d.noLeader()
 	d.tables()
 	d.sessions()
 	d.downMembers()
@@ -145,39 +161,69 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 	s.rows = d.now
 	order := map[string]int{Never: 0, Act: 1, Settling: 2}
 	slices.SortStableFunc(d.rows, func(a, b Row) int { return cmp.Compare(order[a.Class], order[b.Class]) })
-	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: append([]Row{}, d.rows...), Inspected: []Inspected{}}
+	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: append([]Row{}, d.rows...), Unknown: []string{}, Inspected: []Inspected{}}
+	switch k := in.Kube; {
+	case k == nil:
+		out.Unknown = append(out.Unknown, "Kubernetes: kubectl read no nodes, pods or persistent volumes, so no volume attached to a node whose session is fenced is checked")
+	case k.AttachmentsErr != "":
+		out.Unknown = append(out.Unknown, "Kubernetes volume attachments: "+k.AttachmentsErr+"; no volume attached to a node whose session is fenced is checked")
+	}
 	for i := range added {
 		out.Inspected = append(out.Inspected, d.inspected(&added[i]))
 	}
 	return out
 }
 
+// add dates r and classes it: a row this collector dates keeps its first sight while the previous
+// read held it (and its lag did not shrink), and a never row is one only once two reads in a row
+// hold it, since a node's answer can be up to a second old.
 func (d *differ) add(r row) {
-	key := r.Kind + "/" + strconv.Itoa(int(r.Node)) + "/" + r.Subject
+	key := fmt.Sprintf("%s/%d/%s/%d", r.Kind, r.Node, r.Subject, r.Epoch)
 	since := d.at.Add(-r.age)
 	r.SinceFrom = "facts"
 	if r.age < 0 {
 		since, r.SinceFrom = d.at, "collector"
-		if i := slices.IndexFunc(d.was, func(x seen) bool { return x.key == key }); i >= 0 && r.lag >= d.was[i].lag {
+		i := slices.IndexFunc(d.was, func(x seen) bool { return x.key == key })
+		if i >= 0 && r.Lag >= d.was[i].lag {
 			since = d.was[i].at
 		}
-		d.now = append(d.now, seen{key, since, r.lag})
+		d.now = append(d.now, seen{key, since, r.Lag})
+		if r.Class == Never && i < 0 {
+			r.Class, r.Text = Settling, r.Text+seenOnce
+			r.Meanwhile = "none until a second read sees it too, which confirms it as never"
+		}
 	}
 	r.Since = Stamp(since)
+	if r.leader && d.v.src.From != "leader" {
+		r.settle, r.Deadline = 0, "unknown"
+		if r.Class == Settling {
+			r.Meanwhile = "none: its deadline waits on a control-plane leader, which none is; see the no-leader row"
+		}
+	}
 	if r.settle > 0 {
 		r.Deadline = Stamp(since.Add(r.settle))
 	}
-	if r.Class == Settling {
-		if r.settle > 0 && !d.at.Before(since.Add(r.settle)) {
-			r.Class = Act
-		} else {
-			r.Action = "none: the protocol settles it"
-			if r.Deadline != "" {
-				r.Action += " by " + r.Deadline
-			}
+	if r.Class == Settling && r.settle > 0 && !d.at.Before(since.Add(r.settle)) {
+		r.Class, r.Meanwhile = Act, ""
+	}
+	if r.Class == Settling && r.Meanwhile == "" {
+		r.Meanwhile = "none: the protocol settles it"
+		if r.Deadline != "" {
+			r.Meanwhile += " by " + r.Deadline
 		}
 	}
 	d.rows = append(d.rows, r.Row)
+}
+
+// noLeader is a row for a control plane with no leader this collector reads.
+func (d *differ) noLeader() {
+	if d.v.src.From == "leader" || len(d.v.read) == 0 {
+		return
+	}
+	d.add(row{Row: Row{Kind: "no-leader", Class: Act, Node: d.v.src.Node, Subject: "the control plane",
+		Text:    "no control-plane leader answers this collector; the cluster map is " + d.v.src.text(),
+		Meaning: "while no leader leads, the control plane commits nothing: no table delta, mark, refill, fence or session renewal, so the rows that wait on it have no deadline; a leader unreachable from here alone reads the same",
+		Action:  "rock-solid explain group control-plane"}, age: -1})
 }
 
 func us(t core.Tick) time.Duration { return time.Duration(t) * time.Microsecond }
@@ -203,16 +249,16 @@ func (d *differ) tables() {
 		}
 		n := NodeName(f.Node.ID)
 		if f.Map.Epoch < k.Table.Epoch {
-			d.add(row{Row: Row{Kind: "old-table", Class: Settling, Node: f.Node.ID, Subject: n,
+			d.add(row{Row: Row{Kind: "old-table", Class: Settling, Node: f.Node.ID, Subject: n, Epoch: f.Map.Epoch,
 				Text:    fmt.Sprintf("%s holds table %d; the cluster map is at table %d", n, f.Map.Epoch, k.Table.Epoch),
 				Meaning: "it places I/O by the older table until the leader's next delta reaches it, and members it hosts serve the older interval",
-				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat})
+				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat, leader: true})
 		}
 		if f.Map.Sessions < k.Sessions.Version {
-			d.add(row{Row: Row{Kind: "old-session-table", Class: Settling, Node: f.Node.ID, Subject: n,
+			d.add(row{Row: Row{Kind: "old-session-table", Class: Settling, Node: f.Node.ID, Subject: n, Epoch: f.Map.Sessions,
 				Text:    fmt.Sprintf("%s holds session table %d; the cluster map is at %d", n, f.Map.Sessions, k.Sessions.Version),
 				Meaning: "the newer table's fences are not acknowledged until every node holds it",
-				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat})
+				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat, leader: true})
 		}
 	}
 }
@@ -244,7 +290,7 @@ func (d *differ) sessions() {
 				Text: fmt.Sprintf("the cluster map fenced session %d of %s; its daemon reports its own lease ended and has not learned of the fence", id, n),
 				Meaning: fmt.Sprintf("%s cut off: the daemon issues nothing under the session since its lease ended, and once it learns of the fence every call on a handle opened before it fails with EIO, so applications must reopen their files and retry what failed",
 					d.mountsOf(f.Node.ID)),
-				Action: fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat})
+				Action: fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * SessionHeartbeat, leader: true})
 			continue
 		}
 		d.add(row{Row: Row{Kind: "fenced-session-lease-running", Class: Never, Node: f.Node.ID, Subject: subject,
@@ -290,7 +336,7 @@ func (d *differ) downMembers() {
 			Text:    fmt.Sprintf("%s (%s) is down in the cluster map; %s keep a member on it awaiting refill", disk, NodeName(k.Node), pgList(pgs)),
 			Meaning: "its PGs run a copy short until the disk returns or refill places a new member, refill_after from the down mark (degraded_refill_after in a PG below min_live)",
 			Action:  "refill is overdue, so no disk could take the members: add a disk or check the pool's failure domains: rock-solid explain " + disk},
-			age: us(k.DownAgeUs), settle: settle})
+			age: us(k.DownAgeUs), settle: settle, leader: true})
 	}
 }
 
@@ -328,7 +374,8 @@ func (d *differ) recovery() {
 		if len(p.listing) > 0 {
 			d.add(row{Row: Row{Kind: "recovering", Class: Settling, Subject: subject,
 				Text:    fmt.Sprintf("%s list chunks their members lack; recovery is under way", pgList(p.listing)),
-				Meaning: "they run a clean copy short of what the cluster map places until recovery copies the chunks; there is no fixed deadline, and the pool raises Stuck if a copy stops"}, age: -1})
+				Meaning: "they run a clean copy short of what the cluster map places until recovery copies the chunks; there is no fixed deadline, and the pool raises Stuck if a copy stops",
+				Action:  "if its pool raises Stuck: rock-solid explain pg " + p.listing[0]}, age: -1})
 		}
 		if len(p.stk) > 0 {
 			d.add(row{Row: Row{Kind: "stuck", Class: Act, Subject: subject,
@@ -383,10 +430,16 @@ func (d *differ) lags() {
 					continue
 				}
 				group := d.groupName(r.Group)
-				d.add(row{Row: Row{Kind: "catching-up", Class: Settling, Node: d.replicaNode(r.Group, fl.ID), Subject: fmt.Sprintf("replica %d of %s", fl.ID, group),
-					Text:    fmt.Sprintf("replica %d of %s is catching up, %d updates behind its leader on %s", fl.ID, group, lag, NodeName(f.Node.ID)),
-					Meaning: "its group has one replica fewer up to date, so it tolerates one failure fewer before its updates stop",
-					Action:  "its lag has not shrunk for a minute: rock-solid explain group " + d.groupArg(r.Group)}, age: -1, settle: lagStall, lag: lag})
+				x := row{Row: Row{Kind: "catching-up", Class: Settling, Node: d.replicaNode(r.Group, fl.ID), Subject: fmt.Sprintf("replica %d of %s", fl.ID, group), Lag: lag,
+					Text:      fmt.Sprintf("replica %d of %s is catching up, %s behind its leader on %s", fl.ID, group, count(int(lag), "update"), NodeName(f.Node.ID)),
+					Meaning:   "its group has one replica fewer up to date, so it tolerates one failure fewer before its updates stop",
+					Action:    "its lag has not shrunk for a minute: rock-solid explain group " + d.groupArg(r.Group),
+					Meanwhile: "none in the protocol; this collector's own rule makes it act once its lag has not shrunk for a minute"}, age: -1, settle: lagStall}
+				if !d.watch {
+					x.settle = 0
+					x.Meaning += "; only `rock-solid facts --diff --watch`, which reads every 2 s, can judge whether it stalls"
+				}
+				d.add(x)
 			}
 		}
 	}
@@ -408,7 +461,7 @@ func (d *differ) openDisks() {
 				Text:    fmt.Sprintf("disk %d is down in the cluster map; %s reports it open", k.Disk, n),
 				Meaning: why + "; past that, " + n + " reaches this collector but not the leader",
 				Action:  fmt.Sprintf("check the network between %s and %s: %s", n, d.leaderName(), explainNode(f.Node.ID))},
-				age: min(us(s.DownAgeUs), us(f.Node.UptimeUs)), settle: settle})
+				age: min(us(s.DownAgeUs), us(f.Node.UptimeUs)), settle: settle, leader: true})
 		}
 	}
 }
@@ -457,7 +510,7 @@ func (d *differ) halted() {
 				Text:    fmt.Sprintf("replica %d of %s on %s halted at entry %d, which its release cannot decode", r.ID, group, n, r.HaltIndex),
 				Meaning: "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, but the release mix that halted it remains",
 				Action:  fmt.Sprintf("upgrade %s to the release of its group's other voters: rock-solid explain group %s", n, d.groupArg(r.Group))},
-				age: us(r.HaltAgeUs), settle: us(chunkstore.RefillAfter)})
+				age: us(r.HaltAgeUs), settle: us(chunkstore.RefillAfter), leader: true})
 		}
 	}
 }
@@ -485,12 +538,13 @@ func (d *differ) attached() {
 		d.add(row{Row: Row{Kind: "attached-to-fenced", Class: Act, Node: node, Subject: "volume " + vol,
 			Text:    fmt.Sprintf("Kubernetes attaches volume %s to %s (%s), whose session the cluster map fenced", vol, a.Node, n),
 			Meaning: fmt.Sprintf("its mount on %s is cut off, and Kubernetes keeps its pod off other nodes until %s returns or is marked out of service", n, n),
-			Action:  fmt.Sprintf("if %s will not return soon: rock-solid node out-of-service %s", n, n)}, age: -1})
+			Action: fmt.Sprintf("bring %s back; this release has no command that marks a node out of service, and Kubernetes' out-of-service taint alone is not safe, since a fenced client starts a new session: if %s will not return, power it off for good before tainting it",
+				n, n)}, age: -1})
 	}
 }
 
 func (d *differ) inspected(in *Inspect) Inspected {
-	out := Inspected{ReadAt: in.Wall, Path: in.Disk.Path, Torn: in.Torn, Chunks: in.Chunks}
+	out := Inspected{ReadAt: in.Wall, Path: in.Disk.Path, Torn: in.Torn, Chunks: in.Chunks, PGs: []InspectedPG{}, Replicas: []InspectedReplica{}}
 	if t, err := time.Parse(time.RFC3339Nano, in.Wall); err == nil {
 		out.ReadAt = Stamp(t)
 	}
@@ -542,7 +596,7 @@ func (df *Diff) Text() string {
 	for _, r := range df.Rows {
 		if r.Class == Settling {
 			settling++
-			if r.Deadline != "" && (due == "" || r.Deadline < due) {
+			if r.Deadline != "" && r.Deadline != "unknown" && (due == "" || r.Deadline < due) {
 				due = r.Deadline
 			}
 			continue
@@ -563,6 +617,9 @@ func (df *Diff) Text() string {
 		w(" (-o json lists them)\n")
 	case len(df.Rows) == 0:
 		b.WriteString("no disagreement: every node report agrees with the cluster map\n")
+	}
+	for _, u := range df.Unknown {
+		w("%-8s %s\n", "UNKNOWN", u)
 	}
 	for _, in := range df.Inspected {
 		disk := "a disk the disk record lacks"
@@ -594,10 +651,12 @@ func (df *Diff) Shown() bool {
 	return slices.ContainsFunc(df.Rows, func(r Row) bool { return r.Class != Settling })
 }
 
-// Unsettled reports whether a row this collector dates itself still settles or never should be,
-// which a one-shot read reads again after ReadAgain to age or confirm.
+// Unsettled reports whether a row this collector dates itself settles by a deadline, or is a never
+// row seen once, which a one-shot read reads again after ReadAgain to age or confirm.
 func (df *Diff) Unsettled() bool {
-	return slices.ContainsFunc(df.Rows, func(r Row) bool { return r.SinceFrom == "collector" && r.Class != Act })
+	return slices.ContainsFunc(df.Rows, func(r Row) bool {
+		return r.SinceFrom == "collector" && r.Class == Settling && (r.Deadline != "" && r.Deadline != "unknown" || strings.HasSuffix(r.Text, seenOnce))
+	})
 }
 
 // DecodeInspect decodes what `rock-solid inspect` printed.

@@ -253,6 +253,8 @@ type Kube struct {
 	Pods        []KubePod
 	Volumes     []KubeVolume
 	Attachments []KubeAttachment
+	// AttachmentsErr is why the volume attachments were not read, "" when they were.
+	AttachmentsErr string
 }
 
 // KubeNode is a Kubernetes node: its name, its Ready condition's status and since when, its addresses.

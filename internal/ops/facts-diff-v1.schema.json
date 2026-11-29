@@ -153,11 +153,23 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "epoch": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "kind": {
             "type": "string",
             "x-rock-solid-name": false
           },
+          "lag": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "meaning": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "meanwhile": {
             "type": "string",
             "x-rock-solid-name": true
           },
@@ -189,6 +201,13 @@
     "schema": {
       "type": "string",
       "x-rock-solid-name": false
+    },
+    "unknown": {
+      "items": {
+        "type": "string",
+        "x-rock-solid-name": true
+      },
+      "type": "array"
     }
   },
   "type": "object"

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,10 +74,25 @@ func (c *collector) kube() *ops.Kube {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if b, err := exec.CommandContext(ctx, c.kubectl, "get", "volumeattachments", "-o", "json").Output(); err == nil {
-		k.Attachments, _ = ops.DecodeAttachments(b)
+	b, err := exec.CommandContext(ctx, c.kubectl, "get", "volumeattachments", "-o", "json").Output()
+	if err == nil {
+		k.Attachments, err = ops.DecodeAttachments(b)
+	}
+	if err != nil {
+		k.AttachmentsErr = "kubectl get volumeattachments: " + kubectlErr(err)
 	}
 	return k
+}
+
+// kubectlErr is err with the first line kubectl wrote to stderr, which says why.
+func kubectlErr(err error) string {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if line, _, _ := strings.Cut(strings.TrimSpace(string(ee.Stderr)), "\n"); line != "" {
+			return err.Error() + ": " + line
+		}
+	}
+	return err.Error()
 }
 
 // read is one node's answer to GET /facts, or which of its ports accept a connection.
@@ -116,7 +132,7 @@ func (c *collector) read(addr, loop string) ops.Read {
 
 // collect reads the cluster once and computes its status.
 func (c *collector) collect() *ops.Status {
-	in := c.input()
+	in := c.input(c.kube())
 	st := ops.Assess(&in)
 	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
 		c.noLeader = time.Time{}
@@ -129,9 +145,8 @@ func (c *collector) collect() *ops.Status {
 	return ops.Assess(&in)
 }
 
-// input reads every node it finds from its seeds, and Kubernetes, once.
-func (c *collector) input() ops.Input {
-	k := c.kube()
+// input reads every node it finds from its seeds and k's hosts once, beside k.
+func (c *collector) input(k *ops.Kube) ops.Input {
 	reads := c.discover(k)
 	return ops.Input{Cluster: c.cluster, At: c.now(), Reads: reads, Kube: k}
 }
@@ -223,21 +238,32 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		print(st)
 		return int(st.State)
 	}
-	st := c.collect()
-	if *out == "json" {
-		for enc := json.NewEncoder(stdout); ; st = c.collect() {
-			_ = enc.Encode(st)
+	text := (*ops.Status).Text
+	if mounts {
+		text = (*ops.Status).MountsText
+	}
+	redraw(stdout, *out == "json", c.collect, text, func(st *ops.Status) string { return st.At }, changes)
+	return 0
+}
+
+// redraw reads every 2 s for good: with asJSON it prints a document per read, otherwise the first
+// read's text, then a line per change, each after the time of the read that saw it.
+func redraw[T any](stdout io.Writer, asJSON bool, read func() T, text func(T) string, at func(T) string, changes func(was, now T) []string) {
+	v := read()
+	if asJSON {
+		for enc := json.NewEncoder(stdout); ; v = read() {
+			_ = enc.Encode(v)
 			time.Sleep(2 * time.Second)
 		}
 	}
-	print(st)
+	fmt.Fprint(stdout, text(v))
 	for {
 		time.Sleep(2 * time.Second)
-		next := c.collect()
-		for _, l := range changes(st, next) {
-			fmt.Fprintf(stdout, "%s  %s\n", next.At, l)
+		next := read()
+		for _, l := range changes(v, next) {
+			fmt.Fprintf(stdout, "%s  %s\n", at(next), l)
 		}
-		st = next
+		v = next
 	}
 }
 

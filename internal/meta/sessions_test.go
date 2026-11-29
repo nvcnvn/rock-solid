@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
+	collector "github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -1453,4 +1455,10 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		return fmt.Errorf("seed %d: version %d never acknowledged, %d is", seed, s.Version, s.Acked)
 	}
 	return nil
+}
+
+func TestClientLeaseHeartbeatIsTheDiffs(t *testing.T) {
+	if got := time.Duration(ClientLease.Heartbeat) * time.Microsecond; got != collector.SessionHeartbeat {
+		t.Fatalf("a session renews every %v; rock-solid facts --diff counts %v", got, collector.SessionHeartbeat)
+	}
 }

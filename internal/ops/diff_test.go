@@ -45,7 +45,7 @@ var disagreements = []disagreement{
 	{"old-table", Settling, func(c *cluster) { c.node(2).Map.Epoch = 6 }},
 	{"old-session-table", Settling, func(c *cluster) { c.node(2).Map.Sessions = 3 }},
 	{"fenced-session", Settling, func(c *cluster) { c.fence(0) }},
-	{"fenced-session-lease-running", Never, func(c *cluster) { c.fence(3_000_000) }},
+	{"fenced-session-lease-running", Settling, func(c *cluster) { c.fence(3_000_000) }},
 	{"member-down", Settling, func(c *cluster) { c.down(3, 120_000_000) }},
 	{"recovering", Settling, func(c *cluster) { c.short(1, 2) }},
 	{"stuck", Act, func(c *cluster) { c.short(1, 2); c.node(10).Leader.Pools[0].Stuck = []uint32{1} }},
@@ -60,6 +60,7 @@ var disagreements = []disagreement{
 		l.Disks, l.Pools[0].Ready = l.Disks[:2], false
 	}},
 	{"halted", Act, func(c *cluster) { c.node(2).Replicas[0].HaltIndex, c.node(2).Replicas[0].HaltAgeUs = 50, 30_000_000 }},
+	{"no-leader", Act, func(c *cluster) { c.unread = append(c.unread, 10) }},
 	{"attached-to-fenced", Act, func(c *cluster) {
 		c.fence(0)
 		c.kube = degraded().kube
@@ -83,6 +84,9 @@ func TestDisagreementClasses(t *testing.T) {
 		if r.Class != x.class || r.Text == "" || r.Meaning == "" || r.Action == "" || r.Since == "" || r.Subject == "" {
 			t.Errorf("%s: %+v, want class %s with every field filled", x.kind, *r, x.class)
 		}
+		if strings.HasPrefix(r.Action, "none") || (r.Class == Settling) != (r.Meanwhile != "") {
+			t.Errorf("%s: action %q, meanwhile %q: a settling row keeps its action beside what to do meanwhile", x.kind, r.Action, r.Meanwhile)
+		}
 	}
 }
 
@@ -98,7 +102,7 @@ func TestSettlingDeadlines(t *testing.T) {
 		{"member-down", stamp(-2*time.Minute + 10*time.Minute), nil},
 		{"member-down", stamp(-2*time.Minute + time.Minute), func(c *cluster) { c.down(3, 120_000_000); c.down(2, 120_000_000) }},
 		{"recovering", "", nil},
-		{"catching-up", stamp(time.Minute), nil},
+		{"catching-up", "", nil},
 		{"down-disk-open", stamp(-2*time.Second + 5*time.Second), nil},
 		{"down-disk-open", stamp(-1*time.Second + 5*time.Second), func(c *cluster) {
 			c.down(2, 2_000_000)
@@ -132,7 +136,7 @@ func TestSettlingBecomesAct(t *testing.T) {
 	c := newCluster(3)
 	c.node(2).Map.Epoch = 6
 	c.node(10).Replicas[0].Commit = 130
-	var s Seen
+	s := Seen{Watch: true}
 	if r := rowOf(c.diff(&s, at), "old-table"); r.Class != Settling {
 		t.Fatalf("an older table on first sight: %+v", *r)
 	}
@@ -179,11 +183,13 @@ func TestFencedSessionRows(t *testing.T) {
 		t.Fatal("a one-shot read does not read again to age a fenced session")
 	}
 	c.fence(3_000_000)
-	df = c.diff(&Seen{}, at)
+	var s Seen
+	c.diff(&s, at)
+	df = c.diff(&s, at.Add(ReadAgain))
 	if r := rowOf(df, "fenced-session-lease-running"); r == nil || r.Class != Never || rowOf(df, "fenced-session") != nil || !strings.Contains(df.Text(), "NEVER") {
 		t.Fatalf("a fenced session whose daemon's lease runs: %+v", df.Rows)
 	}
-	if r := rowOf(c.diff(&Seen{}, at.Add(time.Hour)), "fenced-session-lease-running"); r.Class != Never {
+	if r := rowOf(c.diff(&s, at.Add(time.Hour)), "fenced-session-lease-running"); r.Class != Never {
 		t.Fatalf("a never row ages into %s", r.Class)
 	}
 }
@@ -282,8 +288,19 @@ func TestDiffSchemaGolden(t *testing.T) {
 		x.make(c)
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(mustJSON(t, c.diff(&Seen{}, at, Inspect{Members: []InspectMember{{}}, Replicas: []InspectReplica{{}}})), &doc); err != nil {
+	b := mustJSON(t, c.diff(&Seen{}, at, Inspect{Members: []InspectMember{{}, {PG: 1}}, Replicas: []InspectReplica{{}, {ID: 2}}}, Inspect{}))
+	if bytes.Contains(b, []byte("null")) {
+		t.Errorf("-o json holds a null where its schema has an array: %s", b)
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
+	}
+	kinds := []string{"old-table", "old-session-table", "fenced-session", "fenced-session-lease-running", "member-down", "recovering",
+		"stuck", "catching-up", "down-disk-open", "leader-soft-state", "halted", "attached-to-fenced", "no-leader"}
+	for _, k := range kinds {
+		if !slices.ContainsFunc(disagreements, func(x disagreement) bool { return x.kind == k }) {
+			t.Errorf("no scenario raises kind %q, which only a v2 may rename or drop", k)
+		}
 	}
 	for _, k := range keys(doc, "", nil) {
 		if !inSchema(w, k) {
@@ -316,4 +333,124 @@ func FuzzDecodeAttachments(f *testing.F) {
 		var s Seen
 		s.Diff(&Input{At: at, Kube: k}, nil)
 	})
+}
+
+func rowOn(df *Diff, kind string, node uint32) *Row {
+	i := slices.IndexFunc(df.Rows, func(r Row) bool { return r.Kind == kind && r.Node == node })
+	if i < 0 {
+		return nil
+	}
+	return &df.Rows[i]
+}
+
+// A daemon's cached answer can show its lease running while the leader's answer, built a moment
+// later, already holds the fence, so a never row first read beside another row the collector dates
+// is not printed until a second read in a row holds it.
+func TestNeverSeenTwice(t *testing.T) {
+	c := newCluster(3)
+	c.node(2).Map.Epoch = 6
+	var s Seen
+	if !c.diff(&s, at).Unsettled() {
+		t.Fatal("an older table does not take a second read")
+	}
+	c.fence(3_000_000)
+	df := c.diff(&s, at.Add(ReadAgain))
+	if r := rowOf(df, "fenced-session-lease-running"); r == nil || r.Class != Settling || !strings.Contains(r.Text, "seen once") ||
+		strings.Contains(df.Text(), "NEVER") || !df.Unsettled() {
+		t.Fatalf("a never row on its first sight: %+v\n%s", df.Rows, df.Text())
+	}
+	c.fence(0)
+	df = c.diff(&s, at.Add(2*ReadAgain))
+	if rowOf(df, "fenced-session-lease-running") != nil || strings.Contains(df.Text(), "NEVER") {
+		t.Fatalf("a cached lease that the next read shows ended: %+v", df.Rows)
+	}
+	c.fence(3_000_000)
+	c.diff(&s, at.Add(3*ReadAgain))
+	if r := rowOf(c.diff(&s, at.Add(4*ReadAgain)), "fenced-session-lease-running"); r == nil || r.Class != Never {
+		t.Fatalf("a never row two reads in a row hold: %+v", r)
+	}
+}
+
+// A node read one table behind at each read, a different table each time, is following the
+// leader's deltas; only one stuck on the same table past the deadline acts.
+func TestTableChurnSettles(t *testing.T) {
+	c := newCluster(3)
+	k := c.node(10).Ctl
+	c.node(2).Map.Epoch, c.node(2).Map.Sessions = 6, 3
+	var s Seen
+	c.diff(&s, at)
+	k.Table.Epoch, k.Sessions.Version = 8, 5
+	c.node(2).Map.Epoch, c.node(2).Map.Sessions = 7, 4
+	df := c.diff(&s, at.Add(ReadAgain))
+	for _, kind := range []string{"old-table", "old-session-table"} {
+		if r := rowOn(df, kind, 2); r == nil || r.Class != Settling || r.Since != Stamp(at.Add(ReadAgain)) || r.Epoch != 7-map[bool]uint64{true: 0, false: 3}[kind == "old-table"] {
+			t.Errorf("%s of a node that advanced: %+v", kind, r)
+		}
+	}
+	df = c.diff(&s, at.Add(2*ReadAgain))
+	for _, kind := range []string{"old-table", "old-session-table"} {
+		if r := rowOn(df, kind, 2); r == nil || r.Class != Act {
+			t.Errorf("%s of a node stuck on its table past the deadline: %+v", kind, r)
+		}
+	}
+}
+
+// A lag's minute needs reads a minute apart: a one-shot neither re-reads nor dates it, and with
+// --watch it acts once the lag has held for a minute.
+func TestCatchingUpNeedsWatch(t *testing.T) {
+	c := newCluster(3)
+	c.node(10).Replicas[0].Commit = 119
+	df := c.diff(&Seen{}, at)
+	r := rowOf(df, "catching-up")
+	if r == nil || r.Deadline != "" || r.Lag != 1 || !strings.Contains(r.Text, "1 update behind") || !strings.Contains(r.Meaning, "--watch") ||
+		strings.HasPrefix(r.Meanwhile, "none: the protocol") || df.Unsettled() {
+		t.Fatalf("a lag on a one-shot read: %+v", df.Rows)
+	}
+	c.short(1, 2)
+	if rowOf(c.diff(&Seen{}, at), "recovering") == nil || c.diff(&Seen{}, at).Unsettled() {
+		t.Fatal("a one-shot read reads again for recovery, which has no deadline")
+	}
+	w := Seen{Watch: true}
+	if r := rowOf(c.diff(&w, at), "catching-up"); r.Deadline != Stamp(at.Add(time.Minute)) || strings.Contains(r.Meaning, "--watch") {
+		t.Fatalf("a lag under --watch: %+v", *r)
+	}
+	if r := rowOf(c.diff(&w, at.Add(time.Minute)), "catching-up"); r.Class != Act {
+		t.Fatalf("a lag held for a minute under --watch: %+v", *r)
+	}
+}
+
+// Without a control-plane leader one act row says so, and a row whose deadline the leader keeps
+// has none, rather than one a frozen record age pushes on forever.
+func TestNoLeaderDeadlines(t *testing.T) {
+	c := newCluster(3)
+	c.down(3, 120_000_000)
+	c.node(2).Map.Epoch = 6
+	c.unread = append(c.unread, 10)
+	df := c.diff(&Seen{}, at)
+	if r := rowOf(df, "no-leader"); r == nil || r.Class != Act || !df.Shown() {
+		t.Fatalf("no leader answers: %+v", df.Rows)
+	}
+	for _, kind := range []string{"member-down", "old-table"} {
+		if r := rowOf(df, kind); r == nil || r.Class != Settling || r.Deadline != "unknown" {
+			t.Errorf("%s without a leader: %+v", kind, r)
+		}
+	}
+	if df.Unsettled() || strings.Contains(df.Text(), "the first at") {
+		t.Fatalf("rows with no deadline take a re-read or a first deadline:\n%s", df.Text())
+	}
+}
+
+// A Kubernetes read that failed reads unknown, in the text and -o json, rather than as no row.
+func TestKubernetesUnknown(t *testing.T) {
+	c := newCluster(3)
+	c.kube = degraded().kube
+	c.kube.AttachmentsErr = "volumeattachments is forbidden"
+	df := c.diff(&Seen{}, at)
+	if len(df.Unknown) != 1 || !strings.Contains(df.Unknown[0], "forbidden") || !strings.Contains(df.Text(), "UNKNOWN") {
+		t.Fatalf("a refused attachments read: %q\n%s", df.Unknown, df.Text())
+	}
+	c.kube = nil
+	if df := c.diff(&Seen{}, at); len(df.Unknown) != 1 || !strings.Contains(df.Text(), "UNKNOWN") {
+		t.Fatalf("no Kubernetes read: %q", df.Unknown)
+	}
 }
