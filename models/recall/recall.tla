@@ -403,13 +403,14 @@ LeaseEnd(n) ==
                    amsg, hc, hd, pc, dflags, buf, iw, oq, wq, paused, evicted, fenced, rereg,
                    hist>>
 
-\* A renewal is answered: the daemon drops the file's pages before it serves again.
+\* A renewal is answered: the daemon serves again. The file's pages stay: no attribute timeout
+\* outlived the lease, so the kernel revalidates before it serves one, and a changed version
+\* drops it (Fresh).
 Renew(n) ==
     /\ ~lease[n] /\ ~paused[n] /\ ~evicted[n] /\ ~fenced[n]
     /\ lease' = [lease EXCEPT ![n] = TRUE]
-    /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
-                   amsg, hc, hd, attr, dflags, buf, iw, oq, wq, paused, evicted, fenced, rereg,
+                   amsg, hc, hd, pc, attr, dflags, buf, iw, oq, wq, paused, evicted, fenced, rereg,
                    budget, hist>>
 
 \* The owner asks the control plane to evict a member that left a recall unanswered for
