@@ -45,8 +45,14 @@ var errNoClock = errors.New("a record before any clock line")
 // one before it is a restart, one that counts a stall a resume from a stall that long, a Resumed a
 // resume, and a PeerLost a cut from the peer's node, unless the pair's last PeerLost came within
 // cutGap: a down peer's failing dials are one cut. Each is placed on the wall clock by the clock
-// line before it, a stall at its start.
-func (s *Scenario) Add(node uint32, text []byte) error {
+// line before it, a stall at its start. A line that does not parse leaves s as it was.
+func (s *Scenario) Add(node uint32, text []byte) (err error) {
+	nodes, faults := slices.Clone(s.Nodes), len(s.Faults)
+	defer func() {
+		if err != nil {
+			s.Nodes, s.Faults, s.wall = nodes, s.Faults[:faults], s.wall[:faults]
+		}
+	}()
 	if !slices.Contains(s.Nodes, node) {
 		s.Nodes = append(s.Nodes, node)
 		slices.Sort(s.Nodes)

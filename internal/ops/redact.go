@@ -224,8 +224,8 @@ type BundleManifest struct {
 	Redacted bool         `json:"redacted"`
 	Dropped  uint64       `json:"dropped"`
 	Nodes    []BundleNode `json:"nodes"`
-	// Kube are the kubectl reads that failed, each its resource and exec's error with kubectl's
-	// path left out; kubectl's own output, which may name objects, stays out.
+	// Kube are the kubectl reads that failed, each its resource and how: "exit N", "timeout" or
+	// "not run"; exec's text and kubectl's own output, which may name paths and objects, stay out.
 	Kube []string `json:"kubectl_errors" name:"no"`
 }
 

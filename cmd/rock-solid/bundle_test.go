@@ -118,7 +118,8 @@ func TestBundleRedaction(t *testing.T) {
 
 // support-bundle run against a node's admin port and kubectl types every file it collects, so no
 // name a facts document, recorder file, manifest or kubectl error holds survives: not one in a
-// field the collector's build lacks, nor in a torn last line, nor kubectl's path in its error; and
+// field the collector's build lacks, nor in a torn last line, nor kubectl's path in its error,
+// given or found on $PATH; the key file is its owner's alone, over an older one too; and
 // support-bundle token gives a name's token under the bundle's key.
 func TestBundleCollectionRedacts(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -154,11 +155,27 @@ func TestBundleCollectionRedacts(t *testing.T) {
 	if err := os.WriteFile(kubectl, []byte("#!/bin/sh\n[ \"$2\" = pods ] && exec cat "+filepath.Join(dir, "pods.json")+"\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{kubectl, kubectl + "-missing"} {
-		out := filepath.Join(dir, "b.tar.gz")
+	onPath := filepath.Join(dir, "SECRET-PATH")
+	if err := os.MkdirAll(onPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(onPath, "kubectl"), []byte("not a program\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "b.tar.gz")
+	if err := os.WriteFile(out+".key", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{kubectl, kubectl + "-missing", "kubectl"} {
+		if k == "kubectl" {
+			t.Setenv("PATH", onPath)
+		}
 		var stdout, stderr bytes.Buffer
 		if code := runBundle([]string{"--nodes", srv.Listener.Addr().String(), "--kubectl", k, "-o", out}, &stdout, &stderr); code != 0 {
 			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if info, err := os.Stat(out + ".key"); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("the key file over a 0644 one: %v %v", info.Mode(), err)
 		}
 		got, err := readBundle(out)
 		if err != nil {
@@ -204,8 +221,9 @@ func bundled(t *testing.T, man ops.BundleManifest, files []bundleFile, red *ops.
 }
 
 // debug replay reads the scenario of a bundle's storage nodes alone, from their recorder trace
-// files in name order, and debug check names a trace file that breaks a rule; both skip a file's
-// torn last line, which a crash leaves.
+// files in name order, leaving out and naming a node whose files do not parse, and debug check
+// names a trace file that breaks a rule and the byte offset of its line; both skip a file's torn
+// last line, which a crash leaves.
 func TestDebugReadsABundle(t *testing.T) {
 	facts := func(id int, role string) []byte {
 		return fmt.Appendf(nil, `{"schema":%q,"node":{"id":%d,"roles":[%q]}}`, ops.FactsV1, id, role)
@@ -217,17 +235,22 @@ func TestDebugReadsABundle(t *testing.T) {
 		"nodes/2/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=1000000 run=1 stalled=0\n7 1 event pa"),
 		"nodes/2/recorder/b.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=3000000 run=2 stalled=0\n500 1 event pass=2 PeerLost peer=1\n"),
 		"nodes/2/rings.trace":      []byte("1 1 syscall pass=4 epoll_wait ready=0\n1 1 syscall pass=4 epoll_wait ready=1\n"),
+		"nodes/3/facts.json":       facts(3, "storage"),
+		"nodes/3/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=2000000 run=1 stalled=0\n9 0 event pass=1 Resumed\n7 1 event pass=1 7 65535\n"),
+		"nodes/4/facts.json":       []byte(`{"node":`),
 	}
-	sc, err := bundleScenario(files)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sc, skipped := bundleScenario(files)
 	if want := (trace.Scenario{Nodes: []uint32{2}, Faults: []trace.Fault{{At: 0, Kind: trace.FaultRestart, Node: 2}, {At: 500, Kind: trace.FaultCut, Node: 2, Peer: 1}}}); !reflect.DeepEqual(sc, want) {
 		t.Fatalf("scenario %+v, want %+v", sc, want)
 	}
+	if len(skipped) != 2 || !strings.HasPrefix(skipped[0], "nodes/3/: node 3 line 3: ") || !strings.HasPrefix(skipped[1], "nodes/4/facts.json: ") {
+		t.Fatalf("left out %q, want nodes 3 and 4 with their errors", skipped)
+	}
+	delete(files, "nodes/3/recorder/a.trace")
 	var out bytes.Buffer
 	if code := debugCheck(files, &out); code != 1 || !strings.Contains(out.String(), `"file": "nodes/2/rings.trace",
-      "error": "line 2 breaks`) || strings.Count(out.String(), `"error"`) != 1 || !strings.Contains(out.String(), `"torn_bytes": 12`) {
+      "error": "line 2 breaks`) || strings.Count(out.String(), `"error"`) != 1 || !strings.Contains(out.String(), `"torn_bytes": 12`) ||
+		!strings.Contains(out.String(), `"byte_offset": 38`) {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
 }

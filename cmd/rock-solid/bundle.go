@@ -94,7 +94,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	if !*noRedact {
 		_, _ = rand.Read(key)
 		red = ops.NewRedactor(key)
-		if err := os.WriteFile(*out+".key", []byte(hex.EncodeToString(key)+"\n"), 0o600); err != nil {
+		if err := writeKey(*out+".key", key); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -178,14 +178,28 @@ func (c *collector) bundle(from time.Time) ([]bundleFile, ops.BundleManifest) {
 	for _, k := range bundleKinds {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		b, err := exec.CommandContext(ctx, c.kubectl, "get", k[0], "-A", "-o", "json").Output()
+		timedOut := ctx.Err() != nil
 		cancel()
 		if err != nil {
-			man.Kube = append(man.Kube, k[0]+": "+strings.ReplaceAll(err.Error(), c.kubectl, "kubectl"))
+			man.Kube = append(man.Kube, k[0]+": "+kubectlFailure(err, timedOut))
 			continue
 		}
 		files = append(files, bundleFile{path: "kube/" + k[1] + ".json", data: b, kube: k[1]})
 	}
 	return files, man
+}
+
+// kubectlFailure is how a kubectl run failed, in words that hold no path: exec's own text names
+// the program as found on $PATH.
+func kubectlFailure(err error, timedOut bool) string {
+	var exit *exec.ExitError
+	switch {
+	case timedOut:
+		return "timeout"
+	case errors.As(err, &exit):
+		return "exit " + strconv.Itoa(exit.ExitCode())
+	}
+	return "not run"
 }
 
 // nodeFiles are node n's ring dump and its recorder files that overlap the window from from; the
@@ -337,8 +351,9 @@ func readBundle(path string) (map[string][]byte, error) {
 const debugUsage = `usage: rock-solid debug check <bundle> | debug replay [-seeds N] [-o <file>] <bundle>
 
 check runs the trace rules a daemon's lines keep over each ring dump and recorder trace file of
-the bundle and prints {"files":[{"file","error","torn_bytes"}],"ok"} as JSON, exiting 1 if any
-breaks one; a file's torn last line, which a crash leaves, is skipped and its bytes counted.
+the bundle and prints {"files":[{"file","error","torn_bytes","byte_offset"}],"ok"} as JSON,
+exiting 1 if any breaks one, byte_offset being where its line starts; a file's torn last line,
+which a crash leaves, is skipped and its bytes counted.
 
 replay rebuilds the bundle's storage nodes and the faults their recorder lines show (restarts,
 resumes, lost connections) as a simulator scenario, JSON {"nodes":[...],"faults":[{"at_us","kind",
@@ -346,7 +361,22 @@ resumes, lost connections) as a simulator scenario, JSON {"nodes":[...],"faults"
 source tree, runs N seeds of the fault run on it under the simulator's invariants:
   ROCK_SOLID_SCENARIO=<file> go test ./internal/chunkstore -run '^TestReplayBuildsScenario$' -args -seeds N
 The fault run has three nodes, the scenario's first three; faults of other nodes are left out.
+A node whose facts or recorder lines do not parse is left out, named with its error.
 `
+
+// writeKey writes key to a new file at path, readable by its owner alone: a file there before
+// is removed, since opening it would keep its mode.
+func writeKey(path string, key []byte) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(hex.EncodeToString(key) + "\n")
+	return errors.Join(err, f.Close())
+}
 
 // runDebug is `rock-solid debug check|replay`.
 func runDebug(args []string, stdout, stderr io.Writer) int {
@@ -373,10 +403,9 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "check" {
 		return debugCheck(files, stdout)
 	}
-	sc, err := bundleScenario(files)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+	sc, skipped := bundleScenario(files)
+	for _, s := range skipped {
+		fmt.Fprintf(stderr, "warning: left out %s\n", s)
 	}
 	if *out == "" {
 		*out = fs.Arg(0) + ".scenario.json"
@@ -421,6 +450,8 @@ func debugCheck(files map[string][]byte, stdout io.Writer) int {
 		File  string `json:"file"`
 		Error string `json:"error,omitempty"`
 		Torn  int    `json:"torn_bytes,omitempty"`
+		// Offset is where the line that breaks a rule starts.
+		Offset *int `json:"byte_offset,omitempty"`
 	}
 	res := struct {
 		Files []result `json:"files"`
@@ -434,6 +465,13 @@ func debugCheck(files map[string][]byte, stdout io.Writer) int {
 		r := result{File: name, Torn: len(files[name]) - len(lines)}
 		if err := trace.Check(lines, daemonRules()...); err != nil {
 			r.Error, res.OK = err.Error(), false
+			if v, ok := errors.AsType[*trace.Violation](err); ok {
+				at := 0
+				for range v.Line - 1 {
+					at += bytes.IndexByte(lines[at:], '\n') + 1
+				}
+				r.Offset = &at
+			}
 		}
 		res.Files = append(res.Files, r)
 	}
@@ -445,9 +483,9 @@ func debugCheck(files map[string][]byte, stdout io.Writer) int {
 	return 0
 }
 
-// bundleScenario is the scenario of a bundle's storage nodes' recorder trace files.
-func bundleScenario(files map[string][]byte) (trace.Scenario, error) {
-	var sc trace.Scenario
+// bundleScenario is the scenario of a bundle's storage nodes' recorder trace files, leaving out a
+// node whose facts or trace lines do not parse; skipped names each with its error.
+func bundleScenario(files map[string][]byte) (sc trace.Scenario, skipped []string) {
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		dir, ok := strings.CutSuffix(name, "facts.json")
 		if !ok || !strings.HasPrefix(dir, "nodes/") {
@@ -460,7 +498,8 @@ func bundleScenario(files map[string][]byte) (trace.Scenario, error) {
 			} `json:"node"`
 		}
 		if err := json.Unmarshal(files[name], &f); err != nil {
-			return sc, fmt.Errorf("%s: %w", name, err)
+			skipped = append(skipped, fmt.Sprintf("%s: %v", name, err))
+			continue
 		}
 		if !slices.Contains(f.Node.Roles, "storage") {
 			continue
@@ -472,11 +511,11 @@ func bundleScenario(files map[string][]byte) (trace.Scenario, error) {
 			}
 		}
 		if err := sc.Add(f.Node.ID, text); err != nil {
-			return sc, err
+			skipped = append(skipped, fmt.Sprintf("%s: %v", dir, err))
 		}
 	}
 	sc.Finish()
-	return sc, nil
+	return sc, skipped
 }
 
 // whole is b through its last newline, leaving out a torn last line.
