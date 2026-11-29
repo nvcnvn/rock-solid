@@ -4,16 +4,23 @@ package node
 
 import (
 	"slices"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // Interval is how often a node heartbeats the control plane, and how long it waits on a fetch
 // before sending it again.
 const Interval = core.Tick(1_000_000)
+
+// MoveAfter is how long a node waits on the voter it talks to for a membership, which a leader
+// answers a report with only under its lease, before it moves to the next voter: a failover's
+// budget, within which another voter leads.
+const MoveAfter = core.Tick(ops.Failover / time.Microsecond)
 
 // The node's timers.
 const (

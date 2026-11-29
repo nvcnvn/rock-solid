@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -400,20 +402,27 @@ func TestAClientNodeRenewsItsSessionOverTCP(t *testing.T) {
 }
 
 // startVoters starts a control-plane group of n voters, nodes 1 to n, each a `rock-solid ctl`
-// process formatting a disk file of its own, and returns the processes, their admin addresses and
-// their addresses.
-func startVoters(t *testing.T, n int) ([]*exec.Cmd, []string, []voter) {
+// process formatting a disk file of its own, the voter at index i dialing the one at j, listening
+// at at, through via(i, j, at) unless via is nil, and returns the processes, their admin addresses
+// and their addresses.
+func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) netip.AddrPort) ([]*exec.Cmd, []string, []voter) {
 	dir := testDir(t)
 	base := freeBase(t, 2*n)
 	var vs []voter
-	var list []string
 	for i := range n {
 		vs = append(vs, voter{uint32(i + 1), local(base + i)})
-		list = append(list, fmt.Sprintf("%d=%s", i+1, local(base+i)))
 	}
 	var cmds []*exec.Cmd
 	var admins []string
 	for i, v := range vs {
+		var list []string
+		for j, w := range vs {
+			at := w.Addr
+			if via != nil && j != i {
+				at = via(i, j, at)
+			}
+			list = append(list, fmt.Sprintf("%d=%s", w.Node, at))
+		}
 		disk := filepath.Join(dir, fmt.Sprintf("ctl-voter-%d", v.Node))
 		t.Cleanup(func() { _ = os.Remove(disk) })
 		admin := local(base + n + i).String()
@@ -474,11 +483,12 @@ func liveSessions(addr string, node uint32) []uint64 {
 	return ids
 }
 
-// threeVotersAndASession starts a control plane of three `rock-solid ctl` processes and runs a
-// node holding a session, and returns them once the leader's committed table holds the session:
-// the processes, their admin addresses, the one leading and the session.
-func threeVotersAndASession(t *testing.T) ([]*exec.Cmd, []string, int, uint64) {
-	cmds, admins, vs := startVoters(t, 3)
+// threeVotersAndASession starts a control plane of three `rock-solid ctl` processes, dialing each
+// other through via as startVoters does, and runs a node holding a session, and returns them once
+// the leader's committed table holds the session: the processes, their admin addresses, the one
+// leading and the session.
+func threeVotersAndASession(t *testing.T, via func(i, j int, at netip.AddrPort) netip.AddrPort) ([]*exec.Cmd, []string, int, uint64) {
+	cmds, admins, vs := startVoters(t, 3, via)
 	lead := leadingAt(admins, -1, 60*time.Second)
 	if lead < 0 {
 		t.Fatal("three voters elected no leader under its lease")
@@ -494,25 +504,114 @@ func threeVotersAndASession(t *testing.T) ([]*exec.Cmd, []string, int, uint64) {
 // Three voters elect a leader that holds its lease, so its Control serves the tables and a node's
 // session.
 func TestThreeVotersServeASession(t *testing.T) {
-	threeVotersAndASession(t)
+	threeVotersAndASession(t, nil)
 }
 
 // Once the leading voter's process is killed, another leads under its lease within a failover's
 // budget, and the node's session, renewed with it, is still live past dead_wait.
 func TestThreeVotersSurviveALeaderKill(t *testing.T) {
-	cmds, admins, lead, id := threeVotersAndASession(t)
+	cmds, admins, lead, id := threeVotersAndASession(t, nil)
 	if err := cmds[lead].Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	killed := time.Now()
 	_ = cmds[lead].Wait()
+	outlives(t, admins, lead, id, killed)
+}
+
+// A leader's ctl stopped with SIGSTOP keeps the node's connection open, its kernel acknowledging,
+// and answers nothing; the node leaves it and its session is renewed by the next leader.
+func TestASessionOutlivesAStoppedCtl(t *testing.T) {
+	cmds, admins, lead, id := threeVotersAndASession(t, nil)
+	if err := cmds[lead].Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	outlives(t, admins, lead, id, time.Now())
+}
+
+// A leader cut off from the other voters but not from the node keeps leading, as it hears of no
+// later term, and answers the node's reports past its lease, though with no membership or
+// renewal; the node leaves it and its session is renewed by the next leader.
+func TestASessionOutlivesALeaderCutOffFromTheVoters(t *testing.T) {
+	var cuts [3][3]cutter
+	_, admins, lead, id := threeVotersAndASession(t, func(i, j int, at netip.AddrPort) netip.AddrPort { return cuts[i][j].forward(t, at) })
+	for k := range 3 {
+		cuts[lead][k].cutOff()
+		cuts[k][lead].cutOff()
+	}
+	outlives(t, admins, lead, id, time.Now())
+}
+
+// outlives checks that a voter other than lead's leads under its lease within a failover's budget
+// of fault, and that the node's session id is still live there past dead_wait.
+func outlives(t *testing.T, admins []string, lead int, id uint64, fault time.Time) {
+	t.Helper()
 	next := leadingAt(admins, lead, 2*ops.Failover)
-	if took := time.Since(killed); next < 0 || took > ops.Failover {
-		t.Fatalf("voter %d took over %v after the leader's kill, past a failover's %v", next+1, took, ops.Failover)
+	if took := time.Since(fault); next < 0 || took > ops.Failover {
+		t.Fatalf("voter %d took over %v after the leader's fault, past a failover's %v", next+1, took, ops.Failover)
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
 	if ids := liveSessions(admins[next], 4); len(ids) != 1 || ids[0] != id {
 		f, _ := leaderFacts(admins[next])
 		t.Fatalf("live sessions %v past dead_wait after the failover, the node's was %d; the leader answers %+v", ids, id, f.Ctl)
 	}
+}
+
+// cutter forwards connections to one voter until cutOff, and from then refuses them and has
+// closed those it forwarded.
+type cutter struct {
+	mu    sync.Mutex
+	cut   bool
+	conns []net.Conn
+}
+
+// forward is the address of a listener forwarding each connection to at while c is not cut.
+func (c *cutter) forward(t *testing.T, at netip.AddrPort) netip.AddrPort {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close(); c.cutOff() })
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", at.String())
+			if err != nil {
+				_ = in.Close()
+				continue
+			}
+			if c.keep(in, out) {
+				go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+				go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
+			}
+		}
+	}()
+	return netip.MustParseAddrPort(ln.Addr().String())
+}
+
+// keep records cs to close at the cut, or closes them now if c is cut, and reports whether it kept them.
+func (c *cutter) keep(cs ...net.Conn) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cut {
+		c.conns = append(c.conns, cs...)
+		return true
+	}
+	for _, x := range cs {
+		_ = x.Close()
+	}
+	return false
+}
+
+func (c *cutter) cutOff() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cut = true
+	for _, x := range c.conns {
+		_ = x.Close()
+	}
+	c.conns = nil
 }

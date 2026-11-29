@@ -887,3 +887,38 @@ func TestAClientOnlyNodeHoldsASession(t *testing.T) {
 		t.Fatal("a client-only node reports holding metadata")
 	}
 }
+
+// beat runs a heartbeat and frees what it sent.
+func (r *run) beat() {
+	r.event(core.Event{Kind: core.EvTimer, Timer: HeartbeatTimer})
+	for _, a := range r.out.Actions {
+		free(&r.ctx, &a.Msg)
+	}
+}
+
+// A voter that answers nothing under a lease, as a dead machine whose connections stay open, a
+// stopped ctl, or a leader cut off from the other voters that still pushes tables, holds the node
+// for a failover's budget; one answering each report with a membership keeps it.
+func TestANodeLeavesAVoterSilentUnderALease(t *testing.T) {
+	r := three(t)
+	for range 20 {
+		r.ctx.Now += Interval
+		r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
+			return meta.EncodeDisks(pool, group, &meta.Membership{}, m)
+		})
+		if r.beat(); r.out.Moved {
+			t.Fatal("left a voter answering every report with a membership")
+		}
+	}
+	silent := r.ctx.Now
+	for !r.out.Moved && r.ctx.Now-silent <= MoveAfter+Interval {
+		r.ctx.Now += Interval / 10
+		r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
+			return meta.EncodeSessions(pool, group, 0, &chunkstore.SessionTable{}, m)
+		})
+		r.beat()
+	}
+	if took := r.ctx.Now - silent; !r.out.Moved || took <= MoveAfter || r.n.Ctl() != other {
+		t.Fatalf("moved %v to %v %d µs into the silence", r.out.Moved, r.n.Ctl(), took)
+	}
+}
