@@ -83,11 +83,12 @@ func (o *output) String() string {
 	return o.b.String()
 }
 
-// startNode starts the node process with args, its output going to out.
+// startNode starts the node process with args, its output going to out, with no recorder files
+// unless args name a -recorder.
 func startNode(t *testing.T, args string, out *output) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNodeProcess$", "-test.v")
-	cmd.Env = append(os.Environ(), "RS_NODE_ARGS="+args)
+	cmd.Env = append(os.Environ(), "RS_NODE_ARGS=-recorder= "+args)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {

@@ -230,6 +230,7 @@ func parseCtl(args []string) (ctlConfig, error) {
 	if err := cfg.Recorder.check(); err != nil {
 		return cfg, err
 	}
+	cfg.Recorder.place(*node)
 	cfg.Flags = flagsOf(fs)
 	if *node >= daemonNodes {
 		return cfg, fmt.Errorf("-node %d is not below %d, where a daemon's node lies", *node, daemonNodes)
@@ -333,6 +334,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	if err := cfg.Recorder.check(); err != nil {
 		return cfg, err
 	}
+	cfg.Recorder.place(*node)
 	cfg.Flags = flagsOf(fs)
 	if *mount != "" {
 		v, path, ok := strings.Cut(*mount, ":")

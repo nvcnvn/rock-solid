@@ -169,11 +169,12 @@ func TestCtlProcess(t *testing.T) {
 	}
 }
 
-// startCtl starts the ctl process with args, its output going to out.
+// startCtl starts the ctl process with args, its output going to out, with no recorder files
+// unless args name a -recorder.
 func startCtl(t *testing.T, args string, out *bytes.Buffer) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCtlProcess$", "-test.v")
-	cmd.Env = append(os.Environ(), "RS_CTL_ARGS="+args)
+	cmd.Env = append(os.Environ(), "RS_CTL_ARGS=-recorder= "+args)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {

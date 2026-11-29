@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -209,10 +210,19 @@ type recorderConfig struct {
 }
 
 func (c *recorderConfig) flags(fs *flag.FlagSet) {
-	fs.StringVar(&c.Dir, "recorder", "", "the directory the flight recorder writes its files in, under the daemon's state directory; empty for none, the memory rings staying on")
+	fs.StringVar(&c.Dir, "recorder", defaultRecorder, "the directory the flight recorder writes its files in, <node> standing for -node; empty for none, the memory rings staying on")
 	fs.IntVar(&c.Records, "trace-records", trace.DefaultRecords, "the records each loop's memory ring holds, 64 bytes each, counted in -memory")
 	fs.DurationVar(&c.Keep, "recorder-keep", 7*24*time.Hour, "how long the recorder keeps its files")
 	fs.Int64Var(&c.Bytes, "recorder-bytes", 2<<30, "the most bytes the recorder's files hold; the oldest are deleted past it or -recorder-keep")
+}
+
+// defaultRecorder is -recorder's default: the daemon has no state directory of its own, and
+// /var/lib is where a host keeps a service's state.
+const defaultRecorder = "/var/lib/rock-solid/recorder/<node>"
+
+// place puts node in place of <node> in c's directory.
+func (c *recorderConfig) place(node uint) {
+	c.Dir = strings.ReplaceAll(c.Dir, "<node>", strconv.FormatUint(uint64(node), 10))
 }
 
 func (c recorderConfig) check() error {

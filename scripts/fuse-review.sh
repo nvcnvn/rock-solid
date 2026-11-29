@@ -31,9 +31,9 @@ ctl="1=127.0.0.1:$port"
 mnt="$work/mnt"
 mkdir "$mnt"
 fallocate -l 1G "$work/dev"
-sudo "$rs" ctl -node 1 -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) > "$work/ctl.log" 2>&1 &
+sudo "$rs" ctl -node 1 -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" > "$work/ctl.log" 2>&1 &
 pids+=($!)
-sudo "$rs" node -node 2 -ctl "$ctl" -listen "127.0.0.1:$((port + 1))" -device "$work/dev" -mount "1:$mnt" > "$work/node.log" 2>&1 &
+sudo "$rs" node -node 2 -ctl "$ctl" -listen "127.0.0.1:$((port + 1))" -device "$work/dev" -mount "1:$mnt" -recorder "$work/recorder-2" > "$work/node.log" 2>&1 &
 pids+=($!)
 until "$rs" pool 1 -ctl "$ctl" -replicas 1 -min-live 1 -failure-domain disk -pg-count 8 -timeout 5s; do sleep 1; done
 "$rs" volume create -pool 1 -size $((1 << 30)) -ctl "$ctl" -peers "2=127.0.0.1:$((port + 1))" -timeout 60s

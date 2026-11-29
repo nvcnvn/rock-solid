@@ -69,6 +69,19 @@ func TestParseCtlRefusesANodeOutOfRange(t *testing.T) {
 	}
 }
 
+// The recorder is on by default, in a directory of the daemon's node, and an empty -recorder turns
+// it off.
+func TestTheRecorderIsOnByDefault(t *testing.T) {
+	node := "-node 2 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a"
+	ctl := "-node 1 -voters 1=127.0.0.1:7000 -disk d"
+	n, err1 := parseNode(strings.Fields(node))
+	c, err2 := parseCtl(strings.Fields(ctl))
+	off, err3 := parseNode(strings.Fields("-recorder= " + node))
+	if err := errors.Join(err1, err2, err3); err != nil || n.Recorder.Dir != "/var/lib/rock-solid/recorder/2" || c.Recorder.Dir != "/var/lib/rock-solid/recorder/1" || off.Recorder.Dir != "" {
+		t.Fatalf("%v: -recorder %q, %q and, set empty, %q", err, n.Recorder.Dir, c.Recorder.Dir, off.Recorder.Dir)
+	}
+}
+
 func TestParseAdminTakesEachCommand(t *testing.T) {
 	for args, want := range map[string]meta.Admin{
 		"disk lost 5 -ctl 1=127.0.0.1:7000":                      {Op: meta.AdminLost, Disk: 5},
