@@ -2,13 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // Files past recorder_bytes or ended before recorder_keep ago are deleted, oldest first, as the
@@ -94,13 +96,53 @@ func TestRecorderWriteFailureLeavesAGap(t *testing.T) {
 	}
 }
 
-// Two facts documents that differ only in clocks, ages, fill levels, latencies and log indexes
-// are one steady state, which the recorder does not write again; any other change is a new one.
+// Facts of an idle or steadily busy node, which differ in clocks, small ages, latencies, fill and
+// log lags, are one steady state the recorder does not write again; a hung I/O, an apply or a
+// follower falling behind, a slow member, a disk filling or a new leader is a new one.
 func TestRecorderFactsSteady(t *testing.T) {
-	a := `{"node":{"id":2,"uptime_us":5,"wall":"10:00"},"disks":[{"state":"up","fill_blocks":7,"oldest_io_age_us":1,"member_ack_p99":[{"disk":3,"us":40}]}],"replicas":[{"leader":4,"commit":9,"applied":9,"followers":[{"id":5,"match":9}]}]}`
-	b := `{"node":{"id":2,"uptime_us":6,"wall":"10:01"},"disks":[{"state":"up","fill_blocks":8,"oldest_io_age_us":2,"member_ack_p99":[{"disk":3,"us":41}]}],"replicas":[{"leader":4,"commit":10,"applied":10,"followers":[{"id":5,"match":10}]}]}`
-	c := strings.Replace(b, `"leader":4`, `"leader":5`, 1)
-	if !bytes.Equal(steady([]byte(a)), steady([]byte(b))) || bytes.Equal(steady([]byte(b)), steady([]byte(c))) {
-		t.Fatalf("steady states %s, %s and, with a new leader, %s", steady([]byte(a)), steady([]byte(b)), steady([]byte(c)))
+	facts := func(change func(*ops.Facts)) []byte {
+		f := ops.Facts{
+			Node:     ops.Node{ID: 2, UptimeUs: 5, Wall: "10:00"},
+			Disks:    []ops.Disk{{State: "up", Blocks: 1000, Fill: 7, OldestIOUs: 100, MemberAckUs: []ops.Latency{{Disk: 3, Us: 40}}}},
+			Members:  []ops.Member{{Disk: 1, InFlight: 3}},
+			Replicas: []ops.Replica{{Leader: 4, Term: 2, Commit: 9, Applied: 9, Followers: []ops.Follower{{ID: 5, Match: 9, Live: true}}}},
+			Leader:   &ops.Leader{Pools: []ops.PoolState{{Capacity: 1000, Held: 7, Available: 993}}},
+		}
+		change(&f)
+		b, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	base := steady(facts(func(*ops.Facts) {}))
+	same := map[string]func(*ops.Facts){
+		"idle a minute on": func(f *ops.Facts) { f.Node.UptimeUs, f.Node.Wall = 60_000_005, "10:01" },
+		"steadily busy": func(f *ops.Facts) {
+			f.Disks[0].Fill, f.Disks[0].OldestIOUs, f.Disks[0].MemberAckUs[0].Us = 30, 900, 70
+			f.Members[0].InFlight = 12
+			r := &f.Replicas[0]
+			r.Commit, r.Applied, r.Followers[0].Match = 100_000, 99_990, 99_980
+			f.Leader.Pools[0].Held, f.Leader.Pools[0].Available = 30, 970
+		},
+	}
+	for name, change := range same {
+		if k := steady(facts(change)); !bytes.Equal(k, base) {
+			t.Errorf("%s: steady state %s, want %s", name, k, base)
+		}
+	}
+	changed := map[string]func(*ops.Facts){
+		"a hung I/O":        func(f *ops.Facts) { f.Disks[0].OldestIOUs = 1_000_000 },
+		"an apply behind":   func(f *ops.Facts) { f.Replicas[0].Commit = 10_009 },
+		"a follower behind": func(f *ops.Facts) { r := &f.Replicas[0]; r.Commit, r.Applied = 10_009, 10_009 },
+		"a slow member":     func(f *ops.Facts) { f.Disks[0].MemberAckUs[0].Us = 400_000 },
+		"a disk filling":    func(f *ops.Facts) { f.Disks[0].Fill = 100 },
+		"a pool filling":    func(f *ops.Facts) { f.Leader.Pools[0].Held, f.Leader.Pools[0].Available = 100, 900 },
+		"a new leader":      func(f *ops.Facts) { f.Replicas[0].Leader = 5 },
+	}
+	for name, change := range changed {
+		if k := steady(facts(change)); bytes.Equal(k, base) {
+			t.Errorf("%s: steady state %s, the same as before it", name, k)
+		}
 	}
 }

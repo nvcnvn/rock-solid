@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -129,37 +131,65 @@ func (r *recWriter) close() {
 	}
 }
 
-// unsteady are the facts keys, beside those ending in _us, whose values move while the cluster's
-// state stays: clocks, ages, fill levels, latencies and log indexes.
-var unsteady = map[string]bool{"wall": true, "us": true, "fill_blocks": true, "commit": true, "applied": true, "match": true, "in_flight_writes": true}
-
-// steady is a facts document with its unsteady keys left out, so two documents of one state are
-// equal; a document that does not decode is itself.
+// steady is a facts document with what moves while the cluster's state stays left out or made
+// coarse, so two documents of one state are equal: clocks, heartbeat and lease ages and writes in
+// flight left out; I/O ages and member latencies in bands from 4 ms, log lags in bands from 64
+// entries, fill and held blocks in sixteenths. A document that does not decode is itself.
+// ponytail: no hysteresis, so a value that sits on a band's edge writes a document each minute.
 func steady(doc []byte) []byte {
-	var v any
-	if json.Unmarshal(doc, &v) != nil {
+	var f ops.Facts
+	if json.Unmarshal(doc, &f) != nil {
 		return doc
 	}
-	var cut func(any)
-	cut = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, e := range x {
-				if unsteady[k] || strings.HasSuffix(k, "_us") {
-					delete(x, k)
-				} else {
-					cut(e)
-				}
-			}
-		case []any:
-			for _, e := range x {
-				cut(e)
-			}
+	f.Node.UptimeUs, f.Node.BootUs, f.Node.RawUs, f.Node.Wall = 0, 0, 0, ""
+	for i := range f.Disks {
+		d := &f.Disks[i]
+		d.Fill, d.OldestIOUs = sixteenths(d.Fill, d.Blocks), core.Tick(band(uint64(d.OldestIOUs)>>12))
+		for j := range d.MemberAckUs {
+			d.MemberAckUs[j].Us = core.Tick(band(uint64(d.MemberAckUs[j].Us) >> 12))
 		}
 	}
-	cut(v)
-	b, _ := json.Marshal(v)
+	for i := range f.Members {
+		f.Members[i].InFlight = 0
+	}
+	for i := range f.Replicas {
+		r := &f.Replicas[i]
+		for j := range r.Followers {
+			r.Followers[j].Match = band(lag(r.Commit, r.Followers[j].Match) >> 6)
+		}
+		r.Commit, r.Applied, r.HaltAgeUs = 0, band(lag(r.Commit, r.Applied)>>6), 0
+	}
+	f.Session.LeaseLeftUs, f.Session.RenewalAgeUs = 0, 0
+	if f.Ctl != nil {
+		for i := range f.Ctl.Disks {
+			f.Ctl.Disks[i].DownAgeUs = 0
+		}
+	}
+	if f.Leader != nil {
+		for i := range f.Leader.Disks {
+			f.Leader.Disks[i].HeardAgeUs, f.Leader.Disks[i].DownAgeUs = 0, 0
+		}
+		for i := range f.Leader.Pools {
+			p := &f.Leader.Pools[i]
+			p.Held, p.Available = sixteenths(p.Held, p.Capacity), sixteenths(p.Available, p.Capacity)
+		}
+	}
+	b, _ := json.Marshal(f)
 	return b
+}
+
+// band is v's band, each four times as wide as the one below: 0 for 0, 1 for 1 to 3, 2 for 4 to 15.
+func band(v uint64) uint64 { return uint64(bits.Len64(v)+1) / 2 }
+
+// lag is how far b trails a, 0 for none.
+func lag(a, b uint64) uint64 { return a - min(a, b) }
+
+// sixteenths is part of whole in sixteenths, part itself for no whole.
+func sixteenths(part, whole uint64) uint64 {
+	if whole == 0 {
+		return part
+	}
+	return part * 16 / whole
 }
 
 // recFile is a recorder file: its name, size, and the span it covers, from its opening to the
