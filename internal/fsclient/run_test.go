@@ -1052,11 +1052,12 @@ type daemon struct {
 	// live is the session it took, live in the session table until its fence, 0 from then until it
 	// takes the next.
 	live uint64
-	// leaseEnd is when its session lease ends on CLOCK_BOOTTIME, 0 once it ran out, lastPass the
-	// time of its last pass, cutUntil until when it cannot renew, and maxWrite the highest chunk
+	// leaseEnd is when its session lease ends on CLOCK_BOOTTIME, 0 once it ran out, withheld from
+	// when it tells the mount its lease has run out, before it has, until the next renewal, lastPass
+	// the time of its last pass, cutUntil until when it cannot renew, and maxWrite the highest chunk
 	// write ID it sent.
-	leaseEnd, lastPass, cutUntil core.Tick
-	maxWrite                     core.RequestID
+	leaseEnd, withheld, lastPass, cutUntil core.Tick
+	maxWrite                               core.RequestID
 }
 
 // answered reports a Read answer d holds from node id to an open's registration.
@@ -1208,15 +1209,16 @@ func (d *daemon) act(a *core.Action) {
 }
 
 // lapseAtRaise has the lapse run's daemon, one time in two that it sends a WRITE's raise of
-// alloc_end, cut off from renewing with its lease ending after this pass, as if the cut had come runLease
-// before, so the WRITE's chunk write comes while the lease has lapsed and is held.
+// alloc_end, cut off from renewing past its lease's end and, from the next pass, tell the mount no
+// lease is left, so the WRITE's chunk write is held. The lease itself runs on to runLease past its
+// last renewal: the mount gave the kernel timeouts that reach that far, and a fence waits for it.
 func (d *daemon) lapseAtRaise() {
 	r, now := d.r, d.r.s.Time()
 	if !r.lapsing || now >= rebootsEnd || now < d.cutUntil || d.leaseEnd == 0 || d.ctx.Now >= d.leaseEnd ||
 		!slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.req.Opcode == fuseproto.OpWrite && o.step == writeRaise }) || !r.rng.Chance(1, 2) {
 		return
 	}
-	d.cutUntil, d.leaseEnd = now+1+core.Tick(r.rng.Below(uint64(maxCut))), d.ctx.Now+1
+	d.cutUntil, d.withheld = now+runLease+1+core.Tick(r.rng.Below(uint64(maxCut-runLease))), d.ctx.Now+1
 	d.fenceLapse = r.rng.Chance(1, 2)
 }
 
@@ -1267,8 +1269,8 @@ func (d *daemon) wrote(msg *core.Msg) {
 	}
 	if d.upd.ID > d.maxWrite {
 		d.maxWrite = d.upd.ID
-		if d.ctx.Now >= d.leaseEnd && r.lapsedErr == nil {
-			r.lapsedErr = fmt.Errorf("daemon %d sent write %d of session %d %d µs after its lease ran out", d.k, d.upd.ID, d.upd.Session, d.ctx.Now-d.leaseEnd)
+		if d.left() == 0 && r.lapsedErr == nil {
+			r.lapsedErr = fmt.Errorf("daemon %d sent write %d of session %d with no lease left", d.k, d.upd.ID, d.upd.Session)
 		}
 	}
 	if d.takeAt != 0 && d.refusedIDs[d.upd.ID] {
@@ -1400,6 +1402,14 @@ func (d *daemon) next() {
 	}
 }
 
+// left is the lease's time left that the daemon tells the mount.
+func (d *daemon) left() core.Tick {
+	if d.withheld != 0 && d.ctx.Now >= d.withheld {
+		return 0
+	}
+	return remaining(d.leaseEnd, d.ctx.Now)
+}
+
 func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
 
 // renew hands the mount its session and the lease's time left, counts the daemon's session lease as
@@ -1410,7 +1420,7 @@ func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
 // it ran again, and arms leaseTimer for a cut's end, at which it renews.
 func (d *daemon) renew(resumed bool) {
 	r, now := d.r, d.r.s.Time()
-	d.g.SetSession(d.ctx, d.g.session, remaining(d.leaseEnd, d.ctx.Now), &d.out)
+	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
 	if d.leaseEnd != 0 && (resumed || d.ctx.Now >= d.leaseEnd) {
 		at := now
 		if t, ok := d.n.Clock().When(d.lastPass, d.leaseEnd); ok && !resumed {
@@ -1432,7 +1442,7 @@ func (d *daemon) renew(resumed bool) {
 		}
 		fallthrough
 	default:
-		d.leaseEnd = d.ctx.Now + runLease
+		d.leaseEnd, d.withheld = d.ctx.Now+runLease, 0
 	}
 	d.lastPass = now
 	if resumed {
@@ -1447,7 +1457,7 @@ func (d *daemon) renew(resumed bool) {
 		d.frames = d.frames[:0]
 		d.g.Resumed(&d.out)
 	}
-	d.g.SetSession(d.ctx, d.g.session, remaining(d.leaseEnd, d.ctx.Now), &d.out)
+	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
 }
 
 func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
@@ -1667,7 +1677,7 @@ func (r *fsRun) take(d *daemon) {
 			if d.g.cl.Pending() > 0 && r.s.Time() < r.tableAt {
 				r.lateTables++
 			}
-			d.g.SetSession(d.ctx, d.session, remaining(d.leaseEnd, d.ctx.Now), &d.out)
+			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
 			if d.leaseEnd == 0 {
 				d.renew(false)
 			}
