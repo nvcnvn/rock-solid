@@ -195,10 +195,16 @@ func roundLogConfig(maxRecord uint64) disklog.Config {
 // logIOs is where a test's first log's IO IDs end and its second's begin.
 const logIOs core.IOID = 1 << 32
 
-// formatLog formats a log on d with IO IDs from firstIO, running its actions at once.
+// formatLog formats a log on d with IO IDs from firstIO, running its actions at once. With no d
+// the disk stores nothing, so it is made 1 TiB: a stub frees nothing, and a benchmark's rounds
+// would fill a smaller log, at 8 KiB a round, before it ends.
 func formatLog(t testing.TB, d *sim.Disk, pool core.BufPool, cfg disklog.Config, firstIO core.IOID) *disklog.Log {
 	t.Helper()
-	geo, err := disklog.GeometryFor(1 << 30)
+	size := uint64(1 << 30)
+	if d == nil {
+		size = 1 << 40
+	}
+	geo, err := disklog.GeometryFor(size)
 	if err != nil {
 		t.Fatal(err)
 	}

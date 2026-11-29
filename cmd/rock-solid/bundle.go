@@ -28,31 +28,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
-// bundleV1 is the schema a support bundle's manifest names.
-const bundleV1 = "rock-solid.io/support-bundle/v1"
-
-// bundleManifest is a bundle's manifest.json: the window, whether names are redacted, and which
-// nodes the collector could reach and which Kubernetes reads failed.
-type bundleManifest struct {
-	Schema   string       `json:"schema" name:"no"`
-	Since    string       `json:"since" name:"no"`
-	Made     string       `json:"made" name:"no"`
-	Redacted bool         `json:"redacted"`
-	Nodes    []bundleNode `json:"nodes"`
-	// Kube are the kubectl reads that failed, each its resource and exec's error, which names no
-	// object: kubectl's own output, which may, stays out.
-	Kube []string `json:"kubectl_errors" name:"no"`
-}
-
-// bundleNode is a node the collector found: its admin address, and its ID and directory in the
-// bundle once it answered.
-type bundleNode struct {
-	Addr  string `json:"addr" name:"yes"`
-	Node  uint32 `json:"node"`
-	Dir   string `json:"dir" name:"no"`
-	Error string `json:"error" name:"yes"`
-}
-
 // bundleFile is a file of a bundle before redaction: its path in the bundle and its bytes; typ is
 // the type whose name tags redact it as JSON, one document per line if lines, and kube the kind of
 // kubectl list the allowlist cuts it to; a file with neither holds no names.
@@ -89,7 +64,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	out := fs.String("o", "", "the bundle's path (default rock-solid-bundle-<UTC time>.tar.gz)")
 	noRedact := fs.Bool("no-redact", false, "keep names, for a private report")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, bundleUsage, bundleV1)
+		fmt.Fprintf(stderr, bundleUsage, ops.BundleV1)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
@@ -118,12 +93,10 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	files, man := c.bundle(from)
-	man.Since, man.Made, man.Redacted = from.Format(time.RFC3339), now.Format(time.RFC3339), red != nil
-	mb, _ := json.Marshal(&man)
-	files = append([]bundleFile{{path: "manifest.json", data: mb, typ: reflect.TypeFor[bundleManifest]()}}, files...)
+	man.Since, man.Made = from.Format(time.RFC3339), now.Format(time.RFC3339)
 	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err == nil {
-		err = errors.Join(writeBundle(f, files, red, now), f.Close())
+		err = errors.Join(writeBundle(f, &man, files, red, now), f.Close())
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -135,7 +108,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 			reached++
 		}
 	}
-	sum := map[string]any{"bundle": *out, "redacted": red != nil, "nodes_found": len(man.Nodes), "nodes_answered": reached, "kubectl_errors": len(man.Kube)}
+	sum := map[string]any{"bundle": *out, "redacted": red != nil, "dropped": man.Dropped, "nodes_found": len(man.Nodes), "nodes_answered": reached, "kubectl_errors": len(man.Kube)}
 	if red != nil {
 		sum["key"] = *out + ".key"
 	}
@@ -156,16 +129,16 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 }
 
 // bundle reads every node it finds and Kubernetes for the window from from.
-func (c *collector) bundle(from time.Time) ([]bundleFile, bundleManifest) {
-	man := bundleManifest{Schema: bundleV1}
+func (c *collector) bundle(from time.Time) ([]bundleFile, ops.BundleManifest) {
+	man := ops.BundleManifest{Schema: ops.BundleV1}
 	var files []bundleFile
 	for _, r := range c.discover(c.kube()) {
-		n := bundleNode{Addr: r.Addr, Error: r.Err}
+		n := ops.BundleNode{Addr: r.Addr, Error: r.Err}
 		if r.Facts != nil {
 			n.Node, n.Dir = r.Facts.Node.ID, "nodes/"+strconv.Itoa(int(r.Facts.Node.ID))+"/"
 			fb, _ := json.Marshal(r.Facts)
 			files = append(files, bundleFile{path: n.Dir + "facts.json", data: fb, typ: reflect.TypeFor[ops.Facts]()})
-			fs, errs := c.nodeFiles(r.Addr, n.Dir, from)
+			fs, errs := c.nodeFiles(r.Addr, &n, from)
 			files = append(files, fs...)
 			if err := errors.Join(errs...); err != nil {
 				n.Error = err.Error()
@@ -178,7 +151,7 @@ func (c *collector) bundle(from time.Time) ([]bundleFile, bundleManifest) {
 		b, err := exec.CommandContext(ctx, c.kubectl, "get", k[0], "-A", "-o", "json").Output()
 		cancel()
 		if err != nil {
-			man.Kube = append(man.Kube, k[0]+": "+err.Error())
+			man.Kube = append(man.Kube, k[0]+": "+strings.ReplaceAll(err.Error(), c.kubectl, "kubectl"))
 			continue
 		}
 		files = append(files, bundleFile{path: "kube/" + k[1] + ".json", data: b, kube: k[1]})
@@ -186,16 +159,23 @@ func (c *collector) bundle(from time.Time) ([]bundleFile, bundleManifest) {
 	return files, man
 }
 
-// nodeFiles are a node's ring dump and its recorder files that overlap the window from from.
-func (c *collector) nodeFiles(addr, dir string, from time.Time) ([]bundleFile, []error) {
+// nodeFiles are node n's ring dump and its recorder files that overlap the window from from; the
+// loops whose rings did not answer go in n.
+func (c *collector) nodeFiles(addr string, n *ops.BundleNode, from time.Time) ([]bundleFile, []error) {
 	var errs []error
 	var files []bundleFile
-	if b, err := c.get(addr, "/rings"); err == nil {
+	dir := n.Dir
+	if b, h, err := c.get(addr, "/rings"); err == nil {
 		files = append(files, bundleFile{path: dir + "rings.trace", data: b})
+		for l := range strings.SplitSeq(h.Get("X-Unanswered-Loops"), ",") {
+			if i, err := strconv.ParseUint(l, 10, 32); err == nil {
+				n.Unanswered = append(n.Unanswered, uint32(i))
+			}
+		}
 	} else {
 		errs = append(errs, err)
 	}
-	list, err := c.get(addr, "/recorder")
+	list, _, err := c.get(addr, "/recorder")
 	var recs []recFile
 	if err == nil {
 		err = json.Unmarshal(list, &recs)
@@ -207,7 +187,7 @@ func (c *collector) nodeFiles(addr, dir string, from time.Time) ([]bundleFile, [
 		if rf.Until.Before(from) {
 			continue
 		}
-		b, err := c.get(addr, "/recorder/"+rf.Name)
+		b, _, err := c.get(addr, "/recorder/"+rf.Name)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -221,30 +201,44 @@ func (c *collector) nodeFiles(addr, dir string, from time.Time) ([]bundleFile, [
 	return files, errs
 }
 
-// get is the body of GET path from a node's admin port.
-func (c *collector) get(addr, path string) ([]byte, error) {
+// get is the body and header of GET path from a node's admin port.
+func (c *collector) get(addr, path string) ([]byte, http.Header, error) {
 	cl := http.Client{Timeout: max(c.timeout, 30*time.Second)}
 	resp, err := cl.Get("http://" + addr + path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<30))
 	if err == nil && resp.StatusCode != http.StatusOK {
 		err = fmt.Errorf("%s%s answered %s", addr, path, resp.Status)
 	}
-	return b, err
+	return b, resp.Header, err
 }
 
-// writeBundle writes files as a tar.gz, each redacted by red, or with names kept if red is nil; the
-// Kubernetes lists are cut to the allowlist either way.
-func writeBundle(w io.Writer, files []bundleFile, red *ops.Redactor, made time.Time) error {
-	gz := gzip.NewWriter(w)
-	tw := tar.NewWriter(gz)
-	for _, f := range files {
-		data, err := redactFile(f, red)
+// writeBundle writes man and files as a tar.gz, each redacted by red, or with names kept if red is
+// nil; the Kubernetes lists are cut to the allowlist either way. man counts what redaction cut.
+func writeBundle(w io.Writer, man *ops.BundleManifest, files []bundleFile, red *ops.Redactor, made time.Time) error {
+	datas := make([][]byte, len(files))
+	for i, f := range files {
+		data, dropped, err := redactFile(f, red)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.path, err)
+		}
+		datas[i], man.Dropped = data, man.Dropped+dropped
+	}
+	man.Redacted = red != nil
+	mb, _ := json.Marshal(man)
+	mb, _, err := red.RedactJSON(mb, reflect.TypeFor[ops.BundleManifest]())
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	for i, f := range append([]bundleFile{{path: "manifest.json"}}, files...) {
+		data := mb
+		if i > 0 {
+			data = datas[i-1]
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: f.path, Mode: 0o644, Size: int64(len(data)), ModTime: made, Typeflag: tar.TypeReg}); err != nil {
 			return err
@@ -256,27 +250,32 @@ func writeBundle(w io.Writer, files []bundleFile, red *ops.Redactor, made time.T
 	return errors.Join(tw.Close(), gz.Close())
 }
 
-func redactFile(f bundleFile, red *ops.Redactor) ([]byte, error) {
+// redactFile is f redacted by red and the count of keys and values it cut; a line of a lines file
+// that is not a JSON document, such as a torn last line, is cut whole and counted.
+func redactFile(f bundleFile, red *ops.Redactor) ([]byte, uint64, error) {
 	switch {
 	case f.kube != "":
-		return red.FilterKube(f.kube, f.data)
+		b, err := red.FilterKube(f.kube, f.data)
+		return b, 0, err
 	case f.typ == nil:
-		return f.data, nil
+		return f.data, 0, nil
 	case !f.lines:
 		return red.RedactJSON(f.data, f.typ)
 	}
 	var out []byte
+	var dropped uint64
 	for l := range bytes.Lines(f.data) {
 		if l = bytes.TrimSpace(l); len(l) == 0 {
 			continue
 		}
-		b, err := red.RedactJSON(l, f.typ)
+		b, n, err := red.RedactJSON(l, f.typ)
 		if err != nil {
-			return nil, err
+			dropped++
+			continue
 		}
-		out = append(append(out, b...), '\n')
+		out, dropped = append(append(out, b...), '\n'), dropped+n
 	}
-	return out, nil
+	return out, dropped, nil
 }
 
 // readBundle is every file of the tar.gz at path, by its path in the bundle.

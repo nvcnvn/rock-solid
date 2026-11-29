@@ -1,0 +1,64 @@
+{
+  "$id": "rock-solid.io/support-bundle/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "dropped": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "kubectl_errors": {
+      "items": {
+        "type": "string",
+        "x-rock-solid-name": false
+      },
+      "type": "array"
+    },
+    "made": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "nodes": {
+      "items": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "dir": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unanswered_loops": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "redacted": {
+      "type": "boolean"
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "since": {
+      "type": "string",
+      "x-rock-solid-name": false
+    }
+  },
+  "type": "object"
+}

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,20 +72,20 @@ func TestBundleRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	man := bundleManifest{Schema: bundleV1, Nodes: []bundleNode{{Addr: "SECRET-HOST", Node: 2, Dir: "nodes/2/", Error: "dial SECRET-HOST: refused"}}}
-	mb, _ := json.Marshal(&man)
+	man := ops.BundleManifest{Schema: ops.BundleV1, Nodes: []ops.BundleNode{{Addr: "SECRET-HOST", Node: 2, Dir: "nodes/2/", Error: "dial SECRET-HOST: refused"}}}
 	trace := []byte("100 1 event pass=3 Resumed\n")
+	// A newer daemon's facts: names in fields this build lacks, and a field of another shape.
+	newer := `{"node":{"id":2,"nickname":"SECRET-NEW","flags":[{"name":"a","value":"v","extra":"SECRET-X"}],"hosts":"SECRET-SHAPE"},"zones":[{"name":"SECRET-Z"}]}`
 	files := []bundleFile{
-		{path: "manifest.json", data: mb, typ: reflect.TypeFor[bundleManifest]()},
 		{path: "nodes/2/facts.json", data: fb, typ: reflect.TypeFor[ops.Facts]()},
 		{path: "nodes/3/facts.json", data: fb, typ: reflect.TypeFor[ops.Facts]()},
 		{path: "nodes/2/rings.trace", data: trace},
-		{path: "nodes/2/recorder/x.facts", data: append(append(bytes.Clone(fb), '\n'), fb...), typ: reflect.TypeFor[ops.Facts](), lines: true},
+		{path: "nodes/2/recorder/x.facts", data: append(append(append(bytes.Clone(fb), '\n'), fb...), "\n"+newer...), typ: reflect.TypeFor[ops.Facts](), lines: true},
 		{path: "kube/Pod.json", data: []byte(pods), kube: "Pod"},
 		{path: "kube/Event.json", data: []byte(events), kube: "Event"},
 	}
 	red := ops.NewRedactor([]byte("bundle key"))
-	got := bundled(t, files, red)
+	got := bundled(t, man, files, red)
 	all := bytes.Join(slices.Collect(maps.Values(got)), nil)
 	for _, s := range []string{"SECRET-", "LEAK-", "918273645"} {
 		if i := bytes.Index(all, []byte(s)); i >= 0 {
@@ -96,7 +99,7 @@ func TestBundleRedaction(t *testing.T) {
 		}
 	}
 	if !bytes.Equal(got["nodes/2/facts.json"], got["nodes/3/facts.json"]) || !bytes.Contains(got["nodes/2/facts.json"], []byte(`"schema":"`+ops.FactsV1+`"`)) ||
-		!bytes.Equal(got["nodes/2/rings.trace"], trace) || bytes.Count(got["nodes/2/recorder/x.facts"], []byte("\n")) != 2 {
+		!bytes.Equal(got["nodes/2/rings.trace"], trace) || bytes.Count(got["nodes/2/recorder/x.facts"], []byte("\n")) != 3 {
 		t.Fatalf("the facts and trace lines were not kept apart from their names:\n%s\n%s", got["nodes/2/facts.json"], got["nodes/2/recorder/x.facts"])
 	}
 	var pod []map[string]any
@@ -107,18 +110,81 @@ func TestBundleRedaction(t *testing.T) {
 		t.Fatalf("the event's message is not its token: %s", got["kube/Event.json"])
 	}
 
-	kept := bytes.Join(slices.Collect(maps.Values(bundled(t, files, nil))), nil)
+	kept := bytes.Join(slices.Collect(maps.Values(bundled(t, man, files, nil))), nil)
 	if !bytes.Contains(kept, []byte("SECRET-POD")) || !bytes.Contains(kept, []byte("SECRET-1")) || bytes.Contains(kept, []byte("LEAK-")) {
 		t.Fatalf("--no-redact must keep names and still cut objects to the allowlist:\n%s", kept)
 	}
 }
 
-// bundled is what writeBundle writes of files under red, read back.
-func bundled(t *testing.T, files []bundleFile, red *ops.Redactor) map[string][]byte {
+// support-bundle run against a node's admin port and kubectl types every file it collects, so no
+// name a facts document, recorder file, manifest or kubectl error holds survives: not one in a
+// field the collector's build lacks, nor in a torn last line, nor kubectl's path in its error.
+func TestBundleCollectionRedacts(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	facts, _ := json.Marshal(ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 2, Roles: []string{"storage"}, Flags: []ops.Flag{{Name: "recorder", Value: "/SECRET-DIR"}}},
+		Disks: []ops.Disk{{Path: "/dev/SECRET-DISK"}}})
+	stem := time.Now().UTC().Add(-time.Minute).Format(stemLayout)
+	files := map[string]string{
+		"/facts":                          string(facts),
+		"/rings":                          "100 1 event pass=3 Resumed\n",
+		"/recorder/" + stem + factsSuffix: string(facts) + "\n" + `{"schema":"` + ops.FactsV1 + `","node":{"id":2,"nickname":"SECRET-NEW"}}` + "\n" + `{"node":{"hosts":[{"addr":"SECRET-TO`,
+		"/recorder/" + stem + traceSuffix: "0 65535 output pass=0 Clock boot=0 raw=0 wall=1 run=1 stalled=0\n",
+	}
+	list, _ := json.Marshal([]recFile{{Name: stem + factsSuffix, Until: time.Now()}, {Name: stem + traceSuffix, Until: time.Now()}})
+	files["/recorder"] = string(list)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("X-Unanswered-Loops", "3")
+		_, _ = io.WriteString(w, b)
+	}))
+	defer srv.Close()
+	kubectl := filepath.Join(dir, "SECRET-BIN", "kubectl")
+	if err := os.MkdirAll(filepath.Dir(kubectl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pods.json"), []byte(pods), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kubectl, []byte("#!/bin/sh\n[ \"$2\" = pods ] && exec cat "+filepath.Join(dir, "pods.json")+"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{kubectl, kubectl + "-missing"} {
+		out := filepath.Join(dir, "b.tar.gz")
+		var stdout, stderr bytes.Buffer
+		if code := runBundle([]string{"--nodes", srv.Listener.Addr().String(), "--kubectl", k, "-o", out}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		got, err := readBundle(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, b := range got {
+			if i := bytes.Index(b, []byte("SECRET-")); i >= 0 {
+				t.Fatalf("with kubectl %s, %s holds a name: %.120s", k, name, b[max(i-60, 0):])
+			}
+		}
+		var man ops.BundleManifest
+		if err := json.Unmarshal(got["manifest.json"], &man); err != nil || len(man.Nodes) != 1 || !slices.Equal(man.Nodes[0].Unanswered, []uint32{3}) ||
+			man.Dropped != 2 || len(man.Kube) != 4 && len(man.Kube) != 5 {
+			t.Fatalf("with kubectl %s the manifest: %v %s", k, err, got["manifest.json"])
+		}
+		if _, ok := got["kube/Pod.json"]; ok == (k != kubectl) {
+			t.Fatalf("with kubectl %s, kube/Pod.json is there: %v", k, ok)
+		}
+	}
+}
+
+// bundled is what writeBundle writes of man and files under red, read back.
+func bundled(t *testing.T, man ops.BundleManifest, files []bundleFile, red *ops.Redactor) map[string][]byte {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "b.tar.gz")
 	var buf bytes.Buffer
-	if err := writeBundle(&buf, files, red, time.Unix(0, 0)); err != nil {
+	if err := writeBundle(&buf, &man, files, red, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {

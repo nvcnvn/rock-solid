@@ -10,11 +10,12 @@ import (
 )
 
 // FactsV1 is the schema every v1 answer of GET /facts names; PGFactsV1 that of /facts/pg/<pool>.<pg>;
-// InspectV1 that of what `rock-solid inspect` prints.
+// InspectV1 that of what `rock-solid inspect` prints; BundleV1 that of a support bundle's manifest.
 const (
 	FactsV1   = "rock-solid.io/facts/v1"
 	PGFactsV1 = "rock-solid.io/facts-pg/v1"
 	InspectV1 = "rock-solid.io/inspect/v1"
+	BundleV1  = "rock-solid.io/support-bundle/v1"
 )
 
 // Facts is what a node reports of itself; within v1 fields are only added, and a string's name tag drives redaction.

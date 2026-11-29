@@ -28,17 +28,20 @@ func (r *Redactor) Token(name string) string {
 	return "name-" + hex.EncodeToString(m.Sum(nil)[:12])
 }
 
-// RedactJSON is doc, a JSON document of type t, with every string of a field t's name tags mark as
-// a name replaced by its token; the facts schema's test holds every such field to a string.
-func (r *Redactor) RedactJSON(doc []byte, t reflect.Type) ([]byte, error) {
+// RedactJSON is doc, a JSON document of type t, cut to t: an object keeps only the keys of its
+// type's fields, a value of another shape than its field's type becomes null, and every string of a
+// field t's name tags mark as a name is replaced by its token. dropped counts the keys and values
+// cut, which a newer daemon's fields this build lacks become, since they may hold names.
+func (r *Redactor) RedactJSON(doc []byte, t reflect.Type) (out []byte, dropped uint64, err error) {
 	if r == nil {
-		return doc, nil
+		return doc, 0, nil
 	}
 	v, err := decodeAny(doc)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return json.Marshal(r.byType(v, t, false))
+	out, err = json.Marshal(r.byType(v, t, "", &dropped))
+	return out, dropped, err
 }
 
 func decodeAny(doc []byte) (any, error) {
@@ -51,34 +54,52 @@ func decodeAny(doc []byte) (any, error) {
 	return v, nil
 }
 
-func (r *Redactor) byType(v any, t reflect.Type, name bool) any {
+func (r *Redactor) byType(v any, t reflect.Type, tag reflect.StructTag, dropped *uint64) any {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
+	stringy := t.Kind() == reflect.String || strings.Contains(tag.Get("json"), ",string")
 	switch x := v.(type) {
+	case nil:
+		return nil
+	case string:
+		if stringy && tag.Get("name") == "yes" {
+			return r.Token(x)
+		}
+		if stringy {
+			return x
+		}
+	case json.Number:
+		if !stringy && t.Kind() >= reflect.Int && t.Kind() <= reflect.Float64 {
+			return x
+		}
+	case bool:
+		if t.Kind() == reflect.Bool {
+			return x
+		}
 	case []any:
 		if t.Kind() == reflect.Slice {
 			for i := range x {
-				x[i] = r.byType(x[i], t.Elem(), name)
+				x[i] = r.byType(x[i], t.Elem(), tag, dropped)
 			}
-		}
-	case map[string]any:
-		if t.Kind() != reflect.Struct {
 			return x
 		}
-		for i := range t.NumField() {
-			f := t.Field(i)
-			key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if fv, ok := x[key]; ok {
-				x[key] = r.byType(fv, f.Type, f.Tag.Get("name") == "yes")
+	case map[string]any:
+		if t.Kind() == reflect.Struct {
+			out := make(map[string]any, len(x))
+			for i := range t.NumField() {
+				f := t.Field(i)
+				key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				if fv, ok := x[key]; ok {
+					out[key] = r.byType(fv, f.Type, f.Tag, dropped)
+				}
 			}
-		}
-	case string:
-		if name {
-			return r.Token(x)
+			*dropped += uint64(len(x) - len(out))
+			return out
 		}
 	}
-	return v
+	*dropped++
+	return nil
 }
 
 // KubeField is a field of a Kubernetes object the support bundle keeps: its path from the object,
@@ -191,4 +212,29 @@ func (r *Redactor) scalar(v any, name bool) any {
 		return x
 	}
 	return nil
+}
+
+// BundleManifest is a support bundle's manifest.json: the window, whether names are redacted and
+// how many keys and values redaction cut, and which nodes the collector could reach and which
+// Kubernetes reads failed.
+type BundleManifest struct {
+	Schema   string       `json:"schema" name:"no"`
+	Since    string       `json:"since" name:"no"`
+	Made     string       `json:"made" name:"no"`
+	Redacted bool         `json:"redacted"`
+	Dropped  uint64       `json:"dropped"`
+	Nodes    []BundleNode `json:"nodes"`
+	// Kube are the kubectl reads that failed, each its resource and exec's error with kubectl's
+	// path left out; kubectl's own output, which may name objects, stays out.
+	Kube []string `json:"kubectl_errors" name:"no"`
+}
+
+// BundleNode is a node the collector found: its admin address, and once it answered its ID, its
+// directory in the bundle and the loops whose rings did not answer in time.
+type BundleNode struct {
+	Addr       string   `json:"addr" name:"yes"`
+	Node       uint32   `json:"node"`
+	Dir        string   `json:"dir" name:"no"`
+	Error      string   `json:"error" name:"yes"`
+	Unanswered []uint32 `json:"unanswered_loops"`
 }
