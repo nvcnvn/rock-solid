@@ -367,7 +367,7 @@ func (c *Control) begin(now core.Tick) {
 		}
 	}
 	c.rec = chunkstore.NewDiskRecord(ds)
-	c.det = chunkstore.NewDetector(&c.rec, now)
+	c.det = chunkstore.NewDetector(&c.rec, now, &c.probes)
 	c.det.Lags = c.lagsTable
 	c.det.View(&c.table, c.pin)
 }

@@ -24,9 +24,10 @@ type SessionClient struct {
 	// id is the session, 0 while it starts under the start request start, drawn from rng.
 	id, start uint64
 	rng       *core.Rand
-	// inc is the session's incarnation, the high bits of its requests, seq their count, and first
-	// the session's first request: answers below it are an earlier session's.
-	inc, seq, first, last uint64
+	// inc is the session's incarnation; base the high bits of its requests, the process start's,
+	// seq their count, and first the session's first request: answers below it are an earlier
+	// session's.
+	inc, base, seq, first, last uint64
 	// answered is the request of the last answer and arrived its arrival on CLOCK_MONOTONIC_RAW.
 	answered uint64
 	arrived  core.Tick
@@ -46,7 +47,7 @@ type clientPlants struct {
 // draws each start request from rng and numbers its heartbeats above base, the high bits its
 // process's start draws.
 func NewSessionClient(cfg lease.Config, node uint32, base uint64, rng *core.Rand) *SessionClient {
-	s := &SessionClient{cfg: cfg, node: node, rng: rng}
+	s := &SessionClient{cfg: cfg, node: node, base: base, rng: rng}
 	s.over()
 	return s
 }
@@ -56,7 +57,7 @@ func NewSessionClient(cfg lease.Config, node uint32, base uint64, rng *core.Rand
 // be in the table, is taken for it.
 func (s *SessionClient) over() {
 	s.inc = 1
-	s.id, s.start, s.first, s.last = 0, s.rng.Uint64(), s.inc<<32|(s.seq+1), 0
+	s.id, s.start, s.first, s.last = 0, s.rng.Uint64(), s.base|(s.seq+1), 0
 	s.answered, s.arrived, s.grantors = 0, 0, s.grantors[:0]
 	c := s.cfg
 	c.Plants = lease.Plants{CountFromReply: s.plant.countFromReply, NoDrift: s.plant.noDrift, HalfStep: s.plant.fixedStepCheck}
@@ -105,7 +106,7 @@ func (s *SessionClient) Beat(leader core.NodeID, t lease.Time, b *SessionBeat) b
 		return false
 	}
 	s.seq++
-	req := s.inc<<32 | s.seq&0xffffffff
+	req := s.base | s.seq&0xffffffff
 	s.last = req
 	s.h.Ask(leader, core.RequestID(req), t)
 	if !slices.Contains(s.grantors, leader) {

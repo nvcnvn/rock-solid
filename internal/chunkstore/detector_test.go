@@ -30,7 +30,7 @@ func newDetector(t *testing.T, disks int, pool Pool, start core.Tick) *dharness 
 			t.Fatal(err)
 		}
 	}
-	h.d = NewDetector(&h.rec, start)
+	h.d = NewDetector(&h.rec, start, new(uint64))
 	var empty Table
 	h.table, _, _ = Next(&empty, &Inputs{Now: start, Pools: h.pools()})
 	h.d.View(&h.table, h.pools())
@@ -296,7 +296,7 @@ func TestANewLeaderKeepsTheRecordedMarks(t *testing.T) {
 	if r := h.rec.Disks()[0]; r.Up || r.DownSince != 3*sec {
 		t.Fatalf("the record has %+v", r)
 	}
-	h.d = NewDetector(&h.rec, 10*sec)
+	h.d = NewDetector(&h.rec, 10*sec, new(uint64))
 	h.d.View(&h.table, h.pools())
 	h.timerAt, h.ctx.Now = 0, 10*sec
 	h.wantDown(1, 3*sec)

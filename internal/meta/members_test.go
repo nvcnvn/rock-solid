@@ -1019,8 +1019,11 @@ func TestAnEarlierDetectorsProbeAnswerAnswersNoProbeOfTheNext(t *testing.T) {
 			if err := r.ctl.Drain(3, true); err != nil || !r.propose(in) {
 				t.Fatalf("drain proposed nothing: %v", err)
 			}
+			r.c.heartbeat()
+			a := r.c.answer(r.l, r.token)
+			a.Err = errors.New("lost")
 			r.out.Reset()
-			if err := r.ctl.Answer(r.c.n[r.l].s.State(), &Answer{Token: r.token, Err: errors.New("dropped")}, &r.out); err != nil {
+			if err := r.ctl.Answer(r.c.n[r.l].s.State(), &a, &r.out); err != nil {
 				t.Fatal(err)
 			}
 		}

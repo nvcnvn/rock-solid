@@ -65,7 +65,7 @@ type Detector struct {
 	disks    []watched
 	table    *Table
 	pools    []PoolInputs
-	nextID   uint64
+	probes   *uint64
 	last     core.Tick
 	timerAt  core.Tick
 	changes  uint64
@@ -75,9 +75,9 @@ type Detector struct {
 	Lags func(node uint32) bool
 }
 
-// NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, as if it had failed.
-func NewDetector(rec *DiskRecord, start core.Tick) *Detector {
-	d := &Detector{rec: rec, last: start}
+// NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, as if it had failed. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
+func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
+	d := &Detector{rec: rec, last: start, probes: probes}
 	d.sync(start)
 	return d
 }
@@ -224,8 +224,8 @@ func (d *Detector) timedOut(now core.Tick, mt *MemberTimeout, out []core.Action)
 	if w == nil || w.down || w.probe != 0 || !w.known {
 		return out
 	}
-	d.nextID++
-	w.probe, w.probeAt = core.RequestID(d.nextID), now
+	*d.probes++
+	w.probe, w.probeAt = core.RequestID(*d.probes), now
 	a := core.Action{Kind: core.ActNetSend, Peer: w.addr}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendProbe(nil, &Probe{ID: w.probe, Disk: mt.Disk})))
 	return append(out, a)

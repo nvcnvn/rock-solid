@@ -78,7 +78,7 @@ func (c *rcluster) detect(a *authority) *Detector {
 			return det.OnEvent(ctx, ev, out)
 		}), nil)
 	})
-	det = NewDetector(&a.rec, node.Context().Now)
+	det = NewDetector(&a.rec, node.Context().Now, new(uint64))
 	a.det = det
 	det.View(&c.table, a.pools())
 	c.reporting = true

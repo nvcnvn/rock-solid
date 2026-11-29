@@ -109,6 +109,9 @@ type Control struct {
 	// entry is still to be handed out again.
 	round  uint64
 	resend bool
+	// probes is the last probe ID the detectors of this machine sent, from its term in the high
+	// bits, so no detector, of this leader or an earlier one at the same address, shares one.
+	probes uint64
 	starts []SessionStart
 	timers []sessTimer
 	// seen is the time of the last input, leased whether the leader held its lease then,
@@ -155,7 +158,7 @@ type commit struct {
 // NewControl reads the control plane's state from st, the control-plane group's applied state, for
 // its leader in term.
 func NewControl(st *State, term uint64) (*Control, error) {
-	c := &Control{round: 1, resend: true, issuer: Issuer{Term: term}}
+	c := &Control{round: 1, resend: true, probes: term << 32, issuer: Issuer{Term: term}}
 	if err := c.load(st); err != nil {
 		return nil, err
 	}
