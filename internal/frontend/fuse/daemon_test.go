@@ -439,3 +439,43 @@ func TestAResumeDropsTheCacheOfEachOpenFileButOneWhoseGetattrIsInHand(t *testing
 		}
 	}
 }
+
+// An attribute reply waits for a request the kernel queued before it: the daemon reads the device
+// dry before it takes a meta answer, so a GETATTR the kernel sent before the first one's answer
+// lands makes the daemon fetch the first one's attributes again, rather than write attributes
+// fetched before it that the kernel would keep, dropping the later fresh ones (attr_version).
+func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
+	k := newFakeKernel(t)
+	for _, unique := range []uint64{2, 4} {
+		k.req = fuseproto.AppendRequest(k.req[:0], &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: unique, NodeID: meta.RootInode})
+		if _, err := unix.Write(k.fd, k.req); err != nil {
+			t.Fatal(err)
+		}
+		if unique == 4 {
+			break
+		}
+		acts, err := k.d.Serve(&k.ctx, nil)
+		if err != nil || len(acts) != 1 || acts[0].Kind != core.ActNetSend {
+			t.Fatalf("GETATTR asked for %+v, %v", acts, err)
+		}
+		k.a = acts[0]
+	}
+	_, _, token, _ := meta.Peek(&k.a.Msg)
+	if err := meta.DecodeRead(k.ctx.Pool, &k.a.Msg, &k.rd); err != nil {
+		t.Fatal(err)
+	}
+	k.kv[0] = meta.KV{Key: k.rd.Start, Value: k.root}
+	k.ans = meta.ReadAnswer{Token: token, KVs: k.kv[:]}
+	k.ev = core.Event{Kind: core.EvNetRecv, Peer: k.a.Peer}
+	if err := meta.EncodeReadAnswer(k.ctx.Pool, 2, &k.ans, &k.ev.Msg); err != nil {
+		t.Fatal(err)
+	}
+	acts := k.d.OnEvent(&k.ctx, &k.ev, nil)
+	if n, _, err := unix.Recvfrom(k.fd, k.buf, unix.MSG_DONTWAIT); err == nil {
+		h, _, _ := fuseproto.DecodeReply(k.buf[:n])
+		t.Fatalf("the daemon wrote %+v with a later GETATTR queued", h)
+	}
+	if sends := slices.DeleteFunc(acts, func(a core.Action) bool { return a.Kind != core.ActNetSend }); len(sends) != 2 {
+		t.Fatalf("the two GETATTRs asked for %+v", sends)
+	}
+}
