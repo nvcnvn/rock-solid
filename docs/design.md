@@ -1379,10 +1379,12 @@ The collector reads every node it can reach, at once, and builds one view: the c
 - **Act:** nothing in the cluster will resolve it, or it outlived its deadline.
 - **Never:** a fact the protocol forbids, found by the [auditor](#the-auditor). It links to a [support bundle](#flight-recorder-and-support-bundle).
 
+The age comes from the reports where they date the disagreement (a down mark's age, a halt's age, the uptime of a node that reports a down disk open) and otherwise from this collector's first sight of it, and each row says which. A one-shot `rock-solid facts --diff` that dates a row itself reads the cluster again after two heartbeats, the shortest deadline of the table, so a row that outlives it reads *act* and a *never* row is seen twice before it is printed; a lag's minute needs reads a minute apart, so a one-shot read leaves it settling. `-o json` lists every row with what disagrees, where, since when, its deadline, its meaning and the action, settling ones included, and its fields are listed in `rock-solid facts --help`.
+
 | Disagreement | Class | Deadline, from the design's own rules |
 | --- | --- | --- |
 | A node holds an older table or session-table version than the cluster map | Settling | Two heartbeats after the commit: a node heard within `node_down_after` gets every delta, and one reporting an older epoch the whole table ([The control-plane host](#metadata-layer-metastore)) |
-| A session the cluster map fenced whose daemon reports its own lease ended but has not learned of the fence | Settling | The daemon's next answered renewal; it issues no write meanwhile, since its lease has ended |
+| A session the cluster map fenced whose daemon reports its own lease ended but has not learned of the fence | Settling | The daemon's next answered renewal, two heartbeats on; it issues no write meanwhile, since its lease has ended |
 | A session the cluster map fenced whose daemon reports its own lease still running | Never | No session is fenced while its client's own lease runs ([Sessions and fencing](#sessions-and-fencing)); the [auditor](#the-auditor) checks it |
 | A member down in the cluster map, refill pending | Settling | `refill_after` from the down mark, `degraded_refill_after` in a PG below `min_live`, or the member's return |
 | A member listing chunks, recovery under way | Settling | None fixed; *act* once its pool raises `Stuck` |

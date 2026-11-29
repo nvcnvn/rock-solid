@@ -81,6 +81,7 @@ func newCluster(ctls int) *cluster {
 	for n := uint32(1); n <= 3; n++ {
 		f := &Facts{Schema: FactsV1, Node: Node{ID: n, Release: 7, Roles: []string{"storage"}, Hosts: hosts},
 			Disks: []Disk{{Disk: n, State: "open", Path: fmt.Sprintf("/dev/disk/by-id/nvme-%d", n)}}, Table: tb,
+			Map:      Map{Epoch: 7, Sessions: 4, ShardMap: 3, Format: 1, ReportsTo: 10},
 			Replicas: []Replica{{Group: 2, ID: uint64(n), Leader: 1}}}
 		for j := range uint32(6) {
 			if j%3+1 == n {

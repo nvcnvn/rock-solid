@@ -11,6 +11,8 @@ import (
 // Read is one node's answer to this collector, or that it got none: the error, and whether the
 // node's loop port and admin port accepted a connection.
 type Read struct {
+	// Body is the answer as the node gave it.
+	Body      []byte
 	Addr      string
 	Node      uint32
 	Facts     *Facts
@@ -244,12 +246,13 @@ func DecodeSaved(b []byte) (SavedNodes, error) {
 	return s, decode(b, &s, &s.Schema, NodesV1)
 }
 
-// Kube is what `kubectl get -o json` gave of nodes, pods and persistent volumes; nil Kube is
-// a cluster whose API did not answer.
+// Kube is what `kubectl get -o json` gave of nodes, pods, persistent volumes and volume
+// attachments; nil Kube is a cluster whose API did not answer.
 type Kube struct {
-	Nodes   []KubeNode
-	Pods    []KubePod
-	Volumes []KubeVolume
+	Nodes       []KubeNode
+	Pods        []KubePod
+	Volumes     []KubeVolume
+	Attachments []KubeAttachment
 }
 
 // KubeNode is a Kubernetes node: its name, its Ready condition's status and since when, its addresses.

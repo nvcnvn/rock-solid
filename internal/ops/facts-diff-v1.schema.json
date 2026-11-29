@@ -1,0 +1,195 @@
+{
+  "$id": "rock-solid.io/facts-diff/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "cluster": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "cluster_map": {
+      "properties": {
+        "applied": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "node": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "table_epoch": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "inspected": {
+      "items": {
+        "properties": {
+          "chunks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mark": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "pgs": {
+            "items": {
+              "properties": {
+                "decided": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "listed_chunks": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "map_interval": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "map_member": {
+                  "type": "boolean"
+                },
+                "pg": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pool": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "writes_since_decision": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "read_at": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "replicas": {
+            "items": {
+              "properties": {
+                "commit": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "group": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_index": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "leader_commit": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "term": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "vote": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "torn_records": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "rows": {
+      "items": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "class": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "deadline": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "kind": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "meaning": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "since_from": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "subject": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    }
+  },
+  "type": "object"
+}

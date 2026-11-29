@@ -71,6 +71,11 @@ func (c *collector) kube() *ops.Kube {
 	if err != nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if b, err := exec.CommandContext(ctx, c.kubectl, "get", "volumeattachments", "-o", "json").Output(); err == nil {
+		k.Attachments, _ = ops.DecodeAttachments(b)
+	}
 	return k
 }
 
@@ -89,7 +94,7 @@ func (c *collector) read(addr, loop string) ops.Read {
 		if err == nil {
 			var f ops.Facts
 			if f, err = ops.DecodeFacts(b); err == nil {
-				r.Facts, r.LoopPort, r.AdminPort = &f, true, true
+				r.Facts, r.Body, r.LoopPort, r.AdminPort = &f, b, true, true
 				return r
 			}
 		}
@@ -111,19 +116,24 @@ func (c *collector) read(addr, loop string) ops.Read {
 
 // collect reads the cluster once and computes its status.
 func (c *collector) collect() *ops.Status {
-	k := c.kube()
-	now := c.now()
-	in := ops.Input{Cluster: c.cluster, At: now, Reads: c.discover(k), Kube: k}
+	in := c.input()
 	st := ops.Assess(&in)
 	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
 		c.noLeader = time.Time{}
 		return st
 	}
 	if c.noLeader.IsZero() {
-		c.noLeader = now
+		c.noLeader = in.At
 	}
-	in.NoLeaderFor = now.Sub(c.noLeader)
+	in.NoLeaderFor = in.At.Sub(c.noLeader)
 	return ops.Assess(&in)
+}
+
+// input reads every node it finds from its seeds, and Kubernetes, once.
+func (c *collector) input() ops.Input {
+	k := c.kube()
+	reads := c.discover(k)
+	return ops.Input{Cluster: c.cluster, At: c.now(), Reads: reads, Kube: k}
 }
 
 // discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the
@@ -164,14 +174,18 @@ func (c *collector) discover(k *ops.Kube) []ops.Read {
 func (c *collector) collectOnce() *ops.Status {
 	st := c.collect()
 	if !c.noLeader.IsZero() {
-		if c.sleep == nil {
-			time.Sleep(ops.Failover)
-		} else {
-			c.sleep(ops.Failover)
-		}
+		c.wait(ops.Failover)
 		st = c.collect()
 	}
 	return st
+}
+
+func (c *collector) wait(d time.Duration) {
+	if c.sleep == nil {
+		time.Sleep(d)
+	} else {
+		c.sleep(d)
+	}
 }
 
 // runStatus is `rock-solid status [mounts] [flags]`: its exit code is the state, 64 for a command

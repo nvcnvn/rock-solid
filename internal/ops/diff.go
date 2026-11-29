@@ -1,0 +1,630 @@
+package ops
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// DiffV1 is the schema of `rock-solid facts --diff -o json`.
+const DiffV1 = "rock-solid.io/facts-diff/v1"
+
+// The classes of a disagreement: the protocol settles it by its deadline, nothing in the cluster
+// will, or the protocol forbids it.
+const (
+	Settling = "settling"
+	Act      = "act"
+	Never    = "never"
+)
+
+// heartbeat is how often a node reports to the control-plane leader and a client daemon renews
+// its session (chunkstore.RetryAfter, meta.ClientLease.Heartbeat).
+const heartbeat = time.Duration(chunkstore.RetryAfter) * time.Microsecond
+
+// ReadAgain is how long a one-shot read waits to read again when a row's age is this collector's
+// own: two heartbeats, the shortest deadline the design gives.
+const ReadAgain = 2 * heartbeat
+
+// lagStall is the collector's own rule for a replica catching up: act once its lag has not shrunk
+// for this long.
+const lagStall = time.Minute
+
+// Diff is `rock-solid facts --diff`: every disagreement between the node reports and the cluster
+// map, and the disks read with their daemon stopped set beside it.
+type Diff struct {
+	Schema    string      `json:"schema" name:"no"`
+	Cluster   string      `json:"cluster" name:"yes"`
+	At        string      `json:"at" name:"no"`
+	Map       MapSource   `json:"cluster_map"`
+	Rows      []Row       `json:"rows"`
+	Inspected []Inspected `json:"inspected"`
+}
+
+// Row is one disagreement: what disagrees and where, its class, since when (from a fact, or this
+// collector's first sight of it), its deadline, what it means and what to do.
+type Row struct {
+	Kind      string `json:"kind" name:"no"`
+	Class     string `json:"class" name:"no"`
+	Node      uint32 `json:"node"`
+	Subject   string `json:"subject" name:"yes"`
+	Text      string `json:"text" name:"yes"`
+	Since     string `json:"since" name:"no"`
+	SinceFrom string `json:"since_from" name:"no"`
+	Deadline  string `json:"deadline" name:"no"`
+	Meaning   string `json:"meaning" name:"yes"`
+	Action    string `json:"action" name:"yes"`
+}
+
+// Inspected is a disk read with its daemon stopped, set beside the cluster map as its node's
+// report: the disk the record holds under its log ID (0 for none), its node and mark, and what it
+// holds of each PG and replica against the map and the reads.
+type Inspected struct {
+	ReadAt   string             `json:"read_at" name:"no"`
+	Path     string             `json:"path" name:"yes"`
+	Disk     uint32             `json:"disk"`
+	Node     uint32             `json:"node"`
+	Mark     string             `json:"mark" name:"no"`
+	Torn     uint32             `json:"torn_records"`
+	Chunks   uint32             `json:"chunks"`
+	PGs      []InspectedPG      `json:"pgs"`
+	Replicas []InspectedReplica `json:"replicas"`
+}
+
+// InspectedPG is a PG of an inspected disk: the newest interval it persisted a decision for and the
+// writes logged since, its listed chunks, and the map's interval and whether the map has a member on
+// the disk.
+type InspectedPG struct {
+	Pool          uint32 `json:"pool"`
+	PG            uint32 `json:"pg"`
+	Decided       uint32 `json:"decided"`
+	SinceDecision uint32 `json:"writes_since_decision"`
+	Listed        uint32 `json:"listed_chunks"`
+	Interval      uint32 `json:"map_interval"`
+	Member        bool   `json:"map_member"`
+}
+
+// InspectedReplica is a replica of an inspected disk beside its group's leader's commit as read, 0
+// for a leader not read.
+type InspectedReplica struct {
+	Group        uint64 `json:"group"`
+	ID           uint64 `json:"id"`
+	Term         uint64 `json:"term"`
+	Vote         uint64 `json:"vote"`
+	Commit       uint64 `json:"commit"`
+	Last         uint64 `json:"last_index"`
+	LeaderCommit uint64 `json:"leader_commit"`
+}
+
+// Seen is what a collector remembers between its reads: when it first saw each disagreement no
+// fact dates, and the lag of each replica catching up.
+type Seen struct{ rows []seen }
+
+type seen struct {
+	key string
+	at  time.Time
+	lag uint64
+}
+
+// row is a Row being built: its age from a fact, or -1 for this collector's first sight; its
+// deadline after since, 0 for none; the lag of a replica catching up.
+type row struct {
+	Row
+	age    time.Duration
+	settle time.Duration
+	lag    uint64
+}
+
+type differ struct {
+	v    *view
+	st   *Status
+	at   time.Time
+	was  []seen
+	now  []seen
+	rows []Row
+}
+
+// Diff compares in's reads with its cluster map, setting the disks of added beside it.
+func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
+	d := &differ{v: newView(in), st: Assess(in), at: in.At, was: s.rows}
+	d.tables()
+	d.sessions()
+	d.downMembers()
+	d.recovery()
+	d.lags()
+	d.openDisks()
+	d.softState()
+	d.halted()
+	d.attached()
+	s.rows = d.now
+	order := map[string]int{Never: 0, Act: 1, Settling: 2}
+	slices.SortStableFunc(d.rows, func(a, b Row) int { return cmp.Compare(order[a.Class], order[b.Class]) })
+	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: d.rows}
+	for i := range added {
+		out.Inspected = append(out.Inspected, d.inspected(&added[i]))
+	}
+	return out
+}
+
+func (d *differ) add(r row) {
+	key := r.Kind + "/" + strconv.Itoa(int(r.Node)) + "/" + r.Subject
+	since := d.at.Add(-r.age)
+	r.SinceFrom = "facts"
+	if r.age < 0 {
+		since, r.SinceFrom = d.at, "collector"
+		if i := slices.IndexFunc(d.was, func(x seen) bool { return x.key == key }); i >= 0 && r.lag >= d.was[i].lag {
+			since = d.was[i].at
+		}
+		d.now = append(d.now, seen{key, since, r.lag})
+	}
+	r.Since = Stamp(since)
+	if r.settle > 0 {
+		r.Deadline = Stamp(since.Add(r.settle))
+	}
+	if r.Class == Settling {
+		if r.settle > 0 && !d.at.Before(since.Add(r.settle)) {
+			r.Class = Act
+		} else {
+			r.Action = "none: the protocol settles it"
+			if r.Deadline != "" {
+				r.Action += " by " + r.Deadline
+			}
+		}
+	}
+	d.rows = append(d.rows, r.Row)
+}
+
+func us(t core.Tick) time.Duration { return time.Duration(t) * time.Microsecond }
+
+func explainNode(n uint32) string { return "rock-solid explain node " + NodeName(n) }
+
+// leaderName is the control-plane leader as read, "the control-plane leader" without one.
+func (d *differ) leaderName() string {
+	if d.v.src.From == "leader" {
+		return "the control-plane leader " + NodeName(d.v.src.Node)
+	}
+	return "the control-plane leader"
+}
+
+func (d *differ) tables() {
+	k := d.v.ctl
+	if k == nil {
+		return
+	}
+	for _, f := range d.v.read {
+		if f.Ctl != nil {
+			continue
+		}
+		n := NodeName(f.Node.ID)
+		if f.Map.Epoch < k.Table.Epoch {
+			d.add(row{Row: Row{Kind: "old-table", Class: Settling, Node: f.Node.ID, Subject: n,
+				Text:    fmt.Sprintf("%s holds table %d; the cluster map is at table %d", n, f.Map.Epoch, k.Table.Epoch),
+				Meaning: "it places I/O by the older table until the leader's next delta reaches it, and members it hosts serve the older interval",
+				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat})
+		}
+		if f.Map.Sessions < k.Sessions.Version {
+			d.add(row{Row: Row{Kind: "old-session-table", Class: Settling, Node: f.Node.ID, Subject: n,
+				Text:    fmt.Sprintf("%s holds session table %d; the cluster map is at %d", n, f.Map.Sessions, k.Sessions.Version),
+				Meaning: "the newer table's fences are not acknowledged until every node holds it",
+				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat})
+		}
+	}
+}
+
+// mountsOf names the mounts of node's session as status names them.
+func (d *differ) mountsOf(node uint32) string {
+	var ms []string
+	for _, m := range d.st.Mounts {
+		if m.Node == node && m.Volume != 0 {
+			ms = append(ms, mountName(m))
+		}
+	}
+	if len(ms) == 0 {
+		return "its mounts are"
+	}
+	return strings.Join(ms, ", ") + map[bool]string{true: " is", false: " are"}[len(ms) == 1]
+}
+
+func (d *differ) sessions() {
+	for _, f := range d.v.read {
+		id := f.Session.ID
+		if !d.v.fenced(id) {
+			continue
+		}
+		n := NodeName(f.Node.ID)
+		subject := fmt.Sprintf("session %d", id)
+		if f.Session.LeaseLeftUs == 0 {
+			d.add(row{Row: Row{Kind: "fenced-session", Class: Settling, Node: f.Node.ID, Subject: subject,
+				Text: fmt.Sprintf("the cluster map fenced session %d of %s; its daemon reports its own lease ended and has not learned of the fence", id, n),
+				Meaning: fmt.Sprintf("%s cut off: the daemon issues nothing under the session since its lease ended, and once it learns of the fence every call on a handle opened before it fails with EIO, so applications must reopen their files and retry what failed",
+					d.mountsOf(f.Node.ID)),
+				Action: fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat})
+			continue
+		}
+		d.add(row{Row: Row{Kind: "fenced-session-lease-running", Class: Never, Node: f.Node.ID, Subject: subject,
+			Text: fmt.Sprintf("the cluster map fenced session %d of %s; its daemon reports its own lease running for %s more", id, n, us(f.Session.LeaseLeftUs).Round(time.Millisecond)),
+			Meaning: fmt.Sprintf("no session is fenced while its client's own lease runs (Sessions and fencing), so this is a fact the protocol forbids; %s cut off, and storage nodes holding the fence refuse the session",
+				d.mountsOf(f.Node.ID)),
+			Action: "collect a support bundle before changing anything: rock-solid support-bundle --since " + d.at.Add(-time.Hour).UTC().Format(time.RFC3339)}, age: -1})
+	}
+}
+
+// pgList names PGs as status does, the first few by number.
+func pgList(names []string) string {
+	if len(names) == 1 {
+		return "PG " + names[0]
+	}
+	s := fmt.Sprintf("%d PGs (%s", len(names), strings.Join(names[:min(len(names), 5)], ", "))
+	if len(names) > 5 {
+		s += fmt.Sprintf(" and %d more", len(names)-5)
+	}
+	return s + ")"
+}
+
+func (d *differ) downMembers() {
+	for _, k := range d.st.Disks {
+		if k.Mark != "down" {
+			continue
+		}
+		var pgs []string
+		settle := us(chunkstore.RefillAfter)
+		for _, p := range d.st.PGs {
+			if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == k.Disk && !m.Leaving }) {
+				pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
+				if p.Up < p.MinLive {
+					settle = us(chunkstore.DegradedRefillAfter)
+				}
+			}
+		}
+		if len(pgs) == 0 {
+			continue
+		}
+		disk := fmt.Sprintf("disk %d", k.Disk)
+		d.add(row{Row: Row{Kind: "member-down", Class: Settling, Node: k.Node, Subject: disk,
+			Text:    fmt.Sprintf("%s (%s) is down in the cluster map; %s keep a member on it awaiting refill", disk, NodeName(k.Node), pgList(pgs)),
+			Meaning: "its PGs run a copy short until the disk returns or refill places a new member, refill_after from the down mark (degraded_refill_after in a PG below min_live)",
+			Action:  "refill is overdue, so no disk could take the members: add a disk or check the pool's failure domains: rock-solid explain " + disk},
+			age: us(k.DownAgeUs), settle: settle})
+	}
+}
+
+func (d *differ) recovery() {
+	pools := map[uint32][]uint32{}
+	if d.v.leader != nil {
+		for _, p := range d.v.leader.Pools {
+			pools[p.Pool] = p.Stuck
+		}
+	}
+	type pool struct {
+		pool         uint32
+		listing, stk []string
+	}
+	var ps []pool
+	for _, p := range d.st.PGs {
+		lacking := p.Known && slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Short })
+		stuck := slices.Contains(pools[p.Pool], p.PG)
+		if !lacking && !stuck {
+			continue
+		}
+		i := slices.IndexFunc(ps, func(x pool) bool { return x.pool == p.Pool })
+		if i < 0 {
+			ps, i = append(ps, pool{pool: p.Pool}), len(ps)
+		}
+		name := fmt.Sprintf("%d.%d", p.Pool, p.PG)
+		if stuck {
+			ps[i].stk = append(ps[i].stk, name)
+		} else {
+			ps[i].listing = append(ps[i].listing, name)
+		}
+	}
+	for _, p := range ps {
+		subject := fmt.Sprintf("pool %d", p.pool)
+		if len(p.listing) > 0 {
+			d.add(row{Row: Row{Kind: "recovering", Class: Settling, Subject: subject,
+				Text:    fmt.Sprintf("%s list chunks their members lack; recovery is under way", pgList(p.listing)),
+				Meaning: "they run a clean copy short of what the cluster map places until recovery copies the chunks; there is no fixed deadline, and the pool raises Stuck if a copy stops"}, age: -1})
+		}
+		if len(p.stk) > 0 {
+			d.add(row{Row: Row{Kind: "stuck", Class: Act, Subject: subject,
+				Text:    fmt.Sprintf("%s need copying and copied nothing for stuck_after: the pool raises Stuck", pgList(p.stk)),
+				Meaning: "they stay a clean copy short until something changes: a member at its log reserve, a source down, or a disk the pool cannot place on",
+				Action:  "rock-solid explain pg " + p.stk[0]}, age: -1})
+		}
+	}
+}
+
+// groupName is how the screens name group g.
+func (d *differ) groupName(g uint64) string {
+	if g == d.st.Groups[0].Group {
+		return "the control-plane group"
+	}
+	return fmt.Sprintf("metadata group %d", g)
+}
+
+func (d *differ) groupArg(g uint64) string {
+	if g == d.st.Groups[0].Group {
+		return "control-plane"
+	}
+	return strconv.FormatUint(g, 10)
+}
+
+// replicaNode is the node of group g's replica id in the shard map, 0 for one it lacks.
+func (d *differ) replicaNode(g, id uint64) uint32 {
+	if d.v.ctl != nil {
+		for _, x := range d.v.ctl.Groups {
+			if i := slices.IndexFunc(x.Voters, func(v Voter) bool { return v.ID == id }); x.Group == g && i >= 0 {
+				return x.Voters[i].Node
+			}
+		}
+	}
+	for _, f := range d.v.read {
+		if slices.ContainsFunc(f.Replicas, func(r Replica) bool { return r.Group == g && r.ID == id }) {
+			return f.Node.ID
+		}
+	}
+	return 0
+}
+
+func (d *differ) lags() {
+	for _, f := range d.v.read {
+		for _, r := range f.Replicas {
+			if r.Leader != r.ID {
+				continue
+			}
+			for _, fl := range r.Followers {
+				lag := r.Commit - min(fl.Match, r.Commit)
+				if lag == 0 {
+					continue
+				}
+				group := d.groupName(r.Group)
+				d.add(row{Row: Row{Kind: "catching-up", Class: Settling, Node: d.replicaNode(r.Group, fl.ID), Subject: fmt.Sprintf("replica %d of %s", fl.ID, group),
+					Text:    fmt.Sprintf("replica %d of %s is catching up, %d updates behind its leader on %s", fl.ID, group, lag, NodeName(f.Node.ID)),
+					Meaning: "its group has one replica fewer up to date, so it tolerates one failure fewer before its updates stop",
+					Action:  "its lag has not shrunk for a minute: rock-solid explain group " + d.groupArg(r.Group)}, age: -1, settle: lagStall, lag: lag})
+			}
+		}
+	}
+}
+
+func (d *differ) openDisks() {
+	for _, f := range d.v.read {
+		for _, k := range f.Disks {
+			i := slices.IndexFunc(d.st.Disks, func(s DiskStatus) bool { return s.Disk == k.Disk })
+			if k.State != "open" || i < 0 || d.st.Disks[i].Mark != "down" {
+				continue
+			}
+			s, n := d.st.Disks[i], NodeName(f.Node.ID)
+			settle, why := us(chunkstore.NodeDownAfter), "its next heartbeat to the leader marks it up, within node_down_after"
+			if s.Flaps >= chunkstore.FlapCount {
+				settle, why = us(chunkstore.FlapWindow), "flap damping holds it down until it has stayed normal for flap_window"
+			}
+			d.add(row{Row: Row{Kind: "down-disk-open", Class: Settling, Node: f.Node.ID, Subject: fmt.Sprintf("disk %d", k.Disk),
+				Text:    fmt.Sprintf("disk %d is down in the cluster map; %s reports it open", k.Disk, n),
+				Meaning: why + "; past that, " + n + " reaches this collector but not the leader",
+				Action:  fmt.Sprintf("check the network between %s and %s: %s", n, d.leaderName(), explainNode(f.Node.ID))},
+				age: min(us(s.DownAgeUs), us(f.Node.UptimeUs)), settle: settle})
+		}
+	}
+}
+
+func (d *differ) softState() {
+	l := d.v.leader
+	if l == nil {
+		return
+	}
+	var missing []string
+	for _, k := range d.v.ctl.Disks {
+		if k.Up && !k.Gone && !slices.ContainsFunc(l.Disks, func(x LeaderDisk) bool { return x.Disk == k.Disk }) {
+			missing = append(missing, fmt.Sprintf("disk %d (%s)", k.Disk, NodeName(k.Node)))
+		}
+	}
+	var pools []string
+	for _, p := range l.Pools {
+		if !p.Ready {
+			pools = append(pools, strconv.FormatUint(uint64(p.Pool), 10))
+		}
+	}
+	if len(missing) == 0 && len(pools) == 0 {
+		return
+	}
+	var what []string
+	if len(missing) > 0 {
+		what = append(what, "no heartbeat of "+strings.Join(missing, ", "))
+	}
+	if len(pools) > 0 {
+		what = append(what, "no capacity figures for pool "+strings.Join(pools, ", "))
+	}
+	d.add(row{Row: Row{Kind: "leader-soft-state", Class: Settling, Node: d.v.src.Node, Subject: "the leader's soft state",
+		Text:    fmt.Sprintf("%s holds %s", d.leaderName(), strings.Join(what, " and ")),
+		Meaning: "a leader learns sizes, fills and failed devices from each node's reports after a failover; until then such a disk takes no new PG, the pool's Full and NearFull are not computed, and `rock-solid disk failed` answers short",
+		Action:  "check that those disks' nodes reach the leader: rock-solid status"}, age: -1, settle: 2 * heartbeat})
+}
+
+func (d *differ) halted() {
+	for _, f := range d.v.read {
+		for _, r := range f.Replicas {
+			if r.HaltIndex == 0 {
+				continue
+			}
+			group, n := d.groupName(r.Group), NodeName(f.Node.ID)
+			d.add(row{Row: Row{Kind: "halted", Class: Act, Node: f.Node.ID, Subject: fmt.Sprintf("replica %d of %s", r.ID, group),
+				Text:    fmt.Sprintf("replica %d of %s on %s halted at entry %d, which its release cannot decode", r.ID, group, n, r.HaltIndex),
+				Meaning: "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, but the release mix that halted it remains",
+				Action:  fmt.Sprintf("upgrade %s to the release of its group's other voters: rock-solid explain group %s", n, d.groupArg(r.Group))},
+				age: us(r.HaltAgeUs), settle: us(chunkstore.RefillAfter)})
+		}
+	}
+}
+
+func (d *differ) attached() {
+	k, ctl := d.v.in.Kube, d.v.ctl
+	if k == nil || ctl == nil {
+		return
+	}
+	for _, a := range k.Attachments {
+		i := slices.IndexFunc(d.st.Nodes, func(n NodeStatus) bool { return n.Name != "" && n.Name == a.Node })
+		if !a.Attached || i < 0 {
+			continue
+		}
+		node := d.st.Nodes[i].Node
+		ss := slices.DeleteFunc(slices.Clone(ctl.Sessions.Sessions), func(e SessionEntry) bool { return e.Node != node })
+		if !slices.ContainsFunc(ss, func(e SessionEntry) bool { return e.Fenced != 0 }) || slices.ContainsFunc(ss, func(e SessionEntry) bool { return e.Fenced == 0 }) {
+			continue
+		}
+		vol := a.Volume
+		if j := slices.IndexFunc(k.Volumes, func(v KubeVolume) bool { return v.Name == a.Volume }); j >= 0 && k.Volumes[j].Claim != "" {
+			vol = k.Volumes[j].Claim
+		}
+		n := NodeName(node)
+		d.add(row{Row: Row{Kind: "attached-to-fenced", Class: Act, Node: node, Subject: "volume " + vol,
+			Text:    fmt.Sprintf("Kubernetes attaches volume %s to %s (%s), whose session the cluster map fenced", vol, a.Node, n),
+			Meaning: fmt.Sprintf("its mount on %s is cut off, and Kubernetes keeps its pod off other nodes until %s returns or is marked out of service", n, n),
+			Action:  fmt.Sprintf("if %s will not return soon: rock-solid node out-of-service %s", n, n)}, age: -1})
+	}
+}
+
+func (d *differ) inspected(in *Inspect) Inspected {
+	out := Inspected{ReadAt: in.Wall, Path: in.Disk.Path, Torn: in.Torn, Chunks: in.Chunks}
+	if t, err := time.Parse(time.RFC3339Nano, in.Wall); err == nil {
+		out.ReadAt = Stamp(t)
+	}
+	if k := d.v.ctl; k != nil {
+		if i := slices.IndexFunc(k.Disks, func(x RecordedDisk) bool { return x.Log == in.Disk.Log }); i >= 0 {
+			out.Disk, out.Node = k.Disks[i].Disk, k.Disks[i].Node
+			out.Mark = map[bool]string{true: "up", false: "down"}[k.Disks[i].Up]
+			if k.Disks[i].Gone {
+				out.Mark = "gone"
+			}
+		}
+	}
+	for _, m := range in.Members {
+		p := InspectedPG{Pool: m.Pool, PG: m.PG, Decided: m.Decided, SinceDecision: m.SinceDecision}
+		for _, l := range in.Listed {
+			if l.Pool == m.Pool && l.PG == m.PG {
+				p.Listed++
+			}
+		}
+		for _, t := range d.v.table.Pools {
+			if t.Pool == m.Pool && int(m.PG) < len(t.PGs) {
+				e := t.PGs[m.PG]
+				p.Interval, p.Member = e.Interval, out.Disk != 0 && slices.ContainsFunc(e.Members, func(x TableMember) bool { return x.Disk == out.Disk })
+			}
+		}
+		out.PGs = append(out.PGs, p)
+	}
+	for _, r := range in.Replicas {
+		x := InspectedReplica{Group: r.Group, ID: r.ID, Term: r.Term, Vote: r.Vote, Commit: r.Commit, Last: r.Last}
+		for _, f := range d.v.read {
+			for _, y := range f.Replicas {
+				if y.Group == r.Group && y.Leader == y.ID {
+					x.LeaderCommit = y.Commit
+				}
+			}
+		}
+		out.Replicas = append(out.Replicas, x)
+	}
+	return out
+}
+
+// Text is the diff as `rock-solid facts --diff` prints it: every row past settling, a count of
+// those still settling, and each inspected disk.
+func (df *Diff) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s · %s · cluster map: %s\n", df.Cluster, df.At, df.Map.text())
+	settling := 0
+	for _, r := range df.Rows {
+		if r.Class == Settling {
+			settling++
+			continue
+		}
+		fmt.Fprintf(&b, "%-8s %s\n", strings.ToUpper(r.Class), r.Text)
+		fmt.Fprintf(&b, "         since %s (%s)", r.Since, map[string]string{"facts": "from the reports", "collector": "first seen by this collector"}[r.SinceFrom])
+		if r.Deadline != "" {
+			fmt.Fprintf(&b, ", deadline %s", r.Deadline)
+		}
+		fmt.Fprintf(&b, "\n         %s\n         → %s\n", r.Meaning, r.Action)
+	}
+	switch {
+	case settling > 0:
+		fmt.Fprintf(&b, "%s settling, hidden until their deadlines pass (-o json lists them)\n", count(settling, "disagreement"))
+	case len(df.Rows) == 0:
+		b.WriteString("no disagreement: every node report agrees with the cluster map\n")
+	}
+	for _, in := range df.Inspected {
+		disk := "a disk the disk record lacks"
+		if in.Disk != 0 {
+			disk = fmt.Sprintf("disk %d (%s, %s in the cluster map)", in.Disk, NodeName(in.Node), in.Mark)
+		}
+		fmt.Fprintf(&b, "inspected %s at %s, %s, read from its disk at %s: %d torn records, %d chunks\n", in.Path, disk, "its daemon stopped", in.ReadAt, in.Torn, in.Chunks)
+		for _, p := range in.PGs {
+			m := "no member on this disk"
+			if p.Member {
+				m = "a member on this disk"
+			}
+			fmt.Fprintf(&b, "  PG %d.%d  decided interval %d, %d writes since; %d listed chunks; the cluster map: interval %d, %s\n",
+				p.Pool, p.PG, p.Decided, p.SinceDecision, p.Listed, p.Interval, m)
+		}
+		for _, r := range in.Replicas {
+			lead := "its leader not read"
+			if r.LeaderCommit != 0 {
+				lead = fmt.Sprintf("its leader's commit %d", r.LeaderCommit)
+			}
+			fmt.Fprintf(&b, "  replica %d of group %d  term %d, vote %d, commit %d, last index %d; %s\n", r.ID, r.Group, r.Term, r.Vote, r.Commit, r.Last, lead)
+		}
+	}
+	return b.String()
+}
+
+// Shown reports whether the diff holds a row past settling.
+func (df *Diff) Shown() bool {
+	return slices.ContainsFunc(df.Rows, func(r Row) bool { return r.Class != Settling })
+}
+
+// Unsettled reports whether a row this collector dates itself still settles or never should be,
+// which a one-shot read reads again after ReadAgain to age or confirm.
+func (df *Diff) Unsettled() bool {
+	return slices.ContainsFunc(df.Rows, func(r Row) bool { return r.SinceFrom == "collector" && r.Class != Act })
+}
+
+// DecodeInspect decodes what `rock-solid inspect` printed.
+func DecodeInspect(b []byte) (Inspect, error) {
+	var in Inspect
+	return in, decode(b, &in, &in.Schema, InspectV1)
+}
+
+// KubeAttachment is a VolumeAttachment: the Kubernetes node, the persistent volume and whether it is attached.
+type KubeAttachment struct {
+	Node, Volume string
+	Attached     bool
+}
+
+// DecodeAttachments decodes the list `kubectl get volumeattachments -o json` printed.
+func DecodeAttachments(b []byte) ([]KubeAttachment, error) {
+	var l struct {
+		Items []struct {
+			Spec struct {
+				NodeName string `json:"nodeName"`
+				Source   struct {
+					PV string `json:"persistentVolumeName"`
+				} `json:"source"`
+			} `json:"spec"`
+			Status struct {
+				Attached bool `json:"attached"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(b, &l); err != nil {
+		return nil, fmt.Errorf("ops: kubectl: %w", err)
+	}
+	var out []KubeAttachment
+	for _, it := range l.Items {
+		out = append(out, KubeAttachment{Node: it.Spec.NodeName, Volume: it.Spec.Source.PV, Attached: it.Status.Attached})
+	}
+	return out, nil
+}

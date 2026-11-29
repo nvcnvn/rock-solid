@@ -1,0 +1,317 @@
+package ops
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// diff reads the cluster as status does and diffs it at at, remembering in s.
+func (c *cluster) diff(s *Seen, at time.Time, added ...Inspect) *Diff {
+	d := c.discover(admin(1), admin(2), admin(3), admin(10))
+	return s.Diff(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Kube: c.kube}, added)
+}
+
+func rowOf(df *Diff, kind string) *Row {
+	for i := range df.Rows {
+		if df.Rows[i].Kind == kind {
+			return &df.Rows[i]
+		}
+	}
+	return nil
+}
+
+// fence has the cluster map fence node 1's session, its daemon reporting leftUs of its own lease.
+func (c *cluster) fence(leftUs int64) {
+	c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4
+	c.node(1).Session.LeaseLeftUs = core.Tick(leftUs)
+}
+
+type disagreement struct {
+	kind, class string
+	make        func(c *cluster)
+}
+
+// disagreements is a scenario per row of design.md's disagreement table, by the kind it raises
+// and the class it gets on first sight.
+var disagreements = []disagreement{
+	{"old-table", Settling, func(c *cluster) { c.node(2).Map.Epoch = 6 }},
+	{"old-session-table", Settling, func(c *cluster) { c.node(2).Map.Sessions = 3 }},
+	{"fenced-session", Settling, func(c *cluster) { c.fence(0) }},
+	{"fenced-session-lease-running", Never, func(c *cluster) { c.fence(3_000_000) }},
+	{"member-down", Settling, func(c *cluster) { c.down(3, 120_000_000) }},
+	{"recovering", Settling, func(c *cluster) { c.short(1, 2) }},
+	{"stuck", Act, func(c *cluster) { c.short(1, 2); c.node(10).Leader.Pools[0].Stuck = []uint32{1} }},
+	{"catching-up", Settling, func(c *cluster) { c.node(10).Replicas[0].Commit = 130 }},
+	{"down-disk-open", Settling, func(c *cluster) {
+		c.down(2, 2_000_000)
+		c.unread = nil
+		c.node(2).Node.UptimeUs = 3_600_000_000
+	}},
+	{"leader-soft-state", Settling, func(c *cluster) {
+		l := c.node(10).Leader
+		l.Disks, l.Pools[0].Ready = l.Disks[:2], false
+	}},
+	{"halted", Act, func(c *cluster) { c.node(2).Replicas[0].HaltIndex, c.node(2).Replicas[0].HaltAgeUs = 50, 30_000_000 }},
+	{"attached-to-fenced", Act, func(c *cluster) {
+		c.fence(0)
+		c.kube = degraded().kube
+		c.kube.Attachments = []KubeAttachment{{Node: "worker-1", Volume: "pvc-3", Attached: true}}
+	}},
+}
+
+func TestDisagreementClasses(t *testing.T) {
+	if df := newCluster(3).diff(&Seen{}, at); len(df.Rows) != 0 {
+		t.Fatalf("a healthy cluster disagrees: %+v", df.Rows)
+	}
+	for _, x := range disagreements {
+		c := newCluster(3)
+		x.make(c)
+		df := c.diff(&Seen{}, at)
+		r := rowOf(df, x.kind)
+		if r == nil {
+			t.Errorf("%s: no row in %+v", x.kind, df.Rows)
+			continue
+		}
+		if r.Class != x.class || r.Text == "" || r.Meaning == "" || r.Action == "" || r.Since == "" || r.Subject == "" {
+			t.Errorf("%s: %+v, want class %s with every field filled", x.kind, *r, x.class)
+		}
+	}
+}
+
+func TestSettlingDeadlines(t *testing.T) {
+	stamp := func(d time.Duration) string { return Stamp(at.Add(d)) }
+	for _, x := range []struct {
+		kind, deadline string
+		make           func(c *cluster)
+	}{
+		{"old-table", stamp(2 * time.Second), nil},
+		{"old-session-table", stamp(2 * time.Second), nil},
+		{"fenced-session", stamp(2 * time.Second), nil},
+		{"member-down", stamp(-2*time.Minute + 10*time.Minute), nil},
+		{"member-down", stamp(-2*time.Minute + time.Minute), func(c *cluster) { c.down(3, 120_000_000); c.down(2, 120_000_000) }},
+		{"recovering", "", nil},
+		{"catching-up", stamp(time.Minute), nil},
+		{"down-disk-open", stamp(-2*time.Second + 5*time.Second), nil},
+		{"down-disk-open", stamp(-1*time.Second + 5*time.Second), func(c *cluster) {
+			c.down(2, 2_000_000)
+			c.unread = nil
+			c.node(2).Node.UptimeUs = 1_000_000
+		}},
+		{"down-disk-open", stamp(-2*time.Second + 10*time.Minute), func(c *cluster) {
+			c.down(2, 2_000_000)
+			c.unread = nil
+			c.node(2).Node.UptimeUs = 3_600_000_000
+			c.node(10).Leader.Disks[1].Flaps = 5
+		}},
+		{"leader-soft-state", stamp(2 * time.Second), nil},
+		{"halted", stamp(-30*time.Second + 10*time.Minute), nil},
+	} {
+		c := newCluster(3)
+		if x.make != nil {
+			x.make(c)
+		} else {
+			i := slices.IndexFunc(disagreements, func(d disagreement) bool { return d.kind == x.kind })
+			disagreements[i].make(c)
+		}
+		r := rowOf(c.diff(&Seen{}, at), x.kind)
+		if r == nil || r.Deadline != x.deadline {
+			t.Errorf("%s: deadline of %+v, want %q", x.kind, r, x.deadline)
+		}
+	}
+}
+
+func TestSettlingBecomesAct(t *testing.T) {
+	c := newCluster(3)
+	c.node(2).Map.Epoch = 6
+	c.node(10).Replicas[0].Commit = 130
+	var s Seen
+	if r := rowOf(c.diff(&s, at), "old-table"); r.Class != Settling {
+		t.Fatalf("an older table on first sight: %+v", *r)
+	}
+	df := c.diff(&s, at.Add(3*time.Second))
+	if r := rowOf(df, "old-table"); r.Class != Act || r.Since != Stamp(at) || !strings.Contains(df.Text(), r.Text) {
+		t.Fatalf("an older table past two heartbeats: %+v", *r)
+	}
+	if r := rowOf(df, "catching-up"); r.Class != Settling || strings.Contains(df.Text(), r.Text) {
+		t.Fatalf("a lag younger than a minute is shown: %+v", *r)
+	}
+	if r := rowOf(c.diff(&s, at.Add(61*time.Second)), "catching-up"); r.Class != Act {
+		t.Fatalf("a lag that has not shrunk for a minute: %+v", *r)
+	}
+	for i := range c.node(10).Replicas[0].Followers {
+		c.node(10).Replicas[0].Followers[i].Match = 125
+	}
+	if r := rowOf(c.diff(&s, at.Add(62*time.Second)), "catching-up"); r.Class != Settling || r.Since != Stamp(at.Add(62*time.Second)) {
+		t.Fatalf("a lag that shrank keeps its age: %+v", *r)
+	}
+	c.node(2).Map.Epoch = 7
+	if rowOf(c.diff(&s, at.Add(63*time.Second)), "old-table") != nil {
+		t.Fatal("a table that reached its node still disagrees")
+	}
+	c.node(2).Map.Epoch = 6
+	if r := rowOf(c.diff(&s, at.Add(64*time.Second)), "old-table"); r.Class != Settling {
+		t.Fatalf("a disagreement that went and came back keeps its first sight: %+v", *r)
+	}
+
+	d := newCluster(3)
+	d.down(3, 11*60_000_000)
+	if r := rowOf(d.diff(&Seen{}, at), "member-down"); r.Class != Act || r.SinceFrom != "facts" {
+		t.Fatalf("a member down past refill_after: %+v", *r)
+	}
+}
+
+func TestFencedSessionRows(t *testing.T) {
+	c := newCluster(3)
+	c.fence(0)
+	df := c.diff(&Seen{}, at)
+	if r := rowOf(df, "fenced-session"); r == nil || r.Class != Settling || rowOf(df, "fenced-session-lease-running") != nil || df.Shown() {
+		t.Fatalf("a fenced session whose daemon's lease ended: %+v", df.Rows)
+	}
+	if !df.Unsettled() {
+		t.Fatal("a one-shot read does not read again to age a fenced session")
+	}
+	c.fence(3_000_000)
+	df = c.diff(&Seen{}, at)
+	if r := rowOf(df, "fenced-session-lease-running"); r == nil || r.Class != Never || rowOf(df, "fenced-session") != nil || !strings.Contains(df.Text(), "NEVER") {
+		t.Fatalf("a fenced session whose daemon's lease runs: %+v", df.Rows)
+	}
+	if r := rowOf(c.diff(&Seen{}, at.Add(time.Hour)), "fenced-session-lease-running"); r.Class != Never {
+		t.Fatalf("a never row ages into %s", r.Class)
+	}
+}
+
+func TestCutOffMountWording(t *testing.T) {
+	for _, left := range []int64{0, 3_000_000} {
+		c := newCluster(3)
+		c.fence(left)
+		c.kube = degraded().kube
+		c.kube.Attachments = []KubeAttachment{{Node: "worker-1", Volume: "pvc-3", Attached: true}}
+		df := c.diff(&Seen{}, at.Add(time.Minute))
+		var texts []string
+		for _, r := range df.Rows {
+			if r.Node != 1 {
+				continue
+			}
+			texts = append(texts, r.Text+" "+r.Meaning+" "+r.Action)
+			if !strings.Contains(r.Meaning, "cut off") {
+				t.Errorf("%s: %q does not say the mount is cut off", r.Kind, r.Meaning)
+			}
+		}
+		texts = append(texts, df.Text())
+		if len(texts) < 3 {
+			t.Fatalf("lease left %d: rows %+v", left, df.Rows)
+		}
+		for _, s := range texts {
+			for _, w := range []string{"writer", "writing", "split", "both", "two "} {
+				if strings.Contains(strings.ToLower(s), w) {
+					t.Errorf("lease left %d: %q reads as a second writer (%q)", left, s, w)
+				}
+			}
+		}
+		if !slices.ContainsFunc(df.Rows, func(r Row) bool { return strings.Contains(r.Meaning, "web/web-0's mount of volume web/shared is cut off") }) {
+			t.Errorf("the cut-off mount is not named by its pod and claim: %+v", df.Rows)
+		}
+	}
+}
+
+func TestInspectedDiskBesideMap(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 120_000_000)
+	in := Inspect{Schema: InspectV1, Wall: "2026-11-28T14:00:00.5Z", Disk: InspectDisk{Path: "/dev/disk/by-id/nvme-3", Log: 103},
+		PGCount: 6, Members: []InspectMember{{Pool: 1, PG: 2, Decided: 2, SinceDecision: 4}}, Listed: []Listed{{Pool: 1, PG: 2}},
+		Replicas: []InspectReplica{{Group: 2, ID: 3, Term: 4, Commit: 90, Last: 95}}}
+	c.node(1).Replicas[0].Commit = 120
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, err = DecodeInspect(b); err != nil {
+		t.Fatal(err)
+	}
+	df := c.diff(&Seen{}, at, in)
+	got := df.Inspected[0]
+	want := Inspected{ReadAt: "2026-11-28 14:00:00 UTC", Path: "/dev/disk/by-id/nvme-3", Disk: 3, Node: 3, Mark: "down",
+		PGs:      []InspectedPG{{Pool: 1, PG: 2, Decided: 2, SinceDecision: 4, Listed: 1, Interval: 2, Member: true}},
+		Replicas: []InspectedReplica{{Group: 2, ID: 3, Term: 4, Commit: 90, Last: 95, LeaderCommit: 120}}}
+	if g, w := mustJSON(t, got), mustJSON(t, want); !bytes.Equal(g, w) {
+		t.Fatalf("inspected disk\n got %s\nwant %s", g, w)
+	}
+	if !strings.Contains(df.Text(), "disk 3 (node-3, down in the cluster map)") {
+		t.Fatalf("text:\n%s", df.Text())
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestDiffSchemaGolden(t *testing.T) {
+	got, err := document(DiffV1, Diff{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("facts-diff-v1.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g, w map[string]any
+	if err := errors.Join(json.Unmarshal(got, &g), json.Unmarshal(want, &w)); err != nil {
+		t.Fatal(err)
+	}
+	if p := lost(w, g, ""); p != "" {
+		t.Fatalf("facts-diff-v1.schema.json: the types no longer generate %s, which only a v2 may drop or change", p)
+	} else if !bytes.Equal(got, want) {
+		t.Fatalf("facts-diff-v1.schema.json lacks fields the types add; they generate:\n%s", got)
+	}
+	c := newCluster(3)
+	for _, x := range disagreements {
+		x.make(c)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(mustJSON(t, c.diff(&Seen{}, at, Inspect{Members: []InspectMember{{}}, Replicas: []InspectReplica{{}}})), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys(doc, "", nil) {
+		if !inSchema(w, k) {
+			t.Errorf("-o json holds %s, which its schema lacks", k)
+		}
+	}
+}
+
+func FuzzDecodeInspect(f *testing.F) {
+	f.Add([]byte(`{"schema":"rock-solid.io/inspect/v1","wall":"2026-11-28T14:00:00Z","disk":{"log":"103"},"members":[{"pool":1,"pg":2}]}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		in, err := DecodeInspect(b)
+		if err != nil {
+			return
+		}
+		roundTrip(t, mustJSON(t, in), DecodeInspect)
+		var s Seen
+		s.Diff(&Input{At: at}, []Inspect{in}).Text()
+	})
+}
+
+func FuzzDecodeAttachments(f *testing.F) {
+	f.Add([]byte(`{"items":[{"spec":{"nodeName":"worker-1","source":{"persistentVolumeName":"pvc-3"}},"status":{"attached":true}}]}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		as, err := DecodeAttachments(b)
+		if err != nil {
+			return
+		}
+		k := &Kube{Attachments: as}
+		var s Seen
+		s.Diff(&Input{At: at, Kube: k}, nil)
+	})
+}
