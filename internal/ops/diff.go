@@ -220,7 +220,7 @@ func (d *differ) noLeader() {
 	if d.v.src.From == "leader" || len(d.v.read) == 0 {
 		return
 	}
-	d.add(row{Row: Row{Kind: "no-leader", Class: Act, Node: d.v.src.Node, Subject: "the control plane",
+	d.add(row{Row: Row{Kind: "no-leader", Class: Act, Subject: "the control plane",
 		Text:    "no control-plane leader answers this collector; the cluster map is " + d.v.src.text(),
 		Meaning: "while no leader leads, the control plane commits nothing: no table delta, mark, refill, fence or session renewal, so the rows that wait on it have no deadline; a leader unreachable from here alone reads the same",
 		Action:  "rock-solid explain group control-plane"}, age: -1})
