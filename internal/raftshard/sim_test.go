@@ -65,6 +65,7 @@ type simCluster struct {
 	overlap    error
 	stale      error
 	removed    error
+	unended    error
 	// disk, if set, runs each replica on a disk log, which a restart replays.
 	disk *diskRun
 	// cutOff is the leader's node cut off from every other node until healAt, if healAt is set;
@@ -155,6 +156,7 @@ func newCluster(seed uint64, p plants, set sim.Settings, rep *replacement, disk 
 	c.inv.Register(invLeaseReadsCurrent, func() error { return c.stale })
 	c.inv.Register(invCaughtUp, func() error { return c.promoted })
 	c.inv.Register(invOnlyRemoved, func() error { return c.removed })
+	c.inv.Register(invTransferEnds, func() error { return c.unended })
 	nodes := simNodes
 	if rep != nil {
 		nodes++
@@ -413,6 +415,7 @@ const (
 	invLeaseReadsCurrent      = "a lease read sees every applied entry"
 	invNewLeader              = "a replica leads having applied the plan's configuration within newLeaderBound of the faults stopping"
 	invHaltedStill            = "a halted replica neither votes nor takes appends after it restarts"
+	invTransferEnds           = "a leader with no transfer pending leads no term a MsgTimeoutNow of its left in"
 	// newLeaderBound is 15 election timeouts, past the longest wait a run allows once its faults
 	// stop: a pause drawn before then holds a leader's node up to 5 s, its followers' grants to it
 	// lapse primary_lease and a heartbeat after its last renewal, they campaign raft_lapse_campaign
@@ -621,6 +624,9 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 	if r.leads {
 		c.leaders[st.Term] = r.id
 	}
+	if s := r.s; r.leads && s.round == 0 && !s.halted && !s.removed && s.transferred == st.Term && st.LeadTransferee == 0 && c.unended == nil {
+		c.unended = fmt.Errorf("replica %d leads term %d, which its MsgTimeoutNow left in, with no transfer pending", r.id, st.Term)
+	}
 	nd := c.s.Node(uint32(r.id))
 	r.clocks = nd.Clock().Read(c.s.Time())
 	if r.leads && r.s.LeaseRead(ctx) {
@@ -715,9 +721,10 @@ func TestRaftRunsReplayFromTheirSeed(t *testing.T) {
 
 // Seeds that found bugs: 120, a leader cut off and then suspended for 0.92 s, which the kernel's
 // whole-second count of a sleep hides, so it kept a follower's lease past the grant while that
-// follower, elected, served lease reads.
+// follower, elected, served lease reads; 1, a leader whose transfer aborted leading on in the term
+// its MsgTimeoutNow left in, serving no lease read for the rest of the run.
 func TestRaftRunsRegressionSeeds(t *testing.T) {
-	for _, seed := range []uint64{120} {
+	for _, seed := range []uint64{120, 1} {
 		if c := newSimCluster(seed, plants{}).run(t, seed); !c.done {
 			t.Fatalf("seed %d: crashed %v, no value proposed after the crash applied", seed, c.crashed)
 		}

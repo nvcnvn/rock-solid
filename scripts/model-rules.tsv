@@ -69,6 +69,7 @@ epoch/neg-park-unpaired	chunkstore.parkUnpaired	TestPlantedPeeringBugsBreakTheOr
 epoch/neg-swap-full	chunkstore.swapFull	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-stop-previous-only	chunkstore.stopPreviousOnly	TestPlantedBugsBreakTheirTraces
 epoch/neg-transfer-keeps-lease	raftshard.transferKeepsLease	TestPlantedLeaseBugsBreakTheLeaseReaderInvariant
+epoch/neg-abort-keeps-term	raftshard.abortKeepsTerm	TestALateMsgTimeoutNowElectsNoSecondLeaseReader
 epoch/neg-widen-past-two-drift	lease.widenLate	TestPlantedLeaseBugsBreakThePair
 sessions/neg-answer-without-lease	meta.answerWithoutLease	TestPlantedSessionBugsFenceEarly
 sessions/neg-no-full-lease	meta.noFullLease	TestPlantedSessionBugsFenceEarly

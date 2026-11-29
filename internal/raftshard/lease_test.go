@@ -357,6 +357,90 @@ func TestATransferEndsTheLeaseWhenMsgTimeoutNowLeaves(t *testing.T) {
 	}
 }
 
+// A leader whose MsgTimeoutNow is lost leads on once etcd-raft aborts the transfer, an election
+// timeout on. With no transfer pending it leaves the term the MsgTimeoutNow left in and wins a later
+// one, whose lease reads resume a few round trips after the abort.
+func TestALeaderWhoseTransferAbortsServesLeaseReadsInALaterTerm(t *testing.T) {
+	n := newNet(t, 3, 1)
+	for i := range 3 {
+		n.leases(i, (i+1)%3, (i+2)%3)
+	}
+	n.elect(0)
+	term := n.term(0)
+	n.call(0, func(ctx *core.Context, out *Output) {
+		n.r[0].s.rn.TransferLeader(3)
+		n.r[0].s.ready(ctx, out)
+	})
+	n.deliver(func(e envelope) bool {
+		typ, isRaft := n.typeOf(e)
+		return !isRaft || typ != raftpb.MsgTimeoutNow
+	})
+	d := ElectionTick*TickInterval + 10*TickInterval
+	for end := n.now + d; n.now < end; {
+		n.advance(TickInterval)
+		n.settle()
+		for i := range 3 {
+			if !n.leaseRead(i) {
+				continue
+			}
+			if n.term(i) == term {
+				t.Fatalf("replica %d serves lease reads in term %d, which a MsgTimeoutNow left in", i, term)
+			}
+			return
+		}
+	}
+	st := n.r[0].s.rn.BasicStatus()
+	t.Fatalf("no lease reads %v after the transfer: replica 0 is %v in term %d, transfer to %d", d.Duration(), st.RaftState, st.Term, st.LeadTransferee)
+}
+
+// A MsgTimeoutNow can arrive after its transfer aborted, and its target, still in the term it left
+// in, then wins the next term on votes that pass fortification. The old leader left that term on
+// the abort, so it serves lease reads only in a term the target's campaign cannot win; one that
+// stayed and served on, the abortKeepsTerm plant, serves beside the target.
+func TestALateMsgTimeoutNowElectsNoSecondLeaseReader(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		n := newNet(t, 3, 1)
+		n.r[0].s.plant.abortKeepsTerm = plant
+		for i := range 3 {
+			n.leases(i, (i+1)%3, (i+2)%3)
+		}
+		n.elect(0)
+		n.call(0, func(ctx *core.Context, out *Output) {
+			n.r[0].s.rn.TransferLeader(3)
+			n.r[0].s.ready(ctx, out)
+		})
+		var late []envelope
+		hold := func(e envelope) bool {
+			if typ, isRaft := n.typeOf(e); isRaft && typ == raftpb.MsgTimeoutNow {
+				late = append(late, e)
+				return false
+			}
+			return e.to != 2 && e.from != 2
+		}
+		for end := n.now + ElectionTick*TickInterval + 10*TickInterval; n.now < end; {
+			n.settleKeeping(hold)
+			n.advance(TickInterval)
+		}
+		n.settleKeeping(hold)
+		if len(late) != 1 || !n.leaseRead(0) {
+			t.Fatalf("plant %v: held %d MsgTimeoutNow; lease read once the transfer aborted %v", plant, len(late), n.leaseRead(0))
+		}
+		n.inbox = append(n.inbox, late...)
+		both := false
+		for range 20 {
+			n.settleKeeping(func(e envelope) bool { return e.to != 0 })
+			both = both || n.leaseRead(0) && n.leaseRead(2)
+			n.advance(TickInterval)
+		}
+		if n.term(2) == 1 {
+			t.Fatalf("plant %v: the late MsgTimeoutNow started no campaign", plant)
+		}
+		if both != plant {
+			t.Errorf("plant %v: the old leader in term %d and the target in term %d both serve lease reads: %v", plant, n.term(0), n.term(2), both)
+		}
+	}
+}
+
 func TestANewLeaderReadsThroughReadIndexUntilAnEntryOfItsTermCommits(t *testing.T) {
 	n := newNet(t, 3, 1)
 	n.elect(1)
