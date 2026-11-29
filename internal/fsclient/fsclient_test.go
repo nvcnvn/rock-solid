@@ -1496,3 +1496,46 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 		t.Fatalf("%d writes still held", len(g.writes))
 	}
 }
+
+// A late answer to a chunk write of an earlier start of the process answers no write of this one.
+// A restarted daemon keeps its node's address, and a device answers there a write the dead start
+// sent, as one parked for a session table, so each start's chunk client numbers its requests from
+// a base its start names (NewMount's inc), as its meta client does.
+func TestAnEarlierStartsChunkReplyAnswersNoWriteOfTheNext(t *testing.T) {
+	var first core.RequestID
+	for inc := uint64(1); inc <= 2; inc++ {
+		ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+		g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, inc)
+		var out MountOutput
+		g.SetSession(&ctx, 6+inc, meta.SessionLease, &out)
+		tbl := runTable()
+		g.SetMembership(&ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+		g.SetTable(&ctx, &tbl, nil, &out)
+		out.Reset()
+		g.chunk(&ctx, &ChunkCall{File: g.m.file(5), Data: words(inc, 0, 64)})
+		var u chunkstore.Update
+		for _, a := range out.Actions {
+			frame, data := chunkstore.Frame(ctx.Pool, &a.Msg)
+			if kind, err := chunkstore.Peek(frame); a.Kind != core.ActNetSend || err != nil || kind != chunkstore.KindWrite {
+				continue
+			}
+			if err := chunkstore.DecodeUpdate(frame, data, &u); err != nil {
+				t.Fatal(err)
+			}
+			if inc == 1 {
+				first = u.ID
+				continue
+			}
+			ev := core.Event{Kind: core.EvNetRecv, Peer: a.Peer}
+			rp := chunkstore.Response{Kind: chunkstore.KindReply, ID: first, Version: chunkstore.MakeVersion(1, 1)}
+			ev.Msg.Len = uint16(len(chunkstore.AppendResponse(ev.Msg.Body[:0], &rp)))
+			out.Reset()
+			g.OnEvent(&ctx, &ev, &out)
+			if g.cl.Pending() != 1 {
+				t.Fatalf("start 1's reply to write %d answered start 2's write %d", first, u.ID)
+			}
+			return
+		}
+	}
+	t.Fatal("start 2 sent no chunk write")
+}
