@@ -141,10 +141,8 @@ func TestRecorderGapLine(t *testing.T) {
 
 // BenchmarkLoopWriteTraced runs a write through a loop to durable, a round of one proposal, with
 // the rings off and on: each records several records, and with the rings on a write allocates
-// nothing. The on run reports the records a write makes and the ns each adds over the off run,
-// a figure run-to-run noise swamps on this rig, for checking against the bar per write.
+// nothing. The on run reports the records a write makes; the time one adds is BenchmarkRingAdd's.
 func BenchmarkLoopWriteTraced(b *testing.B) {
-	var off float64
 	for _, on := range []bool{false, true} {
 		b.Run(map[bool]string{false: "off", true: "on"}[on], func(b *testing.B) {
 			var cfg loop.Config
@@ -164,15 +162,8 @@ func BenchmarkLoopWriteTraced(b *testing.B) {
 			for b.Loop() {
 				round()
 			}
-			ns := float64(b.Elapsed().Nanoseconds()) / float64(b.N)
-			if !on {
-				off = ns
-				return
-			}
-			records := float64(cfg.Trace.Added()) / float64(b.N+101)
-			b.ReportMetric(records, "records/op")
-			if off > 0 {
-				b.ReportMetric((ns-off)/records, "ns/record")
+			if on {
+				b.ReportMetric(float64(cfg.Trace.Added())/float64(b.N+101), "records/op")
 			}
 		})
 	}
