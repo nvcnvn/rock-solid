@@ -43,8 +43,9 @@ type clientPlants struct {
 }
 
 // NewSessionClient is the session client of a daemon on node, holding leases under cfg, which
-// draws each start request from rng.
-func NewSessionClient(cfg lease.Config, node uint32, rng *core.Rand) *SessionClient {
+// draws each start request from rng and numbers its heartbeats above base, the high bits its
+// process's start draws.
+func NewSessionClient(cfg lease.Config, node uint32, base uint64, rng *core.Rand) *SessionClient {
 	s := &SessionClient{cfg: cfg, node: node, rng: rng}
 	s.over()
 	return s

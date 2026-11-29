@@ -210,7 +210,7 @@ func New(cfg Config) *Node {
 	n := &Node{cfg: cfg, rng: core.NewRand(cfg.Seed)}
 	n.start = uint64(n.rng.Uint32()) << 32
 	if cfg.Session {
-		n.sess = meta.NewSessionClient(meta.ClientLease, cfg.Node, n.rng)
+		n.sess = meta.NewSessionClient(meta.ClientLease, cfg.Node, n.start, n.rng)
 	}
 	return n
 }

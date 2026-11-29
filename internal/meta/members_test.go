@@ -994,3 +994,42 @@ func TestANewDataGroupTakesTheDisksNoVoterIsOn(t *testing.T) {
 		}
 	}
 }
+
+// A late probe answer to the detector a failover or an error answer replaced answers no probe of
+// the next detector: probes of disk 1 and then disk 2 share no ID, so disk 1's answer, its log
+// not disk 2's, marks disk 2 down neither way.
+func TestAnEarlierDetectorsProbeAnswerAnswersNoProbeOfTheNext(t *testing.T) {
+	for _, failover := range []bool{true, false} {
+		r, in := poolRun(t)
+		r.run(sec)
+		probe := func(disk uint32) chunkstore.Probe {
+			t.Helper()
+			acts := r.event(3, chunkstore.AppendMemberTimeout(nil, &chunkstore.MemberTimeout{ID: 1, PG: chunkstore.PGFields{Epoch: 1, PG: core.PGID{Pool: 1}, Interval: 1}, Disk: disk}))
+			var p chunkstore.Probe
+			i := slices.IndexFunc(acts, func(a core.Action) bool { return a.Kind == core.ActNetSend })
+			if i < 0 || chunkstore.DecodeProbe(acts[i].Msg.Inline(), 0, &p) != nil || p.Disk != disk {
+				t.Fatalf("no probe of disk %d in %+v", disk, acts)
+			}
+			return p
+		}
+		p := probe(1)
+		if failover {
+			r.failover()
+		} else {
+			if err := r.ctl.Drain(3, true); err != nil || !r.propose(in) {
+				t.Fatalf("drain proposed nothing: %v", err)
+			}
+			r.out.Reset()
+			if err := r.ctl.Answer(r.c.n[r.l].s.State(), &Answer{Token: r.token, Err: errors.New("dropped")}, &r.out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.run(sec)
+		q := probe(2)
+		r.event(0, chunkstore.AppendProbeReply(nil, &chunkstore.ProbeReply{ID: p.ID, Log: logOf(0)}))
+		r.settle(in)
+		if !r.disk(2).Up {
+			t.Fatalf("failover %v: disk 1's answer to probe %d marked disk 2 down, probed as %d", failover, p.ID, q.ID)
+		}
+	}
+}
