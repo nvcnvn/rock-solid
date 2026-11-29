@@ -95,6 +95,8 @@ type purgeRun struct {
 	lost error
 	// punched counts the runs of purge entries seen removed.
 	punched int
+	// unlinks is the inode each unlink proposed unlinks, by its Txn's token.
+	unlinks map[uint64]uint64
 }
 
 // flightPunch is a punch in the network: the replica and boot it came from, and when it lands.
@@ -142,7 +144,7 @@ type purgeOp struct {
 func newPurgeRun(t testing.TB, seed uint64, p purgePlants, over bool) *purgeRun {
 	set := sim.DefaultSettings()
 	set.PoolBytes = 16 << 20
-	r := &purgeRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, over: over, next: 2, cut: -1, fs: FS{Volume: 1, overwriteEntry: over}}
+	r := &purgeRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, over: over, next: 2, cut: -1, unlinks: map[uint64]uint64{}, fs: FS{Volume: 1, overwriteEntry: over}}
 	r.moveAt = purgeMoveAt + core.Tick(r.rng.Below(uint64(purgeMoveGap)))
 	for i := range purgeStores {
 		r.stores[i] = storetest.NewRig(t, storetest.NewSimDiskOf(seed+uint64(i), 64<<20), storetest.Config())
@@ -330,8 +332,7 @@ func (r *purgeRun) get(l int, key []byte) ([]byte, bool) {
 }
 
 // attr reads file f's attributes from replica l's state, first settling the operation on it
-// whose outcome was not known: one whose attributes it shows took effect, an unlink then looked
-// at by l's registry.
+// whose outcome was not known: one whose attributes it shows took effect.
 func (r *purgeRun) attr(l int, f *purgeFile) (Attr, bool) {
 	var a Attr
 	v, ok := r.get(l, mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: f.ino, Tag: InodeAttr}))
@@ -340,9 +341,6 @@ func (r *purgeRun) attr(l int, f *purgeFile) (Attr, bool) {
 	}
 	if o := f.pend; o != nil && (ok && (a == o.want || o.kind == opCreate) || !ok && o.kind == opUnlink) {
 		r.took(o, false)
-		if o.kind == opUnlink {
-			r.reps[l].sv.reg.look(inodeAt{dataGroup, 1, f.ino})
-		}
 	}
 	return a, ok
 }
@@ -405,7 +403,7 @@ func (r *purgeRun) act() {
 	default:
 		f := live[r.rng.Below(uint64(len(live)))]
 		a, ok := r.attr(l, f)
-		if !ok || f.gone {
+		if !ok || f.gone || f.pend != nil {
 			return
 		}
 		o.f, o.want = f, a
@@ -457,6 +455,9 @@ func (r *purgeRun) act() {
 		m.out.Reset()
 		if err := m.s.Txn(ctx, &r.fs.Txn, o.token, &m.out); err == nil {
 			r.op = o
+			if o.kind == opUnlink {
+				r.unlinks[o.token] = o.f.ino
+			}
 		}
 		return m.finish(ctx, acts)
 	})
@@ -499,16 +500,14 @@ func (r *purgeRun) purgeKey(ino uint64) []byte {
 }
 
 // answered takes the answer to the run's operation in flight, from replica m, whose registry
-// looks at a file the answer says the operation left an orphan, as its server does at an unlink
-// it serves, even one the run stopped waiting for.
+// looks at the file of any answer to an unlink, as its server does at any answer to an unlink it
+// serves, even one the run stopped waiting for.
 func (r *purgeRun) answered(m *purgeRep, a *Answer) {
+	if ino, ok := r.unlinks[a.Token]; ok {
+		m.sv.reg.look(inodeAt{dataGroup, 1, ino})
+	}
 	o := r.op
 	if o == nil || a.Token != o.token {
-		for _, f := range r.files {
-			if p := f.pend; p != nil && p.token == a.Token && p.kind == opUnlink && a.Err == nil && a.Result.FailedCheck < 0 {
-				m.sv.reg.look(inodeAt{dataGroup, 1, f.ino})
-			}
-		}
 		return
 	}
 	r.op = nil
@@ -517,9 +516,6 @@ func (r *purgeRun) answered(m *purgeRep, a *Answer) {
 		o.f.pend = o
 	case a.Result.FailedCheck < 0 || o.kind == opRoot:
 		r.took(o, true)
-		if o.kind == opUnlink {
-			m.sv.reg.look(inodeAt{dataGroup, 1, o.f.ino})
-		}
 	}
 }
 
@@ -683,11 +679,11 @@ func TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains(t *testing.T) {
 }
 
 // A leader that moved just after an unlink committed (seed 316) had the next owner scan its
-// orphans before it applied the unlink, leaving the file's chunks for good; and the run, settling
-// an operation still in flight at purgeFor at once rather than once answered or past purgeWait
-// (seed 8704), judged its outcome from attributes read before its Txn committed.
+// orphans before it applied the unlink, leaving the file's chunks for good; and the run, starting
+// an operation on a file whose last one's outcome it did not know (seed 54294), forgot a truncate
+// that committed later and expected the bytes it cut.
 func TestPurgeRunsThatOnceLeftAChunk(t *testing.T) {
-	for _, seed := range []uint64{316, 8704} {
+	for _, seed := range []uint64{316, 54294} {
 		if err := newPurgeRun(t, seed, purgePlants{}, false).run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -697,7 +693,7 @@ func TestPurgeRunsThatOnceLeftAChunk(t *testing.T) {
 // A new purge range that replaces the pending one (seed 1) leaves a truncated file's chunks past
 // the alloc_end its unlink read. Progress recorded while the punches before it are in flight (seed
 // 15) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
-// that carry no term (seed 211) let an older term's punch land after the chunk was written again,
+// that carry no term (seed 1259) let an older term's punch land after the chunk was written again,
 // losing a written byte. A run removed without its checks (seed 5), as a blind Delete repeated
 // after an election is, removes an entry added inside it.
 func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
@@ -709,7 +705,7 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 	}{
 		{purgePlants{}, true, 1, "of deleted inode"},
 		{purgePlants{progressBeforePunch: true}, false, 15, "of deleted inode"},
-		{purgePlants{noTerm: true}, false, 211, "before its unlink"},
+		{purgePlants{noTerm: true}, false, 1259, "before its unlink"},
 		{purgePlants{uncheckedRemoval: true}, false, 5, "of deleted inode"},
 	} {
 		var v *sim.Violation
