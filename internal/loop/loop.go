@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync/atomic"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -121,8 +122,12 @@ type Loop struct {
 	out     []core.Action
 	iov     [maxIOV]unix.Iovec
 	stopped atomic.Bool
-	// lostKept are the last nodes a PeerLost of which the kept ring took.
-	lostKept [16]lostKept
+	// lostAt starts the second in which the kept ring took a PeerLost of each of lostNodes, and
+	// turned away lostDropped of other nodes.
+	lostAt      core.Tick
+	lostNodes   [lostBudget]uint32
+	lostN       int
+	lostDropped uint64
 	// shards, handoffs and logs are the round driver's: the shards on this loop, their hand-offs
 	// to each disk's owner, and the logs this loop owns; held is the mail for IDs not yet added,
 	// in arrival order, and added says a shard was added since it was last looked at.
@@ -785,35 +790,36 @@ func (l *Loop) record(r trace.Record) {
 	}
 }
 
+// lostBudget is the most nodes a loop's kept ring takes a PeerLost of in a second.
+const lostBudget = 64
+
 // keepLost reports whether the kept ring takes r: any record but a PeerLost, and a PeerLost of a
-// loop of a node it took none of in the last second. The driver reports one at every pass that
-// sends to a down peer, which under load would overrun the ring between a recorder's drains.
-// ponytail: the last 16 nodes are remembered; with more down at once some are kept more often.
+// node it took none of in this second while it has taken fewer than lostBudget nodes'. The driver
+// reports one at every pass that sends to a down peer, which under load would overrun the ring
+// between a recorder's drains. The first record of a second follows a Gap line counting the
+// PeerLosts turned away in the one before.
+// ponytail: a stable send order turns away the same nodes past the first 64 every second.
 func (l *Loop) keepLost(r *trace.Record) bool {
+	if r.Tick-l.lostAt >= 1_000_000 {
+		if l.lostDropped > 0 {
+			gap := *r
+			gap.Name, gap.Fields = trace.OutGap, [trace.MaxFields]uint64{l.lostDropped}
+			l.cfg.Kept.Add(&gap)
+		}
+		l.lostAt, l.lostN, l.lostDropped = r.Tick, 0, 0
+	}
 	if r.Name != trace.EvPeerLost {
 		return true
 	}
 	node := trace.PeerID(r.Fields[0]).Node
-	slot := 0
-	for i, k := range l.lostKept {
-		if k.set && k.node == node {
-			if r.Tick-k.at < 1_000_000 {
-				return false
-			}
-			slot = i
-			break
-		}
-		if !k.set || l.lostKept[slot].set && k.at < l.lostKept[slot].at {
-			slot = i
-		}
+	switch {
+	case slices.Contains(l.lostNodes[:l.lostN], node):
+		return false
+	case l.lostN == len(l.lostNodes):
+		l.lostDropped++
+		return false
 	}
-	l.lostKept[slot] = lostKept{node: node, at: r.Tick, set: true}
+	l.lostNodes[l.lostN] = node
+	l.lostN++
 	return true
-}
-
-// lostKept is a node a PeerLost of which the kept ring took, and when.
-type lostKept struct {
-	node uint32
-	at   core.Tick
-	set  bool
 }

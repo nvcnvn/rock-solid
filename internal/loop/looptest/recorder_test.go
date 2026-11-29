@@ -3,6 +3,7 @@ package looptest
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -72,26 +73,50 @@ func TestRecorderKeepsProtocolRecords(t *testing.T) {
 }
 
 // A peer lost at every pass, as a send to a down peer is, reaches the kept ring once a second for
-// each node, so it cannot crowd out of a recorder's second the records it keeps the ring for.
+// each of the first 64 nodes lost in that second, however many are down, so they cannot crowd out
+// of a recorder's second the records it keeps the ring for; the PeerLosts of the nodes past them
+// are counted in a gap line.
 func TestRecorderKeepsAPeerLostASecond(t *testing.T) {
-	ring, err1 := trace.NewRing(make([]byte, 64*trace.RecordSize))
-	kept, err2 := trace.NewRing(make([]byte, 4096*trace.RecordSize))
-	if err1 != nil || err2 != nil {
-		t.Fatal(err1, err2)
-	}
-	in := newInstantOn(t, &proposer{}, loop.Config{Trace: ring, Kept: kept})
-	for range 3 {
-		for range 1000 {
-			for _, p := range []core.NodeID{{Node: 3}, {Node: 3, Loop: 1}, {Node: 4}} {
-				in.l.Deliver(&core.Event{Kind: core.EvPeerLost, Peer: p})
+	const lostBudget = 64
+	for _, down := range []int{2, 16, 17, 32, 100} {
+		ring, err1 := trace.NewRing(make([]byte, 64*trace.RecordSize))
+		kept, err2 := trace.NewRing(make([]byte, 4096*trace.RecordSize))
+		if err1 != nil || err2 != nil {
+			t.Fatal(err1, err2)
+		}
+		in := newInstantOn(t, &proposer{}, loop.Config{Trace: ring, Kept: kept})
+		peers := []core.NodeID{{Node: 3, Loop: 1}}
+		for i := range down {
+			peers = append(peers, core.NodeID{Node: uint32(3 + i)})
+		}
+		for range 3 {
+			for range 1000 {
+				for _, p := range peers {
+					in.l.Deliver(&core.Event{Kind: core.EvPeerLost, Peer: p})
+				}
+			}
+			in.s.Advance(in.s.Time() + 1_000_000)
+			in.l.Pass()
+		}
+		in.l.Deliver(&core.Event{Kind: core.EvResumed})
+		b, _ := kept.Drain(nil, 0, trace.Record{})
+		n, lost := bytes.Count(b, []byte(" PeerLost ")), uint64(0)
+		for _, line := range bytes.Split(b, []byte("\n")) {
+			if _, g, ok := bytes.Cut(line, []byte(" Gap lost=")); ok {
+				v, err := strconv.ParseUint(string(g), 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lost += v
 			}
 		}
-		in.s.Advance(in.s.Time() + 1_000_000)
-		in.l.Pass()
-	}
-	b, _ := kept.Drain(nil, 0, trace.Record{})
-	if n := bytes.Count(b, []byte(" PeerLost ")); n != 6 || ring.Added() < 9000 {
-		t.Fatalf("the kept ring took %d of the %d records' PeerLosts, want one a second for each of two nodes:\n%.300s", n, ring.Added(), b)
+		want := 3 * min(down, lostBudget)
+		if n != want || ring.Added() < uint64(3000*len(peers)) {
+			t.Fatalf("%d nodes down: the kept ring took %d of the %d records' PeerLosts, want %d:\n%.300s", down, n, ring.Added(), want, b)
+		}
+		if want := uint64(3000 * max(down-lostBudget, 0)); lost != want {
+			t.Fatalf("%d nodes down: gap lines count %d PeerLosts lost, want %d", down, lost, want)
+		}
 	}
 }
 
