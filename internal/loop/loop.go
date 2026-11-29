@@ -121,6 +121,8 @@ type Loop struct {
 	out     []core.Action
 	iov     [maxIOV]unix.Iovec
 	stopped atomic.Bool
+	// lostKept are the last nodes a PeerLost of which the kept ring took.
+	lostKept [16]lostKept
 	// shards, handoffs and logs are the round driver's: the shards on this loop, their hand-offs
 	// to each disk's owner, and the logs this loop owns; held is the mail for IDs not yet added,
 	// in arrival order, and added says a shard was added since it was last looked at.
@@ -778,7 +780,40 @@ func (l *Loop) record(r trace.Record) {
 	}
 	r.Tick, r.Pass, r.Node, r.Loop = l.ctx.Now, l.pass, l.cfg.Node, l.cfg.ID
 	l.cfg.Trace.Add(&r)
-	if l.cfg.Kept != nil && r.Name.Persisted() {
+	if l.cfg.Kept != nil && r.Name.Persisted() && l.keepLost(&r) {
 		l.cfg.Kept.Add(&r)
 	}
+}
+
+// keepLost reports whether the kept ring takes r: any record but a PeerLost, and a PeerLost of a
+// loop of a node it took none of in the last second. The driver reports one at every pass that
+// sends to a down peer, which under load would overrun the ring between a recorder's drains.
+// ponytail: the last 16 nodes are remembered; with more down at once some are kept more often.
+func (l *Loop) keepLost(r *trace.Record) bool {
+	if r.Name != trace.EvPeerLost {
+		return true
+	}
+	node := trace.PeerID(r.Fields[0]).Node
+	slot := 0
+	for i, k := range l.lostKept {
+		if k.set && k.node == node {
+			if r.Tick-k.at < 1_000_000 {
+				return false
+			}
+			slot = i
+			break
+		}
+		if !k.set || l.lostKept[slot].set && k.at < l.lostKept[slot].at {
+			slot = i
+		}
+	}
+	l.lostKept[slot] = lostKept{node: node, at: r.Tick, set: true}
+	return true
+}
+
+// lostKept is a node a PeerLost of which the kept ring took, and when.
+type lostKept struct {
+	node uint32
+	at   core.Tick
+	set  bool
 }
