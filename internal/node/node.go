@@ -132,12 +132,13 @@ type Node struct {
 	fetchSeq uint64
 	fetchAt  core.Tick
 	report   meta.NodeReport
-	// ctl is the voter the node talks to, moveAt when it may move to another, tableAt when it may
-	// fetch the placement table again, wanted whether a fetch has had no table or delta since, and
-	// placed and delta the last placement table and delta it received, and epoch the newest epoch
-	// received.
+	// ctl is the voter the node talks to, moveAt when it may move to another, served when it last
+	// answered with a membership or the node moved to it, tableAt when it may fetch the placement
+	// table again, wanted whether a fetch has had no table or delta since, and placed and delta the
+	// last placement table and delta it received, and epoch the newest epoch received.
 	ctl     int
 	moveAt  core.Tick
+	served  core.Tick
 	tableAt core.Tick
 	wanted  bool
 	placed  chunkstore.Table
@@ -176,7 +177,7 @@ func (n *Node) move(ctx *core.Context, at core.NodeID, known bool, out *Output) 
 	if i == n.ctl || ctx.Now < n.moveAt {
 		return
 	}
-	n.ctl, n.moveAt = i, ctx.Now+Interval
+	n.ctl, n.moveAt, n.served = i, ctx.Now+Interval, ctx.Now
 	out.Moved, out.Ctl = true, n.Ctl()
 	n.startAt = 0
 	n.session(ctx, out)
@@ -286,6 +287,7 @@ func (n *Node) Replicas(device uint64, rs []meta.ReplicaReport) {
 // Start sends the first heartbeat, arms the next and fetches the placement table, which the
 // node's replicas start without.
 func (n *Node) Start(ctx *core.Context, out *Output) {
+	n.served = ctx.Now
 	n.heartbeat(ctx, out)
 	n.FetchTable(ctx, out)
 	n.session(ctx, out)
@@ -364,8 +366,9 @@ func (n *Node) Ask(ctx *core.Context, device, ask uint64, out *Output) {
 
 // OnEvent takes a session or placement table or a delete from a control-plane voter, dropping one from any
 // other peer, the leader the voter it talks to names, or a timer. A lost connection to that voter
-// moves the node to the next; a fetch goes again only on a move or FetchTimer, both at most once an
-// Interval, since while the driver backs off each send fails at once with another loss.
+// moves the node to the next, as does a heartbeat MoveAfter since it last answered with a
+// membership; a fetch goes again only on a move or FetchTimer, both at most once an Interval,
+// since while the driver backs off each send fails at once with another loss.
 func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	switch ev.Kind {
 	case core.EvPeerLost:
@@ -384,6 +387,9 @@ func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		case ev.Timer == SessionTimer:
 			n.session(ctx, out)
 		case ev.Timer == HeartbeatTimer:
+			if ctx.Now-n.served > MoveAfter {
+				n.move(ctx, core.NodeID{}, false, out)
+			}
 			n.heartbeat(ctx, out)
 			if n.wanted {
 				n.FetchTable(ctx, out)
@@ -440,6 +446,9 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	case meta.KindDisks:
 		if err = meta.DecodeDisks(ctx.Pool, &ev.Msg, &n.disks); err == nil {
+			if ev.Peer == n.Ctl() {
+				n.served = ctx.Now
+			}
 			out.Disks, out.Grants, out.Member = n.disks.Disks, n.disks.Grants, true
 			if n.disks.MapV >= n.mapV {
 				n.mapV, out.Plans = n.disks.MapV, n.disks.Plans
