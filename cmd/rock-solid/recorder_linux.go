@@ -24,15 +24,13 @@ const (
 	keptRecords = 4096
 )
 
-// rings are a loop's trace ring and its kept ring, in memory mapped outside the Go heap, what its
-// recorder drained of the kept ring but has not yet written, and on loop 0 the longest stall its
-// recorder's calls found since the writer last read it.
+// rings are a loop's trace ring and its kept ring, in memory mapped outside the Go heap, and what
+// its recorder drained of the kept ring but has not yet written.
 type rings struct {
 	ring, kept *trace.Ring
 	mem        [2][]byte
 	from       uint64
 	drained    []byte
-	stalled    time.Duration
 }
 
 // newRings maps the rings of a loop whose ring holds records, trace.DefaultRecords if 0, counted in limit.
@@ -73,8 +71,7 @@ func clockLine(b []byte, boot, raw core.Tick, wall time.Time, run uint64, stalle
 	return append(r.Append(b), '\n')
 }
 
-// stallLine is the time, past the writer's second, that loop 0 can have run no call of the
-// recorder's before a clock line records it as a stall.
+// stallLine is the stall past which a clock line records it.
 const stallLine = 2 * time.Second
 
 func (c recorderConfig) writer() *recWriter {
@@ -92,9 +89,10 @@ func (s *facts) startRecorder(c recorderConfig) chan struct{} {
 
 // record writes the recorder's files until stop closes: each second every loop's new kept records,
 // and each minute, at the head of each file and after a stall a clock line, read on loop 0, and
-// the facts, read each minute, at the head of each file and whenever their steady state changed. Loop 0 measures a stall, of the process or of itself, as the time from the
-// writer's last pass to its running the call, less the writer's second; nothing is written until a
-// clock line has been read.
+// the facts, read each minute, at the head of each file and whenever their steady state changed.
+// A stall is the longer of the writer's own wait between passes past its second, which a stopped
+// process lengthens, and the longest loop 0 held a call, which a stuck pass does: a lower bound.
+// Nothing is written until a clock line has been read.
 func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	defer rec.close()
 	t := time.NewTicker(time.Second)
@@ -112,20 +110,20 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		}
 		var boot, raw core.Tick
 		var wall time.Time
-		since := ended
+		var idle time.Duration
+		if !ended.IsZero() {
+			idle = time.Since(ended) - time.Second
+		}
 		late := s.gather(func(i int, ctx *core.Context) {
 			s.rings[i].drain(ctx, uint16(i))
 			if i == 0 {
 				boot, raw, wall = ctx.Now, ctx.Raw, time.Now()
-				if !since.IsZero() {
-					s.rings[0].stalled = max(s.rings[0].stalled, wall.Sub(since)-time.Second)
-				}
 			}
 		})
 		now := time.Now()
 		var stalled time.Duration
 		if !slices.Contains(late, 0) {
-			if stalled, s.rings[0].stalled = s.rings[0].stalled, 0; stalled <= stallLine {
+			if stalled = max(idle, time.Duration(s.waited0.Swap(0))); stalled <= stallLine {
 				stalled = 0
 			}
 			clock, at = clockLine(clock[:0], boot, raw, wall, s.run, stalled), boot

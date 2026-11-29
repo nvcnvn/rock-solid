@@ -53,6 +53,9 @@ type facts struct {
 	parts []ops.Facts
 	// late[i] is set while loop i holds a call it has not run.
 	late []atomic.Bool
+	// waited0 is the longest, in ns, loop 0 held a call before running it since the recorder last
+	// read it.
+	waited0 atomic.Int64
 
 	mu sync.Mutex
 	// flight is closed when the answer being built is done, nil while none is.
@@ -204,6 +207,7 @@ func (s *facts) gather(f func(i int, ctx *core.Context)) []uint32 {
 	done := make(chan int, len(s.mails))
 	answered := make([]bool, len(s.mails))
 	posted := 0
+	at := time.Now()
 	for i, m := range s.mails {
 		if s.late[i].Load() {
 			continue
@@ -211,6 +215,10 @@ func (s *facts) gather(f func(i int, ctx *core.Context)) []uint32 {
 		s.late[i].Store(true)
 		posted++
 		m.post(func(ctx *core.Context) {
+			if i == 0 {
+				for w, d := s.waited0.Load(), int64(time.Since(at)); d > w && !s.waited0.CompareAndSwap(w, d); w = s.waited0.Load() {
+				}
+			}
 			f(i, ctx)
 			s.late[i].Store(false)
 			done <- i
