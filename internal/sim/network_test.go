@@ -865,3 +865,53 @@ func TestFaultsKeepTheDriverContractAndTheResumedRule(t *testing.T) {
 	}
 	t.Logf("%v", seen)
 }
+
+// A machine may free a buffer it sent on Resumed in the event its pass delivers next, as
+// loop.Deliver executes each event's actions before the next: the send goes out whole.
+func TestABufferSentOnResumedMayBeFreedByTheEventAfterIt(t *testing.T) {
+	s := sim.New(1, sim.DefaultSettings())
+	var to core.NodeID
+	var got []byte
+	var sent core.IOBuf
+	s.AddNode(sim.DefaultClock, nil, func(n *sim.Node) {
+		n.Start(sim.MachineFunc(func(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
+			switch ev.Kind {
+			case core.EvResumed:
+				b, err := ctx.Pool.Alloc(core.BlockSize)
+				if err != nil {
+					t.Fatal(err)
+				}
+				copy(ctx.Pool.Bytes(b), "resumed")
+				sent = b
+				m := echoMsg(msgRequest, 1)
+				m.Buf = b
+				return append(out, core.Action{Kind: core.ActNetSend, Peer: to, Msg: m})
+			case core.EvTimer:
+				if sent != core.NoBuf {
+					s.Detach(0, sent)
+					ctx.Pool.Free(sent)
+				}
+			}
+			return out
+		}), nil)
+	})
+	s.AddNode(sim.DefaultClock, nil, func(n *sim.Node) {
+		to = n.Start(sim.MachineFunc(func(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
+			if ev.Kind == core.EvNetRecv && ev.Msg.Buf != core.NoBuf {
+				got = append(got, ctx.Pool.Bytes(ev.Msg.Buf)[:7]...)
+				ctx.Pool.Free(ev.Msg.Buf)
+			}
+			return out
+		}), nil)
+	})
+	s.Node(0).Call(core.NodeID{}, func(ctx *core.Context, out []core.Action) []core.Action {
+		return append(out, core.Action{Kind: core.ActSetTimer, Timer: 1, At: ctx.Now + second})
+	})
+	s.Pause(0, clock.Suspend, 2*second, false)
+	if n := s.Run(100_000); n == 100_000 {
+		t.Fatal("the run did not settle")
+	}
+	if string(got) != "resumed" {
+		t.Fatalf("the peer got %q", got)
+	}
+}
