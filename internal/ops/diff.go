@@ -145,7 +145,7 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 	s.rows = d.now
 	order := map[string]int{Never: 0, Act: 1, Settling: 2}
 	slices.SortStableFunc(d.rows, func(a, b Row) int { return cmp.Compare(order[a.Class], order[b.Class]) })
-	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: d.rows}
+	out := &Diff{Schema: DiffV1, Cluster: in.Cluster, At: Stamp(in.At), Map: d.v.src, Rows: append([]Row{}, d.rows...), Inspected: []Inspected{}}
 	for i := range added {
 		out.Inspected = append(out.Inspected, d.inspected(&added[i]))
 	}
@@ -538,10 +538,13 @@ func (df *Diff) Text() string {
 	var b strings.Builder
 	w := func(format string, a ...any) { b.WriteString(fmt.Sprintf(format, a...)) }
 	w("%s · %s · cluster map: %s\n", df.Cluster, df.At, df.Map.text())
-	settling := 0
+	settling, due := 0, ""
 	for _, r := range df.Rows {
 		if r.Class == Settling {
 			settling++
+			if r.Deadline != "" && (due == "" || r.Deadline < due) {
+				due = r.Deadline
+			}
 			continue
 		}
 		w("%-8s %s\n", strings.ToUpper(r.Class), r.Text)
@@ -553,7 +556,11 @@ func (df *Diff) Text() string {
 	}
 	switch {
 	case settling > 0:
-		w("%s settling, hidden until their deadlines pass (-o json lists them)\n", count(settling, "disagreement"))
+		w("%s settling, hidden until their deadlines pass", count(settling, "disagreement"))
+		if due != "" {
+			w(", the first at %s", due)
+		}
+		w(" (-o json lists them)\n")
 	case len(df.Rows) == 0:
 		b.WriteString("no disagreement: every node report agrees with the cluster map\n")
 	}

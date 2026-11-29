@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -121,8 +122,23 @@ func (c *collector) raw(node string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		_, _ = stdout.Write(r.Body)
+		if !bytes.HasSuffix(r.Body, []byte("\n")) {
+			fmt.Fprintln(stdout)
+		}
 		return 0
 	}
-	fmt.Fprintf(stderr, "no node %s among the %d this collector found\n", node, len(in.Reads))
+	for _, n := range ops.Assess(&in).Nodes {
+		if n.Node != 0 && (ops.NodeName(n.Node) == node || fmt.Sprint(n.Node) == node) {
+			var unread []string
+			for _, r := range in.Reads {
+				if r.Facts == nil {
+					unread = append(unread, r.Addr+": "+r.Err)
+				}
+			}
+			fmt.Fprintf(stderr, "can't reach %s, which the cluster map marks %q; no answer from %s\n", node, n.Mark, strings.Join(unread, "; "))
+			return 1
+		}
+	}
+	fmt.Fprintf(stderr, "no node %s in the cluster map or the %d answers this collector read\n", node, len(in.Reads))
 	return 1
 }
