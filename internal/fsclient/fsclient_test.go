@@ -1450,21 +1450,27 @@ func TestAGetattrInHandAsksForAttributesUntilAReplyGivesThem(t *testing.T) {
 	}
 }
 
-// Every timeout ends leaseSlack before the session lease, and none is given once less is left.
+// No entry or attribute timeout a reply gives reaches past the session lease once the kernel has
+// rounded it up to a jiffy and trusted it through that jiffy, two ticks at HZ=100, and one is
+// given while the lease has a cache time left.
 func TestNoTimeoutReachesPastTheSessionLease(t *testing.T) {
+	const twoTicks core.Tick = 20_000
 	h := newMount(t, Config{})
 	h.create(meta.RootInode, "f")
 	h.mkdir(meta.RootInode, "d")
-	h.m.left = 300_000
-	if e := h.entry(h.lookup(meta.RootInode, "f")); e.EntryValid != 0 || e.EntryValidNsec != 0 || e.AttrValid != 0 || e.AttrValidNsec != 275e6 {
-		t.Fatalf("a file's entry with 300 ms of lease left: %+v", e)
-	}
-	if e := h.entry(h.lookup(meta.RootInode, "d")); e.EntryValid != 0 || e.EntryValidNsec != 275e6 || e.AttrValid != 0 || e.AttrValidNsec != 275e6 {
-		t.Fatalf("a directory's entry with 300 ms of lease left: %+v", e)
-	}
-	h.m.left = leaseSlack
-	if e := h.entry(h.lookup(meta.RootInode, "d")); e.EntryValid != 0 || e.EntryValidNsec != 0 || e.AttrValid != 0 || e.AttrValidNsec != 0 {
-		t.Fatalf("a directory's entry with leaseSlack left: %+v", e)
+	for _, left := range []core.Tick{2 * cacheTime, cacheTime, 300_000, 30_000, leaseSlack, twoTicks, 1} {
+		h.m.left = left
+		for _, name := range []string{"f", "d"} {
+			e := h.entry(h.lookup(meta.RootInode, name))
+			for _, d := range [][2]uint64{{e.EntryValid, uint64(e.EntryValidNsec)}, {e.AttrValid, uint64(e.AttrValidNsec)}} {
+				if to := core.Tick(d[0]*1e6 + d[1]/1e3); to != 0 && to+twoTicks > left {
+					t.Fatalf("%q's entry with %d µs of lease left: %+v", name, left, e)
+				}
+			}
+			if left > cacheTime && e.AttrValid == 0 && e.AttrValidNsec == 0 {
+				t.Fatalf("%q's entry with %d µs of lease left gives no attributes: %+v", name, left, e)
+			}
+		}
 	}
 }
 

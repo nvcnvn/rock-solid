@@ -42,6 +42,9 @@ const (
 	invOrphanOpen   = "an orphaned inode is never freed while a live session has it open"
 	invLapsedWrite  = "no chunk write is first sent while its daemon's session lease has lapsed"
 	invWriteSession = "no chunk write is sent under a session other than its handle's"
+	invTimeout      = "no entry or attribute timeout a reply gives reaches past its daemon's session lease"
+	invLapsedServe  = "no request the kernel queued is served while its daemon's session lease has lapsed"
+	invResumeTrust  = "after a resume the kernel trusts the attributes of no file its mount holds open"
 )
 
 const (
@@ -172,11 +175,16 @@ type fsRun struct {
 	tableAt                 core.Tick
 	ownerFences, lateTables int
 	lapsedErr, sessionErr   error
+	timeoutErr, servedErr   error
+	trustErr                error
 	// lapseFences counts the daemons fenced while their lease had lapsed that took a new session,
 	// and heldTaken the chunk writes held at a take.
 	lapseFences, heldTaken int
-	moved                  uint32
-	movedTerm              uint64
+	// resumeHeld counts the requests a resume's dry read held that came while the mount still held
+	// the lease from before the resume.
+	resumeHeld int
+	moved      uint32
+	movedTerm  uint64
 	// calm is set while a move fences no session, and crashes no daemon unless crashCalm; anyMove
 	// lets the next move start while a daemon restarts.
 	calm, crashCalm, anyMove bool
@@ -273,6 +281,9 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invOrphanOpen, r.orphansKept)
 	r.inv.Register(invLapsedWrite, func() error { return r.lapsedErr })
 	r.inv.Register(invWriteSession, func() error { return r.sessionErr })
+	r.inv.Register(invTimeout, func() error { return r.timeoutErr })
+	r.inv.Register(invLapsedServe, func() error { return r.servedErr })
+	r.inv.Register(invResumeTrust, func() error { return r.trustErr })
 	r.inv.Register(invCloseToOpen, func() error {
 		ops, at := r.reopened(r.unfaulted())
 		if i, broken := sim.CloseToOpen(ops); broken {
@@ -385,6 +396,10 @@ func (r *fsRun) live() error {
 func (r *fsRun) faults() {
 	now := r.s.Time()
 	for _, d := range r.ds {
+		if d.stopFor != 0 && d.Ready() && d.n.Up() && !d.n.Paused() && !r.steady(d.n.ID()) && now < rebootsEnd {
+			r.s.Pause(d.n.ID(), d.stop, d.stopFor, d.stopLost)
+			d.stopFor = 0
+		}
 		if d.n.Up() && now >= d.crashAt && r.steady(d.n.ID()) {
 			d.crashAt = now + core.Tick(r.rng.Below(uint64(faultGap)))
 		}
@@ -424,7 +439,15 @@ func (r *fsRun) faults() {
 			case !r.lapsing:
 				d.cutUntil = now + 1 + core.Tick(r.rng.Below(uint64(maxCut)))
 			case !d.n.Paused() && !r.steady(d.n.ID()) && r.rng.Chance(1, 2):
-				r.s.Pause(d.n.ID(), clock.Suspend, core.ResumeThreshold+core.Tick(r.rng.Below(uint64(runLease))), r.rng.Chance(1, 2))
+				d.stop = clock.Suspend
+				if r.rng.Chance(1, 2) {
+					d.stop = clock.Restore
+				}
+				d.stopFor, d.stopLost = core.ResumeThreshold+core.Tick(r.rng.Below(uint64(runLease))), r.rng.Chance(1, 2)
+				if r.rng.Chance(1, 2) {
+					r.s.Pause(d.n.ID(), d.stop, d.stopFor, d.stopLost)
+					d.stopFor = 0
+				}
 			default:
 				d.cutUntil = now + 1 + core.Tick(r.rng.Below(uint64(maxCut)))
 			}
@@ -1059,6 +1082,16 @@ type daemon struct {
 	// write ID it sent.
 	leaseEnd, withheld, lastPass, cutUntil core.Tick
 	maxWrite                               core.RequestID
+	// stopFor is how long the lapse run stops its node, as stop, breaking its connections if
+	// stopLost, once a request the kernel queued waits unread, so a resume's dry read finds it.
+	stopFor  core.Tick
+	stop     clock.Stop
+	stopLost bool
+	// renewing is set from a resume until its leaseTimer, whose pass renews the lease, as a node's
+	// renewal is answered in a pass of its own, after which the mount takes the lease.
+	renewing bool
+	// resumed is set by a resume until its pass ends, when the run checks the kernel's trust.
+	resumed bool
 }
 
 // answered reports a Read answer d holds from node id to an open's registration.
@@ -1164,6 +1197,14 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	d.out.Reset()
 	f()
 	d.flush()
+	if d.resumed {
+		d.resumed = false
+		for _, ino := range d.g.m.held {
+			if d.mount.Trusts(ino) && d.r.trustErr == nil {
+				d.r.trustErr = fmt.Errorf("daemon %d's kernel trusts inode %d's attributes after a resume", d.k, ino)
+			}
+		}
+	}
 	if d.g.Fenced() != 0 && d.takeAt != 0 {
 		now := d.r.s.Time()
 		d.takeAt = now
@@ -1414,14 +1455,16 @@ func (d *daemon) left() core.Tick {
 func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
 
 // renew hands the mount its session and the lease's time left, counts the daemon's session lease as
-// its node's session client would, hands the mount a Resumed, reading the kernel's queue dry
-// first, then the session and the lease's time left again, as a node's loop does: the lease runs
+// its node's session client would, hands the mount the session and the lease's time left again,
+// then a Resumed, reading the kernel's queue dry first, as a node's loop does: the lease runs
 // runLease from the daemon's last pass, renewed at each of its passes but while it is cut off from
-// the control plane, and ends on a Resumed. It notes in lapses from when the lease ran out to when
-// it ran again, and arms leaseTimer for a cut's end, at which it renews.
+// the control plane, and ends on a Resumed, renewed no sooner than the next pass, as a renewal is
+// a round trip, in a pass of its own. It notes in lapses from when the lease ran out to when it ran again, and arms
+// leaseTimer for a cut's end or a resume's next pass, at which it renews.
 func (d *daemon) renew(resumed bool) {
 	r, now := d.r, d.r.s.Time()
 	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+	before := d.g.until > d.ctx.Now
 	if d.leaseEnd != 0 && (resumed || d.ctx.Now >= d.leaseEnd) {
 		at := now
 		if t, ok := d.n.Clock().When(d.lastPass, d.leaseEnd); ok && !resumed {
@@ -1437,6 +1480,10 @@ func (d *daemon) renew(resumed bool) {
 		if d.takeAt == 0 {
 			d.takeAt = now
 		}
+	case resumed:
+		d.renewing = true
+		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: d.ctx.Now + 1})
+	case d.renewing:
 	case d.leaseEnd == 0:
 		if l := r.lapses[d.k]; len(l) > 0 && l[len(l)-1][1] == 0 {
 			l[len(l)-1][1] = now
@@ -1446,15 +1493,23 @@ func (d *daemon) renew(resumed bool) {
 		d.leaseEnd, d.withheld = d.ctx.Now+runLease, 0
 	}
 	d.lastPass = now
-	if resumed {
-		d.dry()
-		d.g.Resumed(&d.out)
-	}
 	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+	if resumed {
+		n := len(d.g.waiting)
+		d.dry()
+		if before {
+			r.resumeHeld += len(d.g.waiting) - n
+		}
+		d.g.Resumed(&d.out)
+		d.resumed = d.g.m != nil
+	}
 }
 
 func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	return d.pass(ctx, acts, func() {
+		if ev.Kind == core.EvTimer && ev.Timer == leaseTimer {
+			d.renewing = false
+		}
 		d.renew(ev.Kind == core.EvResumed)
 		_, _, tok, _ := meta.Peek(&ev.Msg)
 		switch {
@@ -1514,11 +1569,21 @@ func (d *daemon) dry() {
 		d.frames = append(d.frames, fr)
 	}
 	for _, fr := range d.frames {
-		if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
-			panic(err)
-		}
+		d.request(fr)
 	}
 	d.frames = d.frames[:0]
+}
+
+// request hands the mount a request the kernel queued, checking that it waits while the daemon's
+// lease has lapsed.
+func (d *daemon) request(fr []byte) {
+	n := len(d.g.waiting)
+	if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
+		panic(err)
+	}
+	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit && d.r.servedErr == nil {
+		d.r.servedErr = fmt.Errorf("daemon %d served request %d of session %d with no lease left", d.k, binary.LittleEndian.Uint64(fr[8:]), d.g.session)
+	}
 }
 
 // answer hands the mount ev, the kernel's queue read dry first if it is a meta answer, checking
@@ -1572,6 +1637,9 @@ func (d *daemon) reply(frame []byte) {
 		if err := d.mount.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) {
 			panic(fmt.Sprintf("the mount refused a reply: %v", err))
 		}
+		if t, left := d.mount.Longest(), remaining(d.leaseEnd, d.ctx.Now); t > left && d.r.timeoutErr == nil {
+			d.r.timeoutErr = fmt.Errorf("daemon %d gave a timeout of %d µs with %d µs of its lease left", d.k, t, left)
+		}
 		return
 	}
 	h, body, err := fuseproto.DecodeReply(frame)
@@ -1622,9 +1690,7 @@ func (d *daemon) Next(ctx *core.Context, acts []core.Action) []core.Action {
 		}
 		fr := d.frames[0]
 		d.frames = d.frames[1:]
-		if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
-			panic(err)
-		}
+		d.request(fr)
 	})
 }
 
@@ -2102,15 +2168,15 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	}{
 		{plants{noIDBase: true}, 1, invIDs},
 		{plants{noAbandon: true}, 3, invLive},
-		{plants{dropRefused: true}, 3, invLive},
+		{plants{dropRefused: true}, 16, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
 		{plants{entryCached: true}, 2, invCloseToOpen},
 		{plants{staleKept: true}, 98, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
 		{plants{openUnheld: true}, 5, invOrphanOpen},
-		{plants{handOutStale: true}, 149, invOrphanOpen},
-		{plants{noReclaim: true}, 3, invOrphanOpen},
+		{plants{handOutStale: true}, 166, invOrphanOpen},
+		{plants{noReclaim: true}, 32, invOrphanOpen},
 		{plants{handOutFirst: true}, 6, invOrphanOpen},
 		{plants{fencedServed: true}, 8, invErrno},
 	} {
@@ -2137,35 +2203,38 @@ func TestARaiseAfterItsChunkWriteFailsTheMountsRun(t *testing.T) {
 // node's readers hold their files across the lapse and the other node writes them, and half the
 // time the lapsed session fenced, the daemon taking a new one when it would renew: every invariant
 // holds, close-to-open counting each read through a handle opened before a lapse as opened when it
-// ended or was read, whichever came first. Over its ten seeds 20 daemons are fenced in a lapse and
-// a take finds 8 chunk writes held.
+// ended or was read, whichever came first. Over its ten seeds 20 daemons are fenced in a lapse, a
+// take finds 8 chunk writes held, and a resume's dry read holds 3 requests read while the mount
+// held lease from before the resume, the node's stop drawn half the time to start while a request
+// waits unread.
 func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
-	var fences, held int
+	var fences, held, resumed int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		r.lapsing = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		fences, held = fences+r.lapseFences, held+r.heldTaken
+		fences, held, resumed = fences+r.lapseFences, held+r.heldTaken, resumed+r.resumeHeld
 	})
-	if seeds.Default() && (fences < 20 || held < 8) {
-		t.Fatalf("%d daemons fenced in a lapse, %d held chunk writes at a take", fences, held)
+	if seeds.Default() && (fences < 20 || held < 8 || resumed < 3) {
+		t.Fatalf("%d daemons fenced in a lapse, %d held chunk writes at a take, %d requests held by a resume's dry read under the lease from before it", fences, held, resumed)
 	}
 }
 
 // Planted, each of the lease's rules fails the lapse run: a timeout given past the lease's end, so
-// a cut node's kernel serves pages older than a close another node made before its read
+// a cut node's kernel would serve pages older than a close another node made before its read
 // (recall's neg-attr-past-lease); no drop of the kernel's cache on a resume, so a suspended node's
-// kernel, whose timeouts stood still, serves them; and a chunk write sent while the lease lapsed.
+// kernel, whose timeouts stood still, trusts the attributes of an open file; and a chunk write
+// sent while the lease lapsed.
 func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
 		seed uint64
 		inv  string
 	}{
-		{plants{attrPastLease: true}, 146, invCloseToOpen},
-		{plants{keepOnResume: true}, 66, invCloseToOpen},
+		{plants{attrPastLease: true}, 2, invTimeout},
+		{plants{keepOnResume: true}, 6, invResumeTrust},
 		{plants{writeLapsed: true}, 1, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)

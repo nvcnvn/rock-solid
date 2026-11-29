@@ -66,6 +66,7 @@ type Mount struct {
 	ready, autoInval, bigWrites, noFlush, noFsync bool
 	maxWrite, maxPages                            int64
 	attrVersion                                   uint64
+	longest                                       core.Tick
 	dentries                                      map[string]dentry
 	inodes                                        map[uint64]*inode
 }
@@ -207,7 +208,23 @@ func (m *Mount) expiry(sec uint64, nsec uint32) core.Tick {
 	if sec == 0 && nsec == 0 {
 		return 0
 	}
-	return m.now() + core.Tick(sec)*second + core.Tick(min(nsec, 999_999_999)/1000)
+	t := core.Tick(sec)*second + core.Tick(min(nsec, 999_999_999)/1000)
+	m.longest = max(m.longest, t)
+	return m.now() + t
+}
+
+// Longest is the longest entry or attribute timeout a reply gave since the last call.
+func (m *Mount) Longest() core.Tick {
+	t := m.longest
+	m.longest = 0
+	return t
+}
+
+// Trusts reports whether the kernel holds node ino's attributes unexpired, so it serves the node's
+// cached pages without asking.
+func (m *Mount) Trusts(ino uint64) bool {
+	in := m.inodes[ino]
+	return in != nil && !in.stale && !m.expired(in.expiry)
 }
 
 // expired follows time_before64(expiry, jiffies); jiffies are never 0.
