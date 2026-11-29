@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -280,7 +281,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		var st *ops.Status
 		if !within(30*time.Second, func() bool {
 			st = col.collect()
-			return st.State == ops.Healthy && st.Map.From == "leader" && len(st.PGs) == 4 && len(st.Nodes) == 2
+			return healthyButFewNodes(st) && st.Map.From == "leader" && len(st.PGs) == 4 && len(st.Nodes) == 2
 		}) {
 			t.Fatalf("the collector reads the running cluster as %s:\n%s", st.Name, st.Text())
 		}
@@ -376,4 +377,12 @@ func TestFactsOfAFollowingVoter(t *testing.T) {
 	if n := <-allocs; n != 0 {
 		t.Fatalf("a follower's facts allocate %v times per answer", n)
 	}
+}
+
+// healthyButFewNodes reports whether st is healthy but for metadata groups placed on fewer than
+// three voters, as a test cluster of fewer than three storage nodes reads.
+func healthyButFewNodes(st *ops.Status) bool {
+	return st.State == ops.Healthy || st.State == ops.Degraded && !slices.ContainsFunc(st.Now, func(it ops.Item) bool {
+		return it.State != ops.Healthy && !strings.Contains(it.Text, "voters placed, so one node stopping")
+	})
 }

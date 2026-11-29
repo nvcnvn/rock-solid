@@ -53,7 +53,9 @@ func TestFactsDiffOnARunningCluster(t *testing.T) {
 	}
 	if !within(90*time.Second, func() bool {
 		var out bytes.Buffer
-		return runStatus(flags, &out, &out) == int(ops.Healthy)
+		var st ops.Status
+		runStatus(append([]string{"-o", "json"}, flags...), &out, &out)
+		return json.Unmarshal(out.Bytes(), &st) == nil && healthyButFewNodes(&st)
 	}) {
 		run("status")
 		run("explain", "pg", "1.0")
