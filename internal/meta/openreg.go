@@ -237,7 +237,7 @@ func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease cor
 	if !o.timed {
 		o.since, o.timed = ctx.Now, true
 	}
-	if len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && ctx.Now-o.since >= 2*ReclaimGap {
+	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && ctx.Now-o.since >= 2*ReclaimGap) && s.raft.LeaseRead(ctx) {
 		o.grace = false
 		g.scanOrphans(s)
 		return acts
