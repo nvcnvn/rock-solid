@@ -139,7 +139,8 @@ func (g *Mount) Ready() bool { return g.m != nil && g.mapped }
 // WantsTable reports that the mount holds no placement table, or its chunk client waits for a newer one.
 func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.table.Epoch }
 
-// SetSession takes the node's session and its lease's time left, 0 while none runs. It comes first
+// SetSession takes the node's session, 0 keeping the one it holds, and its lease's time left, 0
+// while none runs. It comes first
 // in a pass, before anything that could make the old client send. The mount serves no request
 // and sends no chunk write while the lease has lapsed, holding them until it runs again. It drops
 // none of the kernel's cache then: no timeout it gave reaches past the lease, and a drop would

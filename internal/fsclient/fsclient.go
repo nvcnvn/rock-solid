@@ -826,10 +826,11 @@ type timeout struct {
 }
 
 // cacheTime is an entry's and attributes' cache time, and leaseSlack what a timeout keeps from
-// the lease's end, which the timeout counts from the pass's clock reading: the kernel counts it
-// from the reply's arrival, rounded up to a whole jiffy, and trusts it through that jiffy, so up
-// to two ticks past it, 20 ms at the lowest HZ, and the rest covers the reply's way from the
-// clock reading to the kernel, 5 ms, which a pass that runs longer before it writes overruns.
+// the lease's end, which the timeout counts from the pass's clock reading: the kernel rounds it up
+// to a whole jiffy and trusts it through that jiffy, so up to two ticks past it, 20 ms at the
+// lowest HZ. The kernel counts it from when the requesting thread wakes after the reply, which
+// scheduling delay or a CFS quota can put up to 100 ms later; no constant here bounds that, the
+// 1 s core.ResumeThreshold the session's holder takes off the lease absorbs it.
 const (
 	cacheTime  core.Tick = 1_000_000
 	leaseSlack core.Tick = 25_000

@@ -129,8 +129,11 @@ func (d *Daemon) SetSession(ctx *core.Context, session uint64, left core.Tick, a
 }
 
 // Resumed takes the node's resume from a stop (fsclient.Mount.Resumed), reading the device dry
-// first; a read's error is left for the next Serve, as the device stays broken.
+// first; a read's error is left for the next Serve, as the device stays broken. The node ended its
+// session's lease on the resume, so the mount holds what the dry read takes until a SetSession
+// gives it a lease again.
 func (d *Daemon) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
+	d.g.SetSession(ctx, 0, 0, &d.out)
 	acts, _ = d.serve(ctx, acts, -1)
 	d.out.Reset()
 	d.g.Resumed(&d.out)
