@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -102,4 +103,17 @@ func TestAnEarlierStartsRecoveryReplyAnswersNoReadOfTheNext(t *testing.T) {
 			t.Fatalf("start 2's answer to recovery read %d answered start 3's read %d", old.ID, cur.ID)
 		}
 	})
+}
+
+// Whatever base its start draws, a replica counts 2⁵⁵ requests before its IDs reach a member
+// write's send count, which ack masks off: past that, no member write is ever answered.
+func TestAReplicasRequestBaseLeavesRoomBelowTheSendCount(t *testing.T) {
+	for _, seed := range []uint64{0, 1 << 23, 1<<24 - 1, math.MaxUint64} {
+		r := NewReplica(ReplicaConfig{Seed: seed}, nil)
+		for _, id := range []uint64{r.nextID, r.leaseID, r.peerID} {
+			if id+1<<55 >= 1<<sendShift {
+				t.Errorf("seed %#x: base %#x leaves %d requests below the send count", seed, id, 1<<sendShift-id)
+			}
+		}
+	}
 }
