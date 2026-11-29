@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +49,12 @@ func TestRecorderLinesParse(t *testing.T) {
 	if err != nil || json.Unmarshal(list, &files) != nil || len(files) == 0 {
 		t.Fatalf("GET /recorder: %v %s", err, list)
 	}
-	if b, err := get(&p.facts, "/recorder/"+files[0].Name); err != nil || !bytes.HasPrefix(text, b[:min(len(b), 40)]) {
-		t.Fatalf("GET /recorder/%s: %v %.200s", files[0].Name, err, b)
+	i := slices.IndexFunc(files, func(f recFile) bool { return strings.HasSuffix(f.Name, traceSuffix) })
+	if i < 0 {
+		t.Fatalf("GET /recorder lists no trace file: %s", list)
+	}
+	if b, err := get(&p.facts, "/recorder/"+files[i].Name); err != nil || !bytes.HasPrefix(text, b[:min(len(b), 40)]) {
+		t.Fatalf("GET /recorder/%s: %v %.200s", files[i].Name, err, b)
 	}
 	if _, err := get(&p.facts, "/recorder/../facts"); err == nil {
 		t.Fatal("a path out of the recorder's directory was served")

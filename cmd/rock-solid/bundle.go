@@ -39,7 +39,9 @@ type bundleManifest struct {
 	Made     string       `json:"made" name:"no"`
 	Redacted bool         `json:"redacted"`
 	Nodes    []bundleNode `json:"nodes"`
-	Kube     []string     `json:"kubectl_errors" name:"yes"`
+	// Kube are the kubectl reads that failed, each its resource and exec's error, which names no
+	// object: kubectl's own output, which may, stays out.
+	Kube []string `json:"kubectl_errors" name:"no"`
 }
 
 // bundleNode is a node the collector found: its admin address, and its ID and directory in the
@@ -133,7 +135,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 			reached++
 		}
 	}
-	sum := map[string]any{"bundle": *out, "redacted": red != nil, "nodes_found": len(man.Nodes), "nodes_answered": reached}
+	sum := map[string]any{"bundle": *out, "redacted": red != nil, "nodes_found": len(man.Nodes), "nodes_answered": reached, "kubectl_errors": len(man.Kube)}
 	if red != nil {
 		sum["key"] = *out + ".key"
 	}
@@ -365,6 +367,7 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cmd.Dir, cmd.Stdout, cmd.Stderr = root, stderr, stderr
+	fmt.Fprintf(stderr, "running %d seeds of the fault run with the %d faults of nodes %v:\n  %s\n", *seedsN, len(sc.Faults), sc.Nodes[:min(len(sc.Nodes), 3)], strings.Join(cmd.Args, " "))
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
