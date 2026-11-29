@@ -21,7 +21,7 @@ facts --diff sets every node report beside the cluster map and prints each disag
 past its deadline or that nothing will settle; one still settling is hidden until its deadline
 passes, and -o json lists every row. When this collector, not a report, dates a row that settles
 by a deadline, it reads the cluster again after two heartbeats and a node's answer age (3 s), or
-after a failover (8.5 s with that age) while no control-plane leader answers, to age it; a never
+after a failover (8.5 s with that age) while nodes but no control-plane leader answer, to age it; a never
 row prints only once two reads in a row hold it, so a run reads at most three times. A replica's
 lag is judged only by --watch, which reads every 2 s for good and prints a line per row that
 comes, changes class or goes (with -o json, a document per read). A fact this collector could not
