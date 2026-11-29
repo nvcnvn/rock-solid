@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -60,8 +61,8 @@ var disagreements = []disagreement{
 		l.Disks, l.Pools[0].Ready = l.Disks[:2], false
 	}},
 	{"halted", Act, func(c *cluster) { c.node(2).Replicas[0].HaltIndex, c.node(2).Replicas[0].HaltAgeUs = 50, 30_000_000 }},
-	{"no-leader", Act, func(c *cluster) { c.unread = append(c.unread, 10) }},
-	{"attached-to-fenced", Act, func(c *cluster) {
+	{"no-leader", Settling, func(c *cluster) { c.unread = append(c.unread, 10) }},
+	{"attached-to-fenced", Settling, func(c *cluster) {
 		c.fence(0)
 		c.kube = degraded().kube
 		c.kube.Attachments = []KubeAttachment{{Node: "worker-1", Volume: "pvc-3", Attached: true}}
@@ -87,6 +88,29 @@ func TestDisagreementClasses(t *testing.T) {
 		if strings.HasPrefix(r.Action, "none") || (r.Class == Settling) != (r.Meanwhile != "") {
 			t.Errorf("%s: action %q, meanwhile %q: a settling row keeps its action beside what to do meanwhile", x.kind, r.Action, r.Meanwhile)
 		}
+		checkAction(t, c, r)
+	}
+}
+
+// checkAction parses each command r's action names as that command would: explain resolves its
+// name in the same reads, support-bundle's --since is RFC 3339, and the taint names a Kubernetes node.
+func checkAction(t *testing.T, c *cluster, r *Row) {
+	t.Helper()
+	for _, m := range regexp.MustCompile(`rock-solid explain (\S+) ([^\s,;:]+)`).FindAllStringSubmatch(r.Action, -1) {
+		if _, err := c.status().Explain(m[1], m[2]); err != nil {
+			t.Errorf("%s: %q: %v", r.Kind, m[0], err)
+		}
+	}
+	for _, m := range regexp.MustCompile(`rock-solid support-bundle --since (\S+)`).FindAllStringSubmatch(r.Action, -1) {
+		if _, err := time.Parse(time.RFC3339, m[1]); err != nil {
+			t.Errorf("%s: %q: %v", r.Kind, m[0], err)
+		}
+	}
+	if strings.Contains(r.Action, "kubectl") {
+		m := regexp.MustCompile(`kubectl taint nodes (\S+) node\.kubernetes\.io/out-of-service=nodeshutdown:NoExecute`).FindStringSubmatch(r.Action)
+		if m == nil || c.kube == nil || !slices.ContainsFunc(c.kube.Nodes, func(n KubeNode) bool { return n.Name == m[1] }) {
+			t.Errorf("%s: %q names no out-of-service taint of a Kubernetes node", r.Kind, r.Action)
+		}
 	}
 }
 
@@ -96,9 +120,11 @@ func TestSettlingDeadlines(t *testing.T) {
 		kind, deadline string
 		make           func(c *cluster)
 	}{
-		{"old-table", stamp(2 * time.Second), nil},
-		{"old-session-table", stamp(2 * time.Second), nil},
-		{"fenced-session", stamp(2 * time.Second), nil},
+		{"old-table", stamp(2*time.Second + AnswerAge), nil},
+		{"old-session-table", stamp(2*time.Second + AnswerAge), nil},
+		{"fenced-session", stamp(2*time.Second + AnswerAge), nil},
+		{"attached-to-fenced", stamp(2*time.Second + AnswerAge), nil},
+		{"no-leader", stamp(Failover + AnswerAge), nil},
 		{"member-down", stamp(-2*time.Minute + 10*time.Minute), nil},
 		{"member-down", stamp(-2*time.Minute + time.Minute), func(c *cluster) { c.down(3, 120_000_000); c.down(2, 120_000_000) }},
 		{"recovering", "", nil},
@@ -115,7 +141,8 @@ func TestSettlingDeadlines(t *testing.T) {
 			c.node(2).Node.UptimeUs = 3_600_000_000
 			c.node(10).Leader.Disks[1].Flaps = 5
 		}},
-		{"leader-soft-state", stamp(2 * time.Second), nil},
+		{"down-disk-open", stamp(-2*time.Second + 5*time.Second), func(c *cluster) { c.down(2, 2_600_000); c.unread = nil; c.node(2).Node.UptimeUs = 3_600_000_000 }},
+		{"leader-soft-state", stamp(2*time.Second + AnswerAge), nil},
 		{"halted", stamp(-30*time.Second + 10*time.Minute), nil},
 	} {
 		c := newCluster(3)
@@ -179,7 +206,7 @@ func TestFencedSessionRows(t *testing.T) {
 	if r := rowOf(df, "fenced-session"); r == nil || r.Class != Settling || rowOf(df, "fenced-session-lease-running") != nil || df.Shown() {
 		t.Fatalf("a fenced session whose daemon's lease ended: %+v", df.Rows)
 	}
-	if !df.Unsettled() {
+	if df.Wait() == 0 {
 		t.Fatal("a one-shot read does not read again to age a fenced session")
 	}
 	c.fence(3_000_000)
@@ -350,15 +377,16 @@ func TestNeverSeenTwice(t *testing.T) {
 	c := newCluster(3)
 	c.node(2).Map.Epoch = 6
 	var s Seen
-	if !c.diff(&s, at).Unsettled() {
+	if c.diff(&s, at).Wait() == 0 {
 		t.Fatal("an older table does not take a second read")
 	}
 	c.fence(3_000_000)
 	df := c.diff(&s, at.Add(ReadAgain))
-	if r := rowOf(df, "fenced-session-lease-running"); r == nil || r.Class != Settling || !strings.Contains(r.Text, "seen once") ||
-		strings.Contains(df.Text(), "NEVER") || !df.Unsettled() {
+	if r := rowOf(df, "fenced-session-lease-running"); r == nil || r.Class != Settling || !r.Unconfirmed ||
+		strings.Contains(df.Text(), "NEVER") || df.Wait() != ReadAgain {
 		t.Fatalf("a never row on its first sight: %+v\n%s", df.Rows, df.Text())
 	}
+
 	c.fence(0)
 	df = c.diff(&s, at.Add(2*ReadAgain))
 	if rowOf(df, "fenced-session-lease-running") != nil || strings.Contains(df.Text(), "NEVER") {
@@ -368,6 +396,11 @@ func TestNeverSeenTwice(t *testing.T) {
 	c.diff(&s, at.Add(3*ReadAgain))
 	if r := rowOf(c.diff(&s, at.Add(4*ReadAgain)), "fenced-session-lease-running"); r == nil || r.Class != Never {
 		t.Fatalf("a never row two reads in a row hold: %+v", r)
+	}
+	o := newCluster(3)
+	o.fence(3_000_000)
+	if df := o.diff(&Seen{}, at); !df.Shown() || !strings.Contains(df.Text(), "1 possible never row, not confirmed: run again") || strings.Contains(df.Text(), "settling, hidden") {
+		t.Fatalf("a never row seen once, as a last read sees it:\n%s", df.Text())
 	}
 }
 
@@ -396,51 +429,118 @@ func TestTableChurnSettles(t *testing.T) {
 }
 
 // A lag's minute needs reads a minute apart: a one-shot neither re-reads nor dates it, and with
-// --watch it acts once the lag has held for a minute.
+// --watch it acts once the follower's match has not advanced for a minute, however small its lag.
 func TestCatchingUpNeedsWatch(t *testing.T) {
 	c := newCluster(3)
 	c.node(10).Replicas[0].Commit = 119
 	df := c.diff(&Seen{}, at)
 	r := rowOf(df, "catching-up")
 	if r == nil || r.Deadline != "" || r.Lag != 1 || !strings.Contains(r.Text, "1 update behind") || !strings.Contains(r.Meaning, "--watch") ||
-		strings.HasPrefix(r.Meanwhile, "none: the protocol") || df.Unsettled() {
+		strings.HasPrefix(r.Meanwhile, "none: the protocol") || df.Wait() != 0 {
 		t.Fatalf("a lag on a one-shot read: %+v", df.Rows)
 	}
 	c.short(1, 2)
-	if rowOf(c.diff(&Seen{}, at), "recovering") == nil || c.diff(&Seen{}, at).Unsettled() {
+	if rowOf(c.diff(&Seen{}, at), "recovering") == nil || c.diff(&Seen{}, at).Wait() != 0 {
 		t.Fatal("a one-shot read reads again for recovery, which has no deadline")
 	}
 	w := Seen{Watch: true}
-	if r := rowOf(c.diff(&w, at), "catching-up"); r.Deadline != Stamp(at.Add(time.Minute)) || strings.Contains(r.Meaning, "--watch") {
+	if r := rowOf(c.diff(&w, at), "catching-up"); r.Deadline != Stamp(at.Add(time.Minute+AnswerAge)) || strings.Contains(r.Meaning, "--watch") {
 		t.Fatalf("a lag under --watch: %+v", *r)
 	}
-	if r := rowOf(c.diff(&w, at.Add(time.Minute)), "catching-up"); r.Class != Act {
-		t.Fatalf("a lag held for a minute under --watch: %+v", *r)
+	if r := rowOf(c.diff(&w, at.Add(time.Minute+AnswerAge)), "catching-up"); r.Class != Act {
+		t.Fatalf("a follower whose match held for a minute under --watch: %+v", *r)
+	}
+
+	c = newCluster(2)
+	w = Seen{Watch: true}
+	for i := range 32 {
+		lead := &c.node(10).Replicas[0]
+		lead.Commit = 200 + 10*uint64(i)
+		lead.Followers[0].Match = lead.Commit - 1
+		if r := rowOf(c.diff(&w, at.Add(time.Duration(i)*2*time.Second)), "catching-up"); r == nil || r.Class != Settling {
+			t.Fatalf("read %d: a follower that keeps pace one entry behind: %+v", i, r)
+		}
 	}
 }
 
-// Without a control-plane leader one act row says so, and a row whose deadline the leader keeps
-// has none, rather than one a frozen record age pushes on forever.
+// Without a control-plane leader one row says so, settling for a failover, and a row whose
+// deadline the leader keeps has none, rather than one a frozen record age pushes on forever; a
+// leader at the next read ends it, and the deadlines it keeps start from its first read.
 func TestNoLeaderDeadlines(t *testing.T) {
 	c := newCluster(3)
 	c.down(3, 120_000_000)
 	c.node(2).Map.Epoch = 6
 	c.unread = append(c.unread, 10)
-	df := c.diff(&Seen{}, at)
-	if r := rowOf(df, "no-leader"); r == nil || r.Class != Act || !df.Shown() {
-		t.Fatalf("no leader answers: %+v", df.Rows)
+	var s Seen
+	df := c.diff(&s, at)
+	if r := rowOf(df, "no-leader"); r == nil || r.Class != Settling || df.Shown() || df.Wait() != Failover+AnswerAge {
+		t.Fatalf("no leader answers: %+v, wait %v", df.Rows, df.Wait())
 	}
 	for _, kind := range []string{"member-down", "old-table"} {
 		if r := rowOf(df, kind); r == nil || r.Class != Settling || r.Deadline != "unknown" {
 			t.Errorf("%s without a leader: %+v", kind, r)
 		}
 	}
-	if df.Unsettled() || strings.Contains(df.Text(), "the first at") {
-		t.Fatalf("rows with no deadline take a re-read or a first deadline:\n%s", df.Text())
+	if !strings.Contains(df.Text(), "the first at "+Stamp(at.Add(Failover+AnswerAge))) {
+		t.Fatalf("the first deadline is not the no-leader row's:\n%s", df.Text())
+	}
+	later := at.Add(df.Wait())
+	if r := rowOf(c.diff(&s, later), "no-leader"); r == nil || r.Class != Act {
+		t.Fatalf("no leader a failover later: %+v", r)
+	}
+	s = Seen{}
+	c.diff(&s, at)
+	c.unread = c.unread[:len(c.unread)-1]
+	df = c.diff(&s, later)
+	if r := rowOf(df, "old-table"); rowOf(df, "no-leader") != nil || r == nil || r.Class != Settling || r.Since != Stamp(later) || df.Shown() {
+		t.Fatalf("a leader a failover later: %+v", df.Rows)
 	}
 }
 
-// A Kubernetes read that failed reads unknown, in the text and -o json, rather than as no row.
+// A node this collector cannot read is named as unknown, and a read of no node at all never says
+// there is no disagreement.
+func TestUnreadNodesUnknown(t *testing.T) {
+	c := newCluster(3)
+	c.unread = append(c.unread, 2)
+	df := c.diff(&Seen{}, at)
+	if !slices.ContainsFunc(df.Unknown, func(u string) bool { return strings.Contains(u, "node-2") && strings.Contains(u, "not checked") }) ||
+		!slices.Equal(df.Unread, []uint32{2}) || strings.Contains(df.Text(), "every node report agrees") || !strings.Contains(df.Text(), "no disagreement among the reports read") {
+		t.Fatalf("node-2 unread: %q\n%s", df.Unknown, df.Text())
+	}
+	c.unread = []uint32{1, 2, 3, 10, 11, 12}
+	var s Seen
+	df = c.diff(&s, at)
+	if strings.Contains(df.Text(), "no disagreement") || df.Wait() == 0 {
+		t.Fatalf("nothing read:\n%s", df.Text())
+	}
+	if df = c.diff(&s, at.Add(df.Wait())); !df.Shown() {
+		t.Fatalf("nothing read at two reads exits 0:\n%s", df.Text())
+	}
+}
+
+// A volume attached to a node whose daemon answers with its lease ended settles as that daemon's
+// fence does, since it starts a new session; one whose node does not answer is act, and its
+// action is the out-of-service taint of its Kubernetes node.
+func TestAttachedToFenced(t *testing.T) {
+	c := newCluster(3)
+	i := slices.IndexFunc(disagreements, func(d disagreement) bool { return d.kind == "attached-to-fenced" })
+	disagreements[i].make(c)
+	var s Seen
+	if r := rowOf(c.diff(&s, at), "attached-to-fenced"); r.Class != Settling {
+		t.Fatalf("its daemon answers: %+v", *r)
+	}
+	if r := rowOf(c.diff(&s, at.Add(ReadAgain)), "attached-to-fenced"); r.Class != Act {
+		t.Fatalf("its daemon answers past two heartbeats: %+v", *r)
+	}
+	c.unread = append(c.unread, 1)
+	r := rowOf(c.diff(&Seen{}, at), "attached-to-fenced")
+	if r == nil || r.Class != Act || !strings.Contains(r.Action, "kubectl taint nodes worker-1 ") || strings.Contains(r.Action, "for good") {
+		t.Fatalf("its node does not answer: %+v", r)
+	}
+	checkAction(t, c, r)
+}
+
+// Without Kubernetes one line says so, rather than an unknown fact.
 func TestKubernetesUnknown(t *testing.T) {
 	c := newCluster(3)
 	c.kube = degraded().kube
@@ -449,8 +549,9 @@ func TestKubernetesUnknown(t *testing.T) {
 	if len(df.Unknown) != 1 || !strings.Contains(df.Unknown[0], "forbidden") || !strings.Contains(df.Text(), "UNKNOWN") {
 		t.Fatalf("a refused attachments read: %q\n%s", df.Unknown, df.Text())
 	}
-	c.kube = nil
-	if df := c.diff(&Seen{}, at); len(df.Unknown) != 1 || !strings.Contains(df.Text(), "UNKNOWN") {
-		t.Fatalf("no Kubernetes read: %q", df.Unknown)
+	d := c.discover(admin(1), admin(2), admin(3), admin(10))
+	df = (&Seen{}).Diff(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), KubeErr: "no Kubernetes read (kubectl: exec: not found)"}, nil)
+	if len(df.Unknown) != 0 || df.Kubernetes != "no Kubernetes read (kubectl: exec: not found)" || !strings.Contains(df.Text(), "\nno Kubernetes read (kubectl: exec: not found)\n") {
+		t.Fatalf("no Kubernetes read: %q %q\n%s", df.Unknown, df.Kubernetes, df.Text())
 	}
 }

@@ -20,12 +20,14 @@ const factsUsage = `usage: rock-solid facts --diff [--add <inspect.json>]... [-o
 facts --diff sets every node report beside the cluster map and prints each disagreement that is
 past its deadline or that nothing will settle; one still settling is hidden until its deadline
 passes, and -o json lists every row. When this collector, not a report, dates a row that settles
-by a deadline, it reads the cluster again after two heartbeats to age it, and a never row prints
-only once two reads in a row hold it, so a run reads at most three times. A replica's lag is
-judged only by --watch, which reads every 2 s for good and prints a line per row that comes,
-changes class or goes (with -o json, a document per read). A fact this collector could not read,
-such as a refused kubectl read, prints as UNKNOWN. Exit 0 when no row is act or never, 1 when
-one is, 64 for a command line it cannot parse.
+by a deadline, it reads the cluster again after two heartbeats and a node's answer age (3 s), or
+after a failover (8.5 s with that age) while no control-plane leader answers, to age it; a never
+row prints only once two reads in a row hold it, so a run reads at most three times. A replica's
+lag is judged only by --watch, which reads every 2 s for good and prints a line per row that
+comes, changes class or goes (with -o json, a document per read). A fact this collector could not
+read, such as a node that did not answer or a refused kubectl read, prints as UNKNOWN. Exit 0 when
+no row is act or never, 1 when one is or a never row awaits a second read, 64 for a command line
+it cannot parse.
 
 -o json prints one rock-solid.io/facts-diff/v1 document; within v1 fields are only added.
   schema, cluster, at   the schema, the cluster's name, when it was read (UTC)
@@ -51,7 +53,10 @@ one is, 64 for a command line it cannot parse.
     meaning             what it means for data and applications
     action              what to do once it is act or never
     meanwhile           for a settling row, what to do before then
+    unconfirmed         for a never row one read alone holds, true: settling until a second does
   unknown[]             each fact this collector could not read, in words
+  unread_nodes[]        the nodes this collector knows of that did not answer
+  kubernetes            why no Kubernetes object was read, "" when they were
   inspected[]           each --add disk: read_at, path, disk, node, mark, torn_records, chunks;
                         pgs[] (pool, pg, decided, writes_since_decision, listed_chunks,
                         map_interval, map_member); replicas[] (group, id, term, vote, commit,
@@ -121,17 +126,16 @@ func runFacts(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// diff reads the cluster and diffs it, up to three times ops.ReadAgain apart while a row only this
-// collector dates settles or is a never row seen once; Kubernetes is read once, since no row it
-// raises ages.
+// diff reads the cluster and diffs it, up to three times, each after the diff's Wait while it has
+// one; Kubernetes is read once, since no row it raises ages.
 func (c *collector) diff(added []ops.Inspect) *ops.Diff {
 	var s ops.Seen
-	k := c.kube()
-	in := c.input(k)
+	k, why := c.kube()
+	in := c.input(k, why)
 	df := s.Diff(&in, added)
-	for reads := 1; reads < 3 && df.Unsettled(); reads++ {
-		c.wait(ops.ReadAgain)
-		in = c.input(k)
+	for reads := 1; reads < 3 && df.Wait() != 0; reads++ {
+		c.wait(df.Wait())
+		in = c.input(k, why)
 		df = s.Diff(&in, added)
 	}
 	return df
@@ -156,7 +160,11 @@ func rowChanges(was, now *ops.Diff) []string {
 		out = append(out, l)
 	}
 	for _, r := range was.Rows {
-		if !slices.ContainsFunc(now.Rows, same(r)) {
+		switch {
+		case slices.ContainsFunc(now.Rows, same(r)):
+		case r.Node != 0 && slices.Contains(now.Unread, r.Node):
+			out = append(out, "no longer read: "+r.Text)
+		default:
 			out = append(out, "no longer: "+r.Text)
 		}
 	}

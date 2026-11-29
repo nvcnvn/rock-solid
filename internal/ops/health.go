@@ -44,10 +44,12 @@ const Failover = 7500 * time.Millisecond
 // does not answer), how long this collector has seen the control plane without a leader, and the
 // violations the auditor found.
 type Input struct {
-	Cluster     string
-	At          time.Time
-	Reads       []Read
-	Kube        *Kube
+	Cluster string
+	At      time.Time
+	Reads   []Read
+	Kube    *Kube
+	// KubeErr is why Kube is nil.
+	KubeErr     string
 	NoLeaderFor time.Duration
 	Violations  []Violation
 }

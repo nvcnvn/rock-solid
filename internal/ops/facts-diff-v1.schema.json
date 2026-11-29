@@ -138,6 +138,10 @@
       },
       "type": "array"
     },
+    "kubernetes": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
     "rows": {
       "items": {
         "properties": {
@@ -192,6 +196,9 @@
           "text": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "unconfirmed": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -206,6 +213,13 @@
       "items": {
         "type": "string",
         "x-rock-solid-name": true
+      },
+      "type": "array"
+    },
+    "unread_nodes": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
       },
       "type": "array"
     }

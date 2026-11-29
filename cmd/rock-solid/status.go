@@ -43,7 +43,7 @@ func (c *collector) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.cluster, "cluster", "default", "the cluster's name, which names its saved node list")
 	fs.StringVar(&c.nodes, "nodes", "", "comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes")
 	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
-	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context")
+	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes")
 	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
 }
 
@@ -56,21 +56,25 @@ func (c *collector) savedPath() string {
 	return filepath.Join(dir, "rock-solid", c.cluster+".json")
 }
 
-// kube is what kubectl gives, nil without kubectl or with the API down.
-func (c *collector) kube() *ops.Kube {
+// kube is what kubectl gives, or nil and why: with --kubectl none, without kubectl or with the
+// API down.
+func (c *collector) kube() (*ops.Kube, string) {
+	if c.kubectl == "none" {
+		return nil, "not on Kubernetes"
+	}
 	var out [3][]byte
 	for i, what := range [][]string{{"nodes"}, {"pods", "-A"}, {"pv"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		b, err := exec.CommandContext(ctx, c.kubectl, append(append([]string{"get"}, what...), "-o", "json")...).Output()
 		cancel()
 		if err != nil {
-			return nil
+			return nil, "no Kubernetes read (kubectl: " + kubectlErr(err) + ")"
 		}
 		out[i] = b
 	}
 	k, err := ops.DecodeKube(out[0], out[1], out[2])
 	if err != nil {
-		return nil
+		return nil, "no Kubernetes read (" + err.Error() + ")"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -81,7 +85,7 @@ func (c *collector) kube() *ops.Kube {
 	if err != nil {
 		k.AttachmentsErr = "kubectl get volumeattachments: " + kubectlErr(err)
 	}
-	return k
+	return k, ""
 }
 
 // kubectlErr is err with the first line kubectl wrote to stderr, which says why.
@@ -145,10 +149,10 @@ func (c *collector) collect() *ops.Status {
 	return ops.Assess(&in)
 }
 
-// input reads every node it finds from its seeds and k's hosts once, beside k.
-func (c *collector) input(k *ops.Kube) ops.Input {
+// input reads every node it finds from its seeds and k's hosts once, beside k or why it is nil.
+func (c *collector) input(k *ops.Kube, why string) ops.Input {
 	reads := c.discover(k)
-	return ops.Input{Cluster: c.cluster, At: c.now(), Reads: reads, Kube: k}
+	return ops.Input{Cluster: c.cluster, At: c.now(), Reads: reads, Kube: k, KubeErr: why}
 }
 
 // discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the

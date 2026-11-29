@@ -161,7 +161,8 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 func (c *collector) bundle(from time.Time) ([]bundleFile, ops.BundleManifest) {
 	man := ops.BundleManifest{Schema: ops.BundleV1}
 	var files []bundleFile
-	for _, r := range c.discover(c.kube()) {
+	k, _ := c.kube()
+	for _, r := range c.discover(k) {
 		n := ops.BundleNode{Addr: r.Addr, Error: r.Err}
 		if r.Facts != nil {
 			n.Node, n.Dir = r.Facts.Node.ID, "nodes/"+strconv.Itoa(int(r.Facts.Node.ID))+"/"
@@ -176,6 +177,9 @@ func (c *collector) bundle(from time.Time) ([]bundleFile, ops.BundleManifest) {
 		man.Nodes = append(man.Nodes, n)
 	}
 	for _, k := range bundleKinds {
+		if c.kubectl == "none" {
+			break
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		b, err := exec.CommandContext(ctx, c.kubectl, "get", k[0], "-A", "-o", "json").Output()
 		timedOut := ctx.Err() != nil

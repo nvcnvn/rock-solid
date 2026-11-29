@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -449,6 +450,9 @@ func decode(b []byte, v any, schema *string, want string) error {
 	return nil
 }
 
+// AnswerAge is how old a node's answer to GET /facts can be: it builds at most one a second.
+const AnswerAge = time.Second
+
 // Cache holds the last answer built and when, so a node builds at most one a second.
 type Cache struct {
 	at   core.Tick
@@ -457,7 +461,7 @@ type Cache struct {
 
 // Fresh is the answer built within a second before now, or nil.
 func (c *Cache) Fresh(now core.Tick) []byte {
-	if c.body == nil || now-c.at >= 1_000_000 {
+	if c.body == nil || now-c.at >= core.Tick(AnswerAge/time.Microsecond) {
 		return nil
 	}
 	return c.body
