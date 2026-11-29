@@ -143,7 +143,7 @@ VARIABLES
     now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
     rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, faults,
     \* Raft
-    rterm, rlead, fort, fby, xfer, xto
+    rterm, rlead, fort, fby, xfer, xto, xt
 
 ctlVars == <<tbl, ivs, reqIv, reports, recd, plan, step>>
 nodeVars == <<ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, ids, wm>>
@@ -152,7 +152,7 @@ dataVars == <<rm, vers, ackd, wst, sends, dmn, bad, pend, refd, ownw>>
 leaseVars == <<gr, hl, rw>>
 clockVars == <<now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, faults>>
-raftVars == <<rterm, rlead, fort, fby, xfer, xto>>
+raftVars == <<rterm, rlead, fort, fby, xfer, xto, xt>>
 vars == <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 -----------------------------------------------------------------------------
@@ -387,6 +387,7 @@ Init ==
     /\ fby = [n \in Node |-> [v \in Node |-> -1]]
     /\ xfer = [n \in Node |-> FALSE]
     /\ xto = 0
+    /\ xt = 0
 
 -----------------------------------------------------------------------------
 \* Control plane: each change commits one table.
@@ -2288,7 +2289,7 @@ Restart(n) ==
     /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, stale, dlog, rcv, miss, persIv, imf,
                    pv, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
                    now, raw, boot, rawR, bootR, slew, frz, suspAt, rq, gm, hbm,
-                   lastAsk, lastHb, net, arrived, hs, rterm, xto>>
+                   lastAsk, lastHb, net, arrived, hs, rterm, xto, xt>>
 
 \* A reboot restarts the process and both clocks near 0, with a raw rate 2%
 \* off its old one. The node is down for at least a
@@ -2315,7 +2316,7 @@ Reboot(n) ==
     /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, stale, dlog, rcv, miss, persIv, imf,
                    pv, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
                    now, slew, rq, gm, hbm, lastAsk, lastHb, net, arrived,
-                   hs, rterm, xto>>
+                   hs, rterm, xto, xt>>
 
 BootUp(n) ==
     /\ frz[n] = "boot"
@@ -2367,18 +2368,22 @@ Supports(v, c) ==
     /\ gr[v][fort[v].l].ep = fort[v].ep
 
 \* A candidate wins a quorum's votes; a voter supporting another leader
-\* refuses, unless the candidate is a transfer target. With lease expiry left
-\* open, such a voter instead waits out its grant, which lapses.
-Elect(n, Q) ==
-    LET t == Max({rterm[v] : v \in Q}) + 1
-        lapse(g, h) == ~Clocks /\ xto # n /\ g \in Q /\ Supports(g, n) /\ fort[g].l = h
+\* refuses, unless the candidate campaigns on a MsgTimeoutNow (forced): the
+\* target, in no term past the one the MsgTimeoutNow left in, campaigns in the
+\* next. With lease expiry left open, such a voter instead waits out its
+\* grant, which lapses.
+Elect(n, Q, forced) ==
+    LET m == Max({rterm[v] : v \in Q})
+        t == IF forced THEN xt + 1 ELSE m + 1
+        lapse(g, h) == ~Clocks /\ ~forced /\ g \in Q /\ Supports(g, n) /\ fort[g].l = h
     IN
     /\ Raft
     /\ n \in Q
     /\ Cardinality(Q) = Quorum
+    /\ forced => xto = n /\ m <= xt
     /\ ~rlead[n]
     /\ t <= MaxTerm
-    /\ \A v \in Q : Running(v) /\ ~rw[v] /\ (~Supports(v, n) \/ xto = n \/ ~Clocks)
+    /\ \A v \in Q : Running(v) /\ ~rw[v] /\ (~Supports(v, n) \/ forced \/ ~Clocks)
     /\ gr' = [g \in Node |-> [h \in Node |->
                IF lapse(g, h) THEN [gr[g][h] EXCEPT !.live = FALSE] ELSE gr[g][h]]]
     /\ hl' = [h \in Node |-> [g \in Node |->
@@ -2388,7 +2393,8 @@ Elect(n, Q) ==
     /\ fort' = [v \in Node |-> IF v \in Q THEN NoFort ELSE fort[v]]
     /\ fby' = [fby EXCEPT ![n] = [v \in Node |-> -1]]
     /\ xfer' = [xfer EXCEPT ![n] = FALSE]
-    /\ xto' = IF xto = n THEN 0 ELSE xto
+    /\ xto' = IF xto = n /\ (forced \/ t > xt) THEN 0 ELSE xto
+    /\ xt' = IF xto = n /\ (forced \/ t > xt) THEN 0 ELSE xt
     /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, rw, clockVars>>
 
 \* A follower fortifies the leader under its node's grant to the leader's node.
@@ -2405,7 +2411,7 @@ Fortify(n, v) ==
     /\ fby' = [fby EXCEPT ![n][v] = gr[v][n].ep]
     /\ rterm' = [rterm EXCEPT ![v] = rterm[n]]
     /\ rlead' = [rlead EXCEPT ![v] = FALSE]
-    /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, xfer, xto>>
+    /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, xfer, xto, xt>>
 
 StepDown(n) ==
     /\ Raft
@@ -2413,7 +2419,7 @@ StepDown(n) ==
     /\ \E v \in Node : rterm[v] > rterm[n]
     /\ rlead' = [rlead EXCEPT ![n] = FALSE]
     /\ rterm' = [rterm EXCEPT ![n] = Max({rterm[v] : v \in Node})]
-    /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, fort, fby, xfer, xto>>
+    /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, fort, fby, xfer, xto, xt>>
 
 \* Leader transfer: the leader sends MsgTimeoutNow and ends its own lease.
 Transfer(n, t) ==
@@ -2424,7 +2430,24 @@ Transfer(n, t) ==
     /\ Running(n)
     /\ xfer' = [xfer EXCEPT ![n] = TRUE]
     /\ xto' = t
+    /\ xt' = rterm[n]
     /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, rterm, rlead, fort, fby>>
+
+\* A leader whose transfer aborted, its MsgTimeoutNow perhaps still in flight,
+\* leaves that term for the next and campaigns in a later one: it serves
+\* lease reads only in a term won by a quorum past the one the target's forced
+\* campaign runs in.
+EndTransfer(n) ==
+    /\ rlead[n]
+    /\ xfer[n]
+    /\ Running(n)
+    /\ rterm[n] < MaxTerm
+    /\ xfer' = [xfer EXCEPT ![n] = FALSE]
+    /\ IF Bug("AbortKeepsTerm")
+       THEN UNCHANGED <<rterm, rlead>>
+       ELSE /\ rlead' = [rlead EXCEPT ![n] = FALSE]
+            /\ rterm' = [rterm EXCEPT ![n] = @ + 1]
+    /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, fort, fby, xto, xt>>
 
 -----------------------------------------------------------------------------
 
@@ -2471,8 +2494,9 @@ Choices ==
          to \in plan.f \cup (IF "heal" \in plan.f THEN {"ok"} ELSE {})
          /\ Target(h) /\ Target(g) /\ (Raft => 1 \in {h, g})
          /\ NetFault(h, g, to)
-    \/ \E n \in Node, Q \in SUBSET Node : Elect(n, Q)
+    \/ \E n \in Node, Q \in SUBSET Node, forced \in BOOLEAN : Elect(n, Q, forced)
     \/ \E n, v \in Node : Transfer(n, v)
+    \/ \E n \in Node : EndTransfer(n)
     \/ \E n \in Node : StepDown(n)
     \/ \E n, v \in Node : rlead[v] /\ Fortify(n, v)
 
@@ -3359,6 +3383,10 @@ RaftPartition == [Plan(<<>>, <<>>, {"raft", "cut", "heal", "fast"}) EXCEPT !.t =
 \* neg-no-resume-margin drops it alone on ci-hide's plan.
 LeasePlans == {Steady, Handover, HandoverStep, HandoverSuspend, HandoverStop,
                HandoverRestart, HandoverCut, Maintenance, RaftTransfer, RaftPartition}
+\* ci-transfer checks the transfer alone with a third term, in which the old
+\* leader, having left the term of a transfer that aborted, leads again while
+\* the MsgTimeoutNow it sent may still arrive.
+TransferPlans == {RaftTransfer}
 RebootPlans == {HandoverReboot}
 PausePlans == {HandoverPause}
 StopPlans == {HandoverStopRestart}
