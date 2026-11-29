@@ -331,6 +331,7 @@ func (r *fsRun) run() error {
 					r.s.Heal(a, b)
 				}
 			}
+			r.move()
 			cs := r.s.Choices()
 			if len(cs) == 0 {
 				break
