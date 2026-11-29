@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +104,47 @@ func TestRecorderRecordsAStall(t *testing.T) {
 		})
 	}) {
 		t.Fatalf("no stall of about 4 s in %+v:\n%s", sc.Faults, read())
+	}
+}
+
+// A node process stopped for 5 s runs none of its loops, its recorder's writer among them, and
+// leaves a clock line that debug replay reads as a stall of at least 2.5 s: the writer's own wait
+// counts it, since loop 0 holds no call of the writer's while the whole process is stopped.
+func TestRecorderRecordsAStoppedProcess(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "stop-dev-a")
+	device(t, a, false)
+	rec := filepath.Join(t.TempDir(), "recorder")
+	var out output
+	node := startNode(t, fmt.Sprintf("-node 2 -ctl 1=%s -group %d -listen %s -device %s -recorder %s", local(c.Port), ctlGroup, local(freeBase(t, 2)), a, rec), &out)
+	read := func() []byte {
+		var text []byte
+		fs, _ := filepath.Glob(filepath.Join(rec, "*"+traceSuffix))
+		for _, f := range fs {
+			b, _ := os.ReadFile(f)
+			text = append(text, b...)
+		}
+		return text
+	}
+	if !within(60*time.Second, func() bool { return bytes.Contains(read(), []byte(" Clock boot=")) }) {
+		t.Fatalf("the recorder never wrote a clock line; the node said:\n%s", out.String())
+	}
+	if err := node.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Second)
+	if err := node.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	var sc trace.Scenario
+	if !within(30*time.Second, func() bool {
+		sc = trace.Scenario{}
+		return sc.Add(2, read()) == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
+			return f.Kind == trace.FaultResume && f.Dur >= 2_500_000 && f.Dur <= 5_500_000
+		})
+	}) {
+		t.Fatalf("no stall of about 5 s in %+v:\n%s", sc.Faults, read())
 	}
 }
 
