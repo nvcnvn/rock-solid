@@ -896,29 +896,59 @@ func (r *run) beat() {
 	}
 }
 
-// A voter that answers nothing under a lease, as a dead machine whose connections stay open, a
-// stopped ctl, or a leader cut off from the other voters that still pushes tables, holds the node
-// for a failover's budget; one answering each report with a membership keeps it.
-func TestANodeLeavesAVoterSilentUnderALease(t *testing.T) {
-	r := three(t)
-	for range 20 {
+// served has the node's voter answer each of n reports with a membership, failing if the node moves.
+func (r *run) served(n int) {
+	r.t.Helper()
+	for range n {
 		r.ctx.Now += Interval
-		r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
+		r.from(r.n.Ctl(), func(pool core.BufPool, m *core.Msg) error {
 			return meta.EncodeDisks(pool, group, &meta.Membership{}, m)
 		})
 		if r.beat(); r.out.Moved {
-			t.Fatal("left a voter answering every report with a membership")
+			r.t.Fatal("left a voter answering every report with a membership")
 		}
 	}
-	silent := r.ctx.Now
-	for !r.out.Moved && r.ctx.Now-silent <= MoveAfter+Interval {
+}
+
+// silence has the node's voter push it a session table, an answer under no lease, every tenth of
+// an Interval with a heartbeat after each, until the node moves or a failover's budget and an
+// Interval pass, and returns how long that took.
+func (r *run) silence() core.Tick {
+	from := r.ctx.Now
+	r.out.Reset()
+	for at := r.n.Ctl(); !r.out.Moved && r.ctx.Now-from <= MoveAfter+Interval; {
 		r.ctx.Now += Interval / 10
-		r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
+		r.from(at, func(pool core.BufPool, m *core.Msg) error {
 			return meta.EncodeSessions(pool, group, 0, &chunkstore.SessionTable{}, m)
 		})
 		r.beat()
 	}
-	if took := r.ctx.Now - silent; !r.out.Moved || took <= MoveAfter || r.n.Ctl() != other {
-		t.Fatalf("moved %v to %v %d µs into the silence", r.out.Moved, r.n.Ctl(), took)
+	return r.ctx.Now - from
+}
+
+// A voter that sends no membership, which a leader answers a report with only under its lease,
+// holds the node for a failover's budget, counted again from each move: a dead machine whose
+// connections stay open, a stopped ctl, a cut-off leader that still pushes tables. One answering
+// each report with a membership keeps it.
+func TestANodeLeavesAVoterSilentUnderALease(t *testing.T) {
+	r := three(t)
+	r.served(20)
+	for _, next := range []core.NodeID{other, {Node: 7}} {
+		if took := r.silence(); !r.out.Moved || took <= MoveAfter || r.n.Ctl() != next {
+			t.Fatalf("moved %v to %v %d µs into the silence", r.out.Moved, r.n.Ctl(), took)
+		}
 	}
+}
+
+// A node whose clocks stood still past a failover's budget counts its voter's silence from Resumed,
+// so it stays with a leader that answers its next report.
+func TestAResumedNodeCountsItsVotersSilenceAgain(t *testing.T) {
+	r := three(t)
+	r.served(3)
+	r.ctx.Now += 2 * MoveAfter
+	r.event(core.Event{Kind: core.EvResumed})
+	if r.beat(); r.out.Moved {
+		t.Fatal("left its voter on the first heartbeat after Resumed")
+	}
+	r.served(3)
 }

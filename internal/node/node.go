@@ -17,10 +17,8 @@ import (
 // before sending it again.
 const Interval = core.Tick(1_000_000)
 
-// MoveAfter is how long a node waits on the voter it talks to for a membership, which a leader
-// answers a report with only under its lease, before it moves to the next voter: a failover's
-// budget, within which another voter leads.
-const MoveAfter = core.Tick(ops.Failover / time.Microsecond)
+// MoveAfter is how long a node waits for a membership from its voter before moving to the next.
+const MoveAfter = core.Tick(ops.Failover / time.Microsecond) // a leader sends one only under its lease; by then another voter leads
 
 // The node's timers.
 const (
@@ -133,9 +131,10 @@ type Node struct {
 	fetchAt  core.Tick
 	report   meta.NodeReport
 	// ctl is the voter the node talks to, moveAt when it may move to another, served when it last
-	// answered with a membership or the node moved to it, tableAt when it may fetch the placement
-	// table again, wanted whether a fetch has had no table or delta since, and placed and delta the
-	// last placement table and delta it received, and epoch the newest epoch received.
+	// answered with a membership, the node moved to it or its clocks resumed, tableAt when it may
+	// fetch the placement table again, wanted whether a fetch has had no table or delta since, and
+	// placed and delta the last placement table and delta it received, and epoch the newest epoch
+	// received.
 	ctl     int
 	moveAt  core.Tick
 	served  core.Tick
@@ -367,8 +366,9 @@ func (n *Node) Ask(ctx *core.Context, device, ask uint64, out *Output) {
 // OnEvent takes a session or placement table or a delete from a control-plane voter, dropping one from any
 // other peer, the leader the voter it talks to names, or a timer. A lost connection to that voter
 // moves the node to the next, as does a heartbeat MoveAfter since it last answered with a
-// membership; a fetch goes again only on a move or FetchTimer, both at most once an Interval,
-// since while the driver backs off each send fails at once with another loss.
+// membership, the node moved to it or the node's clocks resumed; a fetch goes again only on a move
+// or FetchTimer, both at most once an Interval, since while the driver backs off each send fails at
+// once with another loss.
 func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	switch ev.Kind {
 	case core.EvPeerLost:
@@ -378,6 +378,7 @@ func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case core.EvNetRecv:
 		n.recv(ctx, ev, out)
 	case core.EvResumed:
+		n.served = ctx.Now
 		if n.sess != nil {
 			n.sess.Resumed()
 			n.session(ctx, out)
