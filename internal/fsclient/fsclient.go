@@ -129,8 +129,9 @@ type plants struct {
 	// client's parts in flight, dropRefused completes no chunk of a call the client refused, and
 	// retryLasting sends again a Read answered with an error that lasts.
 	noIDBase, noAbandon, dropRefused, retryLasting bool
-	// entryCached gives a regular file's entry the attribute timeout.
-	entryCached bool
+	// entryCached gives a regular file's entry the attribute timeout, and attrPastLease gives every
+	// timeout in full though the session lease ends sooner.
+	entryCached, attrPastLease bool
 	// staleKept drops the whole stale check: attributes fetched before the machine's own change,
 	// or before a later request for the inode, are written as fetched.
 	staleKept bool
@@ -144,6 +145,9 @@ type plants struct {
 	// noReclaim re-registers none of the mount's open files when a new owner asks, and handOutFirst
 	// marks no open in flight then, so the old owner's answer hands out its handle.
 	noReclaim, handOutFirst bool
+	// keepOnRenew drops none of the kernel's pages when the lease ends or runs again, and
+	// writeLapsed sends a chunk write while the lease has lapsed.
+	keepOnRenew, writeLapsed bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
@@ -166,6 +170,8 @@ type Machine struct {
 	plant   plants
 	// pool is the loop's, which READ replies and WRITEs waiting for a raise take their data from.
 	pool core.BufPool
+	// left is the session lease's time left at the call in hand.
+	left core.Tick
 }
 
 // node is what the machine knows of an inode.
@@ -773,16 +779,44 @@ func (m *Machine) perCall(o *op, out *Output) {
 	}
 }
 
-// timeouts are an entry's and attributes' cache times for mode, in seconds.
-func (m *Machine) timeouts(mode uint64) (entry, attr uint64) {
+// timeouts are an entry's and attributes' cache times for mode, none reaching past the session
+// lease.
+func (m *Machine) timeouts(mode uint64) (entry, attr timeout) {
 	if m.cfg.Strict {
-		return 0, 0
+		return timeout{}, timeout{}
 	}
+	t := cacheTime
+	if !m.plant.attrPastLease {
+		t = min(t, remaining(m.left, leaseSlack))
+	}
+	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
 	if mode&meta.ModeType == meta.ModeFile && !m.plant.entryCached {
-		return 0, 1
+		return timeout{}, a
 	}
-	return 1, 1
+	return a, a
 }
+
+// remaining is the time from now to end, 0 once it passed.
+func remaining(end, now core.Tick) core.Tick {
+	if end > now {
+		return end - now
+	}
+	return 0
+}
+
+// timeout is a cache time as FUSE gives it, in seconds and nanoseconds.
+type timeout struct {
+	sec  uint64
+	nsec uint32
+}
+
+// cacheTime is an entry's and attributes' cache time, and leaseSlack what a timeout keeps from
+// the lease's end: the kernel counts a timeout in jiffies, from the reply's arrival, and takes it
+// as expired only once jiffies pass it, which can be a tick late, 10 ms at the lowest HZ.
+const (
+	cacheTime  core.Tick = 1_000_000
+	leaseSlack core.Tick = 10_000
+)
 
 func split(t int64) (uint64, uint32) {
 	s, ns := t/1e9, t%1e9
@@ -802,5 +836,5 @@ func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 
 func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
 	ev, av := m.timeouts(a.Mode)
-	return fuseproto.Entry{NodeID: ino, EntryValid: ev, AttrValid: av, Attr: fuseAttr(ino, a)}
+	return fuseproto.Entry{NodeID: ino, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
 }

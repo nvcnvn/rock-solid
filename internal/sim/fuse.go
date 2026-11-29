@@ -40,9 +40,12 @@ const (
 	maxPagesLimit = 256
 )
 
+// ErrNoInode is a write of inval_inode for a node the kernel does not hold, which it refuses
+// with ENOENT (fuse_reverse_inval_inode, inode.c).
+var ErrNoInode = errors.New("sim: inval_inode of a node the kernel does not hold")
+
 var (
 	errUnique    = errors.New("sim: reply to no request the kernel is waiting on")
-	errNoInode   = errors.New("sim: inval_inode of a node the kernel does not hold")
 	errUnhandled = errors.New("sim: frame the kernel model does not handle")
 )
 
@@ -175,7 +178,7 @@ func (m *Mount) notify(code int32, body []byte) error {
 	}
 	in := m.inodes[ino]
 	if in == nil {
-		return errNoInode
+		return ErrNoInode
 	}
 	m.attrVersion++
 	in.attrVersion = m.attrVersion

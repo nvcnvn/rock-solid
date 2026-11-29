@@ -120,12 +120,17 @@ func (d *Daemon) Attach(ctx *core.Context, dev Device) error {
 	return nil
 }
 
-// SetSession hands the mount the node's session (fsclient.Mount.SetSession), first in a pass.
-func (d *Daemon) SetSession(ctx *core.Context, session uint64, acts []core.Action) []core.Action {
+// SetSession hands the mount the node's session and its lease's time left
+// (fsclient.Mount.SetSession), first in a pass.
+func (d *Daemon) SetSession(ctx *core.Context, session uint64, left core.Tick, acts []core.Action) []core.Action {
 	d.out.Reset()
-	d.g.SetSession(ctx, session, &d.out)
+	d.g.SetSession(ctx, session, left, &d.out)
 	return d.flush(ctx, acts)
 }
+
+// Fenced is the session an owner refused as fenced since the last call, 0 if none
+// (fsclient.Mount.Fenced).
+func (d *Daemon) Fenced() uint64 { return d.g.Fenced() }
 
 // SetTable hands the mount placement table t or a delta of the one it holds.
 func (d *Daemon) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunkstore.Delta, acts []core.Action) []core.Action {

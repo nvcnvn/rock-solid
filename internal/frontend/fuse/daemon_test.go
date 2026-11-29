@@ -34,6 +34,9 @@ type fakeKernel struct {
 	root []byte
 }
 
+// testLease is a session lease longer than any test runs.
+const testLease core.Tick = 1 << 40
+
 func newFakeKernel(t testing.TB) *fakeKernel {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
 	if err != nil {
@@ -49,7 +52,7 @@ func newFakeKernel(t testing.TB) *fakeKernel {
 	if err := k.d.Attach(&k.ctx, Device{Fd: fds[1]}); err != nil {
 		t.Fatal(err)
 	}
-	k.acts = k.d.SetSession(&k.ctx, 7, k.acts[:0])
+	k.acts = k.d.SetSession(&k.ctx, 7, testLease, k.acts[:0])
 	plans := []meta.Group{{ID: 1}, {ID: 2, Start: []byte{meta.SpaceCtl + 1}, Voters: []meta.Replica{{ID: 1, Node: 2, Disk: 1}}}}
 	k.acts = k.d.SetMembership(&k.ctx, plans, []meta.DiskAddr{{Disk: 1, At: core.NodeID{Node: 2, Loop: 1}}}, k.acts[:0])
 	if !k.d.Ready() {

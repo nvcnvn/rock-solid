@@ -226,7 +226,7 @@ func TestAFenceFailsTheReadsAndWritesInFlight(t *testing.T) {
 	k.hold = true
 	k.send(&fuseproto.Request{Opcode: fuseproto.OpRead, Unique: 4, NodeID: 5, Offset: 0, Size: 1024})
 	k.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, Unique: 6, NodeID: 5, Offset: 8192, Size: 1024, Data: make([]byte, 1024)})
-	k.acts = k.d.SetSession(&k.ctx, 8, k.acts[:0])
+	k.acts = k.d.SetSession(&k.ctx, 8, testLease, k.acts[:0])
 	k.drain()
 	if got := k.replies(); got[4] != -int32(fuseproto.EIO) || got[6] != -int32(fuseproto.EIO) {
 		t.Fatalf("after the fence the kernel got %v, want EIO for 4 and 6", got)
@@ -243,7 +243,7 @@ func TestAFencedSessionsLateReplyAnswersNoRequestOfTheNext(t *testing.T) {
 	k.getattr()
 	k.hold = true
 	k.send(&fuseproto.Request{Opcode: fuseproto.OpRead, Unique: 4, NodeID: 5, Offset: 0, Size: 1024})
-	k.acts = k.d.SetSession(&k.ctx, 8, k.acts[:0])
+	k.acts = k.d.SetSession(&k.ctx, 8, testLease, k.acts[:0])
 	k.drain()
 	k.replies()
 	k.send(&fuseproto.Request{Opcode: fuseproto.OpRead, Unique: 6, NodeID: 5, Offset: 8192, Size: 1024})
@@ -270,7 +270,7 @@ func TestAFencedSessionsLateWriteReplyAnswersNoWriteOfTheNext(t *testing.T) {
 	if len(k.held) != 3 {
 		t.Fatalf("held %x", k.held)
 	}
-	k.acts = k.d.SetSession(&k.ctx, 8, k.acts[:0])
+	k.acts = k.d.SetSession(&k.ctx, 8, testLease, k.acts[:0])
 	k.drain()
 	k.replies()
 	k.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, Unique: 20, NodeID: 5, Offset: 0, Size: 1024, Data: make([]byte, 1024)})

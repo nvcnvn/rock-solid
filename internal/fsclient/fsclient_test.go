@@ -65,7 +65,9 @@ func newMount(t *testing.T, cfg Config) *mount {
 	if cfg.SlotLimit == 0 {
 		cfg.SlotLimit = 1 << 20
 	}
-	return &mount{t: t, m: New(cfg), s: s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}}
+	m := New(cfg)
+	m.left = meta.SessionLease
+	return &mount{t: t, m: m, s: s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}}
 }
 
 // apply applies t as a shard does, refusing it first if it does not pass Check.
@@ -1342,4 +1344,82 @@ func TestAFailedReadOfTheFreeKeyIsReadAgain(t *testing.T) {
 		h.serve()
 	}
 	h.entry(u)
+}
+
+// A paused daemon's kernel serves no stale page once the session lease ends: no timeout the daemon
+// gave it reaches past the lease, so its next read after another node's write asks for the
+// attributes, whose new mtime drops the old pages. Planted, a timeout past the lease serves them.
+func TestAPausedClientsKernelServesNoStalePageAfterItsLeaseEnds(t *testing.T) {
+	old, fresh := bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
+	for _, planted := range []bool{false, true} {
+		h := newMount(t, Config{})
+		h.m.plant.attrPastLease = planted
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, old))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+		h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+		var now core.Tick
+		k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+		pump := func() {
+			for fr, ok := k.Read(); ok; fr, ok = k.Read() {
+				var rq fuseproto.Request
+				if err := fuseproto.Decode(fr, &rq); err != nil {
+					t.Fatal(err)
+				}
+				h.replies = h.replies[:0]
+				if rq.Opcode == fuseproto.OpInit {
+					o, err := Negotiate(&rq.Init)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h.replies = append(h.replies, fuseproto.AppendInit(nil, rq.Unique, &o))
+				} else {
+					h.m.Request(&h.ctx, h.now, &rq, &h.out)
+					h.serve()
+				}
+				for _, b := range h.replies {
+					if err := k.Write(b); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		h.m.left = 300_000
+		p := k.Process(0)
+		p.Open("f", 0)
+		pump()
+		p.Read(0, sim.PageSize)
+		pump()
+		if p.Busy() || !bytes.Equal(p.Data, old) {
+			t.Fatalf("planted %v: the first read gave %d bytes, busy %v", planted, len(p.Data), p.Busy())
+		}
+		h.data[ino] = fresh
+		a := h.attr(ino)
+		a.Mtime += 1e9
+		h.setAttr(ino, a)
+		now, h.m.left = 400_000, meta.SessionLease
+		p.Read(0, sim.PageSize)
+		pump()
+		if stale := bytes.Equal(p.Data, old); p.Busy() || stale != planted {
+			t.Fatalf("planted %v: the read after the lease served the old page: %v, busy %v", planted, stale, p.Busy())
+		}
+	}
+}
+
+// Every timeout ends leaseSlack before the session lease, and none is given once less is left.
+func TestNoTimeoutReachesPastTheSessionLease(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	h.mkdir(meta.RootInode, "d")
+	h.m.left = 300_000
+	if e := h.entry(h.lookup(meta.RootInode, "f")); e.EntryValid != 0 || e.EntryValidNsec != 0 || e.AttrValid != 0 || e.AttrValidNsec != 290e6 {
+		t.Fatalf("a file's entry with 300 ms of lease left: %+v", e)
+	}
+	if e := h.entry(h.lookup(meta.RootInode, "d")); e.EntryValid != 0 || e.EntryValidNsec != 290e6 || e.AttrValid != 0 || e.AttrValidNsec != 290e6 {
+		t.Fatalf("a directory's entry with 300 ms of lease left: %+v", e)
+	}
+	h.m.left = leaseSlack
+	if e := h.entry(h.lookup(meta.RootInode, "d")); e.EntryValid != 0 || e.EntryValidNsec != 0 || e.AttrValid != 0 || e.AttrValidNsec != 0 {
+		t.Fatalf("a directory's entry with leaseSlack left: %+v", e)
+	}
 }

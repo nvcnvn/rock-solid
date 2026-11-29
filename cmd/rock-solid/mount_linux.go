@@ -70,18 +70,23 @@ func (m *mount) logRefused() {
 	}
 }
 
-// session hands the daemon the node's session, first in a pass, since a new one fails what the old
-// one's chunk client holds and frees its buffers, which a send of this pass may still name.
+// session hands the daemon the node's session and its lease, first in a pass, since a new one fails
+// what the old one's chunk client holds and frees its buffers, which a send of this pass may still
+// name.
 func (m *mount) session(ctx *core.Context, n *node.Node, acts []core.Action) []core.Action {
-	id, _ := n.Session(ctx)
-	acts = m.d.SetSession(ctx, id, acts)
+	id, left := n.Session(ctx)
+	acts = m.d.SetSession(ctx, id, left, acts)
 	m.logRefused()
 	return acts
 }
 
 // take hands the daemon what the node output and its session, mounting once the daemon is ready,
-// and asks the node for the placement table while the chunk client waits for one.
+// asks the node for the placement table while the chunk client waits for one, and starts a new
+// session once an owner refused the mount's as fenced.
 func (m *mount) take(ctx *core.Context, n *node.Node, out *node.Output, acts []core.Action) []core.Action {
+	if s := m.d.Fenced(); s != 0 {
+		n.Fenced(ctx, s, out)
+	}
 	acts = m.session(ctx, n, acts)
 	acts = m.d.SetTable(ctx, out.Table, out.Delta, acts)
 	if out.Member {

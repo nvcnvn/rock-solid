@@ -392,7 +392,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		a := shown(n)
 		fa := fuseAttr(ino, &a)
 		_, valid := m.timeouts(a.Mode)
-		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid, 0, &fa)
+		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 		m.end(o, out)
 	}
 }

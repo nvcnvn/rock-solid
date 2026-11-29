@@ -292,13 +292,14 @@ func (n *Node) Start(ctx *core.Context, out *Output) {
 	n.session(ctx, out)
 }
 
-// Session is the node's client session and whether it holds its lease now; every request waits
-// until it does.
-func (n *Node) Session(ctx *core.Context) (uint64, bool) {
+// Session is the node's client session and its lease's time left now, 0 while it holds none;
+// every request waits until it does.
+func (n *Node) Session(ctx *core.Context) (uint64, core.Tick) {
 	if n.sess == nil {
-		return 0, false
+		return 0, 0
 	}
-	return n.sess.Session(), n.sess.Leased(lease.Now(ctx))
+	_, left, _ := n.sess.Held(lease.Now(ctx))
+	return n.sess.Session(), left
 }
 
 // Fenced takes a write refused because session is fenced: if it is the node's, the node starts a

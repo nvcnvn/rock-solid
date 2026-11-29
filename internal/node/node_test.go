@@ -779,7 +779,7 @@ func TestAClientOnlyNodeWithNoMountTakesNoSession(t *testing.T) {
 	if ms := r.sends(meta.KindSessionStart); len(ms) != 0 {
 		t.Fatalf("sent %d session starts", len(ms))
 	}
-	if _, ok := r.n.Session(&r.ctx); ok {
+	if _, left := r.n.Session(&r.ctx); left > 0 {
 		t.Fatal("holds a session")
 	}
 }
@@ -818,7 +818,7 @@ func TestAClientOnlyNodeHoldsASession(t *testing.T) {
 			return meta.EncodeRenewed(pool, group, 7, &meta.SessionAnswer{Request: b.Request, Raw: r.ctx.Raw, Status: st}, m)
 		})
 	}
-	leased := func() bool { _, ok := r.n.Session(&r.ctx); return ok }
+	leased := func() bool { _, left := r.n.Session(&r.ctx); return left > 0 }
 
 	r.n.Start(&r.ctx, &r.out)
 	req := start()

@@ -63,6 +63,28 @@ type Mount struct {
 	reclaims []reclaim
 	key, end []byte
 	parked   []*sentRead
+
+	// until is when the session lease ends on CLOCK_BOOTTIME and lapsed whether the mount saw it
+	// end since it last held it; waiting are the requests read since and writes the chunk writes
+	// asked for since, each with its data copied. dead is a session an owner refused as fenced,
+	// which holds no lease again, and fenced the same until Fenced reports it.
+	until        core.Tick
+	lapsed       bool
+	waiting      []waitingFrame
+	writes       []heldWrite
+	dead, fenced uint64
+}
+
+// waitingFrame is a request frame read at wall-clock time now while the lease had lapsed.
+type waitingFrame struct {
+	now   int64
+	frame []byte
+}
+
+// heldWrite is a chunk write asked for while the lease had lapsed, its data in buf.
+type heldWrite struct {
+	c   ChunkCall
+	buf core.IOBuf
 }
 
 // sentRead is a Read in flight, kept by the mount since the router keeps a pointer to it: the
@@ -117,16 +139,60 @@ func (g *Mount) Ready() bool { return g.m != nil && g.mapped }
 // WantsTable reports that the mount holds no placement table, or its chunk client waits for a newer one.
 func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.table.Epoch }
 
-// SetSession takes the node's session, starting the machine on the first and a chunk client for
-// each new one: a fence starts a new session, whose incarnation is 1. The old session's chunk I/O
-// in flight fails with EIO, and the new client numbers its requests above the old one's, whose late
-// answers arrive on the same connections. Releases held behind the old session's re-registrations
-// go at once. It comes first in a pass, before anything that could make the old client send.
-func (g *Mount) SetSession(ctx *core.Context, session uint64, out *MountOutput) {
-	if session == 0 || session == g.session {
+// SetSession takes the node's session and its lease's time left, 0 while none runs. It comes first
+// in a pass, before anything that could make the old client send. The mount serves no request
+// and sends no chunk write while the lease has lapsed, holding them until it runs again, and
+// drops the kernel's cached pages and attributes of every file it has open when it sees the lease
+// end and again before it serves what waited, since the kernel counts its timeouts in jiffies,
+// which stop in a suspend.
+func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, out *MountOutput) {
+	g.out = out
+	if session != 0 && session != g.session {
+		g.take(ctx, session)
+	}
+	leased := left > 0 && g.session != g.dead
+	lapsed := g.lapsed || ctx.Now >= g.until || !leased
+	g.until = ctx.Now
+	if leased {
+		g.until += left
+	}
+	if g.m != nil && (lapsed && !g.lapsed || lapsed && leased) && !g.plant.keepOnRenew {
+		for _, ino := range g.m.held {
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
+		}
+	}
+	if g.lapsed = !leased; g.lapsed {
 		return
 	}
-	g.out, g.session, g.reclaims = out, session, g.reclaims[:0]
+	for i := range g.writes {
+		w := &g.writes[i]
+		w.c.Data = ctx.Pool.Bytes(w.buf)[:len(w.c.Data)]
+		g.chunk(ctx, &w.c)
+		ctx.Pool.Free(w.buf)
+	}
+	g.writes = g.writes[:0]
+	for i := range g.waiting {
+		if err := g.Request(ctx, g.waiting[i].now, g.waiting[i].frame, out); err != nil {
+			panic(fmt.Sprintf("fsclient: a held request: %v", err))
+		}
+	}
+	g.waiting = g.waiting[:0]
+}
+
+// Fenced is the session an owner refused as fenced since the last call, 0 if none: the node starts
+// a new one.
+func (g *Mount) Fenced() uint64 {
+	s := g.fenced
+	g.fenced = 0
+	return s
+}
+
+// take starts the machine on the first session and a chunk client for each new one: a fence
+// starts a new session, whose incarnation is 1. The old session's chunk I/O in flight fails with
+// EIO, and the new client numbers its requests above the old one's, whose late answers arrive on
+// the same connections. Releases held behind the old session's re-registrations go at once.
+func (g *Mount) take(ctx *core.Context, session uint64) {
+	g.session, g.reclaims = session, g.reclaims[:0]
 	if g.m == nil {
 		cfg := g.cfg
 		cfg.Session = session
@@ -262,6 +328,14 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 		}
 		out.Replies = fuseproto.AppendError(out.Replies, binary.LittleEndian.Uint64(frame[8:]), errno)
 	case err != nil:
+	case g.rq.Opcode != fuseproto.OpInit && ctx.Now >= g.until:
+		if n := len(g.waiting); n < cap(g.waiting) {
+			g.waiting = g.waiting[:n+1]
+		} else {
+			g.waiting = append(g.waiting, waitingFrame{})
+		}
+		w := &g.waiting[len(g.waiting)-1]
+		w.now, w.frame = now, append(w.frame[:0], frame...)
 	case g.rq.Opcode == fuseproto.OpInit:
 		o, err := Negotiate(&g.rq.Init)
 		if err != nil {
@@ -300,6 +374,7 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 	o := g.outs.get()
 	defer g.outs.put()
 	o.Reset()
+	g.m.left = remaining(g.until, ctx.Now)
 	f(o)
 	for i := range o.Chunks {
 		g.chunk(ctx, &o.Chunks[i])
@@ -319,13 +394,22 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 // completes each chunk it covers with an error, which the machine answers EIO.
 func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 	var err error
-	g.chunked(ctx, func(o *chunkstore.ClientOutput) {
-		if c.Read {
-			err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
-		} else {
-			err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, false, o)
+	if !c.Read && ctx.Now >= g.until && !g.plant.writeLapsed {
+		var b core.IOBuf
+		if b, err = ctx.Pool.Alloc(len(c.Data)); err == nil {
+			copy(ctx.Pool.Bytes(b), c.Data)
+			g.writes = append(g.writes, heldWrite{c: *c, buf: b})
+			return
 		}
-	})
+	} else {
+		g.chunked(ctx, func(o *chunkstore.ClientOutput) {
+			if c.Read {
+				err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
+			} else {
+				err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, false, o)
+			}
+		})
+	}
 	if err == nil || g.plant.dropRefused {
 		return
 	}
@@ -527,6 +611,9 @@ func (g *Mount) routed(ctx *core.Context, f func(o *meta.RouterOutput)) {
 			continue
 		}
 		delete(g.reads, a.Token)
+		if errors.Is(a.Err, meta.ErrFenced) && h.rd.Session == g.session {
+			g.fenced, g.dead, g.until = g.session, g.session, 0
+		}
 		if a.Err != nil && (!lasting(a.Err) || g.plant.retryLasting) {
 			g.send(ctx, h, true)
 			continue
