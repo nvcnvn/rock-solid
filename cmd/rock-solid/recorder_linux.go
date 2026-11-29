@@ -176,9 +176,9 @@ func (s *facts) serveRings(w http.ResponseWriter) {
 	}
 	w.Header().Set("Content-Type", "text/plain")
 	w.Header().Set("X-Unanswered-Loops", strings.Join(ls, ","))
-	for i, d := range dumps {
+	for i := range dumps {
 		if !slices.Contains(late, uint32(i)) {
-			_, _ = w.Write(d)
+			_, _ = w.Write(dumps[i])
 		}
 	}
 }

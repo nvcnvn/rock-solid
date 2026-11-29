@@ -52,6 +52,7 @@ jobs:
       # runner gets read access as a node's udev rule gives it (design.md "Runtime in Go").
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
       - run: go test -p 3 -timeout 30m ./...
+      - run: go test -race -count=1 -run '^TestRingsLeaveALateLoopsDump$' ./cmd/rock-solid
       - run: scripts/raft-tests.sh
       - run: |
           for seed in 2 3; do
