@@ -216,7 +216,9 @@ func TestCutOffMountWording(t *testing.T) {
 				}
 			}
 		}
-		if !slices.ContainsFunc(df.Rows, func(r Row) bool { return strings.Contains(r.Meaning, "web/web-0's mount of volume web/shared is cut off") }) {
+		if !slices.ContainsFunc(df.Rows, func(r Row) bool {
+			return strings.Contains(r.Meaning, "web/web-0's mount of volume web/shared is cut off")
+		}) {
 			t.Errorf("the cut-off mount is not named by its pod and claim: %+v", df.Rows)
 		}
 	}

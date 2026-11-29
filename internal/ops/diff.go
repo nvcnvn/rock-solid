@@ -536,23 +536,24 @@ func (d *differ) inspected(in *Inspect) Inspected {
 // those still settling, and each inspected disk.
 func (df *Diff) Text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s · %s · cluster map: %s\n", df.Cluster, df.At, df.Map.text())
+	w := func(format string, a ...any) { b.WriteString(fmt.Sprintf(format, a...)) }
+	w("%s · %s · cluster map: %s\n", df.Cluster, df.At, df.Map.text())
 	settling := 0
 	for _, r := range df.Rows {
 		if r.Class == Settling {
 			settling++
 			continue
 		}
-		fmt.Fprintf(&b, "%-8s %s\n", strings.ToUpper(r.Class), r.Text)
-		fmt.Fprintf(&b, "         since %s (%s)", r.Since, map[string]string{"facts": "from the reports", "collector": "first seen by this collector"}[r.SinceFrom])
+		w("%-8s %s\n", strings.ToUpper(r.Class), r.Text)
+		w("         since %s (%s)", r.Since, map[string]string{"facts": "from the reports", "collector": "first seen by this collector"}[r.SinceFrom])
 		if r.Deadline != "" {
-			fmt.Fprintf(&b, ", deadline %s", r.Deadline)
+			w(", deadline %s", r.Deadline)
 		}
-		fmt.Fprintf(&b, "\n         %s\n         → %s\n", r.Meaning, r.Action)
+		w("\n         %s\n         → %s\n", r.Meaning, r.Action)
 	}
 	switch {
 	case settling > 0:
-		fmt.Fprintf(&b, "%s settling, hidden until their deadlines pass (-o json lists them)\n", count(settling, "disagreement"))
+		w("%s settling, hidden until their deadlines pass (-o json lists them)\n", count(settling, "disagreement"))
 	case len(df.Rows) == 0:
 		b.WriteString("no disagreement: every node report agrees with the cluster map\n")
 	}
@@ -561,13 +562,13 @@ func (df *Diff) Text() string {
 		if in.Disk != 0 {
 			disk = fmt.Sprintf("disk %d (%s, %s in the cluster map)", in.Disk, NodeName(in.Node), in.Mark)
 		}
-		fmt.Fprintf(&b, "inspected %s at %s, %s, read from its disk at %s: %d torn records, %d chunks\n", in.Path, disk, "its daemon stopped", in.ReadAt, in.Torn, in.Chunks)
+		w("inspected %s at %s, %s, read from its disk at %s: %d torn records, %d chunks\n", in.Path, disk, "its daemon stopped", in.ReadAt, in.Torn, in.Chunks)
 		for _, p := range in.PGs {
 			m := "no member on this disk"
 			if p.Member {
 				m = "a member on this disk"
 			}
-			fmt.Fprintf(&b, "  PG %d.%d  decided interval %d, %d writes since; %d listed chunks; the cluster map: interval %d, %s\n",
+			w("  PG %d.%d  decided interval %d, %d writes since; %d listed chunks; the cluster map: interval %d, %s\n",
 				p.Pool, p.PG, p.Decided, p.SinceDecision, p.Listed, p.Interval, m)
 		}
 		for _, r := range in.Replicas {
@@ -575,7 +576,7 @@ func (df *Diff) Text() string {
 			if r.LeaderCommit != 0 {
 				lead = fmt.Sprintf("its leader's commit %d", r.LeaderCommit)
 			}
-			fmt.Fprintf(&b, "  replica %d of group %d  term %d, vote %d, commit %d, last index %d; %s\n", r.ID, r.Group, r.Term, r.Vote, r.Commit, r.Last, lead)
+			w("  replica %d of group %d  term %d, vote %d, commit %d, last index %d; %s\n", r.ID, r.Group, r.Term, r.Vote, r.Commit, r.Last, lead)
 		}
 	}
 	return b.String()
