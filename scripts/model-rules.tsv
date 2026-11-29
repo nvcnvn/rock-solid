@@ -115,7 +115,7 @@ purge/neg-unlink-open	meta.unlinkOpen	TestPlantedRegistryBugsFreeAnOpenOrphan
 recall/neg-ack-before-size	open	phase 7
 recall/neg-answer-early	open	phase 7
 recall/neg-any-ack	open	phase 7
-recall/neg-attr-past-lease	open	Client fencing
+recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLapseRun
 recall/neg-evict-at-once	open	phase 7
 recall/neg-grace-by-time	open	phase 7
 recall/neg-keep-cache	open	phase 7

@@ -145,9 +145,9 @@ type plants struct {
 	// noReclaim re-registers none of the mount's open files when a new owner asks, and handOutFirst
 	// marks no open in flight then, so the old owner's answer hands out its handle.
 	noReclaim, handOutFirst bool
-	// keepOnRenew drops none of the kernel's pages when the lease ends or runs again, and
-	// writeLapsed sends a chunk write while the lease has lapsed.
-	keepOnRenew, writeLapsed bool
+	// keepOnResume drops none of the kernel's pages on a resume, and writeLapsed sends a chunk
+	// write while the lease has lapsed.
+	keepOnResume, writeLapsed bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

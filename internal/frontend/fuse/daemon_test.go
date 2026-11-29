@@ -399,3 +399,39 @@ func TestAFileClosedDuringAReregistrationIsNotRegisteredAfter(t *testing.T) {
 		t.Fatalf("the re-registration of 9 answered sent %+v, want 9's release and the end", rds)
 	}
 }
+
+// On a resume the daemon drops the kernel's cache of each file it has open, but not of one whose
+// GETATTR it holds while its lease has lapsed, whose answer the drop would make the kernel discard.
+func TestAResumeDropsTheCacheOfEachOpenFileButOneWhoseGetattrWaits(t *testing.T) {
+	k := newFakeKernel(t)
+	if h, _ := k.call(&fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: 2, NodeID: meta.RootInode}); h.Error != 0 {
+		t.Fatalf("OPEN answered %+v", h)
+	}
+	dropped := func() bool {
+		n, _, err := unix.Recvfrom(k.fd, k.buf, unix.MSG_DONTWAIT)
+		if err != nil {
+			return false
+		}
+		h, body, err := fuseproto.DecodeReply(k.buf[:n])
+		if err != nil || h.Unique != 0 || h.Error != fuseproto.NotifyInvalInode {
+			t.Fatalf("the daemon wrote %+v: %v", h, err)
+		}
+		ino, _, _, err := fuseproto.DecodeInvalInode(body)
+		return err == nil && ino == meta.RootInode
+	}
+	if k.acts = k.d.Resumed(&k.ctx, k.acts[:0]); !dropped() {
+		t.Fatal("a resume dropped no cache of the open file")
+	}
+	k.acts = k.d.SetSession(&k.ctx, 7, 0, k.acts[:0])
+	k.req = fuseproto.AppendRequest(k.req[:0], &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: 4, NodeID: meta.RootInode})
+	if _, err := unix.Write(k.fd, k.req); err != nil {
+		t.Fatal(err)
+	}
+	acts, err := k.d.Serve(&k.ctx, k.acts[:0])
+	if err != nil || len(acts) != 0 {
+		t.Fatalf("a GETATTR while the lease lapsed asked for %+v: %v", acts, err)
+	}
+	if k.acts = k.d.Resumed(&k.ctx, acts); dropped() {
+		t.Fatal("a resume dropped the cache of a file whose GETATTR waits")
+	}
+}

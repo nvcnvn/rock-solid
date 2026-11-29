@@ -128,6 +128,13 @@ func (d *Daemon) SetSession(ctx *core.Context, session uint64, left core.Tick, a
 	return d.flush(ctx, acts)
 }
 
+// Resumed takes the node's resume from a stop (fsclient.Mount.Resumed).
+func (d *Daemon) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
+	d.out.Reset()
+	d.g.Resumed(&d.out)
+	return d.flush(ctx, acts)
+}
+
 // Fenced is the session an owner refused as fenced since the last call, 0 if none
 // (fsclient.Mount.Fenced).
 func (d *Daemon) Fenced() uint64 { return d.g.Fenced() }

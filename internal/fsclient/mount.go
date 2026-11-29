@@ -64,12 +64,10 @@ type Mount struct {
 	key, end []byte
 	parked   []*sentRead
 
-	// until is when the session lease ends on CLOCK_BOOTTIME and lapsed whether the mount saw it
-	// end since it last held it; waiting are the requests read since and writes the chunk writes
-	// asked for since, each with its data copied. dead is a session an owner refused as fenced,
+	// until is when the session lease ends on CLOCK_BOOTTIME; waiting are the requests read since
+	// and writes the chunk writes asked for since, each with its data copied. dead is a session an owner refused as fenced,
 	// which holds no lease again, and fenced the same until Fenced reports it.
 	until        core.Tick
-	lapsed       bool
 	waiting      []waitingFrame
 	writes       []heldWrite
 	dead, fenced uint64
@@ -141,29 +139,19 @@ func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.tab
 
 // SetSession takes the node's session and its lease's time left, 0 while none runs. It comes first
 // in a pass, before anything that could make the old client send. The mount serves no request
-// and sends no chunk write while the lease has lapsed, holding them until it runs again, and
-// drops the kernel's cached pages and attributes of every file it has open when it sees the lease
-// end and again before it serves what waited, since the kernel counts its timeouts in jiffies,
-// which stop in a suspend.
+// and sends no chunk write while the lease has lapsed, holding them until it runs again. It drops
+// none of the kernel's cache then: no timeout it gave reaches past the lease, and a drop would
+// make the kernel discard the answer to an attribute request it sent before (attr_version).
 func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, out *MountOutput) {
 	g.out = out
 	if session != 0 && session != g.session {
 		g.take(ctx, session)
 	}
-	leased := left > 0 && g.session != g.dead
-	lapsed := g.lapsed || ctx.Now >= g.until || !leased
 	g.until = ctx.Now
-	if leased {
-		g.until += left
-	}
-	if g.m != nil && (lapsed && !g.lapsed || lapsed && leased) && !g.plant.keepOnRenew {
-		for _, ino := range g.m.held {
-			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
-		}
-	}
-	if g.lapsed = !leased; g.lapsed {
+	if left == 0 || g.session == g.dead {
 		return
 	}
+	g.until += left
 	for i := range g.writes {
 		w := &g.writes[i]
 		w.c.Data = ctx.Pool.Bytes(w.buf)[:len(w.c.Data)]
@@ -177,6 +165,27 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		}
 	}
 	g.waiting = g.waiting[:0]
+}
+
+// Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes and
+// pages of every file it has open, since the kernel counts its timeouts in jiffies, which stop in
+// a suspend, so it would trust them past the lease. It spares a file whose attribute request it
+// holds, which the kernel would answer from its old attributes if the drop came after the request.
+func (g *Mount) Resumed(out *MountOutput) {
+	if g.m == nil || g.plant.keepOnResume {
+		return
+	}
+	for _, ino := range g.m.held {
+		if !slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
+		}
+	}
+}
+
+// attrRequest reports whether frame asks for ino's attributes: its header's opcode and node ID.
+func attrRequest(frame []byte, ino uint64) bool {
+	op := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:]))
+	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[16:]) == ino
 }
 
 // Fenced is the session an owner refused as fenced since the last call, 0 if none: the node starts

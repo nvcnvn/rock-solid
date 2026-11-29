@@ -265,6 +265,9 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	default:
 		m.n.OnEvent(ctx, ev, &m.out)
 	}
+	if m.mnt != nil && ev.Kind == core.EvResumed {
+		acts = m.mnt.d.Resumed(ctx, acts)
+	}
 	if m.mnt != nil {
 		acts = m.mnt.take(ctx, m.n, &m.out, acts)
 	}
