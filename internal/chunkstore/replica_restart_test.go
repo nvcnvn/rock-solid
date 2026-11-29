@@ -46,3 +46,60 @@ func TestARestartedPrimaryTakesANewIntervalBeforeItServes(t *testing.T) {
 		t.Fatalf("a read in the new interval: %v", st)
 	}
 }
+
+// A late answer to a recovery read of an earlier start of a disk answers no read of the next. A
+// restarted process keeps its loop's address, and a member may answer there a read the dead start
+// sent, as one it parked for a table or whose disk read was slow, so each start numbers its
+// requests from a base its seed draws. Disk 3 lacks a chunk disk 2 holds and is primary in each of
+// three intervals, restarting before each of the last two, and crashes after each recovery read.
+func TestAnEarlierStartsRecoveryReplyAnswersNoReadOfTheNext(t *testing.T) {
+	tbl := rtable(4, 1)
+	_, e := tbl.entry(pg0)
+	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3, Mark: MarkDown}}
+	c := newRCluster(t, tbl)
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 2, 1)
+	var reads []Read
+	var peers []core.NodeID
+	c.onPass = func(d int, acts []core.Action) {
+		for i := range acts {
+			if a := &acts[i]; d == 2 && a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindRecoverRead {
+				var rd Read
+				if err := DecodeRead(a.Msg.Inline(), 0, &rd); err != nil {
+					t.Fatal(err)
+				}
+				reads, peers = append(reads, rd), append(peers, a.Peer)
+			}
+		}
+	}
+	for start := range uint32(3) {
+		if start > 0 {
+			c.s.CrashRandom(2)
+			c.s.Restart(2)
+		}
+		n := len(reads)
+		c.publish(c.next(func(t *Table) {
+			setInterval(t, pg0, start+2)
+			_, e := t.entry(pg0)
+			e.Members = []Member{{Disk: 3}, {Disk: 1}, {Disk: 2}}
+		}), false)
+		for range 1_000_000 {
+			if len(reads) > n || !c.step() {
+				break
+			}
+		}
+		if len(reads) == n {
+			t.Fatalf("start %d sent no recovery read", start+1)
+		}
+	}
+	old, cur := reads[len(reads)-2], reads[len(reads)-1]
+	c.call(2, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		ev := core.Event{Kind: core.EvNetRecv, Peer: peers[len(peers)-2]}
+		rp := Response{Kind: KindReadReply, ID: old.ID, Status: StatusUnfound}
+		ev.Msg.Len = uint16(len(AppendResponse(ev.Msg.Body[:0], &rp)))
+		r.OnEvent(ctx, &ev, out)
+		if !slices.ContainsFunc(r.recs, func(rc recovery) bool { return rc.rid == cur.ID }) {
+			t.Fatalf("start 2's answer to recovery read %d answered start 3's read %d", old.ID, cur.ID)
+		}
+	})
+}

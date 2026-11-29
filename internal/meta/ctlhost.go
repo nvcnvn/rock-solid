@@ -214,6 +214,7 @@ func (h *CtlHost) start(ctx *core.Context, out *CtlHostOutput) error {
 		return err
 	}
 	h.shard, h.grantor, h.leases.holder, h.rng = s, h.cfg.Raft.Grantor, h.cfg.Raft.Holder, rand.New(rand.NewPCG(h.cfg.Raft.Seed, h.id))
+	h.leases.id = h.cfg.Raft.Seed << 32
 	h.cfg = Config{}
 	h.shard.Start(ctx, &h.sout)
 	h.arm(ctx, out)

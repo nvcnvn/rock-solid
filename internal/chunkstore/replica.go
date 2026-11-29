@@ -602,14 +602,15 @@ type replicaPlants struct {
 	resendBeforeHolds bool
 }
 
-// NewReplica runs st, a serving store, as disk cfg.Disk, drawing its first run ID; it grants no lease until its restart wait is over.
+// NewReplica runs st, a serving store, as disk cfg.Disk, drawing its first run ID; it grants no lease until its restart wait is over. It numbers the requests a peer answers from a base cfg.Seed names, in bits 32 to 55, below sendShift, since an answer carries only the ID and a peer sends it to the loop's address, which the next start of the process holds.
 func NewReplica(cfg ReplicaConfig, st *Store) *Replica {
 	lc := cfg.Lease
 	if lc == (lease.Config{}) {
 		lc = lease.DefaultConfig
 	}
 	lc.Resume = max(lc.Resume, lease.DefaultConfig.Resume)
-	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor}
+	base := cfg.Seed % (1 << 24) << 32
+	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base}
 	if r.holder == nil {
 		r.holder = lease.NewHolder(lc)
 	}
