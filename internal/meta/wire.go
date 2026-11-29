@@ -596,6 +596,18 @@ type Server struct {
 	scan  ScanResult
 	plant readPlants
 	reg   registry
+	// purgers are the purgers of the groups whose leader the server serves, pending their Txns
+	// awaiting answers, and pt and pbuf the Txn they propose.
+	purgers []purger
+	pending []purgeTxn
+	pt      Txn
+	pbuf    []byte
+	pplant  purgePlants
+	// BadPurges counts the reads of purge entries that do not decode, which the purger passes over.
+	BadPurges uint64
+	// window and every are PurgeWindow and PurgeProgress, which a test lowers.
+	window int
+	every  uint64
 }
 
 // readPlants are bugs a test plants: a leader that answers Reads without its lease, and a
@@ -619,7 +631,8 @@ type wait struct {
 
 // NewServer makes a server.
 func NewServer() *Server {
-	return &Server{Held: ServerHeld, Lease: SessionLease, waits: map[uint64]wait{}, held: map[uint64]int{}, reg: newRegistry()}
+	return &Server{Held: ServerHeld, Lease: SessionLease, waits: map[uint64]wait{}, held: map[uint64]int{}, reg: newRegistry(),
+		window: PurgeWindow, every: PurgeProgress}
 }
 
 // Serve takes ev, a Txn message, and proposes it on s, the replica of its group Peek names, or
@@ -732,7 +745,7 @@ func (sv *Server) refuse(ctx *core.Context, ev *core.Event, group, token uint64,
 // Txn came from, and leaves the others, which are their proposers'.
 func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action) []core.Action {
 	for i := range answers {
-		if sv.reg.answered(&answers[i]) {
+		if sv.reg.answered(&answers[i]) || sv.purgeAnswered(&answers[i]) {
 			continue
 		}
 		w, ok := sv.release(answers[i].Token)

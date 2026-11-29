@@ -53,6 +53,9 @@ type FS struct {
 	err  error
 	// resetRoot is a bug a test plants: Root without its check, so a resent root creation resets the volume's counters.
 	resetRoot bool
+	// overwriteEntry is a bug a test plants: a new purge range replaces the pending one rather
+	// than merging with it (the purge model's neg-overwrite-entry).
+	overwriteEntry bool
 }
 
 // Rename is a rename's inputs, as the daemon read them.
@@ -220,7 +223,9 @@ func (f *FS) purge(inode uint64, pending *Purge, add Purge) {
 		start := len(f.buf)
 		f.buf = AppendPurge(f.buf, *pending)
 		f.op(Check(k, f.val(start), false))
-		add = add.Merge(*pending)
+		if !f.overwriteEntry {
+			add = add.Merge(*pending)
+		}
 	} else {
 		f.op(CheckAbsent(k, false))
 	}

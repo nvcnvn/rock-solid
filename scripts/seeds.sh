@@ -27,6 +27,7 @@ internal/meta TestReplayedRequestsReturnTheirFirstFinalResult 10000
 internal/meta TestResentFSOpsReturnTheirFirstFinalResult 5000
 internal/meta TestKeyByteOrderIsLogicalOrder 10000
 internal/meta TestReplayInMatchesItsDefinition 10000
+internal/meta TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains 5000
 internal/disklog TestEveryAcceptedItemDecodes 2000
 internal/disklog TestAnythingSubmitAcceptsDecodes 2000
 internal/disklog TestRandomCrashesKeepAcknowledgedRecords 500
