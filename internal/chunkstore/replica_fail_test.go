@@ -449,11 +449,11 @@ func TestAFailureBelowACommittedVersionStillAsks(t *testing.T) {
 		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &rp)))
 		c.s.Node(0).Feed(c.loops[0], ev)
 	}
-	from3(Response{Kind: KindAck, ID: 2, Version: MakeVersion(1, 2)})
+	from3(Response{Kind: KindAck, ID: core.RequestID(c.reps[0].vers[1].req), Version: MakeVersion(1, 2)})
 	if !c.reps[0].vers[1].commit {
 		t.Fatal("1.2 did not commit")
 	}
-	from3(Response{Kind: KindAck, ID: 1, Status: StatusRefused, Epoch: 1, Interval: 1})
+	from3(Response{Kind: KindAck, ID: core.RequestID(c.reps[0].vers[0].req), Status: StatusRefused, Epoch: 1, Interval: 1})
 	c.s.Heal(0, 2)
 	c.settle()
 	if len(c.asks) != 1 {
@@ -483,7 +483,7 @@ func TestALateAcknowledgmentKeepsTheBufferOfASendAgain(t *testing.T) {
 		t.Fatal("1.1 was not sent again")
 	}
 	ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: 1}}
-	ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &Response{Kind: KindAck, ID: 1, Version: MakeVersion(1, 1)})))
+	ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &Response{Kind: KindAck, ID: core.RequestID(c.reps[0].vers[0].req), Version: MakeVersion(1, 1)})))
 	c.s.Node(0).Feed(c.loops[0], ev)
 	c.settle()
 }

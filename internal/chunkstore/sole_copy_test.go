@@ -756,11 +756,11 @@ func TestACommittedVersionBehindAFailedOneKeepsItsOK(t *testing.T) {
 		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &rp)))
 		c.s.Node(uint32(n1)).Feed(c.loops[n1], ev)
 	}
-	from3(Response{Kind: KindAck, ID: 2, Version: MakeVersion(1, 2)})
+	from3(Response{Kind: KindAck, ID: core.RequestID(c.reps[n1].vers[1].req), Version: MakeVersion(1, 2)})
 	if !c.reps[n1].vers[1].commit {
 		t.Fatal("1.2 did not commit")
 	}
-	from3(Response{Kind: KindAck, ID: 1, Status: StatusRefused, Epoch: 1, Interval: 1})
+	from3(Response{Kind: KindAck, ID: core.RequestID(c.reps[n1].vers[0].req), Status: StatusRefused, Epoch: 1, Interval: 1})
 	c.settle()
 	if _, ok := c.cl.replies[w2]; ok {
 		t.Fatalf("1.2 answered behind 1.1: %+v", c.cl.replies[w2])
