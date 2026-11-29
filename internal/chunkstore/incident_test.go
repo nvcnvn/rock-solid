@@ -16,13 +16,13 @@ import (
 
 // schedule is a scenario's faults on the fault run's three nodes, the scenario's first three, in
 // order: each taken once the run's time since begin passes its time, and applied unless its node
-// is down; applied counts those, outside those of a node or peer the run lacks.
+// is down; applied counts those, outside those of a node or peer the run lacks, down the rest.
 type schedule struct {
-	faults           []trace.Fault
-	nodes            []uint32
-	start            core.Tick
-	next             int
-	applied, outside int
+	faults                 []trace.Fault
+	nodes                  []uint32
+	start                  core.Tick
+	next                   int
+	applied, outside, down int
 }
 
 func (s *schedule) pending() bool { return s != nil && s.next < len(s.faults) }
@@ -43,12 +43,11 @@ func (s *schedule) apply(f *faultRun) {
 		switch {
 		case n < 0 || ft.Kind == trace.FaultCut && (peer < 0 || peer == n):
 			s.outside++
-		case !f.c.s.Node(uint32(n)).Up():
+		case !f.c.s.Node(uint32(n)).Up() || ft.Kind == trace.FaultRestart && f.rotted(n):
+			s.down++
 		case ft.Kind == trace.FaultRestart:
-			if !f.rotted(n) {
-				f.crash(n)
-				s.applied++
-			}
+			f.crash(n)
+			s.applied++
 		case ft.Kind == trace.FaultResume:
 			f.c.s.Pause(uint32(n), clock.PauseCounted, core.Tick(cmp.Or(ft.Dur, 1_000_000)), false)
 			s.applied++
@@ -61,7 +60,8 @@ func (s *schedule) apply(f *faultRun) {
 
 // incident is three nodes' recorder lines from an incident: node 3 restarts, node 4 resumes,
 // loses its connections to node 3's loops twice within a second and later stalls for 3 s, node 5
-// loses node 4 and the control-plane voter, node 1, which the run has no node for.
+// loses node 4, again as its dial retries fail, and the control-plane voter, node 1, which the run
+// has no node for.
 var incident = map[uint32]string{
 	3: `1000 65535 output pass=0 Clock boot=1000 raw=990 wall=1764410000000000 run=7 stalled=0
 2001000 1 event pass=40 PeerLost peer=4.1
@@ -77,15 +77,18 @@ var incident = map[uint32]string{
 	5: `0 65535 output pass=0 Clock boot=0 raw=0 wall=1764410001000000 run=11 stalled=0
 2000000 1 event pass=90 PeerLost peer=4.1
 2100000 0 event pass=91 PeerLost peer=1
+3500000 1 event pass=95 PeerLost peer=4.1
 `,
 }
 
 // A bundle's recorder lines rebuild as the fault schedule they show, which the fault run's seeds
-// then run under its invariants, every fault of the run's nodes applied. With ROCK_SOLID_SCENARIO naming a file of
+// then run under its invariants, every fault of the run's nodes applied; a bundle's may fall on a
+// node the run has down, as a lost peer's retries do after its restart. With ROCK_SOLID_SCENARIO naming a file of
 // `rock-solid debug replay`, the run takes that scenario instead.
 func TestReplayBuildsScenario(t *testing.T) {
 	var sc trace.Scenario
-	if path := os.Getenv("ROCK_SOLID_SCENARIO"); path != "" {
+	path := os.Getenv("ROCK_SOLID_SCENARIO")
+	if path != "" {
 		b, err := os.ReadFile(path)
 		if err == nil {
 			err = json.Unmarshal(b, &sc)
@@ -118,8 +121,9 @@ func TestReplayBuildsScenario(t *testing.T) {
 		if _, err := runFaultsWith(t, seed, 2, 24, nil, false, true, s); err != nil {
 			t.Fatal(err)
 		}
-		if s.applied+s.outside != len(s.faults) {
-			t.Fatalf("seed %d applied %d of the scenario's %d faults, %d outside the run", seed, s.applied, len(s.faults), s.outside)
+		if s.applied+s.outside+s.down != len(s.faults) || path == "" && s.down != 0 {
+			t.Fatalf("seed %d applied %d of the scenario's %d faults, %d outside the run, %d on a node down", seed, s.applied, len(s.faults), s.outside, s.down)
 		}
+		t.Logf("seed %d applied %d of the scenario's %d faults, %d outside the run, %d on a node down", seed, s.applied, len(s.faults), s.outside, s.down)
 	})
 }

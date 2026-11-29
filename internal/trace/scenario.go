@@ -33,13 +33,19 @@ type Scenario struct {
 	wall []int64
 }
 
+// cutGap is how long a pair's PeerLosts must pause for the next to be a new cut: past the TCP
+// driver's longest backoff, 1 s, at which a down peer's dials fail, and the second a daemon's kept
+// ring keeps one a node within.
+const cutGap = 3_000_000
+
 // errNoClock reports a recorder's record with no clock line before it to place it.
 var errNoClock = errors.New("a record before any clock line")
 
 // Add reads node's recorder lines, oldest first, into s: a clock line naming a run other than the
 // one before it is a restart, one that counts a stall a resume from a stall that long, a Resumed a
-// resume, and a PeerLost a cut from the peer's node, once per pair within a second. Each is placed
-// on the wall clock by the clock line before it, a stall at its start.
+// resume, and a PeerLost a cut from the peer's node, unless the pair's last PeerLost came within
+// cutGap: a down peer's failing dials are one cut. Each is placed on the wall clock by the clock
+// line before it, a stall at its start.
 func (s *Scenario) Add(node uint32, text []byte) error {
 	if !slices.Contains(s.Nodes, node) {
 		s.Nodes = append(s.Nodes, node)
@@ -78,9 +84,11 @@ func (s *Scenario) Add(node uint32, text []byte) error {
 		switch peer := PeerID(r.Fields[0]).Node; {
 		case r.Name == EvResumed:
 			s.add(wall, Fault{Kind: FaultResume, Node: node})
-		case peer != node && (cuts[peer] == 0 || wall-cuts[peer] >= 1_000_000):
+		case peer != node:
+			if last, ok := cuts[peer]; !ok || wall-last >= cutGap {
+				s.add(wall, Fault{Kind: FaultCut, Node: node, Peer: peer})
+			}
 			cuts[peer] = wall
-			s.add(wall, Fault{Kind: FaultCut, Node: node, Peer: peer})
 		}
 	}
 	return nil
