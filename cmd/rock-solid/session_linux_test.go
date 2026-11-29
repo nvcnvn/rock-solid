@@ -457,7 +457,10 @@ func leadingAt(admins []string, skip int, d time.Duration) int {
 	at := -1
 	within(d, func() bool {
 		for i, a := range admins {
-			if _, ok := leaderFacts(a); ok && i != skip {
+			if i == skip {
+				continue
+			}
+			if _, ok := leaderFacts(a); ok {
 				at = i
 				return true
 			}
