@@ -1423,3 +1423,32 @@ func TestNoTimeoutReachesPastTheSessionLease(t *testing.T) {
 		t.Fatalf("a directory's entry with leaseSlack left: %+v", e)
 	}
 }
+
+// A chunk write held while the lease lapsed is never sent under the session the mount takes next:
+// the fenced session's write fails, and the new session sends nothing for it.
+func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	var out MountOutput
+	g.SetSession(&ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	g.SetMembership(&ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+	g.SetTable(&ctx, &tbl, nil, &out)
+	g.SetSession(&ctx, 7, 0, &out)
+	g.chunk(&ctx, &ChunkCall{File: g.m.file(5), Data: words(1, 0, 64)})
+	out.Reset()
+	g.SetSession(&ctx, 8, meta.SessionLease, &out)
+	var u chunkstore.Update
+	for _, a := range out.Actions {
+		frame, data := chunkstore.Frame(ctx.Pool, &a.Msg)
+		if kind, err := chunkstore.Peek(frame); a.Kind == core.ActNetSend && err == nil && kind == chunkstore.KindWrite {
+			if err := chunkstore.DecodeUpdate(frame, data, &u); err != nil {
+				t.Fatal(err)
+			}
+			t.Fatalf("session 7's held write of inode %d sent under session %d", u.Chunk.Inode, u.Session)
+		}
+	}
+	if len(g.writes) != 0 {
+		t.Fatalf("%d writes still held", len(g.writes))
+	}
+}
