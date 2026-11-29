@@ -32,8 +32,9 @@ var ErrClientRange = errors.New("chunkstore: client request of no bytes or past 
 
 // ClientConfig names a client's session and incarnation, and IDBase the request ID below its
 // first. A session incarnation has one Client: its request IDs and the resend table's trim by the
-// oldest outstanding are the incarnation's, so IDBase sets apart only clients of different
-// incarnations, as a test keeping one history of several does.
+// oldest outstanding are the incarnation's, so IDBase sets apart clients that share an address:
+// of different incarnations, or of different starts of a process, whose late answers arrive at
+// the next.
 type ClientConfig struct {
 	Session     uint64
 	Incarnation uint64

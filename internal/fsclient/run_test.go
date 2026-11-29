@@ -2054,7 +2054,7 @@ func (p runPool) Free(b core.IOBuf) {
 // quiet time no system call or request has waited past liveWait. Every ten seeds take each fault
 // path 100 times, but the old client's resend of a refused write 40: a handle a fence leaves
 // behind fails and its process closes it, so few writes are in flight at a fence; the checks see
-// 20 orphans freed; across the leader moves the mounts re-register 50 open files, 25 times an open
+// 20 orphans freed; across the leader moves the mounts re-register 50 open files, 15 times an open
 // the old owner answered comes in after the new owner's ask, 10 times an owner refuses a fenced
 // session the daemon has not yet left, and 50 times a daemon takes its new session with chunk
 // writes in flight before the devices hold the table that fences the old one, so the new
@@ -2105,11 +2105,11 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 3, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
 		{plants{entryCached: true}, 2, invCloseToOpen},
-		{plants{staleKept: true}, 24, invCloseToOpen},
+		{plants{staleKept: true}, 98, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
 		{plants{openUnheld: true}, 5, invOrphanOpen},
-		{plants{handOutStale: true}, 83, invOrphanOpen},
+		{plants{handOutStale: true}, 149, invOrphanOpen},
 		{plants{noReclaim: true}, 3, invOrphanOpen},
 		{plants{handOutFirst: true}, 6, invOrphanOpen},
 		{plants{fencedServed: true}, 8, invErrno},
@@ -2164,7 +2164,7 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		seed uint64
 		inv  string
 	}{
-		{plants{attrPastLease: true}, 14, invCloseToOpen},
+		{plants{attrPastLease: true}, 146, invCloseToOpen},
 		{plants{keepOnResume: true}, 66, invCloseToOpen},
 		{plants{writeLapsed: true}, 1, invLapsedWrite},
 	} {

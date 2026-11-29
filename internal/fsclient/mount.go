@@ -38,6 +38,7 @@ func (o *MountOutput) Reset() {
 // session. It runs on a loop that hosts no MetaStore replica, so it never sends to its own ID.
 type Mount struct {
 	cfg     Config
+	inc     uint64
 	m       *Machine
 	mc      *meta.Client
 	cl      *chunkstore.Client
@@ -128,7 +129,7 @@ func NewMount(cfg Config, inc uint64) *Mount {
 	if err != nil {
 		panic(err)
 	}
-	return &Mount{cfg: cfg, mc: meta.NewClient(r, inc), txns: map[uint64]uint64{}, reads: map[uint64]*sentRead{}}
+	return &Mount{cfg: cfg, inc: inc, mc: meta.NewClient(r, inc), txns: map[uint64]uint64{}, reads: map[uint64]*sentRead{}}
 }
 
 // Ready reports whether the mount can serve: it holds a session and a shard map that places every
@@ -201,7 +202,9 @@ func (g *Mount) Fenced() uint64 {
 // starts a new session, whose incarnation is 1. The old session's chunk writes held while its
 // lease lapsed fail with EIO first, so none is sent under the new one; its chunk I/O in flight
 // fails with EIO too, and the new client numbers its requests above the old one's, whose late
-// answers arrive on the same connections. Releases held behind the old session's
+// answers arrive on the same connections. The first numbers them from the start's inc, below the
+// bit reads set, as the meta client does: a restarted daemon's node keeps its address, so a
+// device's late answer to a write of the dead start arrives at this one. Releases held behind the old session's
 // re-registrations go at once.
 func (g *Mount) take(ctx *core.Context, session uint64) {
 	for i := 0; i < len(g.writes); i++ {
@@ -216,7 +219,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	}
 	g.m.SetSession(session)
 	old := g.cl
-	var base core.RequestID
+	base := core.RequestID(g.inc<<32) &^ (1 << 63)
 	if old != nil && !g.plant.noIDBase {
 		base = old.LastID()
 	}
