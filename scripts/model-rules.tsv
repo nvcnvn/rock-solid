@@ -95,20 +95,21 @@ purge/neg-daemon-punch	open	Truncate
 purge/neg-extend-over-purge	open	Truncate
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
-purge/neg-missing-punch-fails	open	Purger
+purge/neg-missing-punch-fails	chunkstore.missingPunchFails	TestAPurgeRunAgainPunchesMissingChunks
 purge/neg-no-drain	open	Truncate
 purge/neg-no-incarnation-fence	open	Daemon restart by descriptor handoff
 purge/neg-no-rewrite	open	Truncate
 purge/neg-orphan-in-grace	meta.orphanInGrace	TestPlantedRegistryBugsFreeAnOpenOrphan
-purge/neg-overwrite-entry	open	Purger
-purge/neg-progress-before-punch	open	Purger
-purge/neg-purger-no-term	open	Purger
+purge/neg-overwrite-entry	meta.overwriteEntry	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
+purge/neg-progress-before-punch	meta.progressBeforePunch	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
+purge/neg-purger-no-lease	meta.noLease	TestAPurgerSendsNoPunchOnceItsLeaseLapsed
+purge/neg-purger-no-term	meta.noTerm	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-raise-after-write	fsclient.raiseAfterWrite	TestARaiseAfterItsChunkWriteFailsTheMountsRun
 purge/neg-release-on-commit	meta.releaseOnCommit	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-skip-partial-block	open	Truncate
 purge/neg-tail-in-memory	open	Truncate
 purge/neg-trunc-at-chunk	open	Truncate
-purge/neg-unchecked-removal	open	Purger
+purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unlink-open	meta.unlinkOpen	TestPlantedRegistryBugsFreeAnOpenOrphan
 recall/neg-ack-before-size	open	phase 7
 recall/neg-answer-early	open	phase 7
