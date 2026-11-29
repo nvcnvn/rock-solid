@@ -43,19 +43,26 @@ type bundleFile struct {
 var bundleKinds = [][2]string{{"pods", "Pod"}, {"pvc", "PersistentVolumeClaim"}, {"nodes", "Node"}, {"volumeattachments", "VolumeAttachment"}, {"events", "Event"}}
 
 const bundleUsage = `usage: rock-solid support-bundle [--since <time>] [-o <path>] [--no-redact] [flags]
+       rock-solid support-bundle token --key <path>.key <name>
 
 Writes one tar.gz of the window since --since: manifest.json (schema %s, the window, whether
-names are redacted, each node found and whether it answered), and for each node that answered
+names are redacted and how many keys and values redaction cut, each node found, whether it
+answered and the loops whose rings did not), and for each node that answered
 nodes/<id>/facts.json, nodes/<id>/rings.trace (every loop's memory ring) and nodes/<id>/recorder/
 (its recorder files that overlap the window: *.trace lines and *.facts, a facts document per line),
 and kube/<kind>.json, each object cut to the fields of the Kubernetes allowlist. Every field the
 facts schema or the allowlist marks as a name is replaced by an HMAC-SHA-256 token under a key
-written beside the bundle as <path>.key, never in it. It prints a JSON summary.
+written beside the bundle as <path>.key, never in it, and every field the collector's build does
+not know is cut. It prints a JSON summary. token prints the token that replaced a name under a
+bundle's key, so the operator can say which name a token is.
 
 `
 
 // runBundle is `rock-solid support-bundle`.
 func runBundle(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "token" {
+		return runToken(args[1:], stdout, stderr)
+	}
 	var c collector
 	fs := flag.NewFlagSet("support-bundle", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -114,6 +121,28 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 	}
 	b, _ := json.MarshalIndent(sum, "", "  ")
 	fmt.Fprintf(stdout, "%s\n", b)
+	return 0
+}
+
+// runToken is `rock-solid support-bundle token`.
+func runToken(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("support-bundle token", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	keyPath := fs.String("key", "", "the bundle's key file, <path>.key")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *keyPath == "" {
+		fmt.Fprintf(stderr, bundleUsage, ops.BundleV1)
+		return ops.ExitUsage
+	}
+	b, err := os.ReadFile(*keyPath)
+	var key []byte
+	if err == nil {
+		key, err = hex.DecodeString(strings.TrimSpace(string(b)))
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, ops.NewRedactor(key).Token(fs.Arg(0)))
 	return 0
 }
 
@@ -358,6 +387,16 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s\n", b)
+	run := sc.Nodes[:min(len(sc.Nodes), 3)]
+	outside := 0
+	for _, f := range sc.Faults {
+		if !slices.Contains(run, f.Node) || f.Kind == trace.FaultCut && !slices.Contains(run, f.Peer) {
+			outside++
+		}
+	}
+	if outside == len(sc.Faults) {
+		fmt.Fprintf(stderr, "warning: the scenario holds no fault of nodes %v, so the run has no faults\n", run)
+	}
 	abs, _ := filepath.Abs(*out)
 	root := moduleRoot()
 	cmd := exec.Command("go", "test", "-count=1", "./internal/chunkstore", "-run", "^TestReplayBuildsScenario$", "-args", "-seeds", strconv.Itoa(*seedsN))
@@ -367,7 +406,8 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cmd.Dir, cmd.Stdout, cmd.Stderr = root, stderr, stderr
-	fmt.Fprintf(stderr, "running %d seeds of the fault run with the %d faults of nodes %v:\n  %s\n", *seedsN, len(sc.Faults), sc.Nodes[:min(len(sc.Nodes), 3)], strings.Join(cmd.Args, " "))
+	fmt.Fprintf(stderr, "running %d seeds of the fault run with the %d faults of nodes %v, leaving out %d of other nodes:\n  %s\n",
+		*seedsN, len(sc.Faults)-outside, run, outside, strings.Join(cmd.Args, " "))
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

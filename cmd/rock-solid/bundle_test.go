@@ -118,7 +118,8 @@ func TestBundleRedaction(t *testing.T) {
 
 // support-bundle run against a node's admin port and kubectl types every file it collects, so no
 // name a facts document, recorder file, manifest or kubectl error holds survives: not one in a
-// field the collector's build lacks, nor in a torn last line, nor kubectl's path in its error.
+// field the collector's build lacks, nor in a torn last line, nor kubectl's path in its error; and
+// support-bundle token gives a name's token under the bundle's key.
 func TestBundleCollectionRedacts(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
@@ -175,6 +176,11 @@ func TestBundleCollectionRedacts(t *testing.T) {
 		}
 		if _, ok := got["kube/Pod.json"]; ok == (k != kubectl) {
 			t.Fatalf("with kubectl %s, kube/Pod.json is there: %v", k, ok)
+		}
+		stdout.Reset()
+		if code := runBundle([]string{"token", "--key", out + ".key", "/dev/SECRET-DISK"}, &stdout, &stderr); code != 0 ||
+			!bytes.Contains(got["nodes/2/facts.json"], []byte(`"`+strings.TrimSpace(stdout.String())+`"`)) {
+			t.Fatalf("token exit %d gave %q, not the disk path's token in %s", code, stdout.String(), got["nodes/2/facts.json"])
 		}
 	}
 }
