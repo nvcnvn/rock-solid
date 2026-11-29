@@ -34,10 +34,11 @@ go vet ./...
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 go build -o "$tmp/sansio" ./tools/sansio
+GOBIN="$tmp" go install "$GOVULNCHECK"
 go vet -vettool="$tmp/sansio" ./...
 go run "$STATICCHECK" ./...
 status=0
-go run "$GOVULNCHECK" ./... || status=$?
+"$tmp/govulncheck" ./... || status=$?
 case $status in
 0) ;;
 3) exit 3 ;;
