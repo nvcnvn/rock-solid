@@ -60,7 +60,7 @@ func (r *recWriter) write(now time.Time, tick core.Tick, lines []byte) error {
 	}
 	err := r.open(now)
 	if err == nil {
-		err = appendSynced(r.f, r.size, lines)
+		err = appendSynced(r.f, lines)
 	}
 	if err != nil {
 		r.lost += n
@@ -71,14 +71,17 @@ func (r *recWriter) write(now time.Time, tick core.Tick, lines []byte) error {
 	return nil
 }
 
-// appendSynced appends b to f, size bytes long, and syncs it; on a failure it cuts f back to size.
-func appendSynced(f *os.File, size int64, b []byte) error {
-	_, err := f.Write(b)
-	if err == nil {
+// appendSynced appends b to f and syncs it; on a failure it cuts f back to its size before.
+func appendSynced(f *os.File, b []byte) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
 		err = f.Sync()
 	}
 	if err != nil {
-		err = errors.Join(err, f.Truncate(size))
+		err = errors.Join(err, f.Truncate(info.Size()))
 	}
 	return err
 }
@@ -113,12 +116,9 @@ func (r *recWriter) writeFacts(doc []byte) error {
 	if err != nil {
 		return err
 	}
-	info, err := f.Stat()
-	if err == nil {
-		line := append(slices.Clip(doc), '\n')
-		if err = appendSynced(f, info.Size(), line); err == nil {
-			r.size += int64(len(line))
-		}
+	line := append(slices.Clip(doc), '\n')
+	if err = appendSynced(f, line); err == nil {
+		r.size += int64(len(line))
 	}
 	return errors.Join(err, f.Close())
 }

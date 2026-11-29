@@ -58,13 +58,17 @@ func TestRecorderRetention(t *testing.T) {
 }
 
 // A write the disk refuses part way, here past the file size limit, is cut back off the file, so
-// no partial line stays, and the next write opens with a Gap line counting the lines it lost.
+// no partial line stays, after a facts snapshot too, and the next write opens with a Gap line
+// counting the lines it lost.
 func TestRecorderWriteFailureLeavesAGap(t *testing.T) {
 	w := &recWriter{dir: t.TempDir(), keep: time.Hour, bytes: 1 << 30}
 	defer w.close()
 	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
 	head := "0 65535 output pass=0 Clock boot=0 raw=0 wall=1 run=1 stalled=0\n"
 	if err := w.write(t0, 5, []byte(head)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.writeFacts([]byte(`{"node":{"id":2}}`)); err != nil {
 		t.Fatal(err)
 	}
 	var old syscall.Rlimit
