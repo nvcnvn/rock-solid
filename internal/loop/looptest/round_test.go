@@ -495,14 +495,18 @@ type instant struct {
 	lg   *loop.Log
 }
 
-func newInstant(tb testing.TB, m loop.Machine) *instant {
+func newInstant(tb testing.TB, m loop.Machine) *instant { return newInstantOn(tb, m, loop.Config{}) }
+
+// newInstantOn is newInstant with cfg's settings but its node and pool.
+func newInstantOn(tb testing.TB, m loop.Machine, cfg loop.Config) *instant {
 	s := sim.New(1, sim.Settings{PoolBytes: 1 << 20})
 	node := s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {})
 	pool := sim.NewPool(16<<20, 0)
 	log := formatLog(tb, nil, pool, roundLogConfig(0), 1)
 	k := NewKernel(s, node.ID())
 	var drv diskDriver
-	l := loop.New(loop.Config{Node: node.ID(), Pool: pool}, k, m, &drv)
+	cfg.Node, cfg.Pool = node.ID(), pool
+	l := loop.New(cfg, k, m, &drv)
 	dr, err := NewDisk(k, nil, pool)
 	if err != nil {
 		tb.Fatal(err)
@@ -524,7 +528,12 @@ func (in *instant) run() {
 // newInstantRig is an instant loop with shards stubs on it; round runs one proposal on the first
 // to durable.
 func newInstantRig(tb testing.TB, shards int) (round func()) {
-	in := newInstant(tb, &proposer{})
+	return newInstantRigOn(tb, shards, loop.Config{})
+}
+
+// newInstantRigOn is newInstantRig on a loop with cfg's settings.
+func newInstantRigOn(tb testing.TB, shards int, cfg loop.Config) (round func()) {
+	in := newInstantOn(tb, &proposer{}, cfg)
 	l, lg, pool := in.l, in.lg, in.pool
 	var st []*stub
 	for range shards {

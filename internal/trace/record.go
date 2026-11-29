@@ -190,6 +190,11 @@ const (
 	OutResendEntry
 	// OutPastRefused, a member refusing a client version of an interval of its PG it has left: chunk version.
 	OutPastRefused
+	// OutClock, a daemon's recorder pairing its clocks: boot raw wall run; boot is CLOCK_BOOTTIME and
+	// raw CLOCK_MONOTONIC_RAW in ticks, wall the wall clock in µs since 1970, run the process's run ID.
+	OutClock
+	// OutGap, a recorder finding records of the loop overwritten before it read them: lost.
+	OutGap
 	numNames
 )
 
@@ -328,7 +333,17 @@ var schemas = [numNames]schema{
 	OutResends:        {"Resends", KindOutput, []field{fDisk}},
 	OutResendEntry:    {"ResendEntry", KindOutput, []field{fDisk, fChunk, fVer, {"identity", typeNum}, {"request", typeNum}}},
 	OutPastRefused:    {"PastRefused", KindOutput, []field{fChunk, fVer}},
+	OutClock:          {"Clock", KindOutput, []field{{"boot", typeNum}, {"raw", typeNum}, {"wall", typeNum}, {"run", typeNum}}},
+	OutGap:            {"Gap", KindOutput, []field{{"lost", typeNum}}},
 }
+
+// persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
+// leadership rather than I/O.
+var persisted = [numNames]bool{EvPeerLost: true, EvResumed: true, OutAdopt: true, OutAsk: true, OutDecide: true, OutActivate: true,
+	OutReported: true, OutFormat: true, OutLost: true, OutRaftState: true, OutClock: true, OutGap: true}
+
+// Persisted reports whether a daemon's recorder keeps records of the name on disk.
+func (n Name) Persisted() bool { return n < numNames && persisted[n] }
 
 // Kind is the kind of record the name belongs to, or 0 for an unknown name.
 func (n Name) Kind() Kind {

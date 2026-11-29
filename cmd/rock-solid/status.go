@@ -112,6 +112,23 @@ func (c *collector) read(addr, loop string) ops.Read {
 // collect reads the cluster once and computes its status.
 func (c *collector) collect() *ops.Status {
 	k := c.kube()
+	now := c.now()
+	in := ops.Input{Cluster: c.cluster, At: now, Reads: c.discover(k), Kube: k}
+	st := ops.Assess(&in)
+	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
+		c.noLeader = time.Time{}
+		return st
+	}
+	if c.noLeader.IsZero() {
+		c.noLeader = now
+	}
+	in.NoLeaderFor = now.Sub(c.noLeader)
+	return ops.Assess(&in)
+}
+
+// discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the
+// list once it found them all.
+func (c *collector) discover(k *ops.Kube) []ops.Read {
 	var saved []string
 	if b, err := os.ReadFile(c.savedPath()); err == nil {
 		if s, err := ops.DecodeSaved(b); err == nil {
@@ -139,18 +156,7 @@ func (c *collector) collect() *ops.Status {
 			_ = os.WriteFile(c.savedPath(), b, 0o644)
 		}
 	}
-	now := c.now()
-	in := ops.Input{Cluster: c.cluster, At: now, Reads: d.Reads(), Kube: k}
-	st := ops.Assess(&in)
-	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
-		c.noLeader = time.Time{}
-		return st
-	}
-	if c.noLeader.IsZero() {
-		c.noLeader = now
-	}
-	in.NoLeaderFor = now.Sub(c.noLeader)
-	return ops.Assess(&in)
+	return d.Reads()
 }
 
 // collectOnce is a one-shot read: a control plane read without a leader is read again after a

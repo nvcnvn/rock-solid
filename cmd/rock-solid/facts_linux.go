@@ -45,6 +45,9 @@ type facts struct {
 	fill func(i int, ctx *core.Context, f *ops.Facts)
 	pg   func(i int, p *ops.PGFacts) bool
 	wait time.Duration
+	// rings are each loop's trace rings, and recDir where the recorder writes, "" for nowhere.
+	rings  []*rings
+	recDir string
 
 	// parts[i] is written only by loop i's call, and read only once that call answered.
 	parts []ops.Facts
@@ -107,6 +110,12 @@ func (s *facts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	build := s.facts
 	switch rest, isPG := strings.CutPrefix(r.URL.Path, "/facts/pg/"); {
 	case r.URL.Path == "/facts":
+	case r.URL.Path == "/rings":
+		s.serveRings(w)
+		return
+	case strings.HasPrefix(r.URL.Path, "/recorder"):
+		s.serveRecorder(w, r)
+		return
 	case isPG:
 		pool, pg, ok := strings.Cut(rest, ".")
 		p, err1 := strconv.ParseUint(pool, 10, 32)

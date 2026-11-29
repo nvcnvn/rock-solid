@@ -800,6 +800,11 @@ type faultPlant struct {
 // with slots; with real, on the real control plane, which marks the disks by its own detector and
 // answers the replicas' asks itself, else on the stand-in authority.
 func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, slots, real bool) (*slotsSeen, error) {
+	return runFaultsWith(t, seed, clients, writes, plant, slots, real, nil)
+}
+
+// runFaultsWith is runFaultsOn, its faults drawn from sched alone when it is set.
+func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, slots, real bool, sched *schedule) (*slotsSeen, error) {
 	set := sim.DefaultSettings()
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
@@ -896,12 +901,16 @@ func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPla
 		fcs = append(fcs, fc)
 		c.addClient(fc)
 	}
-	busy := func() bool { return slices.ContainsFunc(fcs, func(fc *faultClient) bool { return fc.left > 0 }) }
+	busy := func() bool {
+		return sched.pending() || slices.ContainsFunc(fcs, func(fc *faultClient) bool { return fc.left > 0 })
+	}
+	sched.begin(c.s.Time())
 	down := func() bool {
 		return slices.ContainsFunc([]int{0, 1, 2}, func(n int) bool { return !f.gone[n] && (!c.s.Node(uint32(n)).Up() || !c.reps[n].Store().Serving()) })
 	}
 	idle := 0
 	for range 2_000_000 {
+		sched.apply(f)
 		if c.quiet() && !f.peering && !down() || !c.step() {
 			calm := len(f.heals) == 0 && f.crashes == [3]core.Tick{} && !f.peering && len(c.asks) == f.asked && !down()
 			if calm && f.marked() && (!busy() && f.recovered() && c.inactive() == nil && !c.askOpen() || idle >= 60) {
@@ -917,7 +926,7 @@ func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPla
 		if c.found != nil {
 			return seen, c.found
 		}
-		if busy() && f.rng.Chance(1, 200) {
+		if sched == nil && busy() && f.rng.Chance(1, 200) {
 			f.inject()
 		}
 		f.tend(false)

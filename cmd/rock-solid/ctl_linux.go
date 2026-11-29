@@ -49,6 +49,7 @@ type ctl struct {
 	mu    sync.Mutex
 	err   error
 	facts facts
+	rec   *rings
 }
 
 // ctlMachine boots the host on the loop's first event and hands it every event.
@@ -82,6 +83,9 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	}
 	limit := newHeapLimit(cfg.Memory)
 	limit.add(p.pool.Mapped())
+	if p.rec, err = newRings(cfg.Recorder.Records, limit); err != nil {
+		return nil, err
+	}
 	if err := limit.check(pageRegion); err != nil {
 		return nil, err
 	}
@@ -109,7 +113,7 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 		return tcp.DialTCP(ap)
 	}})
 	p.m = &ctlMachine{p: p, disk: disk, td: td}
-	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool}, p.k, p.m, loopDriver{td, disk})
+	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool, Trace: p.rec.ring, Kept: p.rec.kept}, p.k, p.m, loopDriver{td, disk})
 	td.L, p.mail.in = p.l, p.l.Inbox()
 	if err := p.l.AttachDisk(p.ring); err != nil {
 		return nil, err
@@ -123,7 +127,7 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 		return nil, err
 	}
 	p.Port = port
-	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: hostsOf(cfg.Voters, true), mails: []*mail{&p.mail},
+	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: hostsOf(cfg.Voters, true), mails: []*mail{&p.mail}, rings: []*rings{p.rec}, recDir: cfg.Recorder.Dir,
 		fill: func(_ int, ctx *core.Context, f *ops.Facts) { p.m.facts(ctx, cfg.Node, release, f) }, pg: func(int, *ops.PGFacts) bool { return false }}
 	if err := p.facts.listen(cfg.Admin); err != nil {
 		return nil, err
@@ -188,7 +192,9 @@ func neverWritten(path string) (bool, error) {
 // Run runs the loop until Stop or the host stops for good, which it returns.
 func (p *ctl) Run() error {
 	p.facts.serve()
+	stop := p.facts.startRecorder(p.cfg.Recorder)
 	p.l.Run()
+	close(stop)
 	p.close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -228,6 +234,9 @@ func (p *ctl) close() {
 	}
 	if p.pages != nil {
 		_ = p.pages.Close()
+	}
+	if p.rec != nil {
+		p.rec.close()
 	}
 }
 

@@ -1,0 +1,160 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/trace"
+)
+
+// fillNames sets every field of v: a string or number the name tags mark as a name to a sentinel,
+// each slice to one element, so no name field of the schema is left empty.
+func fillNames(v reflect.Value, name bool, n *int) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillNames(v.Elem(), name, n)
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillNames(v.Index(0), name, n)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			f := v.Type().Field(i)
+			fillNames(v.Field(i), f.Tag.Get("name") == "yes", n)
+		}
+	case reflect.String:
+		*n++
+		if name {
+			v.SetString(fmt.Sprintf("SECRET-%d", *n))
+		} else {
+			v.SetString("plain")
+		}
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		*n++
+		if name {
+			v.SetUint(918273645000 + uint64(*n))
+		} else {
+			v.SetUint(7)
+		}
+	}
+}
+
+const pods = `{"items":[{"kind":"Pod","metadata":{"name":"SECRET-POD","namespace":"SECRET-NS","annotations":{"tool":"LEAK-ANNOTATION"},"labels":{"app":"LEAK-LABEL"}},
+"spec":{"nodeName":"SECRET-HOST","containers":[{"name":"LEAK-CONTAINER","image":"LEAK-IMAGE","args":["--token=LEAK-ARG"],"command":["LEAK-CMD"],
+"env":[{"name":"PASSWORD","value":"LEAK-ENV"}]}],"volumes":[{"name":"SECRET-VOL","persistentVolumeClaim":{"claimName":"SECRET-CLAIM"}},{"name":"SECRET-CM","configMap":{"name":"LEAK-CONFIGMAP"}}]},
+"status":{"phase":"Running","podIP":"LEAK-IP","conditions":[{"type":"Ready","status":"True","message":"LEAK-CONDITION"}]}}]}`
+
+const events = `{"items":[{"metadata":{"name":"SECRET-EVENT","namespace":"SECRET-NS"},"involvedObject":{"kind":"Pod","name":"SECRET-POD","namespace":"SECRET-NS","uid":"LEAK-UID"},
+"reason":"FailedMount","type":"Warning","message":"volume SECRET-CLAIM on SECRET-HOST","source":{"host":"LEAK-SOURCE"},"lastTimestamp":"2026-11-29T10:00:00Z"}]}`
+
+// Every field the facts schema or the Kubernetes allowlist marks as a name is replaced by the same
+// token across the bundle and none survives; no Kubernetes field off the allowlist, a pod's
+// environment and arguments among them, is in it, redacted or not; and the rest is kept.
+func TestBundleRedaction(t *testing.T) {
+	var f ops.Facts
+	n := 0
+	fillNames(reflect.ValueOf(&f).Elem(), false, &n)
+	f.Schema, f.Node.Hosts[0].Addr = ops.FactsV1, "SECRET-HOST"
+	fb, err := json.Marshal(&f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	man := bundleManifest{Schema: bundleV1, Nodes: []bundleNode{{Addr: "SECRET-HOST", Node: 2, Dir: "nodes/2/", Error: "dial SECRET-HOST: refused"}}}
+	mb, _ := json.Marshal(&man)
+	trace := []byte("100 1 event pass=3 Resumed\n")
+	files := []bundleFile{
+		{path: "manifest.json", data: mb, typ: reflect.TypeFor[bundleManifest]()},
+		{path: "nodes/2/facts.json", data: fb, typ: reflect.TypeFor[ops.Facts]()},
+		{path: "nodes/3/facts.json", data: fb, typ: reflect.TypeFor[ops.Facts]()},
+		{path: "nodes/2/rings.trace", data: trace},
+		{path: "nodes/2/recorder/x.facts", data: append(append(bytes.Clone(fb), '\n'), fb...), typ: reflect.TypeFor[ops.Facts](), lines: true},
+		{path: "kube/Pod.json", data: []byte(pods), kube: "Pod"},
+		{path: "kube/Event.json", data: []byte(events), kube: "Event"},
+	}
+	red := ops.NewRedactor([]byte("bundle key"))
+	got := bundled(t, files, red)
+	all := bytes.Join(slices.Collect(maps.Values(got)), nil)
+	for _, s := range []string{"SECRET-", "LEAK-", "918273645"} {
+		if i := bytes.Index(all, []byte(s)); i >= 0 {
+			t.Fatalf("%q survived redaction: %.120s", s, all[max(i-60, 0):])
+		}
+	}
+	host := red.Token("SECRET-HOST")
+	for _, p := range []string{"manifest.json", "nodes/2/facts.json", "nodes/2/recorder/x.facts", "kube/Pod.json"} {
+		if !bytes.Contains(got[p], []byte(`"`+host+`"`)) {
+			t.Fatalf("%s lacks the host's token %s: %s", p, host, got[p])
+		}
+	}
+	if !bytes.Equal(got["nodes/2/facts.json"], got["nodes/3/facts.json"]) || !bytes.Contains(got["nodes/2/facts.json"], []byte(`"schema":"`+ops.FactsV1+`"`)) ||
+		!bytes.Equal(got["nodes/2/rings.trace"], trace) || bytes.Count(got["nodes/2/recorder/x.facts"], []byte("\n")) != 2 {
+		t.Fatalf("the facts and trace lines were not kept apart from their names:\n%s\n%s", got["nodes/2/facts.json"], got["nodes/2/recorder/x.facts"])
+	}
+	var pod []map[string]any
+	if err := json.Unmarshal(got["kube/Pod.json"], &pod); err != nil || len(pod) != 1 || pod[0]["status"].(map[string]any)["phase"] != "Running" {
+		t.Fatalf("the pod: %v %s", err, got["kube/Pod.json"])
+	}
+	if want := red.Token("volume SECRET-CLAIM on SECRET-HOST"); !strings.Contains(string(got["kube/Event.json"]), want) {
+		t.Fatalf("the event's message is not its token: %s", got["kube/Event.json"])
+	}
+
+	kept := bytes.Join(slices.Collect(maps.Values(bundled(t, files, nil))), nil)
+	if !bytes.Contains(kept, []byte("SECRET-POD")) || !bytes.Contains(kept, []byte("SECRET-1")) || bytes.Contains(kept, []byte("LEAK-")) {
+		t.Fatalf("--no-redact must keep names and still cut objects to the allowlist:\n%s", kept)
+	}
+}
+
+// bundled is what writeBundle writes of files under red, read back.
+func bundled(t *testing.T, files []bundleFile, red *ops.Redactor) map[string][]byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "b.tar.gz")
+	var buf bytes.Buffer
+	if err := writeBundle(&buf, files, red, time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readBundle(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// debug replay reads the scenario of a bundle's storage nodes alone, from their recorder trace
+// files in name order, and debug check names a trace file that breaks a rule.
+func TestDebugReadsABundle(t *testing.T) {
+	facts := func(id int, role string) []byte {
+		return fmt.Appendf(nil, `{"schema":%q,"node":{"id":%d,"roles":[%q]}}`, ops.FactsV1, id, role)
+	}
+	files := map[string][]byte{
+		"nodes/1/facts.json":       facts(1, "control-plane"),
+		"nodes/1/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=5000000 run=1\n9 0 event pass=1 Resumed\n"),
+		"nodes/2/facts.json":       facts(2, "storage"),
+		"nodes/2/recorder/a.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=1000000 run=1\n"),
+		"nodes/2/recorder/b.trace": []byte("0 65535 output pass=0 Clock boot=0 raw=0 wall=3000000 run=2\n500 1 event pass=2 PeerLost peer=1\n"),
+		"nodes/2/rings.trace":      []byte("1 1 syscall pass=4 epoll_wait ready=0\n1 1 syscall pass=4 epoll_wait ready=1\n"),
+	}
+	sc, err := bundleScenario(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (trace.Scenario{Nodes: []uint32{2}, Faults: []trace.Fault{{At: 0, Kind: trace.FaultRestart, Node: 2}, {At: 500, Kind: trace.FaultCut, Node: 2, Peer: 1}}}); !reflect.DeepEqual(sc, want) {
+		t.Fatalf("scenario %+v, want %+v", sc, want)
+	}
+	var out bytes.Buffer
+	if code := debugCheck(files, &out); code != 1 || !strings.Contains(out.String(), `"file": "nodes/2/rings.trace",
+      "error": "line 2 breaks`) {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+}

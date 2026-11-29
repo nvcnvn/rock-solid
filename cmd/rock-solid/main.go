@@ -68,7 +68,7 @@ func (h *heapLimit) check(pages int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.budget != 0 && h.budget < h.mapped+pages+minHeap {
-		return fmt.Errorf("-memory %d MiB is under the %d MiB of slabs at start plus a %d MiB Go heap",
+		return fmt.Errorf("-memory %d MiB is under the %d MiB of slabs and trace rings at start plus a %d MiB Go heap",
 			h.budget>>20, (h.mapped+pages)>>20, minHeap>>20)
 	}
 	return nil
@@ -92,8 +92,9 @@ type ctlConfig struct {
 	// MaxReplayBytes is the log's max_replay_bytes.
 	MaxReplayBytes uint64
 	// Admin is the admin port's address, "" for none; Flags every flag's value, which it reports.
-	Admin string
-	Flags []ops.Flag
+	Admin    string
+	Flags    []ops.Flag
+	Recorder recorderConfig
 }
 
 type voter struct {
@@ -128,8 +129,9 @@ type nodeConfig struct {
 	// over TCP without the root a mount needs.
 	Session bool
 	// Admin is the admin port's address, "" for none; Flags every flag's value, which it reports.
-	Admin string
-	Flags []ops.Flag
+	Admin    string
+	Flags    []ops.Flag
+	Recorder recorderConfig
 }
 
 // release is the format level this build's nodes report.
@@ -174,8 +176,12 @@ func main() {
 		os.Exit(runStatus(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "explain":
 		os.Exit(runExplain(os.Args[2:], os.Stdout, os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "support-bundle":
+		os.Exit(runBundle(os.Args[2:], os.Stdout, os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "debug":
+		os.Exit(runDebug(os.Args[2:], os.Stdout, os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain|support-bundle|debug [flags]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -215,9 +221,13 @@ func parseCtl(args []string) (ctlConfig, error) {
 	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already there is made again only if its superblocks were never written")
 	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
-	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts from this daemon's own state; empty for none")
+	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
 	fs.Uint64Var(&cfg.MaxReplayBytes, "max-replay-bytes", disklog.DefaultConfig().MaxReplayBytes, "the bytes of log records after the last checkpoint that begin the next, at most a quarter of the disk; a restart replays at most twice this")
+	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
+		return cfg, err
+	}
+	if err := cfg.Recorder.check(); err != nil {
 		return cfg, err
 	}
 	cfg.Flags = flagsOf(fs)
@@ -314,9 +324,13 @@ func parseNode(args []string) (nodeConfig, error) {
 	pool := fs.Uint("pool", 1, "the pool the node's stores serve")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
 	role := fs.String("role", "storage", "storage, holding PG members and metadata, meta, holding metadata alone, or client, holding a client session and no device")
-	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts from this daemon's own state; empty for none")
+	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
 	mount := fs.String("mount", "", "a volume to mount through FUSE as volume:path, such as 1:/mnt/vol1")
+	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
+		return cfg, err
+	}
+	if err := cfg.Recorder.check(); err != nil {
 		return cfg, err
 	}
 	cfg.Flags = flagsOf(fs)

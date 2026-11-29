@@ -1,0 +1,186 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/trace"
+)
+
+const (
+	// stemLayout names a recorder file by the UTC time it was opened, so names sort oldest first.
+	stemLayout = "20060102T150405.000000Z"
+	// rotateAfter is how long a recorder file is written before the next one opens.
+	rotateAfter = time.Hour
+	// Recorder file suffixes: trace lines, and facts snapshots, one JSON document per line.
+	traceSuffix = ".trace"
+	factsSuffix = ".facts"
+)
+
+// recWriter writes a daemon's recorder files under dir, rotated every rotateAfter or bytes/16, and
+// deletes the oldest past keep or bytes.
+type recWriter struct {
+	dir   string
+	keep  time.Duration
+	bytes int64
+	f     *os.File
+	stem  string
+	at    time.Time
+	size  int64
+}
+
+// opens reports whether a write at now opens a new file.
+func (r *recWriter) opens(now time.Time) bool {
+	return r.f == nil || now.Sub(r.at) >= rotateAfter || r.size >= max(r.bytes/16, 1)
+}
+
+// write appends lines to the current trace file, opening a new one first when opens says so.
+func (r *recWriter) write(now time.Time, lines []byte) error {
+	if r.opens(now) {
+		if r.f != nil {
+			_ = r.f.Close()
+			r.f = nil
+		}
+		if err := os.MkdirAll(r.dir, 0o750); err != nil {
+			return err
+		}
+		stem := now.UTC().Format(stemLayout)
+		f, err := os.OpenFile(filepath.Join(r.dir, stem+traceSuffix), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+		if err != nil {
+			return err
+		}
+		r.f, r.stem, r.at, r.size = f, stem, now, 0
+		if err := r.prune(now); err != nil {
+			return err
+		}
+	}
+	n, err := r.f.Write(lines)
+	r.size += int64(n)
+	return err
+}
+
+// writeFacts appends a facts document to the current file's facts file.
+func (r *recWriter) writeFacts(doc []byte) error {
+	if r.f == nil {
+		return errors.New("recorder: no file open")
+	}
+	f, err := os.OpenFile(filepath.Join(r.dir, r.stem+factsSuffix), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+	if err != nil {
+		return err
+	}
+	n, err := f.Write(append(slices.Clip(doc), '\n'))
+	r.size += int64(n)
+	return errors.Join(err, f.Close())
+}
+
+func (r *recWriter) close() {
+	if r.f != nil {
+		_ = r.f.Close()
+	}
+}
+
+// recFile is a recorder file: its name, size, and the span it covers, from its opening to the
+// next file's.
+type recFile struct {
+	Name  string    `json:"name"`
+	Bytes int64     `json:"bytes"`
+	From  time.Time `json:"from"`
+	Until time.Time `json:"until"`
+	stem  string
+}
+
+// recFiles are the recorder files in dir, oldest first; the newest covers until now.
+func recFiles(dir string, now time.Time) ([]recFile, error) {
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var fs []recFile
+	for _, e := range es {
+		stem, ok := strings.CutSuffix(e.Name(), traceSuffix)
+		if !ok {
+			stem, ok = strings.CutSuffix(e.Name(), factsSuffix)
+		}
+		at, err := time.Parse(stemLayout, stem)
+		info, ierr := e.Info()
+		if !ok || err != nil || ierr != nil || !e.Type().IsRegular() {
+			continue
+		}
+		fs = append(fs, recFile{Name: e.Name(), Bytes: info.Size(), From: at, stem: stem})
+	}
+	slices.SortFunc(fs, func(a, b recFile) int { return strings.Compare(a.Name, b.Name) })
+	for i := range fs {
+		fs[i].Until = now
+		for _, g := range fs[i+1:] {
+			if g.stem != fs[i].stem {
+				fs[i].Until = g.From
+				break
+			}
+		}
+	}
+	return fs, nil
+}
+
+// retired are the files of fs, oldest first, to delete: oldest first while they hold more than
+// bytes, and any that ended before keep ago; files of stem current are kept.
+func retired(fs []recFile, now time.Time, keep time.Duration, bytes int64, current string) []string {
+	var total int64
+	for _, f := range fs {
+		total += f.Bytes
+	}
+	var out []string
+	for _, f := range fs {
+		if f.stem == current || total <= bytes && !f.Until.Before(now.Add(-keep)) {
+			continue
+		}
+		out = append(out, f.Name)
+		total -= f.Bytes
+	}
+	return out
+}
+
+func (r *recWriter) prune(now time.Time) error {
+	fs, err := recFiles(r.dir, now)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range retired(fs, now, r.keep, r.bytes, r.stem) {
+		errs = append(errs, os.Remove(filepath.Join(r.dir, name)))
+	}
+	return errors.Join(errs...)
+}
+
+// recorderConfig is a daemon's flight recorder settings.
+type recorderConfig struct {
+	// Dir is where the recorder writes its files, "" for no files; Records is trace_records, 0 for its default.
+	Dir     string
+	Records int
+	Keep    time.Duration
+	Bytes   int64
+}
+
+func (c *recorderConfig) flags(fs *flag.FlagSet) {
+	fs.StringVar(&c.Dir, "recorder", "", "the directory the flight recorder writes its files in, under the daemon's state directory; empty for none, the memory rings staying on")
+	fs.IntVar(&c.Records, "trace-records", trace.DefaultRecords, "the records each loop's memory ring holds, 64 bytes each, counted in -memory")
+	fs.DurationVar(&c.Keep, "recorder-keep", 7*24*time.Hour, "how long the recorder keeps its files")
+	fs.Int64Var(&c.Bytes, "recorder-bytes", 2<<30, "the most bytes the recorder's files hold; the oldest are deleted past it or -recorder-keep")
+}
+
+func (c recorderConfig) check() error {
+	if c.Records <= 0 || c.Records > 1<<26 || c.Keep <= 0 || c.Bytes <= 0 {
+		return fmt.Errorf("-trace-records %d, -recorder-keep %v or -recorder-bytes %d is not positive, or -trace-records is past %d", c.Records, c.Keep, c.Bytes, 1<<26)
+	}
+	return nil
+}
+
+// daemonRules are the trace rules that hold over a daemon's lines, which start mid-history.
+func daemonRules() []trace.Rule {
+	return []trace.Rule{trace.OneWritevPerFD(), trace.OneEpollWaitPerPass()}
+}

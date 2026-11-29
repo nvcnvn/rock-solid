@@ -16,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // MetaTimer is the Raft timer of the MetaStore replica a device hosts first, MetaTimer+i that of
@@ -67,17 +68,19 @@ type DeviceOutput struct {
 	Metas    []meta.ReplicaReport
 	Halts    []meta.Halt
 	Evicts   []uint64
+	// Trace is the records of the replica's output, for the loop's recorder.
+	Trace []trace.Record
 }
 
 // Reset empties the output for reuse.
 func (o *DeviceOutput) Reset() {
-	*o = DeviceOutput{Actions: o.Actions[:0], Metas: o.Metas[:0], Halts: o.Halts[:0], Evicts: o.Evicts[:0]}
+	*o = DeviceOutput{Actions: o.Actions[:0], Metas: o.Metas[:0], Halts: o.Halts[:0], Evicts: o.Evicts[:0], Trace: o.Trace[:0]}
 }
 
 // Clone is o without its actions, for the node's loop; false when it holds nothing for the node.
 func (o *DeviceOutput) Clone() (DeviceOutput, bool) {
 	c := *o
-	c.Actions = nil
+	c.Actions, c.Trace = nil, nil
 	if o.Opened != nil {
 		d := *o.Opened
 		c.Opened = &d
@@ -794,6 +797,7 @@ func (d *Device) Authority(ctx *core.Context, at core.NodeID, out *DeviceOutput)
 // answers it.
 func (d *Device) take(ctx *core.Context, out *DeviceOutput) {
 	out.Actions = append(out.Actions, d.rout.Actions...)
+	out.Trace = append(out.Trace, d.rout.Trace...)
 	d.mail(d.rout.Mail)
 	if d.hasAuth && len(d.rout.Asks) != 0 {
 		a := core.Action{Kind: core.ActNetSend, Peer: d.auth}

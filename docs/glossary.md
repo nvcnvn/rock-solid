@@ -462,7 +462,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Flight recorder.** The record every node keeps of what it did: every trace record in a memory ring covering seconds, and for days on disk the records that follow membership and leadership rather than I/O, so history exists from before anyone looked ([Flight recorder and support bundle](design.md#flight-recorder-and-support-bundle)).
 
-**Support bundle.** One file for an issue report: the recorders' window from every node, their reports, the cluster map versions, Kubernetes events and the audit log, with names replaced by keyed hashes unless asked otherwise ([Flight recorder and support bundle](design.md#flight-recorder-and-support-bundle)).
+**Support bundle.** One file for an issue report: the recorders' window and memory rings from every node, their reports, and Kubernetes' objects cut to an allowlist and its events, with names replaced by keyed hashes unless asked otherwise ([Flight recorder and support bundle](design.md#flight-recorder-and-support-bundle)).
 
 **Maintenance.** A mark an operator puts on an up node before a planned reboot, until a time. Writes stop waiting for its disks, which still count toward `min_live`, so its PGs keep accepting writes on fewer copies instead of stopping or copying data away ([Writes and `min_live`](design.md#pools-and-redundancy), [Actions](design.md#actions)).
 

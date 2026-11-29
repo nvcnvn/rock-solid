@@ -88,3 +88,20 @@ func (g *Ring) Dump(b []byte) []byte {
 	}
 	return b
 }
+
+// Drain appends as lines the records added from the from-th on, oldest first: gap with its lost
+// field set to the count of them overwritten before this call, when there are any, then those
+// still held. It returns the count added so far, the next call's from.
+func (g *Ring) Drain(b []byte, from uint64, gap Record) ([]byte, uint64) {
+	oldest := g.added - uint64(g.Len())
+	if from < oldest {
+		gap.Name, gap.Fields = OutGap, [MaxFields]uint64{oldest - from}
+		b = append(gap.Append(b), '\n')
+		from = oldest
+	}
+	for i := int(from - oldest); i < g.Len(); i++ {
+		r := g.At(i)
+		b = append(r.Append(b), '\n')
+	}
+	return b, g.added
+}

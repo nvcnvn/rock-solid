@@ -80,7 +80,9 @@ type Config struct {
 	// QueueCap is the bytes queued for writing above which the loop stops reading clients, 16 MiB by default.
 	QueueCap int
 	// Trace, when set, receives a record of every event, action and syscall.
-	Trace   *trace.Ring
+	Trace *trace.Ring
+	// Kept, when set beside Trace, receives a copy of each record whose name a recorder persists.
+	Kept    *trace.Ring
 	MsgType func(*core.Msg) uint64
 	// PlantBlock plants a loop that blocks in Wait with work pending, for a run that must catch it.
 	PlantBlock bool
@@ -767,10 +769,16 @@ func (l *Loop) syscall(name trace.Name, a, b, c uint64) {
 	l.record(trace.Record{Name: name, Fields: [trace.MaxFields]uint64{a, b, c}})
 }
 
+// Note records r, a record of the machine's output, as of the loop's current pass.
+func (l *Loop) Note(r trace.Record) { l.record(r) }
+
 func (l *Loop) record(r trace.Record) {
 	if l.cfg.Trace == nil {
 		return
 	}
 	r.Tick, r.Pass, r.Node, r.Loop = l.ctx.Now, l.pass, l.cfg.Node, l.cfg.ID
 	l.cfg.Trace.Add(&r)
+	if l.cfg.Kept != nil && r.Name.Persisted() {
+		l.cfg.Kept.Add(&r)
+	}
 }

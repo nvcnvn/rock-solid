@@ -41,6 +41,7 @@ type nodeLoop struct {
 	ring  *uring.Ring
 	dm    *deviceMachine
 	mail  mail
+	rec   *rings
 }
 
 func newNode(cfg nodeConfig) (_ *storageNode, err error) {
@@ -69,12 +70,12 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		return nil, err
 	}
 	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: append(hostsOf(cfg.Ctls, true), hostsOf(cfg.Peers, false)...),
-		paths: append([]string{""}, cfg.Devices...), fill: p.fill, pg: p.pgFacts}
+		paths: append([]string{""}, cfg.Devices...), fill: p.fill, pg: p.pgFacts, recDir: cfg.Recorder.Dir}
 	if cfg.Mount != 0 {
 		p.facts.mounts = []ops.Mount{{Volume: cfg.Mount, Path: cfg.MountPath}}
 	}
 	for _, nl := range p.loops {
-		p.facts.mails = append(p.facts.mails, &nl.mail)
+		p.facts.mails, p.facts.rings = append(p.facts.mails, &nl.mail), append(p.facts.rings, nl.rec)
 	}
 	if err := p.facts.listen(cfg.Admin); err != nil {
 		return nil, err
@@ -127,6 +128,9 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		return err
 	}
 	p.limit.add(nl.pool.Mapped())
+	if nl.rec, err = newRings(p.cfg.Recorder.Records, p.limit); err != nil {
+		return err
+	}
 	if nl.k, err = loop.NewEpoll(loop.VMClockPath); err != nil {
 		return err
 	}
@@ -155,7 +159,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 			dm.cfg.Blocks, d = disk.Blocks(), loopDriver{td, disk}
 		}
 	}
-	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: nl.pool}, nl.k, m, d)
+	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: nl.pool, Trace: nl.rec.ring, Kept: nl.rec.kept}, nl.k, m, d)
 	td.L, nl.mail.in = nl.l, nl.l.Inbox()
 	if dm == nil && p.nm.mnt != nil {
 		p.nm.mnt.drv.l = nl.l
@@ -192,12 +196,14 @@ func (p *storageNode) dial(peer core.NodeID) (int, error) {
 // Run runs every loop until Stop, and returns why a mount that failed to start stopped them.
 func (p *storageNode) Run() error {
 	p.facts.serve()
+	stop := p.facts.startRecorder(p.cfg.Recorder)
 	var wg sync.WaitGroup
 	for _, nl := range p.loops[1:] {
 		wg.Go(nl.l.Run)
 	}
 	p.loops[0].l.Run()
 	wg.Wait()
+	close(stop)
 	p.close()
 	if p.nm.mnt != nil {
 		return p.nm.mnt.err
@@ -226,6 +232,9 @@ func (p *storageNode) close() {
 		}
 		if nl.pages != nil {
 			_ = nl.pages.Close()
+		}
+		if nl.rec != nil {
+			nl.rec.close()
 		}
 	}
 }
@@ -350,6 +359,10 @@ func (m *deviceMachine) done(acts []core.Action) []core.Action {
 		if m.lg.Log() != log {
 			m.lg.Serve(log)
 		}
+	}
+	l := m.p.loops[m.cfg.Loop].l
+	for _, r := range m.out.Trace {
+		l.Note(r)
 	}
 	if o, ok := m.out.Clone(); ok {
 		m.p.loops[0].mail.post(func(ctx *core.Context) { m.p.nm.take(ctx, m.cfg.Device, &o) })
