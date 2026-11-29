@@ -7,6 +7,7 @@ package fsclient
 import (
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"go.etcd.io/raft/v3"
 
@@ -179,10 +180,12 @@ type node struct {
 	attr meta.Attr
 	// parent is a directory's, read with its attributes.
 	parent uint64
-	// last is the sequence of the last request read for the inode, and changed that of the
-	// machine's last change of its attributes.
+	// last is the sequence of the last request read for the inode, changed that of the machine's
+	// last change of its attributes, and given the last sequence read when the machine gave the
+	// kernel its attributes with a timeout.
 	last    uint64
 	changed uint64
+	given   uint64
 	lookups uint64
 	// opens is its handles opened under session sess.
 	opens int
@@ -271,6 +274,15 @@ func New(cfg Config) *Machine {
 
 // SetSession makes session the one the replay keys of later requests name, as after a fence.
 func (m *Machine) SetSession(session uint64) { m.cfg.Session, m.held = session, m.held[:0] }
+
+// asksAttr reports an attribute request for ino in hand that the kernel sent with no attributes
+// of ino given with a timeout since: it found the ones it held expired, and holds no newer.
+func (m *Machine) asksAttr(ino uint64) bool {
+	n := m.nodes[ino]
+	return slices.ContainsFunc(m.ops, func(o *op) bool {
+		return (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.req.NodeID == ino && (n == nil || n.given < o.seq)
+	})
+}
 
 // Pending is the requests in hand.
 func (m *Machine) Pending() int { return len(m.ops) }
@@ -779,9 +791,9 @@ func (m *Machine) perCall(o *op, out *Output) {
 	}
 }
 
-// timeouts are an entry's and attributes' cache times for mode, none reaching past the session
-// lease.
-func (m *Machine) timeouts(mode uint64) (entry, attr timeout) {
+// timeouts are the cache times of an entry and the attributes of ino, of mode, none reaching past
+// the session lease.
+func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
 	if m.cfg.Strict {
 		return timeout{}, timeout{}
 	}
@@ -790,6 +802,9 @@ func (m *Machine) timeouts(mode uint64) (entry, attr timeout) {
 		t = min(t, remaining(m.left, leaseSlack))
 	}
 	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
+	if t > 0 {
+		m.node(ino).given = m.seq
+	}
 	if mode&meta.ModeType == meta.ModeFile && !m.plant.entryCached {
 		return timeout{}, a
 	}
@@ -811,11 +826,13 @@ type timeout struct {
 }
 
 // cacheTime is an entry's and attributes' cache time, and leaseSlack what a timeout keeps from
-// the lease's end: the kernel counts a timeout in jiffies, from the reply's arrival, and takes it
-// as expired only once jiffies pass it, which can be a tick late, 10 ms at the lowest HZ.
+// the lease's end, which the timeout counts from the pass's clock reading: the kernel counts it
+// from the reply's arrival, rounded up to a whole jiffy, and trusts it through that jiffy, so up
+// to two ticks past it, 20 ms at the lowest HZ, and the rest covers the reply's way from the
+// clock reading to the kernel, 5 ms, which a pass that runs longer before it writes overruns.
 const (
 	cacheTime  core.Tick = 1_000_000
-	leaseSlack core.Tick = 10_000
+	leaseSlack core.Tick = 25_000
 )
 
 func split(t int64) (uint64, uint32) {
@@ -835,6 +852,6 @@ func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 }
 
 func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
-	ev, av := m.timeouts(a.Mode)
+	ev, av := m.timeouts(ino, a.Mode)
 	return fuseproto.Entry{NodeID: ino, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
 }

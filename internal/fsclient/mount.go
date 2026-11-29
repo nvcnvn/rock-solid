@@ -65,8 +65,9 @@ type Mount struct {
 	parked   []*sentRead
 
 	// until is when the session lease ends on CLOCK_BOOTTIME; waiting are the requests read since
-	// and writes the chunk writes asked for since, each with its data copied. dead is a session an owner refused as fenced,
-	// which holds no lease again, and fenced the same until Fenced reports it.
+	// and writes the chunk writes asked for since, each with its data copied, off the pool, which
+	// may be exhausted in a long lapse. dead is a session an owner refused as fenced, which holds
+	// no lease again, and fenced the same until Fenced reports it.
 	until        core.Tick
 	waiting      []waitingFrame
 	writes       []heldWrite
@@ -79,10 +80,10 @@ type waitingFrame struct {
 	frame []byte
 }
 
-// heldWrite is a chunk write asked for while the lease had lapsed, its data in buf.
+// heldWrite is a chunk write asked for while the lease had lapsed, its Data a copy in data.
 type heldWrite struct {
-	c   ChunkCall
-	buf core.IOBuf
+	c    ChunkCall
+	data []byte
 }
 
 // sentRead is a Read in flight, kept by the mount since the router keeps a pointer to it: the
@@ -153,10 +154,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 	}
 	g.until += left
 	for i := range g.writes {
-		w := &g.writes[i]
-		w.c.Data = ctx.Pool.Bytes(w.buf)[:len(w.c.Data)]
-		g.chunk(ctx, &w.c)
-		ctx.Pool.Free(w.buf)
+		g.chunk(ctx, &g.writes[i].c)
 	}
 	g.writes = g.writes[:0]
 	for i := range g.waiting {
@@ -170,13 +168,16 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 // Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes and
 // pages of every file it has open, since the kernel counts its timeouts in jiffies, which stop in
 // a suspend, so it would trust them past the lease. It spares a file whose attribute request it
-// holds, which the kernel would answer from its old attributes if the drop came after the request.
+// holds, read while the lease had lapsed or with no attributes of the file given since, as the
+// kernel found those it held expired; a drop would make it discard the request's answer and read
+// on with its old size. The caller reads the kernel's queue dry first, so that every request the
+// kernel sent before the drop is in hand.
 func (g *Mount) Resumed(out *MountOutput) {
 	if g.m == nil || g.plant.keepOnResume {
 		return
 	}
 	for _, ino := range g.m.held {
-		if !slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
+		if !g.m.asksAttr(ino) && !slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
 			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
 		}
 	}
@@ -197,10 +198,16 @@ func (g *Mount) Fenced() uint64 {
 }
 
 // take starts the machine on the first session and a chunk client for each new one: a fence
-// starts a new session, whose incarnation is 1. The old session's chunk I/O in flight fails with
-// EIO, and the new client numbers its requests above the old one's, whose late answers arrive on
-// the same connections. Releases held behind the old session's re-registrations go at once.
+// starts a new session, whose incarnation is 1. The old session's chunk writes held while its
+// lease lapsed fail with EIO first, so none is sent under the new one; its chunk I/O in flight
+// fails with EIO too, and the new client numbers its requests above the old one's, whose late
+// answers arrive on the same connections. Releases held behind the old session's
+// re-registrations go at once.
 func (g *Mount) take(ctx *core.Context, session uint64) {
+	for i := 0; i < len(g.writes); i++ {
+		g.failed(ctx, &g.writes[i].c)
+	}
+	g.writes = g.writes[:0]
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if g.m == nil {
 		cfg := g.cfg
@@ -404,24 +411,30 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 	var err error
 	if !c.Read && ctx.Now >= g.until && !g.plant.writeLapsed {
-		var b core.IOBuf
-		if b, err = ctx.Pool.Alloc(len(c.Data)); err == nil {
-			copy(ctx.Pool.Bytes(b), c.Data)
-			g.writes = append(g.writes, heldWrite{c: *c, buf: b})
-			return
+		if n := len(g.writes); n < cap(g.writes) {
+			g.writes = g.writes[:n+1]
+		} else {
+			g.writes = append(g.writes, heldWrite{})
 		}
-	} else {
-		g.chunked(ctx, func(o *chunkstore.ClientOutput) {
-			if c.Read {
-				err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
-			} else {
-				err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, false, o)
-			}
-		})
-	}
-	if err == nil || g.plant.dropRefused {
+		w := &g.writes[len(g.writes)-1]
+		w.c, w.data = *c, append(w.data[:0], c.Data...)
+		w.c.Data = w.data
 		return
 	}
+	g.chunked(ctx, func(o *chunkstore.ClientOutput) {
+		if c.Read {
+			err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
+		} else {
+			err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, false, o)
+		}
+	})
+	if err != nil && !g.plant.dropRefused {
+		g.failed(ctx, c)
+	}
+}
+
+// failed completes each chunk c covers with an error, which the machine answers EIO.
+func (g *Mount) failed(ctx *core.Context, c *ChunkCall) {
 	n := uint64(c.N)
 	if !c.Read {
 		n = uint64(len(c.Data))

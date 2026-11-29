@@ -110,11 +110,17 @@ func (m *Machine) raised(o *op, out *Output) {
 	}
 }
 
-// landed sends o's chunk write once alloc_end covers it, or answers a write already sent.
+// landed sends o's chunk write once alloc_end covers it, or answers a write already sent. A
+// write whose handle's session the mount left during its raise fails rather than send its data
+// under the new session, as the owner no longer counts the open.
 func (m *Machine) landed(o *op, n *node, out *Output) {
 	if o.step == writeLanded || m.plant.raiseAfterWrite && o.data == nil {
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
 		m.done(o)
+		return
+	}
+	if m.fenced(&o.req) {
+		m.fail(o, EIO, out)
 		return
 	}
 	o.step = writeChunk

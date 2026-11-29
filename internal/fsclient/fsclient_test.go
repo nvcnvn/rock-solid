@@ -524,6 +524,33 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	}
 }
 
+// A WRITE whose handle's session the mount leaves while it raises alloc_end fails EIO once the
+// raise is in, and sends none of its data under the new session.
+func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.held = true
+	u := h.write(ino, fh, 0, []byte("raised"))
+	h.m.SetSession(8)
+	h.held = false
+	for len(h.reads)+len(h.sent) > 0 {
+		if len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+		} else {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	h.errno(u, EIO)
+	if len(h.chunks)+len(h.data[ino]) != 0 {
+		t.Fatalf("the write sent %d chunk calls, wrote %q", len(h.chunks), h.data[ino])
+	}
+}
+
 // A GETATTR through a handle, sent before the mount leaves the handle's session and finding the
 // file freed after, fails EIO, as the handle does, not ENOENT.
 func TestAGetattrInFlightAcrossAFenceFailsEIO(t *testing.T) {
@@ -1406,16 +1433,33 @@ func TestAPausedClientsKernelServesNoStalePageAfterItsLeaseEnds(t *testing.T) {
 	}
 }
 
+// A GETATTR in hand marks its file's attributes expired in the kernel, which a resume's drop spares,
+// until the machine gives the file's attributes with a timeout again, here a LOOKUP's.
+func TestAGetattrInHandAsksForAttributesUntilAReplyGivesThem(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+	h.held = false
+	if !h.m.asksAttr(ino) {
+		t.Fatal("a GETATTR fetching asks for no attributes")
+	}
+	h.lookup(meta.RootInode, "f")
+	if h.m.asksAttr(ino) {
+		t.Fatal("after a LOOKUP gave the file's attributes, the GETATTR still asks")
+	}
+}
+
 // Every timeout ends leaseSlack before the session lease, and none is given once less is left.
 func TestNoTimeoutReachesPastTheSessionLease(t *testing.T) {
 	h := newMount(t, Config{})
 	h.create(meta.RootInode, "f")
 	h.mkdir(meta.RootInode, "d")
 	h.m.left = 300_000
-	if e := h.entry(h.lookup(meta.RootInode, "f")); e.EntryValid != 0 || e.EntryValidNsec != 0 || e.AttrValid != 0 || e.AttrValidNsec != 290e6 {
+	if e := h.entry(h.lookup(meta.RootInode, "f")); e.EntryValid != 0 || e.EntryValidNsec != 0 || e.AttrValid != 0 || e.AttrValidNsec != 275e6 {
 		t.Fatalf("a file's entry with 300 ms of lease left: %+v", e)
 	}
-	if e := h.entry(h.lookup(meta.RootInode, "d")); e.EntryValid != 0 || e.EntryValidNsec != 290e6 || e.AttrValid != 0 || e.AttrValidNsec != 290e6 {
+	if e := h.entry(h.lookup(meta.RootInode, "d")); e.EntryValid != 0 || e.EntryValidNsec != 275e6 || e.AttrValid != 0 || e.AttrValidNsec != 275e6 {
 		t.Fatalf("a directory's entry with 300 ms of lease left: %+v", e)
 	}
 	h.m.left = leaseSlack

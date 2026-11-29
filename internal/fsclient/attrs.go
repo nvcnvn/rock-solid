@@ -223,7 +223,7 @@ func (m *Machine) getattr(o *op, out *Output) {
 	}
 	a := shown(n)
 	fa := fuseAttr(ino, &a)
-	_, valid := m.timeouts(a.Mode)
+	_, valid := m.timeouts(ino, a.Mode)
 	if o.req.Opcode == fuseproto.OpStatx {
 		out.Replies = fuseproto.AppendStatx(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 	} else {

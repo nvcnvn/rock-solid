@@ -128,8 +128,10 @@ func (d *Daemon) SetSession(ctx *core.Context, session uint64, left core.Tick, a
 	return d.flush(ctx, acts)
 }
 
-// Resumed takes the node's resume from a stop (fsclient.Mount.Resumed).
+// Resumed takes the node's resume from a stop (fsclient.Mount.Resumed), reading the device dry
+// first; a read's error is left for the next Serve, as the device stays broken.
 func (d *Daemon) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
+	acts, _ = d.serve(ctx, acts, -1)
 	d.out.Reset()
 	d.g.Resumed(&d.out)
 	return d.flush(ctx, acts)
@@ -163,7 +165,12 @@ func (d *Daemon) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 // Serve reads and serves up to batch requests from the device; ErrGone once the kernel ended the
 // connection.
 func (d *Daemon) Serve(ctx *core.Context, acts []core.Action) ([]core.Action, error) {
-	for range batch {
+	return d.serve(ctx, acts, batch)
+}
+
+// serve reads and serves up to limit requests from the device, or all it holds for a limit below 0.
+func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core.Action, error) {
+	for i := 0; i != limit; i++ {
 		buf := ctx.Pool.Bytes(d.buf)[:ReadBuffer]
 		n, err := d.dev.Read(buf)
 		if err != nil {
