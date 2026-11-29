@@ -401,10 +401,11 @@ func TestAFileClosedDuringAReregistrationIsNotRegisteredAfter(t *testing.T) {
 }
 
 // On a resume the daemon drops the kernel's cache of each file it has open, but not of one whose
-// GETATTR it has in hand, whose answer the drop would make the kernel discard: one it holds while
-// its lease has lapsed, or one the kernel queued, which the daemon reads first and fetches.
+// GETATTR it has in hand, whose answer the drop would make the kernel discard: one the kernel
+// queued, which the daemon reads first and holds, as the node ended its lease on the resume, one it
+// held while its lease had lapsed, or one whose fetch is in flight.
 func TestAResumeDropsTheCacheOfEachOpenFileButOneWhoseGetattrIsInHand(t *testing.T) {
-	for _, lapsed := range []bool{true, false} {
+	for _, getattr := range []string{"queued", "lapsed", "in flight"} {
 		k := newFakeKernel(t)
 		if h, _ := k.call(&fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: 2, NodeID: meta.RootInode}); h.Error != 0 {
 			t.Fatalf("OPEN answered %+v", h)
@@ -424,18 +425,24 @@ func TestAResumeDropsTheCacheOfEachOpenFileButOneWhoseGetattrIsInHand(t *testing
 		if k.acts = k.d.Resumed(&k.ctx, k.acts[:0]); !dropped() {
 			t.Fatal("a resume dropped no cache of the open file")
 		}
-		if lapsed {
+		k.acts = k.d.SetSession(&k.ctx, 7, testLease, k.acts[:0])
+		if getattr == "lapsed" {
 			k.acts = k.d.SetSession(&k.ctx, 7, 0, k.acts[:0])
 		}
 		k.req = fuseproto.AppendRequest(k.req[:0], &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: 4, NodeID: meta.RootInode})
 		if _, err := unix.Write(k.fd, k.req); err != nil {
 			t.Fatal(err)
 		}
-		if k.acts = k.d.Resumed(&k.ctx, k.acts[:0]); dropped() {
-			t.Fatalf("lapsed %v: a resume dropped the cache of a file whose GETATTR is in hand", lapsed)
+		if getattr == "in flight" {
+			if acts, err := k.d.Serve(&k.ctx, k.acts[:0]); err != nil || !slices.ContainsFunc(acts, func(a core.Action) bool { return a.Kind == core.ActNetSend }) {
+				t.Fatalf("GETATTR asked for %+v, %v", acts, err)
+			}
 		}
-		if fetched := slices.ContainsFunc(k.acts, func(a core.Action) bool { return a.Kind == core.ActNetSend }); fetched == lapsed {
-			t.Fatalf("lapsed %v: the GETATTR fetched %v", lapsed, fetched)
+		if k.acts = k.d.Resumed(&k.ctx, k.acts[:0]); dropped() {
+			t.Fatalf("GETATTR %s: a resume dropped the cache of a file whose GETATTR is in hand", getattr)
+		}
+		if slices.ContainsFunc(k.acts, func(a core.Action) bool { return a.Kind == core.ActNetSend }) {
+			t.Fatalf("GETATTR %s: the resume fetched attributes with the node's lease ended", getattr)
 		}
 	}
 }
