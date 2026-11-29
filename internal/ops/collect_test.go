@@ -345,6 +345,17 @@ func TestUnreachableIsNotDown(t *testing.T) {
 	}
 }
 
+// A node whose flight recorder's last write failed is named with the error, a warning that
+// leaves the state as it was.
+func TestRecorderNotWritingWarns(t *testing.T) {
+	c := newCluster(1)
+	c.node(3).Recorder = Recorder{Dir: "/var/lib/rock-solid/recorder/3", Error: "mkdir /var/lib/rock-solid: permission denied", LinesLost: 12}
+	st := c.status()
+	if text := st.Text(); st.State != Healthy || !strings.Contains(text, "node-3: the flight recorder is not writing: mkdir /var/lib/rock-solid: permission denied, 12 lines lost") {
+		t.Fatalf("%s:\n%s", st.Name, text)
+	}
+}
+
 func TestUnreadPGsUnknown(t *testing.T) {
 	c := newCluster(1)
 	c.unread = []uint32{2}

@@ -33,9 +33,19 @@ type Facts struct {
 	// Ctl is a control-plane voter's committed ctl/ state, and Leader the soft state it holds while it leads.
 	Ctl    *Ctl    `json:"ctl,omitempty"`
 	Leader *Leader `json:"leader,omitempty"`
+	// Recorder is the flight recorder's state.
+	Recorder Recorder `json:"recorder"`
 	// Unanswered are the loops that did not answer within the node's wait: their disks, members
 	// and replicas are missing from the answer, not absent from the node.
 	Unanswered []uint32 `json:"unanswered_loops"`
+}
+
+// Recorder is the flight recorder: its directory, "" while it is off, its last write's error, ""
+// once a write succeeds, and the lines its failed writes lost since the process started.
+type Recorder struct {
+	Dir       string `json:"dir" name:"yes"`
+	Error     string `json:"error" name:"yes"`
+	LinesLost uint64 `json:"lines_lost"`
 }
 
 // Node is the process: its identity, clocks at the answer, flags and the hosts it knows.

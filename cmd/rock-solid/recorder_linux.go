@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 	"golang.org/x/sys/unix"
 )
@@ -161,6 +162,11 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 			log.Printf("recorder: %v", err)
 		}
 		failed = err
+		h := ops.Recorder{Dir: rec.dir, LinesLost: rec.lostTotal}
+		if err != nil {
+			h.Error = err.Error()
+		}
+		s.health.Store(&h)
 		ended = time.Now()
 	}
 }

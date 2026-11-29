@@ -42,8 +42,9 @@ type recWriter struct {
 	stem  string
 	at    time.Time
 	size  int64
-	// lost counts the lines of writes that failed, for the next write's Gap line.
-	lost uint64
+	// lost counts the lines of writes that failed, for the next write's Gap line, and lostTotal
+	// since the writer started.
+	lost, lostTotal uint64
 }
 
 // opens reports whether a write at now opens a new file.
@@ -66,6 +67,7 @@ func (r *recWriter) write(now time.Time, tick core.Tick, lines []byte) error {
 	}
 	if err != nil {
 		r.lost += n
+		r.lostTotal += n
 		return err
 	}
 	r.size += int64(len(lines))

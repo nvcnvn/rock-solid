@@ -786,6 +786,12 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, Item{State: Healthy, Text: fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), Explain: "rock-solid explain node " + NodeName(n.Node)})
 		}
 	}
+	for _, r := range v.in.Reads {
+		if f := r.Facts; f != nil && f.Recorder.Error != "" {
+			st.Now = append(st.Now, Item{State: Healthy, Text: fmt.Sprintf("%s: the flight recorder is not writing: %s, %d lines lost", NodeName(r.Node), f.Recorder.Error, f.Recorder.LinesLost),
+				Explain: "rock-solid explain node " + NodeName(r.Node)})
+		}
+	}
 	for _, p := range st.Pools {
 		if p.Full {
 			st.Now = append(st.Now, Item{State: Unavailable, Text: fmt.Sprintf("pool %d is full: its writes stop", p.Pool)})

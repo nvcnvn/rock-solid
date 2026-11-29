@@ -627,6 +627,23 @@
       },
       "type": "object"
     },
+    "recorder": {
+      "properties": {
+        "dir": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "error": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "lines_lost": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "replicas": {
       "items": {
         "properties": {

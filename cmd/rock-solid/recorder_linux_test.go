@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -145,6 +146,43 @@ func TestRecorderRecordsAStoppedProcess(t *testing.T) {
 		})
 	}) {
 		t.Fatalf("no stall of about 5 s in %+v:\n%s", sc.Faults, read())
+	}
+}
+
+// A recorder that cannot make its directory leaves the node running, and its facts name the
+// directory, the error and the lines lost, until a write succeeds.
+func TestRecorderHealthInFacts(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "health-dev-a")
+	device(t, a, false)
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(blocker, "recorder")
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+	var f ops.Facts
+	if !within(30*time.Second, func() bool {
+		b, err := get(&p.facts, "/facts")
+		f = ops.Facts{}
+		return err == nil && json.Unmarshal(b, &f) == nil && f.Recorder.Error != "" && f.Recorder.LinesLost > 0
+	}) {
+		t.Fatalf("the facts never said the recorder fails: %+v", f.Recorder)
+	}
+	if f.Recorder.Dir != rec || !strings.Contains(f.Recorder.Error, "not a directory") {
+		t.Fatalf("recorder %+v, want %s and its mkdir error", f.Recorder, rec)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if !within(30*time.Second, func() bool {
+		b, err := get(&p.facts, "/facts")
+		f = ops.Facts{}
+		return err == nil && json.Unmarshal(b, &f) == nil && f.Recorder.Error == "" && f.Recorder.LinesLost > 0
+	}) {
+		t.Fatalf("the facts still say the recorder fails once it can write: %+v", f.Recorder)
 	}
 }
 

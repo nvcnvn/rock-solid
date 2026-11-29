@@ -48,6 +48,8 @@ type facts struct {
 	// rings are each loop's trace rings, and recDir where the recorder writes, "" for nowhere.
 	rings  []*rings
 	recDir string
+	// health is the recorder's state after its last write, nil before one.
+	health atomic.Pointer[ops.Recorder]
 
 	// parts[i] is written only by loop i's call, and read only once that call answered.
 	parts []ops.Facts
@@ -256,6 +258,10 @@ func (s *facts) facts() ([]byte, error) {
 	}
 	f.Node.Run, f.Node.UptimeUs, f.Node.Wall = s.run, s.now(), time.Now().UTC().Format(time.RFC3339Nano)
 	f.Node.Flags, f.Node.Hosts = s.flags, append(slices.Clip(s.hosts), f.Node.Hosts...)
+	f.Recorder.Dir = s.recDir
+	if h := s.health.Load(); h != nil {
+		f.Recorder = *h
+	}
 	for i := range s.parts {
 		if !slices.Contains(late, uint32(i)) {
 			f.Add(&s.parts[i])
