@@ -302,7 +302,10 @@ func (g *Mount) setAddrs() {
 }
 
 // OnEvent takes a meta answer, a new owner's ask to re-register, a chunk reply, either client's
-// timer or a lost peer.
+// timer or a lost peer. The caller reads the kernel's queue dry before a meta answer: the mount
+// writes no attributes fetched before a request for the same inode that it has read, and one the
+// kernel queued before the reply would be sent before it lands, so the kernel would drop its
+// fresh answer for the older one (attr_version).
 func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 	g.out = out
 	_, kind, _, _ := meta.Peek(&ev.Msg)

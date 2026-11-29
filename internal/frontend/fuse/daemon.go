@@ -155,8 +155,13 @@ func (d *Daemon) SetMembership(ctx *core.Context, plans []meta.Group, disks []me
 	return d.flush(ctx, acts)
 }
 
-// OnEvent hands the mount a meta answer, a chunk reply, either client's timer or a lost peer.
+// OnEvent hands the mount a meta answer, a chunk reply, either client's timer or a lost peer,
+// reading the device dry before a meta answer (fsclient.Mount.OnEvent); a read's error is left for
+// the next Serve.
 func (d *Daemon) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
+		acts, _ = d.serve(ctx, acts, -1)
+	}
 	d.out.Reset()
 	d.g.OnEvent(ctx, ev, &d.out)
 	return d.flush(ctx, acts)

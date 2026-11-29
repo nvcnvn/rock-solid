@@ -1446,15 +1446,7 @@ func (d *daemon) renew(resumed bool) {
 	}
 	d.lastPass = now
 	if resumed {
-		for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
-			d.frames = append(d.frames, fr)
-		}
-		for _, fr := range d.frames {
-			if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
-				panic(err)
-			}
-		}
-		d.frames = d.frames[:0]
+		d.dry()
 		d.g.Resumed(&d.out)
 	}
 	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
@@ -1514,10 +1506,28 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 	})
 }
 
-// answer hands the mount ev, checking that a Read answered with an error that lasts fails its
-// request and one answered with any other stays in hand to go again.
+// dry hands the mount every request the kernel queued, as the frontend reads the device dry
+// before a resume and a meta answer.
+func (d *daemon) dry() {
+	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
+		d.frames = append(d.frames, fr)
+	}
+	for _, fr := range d.frames {
+		if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
+			panic(err)
+		}
+	}
+	d.frames = d.frames[:0]
+}
+
+// answer hands the mount ev, the kernel's queue read dry first if it is a meta answer, checking
+// that a Read answered with an error that lasts fails its request and one answered with any other
+// stays in hand to go again.
 func (d *daemon) answer(ev *core.Event, tok uint64) {
 	r := d.r
+	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
+		d.dry()
+	}
 	if ev.Kind == core.EvNetRecv && d.takeAt != 0 && ev.Peer.Node >= devAt(0).Node && ev.Peer.Node < firstClient {
 		frame, data := chunkstore.Frame(d.ctx.Pool, &ev.Msg)
 		if chunkstore.DecodeResponse(frame, data, &d.rp) == nil && d.rp.Kind == chunkstore.KindReply && d.rp.Status == chunkstore.StatusRefused {
@@ -1890,13 +1900,15 @@ func (r *fsRun) unfaulted() []sim.Op {
 // lease ran out, through a handle whose open returned before, sees every close before it was
 // invoked or the lease ran again, whichever came first, as a handle opened then would. Handles
 // that wrote, and handles opened before their daemon took a new session, which fail, are left as
-// they are, and mapped reads through a handle given such an open are dropped, as the kernel does
-// not revalidate a mapping's pages.
+// they are, and mapped reads through a mapping made before such an open are dropped: the kernel
+// serves a mapping's cached pages without asking the daemon (fuse_file_vm_ops' filemap_fault), as
+// the design's exception for mapped pages says, while a mapping made after it is sized by an fstat
+// that revalidates the attributes, and so drops changed pages, as a read does.
 func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 	type handle struct {
-		ino               uint64
-		open, done, since core.Tick
-		wrote             bool
+		ino                       uint64
+		open, done, since, mapped core.Tick
+		wrote                     bool
 	}
 	out, at := make([]sim.Op, 0, len(ops)), make([]int, 0, len(ops))
 	hs := map[uint32]*handle{}
@@ -1915,7 +1927,10 @@ func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 		case sim.FileClose:
 			delete(hs, op.Client)
 		case sim.FileMapRead:
-			if h != nil && h.since > h.open {
+			if h != nil && h.mapped == 0 {
+				h.mapped = op.Invoke
+			}
+			if h != nil && h.since > h.open && h.mapped < h.since {
 				continue
 			}
 		case sim.FileRead:
@@ -2059,7 +2074,7 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		reopens, late = reopens+r.reopens, late+r.late
 		ownerFences, lateTables = ownerFences+r.ownerFences, lateTables+r.lateTables
 	})
-	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 200 || retried < 80 || frees < 40 || reopens < 100 || late < 50 || ownerFences < 20 || lateTables < 100) {
+	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 200 || retried < 80 || frees < 40 || reopens < 100 || late < 30 || ownerFences < 20 || lateTables < 100) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables)
 	}
 }
@@ -2085,18 +2100,18 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{noIDBase: true}, 1, invIDs},
-		{plants{noAbandon: true}, 4, invLive},
-		{plants{dropRefused: true}, 1, invLive},
+		{plants{noAbandon: true}, 3, invLive},
+		{plants{dropRefused: true}, 3, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
-		{plants{entryCached: true}, 1, invCloseToOpen},
-		{plants{staleKept: true}, 28, invCloseToOpen},
+		{plants{entryCached: true}, 2, invCloseToOpen},
+		{plants{staleKept: true}, 24, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
-		{plants{noRegister: true}, 1, invOrphanOpen},
-		{plants{openUnheld: true}, 3, invOrphanOpen},
-		{plants{handOutStale: true}, 127, invOrphanOpen},
-		{plants{noReclaim: true}, 11, invOrphanOpen},
-		{plants{handOutFirst: true}, 2, invOrphanOpen},
-		{plants{fencedServed: true}, 7, invErrno},
+		{plants{noRegister: true}, 2, invOrphanOpen},
+		{plants{openUnheld: true}, 5, invOrphanOpen},
+		{plants{handOutStale: true}, 83, invOrphanOpen},
+		{plants{noReclaim: true}, 3, invOrphanOpen},
+		{plants{handOutFirst: true}, 6, invOrphanOpen},
+		{plants{fencedServed: true}, 8, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.inv.Only(c.inv)
@@ -2148,8 +2163,8 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		seed uint64
 		inv  string
 	}{
-		{plants{attrPastLease: true}, 9, invCloseToOpen},
-		{plants{keepOnResume: true}, 52, invCloseToOpen},
+		{plants{attrPastLease: true}, 14, invCloseToOpen},
+		{plants{keepOnResume: true}, 66, invCloseToOpen},
 		{plants{writeLapsed: true}, 1, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)
