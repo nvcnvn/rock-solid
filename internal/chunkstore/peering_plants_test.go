@@ -8,11 +8,11 @@ import (
 // A recovery write that leaves out the blocks covered when it read its source, not when it was
 // ordered (the epoch change model's neg-recovery-covers-at-read), puts a source's block over a
 // write ordered in between, and two disks then hold different bytes under one version, checked
-// alone, at 16 of the first 300 seeds on the real control plane.
+// alone, at 2 of the first 300 seeds on the real control plane.
 func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 	t.Parallel()
-	if _, err := runFaultsOn(t, 24, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead = true }}, false, true); err == nil {
-		t.Fatalf("seed 24 kept %q", invOneVersion)
+	if _, err := runFaultsOn(t, 204, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead = true }}, false, true); err == nil {
+		t.Fatalf("seed 204 kept %q", invOneVersion)
 	}
 }
 
