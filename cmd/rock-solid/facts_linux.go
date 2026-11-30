@@ -37,8 +37,9 @@ type facts struct {
 	flags  []ops.Flag
 	hosts  []ops.Host
 	mounts []ops.Mount
-	// paths are each loop's device path, "" for a loop with none.
+	// paths are each loop's device path, "" for a loop with none, and smart their SMART counters.
 	paths []string
+	smart smartHistory
 	mails []*mail
 	// fill copies loop i's part into f, pg its part of a PG's facts and whether its table holds the
 	// PG; each runs on loop i.
@@ -270,6 +271,7 @@ func (s *facts) facts() ([]byte, error) {
 	for i := range f.Disks {
 		if k := &f.Disks[i]; int(k.Loop) < len(s.paths) {
 			k.Path = s.paths[k.Loop]
+			s.smart.fill(k.Path, time.Now(), &k.Health)
 		}
 	}
 	return json.Marshal(&f)
