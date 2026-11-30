@@ -178,29 +178,44 @@ func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {
 	}
 }
 
-// A WRITE waiting for the purge entry of a file freed once the mount left its handle's session
-// fails EIO, rather than wait for the purge, which an earlier fence's free put after the open.
-func TestAWriteWaitingForThePurgeOfAFileFreedAtItsFenceFails(t *testing.T) {
-	h := newMount(t, Config{})
-	ino, fh := h.create(meta.RootInode, "f")
-	a := h.attr(ino)
-	a.Mtime++
-	h.setAttr(ino, a)
-	h.lookup(meta.RootInode, "f")
-	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
-	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{End: 1}))}})
-	h.held = true
-	u := h.write(ino, fh, 0, []byte("extends"))
-	h.m.SetSession(8)
-	for i := 0; i < 10 && len(h.reads) > 0; i++ {
-		rs := h.reads
-		h.reads = nil
-		for _, rd := range rs {
-			h.answerRead(rd)
-		}
-		h.serve()
+// A FLUSH or a SETATTR through a handle, polling the purge entry of a file freed once the mount
+// left the handle's session, fails EIO rather than wait for the purge.
+func TestAFlushOrSetattrWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  func(ino, fh uint64) fuseproto.Request
+	}{
+		{"flush", func(ino, fh uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}
+		}},
+		{"setattr", func(ino, fh uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: fh, Size: 100}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newMount(t, Config{})
+			ino, fh := h.create(meta.RootInode, "f")
+			h.ok(h.write(ino, fh, 0, []byte("extends")))
+			a := h.attr(ino)
+			a.Mtime++
+			h.setAttr(ino, a)
+			h.lookup(meta.RootInode, "f")
+			key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+			h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{End: 1}))}})
+			h.held = true
+			u := h.send(tc.req(ino, fh))
+			h.m.SetSession(8, &Output{})
+			for i := 0; i < 10 && len(h.reads) > 0; i++ {
+				rs := h.reads
+				h.reads = nil
+				for _, rd := range rs {
+					h.answerRead(rd)
+				}
+				h.serve()
+			}
+			h.errno(u, EIO)
+		})
 	}
-	h.errno(u, EIO)
 }
 
 // A GETATTR through a handle, sent before the mount leaves the handle's session and finding the

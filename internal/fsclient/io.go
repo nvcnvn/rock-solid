@@ -99,9 +99,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 }
 
 // raised moves a WRITE on: its wait for the file's purge, its alloc_end raise, by 1, 2, 4, … up
-// to 16 chunks a file, committing the size written so far, then its chunk write. A wait whose
-// handle's session the mount left fails: the owner may have freed the file, whose purge entry
-// stays until the purger ends it.
+// to 16 chunks a file, committing the size written so far, then its chunk write.
 func (m *Machine) raised(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -143,10 +141,6 @@ func (m *Machine) raised(o *op, out *Output) {
 		o.attr, o.step = b, writeRaise
 		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
 	case writePurge:
-		if m.fenced(&o.req) {
-			m.fail(o, EIO, out)
-			return
-		}
 		if !m.purged(o, n) {
 			m.purge(o, ino, true, out)
 			return
