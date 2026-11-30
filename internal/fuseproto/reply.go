@@ -218,6 +218,12 @@ func AppendXattrSize(dst []byte, unique uint64, size uint32) []byte {
 	return le.AppendUint64(appendOutHeader(dst, 8, 0, unique), uint64(size))
 }
 
+// AppendData appends a success reply whose body is b: READLINK's target, or the value or names
+// GETXATTR and LISTXATTR fill their buffer with.
+func AppendData(dst []byte, unique uint64, b []byte) []byte {
+	return append(appendOutHeader(dst, len(b), 0, unique), b...)
+}
+
 // AppendStatfs appends the reply of STATFS.
 func AppendStatfs(dst []byte, unique uint64, s *Statfs) []byte {
 	dst = appendOutHeader(dst, statfsSize, 0, unique)

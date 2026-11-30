@@ -262,6 +262,20 @@ int main(void)
 	str("user.DOSATTRIB");
 	emit("removexattr");
 
+	in(FUSE_READLINK, 0x18a, 9);
+	emit("readlink");
+
+	in(FUSE_SYMLINK, 0x18c, 1);
+	str("ln0");
+	str("../target/f0");
+	emit("symlink");
+
+	struct fuse_mknod_in mni = {.mode = 020644 /* S_IFCHR */, .rdev = (1 << 8) | 3 /* 1:3 */, .umask = 022};
+	in(FUSE_MKNOD, 0x18e, 1);
+	put(&mni, sizeof(mni));
+	str("null");
+	emit("mknod");
+
 	/* Replies and notifications. */
 	struct fuse_init_out io = {.major = 7, .minor = 45, .max_readahead = 131072,
 				   .flags = FUSE_ASYNC_READ | FUSE_PARALLEL_DIROPS | FUSE_MAX_PAGES |
@@ -318,6 +332,10 @@ int main(void)
 	out(0, 0x184);
 	put(&gxo, sizeof(gxo));
 	emit("xattr_size_reply");
+
+	out(0, 0x18a);
+	put("../target/f0", 12);
+	emit("data_reply");
 
 	struct fuse_statfs_out so = {.st = {.blocks = 1000, .bfree = 900, .bavail = 800,
 					    .files = 100, .ffree = 90, .bsize = 4096,

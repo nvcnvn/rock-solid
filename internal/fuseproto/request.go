@@ -20,6 +20,9 @@ const (
 	OpForget      Opcode = 2
 	OpGetattr     Opcode = 3
 	OpSetattr     Opcode = 4
+	OpReadlink    Opcode = 5
+	OpSymlink     Opcode = 6
+	OpMknod       Opcode = 8
 	OpMkdir       Opcode = 9
 	OpUnlink      Opcode = 10
 	OpRmdir       Opcode = 11
@@ -87,8 +90,9 @@ type Request struct {
 	GID    uint32
 	PID    uint32
 
-	// Name is the entry LOOKUP, CREATE, TMPFILE, UNLINK, MKDIR, RMDIR and LINK act on, and the
-	// old name of RENAME and RENAME2; for GETXATTR, SETXATTR and REMOVEXATTR, the attribute's name.
+	// Name is the entry LOOKUP, CREATE, TMPFILE, UNLINK, MKDIR, MKNOD, SYMLINK, RMDIR and LINK act
+	// on, and the old name of RENAME and RENAME2; for GETXATTR, SETXATTR and REMOVEXATTR, the
+	// attribute's name. NewName is the new name of RENAME and RENAME2, and SYMLINK's target.
 	Name    []byte
 	NewName []byte
 	NewDir  uint64
@@ -111,6 +115,8 @@ type Request struct {
 	LockOwner uint64
 	Mode      uint32
 	Umask     uint32
+	// Rdev is MKNOD's device number, in the kernel's new_encode_dev form.
+	Rdev uint32
 	// Mask is ACCESS's MAY_* bits.
 	Mask uint32
 	// StatxFlags and StatxMask are statx(2)'s AT_STATX_* flags and STATX_* mask.
@@ -183,6 +189,20 @@ func (r *Request) decodeBody(b []byte) error {
 	switch r.Opcode {
 	case OpLookup, OpUnlink, OpRmdir, OpRemovexattr:
 		r.Name, err = lastName(b)
+	case OpReadlink:
+		if len(b) != 0 {
+			return ErrBody
+		}
+	case OpSymlink:
+		err = r.decodeNames(b)
+	case OpMknod:
+		if len(b) < 16 {
+			return ErrBody
+		}
+		r.Mode = le.Uint32(b)
+		r.Rdev = le.Uint32(b[4:])
+		r.Umask = le.Uint32(b[8:])
+		r.Name, err = lastName(b[16:])
 	case OpForget:
 		if len(b) != 8 {
 			return ErrBody
@@ -339,7 +359,7 @@ func (r *Request) decodeBody(b []byte) error {
 	return err
 }
 
-// decodeNames decodes RENAME's and RENAME2's old and new names.
+// decodeNames decodes RENAME's and RENAME2's old and new names, or SYMLINK's name and target.
 func (r *Request) decodeNames(b []byte) error {
 	var rest []byte
 	var err error

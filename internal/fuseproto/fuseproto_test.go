@@ -112,6 +112,11 @@ var goldenRequests = map[string]Request{
 	"getxattr":    with(hdr(OpGetxattr, 0x184, 7), func(r *Request) { r.Size, r.Name = 256, []byte("user.DOSATTRIB") }),
 	"listxattr":   with(hdr(OpListxattr, 0x186, 7), func(r *Request) { r.Size = 4096 }),
 	"removexattr": with(hdr(OpRemovexattr, 0x188, 7), func(r *Request) { r.Name = []byte("user.DOSATTRIB") }),
+	"readlink":    hdr(OpReadlink, 0x18a, 9),
+	"symlink":     with(hdr(OpSymlink, 0x18c, 1), func(r *Request) { r.Name, r.NewName = []byte("ln0"), []byte("../target/f0") }),
+	"mknod": with(hdr(OpMknod, 0x18e, 1), func(r *Request) {
+		r.Mode, r.Rdev, r.Umask, r.Name = 020644, 1<<8|3, 022, []byte("null")
+	}),
 }
 
 func TestGoldenRequestsDecode(t *testing.T) {
@@ -198,6 +203,7 @@ func TestGoldenRepliesEncode(t *testing.T) {
 		}(),
 		"write_reply":      AppendWrite(nil, 0x15e, 8),
 		"xattr_size_reply": AppendXattrSize(nil, 0x184, 23),
+		"data_reply":       AppendData(nil, 0x18a, []byte("../target/f0")),
 		"statfs_reply": AppendStatfs(nil, 0x172, &Statfs{Blocks: 1000, Bfree: 900, Bavail: 800, Files: 100, Ffree: 90,
 			Bsize: 4096, NameLen: 255, Frsize: 4096}),
 		"empty_reply": AppendEmpty(nil, 0x162),
@@ -285,7 +291,7 @@ func TestMalformedFramesAreErrors(t *testing.T) {
 		if r.Name != nil && r.Data == nil {
 			short = ErrName
 		}
-		if name != "statfs" {
+		if name != "statfs" && name != "readlink" {
 			check(name+" one byte short", setLen(bytes.Clone(f[:len(f)-1])), short)
 		}
 	}

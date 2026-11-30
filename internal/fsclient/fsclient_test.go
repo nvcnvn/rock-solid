@@ -520,7 +520,6 @@ func TestPerCallAnswersOfOpcodesTheKernelRemembers(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsyncdir, NodeID: meta.RootInode}))
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRename2, NodeID: meta.RootInode}), EINVAL)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpTmpfile, NodeID: meta.RootInode}), EOPNOTSUPP)
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode}), EPERM)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetxattr, NodeID: ino}), ENODATA)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino}), ENODATA)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino}), EOPNOTSUPP)

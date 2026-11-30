@@ -1,0 +1,92 @@
+package fsclient
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// keys counts the keys of inode under tag, or of its pieces with the piece bit set.
+func (h *mount) keys(inode uint64, tag byte) int {
+	h.t.Helper()
+	start := h.m.bound(nil, inode, tag)
+	var r meta.ScanResult
+	if err := h.s.Scan(start, h.m.bound(nil, inode, tag+1), 1<<10, &r); err != nil {
+		h.t.Fatal(err)
+	}
+	return len(r.KVs)
+}
+
+func (h *mount) symlink(dir uint64, name, target string) uint64 {
+	return h.send(fuseproto.Request{Opcode: fuseproto.OpSymlink, NodeID: dir, Name: []byte(name), NewName: []byte(target)})
+}
+
+func TestASymlinkTargetOf4095BytesIsWrittenAndReadBackInPieces(t *testing.T) {
+	h := newMount(t, Config{})
+	target := bytes.Repeat([]byte("0123456789abcdef/"), 241)[:SymlinkMax]
+	e := h.entry(h.symlink(meta.RootInode, "l", string(target)))
+	if e.Attr.Mode != uint32(meta.ModeSymlink|0o777) || e.Attr.Size != SymlinkMax {
+		t.Fatalf("symlink's attributes %+v", e.Attr)
+	}
+	if n := h.keys(e.NodeID, meta.InodeTarget|meta.PieceBit); n != meta.Pieces(SymlinkMax) || n == 0 {
+		t.Fatalf("the target is in %d pieces, want %d", n, meta.Pieces(SymlinkMax))
+	}
+	if got := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReadlink, NodeID: e.NodeID})); !bytes.Equal(got, target) {
+		t.Fatalf("readlink read back %d bytes, not the target", len(got))
+	}
+	short := h.entry(h.symlink(meta.RootInode, "s", "f"))
+	if got := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReadlink, NodeID: short.NodeID})); string(got) != "f" {
+		t.Fatalf("readlink %q", got)
+	}
+	h.errno(h.symlink(meta.RootInode, "m", string(append(target, 'x'))), ENAMETOOLONG)
+	h.errno(h.symlink(meta.RootInode, "l", "x"), EEXIST)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("l")}))
+	h.errno(h.lookup(meta.RootInode, "l"), ENOENT)
+}
+
+func TestALinkAddsANameAndALinkAndADirectoryHasNone(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	d := h.mkdir(meta.RootInode, "d")
+	link := func(dir uint64, name string, ino uint64) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: dir, OldNodeID: ino, Name: []byte(name)})
+	}
+	if e := h.entry(link(d, "g", ino)); e.NodeID != ino || e.Attr.Nlink != 2 {
+		t.Fatalf("link's entry %+v", e)
+	}
+	if a := h.attr(ino); a.Nlink != 2 || a.Ctime != h.now {
+		t.Fatalf("linked file's attributes %+v", a)
+	}
+	h.errno(link(d, "g", ino), EEXIST)
+	h.errno(link(meta.RootInode, "e", d), EPERM)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+	if e := h.entry(h.lookup(d, "g")); e.NodeID != ino || e.Attr.Nlink != 1 {
+		t.Fatalf("the other link after an unlink %+v", e)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: d, Name: []byte("g")}))
+	h.errno(link(meta.RootInode, "f", ino), ENOENT)
+}
+
+func TestMknodMakesFIFOsSocketsDevicesAndFiles(t *testing.T) {
+	h := newMount(t, Config{})
+	mknod := func(name string, mode, rdev uint32) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpMknod, NodeID: meta.RootInode, Name: []byte(name), Mode: mode, Rdev: rdev})
+	}
+	for _, c := range []struct {
+		name       string
+		mode, rdev uint32
+	}{{"fifo", 0o010644, 0}, {"sock", 0o140755, 0}, {"null", 0o020666, 1<<8 | 3}, {"sda", 0o060660, 8 << 8}, {"file", 0o100600, 0}} {
+		e := h.entry(mknod(c.name, c.mode, c.rdev))
+		if e.Attr.Mode != c.mode || e.Attr.Rdev != c.rdev || e.Attr.Size != 0 || e.Attr.Nlink != 1 {
+			t.Fatalf("%s: %+v", c.name, e.Attr)
+		}
+		if l := h.entry(h.lookup(meta.RootInode, c.name)); l.Attr != e.Attr {
+			t.Fatalf("%s looked up: %+v, made %+v", c.name, l.Attr, e.Attr)
+		}
+	}
+	h.errno(mknod("dir", 0o040755, 0), EINVAL)
+	h.errno(mknod("fifo", 0o010644, 0), EEXIST)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("null")}))
+}

@@ -39,7 +39,6 @@ func (m *Machine) build(o *op, err error, out *Output) {
 	m.sendTxn(o, out)
 }
 
-// create serves CREATE and MKDIR.
 // The steps of a CREATE without O_EXCL whose name another node created first, which opens that
 // file, or, once the file is gone, creates the name again, under a new inode once it read that file's.
 const (
@@ -49,6 +48,7 @@ const (
 	createRegistered
 )
 
+// create serves CREATE, MKDIR, SYMLINK and MKNOD.
 func (m *Machine) create(o *op, out *Output) {
 	dir, mkdir := o.req.NodeID, o.req.Opcode == fuseproto.OpMkdir
 	switch o.step {
@@ -115,8 +115,12 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		m.handOut(o, m.node(o.child), o.child, true, out)
 	case 0:
-		if len(o.req.Name) > NameMax {
+		switch {
+		case len(o.req.Name) > NameMax || len(o.req.NewName) > SymlinkMax:
 			m.fail(o, ENAMETOOLONG, out)
+			return
+		case o.req.Opcode == fuseproto.OpMknod && !special(uint64(o.req.Mode)):
+			m.fail(o, EINVAL, out)
 			return
 		}
 		o.step = 1
@@ -138,16 +142,24 @@ func (m *Machine) create(o *op, out *Output) {
 		o.attr = meta.Attr{Mode: uint64(o.req.Mode), Nlink: 1, UID: uint64(o.req.UID), GID: uint64(o.req.GID), Atime: o.now, Mtime: o.now, Ctime: o.now}
 		up := m.node(dir).parent
 		var err error
-		if mkdir {
+		switch o.req.Opcode {
+		case fuseproto.OpMkdir:
 			o.attr.Mode, o.attr.Nlink = meta.ModeDir|uint64(o.req.Mode)&^meta.ModeType, 2
 			err = o.fs.Mkdir(dir, up, o.req.Name, o.child, &o.attr, o.fresh, o.now)
-		} else {
+		case fuseproto.OpSymlink:
+			o.attr.Mode, o.attr.Size = meta.ModeSymlink|0o777, uint64(len(o.req.NewName))
+			err = o.fs.Create(dir, up, o.req.Name, o.child, &o.attr, o.req.NewName, o.now)
+		default:
+			if device(o.attr.Mode) {
+				o.attr.Size = uint64(o.req.Rdev)
+			}
 			err = o.fs.Create(dir, up, o.req.Name, o.child, &o.attr, nil, o.now)
 		}
 		o.step = 3
 		m.build(o, err, out)
 	case -1:
-		if !mkdir && !m.lockOpen(o, m.node(o.child)) {
+		opens := o.req.Opcode == fuseproto.OpCreate
+		if opens && !m.lockOpen(o, m.node(o.child)) {
 			return
 		}
 		if o.fresh {
@@ -157,8 +169,11 @@ func (m *Machine) create(o *op, out *Output) {
 		n.attr = o.attr
 		m.change(n)
 		n.cleared = m.seq + 1
-		if mkdir {
-			n.parent, n.lookups = dir, n.lookups+1
+		if !opens {
+			if mkdir {
+				n.parent = dir
+			}
+			n.lookups++
 			e := m.entry(o.child, &o.attr)
 			out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 			m.end(o, out)

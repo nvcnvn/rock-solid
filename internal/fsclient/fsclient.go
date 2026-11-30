@@ -783,7 +783,7 @@ func (m *Machine) run(o *op, out *Output) {
 	case fuseproto.OpStatfs:
 		out.Replies = fuseproto.AppendStatfs(out.Replies, o.req.Unique, &fuseproto.Statfs{Blocks: 1 << 40, Bfree: 1 << 40, Bavail: 1 << 40, Files: 1 << 40, Ffree: 1 << 40, Bsize: core.BlockSize, NameLen: NameMax, Frsize: core.BlockSize})
 		m.done(o)
-	case fuseproto.OpCreate, fuseproto.OpMkdir:
+	case fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpSymlink, fuseproto.OpMknod:
 		if o.trunc {
 			m.setattr(o, out)
 			return
@@ -793,6 +793,10 @@ func (m *Machine) run(o *op, out *Output) {
 		m.unlink(o, out)
 	case fuseproto.OpRename:
 		m.rename(o, out)
+	case fuseproto.OpLink:
+		m.link(o, out)
+	case fuseproto.OpReadlink:
+		m.readlink(o, out)
 	case fuseproto.OpSetattr:
 		m.setattr(o, out)
 	case fuseproto.OpRead:
@@ -815,8 +819,6 @@ func (m *Machine) perCall(o *op, out *Output) {
 		m.fail(o, EINVAL, out)
 	case fuseproto.OpTmpfile, fuseproto.OpSetxattr:
 		m.fail(o, EOPNOTSUPP, out)
-	case fuseproto.OpLink:
-		m.fail(o, EPERM, out)
 	case fuseproto.OpGetxattr, fuseproto.OpRemovexattr:
 		m.fail(o, ENODATA, out)
 	case fuseproto.OpListxattr:
@@ -886,6 +888,9 @@ func split(t int64) (uint64, uint32) {
 
 func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 	f := fuseproto.Attr{Ino: ino, Size: a.Size, Blocks: (a.Size + 511) / 512, Mode: uint32(a.Mode), Nlink: uint32(a.Nlink), UID: uint32(a.UID), GID: uint32(a.GID), Blksize: core.BlockSize}
+	if device(a.Mode) {
+		f.Size, f.Blocks, f.Rdev = 0, 0, uint32(a.Size)
+	}
 	f.Atime, f.AtimeNsec = split(a.Atime)
 	f.Mtime, f.MtimeNsec = split(a.Mtime)
 	f.Ctime, f.CtimeNsec = split(a.Ctime)
