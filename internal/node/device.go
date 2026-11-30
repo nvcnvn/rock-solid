@@ -652,8 +652,9 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 
 // Plans hosts each MetaStore replica the plans place on the device's disk, as ds names it, that it
 // does not host yet, and hands each replica it hosts its group's plan, which it acts on while it
-// leads, and the loop ds names for each voter of the plan. A plan naming a replica of a group the
-// device still hosts another of, or removed one of that a restart may restore, waits for the next;
+// leads, and the loop ds names for each voter of the plan. A plan with a voter on a disk ds gives
+// no loop is not handed over, since its leader would remove that voter, which a later plan names
+// again under the same ID. A plan naming a replica of a group the device still hosts another of, or removed one of that a restart may restore, waits for the next;
 // one naming a replica a delete removed hosts nothing.
 func (d *Device) Plans(ps []meta.Group, ds []meta.DiskAddr) {
 	if d.phase != opened {
@@ -667,11 +668,13 @@ func (d *Device) Plans(ps []meta.Group, ds []meta.DiskAddr) {
 		}
 		if a := d.Meta(g.ID); a != nil {
 			if sh := a.Shard(); sh != nil {
-				ps := metaPeers(g, ds)
+				ps, all := metaPeers(g, ds)
 				for _, p := range ps {
 					sh.Raft().SetPeer(p.ID, p.Node)
 				}
-				sh.Raft().SetPlan(ps)
+				if all {
+					sh.Raft().SetPlan(ps)
+				}
 			}
 			continue
 		}
@@ -759,7 +762,7 @@ func (d *Device) sharePeers(ctx *core.Context, out *DeviceOutput) {
 func MetaSettings(tmpl meta.RoundConfig, g *meta.Group, ds []meta.DiskAddr) meta.RoundConfig {
 	cfg := tmpl
 	cfg.Shard.Raft.Group, cfg.Shard.Raft.Seed = g.ID, tmpl.Shard.Raft.Seed^g.ID
-	cfg.Shard.Raft.Peers = metaPeers(g, ds)
+	cfg.Shard.Raft.Peers, _ = metaPeers(g, ds)
 	cfg.Shard.Raft.Storage = raftshard.NewStorage()
 	if g.Boot > 0 {
 		cs := raftpb.ConfState{}
@@ -774,15 +777,14 @@ func MetaSettings(tmpl meta.RoundConfig, g *meta.Group, ds []meta.DiskAddr) meta
 }
 
 // metaPeers is g's voters, each at the loop ds names for its disk; one on a disk ds lacks is left
-// out, and its replica learns it from the voter's own messages.
-func metaPeers(g *meta.Group, ds []meta.DiskAddr) []raftshard.Peer {
-	var ps []raftshard.Peer
+// out, and its replica learns it from the voter's own messages; all reports that none was.
+func metaPeers(g *meta.Group, ds []meta.DiskAddr) (ps []raftshard.Peer, all bool) {
 	for _, v := range g.Voters {
 		if k := slices.IndexFunc(ds, func(a meta.DiskAddr) bool { return a.Disk == v.Disk }); k >= 0 {
 			ps = append(ps, raftshard.Peer{ID: v.ID, Node: ds[k].At})
 		}
 	}
-	return ps
+	return ps, len(ps) == len(g.Voters)
 }
 
 // MetaSettingsOf is MetaSettings of each group in ps but the control-plane group's, for

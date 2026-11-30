@@ -648,3 +648,18 @@ func TestThePoolsWriteLimitReachesTheReplica(t *testing.T) {
 		t.Fatal("a write past the pool's write_limit of 25% on disk 6 was acknowledged")
 	}
 }
+
+// A plan is handed to a hosted replica only once the membership gives a loop for every voter's
+// disk: a plan short of one would have its leader remove that voter, and add it again under the
+// same ID once its disk's loop is back, a replica that already learned its removal.
+func TestAPlanWithAVoterOfNoLoopIsNotHandedOn(t *testing.T) {
+	g := meta.Group{ID: 5, LastID: 3, Boot: 3, Voters: []meta.Replica{{ID: 1, Node: 4, Disk: 1}, {ID: 2, Node: 5, Disk: 2}, {ID: 3, Node: 6, Disk: 3}}}
+	ds := []meta.DiskAddr{{Disk: 1, At: core.NodeID{Node: 4, Loop: 1}}, {Disk: 3, At: core.NodeID{Node: 6, Loop: 2}}}
+	if ps, all := metaPeers(&g, ds); all || len(ps) != 2 {
+		t.Fatalf("a membership without disk 2 gives peers %+v, the whole plan: %v", ps, all)
+	}
+	ds = append(ds, meta.DiskAddr{Disk: 2, At: core.NodeID{Node: 5, Loop: 1}})
+	if ps, all := metaPeers(&g, ds); !all || len(ps) != 3 {
+		t.Fatalf("a membership with every disk gives peers %+v, the whole plan: %v", ps, all)
+	}
+}
