@@ -13,12 +13,9 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
-	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/loop"
-	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
-	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
 // storageNode is a storage node's process: loop 0 runs its node.Node, and loop k its k-th device's
@@ -54,14 +51,14 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 	for _, v := range append(cfg.Ctls, cfg.Peers...) {
 		p.addrs[v.Node] = v.Addr
 	}
-	p.nm = &nodeMachine{p: p, cfg: cfg.machine()}
+	p.nm = &nodeMachine{p: p, nl: node.NodeLoop{Cfg: cfg.machine()}}
 	if err := p.add(nil, ""); err != nil {
 		return nil, err
 	}
 	for i, path := range cfg.Devices {
 		store := chunkstore.Config{Log: disklog.DefaultConfig(), Pool: core.PoolID(cfg.Pool), MergeCache: chunkstore.DefaultMergeCache}
-		dm := &deviceMachine{p: p, cfg: node.DeviceConfig{Device: deviceID(path), Class: cfg.Class, Loop: uint32(i + 1), Store: store,
-			Seed: rand.Uint64(), Group: cfg.Group, Ctl: p.nm.cfg.Ctls[0]}}
+		dm := &deviceMachine{p: p, dl: node.DeviceLoop{Cfg: node.DeviceConfig{Device: deviceID(path), Class: cfg.Class, Loop: uint32(i + 1), Store: store,
+			Seed: rand.Uint64(), Group: cfg.Group, Ctl: p.nm.nl.Cfg.Ctls[0]}}}
 		if err := p.add(dm, path); err != nil {
 			return nil, err
 		}
@@ -96,25 +93,25 @@ func hostsOf(vs []voter, ctl bool) []ops.Host {
 // a device's on its own, which until its first membership starts it holds only its identity.
 func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	if i == 0 {
-		p.nm.n.Facts(ctx, f)
+		p.nm.nl.N.Facts(ctx, f)
 		return
 	}
-	dm := p.loops[i].dm
-	if dm.d != nil {
-		dm.d.Facts(ctx, f)
+	dl := &p.loops[i].dm.dl
+	if dl.D != nil {
+		dl.D.Facts(ctx, f)
 		return
 	}
 	state := "waiting"
-	if dm.cfg.Err != nil {
+	if dl.Cfg.Err != nil {
 		state = "failed"
 	}
-	f.Disks = append(f.Disks, ops.Disk{Loop: uint32(i), Device: dm.cfg.Device, State: state})
+	f.Disks = append(f.Disks, ops.Disk{Loop: uint32(i), Device: dl.Cfg.Device, State: state})
 }
 
 // pgFacts copies loop i's part of a PG's facts into pf, on loop i, and reports whether its table holds the PG.
 func (p *storageNode) pgFacts(i int, pf *ops.PGFacts) bool {
 	dm := p.loops[i].dm
-	return dm != nil && dm.d != nil && dm.d.PGFacts(pf)
+	return dm != nil && dm.dl.D != nil && dm.dl.D.PGFacts(pf)
 }
 
 // add starts the next loop: the node's for a nil dm, else dm's on the device at path, each with
@@ -146,17 +143,18 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		m = dm
 		nl.pages = loop.NewSlab(pageRegion)
 		nl.pages.OnMap = p.limit.add
-		dm.cfg.Store.Pages = nl.pages
+		dm.dl.Cfg.Store.Pages = nl.pages
+		dm.dl.Cfg.Meta.Shard.Tree = metaTree(dm.dl.Cfg.Store)
 		if nl.ring, err = uring.New(nl.pool, ringEntries); err != nil {
 			return err
 		}
 		if disk, err := openDisk(nl.ring, path); err != nil {
 			log.Printf("device %s: %v", path, err)
-			dm.cfg.Err = err
+			dm.dl.Cfg.Err = err
 			nl.ring.Close()
 			nl.ring = nil
 		} else {
-			dm.cfg.Blocks, d = disk.Blocks(), loopDriver{td, disk}
+			dm.dl.Cfg.Blocks, d = disk.Blocks(), loopDriver{td, disk}
 		}
 	}
 	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: nl.pool, Trace: nl.rec.ring, Kept: nl.rec.kept}, nl.k, m, d)
@@ -168,8 +166,8 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		if err := nl.l.AttachDisk(nl.ring); err != nil {
 			return err
 		}
-		dm.lg = nl.l.AttachLog(nil, dm.cfg.Store.Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, len(p.cfg.Devices)+1)
-		dm.cfg.Host, dm.cfg.Rounds = nl.l, dm.lg
+		dm.lg = nl.l.AttachLog(nil, dm.dl.Cfg.Store.Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, len(p.cfg.Devices)+1)
+		dm.dl.Cfg.Host, dm.dl.Cfg.Rounds = nl.l, dm.lg
 	}
 	lfd, _, err := tcp.ListenTCP(netip.AddrPortFrom(p.cfg.Listen.Addr(), p.cfg.Listen.Port()+uint16(id)))
 	if err != nil {
@@ -242,42 +240,36 @@ func (p *storageNode) close() {
 // nodeMachine runs the node.Node on loop 0 and mails each device's loop what it outputs for it.
 type nodeMachine struct {
 	p   *storageNode
-	cfg node.Config
-	n   *node.Node
-	out node.Output
+	nl  node.NodeLoop
 	mnt *mount
 }
 
 func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
-	m.out.Reset()
-	if m.n == nil {
-		m.n = node.New(m.cfg)
-		m.n.Start(ctx, &m.out)
-	}
+	m.nl.Begin(ctx)
 	m.p.loops[0].mail.run(ctx)
 	if m.mnt != nil {
-		acts = m.mnt.session(ctx, m.n, acts)
+		acts = m.mnt.session(ctx, m.nl.N, acts)
 	}
 	switch {
 	case wake(ev):
-	case m.mnt != nil && m.mnt.takes(m.cfg.Ctls, ev):
+	case m.mnt != nil && m.mnt.takes(m.nl.Cfg.Ctls, ev):
 		acts = m.mnt.onEvent(ctx, ev, acts)
 	default:
-		m.n.OnEvent(ctx, ev, &m.out)
+		m.nl.N.OnEvent(ctx, ev, &m.nl.Out)
 	}
 	if m.mnt != nil && ev.Kind == core.EvResumed {
 		acts = m.mnt.d.Resumed(ctx, acts)
 	}
 	if m.mnt != nil {
-		acts = m.mnt.take(ctx, m.n, &m.out, acts)
+		acts = m.mnt.take(ctx, m.nl.N, &m.nl.Out, acts)
 	}
 	for _, nl := range m.p.loops[1:] {
-		if o, ok := m.out.Clone(); ok {
+		if o, ok := m.nl.Out.Clone(); ok {
 			dm := nl.dm
 			nl.mail.post(func(ctx *core.Context) { dm.take(ctx, &o) })
 		}
 	}
-	return append(acts, m.out.Actions...)
+	return append(acts, m.nl.Out.Actions...)
 }
 
 // take hands the node what device's machine output.
@@ -291,88 +283,69 @@ func (m *nodeMachine) take(ctx *core.Context, device uint64, o *node.DeviceOutpu
 	if o.Epoch != 0 {
 		log.Printf("device %#x holds placement epoch %d", device, o.Epoch)
 	}
-	m.n.Take(ctx, device, o, &m.out)
+	m.nl.Take(ctx, device, o)
 }
 
-// deviceMachine runs one device's node.Device on its loop and mails the node's loop what it
+// deviceMachine runs one device's node.DeviceLoop on its loop and mails the node's loop what it
 // outputs for the node. Its loop owns the store's log, served to the loop whenever the store opens,
-// formats or rebuilds one. The device starts once the node hands it a membership, whose shard map
-// gives the settings of the MetaStore replicas its disk may hold.
+// formats or rebuilds one.
 type deviceMachine struct {
-	p   *storageNode
-	cfg node.DeviceConfig
-	d   *node.Device
-	lg  *loop.Log
-	out node.DeviceOutput
+	p  *storageNode
+	dl node.DeviceLoop
+	lg *loop.Log
 }
 
 func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
-	m.out.Reset()
-	m.p.loops[m.cfg.Loop].mail.run(ctx)
-	switch {
-	case wake(ev):
-	case m.d != nil:
-		m.d.OnEvent(ctx, ev, &m.out)
-	case ev.Kind == core.EvNetRecv && ev.Msg.Buf != core.NoBuf:
-		ctx.Pool.Free(ev.Msg.Buf)
+	m.dl.Out.Reset()
+	m.p.loops[m.dl.Cfg.Loop].mail.run(ctx)
+	if !wake(ev) {
+		m.dl.OnEvent(ctx, ev)
 	}
 	return m.done(acts)
 }
 
-// take hands the device what the node's machine output, starting it on the first membership
-// with the voter the node last moved to.
+// take hands the device what the node's machine output.
 func (m *deviceMachine) take(ctx *core.Context, o *node.Output) {
-	if m.d == nil {
-		if o.Moved {
-			m.cfg.Ctl = o.Ctl
-		}
-		if !o.Member {
-			return
-		}
-		m.cfg.Meta = meta.RoundConfig{Shard: meta.Config{
-			Raft: raftshard.Config{Seed: rand.Uint64(), Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rand.Uint64(), lease.Now(ctx))},
-			Tree: metaTree(m.cfg.Store),
-		}}
-		m.cfg.Metas = node.MetaSettingsOf(m.cfg.Meta, m.cfg.Group, o.Plans, o.Disks)
-		m.d = node.NewDevice(ctx, m.cfg, &m.out)
-		for _, r := range m.d.Unmapped() {
-			log.Printf("device %#x keeps MetaStore replica %d of group %d closed: the shard map names no such group", m.cfg.Device, r.ID, r.Group)
+	if m.dl.D != nil {
+		for _, r := range o.Deletes {
+			if a := m.dl.D.Meta(r.Group); a != nil && a.ReplicaID() == r.ID {
+				log.Printf("device %#x deletes MetaStore replica %d of group %d", m.dl.Cfg.Device, r.ID, r.Group)
+			}
 		}
 	}
-	for _, r := range o.Deletes {
-		if a := m.d.Meta(r.Group); a != nil && a.ReplicaID() == r.ID {
-			log.Printf("device %#x deletes MetaStore replica %d of group %d", m.cfg.Device, r.ID, r.Group)
+	if m.dl.Take(ctx, o) {
+		for _, r := range m.dl.D.Unmapped() {
+			log.Printf("device %#x keeps MetaStore replica %d of group %d closed: the shard map names no such group", m.dl.Cfg.Device, r.ID, r.Group)
 		}
 	}
-	m.d.Take(ctx, o, &m.out)
 }
 
 func (m *deviceMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
-	m.out.Reset()
-	m.d.OnLog(ctx, ev, &m.out)
+	m.dl.Out.Reset()
+	m.dl.OnLog(ctx, ev)
 	return m.done(acts)
 }
 
 // OnReply hands the device what a MetaStore replica on its loop replied the store.
-func (m *deviceMachine) OnReply(_ *loop.Log, r loop.Reply) { m.d.OnReply(r) }
+func (m *deviceMachine) OnReply(_ *loop.Log, r loop.Reply) { m.dl.OnReply(r) }
 
 // done serves the loop the store's log and hands on what the device output.
 func (m *deviceMachine) done(acts []core.Action) []core.Action {
-	if m.lg != nil && m.d != nil {
+	if m.lg != nil && m.dl.D != nil {
 		var log *disklog.Log
-		if st := m.d.Store(); st != nil {
+		if st := m.dl.D.Store(); st != nil {
 			log = st.Log()
 		}
 		if m.lg.Log() != log {
 			m.lg.Serve(log)
 		}
 	}
-	l := m.p.loops[m.cfg.Loop].l
-	for _, r := range m.out.Trace {
+	l := m.p.loops[m.dl.Cfg.Loop].l
+	for _, r := range m.dl.Out.Trace {
 		l.Note(r)
 	}
-	if o, ok := m.out.Clone(); ok {
-		m.p.loops[0].mail.post(func(ctx *core.Context) { m.p.nm.take(ctx, m.cfg.Device, &o) })
+	if o, ok := m.dl.Out.Clone(); ok {
+		m.p.loops[0].mail.post(func(ctx *core.Context) { m.p.nm.take(ctx, m.dl.Cfg.Device, &o) })
 	}
-	return append(acts, m.out.Actions...)
+	return append(acts, m.dl.Out.Actions...)
 }

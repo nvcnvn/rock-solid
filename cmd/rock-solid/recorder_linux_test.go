@@ -33,7 +33,7 @@ func TestRecorderLinesParse(t *testing.T) {
 		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
 	dev := p.loops[1]
 	dev.mail.post(func(*core.Context) {
-		dev.dm.out.Trace = append(dev.dm.out.Trace, trace.Record{Name: trace.OutAdopt, Fields: [trace.MaxFields]uint64{99}})
+		dev.dm.dl.Out.Trace = append(dev.dm.dl.Out.Trace, trace.Record{Name: trace.OutAdopt, Fields: [trace.MaxFields]uint64{99}})
 	})
 	var text []byte
 	if !within(60*time.Second, func() bool {
