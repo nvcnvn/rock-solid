@@ -785,7 +785,7 @@ Four spikes decided the shape of this frontend:
   invalidations, and shared-writable `mmap` across nodes is not supported.
 - **A recall waits for the slowest member**, up to an unreachable node's lease and its fence.
 - **A change of inode owner pauses new opens** on its shard, a planned transfer included, until
-  every session re-registers, up to about two session leases when one is silent; **a daemon crash
+  every session re-registers, or a silent one's lease runs out and it is fenced; **a daemon crash
   loses unflushed writes**, reported as `EIO` but still lost.
 - **Near a full pool, writes slow down to a round trip each**, as space grants shrink.
 - **The daemon container is privileged**, and the descriptor holder is sensitive: a descriptor is
