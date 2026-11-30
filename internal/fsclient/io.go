@@ -44,10 +44,10 @@ func extends(o *op, n *node) bool { return o.req.Offset+uint64(o.req.Size) > n.a
 // unpurged reports that an extension of n waits to read the file's purge entry absent.
 func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.plant.extendOverPurge }
 
-// purge reads ino's purge entry into o's slot 3, after the router's election wait when later.
-func (m *Machine) purge(o *op, ino uint64, later bool, out *Output) {
+// purge reads ino's purge entry into o's slot 3, after PurgePoll when poll.
+func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 	m.get(o, 3, ino, meta.SlotPurge, nil, out)
-	out.Reads[len(out.Reads)-1].Later = later
+	out.Reads[len(out.Reads)-1].Poll = poll
 	o.purgeAt = m.seq
 }
 
@@ -167,14 +167,17 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
 }
 
-// wrote takes a WRITE's chunk completions.
+// wrote takes a WRITE's chunk completions. One whose handle's session the mount left since is
+// not counted for a commit.
 func (m *Machine) wrote(o *op, out *Output) {
 	if o.errno != 0 {
 		m.fail(o, o.errno, out)
 		return
 	}
 	n := m.node(o.req.NodeID)
-	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
+	if !m.fenced(&o.req) {
+		n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
+	}
 	n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
 	if m.plant.raiseAfterWrite && past(o, n) {
 		o.data, o.step = nil, writeRaise
@@ -323,7 +326,8 @@ func (m *Machine) drain(o *op, out *Output) {
 // commit serves FLUSH and FSYNC: the node's writes since its last commit set its size and its
 // mtime, the latest of its last write's time and the stored mtime plus 1 ns. A size it extends
 // waits for a purge a truncate the node took may have left pending, during which the truncate's
-// drain cuts the writes sent before it.
+// drain cuts the writes sent before it. One whose handle's session the mount left before it
+// builds its Txn fails EIO, as the owner may have purged past its writes without that drain.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
@@ -354,6 +358,10 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		fallthrough
 	case 1, 2:
+		if m.fenced(&o.req) {
+			m.fail(o, EIO, out)
+			return
+		}
 		if o.step == 1 {
 			if _, ok := m.took(o, ino); !ok {
 				n.wrote = false

@@ -16,6 +16,13 @@ import (
 // MountTimer is a Mount's meta router's timer.
 const MountTimer core.TimerID = 0x66757365
 
+// PollTimer is a Mount's timer for the Reads its machine polls.
+const PollTimer core.TimerID = 0x706f6c6c
+
+// PurgePoll is how long a Mount holds a polled Read: an extension's look at the purge a truncate
+// left pending, which the purger runs within a few round trips once nothing else is queued.
+const PurgePoll = core.Tick(10_000)
+
 // MountOutput is what one call into a Mount emits: Replies, FUSE reply frames back to back, each
 // starting with its length; Data, each a frame at the start of a pool buffer; the Openers whose
 // credentials the machine waits for; and Actions. The driver hands it to Flush and then executes
@@ -64,6 +71,8 @@ type Mount struct {
 	reclaims []reclaim
 	key, end []byte
 	parked   []*sentRead
+	// polls are the Reads held for PollTimer.
+	polls []*sentRead
 
 	// until is when the session lease ends on CLOCK_BOOTTIME; waiting are the requests read since
 	// and writes the chunk writes asked for since, each with its data copied, off the pool, which
@@ -305,7 +314,7 @@ func (g *Mount) setAddrs() {
 	}
 }
 
-// OnEvent takes a meta answer, a new owner's ask to re-register, an owner's drain, a chunk reply, either client's
+// OnEvent takes a meta answer, a new owner's ask to re-register, an owner's drain, a chunk reply, its poll timer, either client's
 // timer or a lost peer. The caller reads the kernel's queue dry before a meta answer: the mount
 // writes no attributes fetched before a request for the same inode that it has read, and one the
 // kernel queued before the reply would be sent before it lands, so the kernel would drop its
@@ -329,6 +338,12 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		}
 		if err == nil && session == g.session && volume == g.cfg.Volume && g.mapped {
 			g.feed(ctx, func(o *Output) { g.m.Drain(ctx, ino, term, o) })
+		}
+	case ev.Kind == core.EvTimer && ev.Timer == PollTimer:
+		polls := g.polls
+		g.polls = nil
+		for _, h := range polls {
+			g.send(ctx, h, false)
 		}
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group(), ev.Kind == core.EvTimer && ev.Timer == MountTimer:
 		g.routed(ctx, func(o *meta.RouterOutput) { g.mc.OnEvent(ctx, ev, o) })
@@ -503,7 +518,14 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		g.parked = append(g.parked, h)
 		return
 	}
-	g.send(ctx, h, rd.Later)
+	if rd.Poll {
+		g.polls = append(g.polls, h)
+		if len(g.polls) == 1 {
+			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: PollTimer, At: ctx.Now + PurgePoll})
+		}
+		return
+	}
+	g.send(ctx, h, false)
 }
 
 // send sends h's Read, after the router's election wait when later.

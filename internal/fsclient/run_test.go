@@ -388,7 +388,7 @@ func (r *fsRun) live() error {
 		}
 		at := realtime + int64(d.n.Context().Now)*1000
 		for _, o := range d.g.m.ops {
-			if o.req.Opcode < opReserveSlots && at-o.now > int64(liveWait)*1000 {
+			if o.req.Opcode < opDrain && at-o.now > int64(liveWait)*1000 {
 				return fmt.Errorf("node %d's request %+v at step %d has waited %d µs, with %d Txns in flight", d.n.ID(), o.req, o.step, (at-o.now)/1000, len(d.g.txns))
 			}
 		}

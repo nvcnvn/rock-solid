@@ -73,8 +73,8 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
-	// Later holds the Read for the router's election wait before it is sent: a poll.
-	Later bool
+	// Poll holds the Read for PurgePoll before it is sent.
+	Poll bool
 }
 
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.

@@ -61,19 +61,26 @@ func (m *Machine) opens(n *node) int {
 // have open already.
 func (m *Machine) unregistered(n *node) bool { return n.attr.Nlink == 0 && m.opens(n) == 0 }
 
-// fenced reports a request on a handle opened under a session the mount has left, a GETATTR of one
-// included, which fails EIO: the owner no longer counts that open, so an orphan may be freed under it.
+// fenced reports a request on a handle opened under a session the mount has left, a GETATTR or
+// SETATTR of one included, which fails EIO: the owner no longer counts that open, so an orphan may
+// be freed under it.
 func (m *Machine) fenced(r *fuseproto.Request) bool {
+	fh := r.Fh
 	switch r.Opcode {
 	case fuseproto.OpGetattr:
 		if r.OpFlags&fuseproto.GetattrFh == 0 {
 			return false
 		}
+	case fuseproto.OpSetattr:
+		if r.Setattr.Valid&fuseproto.AttrFh == 0 {
+			return false
+		}
+		fh = r.Setattr.Fh
 	case fuseproto.OpRead, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
 	default:
 		return false
 	}
-	h := m.handles[r.Fh]
+	h := m.handles[fh]
 	return h != nil && h.session != m.cfg.Session && !m.plant.fencedServed
 }
 
@@ -262,14 +269,16 @@ func (m *Machine) open(o *op, out *Output) {
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
 // only when the attributes are those of the node's previous open. An open registered under a
-// session the mount has since left fails EIO, as its handle would.
+// session the mount has since left fails EIO, as its handle would. The first handle under a new
+// session drops the writes of the old one, which no commit may carry: the owner may have evicted
+// that session for a drain it did not answer and purged past them.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
 	if o.mreq.Session != m.cfg.Session && !m.plant.handOutStale {
 		m.fail(o, EIO, out)
 		return
 	}
 	if n.sess != m.cfg.Session {
-		n.sess, n.opens = m.cfg.Session, 0
+		n.sess, n.opens, n.written, n.wrote = m.cfg.Session, 0, 0, false
 	}
 	var flags uint32
 	if n.opened == n.attr && !create {

@@ -512,6 +512,7 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: fh}}), EIO)
 	fh2 := h.open(ino).Fh
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
 	if len(h.regs) != 1 || h.regs[0].Reg != meta.RegOpen || h.regs[0].Session != 8 {
@@ -521,6 +522,52 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh2}))
 	if len(h.regs) != 1 || h.regs[0].Reg != meta.RegRelease || h.regs[0].Session != 8 {
 		t.Fatalf("registrations %+v, want one release under session 8", h.regs)
+	}
+}
+
+// A write a fenced session's handle returned, or completes after the fence, is not committed by a
+// flush of a handle of the next session: the owner may have evicted the fenced session for a
+// drain it did not answer and purged past the write, which the size would then expose.
+func TestAWriteOfAFencedSessionIsNotCommittedUnderTheNext(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.held = true
+	u := h.write(ino, fh, 6, []byte("across"))
+	h.m.SetSession(8)
+	h.held = false
+	fh2 := h.open(ino).Fh
+	for _, c := range h.chunks {
+		h.answerChunk(c)
+	}
+	h.serve()
+	h.ok(u)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh2}))
+	if a := h.attr(ino); a.Size != 0 {
+		t.Fatalf("a flush under the next session committed size %d", a.Size)
+	}
+}
+
+// A flush of a fenced session's handle that has to read the attributes again after the fence
+// fails EIO and commits nothing.
+func TestAFlushAcrossAFenceCommitsNothing(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.m.SetSession(8)
+	h.held = false
+	for _, s := range h.sent {
+		h.answerTxn(s)
+	}
+	h.serve()
+	h.errno(u, EIO)
+	if a := h.attr(ino); a.Size != 0 {
+		t.Fatalf("the flush committed size %d", a.Size)
 	}
 }
 
@@ -881,7 +928,7 @@ func TestSetattrTruncatesAndExtendsOnceThePurgeRan(t *testing.T) {
 		rs := h.reads
 		h.reads = nil
 		for _, rd := range rs {
-			if rd.Later {
+			if rd.Poll {
 				polls++
 			}
 			h.answerRead(rd)

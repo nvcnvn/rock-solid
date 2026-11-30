@@ -40,7 +40,7 @@ func (m *mount) takes(ctls []core.NodeID, ev *core.Event) bool {
 	case core.EvNetRecv, core.EvPeerLost:
 		return !slices.Contains(ctls, ev.Peer)
 	case core.EvTimer:
-		return ev.Timer == fsclient.MountTimer || ev.Timer == fuse.ReadyTimer || ev.Timer == chunkstore.ClientTimer
+		return ev.Timer == fsclient.MountTimer || ev.Timer == fsclient.PollTimer || ev.Timer == fuse.ReadyTimer || ev.Timer == chunkstore.ClientTimer
 	}
 	return false
 }
