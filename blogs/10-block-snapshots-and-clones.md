@@ -94,7 +94,7 @@ the hot path. The MetaStore sees it only at attach and detach, at snapshots and 
 > overhead and in reach: the same machine, or over the network.
 
 **How it works.** The design weighed these
-([Alternatives considered](../docs/design.md#alternatives-considered)):
+([Alternatives considered](../docs/design/alternatives.md#alternatives-considered)):
 
 | Option | What it is | Gets right | Costs |
 | --- | --- | --- | --- |
@@ -228,7 +228,7 @@ reissued write twice is harmless to the pod that sent it: the same bytes give th
 under a newer version. Under RWX block a write from another node could land between the two,
 which live migration never causes, since it never writes one block from two nodes at once. The
 same check fences the chunk writes of a dead FUSE daemon
-([Daemon restart and upgrade](../docs/design.md#daemon-restart-and-upgrade)).
+([Daemon restart and upgrade](../docs/design/file-frontend-ops.md#daemon-restart-and-upgrade)).
 
 ### When the pool is full: pause, never fail
 
@@ -371,7 +371,7 @@ rejects tagging without a pause for exactly this reason.
 > usable volume? Real systems answer each differently.
 
 **How it works.** From the design's
-[Alternatives considered](../docs/design.md#alternatives-considered):
+[Alternatives considered](../docs/design/alternatives.md#alternatives-considered):
 
 | Question | Option | Who | Gets right | Costs |
 | --- | --- | --- | --- | --- |
@@ -631,7 +631,7 @@ matches) lets two uploads race safely.
 > metadata they need and in what makes them slow. A shared filesystem pays for metadata round
 > trips; a block volume pays for raw latency on single writes; S3 pays for throughput and listing.
 
-**How it works.** The design's [frontend comparison](../docs/design.md#frontend-comparison):
+**How it works.** The design's [frontend comparison](../docs/design/block-and-snapshots.md#frontend-comparison):
 
 | | File (RWX) | Block | Object (S3) |
 | --- | --- | --- | --- |
@@ -678,7 +678,7 @@ pool.
 
 ## Open directions
 
-From the [roadmap and open questions](../docs/design.md#roadmap-and-open-questions):
+From the [roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions):
 
 - **Regrouping chunks overwritten at random.** Should a chunk whose live map passes some number of
   extents be rewritten whole? Each regroup writes 4 MiB, so it needs block-volume traces.
@@ -695,13 +695,13 @@ From the [roadmap and open questions](../docs/design.md#roadmap-and-open-questio
 
 ## Further reading
 
-- Design: [Block frontend](../docs/design.md#block-frontend),
-  [Snapshots and clones](../docs/design.md#snapshots-and-clones),
-  [S3 frontend](../docs/design.md#s3-frontend-later),
-  [Frontend comparison](../docs/design.md#frontend-comparison),
-  [On-disk format](../docs/design.md#on-disk-format) (the "Versions share blocks" bullet),
-  [Daemon restart and upgrade](../docs/design.md#daemon-restart-and-upgrade),
-  [Moving a volume to another pool](../docs/design.md#moving-a-volume-to-another-pool).
+- Design: [Block frontend](../docs/design/block-and-snapshots.md#block-frontend),
+  [Snapshots and clones](../docs/design/block-and-snapshots.md#snapshots-and-clones),
+  [S3 frontend](../docs/design/block-and-snapshots.md#s3-frontend-later),
+  [Frontend comparison](../docs/design/block-and-snapshots.md#frontend-comparison),
+  [On-disk format](../docs/design/on-disk-format.md#on-disk-format) (the "Versions share blocks" bullet),
+  [Daemon restart and upgrade](../docs/design/file-frontend-ops.md#daemon-restart-and-upgrade),
+  [Moving a volume to another pool](../docs/design/pools.md#moving-a-volume-to-another-pool).
 - Glossary: [Data model](../docs/glossary.md#data-model) (snapshot, copy-on-write, freeze, clone),
   [Files and caching](../docs/glossary.md#files-and-caching) (ublk, NVMe-oF, incarnation, S3).
 - Spikes: [`spikes/chunk-epochs/`](../spikes/chunk-epochs/),

@@ -24,7 +24,7 @@
 
 ## Protocol models
 - The goal is to know the code runs a protocol TLC checked; a new bug is a bonus, not the measure.
-  [From spec to code](docs/design.md#testing-strategy) is the workflow: model, build under the gate,
+  [From spec to code](docs/design/protocol-models.md#protocol-models) is the workflow: model, build under the gate,
   check conformance, settle each discrepancy in the code or the spec, heavy runs at milestones.
 - `models/` holds the TLA+ specs; a spec is right until shown wrong, and code follows it. A spec
   may be missing a detail: patching it keeps the protocol, and it passes its `ci` run before it

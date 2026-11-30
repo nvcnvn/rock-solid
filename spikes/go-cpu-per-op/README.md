@@ -1,6 +1,6 @@
 # Go against Rust: CPU per operation
 
-**Question.** On drives with power-loss protection, where a flush costs microseconds instead of a millisecond, the data path is bound by CPU per operation. How much more CPU per operation, and how much more latency, would the same design cost in Go than in Rust? This informs the [Language](../../docs/design.md#alternatives-considered) choice. The estimate before measuring was 1.2 to 1.5× the CPU per small write, and +5 to +20 µs at queue depth 1.
+**Question.** On drives with power-loss protection, where a flush costs microseconds instead of a millisecond, the data path is bound by CPU per operation. How much more CPU per operation, and how much more latency, would the same design cost in Go than in Rust? This informs the [Language](../../docs/design/alternatives.md#alternatives-considered) choice. The estimate before measuring was 1.2 to 1.5× the CPU per small write, and +5 to +20 µs at queue depth 1.
 
 **Setup.** Linux 6.18.44 in a cloud VM (Firecracker), 4 vCPUs of an Intel Xeon at 2.1 GHz. Go 1.27.0, Rust 1.99.1. Three comparisons, each run by [run.py](run.py), with the two languages interleaved so drift on the shared host hits both:
 

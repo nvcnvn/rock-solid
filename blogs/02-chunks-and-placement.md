@@ -108,11 +108,11 @@ rounds down to 2. The same offset in the file with inode 42 on filesystem volume
 `(7, 42, 2)`. The ID packs into 128 bits, a frozen disk format, with room for files up to 16 PiB.
 
 Volume and inode IDs are never handed out twice, so an ID always names the same data. Inode numbers
-are per volume, and a [restored or cloned](../docs/design.md#snapshots-and-clones) volume keeps
+are per volume, and a [restored or cloned](../docs/design/block-and-snapshots.md#snapshots-and-clones) volume keeps
 every inode number, differing from its source only in `volume_id`. Because the ID is computed, the
 hot path needs no metadata, and deleting needs no search: to free a file, rock-solid lists the
 chunk IDs from 0 to the highest chunk that may hold data and punches them
-([Freeing space](../docs/design.md#freeing-space)).
+([Freeing space](../docs/design/freeing-space.md#freeing-space)).
 
 ## Placement groups: hash chunks into buckets
 
@@ -286,7 +286,7 @@ every move and took up to twice the moves to settle after a disk was added
 always possible: under `rep2` on two nodes of 0.7 and 2 GB, every PG needs one member on each node,
 so the big node can never hold 74% of them. Targets are therefore *capped* per failure domain, and
 what the cap cuts off is spread over the other domains, like water filling the lower vessels. In the
-[capacity model spike](../docs/design.md#appendix-capacity-model-spike), a loop aiming at
+[capacity model spike](../docs/design/spikes.md#appendix-capacity-model-spike), a loop aiming at
 size-proportional shares never converged on such layouts, while capped targets did; Ceph's balancer
 warns it can end up "shuffling data forever as it endeavors to meet an impossible expectation".
 Balance stops once every disk is within a small margin of its target, at least one member wide:
@@ -364,7 +364,7 @@ to. Chunks hash evenly over PGs, so the pool can take, before its first disk rea
 ```
 
 Vitastor reports the same figure, and in the
-[capacity model spike](../docs/design.md#appendix-capacity-model-spike) it predicted the first
+[capacity model spike](../docs/design/spikes.md#appendix-capacity-model-spike) it predicted the first
 refused write within 0.3% in every layout tried. The figure most systems report, total room divided
 by the overhead (Ceph's `MAX AVAIL`, MinIO), holds only when every node can take a share
 proportional to its size:
@@ -413,7 +413,7 @@ journal and preallocated database files keep working on a full pool. A file writ
 
 ### How it works
 
-The whole interface fits on a screen ([Data layer: ChunkStore](../docs/design.md#data-layer-chunkstore)):
+The whole interface fits on a screen ([Data layer: ChunkStore](../docs/design/chunkstore.md#data-layer-chunkstore)):
 
 ```go
 type ChunkStore interface {
@@ -460,7 +460,7 @@ and Vitastor with a per-PG epoch. When a PG splits, both halves start one interv
 
 Why the PG's own interval and not the table epoch? The table epoch moves whenever anything in the
 cluster changes, and these bits are on disk forever. The
-[PG epochs spike](../docs/design.md#appendix-pg-epochs-spike) modeled a homelab year and a flapping
+[PG epochs spike](../docs/design/spikes.md#appendix-pg-epochs-spike) modeled a homelab year and a flapping
 node: table epochs would fill 32 bits within a year of flapping, the busiest PG's intervals not for
 centuries. Running out of interval numbers would be fatal, since the PG could never change members
 again; running out of the counter is routine, as the chunk's primary just asks for a new interval of
@@ -494,7 +494,7 @@ by its version alone; [post 03](03-epochs-leases-and-failures.md) shows what pee
   write cannot slip in behind a pending one it never saw.
 - **Reads at a frozen version.** A read with `atVer` asks for one exact version, which never
   changes, so any member holding it can serve it without waiting for a writer.
-- **Old versions only while pinned** by a [snapshot](../docs/design.md#snapshots-and-clones)
+- **Old versions only while pinned** by a [snapshot](../docs/design/block-and-snapshots.md#snapshots-and-clones)
   ([post 10](10-block-snapshots-and-clones.md)).
 
 ## Reads see only acknowledged writes
@@ -531,7 +531,7 @@ sit on disk) only when it commits, and answers the writer only after mapping, so
 the answer finds the write. Until then a read finds the previous version's blocks without waiting. A
 replica maps writes as they become durable, since it serves no live reads, and a restarted primary
 peers before it serves anything. Commits are mapped in each chunk's version order: in the
-[chunk epochs spike](../docs/design.md#appendix-chunk-epochs-spike), mapping them in any order left
+[chunk epochs spike](../docs/design/spikes.md#appendix-chunk-epochs-spike), mapping them in any order left
 the index wrong even without a crash ([post 04](04-one-log-per-disk.md) shows why).
 
 ## Single order per chunk
@@ -601,7 +601,7 @@ it fails, so a merge never carries rot forward), else zeros.
    had B merged on the committed v7 instead:          v9 = [ ....BBBB............... ]  (A lost)
 ```
 
-The [sub-block writes spike](../docs/design.md#appendix-sub-block-writes-spike) checked every place
+The [sub-block writes spike](../docs/design/spikes.md#appendix-sub-block-writes-spike) checked every place
 a merge could live against an oracle of every acknowledged byte. Merging on the newest ordered
 version never lost a byte; merging on the committed one lost bytes as soon as two writes to one
 block were in flight. A client that merges and sends whole blocks (as VitastorFS does) loses another
@@ -645,7 +645,7 @@ per PG; a punch to a chunk that does not exist succeeds, so an interrupted purge
 
 Each 4 KiB block carries a CRC32C checksum (a fast checksum with dedicated CPU instructions) in its
 record's header. Checking every block is cheap: Go's standard `hash/crc32` took 167 ns per block on
-x86-64 ([Go CPU spike](../docs/design.md#appendix-go-cpu-per-operation-spike)), next to the
+x86-64 ([Go CPU spike](../docs/design/spikes.md#appendix-go-cpu-per-operation-spike)), next to the
 microseconds a replicated write costs. [Post 04](04-one-log-per-disk.md) shows where the checksums
 sit and how recovery uses them.
 
@@ -693,13 +693,13 @@ Longhorn, CockroachDB and MinIO report capacity).
 
 ## Further reading
 
-- Design: [Data layer: ChunkStore](../docs/design.md#data-layer-chunkstore),
-  [Volume size and capacity](../docs/design.md#volume-size-and-capacity),
-  [Pools and redundancy](../docs/design.md#pools-and-redundancy),
-  [Freeing space](../docs/design.md#freeing-space),
-  [Alternatives considered](../docs/design.md#alternatives-considered) (rows "Placement", "Pool
+- Design: [Data layer: ChunkStore](../docs/design/chunkstore.md#data-layer-chunkstore),
+  [Volume size and capacity](../docs/design/capacity.md#volume-size-and-capacity),
+  [Pools and redundancy](../docs/design/pools.md#pools-and-redundancy),
+  [Freeing space](../docs/design/freeing-space.md#freeing-space),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered) (rows "Placement", "Pool
   capacity", "Stale requests", "Version layout" and "Sub-block writes"),
-  [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions).
+  [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions).
 - Glossary: [Data model](../docs/glossary.md#data-model),
   [Redundancy and placement](../docs/glossary.md#redundancy-and-placement),
   [Words with more than one meaning](../docs/glossary.md#words-with-more-than-one-meaning).

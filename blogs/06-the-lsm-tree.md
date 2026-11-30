@@ -114,7 +114,7 @@ An LSM tree is write-optimized; the rest of this post keeps its read and space c
 
 #### How it works
 
-The [KV engines spike](../docs/design.md#appendix-kv-engines-spike) ran two embedded engines on a
+The [KV engines spike](../docs/design/spikes.md#appendix-kv-engines-spike) ran two embedded engines on a
 consumer NVMe drive. **redb**, a copy-on-write B-tree like bbolt, had the fastest reads, but wrote
 39 to 160 times the payload in the index tests and 112 times as a Raft log. **fjall**, an LSM tree
 like Pebble and RocksDB, wrote 1.75 to 5 times, but stalled for about 100 ms on memtable flushes,
@@ -140,7 +140,7 @@ similar size) and **universal** (RocksDB: merge only runs adjacent in age), whic
 | **Own LSM, universal** | **2.3 to 6.3** | **2.3 to 6.7 runs, filtered to about 1** | **1.3 to 1.7×** | **Yes** |
 
 Engine lookups are timed in µs; the in-log rows, from the
-[LSM compaction study](../docs/design.md#appendix-lsm-compaction-study), count the runs a lookup
+[LSM compaction study](../docs/design/spikes.md#appendix-lsm-compaction-study), count the runs a lookup
 searches.
 
 ## What rock-solid picked
@@ -191,7 +191,7 @@ its children by page number:
  so a slab of pages holds nothing the garbage collector needs to scan
 ```
 
-Why go to this trouble? The [Go memtable spike](../docs/design.md#appendix-go-memtable-spike)
+Why go to this trouble? The [Go memtable spike](../docs/design/spikes.md#appendix-go-memtable-spike)
 loaded 10 and 20 million files of metadata into three layouts. With one heap pointer per entry,
 the collector took **23% of process CPU at 10 million files and 35% at 20 million** under request
 load. A goroutine trying to allocate 256 MB/s of short-lived garbage managed 161 MB/s at 10
@@ -201,7 +201,7 @@ answered gets fastest.
 
 The design puts the slabs **outside** the Go heap, mapped with `mmap`, because even unscanned heap
 memory counts toward the collector's heap goal: 16 GiB of memtable on the heap would let the heap
-grow toward 32 GiB ([Runtime in Go](../docs/design.md#runtime-in-go)).
+grow toward 32 GiB ([Runtime in Go](../docs/design/modularity.md#runtime-in-go)).
 
 Three details make the page tree work as an LSM memtable:
 
@@ -256,7 +256,7 @@ sequenceDiagram
 
 Read it top to bottom: only one piece is ever in flight, so a flush's memory peak is one piece
 above the frozen tree and the run it becomes, 1.0004× the tree for 10 million files in the
-[MetaStore memory spike](../docs/design.md#appendix-metastore-memory-spike)
+[MetaStore memory spike](../docs/design/spikes.md#appendix-metastore-memory-spike)
 ([`run.go`](../internal/lsm/run.go)).
 
 A checkpoint names again the runs already durable and writes only the frozen memtable and any runs
@@ -305,7 +305,7 @@ offsets at the block's end. A block's first key and its restart keys are its fen
 The diagram shows a lookup that never leaves memory: two binary searches and a short walk. A cold
 lookup from disk in the KV engines spike cost 0.15 to 1.4 ms; here a search costs about 0.3 µs for
 a key the run holds and 0.6 µs for a miss
-([LSM runs spike](../docs/design.md#appendix-lsm-runs-spike)), with no allocation. Prefix
+([LSM runs spike](../docs/design/spikes.md#appendix-lsm-runs-spike)), with no allocation. Prefix
 compression also makes runs cheap to hold: 133 B per file of the spike's file model, against 199 B
 in the memtable.
 
@@ -334,7 +334,7 @@ for *m* bits and *n* keys:
 rock-solid's filter puts all of a key's probes in one 64-byte CPU cache line, so a probe costs one
 memory fetch instead of seven. Some lines get more keys than others, which costs a little
 accuracy: about 1.2% at 10 bits per key, 1.16% measured in the
-[LSM read path spike](../docs/design.md#appendix-lsm-read-path-spike). The format is RocksDB's
+[LSM read path spike](../docs/design/spikes.md#appendix-lsm-read-path-spike). The format is RocksDB's
 full-filter format, ported from Pebble with its tests.
 
 The lookup:
@@ -441,7 +441,7 @@ alternating between the two:
    => no merge ever runs: one run per flush, 419x the live index in space
 ```
 
-The [LSM compaction study](../docs/design.md#appendix-lsm-compaction-study) found one run per flush
+The [LSM compaction study](../docs/design/spikes.md#appendix-lsm-compaction-study) found one run per flush
 under alternating, bursty and log-uniform sizes alike. Universal kept 2.3 to 6.7 runs on
 average under every sequence, rewrote 2.3 to 6.3 times the flushed bytes (9 to 27 times on the
 whole-chunk index's tiny flushes, 0.4% of the log's bytes), and its runs took 1.3 to 1.7 times the
@@ -492,7 +492,7 @@ durable, and leaves memory too unless a view holds it, so a merge's memory peak 
 the piece the bound falls in stays whole. Each merge worker writes its output into a lane of its
 own, so a merge's steps free whole segments
 ([post 05](05-the-cleaner-and-free-space.md#three-streams-keep-data-that-dies-together)). The
-[LSM space spike](../docs/design.md#appendix-lsm-space-spike) measured space held beyond what the
+[LSM space spike](../docs/design/spikes.md#appendix-lsm-space-spike) measured space held beyond what the
 manifests name: installed whole, a merge of everything held up to the whole index, 258 segments on
 a 256 GiB disk; in steps, 2 segments. This is ScyllaDB's incremental compaction.
 
@@ -526,7 +526,7 @@ extents leaves 1,023 removals for every floor to step over:
             floor(block 500): about two searches -> 0.4 to 1.8 µs
 ```
 
-The [LSM runs spike](../docs/design.md#appendix-lsm-runs-spike) measured both rows. With point
+The [LSM runs spike](../docs/design/spikes.md#appendix-lsm-runs-spike) measured both rows. With point
 removals the cost lasted long after the rewrite, because size tiering never merged the removals
 into the old extents' run.
 
@@ -538,7 +538,7 @@ run's own entries win over them. A flush or merge drops a fragment unless an old
 it hides, checking each older run with a cursor that only moves forward, since removals arrive in
 key order. Range removals also delete a punched chunk's extents, a released snapshot version, a dropped
 volume's keys and a queue's consumed head
-([LSM deletions study](../docs/design.md#appendix-lsm-deletions-study)).
+([LSM deletions study](../docs/design/spikes.md#appendix-lsm-deletions-study)).
 
 ### Value separation: why the tree holds no big values
 
@@ -552,7 +552,7 @@ volume's keys and a queue's consumed head
 The disk log *is* value separation, as the WiscKey research paper introduced it and RocksDB's
 BlobDB, TiKV's Titan and Pebble ship it: the index holds locations, the data stays in a log, and a
 cleaner copies live data and updates the index
-([value separation spike](../docs/design.md#appendix-value-separation-spike)). Tree values are
+([value separation spike](../docs/design/spikes.md#appendix-value-separation-spike)). Tree values are
 capped at about a kilobyte and MetaStore values are small, so the tree has no blob layer of its
 own.
 
@@ -605,23 +605,23 @@ engines spike ran on a consumer NVMe drive, the MetaStore memory spike on an App
 rest on a shared 4-vCPU cloud VM, where counts (runs, bytes) are more robust than times. Each
 appendix links its spike directory under [`spikes/`](../spikes/).
 
-- [KV engines](../docs/design.md#appendix-kv-engines-spike): as a Raft log, only a plain log of
+- [KV engines](../docs/design/spikes.md#appendix-kv-engines-spike): as a Raft log, only a plain log of
   prewritten segments reached the drive's flush floor.
-- [Go memtable](../docs/design.md#appendix-go-memtable-spike): pauses stayed under 1 ms in every
+- [Go memtable](../docs/design/spikes.md#appendix-go-memtable-spike): pauses stayed under 1 ms in every
   layout; the pointer layout's cost is CPU, not pauses.
-- [MetaStore memory](../docs/design.md#appendix-metastore-memory-spike): prefix-compressed runs are
+- [MetaStore memory](../docs/design/spikes.md#appendix-metastore-memory-spike): prefix-compressed runs are
   1.7× smaller than the memtable on the same allocator.
-- [LSM compaction](../docs/design.md#appendix-lsm-compaction-study): a size model and the real
+- [LSM compaction](../docs/design/spikes.md#appendix-lsm-compaction-study): a size model and the real
   `internal/lsm` gave identical run counts and bytes, so the model's policy results transfer.
-- [LSM read path](../docs/design.md#appendix-lsm-read-path-spike),
-  [LSM deletions](../docs/design.md#appendix-lsm-deletions-study),
-  [LSM durability](../docs/design.md#appendix-lsm-study-durability-spike),
-  [value separation](../docs/design.md#appendix-value-separation-spike),
-  [LSM space](../docs/design.md#appendix-lsm-space-spike): the filter, removal, cleaner and
+- [LSM read path](../docs/design/spikes.md#appendix-lsm-read-path-spike),
+  [LSM deletions](../docs/design/spikes.md#appendix-lsm-deletions-study),
+  [LSM durability](../docs/design/spikes.md#appendix-lsm-study-durability-spike),
+  [value separation](../docs/design/spikes.md#appendix-value-separation-spike),
+  [LSM space](../docs/design/spikes.md#appendix-lsm-space-spike): the filter, removal, cleaner and
   merge-step figures above. The durability study also found that RocksDB counts entries on every
   flush and compaction, and both engines verify block checksums on compaction reads; the run checks
   copy that.
-- [Metamorphic testing](../docs/design.md#appendix-metamorphic-testing-spike): running the same
+- [Metamorphic testing](../docs/design/spikes.md#appendix-metamorphic-testing-spike): running the same
   operations under settings that must not change any read, and comparing the results, found every
   bug planted in the spike, some only under the most extreme settings, which is why the tree is
   tested that way ([post 12](12-testing-for-trust.md)).
@@ -644,7 +644,7 @@ appendix links its spike directory under [`spikes/`](../spikes/).
 
 ## Open directions
 
-From the design's [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions) and
+From the design's [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions) and
 [tech-debts.md](../docs/tech-debts.md):
 
 - **Block-volume reads.** Would a finer prefix filter (a chunk plus a range of its blocks), or
@@ -660,9 +660,9 @@ From the design's [Roadmap and open questions](../docs/design.md#roadmap-and-ope
 
 ## Further reading
 
-- Design: [On-disk format](../docs/design.md#on-disk-format) (the "log is the source of truth"
-  and "The LSM tree" bullets), [Runtime in Go](../docs/design.md#runtime-in-go),
-  [Alternatives considered](../docs/design.md#alternatives-considered).
+- Design: [On-disk format](../docs/design/on-disk-format.md#on-disk-format) (the "log is the source of truth"
+  and "The LSM tree" bullets), [Runtime in Go](../docs/design/modularity.md#runtime-in-go),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered).
 - Code: [`internal/lsm/`](../internal/lsm/) ([`memtable.go`](../internal/lsm/memtable.go),
   [`page.go`](../internal/lsm/page.go), [`run.go`](../internal/lsm/run.go),
   [`block.go`](../internal/lsm/block.go), [`compact.go`](../internal/lsm/compact.go),

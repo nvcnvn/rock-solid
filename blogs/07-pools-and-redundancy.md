@@ -594,7 +594,7 @@ that PG serves nothing until then (a `rep2` PG falls there on any reboot outside
 node in `maintenance` keeps its place while its mark lasts, and catches up when it returns. An
 operator can also start a down node's replacement at once, or hold it past the usual wait for a
 node known to be coming back (`rock-solid node refill` and `hold`). The
-design's [Failure detection](../docs/design.md#epoch-changes-and-failure-detection) section has the
+design's [Failure detection](../docs/design/epochs.md#epoch-changes-and-failure-detection) section has the
 timings.
 
 **A replacement joins before anything leaves.** An empty replacement counts toward `min_live`
@@ -681,20 +681,20 @@ experience:
   from scratch (encode, lose shards, decode), then benchmark it against `klauspost/reedsolomon` and
   ISA-L.
 
-The design's [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions) tracks
+The design's [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions) tracks
 both questions.
 
 ## Further reading
 
-- Design: [Pools and redundancy](../docs/design.md#pools-and-redundancy), [When chunks are
-  encoded](../docs/design.md#when-chunks-are-encoded), [One-copy pools and
-  locality](../docs/design.md#one-copy-pools-and-locality), [Moving a volume to another
-  pool](../docs/design.md#moving-a-volume-to-another-pool), [Volume size and
-  capacity](../docs/design.md#volume-size-and-capacity), [Data layer:
-  ChunkStore](../docs/design.md#data-layer-chunkstore) (placement groups and the placement table),
-  [Epoch changes and failure detection](../docs/design.md#epoch-changes-and-failure-detection),
-  [Snapshots and clones](../docs/design.md#snapshots-and-clones), [Alternatives
-  considered](../docs/design.md#alternatives-considered).
+- Design: [Pools and redundancy](../docs/design/pools.md#pools-and-redundancy), [When chunks are
+  encoded](../docs/design/pools.md#when-chunks-are-encoded), [One-copy pools and
+  locality](../docs/design/pools.md#one-copy-pools-and-locality), [Moving a volume to another
+  pool](../docs/design/pools.md#moving-a-volume-to-another-pool), [Volume size and
+  capacity](../docs/design/capacity.md#volume-size-and-capacity), [Data layer:
+  ChunkStore](../docs/design/chunkstore.md#data-layer-chunkstore) (placement groups and the placement table),
+  [Epoch changes and failure detection](../docs/design/epochs.md#epoch-changes-and-failure-detection),
+  [Snapshots and clones](../docs/design/block-and-snapshots.md#snapshots-and-clones), [Alternatives
+  considered](../docs/design/alternatives.md#alternatives-considered).
 - Glossary: [Redundancy and placement](../docs/glossary.md#redundancy-and-placement),
   [Words with more than one meaning](../docs/glossary.md#words-with-more-than-one-meaning)
   ("shard", "recovery", "seal, freeze").

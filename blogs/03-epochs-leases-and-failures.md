@@ -177,7 +177,7 @@ that:
 Comparing a PG's member lists in two tables would not be enough: a member removed and added back
 leaves the lists equal, though it missed the writes in between, whereas its interval number has
 gone up twice. Ceph checks the same way, with its own intervals. In the
-[PG epochs spike](../docs/design.md#appendix-pg-epochs-spike)'s homelab year on 10 nodes, a table
+[PG epochs spike](../docs/design/spikes.md#appendix-pg-epochs-spike)'s homelab year on 10 nodes, a table
 change touched a fifth of the PGs on average, and only a few percent when moves were staged one per
 table, so many times fewer writes had to retry than if every older table epoch were refused. On a
 3-node cluster every PG has a member on every node, so a node reboot still changes every PG.
@@ -377,7 +377,7 @@ A primary turns a write that covers part of a 4 KiB block into a whole block by 
 bytes onto the newest version it has handed out ([post 02](02-chunks-and-placement.md)). Version
 41.9 of a block may therefore hold 41.8's bytes. If peering could drop 41.8 and keep 41.9, the kept
 block would bring back bytes of a write that was never acknowledged; the
-[sub-block writes spike](../docs/design.md#appendix-sub-block-writes-spike)'s model, letting
+[sub-block writes spike](../docs/design/spikes.md#appendix-sub-block-writes-spike)'s model, letting
 peering drop any subset of pending versions, lost acknowledged bytes in exactly this way.
 
 Peering never does, for three reasons that chain together. A primary sends a chunk's writes to each
@@ -400,7 +400,7 @@ B's log covers the same blocks. A version check during replay would not help: 41
 41.7 blocks it replaced. So recovery copies the kept blocks as a new record that covers the dropped
 write's blocks and sets the chunk back to its kept version, then clears the member's missing-list
 entry. This is Ceph's approach to divergent objects, and the
-[chunk epochs spike](../docs/design.md#appendix-chunk-epochs-spike) showed both halves: without the
+[chunk epochs spike](../docs/design/spikes.md#appendix-chunk-epochs-spike) showed both halves: without the
 copy, replay brings the dropped write back; with it, replay converges.
 
 Recovery is a write the primary orders like any other, sent only to the members that list the
@@ -455,16 +455,16 @@ interval whose peering skips the one given up, and what happens next depends on 
 ## Evidence
 
 - **Recovery must be a later record.** The
-  [chunk epochs spike](../docs/design.md#appendix-chunk-epochs-spike)
+  [chunk epochs spike](../docs/design/spikes.md#appendix-chunk-epochs-spike)
   ([spikes/chunk-epochs](../spikes/chunk-epochs/)) ran the real chunk index: a write peering dropped
   came back on replay from a checkpoint taken while it was pending, and a recovery copy logged after
   it made replay converge.
 - **Peering must drop a suffix, and merges must wait.** The
-  [sub-block writes spike](../docs/design.md#appendix-sub-block-writes-spike)
+  [sub-block writes spike](../docs/design/spikes.md#appendix-sub-block-writes-spike)
   ([spikes/sub-block-writes](../spikes/sub-block-writes/)) found that letting peering drop any
   subset of pending versions, or letting a new primary merge before it holds the kept version, loses
   acknowledged bytes.
-- **Per-PG intervals.** The [PG epochs spike](../docs/design.md#appendix-pg-epochs-spike)
+- **Per-PG intervals.** The [PG epochs spike](../docs/design/spikes.md#appendix-pg-epochs-spike)
   ([spikes/pg-epochs](../spikes/pg-epochs/)) is why requests are checked per PG and why a version
   counts the PG's intervals; the [PG epochs study](../studies/pg-epochs/README.md) reads how Ceph
   and Vitastor do the same jobs.
@@ -509,11 +509,11 @@ interval whose peering skips the one given up, and what happens next depends on 
 
 ## Further reading
 
-- Design: [Epoch changes and failure detection](../docs/design.md#epoch-changes-and-failure-detection),
-  [Data layer: ChunkStore](../docs/design.md#data-layer-chunkstore),
-  [Testing strategy](../docs/design.md#testing-strategy),
-  [Alternatives considered](../docs/design.md#alternatives-considered),
-  [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions).
+- Design: [Epoch changes and failure detection](../docs/design/epochs.md#epoch-changes-and-failure-detection),
+  [Data layer: ChunkStore](../docs/design/chunkstore.md#data-layer-chunkstore),
+  [Testing strategy](../docs/design/testing.md#testing-strategy),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered),
+  [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions).
 - The model: [models/epoch](../models/epoch/).
 - Spikes: [chunk epochs](../spikes/chunk-epochs/), [PG epochs](../spikes/pg-epochs/),
   [sub-block writes](../spikes/sub-block-writes/).

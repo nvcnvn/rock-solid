@@ -1,8 +1,8 @@
 # Embedded KV engines spike (redb, fjall, plain log file)
 
-> **Superseded in part.** Conclusions 3 and 4 chose redb for shard state and fjall for the chunk index, and conclusions 1 and 2 a separate Raft log per core. [the one-log-per-disk design](../../docs/design.md#on-disk-format) instead keeps all three in one log per disk, with no embedded engine. The measurements stand.
+> **Superseded in part.** Conclusions 3 and 4 chose redb for shard state and fjall for the chunk index, and conclusions 1 and 2 a separate Raft log per core. [the one-log-per-disk design](../../docs/design/on-disk-format.md#on-disk-format) instead keeps all three in one log per disk, with no embedded engine. The measurements stand.
 
-**Question.** Which embedded key-value engine, `redb` (copy-on-write B-tree) or `fjall` (LSM tree), should hold (a) the Raft logs, (b) MetaStore shard state and (c) the per-disk ChunkStore [chunk index](../../docs/design.md#on-disk-format)? Or should some of these use something else, such as a plain append-only file for the Raft logs? This answers the "`redb` versus `fjall`" half of the Raft and storage-engine open question in [design.md](../../docs/design.md#roadmap-and-open-questions).
+**Question.** Which embedded key-value engine, `redb` (copy-on-write B-tree) or `fjall` (LSM tree), should hold (a) the Raft logs, (b) MetaStore shard state and (c) the per-disk ChunkStore [chunk index](../../docs/design/on-disk-format.md#on-disk-format)? Or should some of these use something else, such as a plain append-only file for the Raft logs? This answers the "`redb` versus `fjall`" half of the Raft and storage-engine open question in [design.md](../../docs/design/roadmap.md#roadmap-and-open-questions).
 
 **Setup.** Linux 6.17 laptop: Intel Core Ultra 5 235U (14 cores), 15 GB RAM. One consumer NVMe, UMIS RPEYJ512MML1QWQ, which is also the root disk: ext4, volatile write cache. The engines are `redb` 4.4.0 (2026-10-13) and `fjall` 3.1.12 (2026-10-03) with `lsm-tree` 3.1.10, the latest stable releases on crates.io, pinned with `=`. Rust 1.99.1. The harness is one Rust binary ([src/main.rs](src/main.rs)) in a standalone cargo workspace, and every test runs in its own process.
 
@@ -57,7 +57,7 @@ Raw output (each file starts with kernel, versions, date and loadavg):
 
 ## K1: Raft log
 
-Each commit appends a batch of entries and makes it durable, as in the [group commit loop](../../docs/design.md#metadata-layer-metastore). There are four stores:
+Each commit appends a batch of entries and makes it durable, as in the [group commit loop](../../docs/design/metastore.md#metadata-layer-metastore). There are four stores:
 
 - **file-prealloc**: a segment file pre-zeroed ahead of time, overwritten in place, then `fdatasync`. This is the floor.
 - **file-append**: a growing file, then `fdatasync`.

@@ -90,7 +90,7 @@ a power cut loses everything that has not reached the right-hand column
 rock-solid uses `O_DIRECT`, so only the drive's cache is left to deal with, and only after a flush
 returns may a storage system tell a client "your write is safe".
 
-**How it works: what a flush costs.** The [NVMe flush spike](../docs/design.md#appendix-nvme-flush-spike)
+**How it works: what a flush costs.** The [NVMe flush spike](../docs/design/spikes.md#appendix-nvme-flush-spike)
 ([spikes/nvme-flush](../spikes/nvme-flush/)) measured a common DRAM-less consumer drive: a 4 KiB
 `O_DIRECT` write plus `fdatasync` took 0.95 ms at the median, 98% of it inside the drive, and about
 2 ms after the drive had idled. So a homelab drive floors at about 1 ms per durable write, and no
@@ -121,7 +121,7 @@ The spikes measured how badly the top half goes:
 
 - **Separate commits do not merge.** 100 shards committing one small entry each took over 100 ms as
   separate commits, and 1.2 ms as one combined commit in a shared file
-  ([KV engines spike](../docs/design.md#appendix-kv-engines-spike)).
+  ([KV engines spike](../docs/design/spikes.md#appendix-kv-engines-spike)).
 - **Neither does the kernel.** Threads on different CPUs each get their own flush; the drive overlaps
   two flush streams at unchanged latency, and four or more add latency.
 - **Filesystems add flushes.** Writing into allocated but never-written file space makes `fdatasync`
@@ -150,7 +150,7 @@ as `fjall` or Pebble) for indexes, shard state and Raft logs. It saves writing a
 opens and flushes its own files, so it cannot run on a drive that SPDK (the opt-in kernel-bypass
 driver) owns, the simulator cannot crash it, and its flushes add to the chunk log's. As a Raft log,
 `redb` wrote up to a hundred times the payload, and `fjall` stalled for about 100 ms during memtable
-flushes ([KV engines spike](../docs/design.md#appendix-kv-engines-spike)).
+flushes ([KV engines spike](../docs/design/spikes.md#appendix-kv-engines-spike)).
 
 **A log per core.** ScyllaDB keeps a commit log per CPU core and avoids the flush cost by
 acknowledging writes before a periodic sync. Flushing before every acknowledgment instead would mean
@@ -276,7 +276,7 @@ whole old one, or an error, never a mixture.
 > make every other part of the log more complicated.
 
 **How it works.** A write entry names whole blocks and each data block has its own checksum, so the
-record format never sees a partial block. The [sub-block writes spike](../docs/design.md#appendix-sub-block-writes-spike)
+record format never sees a partial block. The [sub-block writes spike](../docs/design/spikes.md#appendix-sub-block-writes-spike)
 priced this layout: a 1.5 KiB file in `rep3` stores about 8 times its size, as much in an
 erasure-coded pool (small files stay as copies there), and a 100-byte append plus `fsync`, alone on
 the disk, writes a header block and a data block per copy, about 80 times its size. Local
@@ -364,7 +364,7 @@ sequenceDiagram
 The size cap is about a megabyte. On the measured drive a commit costs the same from 4 KiB to
 64 KiB, and more than twice that at 1 MiB, so past that latency grows faster than throughput; the
 cap also bounds how long a large chunk write delays a metadata commit. It is the only bound on a round: in the
-[raft rounds spike](../docs/design.md#appendix-raft-rounds-spike), rounds under open load stayed
+[raft rounds spike](../docs/design/spikes.md#appendix-raft-rounds-spike), rounds under open load stayed
 well below the cap, a smaller cap cost a third of the throughput, and a time bound changed nothing.
 
 ### Durability is a prefix
@@ -378,10 +378,10 @@ one round is in flight at a time, and a round's flush is submitted only once its
 earlier round's write have completed. So when a record is durable, every record before it is too,
 and at a crash only the newest record can be torn or missing. Pebble and RocksDB make the same
 choice: one sync in flight per log, with throughput coming from the group collected while it runs
-([durability study](../docs/design.md#appendix-lsm-study-durability-spike)).
+([durability study](../docs/design/spikes.md#appendix-lsm-study-durability-spike)).
 
 A second round in flight would not pay on a consumer drive anyway. A flush drains the drive's whole
-write cache, so in the [stream overlap spike](../docs/design.md#appendix-stream-overlap-spike) a hot
+write cache, so in the [stream overlap spike](../docs/design/spikes.md#appendix-stream-overlap-spike) a hot
 4K commit next to a stream of 1 MiB cold records took about 2.3 ms with two rounds in flight: no
 better than putting both records in one round under one flush, and far from the 0.95 ms it takes
 alone.
@@ -397,7 +397,7 @@ serves its chunk writes. A shard replica may run on any loop. Once per pass, a l
 disk's owner one *inbox* message (a queue between loops) holding the records of its shards that
 changed, and the owner hands back one message per round naming what became durable: two wakeups per
 loop per round, not per operation, and a pass costs the same with a thousand idle shards as with
-ten. In the [log per core spike](../docs/design.md#appendix-log-per-core-spike), one owner fed by 8
+ten. In the [log per core spike](../docs/design/spikes.md#appendix-log-per-core-spike), one owner fed by 8
 loops wrote 39 items per flush where a log per loop wrote 8, at the same CPU per item. TiKV works
 the same way (its raftstore threads hand every region's writes to one store writer), and CockroachDB
 runs every range of a store through one Pebble write-ahead log.
@@ -516,7 +516,7 @@ segment usage table (which segments are in use; [post 05](05-the-cleaner-and-fre
   since the last snapshot would outgrow the smaller of that snapshot and the next. Recovery then
   reads at most twice a snapshot. Writing the whole usage table every time would cost a share of the
   log that grows with the disk, several percent on a 16 TiB disk
-  ([durability study](../docs/design.md#appendix-lsm-study-durability-spike)).
+  ([durability study](../docs/design/spikes.md#appendix-lsm-study-durability-spike)).
 - **Freed and reused segments.** Every manifest also records the open sequence the next segment
   will take, which tells a segment opened since the manifest from one freed before it, so a freed
   segment can be reused at once ([post 05](05-the-cleaner-and-free-space.md#the-segment-usage-table)).
@@ -611,7 +611,7 @@ while the node's other disks serve.
 
 **How it works.** The copy's position comes from the geometry, which comes from the disk's size, so a
 disk keeps the size it was formatted with. What block 0 holds decides what recovery does
-([superblock repair](../docs/design.md#superblock-repair)):
+([superblock repair](../docs/design/log-cleaning.md#superblock-repair)):
 
 | Block 0 | Recovery |
 | --- | --- |
@@ -643,13 +643,13 @@ Each choice above names the measurement behind it. In one place:
 
 | Claim | Source |
 | --- | --- |
-| A consumer drive floors at about 1 ms per durable write; write + flush beats FUA and `fsync`; a second flush per record nearly doubles the cost | [NVMe flush spike](../docs/design.md#appendix-nvme-flush-spike) |
-| One combined commit for 100 shards beats 100 separate ones by two orders of magnitude; embedded engines are poor Raft logs | [KV engines spike](../docs/design.md#appendix-kv-engines-spike) |
-| A size cap, not a time bound, on rounds | [raft rounds spike](../docs/design.md#appendix-raft-rounds-spike) |
-| One owner loop per disk fills rounds several times fuller than a log per loop | [log per core spike](../docs/design.md#appendix-log-per-core-spike) |
-| One round in flight, the durable LSN, manifest edits | [durability study](../docs/design.md#appendix-lsm-study-durability-spike), [stream overlap spike](../docs/design.md#appendix-stream-overlap-spike) |
-| Streams, lanes and chunk slots | [cleaner streams spike](../docs/design.md#appendix-cleaner-streams-spike), [log segments study](../studies/log-segments/) |
-| Whole blocks for small writes | [sub-block writes spike](../docs/design.md#appendix-sub-block-writes-spike), [study](../studies/sub-block-writes/README.md) |
+| A consumer drive floors at about 1 ms per durable write; write + flush beats FUA and `fsync`; a second flush per record nearly doubles the cost | [NVMe flush spike](../docs/design/spikes.md#appendix-nvme-flush-spike) |
+| One combined commit for 100 shards beats 100 separate ones by two orders of magnitude; embedded engines are poor Raft logs | [KV engines spike](../docs/design/spikes.md#appendix-kv-engines-spike) |
+| A size cap, not a time bound, on rounds | [raft rounds spike](../docs/design/spikes.md#appendix-raft-rounds-spike) |
+| One owner loop per disk fills rounds several times fuller than a log per loop | [log per core spike](../docs/design/spikes.md#appendix-log-per-core-spike) |
+| One round in flight, the durable LSN, manifest edits | [durability study](../docs/design/spikes.md#appendix-lsm-study-durability-spike), [stream overlap spike](../docs/design/spikes.md#appendix-stream-overlap-spike) |
+| Streams, lanes and chunk slots | [cleaner streams spike](../docs/design/spikes.md#appendix-cleaner-streams-spike), [log segments study](../studies/log-segments/) |
+| Whole blocks for small writes | [sub-block writes spike](../docs/design/spikes.md#appendix-sub-block-writes-spike), [study](../studies/sub-block-writes/README.md) |
 
 The disk log is tested against a simulated disk that tears writes over every combination of landed
 blocks, loses unflushed data, damages records in the middle and flips bits anywhere
@@ -676,7 +676,7 @@ blocks, loses unflushed data, damages records in the middle and flips bits anywh
 
 ## Open directions
 
-From the design's [roadmap and open questions](../docs/design.md#roadmap-and-open-questions):
+From the design's [roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions):
 
 - **Other drives.** Flush latency has been measured on one DRAM-less consumer NVMe drive only. DRAM,
   QLC, SATA and PLP drives are open, and on PLP drives FUA may win. Does a consumer drive without
@@ -700,9 +700,9 @@ From the design's [roadmap and open questions](../docs/design.md#roadmap-and-ope
 
 ## Further reading
 
-- Design: [On-disk format](../docs/design.md#on-disk-format),
-  [Superblock repair](../docs/design.md#superblock-repair),
-  [Alternatives considered](../docs/design.md#alternatives-considered) (the rows "On-disk format",
+- Design: [On-disk format](../docs/design/on-disk-format.md#on-disk-format),
+  [Superblock repair](../docs/design/log-cleaning.md#superblock-repair),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered) (the rows "On-disk format",
   "Log streams", "Whole-chunk layout", "Disk logs and event loops", "Manifest", "Tail rule", "Rounds
   in flight" and "Small files and fsync'd appends").
 - Glossary: [drives and durability](../docs/glossary.md#drives-and-durability),

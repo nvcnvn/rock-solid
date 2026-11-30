@@ -114,7 +114,7 @@ is correct only if the application tolerates a second of staleness, and a paused
 past any timeout. One server in front of the files is NFS again, with its bottleneck.
 
 The design's principle instead: *a file is cached on a node only while no other node writes it,
-and correctness never depends on timeouts alone* ([Strategy](../docs/design.md#strategy)).
+and correctness never depends on timeouts alone* ([Strategy](../docs/design/overview.md#strategy)).
 
 ## The options
 
@@ -136,7 +136,7 @@ access it and one writes. NFS-Ganesha is a user-space NFS server.
 | Weka | Backend directly, own kernel module | Per-file switch to uncached when write-shared | Weka cluster | Commercial, built for GPU clusters |
 | rock-solid | Storage nodes directly, through FUSE in the daemon | Close-to-open (Tier 1), then the Weka-style switch (Tier 2) | One daemon per node plus a CSI driver | Metadata round trips; a round trip per I/O while write-shared |
 
-The [alternatives table](../docs/design.md#alternatives-considered) gives the reasons: a kernel
+The [alternatives table](../docs/design/alternatives.md#alternatives-considered) gives the reasons: a kernel
 module is unsafe to iterate on and takes the kernel down when it crashes, and the Weka-style
 switch "gets most of the benefit of capabilities with three states and one message type."
 
@@ -172,7 +172,7 @@ inode's MetaStore shard. Load spreads with the data, and no single pod's failure
 
 A chunk ID is computed, not looked up, so a data request needs no metadata query first
 ([02-chunks-and-placement.md](02-chunks-and-placement.md)). Simplified from the
-[design](../docs/design.md#client-design), the paths are:
+[design](../docs/design/file-frontend.md#client-design), the paths are:
 
 ```text
 Write path
@@ -230,7 +230,7 @@ backwards ([clock skew study](../studies/clock-skew/README.md)). An explicit `to
 #### How it works
 
 The three rules, each from the [FUSE coherence
-spike](../docs/design.md#appendix-fuse-coherence-spike):
+spike](../docs/design/spikes.md#appendix-fuse-coherence-spike):
 
 1. **The kernel page cache is used for reads only.** FUSE has a `writeback_cache` option that
    lets the kernel buffer writes in the page cache. rock-solid never enables it. It is a
@@ -796,7 +796,7 @@ Four spikes decided the shape of this frontend:
 
 ## Open directions
 
-From the [roadmap and open questions](../docs/design.md#roadmap-and-open-questions):
+From the [roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions):
 
 - **Tier 3.** Byte-range locks and directory caching with pushed invalidations.
 - **FUSE over io_uring,** once the kernel requeues the requests a crash strands, and how one
@@ -818,9 +818,9 @@ From the [roadmap and open questions](../docs/design.md#roadmap-and-open-questio
 
 ## Further reading
 
-- Design: [File frontend: RWX filesystem](../docs/design.md#file-frontend-rwx-filesystem) and
-  its subsections, [Inode owner](../docs/design.md#metadata-layer-metastore),
-  [Testing strategy](../docs/design.md#testing-strategy) (simulated FUSE clients and coherence
+- Design: [File frontend: RWX filesystem](../docs/design/file-frontend.md#file-frontend-rwx-filesystem) and
+  its subsections, [Inode owner](../docs/design/metastore-keys.md#metastore-keys-and-transactions),
+  [Testing strategy](../docs/design/testing.md#testing-strategy) (simulated FUSE clients and coherence
   faults).
 - Spikes: [fuse-coherence](../spikes/fuse-coherence/), [fuse-restart](../spikes/fuse-restart/),
   [fuse-handoff](../spikes/fuse-handoff/), [samba](../spikes/samba/),

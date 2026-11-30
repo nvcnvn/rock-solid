@@ -5,7 +5,7 @@
 **Setup.** A source study plus one measurement.
 
 - Sources (read, not built): Pebble master at [a7b8321871e3](https://github.com/cockroachdb/pebble/tree/a7b8321871e3) (2026-10-14), checked against v2.1.7 where it matters; RocksDB [v11.8.1](https://github.com/facebook/rocksdb/tree/v11.8.1). `./fetch.sh` makes the same shallow clones under `work/src`. Citations are `file:line` at those refs.
-- Ours: [design.md "On-disk format"](../../docs/design.md#on-disk-format) and `internal/disklog` (`groupcommit.go`, `manifest.go`, `recovery.go`, `record.go`).
+- Ours: [design.md "On-disk format"](../../docs/design/on-disk-format.md#on-disk-format) and `internal/disklog` (`groupcommit.go`, `manifest.go`, `recovery.go`, `record.go`).
 - Measurement: [manifestsim](manifestsim/main.go) models a disk at segment granularity (live blocks per segment and temperature class; an overwrite kills a block chosen uniformly among live blocks with a Fenwick tree; a greedy cleaner interleaved with user writes keeps 8 segments free) and checkpoints every 64 MiB of log writes, user and cleaner. Per checkpoint it counts the usage rows that exist (the full table every manifest carries today) and the rows that changed since the last checkpoint (what an edit would carry), and replays two snapshot rules over that sequence: Pebble's `RotationHelper` and RocksDB's `max_manifest_space_amp_pct` at its default 500. It ignores record headers and the runs part of the manifest (tens of KiB). Counts, not wall time, so the shared VM does not matter.
 
 ```

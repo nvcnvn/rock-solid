@@ -1,6 +1,6 @@
 # FUSE daemon restart spike
 
-**Question.** Can the FUSE daemon restart or upgrade without breaking mounts by handing its `/dev/fuse` file descriptors to the new process, or do we need one mount process per volume (as JuiceFS does with mount pods)? This answers the open question in [docs/design.md](../../docs/design.md) under "Daemon restart and upgrade": what happens to requests the old daemon read but never answered, whether `FUSE_NOTIFY_RESEND` requeues them, and where the descriptors live while no daemon runs.
+**Question.** Can the FUSE daemon restart or upgrade without breaking mounts by handing its `/dev/fuse` file descriptors to the new process, or do we need one mount process per volume (as JuiceFS does with mount pods)? This answers the open question in [docs/design.md](../../docs/design/README.md) under "Daemon restart and upgrade": what happens to requests the old daemon read but never answered, whether `FUSE_NOTIFY_RESEND` requeues them, and where the descriptors live while no daemon runs.
 
 ## Setup
 

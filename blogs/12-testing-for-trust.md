@@ -118,7 +118,7 @@ Pebble is CockroachDB's Go storage engine.
 
 The design rejects Antithesis because it needs a detailed disk and page-cache fault model and
 thousands of seeds per commit on our own machines, and Jepsen alone because it cannot reproduce
-failures ([Alternatives considered](../docs/design.md#alternatives-considered)). From the others it
+failures ([Alternatives considered](../docs/design/alternatives.md#alternatives-considered)). From the others it
 borrows: RocksDB's expected state becomes the crash oracle, Pebble's metamorphic test and error
 injection become the index tests and injected disk errors, etcd-raft's data-driven files hold
 regression cases, and model checking sits beside the simulator, joined to it by a conformance check,
@@ -132,7 +132,7 @@ rather than replacing it.
 > hardware then confirms what neither can model: kernels, firmware that lies about flushes, real
 > power cuts.
 
-The [Testing strategy](../docs/design.md#testing-strategy) stacks seven layers:
+The [Testing strategy](../docs/design/testing.md#testing-strategy) stacks seven layers:
 
 | Layer | What it catches |
 | --- | --- |
@@ -314,7 +314,7 @@ in orders nobody wrote by hand. Cases whose input is data, such as which runs a 
 live in data-driven files, as etcd-raft and Pebble keep theirs, so adding a case is adding a few
 lines of text.
 
-The design's [Testing the design decisions](../docs/design.md#testing-the-design-decisions) table
+The design's [Testing the design decisions](../docs/design/testing-clusters.md#testing-the-design-decisions) table
 assigns each kind of decision the test that holds it: a byte layout to golden files and fuzzing,
 what a state machine emits to trace checks, what must hold across a run to invariants and a TLA+
 model, an internal choice that must not change results to a metamorphic test, a rule about the
@@ -527,7 +527,7 @@ two primaries of one PG both holding a read lease, and each check is tested to s
 simulator runs and to fire on runs of the plants that break its property. Every node keeps its
 recent trace records in a flight recorder, and a support bundle's records rerun the incident's
 crashes, cuts and stalls as faults under the simulator's checks, where a seed that fails becomes a
-regression test like any other ([Operating the cluster](../docs/design.md#operating-the-cluster)).
+regression test like any other ([Operating the cluster](../docs/design/operating.md#operating-the-cluster)).
 
 **Numbers.** A number the design relies on, such as the cost of a checksum per block, becomes a
 benchmark with the spike's figure as its bar, run nightly, and a large regression is a bug. Hot-path
@@ -575,7 +575,7 @@ configurations and, for a change to a protocol's code, its conformance traces.
 
 ## Open directions
 
-From the [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions):
+From the [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions):
 
 - **Metamorphic cost in CI:** how many option sets per seed, and how many of them random (Pebble
   runs as many random sets as standard ones), find the most planted bugs per CI minute?
@@ -585,15 +585,15 @@ From the [Roadmap and open questions](../docs/design.md#roadmap-and-open-questio
 
 ## Further reading
 
-- Design: [Testing strategy](../docs/design.md#testing-strategy), [Testing the design
-  decisions](../docs/design.md#testing-the-design-decisions), [Modularity: sans-IO core, pluggable
-  drivers](../docs/design.md#modularity-sans-io-core-pluggable-drivers), [Alternatives
-  considered](../docs/design.md#alternatives-considered), [Roadmap and open
-  questions](../docs/design.md#roadmap-and-open-questions).
+- Design: [Testing strategy](../docs/design/testing.md#testing-strategy), [Testing the design
+  decisions](../docs/design/testing-clusters.md#testing-the-design-decisions), [Modularity: sans-IO core, pluggable
+  drivers](../docs/design/modularity.md#modularity-sans-io-core-pluggable-drivers), [Alternatives
+  considered](../docs/design/alternatives.md#alternatives-considered), [Roadmap and open
+  questions](../docs/design/roadmap.md#roadmap-and-open-questions).
 - Spikes and studies: [spikes/lsm-study-testing](../spikes/lsm-study-testing/),
   [spikes/lsm-study-durability](../spikes/lsm-study-durability/),
   [studies/protocol-models](../studies/protocol-models/README.md),
   [studies/driver-testing](../studies/driver-testing/README.md).
 - Models: [`models/`](../models/).
-- The [build checklist](../docs/build-checklist.md) and the [glossary's testing
+- The [build checklist](../docs/checklist/README.md) and the [glossary's testing
   terms](../docs/glossary.md#testing).

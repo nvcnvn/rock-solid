@@ -1,6 +1,6 @@
 # Cleaner write-amplification spike
 
-**Question.** What write amplification (WA) does the per-disk log ([On-disk format](../../docs/design.md#on-disk-format)) and its cost-benefit cleaner have for block volumes with random overwrites as a disk fills toward the pool's 90% write limit? What segment size should it use, and does the write limit need a larger reserve?
+**Question.** What write amplification (WA) does the per-disk log ([On-disk format](../../docs/design/on-disk-format.md#on-disk-format)) and its cost-benefit cleaner have for block volumes with random overwrites as a disk fills toward the pool's 90% write limit? What segment size should it use, and does the write limit need a larger reserve?
 
 **Setup.** A trace-free simulation in Rust ([src/main.rs](src/main.rs), no dependencies, its own `[workspace]`), driven by [run.py](run.py). Intel Core Ultra 5 235U, 14 cores, 15 GiB, Linux 6.17, rustc 1.99.1, Python 3.12.3. Other agents were running on the machine; this only affects the C7 micro-benchmark.
 

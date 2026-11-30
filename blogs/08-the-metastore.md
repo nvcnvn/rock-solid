@@ -78,7 +78,7 @@ Metadata is different in three ways:
 
 Writes to file data mostly skip the MetaStore: a daemon raises a file's *allocated end* (how far
 the file may have data) in growing steps, so a file being written touches metadata now and then,
-not on every 4 KiB write ([Freeing space](../docs/design.md#freeing-space)).
+not on every 4 KiB write ([Freeing space](../docs/design/freeing-space.md#freeing-space)).
 
 ### How it works: the interface
 
@@ -114,7 +114,7 @@ entry written after its first attempt applied.
 Inodes, directories, sessions, locks and purge lists are all keys and transactions on this one
 store. Shards and the control plane are always 3-voter Raft groups whatever pool their files use,
 because losing a directory loses every file under it
-([One-copy pools and locality](../docs/design.md#one-copy-pools-and-locality)).
+([One-copy pools and locality](../docs/design/pools.md#one-copy-pools-and-locality)).
 
 ## The problem: two clients, one lock
 
@@ -389,7 +389,7 @@ contiguous key range, and shards split only at slot boundaries.
   slot.
 - IDs are never reused. The root is inode 1; sequence 0 of each slot holds the slot's own keys.
 
-The [design's key table](../docs/design.md#metadata-layer-metastore) lists every kind of key.
+The [design's key table](../docs/design/metastore.md#metadata-layer-metastore) lists every kind of key.
 Attributes, directory entries, extended attributes, locks, slot counters and the orphan and purge
 lists all sit in their inode's or directory's slot, so `readdirplus` is one request to one shard;
 the cluster's own keys (pools, placement, membership, sessions) sit in the control-plane group.
@@ -695,7 +695,7 @@ Most of a shard's index sits in prefix-compressed sorted runs in memory, where a
 attributes plus its directory entry) costs well under its memtable size. From the
 [MetaStore memory spike](../spikes/metastore-memory/)'s file model, the design budgets that 16 GiB
 of MetaStore memory per node holds roughly 40 million distinct files at three replicas
-([On-disk format](../docs/design.md#on-disk-format)). SMB-shared volumes, whose clients store
+([On-disk format](../docs/design/on-disk-format.md#on-disk-format)). SMB-shared volumes, whose clients store
 extended attributes such as `user.DOSATTRIB` on every file, fit fewer. Past that, a block cache
 that reads runs from the log instead of memory takes over.
 
@@ -747,16 +747,16 @@ The decisions above rest on four spikes:
   snapshot covers, and never compact past the durable commit index.
 - **Follower reads with ReadIndex** if leaders get hot; **leaderless consensus** is deferred.
 
-The design's [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions) tracks
+The design's [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions) tracks
 each of these.
 
 ## Further reading
 
-- Design: [Metadata layer: MetaStore](../docs/design.md#metadata-layer-metastore),
-  [Epoch changes and failure detection](../docs/design.md#epoch-changes-and-failure-detection),
-  [On-disk format](../docs/design.md#on-disk-format),
-  [Sessions and fencing](../docs/design.md#sessions-and-fencing),
-  [Alternatives considered](../docs/design.md#alternatives-considered).
+- Design: [Metadata layer: MetaStore](../docs/design/metastore.md#metadata-layer-metastore),
+  [Epoch changes and failure detection](../docs/design/epochs.md#epoch-changes-and-failure-detection),
+  [On-disk format](../docs/design/on-disk-format.md#on-disk-format),
+  [Sessions and fencing](../docs/design/sessions.md#sessions-and-fencing),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered).
 - Spikes and studies: [`spikes/multi-raft/`](../spikes/multi-raft/),
   [`spikes/raft-rounds/`](../spikes/raft-rounds/),
   [`spikes/metastore-memory/`](../spikes/metastore-memory/),

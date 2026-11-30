@@ -50,7 +50,7 @@ spikes/<name>/
 3. **Results tables:** `| Test | Result |`, one row per test ID. Bold the result that changes the design.
 4. **Conclusions:** numbered rules the design must follow, each with the measurement behind it.
 
-Then fold it into [docs/design.md](../../../docs/design.md) with the `design-doc` skill:
+Then fold it into [docs/design.md](../../../docs/design/README.md) with the `design-doc` skill:
 
 - Add or rewrite `## Appendix: <name> spike` with the same Question / Setup / Test table / Conclusions, linking `../spikes/<name>/`.
 - Apply each conclusion where it belongs (architecture, driver contract, testing strategy, roadmap). Tick off or rewrite any open question it answers, and add the new ones it raises.

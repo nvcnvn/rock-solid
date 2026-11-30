@@ -18,7 +18,7 @@ A *TLA+ model* is a short, precise description of a protocol as a state machine:
 
 ## What the design says now
 
-- Testing strategy, layer 2: "Design bugs in epoch changes (per-PG intervals, peering, read leases), sessions and fencing, cache-mode recalls, purges, snapshot cuts, cross-shard commit", checked "as etcd-raft checks its own" ([design.md](../../docs/design.md#testing-strategy)). Unlike layers 1, 3, 4, 5 and 7, layer 2 has no paragraph of its own, so the table row is the only place that says what gets modelled.
+- Testing strategy, layer 2: "Design bugs in epoch changes (per-PG intervals, peering, read leases), sessions and fencing, cache-mode recalls, purges, snapshot cuts, cross-shard commit", checked "as etcd-raft checks its own" ([design.md](../../docs/design/testing.md#testing-strategy)). Unlike layers 1, 3, 4, 5 and 7, layer 2 has no paragraph of its own, so the table row is the only place that says what gets modelled.
 - Testing the design decisions: properties that must hold across a run are held by "simulator invariants checked after every step, plus a TLA+ model for each protocol".
 - Roadmap, phase 2: models of epoch changes, sessions and fencing, cache-mode recalls and purges, "before writing the real protocols". Phase 11 builds the snapshot cut, copy-on-write, restore, flatten and in-place pool moves; no phase names cross-shard transactions, and phase 13 builds range splitting.
 - Build checklist, phase 2: five items (TLA+ and TLC, the four models) plus the model-to-simulator map. The map's note says that layer 2 lists snapshot cuts and cross-shard commit, "but no phase 2 item models them".
@@ -312,7 +312,7 @@ Stop, and record why, if any of these holds (thresholds are judgement, not sourc
 - Passing needs more than half of `Peer`, `Activate` and `Recover` rewritten, or pushes `ci-peering` past its 300 s budget.
 - Passing needs lines filtered or rewritten beyond the listed scope.
 - More than a third of commits to `replica_peer.go` or `epoch.tla` need a trace spec edit.
-- Removing a rule from the code fails no trace, on seeds whose invariants pass, so the check cannot tell conforming code from code that left the spec. Finding no new bug is no reason to stop: the goal is knowing the code follows the spec ([From spec to code](../../docs/design.md#testing-strategy)).
+- Removing a rule from the code fails no trace, on seeds whose invariants pass, so the check cannot tell conforming code from code that left the spec. Finding no new bug is no reason to stop: the goal is knowing the code follows the spec ([From spec to code](../../docs/design/protocol-models.md#protocol-models)).
 
 Going further needs a second spec, since that estimate is what ended MongoDB's work. If it costs about what the first did, stop at one. If it costs nearer CCF's week, add a nightly job. A pass says only that those runs fit the spec, not that the code is correct.
 

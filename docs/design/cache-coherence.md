@@ -1,0 +1,87 @@
+# Cache coherence tiers
+
+Coherence ships in tiers. Each tier is correct for the workloads in its row, and each one is a usable release.
+
+| Tier | What | Correct for | Effort |
+| --- | --- | --- | --- |
+| 0 | RWX block: multi-attach, no daemon-side cache, fencing | KubeVirt live migration, cluster-aware apps | Small |
+| 1 | Close-to-open consistency, short attribute and directory-entry timeouts, flock, unlink and rename of open files, fencing | One writer per file at a time: media, configs, uploads, datasets, CI caches | Medium |
+| 2 | Per-file cache mode switch: cache while one node holds the file or all are readers; uncached once two or more nodes share it and one has written | Concurrent writers on a file, automatically, with no tuning | Medium |
+| 3 | Byte-range locks, directory caching with pushed invalidations | SQLite-style apps that lock byte ranges; large directory trees | Large |
+
+Tier 1 already beats Longhorn RWX: there is no NFS pod per volume, so no single-server bottleneck or single point of failure.
+
+**Tier 1: close-to-open**
+
+- **On `open`:** the kernel takes a file's size only from `LOOKUP` and `GETATTR` replies and keeps it for the attribute timeout, and while a write on the node runs past the size it holds it discards every attribute reply (`FUSE_I_SIZE_UNSTABLE`, `fs/fuse/inode.c`, Linux 6.18.44, the spikes' kernel). So the daemon keeps three rules, which the [simulated FUSE clients](testing.md#testing-strategy) (`internal/sim`, `sim.Mount`) check against a model of that kernel:
+  - **A regular file's directory entry has a timeout of 0,** so every open by path sends `LOOKUP`, which the daemon answers with the file's current attributes from the inode's owner; with `auto_inval_data` a changed `mtime` or size drops the node's old pages. An open is returned with `keep_cache` only when the attributes equal those of the node's previous open of the file, never at a first open. The strongest reason for the timeout of 0 is rename-over, an editor's atomic save: with the entry cached, an open on another node resolves the name to the old, unlinked inode and reads the old file until the entry expires. It also brings the size, which an open with a cached entry would miss.
+  - **The daemon never writes an attribute reply whose attributes it fetched before it read another request for the same inode;** it fetches them again, as often as that takes. The kernel drops a reply to a request sent before the inode's attributes last changed (`attr_version`), so a stale reply landing after a later open's `LOOKUP` was sent would make the kernel keep its old size and drop the fresh one. A `LOOKUP` that has not yet read its entry counts as a request for every inode. The daemon reads the device dry before it takes a meta answer, so a request the kernel queued before the reply counts too. Nor does the daemon keep attributes fetched before it last changed them itself (a commit, a raise of `alloc_end`, a `setattr`, an unlink or rename), since an old leader's lease read could otherwise put back the old size.
+  - **A name that does not exist is answered with `ENOENT`,** which the kernel does not cache, never with an entry of node ID 0, which it keeps as a negative entry and so hides a file another node creates.
+
+  What it costs: every open, every `stat` of a path and each name of an `ls -l` sends a `LOOKUP` and an owner round trip, so `READDIRPLUS` answers names and types with node ID 0, which the kernel takes as a name to look up, and a listing costs one scan of the directory. The node's own close moves `mtime`, so its next open drops its pages too.
+
+  What it leaves open: a stream of requests, each read during the last one's fetch, holds a fetch as long as it lasts, and a stream of `LOOKUP`s anywhere in the mount, such as a `find`, holds every attribute fetch; waiting for such `LOOKUP`s to read their entries instead of fetching again would narrow that to one inode. A `LOOKUP` the kernel sends in the microseconds between that dry read and the reply's write still finds the stale reply landing after it. An open that skips the path walk sends no `LOOKUP`: a reopen through `/proc/self/fd/N` or `/dev/stdin` (FUSE defines no weak revalidation) or `open_by_handle_at` may see the size and pages the node held for up to the attribute timeout. [Tier 2](#cache-coherence-tiers)'s recalls in phase 7 are where this can close ([What is not free](file-frontend-ops.md#what-is-not-free)).
+- **On `close` and `fsync`:** the daemon flushes buffered writes and commits size and mtime. The next open on any node sees them.
+- **Metadata:** attributes, and the entries of names other than regular files, are cached for 1 second by default, never past the [session lease](sessions.md#sessions-and-fencing). A `strict` mount option sets every timeout to 0.
+- **flock and whole-file `fcntl` locks:** MetaStore keys owned by the client's session.
+- **Unlink and rename-over of open files:** removing an inode's last link records it in its slot's orphan list rather than freeing it ([Unlink](freeing-space.md#freeing-space)). The owner moves an orphan to the [purge list](freeing-space.md#freeing-space) once no node has it open, and only after any failover grace period. This replaces NFS's `.nfsXXXX` silly rename. It is in Tier 1 because temp files, log rotation and "write a temp file, then rename it over the original" are common.
+
+**Tier 2: the per-file cache mode switch**
+
+Weka caches file data in the page cache by default. When several servers access a file and at least one writes, it bypasses the page cache and sends all I/O to the backend. We do the same, and the inode's owner tracks the mode:
+
+```go
+// Exclusive: one node; it caches reads and the daemon buffers its writes.
+// ReadShared: several nodes, none has written; everyone caches reads.
+// WriteShared: several nodes, one or more has written; nobody caches.
+type CacheMode struct {
+	Kind    ModeKind
+	Members []ClientID
+}
+```
+
+The mode is computed from the open registry. A node counts as writing after its first write to the file, whatever flags it passed to `open()`. In ReadShared and WriteShared that first write waits for the owner to record it. In Exclusive it goes straight to the buffer; instead, a second node's open of an Exclusive file recalls the holder, whose acknowledgment says whether it has written. One that has written carries out the recall below, and the file becomes WriteShared; one that has not stops buffering, so its first write will register, keeps its cache, and the file becomes ReadShared. The round trip falls on the rare second open rather than on every file's first write, at the cost that a second open of an Exclusive file always waits for the holder. The owner records a writer only while it still has the file open, since an acknowledgment can arrive after its sender closed.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    Exclusive: Exclusive<br/>One node has the file open<br/>Cached reads, buffered writes
+    ReadShared: ReadShared<br/>Several nodes, no writer<br/>Everyone caches reads
+    WriteShared: WriteShared<br/>Several nodes, 1+ has written<br/>Nobody caches
+    Exclusive --> ReadShared: 2nd node opens (recall), holder has not written
+    Exclusive --> WriteShared: 2nd node opens (recall), holder has written
+    ReadShared --> WriteShared: first write (recall)
+    ReadShared --> Exclusive: all but one node close
+    WriteShared --> Exclusive: all but one node close
+```
+
+*Caching turns off only while a file is write-shared, and turns back on when only one node still has it open.*
+
+**Entering WriteShared.** The owner sends a recall to every other member and waits for every acknowledgment, or for that member's session to expire and be fenced; a timeout alone never counts as an answer. The write or open that caused the switch waits too, up to the recalled node's `session_lease`, or `recall_timeout` plus `session_lease` if it renews but does not answer, plus the fence ([Sessions and fencing](sessions.md#sessions-and-fencing)). Each recall carries the owner's term and the owner counts an acknowledgment only in the term it names, so a delayed acknowledgment of a failed owner's recall never stands for a newer one; within a term, one recall pending per file and fenced sessions never returning make the term enough. The cache-mode recall model, `models/recall/recall.tla`, checks these rules. A recall does four things on the receiving node:
+
+1. **Flush:** write the daemon's buffered writes for the file to the ChunkStore.
+2. **Drop cached pages:** `notify_inval_inode` (a few µs).
+3. **Uncache new opens:** from now on, open the file with `direct_io`.
+4. **Revalidate old handles:** a one-time drop is not enough, because an already-open cached handle refills the page cache on its next read (spike test T3). So while the file is WriteShared, the daemon answers every attribute request for it with a new change counter in the mtime field, with an attribute timeout of 0: the larger of the stored `mtime` and the last it reported for the file, plus 1 ns. With `auto_inval_data` on, the kernel then drops the cached pages before each `read()` on an old handle and fetches fresh data (spike T5c, about 15 µs per read locally), with no extra network trip.
+
+```mermaid
+sequenceDiagram
+    participant A as Node A (writer)
+    participant O as Inode owner
+    participant B as Node B (reader, cached)
+    A->>O: first write to file (mode ReadShared)
+    O->>B: recall(inode)
+    B->>B: flush buffer, drop pages, direct_io for new opens, revalidate old handles
+    B-->>O: ack
+    O-->>A: mode = WriteShared
+    A->>A: write goes straight to the chunk primary
+```
+
+**While WriteShared:**
+
+- **Data:** every read and write goes to the chunk primary, which orders them, at one network round trip per I/O. Write-sharing is rare in homelab workloads, so this is acceptable.
+- **File size:** a write that extends the file updates the size in the MetaStore before it is acknowledged, so readers on other nodes can read past the old end of file. Writes inside the file don't touch the MetaStore.
+- **Appends** (`O_APPEND`) from several nodes use a MetaStore compare-and-set on the size.
+- **mmap:** FUSE does not tell the daemon when a file is mapped, and mapped pages are not revalidated on access (spike T5b). So after each write it commits, the writing node tells the other members' daemons, and each calls `notify_inval_inode` on its own kernel: mapped readers see the write within one message delay. The `mmap_sync` mount option (off by default) makes each write wait for those invalidations. Shared-writable `mmap` across nodes stays a non-goal.
+
+**Leaving WriteShared.** When all but one node have closed the file, the owner returns it to Exclusive with no recall, since no other node is caching. The change counters ran ahead of the stored `mtime`, so a daemon never reports a lower `mtime` for a file than it last did, and each closing node's `close` transaction carries the largest `mtime` it reported ([Modification time](file-frontend.md#client-design)): a node that sees the file afterwards sees an `mtime` at least as late as any the closed nodes showed.

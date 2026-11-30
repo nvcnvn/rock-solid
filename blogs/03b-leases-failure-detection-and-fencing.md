@@ -100,7 +100,7 @@ depends on which clock each side counts on.
 
 A time daemon keeps the wall clock right by slewing instead of jumping it. On Linux,
 `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` follow every slew, and the kernel lets a daemon slew much
-further than most people assume. The [clock slew spike](../docs/design.md#appendix-clock-slew-spike)
+further than most people assume. The [clock slew spike](../docs/design/spikes.md#appendix-clock-slew-spike)
 applied each adjustment in a throwaway kernel:
 
 | What the daemon does | How far off `CLOCK_BOOTTIME` runs |
@@ -531,13 +531,13 @@ to the dead process's write never settles one of the successor's. [Post
 
 ## Evidence
 
-- **Two clocks.** The [clock slew spike](../docs/design.md#appendix-clock-slew-spike)
+- **Two clocks.** The [clock slew spike](../docs/design/spikes.md#appendix-clock-slew-spike)
   ([spikes/clock-slew](../spikes/clock-slew/)) applied every adjustment the kernel accepts inside a
   throwaway kernel and ran chrony and systemd-timesyncd for real: the slews in the table above are
   why one clock is not enough, and the minutes a slew can last are why leases are not simply
   stopped while the two clocks disagree. Reading the extra clock costs well under a microsecond, and
   wall-clock steps move neither clock.
-- **Pauses.** The [VM pause spike](../docs/design.md#appendix-vm-pause-spike)
+- **Pauses.** The [VM pause spike](../docs/design/spikes.md#appendix-vm-pause-spike)
   ([spikes/vm-pause](../spikes/vm-pause/)) stopped, snapshotted, restored and migrated guests under
   QEMU and Firecracker. A restore or migration froze every guest clock and changed the marker; a
   QEMU stop with a kvm-clock guest froze every clock and left the marker alone, which is why
@@ -603,13 +603,13 @@ to the dead process's write never settles one of the successor's. [Post
 
 ## Further reading
 
-- Design: [Epoch changes and failure detection](../docs/design.md#epoch-changes-and-failure-detection)
+- Design: [Epoch changes and failure detection](../docs/design/epochs.md#epoch-changes-and-failure-detection)
   (reads, lease time, failure detection, hung disks, fail-slow),
-  [Sessions and fencing](../docs/design.md#sessions-and-fencing),
-  [Daemon restart and upgrade](../docs/design.md#daemon-restart-and-upgrade) (incarnations),
-  [Metadata layer](../docs/design.md#metadata-layer-metastore) (leader leases),
-  [Runtime in Go](../docs/design.md#runtime-in-go) (the loop's clocks),
-  [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions).
+  [Sessions and fencing](../docs/design/sessions.md#sessions-and-fencing),
+  [Daemon restart and upgrade](../docs/design/file-frontend-ops.md#daemon-restart-and-upgrade) (incarnations),
+  [Metadata layer](../docs/design/metastore.md#metadata-layer-metastore) (leader leases),
+  [Runtime in Go](../docs/design/modularity.md#runtime-in-go) (the loop's clocks),
+  [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions).
 - Models: [models/epoch](../models/epoch/), [models/sessions](../models/sessions/).
 - Spikes: [clock slew](../spikes/clock-slew/), [VM pause](../spikes/vm-pause/),
   [multi-Raft](../spikes/multi-raft/).

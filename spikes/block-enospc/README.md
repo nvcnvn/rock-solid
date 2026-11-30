@@ -1,6 +1,6 @@
 # Block ENOSPC spike
 
-**Question.** When a thin-provisioned block device runs out of space, what does a filesystem on it do if the device fails each write that needs new space with `BLK_STS_NOSPC`, at once or after holding it, or holds the write until the pool grows; and is anything lost? The answer sets what rock-solid's [block frontend](../../docs/design.md#block-frontend) does when a pool is full ([capacity and ENOSPC study](../../studies/capacity-and-enospc/README.md)).
+**Question.** When a thin-provisioned block device runs out of space, what does a filesystem on it do if the device fails each write that needs new space with `BLK_STS_NOSPC`, at once or after holding it, or holds the write until the pool grows; and is anything lost? The answer sets what rock-solid's [block frontend](../../docs/design/block-and-snapshots.md#block-frontend) does when a pool is full ([capacity and ENOSPC study](../../studies/capacity-and-enospc/README.md)).
 
 ## Setup
 

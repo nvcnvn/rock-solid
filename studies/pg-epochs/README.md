@@ -4,8 +4,8 @@
 
 **Question:** two parts.
 
-1. Any change to the placement table bumps one global epoch, and a member rejects a request tagged with an older one ([Placement table](../../docs/design.md#data-layer-chunkstore)), so every write in flight anywhere retries on every change, also in PGs whose membership did not change. When should a member that holds table `e'` still accept a request tagged `e < e'`, what should a version's epoch field then hold, and do peering, read leases, recovery of divergent versions, the suffix rule for merged blocks, fencing and snapshot freezes still hold? Should nodes get table deltas rather than whole tables?
-2. A version is 64 bits: a 24-bit epoch over a 40-bit counter ([Versions](../../docs/design.md#data-layer-chunkstore)). Is that split right, given how fast epochs and counters are used, what happens when either runs out, and how does the answer change with per-PG checks? The layout is disk format.
+1. Any change to the placement table bumps one global epoch, and a member rejects a request tagged with an older one ([Placement table](../../docs/design/chunkstore.md#data-layer-chunkstore)), so every write in flight anywhere retries on every change, also in PGs whose membership did not change. When should a member that holds table `e'` still accept a request tagged `e < e'`, what should a version's epoch field then hold, and do peering, read leases, recovery of divergent versions, the suffix rule for merged blocks, fencing and snapshot freezes still hold? Should nodes get table deltas rather than whole tables?
+2. A version is 64 bits: a 24-bit epoch over a 40-bit counter ([Versions](../../docs/design/chunkstore.md#data-layer-chunkstore)). Is that split right, given how fast epochs and counters are used, what happens when either runs out, and how does the answer change with per-PG checks? The layout is disk format.
 
 ## Summary
 
@@ -15,7 +15,7 @@ The proposal: **the placement table carries an interval number per PG, and a mem
 
 ## What the design says now
 
-- **Versions** ([Data layer](../../docs/design.md#data-layer-chunkstore), "Versions"): "a 64-bit number whose high 24 bits are the epoch of the primary that assigned it and whose low 40 bits that primary counts up; a primary that runs out asks the control plane for a new epoch".
+- **Versions** ([Data layer](../../docs/design/chunkstore.md#data-layer-chunkstore), "Versions"): "a 64-bit number whose high 24 bits are the epoch of the primary that assigned it and whose low 40 bits that primary counts up; a primary that runs out asks the control plane for a new epoch".
 - **The table and its epoch** ("Placement table"): "Any change (pool created, disk added, node failed, rebalance) bumps the epoch, and nodes reject requests carrying a stale epoch"; "The epoch is simply the table's version". The leader commits each new table as one Raft entry, and every node caches the whole table, 24 KiB for 2,048 `rep3` PGs and 288 KiB for a 4,096-PG `ec16-2` pool.
 - **Epoch changes** ("Writes"): a write tagged `e` completes only when every member live in `e` acknowledges; a member that adopted `e + 1` rejects anything tagged `e`; the new primary gets "at least one member that was live in `e` to adopt `e + 1`" and keeps a version "unless some member that was live in `e` lacks it". The versions it drops are a suffix of each chunk's pending versions, and partial-block writes wait until the new primary holds every kept version. "A primary that restarts peers again, in its own epoch or a new one, before it serves anything" ("Reads see only acknowledged writes").
 - **Read leases** are per node pair with a *support epoch*, a different number; a grantor does not take part in "peering a new epoch that moves the primary away" until the lease lapses.
@@ -77,7 +77,7 @@ Three candidates, all of which keep versions unique (one primary per interval) a
 - **The table epoch at which the interval began** (`same_interval_since`). One value per interval, but still a table epoch, so it burns at the table rate too.
 - **The PG's interval number.** One value per interval, and it grows only when the PG itself changes.
 
-The interval number wins on the bit budget (section 6). It needs one rule the epochs gave for free: when PG `p` splits into `2p` and `2p + 1`, both children start at `p`'s interval plus one, so a chunk's versions keep growing as it changes PG. A [pool move](../../docs/design.md#moving-a-volume-to-another-pool) gives a chunk a new PG in another pool with versions that start afresh; nothing compares versions across pools (reads fall through at a snapshot epoch, and an `expect_ver` from the old pool fails, which is correct).
+The interval number wins on the bit budget (section 6). It needs one rule the epochs gave for free: when PG `p` splits into `2p` and `2p + 1`, both children start at `p`'s interval plus one, so a chunk's versions keep growing as it changes PG. A [pool move](../../docs/design/pools.md#moving-a-volume-to-another-pool) gives a chunk a new PG in another pool with versions that start afresh; nothing compares versions across pools (reads fall through at a snapshot epoch, and an `expect_ver` from the old pool fails, which is correct).
 
 ### 3. Peering and its safety argument
 
@@ -125,7 +125,7 @@ Costs: a delta codec with a fuzz test, a node that holds `e − 1` applies the d
 | Flapping every 10 s, staged refill, two tables per move | 15.8 million | **1.1 years** | 17 years | **272 years** |
 | Damped, staged refill | 0.8 to 1.3 million | 13 to 21 years | 204 to 340 years | 3,266 years or more |
 
-The design delays refill by `refill_after` (10 minutes) and damps a node or disk marked down 5 times in 10 minutes ([Failure detection](../../docs/design.md#epoch-changes-and-failure-detection)), so a node whose network drops heartbeats for 5 seconds at a time flaps at the "no refill" rows' rate only for its first 5 marks in a window, and the damped rows bound it after that.
+The design delays refill by `refill_after` (10 minutes) and damps a node or disk marked down 5 times in 10 minutes ([Failure detection](../../docs/design/epochs.md#epoch-changes-and-failure-detection)), so a node whose network drops heartbeats for 5 seconds at a time flaps at the "no refill" rows' rate only for its first 5 marks in a window, and the damped rows bound it after that.
 
 **Counter field.** The rate that matters depends on what the counter counts:
 
@@ -221,15 +221,15 @@ A counter **per primary** at 40 bits runs out every 6 to 12 weeks on a busy NVMe
 
 The proposal is adopted; the design documents hold the current text, and this list says where.
 
-- **`docs/design.md`**, [Data layer](../../docs/design.md#data-layer-chunkstore): "Versions" (the 32 + 32 layout, the counter per chunk, why not table epochs or 128 bits), "Reads see only acknowledged writes" (a restarted primary takes a new interval), the merge paragraph (every version below a kept one is kept), and "Placement table" (per-PG intervals in the table, tables committed and pushed as deltas with the resulting table's CRC32C).
-- [Epoch changes and failure detection](../../docs/design.md#epoch-changes-and-failure-detection): the opening (what starts an interval; the table, support and snapshot epochs named apart), "Requests are checked against their PG's interval", "Writes" (every interval since the last activated one), "Which versions survive" (missing lists, the candidate keep rule), "Recovery", "Restarts", "Reads" (leases per interval; support epochs), "Failure detection" and "Fail-slow".
-- [On-disk format](../../docs/design.md#on-disk-format), "Headers are capacity": the version's 8 bytes in each entry. [Pools](../../docs/design.md#pools-and-redundancy): a `replicas` change starts new intervals. [Moving a volume](../../docs/design.md#moving-a-volume-to-another-pool): versions follow the new PG; the cut and read-through are by snapshot epoch.
-- [Sessions and fencing](../../docs/design.md#sessions-and-fencing): "marked down in a committed table", fences checked on every write in PGs whose interval did not change, and why the session table keeps its own version.
-- [Block frontend](../../docs/design.md#block-frontend) and [Snapshots and clones](../../docs/design.md#snapshots-and-clones): writes tagged with the PG's interval; snapshot epochs named as such.
-- [Testing strategy](../../docs/design.md#testing-strategy): the per-PG interval faults and invariants.
-- [Alternatives considered](../../docs/design.md#alternatives-considered): rows "Stale requests" and "Version layout" (replacing "Chunk versions"), and "Placement", "Snapshot cut" and "Snapshot epoch of a chunk's first write" reworded.
-- [Roadmap and open questions](../../docs/design.md#roadmap-and-open-questions): phases 2 and 3, the incarnation question reworded, and a new open question on the keep rule across several intervals.
-- [Appendix: PG epochs spike](../../docs/design.md#appendix-pg-epochs-spike).
+- **`docs/design.md`**, [Data layer](../../docs/design/chunkstore.md#data-layer-chunkstore): "Versions" (the 32 + 32 layout, the counter per chunk, why not table epochs or 128 bits), "Reads see only acknowledged writes" (a restarted primary takes a new interval), the merge paragraph (every version below a kept one is kept), and "Placement table" (per-PG intervals in the table, tables committed and pushed as deltas with the resulting table's CRC32C).
+- [Epoch changes and failure detection](../../docs/design/epochs.md#epoch-changes-and-failure-detection): the opening (what starts an interval; the table, support and snapshot epochs named apart), "Requests are checked against their PG's interval", "Writes" (every interval since the last activated one), "Which versions survive" (missing lists, the candidate keep rule), "Recovery", "Restarts", "Reads" (leases per interval; support epochs), "Failure detection" and "Fail-slow".
+- [On-disk format](../../docs/design/on-disk-format.md#on-disk-format), "Headers are capacity": the version's 8 bytes in each entry. [Pools](../../docs/design/pools.md#pools-and-redundancy): a `replicas` change starts new intervals. [Moving a volume](../../docs/design/pools.md#moving-a-volume-to-another-pool): versions follow the new PG; the cut and read-through are by snapshot epoch.
+- [Sessions and fencing](../../docs/design/sessions.md#sessions-and-fencing): "marked down in a committed table", fences checked on every write in PGs whose interval did not change, and why the session table keeps its own version.
+- [Block frontend](../../docs/design/block-and-snapshots.md#block-frontend) and [Snapshots and clones](../../docs/design/block-and-snapshots.md#snapshots-and-clones): writes tagged with the PG's interval; snapshot epochs named as such.
+- [Testing strategy](../../docs/design/testing.md#testing-strategy): the per-PG interval faults and invariants.
+- [Alternatives considered](../../docs/design/alternatives.md#alternatives-considered): rows "Stale requests" and "Version layout" (replacing "Chunk versions"), and "Placement", "Snapshot cut" and "Snapshot epoch of a chunk's first write" reworded.
+- [Roadmap and open questions](../../docs/design/roadmap.md#roadmap-and-open-questions): phases 2 and 3, the incarnation question reworded, and a new open question on the keep rule across several intervals.
+- [Appendix: PG epochs spike](../../docs/design/spikes.md#appendix-pg-epochs-spike).
 - **`docs/glossary.md`**: "Version", "Snapshot" (snapshot epoch), "Epoch, table epoch", "Interval" (new), "Failure detection, marked down", "Peering" (missing list), "Support epoch", and the "Epoch" and "Interval" rows of "Words with more than one meaning".
 - **`docs/build-checklist.md`**: single-node ChunkStore (the layout), epoch change model, wire messages, placement computation, replica primary, peering and read leases, placement faults and invariants, control-plane group.
 - **Blog posts** [02](../../blogs/02-chunks-and-placement.md) (the table, its intervals and deltas, the version layout and why a plain counter fails), [03](../../blogs/03-epochs-leases-and-failures.md) (table epochs and intervals, the per-PG check, peering across intervals, missing lists, restarts, the lease and fencing races), [07](../../blogs/07-pools-and-redundancy.md), [08](../../blogs/08-the-metastore.md), [09](../../blogs/09-rwx-filesystem-and-cache-coherence.md), [10](../../blogs/10-block-snapshots-and-clones.md) (snapshot epochs named) and [12](../../blogs/12-testing-for-trust.md).

@@ -274,7 +274,7 @@ Ratios compare only runs on one host ([tuned Go](../spikes/go-tuned/) and
 [codegen](../spikes/go-rust-codegen/) spikes).
 
 **Why Go at all.** Per the design's [alternatives
-table](../docs/design.md#alternatives-considered), Go is easier to read, review and extend, and
+table](../docs/design/alternatives.md#alternatives-considered), Go is easier to read, review and extend, and
 it is the language of etcd-raft, the Kubernetes CSI (Container Storage Interface) tooling and
 Porcupine, the history checker the tests use. The price is 1.07× on the write path, 1.1 to 1.25×
 on compute-bound code, and a set of rules that keep Go there.
@@ -389,7 +389,7 @@ flowchart LR
 *One core, three sets of drivers: the code you test under simulation is the code that runs on
 real hardware, unchanged.*
 
-The [package layout](../docs/design.md#package-layout) follows the same line: only
+The [package layout](../docs/design/modularity.md#package-layout) follows the same line: only
 `internal/loop`, `driver/…`, `frontend/…`, `csi` and the `cmd/rock-solid` binary do I/O.
 Protocol logic lives in the core even when one frontend uses it; a frontend only translates
 FUSE, ublk or S3 requests into events and actions.
@@ -677,7 +677,7 @@ The group-commit round and the LSM tree's reads, writes and iterators are held t
 
 The Go and Rust measurements come from one cloud VM, the bypass spikes from a laptop with one
 consumer NVMe drive. Each spike is linked where its result is used above, and the design's
-[appendices](../docs/design.md#appendix-tuned-go-spike) summarize each. Two deserve a closer
+[appendices](../docs/design/spikes.md#appendix-tuned-go-spike) summarize each. Two deserve a closer
 look.
 
 **Go against Rust codegen.** The compilers share nothing: Go's `gc` has its own backend with no
@@ -732,7 +732,7 @@ serial owner, from latency against offered load.
 
 ## Open directions
 
-From the design's [open questions](../docs/design.md#roadmap-and-open-questions):
+From the design's [open questions](../docs/design/roadmap.md#roadmap-and-open-questions):
 
 - **CPU limits below 3 cores:** would one loop with `GOMAXPROCS` 2 serve a 2-CPU limit better,
   and how far would the cleaner fall behind?
@@ -761,12 +761,12 @@ From the design's [open questions](../docs/design.md#roadmap-and-open-questions)
 
 ## Further reading
 
-- Design: [Modularity](../docs/design.md#modularity-sans-io-core-pluggable-drivers),
-  [Runtime in Go](../docs/design.md#runtime-in-go),
-  [Package layout](../docs/design.md#package-layout),
-  [Strategy](../docs/design.md#strategy),
-  [Alternatives considered](../docs/design.md#alternatives-considered),
-  [Testing the design decisions](../docs/design.md#testing-the-design-decisions).
+- Design: [Modularity](../docs/design/modularity.md#modularity-sans-io-core-pluggable-drivers),
+  [Runtime in Go](../docs/design/modularity.md#runtime-in-go),
+  [Package layout](../docs/design/modularity.md#package-layout),
+  [Strategy](../docs/design/overview.md#strategy),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered),
+  [Testing the design decisions](../docs/design/testing-clusters.md#testing-the-design-decisions).
 - Code: [`internal/core/event.go`](../internal/core/event.go),
   [`internal/core/rng.go`](../internal/core/rng.go),
   [`internal/sim/pool.go`](../internal/sim/pool.go),

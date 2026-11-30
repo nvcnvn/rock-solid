@@ -1,6 +1,6 @@
 # rock-solid, explained
 
-A series of deep-dive posts on the design in [docs/design.md](../docs/design.md), written for backend, DevOps and SRE engineers who have run storage but never built it. Each post explains every idea twice: first in plain words, then how rock-solid actually does it. Each one covers the problem, the alternatives other systems chose, what rock-solid picked and why, what it costs, and what is still open.
+A series of deep-dive posts on the design in [docs/design.md](../docs/design/README.md), written for backend, DevOps and SRE engineers who have run storage but never built it. Each post explains every idea twice: first in plain words, then how rock-solid actually does it. Each one covers the problem, the alternatives other systems chose, what rock-solid picked and why, what it costs, and what is still open.
 
 Start with the first post; the others can be read in any order.
 
@@ -24,7 +24,7 @@ Terms are explained in each post as they come up; [docs/glossary.md](../docs/glo
 
 ## Where the build stands
 
-The posts describe the design, whether or not a part is built yet. The [roadmap](../docs/design.md#roadmap-and-open-questions) builds it in phases, and the [build checklist](../docs/build-checklist.md) tracks phases 1 to 6 item by item; the checklist, not this table, is the current record. As of 2026-11-30:
+The posts describe the design, whether or not a part is built yet. The [roadmap](../docs/design/roadmap.md#roadmap-and-open-questions) builds it in phases, and the [build checklist](../docs/checklist/README.md) tracks phases 1 to 6 item by item; the checklist, not this table, is the current record. As of 2026-11-30:
 
 | Phase | What it builds | Posts | State |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 # FUSE descriptor handoff spike (root)
 
-**Question.** Does handing the `/dev/fuse` descriptor to a successor survive a daemon crash in the places the [FUSE restart spike](../fuse-restart/) could not go without root: a separate holder process standing in for the CSI node plugin, `allow_other` with an application of another uid, a mount made in one mount namespace and used from another, and the FUSE-over-io_uring transport? And can go-fuse adopt an initialized descriptor with saved `INIT` parameters, send `FUSE_NOTIFY_RESEND`, echo full 64-bit request IDs and serve from our event loops, or does the frontend speak `/dev/fuse` itself? This answers two open questions in [docs/design.md](../../docs/design.md) ("Roadmap and open questions").
+**Question.** Does handing the `/dev/fuse` descriptor to a successor survive a daemon crash in the places the [FUSE restart spike](../fuse-restart/) could not go without root: a separate holder process standing in for the CSI node plugin, `allow_other` with an application of another uid, a mount made in one mount namespace and used from another, and the FUSE-over-io_uring transport? And can go-fuse adopt an initialized descriptor with saved `INIT` parameters, send `FUSE_NOTIFY_RESEND`, echo full 64-bit request IDs and serve from our event loops, or does the frontend speak `/dev/fuse` itself? This answers two open questions in [docs/design.md](../../docs/design/README.md) ("Roadmap and open questions").
 
 ## Setup
 

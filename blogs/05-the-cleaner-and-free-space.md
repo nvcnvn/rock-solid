@@ -87,7 +87,7 @@ Without a cleaner, the log reaches the end of the disk and stops, however much o
 > system's own bookkeeping it means a newer, saved copy of that bookkeeping exists.
 
 **How it works.** The design gives each kind of data its own rule
-([On-disk format](../docs/design.md#on-disk-format), the *Cleaning* bullet):
+([On-disk format](../docs/design/on-disk-format.md#on-disk-format), the *Cleaning* bullet):
 
 | Kind of data | Dead once |
 | --- | --- |
@@ -161,7 +161,7 @@ fill  design: cost-benefit, 2 streams, headers (simulated)        model   design
 Going from 90% to 95% full more than doubles the cost. At 95%, 94% of everything the disk writes
 would be cleaning, and the cleaner would spend about 20 µs of CPU per user 4K write, by the
 [cleaner spike](../spikes/cleaner-wa/)'s estimate. That is why a pool's
-[write limit](../docs/design.md#volume-size-and-capacity) is 90% by default: a write that adds data
+[write limit](../docs/design/capacity.md#volume-size-and-capacity) is 90% by default: a write that adds data
 is refused once any disk holding one of its placement group's members reaches it, counting its
 live blocks plus the space already promised to buffered writes. The limit is checked per disk,
 because one full disk stalls every placement group on it, and the writes that add no live data
@@ -267,7 +267,7 @@ die together side by side and wrote 6 to 7% less than copying in log order under
 overwrites. It does not try to regroup a chunk overwritten at random: a pass copies about 0.2
 blocks of any one chunk on a 1 TB disk, and merging moved extents with their neighbours removed at
 most 0.7% of the index's entries
-([value separation spike](../docs/design.md#appendix-value-separation-spike)).
+([value separation spike](../docs/design/spikes.md#appendix-value-separation-spike)).
 
 Two kinds of data are never copied. A manifest piece waits for the next manifest snapshot, which a
 checkpoint writes early when the cleaner asks for its segment. A piece of a live sorted run is not
@@ -290,7 +290,7 @@ The metadata stream earns its place. Sorted runs are written whole and die whole
 compaction or a newer manifest replaces them, so their segments empty without copies. Mixed in
 with the cleaner's copies, runs raised block-volume WA by 25 to 54% at 80 to 90% full, and from 17
 to 50 at 95%; in a stream of their own, by 3 to 15% at 80 to 90% full
-([cleaner streams spike](../docs/design.md#appendix-cleaner-streams-spike)). Within it, each merge
+([cleaner streams spike](../docs/design/spikes.md#appendix-cleaner-streams-spike)). Within it, each merge
 worker writes to a lane of its own, and merges install their output in steps
 ([post 06](06-the-lsm-tree.md)), so a merge's consumed input pieces die together and free whole
 segments: mixed into the shared segment, they left 30 to 57 segments stranded instead of 8 to 10.
@@ -506,7 +506,7 @@ The first row is the only one the application normally meets, and the design is 
 how. A file's buffered writes are acknowledged against a space grant so that `write()` itself
 reports a full pool. A block volume's write is never failed for space, because the filesystem
 inside the volume would stop: in the
-[block ENOSPC spike](../docs/design.md#appendix-block-enospc-spike), ext4 aborted its journal when
+[block ENOSPC spike](../docs/design/spikes.md#appendix-block-enospc-spike), ext4 aborted its journal when
 a refused write was its own metadata, while the same writes held until the pool grew completed and
 the filesystem checked clean ([post 10](10-block-snapshots-and-clones.md)).
 
@@ -518,7 +518,7 @@ Small disks fill less. The net-gain guard charges a victim's copies in whole rec
 of a small segment, so it caps a victim's live share lower there, and once every segment is fuller
 than that cap writes would fail below the write limit. So a pool that leaves its write limit unset
 gives each disk a default that follows its segment size: 90% on large disks, lower on small ones
-([Volume size and capacity](../docs/design.md#volume-size-and-capacity)).
+([Volume size and capacity](../docs/design/capacity.md#volume-size-and-capacity)).
 
 ### TRIM, paced
 
@@ -550,7 +550,7 @@ was created ([post 04](04-one-log-per-disk.md)).
 
 **How it works.** A chunk's ID is computed from its volume, its inode and its offset
 ([post 02](02-chunks-and-placement.md)), so freeing data never needs to search for chunks: a *purge* lists the IDs and punches them, batched per
-placement group ([Freeing space](../docs/design.md#freeing-space)). A punch to a chunk that does
+placement group ([Freeing space](../docs/design/freeing-space.md#freeing-space)). A punch to a chunk that does
 not exist succeeds, so a purge interrupted by a crash simply runs again. The path:
 
 ```mermaid
@@ -596,10 +596,10 @@ The level-0 mapping is arithmetic on those, not a measurement.
 
 | Spike | What it settled |
 | --- | --- |
-| [Cleaner WA](../docs/design.md#appendix-cleaner-write-amplification-spike), [`spikes/cleaner-wa`](../spikes/cleaner-wa/) | A simulator checked against the greedy model; cost-benefit against greedy; segment count, the two guards and the cost of headers |
-| [Cleaner streams](../docs/design.md#appendix-cleaner-streams-spike), [`spikes/cleaner-streams`](../spikes/cleaner-streams/) | The metadata stream, merge lanes, chunk slots, and no temperature streams |
-| [Parallel cleaner](../docs/design.md#appendix-parallel-cleaner-spike), [`spikes/parallel-cleaner`](../spikes/parallel-cleaner/) | A worker beside the owner loop rather than cleaning inline |
-| [LSM space](../docs/design.md#appendix-lsm-space-spike), [`spikes/lsm-study-space`](../spikes/lsm-study-space/) | Merge steps and the reserve, from a source study of Pebble, RocksDB, CockroachDB and ScyllaDB; slowdown, stop and TRIM pacing practices |
+| [Cleaner WA](../docs/design/spikes.md#appendix-cleaner-write-amplification-spike), [`spikes/cleaner-wa`](../spikes/cleaner-wa/) | A simulator checked against the greedy model; cost-benefit against greedy; segment count, the two guards and the cost of headers |
+| [Cleaner streams](../docs/design/spikes.md#appendix-cleaner-streams-spike), [`spikes/cleaner-streams`](../spikes/cleaner-streams/) | The metadata stream, merge lanes, chunk slots, and no temperature streams |
+| [Parallel cleaner](../docs/design/spikes.md#appendix-parallel-cleaner-spike), [`spikes/parallel-cleaner`](../spikes/parallel-cleaner/) | A worker beside the owner loop rather than cleaning inline |
+| [LSM space](../docs/design/spikes.md#appendix-lsm-space-spike), [`spikes/lsm-study-space`](../spikes/lsm-study-space/) | Merge steps and the reserve, from a source study of Pebble, RocksDB, CockroachDB and ScyllaDB; slowdown, stop and TRIM pacing practices |
 
 The cleaner in the real log is held to the cleaner spike's figures, and the simulator's invariant
 checker holds every simulated run to three rules: each cleaner pass frees more segments than it
@@ -625,7 +625,7 @@ its reserve still finishes a checkpoint and a cleaner pass ([post 12](12-testing
 
 ## Open directions
 
-From the design's [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions):
+From the design's [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions):
 
 - **Temperature separation that never loses to two streams**, for example age classes turned on
   only when the cleaner sees skew. Needs block-volume and small-file traces.
@@ -648,20 +648,20 @@ From the design's [Roadmap and open questions](../docs/design.md#roadmap-and-ope
 
 ## Further reading
 
-- Design: [On-disk format](../docs/design.md#on-disk-format) (the *Cleaning*, *The cleaner runs
+- Design: [On-disk format](../docs/design/on-disk-format.md#on-disk-format) (the *Cleaning*, *The cleaner runs
   beside the writer*, *Writers slow down*, *Free space is recorded*, *Segment count matters* and
-  *Headers are capacity* bullets), [Freeing space](../docs/design.md#freeing-space),
-  [Volume size and capacity](../docs/design.md#volume-size-and-capacity),
-  [Snapshots and clones](../docs/design.md#snapshots-and-clones),
-  [Alternatives considered](../docs/design.md#alternatives-considered).
+  *Headers are capacity* bullets), [Freeing space](../docs/design/freeing-space.md#freeing-space),
+  [Volume size and capacity](../docs/design/capacity.md#volume-size-and-capacity),
+  [Snapshots and clones](../docs/design/block-and-snapshots.md#snapshots-and-clones),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered).
 - Appendices:
-  [cleaner write amplification](../docs/design.md#appendix-cleaner-write-amplification-spike),
-  [cleaner streams](../docs/design.md#appendix-cleaner-streams-spike),
-  [parallel cleaner](../docs/design.md#appendix-parallel-cleaner-spike),
-  [stream overlap](../docs/design.md#appendix-stream-overlap-spike),
-  [LSM space](../docs/design.md#appendix-lsm-space-spike),
-  [value separation](../docs/design.md#appendix-value-separation-spike),
-  [block ENOSPC](../docs/design.md#appendix-block-enospc-spike).
+  [cleaner write amplification](../docs/design/spikes.md#appendix-cleaner-write-amplification-spike),
+  [cleaner streams](../docs/design/spikes.md#appendix-cleaner-streams-spike),
+  [parallel cleaner](../docs/design/spikes.md#appendix-parallel-cleaner-spike),
+  [stream overlap](../docs/design/spikes.md#appendix-stream-overlap-spike),
+  [LSM space](../docs/design/spikes.md#appendix-lsm-space-spike),
+  [value separation](../docs/design/spikes.md#appendix-value-separation-spike),
+  [block ENOSPC](../docs/design/spikes.md#appendix-block-enospc-spike).
 - Spikes: [`spikes/cleaner-wa/`](../spikes/cleaner-wa/),
   [`spikes/cleaner-streams/`](../spikes/cleaner-streams/),
   [`spikes/parallel-cleaner/`](../spikes/parallel-cleaner/),

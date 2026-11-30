@@ -1,6 +1,6 @@
 # Multi-Raft spike (openraft vs raft-rs)
 
-**Question.** The MetaStore runs about 1,000 Raft groups on each node. Is `openraft` mature and cheap enough for that, measured by memory per group and by CPU when the groups sit idle and only tick and heartbeat? Or should the MetaStore use another Raft library: `raft` (tikv/raft-rs), whose `Ready` API is close to our sans-IO core, or our own implementation? This answers the open question in [docs/design.md](../../docs/design.md#roadmap-and-open-questions) about `openraft` maturity for multi-Raft.
+**Question.** The MetaStore runs about 1,000 Raft groups on each node. Is `openraft` mature and cheap enough for that, measured by memory per group and by CPU when the groups sit idle and only tick and heartbeat? Or should the MetaStore use another Raft library: `raft` (tikv/raft-rs), whose `Ready` API is close to our sans-IO core, or our own implementation? This answers the open question in [docs/design.md](../../docs/design/roadmap.md#roadmap-and-open-questions) about `openraft` maturity for multi-Raft.
 
 **Setup.**
 

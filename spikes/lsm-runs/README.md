@@ -1,6 +1,6 @@
 # LSM runs spike
 
-**Question.** How many sorted runs does size-tiered compaction of in-memory runs leave an index with, what does a lookup cost over them without Bloom filters, and does bucketing every run under 1 MiB together keep the chunk index's tiny runs few enough? And do range removals, as RocksDB's `DeleteRange`, or eager merges of runs full of removals, bring a chunk rewritten whole after many small extents back to one search per lookup ([open questions](../../docs/design.md#roadmap-and-open-questions))?
+**Question.** How many sorted runs does size-tiered compaction of in-memory runs leave an index with, what does a lookup cost over them without Bloom filters, and does bucketing every run under 1 MiB together keep the chunk index's tiny runs few enough? And do range removals, as RocksDB's `DeleteRange`, or eager merges of runs full of removals, bring a chunk rewritten whole after many small extents back to one search per lookup ([open questions](../../docs/design/roadmap.md#roadmap-and-open-questions))?
 
 **Setup.** Linux 6.18.44 in a Firecracker VM, 4 vCPUs of an Intel Xeon at 2.1 GHz, Go 1.27.0. **The machine was shared with six other agents running benchmarks**, so the harness reports thread CPU time per operation (`CLOCK_THREAD_CPUTIME_ID` on a locked thread) and counts, not wall-clock latency; even so, absolute lookup costs here are several times an idle laptop's (the repository's own `BenchmarkGet` took 2.7 to 3.3 µs per get here). Written against rock-solid commit `dbae461` (`internal/lsm` and `internal/chunkstore` as of `676095b`).
 

@@ -91,7 +91,7 @@ ROCK-SOLID: any daemon talks to any disk, nothing in the middle
 Removing the gateway is the easy half. The hard half is caching. Each node's kernel keeps pages of
 the files it read in its page cache and serves later reads from memory without asking anyone. That
 is what makes local reads fast: a cached 4 KiB read took 0.3 µs in the project's
-[FUSE coherence spike](../docs/design.md#appendix-fuse-coherence-spike). It is also what goes wrong
+[FUSE coherence spike](../docs/design/spikes.md#appendix-fuse-coherence-spike). It is also what goes wrong
 when two nodes share a file. The spike's first test shows it, and the sequence below is that test.
 
 ```mermaid
@@ -179,7 +179,7 @@ accepts a 4 KiB write into its cache in about 0.04 ms, while Ceph takes around 1
 (one write at a time). That gap is almost all software path; rock-solid's block target is around
 0.1 ms, "Vitastor class".
 
-The catch is durability. The [NVMe flush spike](../docs/design.md#appendix-nvme-flush-spike)
+The catch is durability. The [NVMe flush spike](../docs/design/spikes.md#appendix-nvme-flush-spike)
 ([spikes/nvme-flush](../spikes/nvme-flush/)) measured a DRAM-less consumer NVMe drive: a 4 KiB write
 plus flush took 0.95 ms at p50 (the median), about 2 ms after 100 ms idle. So the 0.1 ms target
 applies to drives with power-loss protection (PLP), capacitors that let a drive treat its cache as
@@ -220,7 +220,7 @@ The design's principles, in priority order:
 
 macOS and Windows clients get Server Message Block (SMB, the Windows file-sharing protocol) shares
 from the first release: one Samba gateway per shared volume, an ordinary pod that mounts the volume
-through FUSE like any other. The [Samba gateway spike](../docs/design.md#appendix-samba-gateway-spike)
+through FUSE like any other. The [Samba gateway spike](../docs/design/spikes.md#appendix-samba-gateway-spike)
 found that Samba's client caching rights (leases) know nothing of writes from pods on other nodes, so
 a share that pods also write turns them off ([post 09](09-rwx-filesystem-and-cache-coherence.md)).
 
@@ -319,7 +319,7 @@ Every daemon also answers, on an admin port, what it holds in its own memory and
 asking no other node and no leader. The `rock-solid` command line and its web UI read every node
 directly, from a laptop if need be, and set those reports beside the control plane's record, so an
 operator sees the cluster's state exactly when the cluster is in too much trouble to report it
-([Operating the cluster](../docs/design.md#operating-the-cluster)). `ceph status` answers nothing
+([Operating the cluster](../docs/design/operating.md#operating-the-cluster)). `ceph status` answers nothing
 while Ceph's monitors lack a quorum, and Longhorn's UI shows what its manager last recorded.
 
 ### How it works: one write, end to end
@@ -428,7 +428,7 @@ plus about 5 to 20 µs of FUSE overhead, acceptable because write-sharing is rar
 - **S3**, later, streams an object into fresh chunks, seals them, and makes the object visible
   atomically with one MetaStore transaction; listing a bucket is a prefix scan.
 
-The design's [frontend comparison](../docs/design.md#frontend-comparison) sums it up; these are its
+The design's [frontend comparison](../docs/design/block-and-snapshots.md#frontend-comparison) sums it up; these are its
 rows that matter for a first read:
 
 |  | File (RWX) | Block | Object (S3) |
@@ -483,20 +483,20 @@ SPDK and RDMA plug into the same slots as io_uring and TCP; a node without RDMA 
 > The whole-system choices in this post rest on four of them.
 
 - **FUSE can keep caches coherent per file, with no kernel module.** The
-  [FUSE coherence spike](../docs/design.md#appendix-fuse-coherence-spike)
+  [FUSE coherence spike](../docs/design/spikes.md#appendix-fuse-coherence-spike)
   ([spikes/fuse-coherence](../spikes/fuse-coherence/)) found FUSE features that keep even
   already-open files fresh, at about 15 to 17 µs per 4K read locally, and ruled out FUSE's own
   write-back cache, which hides writes from the daemon.
 - **A consumer drive floors at about 1 ms per durable write**: the NVMe flush spike, in the strategy
   section above.
 - **Kernel bypass fits as an add-on.** The
-  [kernel-bypass drivers spike](../docs/design.md#appendix-kernel-bypass-drivers-spike)
+  [kernel-bypass drivers spike](../docs/design/spikes.md#appendix-kernel-bypass-drivers-spike)
   ([spikes/bypass-drivers](../spikes/bypass-drivers/)) ran SPDK and RDMA inside its own event loop
   without changing the core; SPDK in interrupt mode used 2.9 µs of CPU per I/O against 43 µs
   polling. RDMA ran on Soft-RoCE, a software emulation over Wi-Fi, which shows the driver fits, not
   that RDMA is fast. Real NVMe under SPDK still needs root and very likely hugepages, hence opt-in.
 - **Go is close enough to Rust, with rules.** The
-  [Go and Rust codegen spike](../docs/design.md#appendix-go-and-rust-codegen-spike)
+  [Go and Rust codegen spike](../docs/design/spikes.md#appendix-go-and-rust-codegen-spike)
   ([spikes/go-rust-codegen](../spikes/go-rust-codegen/)) and its siblings found Go at 1.07× Rust's
   CPU per replicated 4K write once the data path runs one event loop per core instead of a goroutine
   per connection, which costs 1.5 to 1.7× ([post 11](11-runtime-in-go.md)).
@@ -526,7 +526,7 @@ SPDK and RDMA plug into the same slots as io_uring and TCP; a node without RDMA 
 > why it lost. The theme is the same throughout: a short hot path, a single binary and testable
 > correctness win over peak features.
 
-The design's [Alternatives considered](../docs/design.md#alternatives-considered) table indexes more
+The design's [Alternatives considered](../docs/design/alternatives.md#alternatives-considered) table indexes more
 than sixty decisions; most belong to later posts. These six shape the whole system.
 
 | Decision | Chosen | Alternatives weighed | Why |
@@ -621,20 +621,20 @@ If you want to know how a byte finds its disk, start with [post 02](02-chunks-an
 
 ## Further reading
 
-- Design sections: [Goals](../docs/design.md#goals), [Strategy](../docs/design.md#strategy),
-  [Architecture overview](../docs/design.md#architecture-overview),
-  [Cache coherence tiers](../docs/design.md#cache-coherence-tiers),
-  [Frontend comparison](../docs/design.md#frontend-comparison),
-  [Modularity](../docs/design.md#modularity-sans-io-core-pluggable-drivers),
-  [Alternatives considered](../docs/design.md#alternatives-considered),
-  [Roadmap and open questions](../docs/design.md#roadmap-and-open-questions).
-- Spike appendices: [FUSE coherence](../docs/design.md#appendix-fuse-coherence-spike),
-  [NVMe flush](../docs/design.md#appendix-nvme-flush-spike),
-  [kernel-bypass drivers](../docs/design.md#appendix-kernel-bypass-drivers-spike),
-  [Go and Rust codegen](../docs/design.md#appendix-go-and-rust-codegen-spike),
-  [Samba gateway](../docs/design.md#appendix-samba-gateway-spike).
+- Design sections: [Goals](../docs/design/overview.md#goals), [Strategy](../docs/design/overview.md#strategy),
+  [Architecture overview](../docs/design/overview.md#architecture-overview),
+  [Cache coherence tiers](../docs/design/cache-coherence.md#cache-coherence-tiers),
+  [Frontend comparison](../docs/design/block-and-snapshots.md#frontend-comparison),
+  [Modularity](../docs/design/modularity.md#modularity-sans-io-core-pluggable-drivers),
+  [Alternatives considered](../docs/design/alternatives.md#alternatives-considered),
+  [Roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open-questions).
+- Spike appendices: [FUSE coherence](../docs/design/spikes.md#appendix-fuse-coherence-spike),
+  [NVMe flush](../docs/design/spikes.md#appendix-nvme-flush-spike),
+  [kernel-bypass drivers](../docs/design/spikes.md#appendix-kernel-bypass-drivers-spike),
+  [Go and Rust codegen](../docs/design/spikes.md#appendix-go-and-rust-codegen-spike),
+  [Samba gateway](../docs/design/spikes.md#appendix-samba-gateway-spike).
 - Supporting docs: [glossary, starting with "One write, end to end"](../docs/glossary.md#one-write-end-to-end),
-  [build checklist](../docs/build-checklist.md), [tech debts](../docs/tech-debts.md),
+  [build checklist](../docs/checklist/README.md), [tech debts](../docs/tech-debts.md),
   [README](../README.md).
 - Code: [internal/core](../internal/core/), [internal/disklog](../internal/disklog/),
   [internal/lsm](../internal/lsm/), [internal/chunkstore](../internal/chunkstore/).

@@ -1,8 +1,8 @@
 # Lease margins: the startup window and the margin-widening rule
 
-**Status:** read from source (Linux v6.18, CockroachDB `d30c905`) plus a model script ([margins.py](margins.py), output in [results.txt](results.txt)); no experiment on hardware. Revised after an independent review (grantor boot key, sessions, Raft wording, model variants). The [proposal](#proposal) is adopted in the design ([Lease time](../../docs/design.md#epoch-changes-and-failure-detection), [Sessions and fencing](../../docs/design.md#sessions-and-fencing), [leader leases](../../docs/design.md#metadata-layer-metastore)), with the rate-rise residual as an open question; the alternative of a grantor recounting its grants after a VMClock marker change is left in that question, not adopted.
+**Status:** read from source (Linux v6.18, CockroachDB `d30c905`) plus a model script ([margins.py](margins.py), output in [results.txt](results.txt)); no experiment on hardware. Revised after an independent review (grantor boot key, sessions, Raft wording, model variants). The [proposal](#proposal) is adopted in the design ([Lease time](../../docs/design/epochs.md#epoch-changes-and-failure-detection), [Sessions and fencing](../../docs/design/sessions.md#sessions-and-fencing), [leader leases](../../docs/design/metastore-raft.md#metastore-storage-and-raft)), with the rate-rise residual as an open question; the alternative of a grantor recounting its grants after a VMClock marker change is left in that question, not adopted.
 
-**Question:** A lease holder ends its lease `lease_drift` (1%) early on the faster of its two clocks, the grantor keeps it on the slower of its two, and a holder widens its margin for a grantor whose clock it has measured to run fast ([Lease time](../../docs/design.md#epoch-changes-and-failure-detection)). Two things are unsettled:
+**Question:** A lease holder ends its lease `lease_drift` (1%) early on the faster of its two clocks, the grantor keeps it on the slower of its two, and a holder widens its margin for a grantor whose clock it has measured to run fast ([Lease time](../../docs/design/epochs.md#epoch-changes-and-failure-detection)). Two things are unsettled:
 
 1. **The startup window.** Until a pair of nodes has grants a whole `rate_window` (10 s) apart, the holder has no rate bound and its margin is `lease_drift` alone. If both clocks of each node are miscalibrated the same way, the holder's slow and the grantor's fast, a 4 s lease can outlast its grant: about 39 ms with ±1% on each side ([test-scenarios.md](../../docs/test-scenarios.md#epoch-change-model), "Open (startup window)"). Is that real, what does Linux promise about boot calibration, how does CockroachDB handle startup, and how should the design close it?
 2. **The widening rule.** A holder whose bound for a grantor exceeds `1 + lease_drift / 2` widens its margin "by the excess": 1.1% for a grantor 0.6% fast, where the [clock slew spike](../../spikes/clock-slew/README.md) expected 1.6%. What margin is actually needed, and is the rule safe, too conservative, or unsafe?
@@ -23,7 +23,7 @@ Terms first. A *lease* here is a promise between two nodes: the *grantor* promis
 
 ## What the design says now
 
-- **Counting** ([Lease time](../../docs/design.md#epoch-changes-and-failure-detection)). The holder ends the lease when either clock shows `primary_lease × (1 − lease_drift)` since it asked; the grantor keeps it until both show `primary_lease` since it granted. `primary_lease` is 4 s, `lease_drift` 1%.
+- **Counting** ([Lease time](../../docs/design/epochs.md#epoch-changes-and-failure-detection)). The holder ends the lease when either clock shows `primary_lease × (1 − lease_drift)` since it asked; the grantor keeps it until both show `primary_lease` since it granted. `primary_lease` is 4 s, `lease_drift` 1%.
 - **The rate bound.** A grant carries the grantor's raw reading `g`; the holder notes its own raw time `s` when it sent the request and `r` when the grant arrived. Between grants `a` and `b`, `B = (g_b − g_a) / (s_b − r_a)` bounds the grantor's raw rate over the holder's from above, whatever the network delays. Over `rate_window` (10 s) the holder pairs the shortest round trip of the first third with that of the last third.
 - **Widening.** A holder whose bound exceeds `1 + lease_drift / 2` widens its margin for that grantor by the excess and reports the pair. Until a pair has grants a whole window apart, the margin is `lease_drift` alone.
 - **Step check.** Every grantor heartbeat carries `g`. If `g − g_a > (r − s_a)(1 + lease_drift / 2)`, the holder lost time (its VM was stopped) and ends its leases. After that, or after `Resumed`, it asks every grantor again at once and restarts its rate window, "so a pause costs one round trip of reads".
@@ -202,18 +202,18 @@ Without the boot key, a grantor that reboots in less than `rate_window`, a VM or
 
 ## Where it would apply
 
-- **[docs/design.md](../../docs/design.md)**
-  - The *Lease time* paragraph of [Epoch changes and failure detection](../../docs/design.md#epoch-changes-and-failure-detection):
+- **[docs/design.md](../../docs/design/README.md)**
+  - The *Lease time* paragraph of [Epoch changes and failure detection](../../docs/design/epochs.md#epoch-changes-and-failure-detection):
     - say why the widening rule is enough: `1 − 1/B` is needed, and `lease_drift / 2` is headroom for a rate that changes after measurement;
     - replace "until a pair has grants a whole window apart ... its margin is `lease_drift` alone" with proposal 3, `rate_gap`, the boot ID and `max_margin`;
     - change the step check's threshold to `1/(1 − m)`;
     - change "so a pause costs one round trip of reads" to about `rate_gap`;
     - let the sentence on calibration ("which nothing bounds") cite the CPUID path and the 4% Skylake-X error.
-  - [Sessions and fencing](../../docs/design.md#sessions-and-fencing): one sentence saying that a client's bound is per leader node and boot, and that a failover starts a new window inside the old lease.
-  - [Metadata layer](../../docs/design.md#metadata-layer-metastore), leader leases: a voter whose grant the leader's node has no bound for gives no expiry.
+  - [Sessions and fencing](../../docs/design/sessions.md#sessions-and-fencing): one sentence saying that a client's bound is per leader node and boot, and that a failover starts a new window inside the old lease.
+  - [Metadata layer](../../docs/design/metastore.md#metadata-layer-metastore), leader leases: a voter whose grant the leader's node has no bound for gives no expiry.
   - *Alternatives considered*: the *Lease clock* row gains the startup alternatives with their reasons, and the *Lease across a VM pause* row ("moved further than the holder's own could") changes to the tied threshold.
   - *Roadmap and open questions*: the residual (rate rise past the headroom with lost heartbeats).
-- **[docs/build-checklist.md](../../docs/build-checklist.md)**
+- **[docs/build-checklist.md](../../docs/checklist/README.md)**
   - *Peering and read leases*: no lease without a bound, `rate_gap`, the boot key and the step threshold.
   - *Epoch change model*: the planted variants and the liveness property.
   - *Sessions and fencing model*: the client's bound per leader node and boot, and the tied step check.

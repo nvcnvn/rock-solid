@@ -2,9 +2,9 @@
 
 **Question.** How many bytes of RAM does one file cost in a MetaStore shard held only in memtables (the stage-1 `MemTree` in [crates/core/src/lsm.rs](https://github.com/nvcnvn/rock-solid/blob/200714b/crates/core/src/lsm.rs)), so we know at what file count per node the LSM tree's stage 2 (sorted runs, compaction) becomes necessary?
 
-**Setup.** macOS 27.0 (26A428), Apple M4 Pro (14 cores), 64 GiB RAM, rustc 1.99.1, libc 0.2.177. The harness is one Rust binary ([src/main.rs](src/main.rs)) in its own cargo workspace. It measures the real `rock_core::lsm::MemTree` through a path dependency on `crates/core` at `f3bfd04` plus the uncommitted stage-1 `lsm.rs` and `log/` in the working tree. Each F1 to F3 point runs in its own process; F4 to F8 share one process holding a 10M-file tree. `crates/core` has since been deleted with the rest of the Rust code ([Runtime in Go](../../docs/design.md#runtime-in-go)); the Rust harness builds at commit `200714b`.
+**Setup.** macOS 27.0 (26A428), Apple M4 Pro (14 cores), 64 GiB RAM, rustc 1.99.1, libc 0.2.177. The harness is one Rust binary ([src/main.rs](src/main.rs)) in its own cargo workspace. It measures the real `rock_core::lsm::MemTree` through a path dependency on `crates/core` at `f3bfd04` plus the uncommitted stage-1 `lsm.rs` and `log/` in the working tree. Each F1 to F3 point runs in its own process; F4 to F8 share one process holding a 10M-file tree. `crates/core` has since been deleted with the rest of the Rust code ([Runtime in Go](../../docs/design/modularity.md#runtime-in-go)); the Rust harness builds at commit `200714b`.
 
-File model ([key layout](../../docs/design.md#metadata-layer-metastore) encoding: a one-byte tag per `word/`, fixed-width big-endian integers, only the last component variable, no terminator):
+File model ([key layout](../../docs/design/metastore-keys.md#metastore-keys-and-transactions) encoding: a one-byte tag per `word/`, fixed-width big-endian integers, only the last component variable, no terminator):
 
 | Key | Bytes | Value | Bytes |
 | --- | --- | --- | --- |

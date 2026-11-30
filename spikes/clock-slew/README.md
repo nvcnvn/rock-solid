@@ -153,9 +153,9 @@ How others handle it:
 
 ### Where it is applied
 
-- [docs/design.md](../../docs/design.md): the "Lease time" paragraph in [Epoch changes and failure detection](../../docs/design.md#epoch-changes-and-failure-detection) owns the rule; the Raft leader leases, sessions and the fencing safety argument point to it. Also the `Context` block, the `Resumed` event and the "Clock and timers" driver row in [Runtime in Go](../../docs/design.md#runtime-in-go), the placement simulation faults, the "Lease clock" row in [Alternatives considered](../../docs/design.md#alternatives-considered), the open question on leases across a VM pause, and [Appendix: clock slew spike](../../docs/design.md#appendix-clock-slew-spike).
+- [docs/design.md](../../docs/design/README.md): the "Lease time" paragraph in [Epoch changes and failure detection](../../docs/design/epochs.md#epoch-changes-and-failure-detection) owns the rule; the Raft leader leases, sessions and the fencing safety argument point to it. Also the `Context` block, the `Resumed` event and the "Clock and timers" driver row in [Runtime in Go](../../docs/design/modularity.md#runtime-in-go), the placement simulation faults, the "Lease clock" row in [Alternatives considered](../../docs/design/alternatives.md#alternatives-considered), the open question on leases across a VM pause, and [Appendix: clock slew spike](../../docs/design/spikes.md#appendix-clock-slew-spike).
 - [docs/glossary.md](../../docs/glossary.md): "Monotonic clock, clock skew, clock drift, slewing".
-- [docs/build-checklist.md](../../docs/build-checklist.md): "Epoch change model", "Peering and read leases", "Simulated network", "Leader leases", "Clock and timers".
+- [docs/build-checklist.md](../../docs/checklist/README.md): "Epoch change model", "Peering and read leases", "Simulated network", "Leader leases", "Clock and timers".
 
 ### Test scenarios
 

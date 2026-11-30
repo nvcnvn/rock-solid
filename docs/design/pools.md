@@ -1,0 +1,78 @@
+# Pools and redundancy
+
+Redundancy is set per **pool**: a named set of placement groups that share one redundancy scheme, one failure-domain rule and, optionally, one class of disk. Every block volume and RWX filesystem belongs to one pool, named by its StorageClass:
+
+```yaml
+kind: StorageClass
+metadata: { name: footage }
+parameters: { pool: ec4-2 }
+```
+
+Pools are cluster objects (a `Pool` custom resource, stored under `ctl/pool/` in the control-plane group); settings, defaults and creation rules are `internal/chunkstore/pool.go`. Installation creates `rep3` as the default pool. Every pool setting is the user's choice; the defaults suit a small team that wants its data protected but watches cost. They never lower how many failures data survives, and otherwise pick the option that uses less space.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `replicas` | 3; `parity + 1` in an erasure-coded pool | Copies of a mutable chunk, 1 to 3 |
+| `sealed` | `replicated` | Layout of a chunk that is no longer being written: copies, or `ec` with `data` and `parity` shards |
+| `encode_on_write` | On | Encode whole new chunks as they are written, skipping the copies stage |
+| `seal_after` | 1 hour for files, 24 hours for block | Idle time before a chunk held as copies is encoded |
+| `min_live` | `min(replicas, 2)` | Live PG members needed to serve reads and writes, 1 to `replicas` |
+| `failure_domain` | `node` | `node` or `disk` |
+| `max_per_domain` | 1 | Shards of one PG allowed in one failure domain |
+| `locality` | `node` with one copy, `spread` otherwise | Keep each volume on one node, or spread it over every disk |
+| `overcommit` | On | Let volume sizes add up to more than the pool holds |
+| `write_limit` | Per disk by segment size: 90% on disks of 128 GiB and up, 85% from 32 GiB, 75% from 16 GiB, lower below | Disk fill past which writes that add data are refused; see [Volume size and capacity](capacity.md#volume-size-and-capacity) |
+| `disk_class` | Any | Only disks of one class, such as NVMe. A disk's class is the one its node reports when the disk joins the [disk record](epochs.md#epoch-changes-and-failure-detection), committed with its entry |
+| `pg_count` | Sized from the disk count | Power of two; see [placement groups](chunkstore.md#data-layer-chunkstore) |
+
+**Overwrites only ever hit copies.** A 4K overwrite in a 4 data + 2 parity stripe reads the old block and both parity shards, then writes the block and two new parity shards, which must land together on three nodes or leave a write hole after a crash: 3 reads and 3 cross-node writes, where three copies cost 3 writes and no read. So a chunk in an erasure-coded pool takes one of two forms, `replicas` copies or `data + parity` shards, and is only overwritten as copies. It is encoded when it is written whole or once it goes idle, as [Windows Azure Storage](https://www.usenix.org/system/files/conference/atc12/atc12-final181_0.pdf) does with its extents ([When chunks are encoded](#when-chunks-are-encoded)).
+
+**Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed.
+
+| Pool | Copies | Shards | Survives | Failure domains needed | Usable / raw, encoded | Suits |
+| --- | --- | --- | --- | --- | --- | --- |
+| `none` | 1 | None | Nothing | 1 | 1 | Caches, CI scratch, apps that replicate themselves |
+| `rep2` | 2 | None | 1 failure | 2 | 1/2 | Two storage nodes plus a [metadata-only node](#one-copy-pools-and-locality); re-creatable data |
+| `rep3` (default) | 3 | None | 2 failures | 3 | 1/3 | Block volumes, databases |
+| `ec2-1` | 2 | 2 + 1 | 1 failure | 3 | 2/3 | Media, photos and backups on a 3-node cluster |
+| `ec4-2` | 3 | 4 + 2 | 2 failures | 6, or 3 at 2 per node (then 1 node) | 2/3 | Media, backups and S3 |
+| `ec16-2` | 3 | 16 + 2 | 2 failures | 18, or 9 at 2 per node (then 1 node) | 8/9 | Archives on a large cluster |
+
+An erasure-coded pool keeps `parity + 1` copies of a chunk by default, so a chunk survives the same number of failures in either form. "Usable / raw" counts encoded data; data held as copies (being edited, or idle for less than `seal_after`) costs `replicas` times its size.
+
+**Rules checked when a pool is created.** A refused setting is named in the error.
+
+- **Width fits.** Copies always sit in distinct failure domains. Shards may share one up to `max_per_domain`, but never a disk, so a domain takes at most min(`max_per_domain`, its disks) shards of a PG, and the sum over the domains must reach `data + parity`, counting only disks of the pool's class.
+- **Node tolerance is printed.** With `max_per_domain` above 1, one node failure takes out several shards of a PG, so an encoded chunk survives `⌊parity ÷ max_per_domain⌋` node failures: `ec4-2` at 2 per node fits on 3 nodes and survives one (as Ceph's `crush-osds-per-failure-domain` does), `ec16-2` at 3 per node fits on 6 and survives none. The CLI and `rock-solid pool status` state, for every pool, how many node failures its copies and its shards survive (none under `failure_domain: disk`, which keeps no PG's members on distinct nodes), and name each single loss after which the survivors cannot hold a PG's width, such as any node of `rep3` on three nodes: "losing node A leaves its PGs degraded until it returns". Such a loss is a fact of the layout, not a [condition](capacity.md#volume-size-and-capacity).
+- **Settings in range.** `replicas` 1 to 3; `min_live` 1 to `replicas`, as Ceph bounds `min_size` by `size`; `pg_count` a non-zero power of two, which later only doubles; `write_limit` above 10%, so that `NearFull` has a range below it, and at most 100%. Until erasure coding arrives in phase 10, `sealed: ec`, `data`, `parity` and `encode_on_write` are refused.
+- **Shape is fixed, the rest is not.** `data` and `parity` are fixed at creation, as in Ceph; to change them, [move the volumes](#moving-a-volume-to-another-pool) to another pool. Every other setting can change later; a change to `replicas` or `min_live` starts a new [interval](epochs.md#epoch-changes-and-failure-detection) of each of the pool's PGs.
+
+**Writes and `min_live`.** A write is acknowledged once every live member of the chunk's PG holds it ([The primary's write path](chunkstore.md#data-layer-chunkstore)). A PG with fewer than `min_live` live members rejects writes rather than accept them onto too few copies, and reads too, since peering skips such an interval and a primary left alone in it could read on after the PG moved on ([Reads](epochs.md#epoch-changes-and-failure-detection)). A member that joined after a write's interval holds no copy of it until recovery reaches the chunk, so a write to a chunk with fewer than `min_live` copies that can serve it waits for that recovery ([A write to a chunk with too few clean copies](epochs.md#epoch-changes-and-failure-detection)). A stopped PG waits for a member to return or a refill to add one, which counts as live while it still recovers; its down members are refilled after `degraded_refill_after` (1 minute) rather than `refill_after` ([Failure detection](epochs.md#epoch-changes-and-failure-detection)). So under `rep2`'s default of 2 a PG serves nothing while either of its disks is down, for up to a minute plus a peering.
+
+A planned reboot avoids that with `rock-solid node maintenance <node> --for <duration>` ([Actions](operator-tools.md#actions)): the mark takes the node's members out of the live set, so writes stop waiting for them, but they still count toward `min_live`, so the node's PGs accept writes on one copy until it returns and resyncs. The operator chose that exposure until the mark's deadline, and [peering](epochs.md#epoch-changes-and-failure-detection) counts members in `maintenance` the same way, so it never skips an interval that accepted writes under the mark.
+
+The mark ends at `--end` or at its deadline, whichever comes first, and each member is then marked up if its disk heartbeats and down otherwise, from which `refill_after` counts: a mark that never ended would keep a lost node's PGs on fewer copies with no refill. The deadline is kept in the disk record as the time left, rounded down to a minute and rewritten each minute, as a down mark's age is ([Failure detection](epochs.md#epoch-changes-and-failure-detection)), so a control-plane failover moves it by at most a minute plus the failover. The epoch change model allows a mark from up to `maintenance`, from there back to up, and to down as an expired mark on a node that does not return. Only an up member enters maintenance, which is all the model allows: a down member has already missed writes, so the mark would save it no copying, while counting it toward `min_live` would reopen a stopped PG on fewer copies, a choice `min_live` exists to make, and would hold off its refill. Setting `min_live: 1` permanently takes the same exposure for unplanned failures, the setting Ceph users most often report losing data with.
+
+**Encoded chunks need no write quorum.** An encoding commits only once all `data + parity` shards are durable, and only then are any copies dropped; a PG with a member down writes copies and defers encoding until recovery. An encoded chunk stays readable while any `data` of its shards survive. Ceph recommends `min_size = k + 1` for erasure-coded pools because it accepts writes to a stripe while only `min_size` shards are live; an encoding here waits for every shard, so the rule does not arise.
+
+## When chunks are encoded
+
+In an erasure-coded pool, a chunk's copies sit on the first `replicas` members of its PG and its shards on all `data + parity` members, so changing form moves no data between PGs. Shard `i` is the chunk's `i`-th contiguous byte range, so a 4K read of an encoded chunk touches one disk; a read whose shard is lost fetches `data` other shards and decodes. A chunk is encoded only if its shards, each rounded up to a 4 KiB block, take less space than its copies, so a small file's only chunk stays as copies: in `ec4-2` every file up to 8 KiB (a 1.5 KiB file costs 8.1 times its size, 5.4 times what the pool promises), in `ec16-2` every file up to 24 KiB. Encoding is Reed-Solomon (`klauspost/reedsolomon`, pure Go with SIMD assembly).
+
+1. **On write** (`encode_on_write`). The daemon's [write-back buffer](file-frontend.md#client-design) collects a file's writes chunk by chunk. A chunk that held no data when the file was opened is encoded by the daemon once it fills, each shard sent straight to its member, and the primary commits the encoded version once every member holds its shard. In `ec4-2` the data then crosses the network once, at 1.5× its size, where copies-then-encode costs 3× and then 1.5× more. Chunk 0 waits in the buffer until `close`, because many writers patch the file's header last (the `mdat` size in MP4 and MOV, WAV sizes, zip local headers), and a patch to an encoded chunk would send it back to copies; at `close` it and the file's last partial chunk are encoded the same way. S3 objects take this path too. Chunk 0 flushed early by buffer pressure is written as copies and encoded once idle. This is the path for write-once data such as a studio's footage and photos.
+2. **When idle** (`seal_after`). Everything else is written as copies: overwrites, files several nodes are writing, chunks flushed early by `fsync` or a full buffer, and block volumes. Each primary encodes the chunks not written for `seal_after`, every [frozen version](block-and-snapshots.md#snapshots-and-clones) of a chunk along with its live one, and commits the encoded version once every shard is durable; each member then replaces its copy with its shard.
+3. **Back to copies on overwrite.** A write to an encoded chunk first turns it back into copies: the primary reads `data` shards, writes the copies, then applies the write, and the chunk is encoded again once idle. That costs a full chunk read and a replicated chunk write. Editors write new files rather than patch footage, so media rarely pays it; a database on a block volume pays it on the first write to each idle chunk, which is why block chunks wait 24 hours before encoding.
+
+## One-copy pools and locality
+
+`none` keeps one copy of everything. With `locality: node`, its default, each node has its own PGs, and a volume is placed on one node (the node of its first pod, through CSI's `WaitForFirstConsumer`) with its chunks hashed over that node's PGs only. Losing a disk then loses part of that node's volumes only; reads of the lost chunks return `EIO`, and the pool lists the volumes affected. Pods on other nodes still reach the volume over the network. With `locality: spread`, a volume uses every disk, and any disk loss takes part of every volume in the pool.
+
+**Metadata is not pooled.** Pools set the redundancy of data only. MetaStore shards and the control plane are always 3-voter Raft groups, whatever pool their files use: metadata is small, and losing a directory loses every file under it. A cluster therefore needs three nodes that hold metadata. Every node holds metadata, and a node can hold metadata without data disks (`rock-solid node -role meta`, which its heartbeat reports, so the leader drains its disks for as long as it does and places no member on them). A two-node cluster adds a small third machine, such as a single-board computer with an SSD, and runs `rep2` or `none` pools on the other two.
+
+## Moving a volume to another pool
+
+A pool's `data` and `parity` are fixed, so changing them means moving each volume to another pool. Snapshot and restore could do that, but the result is a new PVC, and Kubernetes does not let a PVC change its StorageClass, so the application would have to stop and rebind its claim. Instead a volume moves in place, keeping its `volume_id`, PVC and inode numbers, by reusing the [snapshot](block-and-snapshots.md#snapshots-and-clones) machinery: a cut at snapshot epoch E pauses every node using the volume, one transaction points the volume record at the new pool with the old pool at E as its source, writes then go to the new pool's PGs while a read of a block not yet written there falls through to the old pool at E, a background copy finishes the rest as a flatten does, and the source pointer is dropped and the old pool swept.
+
+Chunk IDs are the same in both pools; only the PG changes, so a chunk's [versions](chunkstore.md#data-layer-chunkstore) in the new pool follow its new PG's intervals and are never compared with the old pool's: reads fall through by snapshot epoch, and an `expect_ver` from before the move fails. Snapshots taken before the move stay in the old pool, since each snapshot record names its pool, and keep their space there until deleted. Until the copy finishes, the volume uses space in both pools, and reads of uncopied blocks take an extra hop. Moves reuse the cut, read-through and flatten code and its simulation coverage, so they ship with snapshots.
+
+In Kubernetes, a move starts when a `VolumeAttributesClass` with a different `pool` parameter is applied to the PVC: the driver advertises the CSI `MODIFY_VOLUME` capability and starts the move in `ControllerModifyVolume`. The CLI can start one too.
