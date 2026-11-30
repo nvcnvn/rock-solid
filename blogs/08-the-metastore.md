@@ -594,6 +594,13 @@ Campaigning that early is safe: by the lease-time rule the leader's lease ended 
 did, and a follower whose grant still holds drops the pre-vote of anyone challenging a live leader.
 A restarted node has forgotten what it granted, so for one lease period it grants no vote.
 
+**A planned transfer** gives up the old leader's lease the moment it tells the target to campaign,
+since the target may act on that message late. etcd-raft calls off a transfer that has not taken
+within an election timeout and leaves the old leader in office, but a leader that served reads
+again in that term could be serving beside a target that campaigned late and won. So a leader whose
+transfer was called off ends its term at once and campaigns for the next one: the group pays about
+an election's outage, never two leaders reading.
+
 **Why not just use etcd-raft's built-in lease?** Because it relies on timer ticks that idle groups
 stop taking. etcd-raft's `CheckQuorum` lease counts ticks, and it checks the quorum only once per
 election timeout, so a leader that lost its quorum can believe it leads for up to two election
@@ -606,14 +613,14 @@ mechanism under the CockroachDB Software License, so rock-solid takes the design
 ### The inode owner
 
 > **In plain words.** The leader of the shard holding a file also keeps a scratch list of who has
-> that file open. It is not written down, so `open` is fast; after a crash, clients tell the new
-> leader again.
+> that file open. It is not written down, so `open` is fast; whenever the leader changes, clients
+> tell the new one again.
 
 The leader of an inode's shard is that inode's *owner*. Its open-file state (who has the file
 open, who has written, the cache mode) is not written to the Raft log, so `open` costs one round
-trip and no disk write. A planned leader transfer hands it over; after a crash, clients
-re-register during a grace period of about one session lease, as in NFS version 4, while reads
-and writes on open handles carry on. See
+trip and no disk write. Every new leader, after a crash or a planned transfer alike, starts
+knowing no open, so it asks each live session to re-register and holds new opens for this *grace
+period*, as in NFS version 4, while reads and writes on open handles carry on. See
 [09-rwx-filesystem-and-cache-coherence.md](09-rwx-filesystem-and-cache-coherence.md).
 
 ### The control-plane group
@@ -630,7 +637,11 @@ that proposes ordinary `Txn`s on `ctl/` keys, so the shard state machine, its te
 cover the control plane too. Its leader commits each new placement table as one Raft entry holding
 only the changed PG entries, sends nodes the change rather than the whole table, and marks a node
 down when its heartbeats stop. A new leader starts that count from its own lease, so when the old
-leader's node crashed, its PGs wait for the failover plus the usual detection time.
+leader's node crashed, its PGs wait for the failover plus the usual detection time. A node talks
+to one voter at a time, and moves to the next once that voter has given it no answer as a leader
+under its lease for a failover's budget (7.5 s). So a leader that dies, hangs or is cut off from
+the other voters without closing its connections pauses writes for seconds, rather than holding
+every node until TCP gives up or the partition heals.
 
 Each node's heartbeat also renews its client sessions, reports its disks' fill and asks for the
 node's *space grant*: the bytes of each pool its daemon may buffer before flushing
@@ -706,8 +717,8 @@ The decisions above rest on four spikes:
 ## Trade-offs: what it costs us
 
 - **Three copies of all metadata**, one failure tolerated per group, even in a one-copy pool.
-- **Failover takes seconds,** most of it the lease; new opens on a crashed owner's inodes wait one
-  session lease more.
+- **Failover takes seconds,** most of it the lease; new opens on the shard then wait for its grace
+  period, up to about two session leases when a client is silent, after a planned transfer too.
 - **A commit costs about three rounds**, so leaders must be planned to keep loops under half busy.
 - **Cross-directory rename is the slow path** and slowly erodes locality; one huge, busy
   directory is bounded by one shard.
