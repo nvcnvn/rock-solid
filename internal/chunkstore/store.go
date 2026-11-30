@@ -353,25 +353,21 @@ type plants struct {
 
 // Store is the single-node ChunkStore of one disk: its log, its chunk index and the operations on them.
 type Store struct {
-	// ioErrs and sumErrs count the reads the disk failed and the blocks that failed their checksum.
-	ioErrs, sumErrs ErrorCount
-	// recovered meters the recovery writes the store took to log.
-	recovered RateMeter
-	cfg             Config
-	phase           phase
-	err             error
-	log             *disklog.Log
-	rec             *disklog.Recovery
-	mode            disklog.Mode
-	lout            disklog.Output
-	ix              *Index
-	recs            []byte
-	sched           *lsm.Scheduler
-	sb              disklog.Superblock
-	maxWrite        uint16
-	interval        uint32
-	seq             uint64
-	logGen          uint64
+	cfg      Config
+	phase    phase
+	err      error
+	log      *disklog.Log
+	rec      *disklog.Recovery
+	mode     disklog.Mode
+	lout     disklog.Output
+	ix       *Index
+	recs     []byte
+	sched    *lsm.Scheduler
+	sb       disklog.Superblock
+	maxWrite uint16
+	interval uint32
+	seq      uint64
+	logGen   uint64
 	// rebuilt is set from a rebuild of the index until a checkpoint completes.
 	rebuilt bool
 
@@ -455,6 +451,11 @@ type Store struct {
 	// metaVictim, when set, sees each metadata victim the cleaner starts, before it marks the
 	// victim's runs for a rewrite, as the tests that measure what the rewrite writes do.
 	metaVictim func(segment uint32)
+
+	// ioErrs and sumErrs count the reads the disk failed and the blocks that failed their checksum.
+	ioErrs, sumErrs ErrorCount
+	// recovered meters the recovery writes the store took to log.
+	recovered RateMeter
 }
 
 func newStore(cfg Config) *Store {
