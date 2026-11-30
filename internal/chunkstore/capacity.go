@@ -106,6 +106,7 @@ func (p Pool) Capacity(disks []Disk, grants uint64, now core.Tick) Figures {
 	den := uint64(p.PGCount) * k
 	f := Figures{Copies: p.Replicas, SetsAvailable: -1}
 	var own uint64
+	var sized bool
 	var domainOf []uint32
 	target := p.targets(disks, now)
 	for i := range disks {
@@ -120,11 +121,11 @@ func (p Pool) Capacity(disks []Disk, grants uint64, now core.Tick) Figures {
 		df.Used = d.Live + granted
 		df.Available = mulDiv(df.Room-min(df.Room, granted), den, uint64(d.Slots))
 		ungranted := mulDiv(df.Room, den, uint64(d.Slots))
-		if f.SetsAvailable < 0 || df.Available < f.Available {
+		if d.Blocks != 0 && (f.SetsAvailable < 0 || df.Available < f.Available) {
 			f.Available, f.SetsAvailable = df.Available, len(f.Disks)
 		}
-		if len(f.Disks) == 0 || ungranted < f.Ungranted {
-			f.Ungranted = ungranted
+		if d.Blocks != 0 && (!sized || ungranted < f.Ungranted) {
+			f.Ungranted, sized = ungranted, true
 		}
 		own += d.Own
 		f.Disks = append(f.Disks, df)
@@ -320,6 +321,7 @@ type Conditions struct {
 }
 
 // Update raises and clears the conditions on f; Unbalanced keeps its value unless settled: placement proposes no move for the pool and its table records every PG recovered (PoolTable.Recovered).
+// While a disk's size is unknown (Blocks 0), Stranded, Unbalanced and CannotReprotect keep their values.
 func (c *Conditions) Update(f *Figures, settled bool) {
 	if c.Full {
 		c.Full = f.anyAbove(1)
@@ -333,6 +335,9 @@ func (c *Conditions) Update(f *Figures, settled bool) {
 		c.NearFull = f.anyAbove(11)
 	default:
 		c.NearFull = f.anyReaches(10)
+	}
+	if slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Blocks == 0 }) {
+		return
 	}
 	threshold := max(0.10, c.Confirmed+0.05)
 	if c.Stranded {
@@ -353,8 +358,7 @@ func (c *Conditions) Update(f *Figures, settled bool) {
 }
 
 // anyReaches reports whether some disk's use, grants counted, reaches its limit less points.
-// A disk of no known size, whose node has not reported to this leader, counts here and in anyAbove
-// neither, since Full and NearFull are not computed for it until its node reports.
+// A disk of no known size, whose node has not reported to this leader, counts here and in anyAbove neither.
 func (f *Figures) anyReaches(points uint8) bool {
 	return slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Blocks != 0 && d.Used >= d.level(points) })
 }
