@@ -563,6 +563,11 @@ func (v *view) stopped(pool, pg uint32) bool {
 	return false
 }
 
+// notReadyGrace is how long a pool's figures may stay not ready before status names it: a failover's
+// leader waits a report from each node and fill_cover, and marks an unreported node's disks down
+// after node_down_after.
+const notReadyGrace = core.Tick(10_000_000)
+
 // groupVoters is meta.Voters, the voters the leader places in every metadata group.
 const groupVoters = 3
 
@@ -841,6 +846,23 @@ func (v *view) items(st *Status) {
 	for _, p := range st.Pools {
 		if p.Full {
 			st.Now = append(st.Now, Item{State: Unavailable, Text: fmt.Sprintf("pool %d is full: its writes stop", p.Pool)})
+		}
+		if !p.Ready {
+			if p.NotReadyUs < notReadyGrace {
+				continue
+			}
+			waits := "its disks' fills"
+			if len(p.Unsized) > 0 {
+				var ds []string
+				for _, d := range p.Unsized {
+					ds = append(ds, strconv.FormatUint(uint64(d), 10))
+				}
+				waits = "disk " + ds[0] + "'s size"
+				if len(ds) > 1 {
+					waits = "the sizes of disks " + strings.Join(ds, ", ")
+				}
+			}
+			st.Now = append(st.Now, Item{State: Degraded, Text: fmt.Sprintf("pool %d: figures not ready, waiting on %s", p.Pool, waits)})
 		}
 		for _, d := range p.Unsized {
 			if !slices.Contains(unsized, d) {

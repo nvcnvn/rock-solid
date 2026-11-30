@@ -423,6 +423,10 @@
           "near_full": {
             "type": "boolean"
           },
+          "not_ready_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "pool": {
             "minimum": 0,
             "type": "integer"

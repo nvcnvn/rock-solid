@@ -279,10 +279,11 @@ func soft(now core.Tick, c *meta.Control) *ops.Leader {
 				ps.Blocked = append(ps.Blocked, ops.Blocked{PG: b.PG, Unfound: b.Unfound, Stopped: b.Stopped, Candidates: slices.Clone(b.Candidates)})
 			}
 			ps.Capacity, ps.Held, ps.Available = fig.Capacity, fig.Held, fig.Available
-			for _, d := range fig.Disks {
-				if d.Blocks == 0 {
-					ps.Unsized = append(ps.Unsized, d.ID)
-				}
+		}
+		if since, unsized, ok := c.Unready(p.ID); ok {
+			ps.Unsized = unsized
+			if !ps.Ready {
+				ps.NotReadyUs = now - min(since, now)
 			}
 		}
 		l.Pools = append(l.Pools, ps)

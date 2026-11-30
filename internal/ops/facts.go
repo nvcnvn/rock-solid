@@ -263,19 +263,20 @@ type LeadPG struct {
 }
 
 // PoolState is a pool's conditions and capacity figures in blocks, Ready false before the leader
-// has a fill of every disk holding a member of it; Unsized lists the disks the figures leave out,
-// whose size the leader has not learned since it took over.
+// has a fill of every disk holding a member of it, for NotReadyUs; Unsized lists the disks the
+// figures leave out, whose size the leader has not learned since it took over.
 type PoolState struct {
-	Pool      uint32    `json:"pool"`
-	Ready     bool      `json:"ready"`
-	Full      bool      `json:"full"`
-	NearFull  bool      `json:"near_full"`
-	Stuck     []uint32  `json:"stuck"`
-	Capacity  uint64    `json:"capacity_blocks"`
-	Held      uint64    `json:"held_blocks"`
-	Available uint64    `json:"available_blocks"`
-	Blocked   []Blocked `json:"blocked"`
-	Unsized   []uint32  `json:"unsized_disks"`
+	Pool       uint32    `json:"pool"`
+	Ready      bool      `json:"ready"`
+	Full       bool      `json:"full"`
+	NearFull   bool      `json:"near_full"`
+	Stuck      []uint32  `json:"stuck"`
+	Capacity   uint64    `json:"capacity_blocks"`
+	Held       uint64    `json:"held_blocks"`
+	Available  uint64    `json:"available_blocks"`
+	Blocked    []Blocked `json:"blocked"`
+	Unsized    []uint32  `json:"unsized_disks"`
+	NotReadyUs core.Tick `json:"not_ready_age_us"`
 }
 
 // Blocked is a PG of the pool's Blocked condition: its unfound chunks, unknown while Stopped (no

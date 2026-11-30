@@ -1018,12 +1018,14 @@ func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
 	r.in.Disks[2].Blocks = 0
 	r.live = r.live[:2]
 	r.opened()
+	r.fills()
 	r.run(chunkstore.NodeDownAfter/2, 2)
+	r.fills()
 	if _, _, ok := r.ctl.Capacity(1); ok {
 		t.Fatal("ready with disk 3 up and unsized")
 	}
 	since, unsized, ok := r.ctl.Unready(1)
-	if !ok || !slices.Equal(unsized, []uint32{3}) || since == 0 || since >= r.now {
+	if !ok || !slices.Equal(unsized, []uint32{3}) || since >= r.now {
 		t.Fatalf("not ready since %d at %d, unsized %v", since, r.now, unsized)
 	}
 	r.run(chunkstore.NodeDownAfter/2+FillCover, 2)

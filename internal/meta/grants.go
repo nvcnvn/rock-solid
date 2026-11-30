@@ -55,6 +55,8 @@ type grantEntry struct {
 type poolGrants struct {
 	id    core.PoolID
 	ready bool
+	// since is when ready last changed, or the pool's first step under this leader.
+	since core.Tick
 	// room is the pool's available figure before grants, gap its smallest g_d, level its water
 	// level, and cover the oldest fill of its disks.
 	room, gap, level uint64
@@ -107,6 +109,21 @@ func (c *Control) Capacity(id core.PoolID) (*chunkstore.Figures, *chunkstore.Con
 		return nil, nil, false
 	}
 	return &pg.figures, &pg.cond, true
+}
+
+// Unready reports since when pool id's figures have been ready or not, and the disks they cover
+// whose size this leader has not learned; ok is false before its first step under this leader.
+func (c *Control) Unready(id core.PoolID) (since core.Tick, unsized []uint32, ok bool) {
+	pg := c.poolGrant(id)
+	if pg == nil {
+		return 0, nil, false
+	}
+	for _, d := range pg.figures.Disks {
+		if d.Blocks == 0 {
+			unsized = append(unsized, d.ID)
+		}
+	}
+	return pg.since, unsized, true
 }
 
 func (c *Control) poolGrant(id core.PoolID) *poolGrants {
@@ -415,8 +432,9 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 	c.heard = slices.DeleteFunc(c.heard, func(id uint64) bool { return !in(id) })
 	var next []poolGrants
 	for _, cp := range c.pools {
-		pg := poolGrants{id: cp.ID}
-		if old := c.poolGrant(cp.ID); old != nil {
+		pg := poolGrants{id: cp.ID, since: now}
+		old := c.poolGrant(cp.ID)
+		if old != nil {
 			pg = *old
 		}
 		j, ok := c.tablePool(cp.ID)
@@ -462,6 +480,9 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			}
 		}
 		pg.ready, pg.room, pg.gap, pg.cover = ready && gap != math.MaxUint64, pg.figures.Ungranted, gap, cover
+		if old != nil && old.ready != pg.ready {
+			pg.since = now
+		}
 		if pg.ready {
 			pg.flushes = slices.DeleteFunc(pg.flushes, func(x flushAt) bool { return cover >= x.at+FillCover })
 		}
