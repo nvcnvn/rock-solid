@@ -32,7 +32,8 @@ func special(mode uint64) bool {
 }
 
 // link serves LINK: a new name in the request's directory for the inode OldNodeID, whose
-// attributes the Txn checks, so a racing last unlink makes it read again.
+// attributes the Txn checks, so a racing last unlink makes it read again. One resent whose
+// directory is gone is lost, and answers, if its record does, the attributes read since.
 func (m *Machine) link(o *op, out *Output) {
 	dir, ino := o.req.NodeID, o.req.OldNodeID
 	switch o.step {
@@ -45,8 +46,12 @@ func (m *Machine) link(o *op, out *Output) {
 		m.get(o, 2, ino, meta.InodeAttr, nil, out)
 		o.step = 1
 	case 1:
-		if !m.gotUp(o, dir) || !tookAttr(o, 2, &o.attr) || o.attr.Nlink == 0 {
+		if !tookAttr(o, 2, &o.attr) || o.attr.Nlink == 0 {
 			m.fail(o, ENOENT, out)
+			return
+		}
+		if !m.gotUp(o, dir) {
+			m.lost(o, out)
 			return
 		}
 		if o.attr.Mode&meta.ModeType == meta.ModeDir {
@@ -58,7 +63,9 @@ func (m *Machine) link(o *op, out *Output) {
 	case -1:
 		n := m.node(ino)
 		n.attr = o.attr
-		n.attr.Nlink, n.attr.Ctime = o.attr.Nlink+1, o.now
+		if !o.resent {
+			n.attr.Nlink, n.attr.Ctime = o.attr.Nlink+1, o.now
+		}
 		m.change(n)
 		n.lookups++
 		a := shown(n)

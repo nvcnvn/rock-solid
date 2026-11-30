@@ -145,3 +145,53 @@ func TestAResentRequestWhoseLookupsNowFailGetsItsReplayRecordsResult(t *testing.
 	h.errno(resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: 1000, NodeID: meta.RootInode, Name: []byte("f")}), ENOENT)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}), ENOENT)
 }
+
+// A LINK the kernel resent after a restart, whose directory another node removed since its first
+// send applied, answers the entry its record says it made, with the inode's attributes as read
+// now; one whose first send never applied fails as its lookup does.
+func TestAResentLinkWhoseDirectoryIsGoneAnswersItsEntry(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	ino, _ := h.create(meta.RootInode, "f")
+	h.held = true
+	linked := h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: d, OldNodeID: ino, Name: []byte("l")})
+	for len(h.reads)+len(h.sent) > 0 {
+		if len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+			h.serve()
+			continue
+		}
+		if r := h.apply(h.sent[0].Txn); r.FailedCheck != -1 {
+			t.Fatal(r)
+		}
+		h.sent = h.sent[1:]
+	}
+	h.held = false
+
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	a := h.attr(ino)
+	other := meta.FS{Volume: vol}
+	if err := other.Unlink(d, []byte("l"), ino, &a, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&other.Txn)
+	if err := other.Rmdir(meta.RootInode, []byte("d"), d, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&other.Txn)
+	resend := func(r fuseproto.Request) uint64 {
+		r.Unique |= fuseproto.UniqueResend
+		h.now++
+		h.m.Request(&h.ctx, h.now, &r, &h.out)
+		h.serve()
+		return r.Unique
+	}
+	e := h.entry(resend(fuseproto.Request{Opcode: fuseproto.OpLink, Unique: linked, NodeID: d, OldNodeID: ino, Name: []byte("l")}))
+	if e.NodeID != ino || e.Attr.Nlink != 1 {
+		t.Fatalf("the resent link answered inode %x with %d links, want %x with 1", e.NodeID, e.Attr.Nlink, ino)
+	}
+	h.errno(resend(fuseproto.Request{Opcode: fuseproto.OpLink, Unique: 1000, NodeID: d, OldNodeID: ino, Name: []byte("l")}), ENOENT)
+}
