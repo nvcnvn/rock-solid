@@ -39,7 +39,7 @@ type daemon struct {
 	churnAt core.Tick
 	// dirAt is when the daemon next makes or moves a directory, in a run with dirs.
 	dirAt core.Tick
-	frame   []byte
+	frame []byte
 	// rc sends the root's Txn under rootTok, from a client of its own on the same loop.
 	rc      *meta.Client
 	rout    meta.RouterOutput
