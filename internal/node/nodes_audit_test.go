@@ -31,8 +31,8 @@ type auditReads struct {
 	fired      int
 	// leases and sessions count the reads that report a member's read lease and a running session lease.
 	leases, sessions int
-	results    map[string]map[string]int
-	err        error
+	results          map[string]map[string]int
+	err              error
 }
 
 func newAuditReads(r *nodesRun, seed uint64) *auditReads {
