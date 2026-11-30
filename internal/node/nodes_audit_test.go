@@ -213,7 +213,11 @@ var auditPlants = []struct {
 	set          func(r *nodesRun)
 }{
 	{"AtMostOneLeader", "raftshard voteEveryone", 0, func(r *nodesRun) {
-		plantEvery(r, func(h *meta.CtlHost) { h.Shard().Raft().PlantVoteEveryone() }, nil)
+		plantEvery(r, func(h *meta.CtlHost) {
+			if s := h.Shard(); s != nil && s.Raft() != nil {
+				s.Raft().PlantVoteEveryone()
+			}
+		}, nil)
 	}},
 	{"OneReader", "chunkstore freshGrantNoCheck", 0, func(r *nodesRun) {
 		plantEvery(r, nil, (*chunkstore.Replica).PlantFreshGrantNoCheck)
