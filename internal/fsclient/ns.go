@@ -331,8 +331,9 @@ func (m *Machine) rename(o *op, out *Output) {
 func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 
 // setattr serves SETATTR of mode, owner, times and size. A smaller size is a truncate, which
-// cuts the node's own writes past it too; a larger one waits for a purge a truncate the node took
-// may have left pending. A CREATE with O_TRUNC of a file another node created first truncates it
+// cuts the node's own writes past it too; one past the committed size waits for a purge a
+// truncate the node took may have left pending, even below the node's own writes, as it commits
+// that size over the purge's range. A CREATE with O_TRUNC of a file another node created first truncates it
 // here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -374,7 +375,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			}
 			pending = &p
 		}
-		if resize && s.Size > shown(n).Size && (!m.purged(o, n) || m.unpurged(n)) {
+		if resize && s.Size > a.Size && (!m.purged(o, n) || m.unpurged(n)) {
 			m.unlock(o, out)
 			m.purge(o, ino, pending != nil, out)
 			o.step = writePurge

@@ -950,6 +950,44 @@ func TestSetattrTruncatesAndExtendsOnceThePurgeRan(t *testing.T) {
 	}
 }
 
+// A truncate to a size past the committed one but below the node's own writes not yet committed
+// commits that size over a pending purge's range, so it waits for the purge as an extension does.
+func TestATruncateAboveTheCommittedSizeWaitsForThePurge(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, make([]byte, 50)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{Start: 100, End: 1}))}})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 120}})
+	for polls, i := 0, 0; polls < 2 && i < 10; i++ {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			if rd.Poll {
+				polls++
+			}
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if a := h.attr(ino); a.Size != 100 {
+		t.Fatalf("the truncate committed %+v over a pending purge", a)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = false
+	for _, rd := range h.reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 120 {
+		t.Fatalf("the truncate stored %+v", a)
+	}
+}
+
 const invPurgeMisses = "a purge never misses a chunk written before a crash"
 
 // scanner reads at most limit keys of [start, end) from a MetaStore state.
