@@ -2263,15 +2263,15 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{noAbandon: true}, 3, invLive},
 		{plants{dropRefused: true}, 16, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
-		{plants{entryCached: true}, 2, invCloseToOpen},
-		{plants{staleKept: true}, 98, invCloseToOpen},
+		{plants{entryCached: true}, 3, invCloseToOpen},
+		{plants{staleKept: true}, 24, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
 		{plants{openUnheld: true}, 5, invOrphanOpen},
-		{plants{handOutStale: true}, 166, invOrphanOpen},
-		{plants{noReclaim: true}, 32, invOrphanOpen},
-		{plants{handOutFirst: true}, 6, invOrphanOpen},
-		{plants{fencedServed: true}, 8, invErrno},
+		{plants{handOutStale: true}, 63, invOrphanOpen},
+		{plants{noReclaim: true}, 11, invOrphanOpen},
+		{plants{handOutFirst: true}, 7, invOrphanOpen},
+		{plants{fencedServed: true}, 4, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.inv.Only(c.inv)
