@@ -46,15 +46,18 @@ type Config struct {
 // peer, and a send to a peer that cannot be reached delivers one by the next pass.
 type Driver struct {
 	// L is the loop the driver serves, set before its first pass.
-	L     *loop.Loop
-	cfg   Config
-	rand  *core.Rand
-	inc   uint64
-	index map[core.NodeID]int
-	peers []peer
-	conns []conn
-	lost  []int
-	frees []core.IOBuf
+	L *loop.Loop
+	// breaks are when a connection this side dialed broke after its peer's hello, the newest
+	// maxBreaks within breakWindow.
+	breaks []linkBreak
+	cfg    Config
+	rand   *core.Rand
+	inc    uint64
+	index  map[core.NodeID]int
+	peers  []peer
+	conns  []conn
+	lost   []int
+	frees  []core.IOBuf
 	// acceptFails counts the accepts failed in a row on a lasting error.
 	acceptFails int
 	ev          core.Event
@@ -323,6 +326,9 @@ func (d *Driver) closed(c loop.ConnID, deliver bool) {
 	if !p.up || p.conn != c {
 		return
 	}
+	if p.dialed && p.known {
+		d.broke(p.id)
+	}
 	p.up = false
 	if p.dialed && !p.known {
 		d.backoff(p)
@@ -334,6 +340,46 @@ func (d *Driver) closed(c loop.ConnID, deliver bool) {
 		return
 	}
 	d.lose(i)
+}
+
+// breakWindow is how far back Breaks counts.
+const breakWindow = core.Tick(3_600_000_000)
+
+// maxBreaks bounds the breaks kept; a peer past it is lossy already.
+const maxBreaks = 64
+
+type linkBreak struct {
+	peer core.NodeID
+	at   core.Tick
+}
+
+func (d *Driver) broke(peer core.NodeID) {
+	now := d.L.Context().Now
+	d.breaks = slices.DeleteFunc(d.breaks, func(b linkBreak) bool { return now-b.at > breakWindow })
+	if len(d.breaks) == maxBreaks {
+		d.breaks = slices.Delete(d.breaks, 0, 1)
+	}
+	d.breaks = append(d.breaks, linkBreak{peer, now})
+}
+
+// Breaks calls f with each peer node and how many connections to it that this side dialed broke
+// after the peer's hello within the last hour: dials that never reach a peer are not breaks, so a
+// node that is down counts once.
+func (d *Driver) Breaks(f func(node uint32, n uint32)) {
+	now := d.L.Context().Now
+	counted := make(map[uint32]uint32)
+	var order []uint32
+	for _, b := range d.breaks {
+		if now-b.at <= breakWindow {
+			if counted[b.peer.Node] == 0 {
+				order = append(order, b.peer.Node)
+			}
+			counted[b.peer.Node]++
+		}
+	}
+	for _, n := range order {
+		f(n, counted[n])
+	}
 }
 
 // forgetIdle forgets peer i if it dialed in and this side never dialed it, and it has no

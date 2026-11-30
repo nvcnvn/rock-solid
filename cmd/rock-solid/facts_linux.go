@@ -16,12 +16,20 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // partWait is how long a facts request waits for every loop's part: a loop is off the data path
 // between events, so one that has not answered by then is stuck.
 const partWait = 5 * time.Second
+
+// links adds the breaks of td's connections to f's links, on td's loop.
+func links(td *tcp.Driver, f *ops.Facts) {
+	if td != nil {
+		td.Breaks(func(node, n uint32) { f.Links = append(f.Links, ops.Link{Node: node, LostHour: n}) })
+	}
+}
 
 // errNoPG refuses a PG no loop's table holds.
 var errNoPG = errors.New("no such PG in the node's tables")

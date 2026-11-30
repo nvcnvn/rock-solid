@@ -122,7 +122,11 @@
           },
           "health": {
             "properties": {
-              "checksum_errors_last_hour": {
+              "checksum_error_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "checksum_errors": {
                 "minimum": 0,
                 "type": "integer"
               },
@@ -130,7 +134,11 @@
                 "minimum": 0,
                 "type": "integer"
               },
-              "io_errors_last_hour": {
+              "io_error_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "io_errors": {
                 "minimum": 0,
                 "type": "integer"
               },

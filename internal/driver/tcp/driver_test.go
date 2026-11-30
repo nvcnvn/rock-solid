@@ -329,6 +329,14 @@ func TestEverySendToAnUnreachableLoopEndsInPeerLost(t *testing.T) {
 	if a.dials != 2 || len(a.m.lost) != 4 {
 		t.Fatalf("after the backoff: dials %d, lost %v", a.dials, a.m.lost)
 	}
+	a.d.Breaks(func(node, n uint32) { t.Fatalf("dials that reached no peer count %d breaks to node %d", n, node) })
+}
+
+// breaks is what d.Breaks reports, by node.
+func breaks(d *Driver) map[uint32]uint32 {
+	m := map[uint32]uint32{}
+	d.Breaks(func(node, n uint32) { m[node] = n })
+	return m
 }
 
 func TestADroppedConnectionIsOnePeerLostThenReconnects(t *testing.T) {
@@ -342,6 +350,9 @@ func TestADroppedConnectionIsOnePeerLostThenReconnects(t *testing.T) {
 	r.step(20)
 	if len(a.m.lost) != 1 || a.m.lost[0] != b.id || len(b.m.lost) != 1 {
 		t.Fatalf("lost at a %v, at b %v; want one each", a.m.lost, b.m.lost)
+	}
+	if ab, ba := breaks(a.d), breaks(b.d); len(ab) != 1 || ab[b.id.Node] != 1 || len(ba) != 0 {
+		t.Fatalf("breaks at a, which dialed, %v; at b %v", ab, ba)
 	}
 	a.send(b.id, "two", nil, true)
 	a.fire()

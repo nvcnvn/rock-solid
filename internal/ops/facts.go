@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -453,8 +454,16 @@ type Listed struct {
 	Kept  uint64 `json:"kept,string" name:"no"`
 }
 
-// Add appends p's parts that one loop answers: its disks, members and replicas, and its table if newer.
+// Add appends p's parts that one loop answers: its disks, members, replicas and links, a link to
+// a node already named adding its breaks, and its table if newer.
 func (f *Facts) Add(p *Facts) {
+	for _, l := range p.Links {
+		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
+			f.Links[i].LostHour += l.LostHour
+		} else {
+			f.Links = append(f.Links, l)
+		}
+	}
 	f.Disks = append(f.Disks, p.Disks...)
 	f.Members = append(f.Members, p.Members...)
 	f.Replicas = append(f.Replicas, p.Replicas...)
@@ -467,7 +476,7 @@ func (f *Facts) Add(p *Facts) {
 // hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0]}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0]}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

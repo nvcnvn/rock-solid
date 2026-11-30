@@ -39,6 +39,7 @@ type nodeLoop struct {
 	dm    *deviceMachine
 	mail  mail
 	rec   *rings
+	td    *tcp.Driver
 }
 
 func newNode(cfg nodeConfig) (_ *storageNode, err error) {
@@ -92,6 +93,7 @@ func hostsOf(vs []voter, ctl bool) []ops.Host {
 // fill copies loop i's part of the node's facts into f, on loop i: the node machine's on loop 0,
 // a device's on its own, which until its first membership starts it holds only its identity.
 func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
+	links(p.loops[i].td, f)
 	if i == 0 {
 		p.nm.nl.N.Facts(ctx, f)
 		return
@@ -158,7 +160,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		}
 	}
 	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: nl.pool, Trace: nl.rec.ring, Kept: nl.rec.kept}, nl.k, m, d)
-	td.L, nl.mail.in = nl.l, nl.l.Inbox()
+	td.L, nl.mail.in, nl.td = nl.l, nl.l.Inbox(), td
 	if dm == nil && p.nm.mnt != nil {
 		p.nm.mnt.drv.l = nl.l
 	}
