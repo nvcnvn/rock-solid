@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -331,6 +332,76 @@ func TestAnUnregisteredSessionIsEvictedAndTheGraceEndsAtItsFence(t *testing.T) {
 	o.table(chunkstore.SessionTable{Version: 2, Acked: 2, Next: 3, Live: []uint64{1}, Nodes: []uint32{3}})
 	if !o.freed() {
 		t.Fatal("the grace period did not end once the evicted session's fence was acknowledged")
+	}
+}
+
+// A new owner scans a large group's orphan list a step per loop event, each step no more than a
+// Scan's MaxScanBytes, and frees every orphan by the scan's end: here 16 orphans, one per slot,
+// each followed by about 200 KB of keys, so a step reaches at most 2 of them. The whole-group scan
+// in one event reads all 3 MiB at the grace period's end, which on a shard of millions of keys
+// holds the loop past its leases.
+func TestAGroupsOrphansAreScannedAStepPerEvent(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	const files, fill = 16, 200
+	inodes := make([]uint64, files)
+	token := uint64(10)
+	propose := func(tx Txn) {
+		token++
+		o.c.txn(o.l, tx, token)
+		o.c.settle()
+		if ans := o.c.answer(o.l, token); ans.Err != nil || ans.Result.FailedCheck >= 0 {
+			t.Fatalf("a setup Txn was answered %+v", ans)
+		}
+	}
+	value := make([]byte, MaxValue)
+	for i := range inodes {
+		inodes[i] = uint64(i+1)<<SeqBits | 1
+		name := fmt.Appendf(nil, "f%d", i)
+		a := regAttr
+		if err := o.fs.Create(RootInode, RootInode, name, inodes[i], &a, nil, 1); err != nil {
+			t.Fatal(err)
+		}
+		propose(o.fs.Txn)
+		var tx Txn
+		for j := range fill {
+			tx.Ops = append(tx.Ops, Put(mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i], Tag: InodeXattr, Name: fmt.Appendf(nil, "x%03d", j)}), value))
+		}
+		propose(tx)
+		a = regAttr
+		if err := o.fs.Unlink(RootInode, name, inodes[i], &a, 5); err != nil {
+			t.Fatal(err)
+		}
+		propose(o.fs.Txn)
+	}
+	o.failover(regPlants{})
+	o.step(func(*core.Context, *Output) {})
+	tbl := chunkstore.SessionTable{Next: 1}
+	o.c.call(o.l, func(*core.Context, *Output) { o.sv.SetSessions(&tbl, o.sv.FetchSessions()) })
+	freed := func() (n int) {
+		for _, in := range inodes {
+			if !o.has(&Key{Space: SpaceFS, Volume: 1, Inode: in, Tag: InodeAttr}) {
+				n++
+			}
+		}
+		return n
+	}
+	events := 0
+	for ; freed() < files && events < 100; events++ {
+		from := o.sv.next
+		o.c.call(o.l, func(ctx *core.Context, out *Output) { o.sent = o.sv.Free(ctx, o.c.n[o.l].s, out, o.sent[:0]) })
+		if n := o.sv.next - from; n > 2 {
+			t.Fatalf("one event proposed the frees of %d orphans, want at most the 2 a step reaches", n)
+		}
+		o.c.settle()
+		for tok := from + 1; tok <= o.sv.next; tok++ {
+			ctx := o.c.ctx(o.l)
+			o.sv.Reply(&ctx, []Answer{o.c.answer(o.l, ServerToken|tok)}, nil)
+		}
+		o.c.tick()
+	}
+	ctx := o.c.ctx(o.l)
+	if freed() != files || events < files/2 || !o.c.n[o.l].s.raft.LeaseRead(&ctx) {
+		t.Fatalf("%d of %d orphans freed over %d events, the leader's lease held: %v", freed(), files, events, o.c.n[o.l].s.raft.LeaseRead(&ctx))
 	}
 }
 

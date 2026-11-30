@@ -75,7 +75,8 @@ type registry struct {
 // grace period runs, the session table ask whose answer lists the sessions it waits on, 0 once
 // taken, those sessions, the version of the table it took them from, which fenced the sessions
 // not live in it, those whose re-registration ended before it took them, when it took them,
-// whether it has, and when it last asked them to re-register and to be evicted.
+// whether it has, and when it last asked them to re-register and to be evicted; whether its scan
+// of the orphan list runs, and the key the scan's next step starts at.
 type ownership struct {
 	group, term           uint64
 	grace                 bool
@@ -85,6 +86,8 @@ type ownership struct {
 	early                 []uint64
 	since, asked, evicted core.Tick
 	timed                 bool
+	scanning              bool
+	from                  []byte
 }
 
 // waiting is a session a new owner waits on to re-register: its ID, its node, and the version of
@@ -198,10 +201,8 @@ func (g *registry) own(s *Shard) *ownership {
 		g.owners = append(g.owners, ownership{})
 	}
 	g.asks++
-	g.owners[i] = ownership{group: s.group, term: term, grace: true, ask: g.asks, wait: g.owners[i].wait[:0], early: g.owners[i].early[:0]}
-	if g.plant.orphanInGrace {
-		g.scanOrphans(s)
-	}
+	g.owners[i] = ownership{group: s.group, term: term, grace: true, ask: g.asks, wait: g.owners[i].wait[:0], early: g.owners[i].early[:0],
+		scanning: g.plant.orphanInGrace, from: g.owners[i].from[:0]}
 	return &g.owners[i]
 }
 
@@ -227,7 +228,7 @@ func (o *ownership) list(t *chunkstore.SessionTable) {
 }
 
 // progress runs o's grace period on s: it ends once every session o waits on has re-registered or
-// left the table, when the orphan list is scanned; until then o asks each to re-register every
+// left the table, when the scan of the orphan list starts; until then o asks each to re-register every
 // ReclaimGap, and asks the control plane to evict those still waited on after lease, again each
 // lease, as an ask that reached a voter not leading is dropped.
 func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease core.Tick, acts []core.Action) []core.Action {
@@ -238,8 +239,7 @@ func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease cor
 		o.since, o.timed = ctx.Now, true
 	}
 	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && ctx.Now-o.since >= 2*ReclaimGap) && s.raft.LeaseRead(ctx) {
-		o.grace = false
-		g.scanOrphans(s)
+		o.grace, o.scanning, o.from = false, true, o.from[:0]
 		return acts
 	}
 	if ctx.Now-max(o.since, o.evicted) >= lease {
@@ -261,26 +261,27 @@ func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease cor
 	return acts
 }
 
-// scanOrphans looks at every orphan s's state lists.
-// ponytail: one pass over all the group's keys per failover; seek from slot to slot if shards
-// grow large enough for it to stall the loop.
-func (g *registry) scanOrphans(s *Shard) {
-	var k Key
-	var from []byte
-	for {
-		if s.Scan(from, nil, MaxScanBytes, &g.scan) != nil {
-			return
-		}
-		for _, kv := range g.scan.KVs {
-			if DecodeKey(kv.Key, &k) == nil && k.Space == SpaceFS && k.Tag == SlotOrphan {
-				g.look(inodeAt{s.group, k.Volume, k.ID})
-			}
-		}
-		if !g.scan.More || len(g.scan.KVs) == 0 {
-			return
-		}
-		from = append(append(from[:0], g.scan.KVs[len(g.scan.KVs)-1].Key...), 0)
+// scanStep takes the next step of o's scan of the orphans s's state lists: one Scan, at most
+// MaxScanBytes of keys and values, so a loop event reads no more of a large group than a client's
+// Scan does.
+// ponytail: reads every key of the group to find its orphans; seek from slot to slot if a scan
+// takes too many events.
+func (g *registry) scanStep(s *Shard, o *ownership) {
+	if s.Scan(o.from, nil, MaxScanBytes, &g.scan) != nil {
+		o.scanning = false
+		return
 	}
+	var k Key
+	for _, kv := range g.scan.KVs {
+		if DecodeKey(kv.Key, &k) == nil && k.Space == SpaceFS && k.Tag == SlotOrphan {
+			g.look(inodeAt{s.group, k.Volume, k.ID})
+		}
+	}
+	if !g.scan.More || len(g.scan.KVs) == 0 {
+		o.scanning = false
+		return
+	}
+	o.from = append(append(o.from[:0], g.scan.KVs[len(g.scan.KVs)-1].Key...), 0)
 }
 
 // register serves rd, an open, a release or a re-registration of the file whose attributes Start
@@ -415,8 +416,9 @@ func (sv *Server) Evictions(dst []uint64) []uint64 {
 
 // Free proposes on s, as Serve does into out, a Txn per orphan of its group that no mount has
 // open, moving it to the purge list, and runs s's grace period, appending to acts its asks to
-// re-register. Its host calls it after each call into s or the server: a frees may be left by a
-// release served, an answer replied or a session table taken, and a grace period by any event.
+// re-register, and a step of its orphan scan. Its host calls it after each call into s or the
+// server: a frees may be left by a release served, an answer replied or a session table taken,
+// and a grace period or a scan by any event.
 func (sv *Server) Free(ctx *core.Context, s *Shard, out *Output, acts []core.Action) []core.Action {
 	return sv.free(ctx, s, acts, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) })
 }
@@ -444,6 +446,9 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 	o := g.own(s)
 	if o != nil {
 		acts = g.progress(ctx, s, o, sv.Lease, acts)
+		if o.scanning {
+			g.scanStep(s, o)
+		}
 	}
 	if len(g.frees) == 0 {
 		return acts
