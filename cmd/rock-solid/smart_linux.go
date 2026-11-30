@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,11 +106,18 @@ func smartError(err error) string {
 // serialOf is the serial number of the NVMe controller behind path, path itself when sysfs has none.
 func serialOf(path string) string { return serialIn("/sys/class/block", path) }
 
-// serialIn is serialOf over the block devices in class.
+// serialIn is serialOf over the block devices in class, where a partition is a directory of its
+// drive's, which alone has the serial.
 func serialIn(class, path string) string {
 	dev, err := filepath.EvalSymlinks(path)
 	if err == nil {
-		if b, err := os.ReadFile(filepath.Join(class, filepath.Base(dev), "device/serial")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		dev, err = filepath.EvalSymlinks(filepath.Join(class, filepath.Base(dev)))
+	}
+	if err == nil {
+		if _, err := os.Stat(filepath.Join(dev, "partition")); err == nil {
+			dev = filepath.Dir(dev)
+		}
+		if b, err := os.ReadFile(filepath.Join(dev, "device/serial")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
 			return strings.TrimSpace(string(b))
 		}
 	}
@@ -123,8 +131,8 @@ type smartSample struct {
 	Media   uint64    `json:"media"`
 }
 
-// smartRead is a device's last SMART read: the health it gives, when it ended, and when a read
-// still running started, zero for none.
+// smartRead is a device's SMART reads: the health its last good one gives and when it ended, why
+// the last one failed in health's SMARTError, and when a read still running started, zero for none.
 type smartRead struct {
 	health  ops.DiskHealth
 	at      time.Time
@@ -153,7 +161,9 @@ func (s *smart) start(paths []string, dir string) {
 		if b, err := os.ReadFile(s.file); err == nil {
 			if err := json.Unmarshal(b, &s.samples); err != nil {
 				log.Printf("smart: %s: %v", s.file, err)
+				s.samples = nil
 			}
+			maps.DeleteFunc(s.samples, func(_ string, ss []smartSample) bool { return len(ss) == 0 })
 		}
 	}
 	s.stop = make(chan struct{})
@@ -205,9 +215,9 @@ func (s *smart) sample(path string, page *[512]byte, now time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r.running, r.at = time.Time{}, now
+	r.running = time.Time{}
 	if err != nil {
-		r.health = ops.DiskHealth{SMARTError: smartError(err)}
+		r.health.SMARTError = smartError(err)
 		return
 	}
 	h := ops.DiskHealth{CriticalWarning: l.warning, WearPercent: l.wear, WrittenBytes: l.written, MediaErrors: l.media}
@@ -228,7 +238,7 @@ func (s *smart) sample(path string, page *[512]byte, now time.Time) {
 	if span := now.Sub(ss[0].At); span >= time.Hour {
 		h.WrittenDayBytes = uint64(float64(l.written-min(ss[0].Written, l.written)) * float64(24*time.Hour) / float64(span))
 	}
-	r.health = h
+	r.health, r.at = h, now
 	if grew {
 		s.save(now)
 	}
@@ -259,8 +269,8 @@ func (s *smart) save(now time.Time) {
 	}
 }
 
-// fill sets h's SMART fields from path's last read at now: its age, and "timeout" while a read
-// has run past smartTimeout; before a first read ends it says so.
+// fill sets h's SMART fields from path's last good read at now, with its age, and why the last
+// read failed: "timeout" while a read has run past smartTimeout, "not read yet" before any.
 func (s *smart) fill(path string, now time.Time, h *ops.DiskHealth) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -273,7 +283,7 @@ func (s *smart) fill(path string, now time.Time, h *ops.DiskHealth) {
 	h.MediaErrorsDay, h.WrittenDayBytes, h.SMARTError = r.health.MediaErrorsDay, r.health.WrittenDayBytes, r.health.SMARTError
 	if !r.at.IsZero() {
 		h.SMARTAgeUs = core.Tick(now.Sub(r.at) / time.Microsecond)
-	} else {
+	} else if h.SMARTError == "" {
 		h.SMARTError = "not read yet"
 	}
 	if !r.running.IsZero() && now.Sub(r.running) > smartTimeout {

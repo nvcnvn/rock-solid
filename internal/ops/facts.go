@@ -133,9 +133,9 @@ type DiskHealth struct {
 	RecoveryRate       uint64    `json:"recovery_bytes_per_s"`
 	LastRebuildRate    uint64    `json:"last_rebuild_bytes_per_s"`
 
-	// SMARTError is why the SMART fields are 0, "" when they were read: not NVMe, no
-	// CAP_SYS_ADMIN, the controller's NVMe status, a timeout, or not read yet; SMARTAgeUs is
-	// the age of the read they come from.
+	// SMARTError is why the last SMART read failed, "" when it did not: not NVMe, no
+	// CAP_SYS_ADMIN, the controller's NVMe status, a timeout, or not read yet. The SMART fields
+	// are the last good read's, 0 before one, and SMARTAgeUs is its age.
 	SMARTError string    `json:"smart_error" name:"no"`
 	SMARTAgeUs core.Tick `json:"smart_age_us"`
 }
