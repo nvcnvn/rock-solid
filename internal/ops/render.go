@@ -68,12 +68,17 @@ func (st *Status) Text() string {
 			rel = append(rel, n.name()+" "+n.release())
 		}
 	}
-	b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes", st.Cluster, st.At, read, known))
-	if len(addrs) > 0 {
-		b.WriteString(fmt.Sprintf("; no answer at %s, which no node names", strings.Join(addrs, ", ")))
+	switch {
+	case known == 0:
+		b.WriteString(fmt.Sprintf("%s · %s · no node answered at %s\n", st.Cluster, st.At, strings.Join(addrs, ", ")))
+	case len(addrs) > 0:
+		b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes; no answer at %s, which no node names\n", st.Cluster, st.At, read, known, strings.Join(addrs, ", ")))
+	default:
+		b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes\n", st.Cluster, st.At, read, known))
 	}
-	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("releases  %s\n", strings.Join(rel, ", ")))
+	if len(rel) > 0 {
+		b.WriteString(fmt.Sprintf("releases  %s\n", strings.Join(rel, ", ")))
+	}
 	b.WriteString(fmt.Sprintf("%s\n%s\n", strings.ToUpper(st.Name), st.Summary))
 	if st.Action != "" {
 		b.WriteString(fmt.Sprintf("→ next: %s\n", st.Action))
@@ -330,6 +335,12 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if d.Drain {
 			b.WriteString("drain    under way\n")
+		}
+		if d.Failing != "" {
+			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
+		}
+		if d.Health.SMARTError != "" {
+			b.WriteString(fmt.Sprintf("smart    unread: %s\n", d.Health.SMARTError))
 		}
 		for _, it := range st.Coming {
 			if it.Explain == "rock-solid explain disk "+name {

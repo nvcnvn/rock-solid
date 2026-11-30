@@ -89,6 +89,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "state_name": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "text": {
             "type": "string",
             "x-rock-solid-name": true
@@ -157,6 +161,14 @@
               "recovery_bytes_per_s": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "smart_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "smart_error": {
+                "type": "string",
+                "x-rock-solid-name": false
               },
               "wear_percent": {
                 "minimum": 0,
@@ -387,6 +399,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "state_name": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "text": {
             "type": "string",
             "x-rock-solid-name": true
@@ -605,10 +621,6 @@
     "rebuilds": {
       "items": {
         "properties": {
-          "bytes_left": {
-            "minimum": 0,
-            "type": "integer"
-          },
           "destination_disks": {
             "items": {
               "minimum": 0,
@@ -619,6 +631,10 @@
           "estimate": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "estimated_bytes": {
+            "minimum": 0,
+            "type": "integer"
           },
           "pg": {
             "minimum": 0,

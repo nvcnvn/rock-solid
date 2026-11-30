@@ -134,7 +134,7 @@ func (r *recWriter) close() {
 }
 
 // steady is a facts document with what moves while the cluster's state stays left out or made
-// coarse, so two documents of one state are equal: clocks, heartbeat, lease and error ages, bytes
+// coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
 // written, recovery rates and writes in flight left out; I/O ages and member latencies in bands from 4 ms, log lags in bands from 64
 // entries, fill and held blocks in sixteenths. A document that does not decode is itself.
 // ponytail: no hysteresis, so a value that sits on a band's edge writes a document each minute.
@@ -148,7 +148,7 @@ func steady(doc []byte) []byte {
 		d := &f.Disks[i]
 		d.Fill, d.OldestIOUs = sixteenths(d.Fill, d.Blocks), core.Tick(band(uint64(d.OldestIOUs)>>12))
 		h := &d.Health
-		h.IOErrorAgeUs, h.ChecksumErrorAgeUs, h.WrittenBytes, h.WrittenDayBytes, h.RecoveryRate = 0, 0, 0, 0, 0
+		h.IOErrorAgeUs, h.ChecksumErrorAgeUs, h.WrittenBytes, h.WrittenDayBytes, h.RecoveryRate, h.SMARTAgeUs = 0, 0, 0, 0, 0, 0
 		for j := range d.MemberAckUs {
 			d.MemberAckUs[j].Us = core.Tick(band(uint64(d.MemberAckUs[j].Us) >> 12))
 		}

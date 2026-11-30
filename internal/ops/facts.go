@@ -118,7 +118,7 @@ type Disk struct {
 // warning, media errors and their growth over the last day, its store's I/O errors and checksum
 // failures since it opened and the age of the last of each, its wear against its rating and what it was written in the last day,
 // and its recovery rate over the last minute and of its last rebuild. SMART fields stay 0 for a
-// device that does not report them.
+// device that does not report them, and SMARTError says why.
 type DiskHealth struct {
 	CriticalWarning    uint8     `json:"critical_warning"`
 	MediaErrors        uint64    `json:"media_errors"`
@@ -132,6 +132,12 @@ type DiskHealth struct {
 	WrittenDayBytes    uint64    `json:"written_last_day_bytes"`
 	RecoveryRate       uint64    `json:"recovery_bytes_per_s"`
 	LastRebuildRate    uint64    `json:"last_rebuild_bytes_per_s"`
+
+	// SMARTError is why the SMART fields are 0, "" when they were read: not NVMe, no
+	// CAP_SYS_ADMIN, the controller's NVMe status, a timeout, or not read yet; SMARTAgeUs is
+	// the age of the read they come from.
+	SMARTError string    `json:"smart_error" name:"no"`
+	SMARTAgeUs core.Tick `json:"smart_age_us"`
 }
 
 // Latency is a member disk's 99th-percentile acknowledgment time.

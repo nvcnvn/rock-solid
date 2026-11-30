@@ -225,6 +225,14 @@ func TestFailingDisk(t *testing.T) {
 	if Failing(&DiskHealth{}, nil) != "" {
 		t.Fatal("a disk is failing with no leader read")
 	}
+	if why := Failing(&DiskHealth{CriticalWarning: 0x02}, nil); why != "" {
+		t.Fatalf("a drive's temperature warning alone makes it failing: %s", why)
+	}
+	c := newCluster(1)
+	c.node(1).Disks[0].Health = DiskHealth{IOErrors: 1, SMARTError: "no CAP_SYS_ADMIN"}
+	if out, err := c.status().Explain("disk", "1"); err != nil || !strings.Contains(out, "failing  an I/O error 0s ago\n") || !strings.Contains(out, "smart    unread: no CAP_SYS_ADMIN\n") {
+		t.Fatalf("explain disk: %v\n%s", err, out)
+	}
 	for name, c := range map[string]struct {
 		h DiskHealth
 		l LeaderDisk
@@ -245,7 +253,7 @@ func TestFailingDisk(t *testing.T) {
 func TestNoEstimateWithoutRate(t *testing.T) {
 	c := newCluster(1)
 	c.short(0, 1)
-	c.node(10).Leader.Pools[0].Disks = []PoolDisk{{Disk: 1, Data: 600, Members: 6}}
+	c.node(10).Leader.Pools[0].Disks = []PoolDisk{{Disk: 1, Data: 600, Members: 6}, {Disk: 3, Data: 600, Members: 6}}
 	rebuild := func() Rebuild {
 		st := c.status()
 		if len(st.Rebuilds) != 1 {
@@ -254,7 +262,7 @@ func TestNoEstimateWithoutRate(t *testing.T) {
 		return st.Rebuilds[0]
 	}
 	r := rebuild()
-	if r.Source != 1 || !slices.Equal(r.Destination, []uint32{2}) || r.BytesLeft != 100*core.BlockSize || r.Estimate != "" {
+	if r.Source != 1 || !slices.Equal(r.Destination, []uint32{2}) || r.Bytes != 100*core.BlockSize || r.Estimate != "" {
 		t.Fatalf("with no rate measured: %+v", r)
 	}
 	h := &c.node(2).Disks[0].Health
@@ -265,6 +273,15 @@ func TestNoEstimateWithoutRate(t *testing.T) {
 	h.RecoveryRate = 10 * core.BlockSize
 	if r := rebuild(); r.Estimate != (10 * time.Second).String() {
 		t.Fatalf("at the last minute's rate: %+v", r)
+	}
+	c.short(0, 0)
+	c.node(1).Disks[0].Health.LastRebuildRate = 50 * core.BlockSize
+	if r := rebuild(); !slices.Equal(r.Destination, []uint32{1, 2}) || r.Estimate != (2*time.Second).String() {
+		t.Fatalf("a second destination that has not started: %+v, want the slower last rebuild's rate", r)
+	}
+	c.node(1).Disks[0].Health.RecoveryRate = 5 * core.BlockSize
+	if r := rebuild(); r.Estimate != (20 * time.Second).String() {
+		t.Fatalf("both destinations recovering: %+v, want the slower's rate", r)
 	}
 }
 
@@ -315,5 +332,16 @@ func TestChartAlertsOnExporterSeries(t *testing.T) {
 	}
 	if len(states) != int(NotEnoughRead) || !strings.Contains(string(b), "absent(rock_solid_state)") {
 		t.Errorf("the chart alerts on states %v, and on the series' absence: %v", states, strings.Contains(string(b), "absent(rock_solid_state)"))
+	}
+}
+
+// With no node answering, status says so rather than reading 0 of 0 nodes on no releases.
+func TestStatusWithNothingRead(t *testing.T) {
+	c := newCluster(1)
+	c.unread = []uint32{1, 2, 3, 10}
+	st := c.status()
+	text := st.Text()
+	if !strings.HasPrefix(text, "homelab · "+st.At+" · no node answered at ") || strings.Contains(text, "releases") || st.Now[0].Rule != "not_enough_read" || st.Now[0].Name != "not enough read" {
+		t.Fatalf("%s\n%+v", text, st.Now)
 	}
 }

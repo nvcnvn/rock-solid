@@ -99,6 +99,7 @@ type MapSource struct {
 // Item is one thing behind the state, the rule it comes from, and the command that explains it.
 type Item struct {
 	State   State  `json:"state"`
+	Name    string `json:"state_name" name:"no"`
 	Rule    string `json:"rule" name:"no"`
 	Text    string `json:"text" name:"yes"`
 	Explain string `json:"explain" name:"yes"`

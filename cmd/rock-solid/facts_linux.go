@@ -47,7 +47,7 @@ type facts struct {
 	mounts []ops.Mount
 	// paths are each loop's device path, "" for a loop with none, and smart their SMART counters.
 	paths []string
-	smart smartHistory
+	smart smart
 	mails []*mail
 	// fill copies loop i's part into f, pg its part of a PG's facts and whether its table holds the
 	// PG; each runs on loop i.
@@ -110,6 +110,7 @@ func (s *facts) serve() {
 }
 
 func (s *facts) close() {
+	s.smart.close()
 	if s.srv != nil {
 		_ = s.srv.Close()
 	}

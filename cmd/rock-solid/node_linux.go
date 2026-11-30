@@ -78,6 +78,7 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 	if err := p.facts.listen(cfg.Admin); err != nil {
 		return nil, err
 	}
+	p.facts.smart.start(cfg.Devices, cfg.Recorder.Dir)
 	return p, nil
 }
 

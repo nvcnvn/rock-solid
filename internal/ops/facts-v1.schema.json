@@ -321,6 +321,14 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "smart_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "smart_error": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
               "wear_percent": {
                 "minimum": 0,
                 "type": "integer"

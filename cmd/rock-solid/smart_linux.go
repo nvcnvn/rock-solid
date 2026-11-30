@@ -2,14 +2,31 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+)
+
+const (
+	// smartPeriod is how often each device's SMART log page is read, off the facts path.
+	smartPeriod = time.Minute
+	// smartTimeout is the controller's time for one read; a read running longer reads as timed out.
+	smartTimeout = 10 * time.Second
+	// smartFile is the file in the recorder's directory that keeps the day's samples across restarts.
+	smartFile = "smart.json"
 )
 
 // smartLog is what the failing predicate and the wear forecast read of an NVMe SMART / Health
@@ -23,7 +40,7 @@ type smartLog struct {
 // parseSMART decodes log page 02h (NVMe base specification, "SMART / Health Information"): byte 0
 // critical warning, byte 5 percentage used, bytes 48-63 data units written in thousands of 512-byte
 // units, bytes 160-175 media and data integrity errors; the counters' high halves are left out.
-func parseSMART(b []byte) smartLog {
+func parseSMART(b *[512]byte) smartLog {
 	return smartLog{warning: b[0], wear: b[5], written: binary.LittleEndian.Uint64(b[48:]) * 512_000, media: binary.LittleEndian.Uint64(b[160:])}
 }
 
@@ -41,75 +58,222 @@ type nvmeAdminCmd struct {
 // nvmeIoctlAdminCmd is NVME_IOCTL_ADMIN_CMD, _IOWR('N', 0x41, struct nvme_admin_cmd).
 const nvmeIoctlAdminCmd = 0xC0484E41
 
-// smartPage is the log page's buffer, a package variable so the kernel's copy lands where the
-// command says: a local array could move with its goroutine's stack before the ioctl.
-var smartPage struct {
-	sync.Mutex
-	b [512]byte
-}
+// nvmeStatus is the status a controller answered a command with, which the ioctl returns as a
+// positive value rather than an errno.
+type nvmeStatus uintptr
 
-// readSMART reads path's SMART log page, failing on a device that is not NVMe.
-func readSMART(path string) (smartLog, error) {
+func (s nvmeStatus) Error() string { return fmt.Sprintf("NVMe status %#x", uintptr(s)) }
+
+// readSMART reads path's SMART log page into page, which must not move: a heap array, since a
+// goroutine's stack can.
+func readSMART(path string, page *[512]byte) (smartLog, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return smartLog{}, err
 	}
 	defer f.Close()
-	smartPage.Lock()
-	defer smartPage.Unlock()
-	page := &smartPage.b
+	*page = [512]byte{}
 	cmd := nvmeAdminCmd{opcode: 0x02, nsid: 0xFFFFFFFF, addr: uint64(uintptr(unsafe.Pointer(&page[0]))), dataLen: uint32(len(page)),
-		cdw10: uint32(len(page)/4-1)<<16 | 0x02}
-	if _, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), nvmeIoctlAdminCmd, uintptr(unsafe.Pointer(&cmd))); e != 0 {
+		cdw10: uint32(len(page)/4-1)<<16 | 0x02, timeoutMs: uint32(smartTimeout / time.Millisecond)}
+	r, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), nvmeIoctlAdminCmd, uintptr(unsafe.Pointer(&cmd)))
+	runtime.KeepAlive(page)
+	switch {
+	case e != 0:
 		return smartLog{}, e
+	case r != 0:
+		return smartLog{}, nvmeStatus(r)
 	}
-	return parseSMART(page[:]), nil
+	return parseSMART(page), nil
 }
 
-// smartSample is a device's counters at one time.
+// smartError is why a SMART read failed, as DiskHealth's SMARTError names it.
+func smartError(err error) string {
+	var st nvmeStatus
+	switch {
+	case errors.As(err, &st):
+		return st.Error()
+	case errors.Is(err, unix.ENOTTY), errors.Is(err, unix.EINVAL), errors.Is(err, unix.EOPNOTSUPP):
+		return "not NVMe"
+	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):
+		return "no CAP_SYS_ADMIN"
+	case errors.Is(err, unix.ETIMEDOUT), errors.Is(err, unix.EINTR):
+		return "timeout"
+	}
+	return err.Error()
+}
+
+// serialOf is the serial number of the NVMe controller behind path, path itself when sysfs has none.
+func serialOf(path string) string {
+	dev, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		if b, err := os.ReadFile(filepath.Join("/sys/block", filepath.Base(dev), "device/serial")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return path
+}
+
+// smartSample is a drive's counters at one time.
 type smartSample struct {
-	at             time.Time
-	written, media uint64
+	At      time.Time `json:"at"`
+	Written uint64    `json:"written"`
+	Media   uint64    `json:"media"`
 }
 
-// smartHistory keeps each device's counters about once an hour for a day, for their growth over it.
-type smartHistory struct {
+// smartRead is a device's last SMART read: the health it gives, when it ended, and when a read
+// still running started, zero for none.
+type smartRead struct {
+	health  ops.DiskHealth
+	at      time.Time
+	running time.Time
+}
+
+// smart reads each device's SMART log page on a goroutine of its own every smartPeriod, so a
+// controller that hangs holds no facts request, and keeps each drive's counters about once an
+// hour for a day, by serial number so a drive keeps its history under a new path and a new drive
+// at an old path starts its own, in file across restarts.
+type smart struct {
 	mu      sync.Mutex
+	file    string
 	samples map[string][]smartSample
-	// read stands in for readSMART, nil for it.
-	read func(string) (smartLog, error)
+	reads   map[string]*smartRead
+	stop    chan struct{}
+	// read and serial stand in for readSMART and serialOf, nil for them.
+	read   func(path string, page *[512]byte) (smartLog, error)
+	serial func(path string) string
 }
 
-// fill sets h's SMART fields from path's log page read at now; a device that does not answer leaves them 0.
-func (s *smartHistory) fill(path string, now time.Time, h *ops.DiskHealth) {
-	read := s.read
+// start reads paths' SMART pages until close, keeping their samples in dir, "" for nowhere.
+func (s *smart) start(paths []string, dir string) {
+	if dir != "" {
+		s.file = filepath.Join(dir, smartFile)
+		if b, err := os.ReadFile(s.file); err == nil {
+			if err := json.Unmarshal(b, &s.samples); err != nil {
+				log.Printf("smart: %s: %v", s.file, err)
+			}
+		}
+	}
+	s.stop = make(chan struct{})
+	for _, p := range paths {
+		go func() {
+			page := new([512]byte)
+			for {
+				s.sample(p, page, time.Now())
+				select {
+				case <-s.stop:
+					return
+				case <-time.After(smartPeriod):
+				}
+			}
+		}()
+	}
+}
+
+func (s *smart) close() {
+	if s.stop != nil {
+		close(s.stop)
+	}
+}
+
+// sample reads path's SMART page at now and records what it gives.
+func (s *smart) sample(path string, page *[512]byte, now time.Time) {
+	read, serial := s.read, s.serial
 	if read == nil {
-		read = readSMART
+		read, serial = readSMART, serialOf
 	}
-	l, err := read(path)
-	if err != nil {
-		return
-	}
-	h.CriticalWarning, h.WearPercent, h.WrittenBytes, h.MediaErrors = l.warning, l.wear, l.written, l.media
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.reads == nil {
+		s.reads = map[string]*smartRead{}
+	}
 	if s.samples == nil {
 		s.samples = map[string][]smartSample{}
 	}
-	ss := s.samples[path]
-	if len(ss) == 0 || now.Sub(ss[len(ss)-1].at) >= time.Hour {
+	r := s.reads[path]
+	if r == nil {
+		r = &smartRead{}
+		s.reads[path] = r
+	}
+	r.running = now
+	s.mu.Unlock()
+	l, err := read(path, page)
+	key := ""
+	if err == nil {
+		key = serial(path)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.running, r.at = time.Time{}, now
+	if err != nil {
+		r.health = ops.DiskHealth{SMARTError: smartError(err)}
+		return
+	}
+	h := ops.DiskHealth{CriticalWarning: l.warning, WearPercent: l.wear, WrittenBytes: l.written, MediaErrors: l.media}
+	ss := s.samples[key]
+	grew := len(ss) == 0 || now.Sub(ss[len(ss)-1].At) >= time.Hour
+	if grew {
 		ss = append(ss, smartSample{now, l.written, l.media})
 	}
 	base := 0
 	for i, x := range ss {
-		if now.Sub(x.at) >= 24*time.Hour {
+		if now.Sub(x.At) >= 24*time.Hour {
 			base = i
 		}
 	}
 	ss = ss[base:]
-	s.samples[path] = ss
-	h.MediaErrorsDay = l.media - min(ss[0].media, l.media)
-	if span := now.Sub(ss[0].at); span >= time.Hour {
-		h.WrittenDayBytes = uint64(float64(l.written-min(ss[0].written, l.written)) * float64(24*time.Hour) / float64(span))
+	s.samples[key] = ss
+	h.MediaErrorsDay = l.media - min(ss[0].Media, l.media)
+	if span := now.Sub(ss[0].At); span >= time.Hour {
+		h.WrittenDayBytes = uint64(float64(l.written-min(ss[0].Written, l.written)) * float64(24*time.Hour) / float64(span))
+	}
+	r.health = h
+	if grew {
+		s.save(now)
+	}
+}
+
+// save writes the samples of the drives sampled within the last day to s.file, called with s.mu held.
+func (s *smart) save(now time.Time) {
+	if s.file == "" {
+		return
+	}
+	for k, ss := range s.samples {
+		if now.Sub(ss[len(ss)-1].At) >= 24*time.Hour {
+			delete(s.samples, k)
+		}
+	}
+	b, err := json.Marshal(s.samples)
+	if err == nil {
+		tmp := s.file + ".tmp"
+		if err = os.MkdirAll(filepath.Dir(tmp), 0o755); err == nil {
+			err = os.WriteFile(tmp, b, 0o644)
+		}
+		if err == nil {
+			err = os.Rename(tmp, s.file)
+		}
+	}
+	if err != nil {
+		log.Printf("smart: %v", err)
+	}
+}
+
+// fill sets h's SMART fields from path's last read at now: its age, and "timeout" while a read
+// has run past smartTimeout; before a first read ends it says so.
+func (s *smart) fill(path string, now time.Time, h *ops.DiskHealth) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.reads[path]
+	if r == nil {
+		h.SMARTError = "not read yet"
+		return
+	}
+	h.CriticalWarning, h.WearPercent, h.WrittenBytes, h.MediaErrors = r.health.CriticalWarning, r.health.WearPercent, r.health.WrittenBytes, r.health.MediaErrors
+	h.MediaErrorsDay, h.WrittenDayBytes, h.SMARTError = r.health.MediaErrorsDay, r.health.WrittenDayBytes, r.health.SMARTError
+	if !r.at.IsZero() {
+		h.SMARTAgeUs = core.Tick(now.Sub(r.at) / time.Microsecond)
+	} else {
+		h.SMARTError = "not read yet"
+	}
+	if !r.running.IsZero() && now.Sub(r.running) > smartTimeout {
+		h.SMARTError = "timeout"
 	}
 }

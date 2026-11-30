@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,8 +87,10 @@ func TestExporterGoesAbsentWhenStale(t *testing.T) {
 	}
 	e.last, e.at = &ops.Status{State: ops.Degraded}, now
 	now = now.Add(45 * time.Second)
-	if code := get(); code != http.StatusOK {
-		t.Fatalf("three intervals after a read: %d", code)
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "\nrock_solid_exporter_last_read_age_seconds 45\n") {
+		t.Fatalf("three intervals after a read: %d\n%s", w.Code, w.Body)
 	}
 	now = now.Add(time.Second)
 	if code := get(); code != http.StatusServiceUnavailable {

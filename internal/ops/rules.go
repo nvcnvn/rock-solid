@@ -1,7 +1,9 @@
 package ops
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -68,8 +70,13 @@ func RuleByID(id string) *Rule {
 
 // item is an item of rule id.
 func item(id, text, explain string) Item {
-	return Item{State: RuleByID(id).Raises, Rule: id, Text: text, Explain: explain}
+	r := RuleByID(id)
+	return Item{State: r.Raises, Name: StateName(r.Raises), Rule: id, Text: text, Explain: explain}
 }
+
+// temperatureWarning is the critical warning's temperature bit: a drive too hot or too cold, which
+// says nothing of its media, so draining it would not help.
+const temperatureWarning = 0x02
 
 // errorWindow is how recent a store's I/O error or checksum failure makes its disk failing.
 const errorWindow = core.Tick(3_600_000_000)
@@ -78,7 +85,7 @@ const errorWindow = core.Tick(3_600_000_000)
 // drive has none of them. l is the leader's view of it, nil when no leader was read.
 func Failing(h *DiskHealth, l *LeaderDisk) string {
 	switch {
-	case h.CriticalWarning != 0:
+	case h.CriticalWarning&^temperatureWarning != 0:
 		return fmt.Sprintf("NVMe critical warning %#x", h.CriticalWarning)
 	case h.MediaErrorsDay > 0:
 		return fmt.Sprintf("%d media errors in the last day", h.MediaErrorsDay)
@@ -153,19 +160,19 @@ func capacities(pools []PoolState) []Capacity {
 }
 
 // Rebuild is a PG recovery fills: the member it reads, the primary or the first up member that
-// lists nothing, the members it fills, the bytes left, and the time left at the rate the
-// destinations reported over the last minute, or before it starts at their last rebuild's rate,
-// "" while no rate was measured.
+// lists nothing, the members it fills, the PG's estimated size, and the time that takes at the
+// slowest destination's rate over the last minute, or until every destination has one, the
+// slowest of their last rebuilds' rates, "" while no rate was measured.
 type Rebuild struct {
 	Pool        uint32   `json:"pool"`
 	PG          uint32   `json:"pg"`
 	Source      uint32   `json:"source_disk"`
 	Destination []uint32 `json:"destination_disks"`
-	BytesLeft   uint64   `json:"bytes_left"`
+	Bytes       uint64   `json:"estimated_bytes"`
 	Estimate    string   `json:"estimate" name:"no"`
 }
 
-// ponytail: a PG's bytes left are its pool's data on the source divided by the source's members of
+// ponytail: a PG's size is its pool's data on the source divided by the source's members of
 // the pool, until the chunk index counts bytes per PG (an open question in design.md).
 func (v *view) rebuilds(st *Status) []Rebuild {
 	var out []Rebuild
@@ -194,20 +201,17 @@ func (v *view) rebuilds(st *Status) []Rebuild {
 			}
 			for _, d := range ps.Disks {
 				if d.Disk == r.Source && d.Members > 0 {
-					r.BytesLeft = d.Data / uint64(d.Members) * core.BlockSize
+					r.Bytes = d.Data / uint64(d.Members) * core.BlockSize
 				}
 			}
 		}
-		var rate uint64
+		minute, last := uint64(math.MaxUint64), uint64(math.MaxUint64)
 		for _, d := range r.Destination {
 			h := v.health(d)
-			rate = max(rate, h.RecoveryRate)
-			if rate == 0 {
-				rate = h.LastRebuildRate
-			}
+			minute, last = min(minute, h.RecoveryRate), min(last, h.LastRebuildRate)
 		}
-		if rate > 0 {
-			r.Estimate = (time.Duration(r.BytesLeft/rate) * time.Second).String()
+		if rate := cmp.Or(minute, last); rate > 0 {
+			r.Estimate = (time.Duration(r.Bytes/rate) * time.Second).String()
 		}
 		out = append(out, r)
 	}

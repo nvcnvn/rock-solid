@@ -32,7 +32,7 @@ func (e *exporter) run() {
 	}
 }
 
-// ServeHTTP answers with the last verdicts, or 503 while none is younger than three intervals: a
+// ServeHTTP answers with the last verdicts and their read's age, or 503 while none is younger than three intervals: a
 // collector that stopped reading must leave the series absent, which the chart alerts on, rather
 // than repeat an old state.
 func (e *exporter) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
@@ -45,6 +45,7 @@ func (e *exporter) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = io.WriteString(w, st.Metrics())
+	fmt.Fprintf(w, "# HELP rock_solid_exporter_last_read_age_seconds How old the read these verdicts come from is.\n# TYPE rock_solid_exporter_last_read_age_seconds gauge\nrock_solid_exporter_last_read_age_seconds %g\n", e.c.now().Sub(at).Seconds())
 }
 
 // runExporter is `rock-solid exporter`: the collector as a process, its verdicts on /metrics.
