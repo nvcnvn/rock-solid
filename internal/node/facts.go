@@ -77,6 +77,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
 		}
 	}
+	f.Pairs = ops.AppendPairs(f.Pairs, d.cfg.Loop, d.cfg.Meta.Shard.Raft.Holder, d.cfg.Meta.Shard.Raft.Grantor, lease.Now(ctx))
 }
 
 // PGFacts copies into p the device's member of PG p.Pool.p.PG, false when its table holds no such PG.
@@ -125,7 +126,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
-				mf.ReadLease, mf.Margin = r.ReadLease(ctx, pg)
+				mf.ReadLease = r.ReadLease(ctx, pg)
 				if l, ok := r.Lead(pg, e.Interval); ok {
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
 					switch {
@@ -206,6 +207,8 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 		return
 	}
 	f.Replicas = replicaFacts(ctx, sh, 0, nil, f.Replicas)
+	hl, gr := h.Leases()
+	f.Pairs = ops.AppendPairs(f.Pairs, 0, hl, gr, lease.Now(ctx))
 	applied := f.Replicas[len(f.Replicas)-1].Applied
 	lead := h.Control()
 	switch {

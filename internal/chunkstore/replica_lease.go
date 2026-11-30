@@ -60,27 +60,23 @@ func (r *Replica) readable(ctx *core.Context, p *PoolTable, e *PGEntry) bool {
 }
 
 // ReadLease is the time left of pg's read lease, while this disk serves its reads as primary, on
-// the clock that ends it first, and the widest margin of its grantors' leases in parts per million;
-// 0 while it serves none or serves them on no other member's lease.
-func (r *Replica) ReadLease(ctx *core.Context, pg core.PGID) (left core.Tick, margin uint64) {
+// the clock that ends it first; 0 while it serves none or serves them on no other member's lease.
+func (r *Replica) ReadLease(ctx *core.Context, pg core.PGID) (left core.Tick) {
 	i := r.lead(pg)
 	p, e := r.table.entry(pg)
 	if i < 0 || e == nil || !r.leads[i].serving || !r.readable(ctx, p, e) {
-		return 0, 0
+		return 0
 	}
 	t, leased := lease.Now(ctx), false
 	for _, m := range e.Members {
 		if m.Mark != MarkUp || m.Disk == r.cfg.Disk {
 			continue
 		}
-		g := r.addr(m.Disk)
-		if l := r.holder.Left(g, t); !leased || l < left {
+		if l := r.holder.Left(r.addr(m.Disk), t); !leased || l < left {
 			left, leased = l, true
 		}
-		am, _ := r.holder.Margin(g)
-		margin = max(margin, am)
 	}
-	return left, margin
+	return left
 }
 
 // leaseRequest answers a holder's request as a grantor: a grant, renewing the pair's support epoch while the last grant runs, if the holder reported a table at least as new and the restart wait is over, else a refusal naming this disk's table epoch.

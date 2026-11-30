@@ -7,9 +7,7 @@ import (
 	"io"
 	"slices"
 	"sync"
-	"time"
 
-	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -18,21 +16,8 @@ import (
 // committed state before and after each node's.
 type auditor struct {
 	*collector
-	start time.Time
 	// found is the discovery's reads, each node's admin address and the leader's.
 	found []ops.Read
-}
-
-func (a *auditor) tick(t time.Time) core.Tick { return core.Tick(t.Sub(a.start) / time.Microsecond) }
-
-func (a *auditor) timed(addr string) ops.Read {
-	sent := a.now()
-	r := a.read(addr, "")
-	r.Sent, r.Got = a.tick(sent), a.tick(a.now())
-	if r.Facts != nil {
-		r.Node = r.Facts.Node.ID
-	}
-	return r
 }
 
 // pass reads the leader the discovery found, then the other nodes named (every node for nil) at
@@ -41,7 +26,7 @@ func (a *auditor) pass(named []uint32) []ops.Read {
 	var out []ops.Read
 	li := ops.LeaderRead(a.found)
 	if li >= 0 {
-		out = append(out, a.timed(a.found[li].Addr))
+		out = append(out, a.timed(a.found[li].Addr, ""))
 		a.wait(ops.AnswerAge)
 	}
 	var addrs []string
@@ -56,13 +41,13 @@ func (a *auditor) pass(named []uint32) []ops.Read {
 	reads := make([]ops.Read, len(addrs))
 	var wg sync.WaitGroup
 	for i, addr := range addrs {
-		wg.Go(func() { reads[i] = a.timed(addr) })
+		wg.Go(func() { reads[i] = a.timed(addr, "") })
 	}
 	wg.Wait()
 	out = append(out, reads...)
 	if li >= 0 {
 		a.wait(ops.AnswerAge)
-		out = append(out, a.timed(a.found[li].Addr))
+		out = append(out, a.timed(a.found[li].Addr, ""))
 	}
 	return out
 }
@@ -102,7 +87,7 @@ func auditOn(c *collector, args []string, stdout, stderr io.Writer) int {
 		}
 		return ops.ExitUsage
 	}
-	a := &auditor{collector: c, start: c.now()}
+	a := &auditor{collector: c}
 	var last []ops.Read
 	read := func() *ops.Audit {
 		au, now := a.audit(last)

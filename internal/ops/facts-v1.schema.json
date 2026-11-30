@@ -615,6 +615,61 @@
       },
       "type": "array"
     },
+    "loop_pairs": {
+      "items": {
+        "properties": {
+          "given_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "given_support": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held_support": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "loop": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "margin_ppm": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "peer_loop": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "peer_node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rate_bound_ppm": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shortest_round_trip_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "step_check_trips": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "widened": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "members": {
       "items": {
         "properties": {
@@ -654,10 +709,6 @@
             "type": "integer"
           },
           "read_lease_left_us": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "read_lease_margin_ppm": {
             "minimum": 0,
             "type": "integer"
           },

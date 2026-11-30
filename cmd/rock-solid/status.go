@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -30,6 +31,38 @@ type collector struct {
 	// clock and sleep stand in for time.Now and time.Sleep, nil for those.
 	clock func() time.Time
 	sleep func(time.Duration)
+	// start is the instant reads are timed from; audited is the last read's audit, whose failures
+	// the next read confirms, and last its reads.
+	start   time.Time
+	audited *ops.Audit
+	last    []ops.Read
+}
+
+func (c *collector) tick(t time.Time) core.Tick { return core.Tick(t.Sub(c.start) / time.Microsecond) }
+
+// timed is read, with when it was sent and answered on the clock discover started.
+func (c *collector) timed(addr, loop string) ops.Read {
+	sent := c.now()
+	r := c.read(addr, loop)
+	r.Sent, r.Got = c.tick(sent), c.tick(c.now())
+	if r.Facts != nil {
+		r.Node = r.Facts.Node.ID
+	}
+	return r
+}
+
+// audit checks reads against the last read's, and returns the violations of the last audit's
+// failures that this one shows again from the same runs, as `rock-solid audit` confirms one: a
+// one-shot read confirms none.
+func (c *collector) audit(at time.Time, reads []ops.Read) []ops.Violation {
+	au := ops.NewAudit(c.cluster, at, c.last, reads, ops.AnswerAge)
+	var vs []ops.Violation
+	if c.audited != nil {
+		c.audited.Confirm(au)
+		vs = c.audited.Violations()
+	}
+	c.audited, c.last = au, reads
+	return vs
 }
 
 func (c *collector) now() time.Time {
@@ -152,12 +185,16 @@ func (c *collector) collect() *ops.Status {
 // input reads every node it finds from its seeds and k's hosts once, beside k or why it is nil.
 func (c *collector) input(k *ops.Kube, why string) ops.Input {
 	reads := c.discover(k)
-	return ops.Input{Cluster: c.cluster, At: c.now(), Reads: reads, Kube: k, KubeErr: why}
+	at := c.now()
+	return ops.Input{Cluster: c.cluster, At: at, Reads: reads, Kube: k, KubeErr: why, Violations: c.audit(at, reads)}
 }
 
 // discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the
 // list once it found them all.
 func (c *collector) discover(k *ops.Kube) []ops.Read {
+	if c.start.IsZero() {
+		c.start = c.now()
+	}
 	var saved []string
 	if b, err := os.ReadFile(c.savedPath()); err == nil {
 		if s, err := ops.DecodeSaved(b); err == nil {
@@ -173,7 +210,7 @@ func (c *collector) discover(k *ops.Kube) []ops.Read {
 		reads := make([]ops.Read, len(next))
 		var wg sync.WaitGroup
 		for i, a := range next {
-			wg.Go(func() { reads[i] = c.read(a, d.LoopAddr(a)) })
+			wg.Go(func() { reads[i] = c.timed(a, d.LoopAddr(a)) })
 		}
 		wg.Wait()
 		for _, r := range reads {

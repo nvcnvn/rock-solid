@@ -79,6 +79,9 @@ type held struct {
 	askS, askSB core.Tick
 	askAt       core.Tick
 	widened     bool
+	// trips counts the step checks against g's grants that tripped, and rtt is the shortest round trip of a grant, 0 before one.
+	trips uint64
+	rtt   core.Tick
 }
 
 // Holder is a node's leases taken from its grantors.
@@ -178,10 +181,14 @@ func (h *Holder) OnGrant(g core.NodeID, gr Grant, t Time) (tripped bool) {
 	}
 	p.asked = false
 	if h.trips(p, gr.Run, gr.Raw, t) {
+		p.trips++
 		h.EndAll()
 		return true
 	}
 	s := sample{s: p.askS, r: t.Raw, g: gr.Raw}
+	if rt := sub(t.Raw, p.askS); p.rtt == 0 || rt < p.rtt {
+		p.rtt = rt
+	}
 	if p.win == nil {
 		p.win = make([]sample, 0, windowCap)
 	}
@@ -225,6 +232,7 @@ func (h *Holder) OnGrant(g core.NodeID, gr Grant, t Time) (tripped bool) {
 func (h *Holder) OnHeartbeat(g core.NodeID, run uint64, raw core.Tick, t Time) (tripped bool) {
 	p := h.find(g)
 	if !h.plant.stepOnGrantsOnly && h.trips(p, run, raw, t) {
+		p.trips++
 		h.EndAll()
 		return true
 	}
@@ -347,6 +355,32 @@ func (h *Holder) Margin(g core.NodeID) (m uint64, widened bool) {
 // Bound is the rate bound on g of the holder's window, in parts per million, or 0 before it has one.
 func (h *Holder) Bound(g core.NodeID) uint64 { return h.find(g).bound }
 
+// Held is the holder's lease from one grantor: its time left as Left reports it, the support
+// epoch, margin and rate bound of its last grant, whether the margin widened past lease_drift, the
+// step checks that tripped on the grantor and the shortest round trip of a grant.
+type Held struct {
+	Peer          core.NodeID
+	Left          core.Tick
+	Support       uint64
+	Margin, Bound uint64
+	Widened       bool
+	Trips         uint64
+	RTT           core.Tick
+}
+
+// AppendHeld appends to dst each grantor the holder asked, with its lease at t.
+func (h *Holder) AppendHeld(dst []Held, t Time) []Held {
+	for i := range h.peers {
+		p := &h.peers[i]
+		x := Held{Peer: p.peer, Support: p.support, Margin: p.am, Bound: p.bound, Widened: p.widened, Trips: p.trips, RTT: p.rtt}
+		if h.valid(p, t) {
+			x.Left = h.end(p, t) - t.Boot
+		}
+		dst = append(dst, x)
+	}
+	return dst
+}
+
 // Support is the support epoch of the last grant from g, and whether it gave a lease.
 func (h *Holder) Support(g core.NodeID) (uint64, bool) {
 	p := h.find(g)
@@ -444,6 +478,27 @@ func (g *Grantor) Supporting(h core.NodeID, t Time) (support uint64, ok bool) {
 func (g *Grantor) Until(h core.NodeID, t Time) core.Tick {
 	x := g.find(h)
 	return max(x.at.Boot+g.cfg.Lease, t.Boot+sub(x.at.Raw+g.cfg.Lease, t.Raw))
+}
+
+// Given is the grantor's grant to one holder: the support epoch of its current run of grants and
+// the time left until it may end, 0 once it has.
+type Given struct {
+	Peer    core.NodeID
+	Support uint64
+	Left    core.Tick
+}
+
+// AppendGiven appends to dst each holder the grantor granted, with its grant at t.
+func (g *Grantor) AppendGiven(dst []Given, t Time) []Given {
+	for i := range g.holders {
+		x := &g.holders[i]
+		gv := Given{Peer: x.peer, Support: x.support}
+		if g.live(x, t) {
+			gv.Left = g.Until(x.peer, t) - t.Boot
+		}
+		dst = append(dst, gv)
+	}
+	return dst
 }
 
 // Granting appends to dst the holders whose grants run now, which the grantor heartbeats.

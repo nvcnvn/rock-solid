@@ -27,7 +27,8 @@ func newAuditCluster() *auditCluster {
 	c.lead2.Replicas = slices.Clone(c.lead.Replicas)
 	c.n4 = Facts{Schema: FactsV1, Node: Node{ID: 4, Run: 44, Roles: []string{"storage", "mount"}}, Map: Map{Epoch: 5, Sessions: 9},
 		Disks:   []Disk{{Loop: 1, Disk: 1, Log: 101, State: "open", Run: 7, Epoch: 5, Sessions: 9}},
-		Members: []Member{{Disk: 1, Pool: 1, PG: 0, Interval: 3, Activated: 3, Role: "primary", ReadLease: 3_000_000, Margin: 10_000}},
+		Members: []Member{{Disk: 1, Pool: 1, PG: 0, Interval: 3, Activated: 3, Role: "primary", ReadLease: 3_000_000}},
+		Pairs:   []Pair{{Loop: 1, Peer: 5, PeerLoop: 1, HeldLeft: 3_000_000, Margin: 10_000, GivenLeft: 4_000_000}},
 		Session: Session{ID: 3, Incarnation: 1, LeaseLeftUs: 8_000_000}}
 	c.n5 = Facts{Schema: FactsV1, Node: Node{ID: 5, Run: 55, Roles: []string{"storage"}}, Map: Map{Epoch: 5, Sessions: 9},
 		Disks:   []Disk{{Loop: 1, Disk: 2, Log: 102, State: "open", Run: 8, Epoch: 5, Sessions: 9}},
@@ -73,42 +74,44 @@ func TestAuditorPassesAHealthyCluster(t *testing.T) {
 	}
 }
 
-// Each check fires on the facts its property's planted bug leaves, the plant named where the code has one.
-func TestAuditorCatchesPlants(t *testing.T) {
+// Each check fires on facts built to break its property; TestAuditorCatchesPlants in internal/node
+// has each fire on its planted bug in a run.
+func TestAuditChecksFireOnTheirViolations(t *testing.T) {
 	for _, p := range []struct {
 		check, plant string
 		bug          func(c *auditCluster, earlier *[]Read)
 	}{
-		{"AtMostOneLeader", "raftshard.restartCommitAtBase", func(c *auditCluster, _ *[]Read) {
+		{"AtMostOneLeader", "two leaders of a term", func(c *auditCluster, _ *[]Read) {
 			c.n5.Replicas = []Replica{{Group: 7, ID: 2, Term: 3, Leader: 2, Commit: 40, Applied: 40}}
 		}},
-		{"DiskIsItsLog", "none: a cloned disk the record took", func(c *auditCluster, _ *[]Read) {
+		{"DiskIsItsLog", "a cloned disk the record took", func(c *auditCluster, _ *[]Read) {
 			c.n5.Disks[0].Log = 101
 		}},
-		{"DiskIsItsLog", "none: one log recorded under two disk IDs", func(c *auditCluster, _ *[]Read) {
+		{"DiskIsItsLog", "one log recorded under two disk IDs", func(c *auditCluster, _ *[]Read) {
 			c.lead2.Ctl = &Ctl{Table: c.lead.Ctl.Table, Sessions: c.lead.Ctl.Sessions,
 				Disks: []RecordedDisk{{Disk: 1, Log: 101, Node: 4, Up: true}, {Disk: 2, Log: 101, Node: 5, Up: true}}}
 		}},
-		{"NothingAheadOfCommit", "none: a table handed out before it committed", func(c *auditCluster, _ *[]Read) {
+		{"NothingAheadOfCommit", "a table handed out before it committed", func(c *auditCluster, _ *[]Read) {
 			c.n5.Disks[0].Epoch = 6
 		}},
-		{"OneReader", "chunkstore.freshGrantNoCheck", func(c *auditCluster, _ *[]Read) {
-			c.n5.Members[0].Role, c.n5.Members[0].Interval, c.n5.Members[0].ReadLease, c.n5.Members[0].Margin = "primary", 4, 3_000_000, 10_000
+		{"OneReader", "two primaries holding read leases", func(c *auditCluster, _ *[]Read) {
+			c.n5.Members[0].Role, c.n5.Members[0].Interval, c.n5.Members[0].ReadLease = "primary", 4, 3_000_000
+			c.n5.Pairs = []Pair{{Loop: 1, Peer: 4, PeerLoop: 1, HeldLeft: 3_000_000, Margin: 10_000}}
 		}},
-		{"NoFencedWriteApplied", "meta.ackReachableOnly", func(c *auditCluster, _ *[]Read) {
+		{"NoFencedWriteApplied", "a node behind the acknowledged version", func(c *auditCluster, _ *[]Read) {
 			c.n5.Map.Sessions = 8
 		}},
-		{"NoFenceWhileLeased", "meta.evictAtOnce", func(c *auditCluster, _ *[]Read) {
+		{"NoFenceWhileLeased", "a fence while the daemon's lease runs", func(c *auditCluster, _ *[]Read) {
 			c.lead.Ctl = &Ctl{Table: c.lead.Ctl.Table, Disks: c.lead.Ctl.Disks,
 				Sessions: SessionTable{Version: 9, Acked: 8, Next: 4, Sessions: []SessionEntry{{ID: 3, Node: 4, Incarnation: 1, Fenced: 9}}}}
 		}},
-		{"TablesForward", "none: a member's table going back", func(c *auditCluster, earlier *[]Read) {
+		{"TablesForward", "a member's table going back", func(c *auditCluster, earlier *[]Read) {
 			was := c.n4
 			was.Members = []Member{c.n4.Members[0]}
 			was.Members[0].Activated = 4
 			*earlier = []Read{{Node: 4, Facts: &was, Sent: 1000, Got: 2000}}
 		}},
-		{"ReportsHold", "none: a commit index going down", func(c *auditCluster, _ *[]Read) {
+		{"ReportsHold", "a commit index going down", func(c *auditCluster, _ *[]Read) {
 			c.lead.Replicas[0].Commit, c.lead.Replicas[0].Applied = 60, 60
 		}},
 	} {
@@ -224,7 +227,8 @@ func TestAuditorConfirmsBeforeFailing(t *testing.T) {
 }
 
 // Two leases of 3 s at a 1% margin overlap only when their reads, up to 100 ms each, start less
-// than their shortened length apart, the later answer up to age old.
+// than their shortened length apart, the later answer up to age old; a node's read lease is
+// shortened by the widest margin of the leases its disk's loop holds, max_margin with none.
 func TestLeaseOverlapBounds(t *testing.T) {
 	const lease, rtt = core.Tick(3_000_000), core.Tick(100_000)
 	short := within(lease, 10_000)
@@ -251,17 +255,30 @@ func TestLeaseOverlapBounds(t *testing.T) {
 	}
 	c := newAuditCluster()
 	m := &c.n5.Members[0]
-	m.Role, m.Interval, m.ReadLease, m.Margin = "primary", 4, 3_000_000, 10_000
+	m.Role, m.Interval, m.ReadLease = "primary", 4, 3_000_000
 	rs := c.reads()
 	for _, s := range []struct {
-		at   core.Tick
-		want string
-	}{{2_000_000, Failed}, {2_980_999, Failed}, {2_981_000, Passed}} {
+		at    core.Tick
+		pairs []Pair
+		want  string
+	}{
+		{2_000_000, c.n4.Pairs, Failed},
+		{2_980_999, c.n4.Pairs, Failed},
+		{2_981_000, c.n4.Pairs, Passed},
+		{2_950_999, append(slices.Clone(c.n4.Pairs), Pair{Loop: 1, Peer: 6, PeerLoop: 1, HeldLeft: 1, Margin: 20_000}), Failed},
+		{2_960_000, append(slices.Clone(c.n4.Pairs), Pair{Loop: 1, Peer: 6, PeerLoop: 1, HeldLeft: 1, Margin: 20_000}), Passed},
+		{1_000_000, []Pair{{Loop: 1, Peer: 5, PeerLoop: 1, Margin: 10_000}}, Failed},
+		{2_000_000, []Pair{{Loop: 1, Peer: 5, PeerLoop: 1, Margin: 10_000}}, Passed},
+		{2_000_000, []Pair{{Loop: 2, Peer: 5, PeerLoop: 1, HeldLeft: 1, Margin: 10_000}}, Passed},
+	} {
+		f := *rs[1].Facts
+		f.Pairs = s.pairs
+		rs[1].Facts = &f
 		rs[2].Sent, rs[2].Got = s.at, s.at+1000
 		rs[3].Sent, rs[3].Got = s.at+2000, s.at+3000
 		au := audit(nil, rs)
 		if got := results(au)["OneReader"]; got != s.want {
-			t.Errorf("node 5 read at %d: %s, not %s", s.at, got, s.want)
+			t.Errorf("node 5 read at %d, node 4's pairs %+v: %s, not %s", s.at, s.pairs, got, s.want)
 		}
 	}
 }

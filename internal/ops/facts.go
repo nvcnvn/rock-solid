@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // FactsV1 is the schema every v1 answer of GET /facts names; PGFactsV1 that of /facts/pg/<pool>.<pg>;
@@ -42,6 +43,54 @@ type Facts struct {
 	Unanswered []uint32 `json:"unanswered_loops"`
 	// Links are the node's connections to its peers that broke in the last hour.
 	Links []Link `json:"links"`
+	// Pairs are the lease pairs of the node's loops with their peers' loops.
+	Pairs []Pair `json:"loop_pairs"`
+}
+
+// Pair is one of the node's loops paired with a peer's loop: the lease the loop holds from the
+// peer, its time left, support epoch, margin and rate bound in parts per million, whether the
+// margin widened past lease_drift, the step checks that tripped on the peer and the shortest round
+// trip of a grant; and the grant the loop gives the peer, its support epoch and time left.
+type Pair struct {
+	Loop         uint32    `json:"loop"`
+	Peer         uint32    `json:"peer_node"`
+	PeerLoop     uint32    `json:"peer_loop"`
+	HeldLeft     core.Tick `json:"held_left_us"`
+	HeldSupport  uint64    `json:"held_support"`
+	Margin       uint64    `json:"margin_ppm"`
+	Bound        uint64    `json:"rate_bound_ppm"`
+	Widened      bool      `json:"widened"`
+	Trips        uint64    `json:"step_check_trips"`
+	RTT          core.Tick `json:"shortest_round_trip_us"`
+	GivenLeft    core.Tick `json:"given_left_us"`
+	GivenSupport uint64    `json:"given_support"`
+}
+
+// AppendPairs appends to dst loop's pairs with the peers its holder h asked or its grantor g
+// granted, read at t.
+func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t lease.Time) []Pair {
+	at := func(p core.NodeID) *Pair {
+		for i := range dst {
+			if x := &dst[i]; x.Loop == loop && x.Peer == p.Node && x.PeerLoop == p.Loop {
+				return x
+			}
+		}
+		dst = append(dst, Pair{Loop: loop, Peer: p.Node, PeerLoop: p.Loop})
+		return &dst[len(dst)-1]
+	}
+	if h != nil {
+		for _, x := range h.AppendHeld(nil, t) {
+			p := at(x.Peer)
+			p.HeldLeft, p.HeldSupport, p.Margin, p.Bound, p.Widened, p.Trips, p.RTT = x.Left, x.Support, x.Margin, x.Bound, x.Widened, x.Trips, x.RTT
+		}
+	}
+	if g != nil {
+		for _, x := range g.AppendGiven(nil, t) {
+			p := at(x.Peer)
+			p.GivenLeft, p.GivenSupport = x.Left, x.Support
+		}
+	}
+	return dst
 }
 
 // Link is the node's connection to a peer node and how many times it broke in the last hour.
@@ -151,8 +200,7 @@ type Latency struct {
 // its members lack, Short's bit p set for the member at place p of the interval's members while it
 // lacks any, and its writes in flight, ordered and not yet committed or dropped; the newest interval
 // whose decision its disk persisted and its table's last activated interval; and, while it serves
-// the PG's reads on its other members' leases, the time left of the soonest to end and the widest
-// of their margins in parts per million.
+// the PG's reads on its other members' leases, the time left of the soonest to end.
 type Member struct {
 	Disk      uint32    `json:"disk"`
 	Pool      uint32    `json:"pool"`
@@ -168,7 +216,6 @@ type Member struct {
 	State     string    `json:"state" name:"no"`
 	Short     uint8     `json:"short"`
 	ReadLease core.Tick `json:"read_lease_left_us"`
-	Margin    uint64    `json:"read_lease_margin_ppm"`
 }
 
 // Recovering reports a primary's recovery under way: it is active and its members still lack copies.
@@ -478,6 +525,7 @@ func (f *Facts) Add(p *Facts) {
 	f.Disks = append(f.Disks, p.Disks...)
 	f.Members = append(f.Members, p.Members...)
 	f.Replicas = append(f.Replicas, p.Replicas...)
+	f.Pairs = append(f.Pairs, p.Pairs...)
 	if p.Table.Epoch > f.Table.Epoch {
 		f.Table = p.Table
 	}
@@ -487,7 +535,7 @@ func (f *Facts) Add(p *Facts) {
 // hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0]}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Pairs: f.Pairs[:0]}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

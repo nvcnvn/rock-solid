@@ -29,14 +29,22 @@ type auditReads struct {
 	held       []ops.Read
 	passes     int
 	fired      int
-	// leases and sessions count the reads that report a member's read lease and a running session lease.
-	leases, sessions int
-	results          map[string]map[string]int
-	err              error
+	// leases, sessions and pairs count the reads that report a member's read lease, a running
+	// session lease and a loop pair's lease with its round trip.
+	leases, sessions, pairs int
+	results                 map[string]map[string]int
+	// confirmed is the checks whose failure a second read confirmed, which ends the run with err.
+	confirmed []string
+	err       error
 }
 
-func newAuditReads(r *nodesRun, seed uint64) *auditReads {
-	return &auditReads{r: r, rng: core.NewRand(seed ^ 0xa0d17), results: map[string]map[string]int{}}
+// newAuditRun is the nodes run at seed with plants p, the auditor reading it and the leader
+// evicting node 4's session once a round.
+func newAuditRun(t testing.TB, seed uint64, p loopPlants) (*nodesRun, *auditReads) {
+	r := newNodesRun(t, seed, p)
+	r.audit = &auditReads{r: r, rng: core.NewRand(seed ^ 0xa0d17), results: map[string]map[string]int{}}
+	r.evicts, r.erng = true, core.NewRand(seed^0xe71c7)
+	return r, r.audit
 }
 
 // step reads the next node once its tick comes, and audits a pass once it read every node.
@@ -95,6 +103,11 @@ func (a *auditReads) audit() {
 		return
 	}
 	a.first.Confirm(ops.NewAudit("sim", time.Time{}, a.firstReads, a.now, 0))
+	for _, c := range a.first.Checks {
+		if c.Confirmed {
+			a.confirmed = append(a.confirmed, c.Check)
+		}
+	}
 	if vs := a.first.Violations(); len(vs) > 0 {
 		a.err = fmt.Errorf("at %d the auditor confirmed %d violations:\n%s", a.r.s.Time(), len(vs), a.first.Text())
 	}
@@ -137,6 +150,9 @@ func (a *auditReads) read(id uint32) ops.Read {
 	if f.Session.LeaseLeftUs > 0 {
 		a.sessions++
 	}
+	if slices.ContainsFunc(f.Pairs, func(p ops.Pair) bool { return p.HeldLeft > 0 && p.RTT > 0 && p.Margin > 0 }) {
+		a.pairs++
+	}
 	r.Facts = f
 	return r
 }
@@ -145,9 +161,7 @@ func (a *auditReads) read(id uint32) ops.Read {
 // a real cluster, and every check passes at least once, so none is quiet only by reading unknown.
 func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 	seeds.Run(t, 0, 4, func(seed uint64) {
-		r := newNodesRun(t, seed, loopPlants{})
-		a := newAuditReads(r, seed)
-		r.audit = a
+		r, a := newAuditRun(t, seed, loopPlants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: the run failed: %v", seed, err)
 		}
@@ -162,10 +176,10 @@ func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 				t.Errorf("seed %d: %s never passed", seed, k)
 			}
 		}
-		if a.leases == 0 || a.sessions == 0 {
-			t.Errorf("seed %d: %d reads with a read lease, %d with a session lease", seed, a.leases, a.sessions)
+		if a.leases == 0 || a.sessions == 0 || a.pairs == 0 {
+			t.Errorf("seed %d: %d reads with a read lease, %d with a session lease, %d with a loop pair's lease", seed, a.leases, a.sessions, a.pairs)
 		}
-		t.Logf("seed %d: %d passes, %d fired unconfirmed, %d reads with a read lease, %d with a session lease; passed/unknown/fired: %s",
-			seed, a.passes, a.fired, a.leases, a.sessions, strings.Join(counts, ", "))
+		t.Logf("seed %d: %d passes, %d fired unconfirmed, %d reads with a read lease, %d with a session lease, %d with a loop pair's lease; passed/unknown/fired: %s",
+			seed, a.passes, a.fired, a.leases, a.sessions, a.pairs, strings.Join(counts, ", "))
 	})
 }

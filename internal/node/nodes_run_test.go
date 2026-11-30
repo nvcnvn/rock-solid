@@ -85,9 +85,15 @@ type nodesRun struct {
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr error
 	epoch, sessions                                                    uint64
-	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for none.
-	boots []uint64
-	audit *auditReads
+	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for
+	// none; planted plants a bug in each host and replica running, every step; with evicts the
+	// leader evicts node 4's session at evictAt, drawn from erng once a round.
+	boots   []uint64
+	audit   *auditReads
+	planted func()
+	evicts  bool
+	erng    *core.Rand
+	evictAt core.Tick
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
@@ -288,7 +294,7 @@ func (r *nodesRun) leader() int {
 func (r *nodesRun) until(within core.Tick, done func() bool) bool {
 	end := r.s.Time() + within
 	for !done() {
-		if r.s.Time() > end {
+		if r.s.Time() > end || r.stopped() {
 			return false
 		}
 		r.step()
@@ -296,9 +302,16 @@ func (r *nodesRun) until(within core.Tick, done func() bool) bool {
 	return true
 }
 
-// step takes a step, healing a link once due.
+// stopped reports whether the auditor confirmed a violation, which ends the run.
+func (r *nodesRun) stopped() bool { return r.audit != nil && r.audit.err != nil }
+
+// step takes a step, healing a link once due and evicting once due.
 func (r *nodesRun) step() {
 	now := r.s.Time()
+	if r.evictAt != 0 && now >= r.evictAt {
+		r.evictAt = 0
+		r.evict()
+	}
 	r.cuts = slices.DeleteFunc(r.cuts, func(c cut) bool {
 		if now >= c.healAt {
 			r.s.Heal(c.a, c.b)
@@ -308,9 +321,28 @@ func (r *nodesRun) step() {
 	if !r.s.Step() {
 		r.s.Advance(now + 1000)
 	}
+	if r.planted != nil {
+		r.planted()
+	}
 	if r.audit != nil {
 		r.audit.step()
 	}
+}
+
+// evict has the leader evict node 4's session, as a lock's owner asks of a holder that stopped
+// answering it.
+func (r *nodesRun) evict() {
+	l, n := r.leader(), r.ns[0].nl.N
+	if l < 0 || n == nil || n.sess == nil || n.sess.Session() == 0 {
+		return
+	}
+	id, at := n.sess.Session(), core.NodeID{Node: uint32(l) + firstVoter}
+	r.s.Node(at.Node).Call(at, func(ctx *core.Context, acts []core.Action) []core.Action {
+		if h := r.vs[l].h; h != nil && h.Control() != nil {
+			_ = h.Control().Evict(id)
+		}
+		return acts
+	})
 }
 
 // run sets the pool up, then runs the rounds, failing on the first invariant broken.
@@ -358,7 +390,10 @@ func (r *nodesRun) run() error {
 // faults runs faultFor of faults, each up to two heartbeats after the last.
 func (r *nodesRun) faults() {
 	end := r.s.Time() + faultFor
-	for r.s.Time() < end {
+	if r.evicts {
+		r.evictAt = r.s.Time() + core.Tick(r.erng.Below(uint64(faultFor)))
+	}
+	for r.s.Time() < end && !r.stopped() {
 		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
 		down := 0
 		for i := range r.vs {

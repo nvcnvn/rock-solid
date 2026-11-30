@@ -465,17 +465,34 @@ func Overlap(xs, xg, x, ys, yg, y, age core.Tick) bool {
 	return ys+y > xg+age && xs+x > yg+age
 }
 
+// readMargin is the widest margin of the leases m's disk's loop holds, in parts per million, which
+// bounds the margin of each lease m's read lease rests on; max_margin when f reports none.
+func readMargin(f *Facts, m *Member) uint64 {
+	i := slices.IndexFunc(f.Disks, func(d Disk) bool { return d.Disk == m.Disk && d.State == "open" })
+	ppm, found := uint64(0), false
+	for _, p := range f.Pairs {
+		if i >= 0 && p.Loop == f.Disks[i].Loop && p.HeldLeft > 0 {
+			ppm, found = max(ppm, p.Margin), true
+		}
+	}
+	if !found {
+		return lease.DefaultConfig.MaxMargin
+	}
+	return ppm
+}
+
 func (a *auditor) oneReader(c *finding) {
 	type held struct {
-		m Member
-		r *Read
+		m    Member
+		left core.Tick
+		r    *Read
 	}
 	var hs []held
 	for i := range a.now {
 		r := &a.now[i]
 		for _, m := range r.Facts.Members {
 			if m.ReadLease > 0 {
-				hs = append(hs, held{m, r})
+				hs = append(hs, held{m, within(m.ReadLease, readMargin(r.Facts, &m)), r})
 			}
 		}
 	}
@@ -484,7 +501,7 @@ func (a *auditor) oneReader(c *finding) {
 			if x.m.Pool != y.m.Pool || x.m.PG != y.m.PG || x.m.Disk == y.m.Disk {
 				continue
 			}
-			if Overlap(x.r.Sent, x.r.Got, within(x.m.ReadLease, x.m.Margin), y.r.Sent, y.r.Got, within(y.m.ReadLease, y.m.Margin), a.age) {
+			if Overlap(x.r.Sent, x.r.Got, x.left, y.r.Sent, y.r.Got, y.left, a.age) {
 				c.fire(fmt.Sprintf("PG %d.%d: disk %d on %s (interval %d) and disk %d on %s (interval %d) both hold read leases at once",
 					x.m.Pool, x.m.PG, y.m.Disk, NodeName(y.r.Facts.Node.ID), y.m.Interval, x.m.Disk, NodeName(x.r.Facts.Node.ID), x.m.Interval), y.r, x.r)
 			}

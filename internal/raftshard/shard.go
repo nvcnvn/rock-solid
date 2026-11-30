@@ -350,6 +350,9 @@ func (s *Shard) ReadIndex(ctx *core.Context, rctx []byte, out *Output) {
 // Leader is the replica this one last heard lead its current term, or 0, which a NotLeader answer names.
 func (s *Shard) Leader() uint64 { return s.rn.BasicStatus().Lead }
 
+// PlantVoteEveryone plants a vote granted to every candidate, for the runs of other packages that read a voter's facts.
+func (s *Shard) PlantVoteEveryone() { s.plant.voteEveryone = true }
+
 // Node is the node that hosts replica id, and false for a replica not in Peers.
 func (s *Shard) Node(id uint64) (core.NodeID, bool) {
 	if i := s.peer(id); i >= 0 {
