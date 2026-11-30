@@ -199,7 +199,7 @@ func (m *Machine) setxattr(o *op, out *Output) {
 		if n := m.nodes[ino]; n != nil {
 			n.xUntil = 0
 			if !o.replayed {
-				n.attr.Ctime = max(n.attr.Ctime+1, o.now)
+				n.attr.Ctime = max(o.attr.Ctime+1, o.now)
 			}
 			m.change(n)
 		}
