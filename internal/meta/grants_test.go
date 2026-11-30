@@ -36,7 +36,7 @@ type grantRun struct {
 
 // newGrantRun commits pool 1, one copy with the given write_limit on one disk per live count, disk
 // i+1 on node i, each of blocks with a log reserve and live blocks, hears their sizes and a fill
-// FillCover after the leader started, and starts n sessions.
+// FillCover after the leader started, starts n sessions, and reports its PGs recovered.
 func newGrantRun(t *testing.T, blocks, reserve uint64, limit uint8, n int, live ...uint64) *grantRun {
 	r := &grantRun{ctlRun: newCtlRun(t), blocks: blocks, reserve: reserve, live: live}
 	for i, l := range live {
@@ -52,8 +52,22 @@ func newGrantRun(t *testing.T, blocks, reserve uint64, limit uint8, n int, live 
 	r.tick(FillCover)
 	r.fills()
 	r.sess = r.startSessions(n)
+	r.recovered()
 	r.flushed, r.from = make([]uint64, n), make([]Issuer, n)
 	return r
+}
+
+// recovered reports every PG recovered until the table is Recovered(): a report of an interval
+// whose members are down records nothing, and the step after it may mark them up in a new one.
+func (r *grantRun) recovered() {
+	r.t.Helper()
+	for range 3 {
+		if r.ctl.Table().Pools[0].Recovered() {
+			return
+		}
+		r.recover()
+	}
+	r.t.Fatalf("pool 1 not recovered: %+v", r.ctl.Table().Pools[0].PGs)
 }
 
 // opened sends each disk's node's report of it opened, with its size and log reserve.
@@ -650,7 +664,7 @@ const (
 
 // grantsRun runs 6 to 10 daemons buffering, flushing and heartbeating against pool 1 on 1 to 3
 // small disks for 60 s, tight with heavier writers, 8 GiB disks and more deaths, through leader failovers with the old leader answering a while, lost and
-// delayed heartbeats and fills, daemons cut off from the leader that stream under their grants
+// delayed heartbeats and fills, primaries reporting each table's PGs recovered at its next step, daemons cut off from the leader that stream under their grants
 // until fenced, and space freed, checking the invariants after every 10 ms step.
 func grantsRun(t *testing.T, seed uint64, tight bool, pl grantPlants, only ...string) error {
 	const step = core.Tick(10_000)
@@ -695,6 +709,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pl grantPlants, only ...st
 		r.now, r.raw = now, now
 		in.Now, in.Raw, in.Leased = now, now, leased
 		r.settle(&in)
+		r.heal(true)
 	}
 	step1(true)
 	var on []int
@@ -1001,8 +1016,8 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 }
 
 // A failover with a node stopped: the new leader never hears the node's disk size, and once the
-// disk is down the pool's grants and available figure are what the other disks allow, as before
-// the failover, not 0. Before the disk is down the pool is not ready, and the leader says since
+// disk is down the pool's cap on grants and available figure are what the other disks allow, as
+// before the failover, not 0; the grants themselves wait for the down disk's PGs to recover. Before the disk is down the pool is not ready, and the leader says since
 // when and which disk's size it waits on.
 func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
 	r := newGrantRun(t, gb(1000), 8*mib(64), 90, 1, gb(500), gb(500), gb(500))
@@ -1045,9 +1060,36 @@ func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
 	if fig.Available == 0 {
 		t.Fatalf("available 0 with disk 3 unsized; %d before the failover", avail)
 	}
-	r.beat(0, PoolBeat{Ask: mib(10)})
-	r.fills()
-	if g := r.beat(0, PoolBeat{Ask: mib(10), Held: mib(10)}); g == 0 {
-		t.Fatalf("granted 0 with disk 3 unsized; %v MiB before the failover", inMiB([]uint64{before}))
+	if lim := r.ctl.limit(r.ctl.poolGrant(1)); lim == 0 {
+		t.Fatalf("the pool's cap is 0 with disk 3 unsized; %v MiB granted before the failover", inMiB([]uint64{before}))
+	}
+}
+
+// While the table moves a PG, the leader raises no grant: a session's larger ask is held at the
+// grant it holds and a session new to the pool gets none, until the table is Recovered().
+func TestNoGrantIsRaisedBeforeRecovery(t *testing.T) {
+	r := newGrantRun(t, gb(1000), 8*mib(64), 90, 2, gb(500), gb(500))
+	g := r.beat(0, PoolBeat{Ask: mib(10)})
+	if g != mib(10) {
+		t.Fatalf("granted %v MiB of 10 on a recovered table", inMiB([]uint64{g}))
+	}
+	r.in.Moves = 8
+	if err := r.ctl.Drain(1, true); err != nil {
+		t.Fatal(err)
+	}
+	for r.settle(r.inputs()) {
+	}
+	if r.ctl.Table().Pools[0].Recovered() {
+		t.Fatal("the drain moved no PG")
+	}
+	if g = r.beat(0, PoolBeat{Ask: mib(20), Held: g}); g != mib(10) {
+		t.Fatalf("a raise to %v MiB granted while the table recovers", inMiB([]uint64{g}))
+	}
+	if g1 := r.beat(1, PoolBeat{Ask: mib(20)}); g1 != 0 {
+		t.Fatalf("a new session granted %v MiB while the table recovers", inMiB([]uint64{g1}))
+	}
+	r.recovered()
+	if g = r.beat(0, PoolBeat{Ask: mib(20), Held: g}); g != mib(20) {
+		t.Fatalf("granted %v MiB of 20 once the table recovered", inMiB([]uint64{g}))
 	}
 }

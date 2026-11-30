@@ -58,6 +58,8 @@ type poolGrants struct {
 	id         core.PoolID
 	writeLimit uint8
 	ready      bool
+	// recovered is whether the pool's table, as of the last step, moves no PG and records each recovered.
+	recovered bool
 	// since is when ready last changed, or the pool's first step under this leader.
 	since core.Tick
 	// room is the pool's available figure before grants, gap its smallest g_d, level its water
@@ -240,8 +242,9 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 // until fills cover it; a pool the session first names is counted at writeback_buffer until it
 // echoes a grant of this lease, and an echoed grant at its value or what the session holds
 // buffered if more; a new grant is divided by water-filling at the last step's level, never past
-// the room the others leave under the pool's limit, and counted at the larger of it and the old
-// count until echoed. Only a renewed session is granted anything.
+// the room the others leave under the pool's limit, nor past its old value while the pool's table
+// is not recovered, and counted at the larger of it and the old count until echoed. Only a renewed
+// session is granted anything.
 func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *SessionAnswer) {
 	for i := range b.Pools {
 		pb := &b.Pools[i]
@@ -292,6 +295,11 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		g = min(e.ask, max(e.buffered, pg.level), lim-min(lim, others))
 	}
 	prev := e.grant
+	if !pg.recovered {
+		// A raise reaches the primaries' recovery check a report later, and the leader's fill of a
+		// copy's target lags, so while copies run no grant grows.
+		g = min(g, prev)
+	}
 	e.grant, e.count = g, max(e.count, g)
 	if c.gplant.shrinkAtOnce && g < prev {
 		e.count = max(g, e.buffered)
@@ -490,7 +498,8 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		if pg.ready {
 			pg.flushes = slices.DeleteFunc(pg.flushes, func(x flushAt) bool { return cover >= x.at+FillCover })
 		}
-		pg.cond.Update(&pg.figures, !slices.Contains(moved, cp.ID) && pt.Recovered())
+		pg.recovered = !slices.Contains(moved, cp.ID) && pt.Recovered()
+		pg.cond.Update(&pg.figures, pg.recovered)
 		c.watch.Watch(now, pt, &pg.cond)
 		lim := c.limit(&pg)
 		pg.level = c.level(cp.ID, lim-min(lim, c.fixed(cp.ID)))
