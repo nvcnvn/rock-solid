@@ -85,6 +85,10 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 		panic(fmt.Sprintf("sim: loop %d.%d sends buffer %+v, which its pool does not hold", n.id, l, a.Msg.Buf))
 	}
 	from := core.NodeID{Node: n.id, Loop: l}
+	if a.Peer == from {
+		b := a.Msg.Inline()
+		panic(fmt.Sprintf("sim: loop %d.%d sends to itself, which a driver refuses: % x", n.id, l, b[:min(len(b), 16)]))
+	}
 	it := item{kind: ChooseDeliver, node: a.Peer.Node, loop: a.Peer.Loop, act: *a, from: from, fromGen: n.gen}
 	c := s.connect(from, a.Peer)
 	it.conn = c.id
