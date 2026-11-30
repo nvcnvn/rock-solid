@@ -52,6 +52,7 @@ func members(c *meta.Control) []chunkstore.Member {
 // printed failed; and once node 3 is killed and its disks' PGs refill, keeping them as leaving
 // members, its disks declared lost end every one of those members.
 func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	p := runCtl(t, dir)
 	a, b, bad := filepath.Join(dir, "adm-dev-a"), filepath.Join(dir, "adm-dev-b"), filepath.Join(dir, "adm-dev-bad")

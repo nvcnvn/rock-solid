@@ -284,6 +284,7 @@ func upDisks(c *meta.Control, node uint32) []uint32 {
 // replica of every device, and the leader has each replica's fill from its heartbeats, which
 // start once the membership the control plane sends names the replica's log.
 func TestANodeStartsItsDevicesAndTakesItsDisksAndTablesOverTCP(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	p := runCtl(t, dir)
 	a, b, bad, missing := filepath.Join(dir, "node-dev-a"), filepath.Join(dir, "node-dev-b"), filepath.Join(dir, "node-dev-bad"), filepath.Join(dir, "node-dev-missing")
@@ -394,6 +395,7 @@ func hosts(c *meta.Control, node uint32, id uint64, voters ...uint64) bool {
 // running; killed and started again, the node restores it from its disk with the settings the map
 // gives, and it runs again.
 func TestANodeHostsTheMetaStoreReplicaItsShardMapPlacesAcrossAKill(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	p := runCtl(t, dir)
 	a := filepath.Join(dir, "node-meta-dev")
@@ -437,6 +439,7 @@ func TestANodeHostsTheMetaStoreReplicaItsShardMapPlacesAcrossAKill(t *testing.T)
 // each gets, with which its device restores its replica, names no disk of the other, and the
 // replicas learn each other's loop from the memberships that follow.
 func TestAGroupOnTwoNodesTakesATxnAfterAColdStart(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	base := freeBase(t, 5)
 	p, stop := runCtlOn(t, dir, base, true)

@@ -46,6 +46,7 @@ func digest(t *testing.T, path string) [sha256.Size]byte {
 // An inspect leaves the device's bytes as they were, on a cleanly stopped disk and on one whose
 // crash tore its tail, which the recovery it runs erases in memory alone and reads as unclean.
 func TestInspectNeverWrites(t *testing.T) {
+	t.Parallel()
 	check := func(d *storetest.SimDisk, clean bool) bool {
 		t.Helper()
 		path := image(t, d)

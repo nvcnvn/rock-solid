@@ -29,6 +29,7 @@ func volume(ctlPort, nodePort int, args ...string) (int, string) {
 // plane restart, the map keeps its data group, volume 1's record reads back and the next create
 // takes ID 4.
 func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	base := freeBase(t, 3)
 	pc, stop := runCtlOn(t, dir, base, true)

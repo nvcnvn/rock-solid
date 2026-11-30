@@ -195,6 +195,7 @@ func startCtl(t *testing.T, args string, out *bytes.Buffer) *exec.Cmd {
 // manifest's runs, replays the log after them and answers again, its counter past every count it
 // answered before, where a control plane started over would count from 1 again.
 func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("RS_URING_DIR")
 	if dir == "" {
 		dir = t.TempDir()
@@ -302,6 +303,7 @@ func TestFormatMakesAFileNeverWrittenAndRefusesAnyOther(t *testing.T) {
 // a file grown since its format holds no more log, so a restart on it with a bound only the
 // larger file would fit is refused.
 func TestTheMaxReplayBytesFitTheLogAFileWasFormattedWith(t *testing.T) {
+	t.Parallel()
 	disk := filepath.Join(testDir(t), "ctl-grown-disk")
 	t.Cleanup(func() { _ = os.Remove(disk) })
 	local := netip.MustParseAddrPort("127.0.0.1:0")

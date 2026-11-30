@@ -29,6 +29,7 @@ func TestInspectRefusesHeldDisk(t *testing.T) {
 // writes logged since in PG 0 and none in flight; and its MetaStore replica's term, vote and
 // commit, at or below the commit and applied index the daemon reported.
 func TestInspectMatchesLastFacts(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	c := runCtl(t, dir)
 	a := filepath.Join(dir, "inspect-dev")

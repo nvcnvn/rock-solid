@@ -253,6 +253,7 @@ func untilOK(t *testing.T, p *ctl, devices []string, within time.Duration, op fu
 // replica activates it. Once the first session's
 // lease runs out unrenewed and the leader fences it, its write is refused.
 func TestASessionWritesOverTCPAndARestartedNodeWritesToTheSamePGAgain(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	p := runCtl(t, dir)
 	devices := []string{filepath.Join(dir, "sess-dev-a"), filepath.Join(dir, "sess-dev-b")}
@@ -343,6 +344,7 @@ func TestASessionWritesOverTCPAndARestartedNodeWritesToTheSamePGAgain(t *testing
 // session at the control plane: nothing would re-register under it when a new inode owner asks,
 // so every grace period would wait a lease for its eviction.
 func TestAClientOnlyNodeWithNoMountStartsNoSessionOverTCP(t *testing.T) {
+	t.Parallel()
 	p := runCtl(t, testDir(t))
 	var out output
 	cmd := startNode(t, fmt.Sprintf("-node 2 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -role client", p.Port, ctlGroup, freeBase(t, 1)), &out)
@@ -375,6 +377,7 @@ func TestAClientOnlyNodeWithNoMountStartsNoSessionOverTCP(t *testing.T) {
 // plane over TCP and renews it: the one session it started is still live past dead_wait from its
 // start, the longest the leader waits for a session that never renews.
 func TestAClientNodeRenewsItsSessionOverTCP(t *testing.T) {
+	t.Parallel()
 	p := runCtl(t, testDir(t))
 	runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(p.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 1)), Client: true, Session: true})
 	live := func() []uint64 {
@@ -507,12 +510,14 @@ func threeVotersAndASession(t *testing.T, via func(i, j int, at netip.AddrPort) 
 // Three voters elect a leader that holds its lease, so its Control serves the tables and a node's
 // session.
 func TestThreeVotersServeASession(t *testing.T) {
+	t.Parallel()
 	threeVotersAndASession(t, nil)
 }
 
 // Once the leading voter's process is killed, another leads under its lease within a failover's
 // budget, and the node's session, renewed with it, is still live past dead_wait.
 func TestThreeVotersSurviveALeaderKill(t *testing.T) {
+	t.Parallel()
 	cmds, admins, lead, id := threeVotersAndASession(t, nil)
 	if err := cmds[lead].Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -525,6 +530,7 @@ func TestThreeVotersSurviveALeaderKill(t *testing.T) {
 // A leader's ctl stopped with SIGSTOP keeps the node's connection open, its kernel acknowledging,
 // and answers nothing; the node leaves it and its session is renewed by the next leader.
 func TestASessionOutlivesAStoppedCtl(t *testing.T) {
+	t.Parallel()
 	cmds, admins, lead, id := threeVotersAndASession(t, nil)
 	if err := cmds[lead].Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
@@ -536,6 +542,7 @@ func TestASessionOutlivesAStoppedCtl(t *testing.T) {
 // later term, and answers the node's reports past its lease, though with no membership or
 // renewal; the node leaves it and its session is renewed by the next leader.
 func TestASessionOutlivesALeaderCutOffFromTheVoters(t *testing.T) {
+	t.Parallel()
 	var cuts [3][3]cutter
 	_, admins, lead, id := threeVotersAndASession(t, func(i, j int, at netip.AddrPort) netip.AddrPort { return cuts[i][j].forward(t, at) })
 	for k := range 3 {

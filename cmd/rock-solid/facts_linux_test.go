@@ -109,6 +109,7 @@ func countFills(s *facts) func() map[int]int {
 // on it on the device's loop; a control-plane voter's holds its replica, as leader the table, and the
 // address each node that dialed it came from.
 func TestFactsAnsweredByEachLoop(t *testing.T) {
+	t.Parallel()
 	dir := testDir(t)
 	c := runCtl(t, dir)
 	a, b := filepath.Join(dir, "facts-dev-a"), filepath.Join(dir, "facts-dev-b")
