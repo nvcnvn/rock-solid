@@ -44,8 +44,14 @@ func extends(o *op, n *node) bool { return o.req.Offset+uint64(o.req.Size) > n.a
 // unpurged reports that an extension of n waits to read the file's purge entry absent.
 func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.plant.extendOverPurge }
 
-// purge reads ino's purge entry into o's slot 3, after PurgePoll when poll.
+// purge reads ino's purge entry into o's slot 3, after PurgePoll when poll. A poll through a
+// handle of a session the mount has left fails o EIO instead: the owner closed the handle's open
+// at the fence, so the file may be freed, its purge entry put after the open.
 func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
+	if poll && m.fenced(&o.req) {
+		m.fail(o, EIO, out)
+		return
+	}
 	m.get(o, 3, ino, meta.SlotPurge, nil, out)
 	out.Reads[len(out.Reads)-1].Poll = poll
 	o.purgeAt = m.seq
