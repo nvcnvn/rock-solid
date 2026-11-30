@@ -1,0 +1,154 @@
+package node
+
+import (
+	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// mailTimer wakes a device's loop to run its mail.
+const mailTimer core.TimerID = 0x6d61696c
+
+// devMachine is a device's loop as the daemon runs it: a loop.Loop stepped by the scheduler over
+// the node's disk, its DeviceLoop the machine, its mail run at its next event, its store's log
+// served to the loop, and what the device outputs for the node mailed to the node's loop. The
+// scheduler's network reaches the loop through its inbox, and the loop's sends leave through the
+// scheduler, as its pass's actions.
+type devMachine struct {
+	sr    *storeRep
+	dl    DeviceLoop
+	l     *loop.Loop
+	k     *looptest.Kernel
+	lg    *loop.Log
+	disk  *looptest.Disk
+	pages looptest.Pages
+	mail  []func(ctx *core.Context)
+	sends []core.Action
+	// handed is the newest placement table's epoch the loop was handed, and ran whether its
+	// replica runs.
+	handed uint64
+	ran    bool
+}
+
+// startDevice starts the loop of the node's k-th device on its k-th disk.
+func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
+	dm := &devMachine{sr: sr}
+	store := storetest.Config()
+	store.Log.NoReserve, store.Pages = false, &dm.pages
+	dm.dl = DeviceLoop{Cfg: DeviceConfig{Device: uint64(sr.id)<<8 | uint64(k), Blocks: runBlocks, Class: "ssd", Loop: uint32(k) + 1, Store: store,
+		Seed: n.Fork().Uint64(), Group: runGroup, Ctl: sr.ctls[0]}, plants: sr.r.plants}
+	dm.dl.Cfg.Meta.Shard.Tree = lsm.Config{MaxPiece: 32 << 10, StepBytes: int(store.Log.CompactionStepBytes), Pages: &dm.pages}
+	dm.k = looptest.NewKernel(sr.r.s, sr.id)
+	var err error
+	if dm.disk, err = looptest.NewDisk(dm.k, n.Disk(k), n.Pool()); err != nil {
+		sr.r.t.Fatal(err)
+	}
+	id := n.Start(sim.MachineFunc(dm.bridge), nil)
+	dm.l = loop.New(loop.Config{Node: sr.id, ID: uint16(id.Loop), Pool: n.Pool()}, dm.k, dm, dm)
+	if err := dm.l.AttachDisk(dm.disk); err != nil {
+		sr.r.t.Fatal(err)
+	}
+	dm.lg = dm.l.AttachLog(nil, store.Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, len(devicesOn)+1)
+	dm.dl.Cfg.Host, dm.dl.Cfg.Rounds = dm.l, dm.lg
+	dm.k.Attach(dm.l)
+	n.AddActor(id, &devActor{Actor: looptest.Actor{K: dm.k, L: dm.l, Disk: dm.disk}, dm: dm})
+	return dm
+}
+
+// bridge posts what the scheduler delivers to the loop's inbox; the loop finds its own resumes.
+func (dm *devMachine) bridge(_ *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	if ev.Kind != core.EvResumed {
+		dm.inbox(ev)
+	}
+	return acts
+}
+
+func (dm *devMachine) inbox(ev *core.Event) {
+	if !dm.l.Inbox().Post(ev) && dm.sr.r.loopErr == nil {
+		dm.sr.r.loopErr = fmt.Errorf("device %#x's inbox is full", dm.dl.Cfg.Device)
+	}
+}
+
+// post mails f to the loop.
+func (dm *devMachine) post(f func(ctx *core.Context)) {
+	dm.mail = append(dm.mail, f)
+	dm.inbox(&core.Event{Kind: core.EvTimer, Timer: mailTimer})
+}
+
+// devActor makes the loop's passes, handing the scheduler the messages each sends.
+type devActor struct {
+	looptest.Actor
+	dm *devMachine
+}
+
+func (a *devActor) Next(_ *core.Context, out []core.Action) []core.Action {
+	a.L.Pass()
+	out = append(out, a.dm.sends...)
+	a.dm.sends = a.dm.sends[:0]
+	return out
+}
+
+func (dm *devMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	dm.dl.Out.Reset()
+	for len(dm.mail) > 0 {
+		f := dm.mail[0]
+		dm.mail = dm.mail[1:]
+		f(ctx)
+	}
+	if ev.Kind != core.EvTimer || ev.Timer != mailTimer {
+		dm.dl.OnEvent(ctx, ev)
+	}
+	return dm.done(acts)
+}
+
+func (dm *devMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
+	dm.dl.Out.Reset()
+	dm.dl.OnLog(ctx, ev)
+	return dm.done(acts)
+}
+
+func (dm *devMachine) OnReply(_ *loop.Log, r loop.Reply) { dm.dl.OnReply(r) }
+
+// done serves the loop the store's log and mails the node what the device output for it.
+func (dm *devMachine) done(acts []core.Action) []core.Action {
+	if d := dm.dl.D; d != nil && d.Replica() != nil && !dm.ran {
+		dm.ran = true
+		if e := d.Replica().Table().Epoch; e < dm.handed && dm.sr.r.startErr == nil {
+			dm.sr.r.startErr = fmt.Errorf("at %d device %#x's replica starts on epoch %d, handed %d", dm.sr.r.s.Time(), dm.dl.Cfg.Device, e, dm.handed)
+		}
+	}
+	if dm.dl.D != nil {
+		var log *disklog.Log
+		if st := dm.dl.D.Store(); st != nil {
+			log = st.Log()
+		}
+		if dm.lg.Log() != log {
+			dm.lg.Serve(log)
+		}
+	}
+	if o, ok := dm.dl.Out.Clone(); ok {
+		dm.sr.toNode(dm.dl.Cfg.Device, o)
+	}
+	return append(acts, dm.dl.Out.Actions...)
+}
+
+func (dm *devMachine) Read(loop.ConnID, []byte) {}
+func (dm *devMachine) Closed(loop.ConnID)       {}
+func (dm *devMachine) Accept(loop.ConnID)       {}
+func (dm *devMachine) Flush() bool              { return false }
+
+// Execute keeps a send for the scheduler and runs a disk action on the loop's disk.
+func (dm *devMachine) Execute(a *core.Action) {
+	if a.Kind == core.ActNetSend {
+		dm.sends = append(dm.sends, *a)
+		return
+	}
+	dm.disk.Execute(a)
+}

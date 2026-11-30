@@ -563,6 +563,12 @@ func (s *Scheduler) crashRandom(id uint32, sent bool) *Node {
 	return n
 }
 
+// CrashFor crashes node id as CrashRandom does and keeps it down for d.
+func (s *Scheduler) CrashFor(id uint32, d core.Tick) {
+	n := s.crashRandom(id, true)
+	n.until = s.now + d
+}
+
 // Reboot crashes node id as CrashRandom does, losing what it sent that is still in the network as a power loss or kernel panic loses its socket buffers, and keeps it down for at least a heartbeat; it comes back with its clocks restarted near 0 and its raw rate changed by up to 2%.
 func (s *Scheduler) Reboot(id uint32) {
 	n := s.crashRandom(id, false)

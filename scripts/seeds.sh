@@ -82,6 +82,7 @@ internal/loop/nettest TestSuiteOnTheSimulatedNetwork 100
 internal/fsclient TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes 150
 internal/fsclient TestTheMountsLapseRunKeepsItsInvariants 150
 internal/fsclient TestTheTruncateRunKeepsItsInvariants 150
+internal/node TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts 300
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)

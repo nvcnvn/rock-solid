@@ -1,0 +1,547 @@
+package node
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.etcd.io/raft/v3/raftpb"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lease"
+	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// The nodes run: three control-plane voters, each a meta.CtlHost on a disk of its own, on nodes 1
+// to 3 (node 0, which a Device takes for no voter, stays idle), and storage nodes 4 to 6 of one,
+// two and one devices, each running its NodeLoop on loop 0 and a DeviceLoop per device on a
+// loop.Loop of its own, the loops handing each other their outputs as mail, so it interleaves
+// with the loops' events as the daemon's does. Each node starts on a rotation of the voters drawn
+// from the seed, so its first voter is often a follower, and node 4 holds a client session, which
+// each of its starts renews under a new ID. Once every disk joined, the leader's Control takes a
+// pool over them. Then each of runRounds rounds faults for faultFor: a voter crashed, the leader
+// among them, and restarted, a link between a voter and another node cut, and a storage node
+// crashed and restarted, at most one voter down at once. Then every node comes back and every link
+// heals, and once a leader leads every node and every device's replica runs, within settleWithin,
+// every running replica must report to its node's voter, hold the placement epoch and session
+// version committed then within three heartbeats, and keep its disk up, which the run checks
+// again past node_down_after. Then one storage node restarts within node_down_after, with no
+// failover to resend the table, and the run settles and checks again. Throughout, a replica
+// starts on the newest placement table its device's loop was handed.
+const (
+	runGroup   = 7
+	runPool    = core.PoolID(1)
+	runBlocks  = 1 << 16
+	runRounds  = 3
+	firstVoter = 1
+	firstStore = 4
+)
+
+var (
+	faultFor     = 15 * Interval
+	settleWithin = 30 * Interval
+	setupWithin  = 60 * Interval
+	devicesOn    = []int{1, 2, 1}
+	runClock     = sim.Clock{Now: 5_000_000, Raw: 5_000_226}
+	ctlGeometry  = disklog.Geometry{SegmentBlocks: 256, SegmentCount: 64}
+)
+
+const (
+	invAuthority = "every running replica reports to its node's voter"
+	invCurrent   = "every running replica holds the committed epoch and session version within three heartbeats"
+	invUp        = "a running replica's disk up when the run settles stays up"
+	invSettled   = "every node settles on the leader after a heal"
+	invVoters    = "no voter fails"
+	invLoops     = "no device loop loses an event or blocks with work pending"
+	invStart     = "a replica starts on the newest placement table its device's loop was handed"
+)
+
+// cut is a link cut between nodes a and b until healAt.
+type cut struct {
+	a, b   uint32
+	healAt core.Tick
+}
+
+type nodesRun struct {
+	t      testing.TB
+	s      *sim.Scheduler
+	rng    *core.Rand
+	inv    sim.Invariants
+	plants loopPlants
+	vs     [3]*voterRep
+	ns     []*storeRep
+	// cuts are the links cut, and upAtSettle the logs of the disks up when the last heal settled.
+	cuts       []cut
+	upAtSettle []uint64
+	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
+	// version when the last heal settled.
+	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr error
+	epoch, sessions                                                    uint64
+}
+
+func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
+	set := sim.DefaultSettings()
+	set.PoolBytes = 32 << 20
+	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p}
+	r.inv.Register("driver contract", r.s.DriverContract)
+	r.inv.Register(invVoters, func() error { return r.voterErr })
+	r.inv.Register(invLoops, r.loopsRun)
+	r.inv.Register(invSettled, func() error { return r.settleErr })
+	r.inv.Register(invAuthority, func() error { return r.authErr })
+	r.inv.Register(invCurrent, func() error { return r.currentErr })
+	r.inv.Register(invUp, func() error { return r.upErr })
+	r.inv.Register(invStart, func() error { return r.startErr })
+	var ctls []core.NodeID
+	r.s.AddNode(runClock, nil, func(*sim.Node) {})
+	for i := range r.vs {
+		r.vs[i] = &voterRep{r: r}
+		ctls = append(ctls, core.NodeID{Node: uint32(i) + firstVoter})
+		r.s.AddNode(runClock, []sim.DiskSpec{{Blocks: ctlGeometry.DiskBlocks(), Settings: sim.DefaultDiskSettings()}}, r.vs[i].boot)
+	}
+	for i, devs := range devicesOn {
+		k := int(r.rng.Below(uint64(len(ctls))))
+		sr := &storeRep{r: r, ctls: append(slices.Clone(ctls[k:]), ctls[:k]...), session: i == 0}
+		var specs []sim.DiskSpec
+		for range devs {
+			specs = append(specs, sim.DiskSpec{Blocks: runBlocks, Settings: sim.DefaultDiskSettings()})
+		}
+		r.ns = append(r.ns, sr)
+		r.s.AddNode(runClock, specs, sr.boot)
+	}
+	return r
+}
+
+// voterRep is a control-plane voter's loop: its host, formatted at the first boot and opened from
+// its disk at every other.
+type voterRep struct {
+	r         *nodesRun
+	h         *meta.CtlHost
+	out       meta.CtlHostOutput
+	formatted bool
+	pages     looptest.Pages
+}
+
+func ctlLog() disklog.Config {
+	lc := disklog.DefaultConfig()
+	lc.MaxRecordBytes, lc.ReadDepth, lc.NoReserve, lc.NoTrim, lc.Check = 64<<10, 4, true, true, true
+	return lc
+}
+
+func (v *voterRep) boot(n *sim.Node) {
+	rng := n.Fork()
+	l := n.Start(sim.MachineFunc(v.onEvent), n.Disk(0))
+	n.Call(l, func(ctx *core.Context, acts []core.Action) []core.Action {
+		v.out.Reset()
+		cs := raftpb.ConfState{}
+		var peers []raftshard.Peer
+		for i := range v.r.vs {
+			cs.Voters = append(cs.Voters, uint64(i)+firstVoter)
+			peers = append(peers, raftshard.Peer{ID: uint64(i) + firstVoter, Node: core.NodeID{Node: uint32(i) + firstVoter}})
+		}
+		st := raftshard.NewStorage()
+		if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
+			v.r.t.Fatal(err)
+		}
+		lc := ctlLog()
+		cfg := meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(n.ID()), Peers: peers, Storage: st, Seed: rng.Uint64(), Timer: 1,
+			Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))},
+			Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: &v.pages}}
+		var err error
+		if v.formatted {
+			v.h, err = meta.OpenCtlHost(ctx, cfg, lc, ctlGeometry.DiskBlocks(), &v.out)
+		} else {
+			v.h, err = meta.FormatCtlHost(ctx, cfg, lc, disklog.Superblock{LogID: rng.Uint64() | 1, Geometry: ctlGeometry}, &v.out)
+			v.formatted = true
+		}
+		if err != nil {
+			v.r.t.Fatal(err)
+		}
+		return append(acts, v.out.Actions...)
+	})
+}
+
+func (v *voterRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	v.out.Reset()
+	v.h.OnEvent(ctx, ev, &v.out)
+	if err := v.h.Err(); err != nil && v.r.voterErr == nil {
+		v.r.voterErr = fmt.Errorf("at %d: %w", v.r.s.Time(), err)
+	}
+	return append(acts, v.out.Actions...)
+}
+
+// storeRep is a storage node's process: its NodeLoop on loop 0 and a DeviceLoop per disk on the
+// loops after it, each loop's mail an actor of the loop.
+type storeRep struct {
+	r       *nodesRun
+	id      uint32
+	ctls    []core.NodeID
+	session bool
+	nl      NodeLoop
+	box     mailbox
+	dms     []*devMachine
+}
+
+// mailbox is the node loop's mail: calls run on the loop one per step, in the order posted.
+type mailbox struct {
+	fs []func(ctx *core.Context, acts []core.Action) []core.Action
+}
+
+func (b *mailbox) Ready() bool { return len(b.fs) > 0 }
+
+func (b *mailbox) Next(ctx *core.Context, acts []core.Action) []core.Action {
+	f := b.fs[0]
+	b.fs = b.fs[1:]
+	return f(ctx, acts)
+}
+
+func (sr *storeRep) boot(n *sim.Node) {
+	sr.id = n.ID()
+	sr.nl = NodeLoop{Cfg: Config{Node: sr.id, Release: 1, Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}
+	for _, dm := range sr.dms {
+		dm.disk.Close()
+	}
+	sr.box, sr.dms = mailbox{}, nil
+	l0 := n.Start(sim.MachineFunc(sr.onNode), nil)
+	n.AddActor(l0, &sr.box)
+	for k := range devicesOn[sr.id-firstStore] {
+		sr.dms = append(sr.dms, sr.startDevice(n, k))
+	}
+	n.Call(l0, func(ctx *core.Context, acts []core.Action) []core.Action {
+		sr.nl.Begin(ctx)
+		return sr.nodeDone(acts)
+	})
+}
+
+func (sr *storeRep) onNode(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	sr.nl.Begin(ctx)
+	sr.nl.N.OnEvent(ctx, ev, &sr.nl.Out)
+	return sr.nodeDone(acts)
+}
+
+// nodeDone mails each device what the node output for it.
+func (sr *storeRep) nodeDone(acts []core.Action) []core.Action {
+	for _, dm := range sr.dms {
+		if o, ok := sr.nl.Out.Clone(); ok {
+			dm.post(func(ctx *core.Context) {
+				if o.Table != nil {
+					dm.handed = max(dm.handed, o.Table.Epoch)
+				}
+				dm.dl.Take(ctx, &o)
+			})
+		}
+	}
+	return append(acts, sr.nl.Out.Actions...)
+}
+
+// toNode mails the node what a device output for it.
+func (sr *storeRep) toNode(device uint64, o DeviceOutput) {
+	sr.box.fs = append(sr.box.fs, func(ctx *core.Context, acts []core.Action) []core.Action {
+		sr.nl.Begin(ctx)
+		sr.nl.Take(ctx, device, &o)
+		return sr.nodeDone(acts)
+	})
+}
+
+// loopsRun is the first device loop that lost an event or asked to block with work pending.
+func (r *nodesRun) loopsRun() error {
+	if r.loopErr != nil {
+		return r.loopErr
+	}
+	for _, sr := range r.ns {
+		for _, dm := range sr.dms {
+			if err := dm.k.Err(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// leader is the voter whose host has a Control in the highest term, or -1.
+func (r *nodesRun) leader() int {
+	at, term := -1, uint64(0)
+	for i, v := range r.vs {
+		if !r.s.Node(uint32(i)+firstVoter).Up() || v.h == nil || v.h.Control() == nil {
+			continue
+		}
+		if t := v.h.Shard().Raft().Term(); t > term {
+			at, term = i, t
+		}
+	}
+	return at
+}
+
+// until steps until done holds, false if within passes first.
+func (r *nodesRun) until(within core.Tick, done func() bool) bool {
+	end := r.s.Time() + within
+	for !done() {
+		if r.s.Time() > end {
+			return false
+		}
+		r.step()
+	}
+	return true
+}
+
+// step takes a step, healing a link once due.
+func (r *nodesRun) step() {
+	now := r.s.Time()
+	r.cuts = slices.DeleteFunc(r.cuts, func(c cut) bool {
+		if now >= c.healAt {
+			r.s.Heal(c.a, c.b)
+		}
+		return now >= c.healAt
+	})
+	if !r.s.Step() {
+		r.s.Advance(now + 1000)
+	}
+}
+
+// run sets the pool up, then runs the rounds, failing on the first invariant broken.
+func (r *nodesRun) run() error {
+	disks := 0
+	for _, d := range devicesOn {
+		disks += d
+	}
+	if !r.until(setupWithin, func() bool {
+		l := r.leader()
+		return l >= 0 && len(r.vs[l].h.Control().Disks()) == disks
+	}) {
+		return errors.New("the disks never joined")
+	}
+	l := r.leader()
+	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
+		c := r.vs[l].h.Control()
+		replicas, pgs := 2, uint32(8)
+		ds := c.AppendDisks(nil)
+		for i := range ds {
+			for _, e := range c.Disks() {
+				if e.ID == ds[i].ID {
+					ds[i].Node, ds[i].Class = e.Node, e.Class
+				}
+			}
+		}
+		if err := c.SetPool(runPool, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, ds); err != nil {
+			r.t.Fatal(err)
+		}
+		return acts
+	})
+	if !r.until(setupWithin, func() bool { l := r.leader(); return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == 1 }) {
+		return errors.New("the pool was never placed")
+	}
+	r.t.Logf("pool placed at %d", r.s.Time())
+	for i := range runRounds {
+		r.faults()
+		if err := r.heal(i%2 == 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// faults runs faultFor of faults, each up to two heartbeats after the last.
+func (r *nodesRun) faults() {
+	end := r.s.Time() + faultFor
+	for r.s.Time() < end {
+		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
+		down := 0
+		for i := range r.vs {
+			if !r.s.Node(uint32(i) + firstVoter).Up() {
+				down++
+			}
+		}
+		switch r.rng.Below(4) {
+		case 0:
+			if i := int(r.rng.Below(3)); down == 0 {
+				r.crash(uint32(i)+firstVoter, 300_000+core.Tick(r.rng.Below(uint64(5*Interval))), end)
+			}
+		case 1:
+			if l := r.leader(); l >= 0 && down == 0 {
+				r.crash(uint32(l)+firstVoter, 300_000+core.Tick(r.rng.Below(uint64(5*Interval))), end)
+			}
+		case 2:
+			a, b := firstVoter+uint32(r.rng.Below(3)), 1+uint32(r.rng.Below(uint64(firstStore-1+len(devicesOn))))
+			if a != b {
+				r.s.Partition(a, b, false)
+				r.cuts = append(r.cuts, cut{a, b, r.s.Time() + 500_000 + core.Tick(r.rng.Below(uint64(8*Interval)))})
+			}
+		case 3:
+			id := uint32(firstStore + r.rng.Below(uint64(len(devicesOn))))
+			r.crash(id, 100_000+core.Tick(r.rng.Below(uint64(12*Interval))), end)
+		}
+	}
+}
+
+// crash crashes node id, if up, to restart it after d but by end.
+func (r *nodesRun) crash(id uint32, d, end core.Tick) {
+	if !r.s.Node(id).Up() || r.s.Time() >= end {
+		return
+	}
+	if id < firstStore {
+		if v := r.vs[id-firstVoter]; v.h != nil {
+			v.h.Close()
+			v.h = nil
+		}
+	}
+	d = min(d, end-r.s.Time())
+	r.s.CrashFor(id, d)
+}
+
+// heal heals every link and waits for the nodes to come back and the run to settle, then restarts
+// a storage node within node_down_after, one whose first voter follows if viaFollower and leads if
+// not, where there is one, and waits for it to settle again. Through a follower the node moves to
+// the leader and its table fetch overtakes its heartbeat, so the table reaches it before the
+// membership that starts its devices; through the leader the membership comes first.
+func (r *nodesRun) heal(viaFollower bool) error {
+	for i := range r.cuts {
+		r.cuts[i].healAt = 0
+	}
+	if err := r.settle(); err != nil {
+		return err
+	}
+	lead := core.NodeID{Node: uint32(r.leader()) + firstVoter}
+	var ids []uint32
+	for _, sr := range r.ns {
+		if (sr.ctls[0] != lead) == viaFollower {
+			ids = append(ids, sr.id)
+		}
+	}
+	if len(ids) == 0 {
+		for _, sr := range r.ns {
+			ids = append(ids, sr.id)
+		}
+	}
+	id := ids[r.rng.Below(uint64(len(ids)))]
+	r.s.CrashFor(id, 100_000+core.Tick(r.rng.Below(uint64(chunkstore.NodeDownAfter-2*Interval))))
+	return r.settle()
+}
+
+// settle waits for the run to settle and checks the replicas three heartbeats on and again past
+// node_down_after.
+func (r *nodesRun) settle() error {
+	from := r.s.Time()
+	r.step()
+	if !r.until(settleWithin, r.settled) {
+		r.settleErr = fmt.Errorf("at %d, %s", r.s.Time(), r.unsettled())
+		return r.inv.Check()
+	}
+	r.t.Logf("settling from %d, settled at %d", from, r.s.Time())
+	c := r.vs[r.leader()].h.Control()
+	r.epoch, r.sessions = c.Table().Epoch, c.SessionTable().Version
+	r.upAtSettle = r.upAtSettle[:0]
+	for _, e := range c.Disks() {
+		if e.Up {
+			r.upAtSettle = append(r.upAtSettle, e.Log)
+		}
+	}
+	r.until(3*Interval, func() bool { return false })
+	r.checkReplicas()
+	r.until(chunkstore.NodeDownAfter+2*Interval, func() bool { return false })
+	r.checkReplicas()
+	return r.inv.Check()
+}
+
+// settled reports whether a leader leads and every storage node talks to it, each device's
+// replica running.
+func (r *nodesRun) settled() bool { return r.unsettled() == "" }
+
+func (r *nodesRun) unsettled() string {
+	l := r.leader()
+	if l < 0 {
+		return "no voter leads"
+	}
+	for _, sr := range r.ns {
+		if !r.s.Node(sr.id).Up() {
+			return fmt.Sprintf("node %d is down", sr.id)
+		}
+		if sr.nl.N == nil || sr.nl.N.Ctl() != (core.NodeID{Node: uint32(l) + firstVoter}) {
+			return fmt.Sprintf("node %d talks to %+v, not voter %d", sr.id, sr.nl.N.Ctl(), l)
+		}
+		for _, dm := range sr.dms {
+			dl := &dm.dl
+			if dl.D == nil || dl.D.Replica() == nil {
+				return fmt.Sprintf("device %#x runs no replica", dl.Cfg.Device)
+			}
+		}
+	}
+	return ""
+}
+
+// checkReplicas records the first running replica on an up node that reports to a voter other
+// than its node's, holds an epoch or session version older than those committed when the run
+// settled, or whose disk, up then, is not up at the leader.
+func (r *nodesRun) checkReplicas() {
+	l := r.leader()
+	if l < 0 {
+		if r.settleErr == nil {
+			r.settleErr = fmt.Errorf("at %d no voter leads", r.s.Time())
+		}
+		return
+	}
+	disks := r.vs[l].h.Control().Disks()
+	now := r.s.Time()
+	for _, sr := range r.ns {
+		if !r.s.Node(sr.id).Up() {
+			continue
+		}
+		for _, dm := range sr.dms {
+			dl := &dm.dl
+			d := dl.D
+			if d == nil || d.Replica() == nil {
+				continue
+			}
+			if d.auth != sr.nl.N.Ctl() && r.authErr == nil {
+				r.authErr = fmt.Errorf("at %d device %#x reports to %+v, its node to %+v", now, dl.Cfg.Device, d.auth, sr.nl.N.Ctl())
+			}
+			e, v := d.Replica().Table().Epoch, d.Store().Sessions().Version
+			if (e < r.epoch || v < r.sessions) && r.currentErr == nil {
+				r.currentErr = fmt.Errorf("at %d device %#x holds epoch %d and session version %d, below the %d and %d committed", now, dl.Cfg.Device, e, v, r.epoch, r.sessions)
+			}
+			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
+			if slices.Contains(r.upAtSettle, d.log) && (i < 0 || !disks[i].Up) && r.upErr == nil {
+				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, up when the run settled, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
+			}
+		}
+	}
+}
+
+// runNodes runs the nodes run at seed with plants p.
+func runNodes(t *testing.T, seed uint64, p loopPlants) error {
+	r := newNodesRun(t, seed, p)
+	err := r.run()
+	t.Logf("seed %d: %d steps, %d s simulated", seed, r.s.Steps(), r.s.Time()/1_000_000)
+	return err
+}
+
+func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
+	seeds.Run(t, 0, 4, func(seed uint64) {
+		if err := runNodes(t, seed, loopPlants{}); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
+func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
+	for _, p := range []struct {
+		name  string
+		seed  uint64
+		plant loopPlants
+		inv   string
+	}{
+		{"a table handed before the start dropped", 0, loopPlants{dropPreStartTable: true}, invStart},
+		{"the first voter kept past a move", 0, loopPlants{keepFirstVoter: true}, invAuthority},
+	} {
+		if err := runNodes(t, p.seed, p.plant); err == nil || !strings.Contains(err.Error(), p.inv) {
+			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		}
+	}
+}
