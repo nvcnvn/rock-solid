@@ -346,7 +346,8 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 // next, committing its writes over the purged range. 5039, its Txns sent while lapsed: a flush
 // failed, the last close deregistered the daemon, and the fsync of its next open claimed the
 // writes no drain had cut. 4024, the same: a read sent before the lease ran out answered after
-// the owner, the session fenced, freed the unlinked file, finding the purge's zeros.
+// the owner, the session fenced, freed the unlinked file, finding the purge's zeros. 93: failing a Txn
+// held while lapsed at the take built another, which joined the list being failed, for good.
 func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
@@ -355,6 +356,7 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 		{plants{}, 1800},
 		{plants{txnLapsed: true}, 5039},
 		{plants{txnLapsed: true}, 4024},
+		{plants{}, 93},
 	} {
 		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)

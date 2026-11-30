@@ -220,8 +220,9 @@ func (g *Mount) Fenced() uint64 {
 }
 
 // take starts the machine on the first session and a chunk client for each new one: a fence
-// starts a new session, whose incarnation is 1. The old session's chunk writes and Txns held while
-// its lease lapsed fail with EIO first, so none is sent under the new one; its chunk I/O in flight
+// starts a new session, whose incarnation is 1. The old session's chunk writes held while its lease
+// lapsed fail with EIO first, and its held Txns once the machine took the new session, so none is
+// sent under the new one and a reservation one ends asks again under it; its chunk I/O in flight
 // fails with EIO too, and the new client numbers its requests above the old one's, whose late
 // answers arrive on the same connections. The first numbers them from the start's inc, below the
 // bit reads set, as the meta client does: a restarted daemon's node keeps its address, so a
@@ -232,11 +233,6 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.failed(ctx, &g.writes[i].c)
 	}
 	g.writes = g.writes[:0]
-	for i := 0; i < len(g.held); i++ {
-		tok := g.held[i].Token
-		g.feed(ctx, func(o *Output) { g.m.TxnDone(ctx, tok, nil, meta.ErrFenced, o) })
-	}
-	g.held = g.held[:0]
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if g.m == nil {
 		cfg := g.cfg
@@ -244,6 +240,12 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m = New(cfg)
 	}
 	g.m.SetSession(session)
+	n := len(g.held)
+	for i := range n {
+		tok := g.held[i].Token
+		g.feed(ctx, func(o *Output) { g.m.TxnDone(ctx, tok, nil, meta.ErrFenced, o) })
+	}
+	g.held = append(g.held[:0], g.held[n:]...)
 	old := g.cl
 	base := core.RequestID(g.inc<<32) &^ (1 << 63)
 	if old != nil && !g.plant.noIDBase {
