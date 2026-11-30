@@ -510,6 +510,25 @@ and slow a real multi-node cluster under a file workload; POSIX and file suites 
 and multi-client `fsx`), Kubernetes' `csi-sanity` and a subset of Samba's smbtorture catch gaps
 against the standards; real power cuts on real drives test firmware that lies about flushes.
 
+**Kernels.** The simulator's FUSE clients play the kernel's side of a mount, written from one
+kernel's source, and a misreading of that source would pass every simulated test. So a harness
+boots each supported kernel in a virtual machine (the oldest supported, each longterm kernel after
+it, the newest stable, and those of the node images the Helm chart supports, since a distribution's
+kernel carries backports its version number hides), runs scripted workloads against the real
+daemon, and records every system call and every `/dev/fuse` message. The recordings are committed,
+and every commit replays them through the simulated kernel and compares what the daemon was asked
+and what each call returned; a mismatch is a wrong model of that kernel. The VMs record again
+nightly, so a kernel that changes behaviour shows as a changed recording, while the check on every
+commit stays seeded and seconds long.
+
+**In the field.** The safety properties the models prove are checked on a running cluster too:
+`rock-solid audit` reads every node's own report and names any fact the protocol forbids, such as
+two primaries of one PG both holding a read lease, and each check is tested to stay quiet on passing
+simulator runs and to fire on runs of the plants that break its property. Every node keeps its
+recent trace records in a flight recorder, and a support bundle's records rerun the incident's
+crashes, cuts and stalls as faults under the simulator's checks, where a seed that fails becomes a
+regression test like any other ([Operating the cluster](../docs/design.md#operating-the-cluster)).
+
 **Numbers.** A number the design relies on, such as the cost of a checksum per block, becomes a
 benchmark with the spike's figure as its bar, run nightly, and a large regression is a bug. Hot-path
 benchmarks must report zero allocations per operation ([post 11](11-runtime-in-go.md)).
@@ -542,7 +561,7 @@ configurations and, for a change to a protocol's code, its conformance traces.
 - **We own a simulator.** Choosing it over Antithesis means building and maintaining the scheduler,
   disk, network, clients, invariant checker, crash oracle and history recorder.
 - **A simulator only knows what we tell it.** A lying drive or a kernel quirk is invisible to it,
-  which is why real-hardware tests and power cuts exist.
+  which is why kernel recordings, real-hardware tests and power cuts exist.
 - **Models cost machine time and care.** A model's full search can take hours, so heavy runs happen
   at milestones, not per commit; conformance traces are expensive enough to run in the gate rather
   than on every save. A spec states the protocol, not every line, so its details need patching as
