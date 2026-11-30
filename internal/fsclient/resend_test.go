@@ -129,7 +129,13 @@ func TestAResentUnlinkWhoseNameIsNowADirectoryAnswersItsRecord(t *testing.T) {
 	h.drainHeld()
 	h.held = false
 	h.restart()
-	h.mkdir(meta.RootInode, "f")
+	other := meta.FS{Volume: vol}
+	if err := other.Mkdir(meta.RootInode, meta.RootInode, []byte("f"), meta.RootInode+100, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.apply(&other.Txn); r.FailedCheck != -1 {
+		t.Fatal(r)
+	}
 	h.ok(h.resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: unlinked, NodeID: meta.RootInode, Name: []byte("f")}))
 }
 

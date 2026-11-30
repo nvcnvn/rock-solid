@@ -109,7 +109,7 @@ func (s *State) Apply(t *Txn, r *Result) error {
 			return decodeRecord(v, r)
 		}
 	}
-	r.FailedCheck, r.Actual, r.Updated = -1, nil, r.Updated[:0]
+	r.FailedCheck, r.Actual, r.Updated, r.Replayed = -1, nil, r.Updated[:0], false
 	final := true
 	for i := range t.Ops {
 		if op := &t.Ops[i]; (op.Kind == OpCheck || op.Kind == OpCheckEmpty) && !s.check(op, r) {

@@ -412,6 +412,9 @@ func TestReplayRecords(t *testing.T) {
 	if first.FailedCheck != -1 || again.FailedCheck != -1 || !slices.Equal(again.Updated, []uint64{1}) || field(s, "a", 0) != 1 {
 		t.Fatalf("a resent mkdir returned FailedCheck %d, Updated %v, nlink %d; want its first success and no change", again.FailedCheck, again.Updated, field(s, "a", 0))
 	}
+	if first.Replayed || !again.Replayed {
+		t.Fatalf("Replayed %v on the first send, %v on the resend; want false, true", first.Replayed, again.Replayed)
+	}
 	exists := mkdir
 	exists.Replay = replayKey(1, 43)
 	if r := run(t, s, exists); r.FailedCheck != 0 {

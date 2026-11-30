@@ -15,7 +15,7 @@ import (
 // inline when all of it fits in core.MaxInlineMsg bytes, or else the body's length inline and the
 // body in a pool buffer. A Txn's body is its entry encoding. An Answer's is its error's code, a
 // NotLeader's group, leader, node and term, FailedCheck+1 as a uvarint, Actual as a presence byte
-// and its bytes, and Updated as a count and 8 bytes each. A Read's is its start's bytes, its end as
+// (2 for none and Replayed, which carries none) and its bytes, and Updated as a count and 8 bytes each. A Read's is its start's bytes, its end as
 // a presence byte and its bytes, its limit as a uvarint and, for an open or release, Reg, Session
 // and Mount; a ReadAnswer's is its error's code and
 // a NotLeader's fields as an Answer's, then, with no error, More as a byte and its KVs as a count
@@ -160,10 +160,13 @@ func EncodeAnswer(pool core.BufPool, group uint64, a *Answer, msg *core.Msg) err
 		dst = le.AppendUint64(le.AppendUint32(dst, nl.Node), nl.Term)
 	}
 	dst = binary.AppendUvarint(dst, uint64(r.FailedCheck+1))
-	if r.Actual == nil {
-		dst = append(dst, 0)
-	} else {
+	switch {
+	case r.Actual != nil:
 		dst = appendBytes(append(dst, 1), r.Actual)
+	case r.Replayed:
+		dst = append(dst, 2)
+	default:
+		dst = append(dst, 0)
 	}
 	dst = binary.AppendUvarint(dst, uint64(len(r.Updated)))
 	for _, u := range r.Updated {
@@ -203,11 +206,11 @@ func DecodeAnswer(pool core.BufPool, msg *core.Msg, a *Answer) error {
 		actual = d.bytes()
 	}
 	count := d.uvarint()
-	if d.bad || f > MaxCtlTxnBytes || present > 1 || len(actual) > MaxValue || count*8 != uint64(len(d.b)) {
+	if d.bad || f > MaxCtlTxnBytes || present > 2 || len(actual) > MaxValue || count*8 != uint64(len(d.b)) {
 		return ErrMalformed
 	}
 	r := &a.Result
-	r.FailedCheck, r.Actual, r.Updated = int(f)-1, nil, nil
+	r.FailedCheck, r.Actual, r.Updated, r.Replayed = int(f)-1, nil, nil, present == 2
 	if present == 1 {
 		r.Actual = bytes.Clone(actual)
 		if r.Actual == nil {

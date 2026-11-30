@@ -15,19 +15,29 @@ const (
 	maxDepth    = 4096
 )
 
-// lost answers a request whose entry is gone ENOENT, unless the kernel resent it after a restart:
-// its first send may have removed the entry, so it sends a Txn under its replay key, which its
-// record answers if that send applied.
-func (m *Machine) lost(o *op, out *Output) {
-	if o.req.Unique&fuseproto.UniqueResend == 0 {
-		m.fail(o, ENOENT, out)
-		return
+// unsure reports a request the kernel resent after a restart, failing before the store answered
+// a Txn of it, whose first send may have made the change that fails it: the record of that send
+// decides. A LINK answers the attributes it read, so it needs them.
+func (m *Machine) unsure(o *op) bool {
+	if o.req.Unique&fuseproto.UniqueResend == 0 || o.settled || o.local != 0 {
+		return false
 	}
+	switch o.req.Opcode {
+	case fuseproto.OpUnlink, fuseproto.OpRmdir, fuseproto.OpRename, fuseproto.OpSetxattr, fuseproto.OpRemovexattr:
+		return true
+	case fuseproto.OpLink:
+		return o.attr.Nlink > 0
+	}
+	return false
+}
+
+// probe sends a Txn under o's replay key that fails unless the record answers, and then errno.
+func (m *Machine) probe(o *op, errno fuseproto.Errno, out *Output) {
 	dir := o.req.NodeID
 	if o.req.Opcode == fuseproto.OpRename {
 		dir = o.req.NewDir
 	}
-	o.resent, o.step, o.child, o.over = true, 3, 0, 0
+	o.local, o.step, o.child, o.over = errno, 3, 0, 0
 	m.build(o, o.fs.Resent(dir, o.req.NodeID, o.req.Name), out)
 }
 
@@ -95,6 +105,10 @@ func (m *Machine) rename(o *op, out *Output) {
 		}
 		m.build(o, err, out)
 	case -1:
+		if o.replayed {
+			m.empty(o, out)
+			return
+		}
 		if n := m.nodes[o.over]; o.over != o.child && n != nil && n.attr.Nlink > 0 {
 			n.attr.Nlink--
 			m.change(n)

@@ -136,6 +136,8 @@ type Result struct {
 	FailedCheck int
 	// Actual is that check's key's value; nil if absent, a CheckEmpty, or a replayed result.
 	Actual []byte
+	// Replayed is a result its replay record answered: the Txn's own ops did not run.
+	Replayed bool
 	// Updated is each Update's new field value, in op order.
 	Updated []uint64
 	buf     []byte
@@ -363,7 +365,7 @@ func decodeRecord(b []byte, r *Result) error {
 	if n <= 0 || n != uvarintLen(f) || f > MaxCtlTxnBytes || (len(b)-n)%8 != 0 || f != 0 && len(b) != n {
 		return ErrMalformed
 	}
-	r.FailedCheck, r.Actual, r.Updated = int(f)-1, nil, r.Updated[:0]
+	r.FailedCheck, r.Actual, r.Updated, r.Replayed = int(f)-1, nil, r.Updated[:0], true
 	for b = b[n:]; len(b) > 0; b = b[8:] {
 		r.Updated = append(r.Updated, binary.BigEndian.Uint64(b))
 	}

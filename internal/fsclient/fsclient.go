@@ -303,11 +303,14 @@ type op struct {
 	// xval is a SETXATTR's value.
 	xval []byte
 	// anc is a rename's ancestors of its new parent, climb the next to read, and waitP whether
-	// its read is out; resent a resent request whose entry was gone.
-	anc    []meta.Ancestor
-	climb  uint64
-	waitP  bool
-	resent bool
+	// its read is out.
+	anc   []meta.Ancestor
+	climb uint64
+	waitP bool
+	// local is the errno a resent request decided before its probe, settled one the store
+	// answered a Txn of, and replayed one its replay record answered.
+	local             fuseproto.Errno
+	settled, replayed bool
 }
 
 // New is a mount's machine.
@@ -392,6 +395,9 @@ func (m *Machine) done(o *op) {
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	if m.fenced(&o.req) {
 		errno = EIO
+	} else if m.unsure(o) {
+		m.probe(o, errno, out)
+		return
 	}
 	out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	m.end(o, out)
@@ -656,8 +662,9 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		m.fail(o, EIO, out)
 		return
 	}
-	if f := r.FailedCheck; f >= 0 && o.resent {
-		m.fail(o, ENOENT, out)
+	o.settled, o.replayed = true, r.Replayed
+	if f := r.FailedCheck; f >= 0 && o.local != 0 {
+		m.fail(o, o.local, out)
 		return
 	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]

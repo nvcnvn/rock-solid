@@ -219,10 +219,10 @@ func (m *Machine) recreate(o *op, out *Output) {
 	m.run(o, out)
 }
 
-// child decodes the entry read into slot 0; false when absent, with the request lost.
+// child decodes the entry read into slot 0; false when absent, with the request failed ENOENT.
 func (m *Machine) child(o *op, out *Output) bool {
 	if !o.got[0].ok {
-		m.lost(o, out)
+		m.fail(o, ENOENT, out)
 		return false
 	}
 	c, mode, err := meta.DecodeEntry(o.got[0].v)
@@ -271,7 +271,7 @@ func (m *Machine) unlink(o *op, out *Output) {
 		o.step = 3
 		m.build(o, o.fs.Unlink(dir, o.req.Name, o.child, &o.attr, o.now), out)
 	case -1:
-		if n := m.nodes[o.child]; n != nil && n.attr.Nlink > 0 {
+		if n := m.nodes[o.child]; !o.replayed && n != nil && n.attr.Nlink > 0 {
 			n.attr.Nlink--
 			m.change(n)
 		}

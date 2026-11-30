@@ -74,6 +74,8 @@ func TestTxnsAndAnswersCrossTheWireWhole(t *testing.T) {
 		{Token: 7, Result: Result{FailedCheck: -1}, Err: ErrReplayTagged},
 		{Token: 8, Result: Result{FailedCheck: -1}, Err: raft.ErrProposalDropped},
 		{Token: 9, Result: Result{FailedCheck: -1}, Err: ErrOverloaded},
+		{Token: 10, Result: Result{FailedCheck: -1, Updated: []uint64{3}, Replayed: true}},
+		{Token: 11, Result: Result{FailedCheck: 2, Replayed: true}},
 	} {
 		var m core.Msg
 		if err := EncodeAnswer(pool, 5, &a, &m); err != nil {
@@ -81,7 +83,8 @@ func TestTxnsAndAnswersCrossTheWireWhole(t *testing.T) {
 		}
 		var got Answer
 		if err := DecodeAnswer(pool, &m, &got); err != nil || got.Token != a.Token || got.Err != a.Err || got.Result.FailedCheck != a.Result.FailedCheck ||
-			!bytes.Equal(got.Result.Actual, a.Result.Actual) || (got.Result.Actual == nil) != (a.Result.Actual == nil) || len(got.Result.Updated) != len(a.Result.Updated) {
+			!bytes.Equal(got.Result.Actual, a.Result.Actual) || (got.Result.Actual == nil) != (a.Result.Actual == nil) || len(got.Result.Updated) != len(a.Result.Updated) ||
+			got.Result.Replayed != a.Result.Replayed {
 			t.Fatalf("sent %+v, got %+v, %v", a, got, err)
 		}
 		if m.Buf != core.NoBuf {
