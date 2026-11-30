@@ -124,7 +124,8 @@ Ceph's three levels were rejected: `HEALTH_WARN` covers both a rebuilding PG and
 | --- | --- | --- |
 | A PG below `min_live` or stopped | Unavailable | It refuses reads and writes ([Writes and `min_live`](pools.md#pools-and-redundancy)) |
 | Unfound chunks, `Blocked` | Unavailable | Only a candidate's return or a [give-up](epochs.md#epoch-changes-and-failure-detection) frees them |
-| A group without a majority, or the control-plane group without a leader past a failover | Unavailable | No update or lease read commits ([MetaStore](metastore-sharding.md#metastore-sharding-and-hosts)) |
+| A group without a majority | Unavailable | No update or lease read commits ([MetaStore](metastore-sharding.md#metastore-sharding-and-hosts)) |
+| The control-plane group without a leader past a failover | Unavailable | No session renews, so every mount's writes pause ([Health states](#health-states)) |
 | The auditor's violation | Safety check failed | [The auditor](operator-tools.md#the-auditor) |
 | Too few nodes read to tell a current cluster map | Not enough read | [Health states](#health-states) |
 | `Full` | Unavailable | Writes that add data are refused ([Conditions](capacity.md#volume-size-and-capacity)) |

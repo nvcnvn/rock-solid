@@ -826,9 +826,15 @@ func (v *view) items(st *Status) {
 		switch {
 		case g.Health == Healthy:
 			continue
+		case g.Control && g.Leader == 0 && g.Health > Degraded:
+			id = "no_leader"
 		case g.Health > Degraded:
 			id = "group_no_majority"
 		case g.Control && g.Leader == 0 && g.Up == 0:
+			if v.src.From != "none" {
+				// The item below names it, with the table the map comes from instead.
+				continue
+			}
 			id = "no_control_plane_read"
 		case g.Control && g.Leader == 0:
 			id = "electing"

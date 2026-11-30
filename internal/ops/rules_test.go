@@ -61,6 +61,7 @@ var scenarios = map[string]func(c *cluster){
 	"lossy_link":            func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
 	"no_control_plane_read": func(c *cluster) { c.unread = append(c.unread, 10) },
 	"electing":              func(c *cluster) { c.node(10).Replicas[0].Lease = false },
+	"no_leader":             func(c *cluster) { c.node(10).Replicas[0].Lease = false; c.noLead = Failover + time.Second },
 	"safety_check_failed":   func(c *cluster) { c.violate = []Violation{{"OneWriter", "two writers of volume 3"}} },
 	"not_enough_read":       func(c *cluster) { c.unread = append(c.unread, 10, 2, 3) },
 	"node_unreached":        func(c *cluster) { c.unread = append(c.unread, 2) },
@@ -88,7 +89,7 @@ var quiet = map[string]struct {
 	}, []string{"lossy_link"}, true},
 	"a stopped node": {func(c *cluster) { c.down(2, 0) }, []string{"lossy_link", "failing_needed"}, false},
 	"the detector marking a voter's disk down": {func(c *cluster) { c.down(3, 0); c.node(10).Leader.Disks[2].Stalled = true }, []string{"failing_needed"}, false},
-	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority"}, false},
+	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority", "no_leader"}, false},
 }
 
 // loopsSaw has two loops of node f each report links, as f's answer adds them up.
@@ -346,6 +347,14 @@ func TestChartAlertsOnExporterSeries(t *testing.T) {
 }
 
 // With no node answering, status says so rather than reading 0 of 0 nodes on no releases.
+func TestNoControlPlaneReadListedOnce(t *testing.T) {
+	c := newCluster(1)
+	scenarios["no_control_plane_read"](c)
+	if n := len(slices.DeleteFunc(c.status().Now, func(it Item) bool { return it.Rule != "no_control_plane_read" })); n != 1 {
+		t.Fatalf("no_control_plane_read listed %d times", n)
+	}
+}
+
 func TestStatusWithNothingRead(t *testing.T) {
 	c := newCluster(1)
 	c.unread = []uint32{1, 2, 3, 10}

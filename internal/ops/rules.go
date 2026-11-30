@@ -26,7 +26,8 @@ type Rule struct {
 var Rules = []Rule{
 	{"pg_unavailable", Unavailable, "each PG's members up in the cluster map against min_live; the leader's Blocked PGs no active primary serves", "#pools-and-redundancy", "bring a member's node back"},
 	{"unfound", Unavailable, "the unfound chunks a PG's primary or the leader's Blocked condition reports", "#epoch-changes-and-failure-detection", "bring a candidate member back, or give the chunks up"},
-	{"group_no_majority", Unavailable, "each group's voters up and halted; the control-plane leader and its lease", "#metadata-layer-metastore", "bring a voter's node back"},
+	{"group_no_majority", Unavailable, "each group's voters up and halted", "#metadata-layer-metastore", "bring a voter's node back"},
+	{"no_leader", Unavailable, "the control-plane voters that answered, none a leader under its lease, for longer than a failover", "#health-states", "bring a voter's node back, or check the voters' clocks and network if a majority is up"},
 	{"pool_full", Unavailable, "the pool's Full condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"one_clean_copy", AtRisk, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "bring the down members back before anything else fails"},
 	{"failing_needed", AtRisk, "the failing predicate over the disks of degraded PGs' up members and degraded groups' voters", "#alerts-and-capacity", "bring the down members back, then drain the failing disk"},
