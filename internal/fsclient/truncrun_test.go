@@ -305,7 +305,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 		}
 		truncates, words = truncates+r.tg.truncates, words+r.tg.words
 	})
-	if seeds.Default() && (truncates < 10 || words < 10000) {
+	if seeds.Default() && (truncates < 2250 || words < 3300000) {
 		t.Fatalf("%d truncates seen, %d words read", truncates, words)
 	}
 }
