@@ -115,8 +115,10 @@ CONSTANTS
     RemovedStaysVoter,  \* a replica never applies its own removal to its configuration: it
                         \* stays a voter of the joint one, campaigning and leading, until its
                         \* node deletes it (FALSE: it applies it and campaigns no more)
-    ReportsLeave        \* a voter of the plan reports once it applied the leave (FALSE: also
+    ReportsLeave,       \* a voter of the plan reports once it applied the leave (FALSE: also
                         \* once it applied the joint configuration, whose incoming half is the plan)
+    PlanVersions        \* a leader acts on its plan only while its configuration names no replica
+                        \* a newer plan added (FALSE: on any plan made so far)
 
 ASSUME BaseVoters \subseteq Replicas /\ Plan \subseteq Replicas /\ Plan2 \subseteq Replicas
        /\ Stopped \subseteq Replicas
@@ -241,6 +243,16 @@ Dropped == CHOOSE x \in BaseVoters \ Plan : TRUE
 CurPlan ==
     IF Plan2 # {} /\ \E k \in 1 .. Len(chosen) : chosen[k].e.cfg = Conf(Plan, {}, {})
     THEN Plan2 ELSE Plan
+
+\* A node hands its replica each plan as the Control-plane group makes it, but a leader may
+\* still hold an older plan than one an earlier leader acted on: its node missed the newer
+\* one, as it does while it has no address for one of its voters. A replica ID is handed out
+\* once, by the first plan naming it, so the IDs a plan knows are the ones it and the plans
+\* before it handed out, up to its last ID. With PlanVersions a leader acts on a plan only
+\* while every member of its configuration is one the plan knows: one a newer plan added
+\* shows the plan stale.
+Known(P) == BaseVoters \cup Plan \cup (IF P = Plan2 THEN Plan2 ELSE {})
+ActsOn(c) == {P \in {Plan, CurPlan} : PlanVersions => Members(c) \subseteq Known(P)}
 
 \* l leads term t: Kept term 1, which knows every log matches its own and last advanced its
 \* commit from 2, or Dropped term 2, which appended its empty entry and knows nothing yet.
@@ -515,7 +527,7 @@ Propose(i, c, promoted) ==
 \* holds nothing, so with a voter down every commit would wait for it to catch up.
 AddLearner(i, p) ==
     LET c == LastConf(i) IN
-    /\ CanChange(i) /\ c.out = {} /\ p \in CurPlan \ Members(c)
+    /\ CanChange(i) /\ c.out = {} /\ \E P \in ActsOn(c) : p \in P \ Members(c)
     /\ IF LearnerFirst THEN Propose(i, Conf(c.in, {}, c.lrn \cup {p}), {})
        ELSE Propose(i, Conf(c.in \cup {p}, {}, c.lrn), {p})
 
@@ -525,7 +537,8 @@ AddLearner(i, p) ==
 Swap(i, l, d) ==
     LET c == LastConf(i) IN
     /\ CanChange(i) /\ c.out = {}
-    /\ l \in c.lrn \cap CurPlan /\ d \in c.in \ CurPlan /\ d # i
+    /\ \E P \in ActsOn(c) : l \in c.lrn \cap P /\ d \in c.in \ P
+    /\ d # i
     /\ CatchUpFirst => match[i][l] >= hbCommit[i]
     /\ Propose(i, Conf((c.in \ {d}) \cup {l}, c.in, c.lrn \ {l}), {l})
 
@@ -736,6 +749,14 @@ ReportsHold == \A r \in reported : Left(ConfAt(log[r], commit[r]))
 \* A replica deletes its state only once a committed configuration lacks it.
 ChosenConf == ConfOf([k \in 1 .. Len(chosen) |-> chosen[k].e])
 DeletesOnlyRemoved == \A r \in Replicas : gone[r] => r \notin Members(ChosenConf)
+
+\* A replica the group removed never joins it again: it may have learned its removal, and
+\* then proposes, votes and hands off nothing.
+ChosenConfAt(n) == ConfAt([k \in 1 .. Len(chosen) |-> chosen[k].e], n)
+NoneReAdded ==
+    \A r \in Replicas, i, j, k \in 0 .. Len(chosen) :
+        i < j /\ j < k /\ r \in Members(ChosenConfAt(i)) /\ r \notin Members(ChosenConfAt(j))
+            => r \notin Members(ChosenConfAt(k))
 
 \* A replica learns its removal only once a committed configuration lacks it.
 LearnsOnlyRemoved == \A r \in Replicas : out[r] => r \notin Members(ChosenConf)
