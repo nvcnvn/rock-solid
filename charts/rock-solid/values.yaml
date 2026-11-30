@@ -1,0 +1,21 @@
+image:
+  repository: ghcr.io/nvcnvn/rock-solid
+  tag: ""
+  pullPolicy: IfNotPresent
+
+exporter:
+  # nodes are the admin addresses the exporter starts reading from, comma-separated; it finds
+  # the rest from their answers.
+  nodes: ""
+  adminPort: 9400
+  port: 9410
+  interval: 15s
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+monitoring:
+  # enabled installs a ServiceMonitor and the PrometheusRule; it needs the Prometheus Operator's CRDs.
+  enabled: true
+  # absentFor is how long the exporter's series may be missing before the absence alert fires.
+  absentFor: 5m

@@ -1,0 +1,52 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-exporter
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: {{ .Release.Name }}}
+  endpoints:
+    - {port: metrics, interval: {{ .Values.exporter.interval }}}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  groups:
+    - name: rock-solid
+      rules:
+        # The state is rock-solid status's: 1 degraded, 2 at risk, 3 unavailable, 4 safety check failed, 5 not enough read.
+        - alert: RockSolidDegraded
+          expr: rock_solid_state == 1
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "rock-solid is degraded: run rock-solid status"}
+        - alert: RockSolidAtRisk
+          expr: rock_solid_state == 2
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid is at risk: one more failure can lose acknowledged writes; run rock-solid status"}
+        - alert: RockSolidUnavailable
+          expr: rock_solid_state == 3
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid is unavailable: some data cannot be read or written; run rock-solid status"}
+        - alert: RockSolidSafetyCheckFailed
+          expr: rock_solid_state == 4
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid's auditor found a fact the protocol forbids: collect a support bundle before changing anything"}
+        - alert: RockSolidNotEnoughRead
+          expr: rock_solid_state == 5
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid's exporter reads too few nodes to tell a current cluster map from a stale one"}
+        - alert: RockSolidRule
+          expr: rock_solid_rule == 1
+          labels: {severity: info}
+          annotations: {summary: "rock-solid rule {{`{{ $labels.id }}`}} fires, raising {{`{{ $labels.raises }}`}}: rock-solid explain names its facts"}
+        - alert: RockSolidExporterAbsent
+          expr: absent(rock_solid_state)
+          for: {{ .Values.monitoring.absentFor }}
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid's exporter publishes nothing: it is down or cannot read the cluster"}
+{{- end }}

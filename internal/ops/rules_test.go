@@ -236,3 +236,30 @@ func TestCapacityFiguresArePoolFigures(t *testing.T) {
 		t.Fatalf("capacity %+v, the pool's figures give %+v", st.Capacity, want)
 	}
 }
+
+// The chart's alerts read only the series the exporter publishes, and each state's alert is named for that state.
+func TestChartAlertsOnExporterSeries(t *testing.T) {
+	b, err := os.ReadFile("../../charts/rock-solid/templates/alerts.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alert, series := regexp.MustCompile(`- alert: RockSolid(\w+)\n\s+expr: (.*)`), regexp.MustCompile(`rock_solid_\w+`)
+	states := map[State]bool{}
+	for _, m := range alert.FindAllStringSubmatch(string(b), -1) {
+		for _, s := range series.FindAllString(m[2], -1) {
+			if s != "rock_solid_state" && s != "rock_solid_rule" {
+				t.Errorf("alert %s reads %s, which the exporter does not publish", m[1], s)
+			}
+		}
+		if n, ok := strings.CutPrefix(m[2], "rock_solid_state == "); ok {
+			s, _ := strconv.Atoi(n)
+			states[State(s)] = true
+			if !strings.EqualFold(m[1], strings.ReplaceAll(StateName(State(s)), " ", "")) {
+				t.Errorf("alert %s fires on state %d, %s", m[1], s, StateName(State(s)))
+			}
+		}
+	}
+	if len(states) != int(NotEnoughRead) || !strings.Contains(string(b), "absent(rock_solid_state)") {
+		t.Errorf("the chart alerts on states %v, and on the series' absence: %v", states, strings.Contains(string(b), "absent(rock_solid_state)"))
+	}
+}

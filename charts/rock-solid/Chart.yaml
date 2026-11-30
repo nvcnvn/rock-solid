@@ -1,0 +1,6 @@
+apiVersion: v2
+name: rock-solid
+description: rock-solid's exporter and its alerts; the storage DaemonSets and CSI driver join it as their items land.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
