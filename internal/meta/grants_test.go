@@ -260,7 +260,7 @@ func TestNoRoomGrantsOnlyWhatIsBuffered(t *testing.T) {
 		if _, cond, ok := r.ctl.Capacity(1); !ok || !cond.Full {
 			t.Fatalf("%s: pool not Full", c.name)
 		}
-		if gap, want := r.ctl.poolGrant(1).gap, gb(40)-c.live-8*mib(16); gap != want {
+		if gap, want := r.ctl.poolGrant(1).gap, gb(40)-c.live-core.BlocksPerChunk-8*mib(16); gap != want {
 			t.Fatalf("%s: g_d %d blocks, want %d", c.name, gap, want)
 		}
 	}

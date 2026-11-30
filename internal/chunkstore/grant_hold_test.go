@@ -52,7 +52,7 @@ func TestACopyWaitsForGrantsAsOfItsInterval(t *testing.T) {
 // (1 + k) × the grant it holds, one after another, and returns how many landed, each within 2 s,
 // before the first that did not, and how many the grant covers.
 func raiseBeforeRefill(t *testing.T, seed uint64, during bool, plant func(*authority, *rcluster)) (uint64, uint64) {
-	x := newGrantRoom(t, seed, 600, plant)
+	x := newGrantRoom(t, seed, 600, 71, plant)
 	full := x.g
 	small := x.renew(full/4) / grantSpan * grantSpan
 	x.g = small

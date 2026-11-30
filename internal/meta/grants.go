@@ -59,9 +59,8 @@ type poolGrants struct {
 	writeLimit uint8
 	ready      bool
 	// copying is whether, as of the last step, the pool's table moves a PG or a PG may still copy
-	// to an up member; refillFull whether a Stuck PG's member lacking copies is on a disk within a
-	// chunk of write_limit.
-	copying, refillFull bool
+	// to an up member.
+	copying bool
 	// since is when ready last changed, calm when copying last ended, each or the pool's first step
 	// under this leader.
 	since, calm core.Tick
@@ -246,9 +245,8 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 // echoes a grant of this lease, and an echoed grant at its value or what the session holds
 // buffered if more; a new grant is divided by water-filling at the last step's level, never past
 // the room the others leave under the pool's limit, nor past its old value while the pool may
-// copy or until fills cover the end of its copying, none while a Stuck refill's target is at
-// write_limit, and counted at the larger of it and the old count until echoed. Only a renewed
-// session is granted anything.
+// copy or until fills cover the end of its copying, and counted at the larger of it and the old
+// count until echoed. Only a renewed session is granted anything.
 func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *SessionAnswer) {
 	for i := range b.Pools {
 		pb := &b.Pools[i]
@@ -305,9 +303,6 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		// grant grows.
 		g = min(g, prev)
 	}
-	if pg.refillFull {
-		g = 0
-	}
 	e.grant, e.count = g, max(e.count, g)
 	if c.gplant.shrinkAtOnce && g < prev {
 		e.count = max(g, e.buffered)
@@ -332,32 +327,6 @@ func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) bool {
 		}
 		if l := c.watch.Lead(&c.table, core.PGID{Pool: id, Index: uint32(i)}); l == nil || !l.Active || l.Interval != e.Interval || l.Short&up != 0 {
 			return true
-		}
-	}
-	return false
-}
-
-// refillFull reports whether a Stuck PG of pool id has a member its primary reports lacking copies
-// on a disk of known size whose live blocks and one chunk pass its write_limit level: there the
-// grants' room is what stops the copies, which recovery's check lets on only once grants fall.
-func (c *Control) refillFull(id core.PoolID, pt *chunkstore.PoolTable, pg *poolGrants) bool {
-	for _, i := range pg.cond.Stuck {
-		if int(i) >= len(pt.PGs) {
-			continue
-		}
-		e := &pt.PGs[i]
-		l := c.watch.Lead(&c.table, core.PGID{Pool: id, Index: i})
-		if l == nil || !l.Active || l.Interval != e.Interval {
-			continue
-		}
-		for p, m := range e.Members {
-			if p >= 8 || l.Short&(1<<p) == 0 {
-				continue
-			}
-			k := slices.IndexFunc(pg.figures.Disks, func(d chunkstore.DiskFigures) bool { return d.ID == m.Disk })
-			if k >= 0 && pg.figures.Disks[k].Blocks != 0 && pg.figures.Disks[k].Live+core.BlocksPerChunk > pg.figures.Disks[k].Limit {
-				return true
-			}
 		}
 	}
 	return false
@@ -546,7 +515,10 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		pg.figures = cp.Pool.Capacity(disks, c.counted(cp.ID, 0), now)
 		for _, df := range pg.figures.Disks {
 			if f := c.diskFill(df.ID); slices.ContainsFunc(disks, func(d chunkstore.Disk) bool { return d.ID == df.ID && d.Mark == chunkstore.MarkUp }) {
-				gap = min(gap, df.Blocks-min(max(df.Live, df.Limit)+f.reserve, df.Blocks))
+				// Recovery's room check keeps a chunk for the copy it starts, so within a chunk of
+				// write_limit the grants leave that chunk too, or a refill stops there for as long
+				// as daemons ask.
+				gap = min(gap, df.Blocks-min(max(df.Live+core.BlocksPerChunk, df.Limit)+f.reserve, df.Blocks))
 			}
 		}
 		pg.ready, pg.room, pg.gap, pg.cover = ready && gap != math.MaxUint64, pg.figures.Ungranted, gap, cover
@@ -564,7 +536,6 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			pg.calm = now
 		}
 		pg.copying = copying
-		pg.refillFull = c.refillFull(cp.ID, pt, &pg)
 		lim := c.limit(&pg)
 		pg.level = c.level(cp.ID, lim-min(lim, c.fixed(cp.ID)))
 		next = append(next, pg)

@@ -21,7 +21,7 @@ const invGrantedLands = "no granted flush is refused or held"
 const grantSpan = 20
 
 // grantRoom is P20's cluster on the real control plane: four disks, each filled to a given share of
-// its size with a rep3 pool's four PGs under a 71% write_limit, and a daemon's session holding the grant the leader sized
+// its size with a rep3 pool's four PGs under a write_limit, and a daemon's session holding the grant the leader sized
 // to the disks' room. Each log has 200 segments outside its reserve; the disks report as their
 // size below the reserve the live blocks those segments hold, less six lanes' open segments, since
 // the leader and the replicas count live blocks and a 64-block segment's headers are 6% of it.
@@ -37,9 +37,10 @@ type grantRoom struct {
 }
 
 // newGrantRoom builds the cluster on seed's scheduler, plant changing it before its nodes start,
-// fills its fullest disk to permille thousandths of its size, and takes the grant.
-func newGrantRoom(t *testing.T, seed, permille uint64, plant func(*authority, *rcluster)) *grantRoom {
-	const segs, reserve, lanes, limit = 200, 24, 6, 71
+// fills its fullest disk to permille thousandths of its size under a write_limit of limit
+// percent, and takes the grant.
+func newGrantRoom(t *testing.T, seed, permille uint64, limit uint8, plant func(*authority, *rcluster)) *grantRoom {
+	const segs, reserve, lanes = 200, 24, 6
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +55,7 @@ func newGrantRoom(t *testing.T, seed, permille uint64, plant func(*authority, *r
 	}
 	a.attach(c)
 	x := &grantRoom{a: a, c: c, r: &soleRun{c: c, a: a, isolated: map[uint32]bool{}, acked: map[core.ChunkID]uint64{}}, data: bytes.Repeat([]byte{1}, grantSpan*core.BlockSize), t: t}
-	x.lim = &limitRun{c: c, pct: limit, reserve: a.size.Reserve, blocks: make([]uint64, len(c.reps)), boots: make([]int, len(c.reps)),
+	x.lim = &limitRun{c: c, pct: uint64(limit), reserve: a.size.Reserve, blocks: make([]uint64, len(c.reps)), boots: make([]int, len(c.reps)),
 		seen: map[[3]uint64]bool{}, past: map[[3]uint64]bool{}, over: map[verKey]bool{}, live: make([]uint64, len(c.reps)), mapped: make([][]uint64, len(c.reps))}
 	for n := range c.reps {
 		x.lim.blocks[n] = a.size.Blocks
@@ -158,7 +159,7 @@ var grantPlants = map[string]func(*authority, *rcluster){
 // blocks against, so that k × the grant exceeds the slack a whole chunk's budget per copy leaves. It returns how many flushes landed, each within 2 s,
 // before the first that did not, how many the grant covers, and whether the pool went Stuck.
 func grantRefill(t *testing.T, refill bool, plant func(*authority, *rcluster)) (uint64, uint64, bool) {
-	x := newGrantRoom(t, 1, 600, plant)
+	x := newGrantRoom(t, 1, 600, 71, plant)
 	lost := uint32(4)
 	if refill {
 		x.r.lose(lost)
@@ -190,7 +191,7 @@ func grantRefill(t *testing.T, refill bool, plant func(*authority, *rcluster)) (
 // invariant to plant against, plant changes the cluster and the run checks that invariant alone,
 // returning its first violation.
 func runGrantRoom(t *testing.T, seed uint64, plant func(*authority, *rcluster), only string) error {
-	x := newGrantRoom(t, seed, 685, plant)
+	x := newGrantRoom(t, seed, 685, 71, plant)
 	c := x.c
 	var held error
 	c.inv.Register(invWriteLimit, func() error { return x.lim.err })
@@ -333,11 +334,13 @@ func TestPlantedGrantRoomBugsBreakTheRefillRun(t *testing.T) {
 	}
 }
 
-// P20 with the daemon still asking for its grant once the refill is Stuck, echoing what it holds
-// and keeping that buffered: the leader grants it nothing, still counts its grant until a
-// heartbeat echoes the cut, and the refill completes past write_limit while the daemon asks.
-func TestAStuckRefillCutsTheGrants(t *testing.T) {
-	x := newGrantRoom(t, 1, 600, nil)
+// P20 under a 79% write_limit, whose gap above the limit is small against a chunk, with the daemon
+// still asking for its grant while disk 4's refill runs, echoing what it holds and keeping that
+// buffered: as the refill's target nears write_limit the pool's grants fall, to 0 once it passes
+// it, and the refill completes past write_limit. Were the cap to leave no chunk for the next copy,
+// the copies would stop short of write_limit with the grants still out.
+func TestARefillNearingWriteLimitTakesTheGrantsToZeroAndCompletes(t *testing.T) {
+	x := newGrantRoom(t, 1, 600, 79, nil)
 	lost := uint32(4)
 	x.r.lose(lost)
 	for i := 0; x.r.lost(lost) != nil; i++ {
@@ -347,32 +350,31 @@ func TestAStuckRefillCutsTheGrants(t *testing.T) {
 		x.r.tick(1_000_000)
 		x.renew(x.g)
 	}
-	for at := x.c.s.Time(); !x.stuck; x.renew(x.g) {
-		if x.c.s.Time()-at > StuckAfter+30_000_000 {
-			t.Fatal("the refill never went Stuck")
-		}
-		x.r.tick(1_000_000)
-	}
-	held := x.renew(x.g)
-	if held != 0 {
-		t.Fatalf("granted %d blocks with the refill Stuck", held)
-	}
-	if got := x.a.cp.Granted(testPool); got < x.g {
-		t.Fatalf("counted %d blocks before the daemon echoed the cut of its %d", got, x.g)
-	}
 	recovered := func() bool {
 		tbl, _ := x.a.cp.Table()
 		return !slices.ContainsFunc(tbl.Pools[0].PGs, func(e PGEntry) bool { return !e.Recovered })
 	}
-	for at := x.c.s.Time(); !recovered(); {
-		if x.c.s.Time()-at > 60_000_000 {
-			t.Fatalf("the refill did not complete within 60 s of the echo, %d live blocks at most, the daemon holding %d", x.most(), held)
+	limit := x.a.size.Blocks * uint64(x.a.pool.WriteLimit) / 100
+	held, past := x.g, 0
+	for i := 0; !recovered(); i++ {
+		if i == 300 {
+			t.Fatalf("the refill did not complete in 300 s, %d live blocks at most, the daemon holding %d", x.most(), held)
+		}
+		if x.most() > limit {
+			past++
 		}
 		now, raw := x.a.now()
-		held, _ = x.a.cp.Renew(now, raw, testPool, x.g, held, held, 0)
+		var ok bool
+		if held, ok = x.a.cp.Renew(now, raw, testPool, x.g, held, held, 0); !ok {
+			t.Fatalf("the session heartbeat at %d s went unanswered", x.c.s.Time()/1_000_000)
+		}
+		// The leader's fill of the target trails it by a heartbeat.
+		if held != 0 && past > 2 {
+			t.Fatalf("granted %d blocks %d s after a disk passed write_limit's %d, at %d live blocks", held, past, limit, x.most())
+		}
 		x.r.tick(1_000_000)
 	}
-	if most, limit := x.most(), x.a.size.Blocks*uint64(x.a.pool.WriteLimit)/100; most <= limit {
-		t.Fatalf("the refill completed at %d live blocks at most, under write_limit's %d", most, limit)
+	if most := x.most(); held != 0 || most <= limit {
+		t.Fatalf("the refill completed at %d live blocks at most, write_limit at %d, the daemon holding %d", most, limit, held)
 	}
 }
