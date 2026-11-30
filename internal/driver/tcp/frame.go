@@ -17,7 +17,8 @@ const (
 	headerLen = 12
 	kindHello = 1
 	kindMsg   = 2
-	// helloLen is a hello's inline bytes: the sender's node and loop and its incarnation.
+	// helloLen is the hello's inline bytes this version knows: the sender's node and loop and its
+	// incarnation. A longer hello, from a newer version, is accepted and its further bytes ignored.
 	helloLen = 16
 	// MaxData is the largest data buffer a frame carries.
 	MaxData = core.MaxMsgData
@@ -173,7 +174,7 @@ func (d *decoder) header(pool core.BufPool) error {
 	dlen := binary.LittleEndian.Uint32(d.head[4:])
 	switch {
 	case d.head[0] != version, inline > core.MaxInlineMsg, dlen > MaxData,
-		kind == kindHello && (inline != helloLen || dlen != 0), kind != kindHello && kind != kindMsg:
+		kind == kindHello && (inline < helloLen || dlen != 0), kind != kindHello && kind != kindMsg:
 		return ErrFrame
 	}
 	if dlen > 0 {

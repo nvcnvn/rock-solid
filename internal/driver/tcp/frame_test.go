@@ -100,6 +100,7 @@ func TestBadFramesAreRefused(t *testing.T) {
 		{"data over the limit", mut(func(b []byte) { b[7] = 0x10 }), 1 << 20, ErrFrame},
 		{"hello with data", encode(kindHello, make([]byte, helloLen), []byte{1}), 1 << 20, ErrFrame},
 		{"short hello", encode(kindHello, make([]byte, 4), nil), 1 << 20, ErrFrame},
+		{"hello over 256", encode(kindHello, make([]byte, core.MaxInlineMsg+1), nil), 1 << 20, ErrFrame},
 		{"checksum", mut(func(b []byte) { b[len(b)-1] ^= 1 }), 1 << 20, ErrChecksum},
 		{"pool exhausted", encode(kindMsg, nil, make([]byte, 5000)), core.BlockSize, core.ErrPoolExhausted},
 	} {
@@ -114,6 +115,7 @@ func TestBadFramesAreRefused(t *testing.T) {
 func FuzzDecoder(f *testing.F) {
 	f.Add(encode(kindMsg, []byte("x"), []byte("data")), uint8(3))
 	f.Add(encode(kindHello, make([]byte, helloLen), nil), uint8(1))
+	f.Add(encode(kindHello, make([]byte, 64), nil), uint8(7))
 	f.Fuzz(func(t *testing.T, stream []byte, piece uint8) {
 		pool := testPool(64 << 10)
 		whole, wdata, werr := decodeAll(stream, len(stream)+1, pool)

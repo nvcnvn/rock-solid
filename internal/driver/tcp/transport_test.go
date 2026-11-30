@@ -396,3 +396,75 @@ func TestASendToTheLoopItselfPanics(t *testing.T) {
 	act := sendAction(a.id, "self")
 	a.d.Execute(&act)
 }
+
+// helloOf is a hello frame naming id with n inline bytes, those past the known ones set.
+func helloOf(id core.NodeID, n int) []byte {
+	b := bytes.Repeat([]byte{0xa5}, n)
+	putHello(b, id, 1)
+	return encode(kindHello, b, nil)
+}
+
+// framesOn reads what waits on fd and returns its frames' inline bytes.
+func framesOn(t *testing.T, fd int) [][]byte {
+	t.Helper()
+	b := make([]byte, 4096)
+	n, err := unix.Read(fd, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inl, _, err := decodeAll(b[:n], n, testPool(1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inl
+}
+
+// helloBothWays checks that a loop names a peer by a hello of n inline bytes both in the answer to
+// its dial and on a dial to it, and answers with its own.
+func helloBothWays(t *testing.T, n int) {
+	r := newRig(t, 1, 1<<20)
+	a := r.nodes[0]
+	x, y := core.NodeID{Node: 9}, core.NodeID{Node: 8}
+	path := a.path + "x"
+	lfd, err := listenUnix(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(lfd)
+	a.d.cfg.Dial = func(core.NodeID) (int, error) { return dialUnix(path) }
+	a.send(x, "to x", nil, false)
+	a.fire()
+	r.step(2)
+	xfd, _, err := unix.Accept(lfd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(xfd)
+	yfd, err := dialUnix(a.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(yfd)
+	for fd, from := range map[int]core.NodeID{xfd: x, yfd: y} {
+		if _, err := unix.Write(fd, append(helloOf(from, n), encode(kindMsg, []byte("hi"), nil)...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.step(5)
+	if len(a.m.recvs) != 2 || len(a.m.lost) != 0 || a.links() != 2 {
+		t.Fatalf("received %d, lost %v, links %d", len(a.m.recvs), a.m.lost, a.links())
+	}
+	toX, toY := framesOn(t, xfd), framesOn(t, yfd)
+	if len(toX) != 2 || string(toX[1]) != "to x" || len(toY) != 1 {
+		t.Fatalf("x read %q, y read %q", toX, toY)
+	}
+	for _, h := range [][]byte{toX[0], toY[0]} {
+		if id, _ := getHello(h); id != a.id || len(h) != helloLen {
+			t.Fatalf("a's hello %x", h)
+		}
+	}
+}
+
+func TestALongerHelloIsAcceptedOnADialAndInTheAnswer(t *testing.T) { helloBothWays(t, 40) }
+
+func TestASixteenByteHelloStillWorksBothWays(t *testing.T) { helloBothWays(t, helloLen) }
