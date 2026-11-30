@@ -12,8 +12,9 @@ import (
 // control-plane group, every number a uvarint. A NodeReport's body is its node, release, a flags
 // byte (1 Meta, 2 MetaOnly), epoch and session version, then a count and each opened disk's device,
 // log, blocks, reserve, class and loop, a count and each failed device, a count and each halt's group,
-// ID, index, age and cause byte (1 decode, 2 comparison), and a count and each metadata replica's group, ID, configuration index, a flags
-// byte (1 Joint, 2 Removed), a count and each voter. A session fetch has no body; its token is the node's. A session table's
+// ID, index and age, a count and each metadata replica's group, ID, configuration index, a flags
+// byte (1 Joint, 2 Removed), a count and each voter, then each halt's cause byte (1 decode, 2
+// comparison), which a report from before causes lacks, as its halts were all decodes. A session fetch has no body; its token is the node's. A session table's
 // token is the fetch it answers, 0 when pushed unasked, and its body is its version, next ID, a
 // count and each live ID as its gap above the one before. A placement table's body is
 // chunkstore.AppendTable's encoding and a delta's AppendDelta's, both with token 0; a table fetch
@@ -113,7 +114,6 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	for _, h := range nr.Halts {
 		dst = binary.AppendUvarint(binary.AppendUvarint(dst, h.Group), h.ID)
 		dst = binary.AppendUvarint(binary.AppendUvarint(dst, h.Index), uint64(h.Age))
-		dst = append(dst, byte(h.Cause))
 	}
 	dst = binary.AppendUvarint(dst, uint64(len(nr.Replicas)))
 	for _, r := range nr.Replicas {
@@ -129,6 +129,9 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 		for _, v := range r.Voters {
 			dst = binary.AppendUvarint(dst, v)
 		}
+	}
+	for _, h := range nr.Halts {
+		dst = append(dst, byte(h.Cause))
 	}
 	return dst
 }
@@ -165,11 +168,7 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 		nr.Failed = append(nr.Failed, d.uvarint())
 	}
 	for n := d.count(); n > 0; n-- {
-		h := HaltReport{Group: d.uvarint(), ID: d.uvarint(), Index: d.uvarint(), Age: core.Tick(d.uvarint()), Cause: HaltCause(d.byte())}
-		if h.Cause.String() == "" {
-			return ErrMalformed
-		}
-		nr.Halts = append(nr.Halts, h)
+		nr.Halts = append(nr.Halts, HaltReport{Group: d.uvarint(), ID: d.uvarint(), Index: d.uvarint(), Age: core.Tick(d.uvarint())})
 	}
 	for n := d.count(); n > 0; n-- {
 		k := len(nr.Replicas)
@@ -187,6 +186,12 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 		r.Joint, r.Removed, r.Voters = flags&1 != 0, flags&2 != 0, r.Voters[:0]
 		for v := d.count(); v > 0; v-- {
 			r.Voters = append(r.Voters, d.uvarint())
+		}
+	}
+	old := len(d.b) == 0
+	for i := range nr.Halts {
+		if nr.Halts[i].Cause = HaltDecode; !old {
+			nr.Halts[i].Cause = HaltCause(d.byte())
 		}
 	}
 	if d.bad || len(d.b) != 0 {

@@ -69,21 +69,39 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 	}
 }
 
-// A halt of no cause this release knows is malformed, since the operator's action depends on it.
-func TestAHaltOfNoKnownCauseIsMalformed(t *testing.T) {
+// A halt of a cause a later release added decodes, a halt all the same, so the node's disks stay
+// heard and placement replaces the replica.
+func TestAHaltOfAnUnknownCauseDecodesAsUnknown(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
-	for _, c := range []HaltCause{0, HaltCompare + 1} {
-		var m core.Msg
-		if err := EncodeNodeReport(pool, 1, &NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: c}}}, &m); err != nil {
-			t.Fatal(err)
-		}
-		var nr NodeReport
-		if err := DecodeNodeReport(pool, &m, &nr); err != ErrMalformed {
-			t.Errorf("a halt of cause %d decoded %v", c, err)
-		}
-		if m.Buf != core.NoBuf {
-			pool.Free(m.Buf)
-		}
+	var m core.Msg
+	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltCompare + 1}}, Replicas: []ReplicaReport{{Group: 1, ID: 3}}}
+	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
+		t.Fatal(err)
+	}
+	var nr NodeReport
+	if err := DecodeNodeReport(pool, &m, &nr); err != nil || !slices.Equal(nr.Halts, in.Halts) || nr.Halts[0].Cause.String() != "unknown" {
+		t.Fatalf("decoded %+v, %v", nr.Halts, err)
+	}
+}
+
+// A report from before halts had causes ends at its replicas; its halts are decodes, the one cause then.
+func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Age: 4}, {Group: 1, ID: 5, Index: 6, Age: 7}}, Replicas: []ReplicaReport{{Group: 1, ID: 3, Voters: []uint64{1, 3}}}}
+	var m core.Msg
+	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Len -= uint16(len(in.Halts))
+	var nr NodeReport
+	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
+		t.Fatal(err)
+	}
+	for i := range in.Halts {
+		in.Halts[i].Cause = HaltDecode
+	}
+	if !slices.Equal(nr.Halts, in.Halts) || len(nr.Replicas) != 1 || !slices.Equal(nr.Replicas[0].Voters, in.Replicas[0].Voters) {
+		t.Fatalf("decoded %+v %+v, want %+v %+v", nr.Halts, nr.Replicas, in.Halts, in.Replicas)
 	}
 }
 

@@ -58,15 +58,18 @@ const (
 	HaltCompare
 )
 
-// String is the cause as the facts name it, "" for none.
+// String is the cause as the facts name it: "" for none, and "unknown" for one a later release
+// added, a halt all the same.
 func (c HaltCause) String() string {
 	switch c {
+	case 0:
+		return ""
 	case HaltDecode:
 		return "decode"
 	case HaltCompare:
 		return "comparison"
 	}
-	return ""
+	return "unknown"
 }
 
 // ReplicaReport is a metadata replica a node holds: its group, its replica ID, the index its
