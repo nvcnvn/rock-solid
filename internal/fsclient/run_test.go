@@ -36,7 +36,8 @@ const (
 	invSlot         = "a file's entry is in its directory's slot"
 	invAncestor     = "no directory is its own ancestor"
 	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran"
-	invLive         = "once faults heal, no system call or request waits longer than liveWait"
+	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for"
+	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
 	invIDs          = "a fenced session's chunk client numbers its requests above every ID the old one took"
 	invReadErr      = "a Read answered with an error that lasts fails its request, and one answered with any other goes again"
 	invOrphanOpen   = "an orphaned inode is never freed while a live session has it open"
@@ -90,6 +91,8 @@ const (
 	// liveWait is how long, at the end of the quiet time, a system call or a request in a machine
 	// may have waited.
 	liveWait = core.Tick(100_000)
+	// purgeWait is how long a purge entry may be pending after its last cut, from settleFrom.
+	purgeWait = core.Tick(100_000)
 	// runLease is a daemon's session lease from its last renewal, maxCut the longest it is cut off
 	// from renewing, and leaseTimer its timer for the cut's end.
 	runLease                = core.Tick(1_000_000)
@@ -239,6 +242,10 @@ var quietFor = lease.DefaultConfig.Lease + core.Tick(3_000_000)
 
 // rebootsEnd is when replicas' nodes stop rebooting: one rebooted then is down a heartbeat and
 // grants no vote for its restart wait, so a quorum votes again from runFor.
+// settleFrom is when the purges settled checks begin: a leader cut off at runFor has lost its
+// lease, so an election, whose new owner's grace period holds drains, has had its time.
+var settleFrom = runFor + lease.DefaultConfig.Lease
+
 var rebootsEnd = runFor - sim.Heartbeat - lease.DefaultConfig.Lease
 
 // clientNodes is the number of daemons, each on its node of clientAt: client-only node
@@ -279,6 +286,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invAncestor, r.noCycle)
 	r.inv.Register(invPurgeMisses, func() error { return r.purgeErr })
 	r.inv.Register(invLive, r.live)
+	r.inv.Register(invSettled, r.settled)
 	r.inv.Register(invReadErr, func() error { return r.readErr })
 	r.inv.Register(invIDs, func() error { return r.idsErr })
 	r.inv.Register(invOrphanOpen, r.orphansKept)
@@ -382,14 +390,57 @@ func (r *fsRun) live() error {
 			if !pr.p.Busy() {
 				continue
 			}
-			if op := r.hist.Ops()[pr.op]; now-op.Invoke > liveWait {
-				return fmt.Errorf("client %d's system call %+v has waited %d µs", pr.client, op, now-op.Invoke)
+			op := r.hist.Ops()[pr.op]
+			k := op.Input[0] & 0xff
+			if from, ok := r.waitFrom(op.Input[0]>>8, k == sim.FileWrite || k == sim.FileFsync || k == sim.FileClose || k == sim.FileTruncate, op.Invoke); ok && now-from > liveWait {
+				return fmt.Errorf("client %d's system call %+v has waited %d µs", pr.client, op, now-from)
 			}
 		}
 		at := realtime + int64(d.n.Context().Now)*1000
 		for _, o := range d.g.m.ops {
-			if o.req.Opcode < opDrain && at-o.now > int64(liveWait)*1000 {
-				return fmt.Errorf("node %d's request %+v at step %d has waited %d µs, with %d Txns in flight", d.n.ID(), o.req, o.step, (at-o.now)/1000, len(d.g.txns))
+			c := o.req.Opcode
+			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush, 0)
+			if waited := min(at-o.now, int64(now-from)*1000); o.req.Opcode < opDrain && ok && waited > int64(liveWait)*1000 {
+				return fmt.Errorf("node %d's request %+v at step %d has waited %d µs, with %d Txns in flight", d.n.ID(), o.req, o.step, waited/1000, len(d.g.txns))
+			}
+		}
+	}
+	return nil
+}
+
+// waitFrom is when a call or request on ino that began at from has waited since, as live counts
+// it: one that may wait for the file's purge, purges, from the end of the file's last purge, and
+// not at all, false, while a purge is pending, as settled bounds that.
+func (r *fsRun) waitFrom(ino uint64, purges bool, from core.Tick) (core.Tick, bool) {
+	cs := r.tg.cuts[ino]
+	if !purges || len(cs) == 0 {
+		return from, true
+	}
+	c := cs[len(cs)-1]
+	return max(from, c.purged), c.purged != 0
+}
+
+// settled checks that no purge entry of a file a process or a name holds, cut from settleFrom on,
+// was pending longer than purgeWait after its last cut.
+func (r *fsRun) settled() error {
+	if r.tg.slow != nil || !r.ended {
+		return r.tg.slow
+	}
+	check := func(ino uint64) error {
+		if cs := r.tg.cuts[ino]; len(cs) > 0 && cs[len(cs)-1].purged == 0 && r.s.Time()-max(cs[len(cs)-1].at, settleFrom) > purgeWait {
+			return fmt.Errorf("inode %x's purge from %d has been pending since %d", ino, cs[len(cs)-1].size, cs[len(cs)-1].at)
+		}
+		return nil
+	}
+	for _, f := range r.files {
+		if err := check(f.ino); err != nil {
+			return err
+		}
+	}
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			if err := check(pr.ino); err != nil {
+				return err
 			}
 		}
 	}

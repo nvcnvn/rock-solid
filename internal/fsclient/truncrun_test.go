@@ -28,6 +28,8 @@ type truncGhost struct {
 	cuts    map[uint64][]cut
 	writes  map[uint64]*ghostWrite
 	byIno   map[uint64][]*ghostWrite
+	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
+	slow error
 	// truncates counts the cuts seen, and words the words of reads checked against them.
 	truncates, words int
 }
@@ -112,6 +114,9 @@ func (r *fsRun) observe() {
 			if !pending && cs[j].purged == 0 {
 				cs[j].purged = now
 			}
+		}
+		if n := len(cs); n > 0 && cs[n-1].purged == now && cs[n-1].at >= settleFrom && now-cs[n-1].at > purgeWait && g.slow == nil {
+			g.slow = fmt.Errorf("inode %x's purge from %d, cut at %d, ended at %d", ino, cs[n-1].size, cs[n-1].at, now)
 		}
 	}
 }
@@ -295,7 +300,9 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // files under the mount run's faults while the shard's leader purges: no read in a handle opened
 // after a truncate the state applied finds a word the other node wrote before it at or past its
 // size, none finds zero where a write an fsync covered stood, unless a truncate could cut it, and
-// after a truncate the size grows only by what writes and truncates since reach.
+// after a truncate the size grows only by what writes and truncates since reach. Once faults heal,
+// each purge ends within purgeWait of its last cut, and a call that may wait for a purge is timed
+// from its end.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 	var truncates, words int
 	seeds.Run(t, 1, 10, func(seed uint64) {
