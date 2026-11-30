@@ -17,7 +17,10 @@ const (
 )
 
 // newReplaceNet is a group of three voters, IDs 1 to 3, and an empty replica with ID 4, every one knowing every node; A leads.
-func newReplaceNet(t *testing.T, p plants) *testNet {
+func newReplaceNet(t *testing.T, p plants) *testNet { return newReplaceNetOn(t, p, rA) }
+
+// newReplaceNetOn is newReplaceNet with p planted on replica i.
+func newReplaceNetOn(t *testing.T, p plants, i int) *testNet {
 	n := newConfNet(t, 4, 1, func(i int) *Storage {
 		if i == rD {
 			return NewStorage()
@@ -25,15 +28,15 @@ func newReplaceNet(t *testing.T, p plants) *testNet {
 		return bootStorage(3)
 	})
 	if p != (plants{}) {
-		r := n.r[rA]
-		cfg := testConfig(4, rA, r.st, n.seed)
+		r := n.r[i]
+		cfg := testConfig(4, i, r.st, n.seed)
 		cfg.Holder, cfg.Grantor = r.holder, r.grantor
 		s, err := newShard(cfg, p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.s = s
-		n.call(rA, func(ctx *core.Context, out *Output) { s.Start(ctx, out) })
+		n.call(i, func(ctx *core.Context, out *Output) { s.Start(ctx, out) })
 	}
 	n.elect(rA)
 	return n
@@ -479,11 +482,23 @@ func TestALeaderRemovesALearnerThePlanDropped(t *testing.T) {
 	if c := n.conf(rA); !slices.Equal(c.Learners, []uint64{4}) {
 		t.Fatalf("configuration %+v once the plan names D, want D a learner", c)
 	}
-	n.r[rA].s.SetPlan([]Peer{{ID: 1}, {ID: 2}, {ID: 3}})
+	n.r[rA].s.SetPlan([]Peer{{ID: 1, Node: core.NodeID{Node: 0}}, {ID: 2, Node: core.NodeID{Node: 1}}, {ID: 5, Node: core.NodeID{Node: 2}}})
+	from := len(n.r[rA].applied)
 	n.propose(rA, []byte("b"))
 	n.settleWithout(rC, rD)
-	if c := n.conf(rA); len(c.Learners) != 0 || !slices.Equal(c.Voters, []uint64{1, 2, 3}) {
-		t.Fatalf("configuration %+v under a plan of the voters, want D removed", c)
+	if c := n.conf(rA); !slices.Equal(c.Learners, []uint64{5}) || !slices.Equal(c.Voters, []uint64{1, 2, 3}) {
+		t.Fatalf("configuration %+v once a newer plan names E for D, want E the only learner", c)
+	}
+	// Until the newer plan's replica is a member, a leader still on the older plan would not see it
+	// stale and would add D back.
+	for _, e := range n.r[rA].applied[from:] {
+		var cc raftpb.ConfChangeV2
+		if e.Type == raftpb.EntryConfChangeV2 && cc.Unmarshal(e.Data) == nil {
+			if cc.Changes[0] != (raftpb.ConfChangeSingle{Type: raftpb.ConfChangeAddLearnerNode, NodeID: 5}) {
+				t.Fatalf("the first change under the newer plan is %+v, want E added", cc.Changes)
+			}
+			break
+		}
 	}
 }
 
@@ -895,5 +910,46 @@ func TestALeaderSendsTheCommitOfAConfigurationChangeOnlyOnceDurable(t *testing.T
 	sent = n.durable(rA)
 	if count(sent, raftpb.MsgApp) == 0 || a.st.HardState().Commit < joint || len(n.conf(rA).VotersOutgoing) == 0 {
 		t.Fatalf("once durable A sent %v, holds commit %d of %d and is in %+v", types(sent), a.st.HardState().Commit, joint, n.conf(rA))
+	}
+}
+
+// stalePlanReAdds has A swap D in for C under the plan that replaces C, then B lead holding the plan
+// from before, as its node may after a control-plane failover, and reports whether the group adds
+// C back.
+func stalePlanReAdds(t *testing.T, p plants) bool {
+	n := newReplaceNetOn(t, p, rB)
+	n.r[rA].s.SetPlan(replacing)
+	n.propose(rA, []byte("a"))
+	n.settleWithout(rC, rD)
+	n.snapshot(rA)
+	for range 5 {
+		n.heartbeat(rC)
+	}
+	n.propose(rA, []byte("b"))
+	n.settleWithout(rC)
+	if c := n.conf(rB); !slices.Equal(sorted(c.Voters), []uint64{1, 2, 4}) || len(c.VotersOutgoing)+len(c.Learners) != 0 {
+		t.Fatalf("B ends the swap in %+v", c)
+	}
+	n.r[rB].s.SetPlan([]Peer{{ID: 1, Node: core.NodeID{Node: 0}}, {ID: 2, Node: core.NodeID{Node: 1}}, {ID: 3, Node: core.NodeID{Node: 2}}})
+	n.elect(rB)
+	for range 5 {
+		n.propose(rB, []byte("c"))
+		n.heartbeat(rC)
+	}
+	return member(&n.r[rB].s.conf, 3)
+}
+
+// A leader whose plan is older than the configuration, which names a replica only a newer plan
+// added, acts on none of it (voters model, PlanVersions).
+func TestALeaderOnAStalePlanAddsBackNoRemovedReplica(t *testing.T) {
+	if stalePlanReAdds(t, plants{}) {
+		t.Fatal("B, on the plan from before C was replaced, added C back")
+	}
+}
+
+// The stalePlan plant acts on any plan, so the stale leader adds back C, which already learned its removal.
+func TestALeaderActingOnAStalePlanAddsBackARemovedReplica(t *testing.T) {
+	if !stalePlanReAdds(t, plants{stalePlan: true}) {
+		t.Fatal("B, planted to act on its stale plan, did not add C back")
 	}
 }

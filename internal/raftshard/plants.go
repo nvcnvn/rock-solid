@@ -9,7 +9,7 @@ type plants struct {
 	noSupportAsk, removedKeepsLease, oldHardState, noConfRound                        bool
 	deletesAtOnce, appliesRemoval, haltedSilent, deletesOnPlan, noticeAnyIndex        bool
 	noticeNonMember, campaignUnapplied, jointOneHalf, oneAtATime, haltedKeepsLeading  bool
-	restartCommitAtBase, abortKeepsTerm                                               bool
+	restartCommitAtBase, abortKeepsTerm, stalePlan                                    bool
 }
 
 // atBase is the restartCommitAtBase plant's storage: it starts etcd-raft at its base's commit index.

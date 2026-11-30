@@ -936,7 +936,8 @@ func member(cs *raftpb.ConfState, id uint64) bool {
 }
 
 // reconcile has a leader that applied an entry of its term, with no configuration change in flight
-// and none joint, propose the next change toward its plan. A leader never removes itself: one the
+// and none joint, propose the next change toward its plan, unless the plan is stale, until its node
+// hands it a newer one. A leader never removes itself: one the
 // plan drops hands its leadership to a planned voter once one is ready, and until a planned voter
 // exists it adds and swaps in the planned replicas for the other dropped voters. A leader that
 // learned its removal proposes nothing and, once an entry of its term committed, hands its
@@ -960,7 +961,7 @@ func (s *Shard) reconcile(ctx *core.Context) {
 		s.transfer(st, lease.Now(ctx))
 		return
 	}
-	if s.confTerm == st.Term || len(s.conf.VotersOutgoing) != 0 {
+	if s.confTerm == st.Term || len(s.conf.VotersOutgoing) != 0 || s.stale() && !s.plant.stalePlan {
 		return
 	}
 	if !s.planned(s.cfg.ID) && slices.ContainsFunc(s.conf.Voters, s.planned) {
@@ -1090,23 +1091,38 @@ func (s *Shard) settled() bool {
 	return !slices.ContainsFunc(s.conf.Voters, func(id uint64) bool { return !s.planned(id) })
 }
 
+// stale reports whether the configuration holds a replica the plan does not know: one above every
+// ID the plan names, which only a newer plan hands out, since each plan that changes the voters
+// names a replica above every ID before it. An earlier leader acted on that newer plan, and acting
+// on this one could add back a replica it removed, which may have learned its removal.
+func (s *Shard) stale() bool {
+	var top uint64
+	for _, p := range s.plan {
+		top = max(top, p.ID)
+	}
+	for _, ids := range [...][]uint64{s.conf.Voters, s.conf.VotersOutgoing, s.conf.Learners, s.conf.LearnersNext} {
+		for _, id := range ids {
+			if id > top {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Shard) planned(id uint64) bool {
 	return slices.ContainsFunc(s.plan, func(p Peer) bool { return p.ID == id })
 }
 
-// change is the next configuration change toward the plan: remove a learner the plan dropped; add
-// a planned replica the configuration lacks as a learner; swap a learner holding every entry up
+// change is the next configuration change toward the plan: add a planned replica the configuration
+// lacks as a learner; remove a learner the plan dropped, once every planned replica is a member, so
+// the configuration shows a leader on an older plan stale before anything is removed; swap a learner holding every entry up
 // to commit for a voter the plan dropped, or promote it if none; remove a voter the plan
 // dropped once every planned replica votes.
 func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 	planned := s.planned
 	one := func(t raftpb.ConfChangeType, id uint64) raftpb.ConfChangeV2 {
 		return raftpb.ConfChangeV2{Changes: []raftpb.ConfChangeSingle{{Type: t, NodeID: id}}}
-	}
-	for _, id := range s.conf.Learners {
-		if !planned(id) {
-			return one(raftpb.ConfChangeRemoveNode, id), true
-		}
 	}
 	for _, p := range s.plan {
 		if !member(&s.conf, p.ID) {
@@ -1117,6 +1133,11 @@ func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 			cc := one(t, p.ID)
 			cc.Context = encodeNode(p.Node)
 			return cc, true
+		}
+	}
+	for _, id := range s.conf.Learners {
+		if !planned(id) {
+			return one(raftpb.ConfChangeRemoveNode, id), true
 		}
 	}
 	dropped := slices.IndexFunc(s.conf.Voters, func(id uint64) bool { return id != s.cfg.ID && !planned(id) })
