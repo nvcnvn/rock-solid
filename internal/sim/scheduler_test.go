@@ -529,10 +529,10 @@ func TestSchedulerDrawsShiftNoNodeStream(t *testing.T) {
 	set := sim.DefaultSettings()
 	set.DropNum, set.DropDen = 1, 2
 	busy := sim.New(4, set)
-	sender := busy.AddNode(sim.DefaultClock, nil, func(n *sim.Node) { n.Start(&recorder{}, nil) })
+	sender := busy.AddNode(sim.DefaultClock, nil, func(n *sim.Node) { n.Start(&recorder{}, nil); n.Start(&recorder{}, nil) })
 	sender.Call(core.NodeID{}, func(_ *core.Context, out []core.Action) []core.Action {
 		for i := range 20 {
-			out = append(out, core.Action{Kind: core.ActNetSend, Peer: core.NodeID{}, Msg: writeMsg(uint64(i))})
+			out = append(out, core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Loop: 1}, Msg: writeMsg(uint64(i))})
 		}
 		return out
 	})

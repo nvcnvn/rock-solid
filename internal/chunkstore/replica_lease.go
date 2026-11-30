@@ -8,13 +8,15 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
-// noteGrantors lists the loops this disk needs leases from: the other up members of each PG it leads, and the loops SetLeasePeers named.
+// noteGrantors lists the loops this disk needs leases from: the other up members of each PG it leads
+// whose loops it knows, and the loops SetLeasePeers named. A member whose loop it does not know
+// grants nothing, so the PG serves no reads.
 func (r *Replica) noteGrantors() {
 	r.grantors = r.grantors[:0]
 	for _, l := range r.leads {
 		_, e := r.table.entry(l.pg)
 		for _, m := range e.Members {
-			if m.Mark == MarkUp && m.Disk != r.cfg.Disk {
+			if m.Mark == MarkUp && m.Disk != r.cfg.Disk && r.reachable(m.Disk) {
 				r.noteGrantor(r.addr(m.Disk))
 			}
 		}
@@ -52,7 +54,7 @@ func (r *Replica) readable(ctx *core.Context, p *PoolTable, e *PGEntry) bool {
 	}
 	t := lease.Now(ctx)
 	for _, m := range e.Members {
-		if m.Mark == MarkUp && m.Disk != r.cfg.Disk && !r.holder.Valid(r.addr(m.Disk), t) {
+		if m.Mark == MarkUp && m.Disk != r.cfg.Disk && (!r.reachable(m.Disk) || !r.holder.Valid(r.addr(m.Disk), t)) {
 			return false
 		}
 	}
