@@ -375,14 +375,16 @@ FenceApply(n) ==
                    memTail, writes, punches, opens, opening, reg, grace, rereg, inc, purger, budget,
                    ghost, flags>>
 
-\* Once acknowledged, the session leaves the table, and owners drop its opens.
+\* Once acknowledged, the session leaves the table, and owners drop its opens. A MetaStore
+\* transaction it sent before its lease ended can still commit: a router holds one for an
+\* election and sends it again on its own timer.
 FenceAck(n) ==
     /\ fence[n] = "applied"
     /\ fence' = [fence EXCEPT ![n] = "acked"]
     /\ reg' = [i \in Inodes |-> reg[i] \ {n}]
     /\ opens' = [opens EXCEPT ![n] = {}]
     /\ opening' = [opening EXCEPT ![n] = [i \in Inodes |-> "no"]]
-    /\ writes' = {w \in writes : w.n # n}
+    /\ writes' = {w \in writes : w.n # n \/ w.st \in {"raise", "size"}}
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry,
                    tailPunch, memTail, punches, grace, rereg, inc, purger, budget, ghost, flags>>
 
