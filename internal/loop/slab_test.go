@@ -160,7 +160,7 @@ func heapObjectBytes() uint64 {
 
 func fastestCollection() time.Duration {
 	best := time.Duration(1 << 62)
-	for range 5 {
+	for range 10 {
 		start := time.Now()
 		runtime.GC()
 		best = min(best, time.Since(start))
@@ -220,7 +220,9 @@ func TestHeapStaysFlatWhileSlabsFill(t *testing.T) {
 	}
 	full := fastestCollection()
 	t.Logf("collection: %v with empty slabs, %v with full", empty, full)
-	if full > empty+time.Millisecond {
+	// A gigabyte the collector had to scan would add hundreds of milliseconds; 10 ms leaves room for
+	// a runner busy with other packages' tests without hiding that.
+	if full > empty+10*time.Millisecond {
 		t.Fatalf("a collection took %v with full slabs, %v with none", full, empty)
 	}
 	for _, b := range handles {
