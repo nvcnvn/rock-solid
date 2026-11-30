@@ -38,6 +38,16 @@ func TestBalanceTakesFromTheFurthestAbove(t *testing.T) {
 	}
 }
 
+// A disk of no known size, up after a failover before its node reports, has no target to balance to:
+// placement moves no member off it, nor any other on its account, until its node reports.
+func TestAnUnsizedDiskMovesNothing(t *testing.T) {
+	l := placed(t, nodesOf(rep(3, 128), 4, 1, 2))
+	l.disks[3].Blocks = 0
+	if moves := l.step(t, l.reportAll(allMoves)); moves != 0 {
+		t.Fatalf("%d moves with disk 3 unsized", moves)
+	}
+}
+
 // An operator's edit that names more disks than the width, a disk twice or two disks in one domain is ignored, pin and all.
 func TestEditsKeepTheRules(t *testing.T) {
 	l := placed(t, nodesOf(rep(3, 16), 4, 2, 2))

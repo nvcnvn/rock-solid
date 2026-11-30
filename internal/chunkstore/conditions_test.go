@@ -31,7 +31,6 @@ func raised(c *Conditions) string {
 	return fmt.Sprintf("Full %v NearFull %v", c.Full, c.NearFull)
 }
 
-// The fullest member disk's fill, with write_limit 90% and no grants, raises and clears Full and NearFull in whole blocks.
 // A disk whose size the leader has not learned, as after a failover with its node silent, raises
 // neither Full nor NearFull: they are not computed for it until its node reports.
 func TestAnUnsizedDiskRaisesNoFill(t *testing.T) {
@@ -49,6 +48,31 @@ func TestAnUnsizedDiskRaisesNoFill(t *testing.T) {
 	}
 }
 
+// A disk of no known size is unknown, neither empty nor full: on rep3 over four nodes with one unsized,
+// available and ungranted are what the sized disks allow, and Stranded, Unbalanced and CannotReprotect
+// keep their values, though counted at size 0 its domain would strand nothing and lose all reprotection.
+func TestAnUnsizedDiskDecidesNothing(t *testing.T) {
+	p := rep(3, 128)
+	disks := nodes(1, 1, 1, 1)
+	for i := range disks {
+		disks[i].Slots, disks[i].Own, disks[i].Live = 96, tb(0.1), tb(0.1)
+	}
+	sized := p.Capacity(disks, 0, 0)
+	disks[3].Blocks = 0
+	f := p.Capacity(disks, 0, 0)
+	if f.Available != sized.Available || f.Ungranted != sized.Ungranted || f.SetsAvailable == 3 {
+		t.Fatalf("available %d, ungranted %d, set by %d; %d and %d with every disk sized", f.Available, f.Ungranted, f.SetsAvailable, sized.Available, sized.Ungranted)
+	}
+	for _, was := range []bool{false, true} {
+		c := Conditions{Stranded: was, Unbalanced: was, CannotReprotect: was}
+		c.Update(&f, true)
+		if c.Stranded != was || c.Unbalanced != was || c.CannotReprotect != was {
+			t.Fatalf("from %v: Stranded %v, Unbalanced %v, CannotReprotect %v", was, c.Stranded, c.Unbalanced, c.CannotReprotect)
+		}
+	}
+}
+
+// The fullest member disk's fill, with write_limit 90% and no grants, raises and clears Full and NearFull in whole blocks.
 func TestFillConditions(t *testing.T) {
 	p := rep(3, 128)
 	disks := nodes(1, 1, 1)

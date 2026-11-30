@@ -999,3 +999,41 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 		t.Fatal("a fill FillFresh old on CLOCK_MONOTONIC_RAW was passed on")
 	}
 }
+
+// A failover with a node stopped: the new leader never hears the node's disk size, and once the
+// disk is down the pool's grants and available figure are what the other disks allow, as before
+// the failover, not 0.
+func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
+	r := newGrantRun(t, gb(1000), 8*mib(64), 90, 1, gb(500), gb(500), gb(500))
+	before := r.rounds(1, []uint64{mib(10)}, []uint64{0})[0]
+	fig, _, ok := r.ctl.Capacity(1)
+	if !ok {
+		t.Fatal("not ready before the failover")
+	}
+	avail := fig.Available
+	r.failover()
+	r.hearAll()
+	delete(r.reports, 2)
+	r.in.Disks[2].Blocks = 0
+	r.live = r.live[:2]
+	r.opened()
+	r.run(chunkstore.NodeDownAfter+FillCover, 2)
+	r.fills()
+	r.tick(FillCover)
+	r.fills()
+	if r.disk(3).Up {
+		t.Fatal("disk 3 is not down")
+	}
+	fig, _, ok = r.ctl.Capacity(1)
+	if !ok {
+		t.Fatal("the pool is not ready")
+	}
+	if fig.Available == 0 {
+		t.Fatalf("available 0 with disk 3 unsized; %d before the failover", avail)
+	}
+	r.beat(0, PoolBeat{Ask: mib(10)})
+	r.fills()
+	if g := r.beat(0, PoolBeat{Ask: mib(10), Held: mib(10)}); g == 0 {
+		t.Fatalf("granted 0 with disk 3 unsized; %v MiB before the failover", inMiB([]uint64{before}))
+	}
+}

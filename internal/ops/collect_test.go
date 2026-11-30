@@ -644,3 +644,15 @@ func FuzzDecodeKube(f *testing.F) {
 		}
 	})
 }
+
+// The primary is the first member marked up, so with the first member's disk down the peers line
+// is about the second member's node.
+func TestExplainPeersOfTheActingPrimary(t *testing.T) {
+	c := newCluster(1)
+	c.down(1, 30_000_000)
+	c.node(2).Node.Hosts = slices.DeleteFunc(slices.Clone(c.node(2).Node.Hosts), func(h Host) bool { return !h.Ctl && h.Node != 2 })
+	st := c.status()
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-2, which holds the primary's copy, has no address for") {
+		t.Fatalf("%v:\n%s", err, s)
+	}
+}
