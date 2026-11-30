@@ -97,6 +97,48 @@ func (r *fsRun) noCycle() error {
 	return nil
 }
 
+func (r *fsRun) dirsKept() error {
+	up, in, subdirs, nlink := map[uint64]uint64{}, map[uint64]uint64{}, map[uint64]uint64{}, map[uint64]uint64{}
+	if err := r.each(func(k *meta.Key, v []byte) error {
+		switch k.Tag {
+		case meta.InodeParent:
+			p, err := meta.DecodeParent(v)
+			up[k.Inode] = p
+			return err
+		case meta.InodeEntry:
+			ino, mode, err := meta.DecodeEntry(v)
+			if err != nil || mode != meta.ModeDir {
+				return err
+			}
+			if p, ok := in[ino]; ok {
+				return fmt.Errorf("directory %x has entries in %x and %x", ino, p, k.Inode)
+			}
+			in[ino] = k.Inode
+			subdirs[k.Inode]++
+		case meta.InodeAttr:
+			var a meta.Attr
+			if err := meta.DecodeAttr(v, &a); err != nil {
+				return err
+			}
+			if a.Mode&meta.ModeType == meta.ModeDir {
+				nlink[k.Inode] = a.Nlink
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, dir := range slices.Sorted(maps.Keys(nlink)) {
+		if n := nlink[dir]; n != 2+subdirs[dir] {
+			return fmt.Errorf("directory %x has nlink %d and %d subdirectories", dir, n, subdirs[dir])
+		}
+		if dir != meta.RootInode && up[dir] != in[dir] {
+			return fmt.Errorf("directory %x has P %x and its entry in %x", dir, up[dir], in[dir])
+		}
+	}
+	return nil
+}
+
 // fenced reports a call on a handle opened before its daemon last took a new session, which fails.
 func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 	return within(r.takes[pr.d.k], pr.openAt, op.Complete)

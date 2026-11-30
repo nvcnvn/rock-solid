@@ -30,6 +30,7 @@ const (
 	invMtime        = "no file's mtime goes backwards"
 	invSlot         = "a file's entry is in its directory's slot"
 	invAncestor     = "no directory is its own ancestor"
+	invDirs         = "each directory's P names the one directory holding its entry, and its nlink is 2 plus its subdirectories"
 	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran"
 	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for"
 	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
@@ -284,6 +285,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invMtime, r.mtimeKept)
 	r.inv.Register(invSlot, r.slotsKept)
 	r.inv.Register(invAncestor, r.noCycle)
+	r.inv.Register(invDirs, r.dirsKept)
 	r.inv.Register(invPurgeMisses, func() error { return r.purgeErr })
 	r.inv.Register(invLive, r.live)
 	r.inv.Register(invSettled, r.settled)
