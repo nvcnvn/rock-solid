@@ -1,0 +1,30 @@
+#!/bin/bash
+# Splits the design and the build checklist into docs/design/ and docs/checklist/ (tools/docsplit).
+#   scripts/docsplit                 splits the files of the working tree
+#   scripts/docsplit rebase SPLIT    run in a branch made before the split, once it is rebased onto SPLIT^:
+#                                    puts each of its commits on SPLIT with its tree split the same way,
+#                                    so its edits to the old files land in the new ones; then rebase on main
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != rebase ]; then
+	exec go run ./tools/docsplit
+fi
+split=$(git rev-parse --verify "${2:?usage: scripts/docsplit rebase SPLIT}^{commit}")
+base=$(git rev-parse "$split^")
+git merge-base --is-ancestor "$base" HEAD || { echo "docsplit: rebase onto $base first" >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "docsplit: commit your changes first" >&2; exit 1; }
+[ -z "$(git rev-list --merges "$base..HEAD")" ] || { echo "docsplit: the branch has merges; rebase it flat" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'git worktree remove --force "$tmp/wt" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+git worktree add -q --detach "$tmp/wt" "$base"
+parent=$split
+for c in $(git rev-list --reverse "$base..HEAD"); do
+	git -C "$tmp/wt" checkout -q -f --detach "$c"
+	git -C "$tmp/wt" clean -q -fd
+	(cd "$tmp/wt" && go run ./tools/docsplit && git add -A)
+	parent=$(GIT_AUTHOR_NAME=$(git log -1 --format=%an "$c") GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$c") \
+		GIT_AUTHOR_DATE=$(git log -1 --format=%ad "$c") \
+		git commit-tree "$(git -C "$tmp/wt" write-tree)" -p "$parent" -m "$(git log -1 --format=%B "$c")")
+done
+git reset -q --hard "$parent"
+echo "docsplit: $(git rev-list --count "$split..HEAD") commits on the split; next: git rebase main"
