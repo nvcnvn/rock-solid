@@ -418,7 +418,7 @@ func TestExplainNamesPeersAndRecorder(t *testing.T) {
 	if s, err := st.Explain("pg", "1.1"); err != nil || strings.Contains(s, "peers") {
 		t.Fatalf("a healthy PG names peers: %v:\n%s", err, s)
 	}
-	if s, _ := st.Explain("node", "node-1"); !strings.Contains(s, "recorder writing to /var/lib/rock-solid/recorder\n") {
+	if s, _ := st.Explain("node", "node-1"); !strings.Contains(s, "recorder writing to /var/lib/rock-solid/recorder\n") || !strings.Contains(s, "reports  to the control-plane voter on node-10\n") {
 		t.Fatalf("%s", s)
 	}
 	if s, _ := st.Explain("node", "node-2"); !strings.Contains(s, "recorder off\n") {

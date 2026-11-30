@@ -287,6 +287,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if len(n.Unanswered) > 0 {
 			b.WriteString(fmt.Sprintf("loops    %v did not answer in time: their parts are unanswered, not absent\n", n.Unanswered))
 		}
+		if n.ReportsTo != 0 {
+			b.WriteString(fmt.Sprintf("reports  to the control-plane voter on %s\n", NodeName(n.ReportsTo)))
+		}
 		switch r := n.Recorder; {
 		case !n.Read:
 		case r.Dir == "":

@@ -249,6 +249,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "reports_to": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "roles": {
             "items": {
               "type": "string",

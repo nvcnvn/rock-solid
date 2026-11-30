@@ -117,6 +117,8 @@ type NodeStatus struct {
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
 	Hosts    []uint32 `json:"hosts"`
 	Recorder Recorder `json:"recorder"`
+	// ReportsTo is the control-plane voter's node it sends its heartbeats to, 0 for none.
+	ReportsTo uint32 `json:"reports_to"`
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -364,7 +366,7 @@ func (v *view) nodes() []NodeStatus {
 		n := add(r.Node)
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
 		if f := r.Facts; f != nil {
-			n.Release, n.Roles, n.Unanswered, n.Recorder = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder
+			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {
 					n.Hosts = append(n.Hosts, h.Node)
