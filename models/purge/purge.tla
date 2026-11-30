@@ -222,6 +222,8 @@ Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w 
 \* Before writing a chunk at or past alloc_end, the daemon raises it in a MetaStore
 \* transaction, to any later chunk (the design's doubling steps are one such sequence), and
 \* commits the size its claims reach, under the check the transaction makes on the attributes.
+\* A live node reads again until the check holds; one whose lease ran out sends no new
+\* transaction, so its write ends when the one it built fails.
 \* With DrainBeforePurge, the daemon sends its chunk write under the newest size it took,
 \* which stands for a drain having handed it a truncate's new size: so a write that has
 \* become an extension waits for a pending purge too.
@@ -234,6 +236,8 @@ Raise(w) ==
           THEN /\ ~(DrainBeforePurge /\ ExtendFinishesPurge /\ entry[w.i] # None /\ w2.ext)
                /\ writes' = (writes \ {w}) \cup {[w2 EXCEPT !.st = AfterRaise(w2)]}
                /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
+          ELSE IF ~Live(w.n) /\ w.av # aver[w.i]
+          THEN writes' = writes \ {w} /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
           ELSE LET c == Claims(w.n, w.i)
                    hi == SetMax({size[w.i]} \cup {x.b + 1 : x \in c})
                IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
@@ -466,8 +470,8 @@ PurgeWindow == 2
 \* any one, as a bounded read of a long list does, leaving out an inode whose drain has not
 \* finished: every node that has the file open takes the new size and answers once each
 \* chunk write it sent under an older size has returned, its claims past the size cut.
-\* Cutting them here stands for each node's drain, as no claim past a pending entry's start
-\* commits before its purge.
+\* Cutting them here stands for the drain of each session not yet acknowledged, which is every
+\* one the owner asks, as no claim past a pending entry's start commits before its purge.
 Drained(i) == ~(DrainBeforePurge /\ \E w \in writes : w.i = i /\ w.st = "land" /\ w.av < aver[i])
 Pending == {i \in Inodes : entry[i] # None /\ Drained(i)}
 Scan ==
@@ -477,7 +481,8 @@ Scan ==
           IN /\ purger' = [purger EXCEPT !.on = TRUE, !.read = entry, !.run = run,
                                           !.done = {}, !.step = 0, !.out = 0]
              /\ writes' = IF CutAtDrain
-                          THEN {w \in writes : ~(w.i \in run /\ w.st = "size" /\ w.b >= size[w.i])}
+                          THEN {w \in writes : ~(w.i \in run /\ w.st = "size" /\ w.b >= size[w.i]
+                                                 /\ fence[w.n] # "acked")}
                           ELSE writes
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, tailPunch,
                    memTail, punches, opens, opening, reg, grace, rereg, fence, inc, budget,
