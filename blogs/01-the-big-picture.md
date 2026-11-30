@@ -165,7 +165,7 @@ Four takeaways shape everything that follows:
 The bars show how far below one drive the network links sit.
 
 ```text
-Sequential bandwidth (design.md, Strategy). One '#' is about 0.14 GB/s.
+Sequential bandwidth (docs/design/overview.md, Strategy). One '#' is about 0.14 GB/s.
 
 one NVMe Gen4 drive  |#################################################|  ~7 GB/s
 25 GbE link          |#####################                            |  ~3 GB/s

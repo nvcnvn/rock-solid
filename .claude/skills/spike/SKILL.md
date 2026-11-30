@@ -1,6 +1,6 @@
 ---
 name: spike
-description: Run a throwaway experiment that answers one design question against real kernels, libraries or hardware (FUSE, SPDK, RDMA, Samba, io_uring, eBPF...) before the design commits to it. Use when the user asks to spike, prototype, measure or check whether something works, or when a design open question can only be settled by measurement. Covers layout under spikes/, building without root, recording results and feeding conclusions back into docs/design.md.
+description: Run a throwaway experiment that answers one design question against real kernels, libraries or hardware (FUSE, SPDK, RDMA, Samba, io_uring, eBPF...) before the design commits to it. Use when the user asks to spike, prototype, measure or check whether something works, or when a design open question can only be settled by measurement. Covers layout under spikes/, building without root, recording results and feeding conclusions back into docs/design/.
 ---
 
 # Spike
@@ -50,9 +50,9 @@ spikes/<name>/
 3. **Results tables:** `| Test | Result |`, one row per test ID. Bold the result that changes the design.
 4. **Conclusions:** numbered rules the design must follow, each with the measurement behind it.
 
-Then fold it into [docs/design.md](../../../docs/design/README.md) with the `design-doc` skill:
+Then fold it into [the design](../../../docs/design/README.md) with the `design-doc` skill:
 
-- Add or rewrite `## Appendix: <name> spike` with the same Question / Setup / Test table / Conclusions, linking `../spikes/<name>/`.
+- Add or rewrite its row in [docs/design/spikes.md](../../../docs/design/spikes.md): `<a id="appendix-<name>-spike"></a>` and a link to its README, the sections it shaped, and what it decided, one `<br>` per rule. The README keeps the question, setup and results.
 - Apply each conclusion where it belongs (architecture, driver contract, testing strategy, roadmap). Tick off or rewrite any open question it answers, and add the new ones it raises.
 - If a conclusion settles a design choice, record it in the section that owns it and in "Alternatives considered" (see the `design-doc` skill).
 

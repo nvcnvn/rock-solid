@@ -1,6 +1,6 @@
 ---
 name: design-doc
-description: Edit the project's documents - docs/design.md, docs/build-checklist.md, docs/tech-debts.md, docs/glossary.md, spike READMEs and the README. Use whenever a change touches a doc, a design decision is made or reversed, an open question is answered, a spike finishes, or a workaround, version pin or pre-release dependency is added or removed.
+description: Edit the project's documents - docs/design/, docs/checklist/, docs/tech-debts.md, docs/glossary.md, spike READMEs and the README. Use whenever a change touches a doc, a design decision is made or reversed, an open question is answered, a spike finishes, or a workaround, version pin or pre-release dependency is added or removed.
 ---
 
 # Design docs
@@ -11,20 +11,22 @@ The rules in [CLAUDE.md](../../../CLAUDE.md) ("Documents", "Tech debt") apply. T
 
 | Change | Goes in |
 | --- | --- |
-| How the system works or will work | `docs/design.md`, in the section that owns the topic |
-| A choice between real alternatives that is now settled | The `design.md` section that owns it, plus its "Alternatives considered" row (see Decisions below) |
+| How the system works or will work | The `docs/design/` file that owns the topic; its README maps topics to files |
+| A choice between real alternatives that is now settled | The design section that owns it, plus its "Alternatives considered" row (see Decisions below) |
 | Workaround, version pin, pre-release dependency | `docs/tech-debts.md` entry, in the same change as the code |
-| Experiment results | The spike's README, then a `design.md` appendix (see the `spike` skill) |
-| A buildable piece of phases 1 to 6, and what its tests must show | `docs/build-checklist.md`: the item's scope, needs, review condition and test plan by test name |
-| A contract: what must hold, in plain words | The `design.md` section that owns it; the checklist item's test plan names the tests that show it |
+| Experiment results | The spike's README, then its row in `docs/design/spikes.md` (see the `spike` skill) |
+| A buildable piece of phases 1 to 6, and what its tests must show | The phase's file in `docs/checklist/`: the item's scope, needs, review condition and test plan by test name |
+| A contract: what must hold, in plain words | The design section that owns it; the checklist item's test plan names the tests that show it |
 | Why a trace-mapping rule maps as it does | A comment beside its function in `tools/tracedata` or `tools/votersdata`, not a doc |
-| A term a reader new to storage would not know | `docs/glossary.md`: what it means, why systems need it, and a link to the `design.md` section that owns its details |
+| A term a reader new to storage would not know | `docs/glossary.md`: what it means, why systems need it, and a link to the design section that owns its details |
 
 ## What docs hold
 
 Docs say what the spec and code can't. Keep decisions and why, with the alternatives rejected; contracts in plain words (what must hold); a map into specs, packages and settings; operating facts (budgets, how to run, open questions, tech debt). Leave out restated spec actions or code steps, field-by-field layouts the code's types state, trace-mapping rules, per-test evidence (seeds, catch rates, counts), state counts and timings, and discrepancy tables: the code, the spec and commit messages hold those. A measured number stays only as a decision's reason, named with its spike.
 
-## Editing design.md
+## Editing the design
+
+- **One topic per file, under 60 KiB.** `scripts/sizes.sh` fails lint on a Markdown file past 61,440 bytes. When a topic outgrows its file, split it at its own subtopics into new files, list them in `docs/design/README.md`'s map (or `docs/checklist/README.md`'s), and point the links at them. A link names the file that holds its anchor: `design/epochs.md#epoch-changes-and-failure-detection`, from code too.
 
 - **State what's true now.** No "previously", "we changed", "update:" or dated notes; git keeps the history. A reversed decision gets rewritten as the new decision.
 - **Rewrite the section, don't append.** Read the whole section and the sections that reference it, then rewrite it so it reads as if it had always said this. A paragraph tacked onto the end is the start of a changelog.
@@ -35,7 +37,7 @@ Docs say what the spec and code can't. Keep decisions and why, with the alternat
 
 ## Decisions
 
-There are no separate decision records: `design.md` holds every decision where a reader meets it.
+There are no separate decision records: the design holds every decision where a reader meets it.
 
 - **In the owning section,** state the decision together with what forced it (the constraints, the measurements, how other systems handle it) and what it costs. A reader should not need another document to see why.
 - **In "Alternatives considered",** add or rewrite the row: what was chosen, what was weighed, and the reason in a sentence or two, linking the owning section and any spike.

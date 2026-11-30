@@ -8,7 +8,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// The purger is docs/design.md's "Freeing space" and models/purge's Scan, PurgeSend, PunchLand,
+// The purger is docs/design/freeing-space.md and models/purge's Scan, PurgeSend, PunchLand,
 // RecordProgress, RemoveRun and CrashPurger: a Server runs one for each group whose leader it
 // serves, which works through the purge lists of the group's slots.
 

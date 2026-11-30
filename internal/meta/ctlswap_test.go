@@ -450,7 +450,7 @@ func TestALeaderPastItsLeaseAnswersAReportWithNoMembership(t *testing.T) {
 // Voters renew their loops' leases with each other by themselves: a group of three leads under a
 // lease with a Control, and once its leader is cut off from both followers, at a point anywhere in
 // its renewal cycle, no two hosts read under a lease on any tick, and another takes over with a
-// Control within the failover budget of "Timing" in design.md: 3.2 to 4.3 s from a crash to a new
+// Control within the failover budget of "Timing" in docs/design/metastore-raft.md: 3.2 to 4.3 s from a crash to a new
 // leader, and up to 2 s more for campaigns that collide.
 func TestThreeVotersLeaseEachOther(t *testing.T) {
 	const budget = core.Tick(4_300_000 + 2_000_000)

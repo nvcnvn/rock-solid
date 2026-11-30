@@ -40,7 +40,7 @@ type disagreement struct {
 	make        func(c *cluster)
 }
 
-// disagreements is a scenario per row of design.md's disagreement table, by the kind it raises
+// disagreements is a scenario per row of the disagreement table in docs/design/operating.md, by the kind it raises
 // and the class it gets on first sight.
 var disagreements = []disagreement{
 	{"old-table", Settling, func(c *cluster) { c.node(2).Map.Epoch = 6 }},

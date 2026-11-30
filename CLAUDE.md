@@ -5,16 +5,16 @@
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
   A failure prints the command that replays it.
 - Everything but `cmd/` and `tools/` lives under `internal/`. Packages there are sans-IO, except
-  `loop`, `driver/…`, `frontend/…` and `csi` (see "Modularity" in `docs/design.md`).
+  `loop`, `driver/…`, `frontend/…` and `csi` (see `docs/design/modularity.md`).
 - In a sans-IO package: no goroutine, channel, `select`, `sync` or `sync/atomic`; no clock, `os`,
   `net`, `syscall` or `unsafe`; no `range` over a map. Time comes from `ctx.Now` (`CLOCK_BOOTTIME`)
   and `ctx.Raw` (`CLOCK_MONOTONIC_RAW`), randomness from a seeded `math/rand/v2` source the machine
   owns. A time daemon can slew `ctx.Now` by up to 22.6%, so anything that must hold across nodes,
   such as a lease, is counted on both: a holder stops on whichever clock runs faster, a grantor waits
-  for the slower ("Lease time" in `docs/design.md`). A corrupt message or failed disk is an event to
+  for the slower ("Lease time" in `docs/design/epochs.md`). A corrupt message or failed disk is an event to
   handle; panic only on a broken invariant of the machine's own state. Protocol logic goes here,
   never in a frontend.
-- On the data path, follow "Runtime in Go" in `docs/design.md`: one epoll loop per core on raw
+- On the data path, follow "Runtime in Go" in `docs/design/modularity.md`: one epoll loop per core on raw
   descriptors, never a goroutine per connection, `net.Conn`, channel, `select` or `time.Timer`; no allocation per operation; bulk data pointer-free and off the Go
   heap; I/O buffers as pool handles; hand-written encodings. Off the data path, write ordinary Go.
 - Tests feed events and assert on actions, with no mocks. Fuzz every decoder. Register new
@@ -60,10 +60,13 @@
 - When editing existing code, don't add comments to lines you didn't need to change.
 
 ## Documents
-- `docs/design.md` is the design, including every decision and why it was made;
-  `docs/build-checklist.md` the reviewable pieces of phases 1 to 6, each with its test plan by
-  test name; `docs/glossary.md` explains the terms they use. The `design-doc` skill says which
-  change goes where.
+- `docs/design/` is the design, including every decision and why it was made, one topic per file
+  and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 6, one file per
+  phase or part of one, each item with its test plan by test name; `docs/glossary.md` explains the
+  terms they use. The `design-doc` skill says which change goes where.
+- No file passes 60 KiB of Markdown or 1,000 lines of Go, tests included (`scripts/sizes.sh`,
+  run by lint): split a topic that outgrows its file into files of their own, and list them in
+  the index. Files over the limit when the rule came in are on its allowlist, which only shrinks.
 - Docs say what the spec and code can't: decisions and why, with the alternatives rejected;
   contracts in plain words; a map into specs and packages; operating facts (budgets, how to run,
   open questions, tech debt). They don't restate spec actions or code steps, trace-mapping rules

@@ -164,3 +164,8 @@
 - **Where:** `rock-solid ui`'s `--actions` gate and the operator name in `ctl/audit/` entries, in `cmd/rock-solid` and `internal/ops` (to be built, [Actions](design/operator-tools.md#actions))
 - **Why:** v1 trusts the cluster network and no daemon port authenticates ([Goals](design/overview.md#goals)), so nothing can tell who sent a command. A UI bound off localhost therefore serves actions only when asked to, and the audit log records the name the operator's machine declares.
 - **Remove when:** daemons authenticate: then the UI's actions carry the operator's credential, the leader names the verified operator in each audit entry, and `--actions` goes.
+
+## Workaround: comments that still name docs/design.md
+- **Where:** the header comments of `models/epoch/epoch.tla` (4 places), `models/epoch/trace_epoch.tla`, `models/purge/purge.tla`, `models/recall/recall.tla`, `models/sessions/sessions.tla`, `models/voters/voters.tla` and `models/voters/trace_voters.tla`; `scripts/conform.sh`; `internal/chunkstore/admission_sim_test.go`
+- **Why:** they name a section "in docs/design.md", which is now split into `docs/design/`. A byte changed in a spec reruns every model configuration of its model in the gate, and a change to a path in `scripts/conform-paths` reruns conformance, so a comment-only fix would cost each a full run.
+- **Remove when:** each file changes for another reason: point its comment at the section's file in `docs/design/` in that change, and delete this entry with the last one. `internal/meta/testdata/key_golden.txt` is frozen and keeps its pointer; spikes and studies are records of their commit and keep theirs.

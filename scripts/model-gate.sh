@@ -42,7 +42,7 @@ if [ "${1:-}" = for ]; then
 	done < <(rows)
 	if [ "$found" = 0 ]; then
 		echo "No plant is in $file, which does not mean no rule applies: $(rows | grep -c "${tab}open$tab") rules have no plant yet."
-		echo "Find the protocol's open rows in $map, and its checklist item in docs/build-checklist.md."
+		echo "Find the protocol's open rows in $map, and its checklist item in docs/checklist/."
 	fi
 	exit 0
 fi
@@ -62,8 +62,8 @@ while IFS=$'\t' read -r rule plant test; do
 	[ "$plant" != none ] || continue
 	if [ "$plant" = open ]; then
 		case $test in
-		"phase "*) ! grep -q "^## Phase ${test#phase }:" docs/build-checklist.md || fail "$rule: $test is in the checklist, name its item or its plant" ;;
-		*) grep -q -F -- "- [ ] **$test**" docs/build-checklist.md || fail "$rule: \"$test\" is no unticked checklist item, name its plant" ;;
+		"phase "*) ! grep -q -E "^#+ Phase ${test#phase }:" docs/checklist/*.md || fail "$rule: $test is in the checklist, name its item or its plant" ;;
+		*) grep -q -F -- "- [ ] **$test**" docs/checklist/*.md || fail "$rule: \"$test\" is no unticked checklist item, name its plant" ;;
 		esac
 		continue
 	fi

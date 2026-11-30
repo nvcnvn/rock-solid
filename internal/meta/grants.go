@@ -10,7 +10,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
-// Space grants are design.md's "Space grants" in "Client design".
+// Space grants are the "Space grants" of docs/design/file-frontend.md.
 
 // WritebackBuffer is writeback_buffer in blocks: the most one grant gives.
 const WritebackBuffer = uint64(256<<20) / core.BlockSize

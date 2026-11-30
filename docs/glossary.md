@@ -1,6 +1,6 @@
 # Glossary
 
-The storage and distributed-systems terms that [design.md](design/README.md) and the other docs use, each explained one level past a dictionary definition: what the idea is, why storage systems need it, and where rock-solid uses it. Numbers, defaults and the reasons behind decisions live in design.md; entries link to the section that owns them.
+The storage and distributed-systems terms that the [design](design/README.md) and the other docs use, each explained one level past a dictionary definition: what the idea is, why storage systems need it, and where rock-solid uses it. Numbers, defaults and the reasons behind decisions live in the design; entries link to the section that owns them.
 
 Read [one write, end to end](#one-write-end-to-end) first: it introduces most of the core words in the order a request meets them. Several words mean different things in different places; [Words with more than one meaning](#words-with-more-than-one-meaning) lists them.
 
@@ -440,7 +440,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Golden file.** A checked-in file of expected bytes that the code must reproduce exactly, so an accidental format change fails a test.
 
-**Spike.** A throwaway experiment that answers one design question by measurement. Kept under `spikes/`, summarized in the appendices of design.md.
+**Spike.** A throwaway experiment that answers one design question by measurement. Kept under `spikes/`, summarized in [docs/design/spikes.md](design/spikes.md).
 
 **Stepped loop.** An event loop run in a test on a stepped kernel: its clocks are scripted, its waits never block, and the simulator's scheduler decides, from a seed, which loop or worker job runs next. Many loops then run in one goroutine over real sockets, a suspend can be scripted inside a chosen pass, and a seed replays the same event order. See [Testing strategy](design/testing.md#testing-strategy).
 

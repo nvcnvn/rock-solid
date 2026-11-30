@@ -14,7 +14,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
-// The sessions protocol is design.md's "Sessions and fencing" and models/sessions/sessions.tla.
+// The sessions protocol is docs/design/sessions.md and models/sessions/sessions.tla.
 
 // SessionLease is session_lease, what a renewal gives a session on the leader's clocks before the
 // leader stretches it by its measured rate over the client's.

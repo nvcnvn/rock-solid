@@ -1,6 +1,6 @@
 # rock-solid, explained
 
-A series of deep-dive posts on the design in [docs/design.md](../docs/design/README.md), written for backend, DevOps and SRE engineers who have run storage but never built it. Each post explains every idea twice: first in plain words, then how rock-solid actually does it. Each one covers the problem, the alternatives other systems chose, what rock-solid picked and why, what it costs, and what is still open.
+A series of deep-dive posts on the design in [docs/design/](../docs/design/README.md), written for backend, DevOps and SRE engineers who have run storage but never built it. Each post explains every idea twice: first in plain words, then how rock-solid actually does it. Each one covers the problem, the alternatives other systems chose, what rock-solid picked and why, what it costs, and what is still open.
 
 Start with the first post; the others can be read in any order.
 

@@ -222,8 +222,8 @@ func DecodeAnswer(pool core.BufPool, msg *core.Msg, a *Answer) error {
 // Read asks a group's leader for the keys of [Start, End), a nil End the rest of the key space, at
 // most Limit of them and MaxScanBytes of keys and values, from its state at one instant.
 // Reg makes the Read an open or a release of the file whose attributes Start names, by Session's
-// Mount, at the file's owner ("Inode owner" in docs/design.md), or a re-registration with the
-// owner of Term.
+// Mount, at the file's owner ("Inode owner" in docs/design/metastore-keys.md), or a
+// re-registration with the owner of Term.
 type Read struct {
 	Start, End []byte
 	Limit      int

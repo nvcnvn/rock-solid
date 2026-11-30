@@ -10,7 +10,7 @@ import (
 	"go.etcd.io/raft/v3"
 )
 
-// The open registry is the inode owner's of docs/design.md's "Inode owner" and models/purge's
+// The open registry is the inode owner's of docs/design/metastore-keys.md's "Inode owner" and models/purge's
 // Open, Close, FreeOrphan, FenceAck, OwnerFailover, Reregister and EndGrace: a Server keeps it for
 // the groups whose leader it serves.
 

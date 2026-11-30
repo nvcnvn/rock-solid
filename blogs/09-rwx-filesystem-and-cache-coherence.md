@@ -824,7 +824,7 @@ From the [roadmap and open questions](../docs/design/roadmap.md#roadmap-and-open
   faults).
 - Spikes: [fuse-coherence](../spikes/fuse-coherence/), [fuse-restart](../spikes/fuse-restart/),
   [fuse-handoff](../spikes/fuse-handoff/), [samba](../spikes/samba/),
-  [sub-block-writes](../spikes/sub-block-writes/), summarized in the appendices of design.md.
+  [sub-block-writes](../spikes/sub-block-writes/), summarized in [docs/design/spikes.md](../docs/design/spikes.md).
 - Studies: [sub-block writes and small files](../studies/sub-block-writes/README.md),
   [pool capacity and ENOSPC](../studies/capacity-and-enospc/README.md).
 - Glossary: [Files and caching](../docs/glossary.md#files-and-caching),

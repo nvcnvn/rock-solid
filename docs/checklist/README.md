@@ -1,6 +1,6 @@
 # Build checklist: phases 1 to 6
 
-Phases 1 to 5 of the [roadmap](../design/roadmap.md#roadmap-and-open-questions) produce nothing a user can run; phase 6, the file frontend, is the first usable product. This list breaks phases 1 to 6 into building blocks that can each be reviewed on their own. An item is a **component** (a state machine or driver), a **lib** (a dependency or a shared encoding) or a **test** (a suite, harness or measurement). Each one names its package under `internal/` and what must hold before it is reviewed. The design lives in [design.md](../design/README.md); items link to it rather than restate it. Each item ends with its test plan: what its tests must show, by test name. An item's open question is settled in the design before the item is reviewed.
+Phases 1 to 5 of the [roadmap](../design/roadmap.md#roadmap-and-open-questions) produce nothing a user can run; phase 6, the file frontend, is the first usable product. This list breaks phases 1 to 6 into building blocks that can each be reviewed on their own. An item is a **component** (a state machine or driver), a **lib** (a dependency or a shared encoding) or a **test** (a suite, harness or measurement). Each one names its package under `internal/` and what must hold before it is reviewed. The design lives in [docs/design/](../design/README.md); items link to it rather than restate it. Each item ends with its test plan: what its tests must show, by test name. An item's open question is settled in the design before the item is reviewed.
 
 Items are in build order within a phase. An item can start once the items it uses are reviewed.
 
@@ -11,12 +11,12 @@ Items are in build order within a phase. An item can start once the items it use
 - Unit tests feed events and assert on actions, with no mocks; every decoder has a fuzz test.
 - New invariants are registered with the simulator's checker in the same change.
 - `scripts/seeds.sh` passes, with every new seeded property test in its list, and every failing seed found so far is a regression test.
-- `docs/design.md` matches the code, and `docs/tech-debts.md` lists any pin or workaround.
+- `docs/design/` matches the code, and `docs/tech-debts.md` lists any pin or workaround.
 - A change to a protocol that a model under `models/` covers updates that model and, where they change, its negative variants and their rows in `scripts/model-rules.tsv` in the same change, and `scripts/models.sh ci` passes; the model gate (`scripts/model-gate.sh`) holds each commit to it. A protocol no model covers gets its model before its code, and code that has a model is held to it ([From spec to code](../design/protocol-models.md#protocol-models)). `deep` runs come at milestones, and no item waits for one.
 
 ## Map
 
-The files in reading order, each with its sections:
+One file per phase, or per part of a long one, in build order:
 
 - [Phase 1: sans-IO core and simulator](phase-1.md)
   - Tooling · Foundations · Disk log · LSM tree and chunk index · ChunkStore and cleaner

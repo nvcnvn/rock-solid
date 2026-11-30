@@ -38,7 +38,7 @@ var stateNames = [...]string{"healthy", "degraded", "at risk", "unavailable", "s
 func StateName(s State) string { return stateNames[s] }
 
 // Failover is the longest a control-plane failover takes: a lapsed grant under a slewed clock
-// (5.5 s) and a collided campaign (2 s), the budget of "Timing" in design.md's MetaStore section.
+// (5.5 s) and a collided campaign (2 s), the budget of "Timing" in docs/design/metastore-raft.md.
 const Failover = 7500 * time.Millisecond
 
 // Input is what a status is computed from: the reads, the Kubernetes objects (nil while the API

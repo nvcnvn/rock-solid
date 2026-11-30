@@ -1,5 +1,5 @@
 // Package node is a storage node's machine beside its replicas: its start, its heartbeat to the
-// control plane and its side of session fencing (design.md's "Sessions and fencing").
+// control plane and its side of session fencing (docs/design/sessions.md).
 package node
 
 import (

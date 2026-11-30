@@ -219,7 +219,7 @@ func openHist(path string) (*histFile, error) {
 }
 
 // nanos reads CLOCK_MONOTONIC_RAW, one clock for every process on the host ("Consistency
-// checking" in docs/design.md says why this one).
+// checking" in docs/design/testing-clusters.md says why this one).
 func (h *histFile) nanos() int64 {
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC_RAW, &h.ts); err != nil {
 		panic(err)

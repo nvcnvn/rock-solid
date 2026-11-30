@@ -14,7 +14,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
-// The ctl/ keys and the commit rule are design.md's "`ctl/` keys and commits".
+// The ctl/ keys and the commit rule are docs/design/metastore-keys.md's "`ctl/` keys and commits".
 
 var bigEndian = binary.BigEndian
 

@@ -454,7 +454,7 @@ func (r *Recovery) failNoSuperblock(ctx *core.Context, copyBlank bool, copyErr e
 	}
 }
 
-// onCopy applies the table of "Superblock repair" in docs/design.md.
+// onCopy applies the table of "Superblock repair" in docs/design/log-cleaning.md.
 func (r *Recovery) onCopy(ctx *core.Context, derr core.DiskError, out *Output) {
 	cp, cerr, blank := Superblock{}, error(derr), false
 	if derr == core.DiskOK {
@@ -702,7 +702,7 @@ func (r *Recovery) pumpFollow(ctx *core.Context, out *Output) {
 	r.startQuarantine(ctx, out)
 }
 
-// applyTable judges each segment by the loaded manifest, as "Recovery" in docs/design.md says.
+// applyTable judges each segment by the loaded manifest, as "Recovery" in docs/design/on-disk-format.md says.
 // A header of this log at NextSeq or more was opened after the base and is used, its row from
 // replay; below it the table decides: listed, the row's state, left out, free under a stale
 // header. A quarantined row stays quarantined without being read again, and a listed segment
@@ -1321,7 +1321,7 @@ func (r *Recovery) count(d *DecodedRecord, seg uint32) {
 	}
 }
 
-// endReplay applies the rules of "Recovery" in docs/design.md. A segment header fits in one
+// endReplay applies the rules of "Recovery" in docs/design/on-disk-format.md. A segment header fits in one
 // sector, so a torn write leaves it whole or as it was, and a damaged one over records past
 // the replay point is damage. The first missing LSN g ends the log only if no record header
 // names g or later durable, every record header found past it lies within the commit_depth
