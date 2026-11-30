@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -968,55 +967,5 @@ func TestReplicatedWritesSurviveFaults(t *testing.T) {
 	// About one slot seed in four holds no slot write, so fewer than eight may all miss by chance.
 	if slots.seeds >= 8 && slots.replayed == 0 {
 		t.Fatalf("none of %d slot seeds held a slot write across a replay", slots.seeds)
-	}
-}
-
-// A recovery write that leaves out the blocks covered when it read its source, not when it was
-// ordered (the epoch change model's neg-recovery-covers-at-read), puts a source's block over a
-// write ordered in between, and two disks then hold different bytes under one version, checked
-// alone, at 2 of the first 300 seeds on the real control plane.
-func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
-	t.Parallel()
-	if _, err := runFaultsOn(t, 204, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead = true }}, false, true); err == nil {
-		t.Fatalf("seed 204 kept %q", invOneVersion)
-	}
-}
-
-// Each planted peering bug breaks its invariant, checked alone, at a seed of the first 300 on the
-// real control plane, as the epoch change model's counterexample for it does: a restarted primary
-// that never asks for a new interval (neg-restart-no-ask) leaves its PG unactivated (6 of 300); a
-// member logging a version out of order (neg-log-out-of-order), here as writes sent again newest
-// first after a reconnect, leaves a member mapping other bytes once recovery settles (14 of 300); a
-// version decided by its own interval's members after a later interval kept it
-// (neg-decide-by-own-interval, 5 of 300) and a primary activating before every member persisted its
-// missing list (neg-activate-before-durable, 43 of 300) each drop a write the primary answered; a
-// later peering that clears a missing-list entry recovery has not done (neg-peering-clears-missing)
-// leaves a member mapping other bytes once recovery settles (20 of 300); a primary that holds a
-// write to a chunk it called unfound rather than answering it (neg-write-on-unfound) still holds it
-// once the run settles (10 of 300); and a primary whose interval a failed version ended that never
-// asks for the next (neg-never-ask) still leads it once the run settles (120 of 300). A restarted
-// member that never asks (neg-member-no-ask) keeps its replayed writes gated, unmapped, once
-// recovery settles at 1 of the stand-in authority's first 500 seeds and none of the real control
-// plane's first 300, so it runs on the stand-in.
-func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
-	t.Parallel()
-	for _, p := range []struct {
-		name    string
-		seed    uint64
-		standIn bool
-		faultPlant
-	}{
-		{"no ask after a restart", 26, false, faultPlant{invActivates, func(c *rcluster) { c.replicaPlants.neverAsk = true }}},
-		{"no ask after a member's restart", 410, true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
-		{"logged out of order", 13, false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.resendNewestFirst = true }}},
-		{"decided by its own interval", 50, false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.ownInterval = true }}},
-		{"activated before lists are durable", 0, false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},
-		{"missing entry cleared", 24, false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.relistNever, c.storePlants.clearListed = true, true }}},
-		{"a write held on an unfound chunk", 3, false, faultPlant{invHeldOrdered, func(c *rcluster) { c.replicaPlants.writeOnUnfound = true }}},
-		{"no ask after a failed version", 3, false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
-	} {
-		if _, err := runFaultsOn(t, p.seed, 2, 24, &p.faultPlant, false, !p.standIn); err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
-		}
 	}
 }

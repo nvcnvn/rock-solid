@@ -1,0 +1,357 @@
+package chunkstore
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// Peering of a PG given up still reaches the intervals since: Z, acknowledged on member B alone while A was in maintenance,
+// is kept when A leads with B in maintenance. With skipPastGiveUp, A's peering skips B's interval and Z reads back lost.
+func TestPeeringPastAGiveUpKeepsLaterWrites(t *testing.T) {
+	t.Parallel()
+	for _, plant := range []bool{false, true} {
+		r, ch := twoLost(t)
+		giveUpAndWrite(t, r, ch, false)
+		plantAll(r.c, func(p *replicaPlants) { p.skipPastGiveUp = plant })
+		r.c.planted = plant
+		ms := r.members()
+		a, b := ms[0].Disk, ms[1].Disk
+		r.lose(a)
+		r.a.maint = map[uint32]bool{a: true}
+		r.tick(2_000_000)
+		z := bytes.Repeat([]byte{0x44}, core.BlockSize)
+		if rp, ok := r.answered(r.c.write(pg0, ch, 0, z), 10_000_000); !ok || rp.Status != StatusOK {
+			t.Fatalf("Z with %d in maintenance answered %+v, %v", a, rp, ok)
+		}
+		r.back(a)
+		r.lose(b)
+		r.a.maint = map[uint32]bool{b: true}
+		r.tick(2_000_000)
+		rp, got := r.read(ch)
+		if lost := rp.Status == StatusOK && got[0] != 0x44; lost != plant {
+			t.Fatalf("skipPastGiveUp %v: with %d in maintenance, Z reads %+v %#x", plant, b, rp, got)
+		}
+		if plant {
+			continue
+		}
+		r.back(b)
+		r.a.maint = nil
+		r.tick(2_000_000)
+		if rp, got := r.read(ch); rp.Status != StatusOK || got[0] != 0x44 {
+			t.Fatalf("with %d back, Z reads %+v %#x", b, rp, got)
+		}
+	}
+}
+
+// A give-up commits only where something is lost: with nothing unfound (found), with a member down whose disk may return
+// (candidate), or on an interval that has not activated while its peering reaches every interval it needs (not stopped),
+// it is refused. Planted, each commits and gives up X, which a disk left holds.
+func TestPlantedGiveUpBugsLoseWrites(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		plant   func(*placementPlants)
+		refused error
+		run     func(t *testing.T, plant func(*authority)) (*soleRun, error)
+	}{
+		{"found", func(p *placementPlants) { p.giveUpFound = true }, ErrNothingLost, giveUpFound},
+		{"candidate", func(p *placementPlants) { p.giveUpWithCandidate = true }, ErrGiveUpCandidate, giveUpWithCandidate},
+		{"not stopped", func(p *placementPlants) { p.giveUpNotStopped = true }, ErrNothingLost, giveUpNotStopped},
+	} {
+		if _, err := tc.run(t, nil); err != tc.refused {
+			t.Fatalf("%s: give-up returned %v, want %v", tc.name, err, tc.refused)
+		}
+		r, err := tc.run(t, func(a *authority) { tc.plant(&a.plant) })
+		if err != nil {
+			t.Fatalf("%s planted: give-up returned %v", tc.name, err)
+		}
+		r.tick(1_000_000)
+		if r.c.found == nil || !strings.Contains(r.c.found.Error(), invOnlyLost) {
+			t.Fatalf("%s planted: found %v", tc.name, r.c.found)
+		}
+	}
+}
+
+// giveUpFound gives up PG 0 with X on both members and nothing unfound.
+func giveUpFound(t *testing.T, plant func(*authority)) (*soleRun, error) {
+	r, _, _ := refillRun(t, 2, 2, 5, plant, "")
+	r.watch()
+	r.tick(2_000_000)
+	return r, r.giveUp()
+}
+
+// giveUpWithCandidate gives up PG 0 with X unfound on its refilled members, while both old disks holding X are down, not declared lost.
+func giveUpWithCandidate(t *testing.T, plant func(*authority)) (*soleRun, error) {
+	r, _, _ := refillRun(t, 2, 2, 5, plant, "")
+	r.watch()
+	r.recovery(false)
+	ms := r.members()
+	r.lose(ms[1].Disk)
+	r.tick(DegradedRefillAfter + 2_000_000)
+	r.lose(ms[0].Disk)
+	r.recovery(true)
+	r.tick(DegradedRefillAfter + 2_000_000)
+	return r, r.giveUp()
+}
+
+// giveUpNotStopped gives up PG 0 as an operator's edit replaces a member holding X, before the new interval activates.
+func giveUpNotStopped(t *testing.T, plant func(*authority)) (*soleRun, error) {
+	r, _, _ := refillRun(t, 2, 2, 5, plant, "")
+	r.watch()
+	r.tick(2_000_000)
+	ms := r.members()
+	d := uint32(1)
+	for slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == d }) {
+		d++
+	}
+	r.a.edits = []Edit{{PG: pg0, Disks: []uint32{ms[0].Disk, d}}}
+	r.publish()
+	return r, r.giveUp()
+}
+
+// giveUpAndWrite gives up PG 0 through the authority, which the PG then peers past, and writes ch's second block, which
+// reads back, after its first as zeros if dropped.
+func giveUpAndWrite(t *testing.T, r *soleRun, ch core.ChunkID, dropped bool) {
+	t.Helper()
+	k := r.c.table.Entry(pg0).Interval
+	if err := r.giveUp(); err != nil {
+		t.Fatal(err)
+	}
+	if e := r.c.table.Entry(pg0); e.Interval != k+1 || e.givenUp() != k {
+		t.Fatalf("after the give-up of %d: %+v", k, e)
+	}
+	data := bytes.Repeat([]byte{0x33}, core.BlockSize)
+	if rp, ok := r.answered(r.c.write(pg0, ch, core.BlockSize, data), 10_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("a write after the give-up answered %+v, %v", rp, ok)
+	}
+	rp, got := r.readLen(ch, 2*core.BlockSize)
+	if rp.Status != StatusOK || !bytes.Equal(got[core.BlockSize:], data) || dropped && !bytes.Equal(got[:core.BlockSize], make([]byte, core.BlockSize)) {
+		t.Fatalf("read after the give-up %+v", rp)
+	}
+}
+
+// A member that holds nothing of a given-up chunk but lists Z, written after the give-up, keeps that listing across a
+// restart, whose first table names the give-up again: with every disk that held Z declared lost, Z reads unfound.
+func TestARestartKeepsTheListingOfAWriteAfterAGiveUp(t *testing.T) {
+	t.Parallel()
+	r, ch, _ := refillRun(t, 2, 2, 5, nil, "")
+	r.watch()
+	r.recovery(false)
+	ms := r.members()
+	d1, d2 := ms[0].Disk, ms[1].Disk
+	r.lose(d2)
+	r.tick(DegradedRefillAfter + 2_000_000)
+	r.lose(d1)
+	r.recovery(true)
+	r.tick(DegradedRefillAfter + 2_000_000)
+	r.declare(t, d1)
+	r.declare(t, d2)
+	r.tick(10_000_000)
+	if err := r.giveUp(); err != nil {
+		t.Fatal(err)
+	}
+	r.tick(3_000_000)
+	ms = r.members()
+	a, b := ms[0].Disk, ms[1].Disk
+	r.lose(a)
+	r.a.maint = map[uint32]bool{a: true}
+	r.tick(2_000_000)
+	z := bytes.Repeat([]byte{0x44}, core.BlockSize)
+	if rp, ok := r.answered(r.c.write(pg0, ch, 0, z), 10_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("Z answered %+v, %v", rp, ok)
+	}
+	r.recovery(false)
+	r.back(a)
+	r.a.maint = nil
+	r.tick(3_000_000)
+	na := r.c.node(a)
+	if x, _ := r.c.reps[na].Store().Index().Chunk(testPool, ch); x.ListedIn == 0 || x.Version != 0 {
+		t.Fatalf("disk %d holds %+v, not only a listing of Z", a, x)
+	}
+	r.lose(b)
+	r.tick(2_000_000)
+	r.c.s.CrashRandom(uint32(na))
+	r.c.s.Restart(uint32(na))
+	r.tick(5_000_000)
+	if x, _ := r.c.reps[na].Store().Index().Chunk(testPool, ch); x.ListedIn == 0 {
+		t.Fatalf("disk %d lost its listing of Z across a restart: %+v", a, x)
+	}
+	r.declare(t, b)
+	r.recovery(true)
+	r.tick(DegradedRefillAfter + 10_000_000)
+	if rp, _ := r.read(ch); rp.Status == StatusOK {
+		t.Fatalf("Z, acknowledged after the give-up and held by no disk left, reads OK, not unfound")
+	}
+}
+
+// A give-up staged with an edit that replaces every member is left out of that table, so its peering reaches the interval
+// that holds Y, a chunk the give-up does not record, and Y reads as written. The record is forced, standing for one
+// CheckGiveUp passed the step before.
+func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
+	t.Parallel()
+	r, x, _ := refillRun(t, 2, 2, 5, nil, "")
+	r.tick(2_000_000)
+	y := chunkIn(pg0, 1, 1)
+	if rp, ok := r.answered(r.c.write(pg0, y, 0, bytes.Repeat([]byte{0x22}, core.BlockSize)), 5_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("Y answered %+v, %v", rp, ok)
+	}
+	r.tick(2_000_000)
+	ms := r.members()
+	var spare []uint32
+	for d := uint32(1); d <= 5 && len(spare) < 2; d++ {
+		if d != ms[0].Disk && d != ms[1].Disk {
+			spare = append(spare, d)
+		}
+	}
+	clear(r.acked)
+	r.a.edits = []Edit{{PG: pg0, Disks: spare}}
+	k := r.c.table.Entry(pg0).Interval
+	r.a.giveUps = []PGGiveUp{{PG: pg0, GiveUp: GiveUp{Interval: k, Drop: true, Chunks: []core.ChunkID{x}}}}
+	r.recovery(false)
+	r.publish()
+	if e := r.c.table.Entry(pg0); len(e.GiveUps) != 0 {
+		t.Fatalf("the edit's table records %+v", e.GiveUps)
+	}
+	r.tick(5_000_000)
+	if rp, got := r.read(y); rp.Status == StatusOK && got[0] != 0x22 {
+		t.Fatalf("Y reads %#x", got[0])
+	}
+}
+
+// A rep2 pool of 5 disks takes writes to three chunks while disks, its members more often, are cut off and come back,
+// are declared lost, and restart, and recovery stops and starts, and an operator gives up PG 0 at random through the leader's check, which commits only for a stopped or an
+// unfound interval: no give-up loses what a disk left holds, and a chunk written since every give-up covering its
+// newest acknowledged version never reads as zeros. A run of its own seeds fails if none gives up.
+func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
+	t.Parallel()
+	var runs, gave int
+	seeds.Run(t, 0, 20, func(seed uint64) {
+		runs++
+		n, err := giveUpRun(t, seed)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		gave += n
+	})
+	t.Logf("%d seeds, %d give-ups committed", runs, gave)
+	if seeds.Default() && gave == 0 {
+		t.Fatalf("none of %d seeds gave up", runs)
+	}
+}
+
+// Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
+// seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
+// (2 of 40).
+func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
+	defer func() { plantGiveUp = placementPlants{} }()
+	for _, tc := range []struct {
+		name string
+		seed uint64
+		bug  placementPlants
+	}{
+		{"found", 0, placementPlants{giveUpFound: true}},
+		{"candidate", 10, placementPlants{giveUpWithCandidate: true}},
+		{"not stopped", 13, placementPlants{giveUpNotStopped: true}},
+	} {
+		plantGiveUp = tc.bug
+		if _, err := giveUpRun(t, tc.seed); err == nil || !strings.Contains(err.Error(), invOnlyLost) {
+			t.Errorf("%s, seed %d: %v", tc.name, tc.seed, err)
+		}
+	}
+}
+
+func giveUpRun(t *testing.T, seed uint64) (int, error) {
+	rng := core.NewRand(seed)
+	r, _, _ := refillRunOn(t, 2, 2, 5, nil, "", true)
+	r.c.planted = true
+	chunks := []core.ChunkID{chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1), chunkIn(pg0, 1, 2)}
+	pick := func(ok func(d uint32) bool) uint32 {
+		var ds []uint32
+		for d := uint32(1); d <= 5; d++ {
+			if ok(d) {
+				ds = append(ds, d)
+			}
+		}
+		if len(ds) == 0 {
+			return 0
+		}
+		return ds[rng.Below(uint64(len(ds)))]
+	}
+	gave := 0
+	for range 60 {
+		switch [...]int{0, 0, 2, 2, 3, 4, 4, 5, 6, 6, 7}[rng.Below(11)] {
+		case 0:
+			ch := chunks[rng.Below(uint64(len(chunks)))]
+			r.answered(r.c.write(pg0, ch, 0, bytes.Repeat([]byte{byte(rng.Range(1, 255))}, core.BlockSize)), 5_000_000)
+		case 2:
+			member := func(d uint32) bool {
+				return slices.ContainsFunc(r.members(), func(m Member) bool { return m.Disk == d })
+			}
+			if len(r.isolated) < 2 {
+				if d := pick(func(d uint32) bool { return !r.isolated[d] && (member(d) || rng.Chance(1, 3)) }); d != 0 {
+					r.lose(d)
+				}
+			}
+		case 3:
+			if d := pick(func(d uint32) bool { return r.isolated[d] && !r.c.declared[d] }); d != 0 {
+				r.back(d)
+			}
+		case 4:
+			if d := pick(func(d uint32) bool { return r.isolated[d] && !r.c.declared[d] }); d != 0 && len(r.c.declared) < 2 && r.lost(d) == nil {
+				if r.c.declared == nil {
+					r.c.declared = map[uint32]bool{}
+				}
+				r.c.declared[d] = true
+			}
+		case 5:
+			if d := pick(func(d uint32) bool { return !r.isolated[d] }); d != 0 {
+				n := uint32(r.c.node(d))
+				r.c.s.CrashRandom(n)
+				r.c.s.Restart(n)
+			}
+		case 6:
+			had := len(r.c.table.Entry(pg0).GiveUps)
+			if r.giveUp() == nil && len(r.c.table.Entry(pg0).GiveUps) > had {
+				gave++
+			}
+		case 7:
+			r.recovery(rng.Chance(1, 2))
+		}
+		r.tick(core.Tick(rng.Range(1, 70)) * 1_000_000)
+	}
+	for d := range r.isolated {
+		if !r.c.declared[d] {
+			r.back(d)
+		}
+	}
+	r.recovery(true)
+	r.tick(2 * DegradedRefillAfter)
+	if r.c.found != nil {
+		return gave, r.c.found
+	}
+	if err := r.c.inv.Check(); err != nil {
+		return gave, err
+	}
+	e := r.c.table.Entry(pg0)
+	newest := map[core.ChunkID]uint64{}
+	for id, rp := range r.c.cl.replies {
+		if ch, ok := r.c.updated[id]; ok && rp.Status == StatusOK {
+			newest[ch] = max(newest[ch], rp.Version)
+		}
+	}
+	for ch, v := range newest {
+		if slices.ContainsFunc(e.GiveUps, func(g GiveUp) bool { return g.Interval >= intervalOf(v) && (g.All || slices.Contains(g.Chunks, ch)) }) {
+			continue
+		}
+		if rp, got := r.read(ch); rp.Status == StatusOK && got[0] == 0 {
+			return gave, fmt.Errorf("%v, acknowledged at %#x past every give-up of it, reads as zeros", ch, v)
+		}
+	}
+	return gave, nil
+}

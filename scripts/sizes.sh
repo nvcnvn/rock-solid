@@ -19,18 +19,12 @@ internal/disklog/recovery.go 1508
 internal/meta/sessions_test.go 1499
 internal/loop/looptest/node_metas_test.go 1393
 internal/meta/ctlhost_test.go 1332
-internal/chunkstore/invariants_test.go 1267
 internal/chunkstore/index.go 1251
 internal/raftshard/host.go 1248
-internal/disklog/recovery_test.go 1248
 internal/loop/looptest/round_test.go 1216
 internal/raftshard/shard.go 1179
-internal/chunkstore/raft_test.go 1163
 tools/tracedata/main.go 1142
-internal/chunkstore/refill_leaving_test.go 1066
 internal/meta/members_test.go 1038
-internal/chunkstore/replica_recover_test.go 1020
-internal/chunkstore/replica_faults_test.go 1019
 '
 
 list() {
