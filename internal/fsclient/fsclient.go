@@ -63,7 +63,8 @@ type Config struct {
 }
 
 // Read asks for the keys of [Start, End), at most Limit, from the shard leader's lease reads; Reg
-// makes it an open or a release of the file by Session's Mount at the file's owner.
+// makes it an open or a release of the file by Session's Mount at the file's owner, or the answer
+// to the drain of the file by the owner of Term.
 type Read struct {
 	Token      uint64
 	Start, End []byte
@@ -71,6 +72,7 @@ type Read struct {
 	Reg        byte
 	Session    uint64
 	Mount      uint32
+	Term       uint64
 }
 
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.
@@ -198,9 +200,11 @@ type node struct {
 	wrote     bool
 	lastWrite int64
 	step      uint64
-	// busy is the request changing its attributes; queue waits for it.
-	busy  *op
-	queue []*op
+	// busy is the request changing its attributes; queue waits for it. draining holds every
+	// WRITE behind busy while an owner's drain of the file runs.
+	busy     *op
+	queue    []*op
+	draining bool
 }
 
 type handle struct {
@@ -227,6 +231,7 @@ const (
 	opReserveInodes fuseproto.Opcode = 1<<32 - 1 - iota
 	opReadFree
 	opReserveSlots
+	opDrain
 )
 
 type op struct {
@@ -634,9 +639,15 @@ func entryKey(key []byte) bool {
 	return meta.DecodeKey(key, &k) == nil && k.Tag == meta.InodeEntry
 }
 
-// failed ends o, whose Read failed: an internal read of the shard's f key as a slot reservation
-// that got no answer, any other request with its errno.
+// failed ends o, whose Read failed: a drain unanswered, which its owner asks again; an internal
+// read of the shard's f key as a slot reservation that got no answer; any other request with its
+// errno.
 func (m *Machine) failed(o *op, out *Output) {
+	if o.req.Opcode == opDrain {
+		m.node(o.req.NodeID).draining = false
+		m.end(o, out)
+		return
+	}
 	if o.req.Opcode == opReadFree {
 		m.alloc.SlotsFailed()
 		m.internalDone(o, out)
@@ -723,6 +734,8 @@ func (m *Machine) run(o *op, out *Output) {
 		o.vbuf, o.scan = o.vbuf[:0], o.scan[:0]
 	}
 	switch o.req.Opcode {
+	case opDrain:
+		m.drain(o, out)
 	case opReadFree:
 		m.alloc.FreeRead(o.got[0].ok)
 		if m.alloc.Free() {

@@ -305,7 +305,7 @@ func (g *Mount) setAddrs() {
 	}
 }
 
-// OnEvent takes a meta answer, a new owner's ask to re-register, a chunk reply, either client's
+// OnEvent takes a meta answer, a new owner's ask to re-register, an owner's drain, a chunk reply, either client's
 // timer or a lost peer. The caller reads the kernel's queue dry before a meta answer: the mount
 // writes no attributes fetched before a request for the same inode that it has read, and one the
 // kernel queued before the reply would be sent before it lands, so the kernel would drop its
@@ -321,6 +321,14 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		}
 		if err == nil && session == g.session && g.mapped {
 			g.reclaim(ctx, group, term)
+		}
+	case ev.Kind == core.EvNetRecv && ev.Msg.Group() && kind == meta.KindDrain:
+		_, session, term, volume, ino, err := meta.DecodeDrain(ctx.Pool, &ev.Msg)
+		if ev.Msg.Buf != core.NoBuf {
+			ctx.Pool.Free(ev.Msg.Buf)
+		}
+		if err == nil && session == g.session && volume == g.cfg.Volume && g.mapped {
+			g.feed(ctx, func(o *Output) { g.m.Drain(ctx, ino, term, o) })
 		}
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group(), ev.Kind == core.EvTimer && ev.Timer == MountTimer:
 		g.routed(ctx, func(o *meta.RouterOutput) { g.mc.OnEvent(ctx, ev, o) })
@@ -487,7 +495,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		h = new(sentRead)
 	}
 	h.token, h.group = rd.Token, 0
-	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount}
+	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term}
 	if rd.End == nil {
 		h.rd.End = nil
 	}

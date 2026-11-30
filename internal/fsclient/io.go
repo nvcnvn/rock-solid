@@ -1,6 +1,8 @@
 package fsclient
 
 import (
+	"slices"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -37,7 +39,8 @@ func past(o *op, n *node) bool {
 
 // write writes data through to its chunks' primaries, raising alloc_end first when it reaches a
 // chunk at or past it: a crash between would leave a chunk that the inode's purge, which frees
-// chunks below alloc_end, misses.
+// chunks below alloc_end, misses. While a drain of the file runs it waits behind it as a raise
+// does, so it is sent under the attributes the drain takes.
 func (m *Machine) write(o *op, data []byte, out *Output) {
 	end := o.req.Offset + uint64(len(data))
 	switch {
@@ -51,7 +54,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	o.req.Size = uint32(len(data))
 	n := m.node(o.req.NodeID)
-	if !past(o, n) || m.plant.raiseAfterWrite {
+	if !past(o, n) && !n.draining || m.plant.raiseAfterWrite {
 		o.step = writeChunk
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
 		return
@@ -216,8 +219,61 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 	}
 	if o.req.Opcode == fuseproto.OpRead {
 		m.read(o, out)
-	} else {
-		m.wrote(o, out)
+		return
+	}
+	ino := o.req.NodeID
+	m.wrote(o, out)
+	if n := m.nodes[ino]; n != nil && n.draining && n.busy.step == drainWrites {
+		m.run(n.busy, out)
+	}
+}
+
+// The steps of a drain.
+const (
+	drainWrites = iota + 1
+	drainAnswer
+)
+
+// Drain takes the ask of the owner of term that the mount drain ino: take the attributes of the
+// file's pending purge, and answer once every chunk write it sent under older ones returned. It
+// holds the file's attribute changes and new WRITEs meanwhile.
+func (m *Machine) Drain(ctx *core.Context, ino, term uint64, out *Output) {
+	m.pool = ctx.Pool
+	o := m.newOp()
+	o.req.Opcode, o.req.NodeID, o.over = opDrain, ino, term
+	m.run(o, out)
+}
+
+// drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,
+// answers with a RegDrained read of the attributes, and takes them, the bytes it wrote past
+// their size cut by the truncate.
+func (m *Machine) drain(o *op, out *Output) {
+	ino := o.req.NodeID
+	n := m.node(ino)
+	switch o.step {
+	case 0:
+		if !m.lock(o, n) {
+			return
+		}
+		n.draining, o.step = true, drainWrites
+		fallthrough
+	case drainWrites:
+		if slices.ContainsFunc(m.ops, func(p *op) bool {
+			return p.req.Opcode == fuseproto.OpWrite && p.req.NodeID == ino && p.step == writeChunk
+		}) {
+			return
+		}
+		m.fetch(o, ino, false, out)
+		rd := &out.Reads[len(out.Reads)-1]
+		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.over
+		o.step = drainAnswer
+	case drainAnswer:
+		if _, ok := m.took(o, ino); ok {
+			m.change(n)
+			n.written = min(n.written, n.attr.Size)
+		}
+		n.draining = false
+		m.end(o, out)
 	}
 }
 
