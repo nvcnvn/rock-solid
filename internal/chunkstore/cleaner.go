@@ -499,6 +499,9 @@ func (s *Store) cleanReadDone(ctx *core.Context, i int, derr core.DiskError) {
 	s.cl.freeReads = append(s.cl.freeReads, i)
 	j := &rd.pass.job
 	j.reads--
+	if derr != core.DiskOK {
+		s.ioErrs.add(ctx.Now)
+	}
 	if derr != core.DiskOK || s.phase != serving {
 		j.failed = true
 	}

@@ -185,3 +185,16 @@ func TestACleanJobRunsOffTheLoop(t *testing.T) {
 	}
 	h.holds()
 }
+
+// A read the cleaner's pass fails counts as the store's I/O error, as a client read's does, so
+// bad sectors under data only compaction reads still mark the disk failing.
+func TestACleanReadErrorCountsAsTheStoresIOError(t *testing.T) {
+	h := primedWith(t, cleanConfig())
+	h.inv.Off(invReads)
+	h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskRead)})
+	h.s.cfg.CleanFree = 100
+	h.sync(h.write(chunk(3), 0, fill(core.BlockSize, 1), 0))
+	if io, _ := h.s.Errors(); io.N == 0 || io.Last != h.ctx.Now {
+		t.Fatalf("failed clean reads counted %+v", io)
+	}
+}
