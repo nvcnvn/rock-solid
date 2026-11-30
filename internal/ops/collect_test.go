@@ -320,6 +320,20 @@ func TestAHaltedVoterSaysWhyItHalted(t *testing.T) {
 	}
 }
 
+// A group whose every voter a replica comparison halted says none is replaced, so it stays down
+// until recovered, and that a support bundle keeps no replica's state.
+func TestAGroupAComparisonHaltedWholeSaysItStaysDown(t *testing.T) {
+	c := newCluster(1)
+	for n := uint32(1); n <= 3; n++ {
+		c.halt(n, "comparison")
+	}
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group") })
+	if i < 0 || !strings.Contains(st.Now[i].Text, "replaces none") || !strings.Contains(st.Now[i].Text, "keeps no replica's state") {
+		t.Fatalf("items %+v", st.Now)
+	}
+}
+
 func TestHighestStateWins(t *testing.T) {
 	c := newCluster(1)
 	c.short(1, 2)

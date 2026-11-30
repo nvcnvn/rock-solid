@@ -591,10 +591,10 @@ func (s *GroupStatus) rate(n, live uint32, causes []string) {
 		}
 		s.Text += ", no majority"
 		if s.Halted > 0 {
-			s.Text += fmt.Sprintf("; %d halted%s", s.Halted, haltWhy(causes))
+			s.Text += fmt.Sprintf("; %d halted%s", s.Halted, haltWhy(causes, s.Halted >= n))
 		}
 	case s.Halted > 0:
-		s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted%s", s.Halted, n, haltWhy(causes))
+		s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted%s", s.Halted, n, haltWhy(causes, false))
 	case live < n:
 		s.Health, s.Text = Degraded, fmt.Sprintf("short a voter: %d of %d up", live, n)
 	default:
@@ -603,14 +603,17 @@ func (s *GroupStatus) rate(n, live uint32, causes []string) {
 }
 
 // haltWhy is how a group's voters halted, at an entry their release cannot decode or by a replica
-// comparison, with what to do about each.
-func haltWhy(causes []string) string {
+// comparison, with what to do about each; all is whether every voter halted.
+func haltWhy(causes []string, all bool) string {
 	var why []string
 	if slices.Contains(causes, "decode") {
 		why = append(why, "at an entry their release cannot decode, so run the release of the group's other voters on their nodes")
 	}
-	if slices.Contains(causes, "comparison") {
-		why = append(why, "by a replica comparison, so collect a support bundle before they are replaced: rock-solid support-bundle")
+	switch {
+	case slices.Contains(causes, "comparison") && all:
+		why = append(why, "by a replica comparison, which replaces none of them, so the group stays down, each replica's state on its disk, until it is recovered from a chosen replica or a metadata export, which no command does yet: keep those disks, check that their nodes run one release, and collect a support bundle, which keeps no replica's state: rock-solid support-bundle")
+	case slices.Contains(causes, "comparison"):
+		why = append(why, "by a replica comparison, so check that their nodes run the release of the group's other voters; the replacement deletes their state, and a support bundle keeps no replica's state: rock-solid support-bundle")
 	}
 	if len(why) == 0 {
 		return ""

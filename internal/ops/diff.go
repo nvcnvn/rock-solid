@@ -556,8 +556,8 @@ func (d *differ) halted() {
 			if r.HaltCause == "comparison" {
 				x.Kind = "halted-by-comparison"
 				x.Text = fmt.Sprintf("replica %d of %s on %s halted at entry %d, a replica comparison's verdict: its state differs from its group's majority, or no state had a majority", r.ID, group, n, r.HaltIndex)
-				x.Meaning = "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, from a voter still running, but what set its state apart, a release that applies an update differently or a key changed on its disk, remains"
-				x.Action = fmt.Sprintf("collect a support bundle before the replacement removes its state, then check that %s runs the release of its group's other voters: rock-solid support-bundle --since %s", n, d.at.Add(-us(r.HaltAgeUs)-time.Hour).UTC().Format(time.RFC3339))
+				x.Meaning = "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, from a voter still running, once a metadata node holds none of its group's voters (on three metadata nodes, not until one is free), but what set its state apart, a release that applies an update differently or a key changed on its disk, remains"
+				x.Action = fmt.Sprintf("check that %s runs the release of its group's other voters, and collect a support bundle for the halt's facts and recorder files; it keeps no replica's state, which the replacement deletes: rock-solid support-bundle --since %s", n, d.at.Add(-us(r.HaltAgeUs)-time.Hour).UTC().Format(time.RFC3339))
 			}
 			d.add(x)
 		}
