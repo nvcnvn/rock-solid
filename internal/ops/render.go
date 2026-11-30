@@ -245,11 +245,18 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			state += fmt.Sprintf(", %d unfound chunks", p.Unfound)
 		}
 		b.WriteString(fmt.Sprintf("state    %s; min_live %d, %d members up\n", state, p.MinLive, p.Up))
+		primary := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" })
+		if primary >= 0 {
+			m := p.Members[primary]
+			b.WriteString(fmt.Sprintf("primary  acting: disk %d (%s), the first member up\n", m.Disk, NodeName(m.Node)))
+		} else {
+			b.WriteString("primary  none: no member is up\n")
+		}
 		b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", "copy", "mark", "data"))
 		for k, m := range p.Members {
 			role, data := "copy", "clean"
 			switch {
-			case k == 0:
+			case k == primary:
 				role = "primary"
 			case m.Leaving:
 				role = "leaving"
@@ -264,8 +271,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data))
 		}
-		if p.Health != Healthy && len(p.Members) > 0 {
-			b.WriteString(st.peersLine(p.Members[0].Node, p.Members))
+		if p.Health != Healthy && primary >= 0 {
+			b.WriteString(st.peersLine(p.Members[primary].Node, p.Members))
 		}
 		b.WriteString(fmt.Sprintf("raw      interval %d\n", p.Interval))
 	case "node":
