@@ -207,7 +207,7 @@ coverage() {
 			# pairs whose messages arrive as sent: OpenGrant and OpenLapse need Clocks off, which the epoch traces
 			# have but record no lease of; Ask, Grant, GrantRefused and RecvGrant a stopped grantor or a slow pair;
 			# EndWait, Restart and Reboot a restart; RateStep, a rate step, whose window the code bounds from other
-			# grants than the spec's; NetFault, a partition, after which the code asks a heartbeat after its last
+			# grants than the spec does; NetFault, a partition, after which the code asks a heartbeat after its last
 			# lost ask where the spec asks at once.
 			never = ""
 			n = split("Fold Renew Adopt Peer Activate CounterOut AskNext RestartAsk ReportRecovered Persist Recover Send Order Refuse Deliver PastRefuses OwnLogged Answer " \

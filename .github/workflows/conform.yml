@@ -27,7 +27,7 @@ defaults:
     shell: bash
 
 env:
-  RUN: ^TestPeeringKeepsAcknowledgedWritesAcrossPrimaries$|^TestConformResendSeeds$|^TestConformReplacementSeeds$
+  RUN: ^TestPeeringKeepsAcknowledgedWritesAcrossPrimaries$|^TestConformResendSeeds$|^TestConformReplacementSeeds$|^TestConformLease$
   COUNT: "500"
   # Plants run from seed 0: conform.sh fails a caught plant that fires on none of seeds 0 to 39, the
   # nightly run's 40, which take about 2 h 30 m on the SYS-2 with the resend plants, an estimate until
