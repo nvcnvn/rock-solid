@@ -339,6 +339,39 @@ func TestANodeStartsItsDevicesAndTakesItsDisksAndTablesOverTCP(t *testing.T) {
 	}
 }
 
+// A storage node whose first control-plane voter follows moves to the leader before the leader
+// sends it a membership, so before its device's replica starts; the replica heartbeats that leader,
+// and its disk stays up past node_down_after.
+func TestADiskJoinedThroughAFollowerStaysUp(t *testing.T) {
+	_, admins, vs := startVoters(t, 3, nil)
+	lead := leadingAt(admins, -1, 60*time.Second)
+	if lead < 0 {
+		t.Fatal("three voters elected no leader under its lease")
+	}
+	follower := (lead + 1) % len(vs)
+	ctls := append([]voter{vs[follower]}, slices.Delete(slices.Clone(vs), follower, follower+1)...)
+	dev := filepath.Join(testDir(t), "node-dev")
+	device(t, dev, false)
+	runNode(t, nodeConfig{Node: 4, Ctls: ctls, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{dev}})
+	var mark string
+	var heard core.Tick
+	joined := func() bool {
+		f, ok := leaderFacts(admins[lead])
+		if !ok || f.Leader == nil || len(f.Leader.Disks) != 1 {
+			return false
+		}
+		mark, heard = f.Leader.Disks[0].Mark, f.Leader.Disks[0].HeardAgeUs
+		return true
+	}
+	if !within(60*time.Second, joined) {
+		t.Fatal("the node's disk never joined the leader's record")
+	}
+	time.Sleep(time.Duration(chunkstore.NodeDownAfter)*time.Microsecond + 2*time.Second)
+	if !joined() || mark != "up" || heard > 2*chunkstore.RetryAfter {
+		t.Fatalf("past node_down_after the leader has the disk %q, heard %v µs ago", mark, heard)
+	}
+}
+
 // dataGroup is the first data group, which the control-plane leader adds once a metadata node reports.
 const dataGroup = ctlGroup + 1
 
