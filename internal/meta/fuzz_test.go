@@ -126,6 +126,15 @@ func FuzzPieces(f *testing.F) {
 	f.Add([]byte{0}, []byte{}, uint16(0))
 	f.Add(append([]byte{2}, make([]byte, MaxValue-1)...), make([]byte, MaxValue), uint16(7))
 	f.Add(append([]byte{maxPieces}, make([]byte, MaxValue-1)...), make([]byte, MaxValue), uint16(MaxValue-1))
+	for _, n := range []int{1500, 3500, MaxSplit} {
+		v := bytes.Repeat([]byte("p"), n)
+		head, err := AppendHead(nil, v)
+		if err != nil {
+			f.Fatal(err)
+		}
+		last := len(Piece(v, Pieces(n)))
+		f.Add(head, v[:MaxValue], uint16(last-1))
+	}
 	f.Fuzz(func(t *testing.T, head, piece []byte, last uint16) {
 		vals := [][]byte{head}
 		if m, _, err := DecodeHead(head); err == nil && m > 0 {
