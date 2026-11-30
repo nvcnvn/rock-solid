@@ -27,6 +27,7 @@ const (
 	KindRead       byte = 0x52
 	KindReadAnswer byte = 0x53
 	KindReclaim    byte = 0x54
+	KindDrain      byte = 0x56
 	kindAt              = 1 + 8
 	msgHead             = kindAt + 1 + 8
 	notLeaderLen        = 8 + 8 + 4 + 8
@@ -222,8 +223,8 @@ func DecodeAnswer(pool core.BufPool, msg *core.Msg, a *Answer) error {
 // Read asks a group's leader for the keys of [Start, End), a nil End the rest of the key space, at
 // most Limit of them and MaxScanBytes of keys and values, from its state at one instant.
 // Reg makes the Read an open or a release of the file whose attributes Start names, by Session's
-// Mount, at the file's owner ("Inode owner" in docs/design/metastore-keys.md), or a
-// re-registration with the owner of Term.
+// Mount, at the file's owner ("Inode owner" in docs/design/metastore-keys.md), a re-registration
+// with the owner of Term, or the answer to that owner's drain of the file.
 type Read struct {
 	Start, End []byte
 	Limit      int
@@ -233,14 +234,15 @@ type Read struct {
 	Term       uint64
 }
 
-// A Read's Reg: none, an open, a release, a re-registration of an open, and the end of a session's
-// re-registration with the owner of Term.
+// A Read's Reg: none, an open, a release, a re-registration of an open, the end of a session's
+// re-registration with the owner of Term, and a mount's answer to that owner's drain of a file.
 const (
 	RegNone byte = iota
 	RegOpen
 	RegRelease
 	RegReopen
 	RegReclaimed
+	RegDrained
 )
 
 const regLen = 1 + 8 + 4 + 8
@@ -254,7 +256,7 @@ func (r *Read) check() error {
 	if len(r.Start) > MaxKey+1 || len(r.End) > MaxKey+1 {
 		return ErrTooLarge
 	}
-	if r.Reg > RegReclaimed {
+	if r.Reg > RegDrained {
 		return ErrMalformed
 	}
 	return nil

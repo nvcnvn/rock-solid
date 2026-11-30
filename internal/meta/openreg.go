@@ -66,6 +66,7 @@ type registry struct {
 	owners  []ownership
 	asks    uint64
 	evicts  []uint64
+	drains  []drain
 	fs      FS
 	key     []byte
 	scan    ScanResult
@@ -101,7 +102,20 @@ type waiting struct {
 	fenced uint64
 }
 
-// ReclaimGap is how often a new owner asks the sessions it waits on to re-register.
+// drain is the purger's ask, through the owner of term, that every mount that had a file open
+// when it began take the attributes of the file's pending purge entry, and answer once each chunk
+// write it sent under older ones returned: the entry, the mounts not yet answered, when it began,
+// and when the owner last asked them and asked to evict them.
+type drain struct {
+	at                    inodeAt
+	entry                 Purge
+	term                  uint64
+	wait                  []opener
+	since, asked, evicted core.Tick
+}
+
+// ReclaimGap is how often a new owner asks the sessions it waits on to re-register, and how often
+// an owner asks the mounts a drain waits on.
 const ReclaimGap = core.Tick(100_000)
 
 // regPlants are bugs a test plants: an orphan freed while open, as an unlink freeing an open file
@@ -287,6 +301,87 @@ func (g *registry) scanStep(s *Shard, o *ownership) {
 	o.from = append(append(o.from[:0], g.scan.KVs[len(g.scan.KVs)-1].Key...), 0)
 }
 
+// drained reports whether the purger may run e, at's pending purge entry, on s: at once when
+// the file is gone or no mount has it open, and otherwise once every mount that had it open when
+// its drain began answered, or left the registry as its session's fence was acknowledged. A
+// replica that does not own the group, or owns it in its grace period, cannot tell who has the
+// file open. A drain begins anew for another entry or term, and ends when it reports true.
+func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
+	g.key, _ = AppendKey(g.key[:0], &Key{Space: SpaceFS, Volume: at.volume, Inode: at.inode, Tag: InodeAttr})
+	if _, ok := g.get(s); !ok {
+		return true
+	}
+	o := g.own(s)
+	if o == nil || o.grace {
+		return false
+	}
+	i := slices.IndexFunc(g.drains, func(d drain) bool { return d.at == at })
+	if !g.open(at) {
+		if i >= 0 {
+			g.drains = slices.Delete(g.drains, i, i+1)
+		}
+		return true
+	}
+	if i < 0 || g.drains[i].entry != e || g.drains[i].term != o.term {
+		if i < 0 {
+			i = len(g.drains)
+			g.drains = append(g.drains, drain{})
+		}
+		d := &g.drains[i]
+		*d = drain{at: at, entry: e, term: o.term, since: now, wait: d.wait[:0]}
+		for _, r := range g.rows {
+			if r.at == at {
+				d.wait = append(d.wait, r.who)
+			}
+		}
+	}
+	d := &g.drains[i]
+	d.wait = slices.DeleteFunc(d.wait, func(w opener) bool {
+		_, ok := g.index[openKey{at, w}]
+		return !ok
+	})
+	if len(d.wait) > 0 {
+		return false
+	}
+	g.drains = slices.Delete(g.drains, i, i+1)
+	return true
+}
+
+// drainAsks asks, for the drains of o's group, each mount not yet answered to drain the file
+// every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
+// still waited on after lease, again each lease, as for an unanswered recall. A drain of another
+// term is dropped.
+func (g *registry) drainAsks(now core.Tick, o *ownership, lease core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
+	g.drains = slices.DeleteFunc(g.drains, func(d drain) bool { return d.at.group == o.group && d.term != o.term })
+	for i := range g.drains {
+		d := &g.drains[i]
+		if d.at.group != o.group {
+			continue
+		}
+		if now-max(d.since, d.evicted) >= lease {
+			d.evicted = now
+			for _, w := range d.wait {
+				g.evicts = append(g.evicts, w.session)
+			}
+		}
+		if d.asked != 0 && now-d.asked < ReclaimGap {
+			continue
+		}
+		d.asked = now
+		for _, w := range d.wait {
+			j := slices.Index(g.sess.Live, w.session)
+			if j < 0 {
+				continue
+			}
+			a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: g.sess.Nodes[j]}}
+			if EncodeDrain(pool, d.at.group, w.session, d.term, d.at.volume, d.at.inode, &a.Msg) == nil {
+				acts = append(acts, a)
+			}
+		}
+	}
+	return acts
+}
+
 // register serves rd, an open, a release or a re-registration of the file whose attributes Start
 // names, to which kvs, from the leader's state, answer, at o, s's ownership of group, nil when s
 // does not lead it. An open from a session that may not register is refused ErrFenced, and one in
@@ -311,6 +406,14 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 	var a Attr
 	found := len(kvs) > 0 && bytes.Equal(kvs[0].Key, rd.Start) && DecodeAttr(kvs[0].Value, &a) == nil
 	key := openKey{inodeAt{group, k.Volume, k.Inode}, opener{rd.Session, rd.Mount}}
+	if rd.Reg == RegDrained {
+		for i := range g.drains {
+			if d := &g.drains[i]; d.at == key.at && d.term == rd.Term {
+				d.wait = slices.DeleteFunc(d.wait, func(w opener) bool { return w == key.who })
+			}
+		}
+		return nil
+	}
 	i, there := g.index[key]
 	switch {
 	case rd.Reg == RegOpen && o != nil && o.grace && !g.plant.openInGrace:
@@ -454,6 +557,7 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 			o.stepped = ctx.Now
 			g.scanStep(s, o)
 		}
+		acts = g.drainAsks(ctx.Now, o, sv.Lease, acts, ctx.Pool)
 	}
 	if len(g.frees) == 0 {
 		return acts
@@ -540,4 +644,21 @@ func DecodeReclaim(pool core.BufPool, msg *core.Msg) (group, session, term uint6
 	}
 	group, _, session, _ = Peek(msg)
 	return group, session, le.Uint64(b), nil
+}
+
+// EncodeDrain writes an owner's ask to session that each of its mounts with inode of volume open
+// drain it, answering with a RegDrained Read of term, into msg.
+func EncodeDrain(pool core.BufPool, group, session, term uint64, volume uint32, inode uint64, msg *core.Msg) error {
+	return encodeBody(pool, group, KindDrain, session, le.AppendUint64(le.AppendUint32(le.AppendUint64(nil, term), volume), inode), msg)
+}
+
+// DecodeDrain decodes a KindDrain message into its group, session, term, volume and inode, or
+// ErrMalformed.
+func DecodeDrain(pool core.BufPool, msg *core.Msg) (group, session, term uint64, volume uint32, inode uint64, err error) {
+	b, err := msgBody(pool, KindDrain, msg)
+	if err != nil || len(b) != 20 {
+		return 0, 0, 0, 0, 0, ErrMalformed
+	}
+	group, _, session, _ = Peek(msg)
+	return group, session, le.Uint64(b), le.Uint32(b[8:]), le.Uint64(b[12:]), nil
 }

@@ -579,3 +579,69 @@ func TestARoundReplicaNotStartedFreesNothing(t *testing.T) {
 		t.Fatalf("%d orphans to look at and %d opens after a free on a replica not started", len(sv.reg.frees), len(sv.reg.rows))
 	}
 }
+
+// purge runs the leader's purger and returns the punches it sends.
+func (o *owner) purge() []PurgePunch {
+	var ps []PurgePunch
+	o.c.call(o.l, func(ctx *core.Context, out *Output) { ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil) })
+	return ps
+}
+
+// drains reports the sessions the last Free asked to drain the file, at the leader's term.
+func (o *owner) drains() []uint64 {
+	var ids []uint64
+	for i := range o.sent {
+		if _, session, term, _, inode, err := DecodeDrain(o.c.n[o.l].pool, &o.sent[i].Msg); err == nil && term == o.c.n[o.l].s.raft.Term() && inode == regFile {
+			ids = append(ids, session)
+		}
+	}
+	return ids
+}
+
+// The purger runs a truncate's entry only once every mount that had the file open answered its
+// owner's drain, or left as its session's fence was acknowledged; the owner asks each again and
+// evicts one silent for a lease. The planted bug runs it at once (the purge model's neg-no-drain).
+func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
+	for _, p := range []purgePlants{{}, {noDrain: true}} {
+		o := newOwner(t, regPlants{})
+		o.sv.pplant = p
+		o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 4, Live: []uint64{1, 2, 3}, Nodes: []uint32{3, 4, 5}})
+		o.reg(RegOpen, 1)
+		o.reg(RegOpen, 2)
+		o.reg(RegOpen, 3)
+		a, b := regAttr, regAttr
+		b.Size, b.AllocEnd = 3, 0
+		if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+			t.Fatal(err)
+		}
+		o.c.txn(o.l, o.fs.Txn, 3)
+		o.c.settle()
+		if ps := o.purge(); len(ps) != 0 != p.noDrain {
+			t.Fatalf("with %+v, the purger sent %v before any drain answered", p, ps)
+		}
+		if p.noDrain {
+			continue
+		}
+		o.later(ReclaimGap)
+		if got := o.drains(); len(got) != 3 {
+			t.Fatalf("the owner asked sessions %v to drain the file, want 1, 2 and 3", got)
+		}
+		o.reg(RegDrained, 1)
+		o.table(chunkstore.SessionTable{Version: 2, Acked: 2, Next: 4, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}})
+		if ps := o.purge(); len(ps) != 0 {
+			t.Fatalf("the purger sent %v before session 2 answered", ps)
+		}
+		o.later(ReclaimGap)
+		if got := o.drains(); len(got) != 1 || got[0] != 2 {
+			t.Fatalf("the owner asked sessions %v to drain the file again, want 2", got)
+		}
+		o.later(SessionLease)
+		if got := o.sv.Evictions(nil); len(got) != 1 || got[0] != 2 {
+			t.Fatalf("sessions %v evicted, want 2, silent for a lease", got)
+		}
+		o.reg(RegDrained, 2)
+		if ps := o.purge(); len(ps) != 1 || ps[0].Inode != regFile || ps[0].Off != 3 {
+			t.Fatalf("once drained, the purger sent %+v, want the first chunk's punch from byte 3", ps)
+		}
+	}
+}

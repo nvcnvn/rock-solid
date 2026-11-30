@@ -97,7 +97,7 @@ purge/neg-extend-over-purge	open	Truncate
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
 purge/neg-missing-punch-fails	chunkstore.missingPunchFails	TestAPurgeRunAgainPunchesMissingChunks
-purge/neg-no-drain	open	Truncate
+purge/neg-no-drain	meta.noDrain	TestAPurgeOfAnOpenFileWaitsForItsDrain
 purge/neg-no-incarnation-fence	open	Daemon restart by descriptor handoff
 purge/neg-no-rewrite	open	Truncate
 purge/neg-orphan-in-grace	meta.orphanInGrace	TestPlantedRegistryBugsFreeAnOpenOrphan

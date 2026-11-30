@@ -63,10 +63,11 @@ type runEntry struct {
 // purgePlants are bugs a test plants: progress recorded while punches before it are in flight
 // (neg-progress-before-punch), punches that carry no term (neg-purger-no-term), punches sent once
 // the lease lapsed (neg-purger-no-lease), a run removed without its checks
-// (neg-unchecked-removal), and a first punch that leaves the rest of its partial block
-// (neg-skip-partial-block); truncAtChunk is FS's, for the runs that build truncates.
+// (neg-unchecked-removal), a first punch that leaves the rest of its partial block
+// (neg-skip-partial-block), and an entry run before the file's drain ended (neg-no-drain);
+// truncAtChunk is FS's, for the runs that build truncates.
 type purgePlants struct {
-	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, truncAtChunk bool
+	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, truncAtChunk bool
 }
 
 // Purge runs the purger of s's group, if s leads it, proposing its Txns on s as Serve does into
@@ -232,8 +233,8 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 // scanPurges reads into p's run the first entries of the next slot of s's group, from p's cursor,
 // whose purge list has any, and reports whether it found one; the end of a pass over the slots
 // waits PurgeIdle. A slot whose list has more stays the cursor's while it gives a run. An entry
-// that does not decode is counted in BadPurges and kept: it ends the run before it, and a run
-// starts after the ones that begin the list. ponytail: a slot whose first PurgeRun entries all
+// that does not decode is counted in BadPurges and kept, as is one whose file's drain has not
+// ended: it ends the run before it, and a run starts after the ones that begin the list. ponytail: a slot whose first PurgeRun entries all
 // fail to decode is passed over for good; seek past them if such corruption is ever seen.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 	p.at, p.step = 0, 0
@@ -260,6 +261,12 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 			e, err := DecodePurge(kv.Value)
 			if err != nil || len(kv.Key) != len(lo)+8 {
 				sv.BadPurges++
+				if len(p.run) > 0 {
+					break
+				}
+				continue
+			}
+			if at := (inodeAt{s.group, k.volume, binary.BigEndian.Uint64(kv.Key[len(lo):])}); !sv.reg.drained(ctx.Now, s, at, e) && !sv.pplant.noDrain {
 				if len(p.run) > 0 {
 					break
 				}
