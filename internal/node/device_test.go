@@ -479,12 +479,12 @@ func TestAReplicaStartedBehindADroppedDeltaFetchesTheTable(t *testing.T) {
 	d.settle()
 	n := newRun(t, 1)
 	n.out.Reset()
-	n.n.Take(&n.ctx, 7, &DeviceOutput{Opened: d.opened}, &n.out)
-	n.out.Reset()
 	n.n.Start(&n.ctx, &n.out)
 	if len(n.sends(meta.KindTableFetch)) != 1 {
 		t.Fatal("the start sent no table fetch")
 	}
+	n.out.Reset()
+	n.n.Take(&n.ctx, 7, &DeviceOutput{Opened: d.opened}, &n.out)
 	dl := chunkstore.Delta{Epoch: 3}
 	n.from(ctl, func(pool core.BufPool, m *core.Msg) error { return meta.EncodeDelta(pool, group, &dl, m) })
 	toDevice(n, d)
@@ -517,6 +517,11 @@ func TestALostTableFetchIsMadeUpBeforeAWriteIsAcknowledged(t *testing.T) {
 	d.settle()
 	n := newRun(t, 1)
 	n.out.Reset()
+	n.n.Start(&n.ctx, &n.out)
+	if len(n.sends(meta.KindTableFetch)) != 1 {
+		t.Fatal("the start sent no table fetch")
+	}
+	n.out.Reset()
 	n.n.Take(&n.ctx, 7, &DeviceOutput{Opened: d.opened}, &n.out)
 	ds := []meta.DiskAddr{{Disk: 5, Log: d.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}
 	n.from(ctl, func(pool core.BufPool, m *core.Msg) error {
@@ -525,11 +530,6 @@ func TestALostTableFetchIsMadeUpBeforeAWriteIsAcknowledged(t *testing.T) {
 	toDevice(n, d)
 	n.table(0, chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
 	toDevice(n, d)
-	n.out.Reset()
-	n.n.Start(&n.ctx, &n.out)
-	if len(n.sends(meta.KindTableFetch)) != 1 {
-		t.Fatal("the start sent no table fetch")
-	}
 
 	write := func(id core.RequestID) []chunkstore.Response {
 		u := chunkstore.Update{Kind: chunkstore.KindWrite, ID: id, PG: chunkstore.PGFields{Epoch: 2, PG: core.PGID{Pool: 1}, Interval: 1},

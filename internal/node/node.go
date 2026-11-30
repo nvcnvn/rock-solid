@@ -513,6 +513,7 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 	switch {
 	case o.Opened != nil:
 		n.Opened(*o.Opened, out)
+		n.FetchTable(ctx, out)
 	case o.Failed:
 		n.Failed(device)
 	}
