@@ -58,8 +58,10 @@ type poolGrants struct {
 	id         core.PoolID
 	writeLimit uint8
 	ready      bool
-	// recovered is whether the pool's table, as of the last step, moves no PG and records each recovered.
-	recovered bool
+	// recovered is whether the pool's table, as of the last step, moves no PG and records each
+	// recovered; refillFull whether a Stuck PG's member lacking copies is on a disk within a chunk
+	// of write_limit.
+	recovered, refillFull bool
 	// since is when ready last changed, or the pool's first step under this leader.
 	since core.Tick
 	// room is the pool's available figure before grants, gap its smallest g_d, level its water
@@ -243,7 +245,7 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 // echoes a grant of this lease, and an echoed grant at its value or what the session holds
 // buffered if more; a new grant is divided by water-filling at the last step's level, never past
 // the room the others leave under the pool's limit, nor past its old value while the pool's table
-// is not recovered, and counted at the larger of it and the old count until echoed. Only a renewed
+// is not recovered, and none while a Stuck refill's target is at write_limit, and counted at the larger of it and the old count until echoed. Only a renewed
 // session is granted anything.
 func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *SessionAnswer) {
 	for i := range b.Pools {
@@ -300,11 +302,40 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		// copy's target lags, so while copies run no grant grows.
 		g = min(g, prev)
 	}
+	if pg.refillFull {
+		g = 0
+	}
 	e.grant, e.count = g, max(e.count, g)
 	if c.gplant.shrinkAtOnce && g < prev {
 		e.count = max(g, e.buffered)
 	}
 	return g
+}
+
+// refillFull reports whether a Stuck PG of pool id has a member its primary reports lacking copies
+// on a disk of known size whose live blocks and one chunk pass its write_limit level: there the
+// grants' room is what stops the copies, which recovery's check lets on only once grants fall.
+func (c *Control) refillFull(id core.PoolID, pt *chunkstore.PoolTable, pg *poolGrants) bool {
+	for _, i := range pg.cond.Stuck {
+		if int(i) >= len(pt.PGs) {
+			continue
+		}
+		e := &pt.PGs[i]
+		l := c.watch.Lead(&c.table, core.PGID{Pool: id, Index: i})
+		if l == nil || !l.Active || l.Interval != e.Interval {
+			continue
+		}
+		for p, m := range e.Members {
+			if p >= 8 || l.Short&(1<<p) == 0 {
+				continue
+			}
+			k := slices.IndexFunc(pg.figures.Disks, func(d chunkstore.DiskFigures) bool { return d.ID == m.Disk })
+			if k >= 0 && pg.figures.Disks[k].Blocks != 0 && pg.figures.Disks[k].Live+core.BlocksPerChunk > pg.figures.Disks[k].Limit {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // resetGrants forgets every grant and session heard, and readies no pool until fills after the
@@ -501,6 +532,7 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		pg.recovered = !slices.Contains(moved, cp.ID) && pt.Recovered()
 		pg.cond.Update(&pg.figures, pg.recovered)
 		c.watch.Watch(now, pt, &pg.cond)
+		pg.refillFull = c.refillFull(cp.ID, pt, &pg)
 		lim := c.limit(&pg)
 		pg.level = c.level(cp.ID, lim-min(lim, c.fixed(cp.ID)))
 		next = append(next, pg)
