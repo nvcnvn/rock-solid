@@ -236,17 +236,25 @@ func TestAPiecedReadThatNeverJoinsFailsEIO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(k, []byte("corrupt"))}})
-	h.errno(h.getxattr(ino, "user.v", 4000), EIO)
-	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(k, bytes.Repeat([]byte("x"), meta.MaxValue))}})
-	h.errno(h.getxattr(ino, "user.v", 4000), EIO)
+	for _, piece := range [][]byte{[]byte("corrupt"), bytes.Repeat([]byte("x"), meta.MaxValue)} {
+		h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(k, piece)}})
+		h.held = true
+		u := h.getxattr(ino, "user.v", 4000)
+		if !h.pump(100) {
+			t.Fatal("the read is still reading after 100 answers")
+		}
+		h.held = false
+		h.errno(u, EIO)
+	}
 }
 
 // A set built from a head another node's larger set replaced before it commits reads again, so
-// it deletes every piece of that value and leaves none behind.
+// it deletes every piece of that value and leaves none behind. It sets a directory's, whose Txn
+// checks its P rather than its attributes, which the other set moves, so only the head check
+// catches the race.
 func TestASetRacingAnotherNodesLargerSetLeavesNoPieces(t *testing.T) {
 	h := newMount(t, Config{Strict: true})
-	ino, _ := h.create(meta.RootInode, "f")
+	ino := h.mkdir(meta.RootInode, "d")
 	h.ok(h.setxattr(ino, "user.v", bytes.Repeat([]byte("o"), 1500), 0))
 	h.held = true
 	u := h.setxattr(ino, "user.v", []byte("small"), 0)
@@ -258,7 +266,7 @@ func TestASetRacingAnotherNodesLargerSetLeavesNoPieces(t *testing.T) {
 	}
 	a := h.attr(ino)
 	f := meta.FS{Volume: vol}
-	if err := f.SetXattr(ino, &a, 0, []byte("user.v"), bytes.Repeat([]byte("n"), 9000), h.xhead(ino, "user.v"), false, 0); err != nil {
+	if err := f.SetXattr(ino, &a, meta.RootInode, []byte("user.v"), bytes.Repeat([]byte("n"), 9000), h.xhead(ino, "user.v"), false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if r := h.apply(&f.Txn); r.FailedCheck != -1 {
@@ -296,5 +304,19 @@ func TestXattrChangesMoveTheCtime(t *testing.T) {
 		if e := h.entry(h.lookup(meta.RootInode, "f")); setTime(e.Attr.Ctime, e.Attr.CtimeNsec) != h.attr(ino).Ctime {
 			t.Fatalf("the mount shows ctime %d.%09d, the store holds %d", e.Attr.Ctime, e.Attr.CtimeNsec, h.attr(ino).Ctime)
 		}
+	}
+}
+
+// A SETXATTR whose cached attributes are older than another node's change caches the ctime the
+// store's Bump gives, from the attributes its Txn checked.
+func TestASetxattrCachesTheCtimeTheStoreGives(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	b := h.attr(ino)
+	b.Ctime = h.now + 1e12
+	h.setAttr(ino, b)
+	h.ok(h.setxattr(ino, "user.v", []byte("1"), 0))
+	if n, st := h.m.nodes[ino], h.attr(ino).Ctime; n == nil || n.attr.Ctime != st {
+		t.Fatalf("the mount caches %+v, the store holds ctime %d", n, st)
 	}
 }

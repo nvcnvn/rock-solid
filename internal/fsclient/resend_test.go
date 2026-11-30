@@ -171,3 +171,230 @@ func TestAResentSymlinkAnswersTheInodeItMade(t *testing.T) {
 		t.Errorf("resent symlink answered inode %x, the entry names %x", e.NodeID, l.NodeID)
 	}
 }
+
+// pump answers held reads, then held Txns, one at a time, at most n of them; false while any is left.
+func (h *mount) pump(n int) bool {
+	for ; n > 0 && len(h.reads)+len(h.sent) > 0; n-- {
+		if len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+		} else {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	return len(h.reads)+len(h.sent) == 0
+}
+
+// failedRenameOverADirectory renames the directory a over the non-empty directory b, a first
+// send whose record holds its ENOTEMPTY at a check past index 1, and restarts the daemon before
+// the answer comes. It returns the rename's unique and a's and b's inodes, and b's file x.
+func failedRenameOverADirectory(t *testing.T) (h *mount, u, a, b, x uint64) {
+	h = newMount(t, Config{})
+	a = h.mkdir(meta.RootInode, "a")
+	b = h.mkdir(meta.RootInode, "b")
+	x, _ = h.create(b, "x")
+	h.held = true
+	u = h.rename(meta.RootInode, "a", meta.RootInode, "b")
+	for len(h.reads) > 0 {
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.answerRead(rd)
+		h.serve()
+	}
+	if len(h.sent) != 1 {
+		t.Fatalf("%d Txns for one rename", len(h.sent))
+	}
+	if r := h.apply(h.sent[0].Txn); r.FailedCheck < 2 {
+		t.Fatalf("the rename's first send failed at check %d", r.FailedCheck)
+	}
+	h.sent, h.held = nil, false
+	h.restart()
+	return h, u, a, b, x
+}
+
+func renameRequest(u uint64) fuseproto.Request {
+	return fuseproto.Request{Opcode: fuseproto.OpRename, Unique: u, NodeID: meta.RootInode, Name: []byte("a"), NewDir: meta.RootInode, NewName: []byte("b")}
+}
+
+// moveAway renames b to c as another node.
+func (h *mount) moveAway(b uint64) {
+	other := meta.FS{Volume: vol}
+	if err := other.Rename(&meta.Rename{SrcDir: meta.RootInode, DstDir: meta.RootInode, Src: []byte("b"), Dst: []byte("c"), Child: b, ChildMode: meta.ModeDir}, 0); err != nil {
+		h.t.Fatal(err)
+	}
+	if r := h.apply(&other.Txn); r.FailedCheck != -1 {
+		h.t.Fatal(r)
+	}
+}
+
+// A resent RENAME whose first send failed over a directory another node moved away since runs
+// again and renames: its rebuilt Txn holds a Put where the record's failed check was, which read
+// against it would send the same Txn again without end.
+func TestAResentRenameWhoseFailedTargetMovedAwayRunsAgain(t *testing.T) {
+	h, u, a, b, _ := failedRenameOverADirectory(t)
+	h.moveAway(b)
+	h.held = true
+	h.resend(renameRequest(u))
+	if !h.pump(200) {
+		t.Fatal("the resent rename is still running after 200 answers")
+	}
+	h.held = false
+	h.ok(u | fuseproto.UniqueResend)
+	if e := h.entry(h.lookup(meta.RootInode, "b")); e.NodeID != a {
+		t.Fatalf("b names %x, not a's %x", e.NodeID, a)
+	}
+}
+
+// A resent RENAME whose two lookups both name a, as another node emptied and removed b and moved
+// a to b between them, builds a Txn shorter than the index of its record's failed check; it runs
+// again and fails as its lookup of a does.
+func TestAResentRenameWhoseTxnShrankBelowItsRecordsFailureRunsAgain(t *testing.T) {
+	h, u, a, b, x := failedRenameOverADirectory(t)
+	h.held = true
+	h.resend(renameRequest(u))
+	if len(h.reads) != 2 {
+		t.Fatalf("%d reads", len(h.reads))
+	}
+	reads := h.reads
+	h.reads = nil
+	h.answerRead(reads[0])
+	xa := h.attr(x)
+	other := meta.FS{Volume: vol}
+	for _, build := range []func() error{
+		func() error { return other.Unlink(b, []byte("x"), x, &xa, 0) },
+		func() error { return other.Rmdir(meta.RootInode, []byte("b"), b, 0) },
+		func() error {
+			return other.Rename(&meta.Rename{SrcDir: meta.RootInode, DstDir: meta.RootInode, Src: []byte("a"), Dst: []byte("b"), Child: a, ChildMode: meta.ModeDir}, 0)
+		},
+	} {
+		if err := build(); err != nil {
+			t.Fatal(err)
+		}
+		if r := h.apply(&other.Txn); r.FailedCheck != -1 {
+			t.Fatal(r)
+		}
+	}
+	h.answerRead(reads[1])
+	h.held = false
+	h.serve()
+	h.errno(u|fuseproto.UniqueResend, ENOENT)
+}
+
+// A resent RENAME run again that renames, whose answer a second restart loses, answers the
+// record of that run when the kernel sends it once more, though its source is gone.
+func TestAResentRenameRunAgainAnswersThatRunsRecordAfterASecondRestart(t *testing.T) {
+	h, u, a, b, _ := failedRenameOverADirectory(t)
+	h.moveAway(b)
+	h.held = true
+	h.resend(renameRequest(u))
+	for txns := 0; len(h.reads)+len(h.sent) > 0; {
+		if len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+			h.serve()
+			continue
+		}
+		s := h.sent[0]
+		h.sent = h.sent[1:]
+		if txns++; txns == 2 {
+			if r := h.apply(s.Txn); r.FailedCheck != -1 {
+				t.Fatalf("the rename's run again failed at check %d", r.FailedCheck)
+			}
+			break
+		}
+		h.answerTxn(s)
+		h.serve()
+	}
+	h.reads, h.sent, h.held = nil, nil, false
+	h.restart()
+	h.ok(h.resend(renameRequest(u)))
+	if e := h.entry(h.lookup(meta.RootInode, "b")); e.NodeID != a {
+		t.Fatalf("b names %x, not a's %x", e.NodeID, a)
+	}
+}
+
+// Two requests the kernel resends after a restart in another order than their IDs, as it requeues
+// them by hash bucket: the higher one's Txn, applied first, drops no record of the lower one,
+// which its record answers. A request the kernel sends after them drops records again.
+func TestResendsOutOfIDOrderKeepEachOthersRecords(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	h.create(meta.RootInode, "g")
+	h.held = true
+	low := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")})
+	h.drainHeld()
+	high := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("g")})
+	h.reads, h.sent, h.held = nil, nil, false
+	h.restart()
+	h.ok(h.resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: high, NodeID: meta.RootInode, Name: []byte("g")}))
+	h.ok(h.resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: low, NodeID: meta.RootInode, Name: []byte("f")}))
+	h.create(meta.RootInode, "h")
+	if tx := h.txns[len(h.txns)-1]; tx.Oldest <= high {
+		t.Fatalf("a request sent after the resends carries oldest %d, not past theirs", tx.Oldest)
+	}
+}
+
+// A resent UNLINK whose first send applied, whose name another node linked to the same inode
+// again since, leaves the link count the mount caches for the inode, taken by a lookup of its
+// other name after the restart, as the store holds it.
+func TestAResentUnlinkWhoseFirstSendAppliedKeepsTheCachedLinkCount(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.entry(h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: []byte("g")}))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")})
+	h.drainHeld()
+	h.held = false
+	h.restart()
+	h.linkAgain(ino, "f")
+	h.entry(h.lookup(meta.RootInode, "g"))
+	h.ok(h.resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: u, NodeID: meta.RootInode, Name: []byte("f")}))
+	if n, st := h.m.nodes[ino], h.attr(ino).Nlink; n == nil || n.attr.Nlink != st {
+		t.Fatalf("the mount caches %+v, the store holds %d links", n, st)
+	}
+}
+
+// A resent RENAME whose first send replaced a file, whose names another node put back since,
+// leaves the link count the mount caches for the replaced file, taken by a lookup of its other
+// name after the restart, as the store holds it.
+func TestAResentRenameWhoseFirstSendAppliedKeepsTheReplacedFilesCachedLinkCount(t *testing.T) {
+	h := newMount(t, Config{})
+	src, _ := h.create(meta.RootInode, "a")
+	x, _ := h.create(meta.RootInode, "b")
+	h.entry(h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: x, Name: []byte("c")}))
+	h.held = true
+	u := h.rename(meta.RootInode, "a", meta.RootInode, "b")
+	h.drainHeld()
+	h.held = false
+	h.restart()
+	other := meta.FS{Volume: vol}
+	if err := other.Rename(&meta.Rename{SrcDir: meta.RootInode, DstDir: meta.RootInode, Src: []byte("b"), Dst: []byte("a"), Child: src, ChildMode: meta.ModeFile}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.apply(&other.Txn); r.FailedCheck != -1 {
+		t.Fatal(r)
+	}
+	h.linkAgain(x, "b")
+	h.entry(h.lookup(meta.RootInode, "c"))
+	h.ok(h.resend(renameRequest(u)))
+	if n, st := h.m.nodes[x], h.attr(x).Nlink; n == nil || n.attr.Nlink != st {
+		t.Fatalf("the mount caches %+v, the store holds %d links", n, st)
+	}
+}
+
+// linkAgain links ino as name in the root, as another node.
+func (h *mount) linkAgain(ino uint64, name string) {
+	a := h.attr(ino)
+	other := meta.FS{Volume: vol}
+	if err := other.Link(meta.RootInode, meta.RootInode, []byte(name), ino, &a, 0); err != nil {
+		h.t.Fatal(err)
+	}
+	if r := h.apply(&other.Txn); r.FailedCheck != -1 {
+		h.t.Fatal(r)
+	}
+}
