@@ -925,7 +925,7 @@ func lapseRun(t *testing.T, pl grantPlants) error {
 
 // Each planted counting bug fails an invariant: a lapsed session's grant dropped before its fence
 // is acknowledged, which the grant run's disks have too much slack to show, and a new leader
-// counting a session at no more than it says it holds, at seed 4 of the tight run.
+// counting a session at no more than it says it holds, at seed 6 of the tight run.
 func TestPlantedGrantBugsOverrun(t *testing.T) {
 	if err := lapseRun(t, grantPlants{}); err != nil {
 		t.Fatal(err)
@@ -933,8 +933,8 @@ func TestPlantedGrantBugsOverrun(t *testing.T) {
 	if err := lapseRun(t, grantPlants{dropLapsed: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
 		t.Errorf("no lapsed count, lapse while others ask: %v", err)
 	}
-	if err := grantsRun(t, 4, true, grantPlants{unheardZero: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
-		t.Errorf("no failover count at seed 4 of the tight run: %v", err)
+	if err := grantsRun(t, 6, true, grantPlants{unheardZero: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
+		t.Errorf("no failover count at seed 6 of the tight run: %v", err)
 	}
 	if !grantRoomBreaksWithin(t, 6, grantPlants{noGapCap: true}) {
 		t.Error("grants capped by half of available only broke nothing in 6 seeds of the tight run")

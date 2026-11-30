@@ -82,7 +82,7 @@ func TestARefillStoppedAtALogReserveGoesStuck(t *testing.T) {
 		}
 		return k
 	}
-	var at core.Tick
+	at := c.s.Time()
 	for live := uint64(0); ; {
 		r.tick(1_000_000)
 		if l := c.reps[n].Store().Log().LiveBlocks(); l != live {
