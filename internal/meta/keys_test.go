@@ -345,11 +345,14 @@ func join(vals [][]byte) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if !Whole(vals[0], v) {
+		return nil, ErrBadPiece
+	}
 	return v, nil
 }
 
 func TestPieces(t *testing.T) {
-	for _, c := range []struct{ n, values int }{{0, 1}, {999, 1}, {1000, 2}, {1999, 2}, {2000, 3}, {4095, 5}, {MaxSplit, 66}} {
+	for _, c := range []struct{ n, values int }{{0, 1}, {999, 1}, {1000, 2}, {1991, 2}, {1992, 3}, {4095, 5}, {MaxSplit, 66}} {
 		v := make([]byte, c.n)
 		for i := range v {
 			v[i] = byte(i * 7)
@@ -376,6 +379,7 @@ func TestPieces(t *testing.T) {
 		"missing piece":     {vals[0], vals[1], nil},
 		"empty head":        {nil},
 		"count past 65":     {append([]byte{66}, vals[0][1:]...)},
+		"another's piece":   {vals[0], vals[1], split(t, make([]byte, 2499))[2]},
 	} {
 		if _, err := join(bad); !errors.Is(err, ErrBadPiece) {
 			t.Errorf("%s: %v", name, err)
@@ -411,6 +415,7 @@ func TestKeysAllocateNothing(t *testing.T) {
 		for i := 1; i <= m; i++ {
 			joined, _ = AppendPiece(joined, Piece(v, i), i, m)
 		}
+		_ = Whole(head, joined)
 	}); n != 0 {
 		t.Fatalf("%v allocations per run", n)
 	}

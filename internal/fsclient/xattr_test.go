@@ -108,3 +108,35 @@ func TestSmallXattrsAreAnsweredFromTheAttributeCacheWithinItsTimeout(t *testing.
 		t.Fatalf("getxattr after the mount's own set %q", got)
 	}
 }
+
+// A GETXATTR whose pieces are read after another node's set replaced the value whose head it
+// read answers a whole value, the new one, never the old head joined to the new pieces.
+func TestAPiecedXattrReadAcrossAnotherNodesSetIsNotTorn(t *testing.T) {
+	h := newMount(t, Config{Strict: true})
+	ino, _ := h.create(meta.RootInode, "f")
+	old, set := bytes.Repeat([]byte("o"), 3000), bytes.Repeat([]byte("n"), 3000)
+	h.ok(h.setxattr(ino, "user.v", old, 0))
+	h.held = true
+	u := h.getxattr(ino, "user.v", 4000)
+	for i := 0; i < 10 && len(h.reads) > 0; i++ {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			var k meta.Key
+			if set != nil && meta.DecodeKey(rd.Start, &k) == nil && k.Tag&meta.PieceBit != 0 {
+				a := h.attr(ino)
+				f := meta.FS{Volume: vol}
+				if err := f.SetXattr(ino, &a, 0, []byte("user.v"), set, meta.Pieces(len(old)), meta.XattrIf{}); err != nil {
+					t.Fatal(err)
+				}
+				h.apply(&f.Txn)
+				old, set = set, nil
+			}
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if got := h.ok(u); !bytes.Equal(got, old) {
+		t.Fatalf("read %q… (%d bytes) across a set", got[:min(len(got), 4)], len(got))
+	}
+}

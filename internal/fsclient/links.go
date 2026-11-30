@@ -114,8 +114,8 @@ func (m *Machine) pieces(o *op, inode uint64, tag byte, name, head []byte, out *
 }
 
 // joined is the value of head and the pieces read after it, in o.reply; false with o answered
-// EIO when it does not decode, or sent from step 0 again when a piece is gone, as a set that
-// shortened the value since the head was read leaves it.
+// EIO when it does not decode, or sent from step 0 again when a piece is gone or the pieces are
+// not the head's value's, as a set since the head was read leaves them.
 func (m *Machine) joined(o *op, head []byte, out *Output) ([]byte, bool) {
 	n, v, err := meta.DecodeHead(head)
 	if err != nil {
@@ -140,6 +140,11 @@ func (m *Machine) joined(o *op, head []byte, out *Output) ([]byte, bool) {
 			m.fail(o, EIO, out)
 			return nil, false
 		}
+	}
+	if !meta.Whole(head, o.reply) {
+		o.step, o.again = 0, true
+		m.run(o, out)
+		return nil, false
 	}
 	return o.reply, true
 }

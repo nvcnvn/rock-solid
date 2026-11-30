@@ -735,6 +735,9 @@ func joinSplit(kvs []KV, i int) (int, []byte, error) {
 			return 0, nil, ErrMalformed
 		}
 	}
+	if !Whole(kvs[i].Value, v) {
+		return 0, nil, ErrMalformed
+	}
 	return i + m, v, nil
 }
 

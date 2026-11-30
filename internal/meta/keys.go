@@ -3,6 +3,7 @@ package meta
 import (
 	"encoding/binary"
 	"errors"
+	"hash/crc64"
 )
 
 // A key is a one-byte space, then fixed-width big-endian fields and one-byte tags, then at most
@@ -240,31 +241,47 @@ func DecodeKey(b []byte, k *Key) error {
 }
 
 // A value longer than MaxValue - 1 bytes, an xattr's or a symlink target, is split: its head,
-// under its own key, is the count m of the pieces after it, one byte, then its first MaxValue - 1
-// bytes, and pieces 1 … m under its piece keys hold MaxValue bytes each, the last 1 to MaxValue.
-// A value that fits is a head with m = 0.
-const headBytes = MaxValue - 1
+// under its own key, is the count m of the pieces after it, one byte, the CRC-64 of the whole
+// value, 8 bytes, then its first MaxValue - 9 bytes, and pieces 1 … m under its piece keys hold
+// MaxValue bytes each, the last 1 to MaxValue. A value that fits is a head with m = 0 and no sum.
+const (
+	headBytes  = MaxValue - 1
+	sumBytes   = 8
+	splitBytes = headBytes - sumBytes
+)
 
 // MaxSplit is the longest value a head and its pieces hold, Linux's XATTR_SIZE_MAX.
 const MaxSplit = 64 << 10
 
 // maxPieces is the count of pieces after the head of a MaxSplit value.
-const maxPieces = (MaxSplit - headBytes + MaxValue - 1) / MaxValue
+const maxPieces = (MaxSplit - splitBytes + MaxValue - 1) / MaxValue
+
+var sumTable = crc64.MakeTable(crc64.ECMA)
 
 // Pieces is the number of pieces after the head of a value of n bytes.
-func Pieces(n int) int { return (max(n-headBytes, 0) + MaxValue - 1) / MaxValue }
+func Pieces(n int) int {
+	if n <= headBytes {
+		return 0
+	}
+	return (n - splitBytes + MaxValue - 1) / MaxValue
+}
 
 // AppendHead appends v's head to dst; ErrTooLarge over MaxSplit.
 func AppendHead(dst, v []byte) ([]byte, error) {
 	if len(v) > MaxSplit {
 		return dst, ErrTooLarge
 	}
-	return append(append(dst, byte(Pieces(len(v)))), v[:min(len(v), headBytes)]...), nil
+	m := Pieces(len(v))
+	if m == 0 {
+		return append(append(dst, 0), v...), nil
+	}
+	dst = binary.BigEndian.AppendUint64(append(dst, byte(m)), crc64.Checksum(v, sumTable))
+	return append(dst, v[:splitBytes]...), nil
 }
 
 // Piece is piece i of v, counted from 1, aliasing v.
 func Piece(v []byte, i int) []byte {
-	lo := headBytes + (i-1)*MaxValue
+	lo := splitBytes + (i-1)*MaxValue
 	return v[lo:min(lo+MaxValue, len(v))]
 }
 
@@ -273,12 +290,24 @@ func DecodeHead(h []byte) (int, []byte, error) {
 	if len(h) == 0 || len(h) > MaxValue || h[0] > maxPieces || h[0] > 0 && len(h) != MaxValue {
 		return 0, nil, ErrBadPiece
 	}
-	return int(h[0]), h[1:], nil
+	if h[0] == 0 {
+		return 0, h[1:], nil
+	}
+	return int(h[0]), h[1+sumBytes:], nil
+}
+
+// Whole reports whether v, joined from head and the pieces after it, is the value head was
+// written with, and not a mix of two writes' pieces, as pieces read apart from their head may be.
+func Whole(head, v []byte) bool {
+	if len(head) > 0 && head[0] == 0 {
+		return true
+	}
+	return len(head) > sumBytes && binary.BigEndian.Uint64(head[1:]) == crc64.Checksum(v, sumTable)
 }
 
 // AppendPiece appends p, read as piece i of m, to dst; ErrBadPiece when no split value has such a piece.
 func AppendPiece(dst, p []byte, i, m int) ([]byte, error) {
-	if i < 1 || i > m || m > maxPieces || len(p) == 0 || len(p) > MaxSplit-headBytes-(i-1)*MaxValue ||
+	if i < 1 || i > m || m > maxPieces || len(p) == 0 || len(p) > MaxSplit-splitBytes-(i-1)*MaxValue ||
 		len(p) > MaxValue || i < m && len(p) != MaxValue {
 		return dst, ErrBadPiece
 	}
