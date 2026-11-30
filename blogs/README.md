@@ -24,7 +24,7 @@ Terms are explained in each post as they come up; [docs/glossary.md](../docs/glo
 
 ## Where the build stands
 
-The posts describe the design, whether or not a part is built yet. The [roadmap](../docs/design.md#roadmap-and-open-questions) builds it in phases, and the [build checklist](../docs/build-checklist.md) tracks phases 1 to 6 item by item; the checklist, not this table, is the current record. As of 2026-11-28:
+The posts describe the design, whether or not a part is built yet. The [roadmap](../docs/design.md#roadmap-and-open-questions) builds it in phases, and the [build checklist](../docs/build-checklist.md) tracks phases 1 to 6 item by item; the checklist, not this table, is the current record. As of 2026-11-30:
 
 | Phase | What it builds | Posts | State |
 | --- | --- | --- | --- |
@@ -33,5 +33,5 @@ The posts describe the design, whether or not a part is built yet. The [roadmap]
 | 3 | Replication, placement, peering, read leases, failure detection | 02, 03, 03b | Done |
 | 4 | The embedded MetaStore, sessions and space grants | 08 | In progress |
 | 5 | Event loops, `io_uring` and kernel TCP | 11 | Nearly done |
-| 6 | The FUSE client with close-to-open, the CSI driver, the Samba gateway: the first usable product | 09 | In progress |
+| 6 | The FUSE client with close-to-open, the CSI driver, the Samba gateway, the operator's command line and web UI: the first usable product | 01, 09 | In progress |
 | 7 to 14 | Cache modes, block volumes, SPDK and RDMA, erasure coding, snapshots, S3, scale-out, SQL | 07, 09, 10 | Not started |

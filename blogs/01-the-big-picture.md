@@ -315,6 +315,13 @@ two-node cluster can add a small third machine, such as a single-board computer 
 holds metadata only. The CSI node plugin also holds every mount's `/dev/fuse` file descriptor, so the daemon can
 crash or be upgraded without breaking mounts ([post 09](09-rwx-filesystem-and-cache-coherence.md)).
 
+Every daemon also answers, on an admin port, what it holds in its own memory and on its own disks,
+asking no other node and no leader. The `rock-solid` command line and its web UI read every node
+directly, from a laptop if need be, and set those reports beside the control plane's record, so an
+operator sees the cluster's state exactly when the cluster is in too much trouble to report it
+([Operating the cluster](../docs/design.md#operating-the-cluster)). `ceph status` answers nothing
+while Ceph's monitors lack a quorum, and Longhorn's UI shows what its manager last recorded.
+
 ### How it works: one write, end to end
 
 A pod on node A writes 4 KiB into a file that a pod on node B also writes. Follow the arrows: one hop
@@ -543,15 +550,16 @@ The name states the priority behind all of it: correctness before features.
 ### How it works: the build order
 
 Each step ends with something that runs and is tested. Follow the chain left to right; the sixth
-step is the first usable product. The second step writes TLA+ models: precise descriptions of the
-protocols that a model checker, TLC, explores state by state, catching design bugs before code
-exists. They cover changing a placement group's primary, together with the read leases and Raft
-leader leases that rest on the same leases between pairs of nodes, as one model; client sessions
-and fencing; cache-mode recalls; and purges. Each model has a configuration small enough to check
-exhaustively on every change and deeper ones for milestones. Later protocols get their models in the
-step that builds them, before their code: the snapshot cut and the pool move, then cross-shard
-transactions. After scale-out comes a last step that offers the MetaStore's ordered, transactional
-keys as a product of their own, with a SQL layer on top, as CockroachDB and TiDB are built.
+step is the first usable product, with the operator's command line and web UI. The second step
+writes TLA+ models: precise descriptions of the protocols that a model checker, TLC, explores state
+by state, catching design bugs before code exists. They cover changing a placement group's primary,
+together with the read leases and Raft leader leases that rest on the same leases between pairs of
+nodes, as one model; client sessions and fencing; cache-mode recalls; and purges. Each model has a
+configuration small enough to check exhaustively on every change and deeper ones for milestones.
+Later protocols get their models in the step that builds them, before their code: the snapshot cut
+and the pool move, then cross-shard transactions. After scale-out comes a last step that offers the
+MetaStore's ordered, transactional keys as a product of their own, with a SQL layer on top, as
+CockroachDB and TiDB are built.
 
 ```mermaid
 flowchart LR
