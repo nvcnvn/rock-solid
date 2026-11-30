@@ -54,8 +54,10 @@ nodes/<id>/facts.json, nodes/<id>/rings.trace (every loop's memory ring) and nod
 and kube/<kind>.json, each object cut to the fields of the Kubernetes allowlist. Every field the
 facts schema or the allowlist marks as a name is replaced by an HMAC-SHA-256 token under a key
 written beside the bundle as <path>.key, never in it, and every field the collector's build does
-not know is cut. It prints a JSON summary. token prints the token that replaced a name under a
-bundle's key, so the operator can say which name a token is.
+not know is cut. It prints a JSON summary: bundle (its path), key (the key's path, only when
+redacted), redacted, dropped (the keys and values cut) and dropped_by_file (those per file, {} for
+none), nodes_found, nodes_answered and kubectl_errors. token prints the token that replaced a
+name under a bundle's key, so the operator can say which name a token is.
 
 `
 

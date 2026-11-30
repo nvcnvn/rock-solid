@@ -333,8 +333,8 @@ func TestUnreachableIsNotDown(t *testing.T) {
 		t.Fatalf("a node the cluster map marks up but this collector cannot reach gives %s: %+v", st.Name, st.Now)
 	}
 	n := st.Nodes[slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == 2 })]
-	if n.Read || n.Mark != "up" || !n.LoopPort || n.AdminPort {
-		t.Fatalf("node 2 %+v", n)
+	if n.Read || n.Mark != "up" || !n.LoopPort || n.AdminPort || n.CantReach() != "can't reach node-2, which the cluster map marks up (loop port open, admin port closed)" {
+		t.Fatalf("node 2 %+v: %s", n, n.CantReach())
 	}
 	for _, p := range st.PGs {
 		if p.Members[0].Node == 2 && (p.From != "leader" || !p.Known || p.Clean != 3) {

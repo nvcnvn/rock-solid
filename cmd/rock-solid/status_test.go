@@ -35,6 +35,12 @@ func TestFlagsInAnyOrder(t *testing.T) {
 			t.Errorf("%q: %q %v, nodes %q", args, pos, err, c.nodes)
 		}
 	}
+	var c collector
+	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
+	c.flags(fs)
+	if pos, err := parseAnyOrder(fs, []string{"pg", "--nodes", "a:1", "--", "-x", "-y"}); err != nil || !slices.Equal(pos, []string{"pg", "-x", "-y"}) {
+		t.Errorf("-- ends the flags: %q %v", pos, err)
+	}
 	if code := runStatus([]string{"mounts", "extra"}, io.Discard, io.Discard); code != ops.ExitUsage {
 		t.Errorf("status mounts extra exits %d", code)
 	}

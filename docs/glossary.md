@@ -10,7 +10,7 @@ A pod on node A writes 4 KiB into a file that a pod on node B also writes.
 
 1. The pod's `write()` goes to the kernel, which hands it to the **FUSE** client inside node A's **daemon**, the one rock-solid process that runs on every node.
 2. The daemon computes the **chunk ID** from the volume, the file's **inode** number and the offset, hashes the chunk ID to a **placement group (PG)**, and looks the PG up in the **placement table**. The table lists the PG's **members**: say three disks on three different nodes.
-3. The first member is the PG's **primary**. The daemon sends the write there.
+3. The first member marked up is the PG's **primary**. The daemon sends the write there.
 4. The primary stamps the write with a new **version**, turns any block it covers only in part into a whole block by a **read-modify-write**, appends it to its disk's **log**, and at the same time sends it to the other members, the **replicas**, which append it to their own logs.
 5. Each member **flushes** its drive so the write is **durable**: it survives a power cut. Once every live member holds the write durably, the version is **committed**, and the primary **acknowledges** the write to node A, which returns from `write()`.
 

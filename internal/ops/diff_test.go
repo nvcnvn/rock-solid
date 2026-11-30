@@ -505,7 +505,9 @@ func TestUnreadNodesUnknown(t *testing.T) {
 	c := newCluster(3)
 	c.unread = append(c.unread, 2)
 	df := c.diff(&Seen{}, at)
-	if !slices.ContainsFunc(df.Unknown, func(u string) bool { return strings.Contains(u, "node-2") && strings.Contains(u, "not checked") }) ||
+	if !slices.ContainsFunc(df.Unknown, func(u string) bool {
+		return strings.Contains(u, "node-2") && strings.Contains(u, "i/o timeout") && strings.Contains(u, "not checked")
+	}) ||
 		!slices.Equal(df.Unread, []uint32{2}) || strings.Contains(df.Text(), "every node report agrees") || !strings.Contains(df.Text(), "no disagreement among the reports read") {
 		t.Fatalf("node-2 unread: %q\n%s", df.Unknown, df.Text())
 	}

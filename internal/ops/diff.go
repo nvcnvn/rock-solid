@@ -177,7 +177,11 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 		if n.Node != 0 {
 			out.Unread = append(out.Unread, n.Node)
 		}
-		out.Unknown = append(out.Unknown, n.CantReach()+", so its reports are not checked")
+		u := n.CantReach()
+		if n.Error != "" {
+			u += ": " + n.Error
+		}
+		out.Unknown = append(out.Unknown, u+", so its reports are not checked")
 		out.reach = append(out.reach, n.name())
 	}
 	switch k := in.Kube; {
@@ -675,7 +679,7 @@ func (df *Diff) Text() string {
 	}
 	unknown := df.Unknown
 	if len(df.reach) > 3 {
-		w("%-8s %d nodes or addresses did not answer, so their reports are not checked: %s (rock-solid status -o json says how each failed)\n", "UNKNOWN", len(df.reach), strings.Join(df.reach, ", "))
+		w("%-8s %d nodes or addresses did not answer, so their reports are not checked: %s (rock-solid facts --diff -o json says how each failed)\n", "UNKNOWN", len(df.reach), strings.Join(df.reach, ", "))
 		unknown = unknown[len(df.reach):]
 	}
 	for _, u := range unknown {

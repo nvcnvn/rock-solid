@@ -35,11 +35,15 @@ func (n *NodeStatus) CantReach() string {
 	if n.Mark != "" {
 		s += ", which the cluster map marks " + n.Mark
 	}
+	var kube string
+	if n.Kube != "unknown" {
+		kube = "Kubernetes: " + n.Kube + "; "
+	}
 	if n.Addr == "" {
-		return s + " (Kubernetes: " + n.Kube + "; no address known)"
+		return s + " (" + kube + "no address known)"
 	}
 	port := func(ok bool) string { return map[bool]string{true: "open", false: "closed"}[ok] }
-	return fmt.Sprintf("%s (Kubernetes: %s; loop port %s, admin port %s)", s, n.Kube, port(n.LoopPort), port(n.AdminPort))
+	return fmt.Sprintf("%s (%sloop port %s, admin port %s)", s, kube, port(n.LoopPort), port(n.AdminPort))
 }
 
 // Text is st as `rock-solid status` prints it.

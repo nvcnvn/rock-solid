@@ -248,17 +248,21 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// parseAnyOrder parses args with flags before, between or after the arguments, and returns the arguments.
+// parseAnyOrder parses args with flags before, between or after the arguments, and returns the arguments; a -- ends the flags.
 func parseAnyOrder(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
 			return nil, err
 		}
-		if fs.NArg() == 0 {
+		rest := fs.Args()
+		if n := len(args) - len(rest); n > 0 && args[n-1] == "--" {
+			return append(pos, rest...), nil
+		}
+		if len(rest) == 0 {
 			return pos, nil
 		}
-		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+		pos, args = append(pos, rest[0]), rest[1:]
 	}
 }
 
