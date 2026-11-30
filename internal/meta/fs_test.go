@@ -646,6 +646,17 @@ func TestAttributes(t *testing.T) {
 	if *h.purge(k) != (Purge{5000, 1}) || h.attr(k).AllocEnd != 1 {
 		t.Fatal("a truncate's range starts at the new size's byte offset")
 	}
+	// A truncate above the committed size cuts what the mount wrote past it, from the new size.
+	small1 := plain
+	small1.Size, small1.AllocEnd = 100, 2
+	j := ino(1, 73)
+	h.create(d, "written", j, small1)
+	mid := small1
+	mid.Size = 300
+	h.ok(h.f.Truncate(j, &small1, &mid, nil))
+	if *h.purge(j) != (Purge{300, 2}) || h.attr(j).AllocEnd != 1 || h.attr(j).Size != 300 {
+		t.Fatalf("a truncate to 300 of a file committed at 100: purge %+v, attributes %+v", *h.purge(j), h.attr(j))
+	}
 
 	// utimensat stores the time it is given, earlier or not.
 	u := h.attr(k)
