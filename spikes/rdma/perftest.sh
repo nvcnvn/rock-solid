@@ -3,6 +3,7 @@
 # Soft-RoCE, and ping's round trip on the same network for scale. Run on the Mac with the VMs up:
 #   ~/.claude/bin/res run --cpu 4 --mem 1 --minutes 10 -- ./perftest.sh > results-perftest.txt
 set -uo pipefail
+cd "$(dirname "$0")"
 server=$(limactl shell rs-rdma2 ip -o -4 addr show eth0 | awk '{split($4,a,"/"); print a[1]}')
 echo "# $(limactl shell rs-rdma1 uname -r), $(limactl shell rs-rdma1 dpkg-query -W -f '${Version}' rdma-core) rdma-core, perftest $(limactl shell rs-rdma1 dpkg-query -W -f '${Version}' perftest), two Lima vz VMs (2 vCPU) on an M4 Pro, Lima user-v2 network, $(date -u +%F)"
 limactl shell rs-rdma1 ibv_devinfo -v | grep -E 'hca_id|transport|fw_ver|node_guid|max_qp:|max_cqe|max_mr_size|state|active_mtu|GID\['

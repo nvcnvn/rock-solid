@@ -1,0 +1,28 @@
+# 6.8.0-147-generic, rdma-core 50.0-2ubuntu0.2, go1.27.4, Lima vz VM (2 vCPU) on an M4 Pro, 2026-11-30
+=== RUN   TestTheNetworkSuiteOnSoftRoCE
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/MessagesArriveWholeInOrderNamingTheirSender
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/ABufferSentToThreePeersIsFreedOnceAllHaveIt
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/ATxnSentToTheWrongNodeIsAnsweredByTheLeaderItNames
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/APeerLostMidRequestFailsEveryTxnSentToIt
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/ARestartedPeerIsANewConnection
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/TwoLoopsDialingEachOtherAtOnceLoseNothingSilently
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/ASendToAStoppedOrUnknownPeerEndsInPeerLost
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/AReaderThatStopsLosesNothingSilently
+    cases.go:368: b got 5 of 41 messages, a was handed 1 PeerLost
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/APartitionFailsTheConnectionAtBothEnds
+    nettest.go:68: needs the simulated network's faults
+=== RUN   TestTheNetworkSuiteOnSoftRoCE/EveryDroppedMessageEndsInPeerLostAtItsSender
+    nettest.go:68: needs the simulated network's faults
+--- PASS: TestTheNetworkSuiteOnSoftRoCE (0.60s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/MessagesArriveWholeInOrderNamingTheirSender (0.10s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/ABufferSentToThreePeersIsFreedOnceAllHaveIt (0.05s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/ATxnSentToTheWrongNodeIsAnsweredByTheLeaderItNames (0.03s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/APeerLostMidRequestFailsEveryTxnSentToIt (0.04s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/ARestartedPeerIsANewConnection (0.09s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/TwoLoopsDialingEachOtherAtOnceLoseNothingSilently (0.08s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/ASendToAStoppedOrUnknownPeerEndsInPeerLost (0.13s)
+    --- PASS: TestTheNetworkSuiteOnSoftRoCE/AReaderThatStopsLosesNothingSilently (0.09s)
+    --- SKIP: TestTheNetworkSuiteOnSoftRoCE/APartitionFailsTheConnectionAtBothEnds (0.00s)
+    --- SKIP: TestTheNetworkSuiteOnSoftRoCE/EveryDroppedMessageEndsInPeerLostAtItsSender (0.00s)
+PASS
+ok  	github.com/nvcnvn/rock-solid/spikes/rdma/rdmanet	0.608s

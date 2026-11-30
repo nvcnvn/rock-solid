@@ -3,6 +3,7 @@
 # one again without the library and without a device. Run on the Mac with the VMs up:
 #   ~/.claude/bin/res run --cpu 4 --mem 1 --minutes 10 -- ./vbench.sh > results-vbench.txt
 set -uo pipefail
+cd "$(dirname "$0")"
 limactl shell rs-rdma1 bash -c '
 	set -u
 	cd go && export PATH=$PATH:/usr/local/go/bin GOFLAGS=-buildvcs=false

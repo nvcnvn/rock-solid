@@ -43,6 +43,8 @@ Each of these needs a measurement, a spike or a model run, except where it names
 
 *Performance and defaults.*
 
+- [ ] RDMA receives: the [RDMA spike](spikes.md#appendix-rdma-spike)'s driver copies each message's data out of its own receive slots into a pool buffer. Landing data straight in pool buffers needs RDMA READ, or WRITE into a buffer the receiver granted, at one more message per transfer; whether the copy matters needs a real NIC.
+
 - [ ] The cost of a slot write's round of its own ([Three streams](on-disk-format.md#on-disk-format)): a whole chunk among small writes splits them into two rounds, one more flush per slot write. Measure against slot writes sharing a round, at `commit_depth` 1 and 2.
 - [ ] Failover with lapse campaigns: 3.2 to 4.3 s from a crash to a new leader ([Raft shard timing](metastore.md#metadata-layer-metastore)) is reasoned, not measured. Rerun the [multi-Raft spike](spikes.md#appendix-multi-raft-spike)'s M3 with a 10 ms tick and lapse campaigns and count colliding groups; it also shows how often a control-plane failover outlasts the 6.3 s a fast-clocked client keeps its session lease.
 - [ ] Flush latency of other drive classes: consumer drives with DRAM, QLC, SATA, and drives with power-loss protection, where `durability: fua` may beat write plus flush. `spikes/nvme-flush/trace-root.sh` gives the device-versus-software split.

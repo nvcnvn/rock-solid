@@ -303,6 +303,7 @@ func getHello(b []byte) (core.NodeID, uint64, verbs.Remote) {
 func (d *Driver) named(c loop.ConnID) {
 	cs := &d.conns[c.Slot()]
 	id, inc, rem := getHello(cs.hello[:])
+	debugf("%v named %v dialed=%v rem=%+v", d.cfg.Self, id, cs.dialed, rem)
 	if cs.dialed {
 		p := &d.peers[cs.peer]
 		if p.id != id || p.known || p.conn != c {
@@ -346,13 +347,15 @@ func (d *Driver) named(c loop.ConnID) {
 	}
 }
 
+var debugf = func(string, ...any) {}
+
 func less(a, b core.NodeID) bool { return a.Node < b.Node || a.Node == b.Node && a.Loop < b.Loop }
 
 // newPair makes cs's QP and its rings.
 func (d *Driver) newPair(cs *conn) error {
 	var err error
 	d.serial++
-	cs.serial = d.serial & 0xffffff
+	cs.serial = d.serial & 0xffff
 	if cs.qp, err = d.cfg.Dev.NewQP(d.arena, d.cq, sendDepth, slots, 1); err != nil {
 		return err
 	}
@@ -378,6 +381,7 @@ func (d *Driver) newPair(cs *conn) error {
 // connect moves cs's QP to RTS toward rem and posts every recv slot.
 func (d *Driver) connect(cs *conn, rem verbs.Remote) error {
 	if err := cs.qp.Connect(cs.psn, rem); err != nil {
+		debugf("%v connect: %v", d.cfg.Self, err)
 		return err
 	}
 	for k := range slots {
@@ -523,6 +527,9 @@ func (d *Driver) Execute(a *core.Action) {
 		d.frees = append(d.frees, a.Msg.Buf) // the action's own reference
 	}
 	i := d.peer(a.Peer)
+	if d.peers[i].lost {
+		return // its pending PeerLost covers this send too
+	}
 	if !d.peers[i].up && !d.dial(i) {
 		d.lose(i)
 		return
@@ -699,7 +706,8 @@ const (
 // complete takes one work completion: wr_id holds the pair's slot, its serial, so one of a pair
 // since torn down is ignored, and the segment or recv slot.
 func (d *Driver) complete(wc verbs.WC) {
-	slot, serial, k := int(wc.ID>>24&0xffff), uint32(wc.ID>>40&0xffffff), int(wc.ID&0xffffff)
+	debugf("%v wc %+v", d.cfg.Self, wc)
+	slot, serial, k := int(wc.ID>>24&0xffff), uint32(wc.ID>>40&0xffff), int(wc.ID&0xffffff)
 	if slot >= len(d.conns) {
 		return
 	}
@@ -836,5 +844,7 @@ func (d *Driver) post(cs *conn) bool {
 		return true
 	}
 	verbs.SetSendWRNext(d.swr+uintptr((n-1)*verbs.SendWRSize), 0)
-	return cs.qp.PostSend(d.swr) == nil
+	err := cs.qp.PostSend(d.swr)
+	debugf("%v post %d: %v", d.cfg.Self, n, err)
+	return err == nil
 }
