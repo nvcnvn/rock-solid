@@ -549,9 +549,9 @@ func (d *differ) halted() {
 			}
 			group, n := d.groupName(r.Group), NodeName(f.Node.ID)
 			d.add(row{Row: Row{Kind: "halted", Class: Act, Node: f.Node.ID, Subject: fmt.Sprintf("replica %d of %s", r.ID, group),
-				Text:    fmt.Sprintf("replica %d of %s on %s halted at entry %d, which its release cannot decode", r.ID, group, n, r.HaltIndex),
-				Meaning: "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, but the release mix that halted it remains",
-				Action:  fmt.Sprintf("upgrade %s to the release of its group's other voters: rock-solid explain group %s", n, d.groupArg(r.Group))},
+				Text:    fmt.Sprintf("replica %d of %s on %s halted at entry %d, which its release cannot decode or which a replica comparison committed on finding its state apart from the majority's", r.ID, group, n, r.HaltIndex),
+				Meaning: "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, but a release mix or a release that applies an entry differently remains",
+				Action:  fmt.Sprintf("check that %s runs the release of its group's other voters: rock-solid explain group %s", n, d.groupArg(r.Group))},
 				age: us(r.HaltAgeUs), settle: us(chunkstore.RefillAfter), leader: true})
 		}
 	}

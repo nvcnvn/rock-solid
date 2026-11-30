@@ -73,12 +73,14 @@ const (
 // purges to settle, the invariant: each file reads back every byte written to it that no truncate
 // cut; at the end also the purge list is empty and no chunk of an unlinked file has a live block.
 type purgeRun struct {
-	t      testing.TB
-	s      *sim.Scheduler
-	rng    *core.Rand
-	plant  purgePlants
-	over   bool
-	reps   [3]*purgeRep
+	t     testing.TB
+	s     *sim.Scheduler
+	rng   *core.Rand
+	plant purgePlants
+	over  bool
+	reps  [3]*purgeRep
+	// checks watches the replica comparison.
+	checks compareWatch
 	stores [purgeStores]*storetest.Rig
 	flight []flightPunch
 	files  []*purgeFile
@@ -183,10 +185,13 @@ func (r *purgeRun) run() error {
 	if err := cmp.Or(r.lost, r.check()); err != nil {
 		return &sim.Violation{Name: invPurged, Err: err}
 	}
+	if err := r.checks.watch(r.reps[0].s, r.reps[1].s, r.reps[2].s); err != nil {
+		return &sim.Violation{Name: invCompareAgrees, Err: err}
+	}
 	if r.punched == 0 {
 		return errors.New("no purge entry was removed")
 	}
-	return nil
+	return r.checks.ran()
 }
 
 func (r *purgeRun) faults() {
@@ -597,7 +602,7 @@ func (m *purgeRep) boot(n *sim.Node) {
 	n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		h, g := lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Time{})
 		cfg := Config{Raft: raftshard.Config{Group: dataGroup, ID: uint64(m.i) + 1, Storage: st, Seed: rng.Uint64(), Timer: 1, Holder: h, Grantor: g},
-			Tree: lsm.Config{MaxPiece: 64 << 10}}
+			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery}
 		var peers []core.NodeID
 		for j := range 3 {
 			cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
@@ -696,11 +701,11 @@ func TestPurgeRunsThatOnceLeftAChunk(t *testing.T) {
 
 // A new purge range that replaces the pending one (seed 1) leaves a truncated file's chunks past
 // the alloc_end its unlink read. Progress recorded while the punches before it are in flight (seed
-// 15) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
-// that carry no term (seed 1259) let an older term's punch land after the chunk was written again,
+// 41) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
+// that carry no term (seed 275) let an older term's punch land after the chunk was written again,
 // losing a written byte. A run removed without its checks (seed 5), as a blind Delete repeated
 // after an election is, removes an entry added inside it. A first punch that leaves the rest of
-// its partial block (seed 2), or a truncate's range from the next chunk (seed 2), leaves a byte the
+// its partial block (seed 1), or a truncate's range from the next chunk (seed 2), leaves a byte the
 // truncate cut.
 func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 	for _, c := range []struct {
@@ -710,10 +715,10 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		lost string
 	}{
 		{purgePlants{}, true, 1, "of deleted inode"},
-		{purgePlants{progressBeforePunch: true}, false, 15, "of deleted inode"},
-		{purgePlants{noTerm: true}, false, 1259, "before its unlink"},
+		{purgePlants{progressBeforePunch: true}, false, 41, "of deleted inode"},
+		{purgePlants{noTerm: true}, false, 275, "before its unlink"},
 		{purgePlants{uncheckedRemoval: true}, false, 5, "of deleted inode"},
-		{purgePlants{skipPartialBlock: true}, false, 2, "want 0x0"},
+		{purgePlants{skipPartialBlock: true}, false, 1, "want 0x0"},
 		{purgePlants{truncAtChunk: true}, false, 2, "want 0x0"},
 	} {
 		var v *sim.Violation

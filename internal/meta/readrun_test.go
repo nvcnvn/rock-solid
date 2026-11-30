@@ -58,6 +58,7 @@ type readRun struct {
 	rebootAt, faultAt core.Tick
 	healAt            core.Tick
 	cut               [][2]uint32
+	checks            compareWatch
 	served            int
 	err               error
 }
@@ -73,6 +74,7 @@ func newReadRun(t testing.TB, seed uint64, p readPlants) *readRun {
 	r.faultAt = core.Tick(r.rng.Below(uint64(readCutGap)))
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invReadsCurrent, func() error { return r.err })
+	r.inv.Register(invCompareAgrees, func() error { return r.checks.watch(r.reps[0].s, r.reps[1].s, r.reps[2].s) })
 	for i := range 3 {
 		r.reps[i] = &readRep{r: r, i: i}
 		r.s.AddNode(storageClock, []sim.DiskSpec{{Blocks: 16, Settings: sim.DefaultDiskSettings()}}, r.reps[i].boot)
@@ -106,7 +108,7 @@ func (r *readRun) run() error {
 	if r.served == 0 {
 		return errors.New("no Read was answered")
 	}
-	return nil
+	return r.checks.ran()
 }
 
 // leader is the replica that leads the newest term, or -1.
@@ -186,7 +188,7 @@ func (m *readRep) boot(n *sim.Node) {
 		}
 		h, g := lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), start)
 		cfg := Config{Raft: raftshard.Config{Group: dataGroup, ID: uint64(m.i) + 1, Storage: st, Seed: rng.Uint64(), Timer: 1, Holder: h, Grantor: g},
-			Tree: lsm.Config{MaxPiece: 64 << 10}}
+			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery}
 		var peers []core.NodeID
 		for j := range 3 {
 			cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})

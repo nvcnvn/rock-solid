@@ -40,7 +40,7 @@ type OpenedDisk struct {
 	Loop            uint32
 }
 
-// HaltReport is a replica halted at a committed entry it could not decode: its group, its replica
+// HaltReport is a replica halted at a committed entry it could not decode or a verdict that halted it: its group, its replica
 // ID, the entry's index, and how long it has been halted, as the node measured it.
 type HaltReport struct {
 	Group, ID, Index uint64

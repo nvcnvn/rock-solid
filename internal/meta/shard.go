@@ -14,8 +14,13 @@ import (
 // maxBatchBytes is max_group_commit_bytes, the most Txns one log entry carries.
 const maxBatchBytes = 1 << 20
 
-// A log entry is a format byte, then its Txns' encodings back to back.
-const entryFormat = 1
+// A log entry is a format byte, then its body: entryFormat's is Txns' encodings back to back,
+// markerFormat's and verdictFormat's the replica comparison's (compare.go).
+const (
+	entryFormat = iota + 1
+	markerFormat
+	verdictFormat
+)
 
 // Config is a shard replica's settings.
 type Config struct {
@@ -25,6 +30,8 @@ type Config struct {
 	Tree lsm.Config
 	// State is the state a checkpoint's runs restored, which the shard takes, or nil for an empty one.
 	State *State
+	// CheckEvery is consistency_interval, ConsistencyInterval if 0.
+	CheckEvery core.Tick
 }
 
 // Answer is the outcome of the Txn proposed under Token.
@@ -66,9 +73,10 @@ type Shard struct {
 	free  [][]byte
 	txn   Txn
 	res   Result
-	// halted is the index of the committed entry the replica could not decode and stopped applying at, or 0; newest is the newest entry format it decodes.
+	// halted is the index of the committed entry the replica stopped applying at, one it could not decode or a verdict that halted it, or 0; newest is the newest entry format it decodes.
 	halted uint64
 	newest byte
+	cmp    checker
 }
 
 // proposal is an entry this replica proposed as leader: its term, its Txn count, and its buffer,
@@ -98,7 +106,11 @@ func NewShard(cfg Config) (*Shard, error) {
 		}
 	}
 	s := &Shard{state: st, log: cfg.Raft.Storage, id: cfg.Raft.ID, group: cfg.Raft.Group}
-	s.newest = entryFormat
+	s.newest = verdictFormat
+	s.cmp.every = cfg.CheckEvery
+	if s.cmp.every == 0 {
+		s.cmp.every = ConsistencyInterval
+	}
 	cfg.Raft.SnapshotData, cfg.Raft.Apply, cfg.Raft.CheckSnapshot = s.snapshotData, s.apply, CheckSnapshot
 	var err error
 	if s.raft, err = raftshard.New(cfg.Raft); err != nil {
@@ -127,14 +139,14 @@ func (s *Shard) Start(ctx *core.Context, out *Output) {
 func (s *Shard) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	s.out = out
 	s.raft.OnEvent(ctx, ev, &out.Raft)
-	s.after()
+	s.after(ctx)
 }
 
 // ReadIndex asks for a read's commit index, as raftshard.Shard.ReadIndex.
 func (s *Shard) ReadIndex(ctx *core.Context, rctx []byte, out *Output) {
 	s.out = out
 	s.raft.ReadIndex(ctx, rctx, &out.Raft)
-	s.after()
+	s.after(ctx)
 }
 
 // Durable reports the round in flight durable, as raftshard.Shard.Durable, after proposing the Txns gathered during it.
@@ -145,7 +157,7 @@ func (s *Shard) Durable(ctx *core.Context, round uint64, out *Output) {
 		s.propose(ctx)
 	}
 	s.raft.Durable(ctx, round, &out.Raft)
-	s.after()
+	s.after(ctx)
 }
 
 // Txn proposes t, which an Answer under token settles, or refuses it with ErrServerToken for a
@@ -186,7 +198,7 @@ func (s *Shard) submit(ctx *core.Context, t *Txn, token uint64, out *Output) err
 	if !s.raft.Flushing() {
 		s.propose(ctx)
 	}
-	s.after()
+	s.after(ctx)
 	return nil
 }
 
@@ -202,10 +214,10 @@ func (s *Shard) notLeader() NotLeader {
 	return nl
 }
 
-// after answers every Txn waiting or gathered dropped once the replica left its group or halted,
-// as it applies nothing more.
-func (s *Shard) after() {
-	if s.out.Raft.Removed || s.halted != 0 {
+// after runs the replica comparison, then answers every Txn waiting or gathered dropped once the
+// replica left its group or halted, as it applies nothing more.
+func (s *Shard) after(ctx *core.Context) {
+	if s.compare(ctx); s.out.Raft.Removed || s.halted != 0 {
 		s.drop(s.out)
 	}
 }
@@ -244,7 +256,7 @@ func (s *Shard) Report(dst []uint64) ReplicaReport {
 // Name is the replica's group and replica ID.
 func (s *Shard) Name() (group, id uint64) { return s.group, s.id }
 
-// Halted is the index of the committed entry the replica could not decode and stopped applying at, or 0.
+// Halted is the index of the committed entry the replica stopped applying at, one it could not decode or a verdict that halted it, or 0.
 func (s *Shard) Halted() uint64 { return s.halted }
 
 // snapshotData is the state at index, or nil from a halted replica, whose state stopped before it; a follower refuses a snapshot without data.
@@ -324,8 +336,20 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 		return
 	}
 	if !s.decodes(e.Data) {
+		s.stopCheck()
 		s.halted = e.Index
 		s.raft.Halt()
+		return
+	}
+	switch e.Data[0] {
+	case markerFormat:
+		s.state.applied = e.Index
+		s.mark(e.Index)
+		return
+	case verdictFormat:
+		if s.verdict(e.Index, e.Data); s.halted == 0 {
+			s.state.applied = e.Index
+		}
 		return
 	}
 	s.state.applied = e.Index
@@ -348,8 +372,13 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 
 // decodes reports whether every Txn of an entry's data decodes in a format this replica knows.
 func (s *Shard) decodes(data []byte) bool {
-	if data[0] < entryFormat || data[0] > s.newest {
+	switch {
+	case data[0] < entryFormat || data[0] > s.newest:
 		return false
+	case data[0] == markerFormat:
+		return len(data) == 1
+	case data[0] == verdictFormat:
+		return (len(data)-1)%8 == 0
 	}
 	var err error
 	for b := data[1:]; len(b) > 0 && err == nil; {

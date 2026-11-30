@@ -1,0 +1,366 @@
+package meta
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
+)
+
+// checkEvery is the consistency_interval of the comparison tests' groups, runCheckEvery that of
+// the seeded runs' replicas.
+const (
+	checkEvery    = core.Tick(1_000_000)
+	runCheckEvery = core.Tick(2_000_000)
+)
+
+const invCompareAgrees = "no replica comparison halts a replica of a run whose replicas agree"
+
+// compareWatch fails a seeded run once one of its replicas halted, which nothing in the run but
+// the comparison does, and records whether a replica finished a check.
+type compareWatch struct{ checked bool }
+
+func (w *compareWatch) watch(shards ...*Shard) error {
+	for _, s := range shards {
+		if s == nil {
+			continue
+		}
+		if h := s.Halted(); h != 0 {
+			g, id := s.Name()
+			return fmt.Errorf("replica %d of group %d halted at %d", id, g, h)
+		}
+		w.checked = w.checked || s.cmp.index != 0 && !s.cmp.hashing
+	}
+	return nil
+}
+
+// ran fails a run in which no replica finished a check.
+func (w *compareWatch) ran() error {
+	if !w.checked {
+		return errors.New("no replica finished a check")
+	}
+	return nil
+}
+
+// runCheck moves the clock a consistency interval on and ticks for half of one, so the leader
+// commits a marker, every replica not cut off hashes and reports, and the leader judges.
+func (c *group) runCheck() {
+	c.now += c.every
+	c.ticks(50)
+}
+
+func (c *group) ticks(n int) {
+	for range n {
+		c.tick()
+	}
+}
+
+// plantedGroup is a group of size replicas checked every checkEvery, each planting p.
+func plantedGroup(t testing.TB, size int, p comparePlants) *group {
+	c := newCheckedGroup(t, size, false, checkEvery)
+	c.plant = p
+	for _, r := range c.n {
+		r.s.cmp.plant = p
+	}
+	return c
+}
+
+// haltedReplicas are the replicas that halted.
+func (c *group) haltedReplicas() []int {
+	var h []int
+	for i, r := range c.n {
+		if r.s.Halted() != 0 {
+			h = append(h, i)
+		}
+	}
+	return h
+}
+
+// A follower with one changed key is halted at the next check, at the verdict's index, which its
+// node reports as it does a halt at an entry it cannot decode, so the control plane replaces it;
+// it halts there again after a restart, and the other two keep committing.
+func changedFollower(t testing.TB, p comparePlants) error {
+	c := plantedGroup(t, 3, p)
+	l := c.elect()
+	f := (l + 1) % 3
+	c.txn(l, ops(Put(b("a"), b("1")), Put(b("b"), b("1"))), 1)
+	c.settle()
+	c.runCheck()
+	if h := c.haltedReplicas(); h != nil {
+		return fmt.Errorf("replicas %v halted on equal states", h)
+	}
+	must(c.n[f].s.State().Tree().Put(b("a"), b("2")))
+	c.runCheck()
+	if h := c.haltedReplicas(); !slices.Equal(h, []int{f}) {
+		return fmt.Errorf("replicas %v halted, want %d", h, f)
+	}
+	at := c.n[f].s.Halted()
+	if applied := c.n[f].s.State().Applied(); applied != at-1 {
+		t.Fatalf("the follower halted at %d with %d applied", at, applied)
+	}
+	c.txn(l, ops(Put(b("c"), b("1"))), 2)
+	c.settle()
+	if a := c.answer(l, 2); a.Err != nil {
+		t.Fatalf("the others stopped committing: %+v", a)
+	}
+	c.restart(f)
+	c.heartbeat()
+	if h := c.n[f].s.Halted(); h != at {
+		return fmt.Errorf("restarted, the follower halted at %d, want %d", h, at)
+	}
+	return nil
+}
+
+func TestAReplicaWithAChangedKeyIsHaltedAtTheNextCheck(t *testing.T) {
+	if err := changedFollower(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A leader with one changed key is halted, not the majority, and hands its leadership on.
+func changedLeader(t testing.TB, p comparePlants) error {
+	c := plantedGroup(t, 3, p)
+	l := c.elect()
+	c.txn(l, ops(Put(b("a"), b("1"))), 1)
+	c.settle()
+	must(c.n[l].s.State().Tree().Put(b("a"), b("2")))
+	c.runCheck()
+	if h := c.haltedReplicas(); !slices.Equal(h, []int{l}) {
+		return fmt.Errorf("replicas %v halted, want the leader %d", h, l)
+	}
+	nl := c.elect()
+	c.txn(nl, ops(Put(b("c"), b("1"))), 2)
+	c.settle()
+	if a := c.answer(nl, 2); a.Err != nil {
+		t.Fatalf("the new leader answered %+v", a)
+	}
+	return nil
+}
+
+func TestALeaderWithAChangedKeyIsHaltedAndTheOthersCarryOn(t *testing.T) {
+	if err := changedLeader(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Three replicas holding three states have no majority to trust: every one halts.
+func noMajority(t testing.TB, p comparePlants) error {
+	c := plantedGroup(t, 3, p)
+	l := c.elect()
+	c.txn(l, ops(Put(b("a"), b("1"))), 1)
+	c.settle()
+	must(c.n[(l+1)%3].s.State().Tree().Put(b("a"), b("2")))
+	must(c.n[(l+2)%3].s.State().Tree().Put(b("a"), b("3")))
+	c.runCheck()
+	if h := c.haltedReplicas(); len(h) != 3 {
+		return fmt.Errorf("replicas %v halted, want all three", h)
+	}
+	return nil
+}
+
+func TestAGroupWithNoMajorityHaltsEveryReplica(t *testing.T) {
+	if err := noMajority(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Of five voters, two that agree with each other are no majority: the leader waits for the rest,
+// and halts the two once the other three report.
+func twoOfFive(t testing.TB, p comparePlants) error {
+	c := plantedGroup(t, 5, p)
+	l := c.elect()
+	c.txn(l, ops(Put(b("a"), b("1"))), 1)
+	c.settle()
+	a, g := (l+1)%5, []int{(l + 2) % 5, (l + 3) % 5, (l + 4) % 5}
+	must(c.n[l].s.State().Tree().Put(b("a"), b("2")))
+	must(c.n[a].s.State().Tree().Put(b("a"), b("2")))
+	c.cut[g[1]], c.cut[g[2]] = true, true
+	c.runCheck()
+	if h := c.haltedReplicas(); h != nil {
+		return fmt.Errorf("replicas %v halted on three reports of five voters", h)
+	}
+	c.cut[g[1]], c.cut[g[2]] = false, false
+	c.ticks(50)
+	if h := c.haltedReplicas(); !slices.Equal(h, slices.Sorted(slices.Values([]int{l, a}))) {
+		return fmt.Errorf("replicas %v halted, want %d and %d", h, l, a)
+	}
+	return nil
+}
+
+func TestAMajorityCountsTheVotersNotTheReports(t *testing.T) {
+	if err := twoOfFive(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A replica whose node moved to a release that applies an Update's Bump as a Set is halted at the
+// first check after it applied one: the log alone never shows it.
+func TestTwoReleasesDifferingInATxnKindAreCaughtAtTheFirstCheck(t *testing.T) {
+	c := newCheckedGroup(t, 3, false, checkEvery)
+	l := c.elect()
+	f := (l + 2) % 3
+	c.txn(l, ops(Update(b("t"), 0, Set, 10)), 1)
+	c.settle()
+	c.restart(f)
+	c.n[f].s.State().plant.bumpAsSet = true
+	l = c.elect()
+	c.runCheck()
+	if h := c.haltedReplicas(); h != nil {
+		t.Fatalf("replicas %v halted before the releases applied a Txn differently", h)
+	}
+	c.txn(l, ops(Update(b("t"), 0, Bump, 5)), 2)
+	c.settle()
+	c.runCheck()
+	if h := c.haltedReplicas(); !slices.Equal(h, []int{f}) {
+		t.Fatalf("replicas %v halted, want the upgraded %d", h, f)
+	}
+}
+
+// A check hashes the state as of its marker, whatever applies while it runs: a follower cut off
+// once it applied the marker, which hashes without the writes after it, agrees with the others.
+func writesDuringCheck(t testing.TB, p comparePlants) error {
+	c := plantedGroup(t, 3, p)
+	l := c.elect()
+	f := (l + 1) % 3
+	val := bytes.Repeat(b("v"), MaxValue)
+	for i := range c.n {
+		for k := range 400 {
+			must(c.n[i].s.State().Tree().Put(fmt.Appendf(nil, "k%04d", k), val))
+		}
+	}
+	c.now += c.every
+	c.tick()
+	for i, r := range c.n {
+		if !r.s.cmp.hashing || r.s.cmp.index != c.n[l].s.cmp.index {
+			t.Fatalf("replica %d hashing %v at %d, the leader's marker at %d", i, r.s.cmp.hashing, r.s.cmp.index, c.n[l].s.cmp.index)
+		}
+	}
+	c.cut[f] = true
+	for range 10 {
+		c.now += raftshard.TickInterval
+		c.call(f, func(ctx *core.Context, out *Output) {
+			c.n[f].s.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, out)
+		})
+	}
+	if c.n[f].s.cmp.hashing {
+		t.Fatal("the cut-off follower did not finish its check")
+	}
+	c.txn(l, ops(Put(b("zz"), b("1"))), 1)
+	c.settle()
+	c.ticks(20)
+	c.cut[f] = false
+	c.ticks(20)
+	if h := c.haltedReplicas(); h != nil {
+		return fmt.Errorf("replicas %v halted on equal states as of the marker", h)
+	}
+	return nil
+}
+
+func TestACheckHashesTheStateAsOfItsMarker(t *testing.T) {
+	if err := writesDuringCheck(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each step of a check reads at most MaxScanBytes of keys and values, so a loop pass hashes no
+// more of a large group than a client's Scan reads, and the hash is the state's as the check
+// began however the state changes meanwhile.
+func TestACheckReadsAtMostMaxScanBytesAPass(t *testing.T) {
+	val := bytes.Repeat(b("v"), MaxValue)
+	key := func(k int) []byte { return fmt.Appendf(nil, "k%04d", k) }
+	fill := func(s *State) {
+		for k := range 1000 {
+			must(s.tree.Put(key(k), val))
+		}
+	}
+	want := newTestState(t)
+	fill(want)
+	want.beginCheck(false)
+	var sum uint64
+	for done := false; !done; sum, done = want.checkStep() {
+	}
+	s := newTestState(t)
+	fill(s)
+	s.beginCheck(false)
+	steps, prev := 0, 0
+	for {
+		got, done := s.checkStep()
+		steps++
+		next := 1000
+		if !done {
+			if _, err := fmt.Sscanf(string(s.chk.from), "k%04d", &next); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := (next - prev) * (len(key(0)) + MaxValue); n > MaxScanBytes {
+			t.Fatalf("step %d hashed %d bytes", steps, n)
+		}
+		prev = next
+		if steps == 1 {
+			must(s.tree.Put(b("zz"), b("1")))
+			must(s.tree.Delete(key(999)))
+		}
+		if done {
+			if got != sum {
+				t.Fatal("the hash took writes made while the check ran")
+			}
+			break
+		}
+	}
+	if min := 1000 * (len(key(0)) + MaxValue) / MaxScanBytes; steps <= min {
+		t.Fatalf("%d steps, want more than %d", steps, min)
+	}
+	must(want.tree.Put(key(3), b("x")))
+	want.beginCheck(false)
+	var changed uint64
+	for done := false; !done; changed, done = want.checkStep() {
+	}
+	if changed == sum {
+		t.Fatal("a changed key left the hash as it was")
+	}
+}
+
+// Each comparison rule the model checks, left out, halts a replica it must not or leaves one
+// running it must halt.
+func TestPlantedComparisonBugsHaltTheWrongReplicas(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		plant    comparePlants
+		scenario func(testing.TB, comparePlants) error
+	}{
+		{"noMinorityHalt", comparePlants{noMinorityHalt: true}, changedFollower},
+		{"ownHash", comparePlants{ownHash: true}, changedLeader},
+		{"noGroupHalt", comparePlants{noGroupHalt: true}, noMajority},
+		{"majorityOfReports", comparePlants{majorityOfReports: true}, twoOfFive},
+		{"hashNow", comparePlants{hashNow: true}, writesDuringCheck},
+	} {
+		if err := tc.scenario(t, tc.plant); err == nil {
+			t.Errorf("%s: the scenario passed", tc.name)
+		} else {
+			t.Logf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// A leader judging a check that waits on a voter allocates nothing a loop pass.
+func TestAJudgingLeaderAllocatesNothing(t *testing.T) {
+	c := newCheckedGroup(t, 3, false, checkEvery)
+	l := c.elect()
+	c.cut[(l+1)%3] = true
+	c.runCheck()
+	s, ctx := c.n[l].s, c.ctx(l)
+	s.out = &c.n[l].out
+	if s.cmp.index == 0 || s.cmp.done || s.cmp.hashing {
+		t.Fatalf("the leader's check at %d: done %v, hashing %v", s.cmp.index, s.cmp.done, s.cmp.hashing)
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		ctx.Now++
+		s.compare(&ctx)
+	}); n != 0 {
+		t.Fatalf("%v allocations a pass", n)
+	}
+}

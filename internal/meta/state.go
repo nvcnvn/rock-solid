@@ -23,13 +23,15 @@ type State struct {
 	val     []byte
 	rec     []byte
 	keys    [][]byte
+	chk     stateCheck
 	plant   statePlants
 }
 
 // statePlants are bugs a test plants: a replay record ignored, a failed check that is not final
-// stored as the request's result, and a restore from runs that takes the base for the applied index.
+// stored as the request's result, a restore from runs that takes the base for the applied index,
+// and an Update that sets where it should bump, as another release might apply it.
 type statePlants struct {
-	replayIgnored, nonFinalStored, appliedIsBase bool
+	replayIgnored, nonFinalStored, appliedIsBase, bumpAsSet bool
 }
 
 // markKey holds the index applied and the log's base in key space 0, which no Txn, scan or
@@ -93,7 +95,10 @@ func NewState(cfg lsm.Config, applied uint64) (*State, error) {
 func (s *State) Tree() *lsm.Tree { return s.tree }
 
 // Close gives the tree's page slabs back; the state may not be used after.
-func (s *State) Close() { s.tree.Close() }
+func (s *State) Close() {
+	s.endCheck()
+	s.tree.Close()
+}
 
 // Applied is the index of the last entry applied.
 func (s *State) Applied() uint64 { return s.applied }
@@ -179,6 +184,9 @@ func (s *State) write(op *Op, r *Result) {
 		case Add:
 			next = cur + op.N
 		case Bump:
+			if s.plant.bumpAsSet {
+				break
+			}
 			next = max(op.N, cur+1)
 			if cur == 1<<64-1 {
 				next = cur

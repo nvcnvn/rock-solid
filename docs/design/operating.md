@@ -37,7 +37,7 @@ Where it lives: the facts types, their decoder, the comparison, the health rules
 | Down | The cluster map marks the disk or node down ([Failure detection](epochs.md#epoch-changes-and-failure-detection)). Nothing else makes a node down |
 | Can't reach | This collector got no answer from a node. Shown apart from the cluster map's mark, with the Kubernetes node status and whether the node's loop port and admin port accept a connection, so a firewalled laptop never paints a healthy cluster degraded |
 | Cut off | A mount whose session the cluster map has fenced ([Sessions and fencing](sessions.md#sessions-and-fencing)) |
-| Halted | A metadata replica stopped at a committed entry it cannot decode ([MetaStore](metastore-sharding.md#metastore-sharding-and-hosts)), almost always a node on an older release than the entry needs. Never a group that lost its majority |
+| Halted | A metadata replica stopped at a committed entry it cannot decode, almost always a node on an older release than the entry needs, or at a verdict of the [replica comparison](metastore.md#metadata-layer-metastore) that found its state apart from its group's majority ([MetaStore](metastore-sharding.md#metastore-sharding-and-hosts)). Never a group that lost its majority |
 | Writes, updates | Changes to a PG's chunks are writes; changes to a metadata group are updates |
 | Rebuild | A [refill](epochs.md#epoch-changes-and-failure-detection) and the recovery that fills the new member |
 
