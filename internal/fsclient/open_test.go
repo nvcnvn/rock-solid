@@ -145,7 +145,7 @@ func TestAReclaimNamesTheOpenFilesAndARegistrationInFlightGoesAgain(t *testing.T
 	if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{f, g, n}) {
 		t.Fatalf("a reclaim names %v, want %v", got, []uint64{f, g, n})
 	}
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	if got := h.m.Reclaim(nil); len(got) != 0 {
 		t.Fatalf("after a fence a reclaim names %v", got)
 	}

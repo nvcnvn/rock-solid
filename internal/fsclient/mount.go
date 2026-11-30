@@ -239,7 +239,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session = session
 		g.m = New(cfg)
 	}
-	g.m.SetSession(session)
+	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	n := len(g.held)
 	for i := range n {
 		tok := g.held[i].Token

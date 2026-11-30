@@ -15,13 +15,18 @@ import (
 
 // A handle opened under a session the mount has left fails EIO, and its release deregisters
 // nothing, as the owner closes its open once that session's fence is acknowledged; an open under
-// the new session registers under it.
+// the new session registers under it. The fence drops the kernel's attributes of the file, whose
+// size counted the old session's write.
 func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.wantRegs(meta.RegOpen)
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	h.m.SetSession(8)
+	var out Output
+	h.m.SetSession(8, &out)
+	if want := fuseproto.AppendInvalInode(nil, ino, 0, 0); !bytes.Equal(out.Replies, want) {
+		t.Fatalf("the fence wrote %x to the kernel, want inval_inode of %d", out.Replies, ino)
+	}
 	h.errno(h.write(ino, fh, 0, []byte("after the fence")), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 6}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
@@ -49,7 +54,7 @@ func TestAWriteOfAFencedSessionIsNotCommittedUnderTheNext(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, []byte("before")))
 	h.held = true
 	u := h.write(ino, fh, 6, []byte("across"))
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	h.held = false
 	fh2 := h.open(ino).Fh
 	for _, c := range h.chunks {
@@ -63,6 +68,29 @@ func TestAWriteOfAFencedSessionIsNotCommittedUnderTheNext(t *testing.T) {
 	}
 }
 
+// A write of a fenced session's handle waiting for its file's purge fails EIO at the next look:
+// the owner may have freed the file once it closed the session's opens, and its purge entry
+// stays until the purger runs.
+func TestAWriteWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 40}}))
+	h.held = true
+	u := h.write(ino, fh, 40, make([]byte, 40))
+	h.m.SetSession(8, &Output{})
+	for range 2 {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	h.errno(u, EIO)
+}
+
 // A flush of a fenced session's handle that has to read the attributes again after the fence
 // fails EIO and commits nothing.
 func TestAFlushAcrossAFenceCommitsNothing(t *testing.T) {
@@ -74,7 +102,7 @@ func TestAFlushAcrossAFenceCommitsNothing(t *testing.T) {
 	a := h.attr(ino)
 	a.Mtime++
 	h.setAttr(ino, a)
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	h.held = false
 	for _, s := range h.sent {
 		h.answerTxn(s)
@@ -117,7 +145,7 @@ func TestAReadAnsweredPastTheLeaseReadsAgain(t *testing.T) {
 		t.Fatalf("the read again found %q", got)
 	}
 	u = lapse()
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	h.m.Leased(&h.ctx, &h.out)
 	h.serve()
 	h.errno(u, EIO)
@@ -130,7 +158,7 @@ func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {
 	ino, fh := h.create(meta.RootInode, "f")
 	h.held = true
 	u := h.write(ino, fh, 0, []byte("raised"))
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	h.held = false
 	for len(h.reads)+len(h.sent) > 0 {
 		if len(h.reads) > 0 {
@@ -182,7 +210,7 @@ func TestAGetattrInFlightAcrossAFenceFailsEIO(t *testing.T) {
 	ino, fh := h.create(meta.RootInode, "f")
 	h.held = true
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh})
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	h.held = false
 	reads := h.reads
 	h.reads = nil
@@ -202,7 +230,7 @@ func TestAnOpenAnsweredAfterASessionChangeFailsEIO(t *testing.T) {
 	h.regs = nil
 	h.held = true
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})
-	h.m.SetSession(8)
+	h.m.SetSession(8, &Output{})
 	h.held = false
 	reads := h.reads
 	h.reads = nil
@@ -219,7 +247,7 @@ func TestAnOpenAnsweredAfterASessionChangeFailsEIO(t *testing.T) {
 // After a fence the replay keys of later requests name the new session.
 func TestARequestAfterAFenceNamesTheNewSession(t *testing.T) {
 	h := newMount(t, Config{})
-	h.m.SetSession(9)
+	h.m.SetSession(9, &Output{})
 	h.mkdir(meta.RootInode, "d")
 	var k meta.Key
 	if tx := h.txns[len(h.txns)-1]; meta.DecodeKey(tx.Replay, &k) != nil || k.Session != 9 {

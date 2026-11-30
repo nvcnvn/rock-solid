@@ -837,6 +837,19 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	}
 }
 
+// The crash run's found seeds. 162: a fence dropped a write the node had told its kernel of in a
+// LOOKUP, so a READ through a later handle came back short of the kernel's size, cut it, and made
+// it drop the answer to another open's LOOKUP, sent before, with the size a close committed since;
+// then a write of a fenced session waited for good for the purge of the file its owner had freed,
+// as the run has no purger.
+func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
+	for _, seed := range []uint64{162} {
+		if err := newFSRun(t, seed, plants{}).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
+
 // Planted, each of the mount's bugs under the fault that reaches it fails the run: a fenced
 // session's chunk client numbering from 0, whose requests late answers to the old one's match;
 // the old client's parts left in flight, and the chunks of a call the chunk client refused left
@@ -862,12 +875,12 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 16, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
 		{plants{entryCached: true}, 3, invCloseToOpen},
-		{plants{staleKept: true}, 24, invCloseToOpen},
+		{plants{staleKept: true}, 12, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
 		{plants{openUnheld: true}, 5, invOrphanOpen},
 		{plants{handOutStale: true}, 63, invOrphanOpen},
-		{plants{noReclaim: true}, 11, invOrphanOpen},
+		{plants{noReclaim: true}, 52, invOrphanOpen},
 		{plants{handOutFirst: true}, 7, invOrphanOpen},
 		{plants{fencedServed: true}, 4, invErrno},
 	} {
