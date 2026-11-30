@@ -54,16 +54,17 @@ func heldFlags(p *held) uint64 {
 // heartbeat after its last grant or heartbeat once it has granted, as the model's loop timers do, and, at whole seconds, the
 // holder suspended, woken with CLOCK_BOOTTIME up to 1 s short or, after 1 s, gaining nothing and delivering no Resumed,
 // VM-paused or continued. The holder's clocks run at real time; the grantor's raw clock 4% slow, exact or 4% fast, and its
-// CLOCK_BOOTTIME at that rate or 22.6% off it. It returns the run's records, and the first time the holder holds a lease
+// CLOCK_BOOTTIME at that rate or 22.6% off it. What the holder and grantor hold is recorded at each change and at every
+// whole second, always a spec deadline, so a lease the code keeps past the spec's is compared there. It returns the run's records, and the first time the holder holds a lease
 // its grantor no longer keeps while the holder runs.
-func leaseConformRun(seed uint64, pl plants) ([]trace.Record, error) {
+func leaseConformRun(seed uint64, pl plants, hcfg Config) ([]trace.Record, error) {
 	rng := core.NewRand(seed)
 	hc := specClocks{rawR: 1000, bootR: 1000}
 	gc := specClocks{rawR: []int64{960, 1000, 1040}[rng.Below(3)]}
 	slew := []int64{-226, 0, 226}[rng.Below(3)]
 	gc.bootR = gc.rawR * (1000 + slew) / 1000
 	holder, grantorID := core.NodeID{Node: 1}, core.NodeID{Node: 2}
-	h, g := NewHolder(cfg), NewGrantor(cfg, 1, Time{})
+	h, g := NewHolder(hcfg), NewGrantor(cfg, 1, Time{})
 	h.plant, g.plant = pl, pl
 	var recs []trace.Record
 	var now int64
@@ -84,6 +85,10 @@ func leaseConformRun(seed uint64, pl plants) ([]trace.Record, error) {
 		if now > 0 {
 			hc.tick()
 			gc.tick()
+		}
+		if now%100 == 0 {
+			valid, live = h.Valid(grantorID, hc.at()), g.Live(holder, gc.at())
+			rec(1, trace.OutLeaseHeld, 2, b2u(valid), b2u(live))
 		}
 		if now > 0 && now%100 == 0 && faults < 4 {
 			switch {
@@ -184,7 +189,7 @@ func writeLeaseTrace(t *testing.T, name string, recs []trace.Record) {
 // epoch model's lease trace spec, models/epoch/trace_lease.tla.
 func TestConformLease(t *testing.T) {
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		recs, err := leaseConformRun(seed, plants{})
+		recs, err := leaseConformRun(seed, plants{}, cfg)
 		writeLeaseTrace(t, fmt.Sprintf("lease-%d", seed), recs)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -207,16 +212,20 @@ var leaseConformPlants = map[string]plants{
 	"checkBeforeBound": {checkBeforeBound: true},
 }
 
-// With CONFORM_DIR set, each plant's lease trace over the seeds, for scripts/conform.sh plants to check against its
-// unplanted baseline.
+// With CONFORM_DIR set, each plant's lease trace over the seeds, and noResumeMargin's, a holder with Resume 0
+// (neg-no-resume-margin), for scripts/conform.sh plants to check against its unplanted baseline.
 func TestLeasePlantsKeepTraces(t *testing.T) {
 	if os.Getenv("CONFORM_DIR") == "" {
 		t.Skip("CONFORM_DIR not set")
 	}
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		for name, pl := range leaseConformPlants {
-			recs, _ := leaseConformRun(seed, pl)
+			recs, _ := leaseConformRun(seed, pl, cfg)
 			writeLeaseTrace(t, fmt.Sprintf("lease-plant-%s-%d", name, seed), recs)
 		}
+		noResume := cfg
+		noResume.Resume = 0
+		recs, _ := leaseConformRun(seed, plants{}, noResume)
+		writeLeaseTrace(t, fmt.Sprintf("lease-plant-noResumeMargin-%d", seed), recs)
 	})
 }

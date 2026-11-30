@@ -17,7 +17,8 @@
 #                                       on none; then each voter plant's
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
-#                                       catches passes
+#                                       catches passes; then the lease plants, as the epoch plants
+#   scripts/conform.sh plants lease     the lease plants alone
 # Each trace is one light TLC process with its own directory: one worker, HEAP (default 2g), TLC_SECONDS
 # (default 400). JOBS (default 1) of them run at once, and the lines print in order when all are done.
 # DEADLINE=seconds ends the run that long after it starts: a trace still unchecked then gives no verdict,
@@ -203,12 +204,17 @@ coverage() {
 			# MemberFail, taken only on a refusal by a store not serving, and Stale, which no traced run reaches;
 			# AskNext, whose lines find the ask already made; GoneRefusesRecovery, whose refusals land after the
 			# interval ended; Refuse, which has no record; SetMinLive, Die, Isolate, Split and GiveUp, which no
-			# traced run does; Fortify to StepDown, as MaxTerm is 0. The lease traces fault only the holder, on
-			# pairs whose messages arrive as sent: OpenGrant and OpenLapse need Clocks off, which the epoch traces
-			# have but record no lease of; Ask, Grant, GrantRefused and RecvGrant a stopped grantor or a slow pair;
-			# EndWait, Restart and Reboot a restart; RateStep, a rate step, whose window the code bounds from other
-			# grants than the spec does; NetFault, a partition, after which the code asks a heartbeat after its last
-			# lost ask where the spec asks at once.
+			# traced run does; Fortify to StepDown, as MaxTerm is 0. The lease traces have one grantor and fault
+			# only the holder, whose clocks run exact, on pairs whose messages arrive as sent: OpenGrant and
+			# OpenLapse need Clocks off, which the epoch traces have but record no lease of; Ask, Grant and
+			# RecvGrant a stopped grantor or a slow pair; GrantRefused a grantor in its restart wait or a holder
+			# table older than the grantor table; EndWait, Restart and Reboot a restart; RateStep a rate step;
+			# NetFault a partition. Also unreached: a second grantor, a stop in place and a running holder whose
+			# lease ends before it renews. Known discrepancies: the code renews and the grantor heartbeats on
+			# CLOCK_BOOTTIME where the spec does on real time, so a slewed holder fails at its first renewal; the
+			# harness heartbeats every holder ever granted, as the spec does, where the code heartbeats only live
+			# grants (Grantor.Granting); a window bound pairs other grants than the first and newest of the spec;
+			# after a partition the code asks a heartbeat after its last lost ask where the spec asks at once.
 			never = ""
 			n = split("Fold Renew Adopt Peer Activate CounterOut AskNext RestartAsk ReportRecovered Persist Recover Send Order Refuse Deliver PastRefuses OwnLogged Answer " \
 				"Fortify BootUp MarkDisk Replace Rotate Add Remove Drop Stay Refill Lost GiveUp SetMinLive Split Edit Die Isolate MemberFail GoneRefuses GoneRefusesRecovery OwnFail " \
@@ -285,6 +291,71 @@ each() {
 
 # The resend table's plants, set in the resending primary-change run.
 rplants="noResendTable resendAtOnce resendBeforeHolds writerAtLog noWatermark trimOnAnswer recoveryForgetsIds recoveryLiveOnly"
+
+# leaseplants checks each seed's lease trace and, on seeds whose trace passes, the trace under each lease plant of PLANTS
+# (default all): internal/lease's leaseConformPlants and noResumeMargin, a holder with Resume 0. The lease trace compares
+# the lease and grant the code holds, at each change and every whole second, with the spec's, so a plant that changes
+# one is rejected; lcaught lists those, each firing on some of seeds 0 to 9. noResumedEnd fires on none: every fault
+# lasts a whole second or more, so a heartbeat queues for the stopped holder and, delivered after the wake, trips the
+# step check, which ends the lease whether or not Resumed does. noStepCheck and stepOnGrantsOnly fire on the same seeds
+# and are rejected at the same heartbeat, as no grant trips the step check, so the run does not tell them apart.
+leaseplants() {
+	rm -f "$tmp"/traces/*
+	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/lease -run '^(TestConformLease|TestLeasePlantsKeepTraces)$' \
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	go build -o "$tmp/leasedata" ./tools/leasedata
+	lcaught="slowerClock fasterClock beforeBound widenLate marginExact noStepCheck stepOnGrantsOnly halfStep checkBeforeBound noResumeMargin"
+	lplants=
+	for plant in $lcaught noResumedEnd; do
+		[ -z "${PLANTS:-}" ] || case " $PLANTS " in *" $plant "*) ;; *) continue ;; esac
+		lplants="$lplants $plant"
+	done
+	seeds=$(seq "${FIRST:-0}" $((${FIRST:-0} + ${COUNT:-10} - 1)))
+	each plain "$tmp"/traces/lease-[0-9]*.trace
+	rows=()
+	for seed in $seeds; do
+		dir=$tmp/check/lease-$seed
+		cat "$dir/line"
+		if ! grep -q '^ok' "$dir/line"; then
+			failed=1
+			continue
+		fi
+		for plant in $lplants; do rows+=("$tmp/traces/lease-plant-$plant-$seed.trace"); done
+	done
+	each plain ${rows[@]+"${rows[@]}"}
+	for plant in $lplants; do
+		fired=0 rejected=0
+		for seed in $seeds; do
+			f=$tmp/traces/lease-plant-$plant-$seed.trace
+			grep -q '^ok' "$tmp/check/lease-$seed/line" || continue
+			cmp -s "$tmp/traces/lease-$seed.trace" "$f" && continue
+			fired=$((fired + 1))
+			grep -q '^ok' "$tmp/check/lease-plant-$plant-$seed/line" || rejected=$((rejected + 1))
+		done
+		case " $lcaught " in *" $plant "*) want=caught ;; *) want="not caught" ;; esac
+		if [ "$want" != caught ]; then
+			echo "lease $plant: not caught, rejected on $rejected of the $fired seeds it fired on"
+		elif [ $fired -eq 0 ] && [ "${FIRST:-0}" -eq 0 ] && [ "${COUNT:-10}" -ge 40 ]; then
+			echo "FAIL lease $plant: fired on none of seeds 0 to 39, where the record has it fire"
+			failed=1
+		elif [ $fired -eq 0 ]; then
+			echo "lease $plant: no evidence, fired on none of these seeds"
+		elif [ $rejected -eq 0 ]; then
+			echo "FAIL lease $plant: fired on $fired seeds and rejected on none, a plant expected rejected"
+			failed=1
+		else
+			echo "lease $plant: caught, rejected on $rejected of the $fired seeds it fired on"
+		fi
+	done
+	coverage "$tmp"/traces/lease-[0-9]*.trace
+}
+
+if [ "${1:-}" = plants ] && [ "${2:-}" = lease ]; then
+	failed=0
+	leaseplants
+	! late || failed=1
+	exit $failed
+fi
 
 if [ "${1:-}" = plants ]; then
 	# The plants' 40 seeds take 450 s of go test on the M4 Pro and past go test's default 10 minutes on a
@@ -407,36 +478,7 @@ if [ "${1:-}" = plants ]; then
 		fi
 	done
 	coverage "$tmp"/traces/voters-*.trace
-	# The lease plants: each seed's trace under each plant of internal/lease's leaseConformPlants beside its unplanted
-	# baseline. The lease trace compares each lease and grant the code holds with the spec's, so a plant that changes
-	# one is rejected; lcaught lists those that fire on some of seeds 0 to 9.
-	rm -f "$tmp"/traces/*
-	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/lease -run '^(TestConformLease|TestLeasePlantsKeepTraces)$' \
-		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
-	go build -o "$tmp/leasedata" ./tools/leasedata
-	each plain "$tmp"/traces/lease-*.trace
-	lcaught="slowerClock fasterClock beforeBound widenLate marginExact noStepCheck stepOnGrantsOnly halfStep checkBeforeBound"
-	for f in "$tmp"/traces/lease-[0-9]*.trace; do
-		cat "$tmp/check/$(basename "$f" .trace)/line"
-		grep -q '^ok' "$tmp/check/$(basename "$f" .trace)/line" || failed=1
-	done
-	for plant in $lcaught noResumedEnd; do
-		fired=0 rejected=0
-		for f in "$tmp"/traces/lease-plant-"$plant"-*.trace; do
-			base=$tmp/traces/lease-${f##*-}
-			cmp -s "$base" "$f" && continue
-			fired=$((fired + 1))
-			grep -q '^ok' "$tmp/check/$(basename "$f" .trace)/line" || rejected=$((rejected + 1))
-		done
-		case " $lcaught " in *" $plant "*) want=caught ;; *) want="not caught" ;; esac
-		if [ "$want" = caught ] && [ $fired -gt 0 ] && [ $rejected -eq 0 ]; then
-			echo "FAIL lease $plant: fired on $fired seeds and rejected on none, a plant expected rejected"
-			failed=1
-		else
-			echo "lease $plant: $want, rejected on $rejected of the $fired seeds it fired on"
-		fi
-	done
-	coverage "$tmp"/traces/lease-[0-9]*.trace
+	leaseplants
 	! late || failed=1
 	exit $failed
 fi
