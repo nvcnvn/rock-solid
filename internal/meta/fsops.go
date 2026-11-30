@@ -624,11 +624,25 @@ func (f *FS) Unlock(inode uint64, mode byte, session uint64) error {
 	return f.end()
 }
 
+// XattrIf is what an xattr set expects under its name: nothing, a final check for XATTR_CREATE;
+// the head it read, for XATTR_REPLACE, checked not final, as a value changed since may be gone;
+// or, both zero, anything.
+type XattrIf struct {
+	Absent bool
+	Head   []byte
+}
+
 // SetXattr sets inode's xattr name to v, in pieces past MaxValue − 1 bytes, dropping the pieces
-// past its own of a value that had old pieces. inode was read as a, with up as its parent if a
-// directory.
-func (f *FS) SetXattr(inode uint64, a *Attr, up uint64, name, v []byte, old int) error {
+// past its own of a value that had old pieces, if the value there is what cond expects. inode was
+// read as a, with up as its parent if a directory.
+func (f *FS) SetXattr(inode uint64, a *Attr, up uint64, name, v []byte, old int, cond XattrIf) error {
 	f.begin(slotOf(inode))
+	switch k := f.key(inode, InodeXattr, name); {
+	case cond.Absent:
+		f.op(CheckAbsent(k, true))
+	case cond.Head != nil:
+		f.op(Check(k, cond.Head, false))
+	}
 	f.split(inode, InodeXattr, name, v, old)
 	f.exists(inode, a, up)
 	return f.end()

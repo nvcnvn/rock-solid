@@ -7,9 +7,14 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// fetch reads ino's attributes into slot 0, and a directory's parent into slot 1.
+// fetch reads ino's attributes into slot 0 with the heads of its first xattrs, and a directory's
+// parent into slot 1.
 func (m *Machine) fetch(o *op, ino uint64, dir bool, out *Output) {
-	m.get(o, 0, ino, meta.InodeAttr, nil, out)
+	start := len(o.vbuf)
+	o.vbuf = m.key(o.vbuf, ino, meta.InodeAttr, nil)
+	k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
+	o.vbuf, o.scan = m.bound(o.vbuf, ino, meta.InodeTarget), o.scan[:0]
+	out.Reads = append(out.Reads, Read{Token: m.token(o, attrSlot), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1 + xattrsCached})
 	if dir && ino != meta.RootInode {
 		m.get(o, 1, ino, meta.InodeParent, nil, out)
 	}
@@ -161,6 +166,13 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 		n.lowered = m.seq
 	}
 	n.attr = o.attr
+	n.xbuf, n.xattrs = n.xbuf[:0], n.xattrs[:0]
+	for _, kv := range o.scan {
+		start := len(n.xbuf)
+		n.xbuf = append(append(n.xbuf, kv.Key...), kv.Value...)
+		n.xattrs = append(n.xattrs, meta.KV{Key: n.xbuf[start : start+len(kv.Key)], Value: n.xbuf[start+len(kv.Key) : len(n.xbuf)]})
+	}
+	n.xUntil, n.xall = m.tick+m.cacheFor(), len(o.scan) < xattrsCached
 	if o.got[1].ok {
 		if p, err := meta.DecodeParent(o.got[1].v); err == nil {
 			n.parent = p

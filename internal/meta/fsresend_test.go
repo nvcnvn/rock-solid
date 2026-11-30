@@ -239,7 +239,7 @@ func (w *fsWork) build(o *fsOp) error {
 	if o.kind == 11 {
 		return f.RemoveXattr(e.inode, a, w.h.up(e.inode), b("user.x"), old)
 	}
-	return f.SetXattr(e.inode, a, w.h.up(e.inode), b("user.x"), bytes.Repeat([]byte("v"), rng.IntN(2500)), old)
+	return f.SetXattr(e.inode, a, w.h.up(e.inode), b("user.x"), bytes.Repeat([]byte("v"), rng.IntN(2500)), old, XattrIf{Absent: rng.IntN(3) == 0})
 }
 
 func fsResendRun(t *testing.T, seed uint64) error {

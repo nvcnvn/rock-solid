@@ -1,0 +1,110 @@
+package fsclient
+
+import (
+	"bytes"
+	"encoding/binary"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+func (h *mount) setxattr(ino uint64, name string, v []byte, flags uint32) uint64 {
+	return h.send(fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino, Name: []byte(name), Data: v, Size: uint32(len(v)), OpFlags: flags})
+}
+
+func (h *mount) getxattr(ino uint64, name string, size uint32) uint64 {
+	return h.send(fuseproto.Request{Opcode: fuseproto.OpGetxattr, NodeID: ino, Name: []byte(name), Size: size})
+}
+
+// size is the length a GETXATTR or LISTXATTR of size 0 answered.
+func (h *mount) size(unique uint64) uint64 {
+	h.t.Helper()
+	b := h.ok(unique)
+	if len(b) != 8 {
+		h.t.Fatalf("a length reply of %d bytes", len(b))
+	}
+	return binary.LittleEndian.Uint64(b)
+}
+
+func TestA64KiBXattrIsWrittenAndReadBackInPieces(t *testing.T) {
+	h := newMount(t, Config{Strict: true})
+	ino, _ := h.create(meta.RootInode, "f")
+	big := bytes.Repeat([]byte("resource fork "), meta.MaxSplit/14+1)[:meta.MaxSplit]
+	h.ok(h.setxattr(ino, "user.fork", big, 0))
+	if n := h.keys(ino, meta.InodeXattr|meta.PieceBit); n != meta.Pieces(meta.MaxSplit) {
+		t.Fatalf("a 64 KiB xattr in %d pieces, want %d", n, meta.Pieces(meta.MaxSplit))
+	}
+	if n := h.size(h.getxattr(ino, "user.fork", 0)); n != meta.MaxSplit {
+		t.Fatalf("getxattr's length %d", n)
+	}
+	if got := h.ok(h.getxattr(ino, "user.fork", meta.MaxSplit)); !bytes.Equal(got, big) {
+		t.Fatalf("read back %d bytes, not the value", len(got))
+	}
+	h.errno(h.getxattr(ino, "user.fork", meta.MaxSplit-1), ERANGE)
+	h.errno(h.setxattr(ino, "user.big", append(big, 0), 0), E2BIG)
+
+	h.ok(h.setxattr(ino, "user.fork", []byte("small"), 0))
+	if n := h.keys(ino, meta.InodeXattr|meta.PieceBit); n != 0 {
+		t.Fatalf("a shorter value left %d pieces", n)
+	}
+	h.ok(h.setxattr(ino, "user.a", []byte("1"), xattrCreate))
+	h.errno(h.setxattr(ino, "user.a", []byte("2"), xattrCreate), EEXIST)
+	h.errno(h.setxattr(ino, "user.b", []byte("2"), xattrReplace), ENODATA)
+	h.ok(h.setxattr(ino, "user.a", []byte("2"), xattrReplace))
+	if got := h.ok(h.getxattr(ino, "user.a", 10)); string(got) != "2" {
+		t.Fatalf("getxattr after a replace %q", got)
+	}
+	list := h.send(fuseproto.Request{Opcode: fuseproto.OpListxattr, NodeID: ino, Size: 100})
+	if got := h.ok(list); string(got) != "user.a\x00user.fork\x00" {
+		t.Fatalf("listxattr %q", got)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino, Name: []byte("user.fork")}))
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino, Name: []byte("user.fork")}), ENODATA)
+	h.errno(h.getxattr(ino, "user.fork", 10), ENODATA)
+
+	d := h.mkdir(meta.RootInode, "d")
+	h.ok(h.setxattr(d, "user.DOSATTRIB", []byte("0x10"), 0))
+	h.ok(h.setxattr(meta.RootInode, "user.DOSATTRIB", []byte("0x10"), 0))
+	if got := h.ok(h.getxattr(d, "user.DOSATTRIB", 10)); string(got) != "0x10" {
+		t.Fatalf("a directory's xattr %q", got)
+	}
+}
+
+func TestSmallXattrsAreAnsweredFromTheAttributeCacheWithinItsTimeout(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ok(h.setxattr(ino, "user.DOSATTRIB", []byte("0x20"), 0))
+	h.entry(h.lookup(meta.RootInode, "f"))
+
+	// Another node changes the value: until the attributes' timeout ends, the cache answers.
+	a := h.attr(ino)
+	f := meta.FS{Volume: vol}
+	if err := f.SetXattr(ino, &a, 0, []byte("user.DOSATTRIB"), []byte("0x21"), 0, meta.XattrIf{}); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	h.held = true
+	got, missing := h.getxattr(ino, "user.DOSATTRIB", 10), h.getxattr(ino, "user.missing", 10)
+	if len(h.reads) != 0 {
+		t.Fatalf("%d reads for xattrs the cache holds", len(h.reads))
+	}
+	if string(h.ok(got)) != "0x20" {
+		t.Fatalf("cached getxattr %q", h.ok(got))
+	}
+	h.errno(missing, ENODATA)
+	if b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpListxattr, NodeID: ino})); len(h.reads) != 0 || binary.LittleEndian.Uint64(b) != uint64(len("user.DOSATTRIB\x00")) {
+		t.Fatalf("cached listxattr's length %x, %d reads", b, len(h.reads))
+	}
+	h.held = false
+
+	h.ctx.Now += cacheTime
+	if got := h.ok(h.getxattr(ino, "user.DOSATTRIB", 10)); string(got) != "0x21" {
+		t.Fatalf("getxattr past the timeout %q", got)
+	}
+	h.entry(h.lookup(meta.RootInode, "f"))
+	h.ok(h.setxattr(ino, "user.DOSATTRIB", []byte("0x22"), 0))
+	if got := h.ok(h.getxattr(ino, "user.DOSATTRIB", 10)); string(got) != "0x22" {
+		t.Fatalf("getxattr after the mount's own set %q", got)
+	}
+}

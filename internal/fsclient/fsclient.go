@@ -22,6 +22,7 @@ const (
 	EPERM        fuseproto.Errno = 1
 	ENOENT       fuseproto.Errno = 2
 	EIO          fuseproto.Errno = 5
+	E2BIG        fuseproto.Errno = 7
 	EACCES       fuseproto.Errno = 13
 	EEXIST       fuseproto.Errno = 17
 	EXDEV        fuseproto.Errno = 18
@@ -30,6 +31,7 @@ const (
 	EINVAL       fuseproto.Errno = 22
 	EFBIG        fuseproto.Errno = 27
 	ENOSPC       fuseproto.Errno = 28
+	ERANGE       fuseproto.Errno = 34
 	ENAMETOOLONG fuseproto.Errno = 36
 	ENOTEMPTY    fuseproto.Errno = 39
 	ENODATA      fuseproto.Errno = 61
@@ -188,6 +190,8 @@ type Machine struct {
 	// chunks answered once it had run out, to read again when it runs.
 	left   core.Tick
 	parked []*op
+	// tick is the call in hand's ctx.Now.
+	tick core.Tick
 }
 
 // node is what the machine knows of an inode.
@@ -225,6 +229,12 @@ type node struct {
 	lowered, cleared uint64
 	// zeroAt and zeroEnd are the bytes a planted truncate zeroes at the node's next commit.
 	zeroAt, zeroEnd uint64
+	// xattrs are the heads of the xattrs read with its attributes, held in xbuf until xUntil;
+	// xall says they are all of them.
+	xattrs []meta.KV
+	xbuf   []byte
+	xUntil core.Tick
+	xall   bool
 }
 
 type handle struct {
@@ -291,6 +301,8 @@ type op struct {
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
 	creds               Creds
+	// xval is a SETXATTR's value.
+	xval []byte
 }
 
 // New is a mount's machine.
@@ -368,7 +380,7 @@ func (m *Machine) done(o *op) {
 	if o.buf != core.NoBuf {
 		m.pool.Free(o.buf)
 	}
-	*o = op{scan: o.scan[:0], vbuf: o.vbuf[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
+	*o = op{scan: o.scan[:0], vbuf: o.vbuf[:0], xval: o.xval[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
 	m.free = append(m.free, o)
 }
 
@@ -434,7 +446,7 @@ func (m *Machine) unhold(o *op, ino uint64, out *Output) {
 // Request takes a decoded request read at wall-clock time now, in nanoseconds since the epoch;
 // its frame need live only through the call.
 func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	switch r.Opcode {
 	case fuseproto.OpForget:
 		m.forget(r.NodeID, r.NLookup)
@@ -451,6 +463,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	o.names = append(append(o.names[:0], r.Name...), r.NewName...)
 	o.req.Name, o.req.NewName = o.names[:len(r.Name):len(r.Name)], o.names[len(r.Name):]
 	o.req.Data = nil
+	if r.Opcode == fuseproto.OpSetxattr {
+		o.xval = append(o.xval[:0], r.Data...)
+	}
 	if r.Opcode != fuseproto.OpLookup && r.NodeID != 0 {
 		m.node(r.NodeID).last = m.seq
 	}
@@ -537,7 +552,7 @@ func (m *Machine) get(o *op, slot int, inode uint64, tag byte, name []byte, out 
 
 // ReadDone answers Read token with the keys found and their values, which need live only through the call.
 func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	w, ok := m.waits[token]
 	if !ok {
 		return
@@ -545,7 +560,9 @@ func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *
 	delete(m.waits, token)
 	o := w.o
 	o.pending--
-	if w.slot < 0 {
+	if w.slot == attrSlot {
+		m.tookScan(o, kvs)
+	} else if w.slot < 0 {
 		for _, kv := range kvs {
 			start := len(o.vbuf)
 			o.vbuf = append(append(o.vbuf, kv.Key...), kv.Value...)
@@ -564,7 +581,7 @@ func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *
 // ReadFailed fails Read token with an error that lasts: its request is answered EIO once every
 // other answer it waits for is in.
 func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	w, ok := m.waits[token]
 	if !ok {
 		return
@@ -578,7 +595,7 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 // OpenerDone hands the CREATE that asked Opener token its opener's credentials, nil when they
 // could not be read, as of a process that exited, which answers EACCES.
 func (m *Machine) OpenerDone(ctx *core.Context, token uint64, c *Creds, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	w, ok := m.waits[token]
 	if !ok {
 		return
@@ -600,7 +617,7 @@ func errResend(err error) bool {
 
 // TxnDone settles TxnSend token with its Result or error.
 func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err error, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	w, ok := m.waits[token]
 	if !ok {
 		return
@@ -797,6 +814,12 @@ func (m *Machine) run(o *op, out *Output) {
 		m.link(o, out)
 	case fuseproto.OpReadlink:
 		m.readlink(o, out)
+	case fuseproto.OpGetxattr:
+		m.getxattr(o, out)
+	case fuseproto.OpListxattr:
+		m.listxattr(o, out)
+	case fuseproto.OpSetxattr, fuseproto.OpRemovexattr:
+		m.setxattr(o, out)
 	case fuseproto.OpSetattr:
 		m.setattr(o, out)
 	case fuseproto.OpRead:
@@ -817,17 +840,8 @@ func (m *Machine) perCall(o *op, out *Output) {
 		m.empty(o, out)
 	case fuseproto.OpRename2:
 		m.fail(o, EINVAL, out)
-	case fuseproto.OpTmpfile, fuseproto.OpSetxattr:
+	case fuseproto.OpTmpfile:
 		m.fail(o, EOPNOTSUPP, out)
-	case fuseproto.OpGetxattr, fuseproto.OpRemovexattr:
-		m.fail(o, ENODATA, out)
-	case fuseproto.OpListxattr:
-		if o.req.Size == 0 {
-			out.Replies = fuseproto.AppendXattrSize(out.Replies, o.req.Unique, 0)
-			m.done(o)
-		} else {
-			m.empty(o, out)
-		}
 	default:
 		m.fail(o, fuseproto.ENOSYS, out)
 	}
@@ -836,13 +850,7 @@ func (m *Machine) perCall(o *op, out *Output) {
 // timeouts are the cache times of an entry and the attributes of ino, of mode, none reaching past
 // the session lease.
 func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
-	if m.cfg.Strict {
-		return timeout{}, timeout{}
-	}
-	t := cacheTime
-	if !m.plant.attrPastLease {
-		t = min(t, remaining(m.left, leaseSlack))
-	}
+	t := m.cacheFor()
 	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
 	if t > 0 {
 		m.node(ino).given = m.seq
@@ -851,6 +859,17 @@ func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
 		return timeout{}, a
 	}
 	return a, a
+}
+
+// cacheFor is how long the kernel may cache what a reply gives now, and the machine an inode's xattrs read now.
+func (m *Machine) cacheFor() core.Tick {
+	if m.cfg.Strict {
+		return 0
+	}
+	if m.plant.attrPastLease {
+		return cacheTime
+	}
+	return min(cacheTime, remaining(m.left, leaseSlack))
 }
 
 // remaining is the time from now to end, 0 once it passed.

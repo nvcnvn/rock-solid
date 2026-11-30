@@ -522,7 +522,6 @@ func TestPerCallAnswersOfOpcodesTheKernelRemembers(t *testing.T) {
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpTmpfile, NodeID: meta.RootInode}), EOPNOTSUPP)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetxattr, NodeID: ino}), ENODATA)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino}), ENODATA)
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino}), EOPNOTSUPP)
 	if b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpListxattr, NodeID: ino})); len(b) != 8 || binary.LittleEndian.Uint64(b) != 0 {
 		t.Fatalf("listxattr's length %x", b)
 	}

@@ -227,7 +227,7 @@ func (m *Machine) read(o *op, out *Output) {
 // Leased runs again the READs parked while the session lease had lapsed, now that it runs, failing
 // EIO those on a handle of a session the mount has left.
 func (m *Machine) Leased(ctx *core.Context, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	ps := m.parked
 	for _, o := range ps {
 		if m.fenced(&o.req) {
@@ -254,7 +254,7 @@ func (m *Machine) hold(o *op, n int, out *Output) bool {
 
 // ChunkDone takes a chunk-client completion, freeing its buffer.
 func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	w, ok := m.waits[c.Token]
 	if c.Buf != core.NoBuf {
 		defer ctx.Pool.Free(c.Buf)
@@ -305,7 +305,7 @@ const (
 // file's pending purge, and answer once every chunk write it sent under older ones returned. It
 // holds the file's attribute changes and new WRITEs meanwhile.
 func (m *Machine) Drain(ctx *core.Context, ino, term uint64, out *Output) {
-	m.pool = ctx.Pool
+	m.pool, m.tick = ctx.Pool, ctx.Now
 	o := m.newOp()
 	o.req.Opcode, o.req.NodeID, o.over = opDrain, ino, term
 	m.run(o, out)
