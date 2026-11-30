@@ -202,6 +202,7 @@ type CQ struct {
 	p    uintptr
 	out  uintptr // two pointer slots for ibv_get_cq_event
 	acks uint32
+	a    *args
 }
 
 // NewCQ makes a CQ of n entries reporting to ch, or to nobody with ch nil.
@@ -214,18 +215,17 @@ func (d *Device) NewCQ(n int, ch *Channel) (*CQ, error) {
 	if p == 0 {
 		return nil, errors.New("verbs: create cq failed")
 	}
-	return &CQ{d: d, p: p, out: d.scratch.Take(16)}, nil
+	return &CQ{d: d, p: p, out: d.scratch.Take(16), a: (*args)(unsafe.Pointer(d.scratch.Take(int(unsafe.Sizeof(args{})))))}, nil
 }
 
 // Poll fills wcs, an arena block of n work completions, and returns how many it filled.
 func (c *CQ) Poll(wcs uintptr, n int) int {
-	r, _, _ := purego.SyscallN(c.d.poll, c.p, uintptr(n), wcs)
-	return int(int32(r))
+	return int(int32(call4(c.a, c.d.poll, c.p, uintptr(n), wcs, 0)))
 }
 
 // Arm asks for a channel event on the next completion.
 func (c *CQ) Arm() error {
-	if r, _, _ := purego.SyscallN(c.d.notify, c.p, 0); r != 0 {
+	if r := call4(c.a, c.d.notify, c.p, 0, 0, 0); int32(r) != 0 {
 		return fmt.Errorf("verbs: req_notify_cq: %d", int32(r))
 	}
 	return nil
@@ -236,12 +236,12 @@ func (c *CQ) Arm() error {
 func (c *CQ) Events(ch *Channel) bool {
 	got := false
 	for {
-		if r, _, _ := purego.SyscallN(fn.getCQEvent, ch.p, c.out, c.out+8); int32(r) != 0 {
+		if r := call4(c.a, fn.getCQEvent, ch.p, c.out, c.out+8, 0); int32(r) != 0 {
 			break
 		}
 		got = true
 		if c.acks++; c.acks == 1024 {
-			call(fn.ackCQ, c.p, uintptr(c.acks))
+			call4(c.a, fn.ackCQ, c.p, uintptr(c.acks), 0, 0)
 			c.acks = 0
 		}
 	}
@@ -263,6 +263,7 @@ type QP struct {
 	Num  uint32
 	bad  uintptr
 	attr uintptr
+	a    *args
 }
 
 // NewQP makes an RC QP on cq for both directions.
@@ -279,7 +280,7 @@ func (d *Device) NewQP(a *Arena, cq *CQ, sendWR, recvWR, sendSGE int) (*QP, erro
 	if p == 0 {
 		return nil, fmt.Errorf("verbs: create qp: %w", unix.Errno(errno))
 	}
-	return &QP{d: d, p: p, Num: u32(p + qpNum), bad: a.Take(8), attr: a.Take(qpAttrSize)}, nil
+	return &QP{d: d, p: p, Num: u32(p + qpNum), bad: a.Take(8), attr: a.Take(qpAttrSize), a: (*args)(unsafe.Pointer(a.Take(int(unsafe.Sizeof(args{})))))}, nil
 }
 
 // Remote is what a peer tells over TCP to connect its QP to ours.
@@ -347,15 +348,15 @@ func (q *QP) Destroy() { call(fn.destroyQP, q.p) }
 
 // PostSend posts the chain of send WRs at wr.
 func (q *QP) PostSend(wr uintptr) error {
-	if r, _, _ := purego.SyscallN(q.d.send, q.p, wr, q.bad); r != 0 {
-		return unix.Errno(r)
+	if r := call4(q.a, q.d.send, q.p, wr, q.bad, 0); int32(r) != 0 {
+		return unix.Errno(int32(r))
 	}
 	return nil
 }
 
 // PostRecv posts the chain of receive WRs at wr.
 func (q *QP) PostRecv(wr uintptr) error {
-	if r, _, _ := purego.SyscallN(q.d.recv, q.p, wr, q.bad); r != 0 {
+	if r := call4(q.a, q.d.recv, q.p, wr, q.bad, 0); int32(r) != 0 {
 		return unix.Errno(r)
 	}
 	return nil
@@ -427,3 +428,12 @@ func SetSendWRNoSGE(wr uintptr) {
 
 // SetSendWRNext points the send WR at wr to next, 0 ending the chain.
 func SetSendWRNext(wr, next uintptr) { put64(wr, swrNext, uint64(next)) }
+
+// PollPurego is Poll through purego.SyscallN, for comparing the two.
+func (c *CQ) PollPurego(wcs uintptr, n int) int {
+	r, _, _ := purego.SyscallN(c.d.poll, c.p, uintptr(n), wcs)
+	return int(int32(r))
+}
+
+// PollFn is poll_cq's address and c's, for calling it some other way.
+func (c *CQ) PollFn() (fn, cq uintptr) { return c.d.poll, c.p }

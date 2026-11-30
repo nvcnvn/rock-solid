@@ -1,0 +1,39 @@
+# 6.8.0-147-generic, rdma-core 50.0-2ubuntu0.2, go1.27.4, Lima vz VM (2 vCPU) on an M4 Pro, 2026-11-30
+== binaries
+/tmp/vbench-purego: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1
+	linux-vdso.so.1 (0x0000eeda4f32d000)
+	libdl.so.2 => /lib/aarch64-linux-gnu/libdl.so.2 (0x0000eeda4f2c0000)
+	libpthread.so.0 => /lib/aarch64-linux-gnu/libpthread.so.0 (0x0000eeda4f290000)
+	libc.so.6 => /lib/aarch64-linux-gnu/libc.so.6 (0x0000eeda4f0d0000)
+	/lib/ld-linux-aarch64.so.1 (0x0000eeda4f2f0000)
+== RLIMIT_MEMLOCK 499948 KiB
+== purego, CGO_ENABLED=0
+[OK ] load libibverbs: <nil> (184.167µs)
+[OK ] device rxe0 port 1 gid index 1 mtu enum 3 cgo=false
+[OK ] poll_cq on an empty CQ via purego.SyscallN: 66.6 ns/call, 2000044 allocs in 2000000 calls
+[OK ] poll_cq on an empty CQ via own trampoline: 18.2 ns/call, 0 allocs in 2000000 calls
+[OK ] reg_mr 4 MiB: <nil> (339.125µs)
+[OK ] poll  64B round trip: p50 2.1 µs p99 2.8 µs, CPU 2.3 µs per round trip (102% of wall), 0 allocs in 20000 round trips, 0 sleeps in epoll
+[OK ] event 64B round trip: p50 2.1 µs p99 2.7 µs, CPU 2.2 µs per round trip (101% of wall), 0 allocs in 20000 round trips, 0 sleeps in epoll
+== cgo build (poll via both)
+[OK ] load libibverbs: <nil> (173.875µs)
+[OK ] device rxe0 port 1 gid index 1 mtu enum 3 cgo=true
+[OK ] poll_cq on an empty CQ via purego.SyscallN: 80.0 ns/call, 2000042 allocs in 2000000 calls
+[OK ] poll_cq on an empty CQ via own trampoline: 19.3 ns/call, 0 allocs in 2000000 calls
+[OK ] poll_cq on an empty CQ via cgo: 19.4 ns/call, 0 allocs in 2000000 calls
+[OK ] reg_mr 4 MiB: <nil> (276.126µs)
+[OK ] poll  64B round trip: p50 2.2 µs p99 2.8 µs, CPU 2.3 µs per round trip (101% of wall), 0 allocs in 20000 round trips, 0 sleeps in epoll
+[OK ] event 64B round trip: p50 2.2 µs p99 2.9 µs, CPU 2.3 µs per round trip (101% of wall), 0 allocs in 20000 round trips, 0 sleeps in epoll
+== no libibverbs
+[FAIL] load libibverbs: /lib/aarch64-linux-gnu/libibverbs.so.1: file too short (29.166µs)
+transport = TCP
+== no device
+[OK ] load libibverbs: <nil> (180.75µs)
+[OK ] no usable device: verbs: no RDMA device -> transport = TCP
+== memlock 1 MiB, no CAP_IPC_LOCK
+[OK ] load libibverbs: <nil> (182.417µs)
+[OK ] device rxe0 port 1 gid index 1 mtu enum 3 cgo=false
+[OK ] poll_cq on an empty CQ via purego.SyscallN: 67.4 ns/call, 2000049 allocs in 2000000 calls
+[OK ] poll_cq on an empty CQ via own trampoline: 18.2 ns/call, 0 allocs in 2000000 calls
+[FAIL] reg_mr 4 MiB: verbs: reg_mr 4194304 bytes: errno 0 (56.334µs)
+[FAIL] verbs: reg_mr 4194304 bytes: errno 0

@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nvcnvn/rock-solid/spikes/rdma/cgopoll"
 	"github.com/nvcnvn/rock-solid/spikes/rdma/verbs"
 )
 
@@ -54,7 +55,7 @@ func main() {
 		fmt.Println("[OK ] no usable device:", err, "-> transport = TCP")
 		return
 	}
-	fmt.Printf("[OK ] device %s port %d gid index %d mtu enum %d cgo=%v\n", d.Name, d.Port, d.GIDIndex, d.MTU, verbs.HaveCgo)
+	fmt.Printf("[OK ] device %s port %d gid index %d mtu enum %d cgo=%v\n", d.Name, d.Port, d.GIDIndex, d.MTU, cgopoll.Have)
 
 	a, err := verbs.NewArena(1 << 20)
 	must(err)
@@ -65,22 +66,30 @@ func main() {
 	wcs := a.Take(16 * verbs.WCSize)
 
 	calls := 2_000_000
-	m0, t := mallocs(), time.Now()
-	for range calls {
-		cq.Poll(wcs, 16)
+	for _, way := range []struct {
+		name string
+		poll func(uintptr, int) int
+	}{{"purego.SyscallN", cq.PollPurego}, {"own trampoline", cq.Poll}} {
+		m0, t := mallocs(), time.Now()
+		for range calls {
+			way.poll(wcs, 16)
+		}
+		pd := time.Since(t)
+		fmt.Printf("[OK ] poll_cq on an empty CQ via %s: %.1f ns/call, %d allocs in %d calls\n", way.name, float64(pd.Nanoseconds())/float64(calls), mallocs()-m0, calls)
 	}
-	pd := time.Since(t)
-	fmt.Printf("[OK ] poll_cq on an empty CQ via purego: %.1f ns/call, %d allocs in %d calls\n", float64(pd.Nanoseconds())/float64(calls), mallocs()-m0, calls)
-	m0, t = mallocs(), time.Now()
-	for range calls {
-		cq.PollCgo(wcs, 16)
+	if cgopoll.Have {
+		f, p := cq.PollFn()
+		m0, t := mallocs(), time.Now()
+		for range calls {
+			cgopoll.Poll(f, p, 16, wcs)
+		}
+		cd := time.Since(t)
+		fmt.Printf("[OK ] poll_cq on an empty CQ via cgo: %.1f ns/call, %d allocs in %d calls\n", float64(cd.Nanoseconds())/float64(calls), mallocs()-m0, calls)
 	}
-	cd := time.Since(t)
-	fmt.Printf("[OK ] poll_cq on an empty CQ via cgo:    %.1f ns/call, %d allocs in %d calls (cgo=%v)\n", float64(cd.Nanoseconds())/float64(calls), mallocs()-m0, calls, verbs.HaveCgo)
 
 	buf, err := unix.Mmap(-1, 0, 4<<20, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
 	must(err)
-	t = time.Now()
+	t := time.Now()
 	mr, err := d.RegMR(buf, verbs.AccessLocalWrite)
 	fmt.Printf("[%s] reg_mr 4 MiB: %v (%v)\n", ok(err == nil), err, time.Since(t))
 	must(err)
@@ -107,6 +116,7 @@ func main() {
 	must(err)
 	must(unix.EpollCtl(ep, unix.EPOLL_CTL_ADD, ch.Fd, &unix.EpollEvent{Events: unix.EPOLLIN, Fd: int32(ch.Fd)}))
 	evs := make([]unix.EpollEvent, 4)
+	sleeps := 0
 
 	// wait collects k completions, every one successful, busy polling or sleeping in epoll.
 	wait := func(k int, event bool) {
@@ -126,6 +136,7 @@ func main() {
 				k -= got
 				continue
 			}
+			sleeps++
 			for {
 				_, err := unix.EpollWait(ep, evs, -1)
 				if err != unix.EINTR {
@@ -143,6 +154,7 @@ func main() {
 		lat := make([]time.Duration, *n)
 		post(qb, 1<<20)
 		post(qa, 2<<20)
+		sleeps = 0
 		m0, c0, w0 := mallocs(), cpu(), time.Now()
 		for i := range *n {
 			t := time.Now()
@@ -156,8 +168,8 @@ func main() {
 		}
 		wall, used, allocs := time.Since(w0), cpu()-c0, mallocs()-m0
 		slices.Sort(lat)
-		fmt.Printf("[OK ] %s %dB round trip: p50 %.1f µs p99 %.1f µs, CPU %.1f µs per round trip (%.0f%% of wall), %d allocs in %d round trips\n",
-			mode, *size, us(lat[len(lat)/2]), us(lat[len(lat)*99/100]), us(used)/float64(*n), 100*used.Seconds()/wall.Seconds(), allocs, *n)
+		fmt.Printf("[OK ] %s %dB round trip: p50 %.1f µs p99 %.1f µs, CPU %.1f µs per round trip (%.0f%% of wall), %d allocs in %d round trips, %d sleeps in epoll\n",
+			mode, *size, us(lat[len(lat)/2]), us(lat[len(lat)*99/100]), us(used)/float64(*n), 100*used.Seconds()/wall.Seconds(), allocs, *n, sleeps)
 		// fresh QPs, without the receives left posted, for the next mode
 		qa.Destroy()
 		qb.Destroy()
