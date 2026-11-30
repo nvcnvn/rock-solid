@@ -921,6 +921,8 @@ func (m *metaRep) boot(n *sim.Node) {
 	rng := n.Fork()
 	first := m.s == nil
 	m.flight, m.sv, m.sess, m.pc = nil, meta.NewServer(), 0, nil
+	// The faults end at runFor, which is as long as recall_timeout.
+	m.sv.Recall = meta.SessionLease
 	if m.r.plant.noDrain {
 		m.sv.PlantNoDrain()
 	}

@@ -118,6 +118,10 @@ type drain struct {
 // an owner asks the mounts a drain waits on.
 const ReclaimGap = core.Tick(100_000)
 
+// RecallTimeout is recall_timeout: how long an owner waits on a mount that leaves a drain
+// unanswered before it asks to evict the mount's session, which is fenced once its lease runs out.
+const RecallTimeout = core.Tick(30_000_000)
+
 // regPlants are bugs a test plants: an orphan freed while open, as an unlink freeing an open file
 // at once; a fenced session's opens closed once its fence commits rather than once it is
 // acknowledged; a grace period that ends on time alone; a new owner that takes new opens in its
@@ -347,16 +351,16 @@ func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
 
 // drainAsks asks, for the drains of o's group, each mount not yet answered to drain the file
 // every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
-// still waited on after lease, again each lease, as for an unanswered recall. A drain of another
+// still waited on after recall, again each recall, as for an unanswered recall. A drain of another
 // term is dropped.
-func (g *registry) drainAsks(now core.Tick, o *ownership, lease core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
+func (g *registry) drainAsks(now core.Tick, o *ownership, recall core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
 	g.drains = slices.DeleteFunc(g.drains, func(d drain) bool { return d.at.group == o.group && d.term != o.term })
 	for i := range g.drains {
 		d := &g.drains[i]
 		if d.at.group != o.group {
 			continue
 		}
-		if now-max(d.since, d.evicted) >= lease {
+		if now-max(d.since, d.evicted) >= recall {
 			d.evicted = now
 			for _, w := range d.wait {
 				g.evicts = append(g.evicts, w.session)
@@ -555,7 +559,7 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 			o.stepped = ctx.Now
 			g.scanStep(s, o)
 		}
-		acts = g.drainAsks(ctx.Now, o, sv.Lease, acts, ctx.Pool)
+		acts = g.drainAsks(ctx.Now, o, sv.Recall, acts, ctx.Pool)
 	}
 	if len(g.frees) == 0 {
 		return acts

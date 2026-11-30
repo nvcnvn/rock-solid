@@ -584,20 +584,22 @@ var ErrServerToken = errors.New("meta: token has ServerToken set")
 // replica gives back to the loop the Txn came from. A replica on the round driver gathers the Txns
 // that arrive while backpressure holds its round in flight, which the disk does not bound, so the
 // server refuses one with ErrOverloaded while Held of its group's are proposed and unanswered.
-// Lease is how long a new owner's grace period waits on a session before asking to evict it.
+// Lease is how long a new owner's grace period waits on a session before asking to evict it, and
+// Recall how long a drain does.
 type Server struct {
-	Held  int
-	Lease core.Tick
-	next  uint64
-	waits map[uint64]wait
-	held  map[uint64]int
-	t     Txn
-	a     Answer
-	rd    Read
-	ra    ReadAnswer
-	scan  ScanResult
-	plant readPlants
-	reg   registry
+	Held   int
+	Lease  core.Tick
+	Recall core.Tick
+	next   uint64
+	waits  map[uint64]wait
+	held   map[uint64]int
+	t      Txn
+	a      Answer
+	rd     Read
+	ra     ReadAnswer
+	scan   ScanResult
+	plant  readPlants
+	reg    registry
 	// purgers are the purgers of the groups whose leader the server serves, pending their Txns
 	// awaiting answers, and pt and pbuf the Txn they propose.
 	purgers []purger
@@ -634,7 +636,7 @@ type wait struct {
 
 // NewServer makes a server.
 func NewServer() *Server {
-	return &Server{Held: ServerHeld, Lease: SessionLease, waits: map[uint64]wait{}, held: map[uint64]int{}, reg: newRegistry(),
+	return &Server{Held: ServerHeld, Lease: SessionLease, Recall: RecallTimeout, waits: map[uint64]wait{}, held: map[uint64]int{}, reg: newRegistry(),
 		window: PurgeWindow, every: PurgeProgress}
 }
 

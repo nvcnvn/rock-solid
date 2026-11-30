@@ -608,7 +608,7 @@ func (o *owner) drains() []uint64 {
 
 // The purger runs a truncate's entry only once every mount that had the file open answered its
 // owner's drain, or left as its session's fence was acknowledged; the owner asks each again and
-// evicts one silent for a lease. The planted bug runs it at once (the purge model's neg-no-drain).
+// evicts one silent for recall_timeout. The planted bug runs it at once (the purge model's neg-no-drain).
 func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 	for _, p := range []purgePlants{{}, {noDrain: true}} {
 		o := newOwner(t, regPlants{})
@@ -644,8 +644,12 @@ func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 			t.Fatalf("the owner asked sessions %v to drain the file again, want 2", got)
 		}
 		o.later(SessionLease)
+		if got := o.sv.Evictions(nil); len(got) != 0 {
+			t.Fatalf("sessions %v evicted after a lease, want none before recall_timeout", got)
+		}
+		o.later(RecallTimeout - SessionLease)
 		if got := o.sv.Evictions(nil); len(got) != 1 || got[0] != 2 {
-			t.Fatalf("sessions %v evicted, want 2, silent for a lease", got)
+			t.Fatalf("sessions %v evicted, want 2, silent for recall_timeout", got)
 		}
 		o.reg(RegDrained, 2)
 		if ps := o.purge(); len(ps) != 1 || ps[0].Inode != regFile || ps[0].Off != 3 {
@@ -710,6 +714,36 @@ func TestARunATruncateChangedIsReadAgainAtOnce(t *testing.T) {
 	o.purge()
 	if ps := o.purge(); len(ps) != 1 || ps[0].Off != 1 {
 		t.Fatalf("after its removal failed, the purger sent %+v, want the punch from byte 1", ps)
+	}
+}
+
+// A run whose punch failed waits PurgeIdle before the purger reads the lists again, though a
+// truncate wakes it meanwhile, so a punch its PG keeps refusing is not sent at round-trip rate.
+func TestARefusedPunchWaitsPurgeIdleThoughWoken(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	ps := o.purge()
+	if len(ps) != 1 || ps[0].Off != 3 {
+		t.Fatalf("the purger sent %+v, want the punch from byte 3", ps)
+	}
+	o.sv.Punched(ps[0].Token, false)
+	o.purge()
+	a, b.Size = b, 1
+	if err := o.fs.SetAttr(regFile, &a, &b, &Purge{3, 1}); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("woken after a refused punch, the purger sent %+v at once", ps)
+	}
+	o.later(PurgeIdle)
+	if ps := o.purge(); len(ps) != 1 || ps[0].Off != 1 {
+		t.Fatalf("PurgeIdle after a refused punch, the purger sent %+v, want the punch from byte 1", ps)
 	}
 }
 

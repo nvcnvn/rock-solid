@@ -22,7 +22,7 @@ const (
 	// removal Txn checks one by one.
 	PurgeRun = 256
 	// PurgeIdle is how long a purger that found nothing to do, or failed a punch or a Txn, waits
-	// before it reads the purge lists again, unless woken.
+	// before it reads the purge lists again; a wake cuts the wait short unless a punch failed.
 	PurgeIdle = core.Tick(100_000)
 	// purgeSeeks bounds the slots one call looks at, so a group of many slots does not stall its loop.
 	purgeSeeks = 64
@@ -42,7 +42,8 @@ type PurgePunch struct {
 // punches of it sent since the entry's start, the tokens of those in flight, and the Txn it waits
 // on. failed abandons the run once its punches are in; idle is when it may read the lists again,
 // from cursor; woken, that an entry was added or a drain answered since its pass began, which then
-// goes on from the lists' start rather than wait.
+// goes on from the lists' start rather than wait; refused, that a punch of its last run failed, whose
+// wait no wake cuts short.
 type purger struct {
 	group, term uint64
 	run         []runEntry
@@ -53,6 +54,7 @@ type purger struct {
 	failed      bool
 	idle        core.Tick
 	woken       bool
+	refused     bool
 	cursor      []byte
 }
 
@@ -101,7 +103,7 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 	if p.failed {
 		if len(p.flight) == 0 {
 			p.run, p.failed = p.run[:0], false
-			if !p.woken {
+			if !p.woken || p.refused {
 				p.idle = ctx.Now + PurgeIdle
 			}
 		}
@@ -158,19 +160,22 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 func (sv *Server) wake(group uint64) {
 	for i := range sv.purgers {
 		if p := &sv.purgers[i]; p.group == group {
-			p.idle, p.woken = 0, true
+			if !p.refused {
+				p.idle = 0
+			}
+			p.woken = true
 		}
 	}
 }
 
 // Punched takes the answer to the purger punch sent under token: one not answered OK abandons the
-// run it is of, which the purger reads again after PurgeIdle, or at once if woken since.
+// run it is of, which the purger reads again after PurgeIdle.
 func (sv *Server) Punched(token uint64, ok bool) {
 	for i := range sv.purgers {
 		p := &sv.purgers[i]
 		if j := slices.Index(p.flight, token); j >= 0 {
 			p.flight = slices.Delete(p.flight, j, j+1)
-			p.failed = p.failed || !ok
+			p.failed, p.refused = p.failed || !ok, p.refused || !ok
 			return
 		}
 	}
@@ -255,7 +260,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 // ended: it ends the run before it, and a run starts after the ones that begin the list. ponytail: a slot whose first PurgeRun entries all
 // fail to decode is passed over for good; seek past them if such corruption is ever seen.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
-	p.at, p.step = 0, 0
+	p.at, p.step, p.refused = 0, 0, false
 	end := []byte{SpaceFS + 1}
 	for range purgeSeeks {
 		if len(p.cursor) == 0 {
