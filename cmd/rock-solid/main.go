@@ -176,6 +176,8 @@ func main() {
 		os.Exit(runStatus(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "exporter":
 		os.Exit(runExporter(os.Args[2:], os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "audit":
+		os.Exit(runAudit(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "explain":
 		os.Exit(runExplain(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "support-bundle":
@@ -185,7 +187,7 @@ func main() {
 	case len(os.Args) >= 2 && os.Args[1] == "facts":
 		os.Exit(runFacts(os.Args[2:], os.Stdout, os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain|exporter|facts|support-bundle|debug [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain|audit|exporter|facts|support-bundle|debug [flags]")
 		os.Exit(2)
 	}
 	if err != nil {
