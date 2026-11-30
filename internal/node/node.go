@@ -554,7 +554,7 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 	}
 	n.haltRep = n.haltRep[:0]
 	for _, h := range n.halts {
-		n.haltRep = append(n.haltRep, meta.HaltReport{Group: h.halt.Group, ID: h.halt.ID, Index: h.halt.Index, Age: ctx.Now - min(h.halt.Since, ctx.Now)})
+		n.haltRep = append(n.haltRep, meta.HaltReport{Group: h.halt.Group, ID: h.halt.ID, Index: h.halt.Index, Cause: h.halt.Cause, Age: ctx.Now - min(h.halt.Since, ctx.Now)})
 	}
 	*nr = meta.NodeReport{Node: n.cfg.Node, Release: n.cfg.Release, Meta: !n.cfg.Client, MetaOnly: n.cfg.MetaOnly, Epoch: n.epoch, Sessions: n.table.Version, Opened: n.opened, Failed: n.failed,
 		Halts: n.haltRep, Replicas: n.metaRep}

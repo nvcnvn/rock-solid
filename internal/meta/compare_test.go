@@ -110,8 +110,8 @@ func changedFollower(t testing.TB, p comparePlants) error {
 	}
 	c.restart(f)
 	c.heartbeat()
-	if h := c.n[f].s.Halted(); h != at {
-		return fmt.Errorf("restarted, the follower halted at %d, want %d", h, at)
+	if h, why := c.n[f].s.Halted(), c.n[f].s.HaltCause(); h != at || why != HaltCompare {
+		return fmt.Errorf("restarted, the follower halted at %d, cause %v, want %d", h, why, at)
 	}
 	return nil
 }

@@ -74,9 +74,10 @@ type Shard struct {
 	txn   Txn
 	res   Result
 	// halted is the index of the committed entry the replica stopped applying at, one it could not decode or a verdict that halted it, or 0; newest is the newest entry format it decodes.
-	halted uint64
-	newest byte
-	cmp    checker
+	halted   uint64
+	haltedBy HaltCause
+	newest   byte
+	cmp      checker
 }
 
 // proposal is an entry this replica proposed as leader: its term, its Txn count, and its buffer,
@@ -259,6 +260,9 @@ func (s *Shard) Name() (group, id uint64) { return s.group, s.id }
 // Halted is the index of the committed entry the replica stopped applying at, one it could not decode or a verdict that halted it, or 0.
 func (s *Shard) Halted() uint64 { return s.halted }
 
+// HaltCause is why the replica halted, 0 while it runs.
+func (s *Shard) HaltCause() HaltCause { return s.haltedBy }
+
 // snapshotData is the state at index, or nil from a halted replica, whose state stopped before it; a follower refuses a snapshot without data.
 func (s *Shard) snapshotData(index uint64) []byte {
 	if s.halted != 0 {
@@ -337,7 +341,7 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 	}
 	if !s.decodes(e.Data) {
 		s.stopCheck()
-		s.halted = e.Index
+		s.halted, s.haltedBy = e.Index, HaltDecode
 		s.raft.Halt()
 		return
 	}

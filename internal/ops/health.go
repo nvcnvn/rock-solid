@@ -579,8 +579,8 @@ const notReadyGrace = core.Tick(10_000_000)
 // groupVoters is meta.Voters, the voters the leader places in every metadata group.
 const groupVoters = 3
 
-// rate is s's health from its n voters, live of them up and not halted.
-func (s *GroupStatus) rate(n, live uint32) {
+// rate is s's health from its n voters, live of them up and not halted, those halted for causes.
+func (s *GroupStatus) rate(n, live uint32, causes []string) {
 	switch {
 	case n == 0:
 		s.Health, s.Text = Degraded, "no voter placed yet: no node that holds metadata has joined"
@@ -590,13 +590,32 @@ func (s *GroupStatus) rate(n, live uint32) {
 			s.Text += " and not halted"
 		}
 		s.Text += ", no majority"
+		if s.Halted > 0 {
+			s.Text += fmt.Sprintf("; %d halted%s", s.Halted, haltWhy(causes))
+		}
 	case s.Halted > 0:
-		s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted", s.Halted, n)
+		s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted%s", s.Halted, n, haltWhy(causes))
 	case live < n:
 		s.Health, s.Text = Degraded, fmt.Sprintf("short a voter: %d of %d up", live, n)
 	default:
 		s.Health, s.Text = Healthy, "healthy"
 	}
+}
+
+// haltWhy is how a group's voters halted, at an entry their release cannot decode or by a replica
+// comparison, with what to do about each.
+func haltWhy(causes []string) string {
+	var why []string
+	if slices.Contains(causes, "decode") {
+		why = append(why, "at an entry their release cannot decode, so run the release of the group's other voters on their nodes")
+	}
+	if slices.Contains(causes, "comparison") {
+		why = append(why, "by a replica comparison, so collect a support bundle before they are replaced: rock-solid support-bundle")
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return " " + strings.Join(why, ", and ")
 }
 
 func (v *view) groups() []GroupStatus {
@@ -611,13 +630,16 @@ func (v *view) groups() []GroupStatus {
 		}
 		s := GroupStatus{Group: g.Group, Voters: g.Voters}
 		var live uint32
+		var causes []string
 		for _, vt := range g.Voters {
 			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
 			halted := false
 			for _, f := range v.read {
 				for _, r := range f.Replicas {
 					if r.Group == g.Group && r.ID == vt.ID {
-						halted = halted || r.HaltIndex != 0
+						if r.HaltIndex != 0 {
+							halted, causes = true, append(causes, r.HaltCause)
+						}
 						s.Leader = max(s.Leader, r.Leader)
 					}
 				}
@@ -632,7 +654,7 @@ func (v *view) groups() []GroupStatus {
 				live++
 			}
 		}
-		s.rate(uint32(len(g.Voters)), live)
+		s.rate(uint32(len(g.Voters)), live, causes)
 		if n := len(g.Voters); s.Health == Healthy && n < groupVoters {
 			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata", n, groupVoters)
 		}
@@ -649,6 +671,7 @@ func (v *view) controlGroup() GroupStatus {
 	s := GroupStatus{Control: true}
 	var lead *Replica
 	var halted []uint64
+	var causes []string
 	for _, f := range v.read {
 		if !slices.Contains(f.Node.Roles, "control-plane") {
 			for _, h := range f.Node.Hosts {
@@ -672,7 +695,7 @@ func (v *view) controlGroup() GroupStatus {
 				s.Leader, lead = r.ID, &f.Replicas[0]
 			}
 			if r.HaltIndex != 0 {
-				halted = append(halted, r.ID)
+				halted, causes = append(halted, r.ID), append(causes, r.HaltCause)
 			}
 		}
 	}
@@ -713,7 +736,7 @@ func (v *view) controlGroup() GroupStatus {
 				}
 			}
 			h := s
-			h.rate(uint32(len(half)), live)
+			h.rate(uint32(len(half)), live, causes)
 			if len(halves) > 1 {
 				h.Text = [...]string{"incoming half: ", "outgoing half: "}[i] + h.Text
 			}

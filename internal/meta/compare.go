@@ -135,7 +135,7 @@ func (s *Shard) verdict(index uint64, data []byte) {
 	}
 	if me {
 		s.stopCheck()
-		s.halted = index
+		s.halted, s.haltedBy = index, HaltCompare
 		s.raft.Halt()
 	}
 }

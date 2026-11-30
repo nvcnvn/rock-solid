@@ -568,8 +568,8 @@ func TestAFollowerHaltsAtAnEntryItCannotDecode(t *testing.T) {
 	c.settle()
 	halted := func() {
 		t.Helper()
-		if h, applied := c.n[f].s.Halted(), c.n[f].s.State().Applied(); h != at || applied != at-1 {
-			t.Fatalf("the follower halted at %d with %d applied, want %d and %d", h, applied, at, at-1)
+		if h, applied := c.n[f].s.Halted(), c.n[f].s.State().Applied(); h != at || applied != at-1 || c.n[f].s.HaltCause() != HaltDecode {
+			t.Fatalf("the follower halted at %d with %d applied, cause %v, want %d and %d", h, applied, c.n[f].s.HaltCause(), at, at-1)
 		}
 		if i, _ := c.n[f].s.Applied(); i >= at {
 			t.Fatalf("the follower would compact its log to %d, past its state's %d", i, at-1)

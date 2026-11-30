@@ -883,6 +883,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "halt_cause": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "halt_index": {
             "minimum": 0,
             "type": "integer"

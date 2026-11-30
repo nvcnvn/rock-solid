@@ -60,13 +60,20 @@ var disagreements = []disagreement{
 		l := c.node(10).Leader
 		l.Disks, l.Pools[0].Ready = l.Disks[:2], false
 	}},
-	{"halted", Act, func(c *cluster) { c.node(2).Replicas[0].HaltIndex, c.node(2).Replicas[0].HaltAgeUs = 50, 30_000_000 }},
+	{"halted", Act, func(c *cluster) { c.halt(2, "decode") }},
+	{"halted-by-comparison", Act, func(c *cluster) { c.halt(2, "comparison") }},
 	{"no-leader", Settling, func(c *cluster) { c.unread = append(c.unread, 10) }},
 	{"attached-to-fenced", Settling, func(c *cluster) {
 		c.fence(0)
 		c.kube = degraded().kube
 		c.kube.Attachments = []KubeAttachment{{Node: "worker-1", Volume: "pvc-3", Attached: true}}
 	}},
+}
+
+// halt halts the replica on node n for cause 30 s ago, at entry 50.
+func (c *cluster) halt(n uint32, cause string) {
+	r := &c.node(n).Replicas[0]
+	r.HaltIndex, r.HaltCause, r.HaltAgeUs = 50, cause, 30_000_000
 }
 
 func TestDisagreementClasses(t *testing.T) {
@@ -146,6 +153,7 @@ func TestSettlingDeadlines(t *testing.T) {
 		{"down-disk-open", stamp(-2*time.Second + 5*time.Second), func(c *cluster) { c.down(2, 2_600_000); c.unread = nil; c.node(2).Node.UptimeUs = 3_600_000_000 }},
 		{"leader-soft-state", stamp(2*time.Second + AnswerAge), nil},
 		{"halted", stamp(-30*time.Second + 10*time.Minute), nil},
+		{"halted-by-comparison", stamp(-30*time.Second + 10*time.Minute), nil},
 	} {
 		c := newCluster(3)
 		if x.make != nil {
@@ -325,7 +333,8 @@ func TestDiffSchemaGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	kinds := []string{"old-table", "old-session-table", "fenced-session", "fenced-session-lease-running", "member-down", "recovering",
-		"stuck", "catching-up", "down-disk-open", "leader-soft-state", "halted", "attached-to-fenced", "no-leader"}
+		"stuck", "catching-up", "down-disk-open", "leader-soft-state", "halted", "attached-to-fenced", "no-leader",
+		"halted-by-comparison"}
 	for _, k := range kinds {
 		if !slices.ContainsFunc(disagreements, func(x disagreement) bool { return x.kind == k }) {
 			t.Errorf("no scenario raises kind %q, which only a v2 may rename or drop", k)

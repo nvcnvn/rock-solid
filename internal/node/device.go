@@ -714,7 +714,7 @@ func (d *Device) report(ctx *core.Context, out *DeviceOutput) {
 		r := sh.Report(nil)
 		out.Metas = append(out.Metas, r)
 		if at := sh.Halted(); at != 0 {
-			h := meta.Halt{Group: r.Group, ID: r.ID, Index: at, Since: ctx.Now}
+			h := meta.Halt{Group: r.Group, ID: r.ID, Index: at, Cause: sh.HaltCause(), Since: ctx.Now}
 			if j := slices.IndexFunc(seen, func(o meta.Halt) bool { return o.Group == h.Group && o.ID == h.ID && o.Index == h.Index }); j >= 0 {
 				h.Since = seen[j].Since
 			}

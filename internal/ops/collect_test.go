@@ -308,6 +308,18 @@ func TestHealthStates(t *testing.T) {
 	}
 }
 
+// A halted voter's group says how the voter halted and what that calls for.
+func TestAHaltedVoterSaysWhyItHalted(t *testing.T) {
+	for cause, want := range map[string]string{"decode": "run the release of the group's other voters", "comparison": "rock-solid support-bundle"} {
+		c := newCluster(1)
+		c.node(1).Replicas[0].HaltIndex, c.node(1).Replicas[0].HaltCause = 50, cause
+		st := c.status()
+		if i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group") }); i < 0 || !strings.Contains(st.Now[i].Text, want) {
+			t.Errorf("%s: items %+v, want one saying %q", cause, st.Now, want)
+		}
+	}
+}
+
 func TestHighestStateWins(t *testing.T) {
 	c := newCluster(1)
 	c.short(1, 2)

@@ -39,6 +39,7 @@ type ShardMap struct {
 // Halt is a voter to replace on another node once stuck for refill_after: halted at a committed entry it could not decode or a verdict that halted it, as its node reports with the entry's index, or not holding its plan, as the leader counts; its group, its replica ID, and since when.
 type Halt struct {
 	Group, ID, Index uint64
+	Cause            HaltCause
 	Since            core.Tick
 }
 
