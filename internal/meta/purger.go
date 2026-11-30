@@ -72,6 +72,9 @@ type purgePlants struct {
 	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, truncAtChunk bool
 }
 
+// PlantNoDrain plants neg-no-drain, for the runs of other packages that build a server.
+func (sv *Server) PlantNoDrain() { sv.pplant.noDrain = true }
+
 // Purge runs the purger of s's group, if s leads it, proposing its Txns on s as Serve does into
 // out, and appends to dst the punches it sends, which its host hands Punched once answered. Its
 // host calls it after each call into s or the server. It reads the lists and sends only while s

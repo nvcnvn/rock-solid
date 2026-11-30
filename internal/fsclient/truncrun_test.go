@@ -321,7 +321,8 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 // writes past the cut, which a later commit grows the file over once the purge zeroed them
 // (neg-no-rewrite); an extension that does not wait for the purge (neg-extend-over-purge); a
 // truncating node that zeroes the tail of the cut chunk itself (neg-daemon-punch), or only the
-// rest of its block, leaving the purge to punch from the next block (neg-tail-in-memory).
+// rest of its block, leaving the purge to punch from the next block (neg-tail-in-memory); a purge
+// that does not wait for the openers' drains (neg-no-drain).
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
@@ -331,6 +332,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{extendOverPurge: true}, 1},
 		{plants{daemonPunch: true}, 2},
 		{plants{tailInMemory: true}, 2},
+		{plants{noDrain: true}, 193},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.inv.Only(invTruncCut)

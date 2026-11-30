@@ -160,6 +160,8 @@ type plants struct {
 	// rest of the new size's chunk (neg-daemon-punch), or of its block (neg-tail-in-memory, with
 	// the purger's first punch from the next block), by a write at its next commit.
 	noCut, extendOverPurge, daemonPunch, tailInMemory bool
+	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
+	noDrain bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

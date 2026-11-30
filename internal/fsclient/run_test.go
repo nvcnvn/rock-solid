@@ -921,6 +921,9 @@ func (m *metaRep) boot(n *sim.Node) {
 	rng := n.Fork()
 	first := m.s == nil
 	m.flight, m.sv, m.sess, m.pc = nil, meta.NewServer(), 0, nil
+	if m.r.plant.noDrain {
+		m.sv.PlantNoDrain()
+	}
 	// Loop 0 of a node hosts no MetaStore replica.
 	if k := daemonOf(n.ID()); k >= 0 {
 		m.r.bootDaemon(n, k)
