@@ -57,6 +57,9 @@ type watched struct {
 	latAt      core.Tick
 	probe      core.RequestID
 	probeAt    core.Tick
+	// stalledAt and slowAt are when it was last found stalled or failed, and judged slow, valid once stalledSeen or slowSeen.
+	stalledAt, slowAt     core.Tick
+	stalledSeen, slowSeen bool
 }
 
 // Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down.
@@ -99,6 +102,14 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 		return w.heard, len(w.marks), true
 	}
 	return 0, 0, false
+}
+
+// Marked reports whether disk id was found stalled or failed, and judged slow, within FlapWindow before now.
+func (d *Detector) Marked(id uint32, now core.Tick) (stalled, slow bool) {
+	if w := d.watch(id); w != nil {
+		return w.stalledSeen && now-w.stalledAt <= FlapWindow, w.slowSeen && now-w.slowAt <= FlapWindow
+	}
+	return false, false
 }
 
 // Changes counts the marks the detector has changed.
@@ -199,6 +210,7 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 		w.heard, w.addr, w.known = now, peer, true
 		if s.Failed || s.Oldest >= MemberTimeoutAfter {
 			w.normal = false
+			w.stalledAt, w.stalledSeen = now, true
 			d.markDown(id, w, now, causeFailed)
 			continue
 		}
@@ -241,6 +253,7 @@ func (d *Detector) probed(now core.Tick, pr *ProbeReply) {
 		}
 		w.probe = 0
 		if pr.Failed || pr.Oldest >= MemberTimeoutAfter || pr.Log != d.rec.Disks()[i].Log {
+			w.stalledAt, w.stalledSeen = now, true
 			d.markDown(id, w, now, causeFailed)
 		}
 		return
@@ -336,6 +349,7 @@ func (d *Detector) judge(id uint32, w *watched, now core.Tick) {
 	if now-w.slowFrom < SlowDiskWindow {
 		return
 	}
+	w.slowAt, w.slowSeen = now, true
 	if d.keepsMinLive(id) {
 		d.markDown(id, w, now, causeFailed)
 	} else if !slices.Contains(d.slowKept, id) {

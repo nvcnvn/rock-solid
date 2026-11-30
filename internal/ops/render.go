@@ -84,7 +84,7 @@ func (st *Status) Text() string {
 			b.WriteString("  nothing\n")
 		}
 		for _, it := range its {
-			b.WriteString(fmt.Sprintf("  ■ %s\n", it.Text))
+			b.WriteString(fmt.Sprintf("  ■ %s · %s\n", it.Text, it.Rule))
 			if it.Explain != "" {
 				b.WriteString(fmt.Sprintf("      → %s\n", it.Explain))
 			}

@@ -26,13 +26,14 @@ type Disk struct {
 	Drain     bool
 }
 
-// DiskFigures is what the CLI lists for one disk; Used counts the pool's grants at the disk's share, and Target is placement's.
+// DiskFigures is what the CLI lists for one disk; Used counts the pool's grants at the disk's share, Own is the pool's data on it, and Target is placement's.
 type DiskFigures struct {
 	ID        uint32
 	Percent   uint8
 	Blocks    uint64
 	Limit     uint64
 	Live      uint64
+	Own       uint64
 	Used      uint64
 	Capacity  uint64
 	Room      uint64
@@ -114,7 +115,7 @@ func (p Pool) Capacity(disks []Disk, grants uint64, now core.Tick) Figures {
 		if d.Slots == 0 {
 			continue
 		}
-		df := DiskFigures{ID: d.ID, Percent: p.limitPercent(d.Blocks), Blocks: d.Blocks, Live: d.Live, Slots: d.Slots, Target: target[i]}
+		df := DiskFigures{ID: d.ID, Percent: p.limitPercent(d.Blocks), Blocks: d.Blocks, Live: d.Live, Own: d.Own, Slots: d.Slots, Target: target[i]}
 		df.Limit, df.Capacity = p.diskCapacity(d)
 		df.Room = df.Limit - min(df.Limit, d.Live)
 		granted := mulDivUp(grants, uint64(d.Slots), den)

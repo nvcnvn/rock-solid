@@ -81,6 +81,10 @@ type Status struct {
 	Violations []Violation    `json:"violations"`
 	Pools      []PoolState    `json:"pools"`
 	Sessions   []SessionEntry `json:"sessions"`
+	// Rule is the rule of the first item now, the one Action and the summary name.
+	Rule     string     `json:"rule" name:"no"`
+	Capacity []Capacity `json:"capacity"`
+	Rebuilds []Rebuild  `json:"rebuilds"`
 }
 
 // MapSource is where the cluster map came from: the leading voter, the voter with the highest
@@ -92,9 +96,10 @@ type MapSource struct {
 	Epoch   uint64 `json:"table_epoch"`
 }
 
-// Item is one thing behind the state, and the command that explains it.
+// Item is one thing behind the state, the rule it comes from, and the command that explains it.
 type Item struct {
 	State   State  `json:"state"`
+	Rule    string `json:"rule" name:"no"`
 	Text    string `json:"text" name:"yes"`
 	Explain string `json:"explain" name:"yes"`
 }
@@ -131,6 +136,9 @@ type DiskStatus struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	Flaps      uint32    `json:"flaps"`
 	Drain      bool      `json:"drain"`
+	// Failing is why the disk is failing, "" while it is not.
+	Failing string     `json:"failing" name:"no"`
+	Health  DiskHealth `json:"health"`
 }
 
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
@@ -282,6 +290,8 @@ func Assess(in *Input) *Status {
 		st.Pools = v.leader.Pools
 	}
 	v.items(st)
+	st.Capacity = capacities(st.Pools)
+	st.Rebuilds = v.rebuilds(st)
 	for _, it := range st.Now {
 		st.State = max(st.State, it.State)
 	}
@@ -294,7 +304,7 @@ func Assess(in *Input) *Status {
 	st.Name = StateName(st.State)
 	st.Summary = v.summary(st)
 	if len(st.Now) > 0 {
-		st.Action = st.Now[0].Explain
+		st.Action, st.Rule = st.Now[0].Explain, st.Now[0].Rule
 	}
 	noNull(reflect.ValueOf(st))
 	return st
@@ -465,9 +475,11 @@ func (v *view) disks() []DiskStatus {
 		if !d.Up {
 			s.Mark = "down"
 		}
+		var ld *LeaderDisk
 		if v.leader != nil {
-			for _, l := range v.leader.Disks {
+			for i, l := range v.leader.Disks {
 				if l.Disk == d.Disk {
+					ld = &v.leader.Disks[i]
 					s.HeardAgeUs, s.Flaps = l.HeardAgeUs, l.Flaps
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
@@ -478,10 +490,11 @@ func (v *view) disks() []DiskStatus {
 		if f := v.facts(d.Node); f != nil {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
-					s.Path = k.Path
+					s.Path, s.Health = k.Path, k.Health
 				}
 			}
 		}
+		s.Failing = Failing(&s.Health, ld)
 		ds = append(ds, s)
 	}
 	return ds
@@ -800,52 +813,53 @@ func (v *view) items(st *Status) {
 			short = append(short, name)
 		}
 	}
-	pgItem := func(s State, pgs []string, what string) {
+	pgItem := func(id string, pgs []string, what string) {
 		if len(pgs) > 0 {
-			st.Now = append(st.Now, Item{State: s, Text: fmt.Sprintf("%s %s", count(len(pgs), "PG"), what), Explain: "rock-solid explain pg " + pgs[0]})
+			st.Now = append(st.Now, item(id, fmt.Sprintf("%s %s", count(len(pgs), "PG"), what), "rock-solid explain pg "+pgs[0]))
 		}
 	}
-	pgItem(Unavailable, below, "below min_live: their writes stop")
-	pgItem(Unavailable, stopped, "stopped: no active primary serves their current interval")
-	pgItem(Unavailable, unfound, "with unfound chunks")
-	pgItem(AtRisk, risk, "with one clean copy of some chunk")
-	pgItem(AtRisk, riskUnknown, "with one member up, their copies unknown")
-	pgItem(Degraded, short, "with fewer clean copies than they should have")
-	pgItem(Degraded, peering, "peering")
-	pgItem(Degraded, unknown, "unknown: neither their primary nor the leader was read")
+	pgItem("pg_unavailable", below, "below min_live: their writes stop")
+	pgItem("pg_unavailable", stopped, "stopped: no active primary serves their current interval")
+	pgItem("unfound", unfound, "with unfound chunks")
+	pgItem("one_clean_copy", risk, "with one clean copy of some chunk")
+	pgItem("one_clean_copy", riskUnknown, "with one member up, their copies unknown")
+	pgItem("pg_short", short, "with fewer clean copies than they should have")
+	pgItem("pg_peering", peering, "peering")
+	pgItem("pg_unknown", unknown, "unknown: neither their primary nor the leader was read")
 	for _, g := range st.Groups {
-		if g.Health == Healthy {
+		id := "group_short"
+		switch {
+		case g.Health == Healthy:
 			continue
+		case g.Health > Degraded:
+			id = "group_no_majority"
+		case g.Halted > 0:
+			id = "halted_replica"
 		}
-		name, arg := fmt.Sprintf("metadata group %d", g.Group), strconv.FormatUint(g.Group, 10)
-		if g.Control {
-			name, arg = "control-plane group", "control-plane"
-		}
-		st.Now = append(st.Now, Item{State: g.Health, Text: name + ": " + g.Text, Explain: "rock-solid explain group " + arg})
+		st.Now = append(st.Now, item(id, groupName(g)+": "+g.Text, "rock-solid explain group "+groupArg(g)))
 	}
 	if v.ctl == nil && v.src.From != "none" {
-		st.Now = append(st.Now, Item{State: Degraded, Text: fmt.Sprintf("no control-plane voter answered: the cluster map is %s's table %d, without sessions or groups", NodeName(v.src.Node), v.src.Epoch)})
+		st.Now = append(st.Now, item("no_control_plane_read", fmt.Sprintf("no control-plane voter answered: the cluster map is %s's table %d, without sessions or groups", NodeName(v.src.Node), v.src.Epoch), ""))
 	}
 	for _, n := range st.Nodes {
 		switch {
 		case n.Mark == "down":
-			st.Now = append(st.Now, Item{State: Degraded, Text: NodeName(n.Node) + " is down in the cluster map", Explain: "rock-solid explain node " + NodeName(n.Node)})
+			st.Now = append(st.Now, item("member_down", NodeName(n.Node)+" is down in the cluster map", explainNode(n.Node)))
 		case !n.Read && n.Mark != "":
-			st.Now = append(st.Now, Item{State: Healthy, Text: n.CantReach(), Explain: "rock-solid explain node " + NodeName(n.Node)})
+			st.Now = append(st.Now, item("node_unreached", n.CantReach(), explainNode(n.Node)))
 		case len(n.Unanswered) > 0:
-			st.Now = append(st.Now, Item{State: Healthy, Text: fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), Explain: "rock-solid explain node " + NodeName(n.Node)})
+			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
 		}
 	}
 	for _, r := range v.in.Reads {
 		if f := r.Facts; f != nil && f.Recorder.Error != "" {
-			st.Now = append(st.Now, Item{State: Healthy, Text: fmt.Sprintf("%s: the flight recorder is not writing: %s, %d lines lost", NodeName(r.Node), f.Recorder.Error, f.Recorder.LinesLost),
-				Explain: "rock-solid explain node " + NodeName(r.Node)})
+			st.Now = append(st.Now, item("recorder_not_writing", fmt.Sprintf("%s: the flight recorder is not writing: %s, %d lines lost", NodeName(r.Node), f.Recorder.Error, f.Recorder.LinesLost), explainNode(r.Node)))
 		}
 	}
 	var unsized []uint32
 	for _, p := range st.Pools {
 		if p.Full {
-			st.Now = append(st.Now, Item{State: Unavailable, Text: fmt.Sprintf("pool %d is full: its writes stop", p.Pool)})
+			st.Now = append(st.Now, item("pool_full", fmt.Sprintf("pool %d is full: its writes stop", p.Pool), ""))
 		}
 		if !p.Ready {
 			if p.NotReadyUs < notReadyGrace {
@@ -862,21 +876,21 @@ func (v *view) items(st *Status) {
 					waits = "the sizes of disks " + strings.Join(ds, ", ")
 				}
 			}
-			st.Now = append(st.Now, Item{State: Degraded, Text: fmt.Sprintf("pool %d: figures not ready, waiting on %s", p.Pool, waits)})
+			st.Now = append(st.Now, item("pool_not_ready", fmt.Sprintf("pool %d: figures not ready, waiting on %s", p.Pool, waits), ""))
 		}
 		for _, d := range p.Unsized {
 			if !slices.Contains(unsized, d) {
 				unsized = append(unsized, d)
-				st.Now = append(st.Now, Item{State: Degraded, Text: fmt.Sprintf("disk %d: size unknown, its node has not reported to this leader", d),
-					Explain: "rock-solid explain disk " + strconv.FormatUint(uint64(d), 10)})
+				st.Now = append(st.Now, item("disk_unsized", fmt.Sprintf("disk %d: size unknown, its node has not reported to this leader", d), explainDisk(d)))
 			}
 		}
 	}
 	for _, m := range st.Mounts {
 		if m.State == "cut off" {
-			st.Now = append(st.Now, Item{State: Degraded, Text: fmt.Sprintf("%s on %s is cut off", mountName(m), NodeName(m.Node)), Explain: "rock-solid explain mount " + mountArg(m)})
+			st.Now = append(st.Now, item("mount_cut_off", fmt.Sprintf("%s on %s is cut off", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
 		}
 	}
+	v.ruleItems(st)
 	slices.SortStableFunc(st.Now, func(a, b Item) int { return cmp.Compare(b.State, a.State) })
 	for _, d := range st.Disks {
 		if d.Mark != "down" {
@@ -893,8 +907,7 @@ func (v *view) items(st *Status) {
 		}
 		if n > 0 {
 			at := v.in.At.Add(time.Duration(max(after-d.DownAgeUs, 0)) * time.Microsecond)
-			st.Coming = append(st.Coming, Item{State: Degraded, Text: fmt.Sprintf("rebuild of %s on disk %d (%s) starts %s unless it returns", count(n, "PG"), d.Disk, NodeName(d.Node), Stamp(at)),
-				Explain: "rock-solid explain disk " + strconv.FormatUint(uint64(d.Disk), 10)})
+			st.Coming = append(st.Coming, item("rebuild_pending", fmt.Sprintf("rebuild of %s on disk %d (%s) starts %s unless it returns", count(n, "PG"), d.Disk, NodeName(d.Node), Stamp(at)), explainDisk(d.Disk)))
 		}
 	}
 }

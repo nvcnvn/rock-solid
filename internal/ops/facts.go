@@ -39,6 +39,14 @@ type Facts struct {
 	// Unanswered are the loops that did not answer within the node's wait: their disks, members
 	// and replicas are missing from the answer, not absent from the node.
 	Unanswered []uint32 `json:"unanswered_loops"`
+	// Links are the node's connections to its peers that broke in the last hour.
+	Links []Link `json:"links"`
+}
+
+// Link is the node's connection to a peer node and how many times it broke in the last hour.
+type Link struct {
+	Node     uint32 `json:"node"`
+	LostHour uint32 `json:"lost_last_hour"`
 }
 
 // Recorder is the flight recorder: its directory, "" while it is off, its last write's error, ""
@@ -102,6 +110,25 @@ type Disk struct {
 	Epoch       uint64    `json:"table_epoch"`
 	Sessions    uint64    `json:"session_table_version"`
 	MemberAckUs []Latency `json:"member_ack_p99"`
+	Health      DiskHealth `json:"health"`
+}
+
+// DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical
+// warning, media errors and their growth over the last day, its store's I/O errors and checksum
+// failures in the last hour, its wear against its rating and what it was written in the last day,
+// and its recovery rate over the last minute and of its last rebuild. SMART fields stay 0 for a
+// device that does not report them.
+type DiskHealth struct {
+	CriticalWarning    uint8  `json:"critical_warning"`
+	MediaErrors        uint64 `json:"media_errors"`
+	MediaErrorsDay     uint64 `json:"media_errors_last_day"`
+	IOErrorsHour       uint32 `json:"io_errors_last_hour"`
+	ChecksumErrorsHour uint32 `json:"checksum_errors_last_hour"`
+	WearPercent        uint8  `json:"wear_percent"`
+	WrittenBytes       uint64 `json:"written_bytes"`
+	WrittenDayBytes    uint64 `json:"written_last_day_bytes"`
+	RecoveryRate       uint64 `json:"recovery_bytes_per_s"`
+	LastRebuildRate    uint64 `json:"last_rebuild_bytes_per_s"`
 }
 
 // Latency is a member disk's 99th-percentile acknowledgment time.
@@ -249,6 +276,9 @@ type LeaderDisk struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	DownAgeUs  core.Tick `json:"down_age_us"`
 	Flaps      uint32    `json:"flaps"`
+	// Stalled and Slow are set while the detector marked the disk stalled or slow within flap_window.
+	Stalled bool `json:"stalled_in_flap_window"`
+	Slow    bool `json:"slow_in_flap_window"`
 }
 
 // LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.
@@ -277,6 +307,22 @@ type PoolState struct {
 	Blocked    []Blocked `json:"blocked"`
 	Unsized    []uint32  `json:"unsized_disks"`
 	NotReadyUs core.Tick `json:"not_ready_age_us"`
+	// The figures of "What a pool reports" in design.md, and the write limit, a percentage of each disk's size.
+	Raw             uint64     `json:"raw_blocks"`
+	Balanced        uint64     `json:"balanced_blocks"`
+	Reprotectable   uint64     `json:"reprotectable_blocks"`
+	WriteLimit      uint8      `json:"write_limit_percent"`
+	Stranded        bool       `json:"stranded"`
+	Unbalanced      bool       `json:"unbalanced"`
+	CannotReprotect bool       `json:"cannot_reprotect"`
+	Disks           []PoolDisk `json:"disks"`
+}
+
+// PoolDisk is the pool's data on one of its disks and the disk's members of the pool.
+type PoolDisk struct {
+	Disk    uint32 `json:"disk"`
+	Data    uint64 `json:"data_blocks"`
+	Members uint32 `json:"members"`
 }
 
 // Blocked is a PG of the pool's Blocked condition: its unfound chunks, unknown while Stopped (no

@@ -4,20 +4,20 @@ AT RISK
 One more failure can lose acknowledged writes. 1 PG with one clean copy of some chunk. Next: rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns.
 → next: rock-solid explain pg 1.1
 now
-  ■ 1 PG with one clean copy of some chunk
+  ■ 1 PG with one clean copy of some chunk · one_clean_copy
       → rock-solid explain pg 1.1
-  ■ 5 PGs with fewer clean copies than they should have
+  ■ 5 PGs with fewer clean copies than they should have · pg_short
       → rock-solid explain pg 1.0
-  ■ metadata group 2: short a voter: 2 of 3 up
+  ■ metadata group 2: short a voter: 2 of 3 up · group_short
       → rock-solid explain group 2
-  ■ node-3 is down in the cluster map
+  ■ node-3 is down in the cluster map · member_down
       → rock-solid explain node node-3
-  ■ web/web-0's mount of volume web/shared on node-1 is cut off
+  ■ web/web-0's mount of volume web/shared on node-1 is cut off · mount_cut_off
       → rock-solid explain mount web/web-0
-  ■ can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port closed)
+  ■ can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port closed) · node_unreached
       → rock-solid explain node node-2
 coming up
-  ■ rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
+  ■ rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns · rebuild_pending
       → rock-solid explain disk 3
 nodes     2 up, node-3 down (cluster map); can't reach node-2, node-3
 pgs       6: 0 with all copies, 5 short, 1 at risk, 0 unavailable, 0 unknown; 1 recovering

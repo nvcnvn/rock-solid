@@ -1,0 +1,313 @@
+package ops
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// Rule is one rule behind a state: the state it raises, Healthy for one that only informs or
+// forecasts, the facts it reads, the design.md section that says why it matters and its action.
+type Rule struct {
+	ID     string
+	Raises State
+	Facts  string
+	Reason string
+	Action string
+}
+
+// Rules is the one rule set: `status`, the UI and the exporter all read it.
+var Rules = []Rule{
+	{"pg_unavailable", Unavailable, "each PG's members up in the cluster map against min_live; the leader's Blocked PGs no active primary serves", "#pools-and-redundancy", "bring a member's node back"},
+	{"unfound", Unavailable, "the unfound chunks a PG's primary or the leader's Blocked condition reports", "#epoch-changes-and-failure-detection", "bring a candidate member back, or give the chunks up"},
+	{"group_no_majority", Unavailable, "each group's voters up and halted; the control-plane leader and its lease", "#metadata-layer-metastore", "bring a voter's node back"},
+	{"pool_full", Unavailable, "the pool's Full condition", "#volume-size-and-capacity", "delete data or add disks"},
+	{"one_clean_copy", AtRisk, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "bring the down members back before anything else fails"},
+	{"failing_needed", AtRisk, "the failing predicate over the disks of degraded PGs' up members and degraded groups' voters", "#alerts-and-capacity", "bring the down members back, then drain the failing disk"},
+	{"member_down", Degraded, "the disk record's down marks", "#epoch-changes-and-failure-detection", "bring the node back before its refill starts"},
+	{"pg_short", Degraded, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "wait for recovery"},
+	{"pg_peering", Degraded, "each PG's primary state", "#epoch-changes-and-failure-detection", "wait for peering to finish"},
+	{"pg_unknown", Degraded, "which PGs neither their primary nor the leader reports", "#health-states", "reach the PG's primary or a control-plane voter"},
+	{"group_short", Degraded, "each group's voters up and placed", "#metadata-layer-metastore", "bring a voter's node back"},
+	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "end the maintenance once the node is back"},
+	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
+	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
+	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
+	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
+	{"cannot_reprotect", Degraded, "the pool's held and reprotectable figures", "#volume-size-and-capacity", "add capacity to the largest failure domain's peers"},
+	{"unbalanced", Degraded, "the pool's Unbalanced condition", "#volume-size-and-capacity", "add capacity where the failure-domain rule is short"},
+	{"stranded", Degraded, "the pool's Stranded condition", "#volume-size-and-capacity", "even out the failure domains' capacity"},
+	{"pool_not_ready", Degraded, "whether the leader has a fill of every disk of the pool", "#volume-size-and-capacity", "reach the disks' nodes"},
+	{"disk_unsized", Degraded, "the disks the pool's figures leave out", "#volume-size-and-capacity", "reach the disk's node"},
+	{"mount_cut_off", Degraded, "each mount's session in the session table", "#sessions-and-fencing", "restart the pod, so its application reopens its files"},
+	{"mixed_releases", Degraded, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
+	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour", "#roadmap-and-open-questions", "check the network between the two nodes"},
+	{"no_control_plane_read", Degraded, "whether a control-plane voter answered", "#the-collector", "reach a control-plane voter"},
+	{"node_unreached", Healthy, "which nodes this collector read, and their ports", "#the-collector", "check the node's admin port"},
+	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
+	{"recorder_not_writing", Healthy, "the flight recorder's last write", "#flight-recorder-and-support-bundle", "free the recorder's directory"},
+	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
+	{"wear", Healthy, "each disk's wear and what was written to it in the last day", "#volume-size-and-capacity", "plan the disk's replacement"},
+}
+
+// RuleByID is the rule named id; it panics on an ID no rule has, which is a bug in this package.
+func RuleByID(id string) *Rule {
+	i := slices.IndexFunc(Rules, func(r Rule) bool { return r.ID == id })
+	if i < 0 {
+		panic("ops: no rule " + id)
+	}
+	return &Rules[i]
+}
+
+// item is an item of rule id.
+func item(id, text, explain string) Item {
+	return Item{State: RuleByID(id).Raises, Rule: id, Text: text, Explain: explain}
+}
+
+// Failing is why disk d is failing, "" while it is not: a fact, never a score, since a healthy
+// drive has none of them. l is the leader's view of it, nil when no leader was read.
+func Failing(h *DiskHealth, l *LeaderDisk) string {
+	switch {
+	case h.CriticalWarning != 0:
+		return fmt.Sprintf("NVMe critical warning %#x", h.CriticalWarning)
+	case h.MediaErrorsDay > 0:
+		return fmt.Sprintf("%d media errors in the last day", h.MediaErrorsDay)
+	case h.IOErrorsHour > 0:
+		return fmt.Sprintf("%d I/O errors in the last hour", h.IOErrorsHour)
+	case h.ChecksumErrorsHour > 0:
+		return fmt.Sprintf("%d checksum failures in the last hour", h.ChecksumErrorsHour)
+	case l != nil && l.Stalled:
+		return "marked stalled within flap_window"
+	case l != nil && l.Slow:
+		return "marked slow within flap_window"
+	}
+	return ""
+}
+
+// WearDays is how many days disk h has before its wear reaches its rating at the rate it was
+// written in the last day, and false when that cannot be told: no wear reported yet, or nothing written.
+func WearDays(h *DiskHealth) (uint64, bool) {
+	if h.WearPercent == 0 || h.WrittenBytes == 0 || h.WrittenDayBytes == 0 {
+		return 0, false
+	}
+	if h.WearPercent >= 100 {
+		return 0, true
+	}
+	perPercent := float64(h.WrittenBytes) / float64(h.WearPercent)
+	return uint64(float64(100-h.WearPercent) * perPercent / float64(h.WrittenDayBytes)), true
+}
+
+// PoolFigures is pool's PoolState from its own figures and conditions, as the leader holds them.
+func PoolFigures(pool uint32, f *chunkstore.Figures, c *chunkstore.Conditions) PoolState {
+	ps := PoolState{Pool: pool, Ready: true, Full: c.Full, NearFull: c.NearFull, Stuck: slices.Clone(c.Stuck),
+		Capacity: f.Capacity, Held: f.Held, Available: f.Available, Balanced: f.Balanced, Reprotectable: f.Reprotectable,
+		Stranded: c.Stranded, Unbalanced: c.Unbalanced, CannotReprotect: c.CannotReprotect}
+	for _, b := range c.Blocked {
+		ps.Blocked = append(ps.Blocked, Blocked{PG: b.PG, Unfound: b.Unfound, Stopped: b.Stopped, Candidates: slices.Clone(b.Candidates)})
+	}
+	for _, d := range f.Disks {
+		ps.Raw += d.Blocks
+		if ps.WriteLimit == 0 || d.Percent < ps.WriteLimit {
+			ps.WriteLimit = d.Percent
+		}
+		ps.Disks = append(ps.Disks, PoolDisk{Disk: d.ID, Data: d.Own, Members: d.Slots})
+	}
+	return ps
+}
+
+// Capacity is a pool's capacity under operators' names, in bytes: raw is its disks' sizes, usable
+// its balanced figure, stored what it holds, free what it can still take, and whether what it holds
+// fits after losing its largest node or domain; writes that add data stop at WriteLimit percent of
+// a disk's size, and NearFull is raised 10 points below it.
+type Capacity struct {
+	Pool             uint32 `json:"pool"`
+	Raw              uint64 `json:"raw_bytes"`
+	Usable           uint64 `json:"usable_bytes"`
+	Stored           uint64 `json:"stored_bytes"`
+	Free             uint64 `json:"free_bytes"`
+	FitsAfterLargest bool   `json:"fits_after_losing_largest"`
+	WriteLimit       uint8  `json:"write_limit_percent"`
+	NearFull         uint8  `json:"near_full_percent"`
+}
+
+func capacities(pools []PoolState) []Capacity {
+	var out []Capacity
+	for _, p := range pools {
+		if !p.Ready {
+			continue
+		}
+		out = append(out, Capacity{Pool: p.Pool, Raw: p.Raw * core.BlockSize, Usable: p.Balanced * core.BlockSize, Stored: p.Held * core.BlockSize,
+			Free: p.Available * core.BlockSize, FitsAfterLargest: !p.CannotReprotect, WriteLimit: p.WriteLimit, NearFull: p.WriteLimit - min(10, p.WriteLimit)})
+	}
+	return out
+}
+
+// Rebuild is a PG recovery fills: the member it reads, the primary or the first up member that
+// lists nothing, the members it fills, the bytes left, and the time left at the rate the
+// destinations reported over the last minute, or before it starts at their last rebuild's rate,
+// "" while no rate was measured.
+type Rebuild struct {
+	Pool        uint32   `json:"pool"`
+	PG          uint32   `json:"pg"`
+	Source      uint32   `json:"source_disk"`
+	Destination []uint32 `json:"destination_disks"`
+	BytesLeft   uint64   `json:"bytes_left"`
+	Estimate    string   `json:"estimate" name:"no"`
+}
+
+// ponytail: a PG's bytes left are its pool's data on the source divided by the source's members of
+// the pool, until the chunk index counts bytes per PG (an open question in design.md).
+func (v *view) rebuilds(st *Status) []Rebuild {
+	var out []Rebuild
+	for _, p := range st.PGs {
+		if !p.Known {
+			continue
+		}
+		r := Rebuild{Pool: p.Pool, PG: p.PG}
+		src := -1
+		for i, m := range p.Members {
+			switch {
+			case m.Mark != "up":
+			case m.Short:
+				r.Destination = append(r.Destination, m.Disk)
+			case src < 0:
+				src = i
+			}
+		}
+		if src < 0 || len(r.Destination) == 0 {
+			continue
+		}
+		r.Source = p.Members[src].Disk
+		for _, ps := range st.Pools {
+			if ps.Pool != p.Pool {
+				continue
+			}
+			for _, d := range ps.Disks {
+				if d.Disk == r.Source && d.Members > 0 {
+					r.BytesLeft = d.Data / uint64(d.Members) * core.BlockSize
+				}
+			}
+		}
+		var rate uint64
+		for _, d := range r.Destination {
+			h := v.health(d)
+			rate = max(rate, h.RecoveryRate)
+			if rate == 0 {
+				rate = h.LastRebuildRate
+			}
+		}
+		if rate > 0 {
+			r.Estimate = (time.Duration(r.BytesLeft/rate) * time.Second).String()
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// health is disk d's health as its node reported it, zero when its node was not read.
+func (v *view) health(d uint32) DiskHealth {
+	if f := v.facts(v.diskNode(d)); f != nil {
+		for _, k := range f.Disks {
+			if k.Disk == d {
+				return k.Health
+			}
+		}
+	}
+	return DiskHealth{}
+}
+
+// ruleItems adds the items of the rules that read disks, nodes' releases and links, and pools'
+// conditions: the rest are added by items.
+func (v *view) ruleItems(st *Status) {
+	failing := map[uint32]bool{}
+	for _, d := range st.Disks {
+		if d.Failing == "" {
+			continue
+		}
+		failing[d.Disk] = true
+		st.Now = append(st.Now, item("failing_disk", fmt.Sprintf("disk %d (%s) is failing: %s", d.Disk, NodeName(d.Node), d.Failing), explainDisk(d.Disk)))
+	}
+	for _, p := range st.PGs {
+		if p.Health != Degraded || !p.Known {
+			continue
+		}
+		for _, m := range p.Members {
+			if failing[m.Disk] && m.Mark == "up" && !m.Short && !m.Leaving {
+				st.Now = append(st.Now, item("failing_needed", fmt.Sprintf("PG %d.%d, short of copies, keeps one on failing disk %d", p.Pool, p.PG, m.Disk), fmt.Sprintf("rock-solid explain pg %d.%d", p.Pool, p.PG)))
+				break
+			}
+		}
+	}
+	for _, g := range st.Groups {
+		if g.Health != Degraded {
+			continue
+		}
+		for _, vt := range g.Voters {
+			if failing[vt.Disk] {
+				st.Now = append(st.Now, item("failing_needed", fmt.Sprintf("%s, short of voters, keeps one on failing disk %d", groupName(g), vt.Disk), "rock-solid explain group "+groupArg(g)))
+				break
+			}
+		}
+	}
+	for _, n := range st.Nodes {
+		if n.Mark == "maintenance" {
+			st.Now = append(st.Now, item("maintenance", NodeName(n.Node)+" is in maintenance: its PGs write to fewer copies", explainNode(n.Node)))
+		}
+	}
+	var rels []uint32
+	for _, n := range st.Nodes {
+		if n.Read && n.Release != 0 && !slices.Contains(rels, n.Release) {
+			rels = append(rels, n.Release)
+		}
+	}
+	if len(rels) > 1 {
+		slices.Sort(rels)
+		st.Now = append(st.Now, item("mixed_releases", fmt.Sprintf("nodes run releases %v outside rock-solid upgrade", rels), ""))
+	}
+	for _, f := range v.read {
+		for _, l := range f.Links {
+			// ponytail: lossy is two breaks in an hour, so a peer's one restart does not fire it; a
+			// measured loss rate replaces the count once links report one.
+			if l.LostHour >= 2 {
+				st.Now = append(st.Now, item("lossy_link", fmt.Sprintf("the link from %s to %s broke %d times in the last hour", NodeName(f.Node.ID), NodeName(l.Node), l.LostHour), explainNode(f.Node.ID)))
+			}
+		}
+	}
+	for _, p := range st.Pools {
+		cond := func(on bool, id, what string) {
+			if on {
+				st.Now = append(st.Now, item(id, fmt.Sprintf("pool %d %s", p.Pool, what), ""))
+			}
+		}
+		cond(p.NearFull, "near_full", "is near full: writes that add data stop 10 points above")
+		cond(len(p.Stuck) > 0, "stuck", fmt.Sprintf("is stuck: PGs %v copied nothing for %s", p.Stuck, time.Duration(chunkstore.StuckAfter)*time.Microsecond))
+		cond(p.CannotReprotect, "cannot_reprotect", "cannot reprotect: what it holds does not fit after losing its largest node")
+		cond(p.Unbalanced, "unbalanced", "is unbalanced: it holds less than its failure-domain rule allows")
+		cond(p.Stranded, "stranded", "strands capacity its failure-domain rule cannot use")
+	}
+	for _, d := range st.Disks {
+		if days, ok := WearDays(&d.Health); ok && days < 365 {
+			st.Coming = append(st.Coming, item("wear", fmt.Sprintf("disk %d (%s) reaches its wear rating in %d days at its writes of the last day", d.Disk, NodeName(d.Node), days), explainDisk(d.Disk)))
+		}
+	}
+}
+
+func explainDisk(d uint32) string { return "rock-solid explain disk " + strconv.FormatUint(uint64(d), 10) }
+
+func groupName(g GroupStatus) string {
+	if g.Control {
+		return "control-plane group"
+	}
+	return fmt.Sprintf("metadata group %d", g.Group)
+}
+
+func groupArg(g GroupStatus) string {
+	if g.Control {
+		return "control-plane"
+	}
+	return strconv.FormatUint(g.Group, 10)
+}

@@ -317,6 +317,12 @@ func TestAStalledOrFailedDiskIsMarkedDownFromItsHeartbeat(t *testing.T) {
 		h.beat(2*sec+10, 1, 0, false)
 		h.beat(3*sec, 1, MemberTimeoutAfter, failed)
 		h.wantDown(1, 3*sec)
+		if st, sl := h.d.Marked(1, 3*sec+FlapWindow); !st || sl {
+			t.Fatalf("marked stalled %v, slow %v within flap_window", st, sl)
+		}
+		if st, _ := h.d.Marked(1, 3*sec+FlapWindow+1); st {
+			t.Fatal("still marked stalled past flap_window")
+		}
 		h.publish()
 		h.beats(3*sec+1, 53*sec+1)
 		h.wantDown(1, 3*sec)
@@ -515,6 +521,9 @@ func TestAFailSlowDiskIsMarkedDown(t *testing.T) {
 	h.wantUp(1)
 	run(h, 61*sec, 61*sec, steady(120))
 	h.wantDown(1, 61*sec)
+	if st, sl := h.d.Marked(1, 61*sec); st || !sl {
+		t.Fatalf("marked stalled %v, slow %v", st, sl)
+	}
 	prev := h.publish()
 	run(h, 62*sec, 121*sec, steady(10))
 	h.wantDown(1, 61*sec)
@@ -547,6 +556,9 @@ func TestAFailSlowDiskIsMarkedDown(t *testing.T) {
 	h.wantUp(1)
 	if !slices.Equal(h.d.Slow(), []uint32{1}) {
 		t.Fatalf("slow disks kept up for min_live: %v", h.d.Slow())
+	}
+	if _, sl := h.d.Marked(1, 120*sec); !sl {
+		t.Fatal("a slow disk kept up for min_live is not marked slow")
 	}
 	h.beat(121*sec, 6, 0, false, Latency{Disk: 42, Latency: sec})
 }

@@ -1,7 +1,6 @@
 package node
 
 import (
-	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -261,6 +260,7 @@ func soft(now core.Tick, c *meta.Control) *ops.Leader {
 			if mark == chunkstore.MarkDown {
 				ld.DownAgeUs = now - min(since, now)
 			}
+			ld.Stalled, ld.Slow = det.Marked(d.ID, now)
 			l.Disks = append(l.Disks, ld)
 		}
 	}
@@ -274,11 +274,7 @@ func soft(now core.Tick, c *meta.Control) *ops.Leader {
 	for _, p := range c.Pools() {
 		ps := ops.PoolState{Pool: uint32(p.ID)}
 		if fig, cond, ok := c.Capacity(p.ID); ok {
-			ps.Ready, ps.Full, ps.NearFull, ps.Stuck = true, cond.Full, cond.NearFull, slices.Clone(cond.Stuck)
-			for _, b := range cond.Blocked {
-				ps.Blocked = append(ps.Blocked, ops.Blocked{PG: b.PG, Unfound: b.Unfound, Stopped: b.Stopped, Candidates: slices.Clone(b.Candidates)})
-			}
-			ps.Capacity, ps.Held, ps.Available = fig.Capacity, fig.Held, fig.Available
+			ps = ops.PoolFigures(uint32(p.ID), fig, cond)
 		}
 		if since, unsized, ok := c.Unready(p.ID); ok {
 			ps.Unsized = unsized

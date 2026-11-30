@@ -283,6 +283,51 @@
             "minimum": 0,
             "type": "integer"
           },
+          "health": {
+            "properties": {
+              "checksum_errors_last_hour": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "critical_warning": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "io_errors_last_hour": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_rebuild_bytes_per_s": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "media_errors": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "media_errors_last_day": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "recovery_bytes_per_s": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "wear_percent": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "written_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "written_last_day_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "log": {
             "pattern": "^[0-9]+$",
             "type": "string",
@@ -366,6 +411,12 @@
               "mark": {
                 "type": "string",
                 "x-rock-solid-name": false
+              },
+              "slow_in_flap_window": {
+                "type": "boolean"
+              },
+              "stalled_in_flap_window": {
+                "type": "boolean"
               }
             },
             "type": "object"
@@ -414,6 +465,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "balanced_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "blocked": {
                 "items": {
                   "properties": {
@@ -440,9 +495,32 @@
                 },
                 "type": "array"
               },
+              "cannot_reprotect": {
+                "type": "boolean"
+              },
               "capacity_blocks": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "disks": {
+                "items": {
+                  "properties": {
+                    "data_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "disk": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "members": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
               },
               "full": {
                 "type": "boolean"
@@ -462,7 +540,18 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "raw_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "ready": {
+                "type": "boolean"
+              },
+              "reprotectable_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stranded": {
                 "type": "boolean"
               },
               "stuck": {
@@ -472,12 +561,19 @@
                 },
                 "type": "array"
               },
+              "unbalanced": {
+                "type": "boolean"
+              },
               "unsized_disks": {
                 "items": {
                   "minimum": 0,
                   "type": "integer"
                 },
                 "type": "array"
+              },
+              "write_limit_percent": {
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "type": "object"
@@ -486,6 +582,22 @@
         }
       },
       "type": "object"
+    },
+    "links": {
+      "items": {
+        "properties": {
+          "lost_last_hour": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
     },
     "members": {
       "items": {
