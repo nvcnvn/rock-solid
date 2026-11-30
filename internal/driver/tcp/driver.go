@@ -63,6 +63,8 @@ type Driver struct {
 	ev          core.Event
 	f           frame
 	hello       [helloLen]byte
+	// sendUnestablished, a planted bug, queues an Established send behind a connect.
+	sendUnestablished bool
 }
 
 // peer is a peer loop: its connection while one is up, whether this side dialed it, the
@@ -476,7 +478,10 @@ func (d *Driver) free() {
 }
 
 // Execute sends a NetSend on its peer's connection, dialing one if there is none and the peer is
-// not in backoff; a send that cannot go out delivers its peer's PeerLost by the next pass. A
+// not in backoff; a send that cannot go out delivers its peer's PeerLost by the next pass. An
+// Established send goes only on a connection whose peer's hello was heard: on one still
+// connecting it is dropped, as a send lost on the way, since it would be written once the connect
+// completes, maybe to another start of the peer. A
 // Reply's buffer is freed once every action of its output has run, since one buffer may go to
 // several peers. A send to the driver's own loop is its machine's bug.
 func (d *Driver) Execute(a *core.Action) {
@@ -495,6 +500,9 @@ func (d *Driver) Execute(a *core.Action) {
 	p := &d.peers[i]
 	if !p.up && !d.dial(i) {
 		d.lose(i)
+		return
+	}
+	if a.Established && !d.peers[i].known && !d.sendUnestablished {
 		return
 	}
 	c := d.peers[i].conn

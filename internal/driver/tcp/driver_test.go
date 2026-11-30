@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -473,5 +474,39 @@ func TestBreaksKeepTheNewest(t *testing.T) {
 	d.rehello(&peer{id: core.NodeID{Node: 9}, broken: true, brokeAt: now - 1}, 0)
 	if got := breaks(d); got[8] != maxBreaks || got[9] != 0 {
 		t.Fatalf("breaks %v, want node 8's %d alone", got, maxBreaks)
+	}
+}
+
+// An Established send to a peer whose connection is still connecting is dropped, not written once
+// the connect completes, so it can never reach a start of the peer that began after it was sent;
+// once the peer's hello is heard the next one goes. With sendUnestablished planted the first goes
+// out with the connect.
+func TestAnEstablishedSendIsNotWrittenByAConnectThatCompletesLater(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		r := newRig(t, 2, 1<<20)
+		a, b := r.nodes[0], r.nodes[1]
+		a.d.sendUnestablished = plant
+		established := func(inline string) {
+			a.send(b.id, inline, nil, true)
+			a.m.sends[len(a.m.sends)-1].Established = true
+		}
+		a.send(b.id, "hello", nil, true)
+		established("early")
+		a.fire()
+		r.step(20)
+		established("late")
+		a.fire()
+		r.step(20)
+		var got []string
+		for _, ev := range b.m.recvs {
+			got = append(got, string(ev.Msg.Inline()))
+		}
+		want := []string{"hello", "late"}
+		if plant {
+			want = []string{"hello", "early", "late"}
+		}
+		if !slices.Equal(got, want) || len(a.m.lost) != 0 {
+			t.Fatalf("planted %v: b got %q, a lost %v", plant, got, a.m.lost)
+		}
 	}
 }

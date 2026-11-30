@@ -48,6 +48,8 @@ type loopPlants struct {
 	// dropPreStartTable drops the placement table and delta handed before the start, and
 	// keepFirstVoter the move.
 	dropPreStartTable, keepFirstVoter bool
+	// purge are the device's.
+	purge purgePlants
 }
 
 // OnEvent hands the device ev.
@@ -83,6 +85,7 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 	raft.Grantor = lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))
 	m.Cfg.Metas = MetaSettingsOf(m.Cfg.Meta, m.Cfg.Group, o.Plans, o.Disks)
 	m.D = NewDevice(ctx, m.Cfg, &m.Out)
+	m.D.ph.plants = m.plants.purge
 	m.D.Take(ctx, &m.early, &m.Out)
 	m.early = Output{}
 	m.D.Take(ctx, o, &m.Out)

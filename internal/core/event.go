@@ -186,20 +186,21 @@ type IOVec struct {
 	Len uint32
 }
 
-// Action is one output of a state machine, executed by a driver: a DiskWrite gathers Vec, or Buf when Vec is empty; a DiskRead fills Buf; Len is in bytes; a SetTimer re-arms Timer at At; a DiskFsync makes durable every write completed before it runs, and with Linked set runs only once the DiskWrite just before it in the same output completes; a NetSend with Reply set expects no answer, as a reply to a request or a one-way message does, so the driver frees its Msg.Buf once sent.
+// Action is one output of a state machine, executed by a driver: a DiskWrite gathers Vec, or Buf when Vec is empty; a DiskRead fills Buf; Len is in bytes; a SetTimer re-arms Timer at At; a DiskFsync makes durable every write completed before it runs, and with Linked set runs only once the DiskWrite just before it in the same output completes; a NetSend with Reply set expects no answer, as a reply to a request or a one-way message does, so the driver frees its Msg.Buf once sent. A NetSend with Established set goes out only on a connection already established, the peer's start known, and is dropped otherwise: it is never written by a connect that completes later, which may reach another start of the peer.
 type Action struct {
-	Kind   ActionKind
-	Peer   NodeID
-	Msg    Msg
-	IO     IOID
-	LBA    LBA
-	Buf    IOBuf
-	Vec    []IOVec
-	Len    uint64
-	Linked bool
-	Reply  bool
-	Timer  TimerID
-	At     Tick
+	Kind        ActionKind
+	Peer        NodeID
+	Msg         Msg
+	IO          IOID
+	LBA         LBA
+	Buf         IOBuf
+	Vec         []IOVec
+	Len         uint64
+	Linked      bool
+	Reply       bool
+	Established bool
+	Timer       TimerID
+	At          Tick
 }
 
 // Context is what a state machine may read besides its event: the time on CLOCK_BOOTTIME and on CLOCK_MONOTONIC_RAW, and the pool.

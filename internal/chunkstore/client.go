@@ -34,11 +34,12 @@ var ErrClientRange = errors.New("chunkstore: client request of no bytes or past 
 // first. A session incarnation has one Client: its request IDs and the resend table's trim by the
 // oldest outstanding are the incarnation's, so IDBase sets apart clients that share an address:
 // of different incarnations, or of different starts of a process, whose late answers arrive at
-// the next.
+// the next. Timer is the timer its resends go on, ClientTimer if 0.
 type ClientConfig struct {
 	Session     uint64
 	Incarnation uint64
 	IDBase      core.RequestID
+	Timer       core.TimerID
 }
 
 // File names a file's chunks: its volume's pool, the volume and the inode.
@@ -126,7 +127,12 @@ type Client struct {
 }
 
 // NewClient makes a client of cfg's session incarnation.
-func NewClient(cfg ClientConfig) *Client { return &Client{cfg: cfg} }
+func NewClient(cfg ClientConfig) *Client {
+	if cfg.Timer == 0 {
+		cfg.Timer = ClientTimer
+	}
+	return &Client{cfg: cfg}
+}
 
 // SetAddr names the loop that owns disk.
 func (c *Client) SetAddr(disk uint32, addr core.NodeID) {
@@ -273,7 +279,7 @@ func (c *Client) OnEvent(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 			}
 		}
 	case core.EvTimer:
-		if ev.Timer != ClientTimer {
+		if ev.Timer != c.cfg.Timer {
 			return
 		}
 		if ctx.Now >= c.armed {
@@ -366,7 +372,7 @@ func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 	}
 	if next != 0 && (c.armed == 0 || next < c.armed) {
 		c.armed = next
-		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: ClientTimer, At: next})
+		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: c.cfg.Timer, At: next})
 	}
 }
 

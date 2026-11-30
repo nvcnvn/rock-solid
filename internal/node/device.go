@@ -154,6 +154,7 @@ type Device struct {
 	// checkpoints, but closed, taking no timer and no Raft message, so none votes, appends or
 	// leads; what dropped the group deletes them.
 	unmapped []disklog.Replica
+	ph       purgeHost
 }
 
 // removedMeta is a removed MetaStore replica: its group, replica ID and owner key, and whether
@@ -329,16 +330,24 @@ func (d *Device) OnEvent(ctx *core.Context, ev *core.Event, out *DeviceOutput) {
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group():
 		out.Actions = d.free(ctx, d.recvGroup(ctx, ev, out.Actions))
 		d.serverAsks(out)
+		d.purge(ctx, out)
 		return
 	case ev.Kind == core.EvTimer && ev.Timer >= MetaTimer && ev.Timer-MetaTimer < core.TimerID(len(d.metas)):
 		if a := d.metas[ev.Timer-MetaTimer]; a != nil && !d.closed(int(ev.Timer-MetaTimer)) {
 			out.Actions = d.free(ctx, a.OnEvent(ctx, ev, out.Actions))
 			d.serverAsks(out)
+			d.purge(ctx, out)
 		}
+		return
+	case d.purgeEvent(ctx, ev, out), d.rep != nil && ev.Kind == core.EvNetRecv && d.purgeAnswer(ctx, ev, out):
+		d.purge(ctx, out)
 		return
 	case d.rep != nil:
 		d.rep.OnEvent(ctx, ev, &d.rout)
 		d.take(ctx, out)
+		if d.ph.answered {
+			d.purge(ctx, out)
+		}
 		return
 	case ev.Kind == core.EvNetRecv:
 		free(ctx, &ev.Msg)
@@ -516,6 +525,7 @@ func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, epoch uint64, gs [
 	if d.phase != opened {
 		return
 	}
+	d.purgeAddrs(ds)
 	if d.rep == nil {
 		i := slices.IndexFunc(ds, func(a meta.DiskAddr) bool { return a.Log == d.log })
 		if i < 0 {
@@ -828,10 +838,15 @@ func (d *Device) take(ctx *core.Context, out *DeviceOutput) {
 	if v := d.st.Sessions().Version; v != d.held {
 		out.Held, d.held = v, v
 	}
-	if e := d.rep.Table().Epoch; e != d.epoch {
-		out.Epoch, d.epoch = e, e
+	newer := d.rep.Table().Epoch != d.epoch
+	if newer {
+		out.Epoch, d.epoch = d.rep.Table().Epoch, d.rep.Table().Epoch
 	}
 	d.rout.Reset()
+	if newer {
+		d.purgeTable(ctx, out)
+	}
+	d.loopback(ctx, out)
 }
 
 // serverAsks numbers the server's newest ask for a session table on the device's line into out,

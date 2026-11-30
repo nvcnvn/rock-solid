@@ -82,6 +82,23 @@ func (sv *Server) PlantNoDrain() { sv.pplant.noDrain = true }
 // host calls it after each call into s or the server. It reads the lists and sends only while s
 // may serve a lease read, so a newer term's purger starts only once every punch of this one left.
 func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePunch) []PurgePunch {
+	return sv.purge(ctx, s, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) }, dst)
+}
+
+// PurgeRound is Purge for a, a replica on the round driver, appending its actions to acts; one
+// not started yet sends nothing.
+func (sv *Server) PurgeRound(ctx *core.Context, a *RoundShard, acts []core.Action, dst []PurgePunch) ([]core.Action, []PurgePunch) {
+	if a == nil || a.Err() != nil || a.Shard() == nil {
+		return acts, dst
+	}
+	dst = sv.purge(ctx, a.Shard(), func(t *Txn, token uint64) (err error) {
+		acts, err = a.submit(ctx, t, token, acts)
+		return err
+	}, dst)
+	return acts, dst
+}
+
+func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) error, dst []PurgePunch) []PurgePunch {
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == s.group })
 	if s.raft.Leader() != s.id || s.halted != 0 {
 		if i >= 0 {
@@ -124,7 +141,7 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 			continue
 		}
 		if p.step > 0 && p.step%sv.every == 0 && (len(p.flight) == 0 || sv.pplant.progressBeforePunch) {
-			sv.purgeTxn(ctx, s, out, p, true)
+			sv.purgeTxn(ctx, submit, p, true)
 			return dst
 		}
 		if len(p.flight) == sv.window || p.step > 0 && p.step%sv.every == 0 {
@@ -150,7 +167,7 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 		p.step++
 	}
 	if len(p.flight) == 0 {
-		sv.purgeTxn(ctx, s, out, p, false)
+		sv.purgeTxn(ctx, submit, p, false)
 	}
 	return dst
 }
@@ -181,10 +198,10 @@ func (sv *Server) Punched(token uint64, ok bool) {
 	}
 }
 
-// purgeTxn proposes, on s, p's record of its progress through the entry it punches, which checks
+// purgeTxn proposes, through submit, p's record of its progress through the entry it punches, which checks
 // that the entry still holds what p read and moves its start to the first chunk not yet punched,
 // or else the removal of p's run, which checks each entry and that each gap between them is empty.
-func (sv *Server) purgeTxn(ctx *core.Context, s *Shard, out *Output, p *purger, progress bool) {
+func (sv *Server) purgeTxn(ctx *core.Context, submit func(*Txn, uint64) error, p *purger, progress bool) {
 	t := &sv.pt
 	t.Ops, sv.pbuf = t.Ops[:0], sv.pbuf[:0]
 	val := func(e Purge) []byte {
@@ -211,7 +228,7 @@ func (sv *Server) purgeTxn(ctx *core.Context, s *Shard, out *Output, p *purger, 
 	}
 	sv.next++
 	token := ServerToken | sv.next
-	if err := s.submit(ctx, t, token, out); err != nil {
+	if err := submit(t, token); err != nil {
 		p.run, p.idle = p.run[:0], ctx.Now+PurgeIdle
 		return
 	}
