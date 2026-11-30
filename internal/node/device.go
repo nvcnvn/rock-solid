@@ -507,11 +507,12 @@ func (d *Device) flush(out *DeviceOutput) {
 	d.sout.Reset()
 }
 
-// Disks takes the committed membership and the pools' grants outstanding, gs: the replica starts
+// Disks takes the committed membership and the pools' grants outstanding, gs, as of the leader's
+// table at epoch: the replica starts
 // as the disk named for the device's log, once the store serves, and learns the loop, size, log
 // reserve and fill of every disk and the grants. One that starts on a table older than a delta
 // dropped before it ran fetches the whole table.
-func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, gs []meta.PoolGrant, out *DeviceOutput) {
+func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, epoch uint64, gs []meta.PoolGrant, out *DeviceOutput) {
 	if d.phase != opened {
 		return
 	}
@@ -522,7 +523,7 @@ func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, gs []meta.PoolGran
 		}
 		d.rep = chunkstore.NewReplica(chunkstore.ReplicaConfig{Disk: ds[i].Disk, Seed: d.rng.Uint64(), Start: d.start, Log: d.log, Restarted: d.restarted,
 			Holder: d.cfg.Meta.Shard.Raft.Holder, Grantor: d.cfg.Meta.Shard.Raft.Grantor}, d.st)
-		TakeMembership(ctx, d.rep, ds, gs)
+		TakeMembership(ctx, d.rep, ds, epoch, gs)
 		if d.hasAuth {
 			d.rep.SetAuthority(ctx, d.auth, &d.rout)
 		}
@@ -534,7 +535,7 @@ func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, gs []meta.PoolGran
 		}
 		out.Fetch = out.Fetch || d.table.Epoch < d.dropped
 	} else {
-		TakeMembership(ctx, d.rep, ds, gs)
+		TakeMembership(ctx, d.rep, ds, epoch, gs)
 	}
 	d.take(ctx, out)
 }
@@ -550,14 +551,17 @@ func (d *Device) free(ctx *core.Context, acts []core.Action) []core.Action {
 	return acts
 }
 
-// TakeMembership hands rep each disk's loop, size, log reserve and fill, and the pools' grants and write limits, from the leader's answer to a node's report.
-func TakeMembership(ctx *core.Context, rep *chunkstore.Replica, ds []meta.DiskAddr, gs []meta.PoolGrant) {
+// TakeMembership hands rep each disk's loop, size, log reserve and fill, and the pools' grants and write limits as of the leader's table at epoch, from the leader's answer to a node's report.
+func TakeMembership(ctx *core.Context, rep *chunkstore.Replica, ds []meta.DiskAddr, epoch uint64, gs []meta.PoolGrant) {
 	for _, a := range ds {
 		rep.SetAddr(a.Disk, a.At)
 		rep.SetDisk(a.Disk, a.Blocks, a.Reserve)
 		if a.Filled {
 			rep.MemberFill(ctx, a.Disk, a.Live)
 		}
+	}
+	if !rep.GrantsAsOf(epoch) {
+		return
 	}
 	for _, g := range gs {
 		rep.SetGrants(g.Pool, g.Grant)
@@ -611,7 +615,7 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 		d.Authority(ctx, o.Ctl, out)
 	}
 	if o.Member {
-		d.Disks(ctx, o.Disks, o.Grants, out)
+		d.Disks(ctx, o.Disks, o.Epoch, o.Grants, out)
 	}
 	for _, r := range o.Deletes {
 		if a := d.Meta(r.Group); a != nil && a.ReplicaID() == r.ID && d.RemoveMeta(ctx, r.Group, out) == nil {

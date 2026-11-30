@@ -118,10 +118,11 @@ func (r *Replica) armRetry(ctx *core.Context, out *ReplicaOutput) {
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: RetryTimer, At: ctx.Now + RetryAfter})
 }
 
-// lead is a PG this disk is primary of: its interval in the replica's table, the interval its term began in, whether it has peered in the interval, its peering until it has, the decision of its last peering, and the client writes it holds until it has peered, or until it holds the versions peering kept for their chunk.
+// lead is a PG this disk is primary of: its interval in the replica's table, the epoch of the table it learned that interval from, the interval its term began in, whether it has peered in the interval, its peering until it has, the decision of its last peering, and the client writes it holds until it has peered, or until it holds the versions peering kept for their chunk.
 type lead struct {
 	pg       core.PGID
 	interval uint32
+	learned  uint64
 	since    uint32
 	active   bool
 	// serving is set once the lead activated, and kept while it re-peers in a later interval that kept this disk as primary: no other node can have committed to the PG since.
@@ -293,14 +294,16 @@ type Replica struct {
 	waits     bool
 	plant     replicaPlants
 	// disks is each disk's size and the live blocks it last reported, by disk ID; pools the pools'
-	// settings and outstanding grants; slots each pool's member slots on each disk in the table;
-	// live and poolLive this disk's live blocks, in all and by pool, as summed at liveAt.
-	disks    []diskInfo
-	pools    []poolInfo
-	slots    []diskSlots
-	live     uint64
-	poolLive []PoolLive
-	liveAt   core.Tick
+	// settings and outstanding grants, as of the leader's table at epoch grantsAsOf; slots each
+	// pool's member slots on each disk in the table; live and poolLive this disk's live blocks, in
+	// all and by pool, as summed at liveAt.
+	disks      []diskInfo
+	pools      []poolInfo
+	grantsAsOf uint64
+	slots      []diskSlots
+	live       uint64
+	poolLive   []PoolLive
+	liveAt     core.Tick
 	// auth is the control plane's address once reporting is set; rep the heartbeat reused, and waitAt when WaitTimer is armed for, 0 when it is not.
 	auth      core.NodeID
 	reporting bool
@@ -357,62 +360,6 @@ func (r *Replica) pool(id core.PoolID) *poolInfo {
 	}
 	r.pools = append(r.pools, poolInfo{id: id})
 	return &r.pools[len(r.pools)-1]
-}
-
-// SetDisk records a disk's size and its log's reserve in blocks, as the leader last heard them from the disk's node; a size of 0, not yet reported to that leader, changes nothing.
-func (r *Replica) SetDisk(disk uint32, blocks, reserve uint64) {
-	d := r.disk(disk)
-	if blocks == 0 || d.blocks == blocks && d.reserve == reserve {
-		return
-	}
-	d.blocks, d.reserve = blocks, reserve
-	r.roomFreed()
-}
-
-// noteFill records the live blocks a member acknowledged a write with, and when, for a recovery write, which the member sums afresh.
-func (r *Replica) noteFill(ctx *core.Context, disk uint32, fill uint64, recover bool) {
-	d := r.disk(disk)
-	if fill < d.live {
-		r.roomFreed()
-	}
-	d.live, d.ackedAt, d.ackedRaw = fill, max(ctx.Now, 1), ctx.Raw
-	if recover {
-		d.copied, d.copiedAt = fill, max(ctx.Now, 1)
-	}
-}
-
-// fillHeld is how long the live blocks a member acknowledged a write with outrank a lower fill its
-// heartbeat relays, which can be older: longer than the oldest fill the leader passes on
-// (meta.FillFresh), with the sum's 100 ms and the messages' delays. The leader cuts at FillFresh on
-// the faster of its clocks and the replica holds until both of its own show fillHeld, so a slew
-// only shortens the one or lengthens the other, and with either raw clock up to 4% off, 1.6 s is
-// left for the heartbeat's and the answer's transit. A fill relayed lower within it, if taken,
-// would restart copies it stopped, every answer.
-const fillHeld = core.Tick(4_000_000)
-
-// MemberFill records the live blocks a member disk reported on its heartbeat, as the leader relays
-// them, but no lower than it acknowledged a write with until both clocks show fillHeld since.
-func (r *Replica) MemberFill(ctx *core.Context, disk uint32, live uint64) {
-	d := r.disk(disk)
-	if d.ackedAt != 0 && (ctx.Now-min(d.ackedAt, ctx.Now) < fillHeld || ctx.Raw-min(d.ackedRaw, ctx.Raw) < fillHeld) {
-		live = max(live, d.live)
-	}
-	if live < d.live {
-		r.roomFreed()
-	}
-	d.live = live
-}
-
-// SetPool records a pool's settings; a pool never set takes each disk's default write_limit.
-func (r *Replica) SetPool(id core.PoolID, p Pool) { r.pool(id).pool = p }
-
-// SetGrants records the space grants outstanding on a pool, in blocks, as the leader's answer to a node's report carries them.
-func (r *Replica) SetGrants(id core.PoolID, blocks uint64) {
-	p := r.pool(id)
-	if blocks < p.grants {
-		r.roomFreed()
-	}
-	p.grants = blocks
 }
 
 // fill is this disk's live blocks, summed again, with each pool's, once fillEvery has passed while the store serves.
@@ -493,10 +440,10 @@ type replicaPlants struct {
 	// (the epoch change model's RecoveryCoversAtRead).
 	noRecovery  bool
 	coverAtRead bool
-	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised;
-	// grantsUncounted admits a plain write against a member's fill alone, its pool's grants left out.
-	copyPastGrants  bool
-	grantsUncounted bool
+	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
+	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
+	// plain write against a member's fill alone, its pool's grants left out.
+	copyPastGrants, copyBeforeGrants, grantsUncounted bool
 	// neverAsk has a restarted primary ask for no new interval, memberNoAsk a restarted member; sendEpoch has a member accept a
 	// write only under the table epoch it was sent in; sameMembers has a member accept a write
 	// tagged with an earlier interval whose members' disks are those of its current one;
@@ -757,7 +704,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 				}
 				continue
 			}
-			l := lead{pg: pg, interval: e.Interval, since: e.Interval, asking: first && r.cfg.Restarted && !r.plant.peerInOldInterval}
+			l := lead{pg: pg, interval: e.Interval, since: e.Interval, learned: t.Epoch, asking: first && r.cfg.Restarted && !r.plant.peerInOldInterval}
 			if j := r.lead(pg); j >= 0 {
 				old := r.leads[j]
 				l.held = old.held

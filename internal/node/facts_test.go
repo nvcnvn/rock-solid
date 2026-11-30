@@ -22,7 +22,7 @@ func writingDevice(tb testing.TB) *devRun {
 	d.d.Table(&d.ctx, &chunkstore.Table{Epoch: 2, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1,
 		PGs: []chunkstore.PGEntry{{Members: []chunkstore.Member{{Disk: 5}}, Interval: 1, Activated: 1},
 			{Members: []chunkstore.Member{{Disk: 6}, {Disk: 5}}, Interval: 1, Activated: 1}}}}}, &d.out)
-	d.d.Disks(&d.ctx, []meta.DiskAddr{{Disk: 5, Log: d.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}, {Disk: 6, Log: 66, At: core.NodeID{Node: 9, Loop: 1}}}, nil, &d.out)
+	d.d.Disks(&d.ctx, []meta.DiskAddr{{Disk: 5, Log: d.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}, {Disk: 6, Log: 66, At: core.NodeID{Node: 9, Loop: 1}}}, 0, nil, &d.out)
 	d.take()
 	d.settle()
 	d.ctx.Now, d.ctx.Raw = d.ctx.Now+60_000_000, d.ctx.Raw+60_000_000

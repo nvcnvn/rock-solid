@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"slices"
 	"testing"
@@ -283,6 +284,10 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 				st.SetSessions(c.sessions)
 				c.reps[d] = NewReplica(ReplicaConfig{Disk: c.ids[d], Seed: seed, Start: lease.Now(ctx), Log: c.logs[d], Restarted: !fresh}, st)
 				c.reps[d].plant = c.replicaPlants
+				if c.intake == nil {
+					// No leader's answer hands this replica grants: it copies against none.
+					c.reps[d].grantsAsOf = math.MaxUint64
+				}
 				c.sessionAsks[d] = 0
 				c.address(c.reps[d])
 				acts = append(acts, sout.Actions...)

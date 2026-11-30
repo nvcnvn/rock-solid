@@ -63,6 +63,7 @@ type Output struct {
 	Table   *chunkstore.Table
 	Delta   *chunkstore.Delta
 	Disks   []meta.DiskAddr
+	Epoch   uint64
 	Grants  []meta.PoolGrant
 	Plans   []meta.Group
 	Member  bool
@@ -80,7 +81,7 @@ func (o *Output) Reset() {
 // alias the node's buffers, which the next message overwrites; false when it holds nothing for a
 // device.
 func (o *Output) Clone() (Output, bool) {
-	c := Output{Disks: slices.Clone(o.Disks), Grants: slices.Clone(o.Grants), Plans: slices.Clone(o.Plans), Member: o.Member, Moved: o.Moved, Ctl: o.Ctl,
+	c := Output{Disks: slices.Clone(o.Disks), Epoch: o.Epoch, Grants: slices.Clone(o.Grants), Plans: slices.Clone(o.Plans), Member: o.Member, Moved: o.Moved, Ctl: o.Ctl,
 		Deletes: slices.Clone(o.Deletes)}
 	for _, h := range o.Hands {
 		h.Table.Live = slices.Clone(h.Table.Live)
@@ -451,7 +452,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			if ev.Peer == n.Ctl() {
 				n.served = ctx.Now
 			}
-			out.Disks, out.Grants, out.Member = n.disks.Disks, n.disks.Grants, true
+			out.Disks, out.Epoch, out.Grants, out.Member = n.disks.Disks, n.disks.Epoch, n.disks.Grants, true
 			if n.disks.MapV >= n.mapV {
 				n.mapV, out.Plans = n.disks.MapV, n.disks.Plans
 			}

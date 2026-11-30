@@ -173,7 +173,7 @@ func TestADeviceWithNoValidSuperblockFailsUntouched(t *testing.T) {
 		t.Fatal("a failed device was written")
 	}
 	r.out.Reset()
-	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 1, Log: 0}}, nil, &r.out)
+	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 1, Log: 0}}, 0, nil, &r.out)
 	if r.d.Replica() != nil {
 		t.Fatal("a failed device runs a replica")
 	}
@@ -230,12 +230,12 @@ func TestTheReplicaStartsAsTheDiskTheMembershipNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.d.OnEvent(&r.ctx, &ev, &r.out)
-	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 4, Log: r.opened.Log + 1}}, nil, &r.out)
+	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 4, Log: r.opened.Log + 1}}, 0, nil, &r.out)
 	if r.d.Replica() != nil || len(r.out.Actions) != 0 || r.out.Held != 0 {
 		t.Fatalf("a replica ran before the membership named its log: %+v", r.out)
 	}
 	member := core.NodeID{Node: 6, Loop: 2}
-	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 4, Log: r.opened.Log + 1, At: member}, {Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}, nil, &r.out)
+	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 4, Log: r.opened.Log + 1, At: member}, {Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}, 0, nil, &r.out)
 	if r.d.Replica() == nil || r.out.Held != 3 || r.out.Epoch != 2 {
 		t.Fatalf("the replica started holding sessions %d, epoch %d", r.out.Held, r.out.Epoch)
 	}
@@ -274,7 +274,7 @@ func TestAnUnnamedDeviceDoesNotPinTheReport(t *testing.T) {
 		}
 		run.out.Reset()
 		run.d.Hand(&run.ctx, &h, &run.out)
-		run.d.Disks(&run.ctx, named, nil, &run.out)
+		run.d.Disks(&run.ctx, named, 0, nil, &run.out)
 		if run.d.Replica() != nil {
 			r.n.Held(dev, run.out.Held)
 			r.n.HeldEpoch(dev, run.out.Epoch)
@@ -303,7 +303,7 @@ func TestARestartedReplicasAskGoesToItsAuthority(t *testing.T) {
 	}
 	r.out.Reset()
 	r.d.Authority(&r.ctx, ctl, &r.out)
-	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}, nil, &r.out)
+	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}, 0, nil, &r.out)
 	pg := chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 5}}, Interval: 2, Activated: 2}
 	r.d.Table(&r.ctx, &chunkstore.Table{Epoch: 3, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1, PGs: []chunkstore.PGEntry{pg}}}}, &r.out)
 	var asks []chunkstore.PGFields
@@ -464,7 +464,7 @@ func TestADeviceReportsToTheVoterItStartsWith(t *testing.T) {
 	r.take()
 	r.settle()
 	r.out.Reset()
-	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 5, Log: r.opened.Log}}, nil, &r.out)
+	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 5, Log: r.opened.Log}}, 0, nil, &r.out)
 	if !slices.ContainsFunc(r.out.Actions, func(a core.Action) bool { return a.Kind == core.ActNetSend && a.Peer == ctl }) {
 		t.Fatal("the replica reported to no authority")
 	}

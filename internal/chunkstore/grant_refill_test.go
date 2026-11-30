@@ -333,9 +333,9 @@ func TestPlantedGrantRoomBugsBreakTheRefillRun(t *testing.T) {
 	}
 }
 
-// P20 with the daemon still asking once the refill is Stuck: the leader grants it nothing, still
-// counts its grant until a heartbeat echoes the cut, and once one does the refill completes past
-// write_limit.
+// P20 with the daemon still asking for its grant once the refill is Stuck, echoing what it holds
+// and keeping that buffered: the leader grants it nothing, still counts its grant until a
+// heartbeat echoes the cut, and the refill completes past write_limit while the daemon asks.
 func TestAStuckRefillCutsTheGrants(t *testing.T) {
 	x := newGrantRoom(t, 1, 600, nil)
 	lost := uint32(4)
@@ -353,8 +353,9 @@ func TestAStuckRefillCutsTheGrants(t *testing.T) {
 		}
 		x.r.tick(1_000_000)
 	}
-	if g := x.renew(x.g); g != 0 {
-		t.Fatalf("granted %d blocks with the refill Stuck", g)
+	held := x.renew(x.g)
+	if held != 0 {
+		t.Fatalf("granted %d blocks with the refill Stuck", held)
 	}
 	if got := x.a.cp.Granted(testPool); got < x.g {
 		t.Fatalf("counted %d blocks before the daemon echoed the cut of its %d", got, x.g)
@@ -365,10 +366,10 @@ func TestAStuckRefillCutsTheGrants(t *testing.T) {
 	}
 	for at := x.c.s.Time(); !recovered(); {
 		if x.c.s.Time()-at > 60_000_000 {
-			t.Fatalf("the refill did not complete within 60 s of the echo, %d live blocks at most", x.most())
+			t.Fatalf("the refill did not complete within 60 s of the echo, %d live blocks at most, the daemon holding %d", x.most(), held)
 		}
 		now, raw := x.a.now()
-		x.a.cp.Renew(now, raw, testPool, 0, 0, 0, 0)
+		held, _ = x.a.cp.Renew(now, raw, testPool, x.g, held, held, 0)
 		x.r.tick(1_000_000)
 	}
 	if most, limit := x.most(), x.a.size.Blocks*uint64(x.a.pool.WriteLimit)/100; most <= limit {

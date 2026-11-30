@@ -13,7 +13,7 @@ go_limit=1000
 allowed='
 docs/glossary.md 84407
 internal/chunkstore/store.go 2973
-internal/chunkstore/replica.go 2168
+internal/chunkstore/replica.go 2115
 internal/disklog/groupcommit.go 2052
 internal/disklog/recovery.go 1508
 internal/meta/sessions_test.go 1499
@@ -28,7 +28,6 @@ internal/raftshard/shard.go 1179
 internal/chunkstore/raft_test.go 1163
 tools/tracedata/main.go 1142
 internal/chunkstore/refill_leaving_test.go 1066
-internal/meta/grants_test.go 1053
 internal/meta/members_test.go 1038
 internal/chunkstore/replica_recover_test.go 1020
 internal/chunkstore/replica_faults_test.go 1019

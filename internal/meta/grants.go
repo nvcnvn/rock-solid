@@ -58,12 +58,13 @@ type poolGrants struct {
 	id         core.PoolID
 	writeLimit uint8
 	ready      bool
-	// recovered is whether the pool's table, as of the last step, moves no PG and records each
-	// recovered; refillFull whether a Stuck PG's member lacking copies is on a disk within a chunk
-	// of write_limit.
-	recovered, refillFull bool
-	// since is when ready last changed, or the pool's first step under this leader.
-	since core.Tick
+	// copying is whether, as of the last step, the pool's table moves a PG or a PG may still copy
+	// to an up member; refillFull whether a Stuck PG's member lacking copies is on a disk within a
+	// chunk of write_limit.
+	copying, refillFull bool
+	// since is when ready last changed, calm when copying last ended, each or the pool's first step
+	// under this leader.
+	since, calm core.Tick
 	// room is the pool's available figure before grants, gap its smallest g_d, level its water
 	// level, and cover the oldest fill of its disks.
 	room, gap, level uint64
@@ -244,8 +245,9 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 // until fills cover it; a pool the session first names is counted at writeback_buffer until it
 // echoes a grant of this lease, and an echoed grant at its value or what the session holds
 // buffered if more; a new grant is divided by water-filling at the last step's level, never past
-// the room the others leave under the pool's limit, nor past its old value while the pool's table
-// is not recovered, and none while a Stuck refill's target is at write_limit, and counted at the larger of it and the old count until echoed. Only a renewed
+// the room the others leave under the pool's limit, nor past its old value while the pool may
+// copy or until fills cover the end of its copying, none while a Stuck refill's target is at
+// write_limit, and counted at the larger of it and the old count until echoed. Only a renewed
 // session is granted anything.
 func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *SessionAnswer) {
 	for i := range b.Pools {
@@ -297,9 +299,10 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		g = min(e.ask, max(e.buffered, pg.level), lim-min(lim, others))
 	}
 	prev := e.grant
-	if !pg.recovered {
-		// A raise reaches the primaries' recovery check a report later, and the leader's fill of a
-		// copy's target lags, so while copies run no grant grows.
+	if pg.copying || pg.cover < pg.calm+FillCover {
+		// A raise reaches the primaries' totals a report later and the leader's fill of a copy's
+		// target trails the copies, so while copies may run, and until a fill covers their end, no
+		// grant grows.
 		g = min(g, prev)
 	}
 	if pg.refillFull {
@@ -310,6 +313,28 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		e.count = max(g, e.buffered)
 	}
 	return g
+}
+
+// copying reports whether a PG of pool id may still copy to an up member: one not recorded
+// recovered with a member up, unless its primary's latest report, of its current interval and
+// active, shows no up member lacking copies. A member down takes no copies, so a PG that cannot
+// replace it holds no grant back.
+func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) bool {
+	for i, e := range pt.PGs {
+		up := uint8(0)
+		for p, m := range e.Members {
+			if p < 8 && m.Mark == chunkstore.MarkUp {
+				up |= 1 << p
+			}
+		}
+		if e.Recovered || up == 0 {
+			continue
+		}
+		if l := c.watch.Lead(&c.table, core.PGID{Pool: id, Index: uint32(i)}); l == nil || !l.Active || l.Interval != e.Interval || l.Short&up != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // refillFull reports whether a Stuck PG of pool id has a member its primary reports lacking copies
@@ -417,10 +442,13 @@ const FillFresh = core.Tick(2_000_000)
 
 // Membership sets m to the leader's answer to a node's report at t: each committed disk not gone
 // that at gives a loop, with the size and log reserve its node last reported and the fill its
-// heartbeat gave within FillFresh, each committed pool's grants outstanding and write_limit, and the
-// committed shard map.
+// heartbeat gave within FillFresh, each committed pool's grants outstanding and write_limit as of
+// the committed table's epoch, once a step set them, and the committed shard map.
 func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) (core.NodeID, bool)) {
-	m.Disks, m.Grants = m.Disks[:0], m.Grants[:0]
+	m.Disks, m.Grants, m.Epoch = m.Disks[:0], m.Grants[:0], 0
+	if len(c.pgrants) > 0 {
+		m.Epoch = c.table.Epoch
+	}
 	for i := range c.disks {
 		d := &c.disks[i]
 		loop, ok := at(d)
@@ -474,7 +502,7 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 	c.heard = slices.DeleteFunc(c.heard, func(id uint64) bool { return !in(id) })
 	var next []poolGrants
 	for _, cp := range c.pools {
-		pg := poolGrants{id: cp.ID, since: now}
+		pg := poolGrants{id: cp.ID, since: now, calm: now}
 		old := c.poolGrant(cp.ID)
 		if old != nil {
 			pg = *old
@@ -529,9 +557,13 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		if pg.ready {
 			pg.flushes = slices.DeleteFunc(pg.flushes, func(x flushAt) bool { return cover >= x.at+FillCover })
 		}
-		pg.recovered = !slices.Contains(moved, cp.ID) && pt.Recovered()
-		pg.cond.Update(&pg.figures, pg.recovered)
+		pg.cond.Update(&pg.figures, !slices.Contains(moved, cp.ID) && pt.Recovered())
 		c.watch.Watch(now, pt, &pg.cond)
+		copying := slices.Contains(moved, cp.ID) || c.copying(cp.ID, pt)
+		if pg.copying && !copying {
+			pg.calm = now
+		}
+		pg.copying = copying
 		pg.refillFull = c.refillFull(cp.ID, pt, &pg)
 		lim := c.limit(&pg)
 		pg.level = c.level(cp.ID, lim-min(lim, c.fixed(cp.ID)))

@@ -435,7 +435,7 @@ func (g *ctlGroup) TakeMembership(ctx *core.Context, msg *core.Msg, r *chunkstor
 	}
 	var m meta.Membership
 	if meta.DecodeDisks(ctx.Pool, msg, &m) == nil {
-		node.TakeMembership(ctx, r, m.Disks, m.Grants)
+		node.TakeMembership(ctx, r, m.Disks, m.Epoch, m.Grants)
 	}
 	if msg.Buf != core.NoBuf {
 		ctx.Pool.Free(msg.Buf)

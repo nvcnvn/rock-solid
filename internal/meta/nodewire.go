@@ -51,10 +51,12 @@ const (
 )
 
 // Membership is the leader's answer to a node's report: the committed disks, each pool's grants
-// outstanding in blocks, and the committed shard map's entries, the plans each node hosts its
-// MetaStore replicas by, at the map's version, MapV.
+// outstanding in blocks as of its committed table at Epoch, 0 before its first step lists them,
+// and the committed shard map's entries, the plans each node hosts its MetaStore replicas by, at
+// the map's version, MapV.
 type Membership struct {
 	Disks  []DiskAddr
+	Epoch  uint64
 	Grants []PoolGrant
 	MapV   uint64
 	Plans  []Group
@@ -362,7 +364,7 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 		body = binary.AppendUvarint(binary.AppendUvarint(body, uint64(d.At.Node)), uint64(d.At.Loop))
 		body = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(body, d.Blocks), d.Reserve), fill)
 	}
-	body = binary.AppendUvarint(body, uint64(len(m.Grants)))
+	body = binary.AppendUvarint(binary.AppendUvarint(body, m.Epoch), uint64(len(m.Grants)))
 	for _, g := range m.Grants {
 		body = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(body, uint64(g.Pool)), g.Grant), uint64(g.WriteLimit))
 	}
@@ -395,6 +397,7 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 		m.Disks = append(m.Disks, DiskAddr{Disk: uint32(id), Log: log, At: core.NodeID{Node: uint32(node), Loop: uint32(loop)},
 			Blocks: blocks, Reserve: reserve, Live: fill - min(fill, 1), Filled: fill != 0})
 	}
+	m.Epoch = d.uvarint()
 	for n, first := d.count(), true; n > 0 && !d.bad; n, first = n-1, false {
 		id, grant, limit := d.uvarint(), d.uvarint(), d.uvarint()
 		if id > 0xffffffff || limit > 100 || !first && id <= uint64(m.Grants[len(m.Grants)-1].Pool) {

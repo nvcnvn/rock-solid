@@ -232,6 +232,10 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	t := &l.todo[j]
 	copies := t.targets
 	if !t.urgent && !r.plant.copyPastGrants {
+		if r.grantsAsOf < l.learned && !r.plant.copyBeforeGrants {
+			l.roomless = true
+			return
+		}
 		no := r.noRoom(ctx, e, t.targets)
 		l.full |= no & leavingAt(e)
 		if no&^l.full != 0 {
@@ -382,6 +386,79 @@ func (r *Replica) grantsOn(disk uint32) uint64 {
 		}
 	}
 	return g
+}
+
+// SetDisk records a disk's size and its log's reserve in blocks, as the leader last heard them from the disk's node; a size of 0, not yet reported to that leader, changes nothing.
+func (r *Replica) SetDisk(disk uint32, blocks, reserve uint64) {
+	d := r.disk(disk)
+	if blocks == 0 || d.blocks == blocks && d.reserve == reserve {
+		return
+	}
+	d.blocks, d.reserve = blocks, reserve
+	r.roomFreed()
+}
+
+// noteFill records the live blocks a member acknowledged a write with, and when, for a recovery write, which the member sums afresh.
+func (r *Replica) noteFill(ctx *core.Context, disk uint32, fill uint64, recover bool) {
+	d := r.disk(disk)
+	if fill < d.live {
+		r.roomFreed()
+	}
+	d.live, d.ackedAt, d.ackedRaw = fill, max(ctx.Now, 1), ctx.Raw
+	if recover {
+		d.copied, d.copiedAt = fill, max(ctx.Now, 1)
+	}
+}
+
+// fillHeld is how long the live blocks a member acknowledged a write with outrank a lower fill its
+// heartbeat relays, which can be older: longer than the oldest fill the leader passes on
+// (meta.FillFresh), with the sum's 100 ms and the messages' delays. The leader cuts at FillFresh on
+// the faster of its clocks and the replica holds until both of its own show fillHeld, so a slew
+// only shortens the one or lengthens the other, and with either raw clock up to 4% off, 1.6 s is
+// left for the heartbeat's and the answer's transit. A fill relayed lower within it, if taken,
+// would restart copies it stopped, every answer.
+const fillHeld = core.Tick(4_000_000)
+
+// MemberFill records the live blocks a member disk reported on its heartbeat, as the leader relays
+// them, but no lower than it acknowledged a write with until both clocks show fillHeld since.
+func (r *Replica) MemberFill(ctx *core.Context, disk uint32, live uint64) {
+	d := r.disk(disk)
+	if d.ackedAt != 0 && (ctx.Now-min(d.ackedAt, ctx.Now) < fillHeld || ctx.Raw-min(d.ackedRaw, ctx.Raw) < fillHeld) {
+		live = max(live, d.live)
+	}
+	if live < d.live {
+		r.roomFreed()
+	}
+	d.live = live
+}
+
+// SetPool records a pool's settings; a pool never set takes each disk's default write_limit.
+func (r *Replica) SetPool(id core.PoolID, p Pool) { r.pool(id).pool = p }
+
+// SetGrants records the space grants outstanding on a pool, in blocks, as the leader's answer to a node's report carries them.
+func (r *Replica) SetGrants(id core.PoolID, blocks uint64) {
+	p := r.pool(id)
+	if blocks < p.grants {
+		r.roomFreed()
+	}
+	p.grants = blocks
+}
+
+// GrantsAsOf records that the grants and pool settings a leader's answer to a node's report
+// carries are as of its committed table at epoch, and reports whether to take them: not from an
+// answer older than one taken. A lead copies no chunk that no client write waits on until it holds
+// grants as of the table it learned its interval from, since from that table on the leader
+// raises no grant of the pool while the PG may copy, and its answer counts every grant raised
+// before.
+func (r *Replica) GrantsAsOf(epoch uint64) bool {
+	if epoch < r.grantsAsOf {
+		return false
+	}
+	if epoch > r.grantsAsOf {
+		r.grantsAsOf = epoch
+		r.roomFreed()
+	}
+	return true
 }
 
 // recoverEmpty orders a recovery write of an image with every block a hole, which needs no source.

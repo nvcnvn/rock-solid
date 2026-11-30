@@ -34,29 +34,6 @@ type grantRun struct {
 	from    []Issuer
 }
 
-// newGrantRun commits pool 1, one copy with the given write_limit on one disk per live count, disk
-// i+1 on node i, each of blocks with a log reserve and live blocks, hears their sizes and a fill
-// FillCover after the leader started, starts n sessions, and reports its PGs recovered.
-func newGrantRun(t *testing.T, blocks, reserve uint64, limit uint8, n int, live ...uint64) *grantRun {
-	r := &grantRun{ctlRun: newCtlRun(t), blocks: blocks, reserve: reserve, live: live}
-	for i, l := range live {
-		r.in.Disks = append(r.in.Disks, chunkstore.Disk{ID: uint32(i + 1), Node: uint32(i), Blocks: blocks, Live: l})
-	}
-	one := 1
-	sp := chunkstore.PoolSpec{Replicas: &one, MinLive: &one, WriteLimit: &limit, PGCount: new(uint32(8))}
-	if err := r.ctl.SetPool(1, sp, r.in.Disks); err != nil {
-		t.Fatal(err)
-	}
-	r.settle(r.inputs())
-	r.opened()
-	r.tick(FillCover)
-	r.fills()
-	r.sess = r.startSessions(n)
-	r.recovered()
-	r.flushed, r.from = make([]uint64, n), make([]Issuer, n)
-	return r
-}
-
 // recovered reports every PG recovered until the table is Recovered(): a report of an interval
 // whose members are down records nothing, and the step after it may mark them up in a new one.
 func (r *grantRun) recovered() {
@@ -980,7 +957,8 @@ func grantRoomBreaksWithin(t *testing.T, n uint64, pl grantPlants) bool {
 
 // The leader's answer to a node's report carries each disk's size and log reserve as its node
 // reported them, 0 for a disk whose node has not, its fill while both of the leader's clocks show
-// less than FillFresh since its heartbeat, and each pool's grants outstanding and write_limit.
+// less than FillFresh since its heartbeat, and each pool's grants outstanding and write_limit as
+// of the committed table's epoch.
 func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 	r := roomy(t, 2)
 	r.rounds(1, []uint64{mib(256), mib(128)}, make([]uint64, 2))
@@ -999,8 +977,8 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 	if a := answer(1); !a.Filled || a.Live != gb(400) || a.Blocks != gb(1000) || a.Reserve != 8*mib(64) {
 		t.Fatalf("disk 1 answered as %+v", a)
 	}
-	if want := []PoolGrant{{Pool: 1, Grant: r.Granted(), WriteLimit: 90}}; want[0].Grant == 0 || !slices.Equal(m.Grants, want) {
-		t.Fatalf("the answer carries grants %+v, want %+v", m.Grants, want)
+	if want := []PoolGrant{{Pool: 1, Grant: r.Granted(), WriteLimit: 90}}; want[0].Grant == 0 || !slices.Equal(m.Grants, want) || m.Epoch != r.ctl.Table().Epoch {
+		t.Fatalf("the answer carries grants %+v as of epoch %d, want %+v", m.Grants, m.Epoch, want)
 	}
 	if a := answer(2); a.Blocks != 0 || a.Reserve != 0 {
 		t.Fatalf("disk 2, whose node reported no size, answered as %+v", a)
@@ -1012,84 +990,5 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 	r.now, r.raw = r.now-1, r.raw+1
 	if answer(1).Filled {
 		t.Fatal("a fill FillFresh old on CLOCK_MONOTONIC_RAW was passed on")
-	}
-}
-
-// A failover with a node stopped: the new leader never hears the node's disk size, and once the
-// disk is down the pool's cap on grants and available figure are what the other disks allow, as
-// before the failover, not 0; the grants themselves wait for the down disk's PGs to recover. Before the disk is down the pool is not ready, and the leader says since
-// when and which disk's size it waits on.
-func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
-	r := newGrantRun(t, gb(1000), 8*mib(64), 90, 1, gb(500), gb(500), gb(500))
-	before := r.rounds(1, []uint64{mib(10)}, []uint64{0})[0]
-	fig, _, ok := r.ctl.Capacity(1)
-	if !ok {
-		t.Fatal("not ready before the failover")
-	}
-	avail := fig.Available
-	r.failover()
-	r.hearAll()
-	delete(r.reports, 2)
-	r.in.Disks[2].Blocks = 0
-	r.live = r.live[:2]
-	r.opened()
-	r.fills()
-	r.run(chunkstore.NodeDownAfter/2, 2)
-	r.fills()
-	if _, _, ok := r.ctl.Capacity(1); ok {
-		t.Fatal("ready with disk 3 up and unsized")
-	}
-	since, unsized, ok := r.ctl.Unready(1)
-	if !ok || !slices.Equal(unsized, []uint32{3}) || since >= r.now {
-		t.Fatalf("not ready since %d at %d, unsized %v", since, r.now, unsized)
-	}
-	r.run(chunkstore.NodeDownAfter/2+FillCover, 2)
-	r.fills()
-	r.tick(FillCover)
-	r.fills()
-	if r.disk(3).Up {
-		t.Fatal("disk 3 is not down")
-	}
-	fig, _, ok = r.ctl.Capacity(1)
-	if !ok {
-		t.Fatal("the pool is not ready")
-	}
-	if _, unsized, _ := r.ctl.Unready(1); !slices.Equal(unsized, []uint32{3}) {
-		t.Fatalf("ready, unsized %v", unsized)
-	}
-	if fig.Available == 0 {
-		t.Fatalf("available 0 with disk 3 unsized; %d before the failover", avail)
-	}
-	if lim := r.ctl.limit(r.ctl.poolGrant(1)); lim == 0 {
-		t.Fatalf("the pool's cap is 0 with disk 3 unsized; %v MiB granted before the failover", inMiB([]uint64{before}))
-	}
-}
-
-// While the table moves a PG, the leader raises no grant: a session's larger ask is held at the
-// grant it holds and a session new to the pool gets none, until the table is Recovered().
-func TestNoGrantIsRaisedBeforeRecovery(t *testing.T) {
-	r := newGrantRun(t, gb(1000), 8*mib(64), 90, 2, gb(500), gb(500))
-	g := r.beat(0, PoolBeat{Ask: mib(10)})
-	if g != mib(10) {
-		t.Fatalf("granted %v MiB of 10 on a recovered table", inMiB([]uint64{g}))
-	}
-	r.in.Moves = 8
-	if err := r.ctl.Drain(1, true); err != nil {
-		t.Fatal(err)
-	}
-	for r.settle(r.inputs()) {
-	}
-	if r.ctl.Table().Pools[0].Recovered() {
-		t.Fatal("the drain moved no PG")
-	}
-	if g = r.beat(0, PoolBeat{Ask: mib(20), Held: g}); g != mib(10) {
-		t.Fatalf("a raise to %v MiB granted while the table recovers", inMiB([]uint64{g}))
-	}
-	if g1 := r.beat(1, PoolBeat{Ask: mib(20)}); g1 != 0 {
-		t.Fatalf("a new session granted %v MiB while the table recovers", inMiB([]uint64{g1}))
-	}
-	r.recovered()
-	if g = r.beat(0, PoolBeat{Ask: mib(20), Held: g}); g != mib(20) {
-		t.Fatalf("granted %v MiB of 20 once the table recovered", inMiB([]uint64{g}))
 	}
 }

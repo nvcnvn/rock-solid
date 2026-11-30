@@ -133,7 +133,10 @@ func (a *authority) attach(c *rcluster) {
 // join has node k's replica heartbeat the control plane from now on, as a node added to the cluster does.
 func (a *authority) join(k int) {
 	c := a.c
-	c.call(k, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetAuthority(ctx, c.auth, out) })
+	c.call(k, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		r.grantsAsOf = 0
+		r.SetAuthority(ctx, c.auth, out)
+	})
 }
 
 // forward sends the control plane disk d's asks, and its activations and recovered reports in a report.
