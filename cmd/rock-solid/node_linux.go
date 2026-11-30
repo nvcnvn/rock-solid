@@ -319,8 +319,12 @@ func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.A
 	return m.done(acts)
 }
 
-// take hands the device what the node's machine output, starting it on the first membership.
+// take hands the device what the node's machine output, starting it on the first membership
+// with the voter the node last moved to.
 func (m *deviceMachine) take(ctx *core.Context, o *node.Output) {
+	if m.d == nil && o.Moved {
+		m.cfg.Ctl = o.Ctl
+	}
 	if m.d == nil {
 		if !o.Member {
 			return
