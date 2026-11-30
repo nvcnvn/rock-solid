@@ -66,7 +66,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		for _, l := range r.Reported().Latencies {
 			k.MemberAckUs = append(k.MemberAckUs, ops.Latency{Disk: l.Disk, Us: l.Latency})
 		}
-		f.Members = members(r, f.Members, func(core.PGID) bool { return true })
+		f.Members = members(ctx, r, f.Members, func(core.PGID) bool { return true })
 		if t := r.Table(); t.Epoch != d.tableFacts.Epoch {
 			copyTable(&d.tableFacts, t)
 		}
@@ -80,13 +80,13 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 }
 
 // PGFacts copies into p the device's member of PG p.Pool.p.PG, false when its table holds no such PG.
-func (d *Device) PGFacts(p *ops.PGFacts) bool {
+func (d *Device) PGFacts(ctx *core.Context, p *ops.PGFacts) bool {
 	r := d.rep
 	if r == nil {
 		return false
 	}
 	pg := core.PGID{Pool: core.PoolID(p.Pool), Index: p.PG}
-	p.Members = members(r, p.Members, func(x core.PGID) bool { return x == pg })
+	p.Members = members(ctx, r, p.Members, func(x core.PGID) bool { return x == pg })
 	for _, m := range p.Members {
 		for _, c := range r.UnfoundChunks(pg, m.Interval, nil) {
 			p.Unfound = append(p.Unfound, ops.Chunk{Volume: uint32(c.Volume), Inode: uint64(c.Inode), Index: c.Index})
@@ -102,7 +102,7 @@ func (d *Device) PGFacts(p *ops.PGFacts) bool {
 
 // members appends the PG members r's table names its disk in, of the PGs want takes, each with
 // what r holds of it as primary.
-func members(r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool) []ops.Member {
+func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool) []ops.Member {
 	disk := r.Disk()
 	for _, p := range r.Table().Pools {
 		pgs := uint32(len(p.PGs))
@@ -125,6 +125,7 @@ func members(r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool)
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
+				mf.ReadLease, mf.Margin = r.ReadLease(ctx, pg)
 				if l, ok := r.Lead(pg, e.Interval); ok {
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
 					switch {

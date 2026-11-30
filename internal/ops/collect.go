@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // Read is one node's answer to this collector, or that it got none: the error, and whether the
@@ -19,6 +21,8 @@ type Read struct {
 	Err       string
 	LoopPort  bool
 	AdminPort bool
+	// Sent and Got are when the collector sent the read and got its answer, in microseconds on its own clock.
+	Sent, Got core.Tick
 }
 
 // Discovery finds every node from seeds: each answer names the hosts its node knows, and the admin

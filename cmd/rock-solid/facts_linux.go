@@ -52,7 +52,7 @@ type facts struct {
 	// fill copies loop i's part into f, pg its part of a PG's facts and whether its table holds the
 	// PG; each runs on loop i.
 	fill func(i int, ctx *core.Context, f *ops.Facts)
-	pg   func(i int, p *ops.PGFacts) bool
+	pg   func(i int, ctx *core.Context, p *ops.PGFacts) bool
 	wait time.Duration
 	// rings are each loop's trace rings, and recDir where the recorder writes, "" for nowhere.
 	rings  []*rings
@@ -293,7 +293,7 @@ func (s *facts) pgFacts(pool, pg uint32) ([]byte, error) {
 	for i := range ps {
 		ps[i] = ops.PGFacts{Pool: pool, PG: pg}
 	}
-	late := s.gather(func(i int, _ *core.Context) { known[i] = s.pg(i, &ps[i]) })
+	late := s.gather(func(i int, ctx *core.Context) { known[i] = s.pg(i, ctx, &ps[i]) })
 	p := ops.PGFacts{Schema: ops.PGFactsV1, Node: s.node, Pool: pool, PG: pg, Unanswered: late}
 	held := false
 	for i := range ps {

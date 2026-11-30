@@ -91,11 +91,11 @@ func countFills(s *facts) func() map[int]int {
 		mu.Unlock()
 		fill(i, ctx, f)
 	}
-	s.pg = func(i int, p *ops.PGFacts) bool {
+	s.pg = func(i int, ctx *core.Context, p *ops.PGFacts) bool {
 		mu.Lock()
 		calls[i]++
 		mu.Unlock()
-		return pg(i, p)
+		return pg(i, ctx, p)
 	}
 	return func() map[int]int {
 		mu.Lock()

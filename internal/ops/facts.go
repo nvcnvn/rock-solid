@@ -150,21 +150,25 @@ type Latency struct {
 // primary, its state now: peering, active or recovered (its interval reported recovered), the copies
 // its members lack, Short's bit p set for the member at place p of the interval's members while it
 // lacks any, and its writes in flight, ordered and not yet committed or dropped; the newest interval
-// whose decision its disk persisted and its table's last activated interval.
+// whose decision its disk persisted and its table's last activated interval; and, while it serves
+// the PG's reads on its other members' leases, the time left of the soonest to end and the widest
+// of their margins in parts per million.
 type Member struct {
-	Disk      uint32 `json:"disk"`
-	Pool      uint32 `json:"pool"`
-	PG        uint32 `json:"pg"`
-	Interval  uint32 `json:"interval"`
-	Role      string `json:"role" name:"no"`
-	Active    bool   `json:"active"`
-	Unfound   uint32 `json:"unfound"`
-	Lacking   uint32 `json:"lacking"`
-	InFlight  uint32 `json:"in_flight_writes"`
-	Decided   uint32 `json:"decided"`
-	Activated uint32 `json:"activated"`
-	State     string `json:"state" name:"no"`
-	Short     uint8  `json:"short"`
+	Disk      uint32    `json:"disk"`
+	Pool      uint32    `json:"pool"`
+	PG        uint32    `json:"pg"`
+	Interval  uint32    `json:"interval"`
+	Role      string    `json:"role" name:"no"`
+	Active    bool      `json:"active"`
+	Unfound   uint32    `json:"unfound"`
+	Lacking   uint32    `json:"lacking"`
+	InFlight  uint32    `json:"in_flight_writes"`
+	Decided   uint32    `json:"decided"`
+	Activated uint32    `json:"activated"`
+	State     string    `json:"state" name:"no"`
+	Short     uint8     `json:"short"`
+	ReadLease core.Tick `json:"read_lease_left_us"`
+	Margin    uint64    `json:"read_lease_margin_ppm"`
 }
 
 // Recovering reports a primary's recovery under way: it is active and its members still lack copies.

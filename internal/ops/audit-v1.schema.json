@@ -1,0 +1,83 @@
+{
+  "$id": "rock-solid.io/audit/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "checks": {
+      "items": {
+        "properties": {
+          "check": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "nodes": {
+            "items": {
+              "properties": {
+                "node": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "run": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "property": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "result": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "violations": {
+            "items": {
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "text": {
+                  "type": "string",
+                  "x-rock-solid-name": true
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "why": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "cluster": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "summary": {
+      "type": "string",
+      "x-rock-solid-name": false
+    }
+  },
+  "type": "object"
+}

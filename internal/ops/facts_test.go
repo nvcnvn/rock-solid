@@ -75,7 +75,7 @@ func document(id string, v any) ([]byte, error) {
 	return append(b, '\n'), err
 }
 
-// facts-v1.schema.json, facts-pg-v1.schema.json, inspect-v1.schema.json and support-bundle-v1.schema.json are the frozen schemas; the test reads them,
+// facts-v1.schema.json, facts-pg-v1.schema.json, inspect-v1.schema.json, support-bundle-v1.schema.json and audit-v1.schema.json are the frozen schemas; the test reads them,
 // never the reverse. Within v1 a change only adds a field, so the types must still generate every
 // value the files hold.
 func TestFactsSchemaGolden(t *testing.T) {
@@ -83,7 +83,8 @@ func TestFactsSchemaGolden(t *testing.T) {
 		file, id string
 		v        any
 	}{{"facts-v1.schema.json", FactsV1, Facts{}}, {"facts-pg-v1.schema.json", PGFactsV1, PGFacts{}},
-		{"inspect-v1.schema.json", InspectV1, Inspect{}}, {"support-bundle-v1.schema.json", BundleV1, BundleManifest{}}} {
+		{"inspect-v1.schema.json", InspectV1, Inspect{}}, {"support-bundle-v1.schema.json", BundleV1, BundleManifest{}},
+		{"audit-v1.schema.json", AuditV1, Audit{}}} {
 		got, err := document(c.id, c.v)
 		if err != nil {
 			t.Fatal(err)

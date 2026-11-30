@@ -112,9 +112,9 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 }
 
 // pgFacts copies loop i's part of a PG's facts into pf, on loop i, and reports whether its table holds the PG.
-func (p *storageNode) pgFacts(i int, pf *ops.PGFacts) bool {
+func (p *storageNode) pgFacts(i int, ctx *core.Context, pf *ops.PGFacts) bool {
 	dm := p.loops[i].dm
-	return dm != nil && dm.dl.D != nil && dm.dl.D.PGFacts(pf)
+	return dm != nil && dm.dl.D != nil && dm.dl.D.PGFacts(ctx, pf)
 }
 
 // add starts the next loop: the node's for a nil dm, else dm's on the device at path, each with

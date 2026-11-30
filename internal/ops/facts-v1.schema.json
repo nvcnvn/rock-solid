@@ -653,6 +653,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "read_lease_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "read_lease_margin_ppm": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "role": {
             "type": "string",
             "x-rock-solid-name": false
