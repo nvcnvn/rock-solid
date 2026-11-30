@@ -151,7 +151,7 @@ type PoolTable struct {
 	PGs      []PG   `json:"pgs"`
 }
 
-// PG is a PG's entry: its members with the primary first, its interval, its last activated one and
+// PG is a PG's entry: its members in order (its primary is the first member up), its interval, its last activated one and
 // whether its primary reported the interval recovered.
 type PG struct {
 	Interval  uint32        `json:"interval"`

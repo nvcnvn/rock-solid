@@ -723,19 +723,21 @@ func (pl *placer) converged() bool {
 	return true
 }
 
-// balance makes none while a disk that keeps its members has no known size, and otherwise up to limit moves while some disk is outside its fill margin: from the disk furthest above its target that has an up member of an unpinned PG to the eligible disk furthest below, if that leaves it no higher than the source; else one that brings a disk outside its margin nearer it and takes none outside its own.
+// balance makes up to limit moves while some disk is outside its fill margin: from the disk furthest above its target that has an up member of an unpinned PG to the eligible disk furthest below, if that leaves it no higher than the source; else one that brings a disk outside its margin nearer it and takes none outside its own. While a disk that keeps its members has no known size, only disks that shed theirs are sources.
 func (pl *placer) balance(limit int) int {
-	order := make([]int, len(pl.disks))
+	held := slices.ContainsFunc(pl.disks, func(d Disk) bool { return d.Blocks == 0 && !d.sheds(pl.now) })
+	var order []int
 	dests := make([]int, len(pl.disks))
 	moves := 0
-	if slices.ContainsFunc(pl.disks, func(d Disk) bool { return d.Blocks == 0 && !d.sheds(pl.now) }) {
-		return 0
-	}
 	// Each move lowers, in order of precedence, the members on disks without a target, the members
 	// outside margins, or Σ load²/target, so the loop ends.
 	for moves < limit && !pl.converged() {
-		for k := range order {
-			order[k], dests[k] = k, k
+		order = order[:0]
+		for k := range dests {
+			dests[k] = k
+			if !held || pl.disks[k].sheds(pl.now) {
+				order = append(order, k)
+			}
 		}
 		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(pl.ratio(b), pl.ratio(a)) })
 		slices.SortStableFunc(dests, func(a, b int) int { return cmp.Compare(pl.after(a), pl.after(b)) })
