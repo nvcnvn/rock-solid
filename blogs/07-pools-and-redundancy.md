@@ -365,12 +365,13 @@ fewer than `min_live` copies that can serve it waits for that recovery, so a fre
 never lets a write land on fewer copies than the pool promises.
 
 `rep2` is the awkward pool: a planned reboot of either node would stop its PGs. The answer is the
-CLI command `maintenance <node>`, which an operator runs before a planned reboot. The mark takes the
-node's members out of the live set, so writes stop waiting for them, but they still count toward
-`min_live`, so the node's PGs accept writes on one copy until it returns and catches up. The
-operator chose that exposure for a bounded time. Setting `min_live: 1` permanently takes it for
-unplanned failures too, and the design is blunt about it: it is the setting Ceph users most often
-report losing data with.
+CLI command `rock-solid node maintenance <node> --for <duration>`, which an operator runs before a
+planned reboot. The mark takes the node's members out of the live set, so writes stop waiting for
+them, but they still count toward `min_live`, so the node's PGs accept writes on one copy until it
+returns and catches up. The operator chose that exposure until the mark's deadline, when it ends by
+itself: a node still away is then marked down and replaced like any other, rather than leaving its
+PGs on one copy for good. Setting `min_live: 1` permanently takes it for unplanned failures too,
+and the design is blunt about it: it is the setting Ceph users most often report losing data with.
 
 #### Encoded chunks need no write quorum
 
@@ -590,7 +591,9 @@ is replaced only after that, so a node that reboots catches up on only what it m
 being rebuilt from scratch. Two cases replace it sooner: at once when its disk's log is gone, since
 there is nothing to wait for, and after a short wait when its PG has fallen below `min_live`, since
 that PG serves nothing until then (a `rep2` PG falls there on any reboot outside `maintenance`). A
-node in `maintenance` keeps its place however long it is marked, and catches up when it returns. The
+node in `maintenance` keeps its place while its mark lasts, and catches up when it returns. An
+operator can also start a down node's replacement at once, or hold it past the usual wait for a
+node known to be coming back (`rock-solid node refill` and `hold`). The
 design's [Failure detection](../docs/design.md#epoch-changes-and-failure-detection) section has the
 timings.
 
