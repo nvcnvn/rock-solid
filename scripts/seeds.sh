@@ -88,7 +88,6 @@ internal/node TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts 300
 internal/fsclient TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther 150
 internal/node TestAuditorQuietOnPassingSeeds 300
 internal/node TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles 40
-internal/node TestXSameIDs 300
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)

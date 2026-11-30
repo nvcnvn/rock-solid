@@ -391,8 +391,9 @@ func (r *purgeRun) purging(i int) bool {
 	return a != nil && pendingOf(a, fileIno(i)) != nil
 }
 
-// held is how many chunks of file i past its change the stores hold, a chunk counted once per
-// device that holds it.
+// held is how many chunks of file i past its change the stores of their PGs' members hold, a
+// chunk counted once per member that holds it. A disk a PG left keeps its copies, which no purge
+// reaches.
 func (r *purgeRun) held(i int) int {
 	n, from := 0, uint64(0)
 	if !r.unlinks(i) {
@@ -402,16 +403,25 @@ func (r *purgeRun) held(i int) int {
 		id := core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(i)), Index: uint32(c)}
 		for _, sr := range r.ns {
 			for _, dm := range sr.dms {
-				if dm.dl.D == nil || dm.dl.D.Store() == nil {
-					continue
-				}
-				if ix := dm.dl.D.Store().Index(); ix != nil && len(ix.Extents(nil, runPool, id, 0)) != 0 {
+				if d := dm.dl.D; d != nil && d.Store() != nil && d.Store().Index() != nil && d.Replica() != nil && member(d.Replica(), id) &&
+					len(d.Store().Index().Extents(nil, runPool, id, 0)) != 0 {
 					n++
 				}
 			}
 		}
 	}
 	return n
+}
+
+// member reports whether rep's disk is a member of chunk c's PG in its table.
+func member(rep *chunkstore.Replica, c core.ChunkID) bool {
+	t := rep.Table()
+	i := slices.IndexFunc(t.Pools, func(p chunkstore.PoolTable) bool { return p.ID == runPool })
+	if i < 0 {
+		return false
+	}
+	pgs := t.Pools[i].PGs
+	return slices.ContainsFunc(pgs[core.PGIndexOf(c.Hash(), uint32(len(pgs)))].Members, func(m chunkstore.Member) bool { return m.Disk == rep.Disk() })
 }
 
 // checkStores reports whether the stores hold no chunk of the first n files past its change, and
@@ -459,15 +469,6 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
 		}
 	}
-}
-
-// XSAMEIDS
-func TestXSameIDs(t *testing.T) {
-	seeds.Run(t, 0, 4, func(seed uint64) {
-		if err := runPurge(t, seed, purgePlants{sameIDs: true}); err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-	})
 }
 
 // An unlinked file's chunks are freed from every store of the storage nodes.
