@@ -351,14 +351,14 @@ func TestADroppedConnectionIsOnePeerLostThenReconnects(t *testing.T) {
 	if len(a.m.lost) != 1 || a.m.lost[0] != b.id || len(b.m.lost) != 1 {
 		t.Fatalf("lost at a %v, at b %v; want one each", a.m.lost, b.m.lost)
 	}
-	if ab, ba := breaks(a.d), breaks(b.d); len(ab) != 1 || ab[b.id.Node] != 1 || len(ba) != 0 {
-		t.Fatalf("breaks at a, which dialed, %v; at b %v", ab, ba)
-	}
 	a.send(b.id, "two", nil, true)
 	a.fire()
 	r.step(20)
 	if got := b.m.recvs[len(b.m.recvs)-1]; string(got.Msg.Inline()) != "two" || a.dials != 2 || len(a.m.lost) != 1 {
 		t.Fatalf("after reconnecting: %q, dials %d, lost %v", got.Msg.Inline(), a.dials, a.m.lost)
+	}
+	if ab, ba := breaks(a.d), breaks(b.d); len(ab) != 1 || ab[b.id.Node] != 1 || len(ba) != 0 {
+		t.Fatalf("breaks at a, which dialed, %v; at b %v", ab, ba)
 	}
 }
 
@@ -377,4 +377,48 @@ func TestAReplyBufferSentToThreePeersIsFreedOnceWhenOneIsLost(t *testing.T) {
 	if a.pool.Live() != 0 || len(a.m.lost) != 1 || len(r.nodes[1].m.recvs) != 1 || len(r.nodes[2].m.recvs) != 1 {
 		t.Fatalf("live %d, lost %v, received %d and %d", a.pool.Live(), a.m.lost, len(r.nodes[1].m.recvs), len(r.nodes[2].m.recvs))
 	}
+}
+
+// A break counts once its peer loop names the same incarnation again, so a peer node's stop or
+// restart counts none; a peer node's loops broken by one event count once, not once a loop.
+func TestABreakCountsOncePerPeerNodeAndNeverForAStopOrRestart(t *testing.T) {
+	r := newRig(t, 3, 1<<20)
+	a, b0, b1 := r.nodes[0], r.nodes[1], r.nodes[2]
+	b1.id, b1.d.cfg.Self = core.NodeID{Node: b0.id.Node, Loop: b0.id.Loop + 1}, core.NodeID{Node: b0.id.Node, Loop: b0.id.Loop + 1}
+	reach := func() {
+		t.Helper()
+		for _, b := range []*node{b0, b1} {
+			a.send(b.id, "hi", nil, true)
+		}
+		a.fire()
+		r.step(20)
+		if a.links() != 2 {
+			t.Fatalf("a holds %d links, lost %v", a.links(), a.m.lost)
+		}
+	}
+	drop := func() {
+		b0.dropAll()
+		b1.dropAll()
+		r.step(20)
+	}
+	want := func(what string, n uint32) {
+		t.Helper()
+		got := breaks(a.d)
+		if n == 0 && len(got) != 0 || n > 0 && (len(got) != 1 || got[b0.id.Node] != n) {
+			t.Fatalf("%s: breaks %v, want %d to node %d", what, got, n, b0.id.Node)
+		}
+	}
+	reach()
+	drop()
+	want("the peer node stopped", 0)
+	b0.d.inc++
+	b1.d.inc++
+	reach()
+	want("the peer node restarted", 0)
+	drop()
+	reach()
+	want("one break of both loops' links", 1)
+	drop()
+	reach()
+	want("a second break", 2)
 }

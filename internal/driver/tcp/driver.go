@@ -47,8 +47,8 @@ type Config struct {
 type Driver struct {
 	// L is the loop the driver serves, set before its first pass.
 	L *loop.Loop
-	// breaks are when a connection this side dialed broke after its peer's hello, the newest
-	// maxBreaks within breakWindow.
+	// breaks are when a connection this side dialed broke after its peer's hello, once the peer
+	// named the same incarnation again, the newest maxBreaks within breakWindow.
 	breaks []linkBreak
 	cfg    Config
 	rand   *core.Rand
@@ -67,7 +67,8 @@ type Driver struct {
 
 // peer is a peer loop: its connection while one is up, whether this side dialed it, the
 // incarnation the peer named in its hello on it, if heard, the address an accepted connection
-// came from, and the backoff after failed dials.
+// came from, the backoff after failed dials, and when a connection this side dialed broke after
+// its hello, while the peer has not named an incarnation since.
 type peer struct {
 	id      core.NodeID
 	from    netip.Addr
@@ -79,6 +80,8 @@ type peer struct {
 	fails   int
 	retryAt core.Tick
 	lost    bool
+	broken  bool
+	brokeAt core.Tick
 }
 
 // conn is a connection's state: its ID, its peer's index once named, -1 before, the address an
@@ -263,6 +266,7 @@ func (d *Driver) named(c loop.ConnID) {
 			d.fail(c)
 			return
 		}
+		d.rehello(p, inc)
 		p.known, p.inc, p.fails, p.retryAt = true, inc, 0, 0
 		return
 	}
@@ -283,6 +287,7 @@ func (d *Driver) named(c loop.ConnID) {
 		return
 	}
 	p = &d.peers[i]
+	d.rehello(p, inc)
 	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt, p.from = c, true, false, true, inc, 0, 0, d.conns[c.Slot()].from
 	if replace {
 		d.L.Close(old)
@@ -327,7 +332,7 @@ func (d *Driver) closed(c loop.ConnID, deliver bool) {
 		return
 	}
 	if p.dialed && p.known {
-		d.broke(p.id)
+		p.broken, p.brokeAt = true, d.L.Context().Now
 	}
 	p.up = false
 	if p.dialed && !p.known {
@@ -353,32 +358,50 @@ type linkBreak struct {
 	at   core.Tick
 }
 
-func (d *Driver) broke(peer core.NodeID) {
+// rehello takes a hello naming inc from peer p: a break of p's last connection counts if p names
+// the incarnation it named before, and never if p restarted.
+func (d *Driver) rehello(p *peer, inc uint64) {
+	if !p.broken {
+		return
+	}
+	p.broken = false
+	if p.inc != inc {
+		return
+	}
 	now := d.L.Context().Now
 	d.breaks = slices.DeleteFunc(d.breaks, func(b linkBreak) bool { return now-b.at > breakWindow })
 	if len(d.breaks) == maxBreaks {
 		d.breaks = slices.Delete(d.breaks, 0, 1)
 	}
-	d.breaks = append(d.breaks, linkBreak{peer, now})
+	d.breaks = append(d.breaks, linkBreak{p.id, p.brokeAt})
 }
 
-// Breaks calls f with each peer node and how many connections to it that this side dialed broke
-// after the peer's hello within the last hour: dials that never reach a peer are not breaks, so a
-// node that is down counts once.
+// Breaks calls f with each peer node and its link's breaks within the last hour: the most any one
+// of its loops had, since one fault breaks every loop's connection at once. A break counts only
+// once the peer loop answers again under the same incarnation, so a node that stopped or
+// restarted counts none.
 func (d *Driver) Breaks(f func(node uint32, n uint32)) {
 	now := d.L.Context().Now
-	counted := make(map[uint32]uint32)
-	var order []uint32
+	counted := make(map[core.NodeID]uint32)
+	var order []core.NodeID
 	for _, b := range d.breaks {
 		if now-b.at <= breakWindow {
-			if counted[b.peer.Node] == 0 {
-				order = append(order, b.peer.Node)
+			if counted[b.peer] == 0 {
+				order = append(order, b.peer)
 			}
-			counted[b.peer.Node]++
+			counted[b.peer]++
 		}
 	}
-	for _, n := range order {
-		f(n, counted[n])
+	most := make(map[uint32]uint32)
+	var nodes []uint32
+	for _, p := range order {
+		if _, ok := most[p.Node]; !ok {
+			nodes = append(nodes, p.Node)
+		}
+		most[p.Node] = max(most[p.Node], counted[p])
+	}
+	for _, n := range nodes {
+		f(n, most[n])
 	}
 }
 

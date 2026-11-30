@@ -455,11 +455,12 @@ type Listed struct {
 }
 
 // Add appends p's parts that one loop answers: its disks, members, replicas and links, a link to
-// a node already named adding its breaks, and its table if newer.
+// a node already named keeping the most breaks any loop saw, since one fault breaks every loop's
+// link at once, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
-			f.Links[i].LostHour += l.LostHour
+			f.Links[i].LostHour = max(f.Links[i].LostHour, l.LostHour)
 		} else {
 			f.Links = append(f.Links, l)
 		}
