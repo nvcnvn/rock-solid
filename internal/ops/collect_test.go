@@ -257,6 +257,7 @@ func TestHealthStates(t *testing.T) {
 		{"a metadata group short a voter", func(c *cluster) {
 			c.node(10).Ctl.Groups[1].Voters[2].Disk = 9
 		}, Degraded, 1},
+		{"a metadata group with no voter placed yet", func(c *cluster) { c.node(10).Ctl.Groups[1].Voters = nil }, Degraded, 1},
 		{"a metadata group placed on two voters", func(c *cluster) {
 			g := &c.node(10).Ctl.Groups[1]
 			g.Voters = g.Voters[:2]

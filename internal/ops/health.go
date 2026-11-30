@@ -366,7 +366,9 @@ func (v *view) nodes() []NodeStatus {
 		if f := r.Facts; f != nil {
 			n.Release, n.Roles, n.Unanswered, n.Recorder = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder
 			for _, h := range f.Node.Hosts {
-				n.Hosts = append(n.Hosts, h.Node)
+				if !slices.Contains(n.Hosts, h.Node) {
+					n.Hosts = append(n.Hosts, h.Node)
+				}
 			}
 		}
 	}
@@ -565,6 +567,8 @@ const groupVoters = 3
 // rate is s's health from its n voters, live of them up and not halted.
 func (s *GroupStatus) rate(n, live uint32) {
 	switch {
+	case n == 0:
+		s.Health, s.Text = Degraded, "no voter placed yet: no node that holds metadata has joined"
 	case 2*live <= n:
 		s.Health, s.Text = Unavailable, fmt.Sprintf("%d of %d voters up", live, n)
 		if s.Halted > 0 {

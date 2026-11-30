@@ -469,7 +469,7 @@ func writeScenario(path string, sc trace.Scenario, leftOut []string) (string, er
 	b, _ := json.MarshalIndent(struct {
 		trace.Scenario
 		LeftOut []string `json:"left_out"`
-	}{sc, append([]string{}, leftOut...)}, "", "  ")
+	}{trace.Scenario{Nodes: append([]uint32{}, sc.Nodes...), Faults: append([]trace.Fault{}, sc.Faults...)}, append([]string{}, leftOut...)}, "", "  ")
 	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
 		return "", err
 	}

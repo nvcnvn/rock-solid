@@ -263,6 +263,12 @@ func TestDebugReadsABundle(t *testing.T) {
 	if err != nil || line != "scenario "+p+": nodes [2], 2 faults (1 cut, 1 restart), 2 left out" || json.Unmarshal(b, &back) != nil || len(back.Faults) != 2 || !slices.Equal(back.LeftOut, skipped) {
 		t.Fatalf("%v %q: %s", err, line, b)
 	}
+	if _, err := writeScenario(p, trace.Scenario{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); bytes.Contains(b, []byte("null")) {
+		t.Fatalf("an empty scenario holds a null: %s", b)
+	}
 	delete(files, "nodes/3/recorder/a.trace")
 	var out bytes.Buffer
 	if code := debugCheck(files, &out); code != 1 || !strings.Contains(out.String(), `"file": "nodes/2/rings.trace",
