@@ -211,14 +211,17 @@ TypeOK ==
 
 \* Each verdict for marker m halts only replicas whose state there differs from a state a
 \* majority held, and halts the group only when no state could reach a majority, counting with
-\* each state the replicas that have not applied m and no verdict halted.
+\* each state the replicas that have not applied m and no verdict halted, and none an earlier
+\* verdict named: such a replica halts as it applies that verdict, even when a snapshot it
+\* installed since gave it the state of others.
 VerdictsJust ==
     \A i \in 1..Len(log) : log[i].t = "v" =>
         LET m == log[i].m
             Q(r) == {q \in Applied(m) : seen[q][m] = seen[r][m]}
             Open == (Replicas \ Applied(m)) \ Named(0)
+            Earlier == UNION {log[j].who : j \in {j \in 1..i-1 : log[j].t = "v"}}
         IN IF log[i].all
-           THEN \A r \in Applied(m) : ~Majority(Q(r) \cup Open)
+           THEN \A r \in Applied(m) : ~Majority((Q(r) \ Earlier) \cup Open)
            ELSE \A r \in log[i].who :
                     r \in Applied(m) /\ \E q \in Applied(m) : seen[q][m] # seen[r][m] /\ Majority(Q(q))
 
