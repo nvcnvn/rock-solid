@@ -85,12 +85,15 @@ type nodesRun struct {
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr error
 	epoch, sessions                                                    uint64
+	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for none.
+	boots []uint64
+	audit *auditReads
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 	set := sim.DefaultSettings()
 	set.PoolBytes = 32 << 20
-	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p}
+	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn))}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invVoters, func() error { return r.voterErr })
 	r.inv.Register(invLoops, r.loopsRun)
@@ -136,6 +139,7 @@ func ctlLog() disklog.Config {
 }
 
 func (v *voterRep) boot(n *sim.Node) {
+	v.r.boots[n.ID()]++
 	rng := n.Fork()
 	l := n.Start(sim.MachineFunc(v.onEvent), n.Disk(0))
 	n.Call(l, func(ctx *core.Context, acts []core.Action) []core.Action {
@@ -203,6 +207,7 @@ func (b *mailbox) Next(ctx *core.Context, acts []core.Action) []core.Action {
 }
 
 func (sr *storeRep) boot(n *sim.Node) {
+	sr.r.boots[n.ID()]++
 	sr.id = n.ID()
 	sr.nl = NodeLoop{Cfg: Config{Node: sr.id, Release: 1, Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}
 	for _, dm := range sr.dms {
@@ -302,6 +307,9 @@ func (r *nodesRun) step() {
 	})
 	if !r.s.Step() {
 		r.s.Advance(now + 1000)
+	}
+	if r.audit != nil {
+		r.audit.step()
 	}
 }
 
