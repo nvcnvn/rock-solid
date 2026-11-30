@@ -74,13 +74,14 @@ type Mount struct {
 	// polls are the Reads held for PollTimer.
 	polls []*sentRead
 
-	// until is when the session lease ends on CLOCK_BOOTTIME; waiting are the requests read since
-	// and writes the chunk writes asked for since, each with its data copied, off the pool, which
-	// may be exhausted in a long lapse. dead is a session an owner refused as fenced, which holds
-	// no lease again, and fenced the same until Fenced reports it.
+	// until is when the session lease ends on CLOCK_BOOTTIME; waiting are the requests read since,
+	// writes the chunk writes asked for since, each with its data copied, off the pool, which may
+	// be exhausted in a long lapse, and held the Txns the machine built since. dead is a session an
+	// owner refused as fenced, which holds no lease again, and fenced the same until Fenced reports it.
 	until        core.Tick
 	waiting      []waitingFrame
 	writes       []heldWrite
+	held         []TxnSend
 	dead, fenced uint64
 }
 
@@ -149,11 +150,14 @@ func (g *Mount) Ready() bool { return g.m != nil && g.mapped }
 func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.table.Epoch }
 
 // SetSession takes the node's session, 0 keeping the one it holds, and its lease's time left, 0
-// while none runs. It comes first
-// in a pass, before anything that could make the old client send. The mount serves no request
-// and sends no chunk write while the lease has lapsed, holding them until it runs again. It drops
-// none of the kernel's cache then: no timeout it gave reaches past the lease, and a drop would
-// make the kernel discard the answer to an attribute request it sent before (attr_version).
+// while none runs. It comes first in a pass, before anything that could make the old client send.
+// The mount serves no request, sends no chunk write or Txn and answers no READ with what its
+// chunks read while the lease has lapsed, holding them until it runs again: the session's fence
+// comes once the lease ran out, after which its owner may end a drain the mount did not answer
+// and free a file it has open, so a size commit could claim bytes a purge zeroed and a read find
+// them. It drops none of the kernel's cache then: no timeout it gave reaches past the lease, and
+// a drop would make the kernel discard the answer to an attribute request it sent before
+// (attr_version).
 func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, out *MountOutput) {
 	g.out = out
 	if session != 0 && session != g.session {
@@ -164,10 +168,17 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		return
 	}
 	g.until += left
+	if g.m != nil && len(g.m.parked) > 0 {
+		g.feed(ctx, func(o *Output) { g.m.Leased(ctx, o) })
+	}
 	for i := range g.writes {
 		g.chunk(ctx, &g.writes[i].c)
 	}
 	g.writes = g.writes[:0]
+	for _, s := range g.held {
+		g.txn(ctx, s)
+	}
+	g.held = g.held[:0]
 	for i := range g.waiting {
 		if err := g.Request(ctx, g.waiting[i].now, g.waiting[i].frame, out); err != nil {
 			panic(fmt.Sprintf("fsclient: a held request: %v", err))
@@ -209,8 +220,8 @@ func (g *Mount) Fenced() uint64 {
 }
 
 // take starts the machine on the first session and a chunk client for each new one: a fence
-// starts a new session, whose incarnation is 1. The old session's chunk writes held while its
-// lease lapsed fail with EIO first, so none is sent under the new one; its chunk I/O in flight
+// starts a new session, whose incarnation is 1. The old session's chunk writes and Txns held while
+// its lease lapsed fail with EIO first, so none is sent under the new one; its chunk I/O in flight
 // fails with EIO too, and the new client numbers its requests above the old one's, whose late
 // answers arrive on the same connections. The first numbers them from the start's inc, below the
 // bit reads set, as the meta client does: a restarted daemon's node keeps its address, so a
@@ -221,6 +232,11 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.failed(ctx, &g.writes[i].c)
 	}
 	g.writes = g.writes[:0]
+	for i := 0; i < len(g.held); i++ {
+		tok := g.held[i].Token
+		g.feed(ctx, func(o *Output) { g.m.TxnDone(ctx, tok, nil, meta.ErrFenced, o) })
+	}
+	g.held = g.held[:0]
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if g.m == nil {
 		cfg := g.cfg
@@ -492,6 +508,10 @@ func (g *Mount) chunked(ctx *core.Context, f func(o *chunkstore.ClientOutput)) {
 // router may answer it inline. A Txn the router refuses is a broken invariant: the mount routes
 // only by a map it checked, and a refusal handed back would be built and refused again forever.
 func (g *Mount) txn(ctx *core.Context, s TxnSend) {
+	if ctx.Now >= g.until && !g.plant.txnLapsed {
+		g.held = append(g.held, s)
+		return
+	}
 	g.routed(ctx, func(o *meta.RouterOutput) {
 		tok, err := g.mc.Txn(ctx, s.Txn, o)
 		if err != nil {

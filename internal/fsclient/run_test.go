@@ -2327,7 +2327,7 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{attrPastLease: true}, 2, invTimeout},
-		{plants{keepOnResume: true}, 6, invResumeTrust},
+		{plants{keepOnResume: true}, 1, invResumeTrust},
 		{plants{writeLapsed: true}, 1, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)

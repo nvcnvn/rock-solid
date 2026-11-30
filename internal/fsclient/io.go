@@ -188,11 +188,19 @@ func (m *Machine) wrote(o *op, out *Output) {
 	m.landed(o, n, out)
 }
 
-// read reads through to the chunks, clamped to the file's size as the node holds it.
+// read reads through to the chunks, clamped to the file's size as the node holds it. What chunks
+// answer once the session lease ran out is not served: an owner may have fenced the session and
+// freed the file, its purge zeroing the bytes, so the read waits to read again (Leased).
 func (m *Machine) read(o *op, out *Output) {
 	if o.step == writeChunk {
 		if o.errno != 0 {
 			m.fail(o, o.errno, out)
+			return
+		}
+		if m.left == 0 {
+			m.pool.Free(o.buf)
+			o.buf, o.step = core.NoBuf, 0
+			m.parked = append(m.parked, o)
 			return
 		}
 		fuseproto.PutDataReply(m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)], o.req.Unique)
@@ -214,6 +222,21 @@ func (m *Machine) read(o *op, out *Output) {
 	o.req.Size = n
 	o.step = writeChunk
 	m.chunks(o, ChunkCall{Read: true, Off: o.req.Offset, N: n}, out)
+}
+
+// Leased runs again the READs parked while the session lease had lapsed, now that it runs, failing
+// EIO those on a handle of a session the mount has left.
+func (m *Machine) Leased(ctx *core.Context, out *Output) {
+	m.pool = ctx.Pool
+	ps := m.parked
+	for _, o := range ps {
+		if m.fenced(&o.req) {
+			m.fail(o, EIO, out)
+			continue
+		}
+		m.run(o, out)
+	}
+	m.parked = ps[:0]
 }
 
 // hold gives o a pool buffer of n bytes, answering EIO when the pool has none: in place, a READ's

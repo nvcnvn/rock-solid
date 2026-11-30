@@ -571,6 +571,66 @@ func TestAFlushAcrossAFenceCommitsNothing(t *testing.T) {
 	}
 }
 
+// A last close whose flush failed takes the node's writes past the size with it: the owner drains
+// only the mounts that have the file open, so a commit under a later open could claim bytes a
+// truncate's purge zeroed meanwhile.
+func TestALastCloseEndsTheClaimOfAFailedFlush(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	h.held = false
+	for _, s := range h.sent {
+		h.m.TxnDone(&h.ctx, s.Token, nil, meta.ErrFenced, &h.out)
+	}
+	h.serve()
+	h.errno(u, EIO)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	fh2 := h.open(ino).Fh
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh2}))
+	if a := h.attr(ino); a.Size != 0 {
+		t.Fatalf("a commit after the last close claimed size %d", a.Size)
+	}
+}
+
+// A READ whose chunks answer after the session lease ran out is not answered with what they read,
+// since an owner may have fenced the session and freed the file meanwhile: it reads again once the
+// lease runs, and fails EIO on a handle of a session the mount has left.
+func TestAReadAnsweredPastTheLeaseReadsAgain(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	lapse := func() uint64 {
+		h.held = true
+		u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 6})
+		h.held, h.m.left = false, 0
+		for _, c := range h.chunks {
+			h.answerChunk(c)
+		}
+		h.chunks = nil
+		h.serve()
+		if slices.ContainsFunc(h.replies, func(b []byte) bool { return binary.LittleEndian.Uint64(b[8:]) == u }) {
+			t.Fatal("a read whose chunks answered past the lease was answered")
+		}
+		h.m.left = meta.SessionLease
+		return u
+	}
+	u := lapse()
+	copy(h.data[ino], "after!")
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	if got := h.ok(u); string(got) != "after!" {
+		t.Fatalf("the read again found %q", got)
+	}
+	u = lapse()
+	h.m.SetSession(8)
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	h.errno(u, EIO)
+}
+
 // A WRITE whose handle's session the mount leaves while it raises alloc_end fails EIO once the
 // raise is in, and sends none of its data under the new session.
 func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {

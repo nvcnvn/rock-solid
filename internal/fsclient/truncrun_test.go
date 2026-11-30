@@ -329,13 +329,35 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	}{
 		{plants{noCut: true}, 1},
 		{plants{extendOverPurge: true}, 1},
-		{plants{daemonPunch: true}, 1},
+		{plants{daemonPunch: true}, 2},
 		{plants{tailInMemory: true}, 2},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.inv.Only(invTruncCut)
 		if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
 			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+		}
+	}
+}
+
+// Seeds of the truncate run that once failed, with the plants that bring back the timing they
+// failed at. 1800: a daemon cut off from renewing answered no drain, was fenced once its lease ran
+// out and left the owner's registry, then a flush whose size commit failed its check sent the
+// next, committing its writes over the purged range. 5039, its Txns sent while lapsed: a flush
+// failed, the last close deregistered the daemon, and the fsync of its next open claimed the
+// writes no drain had cut. 4024, the same: a read sent before the lease ran out answered after
+// the owner, the session fenced, freed the unlinked file, finding the purge's zeros.
+func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
+	for _, c := range []struct {
+		p    plants
+		seed uint64
+	}{
+		{plants{}, 1800},
+		{plants{txnLapsed: true}, 5039},
+		{plants{txnLapsed: true}, 4024},
+	} {
+		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
+			t.Errorf("seed %d: %v", c.seed, err)
 		}
 	}
 }

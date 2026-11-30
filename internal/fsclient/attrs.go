@@ -85,7 +85,9 @@ func (m *Machine) fenced(r *fuseproto.Request) bool {
 }
 
 // release ends a handle; the last of a file's on the mount under its session deregisters the
-// mount's open at the file's owner before its reply, holding the inode so no open overtakes it.
+// mount's open at the file's owner before its reply, holding the inode so no open overtakes it,
+// and ends the claim on the size of writes no flush committed: the owner drains only mounts that
+// have the file open, so a later commit could claim bytes a truncate's purge zeroed meanwhile.
 // A handle of a session the mount has left deregisters nothing: the owner closes its open once
 // that session's fence is acknowledged.
 func (m *Machine) release(o *op, out *Output) {
@@ -119,6 +121,7 @@ func (m *Machine) release(o *op, out *Output) {
 		m.empty(o, out)
 		return
 	}
+	n.wrote, n.written = false, 0
 	m.get(o, 0, h.ino, meta.InodeAttr, nil, out)
 	m.reg(meta.RegRelease, h.session, out)
 	o.step = 1
