@@ -75,18 +75,20 @@ var scenarios = map[string]func(c *cluster){
 // quiet set up, from newCluster(1), routine events, each with the rules it must leave at 0; the
 // driver's tests hold that a peer's restart or stop counts no break of its link.
 var quiet = map[string]struct {
-	set   func(c *cluster)
-	rules []string
+	set     func(c *cluster)
+	rules   []string
+	healthy bool
 }{
-	"one fault breaking both loops' links to a peer": {func(c *cluster) { loopsSaw(c.node(1), Link{Node: 2, LostHour: 1}) }, []string{"lossy_link"}},
-	"a rolling upgrade, each node restarted once": {func(c *cluster) {
+	"one fault breaking both loops' links to a peer": {func(c *cluster) { loopsSaw(c.node(1), Link{Node: 2, LostHour: 1}) }, []string{"lossy_link"}, true},
+	"a rolling upgrade, each node restarted once, one on the new release": {func(c *cluster) {
 		for n := uint32(1); n <= 3; n++ {
 			loopsSaw(c.node(n), Link{Node: n%3 + 1, LostHour: 1}, Link{Node: (n+1)%3 + 1, LostHour: 1})
 		}
-	}, []string{"lossy_link"}},
-	"a stopped node": {func(c *cluster) { c.down(2, 0) }, []string{"lossy_link", "failing_needed"}},
-	"the detector marking a voter's disk down": {func(c *cluster) { c.down(3, 0); c.node(10).Leader.Disks[2].Stalled = true }, []string{"failing_needed"}},
-	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority"}},
+		c.node(1).Node.Release = 8
+	}, []string{"lossy_link"}, true},
+	"a stopped node": {func(c *cluster) { c.down(2, 0) }, []string{"lossy_link", "failing_needed"}, false},
+	"the detector marking a voter's disk down": {func(c *cluster) { c.down(3, 0); c.node(10).Leader.Disks[2].Stalled = true }, []string{"failing_needed"}, false},
+	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority"}, false},
 }
 
 // loopsSaw has two loops of node f each report links, as f's answer adds them up.
@@ -105,6 +107,9 @@ func TestRoutineEventsStayQuiet(t *testing.T) {
 			if st.Fires(id) || strings.Contains(st.Metrics(), fmt.Sprintf("rock_solid_rule{id=%q,raises=%q} 1", id, StateName(RuleByID(id).Raises))) {
 				t.Errorf("%s fires %s: %+v", name, id, st.Now)
 			}
+		}
+		if q.healthy && st.State != Healthy {
+			t.Errorf("%s leaves the cluster %s: %+v", name, StateName(st.State), st.Now)
 		}
 	}
 }

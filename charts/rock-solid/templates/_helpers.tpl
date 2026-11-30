@@ -1,3 +1,3 @@
 {{- define "rock-solid.monitoringLabels" -}}
-{{- toYaml (.Values.monitoring.labels | default (dict "release" .Release.Name)) }}
+{{- toYaml .Values.monitoring.labels }}
 {{- end }}

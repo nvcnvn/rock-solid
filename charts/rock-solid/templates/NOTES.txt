@@ -1,0 +1,6 @@
+{{- if and .Values.monitoring.enabled (not .Values.monitoring.labels) }}
+monitoring.labels is empty: set it to your Prometheus's selector, or it loads neither the ServiceMonitor nor the alerts. For kube-prometheus-stack: --set monitoring.labels.release=<its release name>.
+{{- end }}
+{{- if contains "<node>" .Values.exporter.nodes }}
+exporter.nodes is still the placeholder: set it to your nodes' admin addresses, or the exporter reads nothing.
+{{- end }}

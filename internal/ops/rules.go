@@ -47,7 +47,7 @@ var Rules = []Rule{
 	{"pool_not_ready", Degraded, "whether the leader has a fill of every disk of the pool", "#volume-size-and-capacity", "reach the disks' nodes"},
 	{"disk_unsized", Degraded, "the disks the pool's figures leave out", "#volume-size-and-capacity", "reach the disk's node"},
 	{"mount_cut_off", Degraded, "each mount's session in the session table", "#sessions-and-fencing", "restart the pod, so its application reopens its files"},
-	{"mixed_releases", Degraded, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
+	{"mixed_releases", Healthy, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
@@ -173,7 +173,7 @@ type Rebuild struct {
 }
 
 // ponytail: a PG's size is its pool's data on the source divided by the source's members of
-// the pool, until the chunk index counts bytes per PG (an open question in design.md).
+// the pool, until the chunk index counts bytes per PG (an open question in docs/design/operating.md).
 func (v *view) rebuilds(st *Status) []Rebuild {
 	var out []Rebuild
 	for _, p := range st.PGs {
@@ -276,7 +276,7 @@ func (v *view) ruleItems(st *Status) {
 	}
 	if len(rels) > 1 {
 		slices.Sort(rels)
-		st.Now = append(st.Now, item("mixed_releases", fmt.Sprintf("nodes run releases %v outside rock-solid upgrade", rels), ""))
+		st.Coming = append(st.Coming, item("mixed_releases", fmt.Sprintf("nodes run releases %v until an upgrade finishes", rels), ""))
 	}
 	for _, f := range v.read {
 		for _, l := range f.Links {

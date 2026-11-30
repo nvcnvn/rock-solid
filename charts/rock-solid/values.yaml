@@ -4,9 +4,9 @@ image:
   pullPolicy: IfNotPresent
 
 exporter:
-  # nodes are the admin addresses the exporter starts reading from, comma-separated; it finds
-  # the rest from their answers.
-  nodes: ""
+  # nodes are the admin addresses the exporter starts reading from, comma-separated, such as
+  # "10.0.0.1:9400,10.0.0.2:9400"; it finds the rest from their answers. Replace the placeholder.
+  nodes: "<node>:9400"
   adminPort: 9400
   port: 9410
   interval: 15s
@@ -17,8 +17,8 @@ exporter:
 monitoring:
   # enabled installs a ServiceMonitor and the PrometheusRule; it needs the Prometheus Operator's CRDs.
   enabled: true
-  # labels go on both, for the Prometheus that selects them: kube-prometheus-stack selects
-  # release: <its release name>. Empty gives release: <this release's name>.
+  # labels go on both and must match your Prometheus's selector, or nothing loads them:
+  # for kube-prometheus-stack, release: <the kube-prometheus-stack release's name>.
   labels: {}
   # absentFor is how long the exporter's series may be missing before the absence alert fires.
   absentFor: 5m
