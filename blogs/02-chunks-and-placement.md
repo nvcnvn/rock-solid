@@ -331,8 +331,9 @@ layout C, no chunk changes PG; roughly the new disk's share of the data moves, n
 
 Operators can steer this. Pinning a PG fixes its members and balance leaves it alone (refill still
 replaces a lost member, since a pin must not leave data on a dead disk). Draining a disk sets its
-target to 0, so balance moves its members off while they keep serving; removing the disk is refused,
-with the count of PGs still naming it, until the drain is done.
+target to 0, so balance moves its members off while they keep serving; a drain placement could not
+finish, as on three nodes under `rep3`, is refused up front, and removing the disk is refused, with
+the count of PGs still naming it, until the drain is done.
 
 ### How it works: why a table and not a function
 
