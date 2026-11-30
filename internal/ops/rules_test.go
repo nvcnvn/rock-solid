@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,6 +60,9 @@ var scenarios = map[string]func(c *cluster){
 	"mixed_releases":        func(c *cluster) { c.node(1).Node.Release = 8 },
 	"lossy_link":            func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
 	"no_control_plane_read": func(c *cluster) { c.unread = append(c.unread, 10) },
+	"electing":              func(c *cluster) { c.node(10).Replicas[0].Lease = false },
+	"safety_check_failed":   func(c *cluster) { c.violate = []Violation{{"OneWriter", "two writers of volume 3"}} },
+	"not_enough_read":       func(c *cluster) { c.unread = append(c.unread, 10, 2, 3) },
 	"node_unreached":        func(c *cluster) { c.unread = append(c.unread, 2) },
 	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
 	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
@@ -66,6 +70,43 @@ var scenarios = map[string]func(c *cluster){
 	"wear": func(c *cluster) {
 		c.node(1).Disks[0].Health = DiskHealth{WearPercent: 50, WrittenBytes: 2 << 40, WrittenDayBytes: 1 << 40}
 	},
+}
+
+// quiet set up, from newCluster(1), routine events, each with the rules it must leave at 0; the
+// driver's tests hold that a peer's restart or stop counts no break of its link.
+var quiet = map[string]struct {
+	set   func(c *cluster)
+	rules []string
+}{
+	"one fault breaking both loops' links to a peer": {func(c *cluster) { loopsSaw(c.node(1), Link{Node: 2, LostHour: 1}) }, []string{"lossy_link"}},
+	"a rolling upgrade, each node restarted once": {func(c *cluster) {
+		for n := uint32(1); n <= 3; n++ {
+			loopsSaw(c.node(n), Link{Node: n%3 + 1, LostHour: 1}, Link{Node: (n+1)%3 + 1, LostHour: 1})
+		}
+	}, []string{"lossy_link"}},
+	"a stopped node": {func(c *cluster) { c.down(2, 0) }, []string{"lossy_link", "failing_needed"}},
+	"the detector marking a voter's disk down": {func(c *cluster) { c.down(3, 0); c.node(10).Leader.Disks[2].Stalled = true }, []string{"failing_needed"}},
+	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority"}},
+}
+
+// loopsSaw has two loops of node f each report links, as f's answer adds them up.
+func loopsSaw(f *Facts, links ...Link) {
+	for range 2 {
+		f.Add(&Facts{Links: links})
+	}
+}
+
+func TestRoutineEventsStayQuiet(t *testing.T) {
+	for name, q := range quiet {
+		c := newCluster(1)
+		q.set(c)
+		st := c.status()
+		for _, id := range q.rules {
+			if st.Fires(id) || strings.Contains(st.Metrics(), fmt.Sprintf("rock_solid_rule{id=%q,raises=%q} 1", id, StateName(RuleByID(id).Raises))) {
+				t.Errorf("%s fires %s: %+v", name, id, st.Now)
+			}
+		}
+	}
 }
 
 var gauge = regexp.MustCompile(`^(rock_solid_state|rock_solid_rule\{id="([a-z_]+)",raises="([a-z ]+)"\}) ([01-5])$`)

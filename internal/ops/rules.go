@@ -33,6 +33,7 @@ var Rules = []Rule{
 	{"pg_peering", Degraded, "each PG's primary state", "#epoch-changes-and-failure-detection", "wait for peering to finish"},
 	{"pg_unknown", Degraded, "which PGs neither their primary nor the leader reports", "#health-states", "reach the PG's primary or a control-plane voter"},
 	{"group_short", Degraded, "each group's voters up and placed", "#metadata-layer-metastore", "bring a voter's node back"},
+	{"electing", Degraded, "the control-plane voters that answered, none a leader under its lease, for less than a failover", "#health-states", "wait for the election, then reach a voter if it lasts"},
 	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "end the maintenance once the node is back"},
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
@@ -46,6 +47,8 @@ var Rules = []Rule{
 	{"mount_cut_off", Degraded, "each mount's session in the session table", "#sessions-and-fencing", "restart the pod, so its application reopens its files"},
 	{"mixed_releases", Degraded, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour", "#roadmap-and-open-questions", "check the network between the two nodes"},
+	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
+	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
 	{"no_control_plane_read", Degraded, "whether a control-plane voter answered", "#the-collector", "reach a control-plane voter"},
 	{"node_unreached", Healthy, "which nodes this collector read, and their ports", "#the-collector", "check the node's admin port"},
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
@@ -231,7 +234,7 @@ func (v *view) ruleItems(st *Status) {
 		if d.Failing == "" {
 			continue
 		}
-		failing[d.Disk] = true
+		failing[d.Disk] = d.Mark == "up"
 		st.Now = append(st.Now, item("failing_disk", fmt.Sprintf("disk %d (%s) is failing: %s", d.Disk, NodeName(d.Node), d.Failing), explainDisk(d.Disk)))
 	}
 	for _, p := range st.PGs {

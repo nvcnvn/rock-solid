@@ -295,12 +295,6 @@ func Assess(in *Input) *Status {
 	for _, it := range st.Now {
 		st.State = max(st.State, it.State)
 	}
-	if len(in.Violations) > 0 {
-		st.State = max(st.State, SafetyFailed)
-	}
-	if v.notEnough() {
-		st.State = NotEnoughRead
-	}
 	st.Name = StateName(st.State)
 	st.Summary = v.summary(st)
 	if len(st.Now) > 0 {
@@ -833,10 +827,20 @@ func (v *view) items(st *Status) {
 			continue
 		case g.Health > Degraded:
 			id = "group_no_majority"
+		case g.Control && g.Leader == 0 && g.Up == 0:
+			id = "no_control_plane_read"
+		case g.Control && g.Leader == 0:
+			id = "electing"
 		case g.Halted > 0:
 			id = "halted_replica"
 		}
 		st.Now = append(st.Now, item(id, groupName(g)+": "+g.Text, "rock-solid explain group "+groupArg(g)))
+	}
+	if len(v.in.Violations) > 0 {
+		st.Now = append(st.Now, item("safety_check_failed", fmt.Sprintf("the auditor found %s, first %s", count(len(v.in.Violations), "violation"), v.in.Violations[0].Check), ""))
+	}
+	if v.notEnough() {
+		st.Now = append(st.Now, item("not_enough_read", "no control-plane voter answered and the nodes read hold fewer than half the newest table's disks", ""))
 	}
 	if v.ctl == nil && v.src.From != "none" {
 		st.Now = append(st.Now, item("no_control_plane_read", fmt.Sprintf("no control-plane voter answered: the cluster map is %s's table %d, without sessions or groups", NodeName(v.src.Node), v.src.Epoch), ""))
