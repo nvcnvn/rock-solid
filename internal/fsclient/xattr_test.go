@@ -140,3 +140,77 @@ func TestAPiecedXattrReadAcrossAnotherNodesSetIsNotTorn(t *testing.T) {
 		t.Fatalf("read %q… (%d bytes) across a set", got[:min(len(got), 4)], len(got))
 	}
 }
+
+// A GETXATTR whose pieces are read after another node shrank the value reads it again from its
+// head, and answers the new value.
+func TestAPiecedXattrReadAcrossAnotherNodesShrinkingSetReadsAgain(t *testing.T) {
+	h := newMount(t, Config{Strict: true})
+	ino, _ := h.create(meta.RootInode, "f")
+	old, set := bytes.Repeat([]byte("o"), 5000), bytes.Repeat([]byte("n"), 1500)
+	h.ok(h.setxattr(ino, "user.v", old, 0))
+	h.held = true
+	u := h.getxattr(ino, "user.v", 6000)
+	for i := 0; i < 10 && len(h.reads) > 0; i++ {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			var k meta.Key
+			if set != nil && meta.DecodeKey(rd.Start, &k) == nil && k.Tag&meta.PieceBit != 0 {
+				a := h.attr(ino)
+				f := meta.FS{Volume: vol}
+				if err := f.SetXattr(ino, &a, 0, []byte("user.v"), set, meta.Pieces(len(old)), meta.XattrIf{}); err != nil {
+					t.Fatal(err)
+				}
+				h.apply(&f.Txn)
+				set = nil
+			}
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if b := h.ok(u); len(b) != 1500 {
+		t.Errorf("got %d bytes, want the 1500 of the new value", len(b))
+	}
+}
+
+// An OPEN's attribute fetch read before the mount's own SETXATTR commits does not refill the
+// xattr cache with the value before it.
+func TestAnAttributeFetchReadBeforeTheMountsOwnSetxattrDoesNotRefillItsCache(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ok(h.setxattr(ino, "user.DOSATTRIB", []byte("0x20"), 0))
+	h.entry(h.lookup(meta.RootInode, "f"))
+	h.held = true
+	op := h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})
+	openReads := h.reads
+	h.reads = nil
+	var stale [][]meta.KV
+	for _, rd := range openReads {
+		stale = append(stale, h.scanNow(rd))
+	}
+	set := h.setxattr(ino, "user.DOSATTRIB", []byte("0x21"), 0)
+	for len(h.reads)+len(h.sent) > 0 {
+		if len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+			h.serve()
+			continue
+		}
+		s := h.sent[0]
+		h.sent = h.sent[1:]
+		h.answerTxn(s)
+		h.serve()
+	}
+	h.ok(set)
+	for i, rd := range openReads {
+		h.m.ReadDone(&h.ctx, rd.Token, stale[i], &h.out)
+	}
+	h.serve()
+	h.drainHeld()
+	h.held = false
+	h.ok(op)
+	if got := h.ok(h.getxattr(ino, "user.DOSATTRIB", 10)); string(got) != "0x21" {
+		t.Errorf("getxattr after the mount's own set answered %q", got)
+	}
+}
