@@ -1,5 +1,6 @@
 models/epoch/epoch.tla
 models/epoch/trace_epoch.*
+models/epoch/trace_lease.*
 models/voters/voters.tla
 models/voters/trace_voters.*
 internal/chunkstore/**
@@ -7,6 +8,7 @@ internal/lease/**
 internal/raftshard/**
 internal/trace/**
 tools/tracedata/**
+tools/leasedata/**
 tools/votersdata/**
 scripts/conform.sh
 .github/workflows/conform.yml

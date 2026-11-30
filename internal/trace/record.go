@@ -197,6 +197,22 @@ const (
 	OutClock
 	// OutGap, a recorder finding records of the loop overwritten before it read them: lost.
 	OutGap
+	// OutLeaseRates, a lease conformance run's clock rates for the node: raw slew; raw is CLOCK_MONOTONIC_RAW's rate in
+	// per mille of real time and slew CLOCK_BOOTTIME's in per mille of the raw rate, plus 1000.
+	OutLeaseRates
+	// OutLeaseGrant, a holder taking a grant from grantor: grantor support bound margin held; bound and margin in parts per
+	// million, held bit 0 for a window open after it and bit 1 for a lease.
+	OutLeaseGrant
+	// OutLeaseBeat, a grantor's heartbeat to holder, sent and taken at once (how 0), sent to a stopped holder (1), or
+	// taken by the holder (2) from grantor: peer how held; peer is the holder for 0 and 1, the grantor for 2, and held
+	// is the holder's as OutLeaseGrant gives it after the heartbeat.
+	OutLeaseBeat
+	// OutLeaseFault, a lease conformance run's fault on the node: fault cut; fault 1 is a suspend, 2 a wake with
+	// CLOCK_BOOTTIME cut ticks short of the sleep, 3 a wake gaining nothing and delivering no Resumed, 4 a VM pause
+	// and 5 its end.
+	OutLeaseFault
+	// OutLeaseHeld, the node's lease from grantor and grantor's grant to it, when either changed: grantor valid live.
+	OutLeaseHeld
 	numNames
 )
 
@@ -337,6 +353,11 @@ var schemas = [numNames]schema{
 	OutPastRefused:    {"PastRefused", KindOutput, []field{fChunk, fVer}},
 	OutClock:          {"Clock", KindOutput, []field{{"boot", typeNum}, {"raw", typeNum}, {"wall", typeNum}, {"run", typeNum}, {"stalled", typeNum}}},
 	OutGap:            {"Gap", KindOutput, []field{{"lost", typeNum}}},
+	OutLeaseRates:     {"LeaseRates", KindOutput, []field{{"raw", typeNum}, {"slew", typeNum}}},
+	OutLeaseGrant:     {"LeaseGrant", KindOutput, []field{{"grantor", typeNum}, {"support", typeNum}, {"bound", typeNum}, {"margin", typeNum}, {"held", typeNum}}},
+	OutLeaseBeat:      {"LeaseBeat", KindOutput, []field{{"peer", typeNum}, {"how", typeNum}, {"held", typeNum}}},
+	OutLeaseFault:     {"LeaseFault", KindOutput, []field{{"fault", typeNum}, {"cut", typeNum}}},
+	OutLeaseHeld:      {"LeaseHeld", KindOutput, []field{{"grantor", typeNum}, {"valid", typeBool}, {"live", typeBool}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and

@@ -85,6 +85,11 @@ var everyName = []string{
 	"1000263 2 output pass=89 PastRefused chunk=9 version=4294967298",
 	"1000264 65535 output pass=0 Clock boot=1000264 raw=1000200 wall=1764410000000000 run=7 stalled=0",
 	"1000265 2 output pass=90 Gap lost=12",
+	"0 1.0 output pass=0 LeaseRates raw=960 slew=1226",
+	"10000 1.0 output pass=0 LeaseGrant grantor=2 support=1 bound=1040000 margin=45000 held=3",
+	"20000 2.0 output pass=0 LeaseBeat peer=1 how=1 held=0",
+	"1000000 1.0 output pass=0 LeaseFault fault=2 cut=999990",
+	"1000000 1.0 output pass=0 LeaseHeld grantor=2 valid=1 live=1",
 }
 
 const scenarioExample = `1000250 2 syscall pass=81 epoll_wait ready=3

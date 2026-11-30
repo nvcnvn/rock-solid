@@ -46,8 +46,10 @@ mkdir -p "$tmp/traces"
 tmp=$(cd "$tmp" && pwd)
 rm -f "$tmp/late"
 
-# model prints the model trace $1 is checked against.
+# model prints the model trace $1 is checked against, and spec the name of its trace spec: a lease trace's is
+# trace_lease, of the epoch model.
 model() { case $(basename "$1") in voters-*) echo voters ;; *) echo epoch ;; esac; }
+spec() { case $(basename "$1") in lease-*) echo lease ;; *) model "$1" ;; esac; }
 
 # steps prints a data module's trace lines.
 steps() { sed -n '/^Trace == <</,$p' "$1" | sed '1d;$d' | sed '$d'; }
@@ -57,8 +59,7 @@ data() {
 	name=$(basename "$1" .trace)
 	dir=$tmp/check/$name
 	mkdir -p "$dir"
-	tool=tracedata
-	[ "$(model "$1")" = epoch ] || tool=votersdata
+	case $(spec "$1") in voters) tool=votersdata ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
 	if ! "$tmp/$tool" "$1" >"$dir/data.new"; then
 		rm -f "$dir/data.new" "$dir/verdict"
 		return 1
@@ -70,7 +71,8 @@ check() {
 	name=$(basename "$1" .trace)
 	dir=$tmp/check/$name
 	m=$(model "$1")
-	set -- "models/$m/$m.tla" "models/$m/trace_$m.tla" "models/$m/trace_$m.cfg"
+	t=$(spec "$1")
+	set -- "models/$m/$m.tla" "models/$m/trace_$t.tla" "models/$m/trace_$t.cfg"
 	key=$(cat "$@" "$dir/data.new" | cksum)
 	if [ -f "$dir/verdict" ] && [ "$(cat "$dir/key" 2>/dev/null)" = "$key" ]; then
 		grep -q '^ok' "$dir/verdict"
@@ -92,7 +94,7 @@ check() {
 	# TLC unpacks its standard modules into java.io.tmpdir and deletes them on exit, so a shared one fails a parse beside it.
 	mkdir -p "$dir/tmp"
 	rc=0
-	(cd "$dir" && perl -e 'alarm shift; exec @ARGV' "$limit" java -Xmx"${HEAP:-2g}" -Djava.io.tmpdir="$dir/tmp" -XX:+UseSerialGC -cp "$jar" tlc2.TLC -workers 1 -config "trace_$m.cfg" "trace_$m.tla") >"$dir/out" 2>&1 || rc=$?
+	(cd "$dir" && perl -e 'alarm shift; exec @ARGV' "$limit" java -Xmx"${HEAP:-2g}" -Djava.io.tmpdir="$dir/tmp" -XX:+UseSerialGC -cp "$jar" tlc2.TLC -workers 1 -config "trace_$t.cfg" "trace_$t.tla") >"$dir/out" 2>&1 || rc=$?
 	# 142 is the alarm's SIGALRM: TLC ran out of the limit, which the deadline cut short.
 	[ "$rc" != 142 ] || [ "$limit" -ge "${TLC_SECONDS:-400}" ] || : >"$tmp/late"
 	rm -rf "$dir/states" "$dir/tmp"
@@ -105,6 +107,13 @@ check() {
 		at=$(($(sed -n 's/^\/\\ line = \([0-9]*\)$/\1/p' "$dir/out" | tail -1) - 1))
 		{
 			echo "invariant $broken broken by line $at of $total, ${secs}s"
+			steps "$dir/trace_data.tla" | sed -n "${at}p"
+		} >"$dir/verdict"
+	elif grep -q '^Error: Deadlock reached' "$dir/out"; then
+		# A trace spec checking for deadlock takes one behavior, so its state with no step is at the line none could take.
+		at=$(sed -n 's/^\/\\ line = \([0-9]*\)$/\1/p' "$dir/out" | tail -1)
+		{
+			echo "no step for line $at of $total, ${secs}s"
 			steps "$dir/trace_data.tla" | sed -n "${at}p"
 		} >"$dir/verdict"
 	elif [ -n "$depth" ]; then
@@ -124,7 +133,7 @@ check() {
 	grep -q '^ok' "$dir/verdict"
 }
 
-# cover leaves in $dir/cover a row for each spec change a passing trace's lines name: action, line kind, lines that took it, lines that stuttered. The behavior TLC prints for a pass is the one it found: a line stutters when no variable of the spec moves from the state before it.
+# cover leaves in $dir/cover a row for each spec change a passing trace's lines name: action, line kind, lines that took it, lines that stuttered. The behavior TLC prints for a pass is the one it found: a step takes the line the state before it is at, and stutters when no variable of the spec moves; a lease trace's tick line takes one Tick per deadline it passes.
 cover() {
 	dir=$tmp/check/$(basename "$1" .trace)
 	m=$(model "$1")
@@ -135,12 +144,12 @@ cover() {
 	} | awk -v model="$m" '
 		function step() {
 			if (n > 0) {
-				k = kind[n]
+				k = kind[pln == "" ? n : pln]
 				if (k == "plan") k = k "." plan[++p]
 				if (cur == prev) stutter[k]++; else took[k]++
 				seen[k] = 1
 			}
-			prev = cur; cur = ""; n++
+			prev = cur; cur = ""; pln = ln; n++
 		}
 		BEGIN {
 			split("fold Fold renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail " \
@@ -148,7 +157,8 @@ cover() {
 				"reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk " \
 				"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill " \
 				"plan.minlive SetMinLive plan.edit Edit lost Lost committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer " \
-				"stale Stale trim Trim reanswered check staled check resends check", m)
+				"stale Stale trim Trim reanswered check staled check resends check " \
+				"grant RoundTrip beat Beat sendhb SendHb recvhb RecvHb suspend Suspend wake Wake hide Wake pause Freeze thaw Thaw tick Tick held check", m)
 			if (model == "voters")
 				split("elect Elect transfer Transfer addlearner AddLearner swap Swap leave Leave replicate Replicate commit Commit " \
 					"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die " \
@@ -160,6 +170,7 @@ cover() {
 		/^State [0-9]+:/ { if (on) step(); on = 1; next }
 		/^[0-9]+ states generated/ { if (on) step(); on = 0; next }
 		!on { next }
+		/^\/\\ line = / { ln = $4 }
 		/^\/\\ (line|healed) / { skip = 1; next }
 		/^\/\\ / { skip = 0 }
 		!skip { cur = cur $0 "\n" }
@@ -192,9 +203,12 @@ coverage() {
 			# MemberFail, taken only on a refusal by a store not serving, and Stale, which no traced run reaches;
 			# AskNext, whose lines find the ask already made; GoneRefusesRecovery, whose refusals land after the
 			# interval ended; Refuse, which has no record; SetMinLive, Die, Isolate, Split and GiveUp, which no
-			# traced run does; the lease half (OpenGrant to EndWait), whose time moves by Tick only when no
-			# protocol step is enabled; Fortify to StepDown, as MaxTerm is 0; and the clock and network faults,
-			# as Clocks is off.
+			# traced run does; Fortify to StepDown, as MaxTerm is 0. The lease traces fault only the holder, on
+			# pairs whose messages arrive as sent: OpenGrant and OpenLapse need Clocks off, which the epoch traces
+			# have but record no lease of; Ask, Grant, GrantRefused and RecvGrant a stopped grantor or a slow pair;
+			# EndWait, Restart and Reboot a restart; RateStep, a rate step, whose window the code bounds from other
+			# grants than the spec's; NetFault, a partition, after which the code asks a heartbeat after its last
+			# lost ask where the spec asks at once.
 			never = ""
 			n = split("Fold Renew Adopt Peer Activate CounterOut AskNext RestartAsk ReportRecovered Persist Recover Send Order Refuse Deliver PastRefuses OwnLogged Answer " \
 				"Fortify BootUp MarkDisk Replace Rotate Add Remove Drop Stay Refill Lost GiveUp SetMinLive Split Edit Die Isolate MemberFail GoneRefuses GoneRefusesRecovery OwnFail " \
@@ -264,7 +278,7 @@ each() {
 	shift
 	[ $# -gt 0 ] || return 0
 	export -f steps data check cover plain planted
-	export -f model baseline
+	export -f model spec baseline
 	export tmp jar end rplants
 	printf '%s\0' "$@" | xargs -0 -n 1 -P "${JOBS:-1}" "$BASH" -c 'set -euo pipefail; "$@"' each "$fn"
 }
@@ -393,6 +407,36 @@ if [ "${1:-}" = plants ]; then
 		fi
 	done
 	coverage "$tmp"/traces/voters-*.trace
+	# The lease plants: each seed's trace under each plant of internal/lease's leaseConformPlants beside its unplanted
+	# baseline. The lease trace compares each lease and grant the code holds with the spec's, so a plant that changes
+	# one is rejected; lcaught lists those that fire on some of seeds 0 to 9.
+	rm -f "$tmp"/traces/*
+	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/lease -run '^(TestConformLease|TestLeasePlantsKeepTraces)$' \
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	go build -o "$tmp/leasedata" ./tools/leasedata
+	each plain "$tmp"/traces/lease-*.trace
+	lcaught="slowerClock fasterClock beforeBound widenLate marginExact noStepCheck stepOnGrantsOnly halfStep checkBeforeBound"
+	for f in "$tmp"/traces/lease-[0-9]*.trace; do
+		cat "$tmp/check/$(basename "$f" .trace)/line"
+		grep -q '^ok' "$tmp/check/$(basename "$f" .trace)/line" || failed=1
+	done
+	for plant in $lcaught noResumedEnd; do
+		fired=0 rejected=0
+		for f in "$tmp"/traces/lease-plant-"$plant"-*.trace; do
+			base=$tmp/traces/lease-${f##*-}
+			cmp -s "$base" "$f" && continue
+			fired=$((fired + 1))
+			grep -q '^ok' "$tmp/check/$(basename "$f" .trace)/line" || rejected=$((rejected + 1))
+		done
+		case " $lcaught " in *" $plant "*) want=caught ;; *) want="not caught" ;; esac
+		if [ "$want" = caught ] && [ $fired -gt 0 ] && [ $rejected -eq 0 ]; then
+			echo "FAIL lease $plant: fired on $fired seeds and rejected on none, a plant expected rejected"
+			failed=1
+		else
+			echo "lease $plant: $want, rejected on $rejected of the $fired seeds it fired on"
+		fi
+	done
+	coverage "$tmp"/traces/lease-[0-9]*.trace
 	! late || failed=1
 	exit $failed
 fi
@@ -403,10 +447,12 @@ if [ $# -eq 0 ]; then
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/raftshard \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-50}"
+	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	set -- "$tmp"/traces/*.trace
 fi
 go build -o "$tmp/tracedata" ./tools/tracedata
 go build -o "$tmp/votersdata" ./tools/votersdata
+go build -o "$tmp/leasedata" ./tools/leasedata
 
 each plain "$@"
 failed=0
