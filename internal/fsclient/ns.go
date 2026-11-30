@@ -57,7 +57,7 @@ func (m *Machine) create(o *op, out *Output) {
 		o.step = createFetch
 	case createFetch:
 		if !o.got[0].ok {
-			m.recreate(o, out)
+			m.rerun(o, EEXIST, out)
 			return
 		}
 		if !m.child(o, out) {
@@ -82,7 +82,7 @@ func (m *Machine) create(o *op, out *Output) {
 		if !ok || m.unregistered(n) {
 			m.unhold(o, o.child, out)
 			o.child = 0
-			m.recreate(o, out)
+			m.rerun(o, EEXIST, out)
 			return
 		}
 		if !o.asked {
@@ -206,16 +206,17 @@ func mayOpen(a *meta.Attr, r *fuseproto.Request, c *Creds) bool {
 	return bits&want == want
 }
 
-// recreate sends a CREATE whose name was taken, and freed before it read the file, from step 0
-// again under a replay ID of its own, its unique with bit 0 set, which the kernel never sets in a
-// request's: the first ID's record replays the failed check. A second loss answers EEXIST.
-func (m *Machine) recreate(o *op, out *Output) {
+// rerun sends o, whose first send failed, from step 0 again under a replay ID of its own, its
+// unique with bit 0 set, which the kernel never sets in a request's: the first ID's record would
+// answer the failed check again. A resent request's failure decided before the store answers
+// asks that ID's record. A second loss answers errno.
+func (m *Machine) rerun(o *op, errno fuseproto.Errno, out *Output) {
 	if o.mreq.ID&1 != 0 {
-		m.fail(o, EEXIST, out)
+		m.fail(o, errno, out)
 		return
 	}
 	o.mreq.ID |= 1
-	o.step = 0
+	o.step, o.settled = 0, false
 	m.run(o, out)
 }
 

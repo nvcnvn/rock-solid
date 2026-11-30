@@ -665,8 +665,20 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		return
 	}
 	o.settled, o.replayed = true, r.Replayed
-	if f := r.FailedCheck; f >= 0 && o.local != 0 {
+	// A resent request's replayed failure indexes the Txn of a first send that may have been
+	// another process's, which this one, rebuilt from what it read, need not match. That send
+	// applied nothing, so the request runs again, under an ID whose record decides.
+	f := r.FailedCheck
+	foreign := f >= 0 && r.Replayed && o.req.Unique&fuseproto.UniqueResend != 0
+	if foreign && o.mreq.ID&1 == 0 {
+		o.again, o.local = true, 0
+		m.rerun(o, EIO, out)
+		return
+	} else if f >= 0 && o.local != 0 {
 		m.fail(o, o.local, out)
+		return
+	} else if foreign {
+		m.fail(o, EIO, out)
 		return
 	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]
