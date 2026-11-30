@@ -8,7 +8,8 @@ import (
 )
 
 // renameClimb is the step of a rename that reads the ancestors of its new parent; maxDepth the
-// most it reads before it takes its cached parents for stale and reads every one again.
+// most it reads before it takes its cached parents for stale and reads every one again, or, on
+// that fresh climb, fails.
 const (
 	renameClimb = 30
 	maxDepth    = 4096
@@ -127,12 +128,16 @@ func (m *Machine) ancestors(o *op, out *Output) bool {
 	}
 	for o.climb != meta.RootInode && (o.mode == meta.ModeDir || len(o.anc) == 0) {
 		if o.climb == o.child || len(o.anc) == maxDepth {
-			if o.climb == o.child && o.again {
+			switch {
+			case !o.again:
+				o.step, o.again = 0, true
+				m.run(o, out)
+			case o.climb == o.child:
 				m.fail(o, EINVAL, out)
-				return false
+			default:
+				// maxDepth directories name a path past PATH_MAX, which Linux answers ENAMETOOLONG.
+				m.fail(o, ENAMETOOLONG, out)
 			}
-			o.step, o.again = 0, true
-			m.run(o, out)
 			return false
 		}
 		var p uint64
