@@ -344,6 +344,13 @@ func TestARestartedMemberAnswersPeeringWithAWriteBehindItsGatedOnes(t *testing.T
 		if got := c.reps[m].Store().Unsettled(nil); len(got) != 0 {
 			t.Fatalf("seed %d: the restarted member keeps %v gated", seed, got)
 		}
+		o := c.node(r.members()[0].Disk)
+		want, _ := c.reps[o].Store().Index().Chunk(testPool, ch)
+		got, _ := c.reps[m].Store().Index().Chunk(testPool, ch)
+		peer, _, err := c.reps[m].Store().PeerState(0, 1, nil)
+		if want.Whole != want.Version || got.Whole != want.Whole || got.Version != want.Version || err != nil || len(peer) != 1 || peer[0].Whole != want.Whole || peer[0].Logged != want.Version {
+			t.Fatalf("seed %d: the restarted member maps %+v and reports %+v (%v); the other maps %+v", seed, got, peer, err, want)
+		}
 	}
 }
 
