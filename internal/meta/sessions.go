@@ -200,9 +200,6 @@ func stretch(dl, dc core.Tick) core.Tick {
 // PlantEvictAtOnce plants neg-evict-at-once, for the runs of other packages that read a leader's facts.
 func (c *Control) PlantEvictAtOnce() { c.plant.evictAtOnce = true }
 
-// PlantAckReachableOnly plants neg-ack-reachable-only, for the runs of other packages that read a leader's facts.
-func (c *Control) PlantAckReachableOnly() { c.plant.ackReachableOnly = true }
-
 // Evict stops renewing session id, which is fenced once its lease runs out on the leader's clocks.
 func (c *Control) Evict(id uint64) error {
 	if !c.live(id) {

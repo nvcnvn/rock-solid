@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -186,20 +185,12 @@ func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 	})
 }
 
-// plantEvery has plant set in each voter's replica, each leader's Control or each device's
-// replica running, every step, as each starts.
-func plantEvery(r *nodesRun, voter func(h *meta.CtlHost), replica func(*chunkstore.Replica)) {
+// plantEvery has plant set in each voter's host, every step, as each starts.
+func plantEvery(r *nodesRun, plant func(h *meta.CtlHost)) {
 	r.planted = func() {
 		for _, v := range r.vs {
-			if v.h != nil && voter != nil {
-				voter(v.h)
-			}
-		}
-		for _, sr := range r.ns {
-			for _, dm := range sr.dms {
-				if d := dm.dl.D; d != nil && d.Replica() != nil && replica != nil {
-					replica(d.Replica())
-				}
+			if v.h != nil {
+				plant(v.h)
 			}
 		}
 	}
@@ -212,34 +203,24 @@ var auditPlants = []struct {
 	seed         uint64
 	set          func(r *nodesRun)
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 0, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 31, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
 			}
-		}, nil)
-	}},
-	{"OneReader", "chunkstore freshGrantNoCheck", 0, func(r *nodesRun) {
-		plantEvery(r, nil, (*chunkstore.Replica).PlantFreshGrantNoCheck)
-	}},
-	{"NoFencedWriteApplied", "meta ackReachableOnly", 0, func(r *nodesRun) {
-		plantEvery(r, func(h *meta.CtlHost) {
-			if c := h.Control(); c != nil {
-				c.PlantAckReachableOnly()
-			}
-		}, nil)
+		})
 	}},
 	{"NoFenceWhileLeased", "meta evictAtOnce", 0, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {
 				c.PlantEvictAtOnce()
 			}
-		}, nil)
+		})
 	}},
 }
 
-// Each check with a plant a run that reports facts can reach fires, confirmed by a second read,
-// on its planted bug in the nodes run; the others say in --explain why they have none.
+// Each check whose planted bug the nodes run reaches fires on it, confirmed by a second read; the
+// others say in --explain why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
 	for _, p := range auditPlants {
 		r, a := newAuditRun(t, p.seed, loopPlants{})

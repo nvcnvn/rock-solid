@@ -103,9 +103,6 @@ func (r *Replica) Run() uint64 { return r.grantor.Run() }
 // Disk is the disk the replica runs as.
 func (r *Replica) Disk() uint32 { return r.cfg.Disk }
 
-// PlantFreshGrantNoCheck plants neg-fresh-grant-no-table-check, for the runs of other packages that read a node's facts.
-func (r *Replica) PlantFreshGrantNoCheck() { r.plant.freshGrantNoCheck = true }
-
 // leadStates appends what the replica reports of each PG it leads.
 func (r *Replica) leadStates(dst []LeadState) []LeadState {
 	for i := range r.leads {

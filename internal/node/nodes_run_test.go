@@ -86,7 +86,7 @@ type nodesRun struct {
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr error
 	epoch, sessions                                                    uint64
 	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for
-	// none; planted plants a bug in each host and replica running, every step; with evicts the
+	// none; planted plants a bug in each voter's host running, every step; with evicts the
 	// leader evicts node 4's session at evictAt, drawn from erng once a round.
 	boots   []uint64
 	audit   *auditReads

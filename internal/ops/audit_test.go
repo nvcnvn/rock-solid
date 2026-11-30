@@ -75,7 +75,7 @@ func TestAuditorPassesAHealthyCluster(t *testing.T) {
 }
 
 // Each check fires on facts built to break its property; TestAuditorCatchesPlants in internal/node
-// has each fire on its planted bug in a run.
+// has those whose planted bug the nodes run reaches fire on it.
 func TestAuditChecksFireOnTheirViolations(t *testing.T) {
 	for _, p := range []struct {
 		check, plant string

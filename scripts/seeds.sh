@@ -87,7 +87,6 @@ internal/fsclient TestTheTruncateRunKeepsItsInvariants 150
 internal/node TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts 300
 internal/fsclient TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther 150
 internal/node TestAuditorQuietOnPassingSeeds 300
-internal/node TestZZPlantSearch 500
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
