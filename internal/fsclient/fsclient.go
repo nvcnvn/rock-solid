@@ -183,6 +183,8 @@ type Machine struct {
 	seq     uint64
 	blocked []*op
 	plant   plants
+	// resending is set from a request the kernel resent after a restart until one it did not.
+	resending bool
 	// pool is the loop's, which READ replies and WRITEs waiting for a raise take their data from.
 	pool core.BufPool
 	// left is the session lease's time left at the call in hand, and parked the READs whose
@@ -471,6 +473,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		return
 	}
 	m.seq++
+	m.resending = r.Unique&fuseproto.UniqueResend != 0
 	o := m.newOp()
 	o.req, o.now, o.seq = *r, now, m.seq
 	o.names = append(append(o.names[:0], r.Name...), r.NewName...)
@@ -521,8 +524,13 @@ func (m *Machine) drop(ino uint64, n *node) {
 	}
 }
 
-// oldest is the lowest request ID in hand.
+// oldest is the lowest request ID in hand, or 0, which drops no record, while resending: the
+// kernel requeues the dead daemon's requests ahead of every new one, but by hash bucket, not by
+// ID (fs/fuse/dev.c fuse_resend), so a lower one may be unread yet.
 func (m *Machine) oldest() uint64 {
+	if m.resending {
+		return 0
+	}
 	low := uint64(1<<64 - 1)
 	for _, o := range m.ops {
 		if o.req.Opcode < opReserveSlots {
