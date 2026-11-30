@@ -58,7 +58,7 @@ var (
 const (
 	invAuthority = "every running replica reports to its node's voter"
 	invCurrent   = "every running replica holds the committed epoch and session version within three heartbeats"
-	invUp        = "a running replica's disk up when the run settles stays up"
+	invUp        = "a running replica's disk is up"
 	invSettled   = "every node settles on the leader after a heal"
 	invVoters    = "no voter fails"
 	invLoops     = "no device loop loses an event or blocks with work pending"
@@ -79,9 +79,8 @@ type nodesRun struct {
 	plants loopPlants
 	vs     [3]*voterRep
 	ns     []*storeRep
-	// cuts are the links cut, and upAtSettle the logs of the disks up when the last heal settled.
-	cuts       []cut
-	upAtSettle []uint64
+	// cuts are the links cut.
+	cuts []cut
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr error
@@ -437,12 +436,6 @@ func (r *nodesRun) settle() error {
 	r.t.Logf("settling from %d, settled at %d", from, r.s.Time())
 	c := r.vs[r.leader()].h.Control()
 	r.epoch, r.sessions = c.Table().Epoch, c.SessionTable().Version
-	r.upAtSettle = r.upAtSettle[:0]
-	for _, e := range c.Disks() {
-		if e.Up {
-			r.upAtSettle = append(r.upAtSettle, e.Log)
-		}
-	}
 	r.until(3*Interval, func() bool { return false })
 	r.checkReplicas()
 	r.until(chunkstore.NodeDownAfter+2*Interval, func() bool { return false })
@@ -507,8 +500,8 @@ func (r *nodesRun) checkReplicas() {
 				r.currentErr = fmt.Errorf("at %d device %#x holds epoch %d and session version %d, below the %d and %d committed", now, dl.Cfg.Device, e, v, r.epoch, r.sessions)
 			}
 			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
-			if slices.Contains(r.upAtSettle, d.log) && (i < 0 || !disks[i].Up) && r.upErr == nil {
-				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, up when the run settled, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
+			if (i < 0 || !disks[i].Up) && r.upErr == nil {
+				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, whose replica runs, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
 			}
 		}
 	}
