@@ -808,12 +808,19 @@ func (d *Device) Authority(ctx *core.Context, at core.NodeID, out *DeviceOutput)
 	}
 }
 
-// take gathers the replica's output and the versions it holds, and sends the authority the
+// take gathers the replica's output and the versions it holds, keeping its answers to the
+// purger clients on the device's own loop for loopback, and sends the authority the
 // replica's asks for new intervals, and its activations and recovered intervals in a report; one
 // lost, or made before the device has an authority, is made again every RetryAfter until a table
 // answers it.
 func (d *Device) take(ctx *core.Context, out *DeviceOutput) {
-	out.Actions = append(out.Actions, d.rout.Actions...)
+	for _, a := range d.rout.Actions {
+		if a.Kind == core.ActNetSend && a.Peer == d.ph.self {
+			d.ph.local = append(d.ph.local, core.Event{Kind: core.EvNetRecv, Peer: d.ph.self, Msg: a.Msg})
+			continue
+		}
+		out.Actions = append(out.Actions, a)
+	}
 	out.Trace = append(out.Trace, d.rout.Trace...)
 	d.mail(d.rout.Mail)
 	if d.hasAuth && len(d.rout.Asks) != 0 {
