@@ -289,7 +289,7 @@ func (v *view) ruleItems(st *Status) {
 		cond(p.NearFull, "near_full", "is near full: writes that add data stop 10 points above")
 		cond(len(p.Stuck) > 0, "stuck", fmt.Sprintf("is stuck: PGs %v copied nothing for %s", p.Stuck, time.Duration(chunkstore.StuckAfter)*time.Microsecond))
 		cond(p.CannotReprotect, "cannot_reprotect", "cannot reprotect: what it holds does not fit after losing its largest node")
-		cond(p.Unbalanced, "unbalanced", "is unbalanced: it holds less than its failure-domain rule allows")
+		cond(p.Unbalanced, "unbalanced", "is unbalanced: a disk fills before the pool holds 90% of its usable capacity")
 		cond(p.Stranded, "stranded", "strands capacity its failure-domain rule cannot use")
 	}
 	for _, d := range st.Disks {
