@@ -1,0 +1,781 @@
+package fsclient
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
+)
+
+// daemon is one start of daemon k, on node clientAt[k]: the Mount serving the sim.Mount, whose
+// processes start once setup's requests, sent through the same Mount after the Txn that creates
+// the root, have unlinked and created the files again.
+type daemon struct {
+	r      *fsRun
+	n      *sim.Node
+	k      int
+	loop   core.NodeID
+	g      *Mount
+	out    MountOutput
+	mount  *sim.Mount
+	frames [][]byte
+	ready  bool
+	procs  []*runProc
+	// steps are setup's requests in order, step the next to send, and advance set once its last
+	// reply is in.
+	steps   []fuseproto.Request
+	step    int
+	advance bool
+	// waiting is set while setup's last request sent has no reply, and churnAt is when daemon 0 next
+	// unlinks a file while its processes run.
+	waiting bool
+	churnAt core.Tick
+	frame   []byte
+	// rc sends the root's Txn under rootTok, from a client of its own on the same loop.
+	rc      *meta.Client
+	rout    meta.RouterOutput
+	root    meta.FS
+	rootTok uint64
+	ans     meta.ReadAnswer
+	txn     meta.Txn
+	upd     chunkstore.Update
+	rp      chunkstore.Response
+	held    []heldSend
+	// askedAt is when a new owner last asked the daemon to re-register.
+	askedAt core.Tick
+	// armed is set while readTimer is set, for armedAt.
+	armed   bool
+	armedAt core.Tick
+	ctx     *core.Context
+	acts    []core.Action
+	// crashAt is when the daemon crashes next and fenceAt when its session is fenced. session is
+	// the node's, takeAt when the daemon takes one the devices have first, 0 if none waits, or
+	// earlier, while an open's registration is in flight, if takeOnOpen; ownersFirst whether the
+	// replicas hold the table that fences the old session before then, so an owner may refuse it
+	// first; and refusedIDs the IDs of the writes the devices refused the old session's client since.
+	crashAt, fenceAt, takeAt core.Tick
+	takeOnOpen, ownersFirst  bool
+	// fenceLapse is set when the lapse run fences the daemon once its lease has run out in the
+	// lapse it is in, and lapseFenced from that fence until the daemon takes a new session, which
+	// it does when it would renew, as a node's renewal learns of its fence.
+	fenceLapse, lapseFenced bool
+	session                 uint64
+	refusedIDs              map[core.RequestID]bool
+	// live is the session it took, live in the session table until its fence, 0 from then until it
+	// takes the next.
+	live uint64
+	// leaseEnd is when its session lease ends on CLOCK_BOOTTIME, 0 once it ran out, withheld from
+	// when it tells the mount its lease has run out, before it has, until the next renewal, lastPass
+	// the time of its last pass, cutUntil until when it cannot renew, and maxWrite the highest chunk
+	// write ID it sent.
+	leaseEnd, withheld, lastPass, cutUntil core.Tick
+	maxWrite                               core.RequestID
+	// stopFor is how long the lapse run stops its node, as stop, breaking its connections if
+	// stopLost, once a request the kernel queued waits unread, so a resume's dry read finds it.
+	stopFor  core.Tick
+	stop     clock.Stop
+	stopLost bool
+	// renewing is set from a resume until its leaseTimer, whose pass renews the lease, as a node's
+	// renewal is answered in a pass of its own, after which the mount takes the lease.
+	renewing bool
+	// resumed is set by a resume until its pass ends, when the run checks the kernel's trust.
+	resumed bool
+}
+
+// answered reports a Read answer d holds from node id to an open's registration.
+func (d *daemon) answered(id uint32) bool {
+	return slices.ContainsFunc(d.held, func(h heldSend) bool {
+		_, _, tok, _ := meta.Peek(&h.ev.Msg)
+		s, ok := d.g.reads[tok]
+		return h.recv && h.ev.Peer.Node == id && ok && s.rd.Reg == meta.RegOpen
+	})
+}
+
+// holds reports a process of d's holding a file, or an open of d's mount in flight.
+func (d *daemon) holds() bool {
+	return d.ready && (d.registering() || slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.open && pr.ino != 0 }))
+}
+
+// registering reports an OPEN of d's mount whose registration is in flight.
+func (d *daemon) registering() bool {
+	return d.g.m != nil && slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.req.Opcode == fuseproto.OpOpen && o.step == 1 })
+}
+
+// heldSend is a Read's send, or with recv a Read's answer, that the daemon holds until at.
+type heldSend struct {
+	a    core.Action
+	ev   core.Event
+	recv bool
+	at   core.Tick
+}
+
+// setupUnique is where setup's request uniques start, above any the kernel takes.
+const setupUnique = 1 << 40
+
+// metaDisk is the disk of replica i's node, which the shard map names its voter by.
+func metaDisk(i int) uint32 { return uint32(11 + i) }
+
+func (r *fsRun) bootDaemon(n *sim.Node, k int) {
+	r.incs++
+	r.session++
+	r.version++
+	r.next = r.session + 1
+	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
+		session: r.session, live: r.session, refusedIDs: map[core.RequestID]bool{}}
+	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
+	d.fenceAt = r.s.Time() + core.Tick(r.rng.Below(uint64(fenceGap)))
+	d.churnAt = r.s.Time() + core.Tick(r.rng.Below(uint64(churnGap)))
+	router, err := meta.NewRouter(&meta.ShardMap{Groups: []meta.Group{{ID: 1}, {ID: runGroup, Start: []byte{meta.SpaceCtl + 1}, Voters: []meta.Replica{{ID: 1, Node: 0}, {ID: 2, Node: 1}, {ID: 3, Node: 2}}}}}, routerTimer)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	d.rc = meta.NewClient(router, 2*r.incs+1)
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	disks := make([]meta.DiskAddr, 0, 6)
+	for i := range 3 {
+		d.rc.SetLoop(uint32(i), runGroup, 1)
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		disks = append(disks, meta.DiskAddr{Disk: uint32(i) + 1, At: devAt(i)}, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+	}
+	// The kernel counts its timeouts in jiffies, which follow CLOCK_MONOTONIC.
+	d.mount = sim.NewMount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
+	r.ds[k] = d
+	for i := range r.files {
+		if f := &r.files[i]; k == 0 && (f.ino == 0 || r.rng.Chance(1, 2)) {
+			if f.ino != 0 {
+				d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(f.name)})
+			}
+			d.steps = append(d.steps, createStep(f.name))
+		}
+	}
+	d.loop = n.Start(sim.MachineFunc(d.onEvent), nil)
+	n.AddActor(d.loop, d)
+	for range 4 {
+		r.clients++
+		r.nodeOf = append(r.nodeOf, k)
+		pr := &runProc{d: d, p: d.mount.Process(r.clients - 1), client: r.clients - 1}
+		d.procs = append(d.procs, pr)
+		n.AddActor(d.loop, pr)
+	}
+	n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
+		return d.pass(ctx, acts, func() {
+			d.leaseEnd, d.lastPass = d.ctx.Now+runLease, r.s.Time()
+			d.g.SetSession(d.ctx, d.session, runLease, &d.out)
+			d.g.m.plant, d.g.plant = r.plant, r.plant
+			// lastingMissing goes on the second mount only, whose opens' ENOENT the run may excuse.
+			d.g.plant.lastingMissing = r.plant.lastingMissing && k == 1
+			d.g.SetMembership(d.ctx, []meta.Group{{ID: 1}, plan}, disks, &d.out)
+			tbl := runTable()
+			d.g.SetTable(d.ctx, &tbl, nil, &d.out)
+			d.root.Volume = vol
+			if err := d.root.Root(&rootAttr); err != nil {
+				panic(err)
+			}
+			d.sendRoot()
+		})
+	})
+}
+
+// pass runs f as one pass of the daemon's loop, with the pool the mount allocates from, flushes
+// what the mount emitted and returns the actions it took.
+func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Action {
+	c := *ctx
+	c.Pool = runPool{BufPool: ctx.Pool, d: d}
+	d.ctx, d.acts = &c, acts
+	d.out.Reset()
+	f()
+	d.flush()
+	if d.resumed {
+		d.resumed = false
+		for _, ino := range d.g.m.held {
+			if d.mount.Trusts(ino) && d.r.trustErr == nil {
+				d.r.trustErr = fmt.Errorf("daemon %d's kernel trusts inode %d's attributes after a resume", d.k, ino)
+			}
+		}
+	}
+	if d.g.Fenced() != 0 && d.takeAt != 0 {
+		now := d.r.s.Time()
+		d.takeAt = now
+		d.r.ownerFences++
+		d.r.faultAt[d.k] = append(d.r.faultAt[d.k], now)
+	}
+	for d.advance {
+		d.advance = false
+		d.out.Reset()
+		d.next()
+		d.flush()
+	}
+	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
+		d.frames = append(d.frames, fr)
+	}
+	return d.acts
+}
+
+// flush hands each opener the credentials of a process that holds only its request's, writes the
+// mount's replies and makes its actions.
+func (d *daemon) flush() {
+	d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, d.reply)
+	for i := range d.out.Actions {
+		d.act(&d.out.Actions[i])
+	}
+}
+
+// act makes action a, holding a Read's send for up to readLatency, and notes the inodes a Txn
+// creates and the chunks a write goes to.
+func (d *daemon) act(a *core.Action) {
+	if a.Kind == core.ActNetSend {
+		switch _, kind, _, ok := meta.Peek(&a.Msg); {
+		case ok && kind == meta.KindRead && a.Msg.Buf == core.NoBuf:
+			d.hold(heldSend{a: *a, at: d.ctx.Now + core.Tick(d.r.rng.Below(uint64(readLatency)))})
+			return
+		case ok && kind == meta.KindTxn:
+			d.created(&a.Msg)
+			d.lapseAtRaise()
+		case !ok && a.Peer.Node >= devAt(0).Node && a.Peer.Node < firstClient:
+			d.wrote(&a.Msg)
+		}
+	}
+	d.acts = append(d.acts, *a)
+}
+
+// lapseAtRaise has the lapse run's daemon, one time in two that it sends a WRITE's raise of
+// alloc_end, cut off from renewing past its lease's end and, from the next pass, tell the mount no
+// lease is left, so the WRITE's chunk write is held. The lease itself runs on to runLease past its
+// last renewal: the mount gave the kernel timeouts that reach that far, and a fence waits for it.
+func (d *daemon) lapseAtRaise() {
+	r, now := d.r, d.r.s.Time()
+	if !r.lapsing || now >= rebootsEnd || now < d.cutUntil || d.leaseEnd == 0 || d.ctx.Now >= d.leaseEnd ||
+		!slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.req.Opcode == fuseproto.OpWrite && o.step == writeRaise }) || !r.rng.Chance(1, 2) {
+		return
+	}
+	d.cutUntil, d.withheld = now+runLease+1+core.Tick(r.rng.Below(uint64(maxCut-runLease))), d.ctx.Now+1
+	d.fenceLapse = r.rng.Chance(1, 2)
+}
+
+// created checks that no inode a Txn creates was created by a request of another replay key.
+func (d *daemon) created(msg *core.Msg) {
+	r := d.r
+	if err := meta.DecodeTxn(d.ctx.Pool, msg, &d.txn); err != nil {
+		panic(err)
+	}
+	if d.txn.Replay == nil {
+		return
+	}
+	for _, op := range d.txn.Ops {
+		var k meta.Key
+		if op.Kind != meta.OpPut || meta.DecodeKey(op.Key, &k) != nil || k.Tag != meta.InodeEntry {
+			continue
+		}
+		ino, _, err := meta.DecodeEntry(op.Value)
+		if prev, ok := r.creates[ino]; err == nil && ok && prev != string(d.txn.Replay) && r.idErr == nil {
+			r.idErr = fmt.Errorf("inode %x created by request %x and by %x", ino, prev, d.txn.Replay)
+		}
+		r.creates[ino] = string(d.txn.Replay)
+	}
+}
+
+// wrote notes the chunk a write goes to and, half the time for a file's first and one time in 32
+// for another, crashes the daemon within 3 ms; one time in 16 it fences its session within 1 ms,
+// while the write is in flight.
+func (d *daemon) wrote(msg *core.Msg) {
+	r := d.r
+	frame, data := chunkstore.Frame(d.ctx.Pool, msg)
+	if kind, err := chunkstore.Peek(frame); err != nil || kind != chunkstore.KindWrite {
+		return
+	}
+	if err := chunkstore.DecodeUpdate(frame, data, &d.upd); err != nil {
+		panic(err)
+	}
+	ino, last := uint64(d.upd.Chunk.Inode), uint64(d.upd.Chunk.Index)
+	l, ok := r.last[ino]
+	if !ok || l < last {
+		r.last[ino] = last
+	}
+	if r.rng.Chance(1, 32) || !ok && r.rng.Chance(1, 2) {
+		d.crashAt = min(d.crashAt, r.s.Time()+core.Tick(r.rng.Below(3000)))
+	}
+	if r.rng.Chance(1, 16) {
+		d.fenceAt = min(d.fenceAt, r.s.Time()+core.Tick(r.rng.Below(1000)))
+	}
+	if d.upd.ID > d.maxWrite {
+		d.maxWrite = d.upd.ID
+		if d.left() == 0 && r.lapsedErr == nil {
+			r.lapsedErr = fmt.Errorf("daemon %d sent write %d of session %d with no lease left", d.k, d.upd.ID, d.upd.Session)
+		}
+	}
+	if d.takeAt != 0 && d.refusedIDs[d.upd.ID] {
+		delete(d.refusedIDs, d.upd.ID)
+		r.retried++
+	}
+	if data == 0 || r.sessionErr != nil {
+		return
+	}
+	id := binary.LittleEndian.Uint64(d.ctx.Pool.Bytes(msg.Buf)[d.upd.Off%core.BlockSize:]) >> 32
+	i := slices.IndexFunc(d.procs, func(pr *runProc) bool { return pr.id == id })
+	if r.truncating {
+		i = -1
+		if w := r.tg.writes[id]; w != nil {
+			c := r.hist.Ops()[w.op].Client
+			i = slices.IndexFunc(d.procs, func(pr *runProc) bool { return pr.client == c })
+		}
+	}
+	if i >= 0 {
+		if h := d.g.m.handles[d.procs[i].p.Fh()]; h != nil && h.session != d.upd.Session {
+			r.sessionErr = fmt.Errorf("daemon %d sent write %d of a handle of session %d under session %d", d.k, d.upd.ID, h.session, d.upd.Session)
+		}
+	}
+}
+
+// asked takes a new owner's ask to re-register: the old leader's Read answers held for a move come
+// in soon after it, so an owner that failed may answer an open after its re-registration.
+func (d *daemon) asked() {
+	d.askedAt = d.r.s.Time()
+	if d.r.moveEnd == 0 || d.r.movedAt > d.askedAt {
+		return
+	}
+	if d.answered(d.r.moved) {
+		d.r.late++
+	}
+	held := d.held
+	d.held, d.armed = nil, false
+	for _, h := range held {
+		if h.recv && h.ev.Peer.Node == d.r.moved {
+			h.at = min(h.at, d.ctx.Now+1+core.Tick(d.r.rng.Below(uint64(answerLatency))))
+		}
+		d.hold(h)
+	}
+}
+
+// heldFrom reports whether the daemon holds a message from peer, and until when the last: a
+// connection delivers in order, so what comes after it is held as long.
+func (d *daemon) heldFrom(peer core.NodeID) (core.Tick, bool) {
+	var at core.Tick
+	held := false
+	for _, h := range d.held {
+		if h.recv && h.ev.Peer == peer {
+			at, held = max(at, h.at), true
+		}
+	}
+	return at, held
+}
+
+// release takes every message held from peer, in order, before its connection's loss.
+func (d *daemon) release(peer core.NodeID) {
+	held := d.held
+	d.held = nil
+	for _, h := range held {
+		if h.recv && h.ev.Peer == peer {
+			_, _, tok, _ := meta.Peek(&h.ev.Msg)
+			d.answer(&h.ev, tok)
+		} else {
+			d.held = append(d.held, h)
+		}
+	}
+}
+
+// hold keeps h until its time, arming readTimer for it if the timer is not armed sooner.
+func (d *daemon) hold(h heldSend) {
+	d.held = append(d.held, h)
+	if !d.armed || h.at < d.armedAt {
+		d.armed, d.armedAt = true, h.at
+		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: readTimer, At: h.at})
+	}
+}
+
+// sendRoot sends the Txn that creates the volume's root, whose failed check on a later start says
+// it is there.
+func (d *daemon) sendRoot() {
+	d.rout.Reset()
+	tok, err := d.rc.Txn(d.ctx, &d.root.Txn, &d.rout)
+	if err != nil {
+		panic(err)
+	}
+	d.rootTok = tok
+	d.routedRoot()
+}
+
+// routedRoot makes the root client's actions and, once the root's Txn is answered, sends setup's
+// first request, or the Txn again for an answer that promises nothing.
+func (d *daemon) routedRoot() {
+	d.acts = append(d.acts, d.rout.Actions...)
+	for _, a := range d.rout.Answers {
+		switch {
+		case a.Token != d.rootTok:
+		case errResend(a.Err):
+			d.sendRoot()
+		default:
+			d.advance = true
+		}
+	}
+}
+
+// next sends setup's next request, or once none is left lets the processes start, the files
+// written by the node's processes of an earlier start left without a writer.
+func (d *daemon) next() {
+	r := d.r
+	if d.step == len(d.steps) {
+		if d.ready {
+			return
+		}
+		d.ready = true
+		for i := range r.files {
+			if f := &r.files[i]; f.writer != nil && f.writer.d.k == d.k {
+				f.writer = nil
+			}
+		}
+		return
+	}
+	d.step++
+	d.waiting = true
+	rq := d.steps[d.step-1]
+	for _, f := range r.files {
+		if rq.Opcode == fuseproto.OpUnlink && f.name == string(rq.Name) {
+			r.gaps[f.name] = append(r.gaps[f.name], [2]core.Tick{r.s.Time(), 0})
+		}
+	}
+	rq.Unique = setupUnique + 2*uint64(d.step)
+	d.frame = fuseproto.AppendRequest(d.frame[:0], &rq)
+	if err := d.g.Request(d.ctx, d.realtime(), d.frame, &d.out); err != nil {
+		panic(err)
+	}
+}
+
+// left is the lease's time left that the daemon tells the mount.
+func (d *daemon) left() core.Tick {
+	if d.withheld != 0 && d.ctx.Now >= d.withheld {
+		return 0
+	}
+	return remaining(d.leaseEnd, d.ctx.Now)
+}
+
+func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
+
+// renew hands the mount its session and the lease's time left, counts the daemon's session lease as
+// its node's session client would, hands the mount the session and the lease's time left again,
+// then a Resumed, reading the kernel's queue dry first, as a node's loop does: the lease runs
+// runLease from the daemon's last pass, renewed at each of its passes but while it is cut off from
+// the control plane, and ends on a Resumed, renewed no sooner than the next pass, as a renewal is
+// a round trip, in a pass of its own. It notes in lapses from when the lease ran out to when it ran again, and arms
+// leaseTimer for a cut's end or a resume's next pass, at which it renews.
+func (d *daemon) renew(resumed bool) {
+	r, now := d.r, d.r.s.Time()
+	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+	before := d.g.until > d.ctx.Now
+	if d.leaseEnd != 0 && (resumed || d.ctx.Now >= d.leaseEnd) {
+		at := now
+		if t, ok := d.n.Clock().When(d.lastPass, d.leaseEnd); ok && !resumed {
+			at = min(t, now)
+		}
+		r.lapses[d.k] = append(r.lapses[d.k], [2]core.Tick{at, 0})
+		d.leaseEnd = 0
+	}
+	switch {
+	case now < d.cutUntil:
+		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: d.ctx.Now + d.cutUntil - now})
+	case d.lapseFenced:
+		if d.takeAt == 0 {
+			d.takeAt = now
+		}
+	case resumed:
+		d.renewing = true
+		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: d.ctx.Now + 1})
+	case d.renewing:
+	case d.leaseEnd == 0:
+		if l := r.lapses[d.k]; len(l) > 0 && l[len(l)-1][1] == 0 {
+			l[len(l)-1][1] = now
+		}
+		fallthrough
+	default:
+		d.leaseEnd, d.withheld = d.ctx.Now+runLease, 0
+	}
+	d.lastPass = now
+	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+	if resumed {
+		n := len(d.g.waiting)
+		d.dry()
+		if before {
+			r.resumeHeld += len(d.g.waiting) - n
+		}
+		d.g.Resumed(&d.out)
+		d.resumed = d.g.m != nil
+	}
+}
+
+func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	return d.pass(ctx, acts, func() {
+		if ev.Kind == core.EvTimer && ev.Timer == leaseTimer {
+			d.renewing = false
+		}
+		d.renew(ev.Kind == core.EvResumed)
+		_, _, tok, _ := meta.Peek(&ev.Msg)
+		switch {
+		case ev.Kind == core.EvTimer && ev.Timer == leaseTimer:
+		case ev.Kind == core.EvTimer && ev.Timer == readTimer:
+			d.armed = false
+			held := d.held
+			d.held = nil
+			for _, h := range held {
+				switch {
+				case h.at > d.ctx.Now:
+					d.hold(h)
+				case h.recv:
+					_, _, tok, _ := meta.Peek(&h.ev.Msg)
+					d.answer(&h.ev, tok)
+				default:
+					d.acts = append(d.acts, h.a)
+				}
+			}
+		case ev.Kind == core.EvTimer && ev.Timer == routerTimer, ev.Kind == core.EvNetRecv && ev.Msg.Group() && tok>>32 == d.rootTok>>32:
+			d.rout.Reset()
+			d.rc.OnEvent(d.ctx, ev, &d.rout)
+			d.routedRoot()
+		case ev.Kind == core.EvPeerLost:
+			d.release(ev.Peer)
+			d.rout.Reset()
+			d.rc.OnEvent(d.ctx, ev, &d.rout)
+			d.routedRoot()
+			d.g.OnEvent(d.ctx, ev, &d.out)
+		default:
+			if ev.Kind == core.EvNetRecv {
+				at, held := d.heldFrom(ev.Peer)
+				_, kind, _, ok := meta.Peek(&ev.Msg)
+				if ok && kind == meta.KindReadAnswer && d.r.rng.Chance(1, answerOdds) {
+					at, held = max(at, d.ctx.Now+1+core.Tick(d.r.rng.Below(uint64(answerLatency)))), true
+				}
+				if ok && kind == meta.KindReadAnswer && d.r.moveEnd != 0 && ev.Peer.Node == d.r.moved && d.askedAt < d.r.movedAt {
+					at, held = max(at, d.ctx.Now+d.r.moveEnd-d.r.s.Time()), true
+				}
+				if ok && kind == meta.KindReclaim {
+					d.asked()
+				}
+				if held {
+					d.hold(heldSend{ev: *ev, recv: true, at: at})
+					return
+				}
+			}
+			d.answer(ev, tok)
+		}
+	})
+}
+
+// dry hands the mount every request the kernel queued, as the frontend reads the device dry
+// before a resume and a meta answer.
+func (d *daemon) dry() {
+	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
+		d.frames = append(d.frames, fr)
+	}
+	for _, fr := range d.frames {
+		d.request(fr)
+	}
+	d.frames = d.frames[:0]
+}
+
+// request hands the mount a request the kernel queued, checking that it waits while the daemon's
+// lease has lapsed.
+func (d *daemon) request(fr []byte) {
+	n := len(d.g.waiting)
+	if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
+		panic(err)
+	}
+	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit && d.r.servedErr == nil {
+		d.r.servedErr = fmt.Errorf("daemon %d served request %d of session %d with no lease left", d.k, binary.LittleEndian.Uint64(fr[8:]), d.g.session)
+	}
+}
+
+// answer hands the mount ev, the kernel's queue read dry first if it is a meta answer, checking
+// that a Read answered with an error that lasts fails its request and one answered with any other
+// stays in hand to go again.
+func (d *daemon) answer(ev *core.Event, tok uint64) {
+	r := d.r
+	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
+		d.dry()
+	}
+	if ev.Kind == core.EvNetRecv && d.takeAt != 0 && ev.Peer.Node >= devAt(0).Node && ev.Peer.Node < firstClient {
+		frame, data := chunkstore.Frame(d.ctx.Pool, &ev.Msg)
+		if chunkstore.DecodeResponse(frame, data, &d.rp) == nil && d.rp.Kind == chunkstore.KindReply && d.rp.Status == chunkstore.StatusRefused {
+			d.refusedIDs[d.rp.ID] = true
+			r.refused++
+		}
+	}
+	_, kind, _, _ := meta.Peek(&ev.Msg)
+	h, sent := d.g.reads[tok]
+	if sent && h.group != 0 {
+		if h.rd.Reg == meta.RegReopen {
+			r.reopens++
+		}
+		d.g.OnEvent(d.ctx, ev, &d.out)
+		return
+	}
+	if ev.Kind != core.EvNetRecv || kind != meta.KindReadAnswer || !sent || meta.DecodeReadAnswer(d.ctx.Pool, &ev.Msg, &d.ans) != nil || d.ans.Err == nil {
+		d.g.OnEvent(d.ctx, ev, &d.out)
+		return
+	}
+	mt, err := h.token, d.ans.Err
+	d.g.OnEvent(d.ctx, ev, &d.out)
+	if _, still := d.g.reads[tok]; still {
+		return
+	}
+	_, waits := d.g.m.waits[mt]
+	switch {
+	case waits == lasting(err) && r.readErr == nil:
+		r.readErr = fmt.Errorf("a Read answered %v left its request waiting: %v", err, waits)
+	case waits:
+		r.transient++
+	default:
+		r.lasting++
+	}
+}
+
+// reply writes a reply to the mount, or takes a setup reply and sends setup's next request.
+func (d *daemon) reply(frame []byte) {
+	if binary.LittleEndian.Uint64(frame[8:]) < setupUnique {
+		// Setup's requests, which the kernel never sent, open files it may not hold.
+		if err := d.mount.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) {
+			panic(fmt.Sprintf("the mount refused a reply: %v", err))
+		}
+		if t, left := d.mount.Longest(), remaining(d.leaseEnd, d.ctx.Now); t > left && d.r.timeoutErr == nil {
+			d.r.timeoutErr = fmt.Errorf("daemon %d gave a timeout of %d µs with %d µs of its lease left", d.k, t, left)
+		}
+		return
+	}
+	h, body, err := fuseproto.DecodeReply(frame)
+	if err != nil {
+		panic(err)
+	}
+	d.waiting, d.advance = false, true
+	rq := d.steps[d.step-1]
+	if h.Error != 0 && d.ready {
+		// A fault failed a churn request, which may still apply.
+		if name := d.r.rename(rq.Name); name != "" {
+			d.steps = append(d.steps[:d.step], createStep(name))
+		}
+		return
+	}
+	if rq.Opcode == fuseproto.OpCreate {
+		if h.Error != 0 {
+			panic(fmt.Sprintf("setup's create of %q failed with errno %d", rq.Name, -h.Error))
+		}
+		e, err := fuseproto.DecodeEntry(body[:min(len(body), 128)])
+		if err != nil {
+			panic(err)
+		}
+		if g := d.r.gaps[string(rq.Name)]; len(g) > 0 && g[len(g)-1][1] == 0 {
+			g[len(g)-1][1] = d.r.s.Time()
+		}
+		for i := range d.r.files {
+			if f := &d.r.files[i]; f.name == string(rq.Name) {
+				f.ino = e.NodeID
+			}
+		}
+		o, err := fuseproto.DecodeOpen(body[128:])
+		if err != nil {
+			panic(err)
+		}
+		d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: e.NodeID, Fh: o.Fh})
+	}
+}
+
+// Ready reports a request the kernel queued, which the daemon reads in order.
+func (d *daemon) Ready() bool { return len(d.frames) > 0 }
+
+func (d *daemon) Next(ctx *core.Context, acts []core.Action) []core.Action {
+	return d.pass(ctx, acts, func() {
+		d.renew(false)
+		if len(d.frames) == 0 {
+			return
+		}
+		fr := d.frames[0]
+		d.frames = d.frames[1:]
+		d.request(fr)
+	})
+}
+
+// injects reports whether faults that fail system calls are injected on the daemon now: while its
+// processes run, before the quiet time.
+func (d *daemon) injects() bool { return d.ready && d.r.s.Time() < runFor }
+
+// injects reports whether faults that fail system calls are injected now on node id's daemon, if
+// it runs one.
+func (r *fsRun) injects(id uint32) bool {
+	k := daemonOf(id)
+	return k >= 0 && r.ds[k].injects()
+}
+
+// fence fences d's session: half the time the daemon takes a new one at once and tend hands the
+// devices the table after, half of those times up to fenceLag later, and half the time tend hands
+// the devices the table first, and one time in four the replicas too, and the daemon takes a new
+// session up to takeLag past ClientRetryAfter, or one time in four past the fence, half of those times at an open's registration
+// in flight, or once an owner refuses the old session as fenced, if either comes first.
+func (r *fsRun) fence(d *daemon) {
+	r.version++
+	d.live = 0
+	if r.rng.Chance(1, 2) {
+		if d.takeAt == 0 {
+			r.untaken[d.k] = append(r.untaken[d.k], [2]core.Tick{r.s.Time(), 0})
+			wait := chunkstore.ClientRetryAfter
+			if r.rng.Chance(1, 4) {
+				wait = 0
+			}
+			d.takeAt = r.s.Time() + 1 + wait + core.Tick(r.rng.Below(uint64(takeLag)))
+			d.takeOnOpen, d.ownersFirst = r.rng.Chance(1, 2), r.rng.Chance(1, 4)
+		}
+		return
+	}
+	if r.rng.Chance(1, 2) && r.tableAt <= r.s.Time() {
+		r.tableAt = r.s.Time() + 1 + core.Tick(r.rng.Below(uint64(fenceLag)))
+	}
+	r.take(d)
+}
+
+// evict fences d's session: at once, or in the truncate run as the control plane does, once the
+// daemon, cut off from renewing until past its lease's end, has let its lease run out, since a
+// drain that ends at the fence relies on the fenced daemon committing nothing after it.
+func (r *fsRun) evict(d *daemon) {
+	if !r.truncating {
+		r.fence(d)
+		return
+	}
+	d.cutUntil = max(d.cutUntil, r.s.Time()+runLease+1+core.Tick(r.rng.Below(uint64(maxCut-runLease))))
+	d.fenceLapse = true
+}
+
+// take hands daemon d its node's session, abandoning the old one's chunk client.
+func (r *fsRun) take(d *daemon) {
+	if u := r.untaken[d.k]; d.takeAt != 0 && len(u) > 0 && u[len(u)-1][1] == 0 {
+		u[len(u)-1][1] = r.s.Time()
+	}
+	r.session++
+	if d.lapseFenced {
+		r.lapseFences++
+	}
+	d.takeAt, d.session, d.live, d.lapseFenced, r.next = 0, r.session, r.session, false, r.session+1
+	clear(d.refusedIDs)
+	r.faultAt[d.k] = append(r.faultAt[d.k], r.s.Time())
+	r.takes[d.k] = append(r.takes[d.k], r.s.Time())
+	d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
+		return d.pass(ctx, acts, func() {
+			if d.g.cl.Pending() > 0 {
+				r.abandons++
+			}
+			old := d.g.cl.LastID()
+			r.heldTaken += len(d.g.writes)
+			if d.g.cl.Pending() > 0 && r.s.Time() < r.tableAt {
+				r.lateTables++
+			}
+			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
+			if d.leaseEnd == 0 {
+				d.renew(false)
+			}
+			if d.g.cl.LastID() < old && r.idsErr == nil {
+				r.idsErr = fmt.Errorf("session %d's chunk client starts at ID %d, below the old one's %d", d.session, d.g.cl.LastID(), old)
+			}
+		})
+	})
+}

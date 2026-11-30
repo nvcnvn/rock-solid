@@ -13,10 +13,8 @@ go_limit=1000
 allowed='
 docs/glossary.md 84407
 internal/chunkstore/store.go 2984
-internal/fsclient/run_test.go 2294
 internal/chunkstore/replica.go 2168
 internal/disklog/groupcommit.go 2052
-internal/fsclient/fsclient_test.go 1547
 internal/disklog/recovery.go 1508
 internal/meta/sessions_test.go 1499
 internal/loop/looptest/node_metas_test.go 1393
@@ -27,7 +25,6 @@ internal/raftshard/host.go 1248
 internal/disklog/recovery_test.go 1248
 internal/loop/looptest/round_test.go 1216
 internal/raftshard/shard.go 1179
-internal/meta/fs_test.go 1179
 internal/chunkstore/raft_test.go 1163
 tools/tracedata/main.go 1142
 internal/chunkstore/refill_leaving_test.go 1066

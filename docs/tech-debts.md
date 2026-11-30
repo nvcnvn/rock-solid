@@ -176,7 +176,7 @@
 - **Remove when:** each file changes for another reason: point its comment at the section's file in `docs/design/` in that change, and delete this entry with the last one. `internal/meta/testdata/key_golden.txt` is frozen and keeps its pointer; spikes and studies are records of their commit and keep theirs.
 
 ## Workaround: files over the size limit
-- **Where:** the allowlist in `scripts/sizes.sh`: `docs/glossary.md` and 23 Go files, the largest `internal/chunkstore/store.go` at 2,984 lines, in order of size
+- **Where:** the allowlist in `scripts/sizes.sh`: `docs/glossary.md` and 20 Go files, the largest `internal/chunkstore/store.go` at 2,984 lines, in order of size
 - **Why:** they passed 60 KiB of Markdown or 1,000 lines of Go (tracked files outside `third_party/`, `spikes/` and `studies/`, generated Go aside) before the rule, and splitting a file that open branches edit costs each of them a conflict, so each waits for a time no branch touches it. The allowlist holds each to its size then.
 - **Remove when:** the allowlist is empty. Split a file at its own topics (a type and its methods, a group of tests) when no open branch touches it, largest first, and remove its line in the same change.
 

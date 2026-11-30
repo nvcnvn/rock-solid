@@ -1,0 +1,275 @@
+package fsclient
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// purged checks the chunks the daemon called writes of against the current state; a truncate
+// lowers alloc_end below them, which the truncate run's own checks cover.
+func (r *fsRun) purged() error {
+	s := r.current()
+	if s == nil || r.truncating {
+		return nil
+	}
+	return purgeMisses(s.Scan, r.last)
+}
+
+// each calls f with each of the current state's keys decoded, as long as f returns nil.
+func (r *fsRun) each(f func(k *meta.Key, v []byte) error) error {
+	s := r.current()
+	if s == nil {
+		return nil
+	}
+	if err := s.Scan(nil, nil, 1<<20, &r.scan); err != nil {
+		return err
+	}
+	for _, kv := range r.scan.KVs {
+		var k meta.Key
+		if meta.DecodeKey(kv.Key, &k) != nil || k.Space != meta.SpaceFS {
+			continue
+		}
+		if err := f(&k, kv.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *fsRun) mtimeKept() error {
+	return r.each(func(k *meta.Key, v []byte) error {
+		if k.Tag != meta.InodeAttr || k.Inode&(1<<meta.SeqBits-1) == 0 {
+			return nil
+		}
+		var a meta.Attr
+		if err := meta.DecodeAttr(v, &a); err != nil {
+			return err
+		}
+		if old, ok := r.mtimes[k.Inode]; ok && a.Mtime < old {
+			return fmt.Errorf("inode %x's mtime went from %d to %d", k.Inode, old, a.Mtime)
+		}
+		r.mtimes[k.Inode] = a.Mtime
+		return nil
+	})
+}
+
+func (r *fsRun) slotsKept() error {
+	return r.each(func(k *meta.Key, v []byte) error {
+		if k.Tag != meta.InodeEntry {
+			return nil
+		}
+		ino, mode, err := meta.DecodeEntry(v)
+		if err != nil {
+			return err
+		}
+		if mode != meta.ModeDir && ino>>meta.SeqBits != k.Inode>>meta.SeqBits {
+			return fmt.Errorf("file %x has its entry %q in directory %x", ino, k.Name, k.Inode)
+		}
+		return nil
+	})
+}
+
+func (r *fsRun) noCycle() error {
+	up := map[uint64]uint64{}
+	if err := r.each(func(k *meta.Key, v []byte) error {
+		if k.Tag != meta.InodeParent {
+			return nil
+		}
+		p, err := meta.DecodeParent(v)
+		up[k.Inode] = p
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, dir := range slices.Sorted(maps.Keys(up)) {
+		d := dir
+		for range len(up) + 1 {
+			if d = up[d]; d == dir {
+				return fmt.Errorf("directory %x is its own ancestor", dir)
+			}
+		}
+	}
+	return nil
+}
+
+// fenced reports a call on a handle opened before its daemon last took a new session, which fails.
+func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
+	return within(r.takes[pr.d.k], pr.openAt, op.Complete)
+}
+
+// excused reports a call that failed with errno under a fault the run injected: EIO under a fault
+// on the process's node or on a handle its daemon's new session fenced; EIO or ENOENT on a file
+// unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
+// owner may free the file while the daemon still serves it; and, for daemon 1, which runs no
+// setup, ENOENT from an open overlapping a gap of the name it opened.
+func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
+	k := pr.d.k
+	if errno == int32(EIO) && (r.faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op)) {
+		return true
+	}
+	if (errno == int32(EIO) || errno == int32(ENOENT)) && slices.ContainsFunc(r.untaken[k], func(u [2]core.Tick) bool {
+		return u[0] <= op.Complete && (u[1] == 0 || u[1] >= op.Invoke)
+	}) && slices.ContainsFunc(r.gaps[pr.name], func(g [2]core.Tick) bool {
+		return g[0] <= op.Complete && (g[1] == 0 || g[1] >= pr.openAt)
+	}) {
+		return true
+	}
+	if errno != int32(ENOENT) {
+		return false
+	}
+	if op.Input[0]&0xff != sim.FileOpen {
+		return false
+	}
+	for _, g := range r.gaps[pr.name] {
+		if g[0] <= op.Complete && (g[1] == 0 || g[1] >= op.Invoke) {
+			return true
+		}
+	}
+	return false
+}
+
+// unfaulted is the history with each read that succeeded asking for what it got if a fault on its
+// node overlapped it or its daemon took a new session since its handle's open, as either may cut
+// it short, every word it returned still checked; and with each close of a handle its daemon's
+// new session fenced failed, as the writes the fence failed did not land, though a close with
+// nothing to flush reaches no daemon to fail.
+func (r *fsRun) unfaulted() []sim.Op {
+	ops := slices.Clone(r.hist.Ops())
+	opened := make([]core.Tick, r.clients)
+	for i := range ops {
+		op := &ops[i]
+		k := r.nodeOf[op.Client]
+		switch kind := op.Input[0] & 0xff; {
+		case kind == sim.FileOpen:
+			opened[op.Client] = op.Invoke
+		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 &&
+			(r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], opened[op.Client], op.Complete)):
+			op.Input[2] = op.Output[1]
+		case kind == sim.FileClose && within(r.takes[k], opened[op.Client], op.Complete):
+			op.Output[0] = uint64(EIO)
+		}
+	}
+	return ops
+}
+
+// reopened is ops with an open of a handle's file put in before each read of it that a lapse of
+// its node's lease bounds, and each operation's index in ops. No timeout the kernel holds reaches
+// past the lease's end, nor, through a resume's drop, past a suspend, and every attribute reply
+// it takes after that the daemon fetched once the lease ran again. So a read invoked after the
+// lease ran out, through a handle whose open returned before, sees every close before it was
+// invoked or the lease ran again, whichever came first, as a handle opened then would. Handles
+// that wrote, and handles opened before their daemon took a new session, which fail, are left as
+// they are, and mapped reads through a mapping made before such an open are dropped: the kernel
+// serves a mapping's cached pages without asking the daemon (fuse_file_vm_ops' filemap_fault), as
+// the design's exception for mapped pages says, while a mapping made after it is sized by an fstat
+// that revalidates the attributes, and so drops changed pages, as a read does.
+func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
+	type handle struct {
+		ino                       uint64
+		open, done, since, mapped core.Tick
+		wrote                     bool
+	}
+	out, at := make([]sim.Op, 0, len(ops)), make([]int, 0, len(ops))
+	hs := map[uint32]*handle{}
+	for i, op := range ops {
+		k, h := r.nodeOf[op.Client], hs[op.Client]
+		switch op.Input[0] & 0xff {
+		case sim.FileOpen:
+			delete(hs, op.Client)
+			if op.Done && op.Output[0] == 0 {
+				hs[op.Client] = &handle{ino: op.Output[1], open: op.Invoke, done: op.Complete, since: op.Invoke}
+			}
+		case sim.FileWrite:
+			if h != nil {
+				h.wrote = true
+			}
+		case sim.FileClose:
+			delete(hs, op.Client)
+		case sim.FileMapRead:
+			if h != nil && h.mapped == 0 {
+				h.mapped = op.Invoke
+			}
+			if h != nil && h.since > h.open && h.mapped < h.since {
+				continue
+			}
+		case sim.FileRead:
+			if h == nil || h.wrote || within(r.takes[k], h.open, op.Invoke) {
+				break
+			}
+			var b core.Tick
+			for _, l := range r.lapses[k] {
+				if l[0] > max(h.since, h.done) && l[0] <= op.Invoke {
+					b = op.Invoke
+					if l[1] != 0 {
+						b = min(b, l[1])
+					}
+				}
+			}
+			if b > h.since {
+				h.since = b
+				out = append(out, sim.Op{Client: op.Client, Invoke: b, Complete: b, Done: true, Input: [sim.OpWords]uint64{sim.FileOpen}, Output: [sim.OpWords]uint64{0, h.ino}})
+				at = append(at, i)
+			}
+		}
+		out, at = append(out, op), append(at, i)
+	}
+	return out, at
+}
+
+// faulted reports whether a fault that may fail a system call was injected on client node k from
+// invoke to complete.
+func (r *fsRun) faulted(k int, invoke, complete core.Tick) bool {
+	return within(r.faultAt[k], invoke, complete)
+}
+
+// within reports whether any of ts, in order, falls in [from, to].
+func within(ts []core.Tick, from, to core.Tick) bool {
+	i, _ := slices.BinarySearch(ts, from)
+	return i < len(ts) && ts[i] <= to
+}
+
+// orphansKept checks that no file a process of a running daemon holds, not closing, is freed while
+// the mount counts its handle under the mount's session. It counts the orphans freed.
+func (r *fsRun) orphansKept() error {
+	if r.current() == nil {
+		return nil
+	}
+	clear(r.inodes)
+	if err := r.each(func(k *meta.Key, v []byte) error {
+		switch k.Tag {
+		case meta.InodeAttr:
+			r.inodes[k.Inode] = true
+		case meta.SlotOrphan:
+			r.orphaned[k.ID] = true
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for ino := range r.orphaned {
+		if !r.inodes[ino] {
+			delete(r.orphaned, ino)
+			r.frees++
+		}
+	}
+	for _, d := range r.ds {
+		if d == nil || !d.n.Up() || d.g.m == nil {
+			continue
+		}
+		m := d.g.m
+		for _, pr := range d.procs {
+			if !pr.open || pr.closing || pr.ino == 0 || r.inodes[pr.ino] {
+				continue
+			}
+			if h := m.handles[pr.p.Fh()]; h != nil && h.session == m.cfg.Session && h.session == d.live {
+				return fmt.Errorf("at %d inode %x was freed while daemon %d's client %d has it open", r.s.Time(), pr.ino, d.k, pr.client)
+			}
+		}
+	}
+	return nil
+}

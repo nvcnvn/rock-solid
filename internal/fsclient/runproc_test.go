@@ -1,0 +1,183 @@
+package fsclient
+
+import (
+	"encoding/binary"
+	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// runProc is a process of the mount: it opens a file, reads it, reads it through a mapping, or as
+// the file's one writer writes it whole and fsyncs, then closes it, idle up to 2 ms between calls.
+type runProc struct {
+	d             *daemon
+	p             *sim.Process
+	open, closing bool
+	file          int
+	id            uint64
+	written, size int64
+	// writing is set while its last call is a write, whose bytes that did not land go again.
+	writing bool
+	left    int
+	wake    core.Tick
+	// client is its number in the history, op the index of its last call, and failed set once a
+	// call failed, after which it stops. name and ino are the name it opened and the inode of the
+	// file it holds, and openAt when it sent that open.
+	client uint32
+	op     int
+	failed bool
+	name   string
+	ino    uint64
+	openAt core.Tick
+	// linger is the most a lingering handle waits before each call.
+	linger core.Tick
+	// truncAt is when its last truncate of the file it holds returned.
+	truncAt core.Tick
+}
+
+func (pr *runProc) Ready() bool {
+	return pr.d.ready && !pr.failed && !pr.p.Busy() && pr.d.n.Context().Now >= pr.wake
+}
+
+func (pr *runProc) Wake() (core.Tick, bool) { return pr.wake, pr.d.ready && !pr.failed && !pr.p.Busy() }
+
+func (pr *runProc) Next(ctx *core.Context, acts []core.Action) []core.Action {
+	return pr.d.pass(ctx, acts, func() {
+		before := len(pr.d.r.hist.Ops())
+		pr.next()
+		if len(pr.d.r.hist.Ops()) > before {
+			pr.op = before
+		}
+		pr.wake = ctx.Now + core.Tick(pr.d.r.rng.Below(2000))
+		if pr.linger != 0 && pr.open {
+			pr.wake += core.Tick(pr.d.r.rng.Below(uint64(pr.linger)))
+		}
+	})
+}
+
+func (pr *runProc) next() {
+	r, p := pr.d.r, pr.p
+	if pr.writing {
+		op := r.hist.Ops()[pr.op]
+		pr.written, pr.writing = int64(op.Input[1]), false
+		if p.Errno == 0 {
+			pr.written += int64(op.Output[1])
+		}
+	}
+	if pr.open && pr.ino == 0 && p.Errno == 0 {
+		pr.ino = r.hist.Ops()[pr.op].Output[1]
+		if pr.id != 0 {
+			pr.size = max(pr.size, r.sizes[pr.ino])
+		}
+	}
+	if p.Errno != 0 {
+		op := r.hist.Ops()[pr.op]
+		if !r.excused(pr, op, p.Errno) {
+			if r.errnoErr == nil {
+				r.errnoErr = fmt.Errorf("client %d's system call %+v failed with errno %d", pr.client, op, p.Errno)
+			}
+			pr.failed = true
+			return
+		}
+		pr.failedUnder(op)
+	}
+	if pr.closing {
+		if f := &r.files[pr.file]; f.writer == pr {
+			f.writer = nil
+		}
+		pr.open, pr.closing, pr.id, pr.ino = false, false, 0, 0
+	}
+	if r.truncating {
+		pr.truncNext()
+		return
+	}
+	rng := r.rng
+	switch {
+	case !pr.open:
+		pr.file, pr.open, pr.left = int(rng.Below(2)), true, int(rng.Range(1, 4))
+		f := &r.files[pr.file]
+		if f.ino == 0 {
+			pr.open = false
+			return
+		}
+		flags := uint32(0)
+		if f.writer == nil && rng.Chance(1, 2) {
+			r.ids++
+			f.writer, pr.id, pr.written, flags = pr, r.ids, 0, 2
+			pr.size = 8 * int64(rng.Range(1, 1536))
+		}
+		pr.name, pr.openAt, pr.linger = f.name, r.s.Time(), 0
+		if r.lapsing && flags == 0 && r.s.Time() < pr.d.cutUntil {
+			pr.linger = runLease
+		}
+		p.Open(f.name, flags)
+	case pr.id != 0 && pr.written < pr.size && (pr.left == 0 || rng.Chance(3, 4)):
+		n := min(pr.size-pr.written, 8*int64(rng.Range(1, 1024)))
+		p.Write(pr.written, words(pr.id, pr.written, int(n)))
+		pr.written, pr.writing = pr.written+n, true
+		r.sizes[pr.ino] = max(r.sizes[pr.ino], pr.written)
+	case pr.left > 0:
+		pr.left--
+		off, n := 8*int64(rng.Below(uint64(r.sizes[pr.ino]+sim.PageSize)/8)), 8*int(rng.Range(1, 1024))
+		switch k := rng.Below(5); {
+		case k == 0 && pr.id != 0:
+			p.Fsync()
+		case k < 2:
+			p.MapRead(off, n)
+		default:
+			p.Read(off, n)
+		}
+	default:
+		p.Close()
+		pr.closing = true
+	}
+}
+
+// failedUnder takes back an open that failed under a fault: the process holds no file. A process
+// whose handle fails as its daemon took a new session since its open closes it next.
+func (pr *runProc) failedUnder(op sim.Op) {
+	r := pr.d.r
+	if op.Input[0]&0xff == sim.FileOpen {
+		if f := &r.files[pr.file]; f.writer == pr {
+			f.writer = nil
+		}
+		pr.open, pr.id, pr.ino = false, 0, 0
+	}
+	if pr.open && r.fenced(pr, op) {
+		pr.size, pr.left = pr.written, 0
+	}
+}
+
+// words is n bytes at off as a handle id writes them for CloseToOpen.
+func words(id uint64, off int64, n int) []byte {
+	b := make([]byte, n)
+	for i := 0; i+8 <= n; i += 8 {
+		binary.LittleEndian.PutUint64(b[i:], id<<32|uint64(off+int64(i))/8)
+	}
+	return b
+}
+
+// runPool is the pool the daemon's mount allocates from. While the run injects faults it refuses
+// one allocation in allocOdds, and it frees a buffer only after copying it into each send of it still
+// in the network.
+type runPool struct {
+	core.BufPool
+	d *daemon
+}
+
+// allocOdds is the odds against an allocation being refused.
+const allocOdds = 100
+
+func (p runPool) Alloc(n int) (core.IOBuf, error) {
+	if r := p.d.r; p.d.injects() && r.rng.Chance(1, allocOdds) {
+		r.faultAt[p.d.k] = append(r.faultAt[p.d.k], r.s.Time())
+		return core.NoBuf, &core.PoolExhaustedError{Requested: n}
+	}
+	return p.BufPool.Alloc(n)
+}
+
+func (p runPool) Free(b core.IOBuf) {
+	p.d.r.s.Detach(p.d.n.ID(), b)
+	p.BufPool.Free(b)
+}

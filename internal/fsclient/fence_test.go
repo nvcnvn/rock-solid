@@ -1,0 +1,376 @@
+package fsclient
+
+import (
+	"bytes"
+	"encoding/binary"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// A handle opened under a session the mount has left fails EIO, and its release deregisters
+// nothing, as the owner closes its open once that session's fence is acknowledged; an open under
+// the new session registers under it.
+func TestAHandleOfAFencedSessionFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.wantRegs(meta.RegOpen)
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.m.SetSession(8)
+	h.errno(h.write(ino, fh, 0, []byte("after the fence")), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 6}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: fh}}), EIO)
+	fh2 := h.open(ino).Fh
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	if len(h.regs) != 1 || h.regs[0].Reg != meta.RegOpen || h.regs[0].Session != 8 {
+		t.Fatalf("registrations %+v, want one open under session 8", h.regs)
+	}
+	h.regs = nil
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh2}))
+	if len(h.regs) != 1 || h.regs[0].Reg != meta.RegRelease || h.regs[0].Session != 8 {
+		t.Fatalf("registrations %+v, want one release under session 8", h.regs)
+	}
+}
+
+// A write a fenced session's handle returned, or completes after the fence, is not committed by a
+// flush of a handle of the next session: the owner may have evicted the fenced session for a
+// drain it did not answer and purged past the write, which the size would then expose.
+func TestAWriteOfAFencedSessionIsNotCommittedUnderTheNext(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.held = true
+	u := h.write(ino, fh, 6, []byte("across"))
+	h.m.SetSession(8)
+	h.held = false
+	fh2 := h.open(ino).Fh
+	for _, c := range h.chunks {
+		h.answerChunk(c)
+	}
+	h.serve()
+	h.ok(u)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh2}))
+	if a := h.attr(ino); a.Size != 0 {
+		t.Fatalf("a flush under the next session committed size %d", a.Size)
+	}
+}
+
+// A flush of a fenced session's handle that has to read the attributes again after the fence
+// fails EIO and commits nothing.
+func TestAFlushAcrossAFenceCommitsNothing(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.m.SetSession(8)
+	h.held = false
+	for _, s := range h.sent {
+		h.answerTxn(s)
+	}
+	h.serve()
+	h.errno(u, EIO)
+	if a := h.attr(ino); a.Size != 0 {
+		t.Fatalf("the flush committed size %d", a.Size)
+	}
+}
+
+// A READ whose chunks answer after the session lease ran out is not answered with what they read,
+// since an owner may have fenced the session and freed the file meanwhile: it reads again once the
+// lease runs, and fails EIO on a handle of a session the mount has left.
+func TestAReadAnsweredPastTheLeaseReadsAgain(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	lapse := func() uint64 {
+		h.held = true
+		u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 6})
+		h.held, h.m.left = false, 0
+		for _, c := range h.chunks {
+			h.answerChunk(c)
+		}
+		h.chunks = nil
+		h.serve()
+		if slices.ContainsFunc(h.replies, func(b []byte) bool { return binary.LittleEndian.Uint64(b[8:]) == u }) {
+			t.Fatal("a read whose chunks answered past the lease was answered")
+		}
+		h.m.left = meta.SessionLease
+		return u
+	}
+	u := lapse()
+	copy(h.data[ino], "after!")
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	if got := h.ok(u); string(got) != "after!" {
+		t.Fatalf("the read again found %q", got)
+	}
+	u = lapse()
+	h.m.SetSession(8)
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	h.errno(u, EIO)
+}
+
+// A WRITE whose handle's session the mount leaves while it raises alloc_end fails EIO once the
+// raise is in, and sends none of its data under the new session.
+func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.held = true
+	u := h.write(ino, fh, 0, []byte("raised"))
+	h.m.SetSession(8)
+	h.held = false
+	for len(h.reads)+len(h.sent) > 0 {
+		if len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+		} else {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	h.errno(u, EIO)
+	if len(h.chunks)+len(h.data[ino]) != 0 {
+		t.Fatalf("the write sent %d chunk calls, wrote %q", len(h.chunks), h.data[ino])
+	}
+}
+
+// A GETATTR through a handle, sent before the mount leaves the handle's session and finding the
+// file freed after, fails EIO, as the handle does, not ENOENT.
+func TestAGetattrInFlightAcrossAFenceFailsEIO(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh})
+	h.m.SetSession(8)
+	h.held = false
+	reads := h.reads
+	h.reads = nil
+	for _, rd := range reads {
+		h.m.ReadDone(&h.ctx, rd.Token, nil, &h.out)
+	}
+	h.serve()
+	h.errno(u, EIO)
+}
+
+// An OPEN registered under session 7 and answered after the mount takes 8 fails EIO: the owner
+// holds the open as session 7's, which closes at 7's fence, so a handle under 8 could outlive it.
+func TestAnOpenAnsweredAfterASessionChangeFailsEIO(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.regs = nil
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})
+	h.m.SetSession(8)
+	h.held = false
+	reads := h.reads
+	h.reads = nil
+	for _, rd := range reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	if len(h.regs) != 1 || h.regs[0].Reg != meta.RegOpen || h.regs[0].Session != 7 {
+		t.Fatalf("registrations %+v, want one open under session 7", h.regs)
+	}
+	h.errno(u, EIO)
+}
+
+// After a fence the replay keys of later requests name the new session.
+func TestARequestAfterAFenceNamesTheNewSession(t *testing.T) {
+	h := newMount(t, Config{})
+	h.m.SetSession(9)
+	h.mkdir(meta.RootInode, "d")
+	var k meta.Key
+	if tx := h.txns[len(h.txns)-1]; meta.DecodeKey(tx.Replay, &k) != nil || k.Session != 9 {
+		t.Fatalf("the mkdir's replay key %x names session %d, want 9", tx.Replay, k.Session)
+	}
+}
+
+// A paused daemon's kernel serves no stale page once the session lease ends: no timeout the daemon
+// gave it reaches past the lease, so its next read after another node's write asks for the
+// attributes, whose new mtime drops the old pages. Planted, a timeout past the lease serves them.
+func TestAPausedClientsKernelServesNoStalePageAfterItsLeaseEnds(t *testing.T) {
+	old, fresh := bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
+	for _, planted := range []bool{false, true} {
+		h := newMount(t, Config{})
+		h.m.plant.attrPastLease = planted
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, old))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+		h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+		var now core.Tick
+		k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+		pump := func() {
+			for fr, ok := k.Read(); ok; fr, ok = k.Read() {
+				var rq fuseproto.Request
+				if err := fuseproto.Decode(fr, &rq); err != nil {
+					t.Fatal(err)
+				}
+				h.replies = h.replies[:0]
+				if rq.Opcode == fuseproto.OpInit {
+					o, err := Negotiate(&rq.Init)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h.replies = append(h.replies, fuseproto.AppendInit(nil, rq.Unique, &o))
+				} else {
+					h.m.Request(&h.ctx, h.now, &rq, &h.out)
+					h.serve()
+				}
+				for _, b := range h.replies {
+					if err := k.Write(b); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		h.m.left = 300_000
+		p := k.Process(0)
+		p.Open("f", 0)
+		pump()
+		p.Read(0, sim.PageSize)
+		pump()
+		if p.Busy() || !bytes.Equal(p.Data, old) {
+			t.Fatalf("planted %v: the first read gave %d bytes, busy %v", planted, len(p.Data), p.Busy())
+		}
+		h.data[ino] = fresh
+		a := h.attr(ino)
+		a.Mtime += 1e9
+		h.setAttr(ino, a)
+		now, h.m.left = 400_000, meta.SessionLease
+		p.Read(0, sim.PageSize)
+		pump()
+		if stale := bytes.Equal(p.Data, old); p.Busy() || stale != planted {
+			t.Fatalf("planted %v: the read after the lease served the old page: %v, busy %v", planted, stale, p.Busy())
+		}
+	}
+}
+
+// A GETATTR in hand marks its file's attributes expired in the kernel, which a resume's drop spares,
+// until the machine gives the file's attributes with a timeout again, here a LOOKUP's.
+func TestAGetattrInHandAsksForAttributesUntilAReplyGivesThem(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+	h.held = false
+	if !h.m.asksAttr(ino) {
+		t.Fatal("a GETATTR fetching asks for no attributes")
+	}
+	h.lookup(meta.RootInode, "f")
+	if h.m.asksAttr(ino) {
+		t.Fatal("after a LOOKUP gave the file's attributes, the GETATTR still asks")
+	}
+}
+
+// No entry or attribute timeout a reply gives reaches past the session lease once the kernel has
+// rounded it up to a jiffy and trusted it through that jiffy, two ticks at HZ=100, and one is
+// given while the lease has a cache time left.
+func TestNoTimeoutReachesPastTheSessionLease(t *testing.T) {
+	const twoTicks core.Tick = 20_000
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	h.mkdir(meta.RootInode, "d")
+	for _, left := range []core.Tick{2 * cacheTime, cacheTime, 300_000, 30_000, leaseSlack, twoTicks, 1} {
+		h.m.left = left
+		for _, name := range []string{"f", "d"} {
+			e := h.entry(h.lookup(meta.RootInode, name))
+			for _, d := range [][2]uint64{{e.EntryValid, uint64(e.EntryValidNsec)}, {e.AttrValid, uint64(e.AttrValidNsec)}} {
+				if to := core.Tick(d[0]*1e6 + d[1]/1e3); to != 0 && to+twoTicks > left {
+					t.Fatalf("%q's entry with %d µs of lease left: %+v", name, left, e)
+				}
+			}
+			if left > cacheTime && e.AttrValid == 0 && e.AttrValidNsec == 0 {
+				t.Fatalf("%q's entry with %d µs of lease left gives no attributes: %+v", name, left, e)
+			}
+		}
+	}
+}
+
+// A chunk write held while the lease lapsed is never sent under the session the mount takes next:
+// the fenced session's write fails, and the new session sends nothing for it.
+func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	var out MountOutput
+	g.SetSession(&ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	g.SetMembership(&ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+	g.SetTable(&ctx, &tbl, nil, &out)
+	g.SetSession(&ctx, 7, 0, &out)
+	g.chunk(&ctx, &ChunkCall{File: g.m.file(5), Data: words(1, 0, 64)})
+	out.Reset()
+	g.SetSession(&ctx, 8, meta.SessionLease, &out)
+	var u chunkstore.Update
+	for _, a := range out.Actions {
+		frame, data := chunkstore.Frame(ctx.Pool, &a.Msg)
+		if kind, err := chunkstore.Peek(frame); a.Kind == core.ActNetSend && err == nil && kind == chunkstore.KindWrite {
+			if err := chunkstore.DecodeUpdate(frame, data, &u); err != nil {
+				t.Fatal(err)
+			}
+			t.Fatalf("session 7's held write of inode %d sent under session %d", u.Chunk.Inode, u.Session)
+		}
+	}
+	if len(g.writes) != 0 {
+		t.Fatalf("%d writes still held", len(g.writes))
+	}
+}
+
+// A late answer to a chunk write of an earlier start of the process answers no write of this one.
+// A restarted daemon keeps its node's address, and a device answers there a write the dead start
+// sent, as one parked for a session table, so each start's chunk client numbers its requests from
+// a base its start names (NewMount's inc), as its meta client does.
+func TestAnEarlierStartsChunkReplyAnswersNoWriteOfTheNext(t *testing.T) {
+	var first core.RequestID
+	for inc := uint64(1); inc <= 2; inc++ {
+		ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+		g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, inc)
+		var out MountOutput
+		g.SetSession(&ctx, 6+inc, meta.SessionLease, &out)
+		tbl := runTable()
+		g.SetMembership(&ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+		g.SetTable(&ctx, &tbl, nil, &out)
+		out.Reset()
+		g.chunk(&ctx, &ChunkCall{File: g.m.file(5), Data: words(inc, 0, 64)})
+		var u chunkstore.Update
+		for _, a := range out.Actions {
+			frame, data := chunkstore.Frame(ctx.Pool, &a.Msg)
+			if kind, err := chunkstore.Peek(frame); a.Kind != core.ActNetSend || err != nil || kind != chunkstore.KindWrite {
+				continue
+			}
+			if err := chunkstore.DecodeUpdate(frame, data, &u); err != nil {
+				t.Fatal(err)
+			}
+			if inc == 1 {
+				first = u.ID
+				continue
+			}
+			ev := core.Event{Kind: core.EvNetRecv, Peer: a.Peer}
+			rp := chunkstore.Response{Kind: chunkstore.KindReply, ID: first, Version: chunkstore.MakeVersion(1, 1)}
+			ev.Msg.Len = uint16(len(chunkstore.AppendResponse(ev.Msg.Body[:0], &rp)))
+			out.Reset()
+			g.OnEvent(&ctx, &ev, &out)
+			if g.cl.Pending() != 1 {
+				t.Fatalf("start 1's reply to write %d answered start 2's write %d", first, u.ID)
+			}
+			return
+		}
+	}
+	t.Fatal("start 2 sent no chunk write")
+}

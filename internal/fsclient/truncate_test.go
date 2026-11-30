@@ -1,0 +1,182 @@
+package fsclient
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"maps"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// A last close whose flush failed takes the node's writes past the size with it: the owner drains
+// only the mounts that have the file open, so a commit under a later open could claim bytes a
+// truncate's purge zeroed meanwhile.
+func TestALastCloseEndsTheClaimOfAFailedFlush(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	h.held = false
+	for _, s := range h.sent {
+		h.m.TxnDone(&h.ctx, s.Token, nil, meta.ErrFenced, &h.out)
+	}
+	h.serve()
+	h.errno(u, EIO)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	fh2 := h.open(ino).Fh
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh2}))
+	if a := h.attr(ino); a.Size != 0 {
+		t.Fatalf("a commit after the last close claimed size %d", a.Size)
+	}
+}
+
+// A smaller size truncates, its own writes not yet committed past it cut and the purge entry from
+// the new size merged into the pending one; a larger one waits, polling the entry, until no purge
+// is pending, then extends.
+func TestSetattrTruncatesAndExtendsOnceThePurgeRan(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	size := func(s uint64) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: s}})
+	}
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, make([]byte, 50)))
+	if _, _, a, err := fuseproto.DecodeAttrOut(h.ok(size(120))); err != nil || a.Size != 120 {
+		t.Fatalf("truncate answered %+v %v", a, err)
+	}
+	h.ok(size(40))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	var r meta.ScanResult
+	if err := h.s.Scan(key, append(bytes.Clone(key), 0), 1, &r); err != nil || len(r.KVs) != 1 {
+		t.Fatalf("no purge entry: %v", err)
+	}
+	if p, err := meta.DecodePurge(r.KVs[0].Value); err != nil || p != (meta.Purge{Start: 40, End: 1}) {
+		t.Fatalf("purge entry %+v %v", p, err)
+	}
+	if a := h.attr(ino); a.Size != 40 || a.AllocEnd != 1 {
+		t.Fatalf("truncate stored %+v", a)
+	}
+	h.held = true
+	u := size(80)
+	for polls := 0; polls < 2; {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			if rd.Poll {
+				polls++
+			}
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if slices.ContainsFunc(h.replies, func(b []byte) bool { return binary.LittleEndian.Uint64(b[8:]) == u }) {
+		t.Fatal("an extension over a pending purge was answered")
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = false
+	for _, rd := range h.reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 80 {
+		t.Fatalf("extension stored %+v", a)
+	}
+}
+
+// A truncate to a size past the committed one but below the node's own writes not yet committed
+// commits that size over a pending purge's range, so it waits for the purge as an extension does.
+func TestATruncateAboveTheCommittedSizeWaitsForThePurge(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, make([]byte, 50)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{Start: 100, End: 1}))}})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 120}})
+	for polls, i := 0, 0; polls < 2 && i < 10; i++ {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			if rd.Poll {
+				polls++
+			}
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if a := h.attr(ino); a.Size != 100 {
+		t.Fatalf("the truncate committed %+v over a pending purge", a)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = false
+	for _, rd := range h.reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 120 {
+		t.Fatalf("the truncate stored %+v", a)
+	}
+}
+
+const invPurgeMisses = "a purge never misses a chunk written before a crash"
+
+// scanner reads at most limit keys of [start, end) from a MetaStore state.
+type scanner func(start, end []byte, limit int, r *meta.ScanResult) error
+
+// purgeMisses checks that every chunk last names as holding data of an inode, up to and
+// including its chunk index, lies below the inode's alloc_end, or, once the inode is removed,
+// within its purge entry.
+func purgeMisses(scan scanner, last map[uint64]uint64) error {
+	for _, ino := range slices.Sorted(maps.Keys(last)) {
+		chunk := last[ino]
+		k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
+		var r meta.ScanResult
+		if err := scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil {
+			return err
+		}
+		var a meta.Attr
+		if len(r.KVs) == 1 && meta.DecodeAttr(r.KVs[0].Value, &a) == nil && a.AllocEnd > chunk {
+			continue
+		}
+		p, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+		if err := scan(p, append(bytes.Clone(p), 0), 1, &r); err != nil {
+			return err
+		}
+		if len(r.KVs) == 1 {
+			if e, err := meta.DecodePurge(r.KVs[0].Value); err == nil && e.Start == 0 && e.End > chunk {
+				continue
+			}
+		}
+		return fmt.Errorf("chunk %d of inode %x lies past its alloc_end and its purge entry", chunk, ino)
+	}
+	return nil
+}
+
+func TestAWriteBeforeItsRaiseLeavesAChunkThePurgeMisses(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		h := newMount(t, Config{})
+		h.m.plant.raiseAfterWrite = planted
+		ino, fh := h.create(meta.RootInode, "f")
+		h.held = true
+		h.write(ino, fh, 0, []byte("x"))
+		for _, c := range h.chunks {
+			h.answerChunk(c)
+		}
+		h.m, h.out, h.held = New(h.m.cfg), Output{}, false
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+		if err := h.purgeMisses(); (err != nil) != planted {
+			t.Fatalf("planted %v: %v", planted, err)
+		}
+	}
+}
