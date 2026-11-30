@@ -138,6 +138,18 @@ func TestAPushedTableGoesToEveryReplicaUnasked(t *testing.T) {
 	}
 }
 
+// A pushed table that only acknowledges its version's fences is handed on: a new owner's grace
+// period ends only once its server learns the acknowledgment, so dropping it held every purge
+// of the purge run's seed 0 for good.
+func TestAPushedAcknowledgmentGoesToEveryReplica(t *testing.T) {
+	r := newRun(t, 1, 10, 11)
+	r.table(0, chunkstore.SessionTable{Version: 2, Acked: 1, Next: 3})
+	hs := r.table(0, chunkstore.SessionTable{Version: 2, Acked: 2, Next: 3})
+	if len(hs) != 2 || hs[10].Table.Acked != 2 {
+		t.Fatalf("the acknowledgment handed %+v", hs)
+	}
+}
+
 // A session table from any peer but the control plane is dropped: one with a huge version would
 // otherwise pin the node's table and every store's, since no real table would count as newer.
 func TestATableFromAnotherPeerIsDropped(t *testing.T) {
