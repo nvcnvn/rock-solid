@@ -48,6 +48,36 @@ func TestAnUnsizedDiskMovesNothing(t *testing.T) {
 	}
 }
 
+// A disk of no known size holds balancing but not a drain: the drained disk's members move to sized
+// disks, none onto the unsized one. An unsized disk that sheds its members, draining or down for
+// refill_after, holds nothing: a 4 TB disk added beside it fills to its target, past what the shed
+// members alone bring it.
+func TestAnUnsizedDiskHoldsNoDrain(t *testing.T) {
+	l := placed(t, nodesOf(rep(3, 128), 5, 1, 2))
+	l.disks[4].Blocks = 0
+	before := len(l.holding(4))
+	l.disk(0).Drain = true
+	l.settle(t)
+	if n, m := len(l.holding(0)), len(l.holding(4)); n != 0 || m > before {
+		t.Fatalf("a drain beside an unsized disk leaves %d PGs on the drained disk and %d on the unsized one, %d before", n, m, before)
+	}
+	for _, shed := range []string{"draining", "down for refill_after"} {
+		l := placed(t, nodesOf(rep(3, 128), 4, 1, 2))
+		l.disks[3].Blocks = 0
+		if shed == "draining" {
+			l.disk(3).Drain = true
+		} else {
+			l.mark(MarkDown, 3)
+			l.now += RefillAfter
+		}
+		l.grow(4, 4, 0)
+		l.settle(t)
+		if ok, loads := l.converged(); !ok {
+			t.Errorf("an unsized disk %s holds balancing: %s", shed, loads)
+		}
+	}
+}
+
 // An operator's edit that names more disks than the width, a disk twice or two disks in one domain is ignored, pin and all.
 func TestEditsKeepTheRules(t *testing.T) {
 	l := placed(t, nodesOf(rep(3, 16), 4, 2, 2))
