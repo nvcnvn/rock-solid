@@ -17,9 +17,9 @@ import (
 
 var fn struct {
 	getDeviceList, freeDeviceList, getDeviceName, openDevice, closeDevice uintptr
-	queryPort, queryGID, allocPD, deallocPD, regMR, deregMR                 uintptr
-	createChannel, destroyChannel, createCQ, destroyCQ, getCQEvent, ackCQ   uintptr
-	createQP, modifyQP, destroyQP                                           uintptr
+	queryPort, queryGID, allocPD, deallocPD, regMR, deregMR               uintptr
+	createChannel, destroyChannel, createCQ, destroyCQ, getCQEvent, ackCQ uintptr
+	createQP, modifyQP, destroyQP                                         uintptr
 }
 
 // Load opens libibverbs; an error means the node has no rdma-core and talks TCP.
@@ -50,8 +50,8 @@ func call(f uintptr, args ...uintptr) uintptr {
 	return r
 }
 
-func u32(p uintptr) uint32       { return *(*uint32)(unsafe.Pointer(p)) }
-func ptr(p uintptr) uintptr      { return *(*uintptr)(unsafe.Pointer(p)) }
+func u32(p uintptr) uint32  { return *(*uint32)(unsafe.Pointer(p)) }
+func ptr(p uintptr) uintptr { return *(*uintptr)(unsafe.Pointer(p)) }
 func cstr(p uintptr) string {
 	var b []byte
 	for ; *(*byte)(unsafe.Pointer(p)) != 0; p++ {
@@ -198,10 +198,10 @@ func (d *Device) NewChannel() (*Channel, error) {
 
 // CQ is a completion queue.
 type CQ struct {
-	d     *Device
-	p     uintptr
-	out   uintptr // two pointer slots for ibv_get_cq_event
-	acks  uint32
+	d    *Device
+	p    uintptr
+	out  uintptr // two pointer slots for ibv_get_cq_event
+	acks uint32
 }
 
 // NewCQ makes a CQ of n entries reporting to ch, or to nobody with ch nil.
@@ -258,10 +258,10 @@ func (c *CQ) Destroy() {
 
 // QP is a reliable-connection queue pair.
 type QP struct {
-	d   *Device
-	p   uintptr
-	Num uint32
-	bad uintptr
+	d    *Device
+	p    uintptr
+	Num  uint32
+	bad  uintptr
 	attr uintptr
 }
 

@@ -1,8 +1,8 @@
 package rdmanet
 
 import (
-	"os"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 

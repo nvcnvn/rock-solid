@@ -120,12 +120,12 @@ type conn struct {
 	done, posted, tail int // segments [done, posted) are in flight, [posted, tail) queued; SENDs complete in order
 	queued             int
 
-	hdr          []byte
-	hdrMR        verbs.MR
-	hdrW, hdrR   uint32
-	recv         []byte
-	recvMR       verbs.MR
-	repost       []int
+	hdr        []byte
+	hdrMR      verbs.MR
+	hdrW, hdrR uint32
+	recv       []byte
+	recvMR     verbs.MR
+	repost     []int
 
 	dec decoder
 }
