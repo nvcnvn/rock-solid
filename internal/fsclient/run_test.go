@@ -140,6 +140,10 @@ type fsRun struct {
 	devs  [3]*devRep
 	ds    [clientNodes]*daemon
 	files [2]runFile
+	// dirs has both daemons make and move directories across each other (see dirStep), and
+	// dirMoves counts the moves across directories that succeeded.
+	dirs     bool
+	dirMoves int
 	// incs counts the daemons' starts, clients the history's clients and ids the writing handles;
 	// nodeOf is each client's daemon.
 	incs, ids  uint64
@@ -479,6 +483,9 @@ func (r *fsRun) faults() {
 		if d.k == 0 && d.n.Up() && d.injects() && !d.waiting && now >= d.churnAt {
 			d.churnAt = now + core.Tick(r.rng.Below(uint64(churnGap)))
 			r.churn(d, &r.files[r.rng.Below(2)])
+		}
+		if r.dirs && d.n.Up() && d.injects() && !d.waiting && now >= d.dirAt {
+			r.dirStep(d)
 		}
 	}
 	r.move()

@@ -53,6 +53,14 @@ func AppendRequest(dst []byte, r *Request) []byte {
 		dst = le.AppendUint32(dst, r.Umask)
 		dst = le.AppendUint32(dst, r.OpFlags)
 		dst = append(append(dst, r.Name...), 0)
+	case OpMkdir:
+		dst = le.AppendUint32(dst, r.Mode)
+		dst = le.AppendUint32(dst, r.Umask)
+		dst = append(append(dst, r.Name...), 0)
+	case OpRename:
+		dst = le.AppendUint64(dst, r.NewDir)
+		dst = append(append(dst, r.Name...), 0)
+		dst = append(append(dst, r.NewName...), 0)
 	case OpGetattr:
 		dst = le.AppendUint64(dst, uint64(r.OpFlags))
 		dst = le.AppendUint64(dst, r.Fh)

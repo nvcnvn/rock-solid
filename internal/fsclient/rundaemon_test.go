@@ -37,6 +37,8 @@ type daemon struct {
 	// unlinks a file while its processes run.
 	waiting bool
 	churnAt core.Tick
+	// dirAt is when the daemon next makes or moves a directory, in a run with dirs.
+	dirAt core.Tick
 	frame   []byte
 	// rc sends the root's Txn under rootTok, from a client of its own on the same loop.
 	rc      *meta.Client
@@ -274,6 +276,13 @@ func (d *daemon) created(msg *core.Msg) {
 			continue
 		}
 		ino, _, err := meta.DecodeEntry(op.Value)
+		if !slices.ContainsFunc(d.txn.Ops, func(o meta.Op) bool {
+			var a meta.Key
+			return o.Kind == meta.OpPut && meta.DecodeKey(o.Key, &a) == nil && a.Tag == meta.InodeAttr && a.Inode == ino
+		}) {
+			// A rename puts an entry of an inode it does not create.
+			continue
+		}
 		if prev, ok := r.creates[ino]; err == nil && ok && prev != string(d.txn.Replay) && r.idErr == nil {
 			r.idErr = fmt.Errorf("inode %x created by request %x and by %x", ino, prev, d.txn.Replay)
 		}
@@ -434,6 +443,9 @@ func (d *daemon) next() {
 	}
 	d.step++
 	d.waiting = true
+	if d.steps[d.step-1].Opcode == opDirStep {
+		d.steps[d.step-1] = r.dirRequest()
+	}
 	rq := d.steps[d.step-1]
 	for _, f := range r.files {
 		if rq.Opcode == fuseproto.OpUnlink && f.name == string(rq.Name) {
@@ -651,6 +663,9 @@ func (d *daemon) reply(frame []byte) {
 	}
 	d.waiting, d.advance = false, true
 	rq := d.steps[d.step-1]
+	if rq.Opcode == fuseproto.OpRename && h.Error == 0 && rq.NodeID != rq.NewDir {
+		d.r.dirMoves++
+	}
 	if h.Error != 0 && d.ready {
 		// A fault failed a churn request, which may still apply.
 		if name := d.r.rename(rq.Name); name != "" {
