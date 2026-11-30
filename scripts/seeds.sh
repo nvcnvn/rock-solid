@@ -81,6 +81,7 @@ internal/meta TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen 2000
 internal/loop/nettest TestSuiteOnTheSimulatedNetwork 100
 internal/fsclient TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes 150
 internal/fsclient TestTheMountsLapseRunKeepsItsInvariants 150
+internal/fsclient TestTheTruncateRunKeepsItsInvariants 150
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
