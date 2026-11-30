@@ -479,6 +479,7 @@ func TestDecodeCheckCatchesABrokenEncoder(t *testing.T) {
 	}
 	for _, b := range breakers {
 		t.Run(b.name, func(t *testing.T) {
+			t.Parallel()
 			for seed := uint64(1); seed <= 100; seed++ {
 				func() {
 					defer func() {
