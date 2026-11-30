@@ -94,6 +94,8 @@ type nodesRun struct {
 	evicts  bool
 	erng    *core.Rand
 	evictAt core.Tick
+	// sent, if set, sees each send a device's loop makes.
+	sent func(dm *devMachine, a *core.Action)
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
@@ -347,6 +349,20 @@ func (r *nodesRun) evict() {
 
 // run sets the pool up, then runs the rounds, failing on the first invariant broken.
 func (r *nodesRun) run() error {
+	if err := r.setup(); err != nil {
+		return err
+	}
+	for i := range runRounds {
+		r.faults()
+		if err := r.heal(i%2 == 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setup waits for every disk to join and places the pool over them.
+func (r *nodesRun) setup() error {
 	disks := 0
 	for _, d := range devicesOn {
 		disks += d
@@ -378,12 +394,6 @@ func (r *nodesRun) run() error {
 		return errors.New("the pool was never placed")
 	}
 	r.t.Logf("pool placed at %d", r.s.Time())
-	for i := range runRounds {
-		r.faults()
-		if err := r.heal(i%2 == 0); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

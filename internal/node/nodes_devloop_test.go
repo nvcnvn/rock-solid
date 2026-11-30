@@ -147,6 +147,9 @@ func (dm *devMachine) Flush() bool              { return false }
 // Execute keeps a send for the scheduler and runs a disk action on the loop's disk.
 func (dm *devMachine) Execute(a *core.Action) {
 	if a.Kind == core.ActNetSend {
+		if dm.sr.r.sent != nil {
+			dm.sr.r.sent(dm, a)
+		}
 		dm.sends = append(dm.sends, *a)
 		return
 	}

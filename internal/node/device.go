@@ -582,7 +582,7 @@ func TakeMembership(ctx *core.Context, rep *chunkstore.Replica, ds []meta.DiskAd
 // Hand hands the replica and the server the session table h carries, answering the replica's ask
 // h.Answers.
 func (d *Device) Hand(ctx *core.Context, h *Hand, out *DeviceOutput) {
-	if h.Table.Version > d.sess.Version || h.Table.Version == d.sess.Version && h.Table.Next > d.sess.Next {
+	if newerSessions(&h.Table, &d.sess) {
 		d.sess = h.Table
 	}
 	d.sv.SetSessions(&h.Table, answered(h.Answers, d.srvAsk, d.srvAt))

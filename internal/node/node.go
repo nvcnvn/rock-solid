@@ -467,7 +467,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	if kind != meta.KindSessions || meta.DecodeSessions(ctx.Pool, &ev.Msg, &t) != nil {
 		return
 	}
-	newer := t.Version > n.table.Version || t.Version == n.table.Version && t.Next > n.table.Next
+	newer := newerSessions(&t, &n.table)
 	if newer {
 		n.table = t
 	}
@@ -486,6 +486,12 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		n.fetching = false
 		n.fetch(ctx, out)
 	}
+}
+
+// newerSessions reports whether t is newer than o: of a later version, or of the same one with a
+// later start or more of its fences acknowledged.
+func newerSessions(t, o *chunkstore.SessionTable) bool {
+	return t.Version > o.Version || t.Version == o.Version && (t.Next > o.Next || t.Acked > o.Acked)
 }
 
 // fetch asks the control plane for the session table if a replica has an ask not yet answered.
