@@ -96,39 +96,41 @@ type Map struct {
 
 // Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last heartbeat.
 type Disk struct {
-	Loop        uint32    `json:"loop"`
-	Path        string    `json:"path" name:"yes"`
-	Device      uint64    `json:"device,string" name:"yes"`
-	State       string    `json:"state" name:"no"`
-	Disk        uint32    `json:"disk"`
-	Log         uint64    `json:"log,string" name:"no"`
-	Blocks      uint64    `json:"blocks"`
-	Reserve     uint64    `json:"reserve_blocks"`
-	Fill        uint64    `json:"fill_blocks"`
-	OldestIOUs  core.Tick `json:"oldest_io_age_us"`
-	Run         uint64    `json:"run,string" name:"no"`
-	Epoch       uint64    `json:"table_epoch"`
-	Sessions    uint64    `json:"session_table_version"`
-	MemberAckUs []Latency `json:"member_ack_p99"`
+	Loop        uint32     `json:"loop"`
+	Path        string     `json:"path" name:"yes"`
+	Device      uint64     `json:"device,string" name:"yes"`
+	State       string     `json:"state" name:"no"`
+	Disk        uint32     `json:"disk"`
+	Log         uint64     `json:"log,string" name:"no"`
+	Blocks      uint64     `json:"blocks"`
+	Reserve     uint64     `json:"reserve_blocks"`
+	Fill        uint64     `json:"fill_blocks"`
+	OldestIOUs  core.Tick  `json:"oldest_io_age_us"`
+	Run         uint64     `json:"run,string" name:"no"`
+	Epoch       uint64     `json:"table_epoch"`
+	Sessions    uint64     `json:"session_table_version"`
+	MemberAckUs []Latency  `json:"member_ack_p99"`
 	Health      DiskHealth `json:"health"`
 }
 
 // DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical
 // warning, media errors and their growth over the last day, its store's I/O errors and checksum
-// failures in the last hour, its wear against its rating and what it was written in the last day,
+// failures since it opened and the age of the last of each, its wear against its rating and what it was written in the last day,
 // and its recovery rate over the last minute and of its last rebuild. SMART fields stay 0 for a
 // device that does not report them.
 type DiskHealth struct {
-	CriticalWarning    uint8  `json:"critical_warning"`
-	MediaErrors        uint64 `json:"media_errors"`
-	MediaErrorsDay     uint64 `json:"media_errors_last_day"`
-	IOErrorsHour       uint32 `json:"io_errors_last_hour"`
-	ChecksumErrorsHour uint32 `json:"checksum_errors_last_hour"`
-	WearPercent        uint8  `json:"wear_percent"`
-	WrittenBytes       uint64 `json:"written_bytes"`
-	WrittenDayBytes    uint64 `json:"written_last_day_bytes"`
-	RecoveryRate       uint64 `json:"recovery_bytes_per_s"`
-	LastRebuildRate    uint64 `json:"last_rebuild_bytes_per_s"`
+	CriticalWarning    uint8     `json:"critical_warning"`
+	MediaErrors        uint64    `json:"media_errors"`
+	MediaErrorsDay     uint64    `json:"media_errors_last_day"`
+	IOErrors           uint32    `json:"io_errors"`
+	IOErrorAgeUs       core.Tick `json:"io_error_age_us"`
+	ChecksumErrors     uint32    `json:"checksum_errors"`
+	ChecksumErrorAgeUs core.Tick `json:"checksum_error_age_us"`
+	WearPercent        uint8     `json:"wear_percent"`
+	WrittenBytes       uint64    `json:"written_bytes"`
+	WrittenDayBytes    uint64    `json:"written_last_day_bytes"`
+	RecoveryRate       uint64    `json:"recovery_bytes_per_s"`
+	LastRebuildRate    uint64    `json:"last_rebuild_bytes_per_s"`
 }
 
 // Latency is a member disk's 99th-percentile acknowledgment time.

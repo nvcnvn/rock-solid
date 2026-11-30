@@ -52,6 +52,14 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		Reserve: d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
 	if d.st != nil {
 		k.OldestIOUs = d.st.Oldest(ctx.Now)
+		io, sum := d.st.Errors()
+		k.Health.IOErrors, k.Health.ChecksumErrors = io.N, sum.N
+		if io.N > 0 {
+			k.Health.IOErrorAgeUs = ctx.Now - min(io.Last, ctx.Now)
+		}
+		if sum.N > 0 {
+			k.Health.ChecksumErrorAgeUs = ctx.Now - min(sum.Last, ctx.Now)
+		}
 	}
 	if r := d.rep; r != nil {
 		k.Disk, k.Fill, k.Run = r.Disk(), r.Fill(), r.Run()

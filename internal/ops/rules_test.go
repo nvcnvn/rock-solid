@@ -22,7 +22,7 @@ var scenarios = map[string]func(c *cluster){
 	"group_no_majority": func(c *cluster) { c.down(1, 0); c.down(2, 0) },
 	"pool_full":         func(c *cluster) { c.node(10).Leader.Pools[0].Full = true },
 	"one_clean_copy":    func(c *cluster) { c.short(0, 1); c.short(0, 2) },
-	"failing_needed":    func(c *cluster) { c.down(3, 0); c.node(1).Disks[0].Health.IOErrorsHour = 1 },
+	"failing_needed":    func(c *cluster) { c.down(3, 0); c.node(1).Disks[0].Health.IOErrors = 1 },
 	"member_down":       func(c *cluster) { c.down(3, 0) },
 	"pg_short":          func(c *cluster) { c.short(0, 1) },
 	"pg_peering":        func(c *cluster) { c.node(1).Members[0].Active = false },
@@ -168,6 +168,9 @@ func TestFailingDisk(t *testing.T) {
 	if why := Failing(&DiskHealth{MediaErrors: 9, WearPercent: 80, WrittenBytes: 1, RecoveryRate: 1}, &LeaderDisk{Flaps: 2}); why != "" {
 		t.Fatalf("a disk with old media errors, wear and flaps alone is failing: %s", why)
 	}
+	if Failing(&DiskHealth{IOErrors: 3, IOErrorAgeUs: errorWindow, ChecksumErrors: 1, ChecksumErrorAgeUs: errorWindow}, nil) != "" {
+		t.Fatal("errors an hour old make a disk failing")
+	}
 	if Failing(&DiskHealth{}, nil) != "" {
 		t.Fatal("a disk is failing with no leader read")
 	}
@@ -177,8 +180,8 @@ func TestFailingDisk(t *testing.T) {
 	}{
 		"critical warning": {h: DiskHealth{CriticalWarning: 1}},
 		"media errors":     {h: DiskHealth{MediaErrors: 9, MediaErrorsDay: 1}},
-		"I/O errors":       {h: DiskHealth{IOErrorsHour: 1}},
-		"checksum":         {h: DiskHealth{ChecksumErrorsHour: 1}},
+		"I/O errors":       {h: DiskHealth{IOErrors: 1, IOErrorAgeUs: errorWindow - 1}},
+		"checksum":         {h: DiskHealth{ChecksumErrors: 1}},
 		"stalled":          {l: LeaderDisk{Stalled: true}},
 		"slow":             {l: LeaderDisk{Slow: true}},
 	} {

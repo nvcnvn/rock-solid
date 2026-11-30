@@ -68,6 +68,9 @@ func item(id, text, explain string) Item {
 	return Item{State: RuleByID(id).Raises, Rule: id, Text: text, Explain: explain}
 }
 
+// errorWindow is how recent a store's I/O error or checksum failure makes its disk failing.
+const errorWindow = core.Tick(3_600_000_000)
+
 // Failing is why disk d is failing, "" while it is not: a fact, never a score, since a healthy
 // drive has none of them. l is the leader's view of it, nil when no leader was read.
 func Failing(h *DiskHealth, l *LeaderDisk) string {
@@ -76,10 +79,10 @@ func Failing(h *DiskHealth, l *LeaderDisk) string {
 		return fmt.Sprintf("NVMe critical warning %#x", h.CriticalWarning)
 	case h.MediaErrorsDay > 0:
 		return fmt.Sprintf("%d media errors in the last day", h.MediaErrorsDay)
-	case h.IOErrorsHour > 0:
-		return fmt.Sprintf("%d I/O errors in the last hour", h.IOErrorsHour)
-	case h.ChecksumErrorsHour > 0:
-		return fmt.Sprintf("%d checksum failures in the last hour", h.ChecksumErrorsHour)
+	case h.IOErrors > 0 && h.IOErrorAgeUs < errorWindow:
+		return fmt.Sprintf("an I/O error %s ago", time.Duration(h.IOErrorAgeUs)*time.Microsecond)
+	case h.ChecksumErrors > 0 && h.ChecksumErrorAgeUs < errorWindow:
+		return fmt.Sprintf("a checksum failure %s ago", time.Duration(h.ChecksumErrorAgeUs)*time.Microsecond)
 	case l != nil && l.Stalled:
 		return "marked stalled within flap_window"
 	case l != nil && l.Slow:
@@ -296,7 +299,9 @@ func (v *view) ruleItems(st *Status) {
 	}
 }
 
-func explainDisk(d uint32) string { return "rock-solid explain disk " + strconv.FormatUint(uint64(d), 10) }
+func explainDisk(d uint32) string {
+	return "rock-solid explain disk " + strconv.FormatUint(uint64(d), 10)
+}
 
 func groupName(g GroupStatus) string {
 	if g.Control {

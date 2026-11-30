@@ -353,21 +353,23 @@ type plants struct {
 
 // Store is the single-node ChunkStore of one disk: its log, its chunk index and the operations on them.
 type Store struct {
-	cfg      Config
-	phase    phase
-	err      error
-	log      *disklog.Log
-	rec      *disklog.Recovery
-	mode     disklog.Mode
-	lout     disklog.Output
-	ix       *Index
-	recs     []byte
-	sched    *lsm.Scheduler
-	sb       disklog.Superblock
-	maxWrite uint16
-	interval uint32
-	seq      uint64
-	logGen   uint64
+	// ioErrs and sumErrs count the reads the disk failed and the blocks that failed their checksum.
+	ioErrs, sumErrs ErrorCount
+	cfg             Config
+	phase           phase
+	err             error
+	log             *disklog.Log
+	rec             *disklog.Recovery
+	mode            disklog.Mode
+	lout            disklog.Output
+	ix              *Index
+	recs            []byte
+	sched           *lsm.Scheduler
+	sb              disklog.Superblock
+	maxWrite        uint16
+	interval        uint32
+	seq             uint64
+	logGen          uint64
 	// rebuilt is set from a rebuild of the index until a checkpoint completes.
 	rebuilt bool
 
@@ -1881,6 +1883,7 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, derr core.DiskError, out 
 	f := &s.fetches[fi]
 	if derr != core.DiskOK && f.err == nil {
 		f.err = derr
+		s.ioErrs.add(ctx.Now)
 	}
 	if f.waiting--; f.waiting > 0 {
 		return
@@ -1889,6 +1892,9 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, derr core.DiskError, out 
 		f.err = s.verify(ctx, fi)
 		if f.waiting > 0 {
 			return
+		}
+		if errors.Is(f.err, disklog.ErrBadChecksum) {
+			s.sumErrs.add(ctx.Now)
 		}
 	}
 	oi := f.op
@@ -2015,6 +2021,17 @@ type issuedIO struct {
 	io core.IOID
 	at core.Tick
 }
+
+// ErrorCount counts errors since the store opened, and when the last was.
+type ErrorCount struct {
+	N    uint32
+	Last core.Tick
+}
+
+func (e *ErrorCount) add(now core.Tick) { e.N, e.Last = e.N+1, now }
+
+// Errors are the store's read errors and checksum failures.
+func (s *Store) Errors() (io, checksum ErrorCount) { return s.ioErrs, s.sumErrs }
 
 // Oldest is the age at now of the oldest disk read, write or flush the store or its log issued that has not completed, 0 if none; trims are left out.
 func (s *Store) Oldest(now core.Tick) core.Tick {

@@ -56,6 +56,10 @@ func TestBaseReadFails(t *testing.T) {
 			if err := h.reply(id).Err; !errors.Is(err, want) {
 				t.Fatalf("read of the bad block: %v, want %v", err, want)
 			}
+			io, sum := h.s.Errors()
+			if fault == "io" && (io.N != 2 || sum.N != 0) || fault == "checksum" && (io.N != 0 || sum.N != 2) || max(io.Last, sum.Last) != h.ctx.Now {
+				t.Fatalf("counted I/O errors %+v and checksum failures %+v at %d", io, sum, h.ctx.Now)
+			}
 		})
 	}
 }
