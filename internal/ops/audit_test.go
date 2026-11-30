@@ -69,7 +69,7 @@ func TestAuditorPassesAHealthyCluster(t *testing.T) {
 			t.Errorf("%s: %s %s %v", c.Check, c.Result, c.Why, c.Violations)
 		}
 	}
-	if au.State() != Healthy || !strings.Contains(au.Text(), "8 passed, 0 unknown, 0 failed") {
+	if au.State() != Healthy || !strings.Contains(au.Text(), "leader node-1 in term 3: 8 passed, 0 unknown, 0 failed"+oneRead) {
 		t.Fatalf("state %d:\n%s", au.State(), au.Text())
 	}
 }

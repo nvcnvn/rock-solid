@@ -72,6 +72,27 @@ func TestStatusRereadsAfterFailover(t *testing.T) {
 	}
 }
 
+// A failed audit check raises a safety check failed only once the next read, of status --watch or
+// the exporter, shows it again from the same runs; a one-shot status confirms none.
+func TestStatusConfirmsAnAuditOnTheNextRead(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var addrs []string
+	for id := uint32(1); id <= 2; id++ {
+		var reads atomic.Int32
+		addrs = append(addrs, serve(t, ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: id, Run: 10 + uint64(id), Roles: []string{"control-plane"}},
+			Replicas: []ops.Replica{{Group: 7, ID: uint64(id), Term: 3, Leader: uint64(id), Commit: 9, Applied: 9, Lease: true}}, Ctl: &ops.Ctl{}, Leader: &ops.Leader{}}, &reads))
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	c := collector{cluster: "test", nodes: strings.Join(addrs, ","), kubectl: "none", timeout: time.Second,
+		clock: func() time.Time { at = at.Add(time.Millisecond); return at }}
+	if st := c.collect(); st.State == ops.SafetyFailed || len(st.Violations) != 0 {
+		t.Fatalf("one read: %s %v", st.Name, st.Violations)
+	}
+	if st := c.collect(); st.State != ops.SafetyFailed || len(st.Violations) != 1 || st.Violations[0].Check != "AtMostOneLeader" {
+		t.Fatalf("the next read: %s %v", st.Name, st.Violations)
+	}
+}
+
 // The exporter serves its last read until it is three intervals old, then nothing, so the
 // series go absent rather than repeat an old state.
 func TestExporterGoesAbsentWhenStale(t *testing.T) {

@@ -23,13 +23,24 @@ const (
 
 // Audit is the auditor's answer: each check's result over the reads it was given and a summary line.
 type Audit struct {
-	Schema  string        `json:"schema" name:"no"`
-	Cluster string        `json:"cluster" name:"yes"`
-	At      string        `json:"at" name:"no"`
-	Summary string        `json:"summary" name:"no"`
-	Checks  []CheckResult `json:"checks"`
+	Schema  string `json:"schema" name:"no"`
+	Cluster string `json:"cluster" name:"yes"`
+	At      string `json:"at" name:"no"`
+	Summary string `json:"summary" name:"no"`
+	// Leader is the leading voter's last read the checks compared with, nil for none.
+	Leader *AuditLeader  `json:"leader"`
+	Checks []CheckResult `json:"checks"`
 	// Unread is the nodes, or addresses of unknown nodes, a read of now got no answer from, and why.
 	Unread []string `json:"unread" name:"yes"`
+	// oneRead is set when the audit had no earlier reads.
+	oneRead bool
+}
+
+// AuditLeader is the leading voter as read: its node, the address it answered at and its term.
+type AuditLeader struct {
+	Node uint32 `json:"node"`
+	Addr string `json:"addr" name:"yes"`
+	Term uint64 `json:"term"`
 }
 
 // CheckResult is one check: passed, unknown and why, or failed with what it found and the runs of
@@ -51,37 +62,46 @@ type NodeRun struct {
 }
 
 // check is one of the auditor's checks: its name, the spec property or design rule it stands for,
-// what it holds, how it can read unknown, and its run over the reads.
+// what it holds, how it can read unknown, the planted bug it fires on in a run that reports facts
+// or why it has none and what catches that bug instead, and its run over the reads.
 type check struct {
-	name, property, holds, unknown string
-	run                            func(a *auditor, c *finding)
+	name, property, holds, unknown, plant string
+	run                                   func(a *auditor, c *finding)
 }
 
 var checks = []check{
 	{"AtMostOneLeader", "models/voters/voters.tla AtMostOneLeader",
 		"at most one replica of a metadata or control-plane group reports leading it in any one term",
-		"never: a replica's claim to lead a term holds whenever it was read", (*auditor).oneLeader},
+		"never: a replica's claim to lead a term holds whenever it was read",
+		"raftshard's voteEveryone, a vote granted to every candidate (TestAuditorCatchesPlants)", (*auditor).oneLeader},
 	{"DiskIsItsLog", "docs/design/epochs.md, A disk is its log",
 		"no disk ID in the leader's disk record holds two log IDs and no log ID is under two disk IDs, and every open disk a node reports holds the log the record gives its disk ID",
-		"without a leader read, or for a disk the record read does not hold yet", (*auditor).diskIsItsLog},
+		"without a leader read, or for a disk the record read does not hold yet",
+		"none: the runs that report facts format each disk once and clone none; a record that takes a cloned disk is caught by chunkstore's TestPlantedCloneJoinsBreaksTheDiskIDs, a reformatted disk that keeps its ID by its TestPlantedPeeringBugsBreakTheOracle", (*auditor).diskIsItsLog},
 	{"NothingAheadOfCommit", "models/epoch/epoch.tla TablesForward; models/sessions/sessions.tla TypeOK",
 		"no node or disk holds a table epoch or session-table version newer than the leader, read after it, reports committed",
-		"for a node with no leader read after it", (*auditor).aheadOfCommit},
+		"for a node with no leader read after it",
+		"none: a host hands nodes only the tables and session tables its Control applied, and no plant hands one out sooner; a bug that did would fire here as soon as a node held such a table", (*auditor).aheadOfCommit},
 	{"OneReader", "models/epoch/epoch.tla OneReader",
-		"no two disks of one PG both report a read lease whose time left, shortened by the lease's margin, overlaps the other's on the collector's clock whatever the skew of the two reads within their round trips",
-		"never: two leases that may not overlap pass", (*auditor).oneReader},
+		"no two disks of one PG both report a read lease whose time left, shortened by the widest margin of the leases its disk's loop holds, overlaps the other's on the collector's clock whatever the skew of the two reads within their round trips",
+		"never: two leases that may not overlap pass",
+		"chunkstore's freshGrantNoCheck, a fresh grant with no table check (TestAuditorCatchesPlants)", (*auditor).oneReader},
 	{"NoFencedWriteApplied", "models/sessions/sessions.tla NoFencedWriteApplied (AckCommit)",
 		"no storage node, read after the leader, holds an older session-table version than the leader records as acknowledged while its disks are up in the record, since a version is acknowledged only once every such node holds it",
-		"for a node with no leader read before it, or that holds no session table yet (a restarted node fetches its table)", (*auditor).ackedHeld},
+		"for a node with no leader read before it, or that holds no session table yet (a restarted node fetches its table)",
+		"meta's ackReachableOnly, an acknowledgement counting only the nodes this leader heard from (TestAuditorCatchesPlants)", (*auditor).ackedHeld},
 	{"NoFenceWhileLeased", "models/sessions/sessions.tla NoFenceWhileLeased",
 		"no session the leader, read before its daemon, reports fenced while the daemon reports its own lease running past the read's round trip and max_margin",
-		"for a daemon with no leader read before it, or whose lease may have ended before the fence", (*auditor).fenceWhileLeased},
+		"for a daemon with no leader read before it, or whose lease may have ended before the fence",
+		"meta's evictAtOnce, an eviction fenced at once (TestAuditorCatchesPlants)", (*auditor).fenceWhileLeased},
 	{"TablesForward", "models/epoch/epoch.tla TablesForward and Monotonic",
 		"within one run of a node and of its disk, no table epoch, interval number or last activated interval goes backwards between two reads",
-		"for a node read once, or whose run ID changed between reads", (*auditor).tablesForward},
+		"for a node read once, or whose run ID changed between reads",
+		"none: a node, its device and its replica take a table only if it is newer, so no plant moves one back within a run; the plants that break the epoch model's TablesForward break what it says of activation, which facts do not show, and chunkstore's TestPlantedPeeringBugsBreakTheOracle catches them", (*auditor).tablesForward},
 	{"ReportsHold", "models/voters/voters.tla ReportsHold and CommittedNeverLost",
 		"within one run of a node and of the disk under a replica, no replica's term or commit index goes down between two reads",
-		"for a node read once, or whose run ID changed between reads", (*auditor).reportsHold},
+		"for a node read once, or whose run ID changed between reads",
+		"none: within a run a replica's term and commit live in etcd-raft's memory and only grow; the plants that lose them, raftshard's oldHardState and restartCommitAtBase, do so across a restart, a new run ID where the check reads unknown, and raftshard's TestRoundsThatLeaveTheCommitOfASwapBehindElectTwoLeaders and TestARestartAtItsBasesCommitElectsTwoLeaders catch them", (*auditor).reportsHold},
 }
 
 // auditor holds the reads a check runs over: now's, each node read at its own time with the leader
@@ -91,6 +111,9 @@ type auditor struct {
 	earlier, now []Read
 	age          core.Tick
 }
+
+// oneRead is the summary's note on an audit with no earlier reads.
+const oneRead = "; one read, so the sequence checks compared only the leader's two reads"
 
 // finding gathers one check's violations, the nodes named, and why a part of it reads unknown.
 type finding struct {
@@ -120,8 +143,11 @@ func (c *finding) skip(why string) {
 // to age old.
 func NewAudit(cluster string, at time.Time, earlier, now []Read, age time.Duration) *Audit {
 	a := &auditor{earlier: answered(earlier), now: answered(now), age: core.Tick(age / time.Microsecond)}
-	au := &Audit{Schema: AuditV1, Cluster: cluster, At: Stamp(at), Checks: []CheckResult{}}
+	au := &Audit{Schema: AuditV1, Cluster: cluster, At: Stamp(at), Checks: []CheckResult{}, oneRead: len(earlier) == 0}
 	au.Unread = []string{}
+	if l := a.latestLeader(); l != nil {
+		au.Leader = &AuditLeader{Node: l.Facts.Node.ID, Addr: l.Addr, Term: l.Facts.Replicas[0].Term}
+	}
 	for _, r := range now {
 		if r.Facts == nil {
 			name := r.Addr
@@ -253,12 +279,23 @@ func (au *Audit) summarize() {
 		n[slices.Index([]string{Passed, Unknown, Failed}, c.Result)]++
 	}
 	au.Summary = fmt.Sprintf("%d passed, %d unknown, %d failed", n[0], n[1], n[2])
+	if au.oneRead {
+		au.Summary += oneRead
+	}
 }
 
 // Text is the audit as `rock-solid audit` prints it: the summary line, then a line per check.
 func (au *Audit) Text() string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("audit of %s at %s: %s\n", au.Cluster, au.At, au.Summary))
+	lead := "no leading voter read"
+	if l := au.Leader; l != nil {
+		lead = fmt.Sprintf("leader %s", NodeName(l.Node))
+		if l.Addr != "" {
+			lead += " at " + l.Addr
+		}
+		lead += fmt.Sprintf(" in term %d", l.Term)
+	}
+	b.WriteString(fmt.Sprintf("audit of %s at %s, %s: %s\n", au.Cluster, au.At, lead, au.Summary))
 	for _, c := range au.Checks {
 		res := c.Result
 		if res == Failed {
@@ -302,6 +339,7 @@ func (au *Audit) Explain(name string) (string, error) {
 	b.WriteString(fmt.Sprintf("  holds     %s\n", k.holds))
 	b.WriteString(fmt.Sprintf("  property  %s\n", k.property))
 	b.WriteString(fmt.Sprintf("  unknown   %s\n", k.unknown))
+	b.WriteString(fmt.Sprintf("  plant     %s\n", k.plant))
 	if c.Why != "" {
 		b.WriteString(fmt.Sprintf("  why       %s\n", c.Why))
 	}

@@ -70,6 +70,23 @@
       "type": "string",
       "x-rock-solid-name": true
     },
+    "leader": {
+      "properties": {
+        "addr": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "node": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "term": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "schema": {
       "type": "string",
       "x-rock-solid-name": false

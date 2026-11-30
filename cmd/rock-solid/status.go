@@ -28,9 +28,11 @@ type collector struct {
 	timeout                       time.Duration
 	// noLeader is when this collector first read the control plane without a leader, zero while it has one.
 	noLeader time.Time
-	// clock and sleep stand in for time.Now and time.Sleep, nil for those.
-	clock func() time.Time
-	sleep func(time.Duration)
+	// clock and sleep stand in for time.Now and time.Sleep, nil for those; clockMu serializes the
+	// clock's calls from the reads at once.
+	clock   func() time.Time
+	sleep   func(time.Duration)
+	clockMu sync.Mutex
 	// start is the instant reads are timed from; audited is the last read's audit, whose failures
 	// the next read confirms, and last its reads.
 	start   time.Time
@@ -69,6 +71,8 @@ func (c *collector) now() time.Time {
 	if c.clock == nil {
 		return time.Now()
 	}
+	c.clockMu.Lock()
+	defer c.clockMu.Unlock()
 	return c.clock()
 }
 
