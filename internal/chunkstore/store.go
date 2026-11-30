@@ -355,6 +355,8 @@ type plants struct {
 type Store struct {
 	// ioErrs and sumErrs count the reads the disk failed and the blocks that failed their checksum.
 	ioErrs, sumErrs ErrorCount
+	// recovered meters the recovery writes the store took to log.
+	recovered RateMeter
 	cfg             Config
 	phase           phase
 	err             error
@@ -581,8 +583,17 @@ func (s *Store) Seal(core.ChunkID) error { return ErrSeal }
 // Write writes r.Len bytes at r.Off, merging the blocks it covers in part against the chunk's newest ordered version.
 func (s *Store) Write(ctx *core.Context, r Request, out *Output) {
 	if ok := s.admit(ctx, r, opWrite, out); ok {
+		if r.Recover && !r.Relay {
+			s.recovered.Add(ctx.Now, uint64(r.Len))
+		}
 		s.pump(ctx, out)
 	}
+}
+
+// Recovered is the store's recovery rate in bytes a second over the last minute, and the rate of
+// its last rebuild, 0 before one ran.
+func (s *Store) Recovered(now core.Tick) (minute, last uint64) {
+	return s.recovered.Minute(now), s.recovered.Last()
 }
 
 // Punch zeroes r.Len bytes at r.Off as a new version; punching the whole chunk deletes it and leaves a tombstone.

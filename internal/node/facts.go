@@ -51,6 +51,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		Reserve: d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
 	if d.st != nil {
 		k.OldestIOUs = d.st.Oldest(ctx.Now)
+		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		io, sum := d.st.Errors()
 		k.Health.IOErrors, k.Health.ChecksumErrors = io.N, sum.N
 		if io.N > 0 {
