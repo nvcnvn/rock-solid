@@ -1,0 +1,196 @@
+package ops
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// groupVoters is meta.Voters, the voters the leader places in every metadata group.
+const groupVoters = 3
+
+// rate is s's health from its n voters, live of them up and not halted, those halted for causes.
+func (s *GroupStatus) rate(n, live uint32, causes []string) {
+	switch {
+	case n == 0:
+		s.Health, s.Text = Degraded, "no voter placed yet: no node that holds metadata has joined"
+	case 2*live <= n:
+		s.Health, s.Text = Unavailable, fmt.Sprintf("%d of %d voters up", live, n)
+		if s.Halted > 0 {
+			s.Text += " and not halted"
+		}
+		s.Text += ", no majority"
+		if s.Halted > 0 {
+			s.Text += fmt.Sprintf("; %d halted%s", s.Halted, haltWhy(causes, s.Halted >= n))
+		}
+	case s.Halted > 0:
+		s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters halted%s", s.Halted, n, haltWhy(causes, false))
+	case live < n:
+		s.Health, s.Text = Degraded, fmt.Sprintf("short a voter: %d of %d up", live, n)
+	default:
+		s.Health, s.Text = Healthy, "healthy"
+	}
+}
+
+// haltWhy is how a group's voters halted, at an entry their release cannot decode or by a replica
+// comparison, with what to do about each; all is whether every voter halted.
+func haltWhy(causes []string, all bool) string {
+	var why []string
+	if slices.Contains(causes, "decode") {
+		why = append(why, "at an entry their release cannot decode, so run the release of the group's other voters on their nodes")
+	}
+	switch {
+	case slices.Contains(causes, "comparison") && all:
+		why = append(why, "by a replica comparison, which replaces none of them, so the group stays down, each replica's state on its disk, until it is recovered from a chosen replica or a metadata export, which no command does yet: keep those disks, check that their nodes run one release, and collect a support bundle, which keeps no replica's state: rock-solid support-bundle")
+	case slices.Contains(causes, "comparison"):
+		why = append(why, "by a replica comparison, so check that their nodes run the release of the group's other voters; the replacement deletes their state, and a support bundle keeps no replica's state: rock-solid support-bundle")
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return " " + strings.Join(why, ", and ")
+}
+
+func (v *view) groups() []GroupStatus {
+	cg := v.controlGroup()
+	out := []GroupStatus{cg}
+	if v.ctl == nil {
+		return out
+	}
+	for _, g := range v.ctl.Groups {
+		if g.Group == cg.Group {
+			continue
+		}
+		s := GroupStatus{Group: g.Group, Voters: g.Voters}
+		var live uint32
+		var causes []string
+		for _, vt := range g.Voters {
+			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
+			halted := false
+			for _, f := range v.read {
+				for _, r := range f.Replicas {
+					if r.Group == g.Group && r.ID == vt.ID {
+						if r.HaltIndex != 0 {
+							halted, causes = true, append(causes, r.HaltCause)
+						}
+						s.Leader = max(s.Leader, r.Leader)
+					}
+				}
+			}
+			if up {
+				s.Up++
+			}
+			if halted {
+				s.Halted++
+			}
+			if up && !halted {
+				live++
+			}
+		}
+		s.rate(uint32(len(g.Voters)), live, causes)
+		if n := len(g.Voters); s.Health == Healthy && n < groupVoters {
+			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata", n, groupVoters)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// controlGroup is the control-plane group as its voters answered: a leader under its lease and the
+// followers whose fortification of it runs, or how long none has been seen, each half of a joint
+// configuration rated by its own majority. Up is the voters live under the leader, without one those
+// that answered.
+func (v *view) controlGroup() GroupStatus {
+	s := GroupStatus{Control: true}
+	var lead *Replica
+	var halted []uint64
+	var causes []string
+	for _, f := range v.read {
+		if !slices.Contains(f.Node.Roles, "control-plane") {
+			for _, h := range f.Node.Hosts {
+				if h.Ctl && !slices.ContainsFunc(s.Voters, func(x Voter) bool { return x.Node == h.Node }) {
+					s.Voters = append(s.Voters, Voter{Node: h.Node})
+				}
+			}
+			continue
+		}
+		if !slices.ContainsFunc(s.Voters, func(x Voter) bool { return x.Node == f.Node.ID }) {
+			s.Voters = append(s.Voters, Voter{Node: f.Node.ID})
+		}
+		s.Up++
+		if len(f.Replicas) > 0 {
+			r := f.Replicas[0]
+			s.Group = r.Group
+			if i := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.Node == f.Node.ID }); i >= 0 {
+				s.Voters[i].ID = r.ID
+			}
+			if r.Leader == r.ID && r.Lease {
+				s.Leader, lead = r.ID, &f.Replicas[0]
+			}
+			if r.HaltIndex != 0 {
+				halted, causes = append(halted, r.ID), append(causes, r.HaltCause)
+			}
+		}
+	}
+	if v.ctl != nil {
+		for _, g := range v.ctl.Groups {
+			for _, vt := range g.Voters {
+				if i := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.Node == vt.Node }); g.Group == s.Group && i >= 0 {
+					s.Voters[i].ID = vt.ID
+				} else if g.Group == s.Group {
+					s.Voters = append(s.Voters, vt)
+				}
+			}
+		}
+	}
+	slices.SortFunc(s.Voters, func(a, b Voter) int { return cmp.Compare(a.Node, b.Node) })
+	switch {
+	case lead != nil:
+		s.Up, s.Halted = 1, uint32(len(halted))
+		voters := []uint64{lead.ID}
+		for _, fl := range lead.Followers {
+			if !fl.Learner {
+				voters = append(voters, fl.ID)
+				if fl.Live {
+					s.Up++
+				}
+			}
+		}
+		halves := [][]uint64{voters}
+		if len(lead.Outgoing) > 0 {
+			halves = [][]uint64{lead.Incoming, lead.Outgoing}
+		}
+		worst := s
+		for i, half := range halves {
+			var live uint32
+			for _, id := range half {
+				if (id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live })) && !slices.Contains(halted, id) {
+					live++
+				}
+			}
+			h := s
+			h.rate(uint32(len(half)), live, causes)
+			if len(halves) > 1 {
+				h.Text = [...]string{"incoming half: ", "outgoing half: "}[i] + h.Text
+			}
+			if i == 0 || h.Health > worst.Health {
+				worst = h
+			}
+		}
+		s.Health, s.Text = worst.Health, worst.Text
+		if s.Health == Healthy {
+			s.Text = "leader under its lease"
+		} else {
+			s.Text = "leader under its lease; " + s.Text
+		}
+	case s.Up == 0:
+		s.Health, s.Text = Degraded, "no voter answered"
+	case v.in.NoLeaderFor > Failover:
+		s.Health, s.Text = Unavailable, fmt.Sprintf("no leader for %s, longer than a failover takes: no session renews, every mount's writes pause", v.in.NoLeaderFor.Round(time.Second))
+	default:
+		s.Health, s.Text = Degraded, "electing a leader"
+	}
+	return s
+}
