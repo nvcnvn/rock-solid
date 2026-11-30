@@ -48,7 +48,7 @@ type Driver struct {
 	// L is the loop the driver serves, set before its first pass.
 	L *loop.Loop
 	// breaks are when a connection this side dialed broke after its peer's hello, once the peer
-	// named the same incarnation again, the newest maxBreaks within breakWindow.
+	// named the same incarnation again, the newest maxBreaks within breakWindow, oldest first.
 	breaks []linkBreak
 	cfg    Config
 	rand   *core.Rand
@@ -315,7 +315,8 @@ func (d *Driver) fail(c loop.ConnID) {
 // the peer's PeerLost now, or when deliver is false by the next pass. A dial that ends before
 // its peer's hello starts or lengthens the peer's backoff. A peer that dialed in, which this side
 // never dialed since, is forgotten with its PeerLost, now or by the next pass, so peers that
-// connect once under fresh IDs, as the operator's command line does, leave nothing behind.
+// connect once under fresh IDs, as the operator's command line does, leave nothing behind. A
+// close with deliver false is a send's, for this side's own limits, so no break of the link.
 func (d *Driver) closed(c loop.ConnID, deliver bool) {
 	cs := d.conn(c)
 	if cs == nil {
@@ -331,7 +332,7 @@ func (d *Driver) closed(c loop.ConnID, deliver bool) {
 	if !p.up || p.conn != c {
 		return
 	}
-	if p.dialed && p.known {
+	if p.dialed && p.known && deliver {
 		p.broken, p.brokeAt = true, d.L.Context().Now
 	}
 	p.up = false
@@ -370,10 +371,11 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 	}
 	now := d.L.Context().Now
 	d.breaks = slices.DeleteFunc(d.breaks, func(b linkBreak) bool { return now-b.at > breakWindow })
-	if len(d.breaks) == maxBreaks {
+	i, _ := slices.BinarySearchFunc(d.breaks, p.brokeAt, func(b linkBreak, at core.Tick) int { return cmp.Compare(b.at, at) })
+	d.breaks = slices.Insert(d.breaks, i, linkBreak{p.id, p.brokeAt})
+	if len(d.breaks) > maxBreaks {
 		d.breaks = slices.Delete(d.breaks, 0, 1)
 	}
-	d.breaks = append(d.breaks, linkBreak{p.id, p.brokeAt})
 }
 
 // Breaks calls f with each peer node and its link's breaks within the last hour: the most any one

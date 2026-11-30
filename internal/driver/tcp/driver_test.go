@@ -422,3 +422,56 @@ func TestABreakCountsOncePerPeerNodeAndNeverForAStopOrRestart(t *testing.T) {
 	reach()
 	want("a second break", 2)
 }
+
+// A connection this side closed for want of a buffer is no break of the link, though the peer
+// names the same incarnation again.
+func TestALocalCloseIsNoBreak(t *testing.T) {
+	r := newRig(t, 2, 1<<20)
+	a, b := r.nodes[0], r.nodes[1]
+	reach := func() {
+		t.Helper()
+		a.send(b.id, "hi", nil, true)
+		a.fire()
+		r.step(20)
+		if a.links() != 1 {
+			t.Fatalf("a holds %d links, lost %v", a.links(), a.m.lost)
+		}
+	}
+	reach()
+	var held []core.IOBuf
+	for {
+		buf, err := a.pool.Alloc(firstBatch)
+		if err != nil {
+			break
+		}
+		held = append(held, buf)
+	}
+	a.send(b.id, "hi", nil, true)
+	a.fire()
+	r.step(20)
+	if len(a.m.lost) == 0 {
+		t.Fatalf("a send with no buffer left kept the connection")
+	}
+	for _, buf := range held {
+		a.pool.Free(buf)
+	}
+	reach()
+	if got := breaks(a.d); len(got) != 0 {
+		t.Fatalf("breaks %v, want none", got)
+	}
+}
+
+// Past maxBreaks the oldest break goes, whatever order the peers answered again in.
+func TestBreaksKeepTheNewest(t *testing.T) {
+	r := newRig(t, 1, 1<<20)
+	r.step(1)
+	d := r.nodes[0].d
+	now := d.L.Context().Now
+	for range maxBreaks {
+		d.breaks = append(d.breaks, linkBreak{core.NodeID{Node: 8}, now})
+	}
+	d.rehello(&peer{id: core.NodeID{Node: 9}, broken: true, brokeAt: now - 1}, 0)
+	if got := breaks(d); got[8] != maxBreaks || got[9] != 0 {
+		t.Fatalf("breaks %v, want node 8's %d alone", got, maxBreaks)
+	}
+}
