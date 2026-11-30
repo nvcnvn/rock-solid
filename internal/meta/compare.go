@@ -27,9 +27,6 @@ type checker struct {
 	index   uint64
 	hashing bool
 	stepped core.Tick
-	// named are the replicas the group's verdicts halted, and all whether one halted every one.
-	named []uint64
-	all   bool
 	// sent are the replicas this leader proposed halting in term, sentAll whether it proposed
 	// halting every one; checks and tally are scratch.
 	term    uint64
@@ -129,13 +126,11 @@ func (s *Shard) mark(index uint64) {
 // verdict applies a verdict entry at index: the replicas it names halt, this one among them, or
 // every replica when it names none.
 func (s *Shard) verdict(index uint64, data []byte) {
-	c := &s.cmp
 	ids := data[1:]
-	c.all = c.all || len(ids) == 0
 	me := len(ids) == 0
 	for ; len(ids) > 0; ids = ids[8:] {
 		id := binary.BigEndian.Uint64(ids)
-		c.named = append(c.named, id)
+		s.state.haltByVerdict(id)
 		me = me || id == s.id
 	}
 	if me {
@@ -180,7 +175,7 @@ func (s *Shard) compare(ctx *core.Context) {
 	if term := s.raft.Term(); c.term != term {
 		c.term, c.sent, c.sentAll, c.done = term, c.sent[:0], false, false
 	}
-	if c.index != 0 && !c.all && !c.sentAll && !c.done {
+	if c.index != 0 && !c.sentAll && !c.done {
 		s.judge(ctx)
 	}
 }
@@ -220,7 +215,7 @@ func (s *Shard) judge(ctx *core.Context) {
 		n = len(c.checks)
 	}
 	for _, id := range voters {
-		if !reported(c.checks, id) && !slices.Contains(c.named, id) {
+		if !reported(c.checks, id) && !s.state.haltedByVerdict(id) {
 			missing++
 		}
 	}
@@ -266,7 +261,7 @@ func (s *Shard) proposeVerdict(ctx *core.Context, base uint64) bool {
 	var data []byte
 	left := false
 	for _, ch := range c.checks {
-		if ch.Hash == base || slices.Contains(c.named, ch.ID) {
+		if ch.Hash == base || s.state.haltedByVerdict(ch.ID) {
 			continue
 		}
 		if left = true; !slices.Contains(c.sent, ch.ID) {

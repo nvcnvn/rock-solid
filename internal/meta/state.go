@@ -23,6 +23,7 @@ type State struct {
 	val     []byte
 	rec     []byte
 	keys    [][]byte
+	hk      [len(haltedPrefix) + 8]byte
 	chk     stateCheck
 	plant   statePlants
 }
@@ -36,10 +37,12 @@ type statePlants struct {
 
 // markKey holds the index applied and the log's base in key space 0, which no Txn, scan or
 // snapshot reaches, so the runs a checkpoint flushes carry them; userStart is the first key a Txn
-// may name.
+// may name. Under haltedPrefix, also in key space 0, is a key for each replica a verdict halted,
+// which snapshots carry too, so a leader restored from one still counts it (compare.go).
 var (
-	markKey   = []byte{0}
-	userStart = []byte{SpaceCtl}
+	markKey      = []byte{0}
+	haltedPrefix = [...]byte{0, 1}
+	userStart    = []byte{SpaceCtl}
 )
 
 // markBytes is a mark's index applied, base index and base term; the base's configuration follows.
@@ -274,10 +277,23 @@ func (s *State) SnapshotData(index uint64) []byte {
 	data := []byte{snapshotFormat}
 	s.tree.Iter(&s.it)
 	s.it.SetUpperBound(nil)
-	for ok := s.it.SeekGE(userStart); ok; ok = s.it.Next() {
+	for ok := s.it.SeekGE(haltedPrefix[:]); ok; ok = s.it.Next() {
 		data = appendBytes(appendBytes(data, s.it.Key()), s.it.Value())
 	}
 	return data
+}
+
+// haltByVerdict records that a verdict halted replica id.
+func (s *State) haltByVerdict(id uint64) { must(s.tree.Put(s.haltedKey(id), nil)) }
+
+// haltedByVerdict reports whether a verdict halted replica id.
+func (s *State) haltedByVerdict(id uint64) bool {
+	_, ok := s.tree.Get(s.haltedKey(id))
+	return ok
+}
+
+func (s *State) haltedKey(id uint64) []byte {
+	return binary.BigEndian.AppendUint64(append(s.hk[:0], haltedPrefix[:]...), id)
 }
 
 // CheckSnapshot reports whether data is snapshot data a state restores: keys ascending and within the limits.
@@ -294,7 +310,7 @@ func (s *State) Restore(index uint64, data []byte) error {
 	s.keys = s.keys[:0]
 	s.tree.Iter(&s.it)
 	s.it.SetUpperBound(nil)
-	for ok := s.it.SeekGE(userStart); ok; ok = s.it.Next() {
+	for ok := s.it.SeekGE(haltedPrefix[:]); ok; ok = s.it.Next() {
 		s.keys = append(s.keys, append([]byte(nil), s.it.Key()...))
 	}
 	for _, k := range s.keys {
@@ -314,7 +330,7 @@ func walkSnapshot(data []byte, tree *lsm.Tree) error {
 	var prev []byte
 	for first := true; len(d.b) > 0; first = false {
 		k, v := d.bytes(), d.bytes()
-		if d.bad || len(k) > MaxKey || len(v) > MaxValue || bytes.Compare(k, userStart) < 0 || !first && bytes.Compare(prev, k) >= 0 {
+		if d.bad || len(k) > MaxKey || len(v) > MaxValue || bytes.Compare(k, userStart) < 0 && !bytes.HasPrefix(k, haltedPrefix[:]) || !first && bytes.Compare(prev, k) >= 0 {
 			return ErrMalformed
 		}
 		if tree != nil {

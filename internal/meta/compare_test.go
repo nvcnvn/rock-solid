@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"go.etcd.io/raft/v3/raftpb"
 )
 
 // checkEvery is the consistency_interval of the comparison tests' groups, runCheckEvery that of
@@ -165,6 +166,47 @@ func noMajority(t testing.TB, p comparePlants) error {
 func TestAGroupWithNoMajorityHaltsEveryReplica(t *testing.T) {
 	if err := noMajority(t, comparePlants{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A leader that restarted from a snapshot taken past a verdict still counts the voter it halted:
+// when the two others then differ, no state can reach a majority, and the group halts at once
+// rather than wait for the halted voter's replacement.
+func TestAGroupHaltCountsVotersHaltedBeforeTheLeadersSnapshot(t *testing.T) {
+	c := plantedGroup(t, 3, comparePlants{})
+	l := c.elect()
+	g, f := (l+1)%3, (l+2)%3
+	c.txn(l, ops(Put(b("a"), b("1"))), 1)
+	c.settle()
+	must(c.n[f].s.State().Tree().Put(b("a"), b("2")))
+	c.drop = func(e envelope) bool { return e.to == g && len(c.n[l].s.cmp.sent) > 0 }
+	c.runCheck()
+	if h := c.haltedReplicas(); !slices.Equal(h, []int{f}) {
+		t.Fatalf("replicas %v halted, want %d", h, f)
+	}
+	at := c.n[f].s.Halted()
+	if err := c.n[l].st.Compact(c.n[l].s.Applied()); err != nil {
+		t.Fatal(err)
+	}
+	c.drop = nil
+	c.heartbeat()
+	if base := c.n[g].st.Base().Index; base < at {
+		t.Fatalf("replica %d's base is %d, before the verdict at %d", g, base, at)
+	}
+	c.restart(g)
+	c.heartbeat()
+	c.call(l, func(ctx *core.Context, out *Output) {
+		msg := groupMsg(t, 5, raftpb.Message{Type: raftpb.MsgTransferLeader, From: uint64(g) + 1, To: uint64(l) + 1, Term: c.n[l].s.Raft().Term()})
+		c.n[l].s.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: uint32(g)}, Msg: msg}, out)
+	})
+	c.settle()
+	if c.leader() != g {
+		t.Fatalf("replica %d leads, want %d", c.leader(), g)
+	}
+	must(c.n[l].s.State().Tree().Put(b("a"), b("3")))
+	c.runCheck()
+	if h := c.haltedReplicas(); len(h) != 3 {
+		t.Fatalf("replicas %v halted, want all three", h)
 	}
 }
 
