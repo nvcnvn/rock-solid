@@ -3,7 +3,9 @@ package ops
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -142,12 +144,20 @@ func slug(h string) string {
 }
 
 func TestRuleReasonsResolve(t *testing.T) {
-	b, err := os.ReadFile("../../docs/design.md")
-	if err != nil {
-		t.Fatal(err)
+	files, _ := filepath.Glob("../../docs/design/*.md")
+	var doc []byte
+	for _, f := range append(files, "../../docs/design.md") {
+		b, err := os.ReadFile(f)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		doc = append(doc, b...)
+	}
+	if len(doc) == 0 {
+		t.Fatal("no design document")
 	}
 	anchors := map[string]bool{}
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range strings.Split(string(doc), "\n") {
 		if h, ok := strings.CutPrefix(strings.TrimLeft(l, "#"), " "); ok && strings.HasPrefix(l, "#") {
 			anchors["#"+slug(h)] = true
 		}
@@ -155,7 +165,7 @@ func TestRuleReasonsResolve(t *testing.T) {
 	seen := map[string]bool{}
 	for _, r := range Rules {
 		if !anchors[r.Reason] {
-			t.Errorf("rule %s: %s is no heading of docs/design.md", r.ID, r.Reason)
+			t.Errorf("rule %s: %s is no heading of the design", r.ID, r.Reason)
 		}
 		if seen[r.ID] || r.Facts == "" || r.Action == "" {
 			t.Errorf("rule %s repeated, or without facts or action", r.ID)
