@@ -158,6 +158,7 @@ func TestRecoverExactlyFullSegment(t *testing.T) {
 }
 
 func TestRecoverCrashInTheRoundThatOpensASegment(t *testing.T) {
+	t.Parallel()
 	for _, header := range []bool{false, true} {
 		for _, record := range []bool{false, true} {
 			h := formatted(t, gib, testConfig(0))
@@ -342,6 +343,7 @@ func TestRecoverUsesTheNewestNamedManifest(t *testing.T) {
 // TestRecoverManifestInPieces loads a snapshot and an edit written in pieces, and recovers
 // from the manifest before one whose last piece never landed or that no segment header names.
 func TestRecoverManifestInPieces(t *testing.T) {
+	t.Parallel()
 	h := formatted(t, gib, testConfig(3))
 	for i := range 3 {
 		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
@@ -455,6 +457,7 @@ func (h *harness) seqOf(a core.Action, seg uint32, img []byte) uint64 {
 }
 
 func TestRecoverReportsWhatIsLeftToReplay(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig(0)
 	cfg.MaxReplayBytes = 8 * core.BlockSize
 	h := formatted(t, gib, cfg)
@@ -467,6 +470,7 @@ func TestRecoverReportsWhatIsLeftToReplay(t *testing.T) {
 }
 
 func TestRecoveryRefusesCallsOutOfStep(t *testing.T) {
+	t.Parallel()
 	h := formatted(t, gib, testConfig(0))
 	h.twoBlockWrites(2)
 	h.resetIO()
@@ -711,6 +715,7 @@ func (h *harness) wantNoRecordIn(lba core.LBA, n uint64) {
 }
 
 func TestRecoverAfterAFailedWrite(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{1, 2} {
 		for _, headerLanded := range []bool{false, true} {
 			t.Run(fmt.Sprintf("depth %d, header landed %v", depth, headerLanded), func(t *testing.T) {
@@ -798,6 +803,7 @@ func failedFlush(t *testing.T, depth int) (*harness, *node) {
 }
 
 func TestRecoverAfterAFailedFlush(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{1, 2} {
 		h, _ := failedFlush(t, depth)
 		if d := h.eventsOf(disklog.Durable); len(d) != 3 || len(h.eventsOf(disklog.InDoubt)) != 1 {
@@ -1131,6 +1137,7 @@ func (h *harness) stepWrites() {
 }
 
 func TestRecoverEndsTheLogOnlyWhereNoLaterHeaderNamesItDurable(t *testing.T) {
+	t.Parallel()
 	const lsn4, lsn5 = core.LBA(74), core.LBA(77)
 	inFlight := func(durable int) func(h *harness) {
 		return func(h *harness) {

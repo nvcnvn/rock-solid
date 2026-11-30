@@ -282,6 +282,7 @@ func TestACheckpointFailedForWantOfSpaceWaitsForADurableRecord(t *testing.T) {
 }
 
 func TestEveryAcceptedItemDecodes(t *testing.T) {
+	t.Parallel()
 	var stats seedStats
 	seeds.Run(t, 1, 100, func(seed uint64) {
 		h := runSeed(t, seed, nil, &stats)
@@ -352,6 +353,7 @@ func randomEntry(r *core.Rand, maxBlob uint64) disklog.Entry {
 // off or missing, and checks that every item Submit accepts ends durable in a record that
 // decodes to it, and that every refusal is one Submit documents.
 func TestAnythingSubmitAcceptsDecodes(t *testing.T) {
+	t.Parallel()
 	accepted := map[disklog.EntryKind]int{}
 	refused := map[error]int{}
 	known := []error{disklog.ErrMalformed, disklog.ErrBadExtent, disklog.ErrTooLarge, disklog.ErrBadBuffer, disklog.ErrReservedKind}
@@ -434,6 +436,7 @@ func TestAnythingSubmitAcceptsDecodes(t *testing.T) {
 }
 
 func TestDecodeCheckCatchesABrokenEncoder(t *testing.T) {
+	t.Parallel()
 	record := func(head []byte) []byte {
 		if string(head[:8]) == "RSOLIDSG" {
 			return head[core.BlockSize:]

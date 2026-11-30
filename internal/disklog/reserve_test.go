@@ -92,6 +92,7 @@ func TestReserveFromSettings(t *testing.T) {
 }
 
 func TestBadReserveSettingsAreRefused(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		disk     uint64

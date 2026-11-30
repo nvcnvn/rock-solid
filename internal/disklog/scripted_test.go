@@ -308,6 +308,7 @@ func indexResult(h *harness, res *recovered) string {
 // xor a block with a mask, flip bits of a byte, zeros, recover open or rebuild, and index
 // [rejected], the last recovery's index read back and checked against the crash oracle.
 func TestScriptedRecovery(t *testing.T) {
+	t.Parallel()
 	datadriven.RunTest(t, "testdata/recovery", func(t *testing.T, d *datadriven.TestData) string {
 		if d.Cmd != "run" {
 			d.Fatalf(t, "unknown command %q", d.Cmd)

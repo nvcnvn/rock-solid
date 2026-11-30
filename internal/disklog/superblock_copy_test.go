@@ -69,6 +69,7 @@ func TestSuperblockCopyRestoresAnUnreadableBlock0(t *testing.T) {
 }
 
 func TestSuperblockCopyNeverOverwritesAReusedBlock0(t *testing.T) {
+	t.Parallel()
 	efi := bytes.Repeat([]byte("EFI PART"), core.BlockSize/8)
 	cases := []struct {
 		name   string
@@ -103,6 +104,7 @@ func TestSuperblockCopyNeverOverwritesAReusedBlock0(t *testing.T) {
 }
 
 func TestNoValidSuperblockOnAWrittenDiskIsUnrecognized(t *testing.T) {
+	t.Parallel()
 	foreign := bytes.Repeat([]byte("EFI PART"), core.BlockSize/8)
 	zeros := make([]byte, core.BlockSize)
 	cases := []struct {

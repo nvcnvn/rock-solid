@@ -170,6 +170,7 @@ func snapshotThenEdits(t *testing.T, edits int, restart bool, third int) bool {
 }
 
 func TestSnapshotRuleSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		if !snapshotThenEdits(t, 2, restart, 150) {
 			t.Fatalf("restart %v: 3 edits of 150 runs after a snapshot of 400 did not become a snapshot", restart)

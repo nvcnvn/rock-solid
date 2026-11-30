@@ -327,6 +327,7 @@ func sweepEveryAction(t *testing.T, start startFunc, total int, plant func(*disk
 // flushes nothing after its failure. A recovery crashed before each of its own writes and flushes
 // recovers again to the LSN and index it would have found.
 func TestCrashAtEveryAction(t *testing.T) {
+	t.Parallel()
 	total := fullSweep(t)
 	var st sweepStats
 	if err := sweepEveryAction(t, logSweep, total, nil, &st); err != nil {
@@ -364,6 +365,7 @@ func TestCrashAtEveryAction(t *testing.T) {
 // the log sweep, whose two rounds are unflushed together, recovery that replays past a gap,
 // keeping a record no recovery may keep.
 func TestCrashAtEveryActionCatchesPlantedRecoveryBugs(t *testing.T) {
+	t.Parallel()
 	reserve := reserveSweep(t, -1, -1)
 	reserve.run()
 	type plant struct {
@@ -390,6 +392,7 @@ func TestCrashAtEveryActionCatchesPlantedRecoveryBugs(t *testing.T) {
 // goes into the reserve, crashed at every action with each landing and failed at every action:
 // every recovery succeeds and matches the crash oracle, and the held write is never acknowledged.
 func TestCrashAtEveryActionInTheReserve(t *testing.T) {
+	t.Parallel()
 	s := reserveSweep(t, -1, -1)
 	s.run()
 	done := s.h.eventsOf(disklog.CheckpointDone)

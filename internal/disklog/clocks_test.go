@@ -44,6 +44,7 @@ func clockRun(t *testing.T, raw func(core.Tick) core.Tick) []string {
 }
 
 func TestRawClockChangesNoTrace(t *testing.T) {
+	t.Parallel()
 	want := clockRun(t, func(now core.Tick) core.Tick { return now })
 	for name, raw := range map[string]func(core.Tick) core.Tick{
 		"apart":  func(now core.Tick) core.Tick { return now*1226/1000 + 7 },

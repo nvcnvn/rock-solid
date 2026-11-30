@@ -14,6 +14,7 @@ import (
 // completions in random order, give one DiskFsync per round, which follows both of a slot round's
 // writes, and report a round durable only once a flush covered both.
 func TestSlotRoundsKeepTheTraceRules(t *testing.T) {
+	t.Parallel()
 	var slotWrites int
 	seeds.Run(t, 1, 20, func(seed uint64) {
 		r := core.NewRand(seed)

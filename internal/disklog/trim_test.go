@@ -139,6 +139,7 @@ func TestAFileNeverTrims(t *testing.T) {
 // earlier use left, another log's segment headers or random bytes as a slot segment's chunk data
 // or another system leaves, is formatted, and no start reads any segment in full.
 func TestFormatLeavesNoSegmentReadInFull(t *testing.T) {
+	t.Parallel()
 	h := formatted(t, gib, testConfig(0))
 	h.twoBlockWrites(40)
 	junk := make([]byte, core.BlockSize)
@@ -172,6 +173,7 @@ func TestFormatLeavesNoSegmentReadInFull(t *testing.T) {
 // A format whose TRIM of one segment fails still finishes; every start reads that segment, whose
 // first block still holds what an earlier use left, in full, and recovers the new log's records.
 func TestAFailedFormatTrimCostsOnlyAReadInFull(t *testing.T) {
+	t.Parallel()
 	h := blankHarness(t, gib, 64<<20, testConfig(0))
 	junk := make([]byte, core.BlockSize)
 	core.NewRand(1).Fill(junk)
@@ -207,6 +209,7 @@ func TestAFailedFormatTrimCostsOnlyAReadInFull(t *testing.T) {
 // or none, starts as the old log whole, as no log, or as the new one; never as the old superblock
 // over segment headers format's trims zeroed.
 func TestAUsedDiskCrashedMidFormat(t *testing.T) {
+	t.Parallel()
 	var old, none, fresh int
 	for k := 0; ; k++ {
 		h := formatted(t, gib, testConfig(0))

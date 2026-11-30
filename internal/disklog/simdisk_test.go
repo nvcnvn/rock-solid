@@ -118,6 +118,7 @@ func driveRandomly(h *harness, r *core.Rand, items int) []disklog.Ticket {
 }
 
 func TestAFailedWriteOrFlushIsFinalForTheOpenLog(t *testing.T) {
+	t.Parallel()
 	failures := 0
 	for _, kind := range []core.ActionKind{core.ActDiskWrite, core.ActDiskFsync} {
 		seeds.Run(t, 1, 20, func(seed uint64) {
@@ -177,6 +178,7 @@ func TestAFailedWriteOrFlushIsFinalForTheOpenLog(t *testing.T) {
 }
 
 func TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule(t *testing.T) {
+	t.Parallel()
 	failFirstFlush := func(h *harness) { h.failIO[roundWrite(1)+1] = core.DiskIO }
 	seeds.Run(t, 1, 100, func(seed uint64) {
 		h := runSeed(t, seed, failFirstFlush, &seedStats{})
@@ -204,6 +206,7 @@ func TestALogThatIgnoresAFailedFlushBreaksTheFailureRule(t *testing.T) {
 }
 
 func TestAMisdirectedRecordIsMissingAtItsPlaceAndAMismatchAtTheOther(t *testing.T) {
+	t.Parallel()
 	const freeSegment = 20
 	cases := []struct {
 		name     string
@@ -401,6 +404,7 @@ func formattedOn(t *testing.T, diskBytes uint64, set sim.DiskSettings, cfg diskl
 }
 
 func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
+	t.Parallel()
 	inHeader, inData := 0, 0
 	seeds.Run(t, 1, 20, func(seed uint64) {
 		set := sim.DefaultDiskSettings()
@@ -456,6 +460,7 @@ func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
 }
 
 func TestEveryItemIsAcknowledgedOnAFailSlowDisk(t *testing.T) {
+	t.Parallel()
 	run := func(seed uint64, slow uint64) (*harness, []disklog.Ticket) {
 		r := core.NewRand(seed)
 		cfg := testConfig(0)

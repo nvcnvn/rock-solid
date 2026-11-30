@@ -336,6 +336,7 @@ func checkpointRecord(ev disklog.Event) bool {
 }
 
 func TestRandomCrashesKeepAcknowledgedRecords(t *testing.T) {
+	t.Parallel()
 	var st crashStats
 	seeds.Run(t, 1, 50, func(seed uint64) {
 		h, err := crashSeed(t, seed, &st, plantNone)
@@ -416,6 +417,7 @@ func FuzzRecover(f *testing.F) {
 
 // Each planted bug makes some recovery among the seeds that pass unplanted fail the crash oracle.
 func TestCrashOracleCatchesPlantedBugs(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name  string
 		plant crashPlant

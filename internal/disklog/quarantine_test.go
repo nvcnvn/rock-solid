@@ -29,6 +29,7 @@ func (h *harness) usedSegments() ([]uint32, disklog.ManifestPos) {
 }
 
 func TestQuarantinedSegmentsAreNeverReused(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := core.NewRand(seed)
 		cfg := testConfig(4)

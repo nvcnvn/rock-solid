@@ -64,6 +64,7 @@ func TestCheckpointBackpressure(t *testing.T) {
 }
 
 func TestStalledCheckpointBoundsReplay(t *testing.T) {
+	t.Parallel()
 	var holds int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := core.NewRand(seed)

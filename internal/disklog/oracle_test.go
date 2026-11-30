@@ -327,6 +327,7 @@ func tornMiddle(t *testing.T, seed uint64, plant func(*disklog.Recovery)) (*reco
 // A round torn between acknowledged rounds and a whole one in flight ends the log there, and
 // replaying past it trips the crash oracle on every seed.
 func TestOracleCatchesReplayPastATornRound(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 1, 50, func(seed uint64) {
 		res, stop := tornMiddle(t, seed, nil)
 		if res.err != nil || res.durable != stop {

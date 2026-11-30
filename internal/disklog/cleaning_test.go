@@ -222,6 +222,7 @@ func (h *harness) copyTrial(counts []uint16, source core.LBA, segment, block uin
 // The worst case is a tail just too short for a copy of the largest size; random copies after
 // random fills hold too.
 func TestCopyCostBoundsWhatAVictimsCopiesTake(t *testing.T) {
+	t.Parallel()
 	h := formatted(t, gib, testConfig(16))
 	seg := uint64(h.geo.SegmentBlocks)
 	maxc := h.log.MaxCopyBlocks()
