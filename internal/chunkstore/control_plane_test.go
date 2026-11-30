@@ -387,6 +387,7 @@ func TestPlantedCloneJoinsBreaksTheDiskIDs(t *testing.T) {
 // restarted replica's asks for new intervals of the PGs it is a member of never reach the leader,
 // and reach it once the cut heals.
 func TestACutNodesAsksDoNotReachTheControlPlane(t *testing.T) {
+	t.Parallel()
 	s := sim.New(1, sim.DefaultSettings())
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}

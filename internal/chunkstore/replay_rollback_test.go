@@ -142,12 +142,14 @@ func TestAPrimaryRestartedAfterItsDropServesFromItsFlag(t *testing.T) {
 
 // A restarted primary decides again with the other member up, then that member's disk goes before recovery.
 func TestARestartedPrimaryKeepsItsDropsAcrossItsNextDecision(t *testing.T) {
+	t.Parallel()
 	r := newRollbackRun(t, 1)
 	decideAfterRestart(t, r)
 	r.loseMemberAndRead(t)
 }
 
 func TestABouncedPrimaryWithItsWritePendingRollsItBack(t *testing.T) {
+	t.Parallel()
 	r := newRollbackRun(t, 1)
 	bouncePending(t, r)
 	r.loseMemberAndRead(t)
@@ -190,6 +192,7 @@ func TestReplayRollbackPlantsLoseX(t *testing.T) {
 // The primary persists the decision that drops Y, which drops it there and then, and the other member's acknowledgement
 // of its own list never comes, so the lead does not activate before the next peering.
 func TestADecisionPersistedAndNotActivatedKeepsItsDrops(t *testing.T) {
+	t.Parallel()
 	r := newRollbackRun(t, 1)
 	_, e := r.c.table.entry(pg0)
 	r.a.asks = []PGInterval{{pg0, e.Interval}}
@@ -213,6 +216,7 @@ func TestADecisionPersistedAndNotActivatedKeepsItsDrops(t *testing.T) {
 
 // The primary's own entry for the chunk it lists only for its dropped Y carries the image flag, and a restart replays it.
 func TestThePrimarysEntryForItsDroppedWriteCarriesTheImageFlag(t *testing.T) {
+	t.Parallel()
 	r := newRollbackRun(t, 1)
 	r.dropY(t)
 	if l := r.c.listed(r.c.node(r.p), r.ch); !l.Image {
@@ -316,6 +320,7 @@ func TestARestartedMemberSettlesItsReplayedWrites(t *testing.T) {
 }
 
 func TestAMemberThatNeverAsksKeepsItsReplayedWritesGated(t *testing.T) {
+	t.Parallel()
 	if mapped, gated := restartMember(t, 1, func(p *replicaPlants) { p.memberNoAsk = true }); mapped || len(gated) == 0 {
 		t.Fatalf("memberNoAsk: the restarted member maps X %v, keeps %v gated", mapped, gated)
 	}
@@ -404,6 +409,7 @@ func TestAReusedSlotOfTwoHeldWritesIsFreedOnce(t *testing.T) {
 // once replay ended or replay drops it at the decision's marker: no map ever refers to the slot, so the index never
 // frees it. A chunk that held an older slot keeps that one.
 func TestADroppedHeldSlotWriteFreesItsSlot(t *testing.T) {
+	t.Parallel()
 	for _, older := range []bool{false, true} {
 		h := newHarnessOn(t, testConfig(), slotGeometry)
 		a := chunk(2)

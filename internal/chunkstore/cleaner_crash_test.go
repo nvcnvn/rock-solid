@@ -147,6 +147,7 @@ func TestCleanerSurvivesCrashes(t *testing.T) {
 // than at the records their pieces take, the cleaner kept rewriting metadata segments into new
 // ones as full after recovery, and the store never settled.
 func TestCleanerCrashSeed329Settles(t *testing.T) {
+	t.Parallel()
 	if _, err := cleanerCrash(t, 329, plants{}); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +157,7 @@ func TestCleanerCrashSeed329Settles(t *testing.T) {
 // cuts in two, copying victims of 13 live blocks filled a 16-block segment each, and the cleaner
 // copied after recovery without end.
 func TestCleanerCrashSeed448Settles(t *testing.T) {
+	t.Parallel()
 	if _, err := cleanerCrash(t, 448, plants{}); err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +167,7 @@ func TestCleanerCrashSeed448Settles(t *testing.T) {
 // victim, and the event that failed it then starts a pass on segments its durable LSN made
 // cleanable, so a pass running when the reply comes is no victim the write could have waited for.
 func TestCleanerCrashSeed277FailsWritesWithNoVictim(t *testing.T) {
+	t.Parallel()
 	if _, err := cleanerCrash(t, 277, plants{}); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +177,7 @@ func TestCleanerCrashSeed277FailsWritesWithNoVictim(t *testing.T) {
 // writes waiting for room while an older pass still copies, which seed 277's writes 620 to 625 wait
 // through, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
+	t.Parallel()
 	_, err := cleanerCrash(t, 277, plants{newPassOnly: true})
 	if violationOf(err) != invNoSpace {
 		t.Fatalf("broke %v", err)
@@ -188,6 +192,7 @@ func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 // chain, and recovery forgetting each segment's newest LSN. Read from the log, the last two showed
 // only as a corrupt log, at seeds 34 and 0.
 func TestPlantedLogBugsBreakNamed(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		plant disklog.Plants
@@ -224,6 +229,7 @@ func TestARewriteChargedBelowWhatItWritesBreaksRewrite(t *testing.T) {
 // at the source, brings back a block a later write replaced. A crash of the settled store
 // recovers another index than the owner kept, which invReplay names within 50 seeds.
 func TestReplayingCopiesAsWritesBreaksReplay(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(50) {
 		h := newHarnessOn(t, cleanConfig(), cleanGeo)
 		h.merging, h.catch = true, true

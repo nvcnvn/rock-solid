@@ -431,6 +431,7 @@ func (h *harness) failCheck(path string) {
 // flush path and on the merge path, and the store serves again; its index then equals another
 // rebuild's.
 func TestRunCheckRebuildsAfterCleaning(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"flush", "merge"} {
 		t.Run(path, func(t *testing.T) {
 			h := cleanedHarness(t)

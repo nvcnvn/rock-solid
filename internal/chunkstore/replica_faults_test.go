@@ -976,6 +976,7 @@ func TestReplicatedWritesSurviveFaults(t *testing.T) {
 // write ordered in between, and two disks then hold different bytes under one version, checked
 // alone, at 2 of the first 300 seeds on the real control plane.
 func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
+	t.Parallel()
 	if _, err := runFaultsOn(t, 204, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead = true }}, false, true); err == nil {
 		t.Fatalf("seed 204 kept %q", invOneVersion)
 	}

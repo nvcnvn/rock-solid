@@ -607,6 +607,7 @@ func (c *rcluster) until(id core.RequestID) {
 var pg0 = core.PGID{Pool: testPool, Index: 0}
 
 func TestAWriteCommitsOnEveryMemberAndIsAcknowledged(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	w := c.write(pg0, ch, 100, []byte("hello"))
@@ -651,6 +652,7 @@ func (c *rcluster) address(rep *Replica) {
 // the session table names, the primary neither parks it for a newer table nor refuses it as
 // fenced, and once a newer term's punch was ordered an older term's is refused.
 func TestAPurgersPunchFromItsClientIsFencedByItsTerm(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.write(pg0, ch, 0, bytes.Repeat([]byte{1}, 2*core.BlockSize))

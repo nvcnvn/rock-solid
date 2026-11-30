@@ -309,6 +309,7 @@ func TestTheDetectorMarksAFailedDiskDown(t *testing.T) {
 
 // A primary waiting on a member whose disk hangs reports it and the member's loop answers the probe from memory; the member is marked down within 2 s of the write, by the probe or, when the hung write was not yet member_timeout old as the probe arrived, by the member's next heartbeat.
 func TestAHungMemberIsMarkedDownOnItsPrimarysReport(t *testing.T) {
+	t.Parallel()
 	d := newDCluster(t, 3, sim.DefaultSettings())
 	d.run(3 * sec)
 	_, e := d.table.entry(pg0)
@@ -400,6 +401,7 @@ func TestADiskCutOffBrieflyRejoinsAfterTheHeal(t *testing.T) {
 
 // A primary cut off from one member, which still answers the detector's probes, reports it once per member_timeout for as long as its write waits, not once.
 func TestAPrimaryReportsAWaitEveryMemberTimeout(t *testing.T) {
+	t.Parallel()
 	d := newDCluster(t, 3, sim.DefaultSettings())
 	d.run(3 * sec)
 	_, e := d.table.entry(pg0)
@@ -422,6 +424,7 @@ func TestAPrimaryReportsAWaitEveryMemberTimeout(t *testing.T) {
 
 // A version sent again after its member's connection broke gives no acknowledgment latency: the wait for the reconnect is not the disk's.
 func TestAResentVersionGivesNoLatency(t *testing.T) {
+	t.Parallel()
 	d := newDCluster(t, 3, sim.DefaultSettings())
 	d.run(3 * sec)
 	_, e := d.table.entry(pg0)
@@ -444,6 +447,7 @@ func TestAResentVersionGivesNoLatency(t *testing.T) {
 // acknowledged on the one copy left, every write sent then is refused, the last once a member
 // returns, and the writes after are acknowledged on two copies at least.
 func TestWritesWaitForMinLiveAfterTwoMembersGoDown(t *testing.T) {
+	t.Parallel()
 	d := newDCluster(t, 1, sim.DefaultSettings())
 	d.run(3 * sec)
 	_, e := d.table.entry(pg0)

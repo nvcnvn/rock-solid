@@ -310,6 +310,7 @@ func samePGs(t *testing.T, row string, got, want []int) {
 
 // Each row of "Which PGs get a new interval" is one table: its epoch goes up by one, and exactly the PGs the row names go up by one interval.
 func TestIntervalsRaisedByTableChanges(t *testing.T) {
+	t.Parallel()
 	fresh := func() *layout { return placed(t, nodesOf(rep(3, 2048), 4, 3, 2)) }
 
 	t.Run("pool created", func(t *testing.T) {

@@ -148,6 +148,7 @@ func firstDiff(a, b []byte) int {
 
 // A whole-chunk punch keeps the chunk's entry, at the punch's version, as its tombstone.
 func TestPunchWholeChunkLeavesTombstone(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.sync(h.write(chunkC, 0, fill(core.BlockSize, 1), 0))
 	h.settle()
@@ -166,6 +167,7 @@ func TestPunchWholeChunkLeavesTombstone(t *testing.T) {
 // Requests outside a chunk, empty ones, and ones whose expectVer does not match are refused with
 // no disk action; Seal exists in the API only.
 func TestAPIEdges(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.sync(h.write(chunkC, 0, fill(core.BlockSize, 1), 0))
 	h.settle()
@@ -223,6 +225,7 @@ func (h *harness) liveBefore() int { return 2 * h.cfg.Log.CommitDepth }
 // W1 = Write(off 0, 10 B 'a') pending, then W2 = Write(off 5, 10 B 'b'): W2's base is W1's
 // merged block, so the block reads aaaaabbbbbbbbbb then zeros.
 func TestMergeAgainstPendingWrite(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	mark := len(h.acts)
 	w1 := h.write(chunkC, 0, fill(10, 'a'), 0)

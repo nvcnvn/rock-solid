@@ -201,6 +201,7 @@ func settleChainTrace(t *testing.T, plant bool) error {
 
 // A primary that returns after an interval it missed dropped its pending version refuses that version's client, though the version its peering keeps is above it by number.
 func TestAReturningPrimaryRefusesAPendingVersionOffTheKeptChain(t *testing.T) {
+	t.Parallel()
 	if err := settleChainTrace(t, false); err != nil {
 		t.Fatal(err)
 	}

@@ -43,6 +43,7 @@ func TestAGrantorJoinsNoPeeringMovingThePrimaryOffAHolder(t *testing.T) {
 // A member that restarted joins no peering until both its clocks show one lease: interval 2 of PG
 // 0, published half a second after disk 3 restarted, activates only once disk 3's wait is over.
 func TestARestartedMemberJoinsNoPeeringDuringItsWait(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.s.CrashRandom(2)
 	c.s.Restart(2)
@@ -58,6 +59,7 @@ func TestARestartedMemberJoinsNoPeeringDuringItsWait(t *testing.T) {
 
 // A primary reports each activation on every heartbeat until a table records it, then stops.
 func TestAnActivationIsReportedUntilATableRecordsIt(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	want := PGReport{PGFields: PGFields{Epoch: 1, PG: pg0, Interval: 1}, PGCount: 4}
 	count := func() int {
@@ -83,6 +85,7 @@ func TestAnActivationIsReportedUntilATableRecordsIt(t *testing.T) {
 // while a partial write to another chunk goes ahead. Recovery then lets the held writes go, the
 // partial one merged on 1.1's byte.
 func TestAPartialWriteWaitsForTheKeptVersion(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 1)
 	_, e := tbl.entry(pg0)
 	e.Members[2].Mark = MarkDown
@@ -290,6 +293,7 @@ func TestPeeringJudgesAPastIntervalByItsOwnMinLive(t *testing.T) {
 // list are lost: disk 2 reports no activation and answers no held write until disk 3's
 // acknowledgment arrives, so no decision is acted on before every member persisted its list.
 func TestNoActivationBeforeEveryMemberPersistedItsList(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.drop = func(d int, a *core.Action) bool {
 		return d == 2 && a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindPersistAck

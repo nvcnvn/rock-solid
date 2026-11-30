@@ -404,6 +404,7 @@ func TestIndexMatchesModel(t *testing.T) {
 // pool's live blocks equal to what its maps refer to, counted again from them, and summing to the
 // records' counts, from a count taken off the maps when tracking starts.
 func TestPoolsLiveMatchMaps(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(23, 0))
 	for trial := range 20 {
 		x := newIndex(t)

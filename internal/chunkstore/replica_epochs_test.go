@@ -121,6 +121,7 @@ func TestASpentCounterAsksForTheNextInterval(t *testing.T) {
 }
 
 func TestTablesAreAppliedAsDeltasAndFetchedWholeAfterAGap(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	next := c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) })
 	d := MakeDelta(&c.table, &next)

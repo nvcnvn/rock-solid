@@ -136,6 +136,7 @@ func slowedStore(t testing.TB) *harness {
 // window's end. Once the cleaner frees a victim, the next window's rate refills the bucket and the
 // writes go out in order as their tokens come, the free segments still at 8 or fewer.
 func TestASlowedDiskHoldsChunkWritesUntilTheCleanerFrees(t *testing.T) {
+	t.Parallel()
 	h := slowedStore(t)
 	free := h.s.Log().FreeOutsideReserve()
 	a := h.write(chunk(3), 0, fill(2*core.BlockSize, 'a'), 0)
@@ -185,6 +186,7 @@ func TestASlowedDiskHoldsChunkWritesUntilTheCleanerFrees(t *testing.T) {
 // cleaner has no pass and has found no victim at this LSN, nothing will free space for the write,
 // so it goes to the log, whose wait and NoSpace decide it.
 func TestAHeldWriteWaitsOnlyWhileTheCleanerCanFree(t *testing.T) {
+	t.Parallel()
 	h := slowedStore(t)
 	a := h.write(chunk(3), 0, fill(core.BlockSize, 'a'), 0)
 	h.settle()
@@ -211,6 +213,7 @@ func TestAHeldWriteWaitsOnlyWhileTheCleanerCanFree(t *testing.T) {
 // still has a pending punch: the store takes chunk writes again, and with admission off another
 // chunk's write is not held behind it.
 func TestAHeldWriteThatLeavesUnadmittedFreesTheQueue(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		leave func(h *harness, c core.ChunkID, w uint64)

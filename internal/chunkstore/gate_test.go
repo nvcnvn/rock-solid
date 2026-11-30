@@ -116,6 +116,7 @@ func (h *harness) settleReply(id uint64) Reply {
 // Commits that arrive out of version order are still mapped in version order; the mapOnCommit
 // plant maps them as they arrive and leaves the older version's bytes in the index.
 func TestCommitsAreMappedInVersionOrder(t *testing.T) {
+	t.Parallel()
 	for _, plant := range []bool{false, true} {
 		h := newHarness(t, testConfig())
 		h.s.plant.mapOnCommit = plant
@@ -481,6 +482,7 @@ func TestAPunchOfAnOlderPurgerTermIsFencedWhenOrdered(t *testing.T) {
 // that were never written: each punch succeeds (the purge model's RerunSafe). Planted, a punch of
 // a chunk with no entry fails (neg-missing-punch-fails).
 func TestAPurgeRunAgainPunchesMissingChunks(t *testing.T) {
+	t.Parallel()
 	for _, plant := range []bool{false, true} {
 		h := newHarness(t, testConfig())
 		h.s.plant.missingPunchFails = plant

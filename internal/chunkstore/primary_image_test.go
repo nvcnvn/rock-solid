@@ -62,6 +62,7 @@ func TestForgetImageLeavesTheChunkUnfound(t *testing.T) {
 // rep2 with min_live 1: X lands on the other member while the primary is down, so when it returns it lists nothing of the
 // chunk yet lacks X. Its decision carries no image of X: its copy is not the version kept.
 func TestAPrimaryLackingTheKeptVersionCarriesNoImage(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 2, 1, 2)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -93,6 +94,7 @@ func TestAPrimaryLackingTheKeptVersionCarriesNoImage(t *testing.T) {
 // A primary's image goes once an interval names another primary while its disk is an up member: it took that primary's
 // writes, so its last decision is no longer what it holds.
 func TestAnUpMemberUnderAnotherPrimaryCarriesNoImage(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 2, 2, 3)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)

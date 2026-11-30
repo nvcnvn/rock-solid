@@ -12,12 +12,14 @@ import (
 // applies and the disk fills, as an NVMe queue may hold them: its victim is not freed until the
 // read completes, so the read returns the block's own bytes, and the victim is freed after.
 func TestAReadIssuedBeforeACopyNeverReadsTheReusedVictim(t *testing.T) {
+	t.Parallel()
 	testAHeldReadKeepsItsVictim(t, false)
 }
 
 // The same, with every block the victim holds overwritten after the read was issued, so the
 // cleaner finds nothing live in it to copy.
 func TestAReadIssuedBeforeAnOverwriteNeverReadsTheReusedVictim(t *testing.T) {
+	t.Parallel()
 	testAHeldReadKeepsItsVictim(t, true)
 }
 
@@ -92,6 +94,7 @@ func testAHeldReadKeepsItsVictim(t *testing.T, kill bool) {
 // cleaner moves the blocks under the reads: every read returns the bytes of the block's last write
 // acknowledged before it was issued, or of a write in flight with it.
 func TestReadsCompletingOutOfOrderReadWhatWasWritten(t *testing.T) {
+	t.Parallel()
 	h := newHarnessOn(t, cleanConfig(), cleanGeo)
 	h.merging = true
 	r := core.NewRand(11)

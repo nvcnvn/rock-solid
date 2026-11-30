@@ -18,6 +18,7 @@ func (c *rcluster) readStatus(pg core.PGID, ch core.ChunkID) Status {
 
 // A grantor that adopted a newer table refuses to renew a holder that reports an older one, so the holder's lease on it lapses within a lease and its primary serves no reads, while it still takes writes; once the holder holds the table, the grantor renews and reads resume.
 func TestAPrimaryReadsOnlyWithALeaseFromEveryUpMember(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	if st := c.readStatus(pg0, ch); st != StatusOK {
@@ -46,6 +47,7 @@ func TestAPrimaryReadsOnlyWithALeaseFromEveryUpMember(t *testing.T) {
 
 // A member marked down in a new interval is no longer a grantor the primary needs once it has re-peered.
 func TestAMemberMarkedDownGrantsNoLeaseThePrimaryNeeds(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Partition(0, 2, false)
@@ -61,6 +63,7 @@ func TestAMemberMarkedDownGrantsNoLeaseThePrimaryNeeds(t *testing.T) {
 
 // A primary serves no reads in an interval with fewer than min_live live members, though it needs no lease there; maintenance counts as live.
 func TestAPrimaryBelowMinLiveServesNoReads(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown); mark(t, pg0, 3, MarkMaint) }), true)
@@ -75,6 +78,7 @@ func TestAPrimaryBelowMinLiveServesNoReads(t *testing.T) {
 
 // A primary stopped in place with its clocks frozen sees no Resumed; the heartbeats queued for it arrive ahead of a read sent after them, trip the step check and end its leases, so the read is refused rather than served on a lease its grantors no longer keep.
 func TestHeartbeatsQueuedBehindAFrozenPauseEndTheLeasesBeforeAReadBehindThem(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	if st := c.readStatus(pg0, ch); st != StatusOK {
@@ -95,6 +99,7 @@ func TestHeartbeatsQueuedBehindAFrozenPauseEndTheLeasesBeforeAReadBehindThem(t *
 
 // A node that restarts grants nothing until both its clocks show one lease, so its PGs' primaries lose their leases on it until then; Resumed ends every lease a primary holds, and it reads again about rate_gap later.
 func TestTheRestartWaitAndResumedStopReads(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.CrashRandom(1)
@@ -124,6 +129,7 @@ func TestTheRestartWaitAndResumedStopReads(t *testing.T) {
 // A restarted primary asks for no lease until both its clocks show one lease since it started, so
 // the grants its old run held lapse as after a crash; it asks once its wait is over.
 func TestARestartedPrimaryAsksForNoLeaseDuringItsRestartWait(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.s.CrashRandom(0)
 	c.s.Restart(0)
@@ -154,6 +160,7 @@ func TestARestartedPrimaryAsksForNoLeaseDuringItsRestartWait(t *testing.T) {
 // lost, so disk 1 does not activate: it holds a write but goes on serving reads of committed versions,
 // answering a chunk the last peering found unfound as unfound.
 func TestAPrimaryThatKeepsLeadingServesReadsWhileItPeers(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch, lost := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
@@ -184,6 +191,7 @@ func TestAPrimaryThatKeepsLeadingServesReadsWhileItPeers(t *testing.T) {
 // Disk 1 adopts a table while it still places disk 3 at disk 2's loop, then learns disk 3's loop:
 // it asks disk 3's loop for leases from then on and goes on serving reads.
 func TestAPrimaryAsksAMemberLearnedAfterItsTableForALease(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	newer := c.next(func(*Table) {})
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {

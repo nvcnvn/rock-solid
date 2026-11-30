@@ -10,6 +10,7 @@ import (
 
 // A primary whose store was opened again asks for a new interval of each PG it is a member of in its first table, holds writes and serves no reads in its old interval, even if told it activated there, and serves once it has peered in the new one; a replica on a freshly formatted disk asks nothing.
 func TestARestartedPrimaryTakesANewIntervalBeforeItServes(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	if len(c.asks) != 0 {
 		t.Fatalf("fresh disks asked %+v", c.asks)

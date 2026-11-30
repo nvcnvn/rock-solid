@@ -137,6 +137,7 @@ func TestAStalePrimarysResendIsRefusedAtAHalf(t *testing.T) {
 // the split comes: it refuses the write under the split's table, so the client fetches that table
 // rather than send the write again by the old number.
 func TestAWriteHeldAcrossASplitIsRefusedUnderTheSplitTable(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(2, 2))
 	c.untilActive()
 	p := c.primary(pg0)
@@ -190,6 +191,7 @@ func TestAPeeringAskFromBeforeTheSplitIsNotAnswered(t *testing.T) {
 // interval 2: it passes the store's range check, so disk 2, a member of new PG 1 at that interval,
 // must refuse it with the split's epoch rather than record a decision of new PG 1.
 func TestAMissingListFromBeforeTheSplitIsRefused(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	old := c.pgFields(pg1)
 	c.publish(s, true)
@@ -225,6 +227,7 @@ func ahead(s Table) PGFields { return PGFields{Epoch: s.Epoch, PG: pg1, Interval
 // for a chunk of new PG 1, which its own table puts in old PG 0: it must wait for the split table
 // rather than log the write under old PG 1's checks, then log it once it has that table.
 func TestAMemberBehindASplitWaitsForItWithAWrite(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	ch, d, v := chunkIn(pg1, 8, 0), c.node(2), uint64(2)<<32|1
 	id := c.replicaWrite(d, ch, v, func(u *Update) { u.PG = ahead(s) })
@@ -271,6 +274,7 @@ func TestAPrimaryBehindASplitWaitsForItWithARead(t *testing.T) {
 // it must wait for the split table rather than answer with old PG 1's chunks, then answer with new
 // PG 1's.
 func TestAMemberBehindASplitWaitsForItWithAPeeringAsk(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	mine, other, d := chunkIn(pg1, 8, 0), chunkIn(pg2, 8, 0), c.node(2)
 	c.until(c.write(pg0, mine, 0, []byte{1}))
@@ -407,6 +411,7 @@ func TestAMemberBehindASplitParksOneCopyOfARetriedMissingList(t *testing.T) {
 // A disk leading PGs 0 and 1, PG 1 one interval above PG 0, adopts a split: new PG 1, a half of PG
 // 0, starts PG 1's old interval, and the disk must peer it rather than keep PG 1's active lead.
 func TestAHalfDoesNotKeepALeadOfItsNumberFromBeforeTheSplit(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(2, 2)
 	tbl.Pools[0].PGs[1].Members = slices.Clone(tbl.Pools[0].PGs[0].Members)
 	c := newRCluster(t, tbl)

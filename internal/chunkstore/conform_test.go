@@ -133,6 +133,7 @@ func conformWrite(t *testing.T, name string, c *rcluster) {
 
 // A clean run, one PG on three disks: writes, then a primary change, then writes under the new primary.
 func TestConformScriptedPrimaryChange(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(1, 2))
 	c.conformBegin()
 	ch := chunkIn(pg0, 1, 0)
@@ -188,6 +189,7 @@ func loneCopyTrace(t *testing.T, plant bool) (*rcluster, Response) {
 
 // A kept version with too few copies is refused at activation, its client resends, and the spec takes the whole run.
 func TestConformScriptedLoneCopy(t *testing.T) {
+	t.Parallel()
 	c, rp := loneCopyTrace(t, false)
 	if rp.Status != StatusRefused {
 		t.Fatalf("W answered %+v", rp)
@@ -209,6 +211,7 @@ func TestConformScriptedRefill(t *testing.T) {
 
 // A move and a restart: the restarted primary's replay gates Y until its next decision.
 func TestConformScriptedMoveRestarted(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 2, 3)
 	r.c.conformBegin()
 	yPastTheLeaving(t, r, core.BlockSize, noPlant)
@@ -218,6 +221,7 @@ func TestConformScriptedMoveRestarted(t *testing.T) {
 
 // A move and a new primary that holds Y: peering keeps Y, which every up member holds, over the removed disk that lacks it.
 func TestConformScriptedMovePrimary(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 2, 3)
 	r.c.conformBegin()
 	movedPrimary(t, r, core.BlockSize, noPlant)
@@ -226,6 +230,7 @@ func TestConformScriptedMovePrimary(t *testing.T) {
 
 // A restart during recovery: the restarted primary's replay gates Y until its next decision.
 func TestConformScriptedListerRestarted(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 3, 3)
 	r.c.conformBegin()
 	recoveringLister(t, r, noPlant)
@@ -234,6 +239,7 @@ func TestConformScriptedListerRestarted(t *testing.T) {
 
 // A rotation during recovery: the new primary holds Y logged, and peering keeps it over the member that lists the chunk.
 func TestConformScriptedListerRotated(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 3, 3)
 	r.c.conformBegin()
 	rotatedLister(t, r, noPlant)
@@ -250,6 +256,7 @@ func TestConformScriptedStay(t *testing.T) {
 
 // The leaving disk returns first, on three disks so that no refill took the other member's place: one table marks it up and has it take that place, which is one interval where the spec's mark and Stay make two.
 func TestConformScriptedLeavingFirst(t *testing.T) {
+	t.Parallel()
 	r, ch, v := refillRun(t, 2, 2, 3, nil, "scripted-leaving-first")
 	ms := r.members()
 	d1, d2 := ms[0].Disk, ms[1].Disk

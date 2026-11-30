@@ -42,6 +42,7 @@ func (c *rcluster) refuse() func() {
 
 // A write ordered while a member's resend is due waits behind it: 1.2 never reaches disk 3 before 1.1.
 func TestANewWriteToAMemberWaitsBehindTheResend(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Partition(0, 2, false)
@@ -64,6 +65,7 @@ func TestANewWriteToAMemberWaitsBehindTheResend(t *testing.T) {
 
 // Disk 2 gets 1.1 twice and its disk fails the first: the second is answered with the first's failure, not acknowledged.
 func TestADuplicateIsAnsweredWithItsOriginalsOutcome(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Node(1).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
@@ -79,6 +81,7 @@ func TestADuplicateIsAnsweredWithItsOriginalsOutcome(t *testing.T) {
 
 // A write that waited behind a base read is ordered after a table that drops its pool: it is refused, not sent.
 func TestAWriteOrderedAfterItsPGLeftTheTableIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 0xaa)
@@ -95,6 +98,7 @@ func TestAWriteOrderedAfterItsPGLeftTheTableIsRefused(t *testing.T) {
 
 // Both edge blocks of a write fail their CRC32C at the primary: both come from another member.
 func TestTwoRottenEdgeBlocksAreBothFetched(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 2, 2, 0xaa)
@@ -121,6 +125,7 @@ func TestTwoRottenEdgeBlocksAreBothFetched(t *testing.T) {
 
 // Disk 3 refuses 1.1 of an absent chunk: the client hears a refusal, the primary asks for interval 2, orders nothing more in 1 and writes nothing over the absent chunk. Peering, standing in, drops 1.1, and the write held meanwhile is 2.1 on every member, merged on no trace of 1.1.
 func TestAFailedVersionEndsTheInterval(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	restore := c.refuse()
@@ -155,6 +160,7 @@ func TestAFailedVersionEndsTheInterval(t *testing.T) {
 
 // 1.1 waits for cut-off disk 3 when interval 2 marks it down: peering keeps 1.1, which every member it reached live in interval 1 holds, and it is then mapped and acknowledged.
 func TestPeeringKeepsAPendingVersionOfAnEndedInterval(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Partition(0, 2, false)
@@ -175,6 +181,7 @@ func TestPeeringKeepsAPendingVersionOfAnEndedInterval(t *testing.T) {
 
 // Disk 2 is in maintenance, so disk 3 is the only member 1.1 is sent to, and it refuses it: the refusal ends the version without the primary failing.
 func TestARefusalFromTheOnlyMemberSentToEndsTheVersion(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	_, e := tbl.entry(pg0)
 	e.Members[1].Mark = MarkMaint
@@ -190,6 +197,7 @@ func TestARefusalFromTheOnlyMemberSentToEndsTheVersion(t *testing.T) {
 
 // Disk 2 logged 1.1 and acknowledged it. Sent again once that copy is done, 1.1 is refused, since after a failure or a restart the member may hold only some of its records, and 1.2 after it is refused too.
 func TestAVersionSentAgainAfterItsCopyIsDoneIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	first := c.replicaWrite(1, ch, MakeVersion(1, 1))
@@ -210,6 +218,7 @@ func TestAVersionSentAgainAfterItsCopyIsDoneIsRefused(t *testing.T) {
 
 // A partial write waits for its base read when interval 2 begins, and peering settles the chunk at 1.1 once the read completes: the waiting write is refused and never ordered, and the next write is 2.1 on every member.
 func TestAWriteWaitingWhenItsIntervalEndsIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 0xaa)
@@ -234,6 +243,7 @@ func TestAWriteWaitingWhenItsIntervalEndsIsRefused(t *testing.T) {
 
 // A partial write of chunk A waits for its base read when a write to chunk B spends B's counter, which ends the interval: the waiting write is refused at once.
 func TestAWriteWaitingWhenAnotherChunkEndsTheIntervalIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	a, b := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
 	c.writeWhole(pg0, a, 0, 1, 0xaa)
@@ -269,6 +279,7 @@ func TestAWriteWaitingWhenAnotherChunkEndsTheIntervalIsRefused(t *testing.T) {
 
 // The primary's copy of a base is rotten and disk 2, which it asks first, is cut off: once the connection is lost it asks disk 3.
 func TestABaseIsAskedOfTheNextMemberWhenOneIsLost(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 2, 1, 0xaa)
@@ -291,6 +302,7 @@ func TestABaseIsAskedOfTheNextMemberWhenOneIsLost(t *testing.T) {
 
 // Settle is refused once the primary has activated the PG's interval, since the chunk's next versions could then take the numbers of those it drops.
 func TestSettleIsRefusedOnceThePGIsActive(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 1)
@@ -303,6 +315,7 @@ func TestSettleIsRefusedOnceThePGIsActive(t *testing.T) {
 
 // Disk 2 fails to log 1.1, a punch whose edge block finds its pool full: 1.2, sent after it, is refused, so the member never holds 1.2 without 1.1.
 func TestAMemberRefusesTheVersionsAfterOneItFailed(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	var hog []core.IOBuf
@@ -347,6 +360,7 @@ func TestAMemberRefusesTheVersionsAfterOneItFailed(t *testing.T) {
 
 // Disk 3 refuses 1.1 while its table marks it in maintenance in the same interval: once marked up again it refuses 1.2 too, so it never logs 1.2 without 1.1.
 func TestAMemberThatRefusesAVersionRefusesTheLaterOnes(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	restore := c.refuse()
@@ -369,6 +383,7 @@ func TestAMemberThatRefusesAVersionRefusesTheLaterOnes(t *testing.T) {
 // and their trace records say the store was not serving when the first failed, the one member refusal a traced run's
 // restart causes.
 func TestARecoveringMemberRefusesWrites(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.conformBegin()
@@ -410,6 +425,7 @@ func TestARecoveringMemberRefusesWrites(t *testing.T) {
 // Disk 3, on a table where pg0 has moved on to interval 2, refuses a version of interval 1 its primary sends, and its
 // trace says so: the primary's Fail of that version refuses the clients, which the spec's PastRefuses takes.
 func TestAMemberPastTheIntervalRecordsItsRefusal(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.conformBegin()
@@ -439,6 +455,7 @@ func TestAMemberPastTheIntervalRecordsItsRefusal(t *testing.T) {
 
 // Disk 3, cut off, acknowledges 1.2 and then refuses 1.1, as a member does that logged both and refuses 1.1 sent again after the acknowledgment was lost: 1.2 has committed and waits behind 1.1, and the primary still asks for the next interval, whose peering settles both.
 func TestAFailureBelowACommittedVersionStillAsks(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Partition(0, 2, false)
@@ -470,6 +487,7 @@ func TestAFailureBelowACommittedVersionStillAsks(t *testing.T) {
 
 // Disk 2's acknowledgment of 1.1's first send, which a lost connection left unanswered, arrives once 1.1 has gone out again: the primary keeps 1.1's buffer until the second send has its answer too.
 func TestALateAcknowledgmentKeepsTheBufferOfASendAgain(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Partition(0, 1, false)
@@ -490,6 +508,7 @@ func TestALateAcknowledgmentKeepsTheBufferOfASendAgain(t *testing.T) {
 
 // Disk 1's index rebuilds while 1.1 waits for cut-off disk 3. The rebuilt index maps 1.1, as a restart's would, so disk 1 refuses 1.1's client, refuses pg0's reads and asks for interval 2, to peer again as after a restart.
 func TestAnIndexRebuildEndsTheIntervalsItsDiskLeads(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 1)
@@ -518,6 +537,7 @@ func TestAnIndexRebuildEndsTheIntervalsItsDiskLeads(t *testing.T) {
 
 // Disk 1 orders 1.1 while disk 3 is cut off, and interval 2 makes disk 2 the primary with disk 1 an up member. Disk 1 refuses 1.1's client and keeps 1.1 gated until it persists interval 2's list, which keeps 1.1, so the new primary's write of interval 2 is answered once the cut heals, and disk 1 frees 1.1's buffer.
 func TestADemotedPrimaryKeepsItsPendingVersionsGatedUntilItsNextDecision(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Partition(0, 2, false)
@@ -546,6 +566,7 @@ func TestADemotedPrimaryKeepsItsPendingVersionsGatedUntilItsNextDecision(t *test
 
 // 1.1 of an absent chunk goes only to disk 3, disk 2 being in maintenance, and disk 3 refuses it. No member holds 1.1, so only the primary can name the chunk to peering: Activate refuses while 1.1 is pending and Unsettled lists the chunk. Once peering drops 1.1 the PG activates, and the next write is 2.1 on every member, merged on no trace of 1.1.
 func TestActivateWaitsForEveryPendingVersionToBeSettled(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	_, e := tbl.entry(pg0)
 	e.Members[1].Mark = MarkMaint
@@ -587,6 +608,7 @@ func TestActivateWaitsForEveryPendingVersionToBeSettled(t *testing.T) {
 
 // A write whose chunk spent its counter after its PG's lead moved away is refused rather than dropped unanswered.
 func TestASpentCounterWithNoLeadRefusesTheWrite(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	pg1 := core.PGID{Pool: testPool, Index: 1}
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
@@ -601,6 +623,7 @@ func TestASpentCounterWithNoLeadRefusesTheWrite(t *testing.T) {
 
 // A table naming more up members of a PG than a primary fans out to makes its writes refused, not the primary panic. Its peering cannot reach the members no loop owns, so the test activates the PG.
 func TestAPGWiderThanThePrimaryFansOutToRefusesWrites(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.publish(c.next(func(t *Table) {
 		_, e := t.entry(pg0)
@@ -619,6 +642,7 @@ func TestAPGWiderThanThePrimaryFansOutToRefusesWrites(t *testing.T) {
 
 // The primary's own disk fails 1.2's write: its client is refused, and so is that of 1.3 behind it if the primary took it before the failure, holding it for the next interval otherwise; the primary asks for interval 2 once.
 func TestThePrimarysOwnDiskFailingAVersionEndsTheInterval(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 0xaa)

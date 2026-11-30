@@ -54,6 +54,7 @@ func fullParkRun(t *testing.T, plant func(*authority), strict bool) error {
 
 // Both members of a rep2 PG on two disks, X acknowledged on both, are at their log reserve and short in a Stuck PG. No disk is eligible to replace either, so neither moves.
 func TestFullMembersWithNoEligibleDiskStay(t *testing.T) {
+	t.Parallel()
 	if err := fullUnpairedRun(t, nil); err != nil {
 		t.Fatal(err)
 	}

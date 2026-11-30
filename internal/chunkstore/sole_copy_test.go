@@ -308,6 +308,7 @@ func (r *soleRun) holders(ch core.ChunkID, v uint64) []uint32 {
 
 // A rep3 pool with min_live 2, no refill: disk 2 is down, W reaches disk 1 and is on its way to disk 3 when disk 3 goes too and disk 2 comes back. The interval of disks 1 and 2 keeps W, since disk 2 was not live in W's interval, but disk 1 is its only copy, so the client is refused. Its resend lands on both, recovery lets disk 2 serve it, disk 1 is then lost for good, and W reads from the others.
 func TestAWriteAcknowledgedAtMinLiveSurvivesTheLossOfOneDisk(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 3, 2, 3)
 	c := r.c
 	ch, old := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
@@ -437,6 +438,7 @@ func (r *soleRun) loneWrite(ch core.ChunkID) core.RequestID {
 
 // At min_live 1 the same write has copies enough: W, on disk 1 alone, keeps its OK.
 func TestALoneCopyIsEnoughAtMinLiveOne(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 3, 1, 3)
 	ch := chunkIn(pg0, 1, 0)
 	r.c.until(r.c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
@@ -448,6 +450,7 @@ func TestALoneCopyIsEnoughAtMinLiveOne(t *testing.T) {
 
 // The limit of keeping a refused version: its one holder dies, so its chunk is unfound though X, below it, was acknowledged and is on the others. The chunk reads again once the disk returns; were it lost for good, X would stay unfound.
 func TestARefusedVersionLeavesItsChunkUnfoundWithItsHolder(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 3, 2, 3)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -505,6 +508,7 @@ func oneCleanCopy(t *testing.T, set func(*replicaPlants)) (r *soleRun, ch core.C
 
 // W2 to a chunk whose one clean copy is disk 1 waits until recovery reaches disk 3, so its OK rests on two clean copies and losing disk 1 leaves the chunk readable.
 func TestAWriteToAChunkWithOneCleanCopyWaitsForRecovery(t *testing.T) {
+	t.Parallel()
 	r, ch, d1, d2, d3 := oneCleanCopy(t, func(*replicaPlants) {})
 	c := r.c
 	w2 := bytes.Repeat([]byte{0x44}, core.BlockSize)
@@ -533,6 +537,7 @@ func TestAWriteToAChunkWithOneCleanCopyWaitsForRecovery(t *testing.T) {
 
 // With noDegradedHold, W2 is answered OK on disk 1 and on disk 3, whose missing list names the chunk: no clean copy but disk 1's, so losing disk 1 leaves W2 unfound though disk 3 holds its bytes, until disk 1 returns.
 func TestNoDegradedHoldLeavesAnOKUnfoundWithItsOneCleanCopy(t *testing.T) {
+	t.Parallel()
 	r, ch, d1, d2, d3 := oneCleanCopy(t, func(p *replicaPlants) { p.noDegradedHold = true })
 	c := r.c
 	w2 := bytes.Repeat([]byte{0x44}, core.BlockSize)
@@ -594,6 +599,7 @@ func listerPrimary(t *testing.T, set func(*replicaPlants)) (r *soleRun, ch core.
 
 // W, a whole block, waits while the primary lists the chunk, though the third member is a clean copy and min_live is 1: the one copy W surely lands on is the primary's. Once recovery clears the primary's list, W is ordered and its OK rests on a clean primary.
 func TestAWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
+	t.Parallel()
 	r, ch, a, b, d, held := listerPrimary(t, noPlant)
 	c := r.c
 	w := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x44}, core.BlockSize))
@@ -616,6 +622,7 @@ func TestAWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 
 // With listerOrders, W lands on the primary and the second member, which both list the chunk, and not on the third, its one clean copy. The third goes down, the interval of the other two keeps W, and once the third is back it lacks W and lists the chunk too: every disk is up and X, acknowledged, reads unfound.
 func TestListerOrdersLeavesAChunkUnfoundWithEveryDiskUp(t *testing.T) {
+	t.Parallel()
 	r, ch, _, b, d, held := listerPrimary(t, func(p *replicaPlants) { p.listerOrders = true })
 	c := r.c
 	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x44}, core.BlockSize))
@@ -641,6 +648,7 @@ func TestListerOrdersLeavesAChunkUnfoundWithEveryDiskUp(t *testing.T) {
 
 // W is on disks 1 and 2 when disk 3 goes: the decision proves two copies, and the client hears OK at activation.
 func TestAVersionOnMinLiveCopiesHearsOKAtActivation(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 3, 2, 3)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -659,6 +667,7 @@ func TestAVersionOnMinLiveCopiesHearsOKAtActivation(t *testing.T) {
 
 // rep2 with the second member cut off and then in maintenance: W on the primary alone has two copies, as it would on a write in that interval.
 func TestAMemberInMaintenanceCountsTowardAKeptVersionsCopies(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 2, 2, 2)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -678,6 +687,7 @@ func TestAMemberInMaintenanceCountsTowardAKeptVersionsCopies(t *testing.T) {
 
 // rep1: W has no member to wait for, so it commits on its own log, and an interval that ends under it leaves it its OK.
 func TestAOneDiskPoolsVersionHearsOKAcrossItsInterval(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 1, 1, 1)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -740,6 +750,7 @@ func primaryListsAtMinLiveOne(t *testing.T, r *soleRun, first Status) {
 
 // Disk 3 acknowledges 1.2 and then refuses 1.1, so 1.2 commits behind a failed version. The next interval proves one copy, disk 1, below min_live, and 1.2 still hears OK: every member it was sent to took it.
 func TestACommittedVersionBehindAFailedOneKeepsItsOK(t *testing.T) {
+	t.Parallel()
 	r := newSoleRun(t, 3, 2, 4)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)

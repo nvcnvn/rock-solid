@@ -217,6 +217,7 @@ func TestLiveRunPiecesAreRewrittenNotCopied(t *testing.T) {
 // beside its blocks; the net-gain guard charges them, so the rewrite of a victim's runs writes no
 // more blocks than the guard charged it.
 func TestARewriteInStepsWritesNoMoreThanItsCost(t *testing.T) {
+	t.Parallel()
 	h, _ := steppedStore(t)
 	log := h.s.Log()
 	costs := map[uint32]uint64{}
@@ -335,6 +336,7 @@ func TestARewriteFinishesOnADiskFilledToItsReserve(t *testing.T) {
 // released, holding pieces only the manifest named before needed, are reused before the naming
 // moves on: a log that freed them before the naming would reuse them while recovery needs them.
 func TestAPassFinishesOnADiskFilledToItsReserve(t *testing.T) {
+	t.Parallel()
 	h := primed(t)
 	r := core.NewRand(13)
 	low, passes := h.s.Log().FreeOutsideReserve(), h.s.CleanStats().Passes
@@ -380,6 +382,7 @@ func TestAPassEndingWithWritesWaitingStartsTheNext(t *testing.T) {
 // Writes of new blocks fill the disk with live data until no victim gains space and writes waiting
 // for room fail with NoSpace, whatever the reserve; invNoSpace checks none fails earlier.
 func TestWritesFailOnlyWhenNoVictimGainsSpace(t *testing.T) {
+	t.Parallel()
 	for _, reserve := range []uint32{8, 10, 12} {
 		t.Run(fmt.Sprintf("reserve %d", reserve), func(t *testing.T) {
 			cfg := cleanConfig()
@@ -406,6 +409,7 @@ func TestWritesFailOnlyWhenNoVictimGainsSpace(t *testing.T) {
 // and a pass that frees nothing starts no other until the durable LSN moves, so a write that finds
 // no room fails with NoSpace at once, no pass starting and nothing copied for it.
 func TestAFullDiskWithNoFreeSegmentEndsInNoSpace(t *testing.T) {
+	t.Parallel()
 	cfg := cleanConfig()
 	cfg.Log.Reserve = 1
 	h := primedWith(t, cfg)
@@ -524,6 +528,7 @@ func TestASegmentOfSlotHeadersAloneIsNoVictim(t *testing.T) {
 // nothing, so the cleaner, one worker short of clean_free, starts no other until the durable LSN
 // moves, however often the store wakes; a write moves it, and the next pass frees segments.
 func TestAPassThatFreesNothingWaitsForTheLog(t *testing.T) {
+	t.Parallel()
 	h := primed(t)
 	log := h.s.Log()
 	r := core.NewRand(9)
@@ -820,6 +825,7 @@ func TestAQuarantinedSegmentsBlocksAreOverwritten(t *testing.T) {
 // overwritten, and overwrites of a third that roll the log past it, is copied with no more than the read depth of its pieces read at once, and every
 // block reads back.
 func TestAVictimOfManyPiecesReadsThemAtTheReadDepth(t *testing.T) {
+	t.Parallel()
 	h := newHarnessOn(t, cleanConfig(), disklog.Geometry{SegmentBlocks: 256, SegmentCount: 64})
 	h.merging = true
 	r := core.NewRand(13)

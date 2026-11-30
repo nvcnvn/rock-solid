@@ -83,6 +83,7 @@ func (c *rcluster) blockIs(d int, ch core.ChunkID, b uint16, v byte) {
 // it missed nothing of, nor disk 2. The primary then reports the interval recovered, and again on each retry
 // until a table records it.
 func TestAReturningMemberGetsOnlyTheChunksItMissed(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	sends := c.watchRecoveries()
 	a, b := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
@@ -347,6 +348,7 @@ func readAfterDroppedRecovery(t *testing.T, imageOverDroppedRecovery bool) (Resp
 // Recovery held off in interval 3 is cut short by interval 4: disk 3's entry survives, raised to
 // interval 4's decision, and interval 4's recovery brings it the kept version.
 func TestRecoveryCutShortByTheNextIntervalLeavesTheListsInPlace(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 1)
@@ -376,6 +378,7 @@ func TestRecoveryCutShortByTheNextIntervalLeavesTheListsInPlace(t *testing.T) {
 // disk 2's entry to 2.1 rather than clearing it; recovery then brings disk 2 block 1 of 1.1's
 // history.
 func TestOnlyRecoveryRemovesAMissingListEntry(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 1))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 3, 1)
@@ -464,6 +467,7 @@ func formattedSourceRun(t *testing.T, readOldDisk bool, name string) error {
 // Recovery writes pass write_limit: with disk 3 at 91% under a 90% limit, a client write adding
 // data is refused, while recovery still copies disk 3 what it missed.
 func TestRecoveryWritesPassWriteLimit(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetDisk(3, 100*core.BlocksPerChunk, 0) })
 	ch, other := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
@@ -488,6 +492,7 @@ func TestRecoveryWritesPassWriteLimit(t *testing.T) {
 // A plain write that admission refuses for space is refused before a degraded chunk would hold it,
 // so it urges no copy, which would take a whole chunk of the room the grants were promised.
 func TestAPlainWritePastTheLimitUrgesNoCopy(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	ch := chunkIn(pg0, 4, 0)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
@@ -507,6 +512,7 @@ func TestAPlainWritePastTheLimitUrgesNoCopy(t *testing.T) {
 // Recovery counts a member at the fresh sum of its last recovery acknowledgment for fillEvery, though
 // a client write's acknowledgment after it carries an older, lower sum.
 func TestRecoveryCountsAMemberAtItsFreshRecoveryFill(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 		r.noteFill(ctx, 3, 900, true)
@@ -527,6 +533,7 @@ func TestRecoveryCountsAMemberAtItsFreshRecoveryFill(t *testing.T) {
 // acknowledgment, so until both clocks show fillHeld after it a lower relayed fill does not lower it,
 // and a higher one raises it; past fillHeld the relayed fill is the newer and is taken.
 func TestARelayedFillDoesNotUndercutARecentAcknowledgment(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 		r.noteFill(ctx, 3, 900, false)
@@ -557,6 +564,7 @@ func TestARelayedFillDoesNotUndercutARecentAcknowledgment(t *testing.T) {
 // A member acknowledges a recovery write with its live blocks summed afresh, not with its sum from
 // up to fillEvery before, which misses the copies it took since.
 func TestARecoveryAckCarriesAFreshFill(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetDisk(3, 100*core.BlocksPerChunk, 0) })
 	ch := chunkIn(pg0, 4, 0)
@@ -610,6 +618,7 @@ func TestACopyStoppedForRoomStartsOnceTheTargetsFillFalls(t *testing.T) {
 // node report its size, has no size for it: the copy waits for the size rather than going unchecked,
 // and starts once the leader's answer carries it.
 func TestACopyToADiskOfUnknownSizeWaitsForItsSize(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	ch := chunkIn(pg0, 4, 0)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
@@ -638,6 +647,7 @@ func TestACopyToADiskOfUnknownSizeWaitsForItsSize(t *testing.T) {
 // only once PG 12's have. PG 12 lacks maxRecoveries chunks, so its recoveries alone fill the first
 // window whatever order their reads complete in.
 func TestTheMostDegradedPGRecoversFirst(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(16, 1)
 	pgs := []core.PGID{{Pool: testPool, Index: 12}, {Pool: testPool, Index: 4}, {Pool: testPool, Index: 9}}
 	for _, pg := range pgs {
@@ -706,6 +716,7 @@ func TestTheMostDegradedPGRecoversFirst(t *testing.T) {
 // A primary lacking a chunk holds partial writes to it up to maxHeld client writes, and refuses
 // the next.
 func TestHeldPartialWritesAreBounded(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	_, e := tbl.entry(pg0)
 	e.Members[2].Mark = MarkDown
@@ -745,6 +756,7 @@ func TestHeldPartialWritesAreBounded(t *testing.T) {
 // dropped: the recovery ended with the rebuild, rather than ordering a write of a chunk the store
 // no longer covers.
 func TestARebuildEndsTheRecoveriesUnderWay(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 1)
 	_, e := tbl.entry(pg0)
 	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3, Mark: MarkDown}}
@@ -840,6 +852,7 @@ func TestAPartialWriteToAnUnfoundChunkIsAnsweredUnfound(t *testing.T) {
 // The chunk is unfound and the held write answered so, rather than held while the read is retried
 // for good (the replica fault run's seed 759).
 func TestARottedLastSourceLeavesTheChunkUnfound(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	_, e := tbl.entry(pg0)
 	e.Members[2].Mark = MarkDown
@@ -909,6 +922,7 @@ func TestRecoveryAllocatesNothing(t *testing.T) {
 // Primary 3 and member 1 both lack the chunk disk 2 holds, so primary 3 reads it from disk 2, and each
 // one's record of its copy names disk 2, the member's by the recovery write.
 func TestARecoveredRecordNamesItsSource(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 1)
 	_, e := tbl.entry(pg0)
 	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3, Mark: MarkDown}}
@@ -940,6 +954,7 @@ func TestARecoveredRecordNamesItsSource(t *testing.T) {
 // Primary 3's recovery write of the chunk it lacks waits on its member, then a table moves the
 // primary: the store's answer still makes its record, which the spec's check of a late write reads.
 func TestALeadThatLeftStillRecordsItsRecovery(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 1)
 	_, e := tbl.entry(pg0)
 	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3, Mark: MarkDown}}
@@ -975,6 +990,7 @@ func TestALeadThatLeftStillRecordsItsRecovery(t *testing.T) {
 // write gated, and the next interval's decision, which lists the chunk on disk 3 again, keeps and
 // lands it, so its answer still makes the record (the primary-change run's seed 15 found it).
 func TestARecoveryEndedByAFailedWriteStillRecordsItsLanding(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 1)
 	_, e := tbl.entry(pg0)
 	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3, Mark: MarkDown}}

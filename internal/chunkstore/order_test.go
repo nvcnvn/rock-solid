@@ -24,6 +24,7 @@ func liveLBA(t *testing.T, h *harness, c core.ChunkID, b uint16) core.LBA {
 // never merged into a new version, the write fails and nothing is logged for it, and the chunk's
 // later operations go on.
 func TestBaseReadFails(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"checksum", "io"} {
 		t.Run(fault, func(t *testing.T) {
 			h := newHarness(t, testConfig())
@@ -68,6 +69,7 @@ func TestBaseReadFails(t *testing.T) {
 // whole-block to the same block, W3 to another chunk. W3 goes out at once; nothing of the chunk
 // is written before W1's base read completes, W2 is ordered after W1, and the block ends as W2.
 func TestBaseReadHoldsChunk(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	other := core.ChunkID{Volume: 2}
 	h.sync(h.write(chunkC, 0, fill(core.BlockSize, 0x11), 0))
@@ -120,6 +122,7 @@ func committed(t *testing.T, h *harness, c core.ChunkID, v uint64) {
 // Versions are a 32-bit interval over a 32-bit counter per chunk: the newest ordered version plus
 // one within the interval, or (interval, 1), the interval raised when a counter runs out.
 func TestVersions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	whole := func(c core.ChunkID) uint64 { return h.write(c, core.BlockSize, fill(core.BlockSize, 1), 0) }
 	a, b, c, d, e := core.ChunkID{Index: 1}, core.ChunkID{Index: 2}, core.ChunkID{Index: 3}, core.ChunkID{Index: 4}, core.ChunkID{Index: 5}
@@ -139,6 +142,7 @@ func TestVersions(t *testing.T) {
 
 // expectVer compares with the chunk's newest ordered version, pending writes included.
 func TestExpectVerOrdered(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	v0 := h.sync(h.write(chunkC, 0, fill(core.BlockSize, 1), 0))
 	w1 := h.write(chunkC, 0, []byte{2}, 0)
@@ -157,6 +161,7 @@ func TestExpectVerOrdered(t *testing.T) {
 // without atVer while W is pending returns the previous version's blocks; a read at a version no
 // snapshot pins is ErrNoVersion.
 func TestReadVersions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	v1 := h.sync(h.write(chunkC, 0, fill(core.BlockSize, 1), 1))
 	v2 := h.sync(h.write(chunkC, 10, fill(10, 2), 2))
@@ -199,6 +204,7 @@ func TestReadVersions(t *testing.T) {
 // carries none; a chunk with no version freezes version 0; a punch of a chunk that does not exist
 // logs nothing; in a volume whose snapshot epoch is 0 nothing freezes.
 func TestFreezes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	other, fresh := core.ChunkID{Volume: 3}, core.ChunkID{Volume: 4}
 	rec := len(h.records)
@@ -240,6 +246,7 @@ func TestFreezes(t *testing.T) {
 // Flush completes at once with nothing pending, and otherwise once every write and punch of its
 // chunks submitted before it is answered.
 func TestFlush(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	mark := len(h.acts)
 	h.s.Flush(&h.ctx, 900, []core.ChunkID{chunkC}, &h.out)

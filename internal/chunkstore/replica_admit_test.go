@@ -36,6 +36,7 @@ func (c *rcluster) status(id core.RequestID) Status {
 }
 
 func TestWriteLimitAdmission(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 3, 2, 0xaa)
@@ -88,6 +89,7 @@ func TestWriteLimitAdmission(t *testing.T) {
 
 // Two pools on one disk at 92% total fill: each checks its own limit against the disk's total fill.
 func TestEachPoolChecksItsOwnLimit(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	p2 := tbl.Pools[0]
 	p2.ID = testPool + 1
@@ -441,6 +443,7 @@ func TestPlantedLimitBugBreaksTheLimitRun(t *testing.T) {
 
 // Each disk's heartbeat carries its pools' live blocks, as its index keeps them, with its fill.
 func TestTheDiskHeartbeatCarriesEachPoolsLiveBlocks(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.write(pg0, chunkIn(pg0, 4, 0), 0, make([]byte, 3*core.BlockSize))
 	c.settle()

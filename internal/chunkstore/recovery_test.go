@@ -410,6 +410,7 @@ func TestRecoveriesMatchTheCrashOracle(t *testing.T) {
 // Replay that leaves out the first record past the replay LSN that maps blocks, as a replay LSN
 // one record too new would (RocksDB #11148), trips the crash oracle on some seed of 8.
 func TestCrashOracleCatchesLateReplay(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(8) {
 		if err := crashCycles(t, seed, plants{replayLate: true}, &oracleStats{}); err != nil {
 			if violationOf(err) != invAcked {

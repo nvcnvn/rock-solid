@@ -44,6 +44,7 @@ func (c *rcluster) writeWhole(pg core.PGID, ch core.ChunkID, first uint16, n int
 }
 
 func TestPartialBlocksAreMergedAtThePrimary(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 5, 1, 0xaa)
@@ -89,6 +90,7 @@ func TestPartialBlocksAreMergedAtThePrimary(t *testing.T) {
 }
 
 func TestEdgesAloneNeedABase(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 3, 0xaa)
@@ -150,6 +152,7 @@ func TestReplicatedWritesAllocateNothing(t *testing.T) {
 
 // The primary's copy of a base fails its CRC32C: the base comes from another member, and the write merges on that good copy.
 func TestARottenBaseIsFetchedFromAnotherMember(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 2, 1, 0xaa)

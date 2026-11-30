@@ -578,6 +578,7 @@ func (r *raftRig) chunkWrite(c core.ChunkID, data []byte) {
 // disk three times, every one answered, and a restart finds every entry it acknowledged. Once its
 // leader is back it commits and applies them all.
 func TestAStuckFollowerShardNeverStallsChunkWrites(t *testing.T) {
+	t.Parallel()
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
 	k := r.shards[0]
 	for range 20 {
@@ -771,6 +772,7 @@ func TestRaftShardsRetainAtMostTheirShare(t *testing.T) {
 // share, since the store counted such a round neither in flight nor in the shard's storage and
 // let the shard take more.
 func TestAShardToldLateOfItsRoundsKeepsWithinItsShare(t *testing.T) {
+	t.Parallel()
 	raftBoundRun(t, 0)
 }
 
@@ -780,6 +782,7 @@ func TestAShardToldLateOfItsRoundsKeepsWithinItsShare(t *testing.T) {
 // are freed, and a new shard given its owner then
 // restarts with its own entries alone, none of the removed shard's runs or rounds.
 func TestARemovedShardStaysRemovedAcrossACrash(t *testing.T) {
+	t.Parallel()
 	for _, after := range []bool{false, true} {
 		r := newRaftRig(t, raftConfig(), raftGeometry, 7, 9)
 		rnd := core.NewRand(5)

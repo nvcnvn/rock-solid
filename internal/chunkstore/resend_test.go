@@ -196,6 +196,7 @@ func staleUnheard(t *testing.T, onAnswer bool) error {
 // X commits as 1.1 on every member and its answer is lost; interval 2 marks disk 1 down, so disk 2
 // leads, and X sent to it is answered 1.1 from the entry disk 2 logged as a member.
 func TestANewPrimaryAnswersAResendFromItsTable(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	xs := bytes.Repeat([]byte{'x'}, 100)
@@ -284,6 +285,7 @@ func TestAWriterEntryMapsOnlyWithItsWholeVersion(t *testing.T) {
 // A client write whose writer entry is durable and whose data item failed is answered with the
 // failure and leaves no entry in the resend table.
 func TestAFailedWriteLeavesNoResendEntry(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	ci := h.s.chunkSlot(chunkC)
 	oi := h.s.newOp(opWrite, Request{Chunk: chunkC, Request: 5, Oldest: 5, PGs: 1, Session: 7, Incarnation: 1})
@@ -305,6 +307,7 @@ func TestAFailedWriteLeavesNoResendEntry(t *testing.T) {
 
 // A recovery write that fails after its resend entries are durable leaves none of them waiting.
 func TestAFailedRecoveryWriteLeavesNoCopies(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	ci := h.s.chunkSlot(chunkC)
 	v := MakeVersion(1, 1)
@@ -375,6 +378,7 @@ func TestAResendEntryGoesWithItsVersion(t *testing.T) {
 // are refused before any lookup, so its table only takes room, and with no entry a retry would be
 // ordered again.
 func TestAFencedSessionLeavesTheResendTable(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.s.SetSessions(SessionTable{Version: 1, Next: 10, Live: []uint64{7, 8}})
 	for _, r := range []Request{{Request: 5, Oldest: 5}, {Request: 6, Oldest: 6}, {Session: 8, Request: 5, Oldest: 5}} {
@@ -538,6 +542,7 @@ func TestARecoveryTakesOnlyItsOwnChunksCopies(t *testing.T) {
 // replay then holds both, interval 2 being its newest decision's, and decision 3 keeps 2.1 alone. A trim holds
 // whatever happens to the version that carried it, so X stays stale throughout (seed 3 of TestConformResendSeeds).
 func TestATrimHoldsWhenReplayHoldsOrDropsItsVersion(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	c := chunk(2)
 	h.sync(h.persist(0, 1, 2, nil))
@@ -572,6 +577,7 @@ func TestATrimHoldsWhenReplayHoldsOrDropsItsVersion(t *testing.T) {
 // term's punches are fenced or never resent, so its records only take room, and a purger
 // session is never fenced by the session table, which would forget them.
 func TestANewerPurgerTermForgetsTheOlderTermsRecords(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.s.SetSessions(SessionTable{Version: 1, Next: 10})
 	h.sync(h.write(chunkC, 0, fill(3*core.BlockSize, 1), 0))

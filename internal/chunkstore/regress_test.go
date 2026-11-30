@@ -52,6 +52,7 @@ func TestMergeSkipsFailedPendingWrite(t *testing.T) {
 
 // Under steady pipelined load the store's list of items handed to the log stays short.
 func TestSentItemsStayBounded(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	most := 0
 	for i := range 5000 {
@@ -96,6 +97,7 @@ func TestFailedWriteReportsItsVersion(t *testing.T) {
 // A failed write whose only durable item is its freeze gives the chunk its version back, since
 // no write holds it.
 func TestFailedWriteWithOnlyItsFreezeDurable(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, testConfig())
 	v := h.sync(h.write(chunkC, 0, []byte{1}, 0))
 	ci := h.s.chunkSlot(chunkC)
@@ -117,6 +119,7 @@ func TestFailedWriteWithOnlyItsFreezeDurable(t *testing.T) {
 
 // A checkpoint that finds the pool momentarily full waits for a buffer instead of stopping the store.
 func TestCheckpointWaitsForAPieceBuffer(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig()
 	cfg.Log.MaxReplayBytes = 32 * core.BlockSize
 	h := newHarness(t, cfg)

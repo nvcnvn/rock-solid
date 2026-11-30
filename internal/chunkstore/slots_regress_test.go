@@ -14,6 +14,7 @@ import (
 // durable; the slot's TRIM then made recovery take the write for a round in flight, reporting
 // the log corrupt or, pipelined, dropping acknowledged records.
 func TestASlotFreedAtDepth2KeepsItsWriteRecoverable(t *testing.T) {
+	t.Parallel()
 	for _, pipelined := range []bool{false, true} {
 		cfg := testConfig()
 		cfg.Log.CommitDepth = 2
@@ -41,6 +42,7 @@ func TestASlotFreedAtDepth2KeepsItsWriteRecoverable(t *testing.T) {
 // rewrite of its chunk made durable meanwhile, and whole chunks written after it, leave the slot
 // unwritten until the read completes, which then reads the old chunk, not a checksum error.
 func TestAReadInFlightKeepsItsSlot(t *testing.T) {
+	t.Parallel()
 	h := newHarnessOn(t, testConfig(), slotGeometry)
 	old := pattern(11, core.ChunkSize)
 	h.sync(h.write(chunkC, 0, old, 0))

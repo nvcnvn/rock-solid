@@ -115,6 +115,7 @@ func TestAVersionHeldInPartIsNotWhole(t *testing.T) {
 // chunk with its kept version, held or not, and the decision's interval, refuses to read a listed
 // chunk, and reports the same after a restart. Chunks of other PGs are left out.
 func TestAPersistedMissingListListsItsChunks(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t)
 	ours, theirs := inPG(1, 2, 3), inPG(0, 2, 1)
 	va := h.sync(h.write(ours[0], 0, fill(core.BlockSize, 1), 0))
@@ -251,6 +252,7 @@ func TestPeeringStateRefusals(t *testing.T) {
 
 // A primary whose disk lists a chunk answers its reads as missing, and serves the PG's other chunks.
 func TestAPrimaryAnswersAListedChunkAsMissing(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	listed, other := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
 	c.until(c.write(pg0, listed, 0, []byte("a")))
@@ -354,6 +356,7 @@ func TestAPrimarysGatedRecoveryCopyLowersNoWholeVersion(t *testing.T) {
 // map holds below it, its newest whole and logged version, as the spec's Reply has until the
 // recovery (conformance seed 1 of TestPeeringKeepsAcknowledgedWritesAcrossPrimaries).
 func TestAPrimarysGatedRecoveryCopyRaisesNoVersion(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t)
 	h.s.Write(&h.ctx, Request{ID: h.id(), Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, 1)), Version: MakeVersion(4, 1)}, &h.out)
 	h.take()

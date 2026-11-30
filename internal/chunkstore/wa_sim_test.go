@@ -326,6 +326,7 @@ func TestWriteAmplificationMetricEqualsTheMeasuredFigure(t *testing.T) {
 // Planted violation: a store that fails writes waiting for room while the cleaner has a victim
 // fails the run on invNoSpace.
 func TestWriteAmplificationRunChecksNoSpace(t *testing.T) {
+	t.Parallel()
 	c := &fatalCatcher{TB: t}
 	func() {
 		defer func() {

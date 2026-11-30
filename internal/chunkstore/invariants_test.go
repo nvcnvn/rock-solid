@@ -1114,6 +1114,7 @@ func (o *byteOracle) settle(c core.ChunkID, keep uint64) {
 
 // A bug planted in the store breaks the invariant it violates, which the registry names.
 func TestPlantedBugsBreakTheirInvariants(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		want  string
 		plant plants

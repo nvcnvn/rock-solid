@@ -551,6 +551,7 @@ func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 // The client's request IDs keep the resend table's rules over seeded runs of writes against
 // replicas that answer, refuse, lose connections and move primaries, and every write completes.
 func TestAClientKeepsItsRequestIDRules(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 20, func(seed uint64) {
 		if err := clientRun(t, seed, clientPlants{}); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -613,6 +614,7 @@ func TestAClientTakesNoIDPastTheWindow(t *testing.T) {
 
 // Each planted break of a request ID rule fails the client's runs.
 func TestPlantedClientBugsBreakItsRequestIDRules(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name  string
 		plant clientPlants

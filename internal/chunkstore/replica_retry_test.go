@@ -9,6 +9,7 @@ import (
 
 // A primary's ask for a new interval and a replica's fetch of a newer table are sent again every RetryAfter until a table answers them, and no more once one has.
 func TestAsksAndFetchesAreSentAgainUntilATableAnswers(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	restore := c.refuse()

@@ -210,6 +210,7 @@ func TestKeepPastMemberLeavesAMoveUnfound(t *testing.T) {
 
 // A chunk with no source that nothing calls unfound breaks the source invariant.
 func TestNeverUnfoundBreaksTheSourceInvariant(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 2, 3)
 	r.c.planted = true
 	watchEpochs(r.c, nil)
@@ -221,6 +222,7 @@ func TestNeverUnfoundBreaksTheSourceInvariant(t *testing.T) {
 
 // Without the restart too: the primary still holds Y gated, peering hears the removed disk, and every up member holding Y keeps it. The new member's replies are held back so that the removed disk's reply comes first, as a restart's wait lets it.
 func TestAPrimaryThatDidNotRestartRecoversTheMove(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 2, 3)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -270,6 +272,7 @@ func TestAnEditNamingTheRemovedDiskHealsAnUnfoundChunk(t *testing.T) {
 
 // No write lands on an unfound chunk, whole-block or partial, so the removed disk still heals it.
 func TestAWriteOnAnUnfoundChunkKeepsTheWayBack(t *testing.T) {
+	t.Parallel()
 	s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), core.BlockSize, keepPastMember)
 	c := s.c
 	for _, w := range []core.RequestID{
@@ -289,6 +292,7 @@ func TestAWriteOnAnUnfoundChunkKeepsTheWayBack(t *testing.T) {
 
 // With writeOnUnfound a whole-block write to the unfound chunk is not answered unfound: the primary lists the chunk, so the write waits for recovery, which has no source, and its client never hears.
 func TestWriteOnUnfoundHoldsAWriteForEver(t *testing.T) {
+	t.Parallel()
 	s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.writeOnUnfound = true, true })
 	c := s.c
 	z := c.write(pg0, s.ch, 2*core.BlockSize, bytes.Repeat([]byte{0x44}, core.BlockSize))
@@ -383,6 +387,7 @@ func TestALeadChangeDuringRecoveryKeepsASource(t *testing.T) {
 
 // With listerVetoes the disk that lacks Y drops it, which leaves every member listing: unfound with every disk up, and X held under Y by two of them.
 func TestListerVetoesLeavesNoMemberASource(t *testing.T) {
+	t.Parallel()
 	r := seededSoleRun(t, 1, 3, 3)
 	c := r.c
 	ch, x, a, b, d := rotatedLister(t, r, func(p *replicaPlants) { p.listerVetoes = true })
@@ -513,6 +518,7 @@ func tornMemberMoved(t *testing.T, seed uint64, plant func(*replicaPlants)) (*so
 // A member holding a version in part is no source of what it holds, so it has no say: the new primary keeps Y, which it
 // holds clean, reads it, and recovery rewrites the torn member. Vetoing Y left every member listing and X unfound.
 func TestAMemberHoldingAVersionInPartDoesNotVetoIt(t *testing.T) {
+	t.Parallel()
 	r, ch, torn, b := tornMemberMoved(t, 1, func(*replicaPlants) {})
 	c := r.c
 	if rp, got := r.read(ch); rp.Status != StatusOK || got[0] != 0x22 {
@@ -525,6 +531,7 @@ func TestAMemberHoldingAVersionInPartDoesNotVetoIt(t *testing.T) {
 
 // With tornVetoes the member holding Y in part drops it, which leaves every member listing: unfound with every disk up.
 func TestTornVetoesLeavesNoMemberASource(t *testing.T) {
+	t.Parallel()
 	r, ch, _, _ := tornMemberMoved(t, 1, func(p *replicaPlants) { p.tornVetoes = true })
 	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
 		t.Fatalf("read %+v", rp)

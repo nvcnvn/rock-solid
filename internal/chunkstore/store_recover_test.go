@@ -115,6 +115,7 @@ func TestARecoveryReadIsTheChunksLiveImage(t *testing.T) {
 // chunk's missing-list entry: a later peering's entry stays, and so does every entry across a
 // restart. Replay holds the writes of interval 4 gated, as the member's next decision settles them.
 func TestARecoveryWriteReplacesAMembersChunk(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t)
 	c2 := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
 	kept := MakeVersion(3, 1)
@@ -167,6 +168,7 @@ func TestARecoveryWriteReplacesAMembersChunk(t *testing.T) {
 // that decision live, leaves the member holding the chunk whole at no version: peering hears
 // neither the recovery's version nor the one its blocks would have replaced.
 func TestADroppedRecoveryLeavesTheChunkWholeAtNoVersion(t *testing.T) {
+	t.Parallel()
 	for _, marker := range []bool{false, true} {
 		h := newRecoveryHarness(t)
 		h.sync(h.memberWrite(chunkC, 0, 4, MakeVersion(3, 1), 1))
@@ -320,6 +322,7 @@ func TestAPrimaryOrdersAPunchOfAChunkItHoldsNothingOf(t *testing.T) {
 // ordered next carries every block and takes the kept version, so the member it recovers holds the
 // image the others hold.
 func TestAWriteFailedBeforeItIsOrderedCoversNothing(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t)
 	k := uint32(7)
 	h.s.Cover(chunkC, k)
@@ -411,6 +414,7 @@ func TestARecoveryReadIntoAFullPoolFails(t *testing.T) {
 // A drop removes a chunk whole, its entry, listing and blocks, and replay drops it again; the chunk then takes writes as an
 // empty one, while the PG's other chunks stay as they were.
 func TestADropEmptiesAChunkAcrossARestart(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t)
 	c2 := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
 	for _, c := range []core.ChunkID{chunkC, c2} {
@@ -491,6 +495,7 @@ func TestAGiveUpSendsNoDropOfAChunkListedLater(t *testing.T) {
 // A write ordered while a drop of its chunk persists, of an interval past the drop's, stays the chunk's version once the
 // drop is durable, and across a restart.
 func TestAWriteOrderedDuringADropOutlivesIt(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t)
 	h.sync(h.memberWrite(chunkC, 0, 4, MakeVersion(3, 1), 1))
 	id := h.id()

@@ -103,6 +103,7 @@ func TestAStepOverItsBudgetSpreadsOverTables(t *testing.T) {
 // whole in its first table, beside what fits of another pool's down marks, though the order starts
 // at the other pool; the tables after it hold the rest of those and nothing of the changed pool.
 func TestAPoolWhoseHeadChangesStaysInOneTable(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		change func(*Pool)

@@ -108,6 +108,7 @@ func TestAPartialWriteTrimsTheSlotsExtent(t *testing.T) {
 // the chunk reads its old data from the old slot, which no write takes. The log holds it from
 // reuse until a round begun after the free is durable too.
 func TestASlotIsFreeOnceItsRewriteIsDurable(t *testing.T) {
+	t.Parallel()
 	h := newHarnessOn(t, testConfig(), slotGeometry)
 	old, data := pattern(3, core.ChunkSize), pattern(4, core.ChunkSize)
 	h.sync(h.write(chunkC, 0, old, 0))
@@ -136,6 +137,7 @@ func TestASlotIsFreeOnceItsRewriteIsDurable(t *testing.T) {
 // A crash before a rewrite's record is durable leaves the old chunk readable from its old slot,
 // whatever of the rewrite's slot and record landed.
 func TestACrashBeforeTheRewriteIsDurableKeepsTheOldChunk(t *testing.T) {
+	t.Parallel()
 	for _, landing := range []string{"none", "slot", "record", "slot and part of the record"} {
 		h := newHarnessOn(t, testConfig(), slotGeometry)
 		h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
@@ -352,6 +354,7 @@ func TestCrashAtEveryActionReusingASlot(t *testing.T) {
 // slot the log holds free and names invSlots; with that off, the chunk overwritten has not changed,
 // but its map overlaps the blocks written, so the settle compares it and names invReads.
 func TestFreeingTheNextSlotBreaksSlotsAndReads(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{invSlots, invReads} {
 		h := newHarnessOn(t, testConfig(), slotGeometry)
 		h.catch = true

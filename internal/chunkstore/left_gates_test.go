@@ -171,6 +171,7 @@ func TestADroppedGatedWriteLeavesItsSegmentToTheCleaner(t *testing.T) {
 // A rebuild of the left member's index after the drop replays Z and gates it again, as a restart would; with the table
 // unchanged, the replica drops it again.
 func TestALeftMemberDropsItsGatedWritesAgainAfterARebuild(t *testing.T) {
+	t.Parallel()
 	l := newLeftRun(t, 1, noPlant)
 	l.tick(10_000_000)
 	if st, _, _ := l.gated(); len(st.Unsettled(nil)) != 0 {

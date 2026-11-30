@@ -155,6 +155,7 @@ func TestMinLiveAndMaintenance(t *testing.T) {
 
 // A member whose table has PG 7 in interval 42 accepts only messages tagged 42, and fetches a newer table before it judges a higher tag.
 func TestAMemberAcceptsOnlyThePGsCurrentInterval(t *testing.T) {
+	t.Parallel()
 	pg7 := core.PGID{Pool: testPool, Index: 7}
 	tbl := rtable(8, 2)
 	tbl.Epoch = 10
@@ -208,6 +209,7 @@ func TestAMemberAcceptsOnlyThePGsCurrentInterval(t *testing.T) {
 
 // Primary B's term began in interval 42 and PG 7 is at 44 after two replica swaps.
 func TestClientWritesAreTakenWithinThePrimarysTerm(t *testing.T) {
+	t.Parallel()
 	pg7 := core.PGID{Pool: testPool, Index: 7}
 	tbl := rtable(8, 2)
 	setInterval(&tbl, pg7, 42)
@@ -237,6 +239,7 @@ func TestClientWritesAreTakenWithinThePrimarysTerm(t *testing.T) {
 }
 
 func TestAWriteOfAnOlderIncarnationIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
@@ -269,6 +272,7 @@ func (c *rcluster) setSessions(t SessionTable, disks ...int) {
 }
 
 func TestAWriteFromASessionNewerThanTheTableWaitsForIt(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	w := c.update(c.pgFields(pg0), ch, 0, []byte{1}, 0, func(u *Update) { u.Session = 2 })
@@ -284,6 +288,7 @@ func TestAWriteFromASessionNewerThanTheTableWaitsForIt(t *testing.T) {
 }
 
 func TestAWriteFromASessionNoFetchedTableKnowsIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	w := c.update(c.pgFields(pg0), ch, 0, []byte{1}, 0, func(u *Update) { u.Session = 5 })
@@ -302,6 +307,7 @@ func TestAWriteFromASessionNoFetchedTableKnowsIsRefused(t *testing.T) {
 }
 
 func TestWritesWaitingForASessionTableAreCapped(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	var ws []core.RequestID
@@ -317,6 +323,7 @@ func TestWritesWaitingForASessionTableAreCapped(t *testing.T) {
 }
 
 func TestAMemberKeepsOneCopyOfAResentWriteWaitingForASessionTable(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	session2 := func(u *Update) { u.Session = 2 }
@@ -375,6 +382,7 @@ func TestAMemberRefusesAFencedSessionsReplicatedWrite(t *testing.T) {
 }
 
 func TestReadsSeeOnlyCommittedVersions(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.write(pg0, ch, 0, []byte{1})
@@ -400,6 +408,7 @@ func TestReadsSeeOnlyCommittedVersions(t *testing.T) {
 }
 
 func TestVersionsFollowThePGsInterval(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	setInterval(&tbl, pg0, 7)
 	c := newRCluster(t, tbl)
@@ -419,6 +428,7 @@ func TestVersionsFollowThePGsInterval(t *testing.T) {
 
 // A member that moved to a newer interval refuses 1.2; it fails with 1.3, ordered after it, and neither is mapped. A cut to the member, healed once both are ordered, has it refuse them only then.
 func TestAFailedVersionFailsTheLaterOnesOfItsChunk(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.write(pg0, ch, 0, []byte{1})
@@ -448,6 +458,7 @@ func TestAFailedVersionFailsTheLaterOnesOfItsChunk(t *testing.T) {
 }
 
 func TestAMemberLogsAVersionSentAgainOnce(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	send := func() core.RequestID {
@@ -486,6 +497,7 @@ func TestAMemberLogsAVersionSentAgainOnce(t *testing.T) {
 
 // expect_ver is compared with the chunk's newest ordered version, pending ones included.
 func TestExpectVerIsComparedWithTheNewestOrderedVersion(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.write(pg0, ch, 0, []byte{1})
@@ -513,6 +525,7 @@ func TestExpectVerIsComparedWithTheNewestOrderedVersion(t *testing.T) {
 // any recovery: a replicated write tagged 1 that reaches C only then, as from its primary, is
 // refused, and C logs nothing of it.
 func TestAMemberRemovedAndAddedBackRefusesItsOldInterval(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	old := c.pgFields(pg0)

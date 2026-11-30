@@ -214,6 +214,7 @@ func TestCrashOrderReusedAfterNamed(t *testing.T) {
 // naming the freeing manifest durable or not yet. The record is erased, s is free or used under
 // the older manifest's listing, and the next segment opened takes a sequence past the record's.
 func TestCrashOrderStrayRecordUnderAStaleHeader(t *testing.T) {
+	t.Parallel()
 	for _, named := range []bool{false, true} {
 		st := newStage(t, true, !named)
 		h := st.h
