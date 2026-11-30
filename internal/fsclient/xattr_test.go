@@ -17,6 +17,17 @@ func (h *mount) getxattr(ino uint64, name string, size uint32) uint64 {
 	return h.send(fuseproto.Request{Opcode: fuseproto.OpGetxattr, NodeID: ino, Name: []byte(name), Size: size})
 }
 
+// xhead is the head the store holds under inode ino's xattr name.
+func (h *mount) xhead(ino uint64, name string) []byte {
+	h.t.Helper()
+	k := h.m.key(nil, ino, meta.InodeXattr, []byte(name))
+	var r meta.ScanResult
+	if err := h.s.Scan(k, append(k, 0), 1, &r); err != nil || len(r.KVs) != 1 {
+		h.t.Fatalf("no xattr %s on %x: %v", name, ino, err)
+	}
+	return bytes.Clone(r.KVs[0].Value)
+}
+
 // size is the length a GETXATTR or LISTXATTR of size 0 answered.
 func (h *mount) size(unique uint64) uint64 {
 	h.t.Helper()
@@ -80,7 +91,7 @@ func TestSmallXattrsAreAnsweredFromTheAttributeCacheWithinItsTimeout(t *testing.
 	// Another node changes the value: until the attributes' timeout ends, the cache answers.
 	a := h.attr(ino)
 	f := meta.FS{Volume: vol}
-	if err := f.SetXattr(ino, &a, 0, []byte("user.DOSATTRIB"), []byte("0x21"), 0, meta.XattrIf{}); err != nil {
+	if err := f.SetXattr(ino, &a, 0, []byte("user.DOSATTRIB"), []byte("0x21"), h.xhead(ino, "user.DOSATTRIB"), false, 0); err != nil {
 		t.Fatal(err)
 	}
 	h.apply(&f.Txn)
@@ -126,7 +137,7 @@ func TestAPiecedXattrReadAcrossAnotherNodesSetIsNotTorn(t *testing.T) {
 			if set != nil && meta.DecodeKey(rd.Start, &k) == nil && k.Tag&meta.PieceBit != 0 {
 				a := h.attr(ino)
 				f := meta.FS{Volume: vol}
-				if err := f.SetXattr(ino, &a, 0, []byte("user.v"), set, meta.Pieces(len(old)), meta.XattrIf{}); err != nil {
+				if err := f.SetXattr(ino, &a, 0, []byte("user.v"), set, h.xhead(ino, "user.v"), false, 0); err != nil {
 					t.Fatal(err)
 				}
 				h.apply(&f.Txn)
@@ -158,7 +169,7 @@ func TestAPiecedXattrReadAcrossAnotherNodesShrinkingSetReadsAgain(t *testing.T) 
 			if set != nil && meta.DecodeKey(rd.Start, &k) == nil && k.Tag&meta.PieceBit != 0 {
 				a := h.attr(ino)
 				f := meta.FS{Volume: vol}
-				if err := f.SetXattr(ino, &a, 0, []byte("user.v"), set, meta.Pieces(len(old)), meta.XattrIf{}); err != nil {
+				if err := f.SetXattr(ino, &a, 0, []byte("user.v"), set, h.xhead(ino, "user.v"), false, 0); err != nil {
 					t.Fatal(err)
 				}
 				h.apply(&f.Txn)
@@ -229,4 +240,61 @@ func TestAPiecedReadThatNeverJoinsFailsEIO(t *testing.T) {
 	h.errno(h.getxattr(ino, "user.v", 4000), EIO)
 	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(k, bytes.Repeat([]byte("x"), meta.MaxValue))}})
 	h.errno(h.getxattr(ino, "user.v", 4000), EIO)
+}
+
+// A set built from a head another node's larger set replaced before it commits reads again, so
+// it deletes every piece of that value and leaves none behind.
+func TestASetRacingAnotherNodesLargerSetLeavesNoPieces(t *testing.T) {
+	h := newMount(t, Config{Strict: true})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ok(h.setxattr(ino, "user.v", bytes.Repeat([]byte("o"), 1500), 0))
+	h.held = true
+	u := h.setxattr(ino, "user.v", []byte("small"), 0)
+	for len(h.reads) > 0 {
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.answerRead(rd)
+		h.serve()
+	}
+	a := h.attr(ino)
+	f := meta.FS{Volume: vol}
+	if err := f.SetXattr(ino, &a, 0, []byte("user.v"), bytes.Repeat([]byte("n"), 9000), h.xhead(ino, "user.v"), false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.apply(&f.Txn); r.FailedCheck != -1 {
+		t.Fatal(r)
+	}
+	h.held = false
+	for len(h.sent) > 0 {
+		s := h.sent[0]
+		h.sent = h.sent[1:]
+		h.answerTxn(s)
+		h.serve()
+	}
+	h.ok(u)
+	if n := h.keys(ino, meta.InodeXattr|meta.PieceBit); n != 0 {
+		t.Fatalf("a set of 5 bytes left %d pieces", n)
+	}
+}
+
+// SETXATTR and REMOVEXATTR move the inode's ctime, as Linux's do, in the store and as the mount
+// shows it.
+func TestXattrChangesMoveTheCtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	for _, u := range []func() uint64{
+		func() uint64 { return h.setxattr(ino, "user.v", []byte("1"), 0) },
+		func() uint64 {
+			return h.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino, Name: []byte("user.v")})
+		},
+	} {
+		before := h.attr(ino).Ctime
+		h.ok(u())
+		if a := h.attr(ino); a.Ctime <= before {
+			t.Fatalf("ctime %d after an xattr change, %d before", a.Ctime, before)
+		}
+		if e := h.entry(h.lookup(meta.RootInode, "f")); setTime(e.Attr.Ctime, e.Attr.CtimeNsec) != h.attr(ino).Ctime {
+			t.Fatalf("the mount shows ctime %d.%09d, the store holds %d", e.Attr.Ctime, e.Attr.CtimeNsec, h.attr(ino).Ctime)
+		}
+	}
 }

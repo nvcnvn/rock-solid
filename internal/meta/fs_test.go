@@ -353,7 +353,8 @@ func TestUnlink(t *testing.T) {
 	a := plain
 	a.Size, a.AllocEnd = 3, 1
 	h.create(dir, "f", f, a)
-	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.x"), b("v"), 0, XattrIf{}))
+	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.x"), b("v"), nil, false, 0))
+	a = *h.read(f)
 	h.ok(h.f.Lock(f, LockExclusive, 7, nil))
 	must(h.s.tree.Put(h.slotKey(0, SlotUsed, 0), be(10)))
 
@@ -509,7 +510,7 @@ func TestNothingLandsOnARemovedInode(t *testing.T) {
 			return h.f.SetDirAttr(d, RootInode, 30*second, Field{AttrMode, ModeDir | 0o700})
 		}},
 		{"setxattr", func(h *fsT, d, f uint64) error {
-			return h.f.SetXattr(d, &rootDir, RootInode, b("user.x"), b("v"), 0, XattrIf{})
+			return h.f.SetXattr(d, &rootDir, RootInode, b("user.x"), b("v"), nil, false, 30*second)
 		}},
 	} {
 		name, build := c.name, c.build
@@ -531,9 +532,9 @@ func TestNothingLandsOnARemovedInode(t *testing.T) {
 	h := newFS(t)
 	f := ino(0, 2)
 	h.create(RootInode, "f", f, plain)
-	h.f.SetXattr(f, &plain, 0, b("user.x"), b("v"), 0, XattrIf{})
+	h.f.SetXattr(f, &plain, 0, b("user.x"), b("v"), nil, false, 30*second)
 	set := h.built()
-	h.f.RemoveXattr(f, &plain, 0, b("user.x"), 0)
+	h.f.RemoveXattr(f, &plain, 0, b("user.x"), b("\x00v"), 30*second)
 	remove := h.built()
 	h.ok(h.f.Unlink(RootInode, b("f"), f, &plain, 30*second))
 	h.free(f)
@@ -714,30 +715,35 @@ func TestXattrsAndCaseIndex(t *testing.T) {
 	h := newFS(t)
 	f := ino(0, 2)
 	h.create(RootInode, "f", f, plain)
-	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x20"), 0, XattrIf{}))
+	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x20"), nil, false, 30*second))
+	if a := h.read(f); a.Ctime != 30*second {
+		t.Fatalf("setxattr left ctime %d, want %d", a.Ctime, 30*second)
+	}
 	var lo, hi FS
 	lo.Volume, hi.Volume = 5, 5
 	if ks, _ := scanKeys(t, h.s, lo.bound(f, InodeAttr), hi.bound(f, InodeXattr+1), 10); len(ks) != 2 {
 		t.Fatalf("one scan returns %d keys, want the attributes and the xattr", len(ks))
 	}
 	big := bytes.Repeat([]byte("x"), MaxSplit)
-	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.fork"), big, 0, XattrIf{}))
-	if n, _ := h.f.Txn.Check(); len(h.f.Txn.Ops) != 67 || n < 64<<10 || n > 84<<10 {
-		t.Fatalf("a 64 KiB xattr: %d values in a Txn of %d bytes", len(h.f.Txn.Ops), n)
+	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.fork"), big, nil, false, 0))
+	if n, _ := h.f.Txn.Check(); len(h.f.Txn.Ops) != 69 || n < 64<<10 || n > 84<<10 {
+		t.Fatalf("a 64 KiB xattr: %d ops in a Txn of %d bytes", len(h.f.Txn.Ops), n)
 	}
-	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.fork"), b("small"), 65, XattrIf{}))
+	forkHead, _ := h.s.tree.Get(h.key(f, InodeXattr, "user.fork"))
+	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.fork"), b("small"), bytes.Clone(forkHead), false, 0))
 	if ks := h.keysOf(f); len(ks) != 3 {
 		t.Fatalf("a shorter value left %d keys: its old pieces must go", len(ks))
 	}
-	h.ok(h.f.RemoveXattr(f, h.read(f), h.up(f), b("user.fork"), 0))
+	h.ok(h.f.RemoveXattr(f, h.read(f), h.up(f), b("user.fork"), b("\x00small"), 0))
 	if ks := h.keysOf(f); len(ks) != 2 {
 		t.Fatal("removexattr")
 	}
-	// XATTR_CREATE fails, final, on a name there; XATTR_REPLACE, not final, on a head that changed.
-	h.fails(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), 0, XattrIf{Absent: true}), true)
-	h.fails(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), 0, XattrIf{Head: b("\x000x10")}), false)
-	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), 0, XattrIf{Head: b("\x000x20")}))
-	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.new"), b("1"), 0, XattrIf{Absent: true}))
+	// XATTR_CREATE fails, final, on a name there; any other set, not final, on a head that changed.
+	h.fails(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), nil, true, 0), true)
+	h.fails(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), b("\x000x10"), false, 0), false)
+	h.fails(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), nil, false, 0), false)
+	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.DOSATTRIB"), b("0x21"), b("\x000x20"), false, 0))
+	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.new"), b("1"), nil, true, 0))
 
 	h.f.CaseIndex = true
 	h.create(RootInode, "Photo.JPG", ino(0, 3), plain)
@@ -815,6 +821,10 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 	big := plain
 	big.Size, big.AllocEnd = 16<<20, 4
 	name := b("beach.jpg")
+	head, err := AppendHead(nil, bytes.Repeat(b("x"), 2500))
+	if err != nil {
+		t.Fatal(err)
+	}
 	n := testing.AllocsPerRun(100, func() {
 		a.Adopt(2)
 		i, _ := a.Inode(2)
@@ -828,8 +838,8 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 		_ = f.Link(ino(2, 1), RootInode, name, i, &plain, 1)
 		_ = f.Rmdir(ino(2, 1), name, ino(3, 1), 1)
 		_ = f.SetDirAttr(ino(2, 1), RootInode, 1, Field{AttrMode, ModeDir})
-		_ = f.SetXattr(i, &plain, 0, name, name, 2, XattrIf{})
-		_ = f.RemoveXattr(ino(2, 1), &rootDir, RootInode, name, 2)
+		_ = f.SetXattr(i, &plain, 0, name, name, head, false, 1)
+		_ = f.RemoveXattr(ino(2, 1), &rootDir, RootInode, name, head, 1)
 	})
 	if n != 0 {
 		t.Fatalf("%v allocations per run", n)

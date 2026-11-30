@@ -142,8 +142,8 @@ func (m *Machine) listxattr(o *op, out *Output) {
 }
 
 // setxattr serves SETXATTR and REMOVEXATTR: the inode's attributes, a directory's parent and the
-// head there read, then the Txn, which checks the inode is still there and, for setxattr(2)'s
-// flags, the head as read; the node's cached heads go.
+// head there read, then the Txn, which checks the inode is still there and the head as read, and
+// moves the inode's ctime; the node's cached heads go, and a fetch read before is fetched again.
 func (m *Machine) setxattr(o *op, out *Output) {
 	ino, remove := o.req.NodeID, o.req.Opcode == fuseproto.OpRemovexattr
 	switch o.step {
@@ -176,30 +176,32 @@ func (m *Machine) setxattr(o *op, out *Output) {
 			}
 			up = p
 		}
-		head := o.got[2]
-		old, _, _ := meta.DecodeHead(head.v)
-		var cond meta.XattrIf
+		var head []byte
+		if o.got[2].ok {
+			head = o.got[2].v
+		}
+		create := o.req.OpFlags&xattrCreate != 0
 		switch {
-		case (remove || o.req.OpFlags&xattrReplace != 0) && !head.ok:
+		case (remove || o.req.OpFlags&xattrReplace != 0) && head == nil:
 			m.fail(o, ENODATA, out)
 			return
-		case o.req.OpFlags&xattrCreate != 0 && head.ok:
+		case create && head != nil:
 			m.fail(o, EEXIST, out)
 			return
-		case o.req.OpFlags&xattrCreate != 0:
-			cond.Absent = true
-		case o.req.OpFlags&xattrReplace != 0:
-			cond.Head = head.v
 		}
 		o.step = 3
 		if remove {
-			m.build(o, o.fs.RemoveXattr(ino, &o.attr, up, o.req.Name, old), out)
+			m.build(o, o.fs.RemoveXattr(ino, &o.attr, up, o.req.Name, head, o.now), out)
 		} else {
-			m.build(o, o.fs.SetXattr(ino, &o.attr, up, o.req.Name, o.xval, old, cond), out)
+			m.build(o, o.fs.SetXattr(ino, &o.attr, up, o.req.Name, o.xval, head, create, o.now), out)
 		}
 	case -1:
 		if n := m.nodes[ino]; n != nil {
 			n.xUntil = 0
+			if !o.replayed {
+				n.attr.Ctime = max(n.attr.Ctime+1, o.now)
+			}
+			m.change(n)
 		}
 		m.empty(o, out)
 	}

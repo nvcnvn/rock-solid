@@ -227,19 +227,15 @@ func (w *fsWork) build(o *fsOp) error {
 	case 9:
 		return f.Unlock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2))
 	}
-	old := 0
-	if v, ok := w.h.s.tree.Get(w.h.key(e.inode, InodeXattr, "user.x")); ok {
-		var err error
-		if old, _, err = DecodeHead(v); err != nil {
-			w.h.t.Fatal(err)
-		}
-	} else if o.kind == 11 {
+	head, ok := w.h.s.tree.Get(w.h.key(e.inode, InodeXattr, "user.x"))
+	if !ok && o.kind == 11 {
 		return errNoOp
 	}
+	head = bytes.Clone(head)
 	if o.kind == 11 {
-		return f.RemoveXattr(e.inode, a, w.h.up(e.inode), b("user.x"), old)
+		return f.RemoveXattr(e.inode, a, w.h.up(e.inode), b("user.x"), head, 0)
 	}
-	return f.SetXattr(e.inode, a, w.h.up(e.inode), b("user.x"), bytes.Repeat([]byte("v"), rng.IntN(2500)), old, XattrIf{Absent: rng.IntN(3) == 0})
+	return f.SetXattr(e.inode, a, w.h.up(e.inode), b("user.x"), bytes.Repeat([]byte("v"), rng.IntN(2500)), head, rng.IntN(3) == 0, 0)
 }
 
 func fsResendRun(t *testing.T, seed uint64) error {

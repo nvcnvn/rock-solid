@@ -634,45 +634,53 @@ func (f *FS) Unlock(inode uint64, mode byte, session uint64) error {
 	return f.end()
 }
 
-// XattrIf is what an xattr set expects under its name: nothing, a final check for XATTR_CREATE;
-// the head it read, for XATTR_REPLACE, checked not final, as a value changed since may be gone;
-// or, both zero, anything.
-type XattrIf struct {
-	Absent bool
-	Head   []byte
-}
-
-// SetXattr sets inode's xattr name to v, in pieces past MaxValue − 1 bytes, dropping the pieces
-// past its own of a value that had old pieces, if the value there is what cond expects. inode was
-// read as a, with up as its parent if a directory.
-func (f *FS) SetXattr(inode uint64, a *Attr, up uint64, name, v []byte, old int, cond XattrIf) error {
+// SetXattr sets inode's xattr name to v, in pieces past MaxValue − 1 bytes, and moves inode's
+// ctime to now. head is the head read under name, nil for none, which the Txn checks, not final,
+// so the old pieces past v's it deletes are exactly the old value's; create, for XATTR_CREATE,
+// makes a name there a final failure. inode was read as a, with up as its parent if a directory.
+func (f *FS) SetXattr(inode uint64, a *Attr, up uint64, name, v, head []byte, create bool, now int64) error {
 	f.begin(slotOf(inode))
-	switch k := f.key(inode, InodeXattr, name); {
-	case cond.Absent:
-		f.op(CheckAbsent(k, true))
-	case cond.Head != nil:
-		f.op(Check(k, cond.Head, false))
-	}
+	old := f.head(inode, name, head, create)
 	f.split(inode, InodeXattr, name, v, old)
-	f.exists(inode, a, up)
+	f.exists(inode, a, up, now)
 	return f.end()
 }
 
-// RemoveXattr removes inode's xattr name, whose head counted pieces; inode was read as SetXattr's.
-func (f *FS) RemoveXattr(inode uint64, a *Attr, up uint64, name []byte, pieces int) error {
+// RemoveXattr removes inode's xattr name, read as head, as SetXattr sets one.
+func (f *FS) RemoveXattr(inode uint64, a *Attr, up uint64, name, head []byte, now int64) error {
 	f.begin(slotOf(inode))
-	f.split(inode, InodeXattr, name, nil, pieces)
-	f.Txn.Ops[0] = Delete(f.Txn.Ops[0].Key)
-	f.exists(inode, a, up)
+	old := f.head(inode, name, head, false)
+	f.split(inode, InodeXattr, name, nil, old)
+	f.Txn.Ops[1] = Delete(f.Txn.Ops[1].Key)
+	f.exists(inode, a, up, now)
 	return f.end()
+}
+
+// head checks that inode's xattr name holds head, or nothing when nil or create, finally when
+// create, and returns head's piece count: every piece when it does not decode, so a set clears them.
+func (f *FS) head(inode uint64, name, head []byte, create bool) int {
+	k := f.key(inode, InodeXattr, name)
+	if head == nil || create {
+		f.op(CheckAbsent(k, create))
+		return 0
+	}
+	f.op(Check(k, head, false))
+	n, _, err := DecodeHead(head)
+	if err != nil {
+		return maxPieces
+	}
+	return n
 }
 
 // exists checks that inode, read as a with up as its parent if a directory, was not removed: a
-// directory by its P, a file by its attributes, so a write racing a setxattr makes it retry.
-func (f *FS) exists(inode uint64, a *Attr, up uint64) {
+// directory by its P, a file by its attributes, so a write racing a setxattr makes it retry; and
+// moves its ctime to now.
+func (f *FS) exists(inode uint64, a *Attr, up uint64, now int64) {
+	k := f.key(inode, InodeAttr, nil)
 	if a.Mode&ModeType == ModeDir {
 		f.live(inode, up)
 	} else {
-		f.op(Check(f.key(inode, InodeAttr, nil), f.attr(a), false))
+		f.op(Check(k, f.attr(a), false))
 	}
+	f.op(Update(k, AttrCtime, Bump, TimeField(now)))
 }
