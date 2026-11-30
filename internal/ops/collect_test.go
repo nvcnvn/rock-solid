@@ -652,7 +652,14 @@ func TestExplainPeersOfTheActingPrimary(t *testing.T) {
 	c.down(1, 30_000_000)
 	c.node(2).Node.Hosts = slices.DeleteFunc(slices.Clone(c.node(2).Node.Hosts), func(h Host) bool { return !h.Ctl && h.Node != 2 })
 	st := c.status()
-	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-2, which holds the primary's copy, has no address for") {
+	s, err := st.Explain("pg", "1.0")
+	if err != nil || !strings.Contains(s, "peers    node-2, which holds the primary's copy, has no address for") ||
+		!strings.Contains(s, "disk 2 (node-2)        up, primary") || strings.Contains(s, "down, primary") {
+		t.Fatalf("%v:\n%s", err, s)
+	}
+	c.down(2, 30_000_000)
+	c.down(3, 30_000_000)
+	if s, err := c.status().Explain("pg", "1.0"); err != nil || !strings.Contains(s, "primary  none: no member is up") {
 		t.Fatalf("%v:\n%s", err, s)
 	}
 }
@@ -682,5 +689,27 @@ func TestHostsListedOnce(t *testing.T) {
 	st := c.status()
 	if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == 1 }); i < 0 || !slices.Equal(st.Nodes[i].Hosts, []uint32{1, 2, 3, 10}) {
 		t.Fatalf("node-1's hosts: %+v", st.Nodes)
+	}
+}
+
+// A pool whose figures are not ready reads Degraded once a grace passes, naming the disk whose size
+// the leader waits on; before the grace, as in the second after every failover, nothing is raised.
+func TestStatusNamesAPoolNotReady(t *testing.T) {
+	c := newCluster(1)
+	p := &c.node(10).Leader.Pools[0]
+	p.Ready, p.Unsized, p.NotReadyUs = false, []uint32{3}, notReadyGrace-1
+	if st := c.status(); st.State != Healthy {
+		t.Fatalf("within the grace: %s %+v", st.Name, st.Now)
+	}
+	p.NotReadyUs = notReadyGrace
+	st := c.status()
+	var named []string
+	for _, it := range st.Now {
+		if strings.Contains(it.Text, "not ready") || strings.Contains(it.Text, "size unknown") {
+			named = append(named, it.Text)
+		}
+	}
+	if st.State != Degraded || !slices.Equal(named, []string{"pool 1: figures not ready, waiting on disk 3's size", "disk 3: size unknown, its node has not reported to this leader"}) {
+		t.Fatalf("past the grace: %s %q", st.Name, named)
 	}
 }
