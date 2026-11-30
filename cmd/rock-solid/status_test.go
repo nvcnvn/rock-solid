@@ -70,3 +70,27 @@ func TestStatusRereadsAfterFailover(t *testing.T) {
 		t.Fatalf("%d reads %v apart give %s: %s", reads.Load(), slept, st.Name, st.Groups[0].Text)
 	}
 }
+
+// The exporter serves its last read until it is three intervals old, then nothing, so the
+// series go absent rather than repeat an old state.
+func TestExporterGoesAbsentWhenStale(t *testing.T) {
+	now := time.Unix(1000, 0)
+	e := &exporter{c: collector{clock: func() time.Time { return now }}, interval: 15 * time.Second}
+	get := func() int {
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+		return w.Code
+	}
+	if code := get(); code != http.StatusServiceUnavailable {
+		t.Fatalf("before a read: %d", code)
+	}
+	e.last, e.at = &ops.Status{State: ops.Degraded}, now
+	now = now.Add(45 * time.Second)
+	if code := get(); code != http.StatusOK {
+		t.Fatalf("three intervals after a read: %d", code)
+	}
+	now = now.Add(time.Second)
+	if code := get(); code != http.StatusServiceUnavailable {
+		t.Fatalf("past three intervals: %d", code)
+	}
+}

@@ -1,0 +1,238 @@
+package ops
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// scenarios set up, from newCluster(1), facts each rule fires on.
+var scenarios = map[string]func(c *cluster){
+	"pg_unavailable":    func(c *cluster) { c.down(1, 0); c.down(2, 0) },
+	"unfound":           func(c *cluster) { c.node(1).Members[0].Unfound = 2 },
+	"group_no_majority": func(c *cluster) { c.down(1, 0); c.down(2, 0) },
+	"pool_full":         func(c *cluster) { c.node(10).Leader.Pools[0].Full = true },
+	"one_clean_copy":    func(c *cluster) { c.short(0, 1); c.short(0, 2) },
+	"failing_needed":    func(c *cluster) { c.down(3, 0); c.node(1).Disks[0].Health.IOErrorsHour = 1 },
+	"member_down":       func(c *cluster) { c.down(3, 0) },
+	"pg_short":          func(c *cluster) { c.short(0, 1) },
+	"pg_peering":        func(c *cluster) { c.node(1).Members[0].Active = false },
+	"pg_unknown": func(c *cluster) {
+		c.unread = append(c.unread, 1)
+		l := c.node(10).Leader
+		l.PGs = slices.DeleteFunc(l.PGs, func(p LeadPG) bool { return p.PG%3 == 0 })
+	},
+	"group_short": func(c *cluster) { c.down(3, 0) },
+	"maintenance": func(c *cluster) {
+		for _, g := range c.node(10).Ctl.Table.Pools[0].PGs {
+			for i := range g.Members {
+				if g.Members[i].Disk == 1 {
+					g.Members[i].Mark = "maintenance"
+				}
+			}
+		}
+	},
+	"halted_replica":   func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
+	"failing_disk":     func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"near_full":        func(c *cluster) { c.node(10).Leader.Pools[0].NearFull = true },
+	"stuck":            func(c *cluster) { c.node(10).Leader.Pools[0].Stuck = []uint32{2} },
+	"cannot_reprotect": func(c *cluster) { c.node(10).Leader.Pools[0].CannotReprotect = true },
+	"unbalanced":       func(c *cluster) { c.node(10).Leader.Pools[0].Unbalanced = true },
+	"stranded":         func(c *cluster) { c.node(10).Leader.Pools[0].Stranded = true },
+	"pool_not_ready": func(c *cluster) {
+		p := &c.node(10).Leader.Pools[0]
+		p.Ready, p.NotReadyUs = false, notReadyGrace
+	},
+	"disk_unsized":          func(c *cluster) { c.node(10).Leader.Pools[0].Unsized = []uint32{1} },
+	"mount_cut_off":         func(c *cluster) { c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4 },
+	"mixed_releases":        func(c *cluster) { c.node(1).Node.Release = 8 },
+	"lossy_link":            func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
+	"no_control_plane_read": func(c *cluster) { c.unread = append(c.unread, 10) },
+	"node_unreached":        func(c *cluster) { c.unread = append(c.unread, 2) },
+	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
+	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
+	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
+	"wear": func(c *cluster) {
+		c.node(1).Disks[0].Health = DiskHealth{WearPercent: 50, WrittenBytes: 2 << 40, WrittenDayBytes: 1 << 40}
+	},
+}
+
+var gauge = regexp.MustCompile(`^(rock_solid_state|rock_solid_rule\{id="([a-z_]+)",raises="([a-z ]+)"\}) ([01-5])$`)
+
+func TestExporterMatchesStatus(t *testing.T) {
+	for _, r := range Rules {
+		set, ok := scenarios[r.ID]
+		if !ok {
+			t.Errorf("rule %s has no scenario", r.ID)
+			continue
+		}
+		c := newCluster(1)
+		set(c)
+		st := c.status()
+		b, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			State  State `json:"state"`
+			Now    []Item
+			Coming []Item `json:"coming_up"`
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		fired := map[string]bool{}
+		for _, it := range append(doc.Now, doc.Coming...) {
+			fired[it.Rule] = true
+		}
+		if !fired[r.ID] {
+			t.Errorf("%s: its scenario does not fire it: %+v", r.ID, doc.Now)
+		}
+		state, rules := -1, 0
+		for sc := bufio.NewScanner(strings.NewReader(st.Metrics())); sc.Scan(); {
+			if strings.HasPrefix(sc.Text(), "#") {
+				continue
+			}
+			m := gauge.FindStringSubmatch(sc.Text())
+			if m == nil {
+				t.Fatalf("%s: unparsable line %q", r.ID, sc.Text())
+			}
+			v, _ := strconv.Atoi(m[4])
+			if m[2] == "" {
+				state = v
+				continue
+			}
+			rules++
+			if (v == 1) != fired[m[2]] || m[3] != StateName(RuleByID(m[2]).Raises) {
+				t.Errorf("%s: gauge %q, while status -o json fires %v", r.ID, sc.Text(), fired)
+			}
+		}
+		if state != int(doc.State) || rules != len(Rules) {
+			t.Errorf("%s: rock_solid_state %d against state %d, %d rule gauges of %d", r.ID, state, doc.State, rules, len(Rules))
+		}
+		for _, it := range append(doc.Now, doc.Coming...) {
+			if it.State != RuleByID(it.Rule).Raises {
+				t.Errorf("%s: item %q raises %d, its rule %d", r.ID, it.Text, it.State, RuleByID(it.Rule).Raises)
+			}
+		}
+	}
+}
+
+// slug is GitHub's anchor of a Markdown heading.
+func slug(h string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(h) {
+		switch {
+		case r == ' ':
+			b.WriteRune('-')
+		case r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func TestRuleReasonsResolve(t *testing.T) {
+	b, err := os.ReadFile("../../docs/design.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if h, ok := strings.CutPrefix(strings.TrimLeft(l, "#"), " "); ok && strings.HasPrefix(l, "#") {
+			anchors["#"+slug(h)] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range Rules {
+		if !anchors[r.Reason] {
+			t.Errorf("rule %s: %s is no heading of docs/design.md", r.ID, r.Reason)
+		}
+		if seen[r.ID] || r.Facts == "" || r.Action == "" {
+			t.Errorf("rule %s repeated, or without facts or action", r.ID)
+		}
+		seen[r.ID] = true
+	}
+}
+
+func TestFailingDisk(t *testing.T) {
+	if why := Failing(&DiskHealth{MediaErrors: 9, WearPercent: 80, WrittenBytes: 1, RecoveryRate: 1}, &LeaderDisk{Flaps: 2}); why != "" {
+		t.Fatalf("a disk with old media errors, wear and flaps alone is failing: %s", why)
+	}
+	if Failing(&DiskHealth{}, nil) != "" {
+		t.Fatal("a disk is failing with no leader read")
+	}
+	for name, c := range map[string]struct {
+		h DiskHealth
+		l LeaderDisk
+	}{
+		"critical warning": {h: DiskHealth{CriticalWarning: 1}},
+		"media errors":     {h: DiskHealth{MediaErrors: 9, MediaErrorsDay: 1}},
+		"I/O errors":       {h: DiskHealth{IOErrorsHour: 1}},
+		"checksum":         {h: DiskHealth{ChecksumErrorsHour: 1}},
+		"stalled":          {l: LeaderDisk{Stalled: true}},
+		"slow":             {l: LeaderDisk{Slow: true}},
+	} {
+		if Failing(&c.h, &c.l) == "" {
+			t.Errorf("%s: not failing", name)
+		}
+	}
+}
+
+func TestNoEstimateWithoutRate(t *testing.T) {
+	c := newCluster(1)
+	c.short(0, 1)
+	c.node(10).Leader.Pools[0].Disks = []PoolDisk{{Disk: 1, Data: 600, Members: 6}}
+	rebuild := func() Rebuild {
+		st := c.status()
+		if len(st.Rebuilds) != 1 {
+			t.Fatalf("rebuilds %+v", st.Rebuilds)
+		}
+		return st.Rebuilds[0]
+	}
+	r := rebuild()
+	if r.Source != 1 || !slices.Equal(r.Destination, []uint32{2}) || r.BytesLeft != 100*core.BlockSize || r.Estimate != "" {
+		t.Fatalf("with no rate measured: %+v", r)
+	}
+	h := &c.node(2).Disks[0].Health
+	h.LastRebuildRate = 100 * core.BlockSize
+	if r := rebuild(); r.Estimate != time.Second.String() {
+		t.Fatalf("at the last rebuild's rate: %+v", r)
+	}
+	h.RecoveryRate = 10 * core.BlockSize
+	if r := rebuild(); r.Estimate != (10 * time.Second).String() {
+		t.Fatalf("at the last minute's rate: %+v", r)
+	}
+}
+
+func TestCapacityFiguresArePoolFigures(t *testing.T) {
+	p := chunkstore.Pool{Replicas: 3, MinLive: 2, FailureDomain: chunkstore.DomainNode, MaxPerDomain: 1, Locality: chunkstore.LocalitySpread, WriteLimit: 90, PGCount: 6}
+	var disks []chunkstore.Disk
+	for n := uint32(1); n <= 4; n++ {
+		disks = append(disks, chunkstore.Disk{ID: n, Node: n, Blocks: uint64(n) << 20, Live: 1 << 18, Own: 1 << 17, Slots: 4})
+	}
+	fig := p.Capacity(disks, 0, 0)
+	var cond chunkstore.Conditions
+	cond.Update(&fig, true)
+	c := newCluster(1)
+	c.node(10).Leader.Pools[0] = PoolFigures(1, &fig, &cond)
+	st := c.status()
+	var raw uint64
+	for _, d := range fig.Disks {
+		raw += d.Blocks
+	}
+	want := Capacity{Pool: 1, Raw: raw * core.BlockSize, Usable: fig.Balanced * core.BlockSize, Stored: fig.Held * core.BlockSize,
+		Free: fig.Available * core.BlockSize, FitsAfterLargest: fig.Held <= fig.Reprotectable, WriteLimit: 90, NearFull: 80}
+	if len(st.Capacity) != 1 || st.Capacity[0] != want {
+		t.Fatalf("capacity %+v, the pool's figures give %+v", st.Capacity, want)
+	}
+}
