@@ -837,9 +837,17 @@ func (v *view) items(st *Status) {
 				Explain: "rock-solid explain node " + NodeName(r.Node)})
 		}
 	}
+	var unsized []uint32
 	for _, p := range st.Pools {
 		if p.Full {
 			st.Now = append(st.Now, Item{State: Unavailable, Text: fmt.Sprintf("pool %d is full: its writes stop", p.Pool)})
+		}
+		for _, d := range p.Unsized {
+			if !slices.Contains(unsized, d) {
+				unsized = append(unsized, d)
+				st.Now = append(st.Now, Item{State: Degraded, Text: fmt.Sprintf("disk %d: size unknown, its node has not reported to this leader", d),
+					Explain: "rock-solid explain disk " + strconv.FormatUint(uint64(d), 10)})
+			}
 		}
 	}
 	for _, m := range st.Mounts {

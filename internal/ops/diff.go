@@ -533,7 +533,7 @@ func (d *differ) softState() {
 	}
 	d.add(row{Row: Row{Kind: "leader-soft-state", Class: Settling, Node: d.v.src.Node, Subject: "the leader's soft state",
 		Text:    fmt.Sprintf("%s holds %s", d.leaderName(), strings.Join(what, " and ")),
-		Meaning: "a leader learns sizes, fills and failed devices from each node's reports after a failover; until then such a disk takes no new PG, the pool's Full and NearFull are not computed, and `rock-solid disk failed` answers short",
+		Meaning: "a leader learns sizes, fills and failed devices from each node's reports after a failover; until then such a disk takes no new PG and no part in its pools' figures, grants, capacity conditions or moves, and `rock-solid disk failed` answers short",
 		Action:  "check that those disks' nodes reach the leader: rock-solid status"}, age: -1, settle: 2 * heartbeat})
 }
 

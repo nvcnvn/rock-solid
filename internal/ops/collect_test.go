@@ -656,3 +656,21 @@ func TestExplainPeersOfTheActingPrimary(t *testing.T) {
 		t.Fatalf("%v:\n%s", err, s)
 	}
 }
+
+// A disk the leader's figures leave out, its size unknown since a failover, is named once though two pools leave it out.
+func TestStatusNamesAnUnsizedDisk(t *testing.T) {
+	c := newCluster(1)
+	l := c.node(10).Leader
+	l.Pools[0].Unsized = []uint32{3}
+	l.Pools = append(l.Pools, PoolState{Pool: 2, Ready: true, Unsized: []uint32{3}})
+	st := c.status()
+	var named []string
+	for _, it := range st.Now {
+		if strings.Contains(it.Text, "size unknown") {
+			named = append(named, it.Text)
+		}
+	}
+	if st.State != Degraded || !slices.Equal(named, []string{"disk 3: size unknown, its node has not reported to this leader"}) {
+		t.Fatalf("state %v, items %q", st.State, named)
+	}
+}

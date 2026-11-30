@@ -467,6 +467,13 @@
                   "type": "integer"
                 },
                 "type": "array"
+              },
+              "unsized_disks": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
               }
             },
             "type": "object"
