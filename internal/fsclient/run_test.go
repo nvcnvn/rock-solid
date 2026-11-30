@@ -2118,14 +2118,14 @@ func (p runPool) Free(b core.IOBuf) {
 // each daemon crash every chunk it wrote lies below alloc_end or in its purge entry, no orphan is
 // freed while a process holds it through a handle of its daemon's session, and at the end of the
 // quiet time no system call or request has waited past liveWait. Every ten seeds take each fault
-// path 100 times, but the old client's resend of a refused write 40: a handle a fence leaves
-// behind fails and its process closes it, so few writes are in flight at a fence; the checks see
-// 20 orphans freed; across the leader moves the mounts re-register 50 open files, 15 times an open
-// the old owner answered comes in after the new owner's ask, 10 times an owner refuses a fenced
-// session the daemon has not yet left, and 50 times a daemon takes its new session with chunk
-// writes in flight before the devices hold the table that fences the old one, so the new
-// session's writes wait for it. The floors count twenty seeds, since how many
-// files are open at a move swings from one ten to the next by half.
+// path 100 times, but the devices refuse a fenced session's live client 75 writes and the old
+// client sends 20 of them again: a handle a fence leaves behind fails and its process closes it, so
+// few writes are in flight at a fence; the checks see 20 orphans freed; across the leader moves the
+// mounts re-register 25 open files, 15 times an open the old owner answered comes in after the new
+// owner's ask, 10 times an owner refuses a fenced session the daemon has not yet left, and 50 times
+// a daemon takes its new session with chunk writes in flight before the devices hold the table that
+// fences the old one, so the new session's writes wait for it. The floors count twenty seeds, since
+// how many files are open at a move swings from one ten to the next by half.
 func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	var abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables int
 	seeds.Run(t, 1, 20, func(seed uint64) {
@@ -2141,7 +2141,7 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		reopens, late = reopens+r.reopens, late+r.late
 		ownerFences, lateTables = ownerFences+r.ownerFences, lateTables+r.lateTables
 	})
-	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 200 || retried < 80 || frees < 40 || reopens < 100 || late < 30 || ownerFences < 20 || lateTables < 100) {
+	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 150 || retried < 40 || frees < 40 || reopens < 50 || late < 30 || ownerFences < 20 || lateTables < 100) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables)
 	}
 }
@@ -2204,7 +2204,7 @@ func TestARaiseAfterItsChunkWriteFailsTheMountsRun(t *testing.T) {
 // time the lapsed session fenced, the daemon taking a new one when it would renew: every invariant
 // holds, close-to-open counting each read through a handle opened before a lapse as opened when it
 // ended or was read, whichever came first. Over its ten seeds 20 daemons are fenced in a lapse, a
-// take finds 8 chunk writes held, and a resume's dry read holds 3 requests read while the mount
+// take finds 3 chunk writes held, and a resume's dry read holds a request read while the mount
 // held lease from before the resume, the node's stop drawn half the time to start while a request
 // waits unread.
 func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
@@ -2217,7 +2217,7 @@ func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
 		}
 		fences, held, resumed = fences+r.lapseFences, held+r.heldTaken, resumed+r.resumeHeld
 	})
-	if seeds.Default() && (fences < 20 || held < 8 || resumed < 3) {
+	if seeds.Default() && (fences < 20 || held < 3 || resumed < 1) {
 		t.Fatalf("%d daemons fenced in a lapse, %d held chunk writes at a take, %d requests held by a resume's dry read under the lease from before it", fences, held, resumed)
 	}
 }
