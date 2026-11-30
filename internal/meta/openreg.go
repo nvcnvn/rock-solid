@@ -49,7 +49,8 @@ type openRow struct {
 
 // registry is who has each file open: a row per inode and mount, in no order, each row's index by
 // its key and the rows of each inode and of each group; the orphans to look at once their last
-// opener left, and the set of them; the free Txns proposed, by token; the newest session table;
+// opener left, and the set of them and of those whose free is in flight, which a look skips; the
+// free Txns proposed, by token; the newest session table;
 // the groups this replica owns, the asks for a table they made, and the sessions to evict.
 type registry struct {
 	rows    []openRow
@@ -346,6 +347,7 @@ func (g *registry) answered(a *Answer) bool {
 		return false
 	}
 	delete(g.freeing, a.Token)
+	delete(g.listed, at)
 	if a.Err != nil || a.Result.FailedCheck >= 0 {
 		g.look(at)
 	}
@@ -464,13 +466,14 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 			g.frees = append(g.frees, at)
 			continue
 		}
-		delete(g.listed, at)
 		if !owns || !g.freeTxn(s, at) {
+			delete(g.listed, at)
 			continue
 		}
 		sv.next++
 		token := ServerToken | sv.next
 		if err := submit(&g.fs.Txn, token); err != nil {
+			delete(g.listed, at)
 			if passing(err) {
 				g.look(at)
 			}

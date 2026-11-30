@@ -406,6 +406,32 @@ func TestAGroupsOrphansAreScannedAStepPerPass(t *testing.T) {
 	}
 }
 
+// An orphan whose free is in flight is not proposed again when the scan or a release reaches it
+// before the free applies: the second free would only fail its check.
+func TestAnOrphanWhoseFreeIsInFlightIsNotProposedAgain(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.reg(RegOpen, 1)
+	o.unlink()
+	o.serve(RegRelease, 1)
+	from := o.sv.next
+	free := func() {
+		o.c.call(o.l, func(ctx *core.Context, out *Output) { o.sent = o.sv.Free(ctx, o.c.n[o.l].s, out, o.sent[:0]) })
+	}
+	free()
+	o.sv.reg.look(inodeAt{o.c.n[o.l].s.group, 1, regFile})
+	free()
+	if n := o.sv.next - from; n != 1 {
+		t.Fatalf("%d frees proposed of one orphan, want 1", n)
+	}
+	o.c.settle()
+	ctx := o.c.ctx(o.l)
+	o.sv.Reply(&ctx, []Answer{o.c.answer(o.l, ServerToken|o.sv.next)}, nil)
+	o.step(func(*core.Context, *Output) {})
+	if !o.freed() || len(o.sv.reg.listed) != 0 || len(o.sv.reg.freeing) != 0 {
+		t.Fatalf("the orphan freed: %v, %d orphans listed and %d frees in flight", o.freed(), len(o.sv.reg.listed), len(o.sv.reg.freeing))
+	}
+}
+
 // A new owner holds new opens in its grace period, refusing them ErrGrace for the router to send
 // again, while it takes re-registrations; the planted bug registers a new open in it.
 func TestANewOpenWaitsOutTheGracePeriod(t *testing.T) {
