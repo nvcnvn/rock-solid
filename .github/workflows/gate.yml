@@ -54,14 +54,15 @@ jobs:
       # A runner VM with a VMClock device has it root-only; the daemon refuses to run blind to it, so the
       # runner gets read access as a node's udev rule gives it (docs/design/modularity.md "Runtime in Go").
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
-      # internal/chunkstore alone peaks near 4.3 GB, so three packages at a time keep within the
-      # runner's 16 GB.
+      # Four parallel tests, one per vCPU, take internal/chunkstore to 8.5 GB of the runner's 16 GB, and
+      # one package of the rest near 9 GB; GOMEMLIMIT holds chunkstore to 6 GB in the same time.
       - env:
           PKGS: ${{ matrix.pkgs }}
+          GOMEMLIMIT: 6GiB
         run: |
           pkgs=$PKGS
           [ "$pkgs" != rest ] || pkgs=$(go list ./... | grep -vxF "$(go list ./internal/chunkstore ./cmd/rock-solid)")
-          go test -p 3 -timeout 30m $pkgs
+          go test -p 3 -parallel 4 -timeout 30m $pkgs
       - if: matrix.pkgs == './cmd/rock-solid'
         run: go test -race -count=1 -run '^TestRingsLeaveALateLoopsDump$' ./cmd/rock-solid
       - if: matrix.pkgs == 'rest'

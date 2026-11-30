@@ -105,10 +105,12 @@ for m in $models; do
 		steps+=("models-$m|cs=\$(cd models/$m && ls ci*.cfg neg-*.cfg 2>/dev/null); [ -n \"\$cs\" ] || { echo 'FAIL $m: no configuration'; exit 1; }; f=0; for c in \$cs; do CI_LIMIT=${CI_LIMIT:-600} lockf -k $lock scripts/models.sh ci $m/\$c || f=1; done; [ \$f = 0 ] && echo 'passed in the gate of $ref at $short, $(date +%F)' >$pass")
 	fi
 done
+# Parallel tests at one per core take internal/chunkstore to 9 GB on the M4 Pro; four at a time, 5.3 GB
+# and less time.
 if [ -n "$full" ]; then
-	steps+=("go-test|go test -p 1 -count=1 -timeout 30m ./..." "seeds|scripts/seeds.sh")
+	steps+=("go-test|go test -p 1 -parallel 4 -count=1 -timeout 30m ./..." "seeds|scripts/seeds.sh")
 elif [ -n "$pkgs" ]; then
-	steps+=("go-test|go test -p 1 -count=1 -timeout 30m $(paste -s -d ' ' - <<<"$pkgs")")
+	steps+=("go-test|go test -p 1 -parallel 4 -count=1 -timeout 30m $(paste -s -d ' ' - <<<"$pkgs")")
 	[ -z "$seeded" ] || steps+=("seeds|scripts/seeds.sh $seeded")
 fi
 if [ -n "$linux" ] && [ "${RS_GATE_NO_LINUX:-}" = 1 ]; then
@@ -118,7 +120,7 @@ elif [ -n "$linux" ]; then
 docker run --rm --name rs-gate-$short-$$ --cpus 4 --memory 6g --security-opt seccomp=unconfined \
 -v \"\$PWD\":/src:ro -v $(go env GOMODCACHE):/go/pkg/mod:ro -w /src -e GOTOOLCHAIN=local -e GOMEMLIMIT \
 -v $cache/linux-gocache:/gocache -e GOFLAGS='-mod=mod -buildvcs=false' -e GOCACHE=/gocache golang:${GOTOOLCHAIN#go} \
-go test -p 1 -count=1 -timeout 30m $(paste -s -d ' ' - <<<"$linux")")
+go test -p 1 -parallel 4 -count=1 -timeout 30m $(paste -s -d ' ' - <<<"$linux")")
 fi
 [ -z "$conform" ] || steps+=("conform|scripts/conform.sh")
 steps+=("lint|MODEL_GATE_BASE=$base scripts/lint.sh")

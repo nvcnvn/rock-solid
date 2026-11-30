@@ -28,6 +28,9 @@
 # trace took, and each trace's rows stay in its directory's cover file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Many of chunkstore's TestConform* tests are parallel: at go test's default of one per core, the run
+# peaks at 2.4 GB on the M4 Pro; at two it peaks at 0.6 GB and takes no longer.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-parallel=2"
 
 version=1.7.4
 jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$version.jar
