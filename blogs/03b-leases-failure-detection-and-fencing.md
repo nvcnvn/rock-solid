@@ -439,21 +439,27 @@ expiry:
   hear, as CephFS's metadata server skips expiries after it was itself slow.
 
 A client that cannot reach the control plane stops writing when its lease ends, but holds its
-requests rather than failing them: if a new leader answers in time, its applications see only a
-pause, as in Chubby's grace period. This is how Chubby, ZooKeeper, etcd and HDFS keep sessions too.
-The other shape, where each server times out its own clients, works for Lustre and a single NFS
-server because the server that holds a client's locks also holds the data they protect; CephFS,
-whose locks and data live on different servers, turns the first server's timeout into a
-cluster-wide blocklist ([session expiry study](../studies/session-expiry/README.md)).
+requests, chunk writes included, rather than failing them: if a new leader answers in time, its
+applications see only a pause, as in Chubby's grace period, and if the answer is that the session
+was fenced meanwhile, the held writes fail with `EIO` rather than go out under a new session. This
+is how Chubby, ZooKeeper, etcd and HDFS keep sessions too. The other shape, where each server times
+out its own clients, works for Lustre and a single NFS server because the server that holds a
+client's locks also holds the data they protect; CephFS, whose locks and data live on different
+servers, turns the first server's timeout into a cluster-wide blocklist ([session expiry
+study](../studies/session-expiry/README.md)).
 
 ### How the fence lands
 
 Four rules work together:
 
-1. **The client stops itself, as far as it can.** It issues no write after its lease ends, and no
-   attribute or directory-entry timeout it hands the kernel reaches past that instant. So when the
-   lease ends, the next `read()` on a paused node asks the daemon for attributes, and the daemon,
-   seeing its lease has lapsed, drops the file's cached pages first.
+1. **The client stops itself, as far as it can.** It sends no chunk write after its lease ends, and
+   no attribute or directory-entry timeout it hands the kernel reaches past that instant, less a
+   little slack for the kernel's rounding to its timer ticks. So once the lease ends, a paused or
+   cut-off node's kernel asks the daemon for a file's attributes again before it serves a cached
+   page, and a changed modification time drops the page. A suspend needs one more step: the kernel
+   counts those timeouts on a tick counter that stops while the machine sleeps, so after a resume it
+   would trust what was left of each one though the lease ran out. On `Resumed` the daemon therefore
+   tells the kernel to drop its cached attributes and pages of every open file.
 2. **Only the lease's end fences.** An inode owner whose recall the session left unanswered, or an
    operator who evicts it, only stops its renewals; the leader fences once the lease has run out on
    its clocks. Fencing at once would break the rule every fence keeps, that the client's own lease
@@ -500,9 +506,11 @@ marking it down started a new interval of each of its PGs, and once their new pr
 no write tagged with an earlier interval completes. It is marked up again only once its heartbeat
 reports the current session table. The session table has its own version, separate from the
 placement table, so a fence never waits behind a rebalance. The fenced client starts a new session,
-and every call on a handle opened under the old one fails with `EIO`, so applications get errors,
-never silently stale data. The same machinery serves file locks, cache recalls, snapshot cuts and
-shared block volumes ([post 09](09-rwx-filesystem-and-cache-coherence.md)).
+unless an operator has marked its node *out of service* so that Kubernetes can move its pods
+elsewhere: the leader then refuses the node any new session, so pods it still runs cannot write
+beside their replacements. Every call on a handle opened under the old session fails with `EIO`, so
+applications get errors, never silently stale data. The same machinery serves file locks, cache
+recalls, snapshot cuts and shared block volumes ([post 09](09-rwx-filesystem-and-cache-coherence.md)).
 
 ### Incarnations
 
@@ -515,7 +523,11 @@ and every storage node rejects the older incarnation's writes from then on, as f
 primary checks the incarnation when it *orders* a write, not only when one arrives, so a write it is
 already holding is caught too. The incarnation rides in every write rather than only in the hello
 because with one event loop per core the old connection, the new one and the chunk's loop can be
-three different loops. [Post 10](10-block-snapshots-and-clones.md) shows where reissues come from.
+three different loops. Request IDs need the same care: an answer names only its request's ID and
+goes to whatever connection holds the requester's address by then, which after a restart is the
+successor's. So each start numbers its requests up from a random base of its own, and a late answer
+to the dead process's write never settles one of the successor's. [Post
+10](10-block-snapshots-and-clones.md) shows where reissues come from.
 
 ## Evidence
 
