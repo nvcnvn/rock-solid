@@ -17,5 +17,8 @@ exporter:
 monitoring:
   # enabled installs a ServiceMonitor and the PrometheusRule; it needs the Prometheus Operator's CRDs.
   enabled: true
+  # labels go on both, for the Prometheus that selects them: kube-prometheus-stack selects
+  # release: <its release name>. Empty gives release: <this release's name>.
+  labels: {}
   # absentFor is how long the exporter's series may be missing before the absence alert fires.
   absentFor: 5m

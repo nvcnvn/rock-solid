@@ -330,8 +330,13 @@ func TestChartAlertsOnExporterSeries(t *testing.T) {
 			}
 		}
 	}
-	if len(states) != int(NotEnoughRead) || !strings.Contains(string(b), "absent(rock_solid_state)") {
-		t.Errorf("the chart alerts on states %v, and on the series' absence: %v", states, strings.Contains(string(b), "absent(rock_solid_state)"))
+	absent := `absent(rock_solid_state{job="{{ .Release.Name }}-exporter", namespace="{{ .Release.Namespace }}"})`
+	if len(states) != int(NotEnoughRead) || !strings.Contains(string(b), absent) {
+		t.Errorf("the chart alerts on states %v, and on its own release's series' absence: %v", states, strings.Contains(string(b), absent))
+	}
+	labels := regexp.MustCompile(`(?m)^kind: (\w+)\nmetadata:\n  name: .*\n  labels: \{\{- include "rock-solid.monitoringLabels" \. \| nindent 4 \}\}$`)
+	if kinds := labels.FindAllStringSubmatch(string(b), -1); len(kinds) != 2 || kinds[0][1] != "ServiceMonitor" || kinds[1][1] != "PrometheusRule" {
+		t.Errorf("the ServiceMonitor and PrometheusRule carry monitoring.labels: %v", kinds)
 	}
 }
 

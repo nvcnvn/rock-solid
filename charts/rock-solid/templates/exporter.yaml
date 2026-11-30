@@ -28,7 +28,11 @@ spec:
           ports:
             - {name: metrics, containerPort: {{ .Values.exporter.port }}}
           resources: {{- toYaml .Values.exporter.resources | nindent 12 }}
-          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: false}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
 ---
 apiVersion: v1
 kind: Service
