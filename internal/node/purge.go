@@ -44,7 +44,6 @@ type purgeHost struct {
 	// answered is set once a client answered a punch since the purgers last ran.
 	answered bool
 	plants   purgePlants
-	dbg      int
 }
 
 // purgePlants are bugs a test plants: keepClient keeps a term's client once its lease or term
@@ -69,7 +68,6 @@ func (d *Device) purge(ctx *core.Context, out *DeviceOutput) {
 		}
 		out.Actions, ph.punches = d.sv.PurgeRound(ctx, a, out.Actions, ph.punches[:0])
 		for _, p := range ph.punches {
-			ph.dbg++
 			pc := d.purgeClient(ctx, i, &p)
 			ph.out.Reset()
 			f := chunkstore.File{Pool: d.cfg.Store.Pool, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}

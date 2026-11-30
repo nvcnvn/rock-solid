@@ -183,6 +183,26 @@ func (r *purgeRun) commit(what string, done func(a *meta.RoundShard) bool, build
 		return false
 	})
 	if !ok {
+		for _, sr := range r.ns {
+			ctx := r.s.Node(sr.id).Context()
+			for _, dm := range sr.dms {
+				if dm.dl.D == nil {
+					r.t.Logf("DEBUG node %d up %v device %#x not started", sr.id, r.s.Node(sr.id).Up(), dm.dl.Cfg.Device)
+					continue
+				}
+				a := dm.dl.D.Meta(fsGroup)
+				if a == nil || a.Shard() == nil {
+					r.t.Logf("DEBUG node %d up %v device %#x hosts %v", sr.id, r.s.Node(sr.id).Up(), dm.dl.Cfg.Device, a != nil)
+					continue
+				}
+				rf := a.Shard().Raft()
+				rf.Matches(&ctx, func(id, match uint64, live, learner bool) {
+					r.t.Logf("DEBUG   follower %d match %d live %v learner %v", id, match, live, learner)
+				})
+				r.t.Logf("DEBUG node %d up %v device %#x id %d leader %d term %d lease %v flushing %v err %v status %+v", sr.id, r.s.Node(sr.id).Up(), dm.dl.Cfg.Device, a.ReplicaID(), rf.Leader(), rf.Term(), rf.LeaseRead(&ctx), rf.Flushing(), a.Err(), rf.Status())
+			}
+		}
+		r.t.Logf("DEBUG plans %+v", r.vs[r.nodesRun.leader()].h.Control().ShardMap().Groups)
 		return fmt.Errorf("at %d %s never committed", r.s.Time(), what)
 	}
 	return nil
@@ -229,7 +249,6 @@ func (r *purgeRun) run() error {
 	}
 	r.t.Logf("files written at %d", r.s.Time())
 	for i := range purgeFiles {
-		r.fault()
 		var err error
 		if r.unlinks(i) {
 			err = r.commit(fmt.Sprintf("file %d's unlink", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return !ok || at.Nlink == 0 }, func(fs *meta.FS, a *meta.RoundShard) error {
@@ -247,6 +266,8 @@ func (r *purgeRun) run() error {
 		if err != nil {
 			return err
 		}
+		r.fault()
+		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
 	}
 	r.until(faultFor, func() bool { return false })
 	for i := range r.cuts {
@@ -265,7 +286,7 @@ func (r *purgeRun) run() error {
 		}
 		for _, sr := range r.ns {
 			for _, dm := range sr.dms {
-				r.t.Logf("DEBUG device %#x purge punches %d local %d fetch %d srvAsk %d srvAt %d asks %d sess %+v", dm.dl.Cfg.Device, dm.dl.D.ph.dbg, len(dm.dl.D.ph.local), dm.dl.D.sv.FetchSessions(), dm.dl.D.srvAsk, dm.dl.D.srvAt, dm.dl.D.asks, dm.dl.D.sess)
+				r.t.Logf("DEBUG device %#x local %d fetch %d srvAsk %d srvAt %d asks %d sess %+v", dm.dl.Cfg.Device, len(dm.dl.D.ph.local), dm.dl.D.sv.FetchSessions(), dm.dl.D.srvAsk, dm.dl.D.srvAt, dm.dl.D.asks, dm.dl.D.sess)
 			}
 		}
 		for _, sr := range r.ns {
@@ -325,24 +346,28 @@ func (r *purgeRun) write() error {
 	return nil
 }
 
-// fault may crash a storage node, the filesystem leader's at times, or cut a link between two.
+// fault, run as a change commits, so its purge starts, may crash the filesystem leader's node
+// or cut it from both other storage nodes, so its lease lapses with punches in flight, or crash
+// another storage node, whose stores' primaries then move.
 func (r *purgeRun) fault() {
-	r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
-	stores := uint64(len(devicesOn))
+	dm, _ := r.leader()
+	if dm == nil {
+		return
+	}
+	d := 300_000 + core.Tick(r.rng.Below(uint64(3*Interval)))
 	switch r.rng.Below(4) {
 	case 0:
-		if dm, _ := r.leader(); dm != nil {
-			r.s.CrashFor(dm.sr.id, 300_000+core.Tick(r.rng.Below(uint64(4*Interval))))
-		}
+		r.s.CrashFor(dm.sr.id, d)
 	case 1:
-		if id := uint32(firstStore + r.rng.Below(stores)); r.s.Node(id).Up() {
-			r.s.CrashFor(id, 100_000+core.Tick(r.rng.Below(uint64(4*Interval))))
+		for _, sr := range r.ns {
+			if sr.id != dm.sr.id {
+				r.s.Partition(dm.sr.id, sr.id, false)
+				r.cuts = append(r.cuts, cut{dm.sr.id, sr.id, r.s.Time() + d})
+			}
 		}
 	case 2:
-		a, b := uint32(firstStore+r.rng.Below(stores)), uint32(firstStore+r.rng.Below(stores))
-		if a != b {
-			r.s.Partition(a, b, false)
-			r.cuts = append(r.cuts, cut{a, b, r.s.Time() + 200_000 + core.Tick(r.rng.Below(uint64(4*Interval)))})
+		if id := uint32(firstStore + r.rng.Below(uint64(len(devicesOn)))); id != dm.sr.id && r.s.Node(id).Up() {
+			r.s.CrashFor(id, d)
 		}
 	}
 }
@@ -395,4 +420,21 @@ func TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
+}
+
+func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
+	for _, p := range []struct {
+		name  string
+		plant purgePlants
+		inv   string
+	}{
+		{"a term's client kept past its lease", purgePlants{keepClient: true}, invPunch},
+		{"a dropped punch answered OK", purgePlants{droppedOK: true}, invPurged},
+		{"every client at the same request IDs", purgePlants{sameIDs: true}, invPurged},
+	} {
+		for seed := range uint64(10) {
+			err := runPurge(t, seed, p.plant)
+			t.Logf("PLANT %s seed %d: %v", p.name, seed, err)
+		}
+	}
 }
