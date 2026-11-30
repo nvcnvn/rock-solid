@@ -1,5 +1,5 @@
 // Prints the libibverbs struct layout the pure-Go bindings use, as Go constants.
-// Built and run inside a VM: gcc layout.c -o /tmp/layout && /tmp/layout > go/verbs/layout.go
+// Built and run inside a VM (see README), then gofmt on the output.
 #include <stdio.h>
 #include <stddef.h>
 #include <infiniband/verbs.h>

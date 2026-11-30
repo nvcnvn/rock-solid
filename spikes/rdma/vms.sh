@@ -1,8 +1,9 @@
 #!/bin/bash
-# Two Ubuntu 24.04 arm64 Lima VMs (vz) on a shared vzNAT network, each with Soft-RoCE on it.
+# Two Ubuntu 24.04 arm64 Lima VMs (vz) on Lima's user-v2 network (vzNAT isolates VMs from each other), each with Soft-RoCE on it.
 #   ./vms.sh create   once: create both VMs
 #   ./vms.sh hold     start both and hold them until both stop; run it under the Mac's ledger:
-#                     ~/.claude/bin/res run --cpu 4 --mem 8 --name "rock-solid rdma: VMs" -- ./vms.sh hold
+#                     ~/.claude/bin/res run --cpu 1 --mem 8 --name "rock-solid rdma: VMs" -- ./vms.sh hold
+#                     and reserve CPU for each run inside them: res run --cpu 4 --mem 1 -- limactl shell ...
 #   ./vms.sh setup    in both: packages, rdma_rxe on the vzNAT interface, Go
 #   ./vms.sh stop     stop both (they keep their disks)
 set -euo pipefail
@@ -15,11 +16,11 @@ case ${1:?create|hold|setup|stop} in
 create)
 	for vm in "${VMS[@]}"; do
 		limactl create -y --name "$vm" --vm-type vz --cpus 2 --memory 4 --disk 20 \
-			--network vzNAT --mount-only "$REPO" template:ubuntu-24.04
+			--network lima:user-v2 --mount-only "$REPO" template:ubuntu-24.04
 	done ;;
 hold)
 	for vm in "${VMS[@]}"; do limactl start -y "$vm"; done
-	while limactl list --format '{{.Status}}' "${VMS[@]}" | grep -q Running; do sleep 60; done ;;
+	while [[ $(limactl list --format '{{.Status}}' "${VMS[@]}") == *Running* ]]; do sleep 60; done ;;
 setup)
 	for vm in "${VMS[@]}"; do
 		limactl shell "$vm" sudo bash -euo pipefail -c "
@@ -27,10 +28,9 @@ setup)
 			apt-get update -qq
 			apt-get install -y -qq rdma-core ibverbs-utils perftest libibverbs-dev gcc linux-modules-extra-\$(uname -r) >/dev/null
 			modprobe rdma_rxe
-			dev=\$(ip -o -4 route show to 192.168.0.0/16 | awk '{print \$3; exit}')
-			rdma link show rxe0 >/dev/null 2>&1 || rdma link add rxe0 type rxe netdev \$dev
+			rdma link show rxe0/1 >/dev/null 2>&1 || rdma link add rxe0 type rxe netdev eth0 # the user-v2 interface
 			[ -x /usr/local/go/bin/go ] || curl -fsSL https://go.dev/dl/go$GO.linux-arm64.tar.gz | tar -C /usr/local -xz
-			echo \"\$(hostname): \$(rdma link show rxe0)\"
+			echo \"\$(hostname): \$(rdma link show rxe0/1)\"
 		"
 	done ;;
 stop)
