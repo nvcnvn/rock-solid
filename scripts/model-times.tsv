@@ -154,6 +154,7 @@ epoch/neg-transfer-keeps-lease.cfg	32
 epoch/neg-widen-past-two-drift.cfg	187
 epoch/neg-write-on-unfound.cfg	155
 purge/ci-extend.cfg	64
+purge/ci-fence.cfg	257
 purge/ci-list.cfg	142
 purge/ci-orphan.cfg	1
 purge/ci-write.cfg	130
@@ -162,9 +163,9 @@ purge/neg-extend-over-purge.cfg	5
 purge/neg-grace-by-time.cfg	2
 purge/neg-handle-on-first-answer.cfg	3
 purge/neg-missing-punch-fails.cfg	6
+purge/neg-no-cut.cfg	22
 purge/neg-no-drain.cfg	9
 purge/neg-no-incarnation-fence.cfg	3
-purge/neg-no-rewrite.cfg	16
 purge/neg-orphan-in-grace.cfg	2
 purge/neg-overwrite-entry.cfg	5
 purge/neg-progress-before-punch.cfg	7
