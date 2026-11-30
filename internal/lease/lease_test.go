@@ -281,28 +281,36 @@ func TestTheStepCheck(t *testing.T) {
 func TestThePairsLeaseDetail(t *testing.T) {
 	h := pauseHolder(t, PPM)
 	at := Time{Boot: 1_001_000, Raw: 1_001_000}
+	held := func(t Time) (xs []Held) {
+		h.EachHeld(t, func(x Held) { xs = append(xs, x) })
+		return xs
+	}
 	m, _ := h.Margin(grantor)
 	want := Held{Peer: grantor, Left: h.Left(grantor, at), Support: 1, Margin: m, Bound: h.Bound(grantor), RTT: 1000}
-	if got := h.AppendHeld(nil, at); len(got) != 1 || got[0] != want || want.Left == 0 {
+	if got := held(at); len(got) != 1 || got[0] != want || want.Left == 0 {
 		t.Fatalf("held %+v, want %+v", got, want)
 	}
 	late := Time{Boot: 2_001_000, Raw: 2_001_000}
 	if !h.OnHeartbeat(grantor, 1, 61_000_500, late) {
 		t.Fatal("no trip")
 	}
-	if got := h.AppendHeld(nil, late); got[0].Trips != 1 || got[0].Left != 0 {
+	if got := held(late); got[0].Trips != 1 || got[0].Left != 0 {
 		t.Fatalf("after a trip: %+v", got[0])
 	}
 	g := NewGrantor(cfg, 1, Time{})
+	given := func(t Time) (xs []Given) {
+		g.EachGiven(t, func(x Given) { xs = append(xs, x) })
+		return xs
+	}
 	start := Time{Boot: cfg.Lease, Raw: cfg.Lease}
 	if _, ok := g.Grant(core.NodeID{Node: 1}, 1, 1, start); !ok {
 		t.Fatal("no grant")
 	}
-	gv := g.AppendGiven(nil, Time{Boot: cfg.Lease + 1000, Raw: cfg.Lease + 1000})
+	gv := given(Time{Boot: cfg.Lease + 1000, Raw: cfg.Lease + 1000})
 	if len(gv) != 1 || gv[0] != (Given{Peer: core.NodeID{Node: 1}, Support: 1, Left: cfg.Lease - 1000}) {
 		t.Fatalf("given %+v", gv)
 	}
-	if gv := g.AppendGiven(nil, Time{Boot: 2 * cfg.Lease, Raw: 2 * cfg.Lease}); gv[0].Left != 0 {
+	if gv := given(Time{Boot: 2 * cfg.Lease, Raw: 2 * cfg.Lease}); gv[0].Left != 0 {
 		t.Fatalf("given past the lease %+v", gv)
 	}
 }

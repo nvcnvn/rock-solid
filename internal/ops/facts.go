@@ -79,16 +79,16 @@ func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t l
 		return &dst[len(dst)-1]
 	}
 	if h != nil {
-		for _, x := range h.AppendHeld(nil, t) {
+		h.EachHeld(t, func(x lease.Held) {
 			p := at(x.Peer)
 			p.HeldLeft, p.HeldSupport, p.Margin, p.Bound, p.Widened, p.Trips, p.RTT = x.Left, x.Support, x.Margin, x.Bound, x.Widened, x.Trips, x.RTT
-		}
+		})
 	}
 	if g != nil {
-		for _, x := range g.AppendGiven(nil, t) {
+		g.EachGiven(t, func(x lease.Given) {
 			p := at(x.Peer)
 			p.GivenLeft, p.GivenSupport = x.Left, x.Support
-		}
+		})
 	}
 	return dst
 }

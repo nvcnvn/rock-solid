@@ -368,17 +368,16 @@ type Held struct {
 	RTT           core.Tick
 }
 
-// AppendHeld appends to dst each grantor the holder asked, with its lease at t.
-func (h *Holder) AppendHeld(dst []Held, t Time) []Held {
+// EachHeld calls f with each grantor the holder asked, with its lease at t.
+func (h *Holder) EachHeld(t Time, f func(Held)) {
 	for i := range h.peers {
 		p := &h.peers[i]
 		x := Held{Peer: p.peer, Support: p.support, Margin: p.am, Bound: p.bound, Widened: p.widened, Trips: p.trips, RTT: p.rtt}
 		if h.valid(p, t) {
 			x.Left = h.end(p, t) - t.Boot
 		}
-		dst = append(dst, x)
+		f(x)
 	}
-	return dst
 }
 
 // Support is the support epoch of the last grant from g, and whether it gave a lease.
@@ -488,17 +487,16 @@ type Given struct {
 	Left    core.Tick
 }
 
-// AppendGiven appends to dst each holder the grantor granted, with its grant at t.
-func (g *Grantor) AppendGiven(dst []Given, t Time) []Given {
+// EachGiven calls f with each holder the grantor granted, with its grant at t.
+func (g *Grantor) EachGiven(t Time, f func(Given)) {
 	for i := range g.holders {
 		x := &g.holders[i]
 		gv := Given{Peer: x.peer, Support: x.support}
 		if g.live(x, t) {
 			gv.Left = g.Until(x.peer, t) - t.Boot
 		}
-		dst = append(dst, gv)
+		f(gv)
 	}
-	return dst
 }
 
 // Granting appends to dst the holders whose grants run now, which the grantor heartbeats.
