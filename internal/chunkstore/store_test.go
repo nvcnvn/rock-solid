@@ -290,6 +290,9 @@ func TestSubBlockWrites(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
+	if !seeds.Default() {
+		return
+	}
 	for seed := range 20 {
 		if err := subBlockRun(t, uint64(seed), 400, plants{mergeCommitted: true}); violationOf(err) != invReads {
 			t.Fatalf("seed %d: merging against the committed version: %v", seed, err)

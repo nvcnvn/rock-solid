@@ -196,10 +196,7 @@ func startCtl(t *testing.T, args string, out *bytes.Buffer) *exec.Cmd {
 // answered before, where a control plane started over would count from 1 again.
 func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 	t.Parallel()
-	dir := os.Getenv("RS_URING_DIR")
-	if dir == "" {
-		dir = t.TempDir()
-	}
+	dir := testDir(t)
 	disk := filepath.Join(dir, "ctl-disk")
 	t.Cleanup(func() { _ = os.Remove(disk) })
 	port := freeBase(t, 1)
@@ -235,10 +232,7 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 // as zeros, as a format cut short leaves it; a file with a byte in either block is refused and
 // left as it was.
 func TestFormatMakesAFileNeverWrittenAndRefusesAnyOther(t *testing.T) {
-	dir := os.Getenv("RS_URING_DIR")
-	if dir == "" {
-		dir = t.TempDir()
-	}
+	dir := testDir(t)
 	const size = 8 << 20
 	g, err := disklog.GeometryFor(size)
 	if err != nil {

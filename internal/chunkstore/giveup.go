@@ -14,7 +14,9 @@ var (
 	ErrNothingLost = errors.New("chunkstore: the PG is neither stopped nor has unfound chunks")
 )
 
-// plantGiveUp is the give-up bugs the seeded give-up run plants in the control plane's check.
+// plantGiveUp is the give-up bugs the seeded give-up run plants in the control plane's check. A test
+// that sets it stays sequential and resets it, so no parallel test, which starts after every
+// sequential one, runs with the bugs planted.
 var plantGiveUp placementPlants
 
 // CheckGiveUp is the give-up of PG pg's current interval as the leader commits it, from e, pg's committed entry, gone, which

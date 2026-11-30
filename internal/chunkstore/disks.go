@@ -52,7 +52,8 @@ type RecordedDisk struct {
 }
 
 // plantCloneJoins is a bug the clone run plants in every record, the control plane's own among them:
-// a log up on another device joins as a new disk.
+// a log up on another device joins as a new disk. A test that sets it stays sequential and resets it,
+// so no parallel test, which starts after every sequential one, runs with the bug planted.
 var plantCloneJoins bool
 
 // DiskRecord is the control plane's record of disks, each known by the log ID it reports: a disk ID never names another log, and is never reused.

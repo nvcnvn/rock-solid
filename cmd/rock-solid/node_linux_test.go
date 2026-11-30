@@ -101,11 +101,19 @@ func startNode(t *testing.T, args string, out *output) *exec.Cmd {
 	return cmd
 }
 
+// testDir is a directory of the test's own: under RS_URING_DIR, named after the test, when that is
+// set, else the test's temporary directory.
 func testDir(t *testing.T) string {
-	if dir := os.Getenv("RS_URING_DIR"); dir != "" {
-		return dir
+	root := os.Getenv("RS_URING_DIR")
+	if root == "" {
+		return t.TempDir()
 	}
-	return t.TempDir()
+	dir := filepath.Join(root, t.Name())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 // runCtl runs a single-voter control plane of group ctlGroup in the test process, on a disk file
@@ -193,8 +201,16 @@ func within(d time.Duration, cond func() bool) bool {
 	return false
 }
 
-// freeBase is the first of n ports, each free when probed, below the kernel's ephemeral range, from
-// which outbound connections draw their ports, so a process started again finds its ports free.
+// taken holds the ports freeBase has handed to tests still running, so parallel tests never probe
+// each other's ports while a node between kill and restart leaves them unbound.
+var taken = struct {
+	sync.Mutex
+	ports map[int]bool
+}{ports: map[int]bool{}}
+
+// freeBase is the first of n ports, each free when probed and handed to no other running test,
+// below the kernel's ephemeral range, from which outbound connections draw their ports, so a process
+// started again finds its ports free. They stay the test's until its cleanup.
 func freeBase(t *testing.T, n int) int {
 	ephemeral := 32768
 	if b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range"); err == nil {
@@ -208,13 +224,37 @@ func freeBase(t *testing.T, n int) int {
 	if ephemeral-n <= low {
 		t.Fatalf("no room for %d ports below the ephemeral range at %d", n, ephemeral)
 	}
+	taken.Lock()
+	defer taken.Unlock()
 	for range 100 {
-		if base := low + rand.IntN(ephemeral-n-low); free(base, n) {
-			return base
+		base := low + rand.IntN(ephemeral-n-low)
+		if !unused(base, n) || !free(base, n) {
+			continue
 		}
+		for p := base; p < base+n; p++ {
+			taken.ports[p] = true
+		}
+		t.Cleanup(func() {
+			taken.Lock()
+			defer taken.Unlock()
+			for p := base; p < base+n; p++ {
+				delete(taken.ports, p)
+			}
+		})
+		return base
 	}
 	t.Fatalf("no %d ports free below %d", n, ephemeral)
 	return 0
+}
+
+// unused reports whether no port of base to base+n-1 is taken; the caller holds taken's lock.
+func unused(base, n int) bool {
+	for p := base; p < base+n; p++ {
+		if taken.ports[p] {
+			return false
+		}
+	}
+	return true
 }
 
 // free reports whether ports base to base+n-1 can each be listened on.
