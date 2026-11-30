@@ -95,7 +95,11 @@ func (m *Machine) create(o *op, out *Output) {
 			return
 		}
 		if o.req.Flags&oTrunc != 0 && shown(n).Size > 0 {
-			m.fail(o, EOPNOTSUPP, out)
+			// The CREATE's replay key records its create's failed check, with which the
+			// truncate's Txn under it would be answered.
+			o.trunc, o.step, o.fs.Req = true, 0, nil
+			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize}
+			m.setattr(o, out)
 			return
 		}
 		m.handOut(o, n, o.child, true, out)
@@ -328,9 +332,13 @@ func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 
 // setattr serves SETATTR of mode, owner, times and size. A smaller size is a truncate, which
 // cuts the node's own writes past it too; a larger one waits for a purge a truncate the node took
-// may have left pending.
+// may have left pending. A CREATE with O_TRUNC of a file another node created first truncates it
+// here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
+	if o.trunc {
+		ino = o.child
+	}
 	n := m.node(ino)
 	s := &o.req.Setattr
 	resize := s.Valid&fuseproto.AttrSize != 0 && s.Size != shown(n).Size
@@ -432,6 +440,10 @@ func (m *Machine) setattr(o *op, out *Output) {
 			case m.plant.tailInMemory && s%core.BlockSize != 0:
 				n.zeroAt, n.zeroEnd = s, (s/core.BlockSize+1)*core.BlockSize
 			}
+		}
+		if o.trunc {
+			m.handOut(o, n, ino, true, out)
+			return
 		}
 		a := shown(n)
 		fa := fuseAttr(ino, &a)

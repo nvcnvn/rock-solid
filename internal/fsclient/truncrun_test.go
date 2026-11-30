@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -306,5 +307,28 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 	})
 	if seeds.Default() && (truncates < 10 || words < 10000) {
 		t.Fatalf("%d truncates seen, %d words read", truncates, words)
+	}
+}
+
+// Each truncate bug the purge model plants fails the truncate run: a drain that leaves the node's
+// writes past the cut, which a later commit grows the file over once the purge zeroed them
+// (neg-no-rewrite); an extension that does not wait for the purge (neg-extend-over-purge); a
+// truncating node that zeroes the tail of the cut chunk itself (neg-daemon-punch), or only the
+// rest of its block, leaving the purge to punch from the next block (neg-tail-in-memory).
+func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
+	for _, c := range []struct {
+		p    plants
+		seed uint64
+	}{
+		{plants{noCut: true}, 1},
+		{plants{extendOverPurge: true}, 1},
+		{plants{daemonPunch: true}, 1},
+		{plants{tailInMemory: true}, 2},
+	} {
+		r := newTruncRun(t, c.seed, c.p)
+		r.inv.Only(invTruncCut)
+		if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
+			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+		}
 	}
 }

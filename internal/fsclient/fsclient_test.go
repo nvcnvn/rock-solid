@@ -1014,8 +1014,8 @@ func TestAWriteBeforeItsRaiseLeavesAChunkThePurgeMisses(t *testing.T) {
 }
 
 // A CREATE without O_EXCL whose name another node created first opens that file, as open(2)
-// would, and with O_TRUNC truncates it only when empty, as a size setattr does until Truncate;
-// with O_EXCL it fails EEXIST.
+// would, and with O_TRUNC truncates it as a size setattr does, the kernel sending none; with
+// O_EXCL it fails EEXIST.
 func TestACreateWithoutExclOpensTheFileAnotherNodeCreatedFirst(t *testing.T) {
 	h := newMount(t, Config{})
 	other := *h
@@ -1026,10 +1026,16 @@ func TestACreateWithoutExclOpensTheFileAnotherNodeCreatedFirst(t *testing.T) {
 	}
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oExcl}), EEXIST)
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oTrunc}))
-	b := h.attr(ino)
-	b.Size = 5
-	h.setAttr(ino, b)
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oTrunc}), EOPNOTSUPP)
+	ow := other.open(ino).Fh
+	other.ok(other.write(ino, ow, 0, []byte("12345678")))
+	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: ow}))
+	r := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oTrunc}))
+	if e, _ := fuseproto.DecodeEntry(r[:128]); e.NodeID != ino || e.Attr.Size != 0 {
+		t.Fatalf("a CREATE with O_TRUNC answered %+v", e)
+	}
+	if a := h.attr(ino); a.Size != 0 || a.AllocEnd != 0 {
+		t.Fatalf("a CREATE with O_TRUNC left %+v", a)
+	}
 	other.mkdir(meta.RootInode, "d")
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("d"), Mode: uint32(meta.ModeFile | 0o644)}), EISDIR)
 }

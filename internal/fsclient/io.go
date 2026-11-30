@@ -314,6 +314,9 @@ func (m *Machine) drain(o *op, out *Output) {
 	case drainAnswer:
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
+			// The purge model's other node writes its chunk again after the purge (neg-no-rewrite);
+			// a write-through node sent its bytes already, so it drops their claim on the size
+			// instead, and its next commit, which waits for the purge, extends only by later writes.
 			if !m.plant.noCut {
 				n.written = min(n.written, n.attr.Size)
 			}

@@ -282,9 +282,10 @@ type op struct {
 	mreq     meta.Request
 	fs       meta.FS
 	errno    fuseproto.Errno
-	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds.
-	asked, known bool
-	creds        Creds
+	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
+	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
+	asked, known, trunc bool
+	creds               Creds
 }
 
 // New is a mount's machine.
@@ -778,6 +779,10 @@ func (m *Machine) run(o *op, out *Output) {
 		out.Replies = fuseproto.AppendStatfs(out.Replies, o.req.Unique, &fuseproto.Statfs{Blocks: 1 << 40, Bfree: 1 << 40, Bavail: 1 << 40, Files: 1 << 40, Ffree: 1 << 40, Bsize: core.BlockSize, NameLen: NameMax, Frsize: core.BlockSize})
 		m.done(o)
 	case fuseproto.OpCreate, fuseproto.OpMkdir:
+		if o.trunc {
+			m.setattr(o, out)
+			return
+		}
 		m.create(o, out)
 	case fuseproto.OpUnlink, fuseproto.OpRmdir:
 		m.unlink(o, out)
