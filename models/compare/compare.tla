@@ -4,7 +4,8 @@
 \* marker's index and reports the hash, and the leader commits a verdict that halts each
 \* replica whose hash differs from a majority's, or every replica when no hash can reach a
 \* majority. A replica halts on applying a verdict that names it, as on an entry it cannot
-\* decode, so the halt is in the log.
+\* decode, so the halt is in the log. A replica that installs a snapshot of the leader's state
+\* halts when a verdict that state applied names it, so no snapshot carries it past its verdict.
 \*
 \* Raft is abstracted to one committed log the leader appends to and each replica applies
 \* in order; elections, which the voters model checks, to a leader that changes and loses
@@ -27,7 +28,8 @@ CONSTANTS
     MajorityOfVoters,   \* a majority counts the group's voters, not the reports received
     HaltMinority,       \* the leader halts each reporter whose hash differs from the majority's
     HaltGroup,          \* with no majority possible, the leader halts every replica
-    MajorityNotOwn      \* the leader compares with the majority's hash, not its own
+    MajorityNotOwn,     \* the leader compares with the majority's hash, not its own
+    HaltOnInstall       \* a replica installing a state a verdict naming it was applied to halts
 
 Zero == [w |-> 0, d |-> {}]
 None == [m |-> 0, h |-> Zero]
@@ -69,6 +71,8 @@ Verdicts(m) == {i \in 1..Len(log) : log[i].t = "v" /\ (log[i].m = m \/ m = 0)}
 \* halted the group.
 Named(m) == UNION {log[i].who : i \in Verdicts(m)}
 GroupHalted(m) == \E i \in Verdicts(m) : log[i].all
+\* Whether a verdict among the first n entries halts replica r.
+HaltsBy(r, n) == \E i \in 1..n : log[i].t = "v" /\ (r \in log[i].who \/ log[i].all)
 
 -----------------------------------------------------------------------------
 \* The leader appends.
@@ -109,6 +113,14 @@ Flip(r) ==
     /\ st' = [st EXCEPT ![r].d = @ \cup {-budget.f}]
     /\ budget' = [budget EXCEPT !.f = @ - 1]
     /\ UNCHANGED <<log, app, halted, chk, msgs, ldr, reps, seen>>
+
+\* A replica behind the leader installs a snapshot of its state, skipping the entries between.
+Install(r) ==
+    /\ Live(r) /\ Live(ldr) /\ app[r] < app[ldr]
+    /\ app' = [app EXCEPT ![r] = app[ldr]]
+    /\ st' = [st EXCEPT ![r] = st[ldr]]
+    /\ halted' = [halted EXCEPT ![r] = HaltOnInstall /\ HaltsBy(r, app[ldr])]
+    /\ UNCHANGED <<log, chk, msgs, ldr, reps, seen, budget>>
 
 \* The hash takes bounded steps over the view; its end is one step here.
 Hash(r) ==
@@ -168,7 +180,7 @@ Decide ==
            base == IF MajorityNotOwn THEN maj
                    ELSE IF chk[ldr].done THEN {chk[ldr].h} ELSE {}
            who == IF base # {} /\ HaltMinority
-                  THEN {x.from : x \in {y \in H : y.h \notin base}} \ Named(m)
+                  THEN {x.from : x \in {y \in H : y.h \notin base}} \ Named(0)
                   ELSE {}
        IN /\ ~GroupHalted(m)
           /\ \/ /\ who # {}
@@ -186,7 +198,7 @@ Progress ==
 Next ==
     \/ Progress
     \/ Write \/ Mark
-    \/ \E r \in Replicas : Flip(r) \/ Elect(r)
+    \/ \E r \in Replicas : Flip(r) \/ Elect(r) \/ Install(r)
 
 Spec == Init /\ [][Next]_vars
 
@@ -210,10 +222,17 @@ VerdictsJust ==
            ELSE \A r \in log[i].who :
                     r \in Applied(m) /\ \E q \in Applied(m) : seen[q][m] # seen[r][m] /\ Majority(Q(q))
 
+\* A replica a verdict halts runs on past no entry that verdict was applied with.
+NamedHalted == \A r \in Replicas : HaltsBy(r, app[r]) => halted[r]
+
 \* Once nothing is left to do, the replicas still running agree as of every marker they all
-\* applied: none that differs keeps running beside the majority, and no split survives.
+\* applied: none that differs keeps running beside the majority, and no split survives. A
+\* replica running that installed a snapshot past a marker never reports for it, so that check,
+\* and those before it, which the leader no longer judges, wait for the next marker.
+Skipped(m) == {r \in Replicas : Live(r) /\ app[r] >= m /\ r \notin Applied(m)}
 Settled ==
     ~ENABLED Progress =>
-        \A m \in Markers : \A r, q \in {p \in Applied(m) : Live(p)} : seen[r][m] = seen[q][m]
+        \A m \in Markers : (\A k \in Markers : k >= m => Skipped(k) = {}) =>
+            \A r, q \in {p \in Applied(m) : Live(p)} : seen[r][m] = seen[q][m]
 
 =============================================================================
