@@ -251,9 +251,9 @@ func untilOK(t *testing.T, p *ctl, devices []string, within time.Duration, op fu
 // member down: the block written before the kill reads back, and a new session's write to the same
 // PG succeeds, once the PG moves to the one new interval the restarted replica asks for and the
 // replica activates it. Once the first session's
-// lease runs out unrenewed and the leader fences it, its write is refused.
+// lease runs out unrenewed and the leader fences it, its write is refused. It stays sequential: beside
+// parallel tests the restart can take past node_down_after.
 func TestASessionWritesOverTCPAndARestartedNodeWritesToTheSamePGAgain(t *testing.T) {
-	t.Parallel()
 	dir := testDir(t)
 	p := runCtl(t, dir)
 	devices := []string{filepath.Join(dir, "sess-dev-a"), filepath.Join(dir, "sess-dev-b")}
