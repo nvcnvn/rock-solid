@@ -32,6 +32,8 @@ type Config struct {
 	State *State
 	// CheckEvery is consistency_interval, ConsistencyInterval if 0.
 	CheckEvery core.Tick
+	// CheckBudget is the hash budget the replicas on the shard's loop share, its own if nil.
+	CheckBudget *CheckBudget
 }
 
 // Answer is the outcome of the Txn proposed under Token.
@@ -112,12 +114,17 @@ func NewShard(cfg Config) (*Shard, error) {
 	if s.cmp.every == 0 {
 		s.cmp.every = ConsistencyInterval
 	}
+	if s.cmp.budget = cfg.CheckBudget; s.cmp.budget == nil {
+		s.cmp.budget = &CheckBudget{}
+	}
+	s.cmp.jitter = checkJitter(cfg.Raft.Seed, s.cmp.every)
 	cfg.Raft.SnapshotData, cfg.Raft.Apply, cfg.Raft.CheckSnapshot = s.snapshotData, s.apply, CheckSnapshot
 	var err error
 	if s.raft, err = raftshard.New(cfg.Raft); err != nil {
 		st.Close()
 		return nil, err
 	}
+	s.haltIfNamed()
 	return s, nil
 }
 
@@ -316,6 +323,11 @@ func (s *Shard) apply(snap raftpb.Snapshot, ents []raftpb.Entry) {
 		}
 		for len(s.waits) > 0 {
 			s.settle(0, raft.ErrProposalDropped)
+		}
+		if !s.cmp.plant.runOnInstall {
+			if s.haltIfNamed(); s.halted != 0 {
+				return
+			}
 		}
 	}
 	for i := range ents {

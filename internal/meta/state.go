@@ -283,13 +283,17 @@ func (s *State) SnapshotData(index uint64) []byte {
 	return data
 }
 
-// haltByVerdict records that a verdict halted replica id.
-func (s *State) haltByVerdict(id uint64) { must(s.tree.Put(s.haltedKey(id), nil)) }
+// haltByVerdict records that the verdict at index halted replica id.
+func (s *State) haltByVerdict(id, index uint64) {
+	must(s.tree.Put(s.haltedKey(id), binary.BigEndian.AppendUint64(nil, index)))
+}
 
-// haltedByVerdict reports whether a verdict halted replica id.
-func (s *State) haltedByVerdict(id uint64) bool {
-	_, ok := s.tree.Get(s.haltedKey(id))
-	return ok
+// haltedByVerdict is the index of the verdict that halted replica id, or 0.
+func (s *State) haltedByVerdict(id uint64) uint64 {
+	if v, ok := s.tree.Get(s.haltedKey(id)); ok {
+		return binary.BigEndian.Uint64(v)
+	}
+	return 0
 }
 
 func (s *State) haltedKey(id uint64) []byte {
@@ -330,7 +334,7 @@ func walkSnapshot(data []byte, tree *lsm.Tree) error {
 	var prev []byte
 	for first := true; len(d.b) > 0; first = false {
 		k, v := d.bytes(), d.bytes()
-		if d.bad || len(k) > MaxKey || len(v) > MaxValue || bytes.Compare(k, userStart) < 0 && !bytes.HasPrefix(k, haltedPrefix[:]) || !first && bytes.Compare(prev, k) >= 0 {
+		if d.bad || len(k) > MaxKey || len(v) > MaxValue || bytes.Compare(k, userStart) < 0 && !(bytes.HasPrefix(k, haltedPrefix[:]) && len(k) == len(haltedPrefix)+8 && len(v) == 8) || !first && bytes.Compare(prev, k) >= 0 {
 			return ErrMalformed
 		}
 		if tree != nil {

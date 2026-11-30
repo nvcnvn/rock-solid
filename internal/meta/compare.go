@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"hash"
 	"hash/fnv"
+	"math/rand/v2"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -21,8 +22,9 @@ var markerEntry = []byte{markerFormat}
 // checker is a replica's part in the replica comparison (models/compare/compare.tla).
 type checker struct {
 	// every is consistency_interval, and at when this replica last applied a marker or started,
-	// 0 until the next call with a clock.
-	every, at core.Tick
+	// 0 until the next call with a clock, less jitter the first time.
+	every, at, jitter core.Tick
+	budget            *CheckBudget
 	// index is the marker of the last check; the state hashes it while hashing.
 	index   uint64
 	hashing bool
@@ -32,8 +34,10 @@ type checker struct {
 	term    uint64
 	sent    []uint64
 	sentAll bool
-	// done is whether every voter reported its check at index to this leader and each that differs is named.
+	// done is whether every voter reported its check at index to this leader and each that differs
+	// is named, judged the raftshard.CheckVersion the leader last judged with.
 	done   bool
+	judged uint64
 	checks []raftshard.Check
 	tally  []tally
 	plant  comparePlants
@@ -49,10 +53,11 @@ type tally struct {
 // that hashes the tree as it is at each step rather than as of its marker (PointInTime), a
 // majority counted among the reports rather than the voters (MajorityOfVoters), a leader that
 // halts no replica apart from the majority (HaltMinority), one that halts no replica when no
-// majority can form (HaltGroup), and one that halts each replica whose hash differs from its own
-// (MajorityNotOwn).
+// majority can form (HaltGroup), one that halts each replica whose hash differs from its own
+// (MajorityNotOwn), and a replica that installs a snapshot past the verdict naming it and runs
+// on (HaltOnInstall).
 type comparePlants struct {
-	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash bool
+	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash, runOnInstall bool
 }
 
 // stateCheck is the state's hash of itself as of a marker, a step at a time.
@@ -88,9 +93,36 @@ func (s *State) endCheck() {
 	}
 }
 
-// checkStep hashes the next keys of the check in progress, at most MaxScanBytes of keys and
-// values but at least one key, as a Scan reads, and reports its hash once it hashed every key.
-func (s *State) checkStep() (uint64, bool) {
+// CheckBudget is the bytes of keys and values the checks sharing it hash a loop pass, MaxScanBytes:
+// the replicas on a loop share one, so a pass hashes no more however many check at once.
+type CheckBudget struct {
+	pass core.Tick
+	left int
+}
+
+// step takes the next step of s's check within what the pass at now has left, and reports its
+// hash once it hashed every key.
+func (b *CheckBudget) step(now core.Tick, s *State) (uint64, bool) {
+	if b.pass != now {
+		b.pass, b.left = now, MaxScanBytes
+	}
+	if b.left <= 0 {
+		return 0, false
+	}
+	sum, done, n := s.checkStep(b.left)
+	b.left -= n
+	return sum, done
+}
+
+// checkJitter is how much sooner than consistency_interval a replica started with seed marks
+// first, so the groups of a node started together do not hash together.
+func checkJitter(seed uint64, every core.Tick) core.Tick {
+	return core.Tick(rand.New(rand.NewPCG(seed, 2)).Uint64N(uint64(every)))
+}
+
+// checkStep hashes the next keys of the check in progress, at most limit bytes of keys and
+// values but at least one key, and reports the bytes it hashed and its hash once it hashed every key.
+func (s *State) checkStep(limit int) (uint64, bool, int) {
 	c := &s.chk
 	if c.live {
 		s.tree.Iter(&c.it)
@@ -101,9 +133,9 @@ func (s *State) checkStep() (uint64, bool) {
 	n := 0
 	for ok := c.it.SeekGE(c.from); ok; ok = c.it.Next() {
 		k, v := c.it.Key(), c.it.Value()
-		if n > 0 && n+len(k)+len(v) > MaxScanBytes {
+		if n > 0 && n+len(k)+len(v) > limit {
 			c.from = append(c.from[:0], k...)
-			return 0, false
+			return 0, false, n
 		}
 		n += len(k) + len(v)
 		c.sum.Write(binary.AppendUvarint(c.lens[:0], uint64(len(k))))
@@ -112,7 +144,7 @@ func (s *State) checkStep() (uint64, bool) {
 		c.sum.Write(v)
 	}
 	s.endCheck()
-	return c.sum.Sum64(), true
+	return c.sum.Sum64(), true, n
 }
 
 // mark starts this replica's check of its state as of the marker at index.
@@ -127,17 +159,28 @@ func (s *Shard) mark(index uint64) {
 // every replica when it names none.
 func (s *Shard) verdict(index uint64, data []byte) {
 	ids := data[1:]
-	me := len(ids) == 0
+	if len(ids) == 0 {
+		s.haltCompare(index)
+		return
+	}
 	for ; len(ids) > 0; ids = ids[8:] {
-		id := binary.BigEndian.Uint64(ids)
-		s.state.haltByVerdict(id)
-		me = me || id == s.id
+		s.state.haltByVerdict(binary.BigEndian.Uint64(ids), index)
 	}
-	if me {
-		s.stopCheck()
-		s.halted, s.haltedBy = index, HaltCompare
-		s.raft.Halt()
+	s.haltIfNamed()
+}
+
+// haltIfNamed halts the replica once its state records a verdict naming it: one it applied, or
+// one a snapshot or a restart's base carries past, which it never applies again.
+func (s *Shard) haltIfNamed() {
+	if at := s.state.haltedByVerdict(s.id); at != 0 {
+		s.haltCompare(at)
 	}
+}
+
+func (s *Shard) haltCompare(at uint64) {
+	s.stopCheck()
+	s.halted, s.haltedBy = at, HaltCompare
+	s.raft.Halt()
 }
 
 func (s *Shard) stopCheck() {
@@ -154,14 +197,14 @@ func (s *Shard) compare(ctx *core.Context) {
 		return
 	}
 	if c.at == 0 {
-		c.at = ctx.Now
+		c.at, c.jitter = ctx.Now-min(c.jitter, ctx.Now), 0
 	}
 	if c.stepped == ctx.Now {
 		return
 	}
 	c.stepped = ctx.Now
 	if c.hashing {
-		if sum, done := s.state.checkStep(); done {
+		if sum, done := c.budget.step(ctx.Now, s.state); done {
 			c.hashing = false
 			s.raft.SetCheck(c.index, sum)
 		}
@@ -173,9 +216,10 @@ func (s *Shard) compare(ctx *core.Context) {
 		c.at = ctx.Now
 	}
 	if term := s.raft.Term(); c.term != term {
-		c.term, c.sent, c.sentAll, c.done = term, c.sent[:0], false, false
+		c.term, c.sent, c.sentAll, c.done, c.judged = term, c.sent[:0], false, false, 0
 	}
-	if c.index != 0 && !c.sentAll && !c.done {
+	if v := s.raft.CheckVersion(); c.index != 0 && !c.sentAll && !c.done && v != c.judged {
+		c.judged = v
 		s.judge(ctx)
 	}
 }
@@ -215,7 +259,7 @@ func (s *Shard) judge(ctx *core.Context) {
 		n = len(c.checks)
 	}
 	for _, id := range voters {
-		if !reported(c.checks, id) && !s.state.haltedByVerdict(id) {
+		if !reported(c.checks, id) && s.state.haltedByVerdict(id) == 0 {
 			missing++
 		}
 	}
@@ -231,7 +275,9 @@ func (s *Shard) judge(ctx *core.Context) {
 			c.done = len(c.checks) == len(voters)
 		}
 	case 2*(c.tally[most].n+missing) <= n && !c.plant.noGroupHalt:
-		c.sentAll = s.raft.Propose(ctx, []byte{verdictFormat}, &s.out.Raft) == nil
+		if c.sentAll = s.raft.Propose(ctx, []byte{verdictFormat}, &s.out.Raft) == nil; !c.sentAll {
+			c.judged = 0
+		}
 	}
 }
 
@@ -261,7 +307,7 @@ func (s *Shard) proposeVerdict(ctx *core.Context, base uint64) bool {
 	var data []byte
 	left := false
 	for _, ch := range c.checks {
-		if ch.Hash == base || s.state.haltedByVerdict(ch.ID) {
+		if ch.Hash == base || s.state.haltedByVerdict(ch.ID) != 0 {
 			continue
 		}
 		if left = true; !slices.Contains(c.sent, ch.ID) {
@@ -271,10 +317,15 @@ func (s *Shard) proposeVerdict(ctx *core.Context, base uint64) bool {
 			data = binary.BigEndian.AppendUint64(data, ch.ID)
 		}
 	}
-	if data != nil && s.raft.Propose(ctx, data, &s.out.Raft) == nil {
-		for ids := data[1:]; len(ids) > 0; ids = ids[8:] {
-			c.sent = append(c.sent, binary.BigEndian.Uint64(ids))
-		}
+	if data == nil {
+		return left
+	}
+	if s.raft.Propose(ctx, data, &s.out.Raft) != nil {
+		c.judged = 0
+		return left
+	}
+	for ids := data[1:]; len(ids) > 0; ids = ids[8:] {
+		c.sent = append(c.sent, binary.BigEndian.Uint64(ids))
 	}
 	return left
 }

@@ -210,6 +210,64 @@ func TestAGroupHaltCountsVotersHaltedBeforeTheLeadersSnapshot(t *testing.T) {
 	}
 }
 
+// cutOffPastVerdict has a follower with a changed key cut off once the leader proposed the
+// verdict naming it, and the leader compact its log past the verdict before the follower is
+// heard again, so the follower installs a snapshot that carries the verdict. It returns the
+// follower and the verdict's index.
+func cutOffPastVerdict(t testing.TB, p comparePlants) (*group, int, uint64) {
+	c := plantedGroup(t, 3, p)
+	l := c.elect()
+	f := (l + 1) % 3
+	c.txn(l, ops(Put(b("a"), b("1"))), 1)
+	c.settle()
+	must(c.n[f].s.State().Tree().Put(b("a"), b("2")))
+	c.drop = func(e envelope) bool { return e.to == f && len(c.n[l].s.cmp.sent) > 0 }
+	c.runCheck()
+	if !slices.Equal(c.n[l].s.cmp.sent, []uint64{uint64(f) + 1}) {
+		t.Fatalf("the leader named %v, want %d", c.n[l].s.cmp.sent, f+1)
+	}
+	at := c.n[l].s.State().Applied()
+	c.txn(l, ops(Put(b("z"), b("1"))), 2)
+	c.settle()
+	if err := c.n[l].st.Compact(c.n[l].s.Applied()); err != nil {
+		t.Fatal(err)
+	}
+	c.drop = nil
+	c.heartbeat()
+	c.settle()
+	return c, f, at
+}
+
+// A replica that installs a snapshot past the verdict naming it halts at the verdict's index:
+// every replica's state already counts it halted, so no later verdict would name it.
+func installedPastVerdict(t testing.TB, p comparePlants) error {
+	c, f, at := cutOffPastVerdict(t, p)
+	if h, why := c.n[f].s.Halted(), c.n[f].s.HaltCause(); h != at || why != HaltCompare {
+		return fmt.Errorf("installed past its verdict at %d, the follower halted at %d, cause %v", at, h, why)
+	}
+	return nil
+}
+
+func TestAReplicaInstallingASnapshotPastItsVerdictHalts(t *testing.T) {
+	if err := installedPastVerdict(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A replica restarted from a base past the verdict naming it, which it never applies again,
+// halts at the verdict's index as it starts.
+func TestAReplicaRestartedPastItsVerdictHalts(t *testing.T) {
+	c, f, at := cutOffPastVerdict(t, comparePlants{})
+	if base := c.n[f].st.Base().Index; base <= at {
+		t.Fatalf("the follower's base is %d, not past the verdict at %d", base, at)
+	}
+	c.restart(f)
+	c.heartbeat()
+	if h, why := c.n[f].s.Halted(), c.n[f].s.HaltCause(); h != at || why != HaltCompare {
+		t.Fatalf("restarted past its verdict at %d, the follower halted at %d, cause %v", at, h, why)
+	}
+}
+
 // Of five voters, two that agree with each other are no majority: the leader waits for the rest,
 // and halts the two once the other three report.
 func twoOfFive(t testing.TB, p comparePlants) error {
@@ -323,14 +381,14 @@ func TestACheckReadsAtMostMaxScanBytesAPass(t *testing.T) {
 	fill(want)
 	want.beginCheck(false)
 	var sum uint64
-	for done := false; !done; sum, done = want.checkStep() {
+	for done := false; !done; sum, done, _ = want.checkStep(MaxScanBytes) {
 	}
 	s := newTestState(t)
 	fill(s)
 	s.beginCheck(false)
 	steps, prev := 0, 0
 	for {
-		got, done := s.checkStep()
+		got, done, _ := s.checkStep(MaxScanBytes)
 		steps++
 		next := 1000
 		if !done {
@@ -359,7 +417,7 @@ func TestACheckReadsAtMostMaxScanBytesAPass(t *testing.T) {
 	must(want.tree.Put(key(3), b("x")))
 	want.beginCheck(false)
 	var changed uint64
-	for done := false; !done; changed, done = want.checkStep() {
+	for done := false; !done; changed, done, _ = want.checkStep(MaxScanBytes) {
 	}
 	if changed == sum {
 		t.Fatal("a changed key left the hash as it was")
@@ -379,6 +437,7 @@ func TestPlantedComparisonBugsHaltTheWrongReplicas(t *testing.T) {
 		{"noGroupHalt", comparePlants{noGroupHalt: true}, noMajority},
 		{"majorityOfReports", comparePlants{majorityOfReports: true}, twoOfFive},
 		{"hashNow", comparePlants{hashNow: true}, writesDuringCheck},
+		{"runOnInstall", comparePlants{runOnInstall: true}, installedPastVerdict},
 	} {
 		if err := tc.scenario(t, tc.plant); err == nil {
 			t.Errorf("%s: the scenario passed", tc.name)
@@ -401,8 +460,82 @@ func TestAJudgingLeaderAllocatesNothing(t *testing.T) {
 	}
 	if n := testing.AllocsPerRun(100, func() {
 		ctx.Now++
-		s.compare(&ctx)
+		s.judge(&ctx)
 	}); n != 0 {
 		t.Fatalf("%v allocations a pass", n)
+	}
+}
+
+// A leader waiting on a voter's check judges again only once a check arrives, not every pass.
+func TestALeaderJudgesOnlyWhenACheckArrives(t *testing.T) {
+	c := newCheckedGroup(t, 3, false, checkEvery)
+	l := c.elect()
+	f := (l + 1) % 3
+	c.cut[f] = true
+	c.runCheck()
+	s := c.n[l].s
+	if s.cmp.index == 0 || s.cmp.done {
+		t.Fatalf("the leader's check at %d: done %v", s.cmp.index, s.cmp.done)
+	}
+	s.cmp.checks = s.cmp.checks[:0]
+	c.ticks(20)
+	if len(s.cmp.checks) != 0 {
+		t.Fatal("the leader judged with no new check")
+	}
+	c.cut[f] = false
+	c.ticks(20)
+	if !s.cmp.done {
+		t.Fatal("the leader did not judge the check that arrived")
+	}
+}
+
+// The checks of the replicas on one loop hash at most MaxScanBytes a loop pass between them, past
+// it by no more than one key.
+func TestTheChecksOnALoopHashAtMostMaxScanBytesAPass(t *testing.T) {
+	val := bytes.Repeat(b("v"), MaxValue)
+	key := func(k int) []byte { return fmt.Appendf(nil, "k%04d", k) }
+	var states [3]*State
+	at := make([]int, len(states))
+	for i := range states {
+		states[i] = newTestState(t)
+		for k := range 100 {
+			must(states[i].tree.Put(key(k), val))
+		}
+		states[i].beginCheck(false)
+	}
+	var budget CheckBudget
+	for now := core.Tick(1); slices.Min(at) < 100; now++ {
+		hashed := 0
+		for i, s := range states {
+			if at[i] == 100 {
+				continue
+			}
+			next := 100
+			if _, done := budget.step(now, s); !done {
+				if _, err := fmt.Sscanf(string(s.chk.from), "k%04d", &next); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hashed += (next - at[i]) * (len(key(0)) + MaxValue)
+			at[i] = next
+		}
+		if hashed > MaxScanBytes+len(key(0))+MaxValue {
+			t.Fatalf("pass %d hashed %d bytes", now, hashed)
+		}
+	}
+}
+
+// Replicas of groups started together mark first at times spread over consistency_interval.
+func TestGroupsStartedTogetherMarkFirstAtSpreadTimes(t *testing.T) {
+	seen := map[core.Tick]bool{}
+	for g := range uint64(8) {
+		j := checkJitter(7^g, ConsistencyInterval)
+		if j >= ConsistencyInterval {
+			t.Fatalf("a first marker %d early, past consistency_interval", j)
+		}
+		seen[j] = true
+	}
+	if len(seen) != 8 {
+		t.Fatalf("8 groups mark first at %d times", len(seen))
 	}
 }

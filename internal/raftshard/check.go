@@ -17,12 +17,17 @@ type compare struct {
 	own     Check
 	want    uint64
 	reports []Check
+	version uint64
 }
+
+// CheckVersion counts the checks this replica took, its own and its peers', so a caller judges again only once it rises.
+func (s *Shard) CheckVersion() uint64 { return s.cmp.version }
 
 // SetCheck records this replica's hash of its state as of the marker at index, which it reports
 // to its leader when asked.
 func (s *Shard) SetCheck(index, hash uint64) {
 	s.cmp.own = Check{ID: s.cfg.ID, Index: index, Hash: hash}
+	s.cmp.version++
 }
 
 // Want has this replica, while it leads, ask each peer once a heartbeat for its check at index
@@ -79,6 +84,7 @@ func (s *Shard) checkAnswered(f *fortify) {
 		return
 	}
 	c := Check{ID: f.from, Index: f.run, Hash: f.support}
+	s.cmp.version++
 	for i := range s.cmp.reports {
 		if s.cmp.reports[i].ID == c.ID {
 			s.cmp.reports[i] = c

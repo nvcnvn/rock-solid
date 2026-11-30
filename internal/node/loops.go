@@ -5,6 +5,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
 // NodeLoop is the half of a storage node's first loop that does no I/O: its Node, started at the
@@ -83,6 +84,7 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 	raft := &m.Cfg.Meta.Shard.Raft
 	raft.Seed, raft.Holder = rng.Uint64(), lease.NewHolder(lease.DefaultConfig)
 	raft.Grantor = lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))
+	m.Cfg.Meta.Shard.CheckBudget = &meta.CheckBudget{}
 	m.Cfg.Metas = MetaSettingsOf(m.Cfg.Meta, m.Cfg.Group, o.Plans, o.Disks)
 	m.D = NewDevice(ctx, m.Cfg, &m.Out)
 	m.D.ph.plants = m.plants.purge
