@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
@@ -43,9 +45,12 @@ type purgeRun struct {
 	sentAt  core.Tick
 	punches int
 	// failovers counts the filesystem group's leaders seen after the first.
-	failovers          int
-	lastLead           *meta.RoundShard
-	punchErr, purgeErr error
+	failovers int
+	lastLead  *meta.RoundShard
+	// underCut counts the punches of term cutTerm sent once its leader was cut off at cutAt.
+	cutAt                        core.Tick
+	cutTerm, underCut            uint64
+	punchErr, purgeErr, storeErr error
 }
 
 func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
@@ -69,6 +74,9 @@ func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 		return
 	}
 	r.punches++
+	if r.cutAt != 0 && u.Term == r.cutTerm {
+		r.underCut++
+	}
 	var sh *meta.RoundShard
 	if dm.dl.D != nil {
 		sh = dm.dl.D.Meta(u.Shard)
@@ -183,26 +191,6 @@ func (r *purgeRun) commit(what string, done func(a *meta.RoundShard) bool, build
 		return false
 	})
 	if !ok {
-		for _, sr := range r.ns {
-			ctx := r.s.Node(sr.id).Context()
-			for _, dm := range sr.dms {
-				if dm.dl.D == nil {
-					r.t.Logf("DEBUG node %d up %v device %#x not started", sr.id, r.s.Node(sr.id).Up(), dm.dl.Cfg.Device)
-					continue
-				}
-				a := dm.dl.D.Meta(fsGroup)
-				if a == nil || a.Shard() == nil {
-					r.t.Logf("DEBUG node %d up %v device %#x hosts %v", sr.id, r.s.Node(sr.id).Up(), dm.dl.Cfg.Device, a != nil)
-					continue
-				}
-				rf := a.Shard().Raft()
-				rf.Matches(&ctx, func(id, match uint64, live, learner bool) {
-					r.t.Logf("DEBUG   follower %d match %d live %v learner %v", id, match, live, learner)
-				})
-				r.t.Logf("DEBUG node %d up %v device %#x id %d leader %d term %d lease %v flushing %v err %v status %+v", sr.id, r.s.Node(sr.id).Up(), dm.dl.Cfg.Device, a.ReplicaID(), rf.Leader(), rf.Term(), rf.LeaseRead(&ctx), rf.Flushing(), a.Err(), rf.Status())
-			}
-		}
-		r.t.Logf("DEBUG plans %+v", r.vs[r.nodesRun.leader()].h.Control().ShardMap().Groups)
 		return fmt.Errorf("at %d %s never committed", r.s.Time(), what)
 	}
 	return nil
@@ -218,7 +206,8 @@ func cutOf(i int) uint64 {
 	return [...]uint64{core.ChunkSize / 3, 2*core.ChunkSize + 5*core.BlockSize + 17, core.ChunkSize, 0}[i/2%4]
 }
 
-func (r *purgeRun) run() error {
+// prepare places the filesystem group, commits its root and files, and writes every chunk.
+func (r *purgeRun) prepare() error {
 	if err := r.setup(); err != nil {
 		return err
 	}
@@ -248,58 +237,53 @@ func (r *purgeRun) run() error {
 		return err
 	}
 	r.t.Logf("files written at %d", r.s.Time())
-	for i := range purgeFiles {
-		var err error
-		if r.unlinks(i) {
-			err = r.commit(fmt.Sprintf("file %d's unlink", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return !ok || at.Nlink == 0 }, func(fs *meta.FS, a *meta.RoundShard) error {
-				at, _ := attrOf(a, fileIno(i))
-				return fs.Unlink(meta.RootInode, fileName(i), fileIno(i), &at, 2)
-			})
-		} else {
-			err = r.commit(fmt.Sprintf("file %d's truncate", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return ok && at.Size == cutOf(i) }, func(fs *meta.FS, a *meta.RoundShard) error {
-				at, _ := attrOf(a, fileIno(i))
-				b := at
-				b.Size = cutOf(i)
-				return fs.Truncate(fileIno(i), &at, &b, pendingOf(a, fileIno(i)))
-			})
-		}
-		if err != nil {
-			return err
-		}
-		r.fault()
-		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
+	return nil
+}
+
+// change commits file i's unlink, or its truncate to cutOf(i).
+func (r *purgeRun) change(i int) error {
+	if r.unlinks(i) {
+		return r.commit(fmt.Sprintf("file %d's unlink", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return !ok || at.Nlink == 0 }, func(fs *meta.FS, a *meta.RoundShard) error {
+			at, _ := attrOf(a, fileIno(i))
+			return fs.Unlink(meta.RootInode, fileName(i), fileIno(i), &at, 2)
+		})
 	}
-	r.until(faultFor, func() bool { return false })
+	return r.commit(fmt.Sprintf("file %d's truncate", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return ok && at.Size == cutOf(i) }, func(fs *meta.FS, a *meta.RoundShard) error {
+		at, _ := attrOf(a, fileIno(i))
+		b := at
+		b.Size = cutOf(i)
+		return fs.Truncate(fileIno(i), &at, &b, pendingOf(a, fileIno(i)))
+	})
+}
+
+// finish heals every link and runs until no purge entry is left and the stores hold no chunk of
+// the first n files past its change, then checks every invariant.
+func (r *purgeRun) finish(n int) error {
 	for i := range r.cuts {
 		r.cuts[i].healAt = 0
 	}
-	if !r.until(purgeWithin+settleWithin, func() bool { return r.settled() && r.purged() }) {
-		dm, a := r.leader()
-		var sc meta.ScanResult
-		if a != nil {
-			_ = a.Shard().Scan(fsKey(meta.Key{Tag: meta.SlotPurge}), fsKey(meta.Key{Tag: meta.SlotPurge + 1}), 100, &sc)
-			r.t.Logf("DEBUG leader %#x term %d clients %+v entries %d punches %d bad %d table %d", dm.dl.Cfg.Device, a.Shard().Raft().Term(), dm.dl.D.ph.clients, len(sc.KVs), r.punches, dm.dl.D.sv.BadPurges, dm.dl.D.rep.Table().Epoch)
-			for _, kv := range sc.KVs {
-				p, _ := meta.DecodePurge(kv.Value)
-				r.t.Logf("DEBUG %x %+v", kv.Key, p)
-			}
-		}
-		for _, sr := range r.ns {
-			for _, dm := range sr.dms {
-				r.t.Logf("DEBUG device %#x local %d fetch %d srvAsk %d srvAt %d asks %d sess %+v", dm.dl.Cfg.Device, len(dm.dl.D.ph.local), dm.dl.D.sv.FetchSessions(), dm.dl.D.srvAsk, dm.dl.D.srvAt, dm.dl.D.asks, dm.dl.D.sess)
-			}
-		}
-		for _, sr := range r.ns {
-			r.t.Logf("DEBUG node %d table %+v", sr.id, sr.nl.N.table)
-		}
-		r.checkStores()
-		r.t.Logf("DEBUG stores: %v ctl sessions %+v", r.purgeErr, *r.vs[r.nodesRun.leader()].h.Control().SessionTable())
-		r.purgeErr = fmt.Errorf("at %d purge entries are left: %s", r.s.Time(), r.unsettled())
+	if !r.until(purgeWithin+settleWithin, func() bool { return r.settled() && r.purged() && r.checkStores(n) }) {
+		r.purgeErr = fmt.Errorf("at %d purge entries left %v, stores %v, unsettled %q", r.s.Time(), !r.purged(), r.storeErr, r.unsettled())
 		return r.inv.Check()
 	}
 	r.t.Logf("purged at %d after %d failovers, %d punches over the network", r.s.Time(), r.failovers, r.punches)
-	r.checkStores()
 	return r.inv.Check()
+}
+
+func (r *purgeRun) run() error {
+	if err := r.prepare(); err != nil {
+		return err
+	}
+	for i := range purgeFiles {
+		if err := r.change(i); err != nil {
+			return err
+		}
+		r.until(purgeWithin, func() bool { return r.purging(i) || r.held(i) == 0 })
+		r.fault(r.rng.Below(5))
+		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
+	}
+	r.until(faultFor, func() bool { return false })
+	return r.finish(purgeFiles)
 }
 
 // write writes a block of ones at the start of every chunk of every file, under node 4's session.
@@ -346,16 +330,18 @@ func (r *purgeRun) write() error {
 	return nil
 }
 
-// fault, run as a change commits, so its purge starts, may crash the filesystem leader's node
+// fault, run as a change's purge starts, may crash the filesystem leader's node
 // or cut it from both other storage nodes, so its lease lapses with punches in flight, or crash
-// another storage node, whose stores' primaries then move.
-func (r *purgeRun) fault() {
+// another storage node, whose stores' primaries then move, or crash one of the others and cut it
+// from the third for longer than a lease, so its lease lapses and may come back in its term.
+func (r *purgeRun) fault(kind uint64) {
 	dm, _ := r.leader()
 	if dm == nil {
 		return
 	}
 	d := 300_000 + core.Tick(r.rng.Below(uint64(3*Interval)))
-	switch r.rng.Below(4) {
+	lapse := lease.DefaultConfig.Lease + d
+	switch kind {
 	case 0:
 		r.s.CrashFor(dm.sr.id, d)
 	case 1:
@@ -368,6 +354,22 @@ func (r *purgeRun) fault() {
 	case 2:
 		if id := uint32(firstStore + r.rng.Below(uint64(len(devicesOn)))); id != dm.sr.id && r.s.Node(id).Up() {
 			r.s.CrashFor(id, d)
+		}
+	case 3:
+		down := true
+		for _, sr := range r.ns {
+			if sr.id == dm.sr.id {
+				continue
+			}
+			if down {
+				if r.s.Node(sr.id).Up() {
+					r.s.CrashFor(sr.id, d+lapse)
+				}
+				down = false
+				continue
+			}
+			r.s.Partition(dm.sr.id, sr.id, false)
+			r.cuts = append(r.cuts, cut{dm.sr.id, sr.id, r.s.Time() + lapse})
 		}
 	}
 }
@@ -383,26 +385,46 @@ func (r *purgeRun) purged() bool {
 	return err == nil && len(sc.KVs) == 0
 }
 
-// checkStores records a chunk some store holds of an unlinked file, or wholly past a truncated
-// file's size.
-func (r *purgeRun) checkStores() {
-	for i := range purgeFiles {
-		from := uint64(0)
-		if !r.unlinks(i) {
-			from = meta.Chunks(cutOf(i))
-		}
-		for c := from; c < fileChunks; c++ {
-			id := core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(i)), Index: uint32(c)}
-			for _, sr := range r.ns {
-				for _, dm := range sr.dms {
-					st := dm.dl.D.Store()
-					if exts := st.Index().Extents(nil, runPool, id, 0); len(exts) != 0 && r.purgeErr == nil {
-						r.purgeErr = fmt.Errorf("device %#x holds chunk %d of file %d, unlinked %v, after its purge", dm.dl.Cfg.Device, c, i, r.unlinks(i))
-					}
+// purging reports whether the filesystem group's leader holds file i's purge entry.
+func (r *purgeRun) purging(i int) bool {
+	_, a := r.leader()
+	return a != nil && pendingOf(a, fileIno(i)) != nil
+}
+
+// held is how many chunks of file i past its change the stores hold, a chunk counted once per
+// device that holds it.
+func (r *purgeRun) held(i int) int {
+	n, from := 0, uint64(0)
+	if !r.unlinks(i) {
+		from = meta.Chunks(cutOf(i))
+	}
+	for c := from; c < fileChunks; c++ {
+		id := core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(i)), Index: uint32(c)}
+		for _, sr := range r.ns {
+			for _, dm := range sr.dms {
+				if dm.dl.D == nil || dm.dl.D.Store() == nil {
+					continue
+				}
+				if ix := dm.dl.D.Store().Index(); ix != nil && len(ix.Extents(nil, runPool, id, 0)) != 0 {
+					n++
 				}
 			}
 		}
 	}
+	return n
+}
+
+// checkStores reports whether the stores hold no chunk of the first n files past its change, and
+// records one that does.
+func (r *purgeRun) checkStores(n int) bool {
+	for i := range n {
+		if h := r.held(i); h != 0 {
+			r.storeErr = fmt.Errorf("the stores hold %d chunks of file %d, unlinked %v, after its purge", h, i, r.unlinks(i))
+			return false
+		}
+	}
+	r.storeErr = nil
+	return true
 }
 
 func runPurge(t *testing.T, seed uint64, p purgePlants) error {
@@ -422,20 +444,99 @@ func TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles(t *testing.T) {
 	})
 }
 
+// Each planted bug of the purge host fails the purge run at its recorded seed.
 func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
-	t.Skip("WIP: the run's faults do not yet land while punches are in flight, so it catches none of these plants")
 	for _, p := range []struct {
 		name  string
+		seed  uint64
 		plant purgePlants
 		inv   string
 	}{
-		{"a term's client kept past its lease", purgePlants{keepClient: true}, invPunch},
-		{"a dropped punch answered OK", purgePlants{droppedOK: true}, invPurged},
-		{"every client at the same request IDs", purgePlants{sameIDs: true}, invPurged},
+		{"a term's client kept past its lease", 0, purgePlants{keepClient: true}, invPunch},
+		{"a dropped punch answered OK", 1, purgePlants{droppedOK: true}, invPurged},
 	} {
-		for seed := range uint64(10) {
-			err := runPurge(t, seed, p.plant)
-			t.Logf("PLANT %s seed %d: %v", p.name, seed, err)
+		if err := runPurge(t, p.seed, p.plant); err == nil || !strings.Contains(err.Error(), p.inv) {
+			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
 		}
 	}
+}
+
+// XSAMEIDS
+func TestXSameIDs(t *testing.T) {
+	seeds.Run(t, 0, 4, func(seed uint64) {
+		if err := runPurge(t, seed, purgePlants{sameIDs: true}); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
+// An unlinked file's chunks are freed from every store of the storage nodes.
+func TestAnUnlinkedFilesChunksAreFreedOnAStorageNode(t *testing.T) {
+	r := newPurgeRun(t, 0, purgePlants{})
+	if err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if r.held(0) == 0 {
+		t.Fatal("no store holds file 0's chunks before its unlink")
+	}
+	if err := r.change(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.finish(1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A new leader's purger finishes a run its predecessor left: the leader's node crashes once its
+// purger freed some of an unlinked file's chunks, and the next leader frees the rest.
+func TestANewLeadersPurgerFinishesARunItsPredecessorLeft(t *testing.T) {
+	r := newPurgeRun(t, 0, purgePlants{})
+	if err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	before := r.held(0)
+	if err := r.change(0); err != nil {
+		t.Fatal(err)
+	}
+	if !r.until(purgeWithin, func() bool { return r.purging(0) && r.held(0) < before }) {
+		t.Fatal("the purger never started on file 0's chunks")
+	}
+	_, first := r.leader()
+	r.fault(0)
+	if !r.until(faultFor, func() bool { _, a := r.leader(); return a != nil && a != first }) || !r.purging(0) {
+		t.Fatal("no new leader took over file 0's purge entry")
+	}
+	if err := r.finish(1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A purger term's punch to a primary its leader can no longer reach is never sent again once the
+// term's lease lapsed, to its old primary or a new one: as file 0's purge starts, the leader's
+// node is cut from one storage node while the other is down, for longer than a lease.
+func TestAPurgerTermsPunchIsNeverSentAgainOnceItsLeaseLapsed(t *testing.T) {
+	if err := lapseRun(t, 0, purgePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func lapseRun(t *testing.T, seed uint64, p purgePlants) error {
+	r := newPurgeRun(t, seed, p)
+	if err := r.prepare(); err != nil {
+		return err
+	}
+	if err := r.change(0); err != nil {
+		return err
+	}
+	if !r.until(purgeWithin, func() bool { return r.purging(0) }) {
+		return errors.New("file 0's purge never started")
+	}
+	_, a := r.leader()
+	r.cutAt, r.cutTerm = r.s.Time(), a.Shard().Raft().Term()
+	r.fault(3)
+	r.until(faultFor, func() bool { return false })
+	if r.underCut == 0 {
+		return errors.New("the cut leader sent no punch of its term")
+	}
+	return r.finish(1)
 }

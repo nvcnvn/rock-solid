@@ -17,7 +17,8 @@ map=scripts/model-rules.tsv
 protocol='^(internal/(chunkstore|fsclient|lease|meta|node|raftshard)|third_party/raft)/.*\.go$'
 exclude='_test\.go$|^internal/chunkstore/(admission|capacity|cleaner|detector|disks|index|pool)\.go$|^internal/meta/txn\.go$'
 tab=$'\t'
-shape="^[^$tab]+$tab(open$tab.+|none$tab.+|[a-z]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+)\$"
+pair="[a-z]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+"
+shape="^[^$tab]+$tab(open$tab.+|none$tab.+|$pair($tab$pair)*)\$"
 failed=0
 fail() {
 	echo "model gate: $*" >&2
@@ -25,6 +26,8 @@ fail() {
 }
 
 rows() { grep -v '^#' "$map"; }
+# pairs splits each row into its rule beside each of its plant and test pairs, one line apiece.
+pairs() { awk -F'\t' -v OFS='\t' '{ for (i = 2; i < NF; i += 2) print $1, $i, $(i + 1) }'; }
 
 if [ "${1:-}" = for ]; then
 	file=${2:?usage: scripts/model-gate.sh for FILE}
@@ -39,7 +42,7 @@ if [ "${1:-}" = for ]; then
 				printf '%s\t%s\t%s:%s\n\t%s\n' "$rule" "$(sed -n '1s/^\\\* expect: //p' "$cfg")" "$p" "$lines" "$(sed -n '2s/^\\\* //p' "$cfg")"
 			fi
 		done
-	done < <(rows)
+	done < <(rows | pairs)
 	if [ "$found" = 0 ]; then
 		echo "No plant is in $file, which does not mean no rule applies: $(rows | grep -c "${tab}open$tab") rules have no plant yet."
 		echo "Find the protocol's open rows in $map, and its checklist item in docs/checklist/."
@@ -75,7 +78,7 @@ while IFS=$'\t' read -r rule plant test; do
 		grep -r -q -w "$p" "internal/$pkg" --include='*.go' || fail "$rule: internal/$pkg holds no plant $p"
 		[ -z "$file" ] || grep -q -w "$p" "$file" || fail "$rule: $file does not name $p"
 	done
-done < <(rows | grep -E "$shape" || true)
+done < <(rows | { grep -E "$shape" || true; } | pairs)
 
 base=${MODEL_GATE_BASE:-}
 if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then

@@ -1,7 +1,7 @@
 # Each negative model configuration, one rule removed, and the Go plant and test that remove the same
 # rule from the code. scripts/model-gate.sh checks this table on every lint.
 # Columns, tab separated:
-#   model/neg-config	package.plant[,plant]	Test
+#   model/neg-config	package.plant[,plant]	Test[	package.plant[,plant]	Test...], a pair per package
 #   model/neg-config	open	"Checklist item" or "phase N"
 #   model/neg-config	none	Why no plant of the rule can break a run
 # A rule with no plant yet is open: its checklist item must be unticked, or its phase not yet listed.
@@ -103,7 +103,7 @@ purge/neg-no-incarnation-fence	open	Daemon restart by descriptor handoff
 purge/neg-orphan-in-grace	meta.orphanInGrace	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-overwrite-entry	meta.overwriteEntry	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-progress-before-punch	meta.progressBeforePunch	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
-purge/neg-purger-no-lease	meta.noLease	TestAPurgerSendsNoPunchOnceItsLeaseLapsed
+purge/neg-purger-no-lease	meta.noLease	TestAPurgerSendsNoPunchOnceItsLeaseLapsed	node.keepClient	TestPlantedPurgeHostBugsFailThePurgeRun
 purge/neg-purger-no-term	meta.noTerm	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-raise-after-write	fsclient.raiseAfterWrite	TestARaiseAfterItsChunkWriteFailsTheMountsRun
 purge/neg-release-on-commit	meta.releaseOnCommit	TestPlantedRegistryBugsFreeAnOpenOrphan

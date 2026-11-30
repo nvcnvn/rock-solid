@@ -95,6 +95,8 @@ sed -i.bak "s/$keep/lease	TestPlantedLeaseBugsBreakThePair/" scripts/model-rules
 expect 1 "a row with a bare package" "malformed row"
 sed -i.bak "s/$keep/lease.noStepCheck	/" scripts/model-rules.tsv
 expect 1 "a row with no test" "malformed row"
+sed -i.bak "s/$keep/$keep	lease.noSuchPlant	TestPlantedLeaseBugsBreakThePair/" scripts/model-rules.tsv
+expect 1 "a second pair whose plant the package does not hold" "holds no plant noSuchPlant"
 
 git remote remove origin
 out=0; CI=true scripts/model-gate.sh >/dev/null 2>&1 || out=$?
