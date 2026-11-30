@@ -1581,12 +1581,11 @@ func (s *Store) clearListed(d disklog.Entry) {
 
 // PeerState appends to dst what a member reports to peering of PG pg of the pool's pgs PGs: each
 // chunk of the PG it logged or lists, and the newest interval whose decision it persisted for the
-// PG, 0 for none. A primary's gated writes and punches that wait for peering's decision count as
-// logged, and as held whole up to the first whose records failed, and so does a member's write
-// waiting to be mapped behind versions its replay gated; its own recovery copy counts once it
-// maps. Until every write and punch of the PG's chunks has its records durable or failed, and
-// every missing list being persisted is resolved, it returns ErrUnresolved, since what it reports
-// would change after the member answered.
+// PG, 0 for none. A primary's gated writes and punches that wait for peering's decision, and a
+// member's write behind versions its replay gated, count as logged, and as held whole up to the
+// first whose records failed; its own recovery copy counts once it maps. Until every write and
+// punch of the PG's chunks has its records durable or failed, and every missing list being
+// persisted is resolved, it returns ErrUnresolved, since what it reports would change after.
 func (s *Store) PeerState(pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32, error) {
 	if err := s.unavailable(); err != nil {
 		return dst, 0, err
