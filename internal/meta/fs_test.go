@@ -508,7 +508,9 @@ func TestNothingLandsOnARemovedInode(t *testing.T) {
 		{"chmod", func(h *fsT, d, f uint64) error {
 			return h.f.SetDirAttr(d, RootInode, 30*second, Field{AttrMode, ModeDir | 0o700})
 		}},
-		{"setxattr", func(h *fsT, d, f uint64) error { return h.f.SetXattr(d, &rootDir, RootInode, b("user.x"), b("v"), 0, XattrIf{}) }},
+		{"setxattr", func(h *fsT, d, f uint64) error {
+			return h.f.SetXattr(d, &rootDir, RootInode, b("user.x"), b("v"), 0, XattrIf{})
+		}},
 	} {
 		name, build := c.name, c.build
 		h := newFS(t)
