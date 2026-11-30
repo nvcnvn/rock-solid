@@ -866,6 +866,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 
 // Sub-block spike M6 on replicas: two clients pipeline 8 writes each to two chunks while the authority moves the PG's primary, to members that stayed live throughout or, in half the seeds, to members marked up again that missed writes, marks replicas down and up, restarts the primary, formats a member again and drains a disk of four and ends the drain, moving members. Every acknowledged version is kept, members hold the same bytes under a version, every member that lists nothing maps the kept writes applied in version order, and no move removes a leaving member while another member lacks an acknowledged version.
 func TestPeeringKeepsAcknowledgedWritesAcrossPrimaries(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runPrimaries(t, seed, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -880,6 +881,7 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimaries(t *testing.T) {
 // That delay lets an edit move a primary while it stays up, so it can restart holding in part a
 // version the other members hold whole, as TestAMemberHoldingAVersionInPartDoesNotVetoIt scripts.
 func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, true, false); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -891,11 +893,13 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.
 // the writes it logged in the move's interval, which it drops once a table names it in no interval of the PG. The run
 // fails if its seeds, more than one, never reach that.
 func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites(t *testing.T) {
+	t.Parallel()
 	runLeftDown(t, false)
 }
 
 // The same run on the real control plane, as TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup.
 func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *testing.T) {
+	t.Parallel()
 	runLeftDown(t, true)
 }
 
@@ -922,6 +926,7 @@ func runLeftDown(t *testing.T, real bool) {
 // A disk that never drops the gated writes of a PG it left keeps them past the table naming it in no interval of the PG
 // (seed 4, the first of the run's to break it).
 func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
+	t.Parallel()
 	if _, err := runPrimaryRun(t, 4, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
 		t.Fatalf("leftNeverSettles at seed 4: %v", err)
 	}
@@ -929,6 +934,7 @@ func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 
 // Seed 67 formats node 1's disk again, crashes cut that format and the next short, and the disk comes back as disk 7 while the table still names gone disk 6 a down member no node serves: the run must not mark it up.
 func TestPeeringNeverMarksUpADiskNoNodeServes(t *testing.T) {
+	t.Parallel()
 	if err := runPrimaries(t, 67, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -938,6 +944,7 @@ func TestPeeringNeverMarksUpADiskNoNodeServes(t *testing.T) {
 // interval 4, whose list names the primary's own copy: a list persisted for a later interval than the one answering does
 // not uncount a member that logged the version.
 func TestAnOKAnsweredWhileThePrimaryPeersCountsItsOwnLoggedCopy(t *testing.T) {
+	t.Parallel()
 	if err := runPrimaries(t, 194, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -945,6 +952,7 @@ func TestAnOKAnsweredWhileThePrimaryPeersCountsItsOwnLoggedCopy(t *testing.T) {
 
 // Each planted bug breaks its invariant, checked alone, at a seed of the first 500: peering dropping any subset of a chunk's pending versions rather than a suffix (sub-block spike M7, 26 of 500), a partial-block write merged before the primary holds the versions peering kept (M8, 7 of 500), the epoch change model's neg-merge-on-dropped, a partial-block write merged on a version the primary mapped and peering dropped (7 of 500), and neg-edit-keeps-interval, a table that reorders a PG's disks and keeps its interval (5 of 500), a restarted primary peering in its old interval (16 of 500 at min_live 1; none at 2, where the write that reuses a version goes to a chunk with too few clean copies and waits for recovery), a disk formatted again keeping its old disk ID (212 of 500), the epoch change model's neg-compare-table-epochs (441 of 500) and neg-compare-member-lists (310 of 500), which breaks property 3 first: a member that compares member lists logs the old primary's write tagged with an interval its table left; and the model's neg-remove-before-recovered (120 of 500), here a leaving member removed once its PG's interval activates, and neg-accept-old-report (136 of 500), each removing a moved member while its replacement lacks acknowledged writes; and neg-report-before-activate (500 of 500), a primary that reports its interval activated once it decides, before it activates; a primary that recovers only its own copies (462 of 500), whose members, those a drain refilled among them, never reach the copy count; and neg-no-degraded-hold, a write ordered at once on a chunk with fewer than min_live clean copies (143 of 500); and neg-lister-orders, a write ordered by a primary that lists its chunk, which leaves the chunk unfound with every disk kept (6 of 500 at min_live 1; none at 2, where the count of clean copies holds the write too).
 func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name string
 		seed uint64

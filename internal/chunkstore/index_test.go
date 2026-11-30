@@ -296,6 +296,7 @@ func TestCheckFindsOverlap(t *testing.T) {
 // [property] Random writes, punches, freezes and cleaner moves keep every invariant, and a read of
 // each block at every snapshot epoch finds the version and location a model of whole-map copies holds.
 func TestIndexMatchesModel(t *testing.T) {
+	t.Parallel()
 	const blocks = 64
 	type blockState struct{ version, lba uint64 }
 	r := rand.New(rand.NewPCG(22, 0))

@@ -57,6 +57,7 @@ type placementStats struct {
 }
 
 func TestPlacementKeepsItsRules(t *testing.T) {
+	t.Parallel()
 	n := 40
 	if testing.Short() {
 		n = 8

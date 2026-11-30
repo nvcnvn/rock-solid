@@ -10,6 +10,7 @@ import (
 
 // X is acknowledged on both members of a rep2 PG on five disks. The leader takes the second member's disk at its log reserve and the PG Stuck with that member short, so a third disk joins the PG and the full member is parked beside it, with no recovered report. The first member's disk is declared lost, and replaced, before the third copies anything: the parked member still serves X.
 func TestAFullMemberParkedKeepsWhatItHolds(t *testing.T) {
+	t.Parallel()
 	if err := fullParkRun(t, nil, true); err != nil {
 		t.Fatal(err)
 	}

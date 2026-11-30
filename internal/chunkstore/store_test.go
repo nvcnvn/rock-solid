@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 var chunkC = core.ChunkID{Volume: 1, Inode: 7, Index: 3}
@@ -26,6 +27,7 @@ func reads(h *harness, mark int) int {
 // Byte ranges become whole blocks: what each write or punch logs, how many base reads it makes,
 // and what reads back.
 func TestByteRangesToWholeBlocks(t *testing.T) {
+	t.Parallel()
 	const v1, v2 = 1<<32 | 1, 1<<32 | 2
 	cases := []struct {
 		name   string
@@ -275,19 +277,16 @@ func subBlockRun(t *testing.T, seed uint64, steps int, plant plants) error {
 	})
 }
 
-// [property] The spike's M1 and M9 as a regression bar: seeds 0-499, 400 steps each, 0 seeds
-// wrong; merging against the committed version instead (M2) loses bytes on every one of the first
-// 20 seeds.
+// [property] The spike's M1 and M9 as a regression bar: seeds 0-499 under scripts/seeds.sh, 400
+// steps each, 0 seeds wrong; merging against the committed version instead (M2) loses bytes on
+// every one of the first 20 seeds.
 func TestSubBlockWrites(t *testing.T) {
-	seeds := 500
-	if testing.Short() {
-		seeds = 50
-	}
-	for seed := range seeds {
-		if err := subBlockRun(t, uint64(seed), 400, plants{}); err != nil {
+	t.Parallel()
+	seeds.Run(t, 0, 50, func(seed uint64) {
+		if err := subBlockRun(t, seed, 400, plants{}); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-	}
+	})
 	for seed := range 20 {
 		if err := subBlockRun(t, uint64(seed), 400, plants{mergeCommitted: true}); violationOf(err) != invReads {
 			t.Fatalf("seed %d: merging against the committed version: %v", seed, err)

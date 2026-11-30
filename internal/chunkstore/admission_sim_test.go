@@ -174,6 +174,7 @@ func (r admitRun) report(t *testing.T, with, without admitResult) {
 // stay above zero all but 1% of the time, no write fails while the cleaner has a victim, and the
 // slowest writer waits less than without.
 func TestWriteAdmissionKeepsSegmentsFreeAheadOfASlowCleaner(t *testing.T) {
+	t.Parallel()
 	for _, fill := range []float64{0.5, 0.65} {
 		r := admitRun{geo: disklog.Geometry{SegmentBlocks: 64, SegmentCount: 512}, fill: fill, extent: 4, writers: 8, jobTime: 20_000, overwrites: 1}
 		slow := r

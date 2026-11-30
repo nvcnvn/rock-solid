@@ -642,6 +642,7 @@ func metaCase(ops []metamorphic.Op, s metaSet) string {
 // every option set and the model; a failing seed prints its replay command and its ops reduced to
 // a regression case for testdata/regressions.
 func TestMetamorphic(t *testing.T) {
+	t.Parallel()
 	n := 20
 	if testing.Short() {
 		n = 3
@@ -671,6 +672,7 @@ func TestMetamorphic(t *testing.T) {
 // moves that change a map, releases, and reads at snapshot epochs that find a frozen version; and
 // each option set reaches the extreme it is there for.
 func TestMetamorphicOpsCoverTheIndex(t *testing.T) {
+	t.Parallel()
 	ops := genMetaOps(0, 3000)
 	hist := metamorphic.Run(ops, metamorphic.Options{}, newChunkModel())
 	seen := map[string]bool{}

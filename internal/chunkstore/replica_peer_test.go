@@ -19,6 +19,7 @@ func moveOff(t *Table) {
 // the table too, its next lease request reports it and peering waits at most a heartbeat; if it
 // does not, the grantors join peering only once their grants to it end, 3 to 4 s later.
 func TestAGrantorJoinsNoPeeringMovingThePrimaryOffAHolder(t *testing.T) {
+	t.Parallel()
 	for _, adopted := range []bool{true, false} {
 		c := newRCluster(t, rtable(4, 2))
 		next := c.next(moveOff)
@@ -126,6 +127,7 @@ func TestAPartialWriteWaitsForTheKeptVersion(t *testing.T) {
 // it to disk 3. Peering in 4 must stop interval 2 as well as 3, so it waits for disk 1, crashed too
 // and then in its restart wait, and keeps 2.1 once disk 1 answers.
 func TestPeeringStopsEveryIntervalSinceTheLastActivated(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 1))
 	ch := chunkIn(pg0, 4, 0)
 	c.publish(c.next(func(t *Table) {
@@ -162,6 +164,7 @@ func TestPeeringStopsEveryIntervalSinceTheLastActivated(t *testing.T) {
 // block 0 stays at 1.1. Leading interval 4, which keeps 3.1, it still lists the chunk: a partial write
 // to block 0 waits rather than merging on 1.1 and losing 2.1's byte, until recovery brings it 2.1.
 func TestAPartialWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
@@ -195,6 +198,7 @@ func TestAPartialWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 // still lists disk 3 up at node 3. Interval 2 moves PG 0's primary to disk 2; disk 4 does not
 // answer peering for disk 3, so peering waits for disk 3 rather than dropping 1.1.
 func TestADiskFormattedAgainAnswersNoPeeringForItsOldID(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
@@ -220,6 +224,7 @@ func TestADiskFormattedAgainAnswersNoPeeringForItsOldID(t *testing.T) {
 // not as its old log over zeroed segment headers, so the node formats it again under a new log ID
 // and it comes back as disk 5.
 func TestADiskCrashedMidFormatComesBackUnformatted(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.until(c.write(pg0, chunkIn(pg0, 4, 0), 0, []byte{1}))
 	c.logs[2], c.reformat[2] = 0xf0f0, true
@@ -249,6 +254,7 @@ func TestADiskCrashedMidFormatComesBackUnformatted(t *testing.T) {
 // ran under, so it waits for disk 1, crashed and then in its restart wait, and keeps 2.1 once disk 1
 // answers.
 func TestPeeringJudgesAPastIntervalByItsOwnMinLive(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 1))
 	ch := chunkIn(pg0, 4, 0)
 	c.publish(c.next(func(t *Table) {

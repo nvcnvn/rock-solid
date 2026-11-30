@@ -364,6 +364,7 @@ func TestAWriteAcknowledgedAtMinLiveSurvivesTheLossOfOneDisk(t *testing.T) {
 
 // The model's counterexample on real placement: every other member is cut off while W is on its way, so W is on the primary alone; the PG below min_live waits degraded_refill_after, and a refill brings it back to min_live with a member that lists W. Peering keeps W but its client is refused. The resend lands on both and recovery lets the refill serve it, so when the primary is cut off, W reads from the member left: on rep2 a second refill removes the primary on the recovered report, on rep3 the third member, down, holds that report back and the primary stays a member.
 func TestARefillKeepsTheOnlyCopyOfAnAcknowledgedWrite(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []struct {
 		name              string
 		replicas, minLive int
@@ -692,6 +693,7 @@ func TestAOneDiskPoolsVersionHearsOKAcrossItsInterval(t *testing.T) {
 
 // At min_live 1 too, a primary that lists the chunk is no copy: W, sent as the other two go, waits while the primary lists the chunk, and with no up member a source the next interval answers it unfound. With listerOrders, W is ordered on the primary alone, which counts none at activation, so its client is refused, and the resend answers unfound.
 func TestAPrimaryThatListsTheChunkIsNoCopyAtMinLiveOne(t *testing.T) {
+	t.Parallel()
 	for _, plant := range []bool{false, true} {
 		r := newSoleRun(t, 3, 1, 3)
 		plantAll(r.c, func(p *replicaPlants) { p.listerOrders = plant })

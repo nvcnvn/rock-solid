@@ -54,6 +54,7 @@ func TestARestartedPrimaryTakesANewIntervalBeforeItServes(t *testing.T) {
 // requests from a base its seed draws. Disk 3 lacks a chunk disk 2 holds and is primary in each of
 // three intervals, restarting before each of the last two, and crashes after each recovery read.
 func TestAnEarlierStartsRecoveryReplyAnswersNoReadOfTheNext(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 1)
 	_, e := tbl.entry(pg0)
 	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3, Mark: MarkDown}}

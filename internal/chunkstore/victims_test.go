@@ -198,6 +198,7 @@ func (m *cleanModel) pass() {
 // writes take more passes. This model's net-gain guard keeps the uncapped cleaner out of the
 // spike's livelock, which needed its own record and header layout.
 func TestAgeCapKeepsTheCleanerGainingSegments(t *testing.T) {
+	t.Parallel()
 	var passes [2]int
 	for i, capAge := range []bool{true, false} {
 		m := newCleanModel(3, 4096, 64, 0.9, 0.2, capAge)

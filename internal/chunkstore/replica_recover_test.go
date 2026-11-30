@@ -139,6 +139,7 @@ func TestAReturningMemberGetsOnlyTheChunksItMissed(t *testing.T) {
 // recovered block rather than bringing 1.2 back (chunk epochs spike R3b). Without recovery the
 // replay gates 1.2 and drops it at interval 2's decision marker, so it does not come back either.
 func TestRecoverySupersedesADroppedVersionOnEveryMemberThatLoggedIt(t *testing.T) {
+	t.Parallel()
 	for _, recover := range []bool{true, false} {
 		c := newRCluster(t, rtable(4, 2))
 		c.reps[0].plant.noRecovery = !recover
@@ -187,6 +188,7 @@ func TestRecoverySupersedesADroppedVersionOnEveryMemberThatLoggedIt(t *testing.T
 // lacks it, and disk 2's own read fails, so it recovers disk 3 from disk 1, the write ordered between
 // that read and the recovery write.
 func TestRecoveryLeavesOutTheBlocksTheIntervalsWritesCover(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		atRead     bool
@@ -284,6 +286,7 @@ func TestRecoveryLeavesOutTheBlocksTheIntervalsWritesCover(t *testing.T) {
 // chunk from disk 3 and serves X's block 1, where with the image, as imageOverDroppedRecovery
 // takes it, it serves zeros.
 func TestARecoveryDroppedWithItsVersionLeavesTheCopyLacking(t *testing.T) {
+	t.Parallel()
 	want := append(bytes.Repeat([]byte{0x33}, core.BlockSize), bytes.Repeat([]byte{0x11}, core.BlockSize)...)
 	for _, plant := range []bool{false, true} {
 		rp, got := readAfterDroppedRecovery(t, plant)
@@ -415,6 +418,7 @@ func TestOnlyRecoveryRemovesAMissingListEntry(t *testing.T) {
 // primary-change run's seed 34 found it). With readOldDisk, the epoch change model's
 // neg-recovery-read-old-disk, disk 1 recovers the chunk from that empty image.
 func TestADiskFormattedAgainAnswersNoRecoveryReadForItsOldID(t *testing.T) {
+	t.Parallel()
 	if err := formattedSourceRun(t, false, "scripted-format-source"); err != nil {
 		t.Fatal(err)
 	}
@@ -578,6 +582,7 @@ func TestARecoveryAckCarriesAFreshFill(t *testing.T) {
 // A primary whose copy found a target without room copies none of the PG's chunks again until room
 // may have come free, and then at once: here when the target reports a lower fill.
 func TestACopyStoppedForRoomStartsOnceTheTargetsFillFalls(t *testing.T) {
+	t.Parallel()
 	c := admitCluster(t, 90)
 	ch := chunkIn(pg0, 4, 0)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetDisk(3, 100*core.BlocksPerChunk, 0) })
@@ -788,6 +793,7 @@ func TestARebuildEndsTheRecoveriesUnderWay(t *testing.T) {
 // primary asks for the next interval, whose recovery brings disk 3 the chunk, rather than leaving
 // it listed with its cover spent.
 func TestARecoveryWriteThatFailsEndsItsInterval(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	a := chunkIn(pg0, 4, 0)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
@@ -816,6 +822,7 @@ func TestARecoveryWriteThatFailsEndsItsInterval(t *testing.T) {
 // A partial-block write to a chunk the last peering found unfound is answered as unfound at once,
 // not held for a recovery no member can source, nor refused as if the interval had ended.
 func TestAPartialWriteToAnUnfoundChunkIsAnsweredUnfound(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch, lost := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
 	c.until(c.write(pg0, ch, 0, []byte{1}))

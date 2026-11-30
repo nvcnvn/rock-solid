@@ -140,6 +140,7 @@ func TestReleaseAbsentVersion(t *testing.T) {
 // writes that follow have merged every run into one, where point removals step over the old
 // extents; a 1-block write then splits the new extent.
 func TestRewriteOver1024Extents(t *testing.T) {
+	t.Parallel()
 	cfg := lsm.Config{MaxPiece: replayMaxPiece, RunLimit: 1, Check: true}
 	x, p := newIndexWith(t, cfg, false), newIndexWith(t, cfg, true)
 	sx, sp := &runStore{blobs: map[disklog.BlobRef][]byte{}}, &runStore{blobs: map[disklog.BlobRef][]byte{}}
@@ -207,6 +208,7 @@ func TestRewriteOver1024Extents(t *testing.T) {
 // as an index built with point removals does, through Lookup and through a Reader, and the
 // invariants hold.
 func TestRangeRemovalsMatchPointRemovals(t *testing.T) {
+	t.Parallel()
 	const chunks = 4
 	seeds.Run(t, 0, 6, func(seed uint64) {
 		r := rand.New(rand.NewPCG(seed, 30))

@@ -123,6 +123,7 @@ func bounceAfterDrop(t *testing.T, r *rollbackRun) {
 }
 
 func TestARestartedPrimaryRollsBackItsPendingWrite(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= 3; seed++ {
 		r := newRollbackRun(t, seed)
 		restartPending(t, r)
@@ -131,6 +132,7 @@ func TestARestartedPrimaryRollsBackItsPendingWrite(t *testing.T) {
 }
 
 func TestAPrimaryRestartedAfterItsDropServesFromItsFlag(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= 3; seed++ {
 		r := newRollbackRun(t, seed)
 		restartAfterDrop(t, r)
@@ -152,6 +154,7 @@ func TestABouncedPrimaryWithItsWritePendingRollsItBack(t *testing.T) {
 }
 
 func TestABouncedPrimaryKeepsTheImageOfItsDroppedWrite(t *testing.T) {
+	t.Parallel()
 	r := newRollbackRun(t, 1)
 	bounceAfterDrop(t, r)
 	r.loseMemberAndRead(t)
@@ -159,6 +162,7 @@ func TestABouncedPrimaryKeepsTheImageOfItsDroppedWrite(t *testing.T) {
 
 // Each replay rollback plant loses X on the shape that needs its rule.
 func TestReplayRollbackPlantsLoseX(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		set   func(*replicaPlants, *plants)
@@ -224,6 +228,7 @@ func TestThePrimarysEntryForItsDroppedWriteCarriesTheImageFlag(t *testing.T) {
 // After a restart, the versions replay holds gated keep the replay point before their records and their segments from the
 // cleaner, until a decision settles them, a whole one and one a crash tore alike; mapped, they count live where they lie.
 func TestReplayGatedVersionsKeepTheirSegmentsAndTheReplayPoint(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, cleanConfig())
 	h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
 	whole, torn := chunk(2), chunk(3)
@@ -302,6 +307,7 @@ func restartMember(t *testing.T, seed uint64, plant func(*replicaPlants)) (mappe
 // A member restarts while its PG stays in its interval, so no decision of it comes on its own: the versions replay
 // gated there settle once the member asks for a new interval (seed 410 of TestReplicatedWritesSurviveFaults).
 func TestARestartedMemberSettlesItsReplayedWrites(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= 3; seed++ {
 		if mapped, gated := restartMember(t, seed, func(*replicaPlants) {}); !mapped || len(gated) != 0 {
 			t.Fatalf("seed %d: the restarted member maps X %v, keeps %v gated", seed, mapped, gated)

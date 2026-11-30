@@ -209,8 +209,10 @@ func crashSlotWorkload(h *harness) {
 // recovery holds every acknowledged chunk, and the log's slots in use are the ones the index
 // refers to.
 func TestCrashAtEveryActionWithSlots(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{1, 2, 4} {
 		t.Run(fmt.Sprint("depth ", depth), func(t *testing.T) {
+			t.Parallel()
 			cfg := crashConfig()
 			cfg.Log.MaxReplayBytes = 4 * core.BlockSize
 			cfg.Log.CommitDepth = depth
@@ -225,6 +227,7 @@ func TestCrashAtEveryActionWithSlots(t *testing.T) {
 // rounds, so the paced TRIMs of slot segments freed whole go out. A small write first opens the
 // hot lane's segment, which the deletes' records go to, while the slot writes' go to the slot lane.
 func TestWholeChunksDeletedAtRandomCostNoCleaning(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig()
 	cfg.Log.MaxReplayBytes = 1 << 20
 	geo := disklog.Geometry{SegmentBlocks: 4096, SegmentCount: 24}
@@ -333,6 +336,7 @@ func slotReuseWorkload(h *harness) {
 // checkpoint, at commit_depth 2 and 4, where the log's hold on the freed slot is what keeps the
 // freed slot's write recoverable.
 func TestCrashAtEveryActionReusingASlot(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{2, 4} {
 		t.Run(fmt.Sprint("depth ", depth), func(t *testing.T) {
 			cfg := testConfig()

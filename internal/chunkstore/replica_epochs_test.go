@@ -10,6 +10,7 @@ import (
 
 // Writes a cut-off member missed are sent again once it is reachable, in the order they were ordered; the resendNewestFirst plant breaks the send-order invariant.
 func TestWritesAreSentAgainInOrderAfterAReconnect(t *testing.T) {
+	t.Parallel()
 	for _, plant := range []bool{false, true} {
 		c := newRCluster(t, rtable(4, 2))
 		c.reps[0].plant.resendNewestFirst = plant
@@ -41,6 +42,7 @@ func TestWritesAreSentAgainInOrderAfterAReconnect(t *testing.T) {
 
 // PG 7 is led by disk 2. Its writes are held while it re-peers, here until disk 1 is reachable; they are ordered again in the new interval if disk 2 led every interval since, and refused otherwise.
 func TestHeldWritesAreOrderedAgainOnlyIfNoOtherPrimaryLed(t *testing.T) {
+	t.Parallel()
 	pg7 := core.PGID{Pool: testPool, Index: 7}
 	for _, kept := range []bool{true, false} {
 		c := newRCluster(t, rtable(8, 2))
@@ -75,6 +77,7 @@ func TestHeldWritesAreOrderedAgainOnlyIfNoOtherPrimaryLed(t *testing.T) {
 
 // A chunk at 7.(2³² − 3) takes 5 writes: 1 and 2 get 7.(2³² − 2) and 7.(2³² − 1); 3 waits until the PG's pending writes commit and interval 8 is peered, then 3 to 5 get 8.1 to 8.3. Other PGs see no refusal.
 func TestASpentCounterAsksForTheNextInterval(t *testing.T) {
+	t.Parallel()
 	tbl := rtable(4, 2)
 	setInterval(&tbl, pg0, 7)
 	c := newRCluster(t, tbl)

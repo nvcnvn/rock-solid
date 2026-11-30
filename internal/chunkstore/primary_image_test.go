@@ -45,6 +45,7 @@ func imageAfterLoss(t *testing.T, plant func(*replicaPlants)) (Response, []byte)
 }
 
 func TestAPrimaryListingOnlyItsDroppedWriteServesPastADiskLoss(t *testing.T) {
+	t.Parallel()
 	if rp, data := imageAfterLoss(t, nil); rp.Status != StatusOK || len(data) == 0 || data[0] != 0x11 {
 		t.Fatalf("X read %+v %x", rp, data)
 	}
@@ -52,6 +53,7 @@ func TestAPrimaryListingOnlyItsDroppedWriteServesPastADiskLoss(t *testing.T) {
 
 // With forgetImage the next decision takes the primary's listing for a copy it lacks, and X, whole on the primary, is unfound.
 func TestForgetImageLeavesTheChunkUnfound(t *testing.T) {
+	t.Parallel()
 	if rp, _ := imageAfterLoss(t, func(p *replicaPlants) { p.forgetImage = true }); rp.Status != StatusUnfound {
 		t.Fatalf("X read %+v", rp)
 	}

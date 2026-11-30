@@ -58,6 +58,7 @@ func setInterval(t *Table, pg core.PGID, k uint32) {
 }
 
 func TestThePrimaryFansOutWhileItLogs(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	mark := len(c.passes[0])
 	c.write(pg0, chunkIn(pg0, 4, 0), 0, []byte{1})
@@ -85,6 +86,7 @@ func TestThePrimaryFansOutWhileItLogs(t *testing.T) {
 }
 
 func TestAWriteWaitsForEveryLiveMember(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.write(pg0, ch, 0, []byte{1})
@@ -104,6 +106,7 @@ func TestAWriteWaitsForEveryLiveMember(t *testing.T) {
 }
 
 func TestMinLiveAndMaintenance(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		replicas int
@@ -330,6 +333,7 @@ func TestAMemberKeepsOneCopyOfAResentWriteWaitingForASessionTable(t *testing.T) 
 }
 
 func TestAFencedSessionsWriteIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.setSessions(SessionTable{Version: 1, Next: 3, Live: []uint64{2}}, 0, 1, 2)
@@ -341,6 +345,7 @@ func TestAFencedSessionsWriteIsRefused(t *testing.T) {
 }
 
 func TestAFencedSessionsWriteIsRefusedBeforeItsStoreReadsABase(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.write(pg0, ch, 0, make([]byte, core.BlockSize))
@@ -358,6 +363,7 @@ func TestAFencedSessionsWriteIsRefusedBeforeItsStoreReadsABase(t *testing.T) {
 // blocks, so its store reads no base and judges the session before any disk I/O. Only a store whose
 // admission holds the write, with its log nearly full and the cleaner running, judges it later.
 func TestAMemberRefusesAFencedSessionsReplicatedWrite(t *testing.T) {
+	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.setSessions(SessionTable{Version: 1, Next: 2}, 1)

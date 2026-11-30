@@ -52,6 +52,7 @@ func sameTable(a, b *Table) bool {
 // and the down marks before them, each commit over several tables within the budget and end at the
 // table one unbounded Next gives.
 func TestAStepOverItsBudgetSpreadsOverTables(t *testing.T) {
+	t.Parallel()
 	ec := Pool{Data: 16, Parity: 2, MinLive: 17, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4096}
 	for _, c := range []struct {
 		name  string

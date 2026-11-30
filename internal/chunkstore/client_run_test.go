@@ -274,6 +274,7 @@ func (w *clientWriter) Next(ctx *core.Context, acts []core.Action) []core.Action
 // fence, no acknowledged write is lost, no fenced session's write is applied, and every chunk's
 // history is linearizable.
 func TestChunkClientsWriteAcrossPrimaryChangesAndAFence(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runReadRun(t, seed, true, true, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -288,6 +289,7 @@ func TestChunkClientsWriteAcrossPrimaryChangesAndAFence(t *testing.T) {
 // sent again (each 27 of 30), tell the caller what no final answer said, and a write sent again
 // after its final answer completes twice (30 of 30).
 func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name  string
 		seed  uint64

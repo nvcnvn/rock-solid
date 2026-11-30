@@ -441,6 +441,7 @@ func (w *storeCrashWindows) add(s *Store) {
 // disk over many times, so the cleaner frees the segments of their dead blobs. The crashes land in
 // every window of the checkpoint.
 func TestRaftShardsOnTheStoreCheckpointCompactAndRecover(t *testing.T) {
+	t.Parallel()
 	size := raftGeometry.DiskBlocks() * core.BlockSize
 	var windows storeCrashWindows
 	restored, compacted := 0, 0
@@ -467,6 +468,7 @@ func TestRaftShardsOnTheStoreCheckpointCompactAndRecover(t *testing.T) {
 // replay floor, those that died before the manifest included, so the log must recount its usage
 // before the host reports them dead again, or the dead report underflows a segment's live count.
 func TestARestartReportsBlobsDeadAfterTheLogRecounts(t *testing.T) {
+	t.Parallel()
 	raftCrashRun(t, 8, 2000)
 }
 
@@ -640,6 +642,7 @@ func TestAStuckFollowerShardNeverStallsChunkWrites(t *testing.T) {
 // writes drive due checkpoints, has a round durable in the handler that begins one; the full
 // rewrite waits for the shard to take it, and every restart finds every entry it acknowledged.
 func TestAStuckFollowerTakingRoundsKeepsThemAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
 	k := r.shards[0]
 	for range 20 {
@@ -760,6 +763,7 @@ func raftBoundRun(t *testing.T, seed uint64) {
 // round, under bursts of proposals, durable rounds reaching their shards late, crashes and a
 // stuck follower among them, and never stall the chunk writes beside them.
 func TestRaftShardsRetainAtMostTheirShare(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 4, func(seed uint64) { raftBoundRun(t, seed) })
 }
 

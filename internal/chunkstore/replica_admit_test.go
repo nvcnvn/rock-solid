@@ -421,6 +421,7 @@ func runLimit(t *testing.T, seed uint64, plant string) error {
 
 // A disk passes write_limit only through granted flushes, overwrites, punches and recovery: the primaries of four PGs fill three disks to their limits at once while disk nodes reboot or slow on a path.
 func TestWritesPassTheWriteLimitOnlyWhereAdmitted(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runLimit(t, seed, ""); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -430,6 +431,7 @@ func TestWritesPassTheWriteLimitOnlyWhereAdmitted(t *testing.T) {
 
 // The planted primary that orders plain writes past a member's write_limit breaks each invariant, checked alone, at seed 0: the versions it orders past the limit (100 of the first 100 seeds), and the room each disk had below it, which correct runs pass by at most 85 blocks of 300 over the first 100 seeds and the plant by more (100 of 100).
 func TestPlantedLimitBugBreaksTheLimitRun(t *testing.T) {
+	t.Parallel()
 	for _, inv := range []string{invWriteLimit, invLimitRoom} {
 		if err := runLimit(t, 0, inv); err == nil || !strings.Contains(err.Error(), inv) {
 			t.Errorf("%s at seed 0: %v", inv, err)

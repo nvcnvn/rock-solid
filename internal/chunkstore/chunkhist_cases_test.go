@@ -116,6 +116,7 @@ func TestTheChunkModel(t *testing.T) {
 // than a suffix (M7, 26 of 500), which leaves a member with other bytes that a read sees once that
 // member leads.
 func TestPlantedBugsBreakChunkHistories(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name string
 		seed uint64
@@ -147,6 +148,7 @@ func TestPlantedBugsBreakChunkHistories(t *testing.T) {
 // (noResendTable, the epoch change model's NoResendTable) X is ordered again as 1.3: X, Y, X, and the
 // one write answered 1.3 leaves no write to take the 1.1 the first read returned.
 func TestAResentWriteIsAppliedOnce(t *testing.T) {
+	t.Parallel()
 	if err := resentOnce(t, false); err != nil {
 		t.Fatal(err)
 	}

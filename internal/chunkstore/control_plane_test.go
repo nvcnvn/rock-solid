@@ -364,6 +364,7 @@ func cloneRun(t *testing.T, seed uint64, plant bool) (bool, error) {
 // clients write, the original up or down: the control plane refuses the copy each time the node's
 // heartbeat names it, and no disk ID names two log IDs, nor is a log ID up under two disk IDs.
 func TestAClonedDiskIsRefused(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		refused, err := cloneRun(t, seed, false)
 		if err == nil && !refused {

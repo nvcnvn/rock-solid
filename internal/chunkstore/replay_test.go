@@ -298,6 +298,7 @@ func differ(a, b *Index, originA func(core.LBA) core.LBA, chunks, blocks int, ep
 // every snapshot epoch, as a rebuild does; so does the index that never restarted once its pending
 // writes commit.
 func TestReplayPastPendingWrites(t *testing.T) {
+	t.Parallel()
 	const chunks, blocks, rounds = 4, 16, 300
 	n := 200
 	if testing.Short() {

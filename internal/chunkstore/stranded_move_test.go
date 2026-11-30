@@ -147,6 +147,7 @@ func keepPastMember(p *replicaPlants) { p.keepPastMember = true }
 
 // X was acknowledged, no disk was lost: after the primary restarts or moves, on every seed the members hold the chunk clean, and X reads. The removed disk's copy is not needed.
 func TestAnAcknowledgedWriteReadsAfterAMove(t *testing.T) {
+	t.Parallel()
 	shapes := []func(seed uint64, yOff uint32) *strandedChunk{
 		func(seed uint64, yOff uint32) *strandedChunk { return strandedMove(t, seed, yOff, noPlant) },
 		func(seed uint64, yOff uint32) *strandedChunk {
@@ -180,6 +181,7 @@ func TestAnAcknowledgedWriteReadsAfterAMove(t *testing.T) {
 
 // With keepPastMember the removed disk's veto leaves both members listing the chunk: the decision calls it unfound, as the disk cannot be a recovery source, and reads answer that for as long as the run lasts.
 func TestKeepPastMemberLeavesAMoveUnfound(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= strandSeeds; seed++ {
 		for _, yOff := range []uint32{core.BlockSize, 0} {
 			s := movedPrimary(t, seededSoleRun(t, seed, 2, 3), yOff, keepPastMember)
@@ -255,6 +257,7 @@ func TestAPrimaryThatDidNotRestartRecoversTheMove(t *testing.T) {
 
 // An operator's edit naming the removed disk heals an unfound chunk: the disk is a clean source of X, and Y is gone.
 func TestAnEditNamingTheRemovedDiskHealsAnUnfoundChunk(t *testing.T) {
+	t.Parallel()
 	for _, yOff := range []uint32{core.BlockSize, 0} {
 		s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), yOff, keepPastMember)
 		s.a.edits = append(s.a.edits, Edit{PG: pg0, Disks: []uint32{s.primary, s.leaving}})
@@ -357,6 +360,7 @@ func yPastTheLister(t *testing.T, r *soleRun, plant func(*replicaPlants)) (ch co
 
 // The disk that lacks Y lists the chunk, so it is no source and has no veto: after a restart or a rotation the other two hold Y clean, X reads, and recovery brings the third once it runs.
 func TestALeadChangeDuringRecoveryKeepsASource(t *testing.T) {
+	t.Parallel()
 	for i, shape := range []func(*testing.T, *soleRun, func(*replicaPlants)) (core.ChunkID, uint64, uint32, uint32, uint32){recoveringLister, rotatedLister} {
 		r := seededSoleRun(t, 1, 3, 3)
 		c := r.c
@@ -443,6 +447,7 @@ func holdsInPart(s *Store, ch core.ChunkID, v uint64) bool {
 
 // A member that holds the kept version whole and a later one in part is listed, and recovery rewrites it: on every seed it maps X.
 func TestAMemberHoldingAVersionInPartIsListed(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= strandSeeds; seed++ {
 		r, ch, _, m := tornMember(t, seed, noPlant)
 		for b := range uint16(128) {
@@ -455,6 +460,7 @@ func TestAMemberHoldingAVersionInPartIsListed(t *testing.T) {
 
 // With unlistTorn the member is left off the list, and on every seed it maps the part of Y it holds, which peering dropped.
 func TestUnlistTornMapsADroppedVersion(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= strandSeeds; seed++ {
 		r, ch, _, m := tornMember(t, seed, func(p *replicaPlants) { p.unlistTorn = true })
 		if x := r.c.listed(m, ch); x.ListedIn != 0 {

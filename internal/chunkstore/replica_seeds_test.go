@@ -134,6 +134,7 @@ func sameBytes(c *rcluster, ch core.ChunkID, want []byte) error {
 
 // Sub-block spike M1 and M9: two clients pipelining 8 writes each, of up to 300 bytes or 3 blocks.
 func TestSubBlockWritesMatchTheByteOracle(t *testing.T) {
+	t.Parallel()
 	for _, r := range []replicatedSubBlocks{
 		{clients: 2, pipeline: 8, writes: 24, maxLen: 300, span: 3 * core.BlockSize},
 		{clients: 2, pipeline: 8, writes: 24, maxLen: 3 * core.BlockSize, span: 3 * core.BlockSize},
@@ -148,6 +149,7 @@ func TestSubBlockWritesMatchTheByteOracle(t *testing.T) {
 
 // Sub-block spike M2 and M3: merging on the committed version loses bytes with one client pipelining 4 writes, or two clients with one write each.
 func TestMergingOnTheCommittedVersionLosesBytes(t *testing.T) {
+	t.Parallel()
 	for _, r := range []replicatedSubBlocks{
 		{clients: 1, pipeline: 4, writes: 8, maxLen: 300, span: core.BlockSize, mergeCommitted: true},
 		{clients: 2, pipeline: 1, writes: 8, maxLen: 300, span: core.BlockSize, mergeCommitted: true},

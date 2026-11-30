@@ -99,6 +99,7 @@ func heldRecord(st *Store) (uint64, uint32) {
 // its record, so its segment from the cleaner, and pins its slot. Once the interval without the member activates and a
 // table names it in none, it drops Z, which holds neither any more.
 func TestALeftMemberDropsItsGatedWritesOnceNoIntervalNamesIt(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= 3; seed++ {
 		l := newLeftRun(t, seed, noPlant)
 		st, at, seg := l.gated()
@@ -129,6 +130,7 @@ func TestALeftMemberDropsItsGatedWritesOnceNoIntervalNamesIt(t *testing.T) {
 }
 
 func TestALeftMemberThatNeverSettlesKeepsItsGatedWrites(t *testing.T) {
+	t.Parallel()
 	l := newLeftRun(t, 1, func(p *replicaPlants) { p.leftNeverSettles = true })
 	l.tick(10_000_000)
 	if st, at, _ := l.gated(); !slices.Contains(st.Unsettled(nil), l.ch) || st.replayPoint() >= at {
@@ -141,6 +143,7 @@ func TestALeftMemberThatNeverSettlesKeepsItsGatedWrites(t *testing.T) {
 // left PG's gated writes, Z holds neither: once later writes roll its segment closed and a checkpoint names a replay
 // point past it, the cleaner frees the segment.
 func TestADroppedGatedWriteLeavesItsSegmentToTheCleaner(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, cleanConfig())
 	h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
 	z := chunk(2)
@@ -194,6 +197,7 @@ func TestALeftMemberDropsItsGatedWritesAgainAfterARebuild(t *testing.T) {
 // A table that names the left member in no interval of the PG, arriving while a write of Z's chunk has records in
 // flight there, leaves Z gated: the replica drops it once those records are durable.
 func TestALeftMemberDropsItsGatedWritesOnceTheirChunkIsResolved(t *testing.T) {
+	t.Parallel()
 	l := newLeftRun(t, 1, noPlant)
 	l.isolated[l.leaving] = true
 	l.tick(10_000_000)
@@ -263,6 +267,7 @@ func settleLeftEarlyTrace(t *testing.T, seed uint64, set func(p *replicaPlants))
 // A left member that drops its gated writes once the current interval leaves it out loses an acknowledged write on
 // settleLeftEarlyTrace, which the correct rule keeps.
 func TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 20, func(seed uint64) {
 		if err := settleLeftEarlyTrace(t, seed, noPlant); err != nil {
 			t.Fatalf("seed %d unplanted: %v", seed, err)
@@ -278,6 +283,7 @@ func TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite(t *testing.T) {
 // PG, and the writes it takes there roll Z's segment, the slot lane's open one, closed; checkpoints, due every 16 MiB
 // here, pass it, and the cleaner frees it.
 func TestALeftMembersDroppedWriteSegmentIsCleanedOnceItTakesWrites(t *testing.T) {
+	t.Parallel()
 	l := newLeftRunWith(t, 1, noPlant, func(c *Config) { c.Log.MaxReplayBytes = 16 << 20 })
 	_, at, seg := l.gated()
 	l.tick(10_000_000)

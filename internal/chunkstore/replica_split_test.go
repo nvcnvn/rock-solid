@@ -58,6 +58,7 @@ var (
 // disk 1, new PG 1's primary at that interval, must refuse it with the split's epoch, not order it
 // on new PG 1's members and acknowledge a write PG 2's primary cannot read.
 func TestAClientOneTableBehindIsRefusedAtAHalf(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	ch := chunkIn(pg2, 8, 0)
 	old := c.pgFields(pg1)
@@ -73,6 +74,7 @@ func TestAClientOneTableBehindIsRefusedAtAHalf(t *testing.T) {
 // A client one table behind reads a chunk of new PG 2 naming old PG 1 at interval 2: disk 1 must
 // refuse it rather than serve new PG 1's copy, which it does not hold.
 func TestAReadOneTableBehindIsRefusedAtAHalf(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	ch := chunkIn(pg2, 8, 0)
 	before := cloneTable(c.table)
@@ -93,6 +95,7 @@ func TestAReadOneTableBehindIsRefusedAtAHalf(t *testing.T) {
 // resend names old PG 1 at interval 2: disks 2 and 3, members of new PG 1 at that interval, must
 // refuse it, or disk 1 acknowledges a write PG 2's primary cannot read.
 func TestAStalePrimarysResendIsRefusedAtAHalf(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	ch := chunkIn(pg2, 8, 0)
 	p := c.primary(pg1)
@@ -159,6 +162,7 @@ func TestAWriteHeldAcrossASplitIsRefusedUnderTheSplitTable(t *testing.T) {
 // A primary on the table before the split asks disk 2 to peer old PG 1 at interval 2: disk 2, a
 // member of new PG 1 at that interval, must not answer with new PG 1's chunks.
 func TestAPeeringAskFromBeforeTheSplitIsNotAnswered(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	old := c.pgFields(pg1)
 	c.publish(s, true)
@@ -239,6 +243,7 @@ func TestAMemberBehindASplitWaitsForItWithAWrite(t *testing.T) {
 // naming new PG 1 at interval 2 for a chunk its own table puts in old PG 0: it must wait for the
 // split table rather than serve it under old PG 1's lead, then answer it under that table.
 func TestAPrimaryBehindASplitWaitsForItWithARead(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	ch, d := chunkIn(pg1, 8, 0), c.node(1)
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0xAA}, core.BlockSize)))
@@ -310,6 +315,7 @@ func TestAMemberBehindASplitWaitsForItWithAPeeringAsk(t *testing.T) {
 // tagged with the split table: it must wait for that table rather than ignore the ask or refuse the
 // list for a PG its table lacks, then answer each under it.
 func TestAMemberBehindASplitWaitsForItWithAPGPastItsCount(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []Kind{KindPeer, KindPersist} {
 		c, s := collidingHalves(t)
 		d, pg5 := c.node(2), core.PGID{Pool: testPool, Index: 5}
@@ -352,6 +358,7 @@ func TestAMemberBehindASplitWaitsForItWithAPGPastItsCount(t *testing.T) {
 // each retry replaces the parked copy, so the member holds one parked message and one pool buffer
 // however often it is sent, and persists the list once it has the split table.
 func TestAMemberBehindASplitParksOneCopyOfARetriedMissingList(t *testing.T) {
+	t.Parallel()
 	c, s := collidingHalves(t)
 	d := c.node(2)
 	var missing []ChunkVersion
@@ -424,6 +431,7 @@ func TestAHalfDoesNotKeepALeadOfItsNumberFromBeforeTheSplit(t *testing.T) {
 // PG 1, a half of PG 0, at interval 2, below what that image was checked up to. The disk must drop
 // the image rather than judge new PG 1's copies against old PG 1's chunks.
 func TestAHalfDoesNotKeepAnImageOfItsNumberFromBeforeTheSplit(t *testing.T) {
+	t.Parallel()
 	c, _ := collidingHalves(t)
 	other := chunkIn(pg2, 8, 0)
 	c.until(c.write(pg1, other, 0, []byte{2}))
@@ -508,6 +516,7 @@ func watchSplits(c *rcluster) {
 // rule it drops it, and with the bug it records new PG 1's interval 2 activated, which never came,
 // and its next peering would start from a decision no member persisted.
 func TestPlantedReportAcrossSplitRecordsAnActivationThatNeverCame(t *testing.T) {
+	t.Parallel()
 	for _, planted := range []bool{false, true} {
 		tbl := rtable(2, 2)
 		tbl.Pools[0].PGs[1].Members = slices.Clone(tbl.Pools[0].PGs[0].Members)
@@ -551,6 +560,7 @@ func TestPlantedReportAcrossSplitRecordsAnActivationThatNeverCame(t *testing.T) 
 // start one interval above 37, every chunk's acknowledged versions keep growing, and each reads
 // back through its half's primary as its last acknowledged write.
 func TestP7SplitsAPoolWithWritesInFlight(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 8, func(seed uint64) {
 		tbl := rtable(64, 2)
 		tbl.Pools[0].PGs[37].Members = slices.Clone(tbl.Pools[0].PGs[18].Members)

@@ -15,6 +15,7 @@ import (
 
 // No write in flight: X was acknowledged on both disks of a rep2 pool. One disk is out long enough to be refilled, the other goes before the refill member has copied X and is refilled too. Both old disks come back whole, both still members, X reads, and the recovered report ends the wider PG.
 func TestARefillKeepsTheLastSourceOfAPG(t *testing.T) {
+	t.Parallel()
 	if err := lastSourceRun(t, nil, true, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +78,7 @@ func lastSourceRun(t *testing.T, plant func(*authority), strict bool, name strin
 
 // The stale Stay: disk 2 is refilled and returns, lacking Y, acknowledged on disk 1 and on the refill member, which lists the chunk (loneWriteOK). Disk 1 goes and stays out for refill_after, and the leaving disk 2 takes its place: disk 1 stays, leaving, the only source of Y.
 func TestAStayKeepsTheLastSource(t *testing.T) {
+	t.Parallel()
 	if err := staySourceRun(t, nil, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -405,6 +407,7 @@ var secondFailures = map[string]func(r *soleRun){
 
 // A second disk lost while a first is refilled, or the refill member lost, or both lost together: repair finishes, to three copies, with no disk returning.
 func TestASecondFailureFinishesRepair(t *testing.T) {
+	t.Parallel()
 	for name, run := range secondFailures {
 		t.Run(name, func(t *testing.T) {
 			r, ch, v := refillRun(t, 3, 2, 6, nil, "")
@@ -417,6 +420,7 @@ func TestASecondFailureFinishesRepair(t *testing.T) {
 
 // A drain goes on when another member dies during it: it does not wait for the dead disk to return.
 func TestADrainFinishesPastAFailure(t *testing.T) {
+	t.Parallel()
 	r, ch, v := refillRun(t, 3, 2, 6, nil, "")
 	r.a.moves = true
 	ms := r.members()
@@ -456,6 +460,7 @@ func TestALeavingMemberWithNoRoomLetsARefillPass(t *testing.T) {
 
 // Rep2 with both old disks gone before the copy: new writes are answered within a minute or two, X stays unfound while the disks may return, and a returning disk heals it.
 func TestRep2ServesPastTwoFailures(t *testing.T) {
+	t.Parallel()
 	r, ch, v := refillRun(t, 2, 2, 5, nil, "")
 	r.recovery(false)
 	ms := r.members()
@@ -521,6 +526,7 @@ func lostRun(t *testing.T, plant func(*authority), name string) error {
 
 // A disk declared lost goes with its leaving member at once; the other leaving member stays the source it is, and heals the PG when it returns.
 func TestADiskDeclaredLostLeavesThePool(t *testing.T) {
+	t.Parallel()
 	if err := lostRun(t, nil, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -528,6 +534,7 @@ func TestADiskDeclaredLostLeavesThePool(t *testing.T) {
 
 // With dropAllLeaving, one leaving disk declared lost takes the other leaving member too: Y stays on a disk no member, with nothing lost but the first disk.
 func TestDropAllLeavingStrandsAWrite(t *testing.T) {
+	t.Parallel()
 	err := lostRun(t, func(a *authority) { a.plant.dropAllLeaving = true }, "")
 	if err == nil || !strings.Contains(err.Error(), invStranded) {
 		t.Fatalf("found %v", err)
@@ -536,6 +543,7 @@ func TestDropAllLeavingStrandsAWrite(t *testing.T) {
 
 // Both old disks lost together and declared lost: no interval activated since they went, and peering still needs an answer from the last activated one, so the PG stays stopped with its members refilled, and the pool reports it Stuck and Blocked, its count unknown and no candidate left to return, until given up: its peering then skips the lost intervals and it takes writes again.
 func TestTwoDisksLostTogetherStayStopped(t *testing.T) {
+	t.Parallel()
 	r, ch := twoLost(t)
 	if ms := r.members(); len(ms) != 2 || leavingIn(ms) != 0 {
 		t.Fatalf("members %v", ms)
@@ -570,6 +578,7 @@ func twoLost(t *testing.T) (*soleRun, core.ChunkID) {
 // Peering of a PG given up still reaches the intervals since: Z, acknowledged on member B alone while A was in maintenance,
 // is kept when A leads with B in maintenance. With skipPastGiveUp, A's peering skips B's interval and Z reads back lost.
 func TestPeeringPastAGiveUpKeepsLaterWrites(t *testing.T) {
+	t.Parallel()
 	for _, plant := range []bool{false, true} {
 		r, ch := twoLost(t)
 		giveUpAndWrite(t, r, ch, false)
@@ -608,6 +617,7 @@ func TestPeeringPastAGiveUpKeepsLaterWrites(t *testing.T) {
 // (candidate), or on an interval that has not activated while its peering reaches every interval it needs (not stopped),
 // it is refused. Planted, each commits and gives up X, which a disk left holds.
 func TestPlantedGiveUpBugsLoseWrites(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		plant   func(*placementPlants)
@@ -692,6 +702,7 @@ func giveUpAndWrite(t *testing.T, r *soleRun, ch core.ChunkID, dropped bool) {
 
 // Both old disks declared lost: repair ends with the chunk they alone held unfound, which keeps the PG from recovering, so the pool reports it Stuck and Blocked with the count and no candidate left to return, and the PG serves the rest. Given up, the chunk is dropped, takes a write as an empty chunk, and keeps it when its members restart with the give-up in their first table.
 func TestAChunkOnlyLostDisksHeldStaysUnfound(t *testing.T) {
+	t.Parallel()
 	r, ch, _ := refillRun(t, 2, 2, 5, nil, "")
 	r.watch()
 	r.recovery(false)
@@ -734,6 +745,7 @@ func TestAChunkOnlyLostDisksHeldStaysUnfound(t *testing.T) {
 
 // A primary refilled while down comes back behind the others: the member that took over keeps leading and serving.
 func TestARefilledPrimaryReturnsBehindTheOthers(t *testing.T) {
+	t.Parallel()
 	r, ch, v := refillRun(t, 3, 2, 6, nil, "")
 	p := r.members()[0].Disk
 	r.recovery(false)
@@ -782,6 +794,7 @@ func TestStayKeepsTheMissingMember(t *testing.T) {
 // reports them as copies lacking and the PG goes Stuck; once recovery copies them the count falls
 // and Stuck clears.
 func TestCopiesLackingFallAndClearStuck(t *testing.T) {
+	t.Parallel()
 	r, _, _ := refillRun(t, 2, 1, 5, nil, "")
 	r.watch()
 	d2 := r.members()[1].Disk
@@ -805,6 +818,7 @@ func TestCopiesLackingFallAndClearStuck(t *testing.T) {
 
 // The two old disks of a rep2 pool out of reach with the PG still serving, by a min_live of 1: X, whole on both, reads unfound, and the pool names both as candidates, the leaving one too, for an operator to bring back. With min_live 2 the PG stops instead, its count unknown, and names them once stuck.
 func TestABlockedPGNamesItsDisks(t *testing.T) {
+	t.Parallel()
 	for _, minLive := range []int{1, 2} {
 		r := newSoleRun(t, 2, minLive, 5)
 		r.watch()
@@ -851,6 +865,7 @@ func TestBlockedNamesItsCandidates(t *testing.T) {
 // A member that holds nothing of a given-up chunk but lists Z, written after the give-up, keeps that listing across a
 // restart, whose first table names the give-up again: with every disk that held Z declared lost, Z reads unfound.
 func TestARestartKeepsTheListingOfAWriteAfterAGiveUp(t *testing.T) {
+	t.Parallel()
 	r, ch, _ := refillRun(t, 2, 2, 5, nil, "")
 	r.watch()
 	r.recovery(false)
@@ -905,6 +920,7 @@ func TestARestartKeepsTheListingOfAWriteAfterAGiveUp(t *testing.T) {
 // that holds Y, a chunk the give-up does not record, and Y reads as written. The record is forced, standing for one
 // CheckGiveUp passed the step before.
 func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
+	t.Parallel()
 	r, x, _ := refillRun(t, 2, 2, 5, nil, "")
 	r.tick(2_000_000)
 	y := chunkIn(pg0, 1, 1)
@@ -939,6 +955,7 @@ func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
 // unfound interval: no give-up loses what a disk left holds, and a chunk written since every give-up covering its
 // newest acknowledged version never reads as zeros. A run of its own seeds fails if none gives up.
 func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
+	t.Parallel()
 	var runs, gave int
 	seeds.Run(t, 0, 20, func(seed uint64) {
 		runs++

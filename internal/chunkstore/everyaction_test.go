@@ -240,6 +240,7 @@ func fullCleaning(t *testing.T) (int, []bool) {
 // again to the LSN it would have found, and one whose write or flush fails stops with Io, writes
 // nothing more, and the next recovery finds that LSN.
 func TestCrashAtEveryActionWithCleaning(t *testing.T) {
+	t.Parallel()
 	total, disk := fullCleaning(t)
 	if err := sweepCleaning(t, total, disk, plants{}); err != nil {
 		t.Fatal(err)
@@ -301,6 +302,7 @@ func TestCrashAtEveryActionWithCleaning(t *testing.T) {
 // Planted bug: replay mapping a copy's blocks as a write, whether or not a map still stores them
 // at the source, brings back a block the write that landed while the cleaner read it replaced.
 func TestCrashAtEveryActionCatchesReplayingCopiesAsWrites(t *testing.T) {
+	t.Parallel()
 	total, disk := fullCleaning(t)
 	err := sweepCleaning(t, total, disk, plants{replayCopyAsWrite: true})
 	if violationOf(err) != invAcked {

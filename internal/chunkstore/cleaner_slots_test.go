@@ -15,6 +15,7 @@ import (
 // out the victims that free space, so a write fails with NoSpace only once no segment without
 // a slot header would gain space.
 func TestSlotHeadersDoNotStarveTheCleaner(t *testing.T) {
+	t.Parallel()
 	cfg := cleanConfig()
 	cfg.Log.MaxReplayBytes = 64 * core.BlockSize
 	geo := slotGeometry
@@ -76,6 +77,7 @@ func TestSlotHeadersDoNotStarveTheCleaner(t *testing.T) {
 // the slot lane's segment, which holds nothing else; the overwrites' segments then hold no slot
 // header and the cleaner frees them.
 func TestSlotHeadersShareSegmentsOnlyWithSlotHeaders(t *testing.T) {
+	t.Parallel()
 	cfg := cleanConfig()
 	cfg.Log.MaxReplayBytes = 64 * core.BlockSize
 	geo := slotGeometry
@@ -133,6 +135,7 @@ func TestSlotHeadersShareSegmentsOnlyWithSlotHeaders(t *testing.T) {
 // while the cleaner holds a victim, half live, whose job the test damages, so the victim is
 // quarantined and the cleaner is left with none.
 func TestAStalledSlotWriteFailsTheHotWritesAfterIt(t *testing.T) {
+	t.Parallel()
 	cfg := testConfig()
 	cfg.Log.NoReserve, cfg.Log.Reserve = false, 2
 	cfg.Log.MaxReplayBytes = 256 * core.BlockSize

@@ -46,6 +46,7 @@ func overwrite(h *harness, r *core.Rand, chunks []core.ChunkID, blocks uint16) {
 // counts, and a restart reads the same. Seed 9 takes the free segments outside the reserve to 1,
 // past the second pass's threshold with a segment to spare; most seeds stop at 3 and run one.
 func TestCleanerKeepsAFullDiskWriting(t *testing.T) {
+	t.Parallel()
 	h := newHarnessOn(t, cleanConfig(), cleanGeo)
 	h.merging = true
 	r := core.NewRand(9)
@@ -354,6 +355,7 @@ func TestAPassFinishesOnADiskFilledToItsReserve(t *testing.T) {
 // it freed, and the store then starts the next pass rather than failing them, so no write fails
 // with NoSpace while a victim is left. Write 2,163 is the one that did.
 func TestAPassEndingWithWritesWaitingStartsTheNext(t *testing.T) {
+	t.Parallel()
 	cfg := cleanConfig()
 	cfg.Log.Reserve, cfg.CleanFree = 4, -1
 	h := newHarnessOn(t, cfg, cleanGeo)
@@ -449,6 +451,7 @@ func TestAFullDiskWithNoFreeSegmentEndsInNoSpace(t *testing.T) {
 // does: the usage table counts the slot's blocks against the header's segment, so the cleaner
 // never frees it, and the chunk reads back after every pass.
 func TestTheCleanerKeepsTheHeadersOfLiveSlotWrites(t *testing.T) {
+	t.Parallel()
 	cfg := cleanConfig()
 	cfg.Log.MaxReplayBytes = 64 * core.BlockSize
 	h := newHarnessOn(t, cfg, slotGeometry)
@@ -479,6 +482,7 @@ func TestTheCleanerKeepsTheHeadersOfLiveSlotWrites(t *testing.T) {
 // victim, however short of clean_free, and a restart that loads the chunk's record from the
 // index's runs counts it again. Rewrites of another whole chunk fill the lane past the segment.
 func TestASegmentOfSlotHeadersAloneIsNoVictim(t *testing.T) {
+	t.Parallel()
 	cfg := cleanConfig()
 	cfg.Log.MaxReplayBytes = 64 * core.BlockSize
 	h := newHarnessOn(t, cfg, slotGeometry)

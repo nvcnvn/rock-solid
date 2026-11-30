@@ -315,6 +315,7 @@ func (w waResult) checkMetric(t *testing.T) {
 // capacity of overwrites equal what the run acknowledged and what the disk was asked to write,
 // so the write amplification each disk exports is the measured one.
 func TestWriteAmplificationMetricEqualsTheMeasuredFigure(t *testing.T) {
+	t.Parallel()
 	w := waRun{geo: disklog.Geometry{SegmentBlocks: 256, SegmentCount: 128}, fill: 0.4, warm: 1, check: true}.run(t, 1)
 	if w.ranOut || w.copied == 0 || w.in[disklog.Meta] == 0 {
 		t.Fatalf("ran out %v, %d blocks copied, %d in the metadata stream", w.ranOut, w.copied, w.in[disklog.Meta])
@@ -442,6 +443,7 @@ func TestDefaultWriteLimitBySegmentSize(t *testing.T) {
 // or, with TRIM off, by a write alone: the log's counters still equal the blocks acknowledged and
 // those the disk was asked to write.
 func TestWriteAmplificationMetricCountsChunkSlots(t *testing.T) {
+	t.Parallel()
 	for _, noTrim := range []bool{false, true} {
 		t.Run(fmt.Sprintf("no TRIM %v", noTrim), func(t *testing.T) {
 			cfg := testConfig()

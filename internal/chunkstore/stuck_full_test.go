@@ -17,6 +17,7 @@ import (
 // member's place with no edit: placement parks the full member beside it before any recovered
 // report, and Stuck clears once the new disk copies.
 func TestARefillStoppedAtALogReserveGoesStuck(t *testing.T) {
+	t.Parallel()
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 1},
 		down: map[uint32]core.Tick{}, drain: map[uint32]bool{}, opened: map[uint32][]OpenedLog{}}
 	tbl := realControl(t, a, 4)

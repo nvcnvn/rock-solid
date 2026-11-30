@@ -322,6 +322,7 @@ func (h *harness) reopen(mode disklog.Mode) bool {
 // landing, a seeded half of them, and all of them, recovers to a prefix of what was written that holds
 // every acknowledged record, live and at every snapshot, and the rebuilt index equals it.
 func TestCrashAtEveryAction(t *testing.T) {
+	t.Parallel()
 	crashEveryAction(t, crashConfig(), nil, crashWorkload, true)
 }
 
@@ -401,6 +402,7 @@ func crashEveryAction(t *testing.T, cfg Config, geo *disklog.Geometry, workload 
 // ordered after one that was lost. The epoch model's trace mapping rests on it: a crash's mayfail
 // lines lose only a prefix of themselves, newest first.
 func TestACrashKeepsAPrefixOfTheOrderedVersions(t *testing.T) {
+	t.Parallel()
 	const writes = 12
 	cfg := crashConfig()
 	cfg.Log.CommitDepth = 3

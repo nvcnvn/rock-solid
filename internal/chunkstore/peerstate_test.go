@@ -79,6 +79,7 @@ func TestTheLastEntryOfEachVersionIsFlagged(t *testing.T) {
 // whole: the chunk's entry names it as the chunk's version and the version before it as the newest
 // whole one. Once every record is durable both name it.
 func TestAVersionHeldInPartIsNotWhole(t *testing.T) {
+	t.Parallel()
 	c := recoveryChunks[0]
 	parted, whole := false, false
 	for k := range 16 {
@@ -163,6 +164,7 @@ func compareChunkKeys(a, b core.ChunkID) int {
 // A crash part way through persisting a list leaves either the whole list and its decision or
 // neither, whichever records landed: replay takes missing-list entries only with their marker.
 func TestAMissingListPersistsWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
 	cs := inPG(0, 1, 40)
 	missing := make([]ChunkVersion, len(cs))
 	for i, c := range cs {

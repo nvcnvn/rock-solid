@@ -953,6 +953,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 
 // Clients pipeline sub-block writes and punches to two chunks while members are cut off and restarted, their disks and at times the primary's fail, the real control plane's failure detector marking them down and up, and they refuse, the primary's bases rot, the PG's interval changes and the primary crashes, rebuilds its index and moves, peering keeping some pending versions: every acknowledged version is whole on every member that acknowledged it, every write is answered once unless a crash of its primary lost it, the primary maps exactly the writes it answered OK in every chunk it lists nothing of, and once recovery settles every member lists nothing and maps them. One seed in 16 (seeds 2 and 18 of its own) runs on disks with chunk slots, its clients writing a whole chunk one write in 8, and the run fails if its slot seeds, more than one, wrote none, or, eight or more, held none across a replay.
 func TestReplicatedWritesSurviveFaults(t *testing.T) {
+	t.Parallel()
 	var slots slotStats
 	seeds.Run(t, 0, 20, func(seed uint64) {
 		seen, err := runFaultsOn(t, seed, 2, 24, nil, slotSeed(seed, 16), true)
@@ -997,6 +998,7 @@ func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 // recovery settles at 1 of the stand-in authority's first 500 seeds and none of the real control
 // plane's first 300, so it runs on the stand-in.
 func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name    string
 		seed    uint64

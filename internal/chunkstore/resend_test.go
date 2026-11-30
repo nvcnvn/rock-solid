@@ -36,6 +36,7 @@ func (c *rcluster) heldX(id core.RequestID, ch core.ChunkID, xs []byte) error {
 // OK with 1.1 at once (resendAtOnce, the epoch change model's ResendAtOnce), the client holds an
 // acknowledgment of a version peering dropped.
 func TestAResendWaitsForItsPendingVersion(t *testing.T) {
+	t.Parallel()
 	if err := resendWhilePending(t, false); err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +72,7 @@ func resendWhilePending(t *testing.T, atOnce bool) error {
 // once 1.1 is logged (writerAtLog, the epoch change model's KeepDroppedIds) the resend is answered
 // OK with the dropped 1.1.
 func TestAResendOfADroppedVersionIsOrderedAgain(t *testing.T) {
+	t.Parallel()
 	if err := resendDropped(t, false); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +123,7 @@ func (c *rcluster) sendX(id core.RequestID, ch core.ChunkID, data []byte, oldest
 // nowhere, and a read sees W. With X's entry trimmed and no watermark (noWatermark, the epoch change
 // model's NoWatermark) it is ordered again as 1.3: X, W, X.
 func TestATrimmedWriteSentAgainIsStale(t *testing.T) {
+	t.Parallel()
 	if err := trimmedResend(t, false); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +161,7 @@ func trimmedResend(t *testing.T, noWatermark bool) error {
 // disk that trims X once it maps 1.1 (trimOnAnswer, the epoch change model's TrimOnAnswer) answers
 // the resend Stale, which leaves the client with no outcome for X.
 func TestAWriteIsStaleOnlyOnceItsClientHeard(t *testing.T) {
+	t.Parallel()
 	if err := staleUnheard(t, false); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +232,7 @@ func TestASplitHalfsTrimKeepsItsSiblingsWritesStale(t *testing.T) {
 // with no unflushed block landing, a seeded half of them, and all of them: after recovery, the
 // resend table names its version only if the disk holds the version whole.
 func TestAWriterEntryMapsOnlyWithItsWholeVersion(t *testing.T) {
+	t.Parallel()
 	ch := crashChunks[0]
 	workload := func(h *harness) {
 		h.writeReq(ch, 0, fill(core.ChunkSize-core.BlockSize, 1), Request{Request: 5, Oldest: 5, PGs: 1, Session: 7, Incarnation: 1})
@@ -405,6 +410,7 @@ func TestAFencedSessionLeavesTheResendTable(t *testing.T) {
 // RecoveryForgetsIds), or only the entries of the versions A's live map reads (recoveryLiveOnly,
 // RecoveryLiveOnly), orders Z again.
 func TestARecoveredMemberAnswersResendsFromItsCopy(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{3, 1500} {
 		if err := recoveredResends(t, n, func(*plants) {}); err != nil {
 			t.Fatalf("%d writes after Z: %v", n, err)

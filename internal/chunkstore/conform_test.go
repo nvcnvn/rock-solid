@@ -201,6 +201,7 @@ func TestConformScriptedLoneCopy(t *testing.T) {
 
 // A member merely down is refilled and leaves, the next waits, and both return: the spec takes the whole run.
 func TestConformScriptedRefill(t *testing.T) {
+	t.Parallel()
 	if err := lastSourceRun(t, nil, true, "scripted-refill"); err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +242,7 @@ func TestConformScriptedListerRotated(t *testing.T) {
 
 // A leaving member up takes the place of a member merely down, which leaves in its turn: the spec takes the whole run.
 func TestConformScriptedStay(t *testing.T) {
+	t.Parallel()
 	if err := staySourceRun(t, nil, "scripted-stay"); err != nil {
 		t.Fatal(err)
 	}
@@ -269,6 +271,7 @@ func TestConformScriptedLeavingFirst(t *testing.T) {
 
 // A leaving disk declared lost leaves the pool in the table that refills the member gone down after it: the leaving member goes on no report, the other takes the leaving mark and a new disk joins, in one interval.
 func TestConformScriptedDrop(t *testing.T) {
+	t.Parallel()
 	r, ch, v := refillRun(t, 2, 2, 5, nil, "scripted-drop")
 	ms := r.members()
 	d1, d2 := ms[0].Disk, ms[1].Disk
@@ -291,6 +294,7 @@ func TestConformScriptedDrop(t *testing.T) {
 
 // Two members refilled and leaving, one declared lost: Drop takes it alone, and the other heals the PG on its return.
 func TestConformScriptedLost(t *testing.T) {
+	t.Parallel()
 	if err := lostRun(t, nil, "scripted-lost"); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +302,7 @@ func TestConformScriptedLost(t *testing.T) {
 
 // Several leaving members on a PG of three copies: repair ends on the recovered report with neither dead disk back.
 func TestConformScriptedSecondFailure(t *testing.T) {
+	t.Parallel()
 	for how, name := range map[string]string{"during the copy": "scripted-second-failure", "together": "scripted-together"} {
 		r, ch, v := refillRun(t, 3, 2, 6, nil, name)
 		secondFailures[how](r)
@@ -312,6 +317,7 @@ func TestConformScriptedSecondFailure(t *testing.T) {
 // two tables, each of which once landed in any subset, and at 1 the primary answers two peerings with its own recovery
 // copy gated above what its map holds (discrepancy 39).
 func TestConformSweepSeeds(t *testing.T) {
+	t.Parallel()
 	for _, seed := range []uint64{1, 333, 387423} {
 		if err := runPrimaries(t, seed, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -322,6 +328,7 @@ func TestConformSweepSeeds(t *testing.T) {
 // The primary-change run with each client its own session, sending a write again under its request ID until it has a
 // final answer: the resend table's reanswer, lost-answer, trim and stale lines, and each disk's table at the end.
 func TestConformResendSeeds(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, true); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -453,6 +460,7 @@ func TestResendPlantsKeepTraces(t *testing.T) {
 // A write whose first version peering dropped is ordered again when sent again, and the run's check keeps the
 // later version: seeds 35 and 46 of the resending run, whose check kept only the first.
 func TestAResentWriteIsKeptAtItsLaterVersion(t *testing.T) {
+	t.Parallel()
 	for _, seed := range []uint64{35, 46} {
 		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, true); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)

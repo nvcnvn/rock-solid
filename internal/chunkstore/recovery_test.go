@@ -157,6 +157,7 @@ func written(h *harness) (pieces, manifests int, newest uint64) {
 // merge and cut. One seed in four (seed 2 of its own) writes whole chunks to chunk slots, and the
 // run fails if its slot seeds, more than one, wrote none.
 func TestRecoveryAndRebuildEqualLiveIndex(t *testing.T) {
+	t.Parallel()
 	var slots slotStats
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		h, w := seededRecovery(t, seed, 7)
@@ -195,6 +196,7 @@ func TestRecoveryAndRebuildEqualLiveIndex(t *testing.T) {
 // the checkpoint carrying a merge step's output, recovers from an earlier manifest plus replay,
 // and the next checkpoint's restart recovers from a later one.
 func TestCrashBetweenRunAndManifest(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		h := newRecoveryHarness(t)
 		w := &workload{r: rand.New(rand.NewPCG(seed, 8))}
@@ -262,6 +264,7 @@ func partedFreeze(h *harness, a, c core.ChunkID, k int) Chunk {
 // A chunk frozen absent and never written, which a crash between a write's freeze and its blocks
 // leaves, recovers by replay, then from a run, as the crash oracle's model.
 func TestAbsentOnlyChunkRecovers(t *testing.T) {
+	t.Parallel()
 	a, c := recoveryChunks[0], core.ChunkID{Volume: 1, Inode: 9}
 	for k := range 12 {
 		h := newRecoveryHarness(t)
@@ -387,6 +390,7 @@ func crashCycle(t *testing.T, h *harness, w *workload, r *core.Rand, seed uint64
 // again reports the LSN it had found. One seed in four (seeds 2 and 6 of its own) writes whole
 // chunks to chunk slots, and the run fails if its slot seeds, more than one, wrote none.
 func TestRecoveriesMatchTheCrashOracle(t *testing.T) {
+	t.Parallel()
 	var st oracleStats
 	seeds.Run(t, 0, 8, func(seed uint64) {
 		if err := crashCycles(t, seed, plants{}, &st); err != nil {
@@ -421,6 +425,7 @@ func TestCrashOracleCatchesLateReplay(t *testing.T) {
 // Planted bug: a store that answers a write or punch OK before its records are durable loses an
 // acknowledged change at some crash, which invAcked names on every seed of 8.
 func TestAcknowledgingBeforeDurableBreaksAcked(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(8) {
 		if err := crashCycles(t, seed, plants{ackEarly: true}, &oracleStats{}); violationOf(err) != invAcked {
 			t.Fatalf("seed %d: %v", seed, err)

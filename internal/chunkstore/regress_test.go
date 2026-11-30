@@ -158,6 +158,7 @@ func TestCheckpointWaitsForAPieceBuffer(t *testing.T) {
 // chunk unchanged; the next write, at cut 2, freezes that version again, and a snapshot at cut 2
 // reads it, not that write.
 func TestRefreezeAfterLostWrite(t *testing.T) {
+	t.Parallel()
 	reached := false
 	for k := range 12 {
 		h := newRecoveryHarness(t)

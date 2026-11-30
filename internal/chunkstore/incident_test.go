@@ -86,6 +86,7 @@ var incident = map[uint32]string{
 // node the run has down, as a lost peer's retries do after its restart. With ROCK_SOLID_SCENARIO naming a file of
 // `rock-solid debug replay`, the run takes that scenario instead.
 func TestReplayBuildsScenario(t *testing.T) {
+	t.Parallel()
 	var sc trace.Scenario
 	path := os.Getenv("ROCK_SOLID_SCENARIO")
 	if path != "" {

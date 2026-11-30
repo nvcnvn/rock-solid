@@ -1158,6 +1158,7 @@ func TestPlantedBugsBreakTheirInvariants(t *testing.T) {
 // store with a reserve of 4 segments, whose cleaner runs only for writes waiting for room, items
 // failed with NoSpace while the cleaner has a victim.
 func TestPlantedCleanerBugsBreakTheirInvariants(t *testing.T) {
+	t.Parallel()
 	newBlocks := func(h *harness) {
 		for i := range 64 * 64 {
 			h.write(chunk(uint32(10+i/64)), uint32(i%64)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)

@@ -137,6 +137,7 @@ func TestAbsentFreezeE2(t *testing.T) {
 // snapshot reads as a model of whole-volume copies holds it, and a rebuild from the records, and
 // the records applied twice, give the same index.
 func TestAbsentFreezeE3(t *testing.T) {
+	t.Parallel()
 	const n, steps = 50, 400
 	badSeeds, absents := 0, 0
 	seeds.Run(t, 0, n, func(seed uint64) {

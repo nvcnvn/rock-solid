@@ -301,6 +301,7 @@ func runDetection(t *testing.T, seed uint64, fault diskFault, disk uint32, noise
 
 // Each seed fails one disk of a loaded rep3 cluster: its node is cut off from every other, its I/O hangs or its log fails, on a clean network and clocks or, every other nine seeds, on noisy ones with a stop of the detector's node. The detector marks it down within the bound of its fault and no other disk, and the PGs take writes again. Fail-slow is judged on the latencies primaries report (TestAFailSlowDiskIsMarkedDown): the simulator advances its one clock to each completion it takes, so a slow disk delays the other disks' completions in flight as much as its own.
 func TestTheDetectorMarksAFailedDiskDown(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 9, func(seed uint64) {
 		runDetection(t, seed, diskFault(seed%3), uint32(1+seed/3%3), seed/9%2 == 1, true)
 	})
@@ -370,6 +371,7 @@ func TestReportingAllocatesNothingPerWrite(t *testing.T) {
 
 // A node cut off for 2.5 s while writes wait on it is marked down when its probe goes unanswered, as silent, and rejoins at its first heartbeat after the cut heals.
 func TestADiskCutOffBrieflyRejoinsAfterTheHeal(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 6, func(seed uint64) {
 		d := newDCluster(t, seed, sim.DefaultSettings())
 		cl := &dclient{c: d.rcluster, rng: core.NewRand(seed ^ 0xdec), pipe: 6, at: map[core.RequestID]core.Tick{}}

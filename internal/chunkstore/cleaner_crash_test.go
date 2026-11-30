@@ -112,6 +112,7 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 // in 16 (seeds 2 and 18 of its own) runs on a disk of chunk-sized segments and writes whole chunks
 // to chunk slots, and the run fails if its slot seeds, more than one, wrote none.
 func TestCleanerSurvivesCrashes(t *testing.T) {
+	t.Parallel()
 	cleaned, metaFreed := 0, 0
 	var slots slotStats
 	seeds.Run(t, 0, 20, func(seed uint64) {

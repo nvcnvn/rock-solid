@@ -132,6 +132,7 @@ func (x *grantRoom) flush(i int, b uint32, granted bool) core.RequestID {
 // × the grants outstanding; the copying stops there and the leader raises Stuck. Every flush the
 // grant covers, its k reuses included, then lands.
 func TestARefillLeavesTheRoomOfTheGrantsOut(t *testing.T) {
+	t.Parallel()
 	for _, refill := range []bool{false, true} {
 		if landed, flushes, stuck := grantRefill(t, refill, nil); landed != flushes || refill && !stuck {
 			t.Fatalf("refill %v: %d of %d granted flushes landed, Stuck %v", refill, landed, flushes, stuck)
@@ -141,6 +142,7 @@ func TestARefillLeavesTheRoomOfTheGrantsOut(t *testing.T) {
 
 // The grants' room needs both the replicas' stop and the leader's view of the log reserve.
 func TestARefillPlantedPastTheGrantsTakesTheirRoom(t *testing.T) {
+	t.Parallel()
 	for _, name := range slices.Sorted(maps.Keys(grantPlants)) {
 		plant := grantPlants[name]
 		if landed, flushes, _ := grantRefill(t, true, plant); landed == flushes {
@@ -312,6 +314,7 @@ func runGrantRoom(t *testing.T, seed uint64, plant func(*authority, *rcluster), 
 // refused or held, and a plain write is never admitted onto a disk whose fill with its share of the
 // grants has reached write_limit.
 func TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runGrantRoom(t, seed, nil, ""); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -322,6 +325,7 @@ func TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup(t *testing.T) {
 // Each plant breaks its invariant at seed 0: copying into the grants' room or a reserve reported as
 // 0 holds a granted flush, and an admission that leaves out the grants passes write_limit.
 func TestPlantedGrantRoomBugsBreakTheRefillRun(t *testing.T) {
+	t.Parallel()
 	for _, name := range slices.Sorted(maps.Keys(grantPlants)) {
 		plant := grantPlants[name]
 		if err := runGrantRoom(t, 0, plant, invGrantedLands); err == nil || !strings.Contains(err.Error(), invGrantedLands) {

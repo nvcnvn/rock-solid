@@ -463,6 +463,7 @@ func noDemoteTrace(t *testing.T, plant bool) error {
 
 // Each planted bug whose counterexample needs a trace no seeded run reaches breaks its invariant on that trace, which the correct code passes.
 func TestPlantedBugsBreakTheirTraces(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		inv   string

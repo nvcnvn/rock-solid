@@ -717,6 +717,7 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 
 // Property 1 of the epoch change model on replicas, and property 11: the read run's disk nodes are cut off, missing tables, paused, rebooted and slowed one at a time on noisy clocks; no two nodes may serve a PG's reads at once, no read returns a version neither acknowledged nor kept, or one a later interval dropped, and no acknowledged write of a dead client incarnation follows, in its chunk, an acknowledged write of its successor.
 func TestNoPGServesReadsFromTwoPrimaries(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runReads(t, seed, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -729,6 +730,7 @@ func TestNoPGServesReadsFromTwoPrimaries(t *testing.T) {
 // was acknowledged, each for a dropped version above it, so the chunk is unfound while disk 2 is
 // down. Disk 2 is its source, though it held 4.9 only from the recovery.
 func TestReadRunSeed313RecoveredCopyIsASource(t *testing.T) {
+	t.Parallel()
 	if err := runReads(t, 313, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -739,6 +741,7 @@ func TestReadRunSeed313RecoveredCopyIsASource(t *testing.T) {
 // write of the fenced session once it holds the fence, and every write of the first that completes
 // is ordered, in its chunk, before every write of the second.
 func TestNoFencedSessionsWriteIsApplied(t *testing.T) {
+	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runReadsWith(t, seed, true, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -750,6 +753,7 @@ func TestNoFencedSessionsWriteIsApplied(t *testing.T) {
 // so the detector marks every disk of the PG down and it has no primary when the second writer
 // starts. The writer, ready with nothing to send, held the simulated clock still for good.
 func TestFencedReadRunSeed243WaitsForAPrimary(t *testing.T) {
+	t.Parallel()
 	if err := runReadsWith(t, 243, true, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -761,6 +765,7 @@ func TestFencedReadRunSeed243WaitsForAPrimary(t *testing.T) {
 // neg-replica-no-check (123 of 500), a member that takes a replicated write without checking its
 // session, logs one its primary ordered before the fence reached it.
 func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
+	t.Parallel()
 	for _, p := range []struct {
 		name  string
 		seed  uint64
