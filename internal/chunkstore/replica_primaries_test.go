@@ -899,8 +899,8 @@ func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *te
 	runLeftDown(t, true)
 }
 
-// runLeftDown runs the leaving-member variant over the seeds, failing t if more than one ran and
-// none dropped a left PG's gated writes.
+// runLeftDown runs the leaving-member variant over the seeds, failing t if a run of its own seeds
+// has none drop a left PG's gated writes.
 func runLeftDown(t *testing.T, real bool) {
 	run, left := 0, 0
 	seeds.Run(t, 0, 10, func(seed uint64) {
@@ -914,7 +914,7 @@ func runLeftDown(t *testing.T, real bool) {
 		}
 	})
 	t.Logf("%d seeds, %d with a restarted disk dropping the gated writes of a PG no interval names it in", run, left)
-	if run > 1 && left == 0 {
+	if seeds.Default() && left == 0 {
 		t.Fatalf("none of %d seeds dropped a left PG's gated writes", run)
 	}
 }

@@ -937,7 +937,7 @@ func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
 // A rep2 pool of 5 disks takes writes to three chunks while disks, its members more often, are cut off and come back,
 // are declared lost, and restart, and recovery stops and starts, and an operator gives up PG 0 at random through the leader's check, which commits only for a stopped or an
 // unfound interval: no give-up loses what a disk left holds, and a chunk written since every give-up covering its
-// newest acknowledged version never reads as zeros. The run fails if its seeds, more than one, never give up.
+// newest acknowledged version never reads as zeros. A run of its own seeds fails if none gives up.
 func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
 	var runs, gave int
 	seeds.Run(t, 0, 20, func(seed uint64) {
@@ -949,7 +949,7 @@ func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
 		gave += n
 	})
 	t.Logf("%d seeds, %d give-ups committed", runs, gave)
-	if runs > 1 && gave == 0 {
+	if seeds.Default() && gave == 0 {
 		t.Fatalf("none of %d seeds gave up", runs)
 	}
 }
