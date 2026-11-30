@@ -22,7 +22,7 @@ const (
 	// removal Txn checks one by one.
 	PurgeRun = 256
 	// PurgeIdle is how long a purger that found nothing to do, or failed a punch or a Txn, waits
-	// before it reads the purge lists again.
+	// before it reads the purge lists again, unless woken.
 	PurgeIdle = core.Tick(100_000)
 	// purgeSeeks bounds the slots one call looks at, so a group of many slots does not stall its loop.
 	purgeSeeks = 64
@@ -97,7 +97,10 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 	}
 	if p.failed {
 		if len(p.flight) == 0 {
-			p.run, p.failed, p.idle = p.run[:0], false, ctx.Now+PurgeIdle
+			p.run, p.failed = p.run[:0], false
+			if !p.woken {
+				p.idle = ctx.Now + PurgeIdle
+			}
 		}
 		return dst
 	}
@@ -158,7 +161,7 @@ func (sv *Server) wake(group uint64) {
 }
 
 // Punched takes the answer to the purger punch sent under token: one not answered OK abandons the
-// run it is of, which the purger reads again after PurgeIdle.
+// run it is of, which the purger reads again after PurgeIdle, or at once if woken since.
 func (sv *Server) Punched(token uint64, ok bool) {
 	for i := range sv.purgers {
 		p := &sv.purgers[i]

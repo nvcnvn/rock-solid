@@ -681,3 +681,71 @@ func TestThePurgerWakesForANewEntryAndADrainAnswer(t *testing.T) {
 		t.Fatalf("once drained, the purger sent %+v, want the punch from byte 3", ps)
 	}
 }
+
+// A run whose removal fails its check, as a truncate moved its entry's start while it ran, is read
+// again at once from the lists' start, since the truncate woke the purger, rather than PurgeIdle
+// later.
+func TestARunATruncateChangedIsReadAgainAtOnce(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	ps := o.purge()
+	if len(ps) != 1 || ps[0].Off != 3 {
+		t.Fatalf("the purger sent %+v, want the punch from byte 3", ps)
+	}
+	o.sv.Punched(ps[0].Token, true)
+	a, b.Size = b, 1
+	if err := o.fs.SetAttr(regFile, &a, &b, &Purge{3, 1}); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	o.step(func(ctx *core.Context, out *Output) { ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil) })
+	if len(ps) != 0 || len(o.sv.pending) != 0 {
+		t.Fatalf("the purger sent %+v and waits on %d Txns, want only its removal, answered", ps, len(o.sv.pending))
+	}
+	o.purge()
+	if ps := o.purge(); len(ps) != 1 || ps[0].Off != 1 {
+		t.Fatalf("after its removal failed, the purger sent %+v, want the punch from byte 1", ps)
+	}
+}
+
+// A drain of a file freed before every mount answered ends once the purger reads its entry: the
+// owner asks none to drain it again and evicts none.
+func TestADrainOfAFreedFileEnds(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	o.reg(RegOpen, 1)
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	o.purge()
+	o.step(func(*core.Context, *Output) {})
+	if got := o.drains(); len(got) != 1 {
+		t.Fatalf("the owner asked sessions %v to drain the file, want 1", got)
+	}
+	if err := o.fs.Unlink(RootInode, []byte("f"), regFile, &b, 5); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	o.reg(RegRelease, 1)
+	if !o.freed() {
+		t.Fatal("the file was not freed at its last release")
+	}
+	o.later(PurgeIdle)
+	o.purge()
+	o.later(ReclaimGap)
+	if got := o.drains(); len(got) != 0 {
+		t.Fatalf("the owner asked sessions %v to drain a freed file", got)
+	}
+	o.later(SessionLease)
+	if got := o.sv.Evictions(nil); len(got) != 0 {
+		t.Fatalf("sessions %v evicted over a freed file's drain", got)
+	}
+}
