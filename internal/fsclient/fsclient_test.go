@@ -830,7 +830,7 @@ func TestPerCallAnswersOfOpcodesTheKernelRemembers(t *testing.T) {
 	}
 }
 
-func TestSetattrChangesModeAndTimesAndRefusesASizeChange(t *testing.T) {
+func TestSetattrChangesModeAndTimes(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, _ := h.create(meta.RootInode, "f")
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode | fuseproto.AttrMtime, Mode: 0o600, Mtime: 3}})
@@ -840,12 +840,66 @@ func TestSetattrChangesModeAndTimesAndRefusesASizeChange(t *testing.T) {
 	if a := h.attr(ino); a.Mode != meta.ModeFile|0o600 || a.Mtime != 3e9 {
 		t.Fatalf("setattr stored %+v", a)
 	}
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 10}}), EOPNOTSUPP)
-	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 0}}))
 	d := h.mkdir(meta.RootInode, "d")
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: d, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o700}}))
 	if a := h.attr(d); a.Mode != meta.ModeDir|0o700 {
 		t.Fatalf("directory setattr stored %+v", a)
+	}
+}
+
+// A smaller size truncates, its own writes not yet committed past it cut and the purge entry from
+// the new size merged into the pending one; a larger one waits, polling the entry, until no purge
+// is pending, then extends.
+func TestSetattrTruncatesAndExtendsOnceThePurgeRan(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	size := func(s uint64) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: s}})
+	}
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, make([]byte, 50)))
+	if _, _, a, err := fuseproto.DecodeAttrOut(h.ok(size(120))); err != nil || a.Size != 120 {
+		t.Fatalf("truncate answered %+v %v", a, err)
+	}
+	h.ok(size(40))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	var r meta.ScanResult
+	if err := h.s.Scan(key, append(bytes.Clone(key), 0), 1, &r); err != nil || len(r.KVs) != 1 {
+		t.Fatalf("no purge entry: %v", err)
+	}
+	if p, err := meta.DecodePurge(r.KVs[0].Value); err != nil || p != (meta.Purge{Start: 40, End: 1}) {
+		t.Fatalf("purge entry %+v %v", p, err)
+	}
+	if a := h.attr(ino); a.Size != 40 || a.AllocEnd != 1 {
+		t.Fatalf("truncate stored %+v", a)
+	}
+	h.held = true
+	u := size(80)
+	for polls := 0; polls < 2; {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			if rd.Later {
+				polls++
+			}
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if slices.ContainsFunc(h.replies, func(b []byte) bool { return binary.LittleEndian.Uint64(b[8:]) == u }) {
+		t.Fatal("an extension over a pending purge was answered")
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = false
+	for _, rd := range h.reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 80 {
+		t.Fatalf("extension stored %+v", a)
 	}
 }
 

@@ -146,6 +146,10 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 		return nil, false
 	}
 	n := m.node(ino)
+	if n.attr != o.attr {
+		m.seq++
+		n.lowered = m.seq
+	}
 	n.attr = o.attr
 	if o.got[1].ok {
 		if p, err := meta.DecodeParent(o.got[1].v); err == nil {

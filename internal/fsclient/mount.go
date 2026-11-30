@@ -503,7 +503,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		g.parked = append(g.parked, h)
 		return
 	}
-	g.send(ctx, h, false)
+	g.send(ctx, h, rd.Later)
 }
 
 // send sends h's Read, after the router's election wait when later.

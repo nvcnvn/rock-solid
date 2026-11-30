@@ -151,6 +151,7 @@ func (m *Machine) create(o *op, out *Output) {
 		n := m.node(o.child)
 		n.attr = o.attr
 		m.change(n)
+		n.cleared = m.seq + 1
 		if mkdir {
 			n.parent, n.lookups = dir, n.lookups+1
 			e := m.entry(o.child, &o.attr)
@@ -324,18 +325,30 @@ func (m *Machine) rename(o *op, out *Output) {
 
 func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 
-// setattr serves SETATTR of mode, owner and times; a size other than the current one is the
-// Truncate item's, answered EOPNOTSUPP until then.
+// setattr serves SETATTR of mode, owner, times and size. A smaller size is a truncate, which
+// cuts the node's own writes past it too; a larger one waits for a purge a truncate the node took
+// may have left pending.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
 	s := &o.req.Setattr
+	resize := s.Valid&fuseproto.AttrSize != 0 && s.Size != shown(n).Size
 	switch o.step {
+	case writePurge:
+		if !m.purged(o, n) {
+			m.purge(o, ino, true, out)
+			return
+		}
+		o.step = 0
+		m.setattr(o, out)
 	case 0:
 		if !m.lock(o, n) {
 			return
 		}
 		m.fetch(o, ino, o.again || n.attr.Mode&meta.ModeType == meta.ModeDir, out)
+		if resize {
+			m.purge(o, ino, false, out)
+		}
 		o.step = 1
 	case 1:
 		if _, ok := m.took(o, ino); !ok {
@@ -343,8 +356,19 @@ func (m *Machine) setattr(o *op, out *Output) {
 			return
 		}
 		a := o.attr
-		if s.Valid&fuseproto.AttrSize != 0 && s.Size != shown(n).Size {
-			m.fail(o, EOPNOTSUPP, out)
+		var pending *meta.Purge
+		if resize && o.got[3].ok {
+			p, err := meta.DecodePurge(o.got[3].v)
+			if err != nil {
+				m.fail(o, EIO, out)
+				return
+			}
+			pending = &p
+		}
+		if resize && s.Size > shown(n).Size && (!m.purged(o, n) || unpurged(n)) {
+			m.unlock(o, out)
+			m.purge(o, ino, pending != nil, out)
+			o.step = writePurge
 			return
 		}
 		b, f := a, o.fields[:0]
@@ -379,16 +403,26 @@ func (m *Machine) setattr(o *op, out *Output) {
 			f = append(f, meta.Field{Off: meta.AttrMtime, V: meta.TimeField(b.Mtime)})
 		}
 		b.Ctime = max(o.now, a.Ctime+1)
+		if resize {
+			b.Size = s.Size
+		}
 		o.attr = b
 		o.step = 3
-		if a.Mode&meta.ModeType == meta.ModeDir {
+		switch {
+		case a.Mode&meta.ModeType == meta.ModeDir:
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
-		} else {
+		case resize && b.Size < shown(n).Size:
+			m.build(o, o.fs.Truncate(ino, &a, &b, pending), out)
+		default:
 			m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
 		}
 	case -1:
+		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
 		n.attr = o.attr
 		m.change(n)
+		if cut {
+			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
+		}
 		a := shown(n)
 		fa := fuseAttr(ino, &a)
 		_, valid := m.timeouts(ino, a.Mode)

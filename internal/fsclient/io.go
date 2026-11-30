@@ -15,6 +15,7 @@ const (
 	writeRaise
 	writeChunk
 	writeLanded
+	writePurge
 )
 
 func (m *Machine) file(ino uint64) chunkstore.File {
@@ -37,10 +38,33 @@ func past(o *op, n *node) bool {
 	return (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize >= n.attr.AllocEnd
 }
 
+// extends reports that a write of o's reaches past the size n holds.
+func extends(o *op, n *node) bool { return o.req.Offset+uint64(o.req.Size) > n.attr.Size }
+
+// unpurged reports that an extension of n waits to read the file's purge entry absent.
+func unpurged(n *node) bool { return n.cleared <= n.lowered }
+
+// purge reads ino's purge entry into o's slot 3, after the router's election wait when later.
+func (m *Machine) purge(o *op, ino uint64, later bool, out *Output) {
+	m.get(o, 3, ino, meta.SlotPurge, nil, out)
+	out.Reads[len(out.Reads)-1].Later = later
+	o.purgeAt = m.seq
+}
+
+// purged takes what purge read: whether the file has no purge pending.
+func (m *Machine) purged(o *op, n *node) bool {
+	if o.got[3].ok {
+		return false
+	}
+	n.cleared = max(n.cleared, o.purgeAt+1)
+	return true
+}
+
 // write writes data through to its chunks' primaries, raising alloc_end first when it reaches a
 // chunk at or past it: a crash between would leave a chunk that the inode's purge, which frees
 // chunks below alloc_end, misses. While a drain of the file runs it waits behind it as a raise
-// does, so it is sent under the attributes the drain takes.
+// does, so it is sent under the attributes the drain takes, and an extension waits for a purge a
+// truncate the node took may have left pending, which would zero it.
 func (m *Machine) write(o *op, data []byte, out *Output) {
 	end := o.req.Offset + uint64(len(data))
 	switch {
@@ -54,7 +78,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	o.req.Size = uint32(len(data))
 	n := m.node(o.req.NodeID)
-	if !past(o, n) && !n.draining || m.plant.raiseAfterWrite {
+	if !past(o, n) && !n.draining && (!extends(o, n) || !unpurged(n)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
 		return
@@ -68,8 +92,8 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	m.run(o, out)
 }
 
-// raised moves a WRITE on: its alloc_end raise, by 1, 2, 4, … up to 16 chunks a file, committing
-// the size written so far, then its chunk write.
+// raised moves a WRITE on: its wait for the file's purge, its alloc_end raise, by 1, 2, 4, … up
+// to 16 chunks a file, committing the size written so far, then its chunk write.
 func (m *Machine) raised(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -92,6 +116,12 @@ func (m *Machine) raised(o *op, out *Output) {
 		if !m.lock(o, n) {
 			return
 		}
+		if extends(o, n) && unpurged(n) {
+			m.unlock(o, out)
+			m.purge(o, ino, false, out)
+			o.step = writePurge
+			return
+		}
 		if !past(o, n) {
 			m.unlock(o, out)
 			m.landed(o, n, out)
@@ -104,6 +134,13 @@ func (m *Machine) raised(o *op, out *Output) {
 		b.Size = max(a.Size, n.written)
 		o.attr, o.step = b, writeRaise
 		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
+	case writePurge:
+		if !m.purged(o, n) {
+			m.purge(o, ino, true, out)
+			return
+		}
+		o.step = writeRaise
+		m.raised(o, out)
 	case -1:
 		n.attr = o.attr
 		m.change(n)
@@ -278,11 +315,20 @@ func (m *Machine) drain(o *op, out *Output) {
 }
 
 // commit serves FLUSH and FSYNC: the node's writes since its last commit set its size and its
-// mtime, the latest of its last write's time and the stored mtime plus 1 ns.
+// mtime, the latest of its last write's time and the stored mtime plus 1 ns. A size it extends
+// waits for a purge a truncate the node took may have left pending, during which the truncate's
+// drain cuts the writes sent before it.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
 	switch o.step {
+	case writePurge:
+		if !m.purged(o, n) {
+			m.purge(o, ino, true, out)
+			return
+		}
+		o.step = 0
+		m.commit(o, out)
 	case 0:
 		if n == nil || !n.wrote {
 			m.empty(o, out)
@@ -307,6 +353,12 @@ func (m *Machine) commit(o *op, out *Output) {
 			}
 		}
 		a := n.attr
+		if n.written > a.Size && unpurged(n) {
+			m.unlock(o, out)
+			m.purge(o, ino, false, out)
+			o.step = writePurge
+			return
+		}
 		b := a
 		b.Size = max(a.Size, n.written)
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, 0)

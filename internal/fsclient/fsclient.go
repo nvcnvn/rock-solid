@@ -73,6 +73,8 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
+	// Later holds the Read for the router's election wait before it is sent: a poll.
+	Later bool
 }
 
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.
@@ -205,6 +207,11 @@ type node struct {
 	busy     *op
 	queue    []*op
 	draining bool
+	// lowered is the sequence at which the node last took attributes another node changed, or
+	// truncated the file itself, and cleared one past that of the last read sent that found the
+	// file's purge entry absent: while cleared is not past lowered, an extension waits for the
+	// purge a truncate the node took may have left pending.
+	lowered, cleared uint64
 }
 
 type handle struct {
@@ -250,6 +257,8 @@ type op struct {
 	// buf holds a READ's reply or a WRITE's data, off the Go heap; data aliases a WRITE's.
 	buf   core.IOBuf
 	fetch uint64
+	// purgeAt is the sequence at which its read of the file's purge entry was sent.
+	purgeAt uint64
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed.
 	resolved bool
 	again    bool
