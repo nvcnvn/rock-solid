@@ -169,3 +169,13 @@
 - **Where:** the header comments of `models/epoch/epoch.tla` (4 places), `models/epoch/trace_epoch.tla`, `models/purge/purge.tla`, `models/recall/recall.tla`, `models/sessions/sessions.tla`, `models/voters/voters.tla` and `models/voters/trace_voters.tla`; `scripts/conform.sh`; `internal/chunkstore/admission_sim_test.go`
 - **Why:** they name a section "in docs/design.md", which is now split into `docs/design/`. A byte changed in a spec reruns every model configuration of its model in the gate, and a change to a path in `scripts/conform-paths` reruns conformance, so a comment-only fix would cost each a full run.
 - **Remove when:** each file changes for another reason: point its comment at the section's file in `docs/design/` in that change, and delete this entry with the last one. `internal/meta/testdata/key_golden.txt` is frozen and keeps its pointer; spikes and studies are records of their commit and keep theirs.
+
+## Workaround: files over the size limit
+- **Where:** the allowlist in `scripts/sizes.sh`: `docs/glossary.md` and 23 Go files, the largest `internal/chunkstore/store.go` at 2,984 lines, in order of size
+- **Why:** they passed 60 KiB of Markdown or 1,000 lines of Go (tracked files outside `third_party/`, `spikes/` and `studies/`, generated Go aside) before the rule, and splitting a file that open branches edit costs each of them a conflict, so each waits for a time no branch touches it. The allowlist holds each to its size then.
+- **Remove when:** the allowlist is empty. Split a file at its own topics (a type and its methods, a group of tests) when no open branch touches it, largest first, and remove its line in the same change.
+
+## Workaround: the splitter kept for branches made before the split
+- **Where:** `tools/docsplit` and `scripts/docsplit`
+- **Why:** a branch made while the design and the checklist were single files rebases with `scripts/docsplit rebase`, which replays its commits through the splitter; the tool does nothing on today's layout.
+- **Remove when:** no open branch was made before the split commit; then delete both.

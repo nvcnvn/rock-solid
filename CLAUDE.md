@@ -64,9 +64,10 @@
   and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 6, one file per
   phase or part of one, each item with its test plan by test name; `docs/glossary.md` explains the
   terms they use. The `design-doc` skill says which change goes where.
-- No file passes 60 KiB of Markdown or 1,000 lines of Go, tests included (`scripts/sizes.sh`,
-  run by lint): split a topic that outgrows its file into files of their own, and list them in
-  the index. Files over the limit when the rule came in are on its allowlist, which only shrinks.
+- No tracked file passes 60 KiB of Markdown or 1,000 lines of Go, tests included
+  (`scripts/sizes.sh`, run by lint); `third_party/`, `spikes/`, `studies/` and generated Go are
+  exempt. Split a topic that outgrows its file into files of their own, and list them in the
+  index. Files over the limit when the rule came in are on its allowlist, which only shrinks.
 - Docs say what the spec and code can't: decisions and why, with the alternatives rejected;
   contracts in plain words; a map into specs and packages; operating facts (budgets, how to run,
   open questions, tech debt). They don't restate spec actions or code steps, trace-mapping rules
