@@ -62,10 +62,11 @@ type runEntry struct {
 
 // purgePlants are bugs a test plants: progress recorded while punches before it are in flight
 // (neg-progress-before-punch), punches that carry no term (neg-purger-no-term), punches sent once
-// the lease lapsed (neg-purger-no-lease), and a run removed without its checks
-// (neg-unchecked-removal).
+// the lease lapsed (neg-purger-no-lease), a run removed without its checks
+// (neg-unchecked-removal), and a first punch that leaves the rest of its partial block
+// (neg-skip-partial-block); truncAtChunk is FS's, for the runs that build truncates.
 type purgePlants struct {
-	progressBeforePunch, noTerm, noLease, uncheckedRemoval bool
+	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, truncAtChunk bool
 }
 
 // Purge runs the purger of s's group, if s leads it, proposing its Txns on s as Serve does into
@@ -122,6 +123,9 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 		off := uint32(0)
 		if p.step == 0 {
 			off = uint32(e.read.Start % core.ChunkSize)
+			if sv.pplant.skipPartialBlock {
+				off = (off + core.BlockSize - 1) / core.BlockSize * core.BlockSize
+			}
 		}
 		sv.next++
 		k := decodePurgeKey(e.key)

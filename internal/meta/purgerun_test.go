@@ -61,10 +61,11 @@ const (
 // punch's incarnation as it lands. The run is the filesystem's daemons, one operation in flight at
 // a time against the leader, every purgeGap: it creates files, writes one chunk of a file, raising
 // alloc_end and its size in a Txn that also checks the file has no purge pending, then the chunk;
-// truncates a file, and unlinks it, which leaves an orphan the registry frees to the purge list. It
-// is also the network between the purgers and the stores: a punch lands up to purgeHop after it is
-// sent, or until purgeFor one in purgeLateOdds up to purgeLate, and its answer reaches its purger at once unless
-// the purger's node restarted since. Faults, up to purgeMoveGap apart: the leader's node crashed,
+// truncates a file, half the time inside the bytes written at a chunk's start, and unlinks it,
+// which leaves an orphan the registry frees to the purge list. It is also the network between the
+// purgers and the stores: a punch lands up to purgeHop after it is sent, or until purgeFor one in
+// purgeLateOdds up to purgeLate, and its answer reaches its purger at once unless the purger's
+// node restarted since. Faults, up to purgeMoveGap apart: the leader's node crashed,
 // cut off from the other replicas for purgeCut, or its leadership handed to another replica, so a
 // purger loses its term with punches in flight, or a chunk store restarted, forgetting the purger
 // terms it saw, the punches in flight to it failed. One file in purgeKeepOdds outlives the late
@@ -144,7 +145,7 @@ type purgeOp struct {
 func newPurgeRun(t testing.TB, seed uint64, p purgePlants, over bool) *purgeRun {
 	set := sim.DefaultSettings()
 	set.PoolBytes = 16 << 20
-	r := &purgeRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, over: over, next: 2, cut: -1, unlinks: map[uint64]uint64{}, fs: FS{Volume: 1, overwriteEntry: over}}
+	r := &purgeRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, over: over, next: 2, cut: -1, unlinks: map[uint64]uint64{}, fs: FS{Volume: 1, overwriteEntry: over, truncAtChunk: p.truncAtChunk}}
 	r.moveAt = purgeMoveAt + core.Tick(r.rng.Below(uint64(purgeMoveGap)))
 	for i := range purgeStores {
 		r.stores[i] = storetest.NewRig(t, storetest.NewSimDiskOf(seed+uint64(i), 64<<20), storetest.Config())
@@ -423,6 +424,9 @@ func (r *purgeRun) act() {
 			o.want.Mtime = now
 			o.kind = opTruncate
 			o.want.Size = r.rng.Below(a.Size)
+			if s := o.want.Size; s%2 == 0 {
+				o.want.Size = min(s, s/core.ChunkSize*core.ChunkSize+s/2%purgeBytes)
+			}
 			o.want.AllocEnd = min(a.AllocEnd, Chunks(o.want.Size))
 			var pending *Purge
 			if v, ok := r.get(l, r.purgeKey(f.ino)); ok {
@@ -695,7 +699,9 @@ func TestPurgeRunsThatOnceLeftAChunk(t *testing.T) {
 // 15) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
 // that carry no term (seed 1259) let an older term's punch land after the chunk was written again,
 // losing a written byte. A run removed without its checks (seed 5), as a blind Delete repeated
-// after an election is, removes an entry added inside it.
+// after an election is, removes an entry added inside it. A first punch that leaves the rest of
+// its partial block (seed 2), or a truncate's range from the next chunk (seed 2), leaves a byte the
+// truncate cut.
 func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 	for _, c := range []struct {
 		p    purgePlants
@@ -707,6 +713,8 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		{purgePlants{progressBeforePunch: true}, false, 15, "of deleted inode"},
 		{purgePlants{noTerm: true}, false, 1259, "before its unlink"},
 		{purgePlants{uncheckedRemoval: true}, false, 5, "of deleted inode"},
+		{purgePlants{skipPartialBlock: true}, false, 2, "want 0x0"},
+		{purgePlants{truncAtChunk: true}, false, 2, "want 0x0"},
 	} {
 		var v *sim.Violation
 		if err := newPurgeRun(t, c.seed, c.p, c.over).run(); !errors.As(err, &v) || v.Name != invPurged || !strings.Contains(err.Error(), c.lost) {

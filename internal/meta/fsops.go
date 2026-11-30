@@ -56,6 +56,9 @@ type FS struct {
 	// overwriteEntry is a bug a test plants: a new purge range replaces the pending one rather
 	// than merging with it (the purge model's neg-overwrite-entry).
 	overwriteEntry bool
+	// truncAtChunk is a bug a test plants: a truncate's purge range starts at the chunk after the
+	// new size, not at its byte (the purge model's neg-trunc-at-chunk).
+	truncAtChunk bool
 }
 
 // Rename is a rename's inputs, as the daemon read them.
@@ -559,7 +562,11 @@ func (f *FS) SetAttr(inode uint64, old, b *Attr, pending *Purge) error {
 	n := *b
 	if n.Size < old.Size {
 		n.AllocEnd = min(n.AllocEnd, Chunks(n.Size))
-		if cut := (Purge{n.Size, old.AllocEnd}); pending != nil || !cut.empty() {
+		cut := Purge{n.Size, old.AllocEnd}
+		if f.truncAtChunk {
+			cut.Start = Chunks(n.Size) * core.ChunkSize
+		}
+		if pending != nil || !cut.empty() {
 			f.purge(inode, pending, cut)
 		}
 	}
