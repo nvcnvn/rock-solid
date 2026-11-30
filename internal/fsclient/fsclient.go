@@ -155,7 +155,7 @@ type plants struct {
 	// two seeds of the truncate run found other bugs.
 	keepOnResume, txnLapsed, writeLapsed bool
 	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
-	// (neg-no-rewrite), extendOverPurge extends a file without waiting for its purge
+	// (neg-no-cut), extendOverPurge extends a file without waiting for its purge
 	// (neg-extend-over-purge), and daemonPunch and tailInMemory have the truncating node zero the
 	// rest of the new size's chunk (neg-daemon-punch), or of its block (neg-tail-in-memory, with
 	// the purger's first punch from the next block), by a write at its next commit.

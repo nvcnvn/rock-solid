@@ -29,7 +29,7 @@ CONSTANTS
     MemoryTail,             \* (not a rule) the partial block's tail is zeroed only in memory
     DaemonPunch,            \* (not a rule) the truncating daemon sends the first punch itself
     ExtendFinishesPurge,    \* an extension waits for a pending purge of its inode to finish
-    RewriteAfterCheck,      \* a size commit whose check fails writes the chunk again
+    CutAtDrain,             \* a drain cuts the node's claim on the size to the new size
     RaiseBeforeWrite,       \* alloc_end is raised before the chunk write, not after
     MissingPunchSucceeds,   \* a punch to a missing chunk succeeds
     PurgerTermFence,        \* a primary rejects punches from an older term of the purger
@@ -151,6 +151,10 @@ Exposes(d, i, lo, hi) ==
 Live(n) == fence[n] = "live"
 Ready(n) == Live(n) /\ inc[n] = "ok"
 
+\* A write whose chunk write returned claims the size up to its byte until a commit, which is
+\* the node's written mark.
+Claims(n, i) == {x \in writes : x.n = n /\ x.i = i /\ x.st = "size"}
+
 -----------------------------------------------------------------------------
 \* Client operations.
 
@@ -187,13 +191,15 @@ Answer(n, i) ==
 
 \* The last close of a file on a node. The kernel sends it only once the node's writes to
 \* it have returned, and a successor sends none while its predecessor's writes may land.
+\* It ends the node's claim on the size, of writes whose commit failed included.
 Close(n, i) ==
     /\ i \in opens[n] /\ inc[n] = "ok"
-    /\ ~\E w \in writes : w.n = n /\ w.i = i /\ ~w.dead
+    /\ ~\E w \in writes : w.n = n /\ w.i = i /\ ~w.dead /\ w.st # "size"
     /\ opens' = [opens EXCEPT ![n] = @ \ {i}]
     /\ reg' = [reg EXCEPT ![i] = @ \ {n}]
+    /\ writes' = writes \ Claims(n, i)
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry,
-                   tailPunch, memTail, writes, punches, opening, grace, rereg, fence, inc, purger,
+                   tailPunch, memTail, punches, opening, grace, rereg, fence, inc, purger,
                    budget, ghost, flags>>
 
 \* A write of byte b starts by reading the inode. An extension (past the size, or a chunk
@@ -214,7 +220,8 @@ AfterLand(w) == IF w.dead THEN "done" ELSE IF ~RaiseBeforeWrite THEN "raise" ELS
 Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w EXCEPT !.st = st]}
 
 \* Before writing a chunk at or past alloc_end, the daemon raises it in a MetaStore
-\* transaction, to any later chunk (the design's doubling steps are one such sequence).
+\* transaction, to any later chunk (the design's doubling steps are one such sequence), and
+\* commits the size its claims reach, under the check the transaction makes on the attributes.
 \* With DrainBeforePurge, the daemon sends its chunk write under the newest size it took,
 \* which stands for a drain having handed it a truncate's new size: so a write that has
 \* become an extension waits for a pending purge too.
@@ -222,18 +229,24 @@ Raise(w) ==
     /\ w \in writes /\ w.st = "raise"
     /\ LET w2 == IF DrainBeforePurge THEN [w EXCEPT !.ext = w.b >= size[w.i], !.av = aver[w.i]] ELSE w
        IN IF gone[w.i]
-          THEN writes' = writes \ {w} /\ UNCHANGED <<allocEnd, aver>>
+          THEN writes' = writes \ {w} /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
           ELSE IF ChunkOf(w.b) < allocEnd[w.i]
           THEN /\ ~(DrainBeforePurge /\ ExtendFinishesPurge /\ entry[w.i] # None /\ w2.ext)
                /\ writes' = (writes \ {w}) \cup {[w2 EXCEPT !.st = AfterRaise(w2)]}
-               /\ UNCHANGED <<allocEnd, aver>>
-          ELSE /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
-               /\ \E e \in ChunkOf(w.b) + 1 .. Chunks : allocEnd' = [allocEnd EXCEPT ![w.i] = e]
-               /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
-               /\ writes' = (writes \ {w}) \cup {[w2 EXCEPT !.st = AfterRaise(w2), !.av = aver[w.i] + 1]}
-    /\ UNCHANGED <<size, linked, orphan, gone, data, exists, seen, entry, tailPunch, memTail,
-                   punches, opens, opening, reg, grace, rereg, fence, inc, purger, budget, ghost,
-                   flags>>
+               /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
+          ELSE LET c == Claims(w.n, w.i)
+                   hi == SetMax({size[w.i]} \cup {x.b + 1 : x \in c})
+               IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
+                  /\ \E e \in ChunkOf(w.b) + 1 .. Chunks : allocEnd' = [allocEnd EXCEPT ![w.i] = e]
+                  /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
+                  /\ size' = [size EXCEPT ![w.i] = hi]
+                  /\ ghost' = [ghost EXCEPT !.acked[w.i] = [b \in Bytes |-> @[b] \/ \E x \in c : x.b = b]]
+                  /\ flags' = [flags EXCEPT !.lost = @ \/ \E x \in c : data[w.i][x.b] = 0,
+                                            !.exposed = @ \/ Exposes(data, w.i, size[w.i], hi - 1)]
+                  /\ writes' = (writes \ ({w} \cup c)) \cup
+                                {[w2 EXCEPT !.st = AfterRaise(w2), !.av = aver[w.i] + 1]}
+    /\ UNCHANGED <<linked, orphan, gone, data, exists, seen, entry, tailPunch, memTail,
+                   punches, opens, opening, reg, grace, rereg, fence, inc, purger, budget>>
 
 \* The chunk write reaches its primary, which rejects it once its storage node applied
 \* the session's fence. A write already sent outlives its daemon's crash. A write inside
@@ -252,17 +265,17 @@ Land(w) ==
                    punches, opens, opening, reg, grace, rereg, fence, inc, purger, budget, flags>>
 
 \* An extending write commits the new size with a check on the attributes it read, then
-\* is acknowledged. It waits for a pending purge over its range. If the check fails, it
-\* reads again and sends its chunk write again, raising alloc_end again if a truncate
-\* lowered it, since that truncate's purge may have zeroed the byte.
+\* is acknowledged. It waits for a pending purge over its range. If the check fails, a live
+\* node reads again and commits later what it still claims, which the drain cut if a truncate
+\* took the byte; one whose lease ran out sends no new transaction, and its claim ends.
 CommitSize(w) ==
     /\ w \in writes /\ w.st = "size"
     /\ IF gone[w.i]
        THEN writes' = writes \ {w} /\ UNCHANGED <<size, aver, ghost, flags>>
        ELSE /\ ~(ExtendFinishesPurge /\ Overlaps(entry[w.i], size[w.i], w.b + 1))
-            /\ IF RewriteAfterCheck /\ aver[w.i] # w.av
-               THEN /\ writes' = (writes \ {w}) \cup {[w EXCEPT !.av = aver[w.i],
-                                                           !.st = IF RaiseBeforeWrite THEN "raise" ELSE "land"]}
+            /\ IF aver[w.i] # w.av
+               THEN /\ writes' = IF Live(w.n) THEN (writes \ {w}) \cup {[w EXCEPT !.av = aver[w.i]]}
+                                 ELSE writes \ {w}
                     /\ UNCHANGED <<size, aver, ghost, flags>>
                ELSE /\ size' = [size EXCEPT ![w.i] = Max(@, w.b + 1)]
                     /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
@@ -452,17 +465,22 @@ PurgeWindow == 2
 \* It reads the list and takes a run of pending entries in key order, from the first up to
 \* any one, as a bounded read of a long list does, leaving out an inode whose drain has not
 \* finished: every node that has the file open takes the new size and answers once each
-\* chunk write it sent under an older size has returned.
+\* chunk write it sent under an older size has returned, its claims past the size cut.
+\* Cutting them here stands for each node's drain, as no claim past a pending entry's start
+\* commits before its purge.
 Drained(i) == ~(DrainBeforePurge /\ \E w \in writes : w.i = i /\ w.st = "land" /\ w.av < aver[i])
 Pending == {i \in Inodes : entry[i] # None /\ Drained(i)}
 Scan ==
     /\ ~purger.on
     /\ \E hi \in Pending :
-          purger' = [purger EXCEPT !.on = TRUE, !.read = entry,
-                                   !.run = {i \in Pending : i <= hi},
-                                   !.done = {}, !.step = 0, !.out = 0]
+          LET run == {i \in Pending : i <= hi}
+          IN /\ purger' = [purger EXCEPT !.on = TRUE, !.read = entry, !.run = run,
+                                          !.done = {}, !.step = 0, !.out = 0]
+             /\ writes' = IF CutAtDrain
+                          THEN {w \in writes : ~(w.i \in run /\ w.st = "size" /\ w.b >= size[w.i])}
+                          ELSE writes
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, tailPunch,
-                   memTail, writes, punches, opens, opening, reg, grace, rereg, fence, inc, budget,
+                   memTail, punches, opens, opening, reg, grace, rereg, fence, inc, budget,
                    ghost, flags>>
 
 \* It sends the next punch of the lowest entry of the run it has not finished, tagged with

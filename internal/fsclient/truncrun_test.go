@@ -319,7 +319,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 
 // Each truncate bug the purge model plants fails the truncate run: a drain that leaves the node's
 // writes past the cut, which a later commit grows the file over once the purge zeroed them
-// (neg-no-rewrite); an extension that does not wait for the purge (neg-extend-over-purge); a
+// (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a
 // truncating node that zeroes the tail of the cut chunk itself (neg-daemon-punch), or only the
 // rest of its block, leaving the purge to punch from the next block (neg-tail-in-memory); a purge
 // that does not wait for the openers' drains (neg-no-drain).

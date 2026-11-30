@@ -49,10 +49,11 @@ When each run happens in CI is under **Continuous integration** below.
 | | `FenceReleasedInTime`, `CrashedClientReleased` | `meta`'s `invLocksFree` |
 | Cache-mode recall | `NoStaleReadWriteShared` | None yet: phase 7 (Tier 2) registers it |
 | | `CloseToOpen` | None needed: the consistency checker checks close-to-open on every history, and `fsclient`'s `invCloseToOpen` on its runs |
-| Purge | `RerunSafe`, `TruncatedBytesZero`, `ExtensionNeverExposes`, `NoChunkOfDeletedInode` | None yet: the phase 6 items their `scripts/model-rules.tsv` rows name register them |
-| | `NeverDeletesNewer` | The byte-range oracle |
+| Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
+| | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
+| | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
 | | `OrphanNotFreedWhileOpen` | `meta`'s and `fsclient`'s `invOrphanOpen` |
-| | `PurgeSettles` | None needed: a purge entry pending for ever leaves a chunk the end-of-run settle check finds |
+| | `PurgeSettles` | `fsclient`'s `invSettled`, which bounds it once faults heal |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |

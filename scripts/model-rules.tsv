@@ -97,13 +97,9 @@ purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFail
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
 purge/neg-missing-punch-fails	chunkstore.missingPunchFails	TestAPurgeRunAgainPunchesMissingChunks
+purge/neg-no-cut	fsclient.noCut	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-no-drain	meta.noDrain	TestAPurgeOfAnOpenFileWaitsForItsDrain
 purge/neg-no-incarnation-fence	open	Daemon restart by descriptor handoff
-# neg-no-rewrite maps onto the drain's cut of the node's written mark: the model's node writes its chunk
-# again after the purge, while a write-through node sent its bytes already and drops their claim on the
-# size; without the cut a commit after the purge grows the file over zeros, which the truncate run's growth
-# check (the model's NeverDeletesNewer) catches.
-purge/neg-no-rewrite	fsclient.noCut	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-orphan-in-grace	meta.orphanInGrace	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-overwrite-entry	meta.overwriteEntry	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-progress-before-punch	meta.progressBeforePunch	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
