@@ -243,8 +243,9 @@ var quietFor = lease.DefaultConfig.Lease + core.Tick(3_000_000)
 // rebootsEnd is when replicas' nodes stop rebooting: one rebooted then is down a heartbeat and
 // grants no vote for its restart wait, so a quorum votes again from runFor.
 // settleFrom is when the purges settled checks begin: a leader cut off at runFor has lost its
-// lease, so an election, whose new owner's grace period holds drains, has had its time.
-var settleFrom = runFor + lease.DefaultConfig.Lease
+// lease, so an election, whose new owner's grace period holds drains, has had its time, and a
+// router that held a Txn for it, a truncate's that its own node's drain waits for, has retried.
+var settleFrom = runFor + lease.DefaultConfig.Lease + raftshard.ElectionTick*raftshard.TickInterval
 
 var rebootsEnd = runFor - sim.Heartbeat - lease.DefaultConfig.Lease
 
@@ -1398,7 +1399,15 @@ func (d *daemon) wrote(msg *core.Msg) {
 		return
 	}
 	id := binary.LittleEndian.Uint64(d.ctx.Pool.Bytes(msg.Buf)[d.upd.Off%core.BlockSize:]) >> 32
-	if i := slices.IndexFunc(d.procs, func(pr *runProc) bool { return pr.id == id }); i >= 0 {
+	i := slices.IndexFunc(d.procs, func(pr *runProc) bool { return pr.id == id })
+	if r.truncating {
+		i = -1
+		if w := r.tg.writes[id]; w != nil {
+			c := r.hist.Ops()[w.op].Client
+			i = slices.IndexFunc(d.procs, func(pr *runProc) bool { return pr.client == c })
+		}
+	}
+	if i >= 0 {
 		if h := d.g.m.handles[d.procs[i].p.Fh()]; h != nil && h.session != d.upd.Session {
 			r.sessionErr = fmt.Errorf("daemon %d sent write %d of a handle of session %d under session %d", d.k, d.upd.ID, h.session, d.upd.Session)
 		}

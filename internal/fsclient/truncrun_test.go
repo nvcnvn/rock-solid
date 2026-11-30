@@ -200,7 +200,7 @@ func (pr *runProc) truncNext() {
 // checkRead checks what pr's read at off returned, in a handle opened after the cuts it is checked
 // against: no word another node's write wrote before a cut lies at or past the cut's size, and no
 // word an fsync or close of a write's handle covered before the open is zero, unless a cut at or
-// below it came while the write was in flight or before the writer's node took it, by a truncate
+// below it came while the write was in flight, its call's tick included, or before the writer's node took it, by a truncate
 // of its own process or the end of its purge.
 func (r *fsRun) checkRead(pr *runProc, off uint64) {
 	if r.tg.err != nil {
@@ -237,7 +237,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 				continue
 			}
 			if !slices.ContainsFunc(cs, func(c cut) bool {
-				return c.size <= o && (c.at > invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
+				return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
 			}) {
 				r.tg.err = fmt.Errorf("client %d read zero at %d of inode %x, which write %d covered, synced at %d before the open at %d", pr.client, o, ino, w.op, w.synced, pr.openAt)
 				return
@@ -348,6 +348,10 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 // writes no drain had cut. 4024, the same: a read sent before the lease ran out answered after
 // the owner, the session fenced, freed the unlinked file, finding the purge's zeros. 93: failing a Txn
 // held while lapsed at the take built another, which joined the list being failed, for good.
+// The run's own: 4561, a write matched to a process by the mount run's per-process ID, which
+// every writer of the truncate run shares; 5623, a cut in the very tick a write was called, taken
+// as before it; 8506, a truncate's Txn held by its router for an election that ended just past
+// runFor + Lease, its node's drain waiting for the router's retry.
 func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
@@ -357,6 +361,9 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 		{plants{txnLapsed: true}, 5039},
 		{plants{txnLapsed: true}, 4024},
 		{plants{}, 93},
+		{plants{}, 4561},
+		{plants{}, 5623},
+		{plants{}, 8506},
 	} {
 		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)
