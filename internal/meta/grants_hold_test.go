@@ -173,3 +173,35 @@ func TestARep3PoolWithANodeAwayKeepsGranting(t *testing.T) {
 		t.Fatalf("a raise to %v MiB granted with an up member short", inMiB([]uint64{g}))
 	}
 }
+
+// A table that moves a pool's PGs holds its grants from its commit, though the next grant step has
+// not run yet and answers already carry the table's epoch: a primary as of that epoch may copy at
+// once.
+func TestARaiseWaitsForAMoveCommittedBeforeTheNextGrantStep(t *testing.T) {
+	r := newGrantRun(t, gb(1000), 8*mib(64), 90, 1, gb(500), gb(500))
+	g := r.beat(0, PoolBeat{Ask: mib(10)})
+	r.tick(FillCover)
+	r.fills()
+	r.in.Moves = 8
+	if err := r.ctl.Drain(1, true); err != nil {
+		t.Fatal(err)
+	}
+	before := r.ctl.Table().Epoch
+	in := r.inputs()
+	in.Now = r.now
+	if !r.propose(in) {
+		t.Fatal("nothing proposed")
+	}
+	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {
+		t.Fatalf("answered %+v", a)
+	}
+	r.c.agree()
+	if r.ctl.Table().Epoch == before || r.ctl.Table().Pools[0].Recovered() {
+		t.Fatal("no move committed")
+	}
+	var m Membership
+	r.ctl.Membership(r.at(), &m, func(d *DiskEntry) (core.NodeID, bool) { return core.NodeID{Node: d.Node}, true })
+	if g2 := r.beat(0, PoolBeat{Ask: mib(20), Held: g}); g2 > g {
+		t.Fatalf("grant raised from %d to %d MiB after an answer as of epoch %d went out", g/mib(1), g2/mib(1), m.Epoch)
+	}
+}
