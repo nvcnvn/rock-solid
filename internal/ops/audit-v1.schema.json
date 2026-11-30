@@ -77,6 +77,13 @@
     "summary": {
       "type": "string",
       "x-rock-solid-name": false
+    },
+    "unread": {
+      "items": {
+        "type": "string",
+        "x-rock-solid-name": true
+      },
+      "type": "array"
     }
   },
   "type": "object"

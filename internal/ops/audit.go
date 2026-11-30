@@ -28,6 +28,8 @@ type Audit struct {
 	At      string        `json:"at" name:"no"`
 	Summary string        `json:"summary" name:"no"`
 	Checks  []CheckResult `json:"checks"`
+	// Unread is the nodes, or addresses of unknown nodes, a read of now got no answer from, and why.
+	Unread []string `json:"unread" name:"yes"`
 }
 
 // CheckResult is one check: passed, unknown and why, or failed with what it found and the runs of
@@ -119,6 +121,16 @@ func (c *finding) skip(why string) {
 func NewAudit(cluster string, at time.Time, earlier, now []Read, age time.Duration) *Audit {
 	a := &auditor{earlier: answered(earlier), now: answered(now), age: core.Tick(age / time.Microsecond)}
 	au := &Audit{Schema: AuditV1, Cluster: cluster, At: Stamp(at), Checks: []CheckResult{}}
+	au.Unread = []string{}
+	for _, r := range now {
+		if r.Facts == nil {
+			name := r.Addr
+			if r.Node != 0 {
+				name = NodeName(r.Node)
+			}
+			au.Unread = append(au.Unread, name+": "+r.Err)
+		}
+	}
 	for _, k := range checks {
 		c := &finding{name: k.name}
 		if len(a.now) == 0 {
@@ -260,6 +272,9 @@ func (au *Audit) Text() string {
 			}
 		}
 		fmt.Fprintf(&b, "  %-8s %-21s %s\n", res, c.Check, line)
+	}
+	if len(au.Unread) > 0 {
+		fmt.Fprintf(&b, "can't read %s\n", strings.Join(au.Unread, "; "))
 	}
 	if slices.ContainsFunc(au.Checks, func(c CheckResult) bool { return c.Result == Unknown }) {
 		b.WriteString("unknown proves nothing either way: the reads could not rule out skew, a restart or a missing leader read\n")

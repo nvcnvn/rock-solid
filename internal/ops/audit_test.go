@@ -59,7 +59,10 @@ func results(au *Audit) map[string]string {
 }
 
 func TestAuditorPassesAHealthyCluster(t *testing.T) {
-	au := audit(nil, newAuditCluster().reads())
+	au := audit(nil, append(newAuditCluster().reads(), Read{Node: 6, Err: "down"}))
+	if !slices.Equal(au.Unread, []string{"node-6: down"}) || !strings.Contains(au.Text(), "can't read node-6: down") {
+		t.Errorf("unread %q", au.Unread)
+	}
 	for _, c := range au.Checks {
 		if c.Result != Passed {
 			t.Errorf("%s: %s %s %v", c.Check, c.Result, c.Why, c.Violations)

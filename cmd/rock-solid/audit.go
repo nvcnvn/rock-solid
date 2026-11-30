@@ -36,7 +36,7 @@ func (a *auditor) timed(addr string) ops.Read {
 }
 
 // pass reads the leader the discovery found, then the other nodes named (every node for nil) at
-// once, then the leader again.
+// once, then the leader again; for every node it keeps the discovery's failed reads too.
 func (a *auditor) pass(named []uint32) []ops.Read {
 	var out []ops.Read
 	li := ops.LeaderRead(a.found)
@@ -46,7 +46,10 @@ func (a *auditor) pass(named []uint32) []ops.Read {
 	}
 	var addrs []string
 	for i, r := range a.found {
-		if i != li && r.Facts != nil && (named == nil || slices.Contains(named, r.Node)) {
+		switch {
+		case r.Facts == nil && named == nil:
+			out = append(out, r)
+		case i != li && r.Facts != nil && (named == nil || slices.Contains(named, r.Node)):
 			addrs = append(addrs, r.Addr)
 		}
 	}
