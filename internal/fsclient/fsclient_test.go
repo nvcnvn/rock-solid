@@ -369,7 +369,7 @@ func TestNamespaceRequestsAnswerTheirChecksErrnos(t *testing.T) {
 	n = len(h.txns)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: meta.RootInode, Name: []byte("d"), NewDir: meta.RootInode, NewName: []byte("f")}), ENOTDIR)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: meta.RootInode, Name: []byte("f"), NewDir: meta.RootInode, NewName: []byte("d")}), EISDIR)
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: meta.RootInode, Name: []byte("f"), NewDir: d, NewName: []byte("f")}), EXDEV)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: meta.RootInode, Name: []byte("d"), NewDir: d, NewName: []byte("d")}), EINVAL)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("d")}), EISDIR)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRmdir, NodeID: meta.RootInode, Name: []byte("f")}), ENOTDIR)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("x")}), ENOENT)

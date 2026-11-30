@@ -499,6 +499,7 @@ func (f *FS) Rename(r *Rename, now int64) error {
 		f.unlink(r.Over, r.OverAttr, now)
 	}
 	f.op(Put(dst, f.entry(r.Child, r.ChildMode)))
+	f.op(Update(f.key(r.Child, InodeAttr, nil), AttrCtime, Bump, TimeField(now)))
 	if c != nil {
 		f.op(Put(c, r.Dst))
 	}
@@ -515,6 +516,15 @@ func (f *FS) Rename(r *Rename, now int64) error {
 	for _, a := range r.Ancestors {
 		f.live(a.Dir, a.Parent)
 	}
+	return f.end()
+}
+
+// Resent is the Txn of a resent request whose own lookups now fail, so it cannot be built again:
+// with the replay key of the slot of dir, the directory it changed, and a final check that its
+// entry name in src holds a value no entry has, which fails unless the record answers.
+func (f *FS) Resent(dir, src uint64, name []byte) error {
+	f.begin(slotOf(dir))
+	f.op(Check(f.key(src, InodeEntry, name), nil, true))
 	return f.end()
 }
 

@@ -25,7 +25,6 @@ const (
 	E2BIG        fuseproto.Errno = 7
 	EACCES       fuseproto.Errno = 13
 	EEXIST       fuseproto.Errno = 17
-	EXDEV        fuseproto.Errno = 18
 	ENOTDIR      fuseproto.Errno = 20
 	EISDIR       fuseproto.Errno = 21
 	EINVAL       fuseproto.Errno = 22
@@ -303,6 +302,12 @@ type op struct {
 	creds               Creds
 	// xval is a SETXATTR's value.
 	xval []byte
+	// anc is a rename's ancestors of its new parent, climb the next to read, and waitP whether
+	// its read is out; resent a resent request whose entry was gone.
+	anc    []meta.Ancestor
+	climb  uint64
+	waitP  bool
+	resent bool
 }
 
 // New is a mount's machine.
@@ -380,7 +385,7 @@ func (m *Machine) done(o *op) {
 	if o.buf != core.NoBuf {
 		m.pool.Free(o.buf)
 	}
-	*o = op{scan: o.scan[:0], vbuf: o.vbuf[:0], xval: o.xval[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
+	*o = op{scan: o.scan[:0], vbuf: o.vbuf[:0], xval: o.xval[:0], anc: o.anc[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
 	m.free = append(m.free, o)
 }
 
@@ -651,7 +656,10 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		m.fail(o, EIO, out)
 		return
 	}
-	if f := r.FailedCheck; f >= 0 {
+	if f := r.FailedCheck; f >= 0 && o.resent {
+		m.fail(o, ENOENT, out)
+		return
+	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]
 		switch {
 		case !c.Final:

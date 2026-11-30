@@ -219,10 +219,10 @@ func (m *Machine) recreate(o *op, out *Output) {
 	m.run(o, out)
 }
 
-// child decodes the entry read into slot 0; false when absent, with ENOENT answered.
+// child decodes the entry read into slot 0; false when absent, with the request lost.
 func (m *Machine) child(o *op, out *Output) bool {
 	if !o.got[0].ok {
-		m.fail(o, ENOENT, out)
+		m.lost(o, out)
 		return false
 	}
 	c, mode, err := meta.DecodeEntry(o.got[0].v)
@@ -272,70 +272,6 @@ func (m *Machine) unlink(o *op, out *Output) {
 		m.build(o, o.fs.Unlink(dir, o.req.Name, o.child, &o.attr, o.now), out)
 	case -1:
 		if n := m.nodes[o.child]; n != nil && n.attr.Nlink > 0 {
-			n.attr.Nlink--
-			m.change(n)
-		}
-		m.empty(o, out)
-	}
-}
-
-// rename serves a rename within one directory; one across directories is EXDEV until the rest of
-// the namespace, so mv copies.
-func (m *Machine) rename(o *op, out *Output) {
-	dir := o.req.NodeID
-	switch o.step {
-	case 0:
-		if o.req.NewDir != dir {
-			m.fail(o, EXDEV, out)
-			return
-		}
-		if len(o.req.NewName) > NameMax {
-			m.fail(o, ENAMETOOLONG, out)
-			return
-		}
-		m.get(o, 0, dir, meta.InodeEntry, o.req.Name, out)
-		m.get(o, 1, dir, meta.InodeEntry, o.req.NewName, out)
-		o.step = 1
-	case 1:
-		if !m.child(o, out) {
-			return
-		}
-		o.over = 0
-		if o.got[1].ok {
-			over, omode, err := meta.DecodeEntry(o.got[1].v)
-			if err != nil {
-				m.fail(o, EIO, out)
-				return
-			}
-			switch {
-			case o.mode == meta.ModeDir && omode != meta.ModeDir:
-				m.fail(o, ENOTDIR, out)
-				return
-			case o.mode != meta.ModeDir && omode == meta.ModeDir:
-				m.fail(o, EISDIR, out)
-				return
-			}
-			o.over, o.omode = over, omode
-			if over != o.child {
-				m.get(o, 2, over, meta.InodeAttr, nil, out)
-			}
-		}
-		o.step = 2
-		m.run(o, out)
-	case 2:
-		r := meta.Rename{SrcDir: dir, DstDir: dir, Src: o.req.Name, Dst: o.req.NewName, Child: o.child, ChildMode: o.mode, Over: o.over}
-		if o.over != 0 && o.over != o.child {
-			if !tookAttr(o, 2, &o.attr) {
-				o.step, o.again = 0, true
-				m.run(o, out)
-				return
-			}
-			r.OverAttr = &o.attr
-		}
-		o.step = 3
-		m.build(o, o.fs.Rename(&r, o.now), out)
-	case -1:
-		if n := m.nodes[o.over]; o.over != o.child && n != nil && n.attr.Nlink > 0 {
 			n.attr.Nlink--
 			m.change(n)
 		}
