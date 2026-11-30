@@ -146,6 +146,10 @@ func TestRowChanges(t *testing.T) {
 	if got := rowChanges(was, &ops.Diff{Unread: []uint32{2}}); !slices.Equal(got, []string{"no longer read: node-2 holds table 6"}) {
 		t.Errorf("a row whose node went silent: %q", got)
 	}
+	was.Map.From = "leader"
+	if got := rowChanges(was, &ops.Diff{Map: ops.MapSource{From: "table"}}); !slices.Equal(got, []string{"unknown (no cluster map with disk records read): node-2 holds table 6"}) {
+		t.Errorf("a row with the cluster map lost: %q", got)
+	}
 }
 
 // Every command a facts --diff row names is one this binary runs.

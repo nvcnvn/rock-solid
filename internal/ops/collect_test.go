@@ -674,3 +674,13 @@ func TestStatusNamesAnUnsizedDisk(t *testing.T) {
 		t.Fatalf("state %v, items %q", st.State, named)
 	}
 }
+
+// A node both -peers and -ctl give an address for, as a control-plane voter that also stores, is one host.
+func TestHostsListedOnce(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Node.Hosts = append(slices.Clone(c.node(1).Node.Hosts), Host{Node: 2, Addr: "10.0.0.2:7100", Ctl: true})
+	st := c.status()
+	if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == 1 }); i < 0 || !slices.Equal(st.Nodes[i].Hosts, []uint32{1, 2, 3, 10}) {
+		t.Fatalf("node-1's hosts: %+v", st.Nodes)
+	}
+}

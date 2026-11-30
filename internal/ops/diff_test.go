@@ -72,6 +72,8 @@ var disagreements = []disagreement{
 func TestDisagreementClasses(t *testing.T) {
 	if df := newCluster(3).diff(&Seen{}, at); len(df.Rows) != 0 {
 		t.Fatalf("a healthy cluster disagrees: %+v", df.Rows)
+	} else if b := mustJSON(t, df); bytes.Contains(b, []byte("null")) {
+		t.Fatalf("-o json holds a null:\n%s", b)
 	}
 	for _, x := range disagreements {
 		c := newCluster(3)
