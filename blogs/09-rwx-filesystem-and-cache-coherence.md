@@ -460,8 +460,10 @@ daemon can track this exactly because of rule 1: the kernel does no write-back, 
 sees every write.
 
 The registry is *soft state*, kept only in memory, so `open` costs one round trip and no disk
-write. A planned leader transfer hands it over; after a leader crash, clients re-register their
-open files during a grace period of one session lease, as in NFS version 4.
+write. A new leader, after a crash or a planned transfer alike, starts with an empty registry, so
+it asks every live session to re-register its open files and holds new opens for this *grace
+period*, as in NFS version 4, until each session has answered or been fenced. Handing the registry
+over on a planned transfer, so that opens there need not pause, comes with Tier 2.
 
 #### How it works: entering WriteShared
 
@@ -607,10 +609,13 @@ what matters for files is:
 - **The client stops first.** It stops writing a margin before its own count runs out, on whichever
   of its two clocks runs faster ([Two
   clocks](03b-leases-failure-detection-and-fencing.md#two-clocks-because-a-time-daemon-can-bend-either-one)),
-  and no timeout it gives the kernel reaches past that instant. So a paused client's next `read()`
-  asks the daemon for attributes, and the daemon, seeing its lease has lapsed, drops the file's
-  pages first. A client that merely lost touch with the control plane holds its requests until a new
-  leader answers, so a control-plane failover is a pause, not an error.
+  and no timeout it gives the kernel reaches past that instant. So once the lease ends, a paused
+  client's kernel asks the daemon for a file's attributes before it serves a cached page, and a
+  changed `mtime` drops the page (`auto_inval_data`). After a suspend, which stops the kernel's
+  count of those timeouts, the daemon drops every open file's cached attributes and pages itself. A
+  client that merely lost touch with the control plane holds its requests and chunk writes until a
+  new leader answers, so a control-plane failover is a pause, not an error; if it was fenced
+  meanwhile, the held writes fail with `EIO`.
 - **Fence, then reassign.** Every storage node rejects the fenced session's writes, including ones
   already queued, before any owner releases its locks, opens and recalls. So a write the fenced
   client got applied is ordered before every write of the next lock holder.
@@ -618,7 +623,9 @@ what matters for files is:
   allows, since it still trusts its cache: after a recall timeout the owner asks the control plane
   to stop renewing it.
 - **A fenced client starts over** with a new session. Every call on a handle opened under the old
-  one fails with `EIO`.
+  one fails with `EIO`. A node an operator marks *out of service*, so that Kubernetes starts its
+  pods elsewhere, gets no new session until the mark ends, so pods it still runs cannot write beside
+  their replacements.
 
 The same machinery serves flock (Tier 1), recalls (Tier 2), snapshot cuts and RWX block
 (Tier 0). It is also why a recall can safely wait for a dead node: the wait ends with an ack or
@@ -720,7 +727,9 @@ can serve it, and only when the *last* holder exits does the kernel abort it. So
 - **A dead daemon's stray writes are fenced.** Bytes the dead process left queued on a socket can
   still reach a chunk primary after it dies. Each connection names the session and an
   *incarnation*, the daemon's start time, and a primary that has seen a newer incarnation of a
-  session rejects the older one's writes.
+  session rejects the older one's writes. The successor numbers its requests from a random base of
+  its own start, so a late answer to the dead process's write, which reaches the successor at the
+  same address, never settles one of its own.
 - **Supporting rules.** FUSE node IDs are inode IDs, so a successor can rebuild what the kernel
   refers to. The daemon avoids FUSE over io_uring, which loses requests in a crash, and speaks
   `/dev/fuse` with its own codec, because no library can adopt a descriptor and ask for the resend
@@ -775,8 +784,9 @@ Four spikes decided the shape of this frontend:
 - **mmap readers lag by one message delay** unless a mount option makes each write wait for the
   invalidations, and shared-writable `mmap` across nodes is not supported.
 - **A recall waits for the slowest member**, up to an unreachable node's lease and its fence.
-- **An owner crash pauses new opens** for one session lease; **a daemon crash loses unflushed
-  writes**, reported as `EIO` but still lost.
+- **A change of inode owner pauses new opens** on its shard, a planned transfer included, until
+  every session re-registers, up to about two session leases when one is silent; **a daemon crash
+  loses unflushed writes**, reported as `EIO` but still lost.
 - **Near a full pool, writes slow down to a round trip each**, as space grants shrink.
 - **The daemon container is privileged**, and the descriptor holder is sensitive: a descriptor is
   the whole filesystem.
@@ -791,10 +801,11 @@ From the [roadmap and open questions](../docs/design.md#roadmap-and-open-questio
 - **Tier 3.** Byte-range locks and directory caching with pushed invalidations.
 - **FUSE over io_uring,** once the kernel requeues the requests a crash strands, and how one
   mount's `/dev/fuse` requests spread across event loops.
-- **FUSE timeouts across a suspend:** the kernel counts attribute timeouts in a tick counter that
-  stops while a machine is suspended, while the session lease keeps counting. Does a resumed node
-  trust cached attributes, and so cached pages, briefly after its session was fenced? A spike that
-  suspends a VM is to answer it.
+- **FUSE caches across a suspend:** the daemon drops every open file's cached attributes and pages
+  on resume, but an application the resume thaws before the daemon's first pass may read them
+  first, and the drop reaches neither cached directory entries nor mapped pages. Should the daemon
+  drop each cached entry too, and can it hold applications until its first pass, as a freezer
+  cgroup thawed after the daemon would?
 - **Small writes:** whether header patches for fsync'd appends or short last blocks for small
   files pay off, from traces of real pods, and what the primary's base read costs on NVMe and
   SATA.
