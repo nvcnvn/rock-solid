@@ -85,6 +85,7 @@ internal/fsclient TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes 150
 internal/fsclient TestTheMountsLapseRunKeepsItsInvariants 150
 internal/fsclient TestTheTruncateRunKeepsItsInvariants 150
 internal/node TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts 300
+internal/fsclient TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther 150
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
