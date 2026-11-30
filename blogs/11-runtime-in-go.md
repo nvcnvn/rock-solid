@@ -502,7 +502,8 @@ everything that can wake it is in that set.*
 - **Loops are not locked to OS threads.** Locking one cost about a fifth more CPU per write. The
   exception is a C library that needs its own thread, as SPDK's does.
 - **Traces, not logs.** A loop records every event, action and syscall as a fixed-field trace
-  record and never writes a free-form log line, so its behaviour can be checked afterwards.
+  record in an always-on ring in memory and never writes a free-form log line, so its behaviour can
+  be checked afterwards, by the same checker in a test and on a real node's support bundle.
 - **Time and waiting go through one seam.** Everything a loop asks of the kernel that involves
   time or waiting (watch descriptors, wait, wake, read every clock together, arm the timerfd) is
   one small interface, so a test can put a stepped kernel with scripted clocks behind it.
