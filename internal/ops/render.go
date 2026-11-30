@@ -339,7 +339,10 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
 		}
-		if d.Health.SMARTError != "" {
+		switch {
+		case d.Health.SMARTError != "" && d.Health.SMARTAgeUs != 0:
+			b.WriteString(fmt.Sprintf("smart    last read failed: %s; counters read %s\n", d.Health.SMARTError, ago(int64(d.Health.SMARTAgeUs))))
+		case d.Health.SMARTError != "":
 			b.WriteString(fmt.Sprintf("smart    unread: %s\n", d.Health.SMARTError))
 		}
 		for _, it := range st.Coming {

@@ -239,6 +239,10 @@ func TestFailingDisk(t *testing.T) {
 	if out, err := c.status().Explain("disk", "1"); err != nil || !strings.Contains(out, "failing  an I/O error 0s ago\n") || !strings.Contains(out, "smart    unread: no CAP_SYS_ADMIN\n") {
 		t.Fatalf("explain disk: %v\n%s", err, out)
 	}
+	c.node(1).Disks[0].Health = DiskHealth{MediaErrorsDay: 1, SMARTError: "timeout", SMARTAgeUs: 60_000_000}
+	if out, _ := c.status().Explain("disk", "1"); !strings.Contains(out, "smart    last read failed: timeout; counters read ") {
+		t.Fatalf("explain disk after a failed read: %s", out)
+	}
 	for name, c := range map[string]struct {
 		h DiskHealth
 		l LeaderDisk
