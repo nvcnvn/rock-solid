@@ -352,7 +352,7 @@ func TestADiskJoinedThroughAFollowerStaysUp(t *testing.T) {
 	ctls := append([]voter{vs[follower]}, slices.Delete(slices.Clone(vs), follower, follower+1)...)
 	dev := filepath.Join(testDir(t), "node-dev")
 	device(t, dev, false)
-	runNode(t, nodeConfig{Node: 4, Ctls: ctls, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{dev}})
+	p := runNode(t, nodeConfig{Node: 4, Ctls: ctls, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{dev}})
 	var mark string
 	var heard core.Tick
 	joined := func() bool {
@@ -365,6 +365,9 @@ func TestADiskJoinedThroughAFollowerStaysUp(t *testing.T) {
 	}
 	if !within(60*time.Second, joined) {
 		t.Fatal("the node's disk never joined the leader's record")
+	}
+	if to := getFacts(t, &p.facts).Map.ReportsTo; to != vs[lead].Node {
+		t.Fatalf("the node reports to node %d, not the leader node %d it should have moved to from node %d", to, vs[lead].Node, ctls[0].Node)
 	}
 	time.Sleep(time.Duration(chunkstore.NodeDownAfter)*time.Microsecond + 2*time.Second)
 	if !joined() || mark != "up" || heard > 2*chunkstore.RetryAfter {
@@ -561,4 +564,70 @@ func (x *txner) applies(d time.Duration) bool {
 		x.l.Pass()
 	}
 	return x.applied
+}
+
+// A storage node whose first control-plane voter follows, started again within node_down_after,
+// twice: each time its device's replica runs and takes the committed placement table.
+func TestARestartedNodeThroughAFollowerTakesTheTable(t *testing.T) {
+	cs, _, vs := runVoters(t, 3)
+	lead := -1
+	if !within(60*time.Second, func() bool {
+		for i, c := range cs {
+			if onCtl(t, c, func(_ *core.Context, c *meta.Control) bool { return c != nil }) {
+				lead = i
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatal("three voters elected no leader")
+	}
+	follower := (lead + 1) % len(vs)
+	ctls := append([]voter{vs[follower]}, slices.Delete(slices.Clone(vs), follower, follower+1)...)
+	dev := filepath.Join(testDir(t), "node-dev")
+	device(t, dev, false)
+	cfg := nodeConfig{Node: 4, Ctls: ctls, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{dev}}
+	p, stop := runNodeStop(t, cfg)
+	if !within(60*time.Second, func() bool {
+		return onCtl(t, cs[lead], func(_ *core.Context, c *meta.Control) bool { return c != nil && len(upDisks(c, 4)) == 1 })
+	}) {
+		t.Fatal("the node's disk never came up")
+	}
+	replicas, pgs := 1, uint32(16)
+	if err := onCtl(t, cs[lead], func(_ *core.Context, c *meta.Control) error {
+		return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, c.AppendDisks(nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var epoch uint64
+	if !within(30*time.Second, func() bool {
+		epoch = onCtl(t, cs[lead], func(_ *core.Context, c *meta.Control) uint64 {
+			if c == nil || len(c.Pools()) == 0 {
+				return 0
+			}
+			return c.Table().Epoch
+		})
+		return epoch != 0
+	}) {
+		t.Fatal("the pool never committed")
+	}
+	holds := func() bool {
+		for _, d := range getFacts(t, &p.facts).Disks {
+			if d.Device == deviceID(dev) && d.Disk != 0 && d.Epoch >= epoch {
+				return true
+			}
+		}
+		return false
+	}
+	if !within(30*time.Second, holds) {
+		t.Fatalf("the replica never held epoch %d", epoch)
+	}
+	for restart := 1; restart <= 2; restart++ {
+		stop()
+		cfg.Listen = local(freeBase(t, 2))
+		p, stop = runNodeStop(t, cfg)
+		if !within(30*time.Second, holds) {
+			t.Fatalf("started again %d times, the replica never held epoch %d: %+v", restart, epoch, getFacts(t, &p.facts).Disks)
+		}
+	}
 }
