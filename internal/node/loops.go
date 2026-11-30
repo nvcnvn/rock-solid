@@ -33,14 +33,21 @@ func (m *NodeLoop) Take(ctx *core.Context, device uint64, o *DeviceOutput) {
 // DeviceLoop is the half of a device's loop that does no I/O: its Device, built at the node's
 // first membership, whose shard map gives the settings of the MetaStore replicas its disk may
 // hold, and Out, what the calls since the last Reset output, of which Out.Clone is what the
-// node's loop takes. Until the Device starts the loop keeps the voter the node last moved to,
-// which the Device takes as it starts, and drops messages.
+// node's loop takes. Until the Device starts the loop keeps the voter the node last moved to and
+// the newest placement table and delta, which the Device takes as it starts, and drops messages.
 // Cfg.Meta's tree is the caller's; the loop draws its Raft seed and leases at the start.
 type DeviceLoop struct {
 	Cfg    DeviceConfig
 	D      *Device
 	Out    DeviceOutput
 	early  Output
+	plants loopPlants
+}
+
+type loopPlants struct {
+	// dropPreStartTable drops the placement table and delta handed before the start, and
+	// keepFirstVoter the move.
+	dropPreStartTable, keepFirstVoter bool
 }
 
 // OnEvent hands the device ev.
@@ -84,7 +91,17 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 
 // keep keeps what o holds for a Device not yet started.
 func (m *DeviceLoop) keep(o *Output) {
-	if o.Moved {
-		m.early.Moved, m.early.Ctl = true, o.Ctl
+	e := &m.early
+	if o.Moved && !m.plants.keepFirstVoter {
+		e.Moved, e.Ctl = true, o.Ctl
+	}
+	if m.plants.dropPreStartTable {
+		return
+	}
+	if o.Table != nil && (e.Table == nil || o.Table.Epoch > e.Table.Epoch) {
+		e.Table = o.Table
+	}
+	if o.Delta != nil && (e.Delta == nil || o.Delta.Epoch > e.Delta.Epoch) {
+		e.Delta = o.Delta
 	}
 }

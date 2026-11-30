@@ -952,17 +952,3 @@ func TestAResumedNodeCountsItsVotersSilenceAgain(t *testing.T) {
 	}
 	r.served(3)
 }
-
-// A device opened fetches the placement table, even after one arrived: the daemon starts a device
-// only on the node's first membership, and a table that reached the node before it never reached
-// the device.
-func TestAnOpenedDeviceFetchesThePlacementTable(t *testing.T) {
-	r := newRun(t, 1)
-	tbl := chunkstore.Table{Epoch: 4}
-	r.from(ctl, func(pool core.BufPool, m *core.Msg) error { return meta.EncodeTable(pool, group, &tbl, m) })
-	r.out.Reset()
-	r.n.Take(&r.ctx, 10, &DeviceOutput{Opened: &meta.OpenedDisk{Device: 10, Log: 10 << 8}}, &r.out)
-	if n := len(r.sends(meta.KindTableFetch)); n != 1 {
-		t.Fatalf("the device opened sent %d table fetches", n)
-	}
-}
