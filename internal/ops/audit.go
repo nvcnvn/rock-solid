@@ -258,7 +258,7 @@ func (au *Audit) summarize() {
 // Text is the audit as `rock-solid audit` prints it: the summary line, then a line per check.
 func (au *Audit) Text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "audit of %s at %s: %s\n", au.Cluster, au.At, au.Summary)
+	b.WriteString(fmt.Sprintf("audit of %s at %s: %s\n", au.Cluster, au.At, au.Summary))
 	for _, c := range au.Checks {
 		res := c.Result
 		if res == Failed {
@@ -271,10 +271,10 @@ func (au *Audit) Text() string {
 				line += fmt.Sprintf(" (and %d more)", more)
 			}
 		}
-		fmt.Fprintf(&b, "  %-8s %-21s %s\n", res, c.Check, line)
+		b.WriteString(fmt.Sprintf("  %-8s %-21s %s\n", res, c.Check, line))
 	}
 	if len(au.Unread) > 0 {
-		fmt.Fprintf(&b, "can't read %s\n", strings.Join(au.Unread, "; "))
+		b.WriteString(fmt.Sprintf("can't read %s\n", strings.Join(au.Unread, "; ")))
 	}
 	if slices.ContainsFunc(au.Checks, func(c CheckResult) bool { return c.Result == Unknown }) {
 		b.WriteString("unknown proves nothing either way: the reads could not rule out skew, a restart or a missing leader read\n")
@@ -298,22 +298,22 @@ func (au *Audit) Explain(name string) (string, error) {
 	}
 	k, c := checks[i], au.Checks[i]
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s: %s\n", k.name, c.Result)
-	fmt.Fprintf(&b, "  holds     %s\n", k.holds)
-	fmt.Fprintf(&b, "  property  %s\n", k.property)
-	fmt.Fprintf(&b, "  unknown   %s\n", k.unknown)
+	b.WriteString(fmt.Sprintf("%s: %s\n", k.name, c.Result))
+	b.WriteString(fmt.Sprintf("  holds     %s\n", k.holds))
+	b.WriteString(fmt.Sprintf("  property  %s\n", k.property))
+	b.WriteString(fmt.Sprintf("  unknown   %s\n", k.unknown))
 	if c.Why != "" {
-		fmt.Fprintf(&b, "  why       %s\n", c.Why)
+		b.WriteString(fmt.Sprintf("  why       %s\n", c.Why))
 	}
 	for _, v := range c.Violations {
-		fmt.Fprintf(&b, "  ■ %s\n", v.Text)
+		b.WriteString(fmt.Sprintf("  ■ %s\n", v.Text))
 	}
 	if len(c.Nodes) > 0 {
 		var ns []string
 		for _, n := range c.Nodes {
 			ns = append(ns, fmt.Sprintf("%s (run %d)", NodeName(n.Node), n.Run))
 		}
-		fmt.Fprintf(&b, "  read      %s\n", strings.Join(ns, ", "))
+		b.WriteString(fmt.Sprintf("  read      %s\n", strings.Join(ns, ", ")))
 	}
 	if c.Result == Failed && c.Confirmed {
 		b.WriteString("  → collect a support bundle before changing anything: rock-solid support-bundle\n")
