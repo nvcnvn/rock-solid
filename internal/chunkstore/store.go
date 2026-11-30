@@ -1582,10 +1582,11 @@ func (s *Store) clearListed(d disklog.Entry) {
 // PeerState appends to dst what a member reports to peering of PG pg of the pool's pgs PGs: each
 // chunk of the PG it logged or lists, and the newest interval whose decision it persisted for the
 // PG, 0 for none. A primary's gated writes and punches that wait for peering's decision count as
-// logged, and as held whole up to the first whose records failed; its own recovery copy counts
-// once it maps. Until every write and punch of the PG's chunks has its records durable or failed,
-// those of a member mapped too, and every missing list being persisted is resolved, it returns
-// ErrUnresolved, since what it reports would change after the member answered.
+// logged, and as held whole up to the first whose records failed, and so does a member's write
+// waiting to be mapped behind versions its replay gated; its own recovery copy counts once it
+// maps. Until every write and punch of the PG's chunks has its records durable or failed, and
+// every missing list being persisted is resolved, it returns ErrUnresolved, since what it reports
+// would change after the member answered.
 func (s *Store) PeerState(pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32, error) {
 	if err := s.unavailable(); err != nil {
 		return dst, 0, err
@@ -1599,7 +1600,7 @@ func (s *Store) PeerState(pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32,
 		if !cs.live || core.PGIndexOf(cs.id.Hash(), pgs) != pg {
 			continue
 		}
-		if len(cs.waiting) > 0 || slices.ContainsFunc(cs.pending, func(oi int32) bool { return s.ops[oi].left > 0 || !s.ops[oi].req.Gated }) {
+		if len(cs.waiting) > 0 || slices.ContainsFunc(cs.pending, func(oi int32) bool { return s.ops[oi].left > 0 }) {
 			return dst, 0, ErrUnresolved
 		}
 		gated = gated || len(cs.pending) > 0

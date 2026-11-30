@@ -319,6 +319,34 @@ func TestARestartedMemberSettlesItsReplayedWrites(t *testing.T) {
 	}
 }
 
+// A restarted member that takes a write behind the versions its replay gated, while the PG is still in its old interval,
+// answers the peering its ask starts: the write waits to be mapped behind them, its records durable, so its store has
+// nothing unresolved (seed 1376 of TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles).
+func TestARestartedMemberAnswersPeeringWithAWriteBehindItsGatedOnes(t *testing.T) {
+	for seed := uint64(1); seed <= 3; seed++ {
+		r := seededSoleRun(t, seed, 2, 3)
+		c := r.c
+		ch := chunkIn(pg0, 1, 0)
+		c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+		c.settle()
+		m := c.node(r.members()[1].Disk)
+		c.s.CrashRandom(uint32(m))
+		c.s.Restart(uint32(m))
+		for !c.reps[m].Store().Serving() {
+			c.runFor(1_000)
+		}
+		if got := c.reps[m].Store().Unsettled(nil); !slices.Contains(got, ch) {
+			t.Fatalf("seed %d: replay left %v gated", seed, got)
+		}
+		c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+		c.runFor(100_000)
+		r.tick(10_000_000)
+		if got := c.reps[m].Store().Unsettled(nil); len(got) != 0 {
+			t.Fatalf("seed %d: the restarted member keeps %v gated", seed, got)
+		}
+	}
+}
+
 func TestAMemberThatNeverAsksKeepsItsReplayedWritesGated(t *testing.T) {
 	t.Parallel()
 	if mapped, gated := restartMember(t, 1, func(p *replicaPlants) { p.memberNoAsk = true }); mapped || len(gated) == 0 {
