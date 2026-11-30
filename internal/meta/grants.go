@@ -36,10 +36,12 @@ type Issuer struct {
 	Start core.Tick
 }
 
-// PoolGrant is a pool's grant in a session heartbeat's answer, in blocks.
+// PoolGrant is a pool's grant in a session heartbeat's answer, in blocks, or its grants outstanding
+// in the answer to a node's report, which also carries its write_limit, 0 for each disk's default.
 type PoolGrant struct {
-	Pool  core.PoolID
-	Grant uint64
+	Pool       core.PoolID
+	Grant      uint64
+	WriteLimit uint8
 }
 
 // grantEntry is a session's grant in a pool: its last ask and buffered blocks, the grant last
@@ -53,8 +55,9 @@ type grantEntry struct {
 // poolGrants is a pool's room for grants as of the last Step, its flushes not yet in the fills
 // the leader holds, and its capacity figures and conditions.
 type poolGrants struct {
-	id    core.PoolID
-	ready bool
+	id         core.PoolID
+	writeLimit uint8
+	ready      bool
 	// since is when ready last changed, or the pool's first step under this leader.
 	since core.Tick
 	// room is the pool's available figure before grants, gap its smallest g_d, level its water
@@ -375,8 +378,8 @@ const FillFresh = core.Tick(2_000_000)
 
 // Membership sets m to the leader's answer to a node's report at t: each committed disk not gone
 // that at gives a loop, with the size and log reserve its node last reported and the fill its
-// heartbeat gave within FillFresh, each committed pool's grants outstanding, and the committed
-// shard map.
+// heartbeat gave within FillFresh, each committed pool's grants outstanding and write_limit, and the
+// committed shard map.
 func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) (core.NodeID, bool)) {
 	m.Disks, m.Grants = m.Disks[:0], m.Grants[:0]
 	for i := range c.disks {
@@ -390,7 +393,7 @@ func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) 
 		m.Disks = append(m.Disks, DiskAddr{Disk: d.ID, Log: d.Log, At: loop, Blocks: f.blocks, Reserve: f.reserve, Live: f.live, Filled: fresh})
 	}
 	for _, pg := range c.pgrants {
-		m.Grants = append(m.Grants, PoolGrant{Pool: pg.id, Grant: c.Granted(pg.id)})
+		m.Grants = append(m.Grants, PoolGrant{Pool: pg.id, Grant: c.Granted(pg.id), WriteLimit: pg.writeLimit})
 	}
 	// ponytail: every entry in every answer, as a restarted node needs the settings of each group
 	// its disks may hold before they recover; an answer past core.MaxMsgData is not sent, so send
@@ -480,6 +483,7 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			}
 		}
 		pg.ready, pg.room, pg.gap, pg.cover = ready && gap != math.MaxUint64, pg.figures.Ungranted, gap, cover
+		pg.writeLimit = cp.Pool.WriteLimit
 		if old != nil && old.ready != pg.ready {
 			pg.since = now
 		}

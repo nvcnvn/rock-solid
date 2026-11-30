@@ -965,7 +965,7 @@ func grantRoomBreaksWithin(t *testing.T, n uint64, pl grantPlants) bool {
 
 // The leader's answer to a node's report carries each disk's size and log reserve as its node
 // reported them, 0 for a disk whose node has not, its fill while both of the leader's clocks show
-// less than FillFresh since its heartbeat, and each pool's grants outstanding.
+// less than FillFresh since its heartbeat, and each pool's grants outstanding and write_limit.
 func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 	r := roomy(t, 2)
 	r.rounds(1, []uint64{mib(256), mib(128)}, make([]uint64, 2))
@@ -984,7 +984,7 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 	if a := answer(1); !a.Filled || a.Live != gb(400) || a.Blocks != gb(1000) || a.Reserve != 8*mib(64) {
 		t.Fatalf("disk 1 answered as %+v", a)
 	}
-	if want := []PoolGrant{{Pool: 1, Grant: r.Granted()}}; want[0].Grant == 0 || !slices.Equal(m.Grants, want) {
+	if want := []PoolGrant{{Pool: 1, Grant: r.Granted(), WriteLimit: 90}}; want[0].Grant == 0 || !slices.Equal(m.Grants, want) {
 		t.Fatalf("the answer carries grants %+v, want %+v", m.Grants, want)
 	}
 	if a := answer(2); a.Blocks != 0 || a.Reserve != 0 {

@@ -33,10 +33,13 @@ func writingDevice(tb testing.TB) *devRun {
 	return d
 }
 
-// write has the device take a one-block write of session 5, settles it and reports whether it was acknowledged.
-func (r *devRun) write(id uint64) bool {
+// write has the device take a one-block write of session 5 to inode 7, settles it and reports whether it was acknowledged.
+func (r *devRun) write(id uint64) bool { return r.writeTo(id, 7) }
+
+// writeTo has the device take a one-block write of session 5 to inode, settles it and reports whether it was acknowledged.
+func (r *devRun) writeTo(id uint64, inode core.InodeID) bool {
 	u := chunkstore.Update{Kind: chunkstore.KindWrite, ID: core.RequestID(id), PG: chunkstore.PGFields{Epoch: 2, PG: core.PGID{Pool: 1}, Interval: 1},
-		Session: 5, Incarnation: 1, Chunk: core.ChunkID{Volume: 1, Inode: 7}, Len: core.BlockSize}
+		Session: 5, Incarnation: 1, Chunk: core.ChunkID{Volume: 1, Inode: inode}, Len: core.BlockSize}
 	ev := core.Event{Kind: core.EvNetRecv, Peer: client}
 	ev.Msg.Len = uint16(len(chunkstore.AppendUpdate(ev.Msg.Body[:0], &u)))
 	buf, err := r.ctx.Pool.AllocZeroed(core.BlockSize)

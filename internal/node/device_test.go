@@ -612,3 +612,39 @@ func TestTheMembershipGivesAdmissionTheDisksAndGrants(t *testing.T) {
 		t.Fatalf("a write past write_limit on disk 6 answered %+v", rps)
 	}
 }
+
+// A pool set with a lower write_limit reaches the replica in the membership: a write to a PG whose
+// other member, disk 6, is at 30% passes under the disk's default limit and is refused for space
+// once the membership carries the pool's write_limit of 25%.
+func TestThePoolsWriteLimitReachesTheReplica(t *testing.T) {
+	d := newDevRun(t, sim.NewDisk(devBlocks))
+	d.start(1)
+	d.settle()
+	n := newRun(t, 1)
+	n.out.Reset()
+	n.n.Take(&n.ctx, 7, &DeviceOutput{Opened: d.opened}, &n.out)
+	m := meta.Membership{Disks: []meta.DiskAddr{{Disk: 5, Log: d.opened.Log, At: core.NodeID{Node: 4, Loop: 3}},
+		{Disk: 6, Log: 0x66, At: core.NodeID{Node: 5}, Blocks: 1000, Live: 300, Filled: true}}, Grants: []meta.PoolGrant{{Pool: 1}}}
+	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeDisks(pool, group, &m, msg) })
+	toDevice(n, d)
+	n.table(0, chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
+	toDevice(n, d)
+	tbl := chunkstore.Table{Epoch: 2, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 2, MinLive: 1,
+		PGs: []chunkstore.PGEntry{{Members: []chunkstore.Member{{Disk: 5}, {Disk: 6, Mark: chunkstore.MarkDown}}, Interval: 1, Activated: 1}}}}}
+	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeTable(pool, group, &tbl, msg) })
+	toDevice(n, d)
+	d.ctx.Now, d.ctx.Raw = d.ctx.Now+60_000_000, d.ctx.Raw+60_000_000
+	d.out.Reset()
+	d.d.OnEvent(&d.ctx, &core.Event{Kind: core.EvTimer, Timer: chunkstore.PeerTimer}, &d.out)
+	d.take()
+	d.settle()
+	if !d.write(1) {
+		t.Fatal("a write under disk 6's default write_limit was refused")
+	}
+	m.Grants[0].WriteLimit = 25
+	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeDisks(pool, group, &m, msg) })
+	toDevice(n, d)
+	if d.writeTo(2, 8) {
+		t.Fatal("a write past the pool's write_limit of 25% on disk 6 was acknowledged")
+	}
+}

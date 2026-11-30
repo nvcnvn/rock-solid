@@ -364,7 +364,7 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 	}
 	body = binary.AppendUvarint(body, uint64(len(m.Grants)))
 	for _, g := range m.Grants {
-		body = binary.AppendUvarint(binary.AppendUvarint(body, uint64(g.Pool)), g.Grant)
+		body = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(body, uint64(g.Pool)), g.Grant), uint64(g.WriteLimit))
 	}
 	body = binary.AppendUvarint(binary.AppendUvarint(body, m.MapV), uint64(len(m.Plans)))
 	for i := range m.Plans {
@@ -374,8 +374,8 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 }
 
 // DecodeDisks decodes a disk membership message into m, reusing its slices; one that does not
-// decode, has a token, or whose disk IDs are not nonzero and rising or pool IDs not rising, is
-// ErrMalformed.
+// decode, has a token, or whose disk IDs are not nonzero and rising, pool IDs not rising or write
+// limits over 100, is ErrMalformed.
 func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 	m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
 	b, err := untokened(pool, KindDisks, msg)
@@ -396,12 +396,12 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 			Blocks: blocks, Reserve: reserve, Live: fill - min(fill, 1), Filled: fill != 0})
 	}
 	for n, first := d.count(), true; n > 0 && !d.bad; n, first = n-1, false {
-		id, grant := d.uvarint(), d.uvarint()
-		if id > 0xffffffff || !first && id <= uint64(m.Grants[len(m.Grants)-1].Pool) {
+		id, grant, limit := d.uvarint(), d.uvarint(), d.uvarint()
+		if id > 0xffffffff || limit > 100 || !first && id <= uint64(m.Grants[len(m.Grants)-1].Pool) {
 			d.bad = true
 			break
 		}
-		m.Grants = append(m.Grants, PoolGrant{Pool: core.PoolID(id), Grant: grant})
+		m.Grants = append(m.Grants, PoolGrant{Pool: core.PoolID(id), Grant: grant, WriteLimit: uint8(limit)})
 	}
 	m.MapV = d.uvarint()
 	for n := d.count(); n > 0 && !d.bad; n-- {

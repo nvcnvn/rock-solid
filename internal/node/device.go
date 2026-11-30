@@ -550,7 +550,7 @@ func (d *Device) free(ctx *core.Context, acts []core.Action) []core.Action {
 	return acts
 }
 
-// TakeMembership hands rep each disk's loop, size, log reserve and fill, and the pools' grants, from the leader's answer to a node's report.
+// TakeMembership hands rep each disk's loop, size, log reserve and fill, and the pools' grants and write limits, from the leader's answer to a node's report.
 func TakeMembership(ctx *core.Context, rep *chunkstore.Replica, ds []meta.DiskAddr, gs []meta.PoolGrant) {
 	for _, a := range ds {
 		rep.SetAddr(a.Disk, a.At)
@@ -561,6 +561,7 @@ func TakeMembership(ctx *core.Context, rep *chunkstore.Replica, ds []meta.DiskAd
 	}
 	for _, g := range gs {
 		rep.SetGrants(g.Pool, g.Grant)
+		rep.SetPool(g.Pool, chunkstore.Pool{WriteLimit: g.WriteLimit})
 	}
 }
 
