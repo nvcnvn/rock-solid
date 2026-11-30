@@ -37,7 +37,12 @@ jobs:
         env:
           MODEL_GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
 
+  # go test by package: the two slowest alone, the rest together.
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        pkgs: [./internal/chunkstore, ./cmd/rock-solid, rest]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -46,26 +51,33 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      # internal/chunkstore alone peaks near 4.3 GB, so three packages at a time keep within the
-      # runner's 16 GB.
       # A runner VM with a VMClock device has it root-only; the daemon refuses to run blind to it, so the
       # runner gets read access as a node's udev rule gives it (docs/design/modularity.md "Runtime in Go").
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
-      - run: go test -p 3 -timeout 30m ./...
-      - run: go test -race -count=1 -run '^TestRingsLeaveALateLoopsDump$' ./cmd/rock-solid
-      - run: scripts/raft-tests.sh
-      - run: |
+      # internal/chunkstore alone peaks near 4.3 GB, so three packages at a time keep within the
+      # runner's 16 GB.
+      - env:
+          PKGS: ${{ matrix.pkgs }}
+        run: |
+          pkgs=$PKGS
+          [ "$pkgs" != rest ] || pkgs=$(go list ./... | grep -vxF "$(go list ./internal/chunkstore ./cmd/rock-solid)")
+          go test -p 3 -timeout 30m $pkgs
+      - if: matrix.pkgs == './cmd/rock-solid'
+        run: go test -race -count=1 -run '^TestRingsLeaveALateLoopsDump$' ./cmd/rock-solid
+      - if: matrix.pkgs == 'rest'
+        run: scripts/raft-tests.sh
+      - if: matrix.pkgs == 'rest'
+        run: |
           for seed in 2 3; do
             RS_CRASH_SEED=$seed go test -count=1 -run '^TestCrashOnARealDisk$' ./internal/driver/uring/
           done
 
-  # scripts/seeds.sh split by test name across the shards, so each ends well inside a job's hour; a
-  # name listed in two packages runs in both.
+  # scripts/seeds.sh in parts: each job runs its contiguous part of every test's seeds.
   seeds:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -74,13 +86,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - env:
+      - run: scripts/seeds.sh
+        env:
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
-        run: |
-          names=$(awk '/^internal\/[^ ]+ Test[^ ]+ [0-9]+$/ && !seen[$2]++ { print $2 }' scripts/seeds.sh |
-            awk -v i="$SHARD" -v n="$SHARDS" '(NR - 1) % n == i')
-          [ -z "$names" ] || scripts/seeds.sh $names
 
   # Lists the ci and negative configurations to check: those with no pass cached under the hash of
   # their model's spec, the configuration and the TLC pin, as the nightly deep job keys its passes.
@@ -111,11 +120,22 @@ jobs:
             if grep -qxF "$key" passed; then
               echo "skip $c: a pass is cached" >>"$GITHUB_STEP_SUMMARY"
             else
-              jq -nc --arg config "$c" --arg key "$key" '{$config, $key}'
+              printf '%s\t%s\t%s\n' "$c" "$key" "$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)"
             fi
-          done | jq -sc . >todo
-          echo "$(jq length todo) configurations to check, $(grep -c '^skip' "$GITHUB_STEP_SUMMARY" || true) skipped" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "models=$(cat todo)" >>"$GITHUB_OUTPUT"
+          done >todo
+          echo "$(wc -l <todo) configurations to check, $(grep -c '^skip' "$GITHUB_STEP_SUMMARY" || true) skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
+          # scripts/model-times.tsv, an unlisted one counted as 600 s: the jobs queue behind every
+          # other job for the account's 20 runners, so a long one started last would end last.
+          jq -Rnc '[inputs | split("\t") | {config: .[0], key: .[1], secs: (.[2] // "" | if . == "" then 600 else tonumber end)}]
+            | sort_by(-.secs)
+            | reduce .[] as $c ([];
+                (map(.secs + $c.secs <= 300 and (.configs | length) < 16) | index(true)) as $i
+                | if $i == null then . + [{secs: $c.secs, configs: [$c.config], keys: [$c.key]}]
+                  else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
+            | map({name: (.configs[0] + (if (.configs | length) > 1 then " and \(.configs | length - 1) more" else "" end)),
+                configs: (.configs | join(" ")), keys: (.keys | tojson)})' <todo >jobs
+          echo "models=$(cat jobs)" >>"$GITHUB_OUTPUT"
       # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
       - id: conform
         env:
@@ -132,20 +152,18 @@ jobs:
           done <scripts/conform-paths
           echo conform=false >>"$GITHUB_OUTPUT"
 
-  # One job per configuration: the configurations run one after another take hours. A ci
+  # A job checks its configurations one after another and saves each pass under its own key; a ci
   # configuration takes at most 600 s on the M4 Pro and the runner checks about 3 times slower.
-  # ponytail: a matrix holds at most 256 jobs; past that many configurations to check, split the
-  # list across two jobs.
   models:
     needs: plan
     if: needs.plan.outputs.models != '[]'
-    name: models (${{ matrix.config }})
+    name: models (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.models) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
@@ -153,20 +171,44 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: |
-          scripts/models.sh ci "$CONFIG" | tee models.log
-          mkdir passed
-          grep '^ok ' models.log >passed/result
+          status=0
+          scripts/models.sh ci $CONFIGS | tee models.log || status=$?
+          grep -E '^(ok|FAIL) ' models.log >>"$GITHUB_STEP_SUMMARY" || true
+          i=0
+          for c in $CONFIGS; do
+            mkdir -p pass/$i
+            grep "^ok   $c: " models.log >pass/$i/result || rm -r pass/$i
+            i=$((i + 1))
+          done
+          exit $status
         env:
-          CONFIG: ${{ matrix.config }}
+          CONFIGS: ${{ matrix.configs }}
           CI_LIMIT: 2000
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # One save per configuration a job may hold, the plan's 16.
+      - if: ${{ !cancelled() && hashFiles('pass/0/result') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: passed
-          key: ${{ matrix.key }}
+          path: pass/0
+          key: ${{ fromJSON(matrix.keys)[0] }}
+      - { if: "!cancelled() && hashFiles('pass/1/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/1, key: "${{ fromJSON(matrix.keys)[1] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/2/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/2, key: "${{ fromJSON(matrix.keys)[2] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/3/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/3, key: "${{ fromJSON(matrix.keys)[3] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/4/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/4, key: "${{ fromJSON(matrix.keys)[4] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/5/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/5, key: "${{ fromJSON(matrix.keys)[5] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/6/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/6, key: "${{ fromJSON(matrix.keys)[6] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/7/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/7, key: "${{ fromJSON(matrix.keys)[7] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/8/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/8, key: "${{ fromJSON(matrix.keys)[8] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/9/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/9, key: "${{ fromJSON(matrix.keys)[9] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/10/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/10, key: "${{ fromJSON(matrix.keys)[10] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/11/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/11, key: "${{ fromJSON(matrix.keys)[11] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/12/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/12, key: "${{ fromJSON(matrix.keys)[12] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/13/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/13, key: "${{ fromJSON(matrix.keys)[13] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/14/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/14, key: "${{ fromJSON(matrix.keys)[14] }}" } }
+      - { if: "!cancelled() && hashFiles('pass/15/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/15, key: "${{ fromJSON(matrix.keys)[15] }}" } }
 
   conform:
     needs: plan
-    if: needs.plan.outputs.conform == 'true' && github.event_name != 'pull_request'
+    if: needs.plan.outputs.conform == 'true'
     uses: ./.github/workflows/conform.yml
     with:
       scripted: true

@@ -2,6 +2,8 @@
 # Runs every seeded test in its list over its seeds, each split across JOBS processes (default: the
 # CPUs, at most 4) of GOMEMLIMIT (default 1GiB) and TIMEOUT (default 30m, 0 for none) each. SEEDS
 # replaces every test's count and SEEDS_FIRST its first seed; arguments keep only the tests named.
+# SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
+# runs, one per i, run every seed once.
 # A failing seed prints its replay command and, for an ops test, its reduced case.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -83,6 +85,10 @@ internal/fsclient TestTheMountsLapseRunKeepsItsInvariants 150
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
 jobs=${JOBS:-$((cpus < 4 ? cpus : 4))}
+shard=${SHARD:-0}
+shards=${SHARDS:-1}
+part=
+[ "$shards" = 1 ] || part="part $shard/$shards of "
 only=" ${*:-} "
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -102,7 +108,7 @@ while read -r pkg test count; do
 	pids=()
 	for ((i = 0; i < jobs; i++)); do
 		(cd "$pkg" && exec "$bin" -test.run "^$test\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
-			${SEEDS_FIRST:+-seeds.first "$SEEDS_FIRST"} -seeds.shard "$i/$jobs" >"$tmp/out.$i" 2>&1) &
+			${SEEDS_FIRST:+-seeds.first "$SEEDS_FIRST"} -seeds.shard "$((shard * jobs + i))/$((shards * jobs))" >"$tmp/out.$i" 2>&1) &
 		pids+=($!)
 	done
 	failed=0
@@ -118,14 +124,14 @@ while read -r pkg test count; do
 		echo "$pkg has no test $test" >&2
 	fi
 	if [ $failed -ne 0 ]; then
-		echo "FAIL $pkg $test over $n seeds" >&2
+		echo "FAIL $pkg $test over $part$n seeds" >&2
 		exit 1
 	fi
-	echo "ok $pkg $test: $n seeds in $((SECONDS - began)) s"
+	echo "ok $pkg $test: $part$n seeds in $((SECONDS - began)) s"
 	total=$((total + n))
 done <<<"$tests"
 if [ "$only" != "  " ] && [ $total -eq 0 ]; then
 	echo "no seeded test named$only" >&2
 	exit 1
 fi
-echo "$total seeds in $((SECONDS - start)) s"
+echo "$part$total seeds in $((SECONDS - start)) s"

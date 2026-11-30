@@ -86,7 +86,7 @@
 - **Remove when:** the log can replay its records to one index while it keeps appending and the disk's other indexes serve (Shard indexes through failures).
 
 ## Version pin: GitHub Actions and Java 17 in CI
-- **Where:** each `uses:` in `.github/workflows/`, pinned to a commit with its release in a trailing comment; `java-version` of `actions/setup-java` (Temurin 17) in `gate.yml`, `models.yml`, `conform.yml` and `maelstrom.yml`
+- **Where:** each `uses:` in `.github/workflows/`, pinned to a commit with its release in a trailing comment; `java-version` of `actions/setup-java` (Temurin 17) in `gate.yml`, `models.yml`, `conform.yml`, `maelstrom.yml` and `try.yml`
 - **Why:** a release tag can be moved to other code, so a tag would let an action's owner change what runs with this repository's token; a commit cannot change. TLC's speed depends on the JVM, and the 600 s `ci` budget was measured on Java 17, which TLC 1.7.4 runs on.
 - **Remove when:** never removed, only bumped. Bump an action to a release at least two weeks old, and Java only with a `ci` run of every model that still fits the budget.
 

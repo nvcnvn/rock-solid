@@ -48,15 +48,17 @@ env:
   DEADLINE: "19200"
 
 jobs:
-  # On the SYS-2, never for a pull request: a fork's code must not run on it. The box has two runners
-  # in one capped slice: a gate's jobs take sys2-gate, so they never wait behind a nightly's hours.
+  # A gate's run takes two hosted runners, sweep and plants side by side in about 37 minutes each,
+  # where the SYS-2's one gate runner took them in turn; a hosted runner's traces take about 1.6 times
+  # the SYS-2's, its slowest of the gate's 976 s. A nightly run, hours long, stays on the SYS-2,
+  # never for a pull request: a fork's code must not run on it. It keeps its Go cache on its own disk.
   traces:
-    if: github.event_name != 'pull_request'
+    if: inputs.scripted || github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
         mode: [sweep, plants]
-    runs-on: [self-hosted, "${{ inputs.scripted && 'sys2-gate' || 'sys2' }}"]
+    runs-on: ${{ inputs.scripted && 'ubuntu-latest' || fromJSON('["self-hosted", "sys2"]') }}
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,6 +66,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ inputs.scripted == true }}
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin

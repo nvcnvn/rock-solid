@@ -1,0 +1,79 @@
+# An agent's mid-work check on a try/<name> branch, started by tryrun.sh: runs one command split across
+# the parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs
+# in the first job alone.
+name: try
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: The command, as a shell line
+        required: true
+      parts:
+        description: The jobs' indexes, as a JSON list
+        default: "[0]"
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  try:
+    if: startsWith(github.ref, 'refs/heads/try/')
+    name: try (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The newest Go cache a gate saved, restored but never saved: a try branch's own would crowd the
+      # models' passes out of the repository's 10 GB. The paths are setup-go's, which key the entry.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-Linux-x64-ubuntu
+          restore-keys: setup-go-Linux-x64-ubuntu
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - env:
+          COMMAND: ${{ inputs.command }}
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          eval "set -- $COMMAND"
+          i=1
+          while [[ ${!i:-} == *=* ]]; do i=$((i + 1)); done
+          case ${!i:-} in
+          scripts/seeds.sh) ;;
+          go)
+            args=() pkgs=()
+            for a in "$@"; do
+              if [[ $a == ./* ]]; then pkgs+=("$a"); else args+=("$a"); fi
+            done
+            mine=$(go list "${pkgs[@]}" | awk -v i="$SHARD" -v n="$SHARDS" '(NR - 1) % n == i')
+            [ -n "$mine" ] || { echo "no package in this part"; exit 0; }
+            set -- "${args[@]}" $mine
+            ;;
+          *) [ "$SHARD" = 0 ] || { echo "only the first part runs $COMMAND"; exit 0; } ;;
+          esac
+          echo "part $SHARD of $SHARDS: $*"
+          env "$@"
