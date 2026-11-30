@@ -214,3 +214,19 @@ func TestAnAttributeFetchReadBeforeTheMountsOwnSetxattrDoesNotRefillItsCache(t *
 		t.Errorf("getxattr after the mount's own set answered %q", got)
 	}
 }
+
+// A split value whose piece never joins its head, as a corrupt piece, fails EIO after a bounded
+// number of reads again.
+func TestAPiecedReadThatNeverJoinsFailsEIO(t *testing.T) {
+	h := newMount(t, Config{Strict: true})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ok(h.setxattr(ino, "user.v", bytes.Repeat([]byte("v"), 3000), 0))
+	k, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeXattr | meta.PieceBit, Piece: 1, Name: []byte("user.v")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(k, []byte("corrupt"))}})
+	h.errno(h.getxattr(ino, "user.v", 4000), EIO)
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(k, bytes.Repeat([]byte("x"), meta.MaxValue))}})
+	h.errno(h.getxattr(ino, "user.v", 4000), EIO)
+}

@@ -120,9 +120,13 @@ func (m *Machine) pieces(o *op, inode uint64, tag byte, name, head []byte, out *
 	return true
 }
 
+// maxRereads bounds the reads again of a split value whose pieces do not join its head, which a
+// corrupt piece never does.
+const maxRereads = 16
+
 // joined is the value of head and the pieces read after it, in o.reply; false with o answered
-// EIO when it does not decode, or sent from step 0 again when a piece is gone or the pieces are
-// not the head's value's, as a set since the head was read leaves them.
+// EIO when the head does not decode, or sent from step 0 again when a piece is gone or the pieces
+// are not the head's value's, as a set since the head was read leaves them.
 func (m *Machine) joined(o *op, head []byte, out *Output) ([]byte, bool) {
 	n, v, err := meta.DecodeHead(head)
 	if err != nil {
@@ -139,19 +143,26 @@ func (m *Machine) joined(o *op, head []byte, out *Output) ([]byte, bool) {
 			}
 		}
 		if p == nil {
-			o.step, o.again = 0, true
-			m.run(o, out)
-			return nil, false
+			return m.reread(o, out)
 		}
 		if o.reply, err = meta.AppendPiece(o.reply, p, i, n); err != nil {
-			m.fail(o, EIO, out)
-			return nil, false
+			return m.reread(o, out)
 		}
 	}
 	if !meta.Whole(head, o.reply) {
-		o.step, o.again = 0, true
-		m.run(o, out)
-		return nil, false
+		return m.reread(o, out)
 	}
 	return o.reply, true
+}
+
+// reread sends o from step 0 again, or answers it EIO once it did maxRereads times.
+func (m *Machine) reread(o *op, out *Output) ([]byte, bool) {
+	if o.rereads == maxRereads {
+		m.fail(o, EIO, out)
+		return nil, false
+	}
+	o.rereads++
+	o.step, o.again = 0, true
+	m.run(o, out)
+	return nil, false
 }

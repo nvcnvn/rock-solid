@@ -311,6 +311,8 @@ type op struct {
 	// answered a Txn of, and replayed one its replay record answered.
 	local             fuseproto.Errno
 	settled, replayed bool
+	// rereads counts a pieced read's reads again from its head.
+	rereads int
 }
 
 // New is a mount's machine.
