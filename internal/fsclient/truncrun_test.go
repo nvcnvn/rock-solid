@@ -1,0 +1,310 @@
+package fsclient
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+const invTruncCut = "an extension never exposes a byte a truncate cut off, nor loses one written under it"
+
+// truncGhost is what the truncate run knows of its files beyond the history: per inode, the size
+// the current state last held, whether a purge entry was pending, and the truncates the state
+// applied; each write by its ID, and each inode's writes.
+type truncGhost struct {
+	err     error
+	size    map[uint64]uint64
+	start   map[uint64]uint64
+	pending map[uint64]bool
+	cuts    map[uint64][]cut
+	writes  map[uint64]*ghostWrite
+	byIno   map[uint64][]*ghostWrite
+	// truncates counts the cuts seen, and words the words of reads checked against them.
+	truncates, words int
+}
+
+// cut is a purge entry from size the current state took at at, its purge seen ended at purged, 0
+// until.
+type cut struct {
+	at, purged core.Tick
+	size       uint64
+}
+
+// ghostWrite is a write of the truncate run: its history operation, its bytes, the completion of
+// the last truncate its process made before it, and when an fsync or close of its handle that
+// returned after it did, 0 until one did.
+type ghostWrite struct {
+	op, daemon int
+	ino        uint64
+	off, end   uint64
+	under      core.Tick
+	synced     core.Tick
+}
+
+// look reads the attributes of ino, and its purge entry if there is one, from s.
+func (r *fsRun) look(s *meta.Shard, ino uint64) (a meta.Attr, p meta.Purge, pending, ok bool) {
+	k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
+	if s.Scan(k, append(k, 0), 1, &r.scan) != nil || len(r.scan.KVs) != 1 || meta.DecodeAttr(r.scan.KVs[0].Value, &a) != nil {
+		return a, p, false, false
+	}
+	k, _ = meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	if s.Scan(k, append(k, 0), 1, &r.scan) == nil && len(r.scan.KVs) == 1 {
+		p, err := meta.DecodePurge(r.scan.KVs[0].Value)
+		return a, p, err == nil, true
+	}
+	return a, p, false, true
+}
+
+// observe notes, for each file a process or a name holds, each cut the current state took: a
+// purge entry that appeared, or whose start moved down, as a truncate's does, whether or not the
+// size went down, since a truncate also cuts the bytes its node wrote but had not committed; and
+// the end of its purge. It checks each larger size: after a cut, only a write or truncate that
+// had not returned before it may grow the file past the cut.
+func (r *fsRun) observe() {
+	s := r.current()
+	if s == nil {
+		return
+	}
+	g, now := &r.tg, r.s.Time()
+	var inos [2 + 4*clientNodes]uint64
+	n := 0
+	for _, f := range r.files {
+		inos[n], n = f.ino, n+1
+	}
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			inos[n], n = pr.ino, n+1
+		}
+	}
+	for i, ino := range inos[:n] {
+		if ino == 0 || slices.Contains(inos[:i], ino) {
+			continue
+		}
+		a, p, pending, ok := r.look(s, ino)
+		if !ok {
+			continue
+		}
+		was, seen := g.size[ino]
+		start, had := g.start[ino], g.pending[ino]
+		g.size[ino], g.pending[ino], g.start[ino] = a.Size, pending, p.Start
+		cs := g.cuts[ino]
+		if pending && (!had || p.Start < start) {
+			g.truncates++
+			cs = append(cs, cut{at: now, size: p.Start})
+			g.cuts[ino] = cs
+		}
+		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
+			if bound := r.grown(ino, cs[len(cs)-1]); a.Size > bound {
+				g.err = fmt.Errorf("inode %x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
+					ino, was, a.Size, now, bound, cs[len(cs)-1].size, cs[len(cs)-1].at)
+			}
+		}
+		for j := range cs {
+			if !pending && cs[j].purged == 0 {
+				cs[j].purged = now
+			}
+		}
+	}
+}
+
+// grown is the most a file may hold after cut c: its size, or the end of a write or the size of a
+// truncate of the file that had not returned when c was taken.
+func (r *fsRun) grown(ino uint64, c cut) uint64 {
+	bound := c.size
+	for _, op := range r.hist.Ops() {
+		if op.Input[0]>>8 != ino || op.Done && op.Complete <= c.at {
+			continue
+		}
+		switch op.Input[0] & 0xff {
+		case sim.FileWrite:
+			bound = max(bound, op.Input[1]+op.Input[2])
+		case sim.FileTruncate:
+			bound = max(bound, op.Input[1])
+		}
+	}
+	return bound
+}
+
+// truncNext is the truncate run's next call of pr: on a file no other process of its daemon has
+// open, writes of fresh IDs, at times past the size and one time in 16 in a later chunk, truncates
+// to a smaller or larger size, fsyncs and reads, a few calls an open.
+func (pr *runProc) truncNext() {
+	r, p, rng := pr.d.r, pr.p, pr.d.r.rng
+	if ops := r.hist.Ops(); pr.op < len(ops) && ops[pr.op].Client == pr.client && ops[pr.op].Done && ops[pr.op].Output[0] == 0 {
+		op := ops[pr.op]
+		switch op.Input[0] & 0xff {
+		case sim.FileRead:
+			r.checkRead(pr, op.Input[1])
+		case sim.FileFsync, sim.FileClose:
+			for _, w := range r.tg.byIno[op.Input[0]>>8] {
+				if wo := r.hist.Ops()[w.op]; w.synced == 0 && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
+					w.synced = op.Complete
+				}
+			}
+		case sim.FileTruncate:
+			pr.truncAt = op.Complete
+		}
+	}
+	switch {
+	case !pr.open:
+		i := int(rng.Below(2))
+		if r.files[i].ino == 0 || slices.ContainsFunc(pr.d.procs, func(q *runProc) bool { return q.open && q.file == i }) {
+			return
+		}
+		pr.file, pr.open, pr.left, pr.id = i, true, int(rng.Range(2, 8)), 1
+		pr.name, pr.openAt, pr.linger, pr.truncAt = r.files[i].name, r.s.Time(), 0, 0
+		p.Open(pr.name, 2)
+	case pr.left == 0:
+		p.Close()
+		pr.closing = true
+	default:
+		pr.left--
+		size := r.sizes[pr.ino]
+		switch k := rng.Below(8); {
+		case k < 3:
+			off := 8 * int64(rng.Below(uint64(size+2*sim.PageSize)/8))
+			if rng.Chance(1, 16) {
+				off = int64(rng.Range(1, 3))*core.ChunkSize - 8*int64(rng.Below(sim.PageSize/8))
+			}
+			n := 8 * int64(rng.Range(1, 1024))
+			r.ids++
+			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), under: pr.truncAt}
+			r.tg.writes[r.ids] = w
+			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
+			p.Write(off, words(r.ids, off, int(n)))
+			r.sizes[pr.ino] = max(size, off+n)
+		case k == 3:
+			p.Truncate(8 * int64(rng.Below(uint64(size+sim.PageSize)/8)))
+		case k == 4:
+			p.Fsync()
+		default:
+			p.Read(8*int64(rng.Below(uint64(size+sim.PageSize)/8)), 8*int(rng.Range(1, 1024)))
+		}
+	}
+}
+
+// checkRead checks what pr's read at off returned, in a handle opened after the cuts it is checked
+// against: no word another node's write wrote before a cut lies at or past the cut's size, and no
+// word an fsync or close of a write's handle covered before the open is zero, unless a cut at or
+// below it came while the write was in flight or before the writer's node took it, by a truncate
+// of its own process or the end of its purge.
+func (r *fsRun) checkRead(pr *runProc, off uint64) {
+	if r.tg.err != nil {
+		return
+	}
+	data, ino, cs := pr.p.Data, pr.ino, r.tg.cuts[pr.ino]
+	for i := 0; i+8 <= len(data); i += 8 {
+		o := off + uint64(i)
+		v := binary.LittleEndian.Uint64(data[i:])
+		r.tg.words++
+		if v == 0 {
+			continue
+		}
+		w := r.tg.writes[v>>32]
+		if w == nil || v&(1<<32-1) != o/8 {
+			r.tg.err = fmt.Errorf("client %d read word %x at %d of inode %x, which no write put there", pr.client, v, o, ino)
+			return
+		}
+		wo := r.hist.Ops()[w.op]
+		for _, c := range cs {
+			if w.daemon != pr.d.k && c.size <= o && wo.Done && wo.Complete < c.at && c.at < pr.openAt {
+				r.tg.err = fmt.Errorf("client %d read at %d of inode %x the word of write %d, which returned at %d before the cut to %d at %d", pr.client, o, ino, v>>32, wo.Complete, c.size, c.at)
+				return
+			}
+		}
+	}
+	for _, w := range r.tg.byIno[ino] {
+		if w.synced == 0 || w.synced >= pr.openAt {
+			continue
+		}
+		invoke := r.hist.Ops()[w.op].Invoke
+		for o := max(w.off, off); o < min(w.end, off+uint64(len(data))); o += 8 {
+			if !bytes.Equal(data[o-off:o-off+8], make([]byte, 8)) {
+				continue
+			}
+			if !slices.ContainsFunc(cs, func(c cut) bool {
+				return c.size <= o && (c.at > invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
+			}) {
+				r.tg.err = fmt.Errorf("client %d read zero at %d of inode %x, which write %d covered, synced at %d before the open at %d", pr.client, o, ino, w.op, w.synced, pr.openAt)
+				return
+			}
+		}
+	}
+}
+
+// punch sends the punches the purger asked for through the replica's purge client, one of the
+// purger's session and term, numbering its requests from the term up. With tailInMemory planted
+// the first punch of an entry leaves the rest of its block.
+func (m *metaRep) punch(ctx *core.Context, acts []core.Action) []core.Action {
+	for _, p := range m.punches {
+		if m.pc == nil || m.pterm != p.Incarnation {
+			m.pterm = p.Incarnation
+			m.pc = chunkstore.NewClient(chunkstore.ClientConfig{Session: p.Session, Incarnation: p.Incarnation, IDBase: core.RequestID(p.Incarnation << 32)})
+			for i := range 3 {
+				m.pc.SetAddr(uint32(i)+1, devAt(i))
+			}
+			t := runTable()
+			m.pcout.Reset()
+			m.pc.SetTable(ctx, t, &m.pcout)
+			acts = m.punched(acts)
+		}
+		off := uint64(p.Off)
+		if m.r.plant.tailInMemory && off%core.BlockSize != 0 {
+			off = (off/core.BlockSize + 1) * core.BlockSize
+		}
+		m.pcout.Reset()
+		f := chunkstore.File{Pool: 1, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}
+		if off == core.ChunkSize {
+			m.sv.Punched(p.Token, true)
+		} else if m.pc.Punch(ctx, p.Token, f, uint64(p.Index)*core.ChunkSize+off, core.ChunkSize-off, &m.pcout) != nil {
+			m.sv.Punched(p.Token, false)
+		}
+		acts = m.punched(acts)
+	}
+	return acts
+}
+
+// punched hands the purger the answers to its punches.
+func (m *metaRep) punched(acts []core.Action) []core.Action {
+	for _, d := range m.pcout.Done {
+		m.sv.Punched(d.Token, d.Status == chunkstore.StatusOK || d.Status == chunkstore.StatusUnfound)
+	}
+	return append(acts, m.pcout.Actions...)
+}
+
+// newTruncRun is the mount's run with the truncate workload in place of close-to-open's, and the
+// shard's leader running its purger.
+func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
+	r := newFSRun(t, seed, p)
+	r.truncating = true
+	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{},
+		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
+	return r
+}
+
+// The truncate run: both nodes' processes write, truncate down and up, fsync and read the same
+// files under the mount run's faults while the shard's leader purges: no read in a handle opened
+// after a truncate the state applied finds a word the other node wrote before it at or past its
+// size, none finds zero where a write an fsync covered stood, unless a truncate could cut it, and
+// after a truncate the size grows only by what writes and truncates since reach.
+func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
+	var truncates, words int
+	seeds.Run(t, 1, 10, func(seed uint64) {
+		r := newTruncRun(t, seed, plants{})
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		truncates, words = truncates+r.tg.truncates, words+r.tg.words
+	})
+	if seeds.Default() && (truncates < 10 || words < 10000) {
+		t.Fatalf("%d truncates seen, %d words read", truncates, words)
+	}
+}

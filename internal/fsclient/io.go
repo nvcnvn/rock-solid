@@ -42,7 +42,7 @@ func past(o *op, n *node) bool {
 func extends(o *op, n *node) bool { return o.req.Offset+uint64(o.req.Size) > n.attr.Size }
 
 // unpurged reports that an extension of n waits to read the file's purge entry absent.
-func unpurged(n *node) bool { return n.cleared <= n.lowered }
+func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.plant.extendOverPurge }
 
 // purge reads ino's purge entry into o's slot 3, after the router's election wait when later.
 func (m *Machine) purge(o *op, ino uint64, later bool, out *Output) {
@@ -78,7 +78,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	o.req.Size = uint32(len(data))
 	n := m.node(o.req.NodeID)
-	if !past(o, n) && !n.draining && (!extends(o, n) || !unpurged(n)) || m.plant.raiseAfterWrite {
+	if !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
 		return
@@ -116,7 +116,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		if !m.lock(o, n) {
 			return
 		}
-		if extends(o, n) && unpurged(n) {
+		if extends(o, n) && m.unpurged(n) {
 			m.unlock(o, out)
 			m.purge(o, ino, false, out)
 			o.step = writePurge
@@ -259,6 +259,10 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	ino := o.req.NodeID
+	if o.req.Opcode != fuseproto.OpWrite {
+		m.run(o, out)
+		return
+	}
 	m.wrote(o, out)
 	if n := m.nodes[ino]; n != nil && n.draining && n.busy.step == drainWrites {
 		m.run(n.busy, out)
@@ -307,7 +311,9 @@ func (m *Machine) drain(o *op, out *Output) {
 	case drainAnswer:
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
-			n.written = min(n.written, n.attr.Size)
+			if !m.plant.noCut {
+				n.written = min(n.written, n.attr.Size)
+			}
 		}
 		n.draining = false
 		m.end(o, out)
@@ -329,8 +335,11 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		o.step = 0
 		m.commit(o, out)
+	case writeChunk:
+		n.zeroAt, n.zeroEnd, o.step = 0, 0, 2
+		m.commit(o, out)
 	case 0:
-		if n == nil || !n.wrote {
+		if n == nil || !n.wrote && n.zeroEnd == 0 {
 			m.empty(o, out)
 			return
 		}
@@ -352,8 +361,13 @@ func (m *Machine) commit(o *op, out *Output) {
 				return
 			}
 		}
+		if n.zeroEnd > n.zeroAt {
+			o.step = writeChunk
+			m.chunks(o, ChunkCall{Off: n.zeroAt, Data: make([]byte, n.zeroEnd-n.zeroAt)}, out)
+			return
+		}
 		a := n.attr
-		if n.written > a.Size && unpurged(n) {
+		if n.written > a.Size && m.unpurged(n) {
 			m.unlock(o, out)
 			m.purge(o, ino, false, out)
 			o.step = writePurge

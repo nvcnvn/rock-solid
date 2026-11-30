@@ -153,6 +153,12 @@ type plants struct {
 	// keepOnResume drops none of the kernel's pages on a resume, and writeLapsed sends a chunk
 	// write while the lease has lapsed.
 	keepOnResume, writeLapsed bool
+	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
+	// (neg-no-rewrite), extendOverPurge extends a file without waiting for its purge
+	// (neg-extend-over-purge), and daemonPunch and tailInMemory have the truncating node zero the
+	// rest of the new size's chunk (neg-daemon-punch), or of its block (neg-tail-in-memory, with
+	// the purger's first punch from the next block), by a write at its next commit.
+	noCut, extendOverPurge, daemonPunch, tailInMemory bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
@@ -212,6 +218,8 @@ type node struct {
 	// file's purge entry absent: while cleared is not past lowered, an extension waits for the
 	// purge a truncate the node took may have left pending.
 	lowered, cleared uint64
+	// zeroAt and zeroEnd are the bytes a planted truncate zeroes at the node's next commit.
+	zeroAt, zeroEnd uint64
 }
 
 type handle struct {

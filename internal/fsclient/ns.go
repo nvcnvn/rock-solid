@@ -3,6 +3,7 @@ package fsclient
 import (
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -365,7 +366,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			}
 			pending = &p
 		}
-		if resize && s.Size > shown(n).Size && (!m.purged(o, n) || unpurged(n)) {
+		if resize && s.Size > shown(n).Size && (!m.purged(o, n) || m.unpurged(n)) {
 			m.unlock(o, out)
 			m.purge(o, ino, pending != nil, out)
 			o.step = writePurge
@@ -402,6 +403,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if b.Mtime != a.Mtime {
 			f = append(f, meta.Field{Off: meta.AttrMtime, V: meta.TimeField(b.Mtime)})
 		}
+		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
+			b.Mtime = meta.Mtime(a.Mtime, o.now, 0)
+		}
 		b.Ctime = max(o.now, a.Ctime+1)
 		if resize {
 			b.Size = s.Size
@@ -422,6 +426,12 @@ func (m *Machine) setattr(o *op, out *Output) {
 		m.change(n)
 		if cut {
 			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
+			switch s := n.attr.Size; {
+			case m.plant.daemonPunch:
+				n.zeroAt, n.zeroEnd = s, min((s/core.ChunkSize+1)*core.ChunkSize, s+64<<10)
+			case m.plant.tailInMemory && s%core.BlockSize != 0:
+				n.zeroAt, n.zeroEnd = s, (s/core.BlockSize+1)*core.BlockSize
+			}
 		}
 		a := shown(n)
 		fa := fuseAttr(ino, &a)

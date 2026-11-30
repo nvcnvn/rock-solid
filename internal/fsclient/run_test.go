@@ -220,6 +220,9 @@ type fsRun struct {
 	// against its kind and fenced session's chunk client numbering below the old one's.
 	idErr, errnoErr, purgeErr, readErr, idsErr error
 	scan                                       meta.ScanResult
+	// truncating runs the truncate workload and the purger, whose ghost state tg holds.
+	truncating bool
+	tg         truncGhost
 }
 
 // runFile is a name of the root directory: its inode and the handle writing it.
@@ -284,7 +287,11 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invTimeout, func() error { return r.timeoutErr })
 	r.inv.Register(invLapsedServe, func() error { return r.servedErr })
 	r.inv.Register(invResumeTrust, func() error { return r.trustErr })
+	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invCloseToOpen, func() error {
+		if r.truncating {
+			return nil
+		}
 		ops, at := r.reopened(r.unfaulted())
 		if i, broken := sim.CloseToOpen(ops); broken {
 			return fmt.Errorf("operation %d: %+v", at[i], r.hist.Ops()[at[i]])
@@ -738,10 +745,11 @@ func (r *fsRun) crashed() {
 	r.crashes++
 }
 
-// purged checks the chunks the daemon called writes of against the current state.
+// purged checks the chunks the daemon called writes of against the current state; a truncate
+// lowers alloc_end below them, which the truncate run's own checks cover.
 func (r *fsRun) purged() error {
 	s := r.current()
-	if s == nil {
+	if s == nil || r.truncating {
 		return nil
 	}
 	return purgeMisses(s.Scan, r.last)
@@ -838,6 +846,11 @@ type metaRep struct {
 	flight []byte
 	// sess is the version of the last session table its server took.
 	sess uint64
+	// pc sends the punches of the purger it runs while it leads, under its term.
+	pc      *chunkstore.Client
+	pterm   uint64
+	pcout   chunkstore.ClientOutput
+	punches []meta.PurgePunch
 }
 
 func (m *metaRep) boot(n *sim.Node) {
@@ -855,7 +868,7 @@ func (m *metaRep) boot(n *sim.Node) {
 	}
 	rng := n.Fork()
 	first := m.s == nil
-	m.flight, m.sv, m.sess = nil, meta.NewServer(), 0
+	m.flight, m.sv, m.sess, m.pc = nil, meta.NewServer(), 0, nil
 	// Loop 0 of a node hosts no MetaStore replica.
 	if k := daemonOf(n.ID()); k >= 0 {
 		m.r.bootDaemon(n, k)
@@ -898,6 +911,10 @@ func (m *metaRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 	switch {
 	case isLease:
 		return acts
+	case m.pc != nil && (ev.Kind == core.EvNetRecv && !ev.Msg.Group() || ev.Kind == core.EvTimer && ev.Timer == chunkstore.ClientTimer):
+		m.pcout.Reset()
+		m.pc.OnEvent(ctx, ev, &m.pcout)
+		acts = m.punched(acts)
 	case ev.Kind == core.EvNetRecv && !ev.Msg.Group():
 		return sink(ctx, ev, acts)
 	case ev.Kind == core.EvNetRecv && kind == meta.KindTxn:
@@ -956,6 +973,10 @@ func (m *metaRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 		}
 	}
 	acts = m.sv.Free(ctx, m.s, &m.out, acts)
+	if m.r.truncating {
+		m.punches = m.sv.Purge(ctx, m.s, &m.out, m.punches[:0])
+		acts = m.punch(ctx, acts)
+	}
 	for _, id := range m.sv.Evictions(nil) {
 		for _, d := range m.r.ds {
 			if d.live == id && d.n.Up() {
@@ -971,6 +992,9 @@ func (m *metaRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 	}
 	if idx, _ := m.s.Applied(); idx > m.r.maxApplied {
 		m.r.maxApplied = idx
+	}
+	if m.r.truncating {
+		m.r.observe()
 	}
 	return acts
 }
@@ -1789,6 +1813,8 @@ type runProc struct {
 	openAt core.Tick
 	// linger is the most a lingering handle waits before each call.
 	linger core.Tick
+	// truncAt is when its last truncate of the file it holds returned.
+	truncAt core.Tick
 }
 
 func (pr *runProc) Ready() bool {
@@ -1842,6 +1868,10 @@ func (pr *runProc) next() {
 			f.writer = nil
 		}
 		pr.open, pr.closing, pr.id, pr.ino = false, false, 0, 0
+	}
+	if r.truncating {
+		pr.truncNext()
+		return
 	}
 	rng := r.rng
 	switch {

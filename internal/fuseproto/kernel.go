@@ -59,6 +59,15 @@ func AppendRequest(dst []byte, r *Request) []byte {
 	case OpOpen:
 		dst = le.AppendUint32(dst, r.Flags)
 		dst = le.AppendUint32(dst, r.OpFlags)
+	case OpSetattr:
+		s := &r.Setattr
+		dst = le.AppendUint64(dst, uint64(s.Valid))
+		for _, v := range [...]uint64{s.Fh, s.Size, s.LockOwner, s.Atime, s.Mtime, s.Ctime} {
+			dst = le.AppendUint64(dst, v)
+		}
+		for _, v := range [...]uint32{s.AtimeNsec, s.MtimeNsec, s.CtimeNsec, s.Mode, 0, s.UID, s.GID, 0} {
+			dst = le.AppendUint32(dst, v)
+		}
 	case OpRead, OpWrite:
 		dst = le.AppendUint64(dst, r.Fh)
 		dst = le.AppendUint64(dst, r.Offset)

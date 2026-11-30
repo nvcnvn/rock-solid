@@ -15,7 +15,7 @@ const PageSize = 4096
 // File operations a mount's processes record, the low byte of an operation's first input word;
 // the rest of that word is the file's node ID, which an open reports in its second output word.
 // Inputs: open (flags), read and mapped read (offset, length), write (offset, length, the data's
-// first 8 bytes as a little-endian word), fsync and close. Outputs begin with the errno; a write's
+// first 8 bytes as a little-endian word), fsync, close and truncate (size). Outputs begin with the errno; a write's
 // go on with the bytes written, and a read's with the bytes returned, then with what its 8-byte
 // words say when each holds id<<32 | its offset/8: the least ID among the words that are not zero,
 // a word holding another offset counting as ID 0, and the offset of the first zero word, or of the
@@ -27,6 +27,7 @@ const (
 	FileWrite
 	FileFsync
 	FileClose
+	FileTruncate
 )
 
 const (
@@ -402,6 +403,33 @@ func (p *Process) Fsync() {
 	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: p.file.in.id, PID: p.client, Fh: p.file.fh}, func(errno int32, _ []byte) error {
 		if errno == enosys {
 			p.m.noFsync, errno = true, 0
+		}
+		p.finish([OpWords]uint64{uint64(errno)})
+		return nil
+	})
+}
+
+// Truncate sets the file's size with ftruncate(2): SETATTR of the size on the handle, attribute
+// changes held off until it is answered, then the reply's attributes taken, every page dropped if
+// the size changed (fuse_do_setattr, dir.c). The daemon sets the times: a SETATTR of the size
+// carries none (update_mtime, dir.c).
+func (p *Process) Truncate(size int64) {
+	p.start([OpWords]uint64{FileTruncate | p.held(), uint64(size)})
+	in := p.file.in
+	in.sizeUnstable = true
+	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: in.id, PID: p.client,
+		Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: p.file.fh, Size: uint64(size)}}, func(errno int32, body []byte) error {
+		in.sizeUnstable = false
+		if errno == 0 {
+			sec, nsec, a, err := fuseproto.DecodeAttrOut(body)
+			if err != nil {
+				return err
+			}
+			old := in.size
+			p.m.changeAttributes(in, &a, p.m.expiry(sec, nsec), 0)
+			if old != a.Size {
+				in.invalidate(0, -1)
+			}
 		}
 		p.finish([OpWords]uint64{uint64(errno)})
 		return nil
