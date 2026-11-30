@@ -225,14 +225,15 @@ VerdictsJust ==
 \* A replica a verdict halts runs on past no entry that verdict was applied with.
 NamedHalted == \A r \in Replicas : HaltsBy(r, app[r]) => halted[r]
 
-\* Once nothing is left to do, the replicas still running agree as of every marker they all
-\* applied: none that differs keeps running beside the majority, and no split survives. A
-\* replica running that installed a snapshot past a marker never reports for it, so that check,
-\* and those before it, which the leader no longer judges, wait for the next marker.
+\* Once nothing is left to do, the replicas still running agree as of the last marker: none that
+\* differs keeps running beside the majority, and no split survives. A difference at an earlier
+\* marker lasts to the last one unless a snapshot replaced the state that held it. A replica
+\* running that installed a snapshot past the last marker never reports for it, so that check
+\* waits for the next marker.
 Skipped(m) == {r \in Replicas : Live(r) /\ app[r] >= m /\ r \notin Applied(m)}
 Settled ==
     ~ENABLED Progress =>
-        \A m \in Markers : (\A k \in Markers : k >= m => Skipped(k) = {}) =>
+        \A m \in Markers : (\A k \in Markers : k <= m) /\ Skipped(m) = {} =>
             \A r, q \in {p \in Applied(m) : Live(p)} : seen[r][m] = seen[q][m]
 
 =============================================================================
