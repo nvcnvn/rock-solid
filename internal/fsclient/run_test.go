@@ -472,7 +472,7 @@ func (r *fsRun) faults() {
 		}
 		if d.n.Up() && d.injects() && now >= d.fenceAt && !r.calm && now >= d.cutUntil && !r.lapsing {
 			d.fenceAt = now + core.Tick(r.rng.Below(uint64(fenceGap)))
-			r.fence(d)
+			r.evict(d)
 		}
 		if d.fenceLapse && d.n.Up() && d.injects() && d.takeAt == 0 && d.live != 0 && (d.leaseEnd == 0 || d.n.Clock().Read(now).Boot >= d.leaseEnd) {
 			r.version++
@@ -1031,7 +1031,7 @@ func (m *metaRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 	for _, id := range m.sv.Evictions(nil) {
 		for _, d := range m.r.ds {
 			if d.live == id && d.n.Up() {
-				m.r.fence(d)
+				m.r.evict(d)
 			}
 		}
 	}
@@ -1804,6 +1804,18 @@ func (r *fsRun) fence(d *daemon) {
 		r.tableAt = r.s.Time() + 1 + core.Tick(r.rng.Below(uint64(fenceLag)))
 	}
 	r.take(d)
+}
+
+// evict fences d's session: at once, or in the truncate run as the control plane does, once the
+// daemon, cut off from renewing until past its lease's end, has let its lease run out, since a
+// drain that ends at the fence relies on the fenced daemon committing nothing after it.
+func (r *fsRun) evict(d *daemon) {
+	if !r.truncating {
+		r.fence(d)
+		return
+	}
+	d.cutUntil = max(d.cutUntil, r.s.Time()+runLease+1+core.Tick(r.rng.Below(uint64(maxCut-runLease))))
+	d.fenceLapse = true
 }
 
 // take hands daemon d its node's session, abandoning the old one's chunk client.

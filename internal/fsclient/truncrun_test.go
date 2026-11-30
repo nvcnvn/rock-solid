@@ -297,9 +297,9 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 }
 
 // The truncate run: both nodes' processes write, truncate down and up, fsync and read the same
-// files under the mount run's faults while the shard's leader purges: no read in a handle opened
-// after a truncate the state applied finds a word the other node wrote before it at or past its
-// size, none finds zero where a write an fsync covered stood, unless a truncate could cut it, and
+// files under the mount run's faults, but each fence only once its daemon's lease ran out, while
+// the shard's leader purges: no read in a handle opened after a truncate the state applied finds
+// a word the other node wrote before it at or past its size, none finds zero where a write an fsync covered stood, unless a truncate could cut it, and
 // after a truncate the size grows only by what writes and truncates since reach. Once faults heal,
 // each purge ends within purgeWait of its last cut, and a call that may wait for a purge is timed
 // from its end.
@@ -330,7 +330,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{noCut: true}, 1},
 		{plants{extendOverPurge: true}, 1},
 		{plants{daemonPunch: true}, 1},
-		{plants{tailInMemory: true}, 6},
+		{plants{tailInMemory: true}, 2},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.inv.Only(invTruncCut)
