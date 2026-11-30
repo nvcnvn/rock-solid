@@ -103,10 +103,13 @@ func smartError(err error) string {
 }
 
 // serialOf is the serial number of the NVMe controller behind path, path itself when sysfs has none.
-func serialOf(path string) string {
+func serialOf(path string) string { return serialIn("/sys/class/block", path) }
+
+// serialIn is serialOf over the block devices in class.
+func serialIn(class, path string) string {
 	dev, err := filepath.EvalSymlinks(path)
 	if err == nil {
-		if b, err := os.ReadFile(filepath.Join("/sys/block", filepath.Base(dev), "device/serial")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		if b, err := os.ReadFile(filepath.Join(class, filepath.Base(dev), "device/serial")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
 			return strings.TrimSpace(string(b))
 		}
 	}

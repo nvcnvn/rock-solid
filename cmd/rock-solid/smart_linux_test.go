@@ -49,10 +49,56 @@ func TestSMARTGrowthOverADay(t *testing.T) {
 	check("/dev/nvme1n1", 2*time.Hour, 2000, 3, 12000, 1)
 	check("/dev/nvme1n1", 26*time.Hour, 26000, 3, 24000, 0)
 	serial = "S2"
-	check("/dev/nvme1n1", 27*time.Hour, 100, 1, 0, 0)
+	check("/dev/nvme1n1", 27*time.Hour, 30000, 5, 0, 0)
+	for _, file := range []string{`{"S1":null}`, `{"S1":[]}`} {
+		if err := os.WriteFile(filepath.Join(dir, smartFile), []byte(file), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s = fake()
+		check("/dev/nvme1n1", 28*time.Hour, 30000, 5, 0, 0)
+	}
 }
 
-// A read that fails or hangs leaves the SMART fields 0 and says why.
+// A partition's serial is its drive's, which sysfs keeps on the parent device only.
+func TestSMARTSerialOfAPartitionIsItsDrives(t *testing.T) {
+	root := t.TempDir()
+	drive := filepath.Join(root, "devices/nvme1/nvme1n1")
+	for f, b := range map[string]string{"device/serial": " S1 \n", "nvme1n1p3/partition": "3\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(drive, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(drive, f), []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class, dev := filepath.Join(root, "class"), filepath.Join(root, "dev")
+	for _, d := range []string{class, dev} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"nvme1n1", "nvme1n1p3"} {
+		target := drive
+		if name != "nvme1n1" {
+			target = filepath.Join(drive, name)
+		}
+		if err := os.Symlink(target, filepath.Join(class, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dev, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := serialIn(class, filepath.Join(dev, name)); got != "S1" {
+			t.Errorf("%s: serial %q, want S1", name, got)
+		}
+	}
+	if p := filepath.Join(dev, "sda"); serialIn(class, p) != p {
+		t.Errorf("a device sysfs has no serial for: %q, want its path", serialIn(class, p))
+	}
+}
+
+// A first read that fails or hangs leaves the SMART fields 0 and says why; a later one keeps the
+// last good read's fields and age, so a failing disk stays failing.
 func TestSMARTErrors(t *testing.T) {
 	if unsafe.Sizeof(nvmeAdminCmd{}) != 72 {
 		t.Fatalf("nvmeAdminCmd is %d bytes, struct nvme_admin_cmd 72", unsafe.Sizeof(nvmeAdminCmd{}))
@@ -76,12 +122,24 @@ func TestSMARTErrors(t *testing.T) {
 			t.Errorf("%v: %+v", err, h)
 		}
 	}
+	cur, fail := smartLog{media: 2}, error(nil)
+	s := &smart{read: func(string, *[512]byte) (smartLog, error) { return cur, fail }, serial: func(p string) string { return p }}
+	s.sample("/dev/nvme0n1", nil, t0)
+	cur.media = 5
+	s.sample("/dev/nvme0n1", nil, t0.Add(time.Hour))
+	fail = nvmeStatus(0x4002)
+	s.sample("/dev/nvme0n1", nil, t0.Add(time.Hour+time.Minute))
 	var h ops.DiskHealth
+	s.fill("/dev/nvme0n1", t0.Add(time.Hour+time.Minute), &h)
+	if h.MediaErrors != 5 || h.MediaErrorsDay != 3 || h.SMARTAgeUs != 60_000_000 || h.SMARTError != "NVMe status 0x4002" || ops.Failing(&h, nil) == "" {
+		t.Fatalf("a failing disk's unreadable read: %+v", h)
+	}
+	h = ops.DiskHealth{}
 	if new(smart).fill("/dev/nvme0n1", t0, &h); h.SMARTError != "not read yet" {
 		t.Fatalf("before a read: %+v", h)
 	}
 	hung, done := make(chan struct{}), make(chan struct{})
-	s := &smart{read: func(string, *[512]byte) (smartLog, error) { <-hung; return smartLog{}, nil }, serial: func(p string) string { return p }}
+	s = &smart{read: func(string, *[512]byte) (smartLog, error) { <-hung; return smartLog{}, nil }, serial: func(p string) string { return p }}
 	go func() { s.sample("/dev/nvme0n1", nil, t0); close(done) }()
 	for {
 		s.mu.Lock()
