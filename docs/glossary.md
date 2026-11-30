@@ -416,7 +416,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Frequency governor, C-states, iowait.** Linux sets each core's clock through a governor: `performance` keeps it high, `powersave` (with `intel_pstate`, the usual default) lowers it when the core is mostly idle. An idle core sleeps in a C-state; the deeper ones (C6 and deeper) save more power but flush the core's caches and take longer to wake. A thread sleeping in a disk wait counts as iowait, which can keep the clock up; a thread sleeping in `epoll_wait` does not. At queue depth 1 these, not the code, set much of the latency ([Runtime in Go](design/modularity.md#runtime-in-go)).
 
-**cgo.** Go's mechanism for calling C libraries, used only for SPDK and RDMA.
+**cgo, purego, trampoline.** **cgo** is Go's mechanism for calling C libraries; it needs a C compiler at build time and is used only for SPDK. The RDMA driver calls `libibverbs` without it: **purego**, a Go library, loads the C library at run time and looks up its functions, and a short assembly **trampoline** makes the calls on the data path, where purego's own call would allocate ([Runtime in Go](design/modularity.md#runtime-in-go)).
 
 ## Testing
 
