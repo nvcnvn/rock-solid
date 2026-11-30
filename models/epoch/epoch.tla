@@ -2370,8 +2370,11 @@ Supports(v, c) ==
 \* A candidate wins a quorum's votes; a voter supporting another leader
 \* refuses, unless the candidate campaigns on a MsgTimeoutNow (forced): the
 \* target, in no term past the one the MsgTimeoutNow left in, campaigns in the
-\* next. With lease expiry left open, such a voter instead waits out its
-\* grant, which lapses.
+\* next. Its voters are in no later term: etcd-raft also takes a voter already
+\* in that next term that has not voted there, as the old leader after it ends
+\* the term, which a widened copy of this action showed keeps OneLeaseholder.
+\* With lease expiry left open, such a voter instead waits out its grant, which
+\* lapses.
 Elect(n, Q, forced) ==
     LET m == Max({rterm[v] : v \in Q})
         t == IF forced THEN xt + 1 ELSE m + 1
