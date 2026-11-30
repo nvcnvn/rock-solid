@@ -629,6 +629,7 @@ type wait struct {
 	token    uint64
 	orphan   inodeAt
 	orphaned bool
+	purges   bool
 }
 
 // NewServer makes a server.
@@ -705,6 +706,9 @@ func (sv *Server) ServeRead(ctx *core.Context, ev *core.Event, s *Shard, acts []
 		if err == nil && sv.rd.Reg != RegNone {
 			err = sv.reg.register(group, &sv.rd, sv.scan.KVs, sv.reg.own(s))
 		}
+		if err == nil && sv.rd.Reg == RegDrained {
+			sv.wake(group)
+		}
 	}
 	if ok {
 		sv.ra.Err = err
@@ -757,6 +761,9 @@ func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action)
 		if w.orphaned {
 			sv.reg.look(w.orphan)
 		}
+		if w.purges && answers[i].Err == nil && answers[i].Result.FailedCheck < 0 {
+			sv.wake(w.group)
+		}
 		sv.a = answers[i]
 		sv.a.Token = w.token
 		acts = sv.answer(ctx, w.group, w.peer, acts)
@@ -766,8 +773,9 @@ func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action)
 
 // wait is the wait of sv.t, sent to group under token from peer.
 func (sv *Server) wait(group uint64, peer core.NodeID, token uint64) wait {
-	at, ok := orphans(group, &sv.t)
-	return wait{group, peer, token, at, ok}
+	at, ok := puts(group, &sv.t, SlotOrphan)
+	_, purges := puts(group, &sv.t, SlotPurge)
+	return wait{group, peer, token, at, ok, purges}
 }
 
 // release forgets the Txn proposed under token, if it waits, and returns its wait.

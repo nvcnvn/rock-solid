@@ -308,15 +308,13 @@ func (g *registry) scanStep(s *Shard, o *ownership) {
 // file open. A drain begins anew for another entry or term, and ends when it reports true.
 func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
 	g.key, _ = AppendKey(g.key[:0], &Key{Space: SpaceFS, Volume: at.volume, Inode: at.inode, Tag: InodeAttr})
-	if _, ok := g.get(s); !ok {
-		return true
-	}
+	i := slices.IndexFunc(g.drains, func(d drain) bool { return d.at == at })
+	_, ok := g.get(s)
 	o := g.own(s)
-	if o == nil || o.grace {
+	if ok && (o == nil || o.grace) {
 		return false
 	}
-	i := slices.IndexFunc(g.drains, func(d drain) bool { return d.at == at })
-	if !g.open(at) {
+	if !ok || !g.open(at) {
 		if i >= 0 {
 			g.drains = slices.Delete(g.drains, i, i+1)
 		}
@@ -431,11 +429,11 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 	return nil
 }
 
-// orphans returns the inode t makes an orphan, if any.
-func orphans(group uint64, t *Txn) (inodeAt, bool) {
+// puts returns the inode of the first slot list entry of tag that t puts, if any.
+func puts(group uint64, t *Txn, tag byte) (inodeAt, bool) {
 	var k Key
 	for i := range t.Ops {
-		if op := &t.Ops[i]; op.Kind == OpPut && DecodeKey(op.Key, &k) == nil && k.Space == SpaceFS && k.Tag == SlotOrphan {
+		if op := &t.Ops[i]; op.Kind == OpPut && DecodeKey(op.Key, &k) == nil && k.Space == SpaceFS && k.Tag == tag {
 			return inodeAt{group, k.Volume, k.ID}, true
 		}
 	}

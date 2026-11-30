@@ -161,6 +161,14 @@ func (o *owner) unlink() {
 	o.step(func(*core.Context, *Output) {})
 }
 
+// propose sends the server the FS's Txn, as a client's.
+func (o *owner) propose() {
+	ev := o.msg(func(pool core.BufPool, m *core.Msg) error {
+		return EncodeTxn(pool, o.c.n[o.l].s.group, 8, &o.fs.Txn, m)
+	})
+	o.step(func(ctx *core.Context, out *Output) { o.sv.Serve(ctx, &ev, o.c.n[o.l].s, out, nil) })
+}
+
 // table hands the server t, as read after every ask it made.
 func (o *owner) table(t chunkstore.SessionTable) {
 	o.step(func(*core.Context, *Output) {})
@@ -643,5 +651,33 @@ func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 		if ps := o.purge(); len(ps) != 1 || ps[0].Inode != regFile || ps[0].Off != 3 {
 			t.Fatalf("once drained, the purger sent %+v, want the first chunk's punch from byte 3", ps)
 		}
+	}
+}
+
+// The purger reads its lists again at once, rather than PurgeIdle later, when a Txn adds a purge
+// entry and when a mount answers a drain, so an extension waiting for the purge waits round trips.
+func TestThePurgerWakesForANewEntryAndADrainAnswer(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	o.reg(RegOpen, 1)
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("the purger sent %v with no entry", ps)
+	}
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("the purger sent %v before the drain", ps)
+	}
+	o.step(func(*core.Context, *Output) {})
+	if got := o.drains(); len(got) != 1 {
+		t.Fatalf("the owner asked sessions %v to drain the file, want 1, once the purger read the new entry", got)
+	}
+	o.reg(RegDrained, 1)
+	if ps := o.purge(); len(ps) != 1 || ps[0].Off != 3 {
+		t.Fatalf("once drained, the purger sent %+v, want the punch from byte 3", ps)
 	}
 }

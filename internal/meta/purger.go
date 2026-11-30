@@ -41,7 +41,8 @@ type PurgePunch struct {
 // purger is a group's purger in term: the run of entries it read, the entry at it punches, the
 // punches of it sent since the entry's start, the tokens of those in flight, and the Txn it waits
 // on. failed abandons the run once its punches are in; idle is when it may read the lists again,
-// from cursor.
+// from cursor; woken, that an entry was added or a drain answered since its pass began, which then
+// goes on from the lists' start rather than wait.
 type purger struct {
 	group, term uint64
 	run         []runEntry
@@ -51,6 +52,7 @@ type purger struct {
 	txn         uint64
 	failed      bool
 	idle        core.Tick
+	woken       bool
 	cursor      []byte
 }
 
@@ -145,6 +147,16 @@ func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePun
 	return dst
 }
 
+// wake has group's purger read the lists now: a Txn put a purge entry or a mount answered a drain.
+// Waiting PurgeIdle would hold an extension that waits for the purge that long.
+func (sv *Server) wake(group uint64) {
+	for i := range sv.purgers {
+		if p := &sv.purgers[i]; p.group == group {
+			p.idle, p.woken = 0, true
+		}
+	}
+}
+
 // Punched takes the answer to the purger punch sent under token: one not answered OK abandons the
 // run it is of, which the purger reads again after PurgeIdle.
 func (sv *Server) Punched(token uint64, ok bool) {
@@ -232,7 +244,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 
 // scanPurges reads into p's run the first entries of the next slot of s's group, from p's cursor,
 // whose purge list has any, and reports whether it found one; the end of a pass over the slots
-// waits PurgeIdle. A slot whose list has more stays the cursor's while it gives a run. An entry
+// waits PurgeIdle, unless the purger was woken since. A slot whose list has more stays the cursor's while it gives a run. An entry
 // that does not decode is counted in BadPurges and kept, as is one whose file's drain has not
 // ended: it ends the run before it, and a run starts after the ones that begin the list. ponytail: a slot whose first PurgeRun entries all
 // fail to decode is passed over for good; seek past them if such corruption is ever seen.
@@ -247,8 +259,13 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 			return false
 		}
 		if len(sv.scan.KVs) == 0 || len(sv.scan.KVs[0].Key) < fsHead {
-			p.cursor, p.idle = p.cursor[:0], ctx.Now+PurgeIdle
-			return false
+			p.cursor = p.cursor[:0]
+			if !p.woken {
+				p.idle = ctx.Now + PurgeIdle
+				return false
+			}
+			p.woken = false
+			continue
 		}
 		k := decodePurgeKey(sv.scan.KVs[0].Key)
 		slot := k.inode >> SeqBits << SeqBits
