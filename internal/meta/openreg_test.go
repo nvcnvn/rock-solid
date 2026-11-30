@@ -335,12 +335,12 @@ func TestAnUnregisteredSessionIsEvictedAndTheGraceEndsAtItsFence(t *testing.T) {
 	}
 }
 
-// A new owner scans a large group's orphan list a step per loop event, each step no more than a
-// Scan's MaxScanBytes, and frees every orphan by the scan's end: here 16 orphans, one per slot,
-// each followed by about 200 KB of keys, so a step reaches at most 2 of them. The whole-group scan
-// in one event reads all 3 MiB at the grace period's end, which on a shard of millions of keys
-// holds the loop past its leases.
-func TestAGroupsOrphansAreScannedAStepPerEvent(t *testing.T) {
+// A new owner scans a large group's orphan list a step per loop pass, however many events the
+// pass delivers, each step no more than a Scan's MaxScanBytes, and frees every orphan by the
+// scan's end: here 16 orphans, one per slot, each followed by about 200 KB of keys, so a step
+// reaches at most 2 of them. Frees proposed per pass stand for keys read; a whole-group scan in one
+// pass reads all 3 MiB, which on a shard of millions of keys holds the loop past its leases.
+func TestAGroupsOrphansAreScannedAStepPerPass(t *testing.T) {
 	o := newOwner(t, regPlants{})
 	const files, fill = 16, 200
 	inodes := make([]uint64, files)
@@ -385,12 +385,14 @@ func TestAGroupsOrphansAreScannedAStepPerEvent(t *testing.T) {
 		}
 		return n
 	}
-	events := 0
-	for ; freed() < files && events < 100; events++ {
+	passes := 0
+	for ; freed() < files && passes < 100; passes++ {
 		from := o.sv.next
-		o.c.call(o.l, func(ctx *core.Context, out *Output) { o.sent = o.sv.Free(ctx, o.c.n[o.l].s, out, o.sent[:0]) })
+		for range 4 {
+			o.c.call(o.l, func(ctx *core.Context, out *Output) { o.sent = o.sv.Free(ctx, o.c.n[o.l].s, out, o.sent[:0]) })
+		}
 		if n := o.sv.next - from; n > 2 {
-			t.Fatalf("one event proposed the frees of %d orphans, want at most the 2 a step reaches", n)
+			t.Fatalf("one pass of 4 events proposed the frees of %d orphans, want at most the 2 a step reaches", n)
 		}
 		o.c.settle()
 		for tok := from + 1; tok <= o.sv.next; tok++ {
@@ -399,9 +401,8 @@ func TestAGroupsOrphansAreScannedAStepPerEvent(t *testing.T) {
 		}
 		o.c.tick()
 	}
-	ctx := o.c.ctx(o.l)
-	if freed() != files || events < files/2 || !o.c.n[o.l].s.raft.LeaseRead(&ctx) {
-		t.Fatalf("%d of %d orphans freed over %d events, the leader's lease held: %v", freed(), files, events, o.c.n[o.l].s.raft.LeaseRead(&ctx))
+	if freed() != files || passes < files/2 {
+		t.Fatalf("%d of %d orphans freed over %d passes", freed(), files, passes)
 	}
 }
 

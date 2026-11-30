@@ -76,7 +76,8 @@ type registry struct {
 // taken, those sessions, the version of the table it took them from, which fenced the sessions
 // not live in it, those whose re-registration ended before it took them, when it took them,
 // whether it has, and when it last asked them to re-register and to be evicted; whether its scan
-// of the orphan list runs, and the key the scan's next step starts at.
+// of the orphan list runs, the key the scan's next step starts at, and the Now of the pass that
+// took the last step, as a pass delivers many events at one Now and takes one step.
 type ownership struct {
 	group, term           uint64
 	grace                 bool
@@ -88,6 +89,7 @@ type ownership struct {
 	timed                 bool
 	scanning              bool
 	from                  []byte
+	stepped               core.Tick
 }
 
 // waiting is a session a new owner waits on to re-register: its ID, its node, and the version of
@@ -262,7 +264,7 @@ func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease cor
 }
 
 // scanStep takes the next step of o's scan of the orphans s's state lists: one Scan, at most
-// MaxScanBytes of keys and values, so a loop event reads no more of a large group than a client's
+// MaxScanBytes of keys and values, so a loop pass reads no more of a large group than a client's
 // Scan does.
 // ponytail: reads every key of the group to find its orphans; seek from slot to slot if a scan
 // takes too many events.
@@ -416,7 +418,7 @@ func (sv *Server) Evictions(dst []uint64) []uint64 {
 
 // Free proposes on s, as Serve does into out, a Txn per orphan of its group that no mount has
 // open, moving it to the purge list, and runs s's grace period, appending to acts its asks to
-// re-register, and a step of its orphan scan. Its host calls it after each call into s or the
+// re-register, and a step of its orphan scan once per pass. Its host calls it after each call into s or the
 // server: a frees may be left by a release served, an answer replied or a session table taken,
 // and a grace period or a scan by any event.
 func (sv *Server) Free(ctx *core.Context, s *Shard, out *Output, acts []core.Action) []core.Action {
@@ -446,7 +448,8 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 	o := g.own(s)
 	if o != nil {
 		acts = g.progress(ctx, s, o, sv.Lease, acts)
-		if o.scanning {
+		if o.scanning && o.stepped != ctx.Now {
+			o.stepped = ctx.Now
 			g.scanStep(s, o)
 		}
 	}
