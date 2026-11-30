@@ -32,6 +32,23 @@ func raised(c *Conditions) string {
 }
 
 // The fullest member disk's fill, with write_limit 90% and no grants, raises and clears Full and NearFull in whole blocks.
+// A disk whose size the leader has not learned, as after a failover with its node silent, raises
+// neither Full nor NearFull: they are not computed for it until its node reports.
+func TestAnUnsizedDiskRaisesNoFill(t *testing.T) {
+	p := rep(3, 128)
+	disks := nodes(1, 1, 1)
+	for i := range disks {
+		disks[i].Blocks, disks[i].Slots = 1<<28, 128
+	}
+	disks[2].Blocks = 0
+	f := p.Capacity(disks, 0, 0)
+	var c Conditions
+	c.Update(&f, true)
+	if c.Full || c.NearFull {
+		t.Fatalf("an unsized disk raises %s", raised(&c))
+	}
+}
+
 func TestFillConditions(t *testing.T) {
 	p := rep(3, 128)
 	disks := nodes(1, 1, 1)

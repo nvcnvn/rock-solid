@@ -353,13 +353,15 @@ func (c *Conditions) Update(f *Figures, settled bool) {
 }
 
 // anyReaches reports whether some disk's use, grants counted, reaches its limit less points.
+// A disk of no known size, whose node has not reported to this leader, counts here and in anyAbove
+// neither, since Full and NearFull are not computed for it until its node reports.
 func (f *Figures) anyReaches(points uint8) bool {
-	return slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Used >= d.level(points) })
+	return slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Blocks != 0 && d.Used >= d.level(points) })
 }
 
 // anyAbove reports whether some disk's use, grants counted, is above its limit less points.
 func (f *Figures) anyAbove(points uint8) bool {
-	return slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Used > d.level(points) })
+	return slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Blocks != 0 && d.Used > d.level(points) })
 }
 
 // Watch sets Stuck to the PGs that have copied nothing for StuckAfter by now, and Blocked to those and the PGs with unfound chunks, each naming its candidates in t, the pool's table. A PG t does not have, as a report from before a split or from a stale table may name, is dropped.
