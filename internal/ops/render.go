@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 )
 
 func (n *NodeStatus) name() string {
@@ -331,6 +333,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		b.WriteString(fmt.Sprintf("%s\n", strings.TrimSpace(fmt.Sprintf("disk %d  %s, on %s %s", d.Disk, d.Mark, NodeName(d.Node), d.Path))))
 		if d.Mark == "down" {
 			b.WriteString(fmt.Sprintf("down     since %s\n", ago(int64(d.DownAgeUs))))
+			b.WriteString(d.rejoinText())
 		}
 		if d.HeardAgeUs != 0 || d.Mark == "up" {
 			b.WriteString(fmt.Sprintf("heard    %s, %d marks within flap_window\n", ago(int64(d.HeardAgeUs)), d.Flaps))
@@ -401,4 +404,46 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		return "", fmt.Errorf("%w: explain pg|mount|node|disk|group|volume, not %q", ErrExplain, kind)
 	}
 	return b.String(), nil
+}
+
+// rejoinText is the cause and rejoin lines of explain disk for a down disk: why the leader's
+// detector holds it down, and what its return waits on. The wait is the longer of flap_window
+// when flap damping holds it and slow_disk_window when it was stalled, failed or slow, counted
+// from the first of the heartbeats that have been normal since; a silent disk waits for the next.
+func (d *DiskStatus) rejoinText() string {
+	var cause string
+	switch d.Cause {
+	case "silent":
+		cause = "silent: no heartbeat for node_down_after, or no answer to a probe"
+	case "failed":
+		cause = "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
+	default:
+		return "cause    not known: no leader was read, or the one read does not hold the disk down itself (it took over after the disk went down, or runs an older release)\n"
+	}
+	if d.Damped {
+		cause += "; flap damping holds it down too"
+	}
+	wait, window := time.Duration(0), ""
+	switch {
+	case d.Damped:
+		wait, window = time.Duration(chunkstore.FlapWindow)*time.Microsecond, "flap_window"
+	case d.Cause == "failed":
+		wait, window = time.Duration(chunkstore.SlowDiskWindow)*time.Microsecond, "slow_disk_window"
+	}
+	rejoin := "at its next normal heartbeat"
+	switch normal := time.Duration(d.NormalAgeUs) * time.Microsecond; {
+	case window == "" && d.Normal:
+		rejoin = "at the leader's next pass: its heartbeats are normal"
+	case window == "":
+	case !d.Normal:
+		rejoin = fmt.Sprintf("after %s (%s) of normal heartbeats, which have not started", window, wait)
+	case normal >= wait:
+		rejoin = fmt.Sprintf("at the leader's next pass: its heartbeats have been normal for %s, past %s (%s)", normal.Round(time.Second), window, wait)
+	default:
+		rejoin = fmt.Sprintf("after %s (%s) of normal heartbeats: normal for %s, so in %s", window, wait, normal.Round(time.Second), (wait - normal).Round(time.Second))
+	}
+	if window != "" {
+		rejoin += "; sooner while a PG it belongs to cannot serve without it"
+	}
+	return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, rejoin)
 }

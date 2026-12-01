@@ -408,6 +408,13 @@
         "disks": {
           "items": {
             "properties": {
+              "cause": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "damped": {
+                "type": "boolean"
+              },
               "disk": {
                 "minimum": 0,
                 "type": "integer"
@@ -427,6 +434,13 @@
               "mark": {
                 "type": "string",
                 "x-rock-solid-name": false
+              },
+              "normal": {
+                "type": "boolean"
+              },
+              "normal_age_us": {
+                "minimum": 0,
+                "type": "integer"
               },
               "slow_in_flap_window": {
                 "type": "boolean"

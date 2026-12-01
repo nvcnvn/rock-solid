@@ -137,6 +137,13 @@ type DiskStatus struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	Flaps      uint32    `json:"flaps"`
 	Drain      bool      `json:"drain"`
+	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow) or "silent"
+	// (no heartbeat or probe answer), "" while it does not know: no leader read, or one that took over after the
+	// disk went down. Damped, Normal and NormalAgeUs are what the disk's rejoin waits on.
+	Cause       string    `json:"cause" name:"no"`
+	Damped      bool      `json:"damped"`
+	Normal      bool      `json:"normal"`
+	NormalAgeUs core.Tick `json:"normal_age_us"`
 	// Failing is why the disk is failing, "" while it is not.
 	Failing string     `json:"failing" name:"no"`
 	Health  DiskHealth `json:"health"`
@@ -478,6 +485,7 @@ func (v *view) disks() []DiskStatus {
 					s.HeardAgeUs, s.Flaps = l.HeardAgeUs, l.Flaps
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
+						s.Cause, s.Damped, s.Normal, s.NormalAgeUs = l.Cause, l.Damped, l.Normal, l.NormalAgeUs
 					}
 				}
 			}

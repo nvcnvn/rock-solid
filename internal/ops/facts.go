@@ -339,6 +339,13 @@ type LeaderDisk struct {
 	// Stalled and Slow are set while the detector marked the disk stalled or slow within flap_window.
 	Stalled bool `json:"stalled_in_flap_window"`
 	Slow    bool `json:"slow_in_flap_window"`
+	// Cause, Damped, Normal and NormalAgeUs say why a down disk is held down and what its rejoin waits on:
+	// "failed" (a stall, a failed log or fail-slow) or "silent" (no heartbeat or probe answer), whether flap
+	// damping holds it, and how long its heartbeats have been normal, which the waits count from.
+	Cause       string    `json:"cause,omitempty" name:"no"`
+	Damped      bool      `json:"damped,omitempty"`
+	Normal      bool      `json:"normal,omitempty"`
+	NormalAgeUs core.Tick `json:"normal_age_us,omitempty"`
 }
 
 // LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.

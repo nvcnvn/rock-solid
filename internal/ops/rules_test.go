@@ -383,3 +383,33 @@ func TestAClientNodeTheClusterListsThatDoesNotAnswerIsNamedAsSuch(t *testing.T) 
 		t.Fatalf("status does not say the client node did not answer:\n%s", st.Text())
 	}
 }
+
+func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		set   func(l *LeaderDisk)
+		cause string
+		wait  string
+	}{
+		{"silent", func(l *LeaderDisk) { l.Cause = "silent" }, "silent: no heartbeat for node_down_after, or no answer to a probe", "at its next normal heartbeat"},
+		{"silent and normal", func(l *LeaderDisk) { l.Cause, l.Normal = "silent", true }, "silent: no heartbeat for node_down_after, or no answer to a probe", "at the leader's next pass: its heartbeats are normal"},
+		{"failed, not normal yet", func(l *LeaderDisk) { l.Cause = "failed" }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
+		{"failed, normal for 20 s", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 20_000_000 }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+			"after slow_disk_window (1m0s) of normal heartbeats: normal for 20s, so in 40s; sooner while a PG it belongs to cannot serve without it"},
+		{"failed, normal past the window", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 90_000_000 }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+			"at the leader's next pass: its heartbeats have been normal for 1m30s, past slow_disk_window (1m0s); sooner while a PG it belongs to cannot serve without it"},
+		{"damped", func(l *LeaderDisk) { l.Cause, l.Damped, l.Normal, l.NormalAgeUs = "failed", true, true, 180_000_000 }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too",
+			"after flap_window (10m0s) of normal heartbeats: normal for 3m0s, so in 7m0s; sooner while a PG it belongs to cannot serve without it"},
+	} {
+		cl := degraded()
+		c.set(&cl.node(10).Leader.Disks[2])
+		got, err := cl.status().Explain("disk", "3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "cause    " + c.cause + "\nrejoin   " + c.wait + "\n"; !strings.Contains(got, want) {
+			t.Errorf("%s: explain disk 3 says\n%s\nwant it to hold\n%s", c.name, got, want)
+		}
+	}
+}

@@ -104,6 +104,28 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 	return 0, 0, false
 }
 
+// DownState is why a down disk is held down and what its rejoin waits on: Failed for a stall, a
+// failed log or fail-slow, which wait SlowDiskWindow normal, against silence, which waits for
+// the next normal heartbeat; Damped for the flap damping, which waits FlapWindow; and Normal,
+// since NormalFrom (0 until then), once its heartbeats are normal, which both waits count from.
+type DownState struct {
+	Failed, Damped, Normal bool
+	NormalFrom             core.Tick
+}
+
+// Down is disk id's DownState, false for a disk the detector does not hold down.
+func (d *Detector) Down(id uint32) (DownState, bool) {
+	w := d.watch(id)
+	if w == nil || !w.down {
+		return DownState{}, false
+	}
+	st := DownState{Failed: w.cause == causeFailed, Damped: w.damped, Normal: w.normal}
+	if w.normal {
+		st.NormalFrom = w.normalFrom
+	}
+	return st, true
+}
+
 // Marked reports whether disk id was found stalled or failed, and judged slow, within FlapWindow before now.
 func (d *Detector) Marked(id uint32, now core.Tick) (stalled, slow bool) {
 	if w := d.watch(id); w != nil {

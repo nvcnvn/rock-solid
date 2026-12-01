@@ -655,3 +655,34 @@ func TestAHeartbeatWithPoolsPastItsFillKeepsItsDiskUp(t *testing.T) {
 	}
 	h.wantUp(1)
 }
+
+// Down says why a held-down disk is, and from when its heartbeats have been normal, which its rejoin counts from.
+func TestDownSaysWhyADiskIsHeldAndFromWhenItIsNormal(t *testing.T) {
+	h := newDetector(t, 3, rep3Pool, sec)
+	h.beats(sec, 10*sec)
+	h.beats(11*sec, 14*sec, 3)
+	h.at(15 * sec)
+	h.wantDown(3, 15*sec)
+	if st, ok := h.d.Down(3); !ok || st != (DownState{}) {
+		t.Fatalf("a silent disk is %+v, %v; want held down for silence, not damped, not normal", st, ok)
+	}
+	if _, ok := h.d.Down(1); ok {
+		t.Fatal("an up disk has a down state")
+	}
+
+	h = newDetector(t, 3, rep3Pool, sec)
+	h.beats(sec, 2*sec)
+	h.beat(3*sec, 1, MemberTimeoutAfter, false)
+	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
+		t.Fatalf("a stalled disk is %+v, want held down as failed, not normal", st)
+	}
+	h.publish()
+	h.beats(3*sec+1, 3*sec+1)
+	if st, _ := h.d.Down(1); st != (DownState{Failed: true, Normal: true, NormalFrom: 3*sec + 1}) {
+		t.Fatalf("a stalled disk with a normal heartbeat at %d is %+v", 3*sec+1, st)
+	}
+	h.beat(4*sec, 1, MemberTimeoutAfter, false)
+	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
+		t.Fatalf("a stall while down is %+v, want the normal window restarted", st)
+	}
+}

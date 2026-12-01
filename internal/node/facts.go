@@ -271,6 +271,12 @@ func soft(now core.Tick, c *meta.Control) *ops.Leader {
 			ld := ops.LeaderDisk{Disk: d.ID, Mark: marks[mark], HeardAgeUs: now - min(heard, now), Flaps: uint32(flaps)}
 			if mark == chunkstore.MarkDown {
 				ld.DownAgeUs = now - min(since, now)
+				if st, ok := det.Down(d.ID); ok {
+					ld.Cause, ld.Damped, ld.Normal = map[bool]string{true: "failed", false: "silent"}[st.Failed], st.Damped, st.Normal
+					if st.Normal {
+						ld.NormalAgeUs = now - min(st.NormalFrom, now)
+					}
+				}
 			}
 			ld.Stalled, ld.Slow = det.Marked(d.ID, now)
 			l.Disks = append(l.Disks, ld)
