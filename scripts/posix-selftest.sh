@@ -71,5 +71,10 @@ if sudo kill -0 "$p" 2>/dev/null; then
 	sudo kill -KILL "$p"
 fi
 
+# posix-eof dies on an error of its own (exit 2) before it reads a gap: not the listed failure.
+rm -rf "$t/repo" && mkdir "$t/repo" && git archive HEAD | tar -x -C "$t/repo"
+sed -i 's|^\tint n = 0;|&\n\tdie("planted: mmap");|' "$t/repo/scripts/posix-eof.c"
+run "an eof run that never read a gap" "$t/repo" eof
+
 [ "$failed" = 0 ] && echo "posix-selftest: posix.sh failed every run"
 exit "$failed"
