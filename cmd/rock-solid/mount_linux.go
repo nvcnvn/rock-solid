@@ -28,11 +28,13 @@ type mount struct {
 	mounted bool
 	// holder is the descriptor holder's socket, "" for none; held is set once the mount's
 	// descriptor and state went to it, after the kernel's INIT, or are on their way, holdFailed
-	// by a hold that failed, and holdAt is when hold tries again.
+	// by a hold that failed, and holdAt is when hold tries again. holding closes once the last
+	// hold sent ended.
 	holder     string
 	held       bool
 	holdFailed atomic.Bool
 	holdAt     core.Tick
+	holding    chan struct{}
 	// stop stops the node, and err is why: a mount that could not start.
 	stop func()
 	err  error
@@ -68,7 +70,7 @@ func (m *mount) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 		if !errors.Is(err, fuse.ErrGone) {
 			log.Printf("mount %s: %v", m.path, err)
 		} else if m.holder != "" {
-			go m.release()
+			go m.release(m.holding)
 		}
 		log.Printf("mount %s is gone", m.path)
 		m.drv.l.Close(m.drv.c)
@@ -99,19 +101,25 @@ func (m *mount) hold(ctx *core.Context) {
 		m.holdFailed.Store(true)
 		return
 	}
-	go func(dev int) {
+	m.holding = make(chan struct{})
+	go func(dev int, done chan struct{}) {
+		defer close(done)
 		if err := fuse.Hold(m.holder, m.path, []int{dev, state}); err != nil {
 			log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
 			m.holdFailed.Store(true)
 			return
 		}
 		log.Printf("mount %s: held by %s", m.path, m.holder)
-	}(m.d.Fd())
+	}(m.d.Fd(), m.holding)
 }
 
 // release has the holder drop the mount's descriptors once the kernel ended its connection, so
-// a successor does not adopt a mount nobody can serve.
-func (m *mount) release() {
+// a successor does not adopt a mount nobody can serve. It waits for the hold in flight, holding,
+// which would otherwise reach the holder after it and leave the ended connection held.
+func (m *mount) release(holding chan struct{}) {
+	if holding != nil {
+		<-holding
+	}
 	if err := fuse.Release(m.holder, m.path); err != nil {
 		log.Printf("mount %s: the holder keeps its ended connection: %v", m.path, err)
 	}
