@@ -52,7 +52,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **`volumeMode`.** `Filesystem` gives the pod a mounted directory; `Block` gives it a raw device.
 
-**Container Storage Interface (CSI).** The standard plug-in interface between Kubernetes and a storage system. The **controller plugin** runs once per cluster and creates, deletes and snapshots volumes; the **node plugin** runs on every node and mounts volumes into pods. **Sidecars** are helper containers Kubernetes ships that turn its objects into CSI calls. rock-solid's node plugin has the node's **mounter**, a pod of its own, mount each volume; see [Kubernetes integration](design/file-frontend-ops.md#kubernetes-integration-for-rwx).
+**Container Storage Interface (CSI).** The standard plug-in interface between Kubernetes and a storage system. The **controller plugin** runs once per cluster and creates, deletes and snapshots volumes; the **node plugin** runs on every node and mounts volumes into pods. **Sidecars** are helper containers Kubernetes ships that turn its objects into CSI calls.
 
 **Attach and mount.** Attach makes a volume available on a node; mount makes it appear at a path. For RWX, rock-solid mounts each volume once per node and **bind-mounts** that mount into each pod: one directory made visible at a second path.
 
