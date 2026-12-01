@@ -487,10 +487,10 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 			d.fail(out)
 		}
 	case (d.phase == recovering || d.phase == formatting) && act == chunkstore.StartOpened:
-		sb := d.st.Log().Superblock()
-		d.log = sb.LogID
-		d.opened = meta.OpenedDisk{Device: d.cfg.Device, Log: d.log, Blocks: sb.DiskBlocks(),
-			Reserve: d.st.Log().ReserveBlocks(), Class: d.cfg.Class, Loop: d.cfg.Loop}
+		d.log = d.st.Log().Superblock().LogID
+		blocks := d.st.Log().Superblock().DiskBlocks()
+		d.opened = meta.OpenedDisk{Device: d.cfg.Device, Log: d.log, Blocks: blocks,
+			Reserve: blocks - d.st.Room(), Class: d.cfg.Class, Loop: d.cfg.Loop}
 		out.Opened = &d.opened
 		d.restarted = d.phase == recovering
 		d.phase = opened

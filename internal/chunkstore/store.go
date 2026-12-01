@@ -503,6 +503,17 @@ func (s *Store) Index() *Index { return s.ix }
 // Log is the store's disk log, nil while it recovers.
 func (s *Store) Log() *disklog.Log { return s.log }
 
+// Room is the live blocks the store's log holds outside its reserve while its cleaner can still
+// free a segment, its disk's size less what its node reports as the log's reserve; 0 while it
+// recovers.
+func (s *Store) Room() uint64 {
+	if s.log == nil {
+		return 0
+	}
+	room, _ := disklog.Room(s.cfg.Log, s.log.Superblock().Geometry, movedEntryBytes)
+	return room
+}
+
 func (s *Store) logIO() core.IOID {
 	s.logGen++
 	return core.IOID(s.logGen << 40)

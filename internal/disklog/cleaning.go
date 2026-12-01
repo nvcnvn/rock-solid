@@ -86,8 +86,10 @@ func (l *Log) FreeOutsideReserve() int { return int(l.freeCount()) - int(l.reser
 func (l *Log) BackgroundBlocks() uint64 { return l.background }
 
 // MaxCopyBlocks is the most blocks one copy item holds.
-func (l *Log) MaxCopyBlocks() uint16 {
-	return uint16(min(maxDataBlocks(l.maxItemRec, copyEntrySize), core.BlocksPerChunk))
+func (l *Log) MaxCopyBlocks() uint16 { return maxCopyBlocks(l.maxItemRec) }
+
+func maxCopyBlocks(maxItemRec uint32) uint16 {
+	return uint16(min(maxDataBlocks(maxItemRec, copyEntrySize), core.BlocksPerChunk))
 }
 
 // CopyCost is what copying blocks live blocks costs the log in blocks at most: records of
@@ -96,14 +98,45 @@ func (l *Log) MaxCopyBlocks() uint16 {
 // two, and the tail they leave behind in the segment they roll out of, which a record never spans:
 // up to a block short of the largest copy among them and its header. In 1 MiB records, 253 data
 // blocks and 3 header blocks each, and a copy of up to 254 blocks under 1.
-func (l *Log) CopyCost(blocks uint64) uint64 {
+func (l *Log) CopyCost(blocks uint64) uint64 { return copyCost(l.maxWrite, blocks) }
+
+func copyCost(maxWrite uint32, blocks uint64) uint64 {
 	if blocks == 0 {
 		return 0
 	}
-	per, header := copiesPerRecord(l.maxWrite)
-	largest := min(blocks, uint64(l.MaxCopyBlocks()))
+	per, header := copiesPerRecord(maxWrite)
+	largest := min(blocks, uint64(maxCopyBlocks(maxWrite-1)))
 	tail := largest + (preludeSize+copyEntrySize+largest*core.CRC32CSize+core.BlockSize-1)/core.BlockSize - 1
 	return blocks + header*((blocks+per-1)/per+1) + tail
+}
+
+// Room is the live blocks a log of geometry g under cfg holds outside its reserve while its
+// cleaner can still free a segment, for an owner whose net-gain guard charges each moved block
+// extra bytes beside its copy: with ordinary items held at the reserve, every segment but the
+// superblock's, the reserve and each lane's open one is in use, and while they hold no more than
+// this, one of them holds no more live blocks than a victim the guard passes. Not ok for settings
+// a log refuses.
+func Room(cfg Config, g Geometry, extra uint64) (uint64, bool) {
+	sb := Superblock{Geometry: g}
+	reserve, err := cfg.reserve(&sb)
+	workers, _ := MergeWorkers(cfg.MergeWorkers)
+	maxWrite := itemRecordBlocks(cfg, sb) + 1
+	if err != nil || maxWrite < 3 {
+		return 0, false
+	}
+	used := int64(g.SegmentCount) - 1 - int64(reserve) - int64(laneMeta+1+workers)
+	passes := func(live uint64) bool {
+		return copyCost(maxWrite, live)+(live*extra+core.BlockSize-1)/core.BlockSize+1 < uint64(g.SegmentBlocks)
+	}
+	lo, hi := uint64(0), uint64(g.SegmentBlocks)
+	for lo < hi {
+		if mid := hi - (hi-lo)/2; passes(mid) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return uint64(max(used, 0)) * lo, true
 }
 
 // RunCost is one run of an index's tree as the cleaner weighs it: its live pieces, whether a

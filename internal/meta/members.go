@@ -31,7 +31,8 @@ var ErrUnknownDisk = errors.New("meta: unknown disk")
 var ErrNotDrained = errors.New("meta: disk not drained")
 
 // OpenedDisk is a disk a node opened: the drive's stable identity, the log ID its superblock
-// holds, its size and its log's reserve in blocks, its class, which the record takes only when
+// holds, its size and its log's reserve in blocks, the reserve being every block its log cannot
+// hold live (chunkstore's Store.Room), its class, which the record takes only when
 // the disk joins, and the loop of the node that owns it, where its replica runs.
 type OpenedDisk struct {
 	Device, Log     uint64

@@ -130,7 +130,7 @@ func TestTwoStartsOverAFormatCutShortDrawDifferentLogIDs(t *testing.T) {
 		for i := 0; i < k && r.step(); i++ {
 		}
 		if r.opened != nil {
-			if r.opened.Log != first || r.opened.Device != 7 || r.opened.Blocks != devBlocks || r.opened.Class != "ssd" || r.opened.Loop != 3 || r.opened.Reserve == 0 {
+			if r.opened.Log != first || r.opened.Device != 7 || r.opened.Blocks != devBlocks || r.opened.Reserve != devBlocks-r.d.st.Room() || r.opened.Class != "ssd" || r.opened.Loop != 3 || r.opened.Reserve == 0 {
 				t.Fatalf("opened %+v, log %#x drawn", r.opened, first)
 			}
 			break

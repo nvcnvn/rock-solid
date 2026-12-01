@@ -14,7 +14,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-const invGrantedLands = "no granted flush is refused or held"
+const invGrantedLands = "no granted flush is refused or held, nor a disk filled past its room"
 
 // grantSpan is the blocks of each fill write and granted flush: with its record header, three fill
 // a 64-block segment past its header, as a chunk's 60 blocks do in one recovery record.
@@ -22,15 +22,16 @@ const grantSpan = 20
 
 // grantRoom is P20's cluster on the real control plane: four disks, each filled to a given share of
 // its size with a rep3 pool's four PGs under a write_limit, and a daemon's session holding the grant the leader sized
-// to the disks' room. Each log has 200 segments outside its reserve; the disks report as their
-// size below the reserve the live blocks those segments hold, less six lanes' open segments, since
-// the leader and the replicas count live blocks and a 64-block segment's headers are 6% of it.
+// to the disks' room. Each log has 408 segments of 64 blocks beside its reserve and superblock, and
+// its disk reports the size and reserve its node would. Those logs hold more than their room under these
+// writes, which overwrite nothing, so a disk filled past its room counts as a refused flush would.
 type grantRoom struct {
 	a     *authority
 	c     *rcluster
 	r     *soleRun
 	lim   *limitRun
 	g     uint64
+	room  uint64
 	data  []byte
 	t     *testing.T
 	stuck bool
@@ -40,21 +41,25 @@ type grantRoom struct {
 // fills its fullest disk to permille thousandths of its size under a write_limit of limit
 // percent, and takes the grant.
 func newGrantRoom(t *testing.T, seed, permille uint64, limit uint8, plant func(*authority, *rcluster)) *grantRoom {
-	const segs, reserve, lanes = 200, 24, 6
-	geo, err := disklog.GeometryFor(diskBytes)
-	if err != nil {
-		t.Fatal(err)
+	const segs, reserve = 408, 24
+	geo := disklog.Geometry{SegmentBlocks: 64, SegmentCount: 1 + reserve + segs}
+	logCfg := func(cfg *Config) { cfg.Log.NoReserve, cfg.Log.Reserve = false, reserve }
+	cfg := testConfig()
+	logCfg(&cfg)
+	room, ok := disklog.Room(cfg.Log, geo, movedEntryBytes)
+	if !ok {
+		t.Fatal("the log's settings are refused")
 	}
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: limit, PGCount: 4},
 		down: map[uint32]core.Tick{}, drain: map[uint32]bool{}, opened: map[uint32][]OpenedLog{}}
-	a.size = OpenedLog{Blocks: reserve*uint64(geo.SegmentBlocks) + (segs-lanes)*60, Reserve: reserve * uint64(geo.SegmentBlocks)}
+	a.size = OpenedLog{Blocks: geo.DiskBlocks(), Reserve: geo.DiskBlocks() - room}
 	tbl := realControl(t, a, 4)
-	c := newRClusterOnDisks(t, tbl, sim.New(seed, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.NoReserve, cfg.Log.Reserve = false, geo.SegmentCount-segs }, geo)
+	c := newRClusterOnDisks(t, tbl, sim.New(seed, sim.DefaultSettings()), logCfg, geo)
 	if plant != nil {
 		plant(a, c)
 	}
 	a.attach(c)
-	x := &grantRoom{a: a, c: c, r: &soleRun{c: c, a: a, isolated: map[uint32]bool{}, acked: map[core.ChunkID]uint64{}}, data: bytes.Repeat([]byte{1}, grantSpan*core.BlockSize), t: t}
+	x := &grantRoom{a: a, c: c, room: room, r: &soleRun{c: c, a: a, isolated: map[uint32]bool{}, acked: map[core.ChunkID]uint64{}}, data: bytes.Repeat([]byte{1}, grantSpan*core.BlockSize), t: t}
 	x.lim = &limitRun{c: c, pct: uint64(limit), reserve: a.size.Reserve, blocks: make([]uint64, len(c.reps)), boots: make([]int, len(c.reps)),
 		seen: map[[3]uint64]bool{}, past: map[[3]uint64]bool{}, over: map[verKey]bool{}, live: make([]uint64, len(c.reps)), mapped: make([][]uint64, len(c.reps))}
 	for n := range c.reps {
@@ -119,6 +124,13 @@ const flushChunks = 48
 // flushTo is where granted flush j goes: its chunk and block.
 func flushTo(j uint64) (int, uint32) { return int(j % flushChunks), uint32(j/flushChunks) * grantSpan }
 
+// lands sends granted flush j and reports whether it landed within 2 s, leaving every disk within its room.
+func (x *grantRoom) lands(j uint64) bool {
+	ci, b := flushTo(j)
+	rp, ok := x.r.answered(x.flush(ci, b, true), 2_000_000)
+	return ok && rp.Status == StatusOK && x.most() <= x.room
+}
+
 // flush sends a write of grantSpan blocks at block b of chunk i of the run's chunks, a flush under
 // the grant if granted.
 func (x *grantRoom) flush(i int, b uint32, granted bool) core.RequestID {
@@ -157,11 +169,11 @@ var grantPlants = map[string]func(*authority, *rcluster){
 }
 
 // grantRefill loses disk 4 if refill and waits out its PGs' recovery and Stuck, then flushes
-// (1 + k) × the grant, one after another. The disks start 60% full, which the leader grants 760
-// blocks against, so that k × the grant exceeds the slack a whole chunk's budget per copy leaves. It returns how many flushes landed, each within 2 s,
+// (1 + k) × the grant, one after another. The disks start 28.6% full, which the leader grants 740
+// blocks against, so that k × the grant exceeds the slack a whole chunk's budget per copy leaves. It returns how many flushes landed, each within 2 s and its disk's room,
 // before the first that did not, how many the grant covers, and whether the pool went Stuck.
 func grantRefill(t *testing.T, refill bool, plant func(*authority, *rcluster)) (uint64, uint64, bool) {
-	x := newGrantRoom(t, 1, 600, 71, plant)
+	x := newGrantRoom(t, 1, 286, 34, plant)
 	lost := uint32(4)
 	if refill {
 		x.r.lose(lost)
@@ -179,8 +191,7 @@ func grantRefill(t *testing.T, refill bool, plant func(*authority, *rcluster)) (
 	}
 	flushes := (1 + ReuseBudget) * x.g / grantSpan
 	for i := range flushes {
-		ci, b := flushTo(i)
-		if rp, ok := x.r.answered(x.flush(ci, b, true), 2_000_000); !ok || rp.Status != StatusOK {
+		if !x.lands(i) {
 			return i, flushes, x.stuck
 		}
 	}
@@ -193,7 +204,7 @@ func grantRefill(t *testing.T, refill bool, plant func(*authority, *rcluster)) (
 // invariant to plant against, plant changes the cluster and the run checks that invariant alone,
 // returning its first violation.
 func runGrantRoom(t *testing.T, seed uint64, plant func(*authority, *rcluster), only string) error {
-	x := newGrantRoom(t, seed, 685, 71, plant)
+	x := newGrantRoom(t, seed, 326, 33, plant)
 	c := x.c
 	var held error
 	c.inv.Register(invWriteLimit, func() error { return x.lim.err })
@@ -238,6 +249,9 @@ func runGrantRoom(t *testing.T, seed uint64, plant func(*authority, *rcluster), 
 			}
 			return ok || held != nil
 		})
+		if most := x.most(); most > x.room && held == nil {
+			held = fmt.Errorf("a disk holds %d live blocks past its room of %d at %d ms", most, x.room, c.s.Time()/1000)
+		}
 	}
 	run := func(d core.Tick, each func()) error {
 		for end := c.s.Time() + d; c.s.Time() < end; {
@@ -338,13 +352,13 @@ func TestPlantedGrantRoomBugsBreakTheRefillRun(t *testing.T) {
 	}
 }
 
-// P20 under a 79% write_limit, whose gap above the limit is small against a chunk, with the daemon
+// P20 under a 37% write_limit, whose gap below the room is small against a chunk, with the daemon
 // still asking for its grant while disk 4's refill runs, echoing what it holds and keeping that
 // buffered: as the refill's target nears write_limit the pool's grants fall, to 0 once it passes
 // it, and the refill completes past write_limit. Were the cap to leave no chunk for the next copy,
 // the copies would stop short of write_limit with the grants still out.
 func TestARefillNearingWriteLimitTakesTheGrantsToZeroAndCompletes(t *testing.T) {
-	x := newGrantRoom(t, 1, 600, 79, nil)
+	x := newGrantRoom(t, 1, 286, 37, nil)
 	lost := uint32(4)
 	x.r.lose(lost)
 	for i := 0; x.r.lost(lost) != nil; i++ {
