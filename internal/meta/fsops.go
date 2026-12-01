@@ -415,6 +415,30 @@ func (f *FS) CreateVolume(r *Volume, name []byte, prev uint32, a *Attr) error {
 	return f.end()
 }
 
+// ClaimClient claims client node ID id for owner, the Kubernetes node and volume CSI drew it from:
+// a check that its key is absent, which fails answering the owner holding it, then the key.
+func (f *FS) ClaimClient(id uint64, owner []byte) error {
+	f.internal(0)
+	key := f.appendKey(&Key{Space: SpaceVolume, Tag: VolumeClient, ID: id})
+	f.op(CheckAbsent(key, false))
+	start := len(f.buf)
+	f.buf = append(f.buf, owner...)
+	f.op(Put(key, f.val(start)))
+	return f.end()
+}
+
+// ReleaseClient removes client node ID id's key if owner holds it: a check of owner, then the
+// delete.
+func (f *FS) ReleaseClient(id uint64, owner []byte) error {
+	f.internal(0)
+	key := f.appendKey(&Key{Space: SpaceVolume, Tag: VolumeClient, ID: id})
+	start := len(f.buf)
+	f.buf = append(f.buf, owner...)
+	f.op(Check(key, f.val(start), false))
+	f.op(Delete(key))
+	return f.end()
+}
+
 // internal begins an internal Txn, one without a replay key.
 func (f *FS) internal(slot uint32) {
 	req := f.Req

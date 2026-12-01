@@ -28,13 +28,15 @@ const (
 	CtlShardMap
 )
 
-// The tags under volume/{id}/; volume/{0}/record is the volume ID counter, and volume/{0}/name/{name}
-// the ID of the volume a CSI create named.
+// The tags under volume/{id}/; volume/{0}/record is the volume ID counter, volume/{0}/name/{name}
+// the ID of the volume a CSI create named, and volume/{0}/client/{node} the owner of a client node
+// ID CSI drew.
 const (
 	VolumeAttach byte = iota + 1
 	VolumeSnap
 	VolumeRecord
 	VolumeName
+	VolumeClient
 )
 
 // An inode's tags, at sequence 1 and above: a, x, t, l, d, c and P.
@@ -113,7 +115,7 @@ const (
 
 var (
 	ctlLayouts    = [...]layout{CtlPool: rest, CtlPlacement: rest, CtlMembership: rest, CtlSession: id, CtlFormat: rest, CtlShardMap: rest}
-	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name}
+	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name, VolumeClient: id}
 	fsLayouts     = [...]layout{
 		InodeAttr: empty, InodeXattr: name, InodeTarget: empty, InodeLock: lock, InodeEntry: name, InodeFolded: name, InodeParent: empty,
 		SlotNext: empty, SlotUsed: empty, SlotOrphan: id, SlotPurge: id, SlotReplay: replay, SlotFree: empty,

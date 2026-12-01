@@ -1,6 +1,7 @@
 package csi
 
 import (
+	"strings"
 	"context"
 	"testing"
 	"time"
@@ -118,6 +119,45 @@ func TestCreateVolumeParameters(t *testing.T) {
 	block := []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}, AccessMode: rwx[0].AccessMode}}
 	if _, err := c.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "blk", VolumeCapabilities: block}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("a block create answered %v", err)
+	}
+}
+
+// Two nodes whose mounts of a volume draw one client node ID cannot both publish it: the second
+// fails, naming the first, until the first unpublishes. A publish sent again succeeds.
+func TestPublishRefusesAClientNodeIDCollision(t *testing.T) {
+	c, _ := newController(t)
+	ctx := context.Background()
+	if _, err := create(c, "pvc-a", 1<<30, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ClientNode("worker-108149", 1) != ClientNode("worker-327892", 1) {
+		t.Fatal("the two nodes no longer draw one ID")
+	}
+	publish := func(node string) error {
+		_, err := c.ControllerPublishVolume(ctx, &csi.ControllerPublishVolumeRequest{VolumeId: "1", NodeId: node, VolumeCapability: rwx[0]})
+		return err
+	}
+	unpublish := func(node string) {
+		if _, err := c.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: "1", NodeId: node}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := publish("worker-108149"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publish("worker-327892"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "worker-108149/1") {
+		t.Fatalf("the colliding publish answered %v, want FailedPrecondition naming worker-108149/1", err)
+	}
+	unpublish("worker-327892")
+	if err := publish("worker-327892"); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("the colliding node's unpublish freed the first node's ID: %v", err)
+	}
+	unpublish("worker-108149")
+	unpublish("worker-108149")
+	if err := publish("worker-327892"); err != nil {
+		t.Fatal(err)
 	}
 }
 

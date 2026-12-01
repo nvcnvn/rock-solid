@@ -921,6 +921,22 @@ func TestAVolumeCreateMakesOneVolume(t *testing.T) {
 	}
 }
 
+// A client node ID claimed for one owner fails a claim for another, answering the owner, and is
+// claimed again only once its owner released it; a release by another owner fails and keeps it.
+func TestAClientNodeIDHasOneOwner(t *testing.T) {
+	h := &fsT{t: t, s: newTestState(t)}
+	h.f = FS{}
+	h.ok(h.f.ClaimClient(1<<24+9, []byte("worker-1/7")))
+	if r := h.do(h.f.ClaimClient(1<<24+9, []byte("worker-2/8"))); r.FailedCheck != 0 || string(r.Actual) != "worker-1/7" {
+		t.Fatalf("a second owner's claim got %+v, want the check failed on worker-1/7", r)
+	}
+	if r := h.do(h.f.ReleaseClient(1<<24+9, []byte("worker-2/8"))); r.FailedCheck != 0 {
+		t.Fatalf("another owner's release got %+v, want its check failed", r)
+	}
+	h.ok(h.f.ReleaseClient(1<<24+9, []byte("worker-1/7")))
+	h.ok(h.f.ClaimClient(1<<24+9, []byte("worker-2/8")))
+}
+
 // A named create fails its name check while the name is taken, answering the volume that holds
 // it, and that volume's record reads back until its deletion; a create that checks the name still
 // names the deleted volume takes the name over.

@@ -6,6 +6,7 @@ package csi
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -255,8 +256,9 @@ func (c *Controller) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequ
 	}
 }
 
-// ControllerPublishVolume records nothing: any node's daemon can mount any volume. It exists so
-// each node's use of a volume has a VolumeAttachment.
+// ControllerPublishVolume claims the client node ID the node's mount of the volume draws, and
+// refuses a publish whose ID another node's mount of a volume holds; otherwise any node's daemon
+// can mount any volume. It also gives each node's use of a volume a VolumeAttachment.
 func (c *Controller) ControllerPublishVolume(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
 	if req.GetNodeId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "no node ID")
@@ -270,13 +272,43 @@ func (c *Controller) ControllerPublishVolume(ctx context.Context, req *csi.Contr
 	if err := c.exists(ctx, req.GetVolumeId()); err != nil {
 		return nil, err
 	}
+	id, owner := clientOwner(req.GetNodeId(), parseID(req.GetVolumeId()))
+	f := meta.FS{}
+	if err := f.ClaimClient(uint64(id), owner); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	r, err := c.Cluster.Txn(ctx, 0, &f.Txn)
+	switch {
+	case err != nil:
+		return nil, err
+	case r.FailedCheck != -1 && string(r.Actual) != string(owner):
+		return nil, status.Errorf(codes.FailedPrecondition, "%s draws client node ID %d, which %s holds", owner, id, r.Actual)
+	}
 	return &csi.ControllerPublishVolumeResponse{}, nil
 }
 
-// ControllerUnpublishVolume undoes nothing, as publish recorded nothing.
-func (c *Controller) ControllerUnpublishVolume(_ context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
+// clientOwner is the client node ID node's mount of volume draws, and its owner's name.
+func clientOwner(node string, volume uint32) (uint32, []byte) {
+	return ClientNode(node, volume), fmt.Appendf(nil, "%s/%d", node, volume)
+}
+
+// ControllerUnpublishVolume releases the client node ID the publish claimed, if the node's mount
+// of the volume holds it.
+func (c *Controller) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
 	if req.GetVolumeId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "no volume ID")
+	}
+	v := parseID(req.GetVolumeId())
+	if req.GetNodeId() == "" || v == 0 {
+		return &csi.ControllerUnpublishVolumeResponse{}, nil
+	}
+	id, owner := clientOwner(req.GetNodeId(), v)
+	f := meta.FS{}
+	if err := f.ReleaseClient(uint64(id), owner); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if _, err := c.Cluster.Txn(ctx, 0, &f.Txn); err != nil {
+		return nil, err
 	}
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }

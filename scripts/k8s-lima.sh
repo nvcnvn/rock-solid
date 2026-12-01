@@ -13,6 +13,8 @@
 #   pull V   helm-install chart version V and its image as the release workflow published them to
 #            GHCR, in place of an earlier install
 #   pods     two pods, one per node, write one PVC with an fsGroup; an SMB class's PVC keeps case_index
+#   restart  a pod's fsynced appends go on, none lost and the volume not mounted again, across a
+#            delete of its node's mounter pod
 #   down     stop the cluster's processes and both VMs
 # State lives in each VM under /root/csi; logs come back on failure.
 set -euo pipefail
@@ -132,8 +134,11 @@ pods)
 	addrs
 	limactl copy scripts/k8s-pods-test.sh rs-rdma1:/tmp/k8s-pods-test.sh
 	on rs-rdma1 "RS_CTL=$ctl RS_PEERS=$peers bash -euo pipefail /tmp/k8s-pods-test.sh" ;;
+restart)
+	limactl copy scripts/k8s-restart-test.sh rs-rdma1:/tmp/k8s-restart-test.sh
+	on rs-rdma1 'bash -euo pipefail /tmp/k8s-restart-test.sh' ;;
 down)
 	on rs-rdma1 "cd /root/csi 2>/dev/null && $stop ctl node controller csinode mounter" || true
 	for vm in "${vms[@]}"; do limactl stop "$vm" || true; done ;;
-*) sed -n '2,17p' "$0" >&2; exit 2 ;;
+*) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac
