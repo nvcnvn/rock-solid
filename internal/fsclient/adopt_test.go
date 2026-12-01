@@ -96,3 +96,20 @@ func TestAResumedMountReregistersItsPredecessorsOpensOnceSettled(t *testing.T) {
 	}
 	t.Fatalf("no re-registration of inode 6 in %+v", out.Actions)
 }
+
+// A READ through an adopted handle of a file the successor has not looked up reads the file's
+// data, not an end of file: the kernel sends no LOOKUP before reading an open file, and cuts its
+// size at a short answer.
+func TestAReadThroughAnAdoptedHandleReadsTheFilesData(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}})
+	if got := h.read(ino, fh, 0, 5); string(got) != "hello" {
+		t.Fatalf("a READ through the adopted handle answered %q, want %q", got, "hello")
+	}
+}
