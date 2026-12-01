@@ -362,3 +362,50 @@ func TestMounterBacksOffASuccessorThatExitsAtOnce(t *testing.T) {
 		t.Fatalf("in 300 ms at Again 10 ms the successors started %d times, want them backing off", starts)
 	}
 }
+
+// A daemon that serves for longer than the backoff's window and then exits has its successor
+// started after Again, however long the failed successors before it waited: the backoff counts
+// fast exits in a row, and a healthy daemon ends the row.
+func TestMounterStartsAHealthyDaemonsSuccessorAfterAgain(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	m.Again = 100 * time.Millisecond
+	c := serve(t, m)
+	if err := c.Mount(context.Background(), 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	sleep := m.Command
+	m.Command = func(node, volume uint32, path string) *exec.Cmd {
+		cmd := sleep(node, volume, path)
+		if starts, _ := f.count(); starts <= 4 {
+			return exec.Command("true")
+		}
+		return cmd
+	}
+	m.mu.Unlock()
+	_ = m.child("/stage/a").cmd.Process.Kill()
+	waitStarts := func(n int, within time.Duration) {
+		t.Helper()
+		for deadline := time.Now().Add(within); ; time.Sleep(10 * time.Millisecond) {
+			if starts, _ := f.count(); starts >= n {
+				return
+			}
+			if time.Now().After(deadline) {
+				starts, _ := f.count()
+				t.Fatalf("%d daemons started within %v, want %d", starts, within, n)
+			}
+		}
+	}
+	waitStarts(5, 10*time.Second)
+	m.mu.Lock()
+	healthy := m.children["/stage/a"]
+	healthy.started = time.Now().Add(-2 * maxAgain)
+	m.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	_ = healthy.cmd.Process.Kill()
+	waitStarts(6, 500*time.Millisecond)
+	if err := c.Mount(context.Background(), 0, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+}
