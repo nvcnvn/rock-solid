@@ -139,6 +139,7 @@ type Shard struct {
 	halted   bool
 	handAt   core.Tick
 	handedTo uint64
+	cmp      compare
 }
 
 // fortified is a fortification: its term, and the run and support epoch of the follower's node's grant to the leader's node.
@@ -361,7 +362,7 @@ func (s *Shard) Matches(ctx *core.Context, visit func(id, match uint64, live, le
 // Term is the replica's current term, which every entry it appends while it leads carries.
 func (s *Shard) Term() uint64 { return s.rn.BasicStatus().Term }
 
-// Halt reports that the state machine stopped applying, at an entry it cannot decode. The replica then acts as a down one, so its log stops growing and the control plane replaces it: it takes no Raft message but, while it leads, its followers' answers, campaigns in no election and fortifies no leader, hands its leadership on while it leads, answers an ask about it as gone once it no longer leads, since a follower still supporting it would refuse every other candidate for good, and still learns of its removal.
+// Halt reports that the state machine stopped applying, at an entry it cannot decode or one that halts it. The replica then acts as a down one, so its log stops growing and the control plane replaces it: it takes no Raft message but, while it leads, its followers' answers, campaigns in no election and fortifies no leader, hands its leadership on while it leads, answers an ask about it as gone once it no longer leads, since a follower still supporting it would refuse every other candidate for good, and still learns of its removal.
 func (s *Shard) Halt() { s.halted, s.timeoutTerm, s.timeoutFrom = true, 0, 0 }
 
 // Flushing reports whether a round is in flight, so the next Ready waits for its Durable.
@@ -417,6 +418,7 @@ func (s *Shard) fortify(ctx *core.Context, out *Output) {
 				s.sendFortify(&fortify{kind: kindFortify, from: s.cfg.ID, to: p.ID, term: st.Term}, p.Node, out)
 			}
 		}
+		s.askChecks(st.Term, out)
 		return
 	}
 	if ctx.Now-s.heard >= ElectionTick*TickInterval {
@@ -546,6 +548,10 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		s.fortifyAsked(ctx, &f, out)
 	case kind == kindFortified:
 		s.fortifyAnswered(&f)
+	case kind == kindCheck:
+		s.checkAsked(&f, ev.Peer, out)
+	case kind == kindChecked:
+		s.checkAnswered(&f)
 	case (m.Type == raftpb.MsgVote || m.Type == raftpb.MsgPreVote) && s.refuses(ctx, &m):
 	// etcd-raft drops a MsgTimeoutNow while a configuration change it knows committed is unapplied,
 	// as one is while the round that commits it is in flight, so the transfer would wait out its
@@ -579,41 +585,6 @@ func (s *Shard) sender(id uint64, node core.NodeID, out *Output) {
 	case member(&s.conf, s.cfg.ID):
 		s.sendFortify(&fortify{kind: kindRemoved, from: s.cfg.ID, to: id, term: s.applied}, node, out)
 	}
-}
-
-// answerGone answers, once this replica stopped on learning its removal, an ask that names it.
-func (s *Shard) answerGone(ev *core.Event, out *Output) {
-	b := ev.Msg.Inline()
-	if len(b) != fortBytes || le.Uint64(b[1:]) != s.cfg.Group || le.Uint64(b[kindBytes+8:]) != s.cfg.ID {
-		return
-	}
-	var a core.Action
-	if Gone(&ev.Msg, ev.Peer, &a) {
-		out.Actions = append(out.Actions, a)
-	}
-}
-
-// Asked reports the group and replica an ask names, and false for any other message.
-func Asked(msg *core.Msg) (group, replica uint64, ok bool) {
-	b := msg.Inline()
-	if msg.Buf != core.NoBuf || len(b) != fortBytes || b[0] != core.ProtoGroup || b[groupBytes] != kindAsk {
-		return 0, 0, false
-	}
-	return le.Uint64(b[1:]), le.Uint64(b[kindBytes+8:]), true
-}
-
-// Gone is a node's answer to an ask about a replica it no longer holds, one that applied its removal or whose state the node deleted, sent back to node from; it reports false for any other message. A node hands Gone only an ask naming a replica it does not hold, never one for another replica of the group.
-func Gone(msg *core.Msg, from core.NodeID, a *core.Action) bool {
-	if b := msg.Inline(); msg.Buf != core.NoBuf || len(b) != fortBytes || b[groupBytes] != kindAsk {
-		return false
-	}
-	var f fortify
-	if group, _, err := decode(nil, msg, nil, &f); err == nil {
-		*a = core.Action{Kind: core.ActNetSend, Peer: from, Reply: true}
-		encodeFortify(group, &fortify{kind: kindGone, from: f.to, to: f.from}, &a.Msg)
-		return true
-	}
-	return false
 }
 
 // fortifyAsked supports the leader of this follower's term if its node's grant to the leader's node runs, and answers with that grant's run and support epoch.

@@ -60,8 +60,10 @@ type openRun struct {
 	plant regPlants
 	inv   sim.Invariants
 	reps  [3]*openRep
-	cls   [openClients]*openClient
-	tab   SessionTable
+	// checks watches the replica comparison.
+	checks compareWatch
+	cls    [openClients]*openClient
+	tab    SessionTable
 	// opens are the inodes each session has open, as its client knows; fences the sessions
 	// whose fence is due, committed or not, and when.
 	opens                          []openHeld
@@ -90,6 +92,7 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants) *openRun {
 	r.moveAt = openMoveAt + core.Tick(r.rng.Below(uint64(openMoveGap)))
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invOrphanOpen, r.check)
+	r.inv.Register(invCompareAgrees, func() error { return r.checks.watch(r.reps[0].s, r.reps[1].s, r.reps[2].s) })
 	for i := range 3 {
 		r.reps[i] = &openRep{r: r, i: i}
 		r.s.AddNode(storageClock, []sim.DiskSpec{{Blocks: 16, Settings: sim.DefaultDiskSettings()}}, r.reps[i].boot)
@@ -119,7 +122,7 @@ func (r *openRun) run() error {
 	if r.freed == 0 {
 		return errors.New("no orphan was freed")
 	}
-	return nil
+	return r.checks.ran()
 }
 
 // check fails once a replica holds a purge entry, made only by freeing an orphan, for an inode
@@ -297,7 +300,7 @@ func (m *openRep) boot(n *sim.Node) {
 	n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		h, g := lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Time{})
 		cfg := Config{Raft: raftshard.Config{Group: dataGroup, ID: uint64(m.i) + 1, Storage: st, Seed: rng.Uint64(), Timer: 1, Holder: h, Grantor: g},
-			Tree: lsm.Config{MaxPiece: 64 << 10}}
+			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery}
 		var peers []core.NodeID
 		for j := range 3 {
 			cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})

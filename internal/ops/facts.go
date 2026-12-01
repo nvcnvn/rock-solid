@@ -406,6 +406,7 @@ type Replica struct {
 	Applied   uint64     `json:"applied"`
 	Lease     bool       `json:"leader_lease"`
 	HaltIndex uint64     `json:"halt_index,omitempty"`
+	HaltCause string     `json:"halt_cause,omitempty" name:"no"`
 	HaltAgeUs core.Tick  `json:"halt_age_us,omitempty"`
 	Followers []Follower `json:"followers,omitempty"`
 	Incoming  []uint64   `json:"joint_incoming,omitempty"`

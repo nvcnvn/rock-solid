@@ -548,11 +548,18 @@ func (d *differ) halted() {
 				continue
 			}
 			group, n := d.groupName(r.Group), NodeName(f.Node.ID)
-			d.add(row{Row: Row{Kind: "halted", Class: Act, Node: f.Node.ID, Subject: fmt.Sprintf("replica %d of %s", r.ID, group),
+			x := row{Row: Row{Kind: "halted", Class: Act, Node: f.Node.ID, Subject: fmt.Sprintf("replica %d of %s", r.ID, group),
 				Text:    fmt.Sprintf("replica %d of %s on %s halted at entry %d, which its release cannot decode", r.ID, group, n, r.HaltIndex),
 				Meaning: "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, but the release mix that halted it remains",
-				Action:  fmt.Sprintf("upgrade %s to the release of its group's other voters: rock-solid explain group %s", n, d.groupArg(r.Group))},
-				age: us(r.HaltAgeUs), settle: us(chunkstore.RefillAfter), leader: true})
+				Action:  fmt.Sprintf("check that %s runs the release of its group's other voters: rock-solid explain group %s", n, d.groupArg(r.Group))},
+				age: us(r.HaltAgeUs), settle: us(chunkstore.RefillAfter), leader: true}
+			if r.HaltCause == "comparison" {
+				x.Kind = "halted-by-comparison"
+				x.Text = fmt.Sprintf("replica %d of %s on %s halted at entry %d, a replica comparison's verdict: its state differs from its group's majority, or no state had a majority", r.ID, group, n, r.HaltIndex)
+				x.Meaning = "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, from a voter still running, once a metadata node holds none of its group's voters (on three metadata nodes, not until one is free), but what set its state apart, a release that applies an update differently or a key changed on its disk, remains"
+				x.Action = fmt.Sprintf("check that %s runs the release of its group's other voters, and collect a support bundle for the halt's facts and recorder files; it keeps no replica's state, which the replacement deletes: rock-solid support-bundle --since %s", n, d.at.Add(-us(r.HaltAgeUs)-time.Hour).UTC().Format(time.RFC3339))
+			}
+			d.add(x)
 		}
 	}
 }

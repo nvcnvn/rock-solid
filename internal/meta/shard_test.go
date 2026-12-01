@@ -58,10 +58,16 @@ type group struct {
 	late bool
 	// drop, when set, loses every message it returns true for.
 	drop func(e envelope) bool
+	// every is the replicas' consistency_interval, and plant the comparison bugs each replica plants.
+	every core.Tick
+	plant comparePlants
 }
 
-func newGroup(t testing.TB, size int, late bool) *group {
-	c := &group{t: t, now: 5_000_000, cut: make([]bool, size), late: late}
+func newGroup(t testing.TB, size int, late bool) *group { return newCheckedGroup(t, size, late, 0) }
+
+// newCheckedGroup is newGroup with consistency_interval every, ConsistencyInterval if 0.
+func newCheckedGroup(t testing.TB, size int, late bool, every core.Tick) *group {
+	c := &group{t: t, now: 5_000_000, cut: make([]bool, size), late: late, every: every}
 	cs := raftpb.ConfState{}
 	for i := range size {
 		cs.Voters = append(cs.Voters, uint64(i)+1)
@@ -104,7 +110,7 @@ func (c *group) start(i int) {
 			c.t.Fatalf("replica %d kept %d bytes of page slabs once closed", i, r.pages.Out)
 		}
 	}
-	cfg := Config{Raft: raftshard.Config{Group: 5, ID: uint64(i) + 1, Storage: r.st, Seed: uint64(i), Timer: 1}, Tree: lsm.Config{MaxPiece: 64 << 10, Check: true, Pages: &r.pages}}
+	cfg := Config{Raft: raftshard.Config{Group: 5, ID: uint64(i) + 1, Storage: r.st, Seed: uint64(i), Timer: 1}, Tree: lsm.Config{MaxPiece: 64 << 10, Check: true, Pages: &r.pages}, CheckEvery: c.every}
 	for j := range c.n {
 		cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
 	}
@@ -120,6 +126,7 @@ func (c *group) start(i int) {
 		c.t.Fatal(err)
 	}
 	r.flush, r.answers = 0, map[uint64]Answer{}
+	r.s.cmp.plant = c.plant
 	c.call(i, func(ctx *core.Context, out *Output) { r.s.Start(ctx, out) })
 }
 
@@ -129,7 +136,7 @@ func newLateShard(cfg Config, r *node) (*Shard, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Shard{state: st, log: cfg.Raft.Storage, id: cfg.Raft.ID, newest: entryFormat}
+	s := &Shard{state: st, log: cfg.Raft.Storage, id: cfg.Raft.ID, newest: verdictFormat, cmp: checker{every: ConsistencyInterval}}
 	cfg.Raft.SnapshotData, cfg.Raft.CheckSnapshot = st.SnapshotData, CheckSnapshot
 	cfg.Raft.Apply = func(_ raftpb.Snapshot, ents []raftpb.Entry) { r.late = append(r.late, ents...) }
 	s.raft, err = raftshard.New(cfg.Raft)
@@ -530,10 +537,13 @@ func TestADeposedLeadersCommittedTxnIsAnsweredWithItsResult(t *testing.T) {
 	}
 }
 
-// proposeNewer has replica i propose, as a newer release would, an entry of format 2 holding
-// t, which only replicas whose newest format is 2 decode, and returns its index.
+// newerFormat is an entry format a newer release would add.
+const newerFormat = verdictFormat + 1
+
+// proposeNewer has replica i propose, as a newer release would, an entry of newerFormat holding
+// t, which only replicas whose newest format is newerFormat decode, and returns its index.
 func (c *group) proposeNewer(i int, t Txn) uint64 {
-	data := appendTxn([]byte{entryFormat + 1}, &t)
+	data := appendTxn([]byte{newerFormat}, &t)
 	c.call(i, func(ctx *core.Context, out *Output) {
 		if err := c.n[i].s.Raft().Propose(ctx, data, &out.Raft); err != nil {
 			c.t.Fatal(err)
@@ -549,7 +559,7 @@ func TestAFollowerHaltsAtAnEntryItCannotDecode(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	g, f := (l+1)%3, (l+2)%3
-	c.n[l].s.newest, c.n[g].s.newest = 2, 2
+	c.n[l].s.newest, c.n[g].s.newest = newerFormat, newerFormat
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
 	c.settle()
 	at := c.proposeNewer(l, ops(Put(b("x"), b("1"))))
@@ -558,8 +568,8 @@ func TestAFollowerHaltsAtAnEntryItCannotDecode(t *testing.T) {
 	c.settle()
 	halted := func() {
 		t.Helper()
-		if h, applied := c.n[f].s.Halted(), c.n[f].s.State().Applied(); h != at || applied != at-1 {
-			t.Fatalf("the follower halted at %d with %d applied, want %d and %d", h, applied, at, at-1)
+		if h, applied := c.n[f].s.Halted(), c.n[f].s.State().Applied(); h != at || applied != at-1 || c.n[f].s.HaltCause() != HaltDecode {
+			t.Fatalf("the follower halted at %d with %d applied, cause %v, want %d and %d", h, applied, c.n[f].s.HaltCause(), at, at-1)
 		}
 		if i, _ := c.n[f].s.Applied(); i >= at {
 			t.Fatalf("the follower would compact its log to %d, past its state's %d", i, at-1)
@@ -591,7 +601,7 @@ func TestAHaltedLeaderHandsOverItsLeadership(t *testing.T) {
 	l := c.elect()
 	for i := range c.n {
 		if i != l {
-			c.n[i].s.newest = 2
+			c.n[i].s.newest = newerFormat
 		}
 	}
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
@@ -678,7 +688,7 @@ func TestAHaltedFollowerTakesNoAppends(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	g, f := (l+1)%3, (l+2)%3
-	c.n[l].s.newest, c.n[g].s.newest = 2, 2
+	c.n[l].s.newest, c.n[g].s.newest = newerFormat, newerFormat
 	c.proposeNewer(l, ops(Put(b("x"), b("1"))))
 	c.settle()
 	last, _ := c.n[f].st.LastIndex()
@@ -718,7 +728,7 @@ func TestAHaltedFollowerRestoresNoSnapshot(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	g, f := (l+1)%3, (l+2)%3
-	c.n[l].s.newest, c.n[g].s.newest = 2, 2
+	c.n[l].s.newest, c.n[g].s.newest = newerFormat, newerFormat
 	c.proposeNewer(l, ops(Put(b("x"), b("1"))))
 	c.settle()
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
@@ -743,7 +753,7 @@ func TestAHaltedLeaderBuildsNoSnapshotData(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	f := (l + 2) % 3
-	c.n[f].s.newest = 2
+	c.n[f].s.newest = newerFormat
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
 	c.settle()
 	c.cut[f] = true

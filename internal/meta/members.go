@@ -40,11 +40,36 @@ type OpenedDisk struct {
 	Loop            uint32
 }
 
-// HaltReport is a replica halted at a committed entry it could not decode: its group, its replica
+// HaltReport is a replica halted at a committed entry it could not decode or a verdict that halted it: its group, its replica
 // ID, the entry's index, and how long it has been halted, as the node measured it.
 type HaltReport struct {
 	Group, ID, Index uint64
+	Cause            HaltCause
 	Age              core.Tick
+}
+
+// HaltCause is why a replica halted: at a committed entry its release cannot decode, or at a
+// verdict of the replica comparison.
+type HaltCause uint8
+
+// The halt causes.
+const (
+	HaltDecode HaltCause = iota + 1
+	HaltCompare
+)
+
+// String is the cause as the facts name it: "" for none, and "unknown" for one a later release
+// added, a halt all the same.
+func (c HaltCause) String() string {
+	switch c {
+	case 0:
+		return ""
+	case HaltDecode:
+		return "decode"
+	case HaltCompare:
+		return "comparison"
+	}
+	return "unknown"
 }
 
 // ReplicaReport is a metadata replica a node holds: its group, its replica ID, the index its
@@ -122,7 +147,7 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 	n := &c.nodes[i]
 	n.heard, n.release, n.meta, n.only, n.halts = now, nr.Release, nr.Meta, nr.MetaOnly, n.halts[:0]
 	for _, h := range nr.Halts {
-		n.halts = append(n.halts, Halt{Group: h.Group, ID: h.ID, Index: h.Index, Since: now - min(h.Age, now)})
+		n.halts = append(n.halts, Halt{Group: h.Group, ID: h.ID, Index: h.Index, Cause: h.Cause, Since: now - min(h.Age, now)})
 	}
 	n.sessV, n.failed, n.reps = nr.Sessions, append(n.failed[:0], nr.Failed...), n.reps[:0]
 	for _, r := range nr.Replicas {

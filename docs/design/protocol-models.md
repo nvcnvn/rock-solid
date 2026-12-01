@@ -54,6 +54,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
 | | `OrphanNotFreedWhileOpen` | `meta`'s and `fsclient`'s `invOrphanOpen` |
 | | `PurgeSettles` | `fsclient`'s `invSettled`, which bounds it once faults heal |
+| Replica comparison | `VerdictsJust`, `Settled` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |

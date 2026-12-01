@@ -23,21 +23,26 @@ type State struct {
 	val     []byte
 	rec     []byte
 	keys    [][]byte
+	hk      [len(haltedPrefix) + 8]byte
+	chk     stateCheck
 	plant   statePlants
 }
 
 // statePlants are bugs a test plants: a replay record ignored, a failed check that is not final
-// stored as the request's result, and a restore from runs that takes the base for the applied index.
+// stored as the request's result, a restore from runs that takes the base for the applied index,
+// and an Update that sets where it should bump, as another release might apply it.
 type statePlants struct {
-	replayIgnored, nonFinalStored, appliedIsBase bool
+	replayIgnored, nonFinalStored, appliedIsBase, bumpAsSet bool
 }
 
 // markKey holds the index applied and the log's base in key space 0, which no Txn, scan or
 // snapshot reaches, so the runs a checkpoint flushes carry them; userStart is the first key a Txn
-// may name.
+// may name. Under haltedPrefix, also in key space 0, is a key for each replica a verdict halted,
+// which snapshots carry too, so a leader restored from one still counts it (compare.go).
 var (
-	markKey   = []byte{0}
-	userStart = []byte{SpaceCtl}
+	markKey      = []byte{0}
+	haltedPrefix = [...]byte{0, 1}
+	userStart    = []byte{SpaceCtl}
 )
 
 // markBytes is a mark's index applied, base index and base term; the base's configuration follows.
@@ -93,7 +98,10 @@ func NewState(cfg lsm.Config, applied uint64) (*State, error) {
 func (s *State) Tree() *lsm.Tree { return s.tree }
 
 // Close gives the tree's page slabs back; the state may not be used after.
-func (s *State) Close() { s.tree.Close() }
+func (s *State) Close() {
+	s.endCheck()
+	s.tree.Close()
+}
 
 // Applied is the index of the last entry applied.
 func (s *State) Applied() uint64 { return s.applied }
@@ -179,6 +187,9 @@ func (s *State) write(op *Op, r *Result) {
 		case Add:
 			next = cur + op.N
 		case Bump:
+			if s.plant.bumpAsSet {
+				break
+			}
 			next = max(op.N, cur+1)
 			if cur == 1<<64-1 {
 				next = cur
@@ -266,10 +277,27 @@ func (s *State) SnapshotData(index uint64) []byte {
 	data := []byte{snapshotFormat}
 	s.tree.Iter(&s.it)
 	s.it.SetUpperBound(nil)
-	for ok := s.it.SeekGE(userStart); ok; ok = s.it.Next() {
+	for ok := s.it.SeekGE(haltedPrefix[:]); ok; ok = s.it.Next() {
 		data = appendBytes(appendBytes(data, s.it.Key()), s.it.Value())
 	}
 	return data
+}
+
+// haltByVerdict records that the verdict at index halted replica id.
+func (s *State) haltByVerdict(id, index uint64) {
+	must(s.tree.Put(s.haltedKey(id), binary.BigEndian.AppendUint64(nil, index)))
+}
+
+// haltedByVerdict is the index of the verdict that halted replica id, or 0.
+func (s *State) haltedByVerdict(id uint64) uint64 {
+	if v, ok := s.tree.Get(s.haltedKey(id)); ok {
+		return binary.BigEndian.Uint64(v)
+	}
+	return 0
+}
+
+func (s *State) haltedKey(id uint64) []byte {
+	return binary.BigEndian.AppendUint64(append(s.hk[:0], haltedPrefix[:]...), id)
 }
 
 // CheckSnapshot reports whether data is snapshot data a state restores: keys ascending and within the limits.
@@ -286,7 +314,7 @@ func (s *State) Restore(index uint64, data []byte) error {
 	s.keys = s.keys[:0]
 	s.tree.Iter(&s.it)
 	s.it.SetUpperBound(nil)
-	for ok := s.it.SeekGE(userStart); ok; ok = s.it.Next() {
+	for ok := s.it.SeekGE(haltedPrefix[:]); ok; ok = s.it.Next() {
 		s.keys = append(s.keys, append([]byte(nil), s.it.Key()...))
 	}
 	for _, k := range s.keys {
@@ -306,7 +334,7 @@ func walkSnapshot(data []byte, tree *lsm.Tree) error {
 	var prev []byte
 	for first := true; len(d.b) > 0; first = false {
 		k, v := d.bytes(), d.bytes()
-		if d.bad || len(k) > MaxKey || len(v) > MaxValue || bytes.Compare(k, userStart) < 0 || !first && bytes.Compare(prev, k) >= 0 {
+		if d.bad || len(k) > MaxKey || len(v) > MaxValue || bytes.Compare(k, userStart) < 0 && !(bytes.HasPrefix(k, haltedPrefix[:]) && len(k) == len(haltedPrefix)+8 && len(v) == 8) || !first && bytes.Compare(prev, k) >= 0 {
 			return ErrMalformed
 		}
 		if tree != nil {

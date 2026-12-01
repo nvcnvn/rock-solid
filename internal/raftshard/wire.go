@@ -36,6 +36,10 @@ const (
 	kindAsk
 	// kindGone answers an ask that the node no longer holds the replica, named by from.
 	kindGone
+	// kindCheck is a leader asking a peer for its check at the marker index in run.
+	kindCheck
+	// kindChecked answers with the check: the marker index in run, the hash in support.
+	kindChecked
 )
 
 var le = binary.LittleEndian
@@ -110,7 +114,7 @@ func decode(pool core.BufPool, msg *core.Msg, m *raftpb.Message, f *fortify) (ui
 	group, kind, body := le.Uint64(b[1:]), b[groupBytes], b[kindBytes:]
 	switch kind {
 	case kindRaft:
-	case kindFortify, kindFortified, kindMember, kindRemoved, kindAsk, kindGone:
+	case kindFortify, kindFortified, kindMember, kindRemoved, kindAsk, kindGone, kindCheck, kindChecked:
 		if msg.Buf != core.NoBuf || len(b) != fortBytes {
 			return 0, 0, errMalformed
 		}
@@ -140,6 +144,41 @@ func decode(pool core.BufPool, msg *core.Msg, m *raftpb.Message, f *fortify) (ui
 		return 0, 0, errMalformed
 	}
 	return group, kindRaft, nil
+}
+
+// answerGone answers, once this replica stopped on learning its removal, an ask that names it.
+func (s *Shard) answerGone(ev *core.Event, out *Output) {
+	b := ev.Msg.Inline()
+	if len(b) != fortBytes || le.Uint64(b[1:]) != s.cfg.Group || le.Uint64(b[kindBytes+8:]) != s.cfg.ID {
+		return
+	}
+	var a core.Action
+	if Gone(&ev.Msg, ev.Peer, &a) {
+		out.Actions = append(out.Actions, a)
+	}
+}
+
+// Asked reports the group and replica an ask names, and false for any other message.
+func Asked(msg *core.Msg) (group, replica uint64, ok bool) {
+	b := msg.Inline()
+	if msg.Buf != core.NoBuf || len(b) != fortBytes || b[0] != core.ProtoGroup || b[groupBytes] != kindAsk {
+		return 0, 0, false
+	}
+	return le.Uint64(b[1:]), le.Uint64(b[kindBytes+8:]), true
+}
+
+// Gone is a node's answer to an ask about a replica it no longer holds, one that applied its removal or whose state the node deleted, sent back to node from; it reports false for any other message. A node hands Gone only an ask naming a replica it does not hold, never one for another replica of the group.
+func Gone(msg *core.Msg, from core.NodeID, a *core.Action) bool {
+	if b := msg.Inline(); msg.Buf != core.NoBuf || len(b) != fortBytes || b[groupBytes] != kindAsk {
+		return false
+	}
+	var f fortify
+	if group, _, err := decode(nil, msg, nil, &f); err == nil {
+		*a = core.Action{Kind: core.ActNetSend, Peer: from, Reply: true}
+		encodeFortify(group, &fortify{kind: kindGone, from: f.to, to: f.from}, &a.Msg)
+		return true
+	}
+	return false
 }
 
 // Appends reports whether msg is a Raft MsgApp, which a replica whose disk holds its share of

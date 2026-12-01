@@ -28,7 +28,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 		{Node: 1 << 31, Release: 2, Meta: true, MetaOnly: true, Epoch: 9, Sessions: 4,
 			Opened: []OpenedDisk{{Device: 0xdead, Log: 1 << 63, Blocks: 1 << 30, Reserve: 64, Class: "nvme", Loop: 1 << 31}, {Device: 2, Log: 3}},
 			Failed: many,
-			Halts:  []HaltReport{{Group: 1, ID: 2, Index: 3, Age: 4}},
+			Halts:  []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltDecode, Age: 4}, {Group: 1, ID: 3, Index: 5, Cause: HaltCompare, Age: 6}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 4, ConfIndex: 1 << 40, Joint: true, Voters: []uint64{1, 2, 4}},
 				{Group: 1 << 63, ID: 3, Removed: true}, {Group: 2, ID: 5, Joint: true, Removed: true, Voters: many}}},
 	} {
@@ -66,6 +66,42 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 	}
 	if pool.Live() != 0 {
 		t.Fatalf("%d buffers left", pool.Live())
+	}
+}
+
+// A halt of a cause a later release added decodes, a halt all the same, so the node's disks stay
+// heard and placement replaces the replica.
+func TestAHaltOfAnUnknownCauseDecodesAsUnknown(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	var m core.Msg
+	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltCompare + 1}}, Replicas: []ReplicaReport{{Group: 1, ID: 3}}}
+	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
+		t.Fatal(err)
+	}
+	var nr NodeReport
+	if err := DecodeNodeReport(pool, &m, &nr); err != nil || !slices.Equal(nr.Halts, in.Halts) || nr.Halts[0].Cause.String() != "unknown" {
+		t.Fatalf("decoded %+v, %v", nr.Halts, err)
+	}
+}
+
+// A report from before halts had causes ends at its replicas; its halts are decodes, the one cause then.
+func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Age: 4}, {Group: 1, ID: 5, Index: 6, Age: 7}}, Replicas: []ReplicaReport{{Group: 1, ID: 3, Voters: []uint64{1, 3}}}}
+	var m core.Msg
+	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Len -= uint16(len(in.Halts))
+	var nr NodeReport
+	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
+		t.Fatal(err)
+	}
+	for i := range in.Halts {
+		in.Halts[i].Cause = HaltDecode
+	}
+	if !slices.Equal(nr.Halts, in.Halts) || len(nr.Replicas) != 1 || !slices.Equal(nr.Replicas[0].Voters, in.Replicas[0].Voters) {
+		t.Fatalf("decoded %+v %+v, want %+v %+v", nr.Halts, nr.Replicas, in.Halts, in.Replicas)
 	}
 }
 
@@ -144,7 +180,7 @@ func addWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg)) {
 func FuzzDecodeNodeReport(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
 		nr := NodeReport{Node: 2, Release: 1, Meta: true, Sessions: 3, Opened: []OpenedDisk{{Device: 5, Log: 6, Blocks: 7, Class: "ssd", Loop: 2}},
-			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Age: 5}},
+			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Cause: HaltCompare, Age: 5}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}}}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {

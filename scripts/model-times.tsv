@@ -1,3 +1,14 @@
+compare/ci.cfg	14
+compare/ci-five.cfg	34
+compare/ci-release.cfg	6
+compare/ci-split.cfg	16
+compare/neg-any-marker.cfg	1
+compare/neg-hash-now.cfg	1
+compare/neg-install-runs.cfg	8
+compare/neg-majority-of-reports.cfg	2
+compare/neg-no-group-halt.cfg	1
+compare/neg-no-minority-halt.cfg	1
+compare/neg-own-hash.cfg	1
 epoch/ci-answers-move.cfg	1709
 epoch/ci-answers-node2.cfg	1428
 epoch/ci-answers-node3.cfg	1492

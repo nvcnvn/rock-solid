@@ -770,9 +770,9 @@ func TestADevicesOutputFeedsTheNode(t *testing.T) {
 func TestTheHeartbeatReportsTheHaltedReplicasADeviceReported(t *testing.T) {
 	r := newRun(t, 1)
 	r.ctx.Now = 5 * Interval
-	r.n.Take(&r.ctx, 10, &DeviceOutput{Reported: true, Halts: []meta.Halt{{Group: 4, ID: 2, Index: 9, Since: 2 * Interval}}}, &r.out)
+	r.n.Take(&r.ctx, 10, &DeviceOutput{Reported: true, Halts: []meta.Halt{{Group: 4, ID: 2, Index: 9, Cause: meta.HaltCompare, Since: 2 * Interval}}}, &r.out)
 	r.n.Take(&r.ctx, 11, &DeviceOutput{Reported: true}, &r.out)
-	if nr := r.report(); !slices.Equal(nr.Halts, []meta.HaltReport{{Group: 4, ID: 2, Index: 9, Age: 3 * Interval}}) {
+	if nr := r.report(); !slices.Equal(nr.Halts, []meta.HaltReport{{Group: 4, ID: 2, Index: 9, Cause: meta.HaltCompare, Age: 3 * Interval}}) {
 		t.Fatalf("the heartbeat reports halts %+v", nr.Halts)
 	}
 	r.n.Take(&r.ctx, 10, &DeviceOutput{Reported: true}, &r.out)
