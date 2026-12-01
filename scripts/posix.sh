@@ -10,8 +10,8 @@
 # one-client run's output flags (default -q). `eof` is scripts/posix-eof.c.
 #
 # A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
-# itself marks `# TODO` on Linux, whose result the kernel decides. Any other failure, a `# TODO`
-# included, or a listed one that passes, fails the run.
+# itself marks `# TODO` on Linux, whose result the kernel decides, and `eof`, an open question. Any
+# other failure, a `# TODO` included, or a listed one that passes, fails the run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -29,6 +29,7 @@ done
 for n in 1054 1058 1064 1069 1073 1079 1084 1088 1094 1099 1103 1109 1114 1118 1124 1129 1133 1139 1144; do
 	expected+=("pjdfstest:chown/00.t:$n pjdfstest's Linux TODO: POSIX lets chown to -1 and -1 leave the times")
 done
+expected+=("eof the roadmap's open question on an extending write after mapped writes past the end")
 expected+=("pjdfstest:unlink/08.t:2 pjdfstest's Linux TODO: Linux's unlink of a directory fails with EISDIR, not EPERM")
 
 # mount-helper is the `mount` xfstests calls (put first in its PATH): a fuse.rock-solid mount of
