@@ -686,3 +686,18 @@ func TestDownSaysWhyADiskIsHeldAndFromWhenItIsNormal(t *testing.T) {
 		t.Fatalf("a stall while down is %+v, want the normal window restarted", st)
 	}
 }
+
+// cli-gaps review: a leader that takes over with a disk already down in the record never saw why it went down; it
+// holds it down "as if it had failed". Down must tell that apart from a stall it saw, or explain disk names a stall,
+// failed log or slowness as the cause of a disk that may have gone silent (the status contract says the cause is
+// unknown for a leader that took over after the disk went down).
+func TestDownTellsADiskInheritedDownFromOneSeenToFail(t *testing.T) {
+	h := newDetector(t, 3, rep3Pool, sec)
+	h.beats(sec, 2*sec)
+	h.beat(3*sec, 1, MemberTimeoutAfter, false)
+	seen, _ := h.d.Down(1)
+	d := NewDetector(&h.rec, 20*sec, new(uint64))
+	if st, ok := d.Down(1); ok && st == seen {
+		t.Fatalf("a disk a new leader inherited down reads %+v, the same as one it saw stall: explain disk would name a cause this leader never saw", st)
+	}
+}
