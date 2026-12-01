@@ -37,7 +37,8 @@ func (d *Device) Due() (Job, bool) {
 }
 
 // Install takes back a job Due returned once its Run has finished. A job of a store that has
-// failed since is dropped.
+// failed since is dropped, a cleaner job's buffers left unfreed in the device's pool: a failed
+// device takes no more work, and its pool is unmapped whole when the node stops.
 func (d *Device) Install(ctx *core.Context, j Job, out *DeviceOutput) {
 	switch {
 	case d.st == nil:
