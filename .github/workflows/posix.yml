@@ -1,0 +1,44 @@
+# The POSIX and fsx suites (scripts/posix.sh) over real FUSE mounts on a hosted runner: nightly, on
+# demand, and on a push to main or a gate branch that changes the mount's code. Not part of the gate.
+name: posix
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main, gate/**]
+    paths:
+      - internal/frontend/**
+      - internal/fsclient/**
+      - internal/fuseproto/**
+      - scripts/posix.sh
+      - .github/workflows/posix.yml
+
+concurrency:
+  group: posix-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  posix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev \
+            libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc
+      - run: scripts/posix.sh
