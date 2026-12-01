@@ -274,7 +274,7 @@ func tookAttr(o *op, s int, a *meta.Attr) bool {
 
 // unlink serves UNLINK and RMDIR. A first send takes the entry the last LOOKUP read and the
 // file's attributes while the machine's caches hold them, and reads only what they miss: the Txn
-// checks both, and a failed check sends it again from fresh reads.
+// checks both, and a failed check of either, not emptiness, sends it again from fresh reads.
 func (m *Machine) unlink(o *op, out *Output) {
 	dir, rmdir := o.req.NodeID, o.req.Opcode == fuseproto.OpRmdir
 	cache := !o.again && o.mreq.ID&1 == 0 && o.req.Unique&fuseproto.UniqueResend == 0

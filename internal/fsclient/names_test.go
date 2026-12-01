@@ -180,3 +180,25 @@ func TestAnUnlinkFromAStaleCacheGoesAgainFromFreshReads(t *testing.T) {
 	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("l")}))
 	h.errno(unlink("l"), ENOENT)
 }
+
+// An RMDIR of a non-empty directory right after its LOOKUP answers ENOTEMPTY from its one Txn: only
+// a failed check of the cached entry sends it again from fresh reads.
+func TestAnRmdirFromTheCacheOfANonEmptyDirectoryAnswersAtOnce(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	h.create(d, "f")
+	h.entry(h.lookup(meta.RootInode, "d"))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpRmdir, NodeID: meta.RootInode, Name: []byte("d")})
+	sent := h.sent
+	h.sent = nil
+	for _, s := range sent {
+		h.answerTxn(s)
+	}
+	h.serve()
+	if len(sent) != 1 || len(h.reads) != 0 || len(h.sent) != 0 {
+		t.Fatalf("an rmdir from the cache sent %d Txns, then %d reads and %d Txns", len(sent), len(h.reads), len(h.sent))
+	}
+	h.held = false
+	h.errno(u, ENOTEMPTY)
+}

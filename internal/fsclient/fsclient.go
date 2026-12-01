@@ -737,7 +737,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	} else if foreign {
 		m.fail(o, EIO, out)
 		return
-	} else if f >= 0 && o.cached && o.fs.Txn.Ops[f].Final {
+	} else if f >= 0 && o.cached && o.fs.Txn.Ops[f].Final && o.fs.Txn.Ops[f].Kind != meta.OpCheckEmpty {
 		o.again = true
 		m.rerun(o, EIO, out)
 		return
