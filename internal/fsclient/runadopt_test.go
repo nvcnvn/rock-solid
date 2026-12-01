@@ -227,8 +227,9 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 // adoptedErr is the first break of invAdopted, checking at the end of the quiet time that every
 // file handle each daemon's machine holds is one a process of its mount holds or let go of in a
 // close whose RELEASE is not yet answered: one the kernel never took, as a resent OPEN's that its
-// first send listed, would stay listed for the mount's life. A handle listed with no open is a
-// RELEASE in hand at a crash, which the kernel resends, but not a setup's.
+// first send listed, would stay listed for the mount's life. The setup's handles are left out, as
+// is one listed with no open, a RELEASE in hand at a crash: an adopting daemon runs no setup, so
+// nothing releases them, where the kernel would resend its RELEASE.
 func (r *fsRun) adoptedErr() error {
 	if r.adopt.err != nil || !r.ended || !r.adopting {
 		return r.adopt.err
@@ -238,7 +239,7 @@ func (r *fsRun) adoptedErr() error {
 			continue
 		}
 		for _, fh := range d.g.m.files {
-			if h := d.g.m.handles[fh]; h.open != 0 && !d.mount.Closing(fh) && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) {
+			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !d.mount.Closing(fh) && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) {
 				return fmt.Errorf("at the end daemon %d holds handle %d of node %d, which no process holds", d.k, fh, h.ino)
 			}
 		}
