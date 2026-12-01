@@ -20,6 +20,11 @@ const wanted = fuseproto.FlagAsyncRead | fuseproto.FlagBigWrites | fuseproto.Fla
 // them is adopted as negotiated.
 const optional = fuseproto.FlagAsyncDIO
 
+// maxBackground is how many background requests, async direct I/O's pieces and readahead, the
+// kernel keeps at the daemon in place of its default 12: a 32-deep ring's 128 KiB pieces twice
+// over, about 8 MiB of pool buffers; the congestion threshold keeps the kernel's ratio, 9 to 12.
+const maxBackground = 64
+
 // ErrMajor is an INIT of a protocol major version other than 7, the one the codec speaks.
 var ErrMajor = errors.New("fsclient: the kernel speaks a FUSE major version other than 7")
 
@@ -29,7 +34,8 @@ func Negotiate(in *fuseproto.InitIn) (fuseproto.InitOut, error) {
 		return fuseproto.InitOut{}, ErrMajor
 	}
 	return fuseproto.InitOut{Major: 7, Minor: 45, MaxReadahead: in.MaxReadahead, Flags: in.Flags & wanted,
-		MaxWrite: MaxWrite, TimeGran: 1, MaxPages: MaxWrite / 4096}, nil
+		MaxWrite: MaxWrite, TimeGran: 1, MaxPages: MaxWrite / 4096,
+		MaxBackground: maxBackground, CongestionThreshold: maxBackground * 3 / 4}, nil
 }
 
 // ErrParams is a mount whose saved INIT parameters are not what this daemon answers the same
@@ -37,10 +43,14 @@ func Negotiate(in *fuseproto.InitIn) (fuseproto.InitOut, error) {
 var ErrParams = errors.New("fsclient: the mount's saved INIT parameters differ from this daemon's")
 
 // Adopt checks the saved parameters of a mount another daemon negotiated: this daemon answers the
-// kernel's INIT as saved, but for optional flags the predecessor left out, or it refuses the mount.
+// kernel's INIT as saved, but for optional flags and a background limit the predecessor left out,
+// or it refuses the mount.
 func Adopt(saved *fuseproto.Params) error {
 	o, err := Negotiate(&saved.Kernel)
 	o.Flags &^= optional &^ saved.Daemon.Flags
+	if saved.Daemon.MaxBackground == 0 {
+		o.MaxBackground, o.CongestionThreshold = 0, 0
+	}
 	if err != nil || o != saved.Daemon {
 		return ErrParams
 	}

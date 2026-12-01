@@ -8,7 +8,8 @@ import (
 
 // INIT takes FUSE_PARALLEL_DIROPS and auto_inval_data from a kernel that offers everything, and
 // never writeback_cache, a request timeout, FUSE over io_uring or SETXATTR_EXT; a flag the kernel
-// does not offer is never taken, and another major version is refused.
+// does not offer is never taken, and another major version is refused. It raises the kernel's
+// background limit of 12, which caps async direct I/O in flight.
 func TestInitTakesParallelDiropsAndAutoInvalDataAndNeverWritebackOrTimeout(t *testing.T) {
 	all := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: 1<<64 - 1}
 	o, err := Negotiate(&all)
@@ -26,7 +27,8 @@ func TestInitTakesParallelDiropsAndAutoInvalDataAndNeverWritebackOrTimeout(t *te
 			t.Errorf("flag %#x taken: %#x", f, o.Flags)
 		}
 	}
-	if o.RequestTimeout != 0 || o.Major != 7 || o.Minor != 45 || o.MaxWrite != MaxWrite || o.MaxReadahead != all.MaxReadahead {
+	if o.RequestTimeout != 0 || o.Major != 7 || o.Minor != 45 || o.MaxWrite != MaxWrite || o.MaxReadahead != all.MaxReadahead ||
+		o.MaxBackground < 64 || o.CongestionThreshold == 0 || o.CongestionThreshold > o.MaxBackground {
 		t.Errorf("INIT answered %+v", o)
 	}
 	none := fuseproto.InitIn{Major: 7, Minor: 45}
@@ -53,6 +55,7 @@ func TestASuccessorRefusesSavedParametersOtherThanItsOwn(t *testing.T) {
 		func(p *fuseproto.Params) { p.Daemon.Flags |= fuseproto.FlagWritebackCache },
 		func(p *fuseproto.Params) { p.Daemon.Flags &^= fuseproto.FlagParallelDirops },
 		func(p *fuseproto.Params) { p.Daemon.MaxWrite /= 2 },
+		func(p *fuseproto.Params) { p.Daemon.MaxBackground /= 2 },
 		func(p *fuseproto.Params) { p.Daemon.Minor-- },
 		func(p *fuseproto.Params) { p.Kernel.Major = 8 },
 	} {
@@ -64,8 +67,9 @@ func TestASuccessorRefusesSavedParametersOtherThanItsOwn(t *testing.T) {
 	}
 }
 
-// A successor adopts a mount an older daemon negotiated without FUSE_ASYNC_DIO, as negotiated: the
-// kernel sends that mount's direct I/O synchronously, which the daemon serves all the same.
+// A successor adopts a mount an older daemon negotiated without FUSE_ASYNC_DIO or a background
+// limit, as negotiated: the kernel sends that mount's direct I/O synchronously, or 12 background
+// requests at a time, which the daemon serves all the same.
 func TestASuccessorAdoptsAMountNegotiatedWithoutAsyncDIO(t *testing.T) {
 	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: 1<<64 - 1}
 	o, err := Negotiate(&in)
@@ -73,6 +77,7 @@ func TestASuccessorAdoptsAMountNegotiatedWithoutAsyncDIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.Flags &^= fuseproto.FlagAsyncDIO
+	o.MaxBackground, o.CongestionThreshold = 0, 0
 	if err := Adopt(&fuseproto.Params{Kernel: in, Daemon: o}); err != nil {
 		t.Fatalf("a mount without FUSE_ASYNC_DIO refused: %v", err)
 	}
