@@ -120,8 +120,8 @@ func record(params map[string]string, cr *csi.CapacityRange) (meta.Volume, error
 }
 
 // create makes a volume of rec under name and returns its ID. It takes the ID the counter answers,
-// and when the name check fails reads the named volume: a match is the answer, a missing record a
-// deleted volume whose name it takes over, anything else AlreadyExists.
+// and when the name check fails reads the named volume: a match is the answer, a missing or
+// deleting record a deleted volume whose name it takes over, anything else AlreadyExists.
 func (c *Controller) create(ctx context.Context, name []byte, rec *meta.Volume) (uint32, error) {
 	now := c.Now().UnixNano()
 	root := meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2, Atime: now, Mtime: now, Ctime: now}
@@ -180,7 +180,7 @@ func volumeID(b []byte, absent uint32) (uint32, error) {
 	return uint32(binary.BigEndian.Uint64(b)), nil
 }
 
-// read reads volume id's record, false if it has none.
+// read reads volume id's record, false if it has none or it is deleting.
 func (c *Controller) read(ctx context.Context, id uint32) (meta.Volume, bool, error) {
 	f := meta.FS{Volume: id}
 	if err := f.ReadVolume(); err != nil {
@@ -194,7 +194,7 @@ func (c *Controller) read(ctx context.Context, id uint32) (meta.Volume, bool, er
 	if err != nil {
 		return v, false, status.Errorf(codes.Internal, "volume %d: %v", id, err)
 	}
-	return v, true, nil
+	return v, !v.Deleting, nil
 }
 
 // parseID is a volume ID string's volume, 0 for a string that names none.
@@ -222,8 +222,9 @@ func (c *Controller) exists(ctx context.Context, id string) error {
 	return err
 }
 
-// DeleteVolume deletes a volume's record; a volume that does not exist is already deleted. Its
-// files' metadata and chunks stay until volume deletion removes them.
+// DeleteVolume marks a volume's record deleting and removes its files' metadata; a volume that
+// does not exist or is already deleting is already deleted. Its chunks and record stay until the
+// volume's sweep removes them.
 func (c *Controller) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
 	if req.GetVolumeId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "no volume ID")
@@ -232,14 +233,26 @@ func (c *Controller) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequ
 	if id == 0 {
 		return &csi.DeleteVolumeResponse{}, nil
 	}
-	f := meta.FS{Volume: id}
-	if err := f.DeleteVolume(); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+	for {
+		rec, ok, err := c.read(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return &csi.DeleteVolumeResponse{}, nil
+		}
+		f := meta.FS{Volume: id}
+		if err := f.DeleteVolume(&rec); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		r, err := c.Cluster.Txn(ctx, 0, &f.Txn)
+		if err != nil {
+			return nil, err
+		}
+		if r.FailedCheck == -1 {
+			return &csi.DeleteVolumeResponse{}, nil
+		}
 	}
-	if _, err := c.Cluster.Txn(ctx, 0, &f.Txn); err != nil {
-		return nil, err
-	}
-	return &csi.DeleteVolumeResponse{}, nil
 }
 
 // ControllerPublishVolume records nothing: any node's daemon can mount any volume. It exists so

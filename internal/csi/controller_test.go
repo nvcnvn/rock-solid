@@ -55,9 +55,10 @@ func create(c *Controller, name string, size int64, params map[string]string) (*
 }
 
 // A create sent again under its name answers the same volume; under that name with another size it
-// is AlreadyExists; another name takes the next ID; once deleted, the name makes a new volume.
+// is AlreadyExists; another name takes the next ID; a delete leaves the record deleting, which
+// reads as no volume, and the name then makes a new volume.
 func TestCreateVolumeByNameAnswersOneVolume(t *testing.T) {
-	c, _ := newController(t)
+	c, cl := newController(t)
 	a, err := create(c, "pvc-a", 2<<30, nil)
 	if err != nil || a.Volume.VolumeId != "1" || a.Volume.CapacityBytes != 2<<30 {
 		t.Fatalf("the first create answered %v, %v", a, err)
@@ -73,6 +74,18 @@ func TestCreateVolumeByNameAnswersOneVolume(t *testing.T) {
 	}
 	if _, err := c.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: "1"}); err != nil {
 		t.Fatal(err)
+	}
+	f := meta.FS{Volume: 1}
+	if err := f.ReadVolume(); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := cl.Txn(context.Background(), 0, &f.Txn); r.FailedCheck != 0 {
+		t.Fatalf("volume 1's record is gone after its delete: %+v", r)
+	} else if v, err := meta.DecodeVolume(r.Actual); err != nil || !v.Deleting || v.Size != 2<<30 {
+		t.Fatalf("volume 1's record after its delete is %+v, %v, want deleting", v, err)
+	}
+	if _, err := c.ValidateVolumeCapabilities(context.Background(), &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "1", VolumeCapabilities: rwx}); status.Code(err) != codes.NotFound {
+		t.Fatalf("validating deleting volume 1 answered %v, want NotFound", err)
 	}
 	if _, err := c.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: "1"}); err != nil {
 		t.Fatalf("a second delete answered %v", err)

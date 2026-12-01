@@ -200,7 +200,7 @@
 - **Why:** each volume's daemon is a process in the mounter's container and the only holder of its mount's `/dev/fuse` descriptor, so when a node's mounter pod restarts (its `OnDelete` roll, an OOM kill, a crash) every mount on that node answers `ENOTCONN` until its pods go and kubelet unstages it.
 - **Remove when:** **Daemon restart by descriptor handoff** lands and the node plugin holds each daemon's descriptors ([Daemon restart and upgrade](design/file-frontend-ops.md#daemon-restart-and-upgrade)).
 
-## Workaround: CSI DeleteVolume deletes the record alone
-- **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`; `FS.DeleteVolume` in `internal/meta/fsops.go`
-- **Why:** nothing removes a volume's `fs/{volume}/` range or its chunks yet, so a deleted volume's files keep their space.
-- **Remove when:** the **Volume deletion** item lands: DeleteVolume marks the record deleting and its removal runs.
+## Workaround: CSI DeleteVolume leaves the volume's chunks and record
+- **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`
+- **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
+- **Remove when:** the **Volume deletion on a storage node** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
