@@ -190,4 +190,4 @@ epoch/neg-resend-trim-on-answer	chunkstore.trimOnAnswer	TestAWriteIsStaleOnlyOnc
 voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
-voldel/neg-write-after-deleting	open	Volume deletion on a storage node
+voldel/neg-write-after-deleting	open	Volume writers refused

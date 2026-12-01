@@ -198,4 +198,4 @@
 ## Workaround: CSI DeleteVolume leaves the volume's chunks and record
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
-- **Remove when:** the **Volume deletion on a storage node** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
+- **Remove when:** the **Volume record dropped** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
