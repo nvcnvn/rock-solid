@@ -37,7 +37,7 @@ it cannot parse.
     kind                old-table, old-session-table, fenced-session,
                         fenced-session-lease-running, member-down, recovering, stuck,
                         catching-up, down-disk-open, leader-soft-state, halted,
-                        halted-by-comparison, attached-to-fenced, no-leader
+                        attached-to-fenced, no-leader
     class               settling: the protocol settles it by its deadline; act: nothing in the
                         cluster will, or it is past its deadline; never: the protocol forbids it
     node                the node it is on, 0 for a pool or the control plane

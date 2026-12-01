@@ -174,7 +174,7 @@ func (m *mount) take(ctx *core.Context, n *node.Node, out *node.Output, acts []c
 // attach mounts the volume and serves its device on the loop; a device the daemon has no buffer
 // for or the loop cannot take is unmounted again, as nobody would serve it.
 func (m *mount) attach(ctx *core.Context) error {
-	dev, err := fuse.Mount(m.path)
+	dev, err := fuse.Mount(m.path, m.d.Volume())
 	if err != nil {
 		return err
 	}

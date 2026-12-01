@@ -79,7 +79,7 @@ func serveRoot(dev Device) error {
 // serves the INIT and GETATTR a stat needs, and another uid stats the mount.
 func TestAMountServesStatToAnotherUID(t *testing.T) {
 	dir := mountDir(t)
-	dev, err := Mount(dir)
+	dev, err := Mount(dir, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -86,7 +86,7 @@ func TestAHeldMountsRequestReadByADeadDaemonIsResentToItsSuccessor(t *testing.T)
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	go func() { _ = NewHolder().Serve(l) }()
-	dev, err := Mount(dir)
+	dev, err := Mount(dir, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
