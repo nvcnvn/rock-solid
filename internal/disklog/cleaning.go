@@ -3,6 +3,7 @@ package disklog
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -108,6 +109,21 @@ func copyCost(maxWrite uint32, blocks uint64) uint64 {
 	largest := min(blocks, uint64(maxCopyBlocks(maxWrite-1)))
 	tail := largest + (preludeSize+copyEntrySize+largest*core.CRC32CSize+core.BlockSize-1)/core.BlockSize - 1
 	return blocks + header*((blocks+per-1)/per+1) + tail
+}
+
+// LiveBlocks is the disk's fill: the live blocks the usage table counts over every segment, with
+// each slot segment charged at its whole size. A slot segment is never a cleaner's victim, and its
+// live slots' blocks are counted in the segments of their records, so it adds the rest.
+func (l *Log) LiveBlocks() uint64 {
+	var n uint64
+	for i := range l.usage {
+		if u := &l.usage[i]; u.State == SegmentSlot {
+			n += uint64(l.sb.SegmentBlocks) - uint64(bits.OnesCount32(u.Live))*core.BlocksPerChunk
+		} else {
+			n += uint64(u.Live)
+		}
+	}
+	return n
 }
 
 // Room is the live blocks a log of geometry g under cfg holds outside its reserve while its

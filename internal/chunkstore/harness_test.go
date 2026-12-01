@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"slices"
 	"testing"
 
@@ -637,7 +638,7 @@ func (h *harness) usageErr() error {
 
 // poolsErr checks that the live blocks the index keeps by pool are those its maps refer to, and
 // sum to what the segments outside the metadata stream count, and that the disk's fill counts
-// those and the metadata segments', a slot segment's blocks only in its records' segments.
+// those and the metadata segments', with each slot segment's free slots and spare blocks added.
 func (h *harness) poolsErr() error {
 	if !h.s.Serving() {
 		return nil
@@ -646,13 +647,14 @@ func (h *harness) poolsErr() error {
 	if !slices.Equal(kept, counted) {
 		return fmt.Errorf("the index keeps pools' live blocks %v, its maps refer to %v", kept, counted)
 	}
-	var pools, segments, meta uint64
+	var pools, segments, meta, slots uint64
 	for _, p := range kept {
 		pools += p.Live
 	}
 	for s := uint32(1); s < h.s.sb.SegmentCount; s++ {
 		switch u, stream := h.s.Log().Usage(s); {
 		case u.State == disklog.SegmentSlot:
+			slots += uint64(h.s.sb.SegmentBlocks) - uint64(bits.OnesCount32(u.Live))*core.BlocksPerChunk
 		case stream == disklog.Meta:
 			meta += uint64(u.Live)
 		default:
@@ -662,8 +664,8 @@ func (h *harness) poolsErr() error {
 	if pools != segments {
 		return fmt.Errorf("the pools hold %d live blocks, the chunk segments count %d", pools, segments)
 	}
-	if fill := h.s.Log().LiveBlocks(); fill != segments+meta {
-		return fmt.Errorf("the disk's fill is %d live blocks, its chunk and metadata segments count %d", fill, segments+meta)
+	if fill := h.s.Log().LiveBlocks(); fill != segments+meta+slots {
+		return fmt.Errorf("the disk's fill is %d live blocks, its chunk, metadata and slot segments count %d", fill, segments+meta+slots)
 	}
 	return nil
 }
