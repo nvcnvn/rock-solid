@@ -320,3 +320,19 @@ func TestASetxattrCachesTheCtimeTheStoreGives(t *testing.T) {
 		t.Fatalf("the mount caches %+v, the store holds ctime %d", n, st)
 	}
 }
+
+// A GETXATTR the cache misses, as the kernel's security.capability before each write, reads the
+// attributes and the first heads and refills the cache, so the next one reads nothing.
+func TestAGetxattrTheCacheMissesRefillsIt(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ctx.Now += cacheTime
+	h.errno(h.getxattr(ino, "security.capability", 0), ENODATA)
+	h.held = true
+	missing := h.getxattr(ino, "security.capability", 0)
+	if len(h.reads) != 0 {
+		t.Fatalf("%d reads for an xattr the last miss read", len(h.reads))
+	}
+	h.held = false
+	h.errno(missing, ENODATA)
+}

@@ -74,20 +74,35 @@ func (m *Machine) sized(o *op, v []byte, out *Output) {
 	m.end(o, out)
 }
 
-// getxattr serves GETXATTR from the node's cached heads while they are current, or a read of the
-// head, and the pieces past it.
+// getxattr serves GETXATTR from the node's cached heads while they are current, or else from an
+// attribute fetch that refills them, as the kernel asks for security.capability before every
+// write; or a read of the head when the fetch does not hold it; and then the pieces past the head.
 func (m *Machine) getxattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	switch o.step {
-	case 0:
-		o.step = 1
+	case 0, 3:
+		if o.step == 3 {
+			if m.older(o, ino) {
+				m.fetch(o, ino, false, out)
+				return
+			}
+			m.took(o, ino)
+		}
 		head, ok, known := m.cachedXattr(ino, o.req.Name)
-		if !known || o.again {
+		switch {
+		case o.again || !known && (o.step == 3 || m.cacheFor() == 0):
+			o.step = 1
 			m.get(o, 0, ino, meta.InodeXattr, o.req.Name, out)
 			return
+		case !known:
+			o.step = 3
+			m.fetch(o, ino, false, out)
+			return
 		}
+		o.step = 1
+		start := len(o.vbuf)
 		o.vbuf = append(o.vbuf, head...)
-		o.got[0] = got{o.vbuf[:len(o.vbuf):len(o.vbuf)], ok}
+		o.got[0] = got{o.vbuf[start:len(o.vbuf):len(o.vbuf)], ok}
 		fallthrough
 	case 1:
 		if !o.got[0].ok {
