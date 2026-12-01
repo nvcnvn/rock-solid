@@ -6,6 +6,7 @@ const (
 	FlagBigWrites      = 1 << 5
 	FlagAutoInvalData  = 1 << 12
 	FlagDoReaddirplus  = 1 << 13
+	FlagAsyncDIO       = 1 << 15
 	FlagWritebackCache = 1 << 16
 	FlagParallelDirops = 1 << 18
 	FlagMaxPages       = 1 << 22

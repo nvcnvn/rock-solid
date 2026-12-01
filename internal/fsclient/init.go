@@ -14,7 +14,11 @@ const MaxWrite = 128 << 10
 // mount once a request outlives it ("Daemon restart and upgrade"), FUSE over io_uring, which loses
 // requests in a crash, or SETXATTR_EXT, whose longer SETXATTR body the codec does not decode.
 const wanted = fuseproto.FlagAsyncRead | fuseproto.FlagBigWrites | fuseproto.FlagAutoInvalData |
-	fuseproto.FlagDoReaddirplus | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages
+	fuseproto.FlagDoReaddirplus | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages | fuseproto.FlagAsyncDIO
+
+// optional are the flags of wanted an older daemon did not take, so a mount it negotiated without
+// them is adopted as negotiated.
+const optional = fuseproto.FlagAsyncDIO
 
 // ErrMajor is an INIT of a protocol major version other than 7, the one the codec speaks.
 var ErrMajor = errors.New("fsclient: the kernel speaks a FUSE major version other than 7")
@@ -33,9 +37,10 @@ func Negotiate(in *fuseproto.InitIn) (fuseproto.InitOut, error) {
 var ErrParams = errors.New("fsclient: the mount's saved INIT parameters differ from this daemon's")
 
 // Adopt checks the saved parameters of a mount another daemon negotiated: this daemon answers the
-// kernel's INIT exactly as saved, or it refuses the mount.
+// kernel's INIT as saved, but for optional flags the predecessor left out, or it refuses the mount.
 func Adopt(saved *fuseproto.Params) error {
 	o, err := Negotiate(&saved.Kernel)
+	o.Flags &^= optional &^ saved.Daemon.Flags
 	if err != nil || o != saved.Daemon {
 		return ErrParams
 	}

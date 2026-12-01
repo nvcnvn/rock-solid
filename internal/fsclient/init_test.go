@@ -15,7 +15,7 @@ func TestInitTakesParallelDiropsAndAutoInvalDataAndNeverWritebackOrTimeout(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []uint64{fuseproto.FlagParallelDirops, fuseproto.FlagAutoInvalData, fuseproto.FlagDoReaddirplus} {
+	for _, f := range []uint64{fuseproto.FlagParallelDirops, fuseproto.FlagAutoInvalData, fuseproto.FlagDoReaddirplus, fuseproto.FlagAsyncDIO} {
 		if o.Flags&f == 0 {
 			t.Errorf("flag %#x not taken: %#x", f, o.Flags)
 		}
@@ -61,5 +61,24 @@ func TestASuccessorRefusesSavedParametersOtherThanItsOwn(t *testing.T) {
 		if err := Adopt(&p); err != ErrParams {
 			t.Errorf("parameters %+v adopted: %v", p, err)
 		}
+	}
+}
+
+// A successor adopts a mount an older daemon negotiated without FUSE_ASYNC_DIO, as negotiated: the
+// kernel sends that mount's direct I/O synchronously, which the daemon serves all the same.
+func TestASuccessorAdoptsAMountNegotiatedWithoutAsyncDIO(t *testing.T) {
+	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: 1<<64 - 1}
+	o, err := Negotiate(&in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Flags &^= fuseproto.FlagAsyncDIO
+	if err := Adopt(&fuseproto.Params{Kernel: in, Daemon: o}); err != nil {
+		t.Fatalf("a mount without FUSE_ASYNC_DIO refused: %v", err)
+	}
+	in.Flags &^= fuseproto.FlagAsyncDIO
+	o.Flags |= fuseproto.FlagAsyncDIO
+	if err := Adopt(&fuseproto.Params{Kernel: in, Daemon: o}); err != ErrParams {
+		t.Errorf("FUSE_ASYNC_DIO taken where the kernel did not offer it adopted: %v", err)
 	}
 }
