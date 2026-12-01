@@ -10,11 +10,13 @@
 #   RS_FUSE_BASE  where the mount points go (default $HOME/fuse)
 #   REPS (3), RUNTIME seconds per fio job (10), SIZE of each fio file (1g), FILES of the metadata run (2000)
 #   ONLY, a regular expression of the jobs to run, as "rr4k-qd1|meta"; CONFIGS ("ext4 local remote")
+#   AGE, gigabytes of 1 MiB overwrites of a 1 GiB file to age each mount by before its jobs: the 4K
+#   write is split again after each 2 GB, its mean set against the fresh mount's
 set -euo pipefail
 cd "$(dirname "$0")/.."
 data=${RS_BENCH_DIR:-/mnt/rs/bench}
 base=${RS_FUSE_BASE:-$HOME/fuse}
-reps=${REPS:-3} runtime=${RUNTIME:-10} size=${SIZE:-1g} files=${FILES:-2000}
+reps=${REPS:-3} runtime=${RUNTIME:-10} size=${SIZE:-1g} files=${FILES:-2000} aging=${AGE:-0}
 only=${ONLY:-.} configs=${CONFIGS:-ext4 local remote}
 tr=/sys/kernel/tracing/instances/rs-fuse-bench
 mkdir -p "$base"
@@ -153,6 +155,25 @@ layers() {
 	"$work/fuselayers" -kernel "$out/$cfg-$name.kernel" -client "$out/$cfg-$name.client" -store "$out/$cfg-$name.store" -node "$client" -op "$op"
 }
 
+# age <dir>: overwrites a 1 GiB file 2 GB at a time in 1 MiB O_DIRECT writes up to $aging GB, and
+# after each step splits a 4K write by layer and sets its mean against the fresh one's, with the
+# store's index runs and cleaner passes waiting on a job from its facts.
+age() {
+	local dir=$1 gb fresh mean
+	for gb in $(seq 0 2 "$aging"); do
+		local io=2g
+		if [ "$gb" = 0 ]; then io=1g; fi
+		fio --name=age --filename="$dir/age.dat" --size=1g --io_size=$io --rw=write --bs=1m --direct=1 --ioengine=io_uring --iodepth=8 > /dev/null
+		layers "4K write at queue depth 1, O_DIRECT, after $gb GB" FUSE_WRITE fiojob "$dir" write4k randwrite 4k 1 direct --size=64m --runtime=3 \
+			--output="$out/$cfg-age-$gb.json"
+		mean=$(jq '.jobs[0].write.clat_ns.mean / 1000' "$out/$cfg-age-$gb.json")
+		fresh=${fresh:-$mean}
+		echo "== $cfg: after $gb GB, 4K write mean $(printf %.0f "$mean") µs, $(jq -n "100 * $mean / $fresh | floor")% of fresh;" \
+			"$(curl -sf "http://$store_admin/facts" | jq -r '.disks[] | select(.state == "open") | "\(.index_runs) index runs, \(.cleaner_passes_waiting) cleaner passes waiting"')"
+	done
+	rm -f "$dir/age.dat"
+}
+
 # creates <dir> <n>: creates n files as the metadata run does, then removes them.
 creates() {
 	python3 -c 'import os, sys
@@ -198,6 +219,9 @@ for cfg in $configs; do
 		layers "4K read at queue depth 1, O_DIRECT" FUSE_READ fiojob "$dir" read4k randread 4k 1 direct --size=64m --runtime=2
 		layers "create of a 100-byte file and its unlink" FUSE_CREATE creates "$dir" 200
 		rm -f "$dir/fio.dat"
+		if [ "$aging" != 0 ]; then
+			age "$dir"
+		fi
 	fi
 	for j in "${jobs[@]}"; do
 		read -r name rw bs depth mode <<< "$j"
