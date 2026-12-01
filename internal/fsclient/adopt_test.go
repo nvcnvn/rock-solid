@@ -72,8 +72,8 @@ func TestHandlesAreLostOnlyForWritesPastTheCommittedSize(t *testing.T) {
 
 // A successor's machine takes its predecessor's handles: the owner's re-registration names their
 // files, a handle whose file had writes no commit carried fails its next FLUSH or FSYNC with EIO,
-// once, but no WRITE, the file's attributes still owed a commit, and the last RELEASE deregisters
-// the file.
+// once, but no WRITE, after committing the file's attributes, and the last RELEASE deregisters the
+// file.
 func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -88,7 +88,7 @@ func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *te
 	}
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
 	h.errno(u, EIO)
-	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino, Failed: u, Wrote: true}, {Fh: fh + 1, Ino: ino, Wrote: true}}) {
+	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino, Failed: u}, {Fh: fh + 1, Ino: ino}}) {
 		t.Fatalf("after the EIO the handles are %+v", got)
 	}
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))

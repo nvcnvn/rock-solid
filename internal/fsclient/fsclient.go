@@ -298,9 +298,11 @@ type op struct {
 	fetch uint64
 	// purgeAt is the sequence at which its read of the file's purge entry was sent.
 	purgeAt uint64
-	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed.
+	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
+	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO.
 	resolved bool
 	again    bool
+	lost     bool
 	over     uint64
 	omode    uint64
 	wtime    int64
@@ -434,7 +436,11 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 }
 
 func (m *Machine) empty(o *op, out *Output) {
-	out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
+	if o.lost {
+		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, EIO)
+	} else {
+		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
+	}
 	m.end(o, out)
 }
 
@@ -512,10 +518,11 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
-	if m.fenced(r) || m.lost(r) {
+	if m.fenced(r) {
 		m.fail(o, EIO, out)
 		return
 	}
+	o.lost = m.lost(r)
 	if r.Opcode == fuseproto.OpWrite {
 		m.write(o, r.Data, out)
 		return
