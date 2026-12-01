@@ -1,0 +1,31 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+func TestACommandThatClearsAsTheClusterStartsReadsAsWaiting(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no leader known", fmt.Errorf("no answer from the control-plane leader within 20s: %w", notLeader(1, core.NodeID{}, false)),
+			"rock-solid: waiting: no answer from the control-plane leader within 20s: voter 1 is not the leader and knows none; the cluster is still starting, so run the command again in a few seconds\n"},
+		{"no disk joined", refusal("chunkstore: too few failure domains for the pool's width: no disk has joined yet"),
+			"rock-solid: waiting: refused: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds\n"},
+		{"another leader", fmt.Errorf("no answer from the control-plane leader within 20s: %w", notLeader(1, core.NodeID{Node: 2}, true)),
+			"rock-solid: no answer from the control-plane leader within 20s: voter 1 is not the leader, node 2 is\n"},
+		{"a real refusal", refusal("disk 3 is up"), "rock-solid: refused: disk 3 is up\n"},
+	} {
+		var out bytes.Buffer
+		printFailure(&out, c.err)
+		if out.String() != c.want {
+			t.Errorf("%s: printed %q, want %q", c.name, out.String(), c.want)
+		}
+	}
+}

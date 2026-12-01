@@ -55,10 +55,10 @@ func runAdmin(args []string, stdout, stderr io.Writer) int {
 	if a.Op == meta.AdminGiveUp {
 		an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminPG, Pool: a.Pool, PG: a.PG}, nil)
 		if err == nil && an.Refused != "" {
-			err = errors.New("refused: " + an.Refused)
+			err = refusal(an.Refused)
 		}
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+			printFailure(stderr, err)
 			return 1
 		}
 		a.Interval, unfound = an.GiveUp.Interval, an.Unfound
@@ -67,14 +67,46 @@ func runAdmin(args []string, stdout, stderr io.Writer) int {
 	an.Unfound = unfound
 	switch {
 	case err != nil:
-		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+		printFailure(stderr, err)
 		return 1
 	case an.Refused != "":
-		_, _ = fmt.Fprintf(stderr, "rock-solid: refused: %s\n", an.Refused)
+		printFailure(stderr, refusal(an.Refused))
 		return 1
 	}
 	printDone(stdout, &a, &an)
 	return 0
+}
+
+// startingError is a failure that clears by itself while the cluster starts.
+type startingError struct{ error }
+
+func (e startingError) Unwrap() error { return e.error }
+
+// refusal is the leader's refusal, a startingError when it says a node has yet to join.
+func refusal(refused string) error {
+	err := errors.New("refused: " + refused)
+	if strings.Contains(refused, "has joined yet") {
+		return startingError{err}
+	}
+	return err
+}
+
+// notLeader is why voter did not take the command: it names another node as leader, or knows none.
+func notLeader(voter uint32, leader core.NodeID, known bool) error {
+	if known {
+		return fmt.Errorf("voter %d is not the leader, node %d is", voter, leader.Node)
+	}
+	return startingError{fmt.Errorf("voter %d is not the leader and knows none", voter)}
+}
+
+// printFailure prints err; one that clears as the cluster starts reads as waiting, not as a
+// failure, and the command's exit status stays 1.
+func printFailure(stderr io.Writer, err error) {
+	if errors.As(err, &startingError{}) {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: waiting: %v; the cluster is still starting, so run the command again in a few seconds\n", err)
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
 }
 
 // printDone prints what command a, answered an, did; for a give-up, an.Unfound is the chunks its PG's primary reported
@@ -325,14 +357,12 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 			last = fmt.Errorf("voter %d at %v: %w", v.Node, v.Addr, err)
 		case leader == nil:
 			return an, nil
-		case known:
-			last = fmt.Errorf("voter %d is not the leader, node %d is", v.Node, leader.Node)
-			if i := slices.IndexFunc(cfg.Ctls, func(c voter) bool { return c.Node == leader.Node }); i >= 0 && i != at {
+		default:
+			last = notLeader(v.Node, *leader, known)
+			if i := slices.IndexFunc(cfg.Ctls, func(c voter) bool { return c.Node == leader.Node }); known && i >= 0 && i != at {
 				at = i
 				continue
 			}
-		default:
-			last = fmt.Errorf("voter %d is not the leader and knows none", v.Node)
 		}
 		at = (at + 1) % len(cfg.Ctls)
 	}
