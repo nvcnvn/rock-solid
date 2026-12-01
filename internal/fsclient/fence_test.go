@@ -576,3 +576,12 @@ func (h *mount) deliver(k *sim.Mount) {
 	}
 	h.replies = h.replies[:0]
 }
+
+// A resumed mount numbers its handles from its incarnation, a start time above every handle its
+// predecessor gave the kernel, which may still release them: none is taken for one of its own.
+func TestAResumedMountsHandlesAreAboveItsPredecessors(t *testing.T) {
+	_, g, _, _ := resumedMount(t, plants{})
+	if fh := g.m.handle(5); fh <= 9 {
+		t.Fatalf("the resumed mount's first handle is %d", fh)
+	}
+}

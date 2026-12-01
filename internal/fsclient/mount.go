@@ -199,7 +199,9 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 // before the session's first SetSession. Until Settled, the mount holds every request and answers
 // no drain, as while its lease has lapsed: its predecessor's chunk writes may still land, so none
 // of its files may close and no drain may count them done. It holds the requests until it has a
-// shard map too, as the kernel resends them at once.
+// shard map too, as the kernel resends them at once. It numbers its handles from inc, a start time
+// in microseconds, above every handle the predecessor gave the kernel: each took an open's
+// registration, far longer than a microsecond, since the predecessor's own start.
 func (g *Mount) Resume(session, inc uint64, p fuseproto.Params) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
 	g.params, g.inited = p, true
@@ -267,6 +269,9 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg := g.cfg
 		cfg.Session = session
 		g.m = New(cfg)
+		if session == g.resumed {
+			g.m.nextFh = g.resumedInc
+		}
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	n := len(g.held)
