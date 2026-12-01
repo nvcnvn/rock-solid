@@ -9,10 +9,13 @@ on:
   push:
     branches: [main, gate/**]
     paths:
+      - cmd/rock-solid/mount*.go
       - internal/frontend/**
       - internal/fsclient/**
       - internal/fuseproto/**
-      - scripts/posix.sh
+      - internal/meta/**
+      - internal/node/**
+      - scripts/posix*
       - .github/workflows/posix.yml
 
 concurrency:
@@ -41,4 +44,13 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev \
             libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc
+      # A nightly run takes a new fsx seed; posix.sh prints it, and FSX_SEED replays it.
       - run: scripts/posix.sh
+        env:
+          RS_POSIX_BASE: ${{ runner.temp }}/posix
+          FSX_SEED: ${{ github.event_name == 'schedule' && github.run_number || '' }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: posix-kept
+          path: ${{ runner.temp }}/posix/kept.*

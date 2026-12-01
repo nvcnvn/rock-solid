@@ -1,15 +1,17 @@
 #!/bin/bash
-# posix.sh [pjdfstest] [fsx] [xfstests]: the POSIX and fsx suites over real FUSE mounts, on Linux as
-# root through sudo (all three when none is named). One `rock-solid ctl` and one storage node over a
+# posix.sh [pjdfstest] [fsx] [eof] [xfstests]: the POSIX and fsx suites over real FUSE mounts, on Linux
+# as root through sudo (all of them when none is named). One `rock-solid ctl` and one storage node over a
 # file-backed disk; each mount is served by a client node of its own. The suites are fetched at
 # their pinned commits into $RS_POSIX_SRC (default $HOME/.cache/rock-solid/posix) and built there;
 # building needs autoconf, make, gcc and xfstests' libraries (.github/workflows/posix.yml installs
 # them). Everything else lives in a fresh directory under $RS_POSIX_BASE (default $HOME/posix),
 # unmounted and removed on exit; a failed run first keeps the cluster's state in $RS_POSIX_BASE/kept.*.
-# FSX_OPS sets each fsx run's operations and FSX_ARGS its output flags (default -q).
+# FSX_OPS sets each fsx run's operations, FSX_SEED their first seed (default 1) and FSX_ARGS the
+# one-client run's output flags (default -q). `eof` is scripts/posix-eof.c.
 #
-# A failure the design accepts is listed in `expected` below with the section that accepts it; any
-# other failure, or a listed one that passes, fails the run.
+# A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
+# itself marks `# TODO` on Linux, whose result the kernel decides. Any other failure, a `# TODO`
+# included, or a listed one that passes, fails the run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -19,9 +21,15 @@ PJDFSTEST_SHA=85a8aea9e685999ef0540392fd80535f873d7ff7
 XFSTESTS_URL=https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git
 XFSTESTS_SHA=d07dca72d2455f4ba8c660ad4c008541ccccb707
 
-# expected: suite:case, then the design section that accepts its failure.
-expected=(
-)
+# expected: suite:case, then why its failure is accepted.
+expected=()
+for n in 650 654 665 666 671 672 686 690; do
+	expected+=("pjdfstest:chown/00.t:$n pjdfstest's Linux TODO: Linux keeps a directory's SUID and SGID bits on chown")
+done
+for n in 1054 1058 1064 1069 1073 1079 1084 1088 1094 1099 1103 1109 1114 1118 1124 1129 1133 1139 1144; do
+	expected+=("pjdfstest:chown/00.t:$n pjdfstest's Linux TODO: POSIX lets chown to -1 and -1 leave the times")
+done
+expected+=("pjdfstest:unlink/08.t:2 pjdfstest's Linux TODO: Linux's unlink of a directory fails with EISDIR, not EPERM")
 
 # mount-helper is the `mount` xfstests calls (put first in its PATH): a fuse.rock-solid mount of
 # rock-solid:<volume> starts a client node serving it, after stopping the one that served the
@@ -39,10 +47,14 @@ if [ "${1:-}" = mount-helper ]; then
 	exit
 fi
 
-suites=${*:-pjdfstest fsx xfstests}
+suites=${*:-pjdfstest fsx eof xfstests}
+for s in $suites; do
+	case $s in pjdfstest | fsx | eof | xfstests) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
+done
 src=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}
 base=${RS_POSIX_BASE:-$HOME/posix}
 ops=${FSX_OPS:-20000}
+seed=${FSX_SEED:-1}
 
 # fetch clones $1 at commit $3 into $src/$2 once.
 fetch() {
@@ -85,42 +97,52 @@ keep() {
 	"$rs" facts --diff -nodes "$nodes" -kubectl none >"$kept/facts-diff.txt" 2>&1 || true
 	while read -r a; do "$rs" facts "$a" >"$kept/facts-${a##*:}.json" 2>&1 || true; done <"$work/admins"
 	"$rs" support-bundle -nodes "$nodes" -kubectl none -no-redact -since 2h -o "$kept/bundle.tar.gz" >"$kept/bundle.txt" 2>&1 || true
-	for p in "$work"/pids/*; do sudo kill -QUIT "$(cat "$p")" 2>/dev/null || true; done
+	signal QUIT
+	signal CONT
 	sleep 2
 	cp "$work"/*.log "$work"/*.out "$kept/" 2>/dev/null || true
 	sudo chown -R "$(id -u)" "$kept"
 }
+# signal sends $1 to every daemon the run started.
+signal() {
+	for p in "$work"/pids/*; do [ -e "$p" ] && sudo kill -"$1" "$(cat "$p")" 2>/dev/null || true; done
+}
 # abort ends the FUSE connection of every mount under $work, so a request no daemon answers fails
 # rather than holding its caller in the kernel.
 abort() {
-	awk -v w="$work/" 'index($5, w) == 1 && $9 ~ /^fuse/ {split($3, d, ":"); print d[2]}' /proc/self/mountinfo |
+	awk -v w="$work/" 'index($5, w) == 1 {i = 7; while ($i != "-") i++; if ($(i + 1) ~ /^fuse/) {split($3, d, ":"); print d[2]}}' /proc/self/mountinfo |
 		while read -r c; do echo 1 | sudo tee "/sys/fs/fuse/connections/$c/abort" >/dev/null || true; done
 }
 cleanup() {
+	local rc=$?
 	trap '' INT TERM
 	if [ -e "$work/kept" ]; then
 		wait "$watchdog" || true
 	elif [ -n "$watchdog" ]; then
 		kill "$watchdog" 2>/dev/null || true
 	fi
-	[ ${#failed[@]} = 0 ] || keep
+	[ "$rc" = 0 ] || keep
 	abort
-	for p in "$work"/pids/*; do [ -e "$p" ] && sudo kill "$(cat "$p")" 2>/dev/null || true; done
+	# A stopped daemon takes its SIGTERM only once continued, and one that ignores it ends by SIGKILL.
+	signal TERM
+	signal CONT
+	sleep 2
+	signal KILL
 	awk -v w="$work/" 'index($5, w) == 1 {print $5}' /proc/self/mountinfo | sort -r | while read -r m; do sudo umount -l "$m" || true; done
 	sudo rm -rf "$work"
 }
 watchdog= failed=()
 trap cleanup EXIT
-trap 'failed+=(signal) && exit 130' INT TERM
+trap 'exit 130' INT TERM
 # The watchdog ends a run past RS_POSIX_MINUTES (default 40): it keeps the cluster's state and
 # aborts the mounts, so no call stays waiting on an unanswered request.
 minutes=${RS_POSIX_MINUTES:-40}
-(sleep $((minutes * 60)) && echo "posix.sh: still running after $minutes minutes" && keep && abort && kill -TERM $$) &
+(sleep $((minutes * 60)) >/dev/null 2>&1 && echo "posix.sh: still running after $minutes minutes" && keep && abort && kill -TERM $$) &
 watchdog=$!
 
 build
 go build -o "$work/rock-solid" ./cmd/rock-solid
-port=$((20000 + RANDOM % 20000))
+port=$((10000 + RANDOM % 20000))
 mkdir "$work/pids"
 cat >"$work/env" <<EOF
 rs=$work/rock-solid
@@ -145,10 +167,9 @@ EOF
 . "$work/env"
 fallocate -l 4G "$work/dev"
 printf '127.0.0.1:%d\n' $((port + 1001)) $((port + 1002)) >"$work/admins"
-sudo "$rs" ctl -node 1 -admin 127.0.0.1:$((port + 1001)) -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" >"$work/ctl.log" 2>&1 &
-echo $! >"$work/pids/ctl"
-sudo "$rs" node -node 2 -admin 127.0.0.1:$((port + 1002)) -ctl "$ctl" -listen "${storage#2=}" -device "$work/dev" -recorder "$work/recorder-2" >"$work/node-2.log" 2>&1 &
-echo $! >"$work/pids/storage"
+start() { sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/pids/$1" "${@:2}"; }
+start ctl "$rs" ctl -node 1 -admin 127.0.0.1:$((port + 1001)) -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" >"$work/ctl.log" 2>&1 &
+start storage "$rs" node -node 2 -admin 127.0.0.1:$((port + 1002)) -ctl "$ctl" -listen "${storage#2=}" -device "$work/dev" -recorder "$work/recorder-2" >"$work/node-2.log" 2>&1 &
 until "$rs" pool 1 -ctl "$ctl" -replicas 1 -min-live 1 -failure-domain disk -pg-count 8 -timeout 5s >/dev/null; do sleep 1; done
 for v in 1 2 3; do
 	"$rs" volume create -pool 1 -size $((2 << 30)) -ctl "$ctl" -peers "$storage" -timeout 60s
@@ -157,40 +178,44 @@ smount() { sudo bash -c '. "$1/env"; mount_volume "$2" "$3"' _ "$work" "$@"; }
 
 # case records one result: suite:case and whether it passed.
 case_result() {
-	local listed=
-	for e in "${expected[@]}"; do [ "${e%% *}" = "$1" ] && listed=1; done
-	case $2$listed in
+	local listed= e
+	for e in "${expected[@]}"; do [ "${e%% *}" != "$1" ] || listed=$e; done
+	case $2${listed:+1} in
 	fail) failed+=("$1") ;;
 	pass1) failed+=("$1 (listed as expected to fail, passed)") ;;
-	fail1) echo "expected failure: $1" ;;
+	fail1) echo "expected failure: $listed" ;;
 	esac
 }
 
 run_pjdfstest() {
 	echo "== pjdfstest"
 	local mnt=$work/pjd out
-	mkdir "$mnt" && smount 1 "$mnt"
+	mkdir "$mnt"
+	smount 1 "$mnt"
 	sudo mkdir "$mnt/pjd"
 	for t in $(cd "$src/pjdfstest/tests" && find . -name '*.t' | sort); do
 		t=${t#./}
 		out=$(cd "$mnt/pjd" && sudo sh "$src/pjdfstest/tests/$t" 2>&1) || true
-		local plan n bad
+		local plan n r k
 		plan=$(sed -n 's/^1\.\.\([0-9]*\).*/\1/p' <<<"$out" | head -1)
 		n=$(grep -cE '^(not )?ok [0-9]+' <<<"$out" || true)
-		bad=$(sed -n '/# TODO/!s/^not ok \([0-9]*\).*/\1/p' <<<"$out")
-		for b in $bad; do case_result "pjdfstest:$t:$b" fail; done
-		[ "${plan:-0}" = "$n" ] || case_result "pjdfstest:$t:plan" fail
-		[ -z "$bad" ] || grep -B2 '^not ok' <<<"$out" | grep -v '# TODO' | sed "s|^|$t: |"
+		while read -r r k; do
+			case_result "pjdfstest:$t:$k" "$r"
+		done < <(sed -n 's/^ok \([0-9]*\).*/pass \1/p; s/^not ok \([0-9]*\).*/fail \1/p' <<<"$out")
+		[ -n "$plan" ] && [ "$plan" = "$n" ] || case_result "pjdfstest:$t:plan" fail
+		! grep -q '^not ok' <<<"$out" || grep -B2 '^not ok' <<<"$out" | sed "s|^|$t: |"
 	done
 	sudo umount "$mnt"
 }
 
 run_fsx() {
 	local fsx=$src/xfstests/ltp/fsx a=$work/fsx-a b=$work/fsx-b pids=() i
-	echo "== fsx, one client: -e 1, mapped reads and writes, $ops operations"
-	mkdir "$a" "$b" && smount 1 "$a" && smount 1 "$b"
+	echo "== fsx, one client: -e 1, mapped reads and writes, $ops operations, seed $seed (FSX_SEED replays it)"
+	mkdir "$a" "$b"
+	smount 1 "$a"
+	smount 1 "$b"
 	sudo mkdir "$a/fsx"
-	if sudo "$fsx" ${FSX_ARGS:--q} -e 1 -N "$ops" -S 1 -P "$work" "$a/fsx/one" >"$work/fsx-one.out" 2>&1; then
+	if sudo "$fsx" ${FSX_ARGS:--q} -e 1 -N "$ops" -S "$seed" -P "$work" "$a/fsx/one" >"$work/fsx-one.out" 2>&1; then
 		case_result fsx:one pass
 	else
 		tail -60 "$work/fsx-one.out"
@@ -200,7 +225,7 @@ run_fsx() {
 	for i in 1 2 3 4; do
 		local m=$a
 		[ $((i % 2)) = 0 ] && m=$b
-		sudo "$fsx" -q -e 1 -c 40 -N "$ops" -S $((i + 1)) -P "$work" "$m/fsx/many$i" >"$work/fsx-many$i.out" 2>&1 &
+		sudo "$fsx" -q -e 1 -c 40 -N "$ops" -S $((seed + i)) -P "$work" "$m/fsx/many$i" >"$work/fsx-many$i.out" 2>&1 &
 		pids+=($!)
 	done
 	for i in 1 2 3 4; do
@@ -214,12 +239,28 @@ run_fsx() {
 	sudo umount "$a" "$b"
 }
 
+run_eof() {
+	echo "== eof: an extending write after mapped writes past the end, the mapping held"
+	local mnt=$work/eof
+	gcc -O2 -Wall -o "$work/posix-eof" "$root/scripts/posix-eof.c"
+	mkdir "$mnt"
+	smount 1 "$mnt"
+	sudo mkdir "$mnt/eof"
+	if sudo "$work/posix-eof" "$mnt/eof" >"$work/eof.out" 2>&1; then
+		case_result eof pass
+	else
+		case_result eof fail
+	fi
+	tail -20 "$work/eof.out"
+	sudo umount "$mnt"
+}
+
 run_xfstests() {
 	echo "== xfstests generic/029 generic/030"
 	mkdir -p "$work/bin" "$work/test" "$work/scratch"
 	printf '#!/bin/sh\nRS_POSIX_WORK=%s exec %s mount-helper "$@"\n' "$work" "$root/scripts/posix.sh" >"$work/bin/mount"
 	# xfstests' fuse type wants df to name the type fuse, where the kernel says fuse.<subtype>.
-	printf '#!/bin/sh\n/usr/bin/df "$@" | sed "s/ fuse\\.rock-solid / fuse /"\n' >"$work/bin/df"
+	printf '#!/bin/bash\nset -o pipefail\n/usr/bin/df "$@" | sed "s/ fuse\\.rock-solid / fuse /"\n' >"$work/bin/df"
 	chmod +x "$work/bin/mount" "$work/bin/df"
 	cat >"$src/xfstests/local.config" <<EOF
 export FSTYP=fuse
@@ -242,7 +283,11 @@ EOF
 	done
 }
 
-for s in $suites; do "run_$s" && echo "   $s done at ${SECONDS} s"; done
+# Each suite runs under set -e, so a step that fails, such as a mount that never came up, ends the run.
+for s in $suites; do
+	"run_$s"
+	echo "   $s done at ${SECONDS} s"
+done
 if [ ${#failed[@]} -gt 0 ]; then
 	printf 'FAILED: %s\n' "${failed[@]}"
 	exit 1
