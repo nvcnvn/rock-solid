@@ -18,9 +18,9 @@ import (
 const callTimer = ^core.TimerID(0)
 
 const (
-	// suiteRounds bounds a Run; rest is quietRounds rounds and quietFor with no event and no
-	// loop's work pending, enough for a dial and a frame to cross loopback.
-	suiteRounds = 2_000_000
+	// suiteFor bounds a Run; rest is quietRounds rounds and quietFor with no event and no loop's
+	// work pending, enough for a dial and a frame to cross loopback.
+	suiteFor    = 2 * time.Minute
 	quietRounds = 100
 	quietFor    = 20 * time.Millisecond
 	// readBudget is a quarter of the default, so a pass leaves more of a connection unread than
@@ -35,6 +35,9 @@ type suiteNet struct {
 	s      *sim.Scheduler
 	nodes  []*suiteNode
 	events int
+	quiet  time.Duration
+	// busy, when set, reports the kernel still moving something the loops cannot see.
+	busy func() bool
 }
 
 type suiteNode struct {
@@ -54,7 +57,7 @@ type suiteNode struct {
 }
 
 func newSuiteNet(t *testing.T) nettest.Net {
-	n := &suiteNet{t: t, s: sim.New(1, sim.Settings{PoolBytes: 1 << 20})}
+	n := &suiteNet{t: t, s: sim.New(1, sim.Settings{PoolBytes: 1 << 20}), quiet: quietFor}
 	t.Cleanup(func() {
 		for i, nd := range n.nodes {
 			if nd.up {
@@ -146,7 +149,7 @@ func (n *suiteNet) Hold(i int) { n.nodes[i].held = true }
 func (n *suiteNet) Run(done func() bool) bool {
 	defer n.kernelErr()
 	quiet, since := 0, time.Now()
-	for range suiteRounds {
+	for end := time.Now().Add(suiteFor); time.Now().Before(end); {
 		if done != nil && done() {
 			return true
 		}
@@ -161,7 +164,11 @@ func (n *suiteNet) Run(done func() bool) bool {
 			quiet, since = 0, time.Now()
 			continue
 		}
-		if quiet++; quiet < quietRounds || time.Since(since) < quietFor {
+		if quiet++; quiet < quietRounds || time.Since(since) < n.quiet {
+			continue
+		}
+		if n.busy != nil && n.busy() {
+			quiet, since = 0, time.Now()
 			continue
 		}
 		released := false
