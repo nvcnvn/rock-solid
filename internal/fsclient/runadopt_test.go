@@ -12,7 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-const invAdopted = "an adopting daemon's state lists every file handle the kernel holds, each one that lost acknowledged writes fails its next fsync or close with EIO after committing its file's attributes, and once the run is quiet an idle daemon holds no handle no process does"
+const invAdopted = "an adopting daemon's state lists every file handle the kernel holds, each one that lost acknowledged writes fails its next fsync or close with EIO after committing its file's attributes, and once the run is quiet a daemon holds no handle the kernel does not"
 
 // adoptRun is the run's crash with adoption, set by adopting: a daemon whose kernel answered INIT
 // leaves its node's holder the mount, kept, which its successor adopts, as cmd/rock-solid's adopt
@@ -225,20 +225,20 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 }
 
 // adoptedErr is the first break of invAdopted, checking at the end of the quiet time that every
-// file handle an idle daemon's machine holds, with no request in its kernel or in hand, is one a
-// process of its mount holds: one the kernel never took, as a resent OPEN's that its first send
-// listed, would stay listed for the mount's life. A handle listed with no open is a RELEASE in
-// hand at a crash, which the kernel resends, but not a setup's.
+// file handle each daemon's machine holds is one a process of its mount holds or let go of in a
+// close whose RELEASE is not yet answered: one the kernel never took, as a resent OPEN's that its
+// first send listed, would stay listed for the mount's life. A handle listed with no open is a
+// RELEASE in hand at a crash, which the kernel resends, but not a setup's.
 func (r *fsRun) adoptedErr() error {
 	if r.adopt.err != nil || !r.ended || !r.adopting {
 		return r.adopt.err
 	}
 	for _, d := range r.ds {
-		if d == nil || !d.n.Up() || d.g.m == nil || !d.mount.Idle() || len(d.g.m.ops) > 0 {
+		if d == nil || !d.n.Up() || d.g.m == nil {
 			continue
 		}
 		for _, fh := range d.g.m.files {
-			if h := d.g.m.handles[fh]; h.open != 0 && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) {
+			if h := d.g.m.handles[fh]; h.open != 0 && !d.mount.Closing(fh) && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) {
 				return fmt.Errorf("at the end daemon %d holds handle %d of node %d, which no process holds", d.k, fh, h.ino)
 			}
 		}

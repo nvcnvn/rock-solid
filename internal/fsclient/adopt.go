@@ -69,9 +69,11 @@ func (m *Machine) adopt(handles []Handle) {
 
 // lost reports a FLUSH or FSYNC on a handle whose writes the predecessor lost, which fails with EIO
 // once, as a kernel reports a lost writeback once to each open file, at its next fsync or close,
-// and again when resent: a crash may have cut that EIO's reply after the state that cleared Lost. A
-// WRITE does not: the kernel drops its error when an earlier part of the same call was written, as
-// one the predecessor answered before its crash is.
+// and again when resent: a crash may have cut that EIO's reply after the state that cleared Lost.
+// The resent one reports writes lost at that crash too, as a kernel folds every writeback error
+// before an fsync returns into its EIO, so the handle is Lost no more. A WRITE does not fail: the
+// kernel drops its error when an earlier part of the same call was written, as one the
+// predecessor answered before its crash is.
 func (m *Machine) lost(r *fuseproto.Request) bool {
 	switch r.Opcode {
 	case fuseproto.OpFlush, fuseproto.OpFsync:
@@ -83,9 +85,7 @@ func (m *Machine) lost(r *fuseproto.Request) bool {
 	switch {
 	case h == nil:
 		return false
-	case h.failed == u:
-		return true
-	case !h.lost:
+	case h.failed != u && !h.lost:
 		return false
 	}
 	h.lost, h.failed, m.changed = false, u, true

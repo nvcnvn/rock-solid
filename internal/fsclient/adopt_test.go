@@ -264,6 +264,22 @@ func TestAResentLostEIOFailsAgainAtTheNextSuccessor(t *testing.T) {
 	h.errno(u|fuseproto.UniqueResend, EIO)
 }
 
+// A resent FLUSH or FSYNC that took a lost EIO reports, failing again, writes lost at a later crash
+// before its reply as well, as a kernel folds every writeback error before an fsync returns into
+// that fsync's: the next FLUSH succeeds, since a second EIO would stop a database that saw the first.
+func TestAResentLostEIOReportsALaterLossToo(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true, Failed: 99}})
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: 99 | fuseproto.UniqueResend, NodeID: ino, Fh: fh}, &h.out)
+	h.serve()
+	h.errno(99|fuseproto.UniqueResend, EIO)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+}
+
 // unopened is hs with no Open.
 func unopened(hs []Handle) []Handle {
 	for i := range hs {

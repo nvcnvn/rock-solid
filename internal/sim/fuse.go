@@ -68,6 +68,8 @@ type Mount struct {
 	// processing are the requests the daemon read and has not answered, in the order read, which
 	// FUSE_NOTIFY_RESEND requeues.
 	processing []sent
+	// closing are the file handles a close let go of whose RELEASE is not yet answered.
+	closing map[uint64]bool
 
 	ready, autoInval, bigWrites, noFlush, noFsync bool
 	maxWrite, maxPages                            int64
@@ -109,7 +111,7 @@ type page struct {
 // NewMount mounts a FUSE filesystem whose CLOCK_BOOTTIME is now, recording its processes'
 // operations in h. Its first request is INIT; a process's operation waits for INIT's reply.
 func NewMount(now func() core.Tick, h *History) *Mount {
-	m := &Mount{now: now, hist: h, replies: map[uint64]func(int32, []byte) error{},
+	m := &Mount{now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{},
 		dentries: map[string]dentry{}, inodes: map[uint64]*inode{}}
 	// fuse_send_init (inode.c): the flags this kernel offers that the codec names.
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpInit, Init: fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10,
@@ -257,8 +259,8 @@ func (m *Mount) expiry(sec uint64, nsec uint32) core.Tick {
 	return m.now() + t
 }
 
-// Idle reports whether the kernel holds no request the daemon has not answered, read or not.
-func (m *Mount) Idle() bool { return len(m.queue) == 0 && len(m.processing) == 0 }
+// Closing reports whether a close let go of file handle fh and its RELEASE is not yet answered.
+func (m *Mount) Closing(fh uint64) bool { return m.closing[fh] }
 
 // Longest is the longest entry or attribute timeout a reply gave since the last call.
 func (m *Mount) Longest() core.Tick {
@@ -488,9 +490,13 @@ func (p *Process) Close() {
 	p.start([OpWords]uint64{FileClose | p.held()})
 	h := p.file
 	p.file = nil
+	p.m.closing[h.fh] = true
 	release := func(errno int32) {
 		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: h.in.id, PID: p.client, Fh: h.fh, Flags: h.flags},
-			func(int32, []byte) error { return nil })
+			func(int32, []byte) error {
+				delete(p.m.closing, h.fh)
+				return nil
+			})
 		p.finish([OpWords]uint64{uint64(errno)})
 	}
 	if p.m.noFlush {
