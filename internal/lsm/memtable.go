@@ -47,6 +47,7 @@ type memtable struct {
 	elist   [][]byte
 	slist   [][]byte
 	fc      memCursor
+	hc      memCursor
 }
 
 func newMemtable(pg *pages) *memtable {
@@ -221,10 +222,15 @@ func (m *memtable) cut(k []byte, maxBound int) {
 func (m *memtable) deleteRange(lo, hi []byte) {
 	c := &m.fc
 	m.fk = append(m.fk[:0], lo...)
+walk:
 	for m.count > 0 {
 		c.init(m, m.root)
 		ok := c.seekGE(m.fk)
 		for ok && c.value()[0] == kindDel && bytes.Compare(c.key(), hi) < 0 {
+			if end, in := m.fragEnd(c.key()); in {
+				m.fk = append(m.fk[:0], end...)
+				continue walk
+			}
 			ok = c.next()
 		}
 		if !ok || bytes.Compare(c.key(), hi) >= 0 {
@@ -262,6 +268,20 @@ func (m *memtable) deleteRange(lo, hi []byte) {
 		m.removeFrag(m.fk)
 	}
 	m.putFrag(m.flo, m.fhi)
+}
+
+// fragEnd is the end of the fragment holding k, whose entries are all removals already unless the
+// memtable is mixed, so a range removal steps over them at once rather than one by one.
+func (m *memtable) fragEnd(k []byte) ([]byte, bool) {
+	if m.frags == 0 || m.mixed {
+		return nil, false
+	}
+	c := &m.hc
+	c.init(m, m.froot)
+	if !c.seekFloor(k) || bytes.Compare(k, c.value()) >= 0 {
+		return nil, false
+	}
+	return c.value(), true
 }
 
 // maxKey sets buf to the greater of buf and k.

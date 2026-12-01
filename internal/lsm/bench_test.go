@@ -381,3 +381,36 @@ func collectUnderGarbage(b *testing.B, entries int, has func(uint64) bool) {
 	b.ReportMetric(1000*gc/cycles, "gc-cpu-ms/cycle")
 	b.ReportMetric(float64(m[4].Value.Uint64())/(1<<20), "heap-goal-MiB")
 }
+
+// BenchmarkGrowingRangeRemoval puts a key above a fixed start, removes every key from the start up
+// to it and puts the start again, as the chunk index trims a session's resend entries on each
+// write: a removal steps over the fragment the ones before it left, so its cost does not grow with
+// them.
+func BenchmarkGrowingRangeRemoval(b *testing.B) {
+	for _, before := range []int{0, 100_000} {
+		b.Run(fmt.Sprintf("before=%d", before), func(b *testing.B) {
+			tr, err := New(Config{MaxPiece: 1 << 20})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(tr.Close)
+			lo := []byte("w")
+			k := []byte("w")
+			i := uint64(0)
+			op := func() {
+				i++
+				k = binary.BigEndian.AppendUint64(k[:1], i)
+				if tr.Put(k, lo) != nil || tr.DeleteRange(lo, k) != nil || tr.Put(lo, lo) != nil {
+					b.Fatal("write failed")
+				}
+			}
+			for range before {
+				op()
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				op()
+			}
+		})
+	}
+}
