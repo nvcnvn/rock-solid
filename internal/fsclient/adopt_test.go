@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"encoding/binary"
 	"slices"
 	"testing"
 
@@ -235,4 +236,25 @@ func TestAResentOpenAnswersTheHandleItsFirstSendListed(t *testing.T) {
 	if got := h.m.Handles(nil); len(got) != 0 || len(h.m.held) != 0 {
 		t.Fatalf("after both RELEASEs the machine holds %+v, files %v", got, h.m.held)
 	}
+}
+
+// A successor takes the kernel's FORGET of a node only its predecessor looked up, and a
+// BATCH_FORGET of one it never heard of, without a reply, a node made for it, or the adopted
+// handle of a forgotten file losing its node.
+func TestASuccessorTakesForgetsOfNodesItDoesNotKnow(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}})
+	h.replies = nil
+	h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 3})
+	batch := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, 99), 1)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpBatchForget, Forgets: batch})
+	if len(h.replies) != 0 || h.m.nodes[99] != nil || h.m.nodes[ino] == nil {
+		t.Fatalf("replies %x, node 99 %+v, node %d %+v", h.replies, h.m.nodes[99], ino, h.m.nodes[ino])
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
 }

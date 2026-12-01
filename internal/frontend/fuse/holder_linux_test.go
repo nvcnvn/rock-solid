@@ -264,7 +264,8 @@ func TestTheHolderAndItsPeersRefuseOtherUIDs(t *testing.T) {
 }
 
 // The holder refuses a hold the kernel cut short, of more descriptors than it reads or a key
-// longer than its buffer, keeping what the key held, and a release drops what a key holds.
+// longer than its buffer, keeping what the key held, and a release drops what a key holds from
+// what it holds and lists.
 func TestTheHolderRefusesACutHoldAndDropsAReleasedKey(t *testing.T) {
 	if unix.Geteuid() != 0 {
 		t.Skip("the holder answers root peers only")
@@ -288,10 +289,10 @@ func TestTheHolderRefusesACutHoldAndDropsAReleasedKey(t *testing.T) {
 	for i := range many {
 		many[i] = p[0]
 	}
-	if _, err := ask(sock, opHold, "/mnt/a", many); !errors.Is(err, ErrHolder) {
+	if _, _, err := ask(sock, opHold, "/mnt/a", many); !errors.Is(err, ErrHolder) {
 		t.Fatalf("a hold of %d descriptors: %v", len(many), err)
 	}
-	if _, err := ask(sock, opHold, strings.Repeat("k", 5000), p[:]); !errors.Is(err, ErrHolder) {
+	if _, _, err := ask(sock, opHold, strings.Repeat("k", 5000), p[:]); !errors.Is(err, ErrHolder) {
 		t.Fatalf("a hold under a 5000-byte key: %v", err)
 	}
 	got, err := Take(sock, "/mnt/a")
@@ -299,8 +300,17 @@ func TestTheHolderRefusesACutHoldAndDropsAReleasedKey(t *testing.T) {
 		t.Fatalf("after the cut holds the key gave %v, %v", got, err)
 	}
 	closeAll(got)
+	if err := Hold(sock, "/mnt/b", p[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := List(sock); err != nil || !slices.Equal(keys, []string{"/mnt/a", "/mnt/b"}) {
+		t.Fatalf("the holder lists %q, %v", keys, err)
+	}
 	if err := Release(sock, "/mnt/a"); err != nil {
 		t.Fatal(err)
+	}
+	if keys, err := List(sock); err != nil || !slices.Equal(keys, []string{"/mnt/b"}) {
+		t.Fatalf("after a release the holder lists %q, %v", keys, err)
 	}
 	if got, err := Take(sock, "/mnt/a"); err != nil || len(got) != 0 {
 		t.Fatalf("a released key gave %v, %v", got, err)

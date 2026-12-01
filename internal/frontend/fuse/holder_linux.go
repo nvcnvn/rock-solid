@@ -3,7 +3,10 @@ package fuse
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -13,13 +16,15 @@ import (
 // SOCK_SEQPACKET Unix socket, each starting with holderVersion. A hold is the op, the key and the
 // descriptors as SCM_RIGHTS, which replace any the key held; a take is the op and the key, answered
 // with the descriptors the key holds, none if it holds none; a release is the op and the key, whose
-// descriptors the holder closes. A message the kernel cut short, of more descriptors than maxHeld
+// descriptors the holder closes; a list is the op alone, answered with each key held, in order,
+// each ended by a NUL. A message the kernel cut short, of more descriptors than maxHeld
 // or a longer key than the holder reads, is refused. The holder never parses what it holds.
 const (
 	holderVersion byte = 1
 	opHold        byte = 'H'
 	opTake        byte = 'T'
 	opRelease     byte = 'R'
+	opList        byte = 'L'
 	answerOK      byte = 0
 	answerRefused byte = 1
 )
@@ -96,6 +101,15 @@ func (h *Holder) serve(c *net.UnixConn) {
 			delete(h.held, key)
 			h.mu.Unlock()
 			_, _ = c.Write([]byte{holderVersion, answerOK})
+		case opList:
+			closeAll(fds)
+			ans := []byte{holderVersion, answerOK}
+			h.mu.Lock()
+			for _, k := range slices.Sorted(maps.Keys(h.held)) {
+				ans = append(append(ans, k...), 0)
+			}
+			h.mu.Unlock()
+			_, _ = c.Write(ans)
 		default:
 			closeAll(fds)
 			_, _ = c.Write([]byte{holderVersion, answerRefused})
@@ -109,42 +123,55 @@ func Hold(sock, key string, fds []int) error {
 	if len(fds) == 0 || len(fds) > maxHeld {
 		return fmt.Errorf("fuse: %d descriptors to hold", len(fds))
 	}
-	_, err := ask(sock, opHold, key, fds)
+	_, _, err := ask(sock, opHold, key, fds)
 	return err
 }
 
 // Take is a copy of each descriptor the holder at sock holds under key, none if it holds none.
-func Take(sock, key string) ([]int, error) { return ask(sock, opTake, key, nil) }
+func Take(sock, key string) ([]int, error) {
+	fds, _, err := ask(sock, opTake, key, nil)
+	return fds, err
+}
 
 // Release has the holder at sock close what it holds under key, as once the mount is gone.
 func Release(sock, key string) error {
-	_, err := ask(sock, opRelease, key, nil)
+	_, _, err := ask(sock, opRelease, key, nil)
 	return err
 }
 
-func ask(sock string, op byte, key string, fds []int) ([]int, error) {
+// List is each key the holder at sock holds descriptors under, in order.
+func List(sock string) ([]string, error) {
+	_, b, err := ask(sock, opList, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	keys := strings.Split(string(b), "\x00")
+	return keys[:len(keys)-1], nil
+}
+
+func ask(sock string, op byte, key string, fds []int) ([]int, []byte, error) {
 	c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: sock, Net: "unixpacket"})
 	if err != nil {
-		return nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
+		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
 	defer c.Close()
 	if err := rootPeer(c); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, _, err := c.WriteMsgUnix(append([]byte{holderVersion, op}, key...), rightsOf(fds), nil); err != nil {
-		return nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
+		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
-	b, oob := make([]byte, 16), make([]byte, unix.CmsgSpace(4*maxHeld))
+	b, oob := make([]byte, 1<<16), make([]byte, unix.CmsgSpace(4*maxHeld))
 	n, oobn, flags, _, err := c.ReadMsgUnix(b, oob)
 	if err != nil {
-		return nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
+		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
 	got, err := rights(oob[:oobn])
-	if err != nil || flags&(unix.MSG_CTRUNC|unix.MSG_TRUNC) != 0 || n != 2 || b[0] != holderVersion || b[1] != answerOK {
+	if err != nil || flags&(unix.MSG_CTRUNC|unix.MSG_TRUNC) != 0 || n < 2 || b[0] != holderVersion || b[1] != answerOK || n > 2 && op != opList {
 		closeAll(got)
-		return nil, ErrHolder
+		return nil, nil, ErrHolder
 	}
-	return got, nil
+	return got, b[2:n], nil
 }
 
 // rootPeer checks that c's peer runs as root, by SO_PEERCRED: a descriptor is the whole filesystem.
