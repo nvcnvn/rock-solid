@@ -134,7 +134,8 @@ func readSlot(fd int, off int64) (State, error) {
 
 // writeState writes the mount's state into the slot of its next Seq, before the replies of the
 // pass that changed it, so a successor adopting the mount after any reply knows every handle the
-// kernel holds. A failed or short write goes to Config.StateFailed before any of those replies.
+// kernel holds. A failed or short write goes to Config.StateFailed before any of those replies;
+// its Seq is spent all the same, as the mount is held no longer.
 func (d *Daemon) writeState() {
 	if d.state < 0 {
 		return

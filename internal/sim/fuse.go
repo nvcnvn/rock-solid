@@ -216,7 +216,8 @@ func (m *Mount) notify(code int32, body []byte) error {
 
 // resend follows fuse_resend (dev.c): every request the daemon read and has not answered goes
 // back ahead of those it has not read, its unique marked with UniqueResend, which its reply must
-// carry, in the order of the processing hash's buckets and, within one, the order read.
+// carry, in the order of the processing hash's buckets and, within one, the order read. The kernel
+// does so per device, each clone with its own processing hash; the sim's mount has one device.
 func (m *Mount) resend() {
 	slices.SortStableFunc(m.processing, func(a, b sent) int { return cmp.Compare(pqHash(a.unique), pqHash(b.unique)) })
 	q := make([][]byte, 0, len(m.processing)+len(m.queue))
@@ -255,6 +256,9 @@ func (m *Mount) expiry(sec uint64, nsec uint32) core.Tick {
 	m.longest = max(m.longest, t)
 	return m.now() + t
 }
+
+// Idle reports whether the kernel holds no request the daemon has not answered, read or not.
+func (m *Mount) Idle() bool { return len(m.queue) == 0 && len(m.processing) == 0 }
 
 // Longest is the longest entry or attribute timeout a reply gave since the last call.
 func (m *Mount) Longest() core.Tick {
