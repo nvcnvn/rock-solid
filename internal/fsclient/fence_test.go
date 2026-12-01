@@ -443,6 +443,23 @@ func TestAResumedMountClosesNothingUntilSettled(t *testing.T) {
 	t.Fatal("no chunk write sent")
 }
 
+// A resumed mount knows none of its predecessor's opens, so a re-registration it ended before
+// Settled would tell a new owner the session holds none of them, and the owner could purge an
+// unlinked file the predecessor's late chunk write still lands on: it answers no new owner's ask
+// until Settled, as for a drain.
+func TestAResumedMountReregistersNothingUntilSettled(t *testing.T) {
+	ctx, g, out, _ := resumedMount(t, plants{})
+	var m core.Msg
+	if err := meta.EncodeReclaim(ctx.Pool, runGroup, 7, 2, &m); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	g.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Msg: m}, out)
+	if len(out.Actions) != 0 {
+		t.Fatalf("unsettled: a new owner's ask answered with %+v", out.Actions)
+	}
+}
+
 // Planted noIncFence (purge's neg-no-incarnation-fence), a resumed mount serves the resent RELEASE
 // and takes the drain before its incarnation is acknowledged, which the unplanted test refuses.
 func TestAResumedMountPlantedWithNoIncarnationFenceClosesAtOnce(t *testing.T) {
