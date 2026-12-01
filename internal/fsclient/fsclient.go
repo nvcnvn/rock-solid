@@ -163,6 +163,9 @@ type plants struct {
 	noCut, extendOverPurge, daemonPunch, tailInMemory bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	noDrain bool
+	// noIncFence serves a resumed session before its incarnation is acknowledged
+	// (neg-no-incarnation-fence).
+	noIncFence bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

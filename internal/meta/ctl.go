@@ -113,6 +113,7 @@ type Control struct {
 	// bits, so no detector, of this leader or an earlier one at the same address, shares one.
 	probes uint64
 	starts []SessionStart
+	raises []SessionEntry
 	timers []sessTimer
 	// seen is the time of the last input, leased whether the leader held its lease then,
 	// tableTurn whether a session commit went last, so the table's step goes next, and current

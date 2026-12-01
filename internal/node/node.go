@@ -84,7 +84,7 @@ func (o *Output) Clone() (Output, bool) {
 	c := Output{Disks: slices.Clone(o.Disks), Epoch: o.Epoch, Grants: slices.Clone(o.Grants), Plans: slices.Clone(o.Plans), Member: o.Member, Moved: o.Moved, Ctl: o.Ctl,
 		Deletes: slices.Clone(o.Deletes)}
 	for _, h := range o.Hands {
-		h.Table.Live = slices.Clone(h.Table.Live)
+		h.Table.Live, h.Table.Incs = slices.Clone(h.Table.Live), slices.Clone(h.Table.Incs)
 		c.Hands = append(c.Hands, h)
 	}
 	if o.Table != nil {
@@ -302,6 +302,16 @@ func (n *Node) Session(ctx *core.Context) (uint64, core.Tick) {
 	_, left, _ := n.sess.Held(lease.Now(ctx))
 	return n.sess.Session(), left
 }
+
+// Resume takes over session, which a predecessor on this node held, under incarnation inc.
+func (n *Node) Resume(session, inc uint64) {
+	if n.sess != nil {
+		n.sess.Resume(session, inc)
+	}
+}
+
+// Settled reports whether every storage node refuses the writes of the session's older incarnations.
+func (n *Node) Settled() bool { return n.sess == nil || n.sess.Settled() }
 
 // Fenced takes a write refused because session is fenced: if it is the node's, the node starts a
 // new session.

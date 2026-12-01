@@ -731,7 +731,7 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 		if o.err == nil && o.kind == opWrite && !s.admitWrite(ctx, ci, o) {
 			return
 		}
-		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session)) {
+		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation)) {
 			o.err = ErrFenced
 		}
 		cs.waiting = cs.waiting[:copy(cs.waiting, cs.waiting[1:])]
@@ -1711,17 +1711,25 @@ func (s *Store) Overwrites(c core.ChunkID, off, n uint32, epoch uint64) bool {
 
 // SessionTable is the control plane's session table as a storage node checks writes against it:
 // its version, the version every storage node acknowledged, the next session ID it hands out, its
-// live sessions in order, and each one's node, which inode owners ask to re-register.
+// live sessions in order, each one's node, which inode owners ask to re-register, and its newest
+// incarnation, 0 or absent for one whose older incarnations the table does not fence.
 type SessionTable struct {
 	Version, Acked, Next uint64
 	Live                 []uint64
 	Nodes                []uint32
+	Incs                 []uint64
 }
 
 // Fenced reports whether session id was handed out and is no longer live.
 func (t *SessionTable) Fenced(id uint64) bool {
 	_, live := slices.BinarySearch(t.Live, id)
 	return id != 0 && id < t.Next && !live
+}
+
+// Older reports whether inc is older than the incarnation the table holds for live session id.
+func (t *SessionTable) Older(id, inc uint64) bool {
+	i, live := slices.BinarySearch(t.Live, id)
+	return live && i < len(t.Incs) && inc < t.Incs[i]
 }
 
 // Newer reports whether session id started after the table: its writes wait for a newer one.

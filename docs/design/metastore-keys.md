@@ -14,7 +14,7 @@ Continues [Metadata layer: MetaStore](metastore.md#metadata-layer-metastore).
 | `ctl/membership/{disk}` | The disk's log ID, device and node, whether it is up, its log gone or it drained, its age while down, the time left of its `maintenance` mark and of a hold on its refill ([Actions](operator-tools.md#actions)), and its class |
 | `ctl/format/` | The format level |
 | `ctl/session/{0}` | The session table's head: the next session ID, the table's version and its acknowledged version |
-| `ctl/session/{id}` | The session's node, its newest incarnation, and the version that fenced it, 0 while it is live |
+| `ctl/session/{id}` | The session's node, its newest incarnation and the version that committed it, and the version that fenced it, 0 while it is live |
 | `ctl/shardmap/` | The shard map's version |
 | `ctl/shardmap/{group}` | The group's range start, the last replica ID handed out in it, and its voters |
 | `ctl/node/{node}` | Present while the node is [out of service](operator-tools.md#actions) |

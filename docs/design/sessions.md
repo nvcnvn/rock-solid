@@ -14,6 +14,7 @@ What the rate bound costs: a client that dies, or cannot reach the new leader, w
 - Each time its lease starts, a leader gives every live session a full lease from that start before it expires any, since renewals live only in the previous leader's memory.
 - A leader whose loop fell behind, with more than 2 s between two inputs, or that resumes from a pause restarts every session's timer, as CephFS's metadata server skips expiries after it was itself slow; a `Resumed` also drops each session's last answer, since a pair across the leader's own stop would measure too low.
 - A start names the client's start request, 64 random bits sent again unchanged until answered, and the session's entry keeps it, so a start resent after a lost answer or to a new leader makes one session rather than a second that never renews.
+- A successor that adopts a dead daemon's mounts resumes its session under a new *incarnation* ([Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)). Its heartbeat names the incarnation, the leader commits it into the session's entry in a new table version as it does a fence, every storage node refuses the older incarnations' writes, queued ones included, once it holds that version, and the leader's answers name the incarnation once the version is acknowledged, from which the successor closes its predecessor's files and answers its drains. A session's first incarnation is 1, and a successor's is its start time on `CLOCK_BOOTTIME`, above every earlier one of the session's.
 
 How a session ends:
 

@@ -45,37 +45,40 @@ const (
 	SessionFenced
 )
 
-// SessionBeat is a client daemon's session heartbeat: its session, this heartbeat's request ID,
-// above every earlier send of the session's, and its CLOCK_MONOTONIC_RAW when it sent this heartbeat;
-// with the request ID of the last answer it got and that answer's arrival on the same clock, the
-// issuer of the grants it holds, and what it says of each pool.
+// SessionBeat is a client daemon's session heartbeat: its session and incarnation, this heartbeat's
+// request ID, above every earlier send of the session's, and its CLOCK_MONOTONIC_RAW when it sent
+// this heartbeat; with the request ID of the last answer it got and that answer's arrival on the
+// same clock, the issuer of the grants it holds, and what it says of each pool.
 type SessionBeat struct {
-	Session, Request uint64
-	Sent             core.Tick
-	Answered         uint64
-	Arrived          core.Tick
-	Issuer           Issuer
-	Pools            []PoolBeat
+	Session, Incarnation, Request uint64
+	Sent                          core.Tick
+	Answered                      uint64
+	Arrived                       core.Tick
+	Issuer                        Issuer
+	Pools                         []PoolBeat
 }
 
 // SessionAnswer is the leader's answer to the heartbeat Request: its CLOCK_MONOTONIC_RAW when it
-// processed it, its status, the leader lease that answered, and a grant for each pool the
-// heartbeat named.
+// processed it, its status, the leader lease that answered, a grant for each pool the heartbeat
+// named, and the session's newest incarnation whose table version every storage node acknowledged,
+// 0 while that version is not.
 type SessionAnswer struct {
-	Request uint64
-	Raw     core.Tick
-	Status  SessionStatus
-	Issuer  Issuer
-	Grants  []PoolGrant
+	Request     uint64
+	Incarnation uint64
+	Raw         core.Tick
+	Status      SessionStatus
+	Issuer      Issuer
+	Grants      []PoolGrant
 }
 
-// SessionEntry is a session as the table commits it: its node, its newest incarnation, the table
-// version that fenced it, 0 while it is live, and the client's start request, which a resent start
-// is answered from.
+// SessionEntry is a session as the table commits it: its node, its newest incarnation and the table
+// version that committed it, 0 for the first, the table version that fenced it, 0 while it is live,
+// and the client's start request, which a resent start is answered from.
 type SessionEntry struct {
 	ID          uint64
 	Node        uint32
 	Incarnation uint64
+	Raised      uint64
 	Fenced      uint64
 	Start       uint64
 }
@@ -89,12 +92,12 @@ type SessionTable struct {
 }
 
 // Storage is t as a storage node holds it: its versions, next session ID, and live sessions with
-// their nodes.
+// their nodes and incarnations.
 func (t *SessionTable) Storage() chunkstore.SessionTable {
 	s := chunkstore.SessionTable{Version: t.Version, Acked: t.Acked, Next: t.Next}
 	for _, e := range t.Sessions {
 		if e.Fenced == 0 {
-			s.Live, s.Nodes = append(s.Live, e.ID), append(s.Nodes, e.Node)
+			s.Live, s.Nodes, s.Incs = append(s.Live, e.ID), append(s.Nodes, e.Node), append(s.Incs, e.Incarnation)
 		}
 	}
 	return s
@@ -165,6 +168,12 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 		c.grant(t.Boot, b, inTable, false, a)
 		return true
 	}
+	i, _ := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession)
+	if e := &c.sess.Sessions[i]; b.Incarnation > e.Incarnation {
+		c.raise(SessionEntry{ID: b.Session, Incarnation: b.Incarnation})
+	} else if e.Raised <= c.sess.Acked {
+		a.Incarnation = e.Incarnation
+	}
 	tm := c.timer(b.Session, t)
 	wait := core.Tick(0)
 	if b.Answered != 0 && b.Answered == tm.req && b.Sent > b.Arrived && t.Raw > tm.aRaw {
@@ -179,6 +188,15 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	}
 	c.grant(t.Boot, b, true, !tm.evict, a)
 	return true
+}
+
+// raise stages r's incarnation of its session for the next Step to commit, the newest staged of each.
+func (c *Control) raise(r SessionEntry) {
+	if i := slices.IndexFunc(c.raises, func(x SessionEntry) bool { return x.ID == r.ID }); i >= 0 {
+		c.raises[i].Incarnation = max(c.raises[i].Incarnation, r.Incarnation)
+		return
+	}
+	c.raises = append(c.raises, r)
 }
 
 // stretch is the wait after a renewal on a leader whose raw clock ran dl while the client's ran dc:
@@ -325,7 +343,8 @@ func (c *Control) Holding(id uint64) bool {
 }
 
 // sessionStep proposes under token, while this leader holds its lease, one Txn of the session
-// table: every session due at t fenced as one new version, the version every storage node holds
+// table: every session due at t fenced and every staged incarnation of a live one as one new
+// version, the version every storage node holds
 // committed as acknowledged with the sessions it fenced removed, and the staged starts; or, with
 // head and until one of this machine's has committed, a Txn of the head's checks alone.
 func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *ControlOutput) (bool, error) {
@@ -356,6 +375,10 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		}
 		return i >= 0
 	})
+	c.raises = slices.DeleteFunc(c.raises, func(r SessionEntry) bool {
+		i, ok := slices.BinarySearchFunc(c.sess.Sessions, r.ID, cmpSession)
+		return !ok || c.sess.Sessions[i].Fenced != 0 || c.sess.Sessions[i].Incarnation >= r.Incarnation
+	})
 	p := &commit{token: token, next: c.ctlState, session: true}
 	n := &p.next.sess
 	n.Sessions = slices.Clone(c.sess.Sessions)
@@ -365,6 +388,13 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 			i, _ := slices.BinarySearchFunc(n.Sessions, tm.id, cmpSession)
 			n.Sessions[i].Fenced, p.push = c.sess.Version+1, true
 			ops = append(ops, Put(sessionKey(tm.id), appendSession(nil, &n.Sessions[i])))
+		}
+	}
+	for _, r := range c.raises {
+		i, _ := slices.BinarySearchFunc(n.Sessions, r.ID, cmpSession)
+		if e := &n.Sessions[i]; len(ops) < maxSessionOps && e.Fenced == 0 {
+			e.Incarnation, e.Raised, p.push = r.Incarnation, c.sess.Version+1, true
+			ops = append(ops, Put(sessionKey(r.ID), appendSession(nil, e)))
 		}
 	}
 	if p.push {
@@ -420,10 +450,10 @@ func appendSessionHead(dst []byte, t *SessionTable) []byte {
 	return bigEndian.AppendUint64(bigEndian.AppendUint64(bigEndian.AppendUint64(dst, t.Next), t.Version), t.Acked)
 }
 
-// A session's entry: its node, its incarnation, the version that fenced it and its start request,
-// as uvarints.
+// A session's entry: its node, its incarnation, the version that fenced it, its start request and
+// the version that committed its incarnation, as uvarints.
 func appendSession(dst []byte, e *SessionEntry) []byte {
-	for _, v := range [...]uint64{uint64(e.Node), e.Incarnation, e.Fenced, e.Start} {
+	for _, v := range [...]uint64{uint64(e.Node), e.Incarnation, e.Fenced, e.Start, e.Raised} {
 		dst = binary.AppendUvarint(dst, v)
 	}
 	return dst
@@ -433,8 +463,8 @@ func appendSession(dst []byte, e *SessionEntry) []byte {
 // or anything appendSession would not write.
 func decodeSession(id uint64, b []byte) (SessionEntry, error) {
 	d := decoder{b: b}
-	node, inc, fenced, start := d.uvarint(), d.uvarint(), d.uvarint(), d.uvarint()
-	e := SessionEntry{ID: id, Node: uint32(node), Incarnation: inc, Fenced: fenced, Start: start}
+	node, inc, fenced, start, raised := d.uvarint(), d.uvarint(), d.uvarint(), d.uvarint(), d.uvarint()
+	e := SessionEntry{ID: id, Node: uint32(node), Incarnation: inc, Raised: raised, Fenced: fenced, Start: start}
 	if d.bad || len(d.b) != 0 || node > math.MaxUint32 || inc == 0 || !bytes.Equal(appendSession(nil, &e), b) {
 		return SessionEntry{}, ErrMalformed
 	}

@@ -381,6 +381,20 @@ func TestAMemberRefusesAFencedSessionsReplicatedWrite(t *testing.T) {
 	}
 }
 
+// A member holding a table that names a newer incarnation of the writer's session refuses the
+// older one's replicated write, as for a fenced session.
+func TestAMemberRefusesAnOlderIncarnationsReplicatedWrite(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.setSessions(SessionTable{Version: 1, Next: 2, Live: []uint64{1}, Incs: []uint64{2}}, 1)
+	c.write(pg0, ch, 0, []byte{1})
+	c.settle()
+	if c.reps[0].st.Newest(ch) == 0 || c.reps[2].st.Newest(ch) == 0 || c.reps[1].st.Newest(ch) != 0 {
+		t.Fatalf("newest versions %#x %#x %#x, the member whose table names incarnation 2 holding one", c.reps[0].st.Newest(ch), c.reps[1].st.Newest(ch), c.reps[2].st.Newest(ch))
+	}
+}
+
 func TestReadsSeeOnlyCommittedVersions(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))

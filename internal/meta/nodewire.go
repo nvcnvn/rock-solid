@@ -222,16 +222,19 @@ func EncodeSessions(pool core.BufPool, group, token uint64, t *chunkstore.Sessio
 	body = binary.AppendUvarint(body, uint64(len(t.Live)))
 	last := uint64(0)
 	for i, id := range t.Live {
-		node := uint32(0)
+		node, inc := uint32(0), uint64(0)
 		if i < len(t.Nodes) {
 			node = t.Nodes[i]
 		}
-		body, last = binary.AppendUvarint(binary.AppendUvarint(body, id-last), uint64(node)), id
+		if i < len(t.Incs) {
+			inc = t.Incs[i]
+		}
+		body, last = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(body, id-last), uint64(node)), inc), id
 	}
 	return encodeBody(pool, group, KindSessions, token, body, msg)
 }
 
-// DecodeSessions decodes a session table message into t, reusing its Live and Nodes; one that does not
+// DecodeSessions decodes a session table message into t, reusing its Live, Nodes and Incs; one that does not
 // decode, acknowledges past its version, or whose live IDs are not rising, nonzero and below its
 // next ID, is ErrMalformed. Peek
 // gives the fetch it answers.
@@ -241,16 +244,17 @@ func DecodeSessions(pool core.BufPool, msg *core.Msg, t *chunkstore.SessionTable
 		return err
 	}
 	d := decoder{b: b}
-	*t = chunkstore.SessionTable{Version: d.uvarint(), Acked: d.uvarint(), Next: d.uvarint(), Live: t.Live[:0], Nodes: t.Nodes[:0]}
+	*t = chunkstore.SessionTable{Version: d.uvarint(), Acked: d.uvarint(), Next: d.uvarint(), Live: t.Live[:0], Nodes: t.Nodes[:0], Incs: t.Incs[:0]}
 	last := uint64(0)
 	for n := d.count(); n > 0; n-- {
 		gap := d.uvarint()
 		node := d.uvarint()
+		inc := d.uvarint()
 		if gap == 0 || last+gap < last || node > math.MaxUint32 {
 			return ErrMalformed
 		}
 		last += gap
-		t.Live, t.Nodes = append(t.Live, last), append(t.Nodes, uint32(node))
+		t.Live, t.Nodes, t.Incs = append(t.Live, last), append(t.Nodes, uint32(node)), append(t.Incs, inc)
 	}
 	if d.bad || len(d.b) != 0 || t.Acked > t.Version || len(t.Live) > 0 && last >= t.Next {
 		return ErrMalformed
@@ -495,7 +499,7 @@ func DecodeAsks(pool core.BufPool, msg *core.Msg, dst []chunkstore.PGFields) ([]
 // EncodeSessionBeat writes a client's session heartbeat b into msg, or returns the pool's error.
 func EncodeSessionBeat(pool core.BufPool, group uint64, b *SessionBeat, msg *core.Msg) error {
 	body := binary.AppendUvarint(nil, b.Session)
-	for _, v := range [...]uint64{uint64(b.Sent), b.Answered, uint64(b.Arrived), b.Issuer.Term, uint64(b.Issuer.Start), uint64(len(b.Pools))} {
+	for _, v := range [...]uint64{b.Incarnation, uint64(b.Sent), b.Answered, uint64(b.Arrived), b.Issuer.Term, uint64(b.Issuer.Start), uint64(len(b.Pools))} {
 		body = binary.AppendUvarint(body, v)
 	}
 	for _, p := range b.Pools {
@@ -515,7 +519,7 @@ func DecodeSessionBeat(pool core.BufPool, msg *core.Msg, b *SessionBeat) error {
 		return err
 	}
 	d := decoder{b: body}
-	*b = SessionBeat{Session: d.uvarint(), Request: request, Sent: core.Tick(d.uvarint()), Answered: d.uvarint(), Arrived: core.Tick(d.uvarint()),
+	*b = SessionBeat{Session: d.uvarint(), Incarnation: d.uvarint(), Request: request, Sent: core.Tick(d.uvarint()), Answered: d.uvarint(), Arrived: core.Tick(d.uvarint()),
 		Issuer: Issuer{Term: d.uvarint(), Start: core.Tick(d.uvarint())}, Pools: b.Pools[:0]}
 	for range d.count() {
 		var p PoolBeat
@@ -535,7 +539,7 @@ func DecodeSessionBeat(pool core.BufPool, msg *core.Msg, b *SessionBeat) error {
 // into msg, or returns the pool's error.
 func EncodeRenewed(pool core.BufPool, group, run uint64, a *SessionAnswer, msg *core.Msg) error {
 	body := binary.AppendUvarint(nil, run)
-	for _, v := range [...]uint64{uint64(a.Raw), uint64(a.Status), a.Issuer.Term, uint64(a.Issuer.Start), uint64(len(a.Grants))} {
+	for _, v := range [...]uint64{uint64(a.Raw), uint64(a.Status), a.Incarnation, a.Issuer.Term, uint64(a.Issuer.Start), uint64(len(a.Grants))} {
 		body = binary.AppendUvarint(body, v)
 	}
 	for _, g := range a.Grants {
@@ -555,8 +559,8 @@ func DecodeRenewed(pool core.BufPool, msg *core.Msg, a *SessionAnswer) (uint64, 
 	}
 	d := decoder{b: body}
 	run := d.uvarint()
-	raw, status := core.Tick(d.uvarint()), d.uvarint()
-	*a = SessionAnswer{Request: request, Raw: raw, Status: SessionStatus(status), Issuer: Issuer{Term: d.uvarint(), Start: core.Tick(d.uvarint())}, Grants: a.Grants[:0]}
+	raw, status, inc := core.Tick(d.uvarint()), d.uvarint(), d.uvarint()
+	*a = SessionAnswer{Request: request, Incarnation: inc, Raw: raw, Status: SessionStatus(status), Issuer: Issuer{Term: d.uvarint(), Start: core.Tick(d.uvarint())}, Grants: a.Grants[:0]}
 	for range d.count() {
 		id, g := d.uvarint(), d.uvarint()
 		d.bad = d.bad || id > 0xffffffff

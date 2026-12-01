@@ -249,6 +249,27 @@ func TestAWriteOfAnOlderIncarnationIsFencedWhenOrdered(t *testing.T) {
 	}
 }
 
+// A session table naming a live session's newer incarnation fences the older one's writes, a
+// write queued before it came included, though the store never saw the newer incarnation's hello.
+func TestATableIncarnationFencesTheOlderIncarnationsWrites(t *testing.T) {
+	h := newHarness(t, testConfig())
+	h.sync(h.write(chunkC, 0, []byte{1}, 0))
+	h.s.SetSessions(SessionTable{Version: 1, Next: 10, Live: []uint64{9}, Incs: []uint64{100}})
+	h.s.SeeIncarnation(9, 100)
+	ok := h.change(chunkC)
+	h.s.Write(&h.ctx, Request{ID: ok, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9, Incarnation: 100}, &h.out)
+	h.take()
+	held := h.change(chunkC)
+	h.s.Write(&h.ctx, Request{ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 100}, &h.out)
+	h.take()
+	h.s.SetSessions(SessionTable{Version: 2, Next: 10, Live: []uint64{9}, Incs: []uint64{101}})
+	h.settle()
+	h.ok(ok)
+	if r := h.reply(held); !errors.Is(r.Err, ErrFenced) {
+		t.Fatalf("a write of incarnation 100 queued when the table named 101 answered %+v", r)
+	}
+}
+
 func TestAWriteOfAFencedSessionOrNoIncarnationIsRefusedWhenOrdered(t *testing.T) {
 	h := newHarness(t, testConfig())
 	h.sync(h.write(chunkC, 0, []byte{1}, 0))

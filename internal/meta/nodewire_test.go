@@ -47,7 +47,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 			pool.Free(m.Buf)
 		}
 	}
-	for _, st := range []chunkstore.SessionTable{{}, {Version: 3, Acked: 2, Next: 9, Live: []uint64{1, 5, 8}, Nodes: []uint32{4, 1 << 31, 0}}, {Version: 1, Next: many[99] + 1, Live: many}} {
+	for _, st := range []chunkstore.SessionTable{{}, {Version: 3, Acked: 2, Next: 9, Live: []uint64{1, 5, 8}, Nodes: []uint32{4, 1 << 31, 0}, Incs: []uint64{1, 1 << 40, 3}}, {Version: 1, Next: many[99] + 1, Live: many}} {
 		var m core.Msg
 		if err := EncodeSessions(pool, 1, 7, &st, &m); err != nil {
 			t.Fatal(err)
@@ -57,7 +57,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 			t.Fatalf("token %d", tok)
 		}
 		if err := DecodeSessions(pool, &m, &got); err != nil || got.Version != st.Version || got.Acked != st.Acked || got.Next != st.Next || !slices.Equal(got.Live, st.Live) ||
-			st.Nodes != nil && !slices.Equal(got.Nodes, st.Nodes) || len(got.Nodes) != len(got.Live) {
+			st.Nodes != nil && !slices.Equal(got.Nodes, st.Nodes) || len(got.Nodes) != len(got.Live) || st.Incs != nil && !slices.Equal(got.Incs, st.Incs) {
 			t.Fatalf("decoded %v: %+v, sent %+v", err, got, st)
 		}
 		if m.Buf != core.NoBuf {
@@ -509,7 +509,7 @@ func TestEveryMessageKindIsDistinct(t *testing.T) {
 
 func FuzzDecodeSessionBeat(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		b := SessionBeat{Session: 3, Request: 1<<32 | 5, Sent: 70, Answered: 1<<32 | 4, Arrived: 60, Issuer: Issuer{Term: 2, Start: 9},
+		b := SessionBeat{Session: 3, Incarnation: 1 << 40, Request: 1<<32 | 5, Sent: 70, Answered: 1<<32 | 4, Arrived: 60, Issuer: Issuer{Term: 2, Start: 9},
 			Pools: []PoolBeat{{Pool: 1, Ask: 2, Buffered: 3, Held: 4, Flushed: 5}}}
 		_ = EncodeSessionBeat(pool, 1, &b, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
@@ -528,7 +528,7 @@ func FuzzDecodeSessionBeat(f *testing.F) {
 
 func FuzzDecodeRenewed(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		a := SessionAnswer{Request: 1<<32 | 5, Raw: 80, Status: SessionRenewed, Issuer: Issuer{Term: 2, Start: 9}, Grants: []PoolGrant{{Pool: 1, Grant: 7}}}
+		a := SessionAnswer{Request: 1<<32 | 5, Incarnation: 1 << 40, Raw: 80, Status: SessionRenewed, Issuer: Issuer{Term: 2, Start: 9}, Grants: []PoolGrant{{Pool: 1, Grant: 7}}}
 		_ = EncodeRenewed(pool, 1, 6, &a, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var a SessionAnswer

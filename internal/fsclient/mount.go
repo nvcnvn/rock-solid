@@ -83,6 +83,10 @@ type Mount struct {
 	writes       []heldWrite
 	held         []TxnSend
 	dead, fenced uint64
+	// resumed is the session a predecessor held, which the mount took over under incarnation
+	// resumedInc, unsettled until every storage node refuses the older incarnations' writes.
+	resumed, resumedInc uint64
+	unsettled           bool
 
 	// params are the INIT the mount negotiated, once inited.
 	params fuseproto.Params
@@ -168,7 +172,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.take(ctx, session)
 	}
 	g.until = ctx.Now
-	if left == 0 || g.session == g.dead {
+	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence {
 		return
 	}
 	g.until += left
@@ -190,6 +194,18 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 	}
 	g.waiting = g.waiting[:0]
 }
+
+// Resume takes over session from a predecessor under incarnation inc, before the session's first
+// SetSession. Until Settled, the mount holds every request and answers no drain, as while its lease
+// has lapsed: its predecessor's chunk writes may still land, so none of its files may close and
+// no drain may count them done.
+func (g *Mount) Resume(session, inc uint64) {
+	g.resumed, g.resumedInc, g.unsettled = session, inc, true
+}
+
+// Settled takes the node's word that every storage node refuses the resumed session's older
+// incarnations; the next SetSession serves what the mount held.
+func (g *Mount) Settled() { g.unsettled = false }
 
 // Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes and
 // pages of every file it has open, since the kernel counts its timeouts in jiffies, which stop in
@@ -228,8 +244,8 @@ func (g *Mount) Fenced() uint64 {
 }
 
 // take starts the machine on the first session and a chunk client for each new one: a fence
-// starts a new session, whose incarnation is 1. The old session's chunk writes held while its lease
-// lapsed fail with EIO first, and its held Txns once the machine took the new session, so none is
+// starts a new session, whose incarnation is 1, and a resumed one runs under its new incarnation.
+// The old session's chunk writes held while its lease lapsed fail with EIO first, and its held Txns once the machine took the new session, so none is
 // sent under the new one and a reservation one ends asks again under it; its chunk I/O in flight
 // fails with EIO too, and the new client numbers its requests above the old one's, whose late
 // answers arrive on the same connections. The first numbers them from the start's inc, below the
@@ -259,7 +275,11 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	if old != nil && !g.plant.noIDBase {
 		base = old.LastID()
 	}
-	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: 1, IDBase: base})
+	inc := uint64(1)
+	if session == g.resumed {
+		inc = g.resumedInc
+	}
+	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: inc, IDBase: base})
 	g.setAddrs()
 	if g.table.Epoch != 0 {
 		t := g.table
@@ -362,7 +382,7 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		if ev.Msg.Buf != core.NoBuf {
 			ctx.Pool.Free(ev.Msg.Buf)
 		}
-		if err == nil && session == g.session && volume == g.cfg.Volume && g.mapped {
+		if err == nil && session == g.session && volume == g.cfg.Volume && g.mapped && (!g.unsettled || g.plant.noIncFence) {
 			g.feed(ctx, func(o *Output) { g.m.Drain(ctx, ino, term, o) })
 		}
 	case ev.Kind == core.EvTimer && ev.Timer == PollTimer:

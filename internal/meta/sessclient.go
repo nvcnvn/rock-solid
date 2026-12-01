@@ -24,10 +24,11 @@ type SessionClient struct {
 	// id is the session, 0 while it starts under the start request start, drawn from rng.
 	id, start uint64
 	rng       *core.Rand
-	// inc is the session's incarnation; base the high bits of its requests, the process start's,
+	// inc is the session's incarnation, settled once its table version is acknowledged; base the high bits of its requests, the process start's,
 	// seq their count, and first the session's first request: answers below it are an earlier
 	// session's.
 	inc, base, seq, first, last uint64
+	settled                     bool
 	// answered is the request of the last answer and arrived its arrival on CLOCK_MONOTONIC_RAW.
 	answered uint64
 	arrived  core.Tick
@@ -56,13 +57,25 @@ func NewSessionClient(cfg lease.Config, node uint32, base uint64, rng *core.Rand
 // request of 64 random bits, so that no earlier daemon's start on the node, whose session may still
 // be in the table, is taken for it.
 func (s *SessionClient) over() {
-	s.inc = 1
+	s.inc, s.settled = 1, true
 	s.id, s.start, s.first, s.last = 0, s.rng.Uint64(), s.base|(s.seq+1), 0
 	s.answered, s.arrived, s.grantors = 0, 0, s.grantors[:0]
 	c := s.cfg
 	c.Plants = lease.Plants{CountFromReply: s.plant.countFromReply, NoDrift: s.plant.noDrift, HalfStep: s.plant.fixedStepCheck}
 	s.h = lease.NewHolder(c)
 }
+
+// Resume takes over session id under incarnation inc, newer than its predecessor's, as a successor
+// adopting its predecessor's mounts does: unsettled until the leader answers that every storage
+// node holds the table version that committed inc.
+func (s *SessionClient) Resume(id, inc uint64) {
+	s.over()
+	s.id, s.inc, s.settled = id, inc, false
+}
+
+// Settled reports whether every storage node refuses the session's older incarnations' writes, so
+// that a successor may close its predecessor's files and answer its drains.
+func (s *SessionClient) Settled() bool { return s.settled }
 
 // Starting is the start request to send while the session starts, the same each time it is sent
 // again, so that the leader starts one session however often it arrives.
@@ -112,7 +125,7 @@ func (s *SessionClient) Beat(leader core.NodeID, t lease.Time, b *SessionBeat) b
 	if !slices.Contains(s.grantors, leader) {
 		s.grantors = append(s.grantors, leader)
 	}
-	*b = SessionBeat{Session: s.id, Request: req, Sent: t.Raw, Answered: s.answered, Arrived: s.arrived, Pools: b.Pools[:0]}
+	*b = SessionBeat{Session: s.id, Incarnation: s.inc, Request: req, Sent: t.Raw, Answered: s.answered, Arrived: s.arrived, Pools: b.Pools[:0]}
 	return true
 }
 
@@ -124,6 +137,7 @@ func (s *SessionClient) Answer(leader core.NodeID, run uint64, a *SessionAnswer,
 		return false
 	}
 	s.answered, s.arrived = a.Request, t.Raw
+	s.settled = s.settled || a.Incarnation >= s.inc
 	switch a.Status {
 	case SessionRenewed:
 		if s.plant.windowPerNode {

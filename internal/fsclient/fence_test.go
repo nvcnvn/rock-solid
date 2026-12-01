@@ -377,6 +377,63 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 	}
 }
 
+// A mount that resumed its predecessor's session writes under its new incarnation, and until
+// Settled holds the kernel's requests, a RELEASE included, and answers no drain: the
+// predecessor's chunk writes may still land, so none of its files may close.
+func TestAResumedMountClosesNothingUntilSettled(t *testing.T) {
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9)
+	var out MountOutput
+	g.SetSession(&ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	disks := []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}
+	for i := range 3 {
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+	}
+	g.SetMembership(&ctx, []meta.Group{{ID: 1}, plan}, disks, &out)
+	g.SetTable(&ctx, &tbl, nil, &out)
+	drain := func() {
+		var m core.Msg
+		if err := meta.EncodeDrain(ctx.Pool, runGroup, 7, 1, vol, 5, &m); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		g.OnEvent(&ctx, &core.Event{Kind: core.EvNetRecv, Msg: m}, &out)
+	}
+	frame := fuseproto.AppendRequest(nil, &fuseproto.Request{Opcode: fuseproto.OpRelease, Unique: 2 | fuseproto.UniqueResend, NodeID: 5, Fh: 1})
+	if err := g.Request(&ctx, 0, frame, &out); err != nil {
+		t.Fatal(err)
+	}
+	drain()
+	if len(g.waiting) != 1 || g.m.Pending() != 0 || len(out.Actions) != 0 {
+		t.Fatalf("unsettled: %d requests held, %d in hand, actions %+v", len(g.waiting), g.m.Pending(), out.Actions)
+	}
+	g.Settled()
+	out.Reset()
+	g.SetSession(&ctx, 7, meta.SessionLease, &out)
+	if len(g.waiting) != 0 || len(out.Replies) == 0 {
+		t.Fatalf("settled: %d requests held, replies %q", len(g.waiting), out.Replies)
+	}
+	if drain(); g.m.Pending() != 1 {
+		t.Fatal("settled: a drain not taken")
+	}
+	g.chunk(&ctx, &ChunkCall{File: g.m.file(5), Data: words(1, 0, 64)})
+	var u chunkstore.Update
+	for _, a := range out.Actions {
+		frame, data := chunkstore.Frame(ctx.Pool, &a.Msg)
+		if kind, err := chunkstore.Peek(frame); a.Kind == core.ActNetSend && err == nil && kind == chunkstore.KindWrite {
+			if err := chunkstore.DecodeUpdate(frame, data, &u); err != nil || u.Session != 7 || u.Incarnation != 9 {
+				t.Fatalf("a write of the resumed session as %d.%d: %v", u.Session, u.Incarnation, err)
+			}
+			return
+		}
+	}
+	t.Fatal("no chunk write sent")
+}
+
 // A late answer to a chunk write of an earlier start of the process answers no write of this one.
 // A restarted daemon keeps its node's address, and a device answers there a write the dead start
 // sent, as one parked for a session table, so each start's chunk client numbers its requests from
