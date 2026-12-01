@@ -247,12 +247,14 @@ run_eof() {
 	mkdir "$mnt"
 	smount 1 "$mnt"
 	sudo mkdir "$mnt/eof"
-	if sudo "$work/posix-eof" "$mnt/eof" >"$work/eof.out" 2>&1; then
-		case_result eof pass
-	else
-		case_result eof fail
-	fi
+	local rc=0
+	sudo "$work/posix-eof" "$mnt/eof" >"$work/eof.out" 2>&1 || rc=$?
 	tail -20 "$work/eof.out"
+	case $rc in
+	0) case_result eof pass ;;
+	1) case_result eof fail ;;
+	*) echo "posix-eof exited $rc before it read every gap" >&2; exit 1 ;;
+	esac
 	sudo umount "$mnt"
 }
 
