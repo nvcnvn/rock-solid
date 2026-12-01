@@ -53,6 +53,24 @@ func TestANewIncarnationIsCommittedAndNamedOnceAcknowledged(t *testing.T) {
 	}
 }
 
+// Planted answerOnCommit (sessions' neg-answer-on-commit), the leader names an incarnation once
+// its version commits, before every storage node holds it, so the successor settles and closes
+// its predecessor's files while a node still accepts the predecessor's writes.
+func TestPlantedAnswerOnCommitNamesAnUnacknowledgedIncarnation(t *testing.T) {
+	r := newCtlRun(t)
+	r.ctl.plant.answerOnCommit = true
+	c := r.startSessions(1)[0]
+	var a SessionAnswer
+	c.req++
+	r.ctl.Renew(r.at(), true, &SessionBeat{Session: c.id, Incarnation: 5, Request: c.req, Sent: r.now}, &a)
+	r.sessStep()
+	c.req++
+	r.ctl.Renew(r.at(), true, &SessionBeat{Session: c.id, Incarnation: 5, Request: c.req, Sent: r.now}, &a)
+	if s := r.ctl.SessionTable(); a.Incarnation != 5 || s.Acked >= s.Sessions[0].Raised {
+		t.Fatalf("planted: answered %d with the table %+v", a.Incarnation, s)
+	}
+}
+
 // A successor's session client beats under the incarnation it resumed with, and is settled only
 // by an answer naming that incarnation; a new session's first incarnation is settled from its start.
 func TestAResumedSessionIsSettledByAnAnswerNamingItsIncarnation(t *testing.T) {

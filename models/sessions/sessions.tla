@@ -6,7 +6,9 @@
 \* nodes apply and acknowledge, the acknowledged version that releases owners, down marks
 \* that start new intervals of a placement group (PG), writes through the PG's primary to
 \* its members, a lock an inode owner grants, and a fenced client starting a new session,
-\* which the leader refuses from a node an operator marked out of service.
+\* which the leader refuses from a node an operator marked out of service. A crashed client
+\* daemon's successor resumes its session under a new incarnation, which the leader commits in
+\* a table version that storage nodes apply as they do a fence.
 \*
 \* Time advances in ticks. Each node's raw clock runs at a whole number of units per tick
 \* (its rate), fixed per boot except for one rise within the lease margin's headroom; the
@@ -32,7 +34,7 @@ CONSTANTS
     Windows,        \* renewals are messages and clients measure leaders' rates (FALSE: one step)
     WithLock,       \* clients contend for one lock
     MaxTerms, MaxReboots, MaxRises, MaxStops, MaxStalls, MaxEvicts, MaxCrashes,
-    MaxPartitions, MaxWrites, MaxInFlight, MaxLost,
+    MaxPartitions, MaxWrites, MaxInFlight, MaxLost, MaxRestarts,
     NewSessions,    \* sessions a fenced client of the same node may start later, at first absent
     OnNode          \* sessions of the node an operator may mark out of service
 
@@ -57,7 +59,9 @@ CONSTANTS
     UnmeasuredWaitsDeadWait,\* a leader waits DeadWait for a session it has not measured
     RefuseStarts,           \* the leader refuses a start from a node out of service
     StartChecksFact,        \* a start's Txn checks the node's out-of-service key
-    FactChecksHead          \* the out-of-service fact's Txn checks the session table's head
+    FactChecksHead,         \* the out-of-service fact's Txn checks the session table's head
+    IncAfterAck             \* the leader names a raised incarnation only once its version is
+                            \* acknowledged (FALSE: once it commits)
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -94,6 +98,7 @@ VARIABLES
     evicting,   \* per client: the owner asked for an eviction
     req, rep,   \* renewals and their answers in flight
     tver, fencedAt, acked,  \* the session table: version, fence versions, acknowledged
+    incs,       \* per client, the table's incarnation of its session and the version that raised it
     nver, nint, reach, down, unreach,  \* storage nodes: versions held, reachability, down marks
     intv, liveAt, activated, ctr,      \* the PG's intervals, live members, last activated, counters
     actd,       \* per storage node, the interval it last activated as primary
@@ -106,12 +111,12 @@ VARIABLES
     hist        \* history: completed writes and violation flags
 
 vars == <<fage, cl, rate, run, rose, term, lnode, holding, stalled, timer, meas, evicting,
-          req, rep, tver, fencedAt, acked, nver, nint, reach, down, unreach, intv, liveAt,
+          req, rep, tver, fencedAt, acked, incs, nver, nint, reach, down, unreach, intv, liveAt,
           activated, actd, ctr, app, writes, lockHolder, lockGen, budget, ops, hist>>
 
 clientVars == <<cl>>
 leaderVars == <<rate, run, rose, term, lnode, holding, stalled, timer, meas, evicting>>
-tableVars == <<tver, fencedAt, acked, fage, ops>>
+tableVars == <<tver, fencedAt, acked, incs, fage, ops>>
 storageVars == <<nver, nint, reach, down, unreach, intv, liveAt, activated, actd, ctr, app>>
 
 FirstClient == SetMin(Clients)
@@ -140,7 +145,8 @@ Init ==
                [on |-> FALSE, age |-> 0, len |-> 0, out |-> -1, seq |-> 0,
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
-                holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0]]
+                holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
+                inc |-> 1, settled |-> TRUE]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -154,6 +160,7 @@ Init ==
     /\ evicting = [c \in Clients |-> FALSE]
     /\ req = {} /\ rep = {}
     /\ tver = 0 /\ fencedAt = [c \in Clients |-> 0] /\ acked = 0
+    /\ incs = [c \in Clients |-> [inc |-> 1, at |-> 0]]
     /\ nver = [s \in Storage |-> 0] /\ nint = [s \in Storage |-> 1]
     /\ reach = [s \in Storage |-> TRUE] /\ down = {} /\ unreach = [s \in Storage |-> 0]
     /\ intv = 1 /\ liveAt = [k \in Intervals |-> IF k = 1 THEN Storage ELSE {}]
@@ -165,7 +172,7 @@ Init ==
     /\ lockGen = IF WithLock THEN 1 ELSE 0
     /\ budget = [reboot |-> MaxReboots, rise |-> MaxRises, stop |-> MaxStops,
                  stall |-> MaxStalls, evict |-> MaxEvicts, crash |-> MaxCrashes,
-                 part |-> MaxPartitions, w |-> MaxWrites, lost |-> MaxLost]
+                 part |-> MaxPartitions, w |-> MaxWrites, lost |-> MaxLost, restart |-> MaxRestarts]
     /\ ops = [fresh |-> NewSessions, fact |-> FALSE, head |-> None, starts |-> {}]
     /\ hist = [done |-> {}, fenceInLease |-> FALSE, fencedApplied |-> FALSE,
                misordered |-> FALSE, trip |-> FALSE, outApplied |-> FALSE]
@@ -176,6 +183,9 @@ Acting(c) == ~cl[c].stopped /\ ~cl[c].crashed /\ ~cl[c].told /\ c \notin ops.fre
 Live(c) == fencedAt[c] = 0
 LeftTable(c) == fencedAt[c] # 0 /\ fencedAt[c] <= acked
 FencedIn(v, c) == fencedAt[c] # 0 /\ fencedAt[c] <= v
+\* A storage node holding version v refuses write w: its session is fenced, or w's incarnation
+\* is older than the one v names.
+Refused(v, w) == FencedIn(v, w.c) \/ (incs[w.c].at # 0 /\ incs[w.c].at <= v /\ w.inc < incs[w.c].inc)
 Leader == lnode[term]
 Active == holding = term /\ ~stalled
 Primary(k) == IF liveAt[k] = {} THEN 0 ELSE SetMin(liveAt[k])
@@ -209,7 +219,7 @@ Tick ==
     /\ timer' = [c \in Clients |-> IF c \in ops.fresh THEN 0 ELSE Min(timer[c] + rate[Leader], TCap)]
     /\ unreach' = [s \in Storage |-> IF reach[s] THEN 0 ELSE Min(unreach[s] + 1, DownAfter)]
     /\ UNCHANGED <<rate, run, rose, term, lnode, holding, stalled, meas, evicting, req,
-                   tver, fencedAt, acked, nver, nint, reach, down, intv, liveAt, activated, actd, ctr, app, writes,
+                   tver, fencedAt, acked, incs, nver, nint, reach, down, intv, liveAt, activated, actd, ctr, app, writes,
                    lockHolder, lockGen, budget, ops, hist>>
 
 -----------------------------------------------------------------------------
@@ -312,8 +322,44 @@ CrashClient(c) ==
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder,
                    lockGen, hist>>
 
+\* The client daemon dies and a successor resumes its session, and its lock, under a new
+\* incarnation, with no lease until a renewal; the dead daemon's writes in flight can still land.
+RestartClient(c) ==
+    /\ Acting(c) /\ Live(c) /\ budget.restart > 0
+    /\ cl' = [cl EXCEPT ![c].inc = @ + 1, ![c].settled = FALSE, ![c].on = FALSE, ![c].out = -1,
+                        ![c].wn = 0, ![c].B = None]
+    /\ budget' = [budget EXCEPT !.restart = @ - 1]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
+                   hist>>
+
+\* An answer names the successor's incarnation, once its version is acknowledged.
+Settle(c) ==
+    /\ Acting(c) /\ Active /\ ~cl[c].settled /\ incs[c].inc = cl[c].inc
+    /\ IncAfterAck => incs[c].at <= acked
+    /\ cl' = [cl EXCEPT ![c].settled = TRUE]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
+                   budget, hist>>
+
+\* A settled successor gives back the lock its predecessor held, as it closes the
+\* predecessor's files, once its own writes are answered.
+Release(c) ==
+    /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1
+    /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
+    /\ lockHolder' = 0
+    /\ cl' = [cl EXCEPT ![c].holds = 0]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
+
 -----------------------------------------------------------------------------
 \* The control plane.
+
+\* The successor's heartbeat names its incarnation, above the table's: the leader commits it
+\* as a new session-table version.
+RaiseInc(c) ==
+    /\ Active /\ Acting(c) /\ Live(c) /\ cl[c].inc > incs[c].inc
+    /\ tver' = tver + 1
+    /\ incs' = [incs EXCEPT ![c] = [inc |-> cl[c].inc, at |-> tver + 1]]
+    /\ UNCHANGED <<cl, leaderVars, req, rep, fencedAt, acked, fage, ops, storageVars, writes,
+                   lockHolder, lockGen, budget, hist>>
 
 \* The leader of term t processes a renewal: a fenced session hears so; a session being
 \* evicted is not renewed; any other has its timer restarted. The answer carries the
@@ -343,7 +389,7 @@ FenceDue ==
        /\ tver' = tver + 1
        /\ fencedAt' = [c \in Clients |-> IF c \in due THEN tver + 1 ELSE fencedAt[c]]
        /\ hist' = [hist EXCEPT !.fenceInLease = @ \/ \E c \in due : Leased(c) /\ ~cl[c].stopped]
-    /\ UNCHANGED <<cl, leaderVars, req, rep, acked, fage, storageVars, writes, lockHolder,
+    /\ UNCHANGED <<cl, leaderVars, req, rep, acked, incs, fage, storageVars, writes, lockHolder,
                    lockGen, budget, ops>>
 
 \* An owner asks the control plane to evict a session that left a recall unanswered. The
@@ -359,7 +405,7 @@ Evict(c) ==
             /\ fencedAt' = [fencedAt EXCEPT ![c] = tver + 1]
             /\ hist' = [hist EXCEPT !.fenceInLease = @ \/ (Leased(c) /\ ~cl[c].stopped)]
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, stalled, timer, meas,
-                   req, rep, acked, fage, storageVars, writes, lockHolder, lockGen, ops>>
+                   req, rep, acked, incs, fage, storageVars, writes, lockHolder, lockGen, ops>>
 
 \* Once every storage node holds the version, or is marked down, it is committed as
 \* acknowledged and its fenced sessions leave the table.
@@ -370,7 +416,7 @@ AckCommit ==
          \/ s \in down /\ DownCountsAsAck
          \/ ~AckNeedsEveryNode /\ ~reach[s]
     /\ acked' = tver
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, fage, storageVars, writes,
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, incs, fage, storageVars, writes,
                    lockHolder, lockGen, budget, ops, hist>>
 
 \* The leader's lease ends: it crashed, was partitioned from the voters, or stalled.
@@ -520,6 +566,7 @@ Write(c) ==
     /\ budget' = [budget EXCEPT !.w = @ - 1]
     /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> cl[c].holds, tag |-> intv,
                                at |-> Primary(intv), st |-> "net", v |-> <<0, 0>>, acks |-> {}, base |-> {},
+                               inc |-> cl[c].inc,
                                late |-> ops.fact /\ c \in OnNode]}
     /\ cl' = [cl EXCEPT ![c].inflight = @ + 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, hist>>
@@ -529,7 +576,7 @@ Write(c) ==
 Arrive(w) ==
     /\ w \in writes /\ w.st = "net" /\ w.tag <= nint[w.at]
     /\ writes' = (writes \ {w}) \cup
-                 {[w EXCEPT !.st = IF w.tag < nint[w.at] \/ FencedIn(nver[w.at], w.c)
+                 {[w EXCEPT !.st = IF w.tag < nint[w.at] \/ Refused(nver[w.at], w)
                                    THEN "ended" ELSE "queued"]}
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen,
                    budget, hist>>
@@ -555,7 +602,7 @@ Order(w) ==
     /\ LET p == w.at
            k == nint[p]
            other == \E j \in w.tag + 1 .. k : Primary(j) \notin {0, p}
-           fenced == CheckWhenOrdered /\ FencedIn(nver[p], w.c)
+           fenced == CheckWhenOrdered /\ Refused(nver[p], w)
            \* Peering brought every write a reached member holds into p's history; the
            \* model takes every write any member has applied, which only weakens the check.
            w2 == [w EXCEPT !.tag = k, !.v = <<k, ctr[k] + 1>>,
@@ -569,7 +616,7 @@ Order(w) ==
                                {[w2 EXCEPT !.st = IF Held(w2, {}) THEN "ended" ELSE "replicating"]}
                   /\ app' = [app EXCEPT ![p] = @ \cup {w.id}]
                   /\ LET h == IF Held(w2, {}) THEN Completes(w2) ELSE hist
-                     IN hist' = [h EXCEPT !.fencedApplied = @ \/ FencedIn(nver[p], w.c),
+                     IN hist' = [h EXCEPT !.fencedApplied = @ \/ Refused(nver[p], w),
                                           !.outApplied = @ \/ w.late]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
                    intv, liveAt, activated, actd, lockHolder, lockGen, budget>>
@@ -579,14 +626,14 @@ Order(w) ==
 Replicate(w, s) ==
     /\ w \in writes /\ w.st = "replicating"
     /\ s \in liveAt[w.tag] \ ({w.at} \cup w.acks) /\ w.tag <= nint[s]
-    /\ IF w.tag < nint[s] \/ (ReplicaChecks /\ FencedIn(nver[s], w.c))
+    /\ IF w.tag < nint[s] \/ (ReplicaChecks /\ Refused(nver[s], w))
        THEN writes' = (writes \ {w}) \cup {[w EXCEPT !.st = "ended"]} /\ UNCHANGED <<app, hist>>
        ELSE LET acks == w.acks \cup {s}
                 h == IF Held(w, acks) THEN Completes(w) ELSE hist
             IN /\ writes' = (writes \ {w}) \cup
                             {[w EXCEPT !.acks = acks, !.st = IF Held(w, acks) THEN "ended" ELSE @]}
                /\ app' = [app EXCEPT ![s] = @ \cup {w.id}]
-               /\ hist' = [h EXCEPT !.fencedApplied = @ \/ FencedIn(nver[s], w.c),
+               /\ hist' = [h EXCEPT !.fencedApplied = @ \/ Refused(nver[s], w),
                                     !.outApplied = @ \/ w.late]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
                    intv, liveAt, activated, actd, ctr, lockHolder, lockGen, budget>>
@@ -603,7 +650,8 @@ Answered(w) ==
 \* table (with the rule off, once its fence commits); the next holder deletes the old key.
 Grant(c) ==
     /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c) /\ lockGen < 2
-    /\ lockHolder = 0 \/ (IF ReleaseOnAck THEN LeftTable(lockHolder) ELSE ~Live(lockHolder))
+    /\ \/ lockHolder = 0
+       \/ lockHolder # 0 /\ IF ReleaseOnAck THEN LeftTable(lockHolder) ELSE ~Live(lockHolder)
     /\ lockHolder' = c
     /\ lockGen' = lockGen + 1
     /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1]
@@ -625,7 +673,7 @@ StageStart(c) ==
     /\ ~\E x \in ops.starts : x.c = c
     /\ ~(RefuseStarts /\ c \in OnNode /\ ops.fact)
     /\ ops' = [ops EXCEPT !.starts = @ \cup {[c |-> c, fact |-> ops.fact]}]
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, fage, storageVars, writes,
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, incs, fage, storageVars, writes,
                    lockHolder, lockGen, budget, hist>>
 
 \* The staged start commits, unless the out-of-service key changed since the leader read it.
@@ -637,7 +685,7 @@ CommitStart(x) ==
        ELSE /\ ops' = [ops EXCEPT !.starts = @ \ {x}, !.fresh = @ \ {x.c}]
             /\ timer' = [timer EXCEPT ![x.c] = 0]
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, stalled, meas, evicting, req, rep,
-                   tver, fencedAt, acked, fage, storageVars, writes, lockHolder, lockGen, budget, hist>>
+                   tver, fencedAt, acked, incs, fage, storageVars, writes, lockHolder, lockGen, budget, hist>>
 
 \* The operator marks the node out of service. The leader refuses unless every session of
 \* the node has been fenced and has left the table, and stages the fact in a Txn that
@@ -646,7 +694,7 @@ StageFact ==
     /\ Active /\ OnNode # {} /\ ~ops.fact /\ ops.head = None
     /\ \A c \in OnNode \ ops.fresh : LeftTable(c)
     /\ ops' = [ops EXCEPT !.head = Head]
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, fage, storageVars, writes,
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, incs, fage, storageVars, writes,
                    lockHolder, lockGen, budget, hist>>
 
 \* The staged fact commits, unless the head changed, as a start that committed since the
@@ -655,7 +703,7 @@ CommitFact ==
     /\ Active /\ ops.head # None
     /\ ops' = [ops EXCEPT !.head = None,
                           !.fact = ~FactChecksHead \/ ops.head = Head]
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, fage, storageVars, writes,
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, incs, fage, storageVars, writes,
                    lockHolder, lockGen, budget, hist>>
 
 -----------------------------------------------------------------------------
@@ -664,6 +712,7 @@ Next ==
     \/ Tick
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
                           \/ Evict(c) \/ Write(c) \/ Grant(c) \/ StageStart(c)
+                          \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ RaiseInc(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
     \/ \E t \in 1 .. MaxTerms, m \in req : Renew(t, m)
     \/ FenceDue \/ AckCommit \/ LoseLease \/ Stall \/ Wake \/ Lose \/ Activate
