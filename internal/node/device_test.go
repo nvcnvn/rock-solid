@@ -42,8 +42,9 @@ type devRun struct {
 	// blocks is the device's size, devBlocks when 0, and tune changes its store's settings.
 	blocks uint64
 	tune   func(*chunkstore.Config)
-	// jobs are the merge steps and cleaner jobs the device handed out, which step runs unless hold.
-	jobs []Job
+	// jobs are the merge steps and cleaner jobs the device handed out, each run on a goroutine of
+	// its own beside the device, as the daemon runs them, unless hold.
+	jobs []devJob
 	hold bool
 }
 
@@ -83,6 +84,12 @@ func (r *devRun) start(seed uint64) {
 	r.take()
 }
 
+// devJob is a job the device handed out, and once its goroutine starts, done, closed when it ends.
+type devJob struct {
+	Job
+	done chan struct{}
+}
+
 // pagesBack checks that the device holds no page slab but its store's, which then gives all back.
 func (r *devRun) pagesBack() {
 	r.t.Helper()
@@ -109,19 +116,29 @@ func (r *devRun) take() {
 	r.failed = r.failed || r.out.Failed
 	r.out.Actions = r.out.Actions[:0]
 	for j, ok := r.d.Due(); ok; j, ok = r.d.Due() {
-		r.jobs = append(r.jobs, j)
+		r.jobs = append(r.jobs, devJob{Job: j})
 	}
 }
 
 // step runs the oldest disk action and hands the device its completion, or with none the oldest
 // job the device handed out, as its worker would, and installs it; false once neither is left.
 func (r *devRun) step() bool {
+	for i := range r.jobs {
+		if j := &r.jobs[i]; j.done == nil && !r.hold {
+			job, pool, done := j.Job, r.ctx.Pool, make(chan struct{})
+			j.done = done
+			go func() {
+				job.Run(pool)
+				close(done)
+			}()
+		}
+	}
 	if len(r.work) == 0 && len(r.jobs) > 0 && !r.hold {
 		j := r.jobs[0]
 		r.jobs = r.jobs[1:]
-		j.Run(r.ctx.Pool)
+		<-j.done
 		r.out.Reset()
-		r.d.Install(&r.ctx, j, &r.out)
+		r.d.Install(&r.ctx, j.Job, &r.out)
 		r.take()
 		return true
 	}
