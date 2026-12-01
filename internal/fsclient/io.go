@@ -220,7 +220,10 @@ func (m *Machine) read(o *op, out *Output) {
 	}
 	ino := o.req.NodeID
 	switch n := m.node(ino); {
-	case o.step == writeReread && !m.older(o, ino):
+	case o.step == writeReread && m.older(o, ino):
+		m.fetch(o, ino, false, out)
+		return
+	case o.step == writeReread:
 		if _, ok := m.took(o, ino); !ok {
 			m.fail(o, ENOENT, out)
 			return
