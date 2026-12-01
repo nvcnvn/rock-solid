@@ -15,17 +15,17 @@ Build a distributed storage system in Go ([Runtime in Go](modularity.md#runtime-
 5. **Low CPU per operation**, so storage does not eat the cluster.
 6. **Permissive license** (Apache 2.0).
 
-**Performance targets.** Stated as round trips, because absolute numbers depend on the network and drives.
+**Performance targets.** Stated as round trips, because absolute numbers depend on the network and drives. Every figure in the measured column comes from `scripts/fuse-bench.sh` on the SYS-2 box: one storage node whose disk is a file written in full on ext4 on a consumer NVMe drive without power-loss protection (WD SN720), the mount on that node or on a client node over loopback (a range spans the two), the `powersave` governor, queue depth 1 unless stated, mean latency, median of three runs; ext4 on the same drive is in brackets. Buffered reads run on a page cache filled first. Each layer's share comes from the kernel's FUSE tracepoints and the nodes' trace rings (`tools/fuselayers`), on a new cluster before the `fio` jobs. Every write is durable when it returns, buffered or not, because the daemon writes through: it has no write-back buffer until **Write-back buffer under space grants** ([phase 6](../checklist/phase-6.md#phase-6-file-frontend)) lands, so the write rows measure today's write path, not the design's unshared one.
 
-| Operation | Target cost |
-| --- | --- |
-| Read of a cached file (one writer, or readers only) | Page-cache speed: no FUSE or network trip (0.3 µs per 4K measured) |
-| Read or write of a file being written from two or more nodes | One network round trip to the chunk primary, plus about 5 to 20 µs of FUSE overhead |
-| `stat`, `lookup` within the cache timeout | Local |
-| `stat`, `lookup` after a cache miss | One round trip to the MetaStore shard leader (lease read, no disk write) |
-| `create`, `unlink`, same-directory `rename` | One Raft commit on one shard |
-| `open` of a file | One round trip to the inode's owner (memory only, no disk write) |
-| Block 4K write at queue depth 1 | Around 0.1 ms (Vitastor class) on drives with power-loss protection; Ceph is around 1 ms. Consumer drives without it floor at about 1 ms per durable write ([NVMe flush spike](spikes.md#appendix-nvme-flush-spike)) |
+| Operation | Target cost | Measured |
+| --- | --- | --- |
+| Read of a cached file (one writer, or readers only) | Page-cache speed: no FUSE or network trip | 4K read 1.0 µs (ext4 1.0 µs); 32 deep, 700,000 per second, as ext4 |
+| Read or write of a file being written from two or more nodes | One network round trip to the chunk primary, plus about 5 to 20 µs of FUSE overhead | 4K `O_DIRECT` read 260 µs (ext4 88 µs); split on a 64 MiB file, 150 µs: the kernel's FUSE trip 10 µs, the loops and loopback 36 µs, the disk 100 µs. 4K write 0.7 to 0.76 ms (ext4 with `fdatasync` 0.48 ms); split, 0.61 to 0.65 ms: the disk 0.4 ms, about the drive's flush, the loops and loopback 0.17 ms, the kernel's FUSE trip 35 µs. A write followed by `fsync` or `fdatasync` takes 1.3 ms, as the sync commits the size and mtime in a second durable write. Neither scales with queue depth on one file: 32 deep gives the same IOPS as 1 for writes and `O_DIRECT` reads. Sequential 1 MiB `O_DIRECT`: reads 82 MiB/s (ext4 850), writes 93 MiB/s (ext4 2,100), one flush per 128 KiB request |
+| `stat`, `lookup` within the cache timeout | Local | |
+| `stat`, `lookup` after a cache miss | One round trip to the MetaStore shard leader (lease read, no disk write) | `stat` 71 to 81 µs (ext4 1.7 µs) |
+| `create`, `unlink`, same-directory `rename` | One Raft commit on one shard | `CREATE` 0.55 ms, one flush; `UNLINK` 0.6 ms in three trips, and 1.9 to 2.1 ms per `unlink` call over 2,000 files (ext4 6.9 µs). A create with a 100-byte write and a close takes 3.7 to 4.0 ms, four durable writes (ext4 23 µs, durable at none of them); untarring the 2,022 entries of the source tree 12 s (ext4 0.07 s) |
+| `open` of a file | One round trip to the inode's owner (memory only, no disk write) | |
+| Block 4K write at queue depth 1 | Around 0.1 ms (Vitastor class) on drives with power-loss protection; Ceph is around 1 ms. Consumer drives without it floor at about 1 ms per durable write ([NVMe flush spike](spikes.md#appendix-nvme-flush-spike)) | |
 
 **Learning goals:** Go for systems code, the Storage Performance Development Kit (SPDK), the Data Plane Development Kit (DPDK) and RDMA, extended Berkeley Packet Filter (eBPF) tracing, plus distributed-systems correctness testing.
 

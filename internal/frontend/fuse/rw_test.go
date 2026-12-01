@@ -2,6 +2,7 @@ package fuse
 
 import (
 	"encoding/binary"
+	"runtime"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -155,6 +156,35 @@ func TestReadAndWriteThroughTheDaemonAllocateNothing(t *testing.T) {
 		t.Errorf("%d pool buffers live after the run", live)
 	}
 }
+
+// benchmarkPath times one READ's or WRITE's whole path through the daemon, as
+// TestReadAndWriteThroughTheDaemonAllocateNothing runs it: 4 KiB, or 1 KiB on macOS.
+func benchmarkPath(b *testing.B, op fuseproto.Opcode) {
+	k := newRWKernel(b)
+	g := fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: 2, NodeID: 5}
+	if h := k.rw(&g); h.Error != 0 {
+		b.Fatalf("getattr %+v", h)
+	}
+	n := 4096
+	if runtime.GOOS == "darwin" {
+		n = 1024
+	}
+	r := fuseproto.Request{Opcode: op, Unique: 4, NodeID: 5, Size: uint32(n)}
+	if op == fuseproto.OpWrite {
+		r.Data = make([]byte, n)
+	}
+	b.SetBytes(int64(n))
+	b.ReportAllocs()
+	for b.Loop() {
+		r.Unique += 8
+		if h := k.rw(&r); h.Error != 0 {
+			b.Fatalf("op %d answered %+v", op, h)
+		}
+	}
+}
+
+func BenchmarkFUSEReadPath(b *testing.B)  { benchmarkPath(b, fuseproto.OpRead) }
+func BenchmarkFUSEWritePath(b *testing.B) { benchmarkPath(b, fuseproto.OpWrite) }
 
 func (k *rwKernel) send(r *fuseproto.Request) {
 	k.req = fuseproto.AppendRequest(k.req[:0], r)

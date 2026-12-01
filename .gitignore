@@ -7,6 +7,7 @@
 # Conformance tools built from the repo root
 /votersdata
 /tracedata
+/fuselayers
 
 # Build output of the Rust spikes
 target/
