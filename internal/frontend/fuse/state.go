@@ -134,8 +134,7 @@ func readSlot(fd int, off int64) (State, error) {
 
 // writeState writes the mount's state into the slot of its next Seq, before the replies of the
 // pass that changed it, so a successor adopting the mount after any reply knows every handle the
-// kernel holds. A failed write is reported by StateFailed: the mount serves on, but a successor
-// would adopt an older state.
+// kernel holds. A failed or short write goes to Config.StateFailed before any of those replies.
 func (d *Daemon) writeState() {
 	if d.state < 0 {
 		return
@@ -143,21 +142,20 @@ func (d *Daemon) writeState() {
 	st := d.current()
 	st.Seq++
 	d.sbuf = AppendState(d.sbuf[:0], st)
+	var err error
 	if len(d.sbuf) > stateSlot {
-		d.stateErr = fmt.Errorf("fuse: the mount's state of %d handles outgrows its slot", len(st.Handles))
-		return
+		err = fmt.Errorf("fuse: the mount's state of %d handles outgrows its slot", len(st.Handles))
+	} else if n, werr := unix.Pwrite(d.state, d.sbuf, int64(st.Seq%2)*stateSlot); werr != nil {
+		err = fmt.Errorf("fuse: the mount's state: %w", werr)
+	} else if n != len(d.sbuf) {
+		err = fmt.Errorf("fuse: the mount's state: wrote %d of %d bytes", n, len(d.sbuf))
 	}
-	if _, err := unix.Pwrite(d.state, d.sbuf, int64(st.Seq%2)*stateSlot); err != nil {
-		d.stateErr = fmt.Errorf("fuse: the mount's state: %w", err)
+	if err != nil && d.cfg.StateFailed != nil {
+		err = d.cfg.StateFailed(err)
 	}
-}
-
-// StateFailed takes the error of the last failed write of the mount's state since the last call, nil
-// if none: a successor would adopt an older state, so the mount must no longer be held.
-func (d *Daemon) StateFailed() error {
-	err := d.stateErr
-	d.stateErr = nil
-	return err
+	if err != nil && d.broken == nil {
+		d.broken = err
+	}
 }
 
 // current is the mount's state now.

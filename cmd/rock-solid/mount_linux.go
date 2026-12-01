@@ -41,7 +41,9 @@ type mount struct {
 }
 
 func newMount(cfg nodeConfig, td *tcp.Driver) *mount {
-	return &mount{d: fuse.New(fuse.Config{Volume: cfg.Mount, Pool: core.PoolID(cfg.Pool), Inc: rand.Uint64()}), drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder}
+	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder}
+	m.d = fuse.New(fuse.Config{Volume: cfg.Mount, Pool: core.PoolID(cfg.Pool), Inc: rand.Uint64(), StateFailed: m.unhold})
+	return m
 }
 
 // takes reports whether ev is the mount's rather than the node's: a message or lost connection of
@@ -113,27 +115,35 @@ func (m *mount) hold(ctx *core.Context) {
 	}(m.holder, m.d.Fd(), m.holding)
 }
 
-// release has holder drop the mount's descriptors once the kernel ended its connection, or a write
-// of the mount's state failed, so a successor does not adopt a mount nobody can serve or an older
-// list of its handles. It waits for the hold in flight, holding,
-// which would otherwise reach the holder after it and leave the ended connection held.
-func (m *mount) release(holder string, holding chan struct{}) {
+// release has holder drop the mount's descriptors, so a successor does not adopt a mount nobody
+// can serve or an older list of its handles. It waits for the hold in flight, holding, which would
+// otherwise reach the holder after it and leave the mount held.
+func (m *mount) release(holder string, holding chan struct{}) error {
 	if holding != nil {
 		<-holding
 	}
-	if err := fuse.Release(holder, m.path); err != nil {
-		log.Printf("mount %s: the holder keeps its ended connection: %v", m.path, err)
+	err := fuse.Release(holder, m.path)
+	if err != nil {
+		log.Printf("mount %s: the holder keeps it: %v", m.path, err)
 	}
+	return err
+}
+
+// unhold releases the mount from its holder once a write of its state failed, on the loop before
+// any reply that state would have covered, and holds it no more; an error stops the mount.
+func (m *mount) unhold(err error) error {
+	if m.holder == "" {
+		return nil
+	}
+	log.Printf("mount %s: %v; released from the holder, so it ends with this process", m.path, err)
+	holder := m.holder
+	m.holder = ""
+	return m.release(holder, m.holding)
 }
 
 func (m *mount) logRefused() {
 	if err := m.d.Refused(); err != nil {
 		log.Printf("mount %s: the kernel refused a reply: %v", m.path, err)
-	}
-	if err := m.d.StateFailed(); err != nil && m.holder != "" {
-		log.Printf("mount %s: %v; released from the holder, so it ends with this process", m.path, err)
-		go m.release(m.holder, m.holding)
-		m.holder = ""
 	}
 }
 

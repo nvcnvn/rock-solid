@@ -69,6 +69,11 @@ type Config struct {
 	Volume uint32
 	Pool   core.PoolID
 	Inc    uint64
+	// StateFailed is called on a failed write of the mount's state, before any reply that state
+	// would have covered, and makes sure no successor adopts the mount, as by having its holder
+	// drop it: a successor would adopt an older list of the handles the kernel holds. An error,
+	// or none set, stops the mount with no further reply.
+	StateFailed func(error) error
 }
 
 // Daemon serves one mount on one event loop: it reads the device's requests into the filesystem
@@ -84,11 +89,10 @@ type Daemon struct {
 	broken  error
 	creds   fsclient.Creds
 	// state is the mount's state memfd, -1 until State makes it or Adopt keeps its predecessor's;
-	// st and sbuf are its contents, and stateErr its last failed write.
-	state    int
-	st       State
-	sbuf     []byte
-	stateErr error
+	// st and sbuf are its contents.
+	state int
+	st    State
+	sbuf  []byte
 }
 
 // New is a daemon of cfg's mount, with no session, shard map or device yet. The volume's one data
@@ -217,7 +221,7 @@ func (d *Daemon) Serve(ctx *core.Context, acts []core.Action) ([]core.Action, er
 
 // serve reads and serves up to limit requests from the device, or all it holds for a limit below 0.
 func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core.Action, error) {
-	for i := 0; i != limit; i++ {
+	for i := 0; i != limit && d.broken == nil; i++ {
 		buf := ctx.Pool.Bytes(d.buf)[:ReadBuffer]
 		n, err := d.dev.Read(buf)
 		if err != nil {
@@ -231,9 +235,6 @@ func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core
 		acts = d.flush(ctx, acts)
 		if err != nil {
 			return acts, err
-		}
-		if d.broken != nil {
-			return acts, d.broken
 		}
 	}
 	return acts, d.broken
@@ -295,7 +296,12 @@ func parseStatus(b []byte, c *fsclient.Creds) bool {
 	return groups && caps
 }
 
+// write writes reply frame to the device, unless the mount broke: once its state could not be
+// written, a successor would adopt a state that does not cover the reply.
 func (d *Daemon) write(frame []byte) {
+	if d.broken != nil {
+		return
+	}
 	switch err := d.dev.Write(frame); {
 	case errors.Is(err, unix.EINVAL):
 		d.broken = fmt.Errorf("fuse: the kernel refused a reply's frame: %w", err)

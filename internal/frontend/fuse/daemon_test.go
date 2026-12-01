@@ -64,6 +64,21 @@ func newFakeKernel(t testing.TB) *fakeKernel {
 // call writes request r as the kernel would, serves it, answers each Read the daemon sends with
 // the root's attributes, and returns the reply's header and body.
 func (k *fakeKernel) call(r *fuseproto.Request) (fuseproto.OutHeader, []byte) {
+	k.send(r)
+	n, err := unix.Read(k.fd, k.buf)
+	if err != nil {
+		k.t.Fatalf("no reply: %v", err)
+	}
+	h, body, err := fuseproto.DecodeReply(k.buf[:n])
+	if err != nil || h.Unique != r.Unique {
+		k.t.Fatalf("reply %+v to request %d: %v", h, r.Unique, err)
+	}
+	return h, body
+}
+
+// send writes request r as the kernel would, serves it and answers each Read the daemon sends with
+// the root's attributes.
+func (k *fakeKernel) send(r *fuseproto.Request) {
 	k.req = fuseproto.AppendRequest(k.req[:0], r)
 	if _, err := unix.Write(k.fd, k.req); err != nil {
 		k.t.Fatal(err)
@@ -95,15 +110,6 @@ func (k *fakeKernel) call(r *fuseproto.Request) (fuseproto.OutHeader, []byte) {
 		}
 		k.acts = k.d.OnEvent(&k.ctx, &k.ev, k.acts[:0])
 	}
-	n, err := unix.Read(k.fd, k.buf)
-	if err != nil {
-		k.t.Fatalf("no reply: %v", err)
-	}
-	h, body, err := fuseproto.DecodeReply(k.buf[:n])
-	if err != nil || h.Unique != r.Unique {
-		k.t.Fatalf("reply %+v to request %d: %v", h, r.Unique, err)
-	}
-	return h, body
 }
 
 // The daemon answers INIT itself, an opcode the codec does not decode with ENOSYS, and GETATTR

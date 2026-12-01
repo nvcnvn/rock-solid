@@ -2,6 +2,7 @@ package fuse
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -51,22 +52,38 @@ func TestACutStateLeavesTheLastWholeOne(t *testing.T) {
 	}
 }
 
-// A state write that fails is reported as itself, not as a reply the kernel refused: the mount's
-// successor would adopt an older list.
-func TestAFailedStateWriteIsReportedAsItself(t *testing.T) {
-	k := newFakeKernel(t)
-	f, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	k.d.state = int(f.Fd())
-	k.call(&fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: 4, NodeID: meta.RootInode})
-	if err := k.d.Refused(); err != nil {
-		t.Fatalf("refused %v", err)
-	}
-	if err := k.d.StateFailed(); err == nil {
-		t.Fatal("the failed state write went unreported")
+// A failed state write goes to Config.StateFailed before the reply that state would have covered,
+// and a mount that cannot make sure no successor adopts it sends no reply after it: the successor
+// would adopt an older list of the handles the kernel holds.
+func TestAFailedStateWriteGoesToStateFailedBeforeItsReply(t *testing.T) {
+	for _, unheld := range []error{nil, errors.New("the holder keeps the mount")} {
+		k := newFakeKernel(t)
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		k.d.state = int(f.Fd())
+		var failed, early bool
+		k.d.cfg.StateFailed = func(error) error {
+			_, _, err := unix.Recvfrom(k.fd, k.buf, unix.MSG_DONTWAIT)
+			failed, early = true, err == nil
+			return unheld
+		}
+		k.send(&fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: 4, NodeID: meta.RootInode})
+		if !failed || early {
+			t.Fatalf("StateFailed called %v, after the reply %v", failed, early)
+		}
+		_, _, err = unix.Recvfrom(k.fd, k.buf, unix.MSG_DONTWAIT)
+		if replied := err == nil; replied != (unheld == nil) {
+			t.Fatalf("with StateFailed's %v the reply went out %v", unheld, replied)
+		}
+		if _, err := k.d.Serve(&k.ctx, nil); !errors.Is(err, unheld) {
+			t.Fatalf("with StateFailed's %v the mount serves on with %v", unheld, err)
+		}
+		if err := k.d.Refused(); err != nil {
+			t.Fatalf("refused %v", err)
+		}
 	}
 }
 

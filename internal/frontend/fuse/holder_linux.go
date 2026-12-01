@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -133,6 +134,10 @@ func Take(sock, key string) ([]int, error) {
 	return fds, err
 }
 
+// holderWait bounds a call to the holder: a mount whose state write failed waits for its release
+// on the event loop.
+const holderWait = 5 * time.Second
+
 // Release has the holder at sock close what it holds under key, as once the mount is gone.
 func Release(sock, key string) error {
 	_, _, err := ask(sock, opRelease, key, nil)
@@ -155,6 +160,9 @@ func ask(sock string, op byte, key string, fds []int) ([]int, []byte, error) {
 		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
 	defer c.Close()
+	if err := c.SetDeadline(time.Now().Add(holderWait)); err != nil {
+		return nil, nil, err
+	}
 	if err := rootPeer(c); err != nil {
 		return nil, nil, err
 	}
@@ -237,7 +245,12 @@ func NewState(st *State) (int, error) {
 	if err != nil {
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
-	if _, err := unix.Pwrite(fd, AppendState(nil, st), int64(st.Seq%2)*stateSlot); err != nil {
+	b := AppendState(nil, st)
+	n, err := unix.Pwrite(fd, b, int64(st.Seq%2)*stateSlot)
+	if err == nil && n != len(b) {
+		err = fmt.Errorf("wrote %d of %d bytes", n, len(b))
+	}
+	if err != nil {
 		_ = unix.Close(fd)
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
