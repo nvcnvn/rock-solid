@@ -102,3 +102,34 @@ func TestClientNodeIsStable(t *testing.T) {
 		t.Fatalf("node ID %d is outside the client range", a)
 	}
 }
+
+// A stage at a path still holding a dead daemon's mount, which Mounted reports as a mount, waits
+// for its own daemon to mount: here that daemon exits, so the stage fails rather than answer the
+// dead mount.
+func TestMounterStageOverADeadMountWaitsForItsDaemon(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]bool{"/stage/a": true}}
+	m := f.mounter("false")
+	m.Command = func(_, _ uint32, _ string) *exec.Cmd { return exec.Command("false") }
+	if err := serve(t, m).Mount(context.Background(), 7, "/stage/a"); err == nil {
+		t.Fatal("a stage over a dead mount whose daemon exited answered success")
+	}
+}
+
+// A stage that fails because its daemon never mounted leaves no daemon running: kubelet takes the
+// failure as final and sends no unstage for it.
+func TestMounterFailedStageLeavesNoDaemon(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]bool{}}
+	m := f.mounter("sleep")
+	m.Wait = 200 * time.Millisecond
+	m.Command = func(_, _ uint32, _ string) *exec.Cmd { return exec.Command("sleep", "60") }
+	if err := serve(t, m).Mount(context.Background(), 7, "/stage/a"); err == nil {
+		t.Fatal("a stage whose daemon never mounted answered success")
+	}
+	m.mu.Lock()
+	c := m.children["/stage/a"]
+	m.mu.Unlock()
+	if c != nil {
+		_ = c.cmd.Process.Kill()
+		t.Fatal("the failed stage's daemon still runs, and nothing will stop it")
+	}
+}
