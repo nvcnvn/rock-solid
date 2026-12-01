@@ -12,17 +12,11 @@ import (
 // SweepInFlight is how many punches a Sweeper keeps without a final answer.
 const SweepInFlight = 16
 
-// Sweeper sweeps one disk's chunk index for a deleted volume's chunks: pass after pass over the
-// PGs of the volume's pool the table names the disk an up member of, it punches each chunk whose
-// live map holds a block on the disk, through its owner's Client to the PG's primary, which orders
-// the punch above every version of the chunk. A copy deleted on the disk alone would come back
-// with the next recovery from a member not yet swept. A member marked down takes the punches'
-// versions when recovery brings it back, or leaves the PG with its older copy, which the disk
-// keeps as it keeps every left PG's chunks. The disk is swept once a pass finds no such
-// chunk, every punch of the passes before it answered: a punch lost with its primary or its
-// Client, or one the disk has not applied yet, leaves its chunk for the next pass. Its owner
-// starts it once the volume's record says deleting, when no writer of the volume is left, and
-// starts a new one after a crash; a crash loses only the passes it cut short.
+// Sweeper sweeps one disk's chunk index for a deleted volume's chunks in every PG the disk is a
+// member of, whatever its mark, since a member marked down may hold a chunk's newest copy. It
+// punches each through the PG's primary, so the punch is ordered above every version and recovery
+// cannot bring the chunk back. The disk is swept once a pass finds no chunk, every punch before it
+// answered.
 type Sweeper struct {
 	f     File
 	pg    uint32
@@ -37,6 +31,8 @@ type Sweeper struct {
 type sweepPlants struct {
 	// sweptOnSend reports the disk swept at the end of a pass that sent its punches.
 	sweptOnSend bool
+	// upMembersOnly scans only the PGs whose entry marks the disk up.
+	upMembersOnly bool
 }
 
 // NewSweeper makes a Sweeper of volume v of the pool.
@@ -56,7 +52,7 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 				return false, nil
 			}
 			if n := uint32(len(p.PGs)); s.pg < n {
-				if slices.ContainsFunc(p.PGs[s.pg].Members, func(m Member) bool { return m.Disk == r.cfg.Disk && m.Mark == MarkUp }) {
+				if slices.ContainsFunc(p.PGs[s.pg].Members, func(m Member) bool { return m.Disk == r.cfg.Disk && (m.Mark == MarkUp || !s.plant.upMembersOnly) }) {
 					s.todo = r.st.Index().VolumeChunks(s.todo, s.f.Pool, s.f.Volume, s.pg, n)
 					s.found = s.found || len(s.todo) > 0
 				}

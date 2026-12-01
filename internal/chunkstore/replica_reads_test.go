@@ -680,7 +680,8 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	c.addClient(&pgReader{r: r, rng: r.rng.Fork()})
 	r.next = now + 1_000_000
 	end := now + 30_000_000
-	for c.s.Time() < end+10_000_000 || r.sweep != nil && !r.sweep.done() && c.s.Time() < end+40_000_000 {
+	// A disk marked down as stalled reports its sweep only once it rejoins, a SlowDiskWindow after it turns normal, and the punches reach it.
+	for c.s.Time() < end+10_000_000 || r.sweep != nil && !r.sweep.done() && c.s.Time() < end+40_000_000+SlowDiskWindow {
 		d.tend()
 		if t := c.table; t.Epoch != r.tables[len(r.tables)-1].Epoch {
 			r.tables = append(r.tables, t)

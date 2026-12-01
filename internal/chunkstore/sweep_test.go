@@ -17,8 +17,8 @@ const invVolumeSwept = "once every disk swept a deleted volume, none of its chun
 
 // volSweep deletes the client run's volume once its writers stopped: it fences the second session
 // at its stop, and once every disk marked up holds that fence starts a sweeper of the volume per
-// disk, each under a purger session of its own, and restarts one of them a random time later, its
-// client and the punches it has not sent lost.
+// disk, each under a purger session of its own, and restarts one not yet swept a random time
+// later, its client and the punches it has not sent lost.
 type volSweep struct {
 	plant   sweepPlants
 	stop    core.Tick
@@ -99,9 +99,15 @@ func (v *volSweep) tend(r *readRun, n *clientNode) {
 		}
 	case v.started && !v.crashed && now >= v.crashAt:
 		v.crashed = true
-		k := int(r.rng.Below(uint64(len(v.ws))))
-		if old := v.ws[k]; !old.swept {
-			old.stop = now
+		var open []int
+		for k, w := range v.ws {
+			if !w.swept {
+				open = append(open, k)
+			}
+		}
+		if len(open) > 0 {
+			k := open[r.rng.Below(uint64(len(open)))]
+			v.ws[k].stop = now
 			v.ws[k] = v.sweeper(n, k, 2)
 		}
 	}
@@ -165,12 +171,24 @@ func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	}
 }
 
-// A disk the table marks down in a PG still holds that PG's chunks: at min_live 1, W lands on disk
-// 1 alone, then disk 1 is cut off and the others come back to a PG that waits for it. Every disk
-// sweeps volume 1, disk 1 under the table that marks it down; once all three reported swept, disk
-// 1's return must not bring W back.
+// Model voldel's neg-up-disks-only on the Sweeper: a disk the table marks down in a PG still holds
+// that PG's chunks. At min_live 1, W lands on disk 1 alone, then disk 1 is cut off and the others
+// come back to a PG that waits for it. Every disk sweeps volume 1, disk 1 under the table that
+// marks it down; once all three reported swept, disk 1's return must not bring W back, as it does
+// when the sweep skips the PGs that mark the disk down.
 func TestADiskMarkedDownIsNotSweptPastItsChunks(t *testing.T) {
 	t.Parallel()
+	if markedDownSweepKeeps(t, sweepPlants{}) {
+		t.Fatal("every disk reported its sweep of volume 1, disk 1 marked down, and W reads back from it once it returns")
+	}
+	if !markedDownSweepKeeps(t, sweepPlants{upMembersOnly: true}) {
+		t.Fatal("the planted sweep of up members only left no W on disk 1's return")
+	}
+}
+
+// markedDownSweepKeeps runs TestADiskMarkedDownIsNotSweptPastItsChunks' story and reports whether
+// every disk reported swept and W reads back once disk 1 returns.
+func markedDownSweepKeeps(t *testing.T, plant sweepPlants) bool {
 	r := newSoleRun(t, 3, 1, 3)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -198,26 +216,25 @@ func TestADiskMarkedDownIsNotSweptPastItsChunks(t *testing.T) {
 	if got := c.reps[c.node(d1)].Store().Index().VolumeChunks(nil, testPool, 1, 0, 1); !slices.Contains(got, ch) {
 		t.Fatalf("disk %d holds %v of volume 1, not W's chunk %v", d1, got, ch)
 	}
-	all := true
 	for k := range c.reps {
 		cl := NewClient(ClientConfig{Session: PurgerSession(uint64(100 + k)), Incarnation: 1})
+		sw := NewSweeper(testPool, 1)
+		sw.plant = plant
 		var swept bool
 		var err error
 		c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
 			var out ClientOutput
-			swept, err = NewSweeper(testPool, 1).Next(ctx, rep, cl, &out)
+			swept, err = sw.Next(ctx, rep, cl, &out)
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		all = all && swept
-	}
-	if !all {
-		return
+		if !swept {
+			return false
+		}
 	}
 	r.back(d1)
 	r.tick(5_000_000)
-	if rp, got := r.read(ch); rp.Status == StatusOK && bytes.Equal(got, w) {
-		t.Fatalf("every disk reported its sweep of volume 1, disk %d marked down, and W reads back from it once it returns", d1)
-	}
+	rp, got := r.read(ch)
+	return rp.Status == StatusOK && bytes.Equal(got, w)
 }
