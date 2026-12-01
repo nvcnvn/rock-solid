@@ -12,11 +12,14 @@ import (
 // The holder protocol ("Daemon restart and upgrade"): one request and one answer per message on a
 // SOCK_SEQPACKET Unix socket, each starting with holderVersion. A hold is the op, the key and the
 // descriptors as SCM_RIGHTS, which replace any the key held; a take is the op and the key, answered
-// with the descriptors the key holds, none if it holds none. The holder never parses what it holds.
+// with the descriptors the key holds, none if it holds none; a release is the op and the key, whose
+// descriptors the holder closes. A message the kernel cut short, of more descriptors than maxHeld
+// or a longer key than the holder reads, is refused. The holder never parses what it holds.
 const (
 	holderVersion byte = 1
 	opHold        byte = 'H'
 	opTake        byte = 'T'
+	opRelease     byte = 'R'
 	answerOK      byte = 0
 	answerRefused byte = 1
 )
@@ -60,12 +63,12 @@ func (h *Holder) serve(c *net.UnixConn) {
 	}
 	b, oob := make([]byte, 4096), make([]byte, unix.CmsgSpace(4*maxHeld))
 	for {
-		n, oobn, _, _, err := c.ReadMsgUnix(b, oob)
+		n, oobn, flags, _, err := c.ReadMsgUnix(b, oob)
 		if err != nil || n == 0 {
 			return
 		}
 		fds, err := rights(oob[:oobn])
-		if err != nil || n < 2 || b[0] != holderVersion {
+		if err != nil || flags&(unix.MSG_CTRUNC|unix.MSG_TRUNC) != 0 || n < 2 || b[0] != holderVersion {
 			closeAll(fds)
 			_, _ = c.Write([]byte{holderVersion, answerRefused})
 			continue
@@ -86,6 +89,13 @@ func (h *Holder) serve(c *net.UnixConn) {
 			if err != nil {
 				return
 			}
+		case opRelease:
+			closeAll(fds)
+			h.mu.Lock()
+			closeAll(h.held[key])
+			delete(h.held, key)
+			h.mu.Unlock()
+			_, _ = c.Write([]byte{holderVersion, answerOK})
 		default:
 			closeAll(fds)
 			_, _ = c.Write([]byte{holderVersion, answerRefused})
@@ -106,6 +116,12 @@ func Hold(sock, key string, fds []int) error {
 // Take is a copy of each descriptor the holder at sock holds under key, none if it holds none.
 func Take(sock, key string) ([]int, error) { return ask(sock, opTake, key, nil) }
 
+// Release has the holder at sock close what it holds under key, as once the mount is gone.
+func Release(sock, key string) error {
+	_, err := ask(sock, opRelease, key, nil)
+	return err
+}
+
 func ask(sock string, op byte, key string, fds []int) ([]int, error) {
 	c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: sock, Net: "unixpacket"})
 	if err != nil {
@@ -119,12 +135,12 @@ func ask(sock string, op byte, key string, fds []int) ([]int, error) {
 		return nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
 	b, oob := make([]byte, 16), make([]byte, unix.CmsgSpace(4*maxHeld))
-	n, oobn, _, _, err := c.ReadMsgUnix(b, oob)
+	n, oobn, flags, _, err := c.ReadMsgUnix(b, oob)
 	if err != nil {
 		return nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
 	got, err := rights(oob[:oobn])
-	if err != nil || n != 2 || b[0] != holderVersion || b[1] != answerOK {
+	if err != nil || flags&(unix.MSG_CTRUNC|unix.MSG_TRUNC) != 0 || n != 2 || b[0] != holderVersion || b[1] != answerOK {
 		closeAll(got)
 		return nil, ErrHolder
 	}
@@ -158,20 +174,26 @@ func rightsOf(fds []int) []byte {
 	return unix.UnixRights(fds...)
 }
 
-// rights is the descriptors oob's SCM_RIGHTS messages carry.
+// rights is the descriptors oob's SCM_RIGHTS messages carry. If any message fails, it closes
+// those of every other, since the kernel installed them all.
 func rights(oob []byte) ([]int, error) {
-	msgs, err := unix.ParseSocketControlMessage(oob)
-	if err != nil {
-		return nil, err
-	}
 	var fds []int
-	for i := range msgs {
-		got, err := unix.ParseUnixRights(&msgs[i])
+	var failed error
+	for len(oob) > 0 {
+		h, data, rest, err := unix.ParseOneSocketControlMessage(oob)
 		if err != nil {
-			closeAll(fds)
-			return nil, err
+			failed = err
+			break
 		}
-		fds = append(fds, got...)
+		got, err := unix.ParseUnixRights(&unix.SocketControlMessage{Header: h, Data: data})
+		if err != nil {
+			failed = err
+		}
+		fds, oob = append(fds, got...), rest
+	}
+	if failed != nil {
+		closeAll(fds)
+		return nil, failed
 	}
 	return fds, nil
 }

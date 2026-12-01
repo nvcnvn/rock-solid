@@ -6,6 +6,8 @@ import (
 	"log"
 	"math/rand/v2"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -24,10 +26,13 @@ type mount struct {
 	drv     *mountDriver
 	path    string
 	mounted bool
-	// holder is the descriptor holder's socket, "" for none, and held set once the mount's
-	// descriptor and state went to it, after the kernel's INIT.
-	holder string
-	held   bool
+	// holder is the descriptor holder's socket, "" for none; held is set once the mount's
+	// descriptor and state went to it, after the kernel's INIT, or are on their way, holdFailed
+	// by a hold that failed, and holdAt is when hold tries again.
+	holder     string
+	held       bool
+	holdFailed atomic.Bool
+	holdAt     core.Tick
 	// stop stops the node, and err is why: a mount that could not start.
 	stop func()
 	err  error
@@ -53,14 +58,17 @@ func (m *mount) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 	if ev.Kind != core.EvTimer || ev.Timer != fuse.ReadyTimer {
 		acts = m.d.OnEvent(ctx, ev, acts)
 		m.logRefused()
+		m.hold(ctx)
 		return acts
 	}
 	acts, err := m.d.Serve(ctx, acts)
 	m.logRefused()
-	m.hold()
+	m.hold(ctx)
 	if err != nil {
 		if !errors.Is(err, fuse.ErrGone) {
 			log.Printf("mount %s: %v", m.path, err)
+		} else if m.holder != "" {
+			go m.release()
 		}
 		log.Printf("mount %s is gone", m.path)
 		m.drv.l.Close(m.drv.c)
@@ -69,27 +77,44 @@ func (m *mount) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 	return acts
 }
 
+// holdRetry is how long after a failed hold the mount tries again.
+var holdRetry = core.TickFromDuration(time.Second)
+
 // hold hands the device and the daemon's state memfd to the holder, once the kernel's INIT is
-// answered, off the loop. A failure is logged: the mount serves on, but does not outlive the
-// process.
-func (m *mount) hold() {
+// answered, off the loop. A failure is logged and tried again on the first event holdRetry later,
+// so a holder that starts after the node gets the mount; until then the mount does not outlive
+// the process.
+func (m *mount) hold(ctx *core.Context) {
+	if m.holdFailed.Swap(false) {
+		m.held, m.holdAt = false, ctx.Now+holdRetry
+	}
 	_, ok := m.d.Params()
-	if m.holder == "" || m.held || !ok {
+	if m.holder == "" || m.held || !ok || ctx.Now < m.holdAt {
 		return
 	}
 	m.held = true
 	state, err := m.d.State()
 	if err != nil {
 		log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
+		m.holdFailed.Store(true)
 		return
 	}
 	go func(dev int) {
 		if err := fuse.Hold(m.holder, m.path, []int{dev, state}); err != nil {
 			log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
+			m.holdFailed.Store(true)
 			return
 		}
 		log.Printf("mount %s: held by %s", m.path, m.holder)
 	}(m.d.Fd())
+}
+
+// release has the holder drop the mount's descriptors once the kernel ended its connection, so
+// a successor does not adopt a mount nobody can serve.
+func (m *mount) release() {
+	if err := fuse.Release(m.holder, m.path); err != nil {
+		log.Printf("mount %s: the holder keeps its ended connection: %v", m.path, err)
+	}
 }
 
 func (m *mount) logRefused() {

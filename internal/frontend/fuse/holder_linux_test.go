@@ -7,9 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -258,5 +260,69 @@ func TestTheHolderAndItsPeersRefuseOtherUIDs(t *testing.T) {
 	}
 	if _, err := Take(other, "/mnt/a"); !errors.Is(err, ErrHolder) {
 		t.Fatalf("a take from a holder of uid 65534: %v", err)
+	}
+}
+
+// The holder refuses a hold the kernel cut short, of more descriptors than it reads or a key
+// longer than its buffer, keeping what the key held, and a release drops what a key holds.
+func TestTheHolderRefusesACutHoldAndDropsAReleasedKey(t *testing.T) {
+	if unix.Geteuid() != 0 {
+		t.Skip("the holder answers root peers only")
+	}
+	sock := filepath.Join(t.TempDir(), "holder.sock")
+	l, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() { _ = NewHolder().Serve(l) }()
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeAll(p[:]) })
+	if err := Hold(sock, "/mnt/a", p[:]); err != nil {
+		t.Fatal(err)
+	}
+	many := make([]int, maxHeld+6)
+	for i := range many {
+		many[i] = p[0]
+	}
+	if _, err := ask(sock, opHold, "/mnt/a", many); !errors.Is(err, ErrHolder) {
+		t.Fatalf("a hold of %d descriptors: %v", len(many), err)
+	}
+	if _, err := ask(sock, opHold, strings.Repeat("k", 5000), p[:]); !errors.Is(err, ErrHolder) {
+		t.Fatalf("a hold under a 5000-byte key: %v", err)
+	}
+	got, err := Take(sock, "/mnt/a")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("after the cut holds the key gave %v, %v", got, err)
+	}
+	closeAll(got)
+	if err := Release(sock, "/mnt/a"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Take(sock, "/mnt/a"); err != nil || len(got) != 0 {
+		t.Fatalf("a released key gave %v, %v", got, err)
+	}
+}
+
+// A control message rights cannot parse fails it, and every descriptor the kernel installed for
+// the others, before or after it, is closed.
+func TestRightsClosesEveryDescriptorWhenAMessageFails(t *testing.T) {
+	fd, err := unix.Dup(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := make([]byte, unix.CmsgSpace(4))
+	h := (*unix.Cmsghdr)(unsafe.Pointer(&bad[0]))
+	h.Level, h.Type = unix.SOL_SOCKET, unix.SCM_CREDENTIALS
+	h.SetLen(unix.CmsgLen(4))
+	if _, err := rights(append(bad, unix.UnixRights(fd)...)); err == nil {
+		t.Fatal("parsed a message that carries no rights")
+	}
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != unix.EBADF {
+		_ = unix.Close(fd)
+		t.Fatalf("the descriptor after the failed message is open: %v", err)
 	}
 }
