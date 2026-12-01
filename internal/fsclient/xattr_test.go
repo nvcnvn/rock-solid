@@ -336,3 +336,20 @@ func TestAGetxattrTheCacheMissesRefillsIt(t *testing.T) {
 	h.held = false
 	h.errno(missing, ENODATA)
 }
+
+// The kernel removes security.capability before a write when GETXATTR says it is there, and fails
+// the write with any REMOVEXATTR error but EOPNOTSUPP: a head the cache holds after another node
+// removed it, as that node's own write does, fails this node's next write with ENODATA.
+func TestAGetxattrOfACapabilityAnotherNodeRemovedAnswersENODATA(t *testing.T) {
+	h := newMount(t, Config{})
+	other := *h
+	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ok(h.setxattr(ino, "security.capability", []byte("cap"), 0))
+	h.ctx.Now += cacheTime
+	if n := h.size(h.getxattr(ino, "security.capability", 0)); n != 3 {
+		t.Fatalf("a capability of %d bytes", n)
+	}
+	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino, Name: []byte("security.capability")}))
+	h.errno(h.getxattr(ino, "security.capability", 0), ENODATA)
+}
