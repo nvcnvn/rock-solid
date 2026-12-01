@@ -177,23 +177,30 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 
 // unfaulted is the history with each read that succeeded asking for what it got if a fault on its
 // node overlapped it or its daemon took a new session since its handle's open, as either may cut
-// it short, every word it returned still checked; and with each close of a handle its daemon's
-// new session fenced, or an adoption listed Lost, failed, as the writes the fence failed or the
-// crash lost did not land, though a close with nothing to flush reaches no daemon to fail.
+// it short, every word it returned still checked; with each close of a handle its daemon's new
+// session fenced failed, as the writes the fence failed did not land; and with each write through
+// a handle an adoption listed Lost ending at 0, as the crash lost those past the committed size,
+// while the fsync or close that failed as lost succeeds: it committed the attributes of the
+// writes inside the size, which another node's open must see.
 func (r *fsRun) unfaulted() []sim.Op {
 	ops := slices.Clone(r.hist.Ops())
 	opened := make([]core.Tick, r.clients)
 	for i := range ops {
 		op := &ops[i]
 		k := r.nodeOf[op.Client]
+		lost := r.adopt.lostOpens[lostOpen{op.Client, opened[op.Client]}]
 		switch kind := op.Input[0] & 0xff; {
 		case kind == sim.FileOpen:
 			opened[op.Client] = op.Invoke
 		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 &&
 			(r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], opened[op.Client], op.Complete)):
 			op.Input[2] = op.Output[1]
-		case kind == sim.FileClose && (within(r.takes[k], opened[op.Client], op.Complete) || r.adopt.lostOpens[lostOpen{op.Client, opened[op.Client]}]):
+		case kind == sim.FileClose && within(r.takes[k], opened[op.Client], op.Complete):
 			op.Output[0] = uint64(EIO)
+		case kind == sim.FileWrite && lost:
+			op.Input[1], op.Output[1] = 0, 0
+		case r.adopt.failedAt[i]:
+			op.Output[0] = 0
 		}
 	}
 	return ops

@@ -299,7 +299,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invLapsedServe, func() error { return r.servedErr })
 	r.inv.Register(invResumeTrust, func() error { return r.trustErr })
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
-	r.inv.Register(invAdopted, func() error { return r.adopt.err })
+	r.inv.Register(invAdopted, r.adoptedErr)
 	r.inv.Register(invCloseToOpen, func() error {
 		if r.truncating {
 			return nil

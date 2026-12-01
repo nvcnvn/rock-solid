@@ -12,7 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-const invAdopted = "an adopting daemon's state lists every file handle the kernel holds, and each one that lost acknowledged writes fails its next fsync or close with EIO"
+const invAdopted = "an adopting daemon's state lists every file handle the kernel holds, each one that lost acknowledged writes fails its next fsync or close with EIO after committing its file's attributes, and once the run is quiet a daemon holds no handle no process or request does"
 
 // adoptRun is the run's crash with adoption, set by adopting: a daemon whose kernel answered INIT
 // leaves its node's holder the mount, kept, which its successor adopts, as cmd/rock-solid's adopt
@@ -21,15 +21,16 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // run's session table raises, holding every request until each device holds that table, or, when
 // the state's session is no longer live, takes a new one, its handles failing as fenced. Half the
 // crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
-// by client and open, an adoption listed Lost, whose closes fail, and unclaimed those listed Lost that
-// no process held, by node until its daemon's next start, handed out again to an OPEN the crash
-// left in flight. adoptions, cuts and failed count
-// the adoptions, the crashes that cut a state's flush and the calls failed as lost.
+// by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
+// that failed as lost, and unclaimed those listed Lost that no process held, by node until its
+// daemon's next start, handed out again to an OPEN the crash left in flight. adoptions, cuts and
+// failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 type adoptRun struct {
 	adopting bool
 	adopt    struct {
 		kept                    [clientNodes]*daemon
 		lostOpens               map[lostOpen]bool
+		failedAt                map[int]bool
 		unclaimed               [clientNodes]map[uint64]bool
 		err                     error
 		adoptions, cuts, failed int
@@ -159,6 +160,9 @@ func (r *fsRun) resume(d, old *daemon) {
 		case i < 0 || !old.st[i].Lost || d.raised == 0:
 		default:
 			r.lose(pr, pr.op, !pr.p.Busy())
+			if a, _, _, ok := r.look(r.current(), pr.ino); ok && r.current() != nil {
+				pr.lostMtime = a.Mtime
+			}
 		}
 	}
 }
@@ -169,7 +173,7 @@ func (r *fsRun) lose(pr *runProc, op int, returned bool) {
 		r.adopt.lostOpens = map[lostOpen]bool{}
 	}
 	r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] = true
-	pr.lost, pr.lostFrom, pr.lostBy = true, op, 0
+	pr.lost, pr.lostFrom, pr.lostBy, pr.lostMtime = true, op, 0, 0
 	if returned {
 		pr.lostFrom++
 	}
@@ -185,7 +189,8 @@ func (r *fsRun) opened(pr *runProc) {
 }
 
 // lostCall checks the call pr made last, if the first fsync or close since the adoption that
-// listed its handle Lost, failed with EIO, and reports whether it did.
+// listed its handle Lost, failed with EIO, after a commit of its file's attributes, unless a fault
+// excuses it, and reports whether it did.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
 		return pr.lostBy == pr.op+1
@@ -201,7 +206,15 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	}
 	if pr.p.Errno == int32(EIO) {
 		pr.lostBy = pr.op + 1
+		if r.adopt.failedAt == nil {
+			r.adopt.failedAt = map[int]bool{}
+		}
+		r.adopt.failedAt[pr.op] = true
 		r.adopt.failed++
+		if a, _, _, ok := r.look(r.current(), pr.ino); ok && r.current() != nil && pr.lostMtime != 0 && a.Mtime <= pr.lostMtime &&
+			!r.excused(pr, op, int32(EIO)) && r.adopt.err == nil {
+			r.adopt.err = fmt.Errorf("client %d's %+v failed as lost without committing its file's attributes, mtime %d", pr.client, op, a.Mtime)
+		}
 		return true
 	}
 	if r.adopt.err == nil {
@@ -209,6 +222,29 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	}
 	pr.lost = false
 	return false
+}
+
+// adoptedErr is the first break of invAdopted, checking at the end of the quiet time that every
+// file handle each daemon's machine holds is one a process of its mount or a request in flight
+// holds: one the kernel never took, as a resent OPEN's that its first send listed, would stay
+// listed for the mount's life. A handle listed with no open is a RELEASE in hand at a crash, which
+// the kernel resends, but not a setup's.
+func (r *fsRun) adoptedErr() error {
+	if r.adopt.err != nil || !r.ended || !r.adopting {
+		return r.adopt.err
+	}
+	for _, d := range r.ds {
+		if d == nil || !d.n.Up() || d.g.m == nil {
+			continue
+		}
+		for _, fh := range d.g.m.files {
+			if h := d.g.m.handles[fh]; h.open != 0 && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) &&
+				!slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.req.Fh == fh }) {
+				return fmt.Errorf("at the end daemon %d holds handle %d of node %d, which no process or request holds", d.k, fh, h.ino)
+			}
+		}
+	}
+	return nil
 }
 
 // settle tells each adopting daemon its predecessor's incarnation is fenced once every device holds
