@@ -111,3 +111,20 @@ func TestASetgidDirectoryGivesItsGroupAndADirectoryItsSetgid(t *testing.T) {
 		t.Fatalf("a file made in a plain directory: %+v", a)
 	}
 }
+
+// A successor that adopted the mount knows no directory's attributes until the kernel asks for
+// them again, which it does only once the attributes it caches expire: what it makes in a setgid
+// directory in that window still takes the directory's group.
+func TestASetgidDirectoryGivesItsGroupAtASuccessor(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: d, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode | fuseproto.AttrGID, Mode: 0o2775, GID: 2000}}))
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(nil)
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: d, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), UID: 1000, GID: 1000})
+	if e, _ := fuseproto.DecodeEntry(h.ok(u)[:128]); e.Attr.GID != 2000 {
+		t.Fatalf("a file a successor made in a setgid directory has group %d, want 2000", e.Attr.GID)
+	}
+}
