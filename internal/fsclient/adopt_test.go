@@ -317,3 +317,28 @@ func TestASuccessorTakesForgetsOfNodesItDoesNotKnow(t *testing.T) {
 	}
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
 }
+
+// A successor commits the attributes of a file whose handle is Lost at that handle's close, the
+// FLUSH that takes the lost writes' EIO: the predecessor's writes inside the committed size are on
+// the chunks, and without a new mtime another node's kernel keeps its pages of the file across a
+// later open.
+func TestASuccessorCommitsALostFilesAttributesAtTheCloseThatFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	before := h.attr(ino)
+	h.now += 1e9
+	h.ok(h.write(ino, fh, 0, []byte("HELLO")))
+	h.ok(h.write(ino, fh, 5, []byte("!")))
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.now += 1e9
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
+	if a := h.attr(ino); a.Mtime == before.Mtime {
+		t.Fatalf("after the close that took the lost writes' EIO the attributes are %+v, as before the overwrite", a)
+	}
+}
