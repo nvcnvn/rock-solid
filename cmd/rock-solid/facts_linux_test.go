@@ -233,6 +233,48 @@ func TestFactsWithAStuckLoop(t *testing.T) {
 	}
 }
 
+// A request that waited on a build a stuck loop held past a second builds again rather than take
+// that build's parts, which the other loops copied when it started: no answer is older than a second.
+func TestFactsWaitedPastASecondAreBuiltAgain(t *testing.T) {
+	dir := testDir(t)
+	a, b := filepath.Join(dir, "waited-dev-a"), filepath.Join(dir, "waited-dev-b")
+	device(t, a, false)
+	device(t, b, false)
+	base := freeBase(t, 2)
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a, b}, Class: "ssd", Pool: 1})
+	stuck, started := make(chan struct{}), make(chan struct{}, 1)
+	release := sync.OnceFunc(func() { close(stuck) })
+	t.Cleanup(release)
+	fill := p.facts.fill
+	p.facts.fill = func(i int, ctx *core.Context, f *ops.Facts) {
+		switch i {
+		case 0:
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+		case 2:
+			<-stuck
+		}
+		fill(i, ctx, f)
+	}
+	p.facts.wait = ops.AnswerAge + 500*time.Millisecond
+	calls := countFills(&p.facts)
+	first := make(chan error, 1)
+	go func() {
+		_, err := get(&p.facts, "/facts")
+		first <- err
+	}()
+	<-started
+	f := getFacts(t, &p.facts)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if n := calls()[0]; n != 2 || !slices.Equal(f.Unanswered, []uint32{2}) {
+		t.Fatalf("loop 0 copied its part %d times for a request that waited %v on a build: %+v", n, p.facts.wait, f)
+	}
+}
+
 // A storage node and a client-only node whose voter does not answer still answer from their own
 // state: the device waiting for its first membership. A node that joined, then lost its voter,
 // still reports its table, its members and its replica.
