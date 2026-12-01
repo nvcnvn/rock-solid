@@ -224,8 +224,9 @@ func (m *Mount) resend() {
 		u := r.unique | fuseproto.UniqueResend
 		f := slices.Clone(r.frame)
 		binary.LittleEndian.PutUint64(f[8:], u)
-		m.replies[u] = m.replies[r.unique]
+		then := m.replies[r.unique]
 		delete(m.replies, r.unique)
+		m.replies[u] = then
 		q = append(q, f)
 	}
 	m.queue = append(q, m.queue...)

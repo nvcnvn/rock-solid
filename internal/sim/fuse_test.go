@@ -894,8 +894,9 @@ func TestPlantedDaemonsBreakCloseToOpen(t *testing.T) {
 }
 
 // FUSE_NOTIFY_RESEND requeues each request the daemon read and never answered ahead of those it
-// has not read, its unique marked with UniqueResend, and only a reply carrying that unique ends
-// the call, as a successor adopting the mount answers its predecessor's requests.
+// has not read, its unique marked with UniqueResend, again at a second resend, and only a reply
+// carrying that unique ends the call, as a successor adopting the mount answers its predecessor's
+// requests.
 func TestAResendRequeuesTheRequestsADaemonReadAndNeverAnswered(t *testing.T) {
 	c := newMounts(t, 1, 1, tier1)
 	c.file("f", []byte("hello"))
@@ -912,6 +913,10 @@ func TestAResendRequeuesTheRequestsADaemonReadAndNeverAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, _ := d.m.Read()
+	if err := d.m.Write(fuseproto.AppendResend(nil)); err != nil {
+		t.Fatal(err)
+	}
+	first, _ = d.m.Read()
 	u := binary.LittleEndian.Uint64(lost[8:])
 	if got := binary.LittleEndian.Uint64(first[8:]); got != u|fuseproto.UniqueResend || !bytes.Equal(first[16:], lost[16:]) {
 		t.Fatalf("first after the resend: unique %x, want %x", got, u|fuseproto.UniqueResend)
