@@ -53,8 +53,13 @@ func (f *fakeMounts) mounter(cmd string) *Mounter {
 			f.unmounts++
 			return nil
 		},
-		Release: func(path string) error { f.mu.Lock(); defer f.mu.Unlock(); f.released = append(f.released, path); return nil },
-		Again:   10 * time.Millisecond,
+		Release: func(path string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.released = append(f.released, path)
+			return nil
+		},
+		Again: 10 * time.Millisecond,
 	}
 }
 
