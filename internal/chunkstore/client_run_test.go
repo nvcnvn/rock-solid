@@ -24,7 +24,7 @@ const clientIDSpan = core.RequestID(1) << 40
 // without a final answer. Each takes the newest table up to 200 ms after it appears.
 type clientNode struct {
 	r   *readRun
-	ws  [2]*clientWriter
+	ws  []*clientWriter
 	out ClientOutput
 	err error
 }
@@ -55,6 +55,10 @@ type clientWriter struct {
 	given    uint64
 	tableAt  core.Tick
 	seen     uint64
+	// sw, when set, makes the writer node disk's sweeper of the run's volume, and swept says it reported.
+	sw    *Sweeper
+	disk  int
+	swept bool
 }
 
 func newClientNode(r *readRun, first, second *incWriter) *clientNode {
@@ -68,7 +72,7 @@ func newClientNode(r *readRun, first, second *incWriter) *clientNode {
 			w.hist = x.clients
 			x.clients++
 		}
-		n.ws[i] = w
+		n.ws = append(n.ws, w)
 		c.s.Node(c.client.Node).AddActor(c.client, w)
 	}
 	c.cl.route = n.route
@@ -112,6 +116,11 @@ func (w *clientWriter) call(ctx *core.Context, acts []core.Action, rp *Response,
 					w.n.r.writes[u.ID] = incWrite{inc: uint64(w.i + 1), chunk: u.Chunk}
 					w.parts[u.ID] = clientPart{off: uint64(u.Chunk.Index)*core.ChunkSize + uint64(u.Off), n: u.Len}
 				}
+			case KindPunch:
+				if DecodeUpdate(a.Msg.Inline(), 0, &u) == nil {
+					w.parts[u.ID] = clientPart{off: uint64(u.Chunk.Index)*core.ChunkSize + uint64(u.Off), n: u.Len}
+					w.n.r.sweep.punched[u.ID] = u.Chunk
+				}
 			case KindRead:
 				if DecodeRead(a.Msg.Inline(), 0, &rd) == nil {
 					w.parts[rd.ID] = clientPart{off: uint64(rd.Chunk.Index)*core.ChunkSize + uint64(rd.Off), n: rd.Len}
@@ -128,6 +137,9 @@ func (w *clientWriter) call(ctx *core.Context, acts []core.Action, rp *Response,
 			continue
 		}
 		if w.left[d.Token] -= d.Len; w.left[d.Token] == 0 {
+			if w.sw != nil {
+				w.sw.Answered()
+			}
 			delete(w.left, d.Token)
 			delete(w.ops, d.Token)
 		}
@@ -224,10 +236,16 @@ func (n *clientNode) tend() {
 
 func (w *clientWriter) Ready() bool {
 	now := w.n.r.d.s.Time()
+	if w.sw != nil {
+		return w.alive(now) && now >= w.idle && !w.swept
+	}
 	return w.alive(now) && now >= w.idle && w.reissued && w.cl.Pending() < 6
 }
 
 func (w *clientWriter) Next(ctx *core.Context, acts []core.Action) []core.Action {
+	if w.sw != nil {
+		return w.sweep(ctx, acts)
+	}
 	var op faultOp
 	read := false
 	if len(w.reissue) > 0 {

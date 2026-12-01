@@ -61,6 +61,8 @@ type readRun struct {
 	verSession map[chunkVersion]uint64
 	// clientPlant is planted in the chunk clients of a run whose writers are clients.
 	clientPlant clientPlants
+	// sweep, when set, deletes the volume of a run whose writers are clients once they stopped.
+	sweep *volSweep
 }
 
 // readVersion is a read's PG and chunk and, once answered OK, the version it returned.
@@ -180,6 +182,9 @@ func (r *readRun) pass(d int, acts []core.Action) {
 		}
 		if w, ok := r.writes[rp.ID]; ok && rp.Kind == KindReply {
 			r.acked[chunkVersion{w.chunk, rp.Version}] = true
+		}
+		if ch, ok := r.sweep.punch(rp.ID); ok && rp.Kind == KindReply {
+			r.acked[chunkVersion{ch, rp.Version}] = true
 		}
 		rd, ok := r.reads[rp.ID]
 		if !ok || rp.Kind != KindReadReply || rp.Version == 0 {
@@ -659,6 +664,15 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	var cn *clientNode
 	if clients {
 		cn = newClientNode(r, first, second)
+		if r.sweep != nil {
+			r.sweep.stop = max(cn.ws[0].stop, cn.ws[1].stop)
+			c.inv.Register(invVolumeSwept, func() error {
+				if !r.ended {
+					return nil
+				}
+				return r.sweep.check(c)
+			})
+		}
 	} else {
 		c.addClient(first)
 		c.addClient(second)
@@ -666,7 +680,7 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	c.addClient(&pgReader{r: r, rng: r.rng.Fork()})
 	r.next = now + 1_000_000
 	end := now + 30_000_000
-	for c.s.Time() < end+10_000_000 {
+	for c.s.Time() < end+10_000_000 || r.sweep != nil && !r.sweep.done() && c.s.Time() < end+40_000_000 {
 		d.tend()
 		if t := c.table; t.Epoch != r.tables[len(r.tables)-1].Epoch {
 			r.tables = append(r.tables, t)
@@ -680,6 +694,9 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 		}
 		if clients {
 			cn.tend()
+			if r.sweep != nil {
+				r.sweep.tend(r, cn)
+			}
 		} else if second.reissue == nil && c.s.Time() >= second.start {
 			second.reissue = []faultOp{}
 			for _, id := range slices.Sorted(maps.Keys(first.at)) {
