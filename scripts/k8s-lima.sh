@@ -10,6 +10,8 @@
 #            volume, and the controller keeps no list of nodes
 #   k3s      install k3s: the server on rs-rdma1, an agent on rs-rdma2
 #   install  import the image into both nodes and helm-install the chart against the cluster
+#   pull V   helm-install chart version V and its image as the release workflow published them to
+#            GHCR, in place of an earlier install
 #   pods     two pods, one per node, write one PVC with an fsGroup; an SMB class's PVC keeps case_index
 #   down     stop the cluster's processes and both VMs
 # State lives in each VM under /root/csi; logs come back on failure.
@@ -41,6 +43,13 @@ addrs() {
 	ctl="1=$ip1:7000"
 	peers="2=$ip1:7100"
 	admin="$ip1:9400"
+}
+
+# helm_install installs the chart at $1 against the cluster, with the rest as helm's arguments.
+helm_install() {
+	on rs-rdma1 "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+		helm upgrade --install rs $* --wait --timeout 5m --set monitoring.enabled=false --set exporter.nodes=$admin \
+			--set cluster.ctl=$ctl --set cluster.peers=$peers --set cluster.admin=$admin"
 }
 
 case ${1:-} in
@@ -112,10 +121,12 @@ install)
 	done
 	rm -rf "$out/chart"; cp -R charts/rock-solid "$out/chart"
 	limactl copy -r "$out/chart" rs-rdma1:/tmp/
-	on rs-rdma1 "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-		helm upgrade --install rs /tmp/chart --wait --timeout 5m --set image.repository=${image%:*} --set image.tag=${image##*:} \
-			--set image.pullPolicy=Never --set monitoring.enabled=false --set exporter.nodes=$admin \
-			--set cluster.ctl=$ctl --set cluster.peers=$peers --set cluster.admin=$admin" ;;
+	helm_install /tmp/chart --set image.repository=${image%:*} --set image.tag=${image##*:} --set image.pullPolicy=Never ;;
+pull)
+	addrs
+	# The DaemonSets roll only when deleted, so an upgrade would keep the old image's pods.
+	on rs-rdma1 'KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm uninstall rs --wait 2>/dev/null || true'
+	helm_install oci://ghcr.io/nvcnvn/charts/rock-solid --version "${2:?usage: $0 pull <chart version>}" ;;
 pods)
 	limactl copy scripts/k8s-pods.yaml rs-rdma1:/tmp/k8s-pods.yaml
 	addrs
@@ -124,5 +135,5 @@ pods)
 down)
 	on rs-rdma1 "cd /root/csi 2>/dev/null && $stop ctl node controller csinode mounter" || true
 	for vm in "${vms[@]}"; do limactl stop "$vm" || true; done ;;
-*) sed -n '2,15p' "$0" >&2; exit 2 ;;
+*) sed -n '2,17p' "$0" >&2; exit 2 ;;
 esac
