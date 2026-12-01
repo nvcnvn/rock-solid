@@ -106,7 +106,7 @@ purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailT
 purge/neg-missing-punch-fails	chunkstore.missingPunchFails	TestAPurgeRunAgainPunchesMissingChunks
 purge/neg-no-cut	fsclient.noCut	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-no-drain	meta.noDrain	TestAPurgeOfAnOpenFileWaitsForItsDrain
-purge/neg-no-incarnation-fence	open	Daemon restart by descriptor handoff
+purge/neg-no-incarnation-fence	fsclient.noIncFence	TestAResumedMountPlantedWithNoIncarnationFenceClosesAtOnce
 purge/neg-orphan-in-grace	meta.orphanInGrace	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-overwrite-entry	meta.overwriteEntry	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-progress-before-punch	meta.progressBeforePunch	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
