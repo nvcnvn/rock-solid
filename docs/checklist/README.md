@@ -28,8 +28,12 @@ One file per phase, or per part of a long one, in build order:
 - [Phase 4: keys and the control plane](phase-4-control-plane.md)
 - [Phase 5: default drivers](phase-5.md)
 - [Phase 6: file frontend](phase-6.md)
-  - Milestone 1: one node · Many nodes, Tier 1 · Restarts, Kubernetes and SMB
+  - Milestone 1: one node · Many nodes, Tier 1
+- [Phase 6: restarts, Kubernetes and SMB](phase-6-restarts.md)
+  - Restarts, Kubernetes and SMB
 - [Phase 6: deleting volumes](phase-6-volumes.md)
   - Volume deletion
 - [Phase 6: operating the cluster](phase-6-operating.md)
-  - Operating the cluster
+  - Operating the cluster · Metadata repair
+- [Phase 6: file system test runs](phase-6-testing.md)
+  - File system test runs
