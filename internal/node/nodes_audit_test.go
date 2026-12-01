@@ -210,7 +210,7 @@ var auditPlants = []struct {
 			}
 		})
 	}},
-	{"NoFenceWhileLeased", "meta evictAtOnce", 0, func(r *nodesRun) {
+	{"NoFenceWhileLeased", "meta evictAtOnce", 1, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {
 				c.PlantEvictAtOnce()
