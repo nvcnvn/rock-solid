@@ -113,3 +113,43 @@ func TestAReadThroughAnAdoptedHandleReadsTheFilesData(t *testing.T) {
 		t.Fatalf("a READ through the adopted handle answered %q, want %q", got, "hello")
 	}
 }
+
+// Every handle a reply gives the kernel is in the state the daemon wrote before that reply, as
+// the daemon does it: Handles when HandlesChanged, then Flush. A CREATE that opens an existing
+// file is answered once Flush hands it its opener's credentials.
+func TestAHandleACreateGivesOnItsOpenersCredentialsIsListedBeforeItsReply(t *testing.T) {
+	h := newMount(t, Config{})
+	other := *h
+	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("p"), Mode: uint32(meta.ModeFile | 0o644)}))
+	h.keepOpeners = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("p"), Mode: uint32(meta.ModeFile | 0o644), PID: 1})
+	if len(h.openers) != 1 {
+		t.Fatalf("the CREATE asked for %d openers", len(h.openers))
+	}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	out := &MountOutput{Openers: h.openers}
+	var listed []Handle
+	if g.HandlesChanged() {
+		listed = g.Handles(nil)
+	}
+	n := 0
+	g.Flush(&h.ctx, out, func(uint32) *Creds { return &Creds{} }, func(frame []byte) {
+		_, body, err := fuseproto.DecodeReply(frame)
+		if err != nil || len(body) < 128 {
+			t.Fatalf("reply %x, %v", frame, err)
+		}
+		o, err := fuseproto.DecodeOpen(body[128:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if !slices.ContainsFunc(listed, func(l Handle) bool { return l.Fh == o.Fh }) {
+			t.Fatalf("the CREATE's reply gives handle %d, the state written before it lists %+v", o.Fh, listed)
+		}
+	})
+	if n != 1 {
+		t.Fatalf("%d replies", n)
+	}
+}

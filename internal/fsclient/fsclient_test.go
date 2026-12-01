@@ -42,6 +42,9 @@ type mount struct {
 	// creds are the credentials of each process ID beyond a request's, none when nil and no
 	// groups and no capability when missing.
 	creds map[uint32]*Creds
+	// keepOpeners keeps the openers the machine asks for in openers, unanswered.
+	keepOpeners bool
+	openers     []Opener
 }
 
 func newMount(t *testing.T, cfg Config) *mount {
@@ -164,6 +167,10 @@ func (h *mount) serve() {
 			return
 		}
 		for _, p := range o.Openers {
+			if h.keepOpeners {
+				h.openers = append(h.openers, p)
+				continue
+			}
 			c, ok := h.creds[p.PID]
 			if !ok {
 				c = &Creds{}
