@@ -276,3 +276,63 @@ func TestMounterRestoreStartsTheStagedDaemons(t *testing.T) {
 		t.Fatalf("the restored mounter started %d daemons and unmounted %d times; /stage/b's daemon %v", starts, unmounts, n.child("/stage/b"))
 	}
 }
+
+// A mounter that dies during a stage leaves the path in State before its daemon served: kubelet
+// takes the failed stage as final and sends no unstage for it, so a restored mounter must not start
+// that daemon, which would serve, or restart every Again, for good.
+func TestMounterRestoreStartsNoDaemonForAStageThatNeverServed(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "mounts.json")
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("/bin/sleep")
+	m.State = state
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := serve(t, m).Mount(ctx, 7, "/stage/a"); err == nil {
+		t.Fatal("a stage whose daemon never mounted succeeded")
+	}
+	old := m.child("/stage/a")
+	m.mu.Lock()
+	m.children = nil
+	m.mu.Unlock()
+	_ = old.cmd.Process.Kill()
+
+	g := &fakeMounts{mounted: map[string]int{}}
+	n := g.mounter("true")
+	n.State = state
+	if err := n.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if starts, _ := g.count(); starts != 0 {
+		t.Fatalf("the restored mounter started a daemon %d times for a stage that never served", starts)
+	}
+}
+
+// After a node's reboot State still names what was staged, but nothing is mounted or held: a
+// restored mounter starts no daemon for a path the mount table no longer has, since kubelet stages
+// again what its pods still need and may send no unstage for the rest.
+func TestMounterRestoreStartsNoDaemonForAPathNoLongerMounted(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "mounts.json")
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	m.State = state
+	if err := serve(t, m).Mount(context.Background(), 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	old := m.child("/stage/a")
+	m.mu.Lock()
+	m.children = nil
+	m.mu.Unlock()
+	_ = old.cmd.Process.Kill()
+
+	g := &fakeMounts{mounted: map[string]int{}}
+	n := g.mounter("true")
+	n.State = state
+	if err := n.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if starts, _ := g.count(); starts != 0 {
+		t.Fatalf("the restored mounter started a daemon %d times for a path nothing mounts", starts)
+	}
+}
