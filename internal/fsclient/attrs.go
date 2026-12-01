@@ -314,10 +314,14 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		flags = fuseproto.OpenKeepCache
 	}
 	n.opened = n.attr
-	if n.opens++; n.opens == 1 {
-		m.held = append(m.held, ino)
+	fh := m.resent(&o.req)
+	if fh == 0 {
+		if n.opens++; n.opens == 1 {
+			m.held = append(m.held, ino)
+		}
+		fh = m.handle(ino, true)
+		m.handles[fh].open = o.req.Unique &^ fuseproto.UniqueResend
 	}
-	fh := m.handle(ino, true)
 	if create {
 		n.lookups++
 		a := shown(n)

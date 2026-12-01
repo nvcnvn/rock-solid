@@ -29,7 +29,7 @@ func TestAMountIsHeldByAHolderStartedAfterIt(t *testing.T) {
 	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
 	o, _ := fsclient.Negotiate(&in)
 	d := fuse.New(fuse.Config{Volume: 1, Pool: 1, Inc: 1})
-	if err := d.Adopt(&ctx, fuse.Device{Fd: fds[1]}, &fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}, 9); err != nil {
+	if err := d.Adopt(&ctx, fuse.Device{Fd: fds[1]}, &fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}, -1, 9); err != nil {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(t.TempDir(), "holder.sock")

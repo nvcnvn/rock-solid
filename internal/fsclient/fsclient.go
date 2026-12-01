@@ -249,8 +249,10 @@ type handle struct {
 	ino     uint64
 	session uint64
 	// file is a file's handle, not a directory's; lost one a predecessor gave the kernel while its
-	// file had writes no commit carried, which its next WRITE, FLUSH or FSYNC fails with EIO.
+	// file had writes no commit carried, which its next WRITE, FLUSH or FSYNC fails with EIO. open
+	// is the unique of the request that handed it out (Handle.Open).
 	file, lost bool
+	open       uint64
 	// count is the entries a directory handle returned, the last of them named last.
 	count uint64
 	last  []byte

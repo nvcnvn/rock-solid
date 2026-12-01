@@ -19,7 +19,7 @@ func TestAMachinesHandlesNameEachOpenFileAndItsUncommittedWrites(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode}))
 	want := func(changed bool, hs ...Handle) {
 		t.Helper()
-		if got := h.m.Handles(nil); !slices.Equal(got, hs) {
+		if got := unopened(h.m.Handles(nil)); !slices.Equal(got, hs) {
 			t.Fatalf("handles %+v, want %+v", got, hs)
 		}
 		if c := h.m.changed; c != changed {
@@ -58,11 +58,11 @@ func TestHandlesAreLostOnlyForWritesPastTheCommittedSize(t *testing.T) {
 	b := h.open(ino).Fh
 	h.m.changed = false
 	h.ok(h.write(ino, b, 0, []byte("inside")))
-	if got, want := h.m.Handles(nil), []Handle{{Fh: a, Ino: ino}, {Fh: b, Ino: ino}}; !slices.Equal(got, want) {
+	if got, want := unopened(h.m.Handles(nil)), []Handle{{Fh: a, Ino: ino}, {Fh: b, Ino: ino}}; !slices.Equal(got, want) {
 		t.Fatalf("after a write inside the size the handles are %+v, want %+v", got, want)
 	}
 	h.ok(h.write(ino, b, 9, []byte("past")))
-	if got, want := h.m.Handles(nil), []Handle{{Fh: a, Ino: ino, Lost: true}, {Fh: b, Ino: ino, Lost: true}}; !slices.Equal(got, want) || !h.m.changed {
+	if got, want := unopened(h.m.Handles(nil)), []Handle{{Fh: a, Ino: ino, Lost: true}, {Fh: b, Ino: ino, Lost: true}}; !slices.Equal(got, want) || !h.m.changed {
 		t.Fatalf("after a write past the size the handles are %+v, changed %v, want %+v", got, h.m.changed, want)
 	}
 }
@@ -201,5 +201,38 @@ func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	}
 	if !g.m.fenced(&fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: 6, Fh: 4}) {
 		t.Fatal("a FLUSH of an adopted handle of the fenced session is served")
+	}
+}
+
+// unopened is hs with no Open.
+func unopened(hs []Handle) []Handle {
+	for i := range hs {
+		hs[i].Open = 0
+	}
+	return hs
+}
+
+// A handle the predecessor listed before its OPEN's reply, which the kernel may never have taken,
+// is the answer to that OPEN when the kernel resends it, not a second handle beside one the kernel
+// never releases, which would keep the file registered for the session's life.
+func TestAResentOpenAnswersTheHandleItsFirstSendListed(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	first := h.open(ino).Fh
+	u := h.unique
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
+	h.serve()
+	if o, err := fuseproto.DecodeOpen(h.ok(u | fuseproto.UniqueResend)); err != nil || o.Fh != first {
+		t.Fatalf("the resent OPEN answered %+v, %v, want handle %d", o, err, first)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: first}))
+	if got := h.m.Handles(nil); len(got) != 0 || len(h.m.held) != 0 {
+		t.Fatalf("after both RELEASEs the machine holds %+v, files %v", got, h.m.held)
 	}
 }

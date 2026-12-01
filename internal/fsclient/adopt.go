@@ -7,11 +7,12 @@ import (
 )
 
 // Handle is a file handle the kernel holds, which a successor adopting the mount takes: its number,
-// its file, Lost, set while the file has acknowledged writes past its committed size, which a crash
-// loses, and Fenced, set when it was opened under a session the mount has left.
+// its file, the unique of the OPEN or CREATE that handed it out, without UniqueResend, Lost, set
+// while the file has acknowledged writes past its committed size, which a crash loses, and Fenced,
+// set when it was opened under a session the mount has left.
 type Handle struct {
-	Fh, Ino      uint64
-	Lost, Fenced bool
+	Fh, Ino, Open uint64
+	Lost, Fenced  bool
 }
 
 // Handles appends to dst each file handle the mount gave the kernel, one whose RELEASE is in hand
@@ -23,7 +24,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		h := m.handles[fh]
 		n := m.nodes[h.ino]
 		fenced := h.session != m.cfg.Session
-		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Fenced: fenced, Lost: !fenced && (h.lost || n != nil && uncommitted(n))})
+		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Fenced: fenced, Lost: !fenced && (h.lost || n != nil && uncommitted(n))})
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode == fuseproto.OpRelease && o.step == 1 {
@@ -38,12 +39,14 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 func uncommitted(n *node) bool { return n.wrote && n.written > n.attr.Size }
 
 // adopt takes the handles a predecessor gave the kernel: each under the machine's session counts
-// as an open of its file, which a new owner's re-registration names and the last RELEASE ends. A
-// Fenced one takes session 0, which no mount serves under, so it fails as it did at the predecessor.
+// as an open of its file, which a new owner's re-registration names and the last RELEASE ends, or
+// a resent OPEN or CREATE of its Open hands out again (handOut): the predecessor listed it before
+// that reply, which the kernel may never have taken. A Fenced one takes session 0, which no mount
+// serves under, so it fails as it did at the predecessor.
 func (m *Machine) adopt(handles []Handle) {
 	for _, a := range handles {
 		if a.Fenced {
-			m.handles[a.Fh] = &handle{ino: a.Ino, file: true}
+			m.handles[a.Fh] = &handle{ino: a.Ino, file: true, open: a.Open}
 			m.files = append(m.files, a.Fh)
 			continue
 		}
@@ -52,7 +55,7 @@ func (m *Machine) adopt(handles []Handle) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: a.Lost}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: a.Lost, open: a.Open}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
@@ -80,4 +83,18 @@ func (m *Machine) unfile(fh uint64) {
 	m.files[i] = m.files[len(m.files)-1]
 	m.files = m.files[:len(m.files)-1]
 	m.changed = true
+}
+
+// resent is the file handle of the machine's session that the first send of resent OPEN or CREATE
+// r handed out, 0 if none.
+func (m *Machine) resent(r *fuseproto.Request) uint64 {
+	if r.Unique&fuseproto.UniqueResend == 0 {
+		return 0
+	}
+	for _, fh := range m.files {
+		if h := m.handles[fh]; h.open == r.Unique&^fuseproto.UniqueResend && h.session == m.cfg.Session {
+			return fh
+		}
+	}
+	return 0
 }

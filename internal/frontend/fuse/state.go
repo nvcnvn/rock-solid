@@ -14,37 +14,46 @@ import (
 
 // State is what a mount's state memfd holds for a successor: the session it serves under, which the
 // successor resumes, the INIT parameters it negotiated, which the successor checks, and the file
-// handles the kernel holds, which the successor adopts.
+// handles the kernel holds, which the successor adopts. Seq numbers the writes of the memfd, the
+// predecessor's included.
 type State struct {
+	Seq     uint64
 	Session uint64
 	Params  fuseproto.Params
 	Handles []fsclient.Handle
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout.
-const stateVersion = 1
+const stateVersion = 2
 
 const (
-	stateHead   = 4 + 8 + fuseproto.ParamsSize + 4
-	stateHandle = 8 + 8 + 1
+	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
+	stateHandle = 8 + 8 + 8 + 1
+	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
+	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
+	// sparse, so the gap costs no memory.
+	stateSlot = 1 << 30
 )
 
 // ErrState is a state cut short, as by a crash in its write, or otherwise not one this release wrote.
 var ErrState = errors.New("fuse: not a whole mount state")
 
-// AppendState appends st: its version, session, INIT parameters, the count of handles, each
-// handle's number, inode and whether it lost writes or its session was fenced, then a CRC-32C of all before it, by which a
-// successor tells a whole state from one its predecessor's crash cut short. The daemon writes it
-// over the last, which may be longer, so what follows it is not part of it.
+// AppendState appends st: its version, Seq, session, INIT parameters, the count of handles, each
+// handle's number, inode, its open's request and whether it lost writes or its session was fenced,
+// then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
+// what follows it is not part of it.
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	b = binary.LittleEndian.AppendUint32(b, stateVersion)
+	b = binary.LittleEndian.AppendUint64(b, st.Seq)
 	b = binary.LittleEndian.AppendUint64(b, st.Session)
 	b = fuseproto.AppendParams(b, &st.Params)
 	b = binary.LittleEndian.AppendUint32(b, uint32(len(st.Handles)))
 	for _, h := range st.Handles {
 		b = binary.LittleEndian.AppendUint64(b, h.Fh)
 		b = binary.LittleEndian.AppendUint64(b, h.Ino)
+		b = binary.LittleEndian.AppendUint64(b, h.Open)
 		var mark byte
 		switch {
 		case h.Fenced:
@@ -70,32 +79,82 @@ func DecodeState(b []byte) (State, error) {
 	if uint64(len(b)) < end+4 || core.CRC32C(b[:end]) != binary.LittleEndian.Uint32(b[end:]) {
 		return State{}, ErrState
 	}
-	p, err := fuseproto.DecodeParams(b[12 : stateHead-4])
+	p, err := fuseproto.DecodeParams(b[20 : stateHead-4])
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Session: binary.LittleEndian.Uint64(b[4:]), Params: p}
+	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
 	for h := b[stateHead:end]; len(h) > 0; h = h[stateHandle:] {
-		if h[16] > 2 {
+		if h[24] > 2 {
 			return State{}, ErrState
 		}
-		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]), Lost: h[16] == 1, Fenced: h[16] == 2})
+		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
+			Open: binary.LittleEndian.Uint64(h[16:]), Lost: h[24] == 1, Fenced: h[24] == 2})
 	}
 	return st, nil
 }
 
-// writeState writes the mount's state over the last, before the replies of the pass that changed
-// it, so a successor adopting the mount after any reply knows every handle the kernel holds. A
-// failed write is reported by Refused: the mount serves on, but its successor would adopt an older
-// state.
+// ReadState is the newest whole state of the two slots of the memfd fd: a crash that cut its last
+// write leaves the one before.
+func ReadState(fd int) (State, error) {
+	var best State
+	err := ErrState
+	for slot := range int64(2) {
+		st, serr := readSlot(fd, slot*stateSlot)
+		if serr == nil && (err != nil || st.Seq > best.Seq) {
+			best, err = st, nil
+		} else if err != nil && !errors.Is(serr, ErrState) {
+			err = serr
+		}
+	}
+	return best, err
+}
+
+func readSlot(fd int, off int64) (State, error) {
+	head := make([]byte, stateHead)
+	if n, err := unix.Pread(fd, head, off); err != nil {
+		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
+	} else if n < stateHead {
+		return State{}, ErrState
+	}
+	n := stateHead + uint64(binary.LittleEndian.Uint32(head[stateHead-4:]))*stateHandle + 4
+	if n > stateSlot {
+		return State{}, ErrState
+	}
+	b := make([]byte, n)
+	got, err := unix.Pread(fd, b, off)
+	if err != nil {
+		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
+	}
+	return DecodeState(b[:got])
+}
+
+// writeState writes the mount's state into the slot of its next Seq, before the replies of the
+// pass that changed it, so a successor adopting the mount after any reply knows every handle the
+// kernel holds. A failed write is reported by StateFailed: the mount serves on, but a successor
+// would adopt an older state.
 func (d *Daemon) writeState() {
 	if d.state < 0 {
 		return
 	}
-	d.sbuf = AppendState(d.sbuf[:0], d.current())
-	if _, err := unix.Pwrite(d.state, d.sbuf, 0); err != nil {
-		d.refused = fmt.Errorf("fuse: the mount's state: %w", err)
+	st := d.current()
+	st.Seq++
+	d.sbuf = AppendState(d.sbuf[:0], st)
+	if len(d.sbuf) > stateSlot {
+		d.stateErr = fmt.Errorf("fuse: the mount's state of %d handles outgrows its slot", len(st.Handles))
+		return
 	}
+	if _, err := unix.Pwrite(d.state, d.sbuf, int64(st.Seq%2)*stateSlot); err != nil {
+		d.stateErr = fmt.Errorf("fuse: the mount's state: %w", err)
+	}
+}
+
+// StateFailed takes the error of the last failed write of the mount's state since the last call, nil
+// if none: a successor would adopt an older state, so the mount must no longer be held.
+func (d *Daemon) StateFailed() error {
+	err := d.stateErr
+	d.stateErr = nil
+	return err
 }
 
 // current is the mount's state now.

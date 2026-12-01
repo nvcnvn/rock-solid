@@ -210,24 +210,11 @@ func NewState(st *State) (int, error) {
 	if err != nil {
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
-	if _, err := unix.Pwrite(fd, AppendState(nil, st), 0); err != nil {
+	if _, err := unix.Pwrite(fd, AppendState(nil, st), int64(st.Seq%2)*stateSlot); err != nil {
 		_ = unix.Close(fd)
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
 	return fd, nil
-}
-
-// ReadState is the state memfd fd holds.
-func ReadState(fd int) (State, error) {
-	var s unix.Stat_t
-	if err := unix.Fstat(fd, &s); err != nil {
-		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
-	}
-	b := make([]byte, s.Size)
-	if _, err := unix.Pread(fd, b, 0); err != nil {
-		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
-	}
-	return DecodeState(b)
 }
 
 // State is the mount's state memfd, made on the first call after the kernel's INIT, which the

@@ -15,8 +15,9 @@ import (
 // holder holds one: the node resumes the predecessor's session in cfg under a new incarnation, this
 // start's time on CLOCK_BOOTTIME, above every earlier one, and the daemon serves the device without
 // mounting again, after writing FUSE_NOTIFY_RESEND. With nothing held, or no holder reachable, the
-// mount starts as a new one. A state it cannot read or parameters other than its own stop the node
-// and leave the mount to the holder.
+// mount starts as a new one. The daemon keeps the predecessor's state memfd as its own. A state
+// neither of whose slots reads whole, or parameters other than its own, stop the node and leave the
+// mount to the holder.
 func (m *mount) adopt(ctx *core.Context, cfg *node.Config) {
 	if m.holder == "" {
 		return
@@ -44,16 +45,15 @@ func (m *mount) adoptFds(ctx *core.Context, cfg *node.Config, fds []int) error {
 		return fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
 	}
 	st, err := fuse.ReadState(fds[1])
-	_ = unix.Close(fds[1])
 	if err == nil {
 		err = unix.SetNonblock(fds[0], true)
 	}
 	inc := uint64(ctx.Now)
 	if err == nil {
-		err = m.d.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, inc)
+		err = m.d.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, fds[1], inc)
 	}
 	if err != nil {
-		_ = unix.Close(fds[0])
+		closeFds(fds)
 		return err
 	}
 	cfg.Resume, cfg.Incarnation = st.Session, inc

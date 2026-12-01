@@ -488,7 +488,8 @@ func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
 }
 
 // A successor adopting a mount refuses saved parameters other than its own and writes nothing;
-// with its own, its first frame to the device is FUSE_NOTIFY_RESEND.
+// with its own, its first frame to the device is FUSE_NOTIFY_RESEND, and it writes its state on in
+// its predecessor's memfd, after the predecessor's last.
 func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
 	if err != nil {
@@ -506,13 +507,15 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 	other.Params.Daemon.MaxWrite++
 	d := New(Config{Volume: 1, Pool: 1, Inc: 1})
 	b := make([]byte, 4096)
-	if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &other, 9); !errors.Is(err, fsclient.ErrParams) {
+	if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &other, -1, 9); !errors.Is(err, fsclient.ErrParams) {
 		t.Fatalf("adopted another daemon's parameters: %v", err)
 	}
 	if n, _ := unix.Read(fds[0], b); n > 0 {
 		t.Fatalf("wrote %x after refusing", b[:n])
 	}
-	if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &st, 9); err != nil {
+	st.Seq = 5
+	state := tempState(t)
+	if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &st, state, 9); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := unix.Read(fds[0], b); !bytes.Equal(b[:max(n, 0)], fuseproto.AppendResend(nil)) {
@@ -520,5 +523,9 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 	}
 	if p, ok := d.Params(); !ok || p != st.Params {
 		t.Fatalf("the adopted mount's parameters %+v, %v", p, ok)
+	}
+	d.writeState()
+	if got, err := ReadState(state); err != nil || got.Seq != 6 || got.Session != 7 {
+		t.Fatalf("the adopted daemon's first state write %+v, %v, want seq 6 in its predecessor's memfd", got, err)
 	}
 }
