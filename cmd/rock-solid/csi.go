@@ -1,0 +1,241 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/csi"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const csiUsage = `usage:
+  rock-solid csi controller -endpoint unix:///path -ctl node=host:port,... -peers node=host:port,... -admin host:port,...
+      the CSI controller service; -admin names the control-plane voters' admin ports, which GetCapacity reads
+  rock-solid csi node -endpoint unix:///path -node-id <name> -mounter /path/mounter.sock
+      the CSI node service, which asks the mounter for each staged volume
+  rock-solid csi mounter -socket /path/mounter.sock -node-name <name> -ctl node=host:port,... -peers node=host:port,... -ip <addr>
+      the node's mounts, each a client-role daemon (rock-solid node -role client) of its own`
+
+// csiConfig is a csi command's settings; which apply depends on Mode.
+type csiConfig struct {
+	adminConfig
+	Mode     string
+	Endpoint string
+	Peers    []voter
+	Admins   []string
+	NodeID   string
+	Socket   string
+	IP       netip.Addr
+}
+
+func parseCSI(args []string) (csiConfig, error) {
+	var cfg csiConfig
+	if len(args) == 0 {
+		return cfg, errors.New("no mode")
+	}
+	cfg.Mode = args[0]
+	fs := flag.NewFlagSet("csi", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&cfg.Endpoint, "endpoint", "unix:///csi/csi.sock", "the CSI socket, unix:///path")
+	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
+	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")
+	admins := fs.String("admin", "", "the control-plane voters' admin ports as host:port, comma-separated")
+	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
+	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long a call keeps trying")
+	fs.StringVar(&cfg.NodeID, "node-id", "", "the Kubernetes node's name")
+	fs.StringVar(&cfg.NodeID, "node-name", "", "the Kubernetes node's name")
+	fs.StringVar(&cfg.Socket, "mounter", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
+	fs.StringVar(&cfg.Socket, "socket", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
+	ip := fs.String("ip", "", "the address each mount's daemon listens on")
+	if err := fs.Parse(args[1:]); err != nil {
+		return cfg, err
+	}
+	if fs.NArg() != 0 {
+		return cfg, fmt.Errorf("unexpected %q", fs.Args())
+	}
+	var err error
+	if cfg.Mode == "controller" || cfg.Mode == "mounter" {
+		if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
+			return cfg, err
+		}
+		if cfg.Peers, err = parseAddrs("-peers", *peers); err != nil {
+			return cfg, err
+		}
+	}
+	switch cfg.Mode {
+	case "controller":
+		if *admins == "" {
+			return cfg, errors.New("no -admin")
+		}
+		cfg.Admins = strings.Split(*admins, ",")
+	case "node":
+		if cfg.NodeID == "" {
+			return cfg, errors.New("no -node-id")
+		}
+	case "mounter":
+		if cfg.NodeID == "" {
+			return cfg, errors.New("no -node-name")
+		}
+		if cfg.IP, err = netip.ParseAddr(*ip); err != nil {
+			return cfg, fmt.Errorf("-ip: %w", err)
+		}
+	default:
+		return cfg, fmt.Errorf("mode %q is not controller, node or mounter", cfg.Mode)
+	}
+	return cfg, nil
+}
+
+// runCSI runs a csi command, args after "csi", until it fails.
+func runCSI(args []string, stderr io.Writer) int {
+	cfg, err := parseCSI(args)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, csiUsage)
+		return 2
+	}
+	switch cfg.Mode {
+	case "mounter":
+		err = runMounter(cfg)
+	default:
+		err = serveCSI(cfg)
+	}
+	_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+	return 1
+}
+
+func serveCSI(cfg csiConfig) error {
+	l, err := csi.Listen(cfg.Endpoint)
+	if err != nil {
+		return err
+	}
+	id := &csi.Identity{Version: strconv.Itoa(release)}
+	if cfg.Mode == "controller" {
+		id.Controller = true
+		return csi.Server(id, &csi.Controller{Cluster: &csiCluster{cfg: cfg}, Now: time.Now}, nil).Serve(l)
+	}
+	n := &csi.Node{ID: cfg.NodeID, Mounter: csi.NewMountClient(cfg.Socket), FS: csi.HostFS{}}
+	return csi.Server(id, nil, n).Serve(l)
+}
+
+func runMounter(cfg csiConfig) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	m := &csi.Mounter{
+		NodeName: cfg.NodeID,
+		Wait:     cfg.Timeout,
+		Mounted:  csi.Mounted,
+		Unmount:  csi.Unmount,
+		Command: func(node, volume uint32, path string) *exec.Cmd {
+			cmd := exec.Command(self, mountArgs(cfg, node, volume, path)...)
+			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+			return cmd
+		},
+	}
+	if err := os.Remove(cfg.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	l, err := net.Listen("unix", cfg.Socket)
+	if err != nil {
+		return err
+	}
+	log.Printf("mounter: serving %s", cfg.Socket)
+	return http.Serve(l, m)
+}
+
+// mountArgs is the command line of node's daemon mounting volume at path.
+func mountArgs(cfg csiConfig, node, volume uint32, path string) []string {
+	return []string{"node", "-role", "client", "-node", strconv.FormatUint(uint64(node), 10),
+		"-ctl", joinVoters(cfg.Ctls), "-peers", joinVoters(cfg.Peers), "-group", strconv.FormatUint(cfg.Group, 10),
+		"-listen", netip.AddrPortFrom(cfg.IP, 0).String(), "-mount", fmt.Sprintf("%d:%s", volume, path)}
+}
+
+func joinVoters(vs []voter) string {
+	s := make([]string, len(vs))
+	for i, v := range vs {
+		s[i] = fmt.Sprintf("%d=%v", v.Node, v.Addr)
+	}
+	return strings.Join(s, ",")
+}
+
+// csiCluster is the cluster the controller sends to, as `rock-solid volume create` does.
+type csiCluster struct {
+	cfg csiConfig
+}
+
+func (c *csiCluster) Txn(ctx context.Context, pool core.PoolID, t *meta.Txn) (meta.Result, error) {
+	end := time.Now().Add(c.cfg.Timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(end) {
+		end = d
+	}
+	vc := volumeConfig{adminConfig: c.cfg.adminConfig, Peers: c.cfg.Peers, Volume: meta.Volume{Pool: pool}}
+	var m meta.Membership
+	g, err := placed(vc, &m, t, end)
+	switch {
+	case errors.Is(err, errNoPool):
+		return meta.Result{}, status.Error(codes.InvalidArgument, err.Error())
+	case err != nil:
+		return meta.Result{}, status.Error(codes.Unavailable, err.Error())
+	}
+	r, err := sendTxn(c.cfg.Peers, &m, g, t, end)
+	if err != nil {
+		return r, status.Error(codes.Unavailable, err.Error())
+	}
+	return r, nil
+}
+
+// Available reads the control-plane leader's facts for pool's available blocks.
+func (c *csiCluster) Available(ctx context.Context, pool core.PoolID) (uint64, error) {
+	var last error = errors.New("no admin address")
+	for _, a := range c.cfg.Admins {
+		f, err := readFacts(ctx, a)
+		switch {
+		case err != nil:
+			last = err
+		case f.Leader == nil:
+			last = fmt.Errorf("%s does not lead", a)
+		default:
+			for _, p := range f.Leader.Pools {
+				if p.Pool == uint32(pool) {
+					return p.Available * core.BlockSize, nil
+				}
+			}
+			return 0, status.Errorf(codes.InvalidArgument, "pool %d does not exist", pool)
+		}
+	}
+	return 0, status.Errorf(codes.Unavailable, "no control-plane leader's facts: %v", last)
+}
+
+func readFacts(ctx context.Context, addr string) (*ops.Facts, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/facts", nil)
+	if err != nil {
+		return nil, err
+	}
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s", addr, r.Status)
+	}
+	var f ops.Facts
+	return &f, json.NewDecoder(r.Body).Decode(&f)
+}

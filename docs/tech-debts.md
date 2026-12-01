@@ -189,3 +189,13 @@
 - **Where:** `tools/docsplit` and `scripts/docsplit`
 - **Why:** a branch made while the design and the checklist were single files rebases with `scripts/docsplit rebase`, which replays its commits through the splitter; the tool does nothing on today's layout.
 - **Remove when:** no open branch was made before the split commit; then delete both.
+
+## Workaround: CSI mounts are a client daemon per volume
+- **Where:** `internal/csi/mounter.go`; `rock-solid csi mounter` in `cmd/rock-solid/csi.go`
+- **Why:** a daemon mounts one volume, given at its start, and a session ends its re-registration once, which is right for one mount ([key layout](design/metastore-keys.md#metastore-keys-and-transactions)). So the node's mounter runs `rock-solid node -role client -mount` per staged volume, each a session with a node ID drawn from the node's name and the volume, which two mounts of a cluster share with odds of about n² ÷ 2³² for n mounts.
+- **Remove when:** a daemon serves several mounts on one session. The mounter's socket call stays; its children go.
+
+## Workaround: CSI DeleteVolume deletes the record alone
+- **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`; `FS.DeleteVolume` in `internal/meta/fsops.go`
+- **Why:** nothing removes a volume's `fs/{volume}/` range or its chunks yet, so a deleted volume's files keep their space.
+- **Remove when:** the **Volume deletion** item lands: DeleteVolume marks the record deleting and its removal runs.

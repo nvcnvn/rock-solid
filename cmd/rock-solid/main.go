@@ -186,8 +186,10 @@ func main() {
 		os.Exit(runDebug(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "facts":
 		os.Exit(runFacts(os.Args[2:], os.Stdout, os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "csi":
+		os.Exit(runCSI(os.Args[2:], os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain|audit|exporter|facts|support-bundle|debug [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain|audit|exporter|facts|support-bundle|debug|csi [flags]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -324,7 +326,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	node := fs.Uint("node", 0, "this node's ID, above 0 and no voter's")
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
-	listen := fs.String("listen", "", "the address of the node's first loop; device k's loop listens on its port plus k")
+	listen := fs.String("listen", "", "the address of the node's first loop; device k's loop listens on its port plus k; port 0 on role client, which nothing dials, takes any")
 	peers := fs.String("peers", "", "the other storage nodes as node=host:port, comma-separated, each its first loop's address")
 	fs.Var((*devices)(&cfg.Devices), "device", "a device of the node, by a path that names the drive at every start, such as its /dev/disk/by-id link; given once per device")
 	fs.StringVar(&cfg.Class, "class", "ssd", "the class of the node's devices")
@@ -392,7 +394,7 @@ func parseNode(args []string) (nodeConfig, error) {
 		return cfg, errors.New("a -device on role client")
 	case len(slices.Compact(slices.Sorted(slices.Values(cfg.Devices)))) != len(cfg.Devices):
 		return cfg, errors.New("a -device is named twice")
-	case int(cfg.Listen.Port())+len(cfg.Devices) > 65535 || cfg.Listen.Port() == 0:
+	case int(cfg.Listen.Port())+len(cfg.Devices) > 65535 || cfg.Listen.Port() == 0 && !cfg.Client:
 		return cfg, fmt.Errorf("-listen: port %d leaves no port for each device's loop", cfg.Listen.Port())
 	}
 	return cfg, nil

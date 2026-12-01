@@ -134,15 +134,19 @@ func placed(cfg volumeConfig, m *meta.Membership, t *meta.Txn, end time.Time) (*
 	}
 }
 
-// target is the group of m that t routes to. It refuses a pool m's grants do not hold, unless they
-// hold none, as a control-plane leader's do until its first grant step; that, no shard map or a
-// group with no voter, as one committed before its node's disk was up, wraps errNotYet.
+// errNoPool is a pool the control plane does not have.
+var errNoPool = errors.New("does not exist")
+
+// target is the group of m that t routes to. It refuses a pool other than 0 that m's grants do not
+// hold, unless they hold none, as a control-plane leader's do until its first grant step; that, no
+// shard map or a group with no voter, as one committed before its node's disk was up, wraps errNotYet.
 func target(m *meta.Membership, pool core.PoolID, t *meta.Txn) (*meta.Group, error) {
 	switch {
+	case pool == 0:
 	case len(m.Grants) == 0:
 		return nil, fmt.Errorf("%w: the control plane knows no pool", errNotYet)
 	case !slices.ContainsFunc(m.Grants, func(g meta.PoolGrant) bool { return g.Pool == pool }):
-		return nil, fmt.Errorf("pool %d does not exist", pool)
+		return nil, fmt.Errorf("pool %d %w", pool, errNoPool)
 	}
 	smap := meta.ShardMap{Groups: m.Plans}
 	if err := smap.CheckRanges(); err != nil {
