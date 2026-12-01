@@ -281,6 +281,12 @@ func (h *mount) attr(ino uint64) meta.Attr {
 	return a
 }
 
+// invalidated reports an inval_inode of ino among the replies since the test last cleared them.
+func (h *mount) invalidated(ino uint64) bool {
+	want := fuseproto.AppendInvalInode(nil, ino, 0, 0)
+	return slices.ContainsFunc(h.replies, func(b []byte) bool { return bytes.Equal(b, want) })
+}
+
 func (h *mount) setAttr(ino uint64, b meta.Attr) {
 	h.t.Helper()
 	a := h.attr(ino)

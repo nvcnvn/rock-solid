@@ -325,16 +325,12 @@ func New(cfg Config) *Machine {
 }
 
 // SetSession makes session the one the replay keys of later requests name, as after a fence. It
-// drops the old session's writes no commit carried, and the kernel's attributes of each file whose
-// size counted them: the kernel cuts its size at a READ answered short of it, and then discards
-// the answer to a LOOKUP it sent before, which may bring a size another node's close committed.
+// drops the old session's writes no commit carried.
 func (m *Machine) SetSession(session uint64, out *Output) {
 	for _, ino := range m.held {
 		n := m.nodes[ino]
-		if n.written > n.attr.Size {
-			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
-		}
-		n.written = 0
+		lower(n, ino, 0, out)
+		n.wrote = false
 	}
 	m.cfg.Session, m.held = session, m.held[:0]
 }

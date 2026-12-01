@@ -183,8 +183,8 @@ func (m *Machine) wrote(o *op, out *Output) {
 	n := m.node(o.req.NodeID)
 	if !m.fenced(&o.req) {
 		n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
+		n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
 	}
-	n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
 	if m.plant.raiseAfterWrite && past(o, n) {
 		o.data, o.step = nil, writeRaise
 		m.raised(o, out)
@@ -344,7 +344,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
 			if !m.plant.noCut {
-				n.written = min(n.written, n.attr.Size)
+				lower(n, ino, n.attr.Size, out)
 			}
 		}
 		n.draining = false
@@ -372,7 +372,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		n.zeroAt, n.zeroEnd, o.step = 0, 0, 2
 		m.commit(o, out)
 	case 0:
-		if n == nil || !n.wrote && n.zeroEnd == 0 {
+		if n == nil || !n.wrote && n.zeroEnd == 0 && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
 		}

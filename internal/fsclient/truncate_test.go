@@ -27,11 +27,32 @@ func TestALastCloseEndsTheClaimOfAFailedFlush(t *testing.T) {
 	}
 	h.serve()
 	h.errno(u, EIO)
+	h.replies = nil
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	if !h.invalidated(ino) {
+		t.Fatal("the last close left the kernel a size counting the writes it dropped")
+	}
 	fh2 := h.open(ino).Fh
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh2}))
 	if a := h.attr(ino); a.Size != 0 {
 		t.Fatalf("a commit after the last close claimed size %d", a.Size)
+	}
+}
+
+// A drain that cuts the node's writes past the size another node truncated to drops the kernel's
+// attributes of the file, whose size counted them.
+func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.replies = nil
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.serve()
+	if !h.invalidated(ino) {
+		t.Fatal("the drain left the kernel a size counting the writes it cut")
 	}
 }
 

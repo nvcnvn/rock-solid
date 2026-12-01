@@ -126,7 +126,8 @@ func (m *Machine) release(o *op, out *Output) {
 		m.empty(o, out)
 		return
 	}
-	n.wrote, n.written = false, 0
+	lower(n, h.ino, 0, out)
+	n.wrote = false
 	m.get(o, 0, h.ino, meta.InodeAttr, nil, out)
 	m.reg(meta.RegRelease, h.session, out)
 	o.step = 1
@@ -186,6 +187,17 @@ func shown(n *node) meta.Attr {
 	a := n.attr
 	a.Size = max(a.Size, n.written)
 	return a
+}
+
+// lower lowers n's writes no commit carries to at most size, dropping the kernel's attributes of
+// ino when that lowers the size it was shown: the kernel cuts its size at a READ answered short of
+// it, and then discards the answer to a LOOKUP it sent before, which may bring a size another
+// node's close committed.
+func lower(n *node, ino, size uint64, out *Output) {
+	if n.written > max(n.attr.Size, size) {
+		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
+	}
+	n.written = min(n.written, size)
 }
 
 func (m *Machine) lookup(o *op, out *Output) {
@@ -284,16 +296,14 @@ func (m *Machine) open(o *op, out *Output) {
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
 // only when the attributes are those of the node's previous open. An open registered under a
-// session the mount has since left fails EIO, as its handle would. The first handle under a new
-// session drops the writes of the old one, which no commit may carry: the owner may have evicted
-// that session for a drain it did not answer and purged past them.
+// session the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
 	if o.mreq.Session != m.cfg.Session && !m.plant.handOutStale {
 		m.fail(o, EIO, out)
 		return
 	}
 	if n.sess != m.cfg.Session {
-		n.sess, n.opens, n.written, n.wrote = m.cfg.Session, 0, 0, false
+		n.sess, n.opens = m.cfg.Session, 0
 	}
 	var flags uint32
 	if n.opened == n.attr && !create {
