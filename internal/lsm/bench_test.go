@@ -414,3 +414,30 @@ func BenchmarkGrowingRangeRemoval(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkSchedulerNextWhenNoneIsDue is the check a disk's loop makes after every event for a
+// merge step to hand out, over trees holding runs but none due: it must not allocate.
+func BenchmarkSchedulerNextWhenNoneIsDue(b *testing.B) {
+	s, err := NewScheduler(SchedulerConfig{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	f := newFakeLog()
+	for i := range 3 {
+		tr := newTree(b, 1<<20)
+		for run := range compactTrigger - 1 {
+			put(b, tr, nil, fmt.Sprintf("t%d-r%d", i, run), "v")
+			f.checkpoint(b, tr, nil)
+		}
+		s.Add(tr)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if s.Next() != nil {
+			b.Fatal("a merge was due")
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { s.Next() }); n != 0 {
+		b.Errorf("Next allocates %v times when no merge is due", n)
+	}
+}

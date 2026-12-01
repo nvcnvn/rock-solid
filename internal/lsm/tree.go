@@ -98,6 +98,7 @@ type Tree struct {
 	resume      []*run
 	merges      []*Compaction
 	rewrite     []disklog.BlobRef
+	picks       []pickRun
 	limitBuffer int
 	maxFrag     int
 	it          iterState

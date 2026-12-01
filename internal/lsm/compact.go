@@ -254,11 +254,11 @@ func (t *Tree) PickCompaction() *Compaction {
 			return t.start(t.compaction(i, i+1, ruleRewrite))
 		}
 	}
-	runs := make([]pickRun, len(t.runs))
-	for i, r := range t.runs {
-		runs[i] = pickRun{bytes: r.bytes, held: r.held}
+	t.picks = t.picks[:0]
+	for _, r := range t.runs {
+		t.picks = append(t.picks, pickRun{bytes: r.bytes, held: r.held})
 	}
-	i, j, rule := pick(runs, t.opts())
+	i, j, rule := pick(t.picks, t.opts())
 	if rule == ruleNone {
 		return nil
 	}
@@ -795,6 +795,7 @@ type SchedulerConfig struct {
 type Scheduler struct {
 	workers int
 	trees   []*Tree
+	order   []*Tree
 	running []*Compaction
 }
 
@@ -833,13 +834,13 @@ func (s *Scheduler) Next() *Compaction {
 	if s.Running() >= s.workers {
 		return nil
 	}
-	order := slices.Clone(s.trees)
-	slices.SortStableFunc(order, func(a, b *Tree) int {
+	s.order = append(s.order[:0], s.trees...)
+	slices.SortStableFunc(s.order, func(a, b *Tree) int {
 		af, al := a.score()
 		bf, bl := b.score()
 		return bf*al - af*bl
 	})
-	for _, t := range order {
+	for _, t := range s.order {
 		if c := t.PickCompaction(); c != nil {
 			if !slices.Contains(s.running, c) {
 				for c.worker = 1; slices.ContainsFunc(s.running, func(o *Compaction) bool { return o.worker == c.worker }); c.worker++ {
