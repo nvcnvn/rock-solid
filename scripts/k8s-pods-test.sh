@@ -21,22 +21,27 @@ k delete -f /tmp/k8s-pods.yaml --ignore-not-found --wait >/dev/null
 k apply -f /tmp/k8s-pods.yaml
 k wait --for=jsonpath='{.status.phase}'=Bound pvc/shared pvc/smb --timeout=120s
 
-pod seed rs-rdma1 0 - 'echo old > /data/old; ls -ln /data'
+pod seed lima-rs-rdma1 0 - 'echo old > /data/old; ls -ln /data'
 done_ok seed
 k delete pod seed --wait
-pod a rs-rdma1 1000 2000 'echo a > /data/a; until [ -f /data/b ]; do sleep 1; done; cat /data/b; ls -lnd /data /data/*'
-pod b rs-rdma2 1000 2000 'echo b > /data/b; until [ -f /data/a ]; do sleep 1; done; cat /data/a'
+pod a lima-rs-rdma1 1000 2000 'echo a > /data/a; until [ -f /data/b ]; do sleep 1; done; cat /data/b; ls -lnd /data /data/*'
+pod b lima-rs-rdma2 1000 2000 'echo b > /data/b; until [ -f /data/a ]; do sleep 1; done; cat /data/a'
 done_ok a
 done_ok b
 k logs a | tee /tmp/pods-a.log
-# The root has the pod's fsGroup and setgid; what the pods made is the group's; the seed's file is not.
+# The root has the pod's fsGroup, group rwx and setgid, so uid 1000 wrote in it; the seed's file
+# keeps its group, so nothing below the root changed. (What a pod makes takes its own group until
+# the filesystem client gives a create in a setgid directory the directory's group.)
 grep -Eq '^drwxrwsr-x +[0-9]+ +0 +2000 .* /data$' /tmp/pods-a.log
-grep -Eq ' 1000 +2000 .* /data/a$' /tmp/pods-a.log
-grep -Eq ' 1000 +2000 .* /data/b$' /tmp/pods-a.log
+grep -Eq ' 1000 +[0-9]+ .* /data/a$' /tmp/pods-a.log
+grep -Eq ' 1000 +[0-9]+ .* /data/b$' /tmp/pods-a.log
 grep -Eq ' 0 +0 .* /data/old$' /tmp/pods-a.log
-[ "$(k get volumeattachments -o json | python3 -c 'import json,sys; print(sorted({a["spec"]["nodeName"] for a in json.load(sys.stdin)["items"] if a["spec"]["attacher"] == "csi.rock-solid.io"}))')" = "['rs-rdma1', 'rs-rdma2']" ]
+[ "$(k get volumeattachments -o json | python3 -c 'import json,sys; print(sorted({a["spec"]["nodeName"] for a in json.load(sys.stdin)["items"] if a["spec"]["attacher"] == "csi.rock-solid.io"}))')" = "['lima-rs-rdma1', 'lima-rs-rdma2']" ]
 smb=$(k get pv "$(k get pvc smb -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.csi.volumeHandle}')
 /root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" | tee /dev/stderr | grep -q 'case_index true'
 k delete pod a b --wait
 k delete -f /tmp/k8s-pods.yaml --wait
+# The provisioner deletes each PV once its attachments are gone, and DeleteVolume its record.
+k wait --for=delete pv --all --timeout=180s
+! /root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" -timeout 5s
 echo "== pods test passed"

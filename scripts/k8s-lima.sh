@@ -87,10 +87,11 @@ sanity)
 		test \${PIPESTATUS[0]} -eq 0" ;;
 k3s)
 	ip1=$(ip_of rs-rdma1)
-	on rs-rdma1 "command -v k3s >/dev/null || curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC='server --node-ip $ip1 --flannel-iface \$(ip -4 -o addr show scope global | awk \"{print \\\$2}\" | head -1) --disable traefik --disable metrics-server --write-kubeconfig-mode 644' sh -"
-	token=$(on rs-rdma1 'cat /var/lib/rancher/k3s/server/node-token')
 	ip2=$(ip_of rs-rdma2)
-	on rs-rdma2 "command -v k3s >/dev/null || curl -sfL https://get.k3s.io | K3S_URL=https://$ip1:6443 K3S_TOKEN=$token INSTALL_K3S_EXEC='agent --node-ip $ip2 --flannel-iface \$(ip -4 -o addr show scope global | awk \"{print \\\$2}\" | head -1)' sh -"
+	iface() { limactl shell --workdir / "$1" bash -c "ip -4 -o addr show scope global | awk '{print \$2}' | head -1"; }
+	on rs-rdma1 "systemctl is-active -q k3s || curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC='server --node-ip $ip1 --flannel-iface $(iface rs-rdma1) --disable traefik --disable metrics-server --write-kubeconfig-mode 644' sh -"
+	token=$(on rs-rdma1 'cat /var/lib/rancher/k3s/server/node-token')
+	on rs-rdma2 "systemctl is-active -q k3s-agent || curl -sfL https://get.k3s.io | K3S_URL=https://$ip1:6443 K3S_TOKEN=$token INSTALL_K3S_EXEC='agent --node-ip $ip2 --flannel-iface $(iface rs-rdma2)' sh -"
 	on rs-rdma1 'command -v helm >/dev/null || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash'
 	on rs-rdma1 'for i in $(seq 60); do [ "$(k3s kubectl get nodes --no-headers 2>/dev/null | grep -c " Ready")" = 2 ] && exit 0; sleep 2; done; k3s kubectl get nodes; exit 1' ;;
 install)
