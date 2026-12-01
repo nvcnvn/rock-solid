@@ -406,11 +406,14 @@ func (h *mount) linkAgain(ino uint64, name string) {
 // A resent CREATE or MKDIR whose first send applied answers the inode it made, not one the
 // restarted daemon drew for it.
 func TestAResentCreateOrMkdirAnswersTheInodeItMade(t *testing.T) {
-	for _, op := range []fuseproto.Opcode{fuseproto.OpCreate, fuseproto.OpMkdir} {
+	for _, op := range []fuseproto.Opcode{fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpMknod} {
 		h := newMount(t, Config{})
 		r := fuseproto.Request{Opcode: op, NodeID: meta.RootInode, Name: []byte("n"), Mode: uint32(meta.ModeFile | 0o644)}
-		if op == fuseproto.OpMkdir {
+		switch op {
+		case fuseproto.OpMkdir:
 			r.Mode = 0o755
+		case fuseproto.OpMknod:
+			r.Mode = 0o010644
 		}
 		h.create(meta.RootInode, "pre")
 		h.mkdir(meta.RootInode, "predir")
