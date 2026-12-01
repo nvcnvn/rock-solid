@@ -381,6 +381,31 @@ func TestASuccessorTakesForgetsOfNodesItDoesNotKnow(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
 }
 
+// A resent FLUSH whose first send's commit landed commits the attributes again under its own
+// replay ID rather than take that commit's replayed result for its own: writes acknowledged while
+// the first send was in flight, after its commit was built, need a later mtime.
+func TestAResentFlushCommitsAgainPastItsFirstSendsCommit(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	listed := h.m.Handles(nil)
+	h.now += 1e9
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	h.ok(u)
+	first := h.attr(ino)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.now += 1e9
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: u | fuseproto.UniqueResend, NodeID: ino, Fh: fh}, &h.out)
+	h.serve()
+	h.errno(u|fuseproto.UniqueResend, EIO)
+	if a := h.attr(ino); a.Mtime <= first.Mtime {
+		t.Fatalf("after the resent FLUSH the attributes are %+v, its first send's %+v", a, first)
+	}
+}
+
 // A successor commits the attributes of a file whose handle is Lost at that handle's close, the
 // FLUSH that takes the lost writes' EIO: the predecessor's writes inside the committed size are on
 // the chunks, and without a new mtime another node's kernel keeps its pages of the file across a

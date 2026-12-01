@@ -374,7 +374,10 @@ func (m *Machine) drain(o *op, out *Output) {
 // mtime, the latest of its last write's time and the stored mtime plus 1 ns. A size it extends
 // waits for a purge a truncate the node took may have left pending, during which the truncate's
 // drain cuts the writes sent before it. One whose handle's session the mount left before it
-// builds its Txn fails EIO, as the owner may have purged past its writes without that drain.
+// builds its Txn fails EIO, as the owner may have purged past its writes without that drain. A
+// resent one whose first send's commit landed commits again under a replay ID of its own: writes
+// acknowledged while that send was in flight need a later mtime, and the replayed result is not
+// what its Txn would have set.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
@@ -438,6 +441,10 @@ func (m *Machine) commit(o *op, out *Output) {
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
 		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
 	case -1:
+		if o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
+			m.rerun(o, EIO, out)
+			return
+		}
 		n.attr = o.attr
 		m.change(n)
 		if n.lastWrite <= o.wtime && n.written <= o.attr.Size {
