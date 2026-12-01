@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -268,18 +269,28 @@ func tookAttr(o *op, s int, a *meta.Attr) bool {
 	return o.got[s].ok && meta.DecodeAttr(o.got[s].v, a) == nil
 }
 
-// unlink serves UNLINK and RMDIR.
+// unlink serves UNLINK and RMDIR. A first send takes the entry the last LOOKUP read and the
+// file's attributes while the machine's caches hold them, and reads only what they miss: the Txn
+// checks both, and a failed check sends it again from fresh reads.
 func (m *Machine) unlink(o *op, out *Output) {
 	dir, rmdir := o.req.NodeID, o.req.Opcode == fuseproto.OpRmdir
+	cache := !o.again && o.mreq.ID&1 == 0 && o.req.Unique&fuseproto.UniqueResend == 0
 	switch o.step {
 	case 0:
-		m.get(o, 0, dir, meta.InodeEntry, o.req.Name, out)
-		o.step = 1
-	case 1:
-		if !m.child(o, out) {
+		l := &m.looked
+		o.cached = cache && m.tick < l.until && l.dir == dir && bytes.Equal(l.name, o.req.Name) && (l.mode == meta.ModeDir) == rmdir
+		if !o.cached {
+			m.get(o, 0, dir, meta.InodeEntry, o.req.Name, out)
+			o.step = 1
 			return
 		}
-		switch {
+		o.child, o.mode = l.child, l.mode
+		fallthrough
+	case 1:
+		if !o.cached && !m.child(o, out) {
+			return
+		}
+		switch n := m.nodes[o.child]; {
 		case rmdir && o.mode != meta.ModeDir:
 			m.fail(o, ENOTDIR, out)
 		case rmdir:
@@ -287,6 +298,9 @@ func (m *Machine) unlink(o *op, out *Output) {
 			m.build(o, o.fs.Rmdir(dir, o.req.Name, o.child, o.now), out)
 		case o.mode == meta.ModeDir:
 			m.fail(o, EISDIR, out)
+		case cache && n != nil && m.tick < n.xUntil:
+			o.attr, o.cached, o.step = n.attr, true, 3
+			m.build(o, o.fs.Unlink(dir, o.req.Name, o.child, &o.attr, o.now), out)
 		default:
 			m.get(o, 0, o.child, meta.InodeAttr, nil, out)
 			o.step = 2

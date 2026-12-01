@@ -196,6 +196,14 @@ type Machine struct {
 	plant   plants
 	// resending is set from a request the kernel resent after a restart until one it did not.
 	resending bool
+	// looked is the entry the last LOOKUP read, which an UNLINK or RMDIR of the name until its
+	// until takes instead of reading it again, as the kernel looks a file's name up just before.
+	// ponytail: one entry; a few when parallel unlinks in one directory miss it.
+	looked struct {
+		dir, child, mode uint64
+		name             []byte
+		until            core.Tick
+	}
 	// pool is the loop's, which READ replies and WRITEs waiting for a raise take their data from.
 	pool core.BufPool
 	// left is the session lease's time left at the call in hand, and parked the READs whose
@@ -301,10 +309,13 @@ type op struct {
 	// purgeAt is the sequence at which its read of the file's purge entry was sent.
 	purgeAt uint64
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
-	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO.
+	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO; cached
+	// one whose Txn conditions came from the machine's caches, which a failed check sends again
+	// from fresh reads, under a replay ID of its own when the check was final.
 	resolved bool
 	again    bool
 	lost     bool
+	cached   bool
 	over     uint64
 	omode    uint64
 	wtime    int64
@@ -725,6 +736,10 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		return
 	} else if foreign {
 		m.fail(o, EIO, out)
+		return
+	} else if f >= 0 && o.cached && o.fs.Txn.Ops[f].Final {
+		o.again = true
+		m.rerun(o, EIO, out)
 		return
 	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]

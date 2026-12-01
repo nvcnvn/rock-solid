@@ -128,3 +128,55 @@ func TestASetgidDirectoryGivesItsGroupAtASuccessor(t *testing.T) {
 		t.Fatalf("a file a successor made in a setgid directory has group %d, want 2000", e.Attr.GID)
 	}
 }
+
+// An UNLINK right after the kernel's LOOKUP of the name takes the entry and the file's attributes
+// from what the LOOKUP read, and only commits its Txn.
+func TestAnUnlinkAfterItsLookupReadsNothing(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	h.entry(h.lookup(meta.RootInode, "f"))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")})
+	if len(h.reads) != 0 || len(h.sent) != 1 {
+		t.Fatalf("an unlink after its lookup sent %d reads and %d Txns", len(h.reads), len(h.sent))
+	}
+	h.held = false
+	h.answerTxn(h.sent[0])
+	h.serve()
+	h.ok(u)
+	h.errno(h.lookup(meta.RootInode, "f"), ENOENT)
+}
+
+// An UNLINK whose cached entry or attributes another node changed since fails its Txn's check and
+// goes again from fresh reads: it unlinks the file the name names now, keeps the other name of a
+// file another node linked, and answers ENOENT for a name another node removed.
+func TestAnUnlinkFromAStaleCacheGoesAgainFromFreshReads(t *testing.T) {
+	h := newMount(t, Config{})
+	other := *h
+	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	unlink := func(name string) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(name)})
+	}
+
+	h.create(meta.RootInode, "f")
+	h.entry(h.lookup(meta.RootInode, "f"))
+	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+	theirs, _ := other.create(meta.RootInode, "f")
+	h.ok(unlink("f"))
+	h.errno(h.lookup(meta.RootInode, "f"), ENOENT)
+	if a := h.attr(theirs); a.Nlink != 0 {
+		t.Fatalf("the file the name named at the unlink has %d links", a.Nlink)
+	}
+
+	ino, _ := h.create(meta.RootInode, "g")
+	h.entry(h.lookup(meta.RootInode, "g"))
+	other.entry(other.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: []byte("l")}))
+	h.ok(unlink("g"))
+	if e := h.entry(h.lookup(meta.RootInode, "l")); e.NodeID != ino || e.Attr.Nlink != 1 {
+		t.Fatalf("the other name's entry %+v", e)
+	}
+
+	h.entry(h.lookup(meta.RootInode, "l"))
+	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("l")}))
+	h.errno(unlink("l"), ENOENT)
+}

@@ -241,6 +241,9 @@ func (m *Machine) lookup(o *op, out *Output) {
 			return
 		}
 		n.lookups++
+		l := &m.looked
+		l.dir, l.child, l.mode, l.until = o.req.NodeID, o.child, o.mode, m.tick+m.cacheFor()
+		l.name = append(l.name[:0], o.req.Name...)
 		a := shown(n)
 		e := m.entry(o.child, &a)
 		out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
