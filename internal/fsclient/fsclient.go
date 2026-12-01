@@ -714,8 +714,23 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		}
 		return
 	}
+	if r.Replayed && made(o) && len(r.Updated) > 0 {
+		o.child, o.fresh, o.step = r.Updated[len(r.Updated)-1], false, createReplayed
+		m.get(o, 0, o.child, meta.InodeAttr, nil, out)
+		return
+	}
 	o.step = -1
 	m.run(o, out)
+}
+
+// made reports o a request whose Txn makes an inode, as its step after the send says, whose
+// replay record names that inode.
+func made(o *op) bool {
+	switch o.req.Opcode {
+	case fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpSymlink, fuseproto.OpMknod:
+		return o.step == 3 && !o.trunc
+	}
+	return false
 }
 
 // entryKey reports a directory entry's key, which a case index's folded key is not.

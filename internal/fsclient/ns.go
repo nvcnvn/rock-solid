@@ -46,6 +46,9 @@ const (
 	createFetch
 	createOpened
 	createRegistered
+	// createReplayed reads the attributes of the inode a replay record names: a first send the
+	// daemon lost the answer to made it, not the one this send drew.
+	createReplayed
 )
 
 // create serves CREATE, MKDIR, SYMLINK and MKNOD.
@@ -157,6 +160,13 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		o.step = 3
 		m.build(o, err, out)
+	case createReplayed:
+		if !tookAttr(o, 0, &o.attr) {
+			m.fail(o, ENOENT, out)
+			return
+		}
+		o.step = -1
+		fallthrough
 	case -1:
 		opens := o.req.Opcode == fuseproto.OpCreate
 		if opens && !m.lockOpen(o, m.node(o.child)) {

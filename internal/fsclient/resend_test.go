@@ -161,8 +161,12 @@ func TestAResentXattrChangeWhoseFirstSendAppliedAnswersItsRecord(t *testing.T) {
 // A resent SYMLINK whose first send applied answers the inode it made.
 func TestAResentSymlinkAnswersTheInodeItMade(t *testing.T) {
 	h := newMount(t, Config{})
+	h.create(meta.RootInode, "pre")
 	h.held = true
 	u := h.symlink(meta.RootInode, "s", "target")
+	if len(h.sent) != 1 {
+		t.Fatalf("%d Txns for one symlink", len(h.sent))
+	}
 	h.drainHeld()
 	h.held = false
 	h.restart()
@@ -396,5 +400,32 @@ func (h *mount) linkAgain(ino uint64, name string) {
 	}
 	if r := h.apply(&other.Txn); r.FailedCheck != -1 {
 		h.t.Fatal(r)
+	}
+}
+
+// A resent CREATE or MKDIR whose first send applied answers the inode it made, not one the
+// restarted daemon drew for it.
+func TestAResentCreateOrMkdirAnswersTheInodeItMade(t *testing.T) {
+	for _, op := range []fuseproto.Opcode{fuseproto.OpCreate, fuseproto.OpMkdir} {
+		h := newMount(t, Config{})
+		r := fuseproto.Request{Opcode: op, NodeID: meta.RootInode, Name: []byte("n"), Mode: uint32(meta.ModeFile | 0o644)}
+		if op == fuseproto.OpMkdir {
+			r.Mode = 0o755
+		}
+		h.create(meta.RootInode, "pre")
+		h.mkdir(meta.RootInode, "predir")
+		h.held = true
+		r.Unique = h.send(r)
+		if len(h.sent) != 1 {
+			t.Fatalf("%d Txns for one create", len(h.sent))
+		}
+		h.drainHeld()
+		h.held = false
+		h.restart()
+		e := h.entry(h.resend(r))
+		h.restart()
+		if l := h.entry(h.lookup(meta.RootInode, "n")); e.NodeID != l.NodeID {
+			t.Errorf("resent opcode %d answered inode %x, the entry names %x", op, e.NodeID, l.NodeID)
+		}
 	}
 }

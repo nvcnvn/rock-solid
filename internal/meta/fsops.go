@@ -455,7 +455,14 @@ func (f *FS) Create(dir, up uint64, name []byte, child uint64, a *Attr, target [
 	if a.Mode&ModeType == ModeSymlink {
 		f.split(child, InodeTarget, nil, target, 0)
 	}
+	f.made(dir, name, child)
 	return f.end()
+}
+
+// made ends a Txn that makes child as name in dir with a Set of the entry's inode field to child,
+// which it already holds, so that the replay record's last Updated value names the inode made.
+func (f *FS) made(dir uint64, name []byte, child uint64) {
+	f.op(Update(f.key(dir, InodeEntry, name), 0, Set, child))
 }
 
 func (f *FS) create(dir, up uint64, name []byte, child, mode uint64, now int64) {
@@ -484,6 +491,7 @@ func (f *FS) Mkdir(dir, up uint64, name []byte, child uint64, a *Attr, fresh boo
 	}
 	f.op(Put(f.key(child, InodeAttr, nil), f.attr(a)))
 	f.op(Put(f.key(child, InodeParent, nil), f.u64(dir)))
+	f.made(dir, name, child)
 	return f.end()
 }
 

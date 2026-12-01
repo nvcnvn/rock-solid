@@ -332,7 +332,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{extendOverPurge: true}, 1},
 		{plants{daemonPunch: true}, 2},
 		{plants{tailInMemory: true}, 1},
-		{plants{noDrain: true}, 59},
+		{plants{noDrain: true}, 691},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.inv.Only(invTruncCut)
