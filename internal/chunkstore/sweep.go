@@ -16,15 +16,21 @@ const SweepInFlight = 16
 // member of, whatever its mark, since a member marked down may hold a chunk's newest copy. It
 // punches each through the PG's primary, so the punch is ordered above every version and recovery
 // cannot bring the chunk back. The disk is swept once a pass finds no chunk, every punch before it
-// answered.
+// answered. A pass that found chunks only in PGs that mark the disk down or in maintenance waits
+// for a newer table before the next starts: the up members answer its punches at once, but the
+// disk's own copies go only once it is marked up again and recovery reaches them.
 type Sweeper struct {
 	f     File
 	pg    uint32
 	todo  []core.ChunkID
 	found bool
-	sent  int
-	token uint64
-	plant sweepPlants
+	// upFound is set once the pass found a chunk in a PG that marks the disk up, and wait is the
+	// table epoch a pass that found chunks only elsewhere ended under.
+	upFound bool
+	wait    uint64
+	sent    int
+	token   uint64
+	plant   sweepPlants
 }
 
 // sweepPlants are bugs the volume sweep run plants.
@@ -51,10 +57,14 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 			if p == nil || !r.st.Serving() {
 				return false, nil
 			}
+			if s.pg == 0 && r.table.Epoch <= s.wait {
+				return false, nil
+			}
 			if n := uint32(len(p.PGs)); s.pg < n {
-				if slices.ContainsFunc(p.PGs[s.pg].Members, func(m Member) bool { return m.Disk == r.cfg.Disk && (m.Mark == MarkUp || !s.plant.upMembersOnly) }) {
+				if i := slices.IndexFunc(p.PGs[s.pg].Members, func(m Member) bool { return m.Disk == r.cfg.Disk }); i >= 0 && (p.PGs[s.pg].Members[i].Mark == MarkUp || !s.plant.upMembersOnly) {
 					s.todo = r.st.Index().VolumeChunks(s.todo, s.f.Pool, s.f.Volume, s.pg, n)
 					s.found = s.found || len(s.todo) > 0
+					s.upFound = s.upFound || len(s.todo) > 0 && p.PGs[s.pg].Members[i].Mark == MarkUp
 				}
 				s.pg++
 				continue
@@ -65,7 +75,11 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 			if !s.found || s.plant.sweptOnSend {
 				return true, nil
 			}
-			s.pg, s.found = 0, false
+			s.wait = 0
+			if !s.upFound {
+				s.wait = r.table.Epoch
+			}
+			s.pg, s.found, s.upFound = 0, false, false
 			return false, nil
 		}
 		c := s.todo[0]

@@ -186,9 +186,46 @@ func TestADiskMarkedDownIsNotSweptPastItsChunks(t *testing.T) {
 	}
 }
 
-// markedDownSweepKeeps runs TestADiskMarkedDownIsNotSweptPastItsChunks' story and reports whether
-// every disk reported swept and W reads back once disk 1 returns.
-func markedDownSweepKeeps(t *testing.T, plant sweepPlants) bool {
+// A disk marked down in the PG where it alone holds W's chunk finds it again on every pass until it
+// is marked up and recovered, while the up members answer its punch at once: it punches the chunk
+// once per placement table, not once per pass.
+func TestADiskMarkedDownPunchesOncePerTable(t *testing.T) {
+	t.Parallel()
+	r, ch, d1 := markedDownWithW(t)
+	c := r.c
+	k := c.node(d1)
+	sw := NewSweeper(testPool, 1)
+	cl := NewClient(ClientConfig{Session: PurgerSession(uint64(100 + k)), Incarnation: 1})
+	for range 50 {
+		before := sw.token
+		c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
+			var out ClientOutput
+			if swept, err := sw.Next(ctx, rep, cl, &out); swept || err != nil {
+				t.Fatalf("disk %d holding %v reported swept %v, %v", d1, ch, swept, err)
+			}
+		})
+		for range sw.token - before {
+			sw.Answered()
+		}
+	}
+	if sw.token != 1 {
+		t.Fatalf("disk %d, marked down under one table, punched %v %d times over 50 calls", d1, ch, sw.token)
+	}
+	tbl := c.table
+	tbl.Epoch++
+	c.call(k, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
+	c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
+		var out ClientOutput
+		_, _ = sw.Next(ctx, rep, cl, &out)
+	})
+	if sw.token != 2 {
+		t.Fatalf("disk %d punched %v %d times once a newer table came, not twice", d1, ch, sw.token)
+	}
+}
+
+// markedDownWithW runs the story up to disk 1 marked down holding W's chunk of volume 1 alone, the
+// others back, and returns the run, the chunk and disk 1.
+func markedDownWithW(t *testing.T) (*soleRun, core.ChunkID, uint32) {
 	r := newSoleRun(t, 3, 1, 3)
 	c := r.c
 	ch := chunkIn(pg0, 1, 0)
@@ -216,6 +253,15 @@ func markedDownSweepKeeps(t *testing.T, plant sweepPlants) bool {
 	if got := c.reps[c.node(d1)].Store().Index().VolumeChunks(nil, testPool, 1, 0, 1); !slices.Contains(got, ch) {
 		t.Fatalf("disk %d holds %v of volume 1, not W's chunk %v", d1, got, ch)
 	}
+	return r, ch, d1
+}
+
+// markedDownSweepKeeps runs TestADiskMarkedDownIsNotSweptPastItsChunks' story and reports whether
+// every disk reported swept and W reads back once disk 1 returns.
+func markedDownSweepKeeps(t *testing.T, plant sweepPlants) bool {
+	r, ch, d1 := markedDownWithW(t)
+	c := r.c
+	w := bytes.Repeat([]byte{0x22}, core.BlockSize)
 	for k := range c.reps {
 		cl := NewClient(ClientConfig{Session: PurgerSession(uint64(100 + k)), Incarnation: 1})
 		sw := NewSweeper(testPool, 1)
