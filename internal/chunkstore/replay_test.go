@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -18,6 +19,8 @@ const replayMaxPiece = 4096
 type runStore struct {
 	blobs map[disklog.BlobRef][]byte
 	lsn   uint64
+	// piece is the tree's MaxPiece, replayMaxPiece when 0.
+	piece int
 }
 
 // checkpoint flushes tree a piece at a time and returns the roots of the runs a manifest would name.
@@ -27,7 +30,7 @@ func (s *runStore) checkpoint(t testing.TB, tree *lsm.Tree) []disklog.BlobRef {
 		t.Fatal(err)
 	}
 	roots := slices.Clone(tree.CarriedRuns())
-	buf := make([]byte, replayMaxPiece)
+	buf := make([]byte, cmp.Or(s.piece, replayMaxPiece))
 	for {
 		n, root, err := tree.NextPiece(buf)
 		if err != nil {

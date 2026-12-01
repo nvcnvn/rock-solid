@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -610,4 +611,45 @@ func TestANewerPurgerTermForgetsTheOlderTermsRecords(t *testing.T) {
 	check("live")
 	h.rebuild()
 	check("rebuilt")
+}
+
+// BenchmarkResendAfterWrites times a 4K client write's lookup in the resend table and the apply of
+// its record, after the session wrote 1 GiB over and over in 128 KiB writes, its tree flushed every
+// 64 MiB of them and merged as a disk's device loop merges it: the cost must not grow with the writes.
+func BenchmarkResendAfterWrites(b *testing.B) {
+	for _, before := range []int{0, 16_000, 96_000} {
+		b.Run(fmt.Sprintf("writes=%d", before), func(b *testing.B) {
+			x := NewIndex(slabTree(b, TreeConfig(lsm.Config{MaxPiece: 1 << 20})), 0, 0)
+			s := &runStore{blobs: map[disklog.BlobRef][]byte{}, piece: 1 << 20}
+			req := uint64(0)
+			ev := record(0, disklog.Entry{}, disklog.Entry{})
+			write := func(c core.ChunkID, first, count uint16) {
+				req++
+				if _, stale := x.Resent(1, c, 8, 7, 1, req); stale {
+					b.Fatalf("request %d stale", req)
+				}
+				ev.LBA = core.LBA(64 * req)
+				ev.Entries[0] = disklog.WriterEntry(1, c, req, 8, 7, 1, req, req)
+				ev.Entries[1] = disklog.WriteEntry(1, c, req, first, count)
+				ev.Entries[1].Last = true
+				ev.Payloads[0], ev.Payloads[1] = disklog.PayloadOffset(ev.Entries, 0), disklog.PayloadOffset(ev.Entries, 1)
+				x.must(x.Apply(ev))
+			}
+			const per = core.BlocksPerChunk / 32
+			for i := range before {
+				write(chunk(uint32(i/per%256)), uint16(i%per*32), 32)
+				if req%512 == 0 {
+					s.checkpoint(b, x.Tree())
+					compactAll(b, x.Tree())
+				}
+			}
+			b.Logf("%d runs", x.Tree().Runs())
+			i := 0
+			b.ReportAllocs()
+			for b.Loop() {
+				write(chunk(uint32(i%256)), uint16(i*7919%core.BlocksPerChunk), 1)
+				i++
+			}
+		})
+	}
 }
