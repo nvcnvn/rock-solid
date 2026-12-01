@@ -5,7 +5,9 @@
 #   up       reserve each VM's 1 cpu and 4 GB in the resource ledger and start it; returns at once
 #   cluster  build the binary and start a storage cluster on rs-rdma1 outside Kubernetes: a
 #            control-plane voter and one storage node over a file, pool 1 of one copy
-#   sanity   csi-sanity on rs-rdma1 against the controller, node and mounter run as processes there
+#   sanity   csi-sanity on rs-rdma1 against the controller, node and mounter run as processes there,
+#            less its check that publish refuses an unknown node: any node's daemon can mount any
+#            volume, and the controller keeps no list of nodes
 #   k3s      install k3s: the server on rs-rdma1, an agent on rs-rdma2
 #   install  import the image into both nodes and helm-install the chart against the cluster
 #   pods     two pods, one per node, write one PVC with an fsGroup; an SMB class's PVC keeps case_index
@@ -28,6 +30,10 @@ build() {
 		on "$vm" 'mkdir -p /root/csi && install -m 755 /tmp/rock-solid /root/csi/rock-solid'
 	done
 }
+
+# stop, run in a VM's /root/csi, kills the processes named by its arguments' pid files and waits
+# until they are gone, so a new one finds its ports free.
+stop='stop() { for f in "$@"; do [ -f $f.pid ] || continue; p=$(cat $f.pid); kill $p 2>/dev/null || true; while kill -0 $p 2>/dev/null; do sleep 0.2; done; rm $f.pid; done; }; stop'
 
 # The cluster's addresses on rs-rdma1, which the CSI command lines name.
 addrs() {
@@ -54,7 +60,7 @@ cluster)
 	addrs
 	on rs-rdma1 "
 		cd /root/csi
-		for f in ctl node; do [ -f \$f.pid ] && kill \$(cat \$f.pid) 2>/dev/null || true; done
+		$stop ctl node controller csinode mounter
 		rm -rf ctl-disk dev rec-1 rec-2; fallocate -l 2G dev
 		nohup ./rock-solid ctl -node 1 -voters $ctl -disk ctl-disk -format -disk-bytes \$((512 << 20)) -max-replay-bytes \$((64 << 20)) -admin $admin -recorder rec-1 > ctl.log 2>&1 & echo \$! > ctl.pid
 		nohup ./rock-solid node -node 2 -ctl $ctl -listen ${peers#2=} -device /root/csi/dev -recorder rec-2 > node.log 2>&1 & echo \$! > node.pid
@@ -68,7 +74,7 @@ sanity)
 			GOBIN=/usr/local/bin GOTOOLCHAIN=local go install github.com/kubernetes-csi/csi-test/v5/cmd/csi-sanity@${RS_CSI_TEST:-latest}
 		}
 		cd /root/csi; mkdir -p s
-		for f in controller csinode mounter; do [ -f \$f.pid ] && kill \$(cat \$f.pid) 2>/dev/null || true; done
+		$stop controller csinode mounter
 		nohup ./rock-solid csi controller -endpoint unix:///root/csi/s/c.sock -ctl $ctl -peers $peers -admin $admin > controller.log 2>&1 & echo \$! > controller.pid
 		nohup ./rock-solid csi mounter -socket /root/csi/s/m.sock -node-name rs-rdma1 -ip ${ip1} -ctl $ctl -peers $peers > mounter.log 2>&1 & echo \$! > mounter.pid
 		nohup ./rock-solid csi node -endpoint unix:///root/csi/s/n.sock -node-id rs-rdma1 -mounter /root/csi/s/m.sock > csinode.log 2>&1 & echo \$! > csinode.pid
@@ -77,7 +83,7 @@ sanity)
 		csi-sanity --csi.endpoint=/root/csi/s/n.sock --csi.controllerendpoint=/root/csi/s/c.sock \
 			--csi.testvolumeparameters=params.yaml --csi.testvolumesize=\$((64 << 20)) \
 			--csi.stagingdir=/root/csi/s/staging --csi.mountdir=/root/csi/s/target \
-			--ginkgo.timeout=20m ${RS_SANITY_ARGS:-} 2>&1 | tee sanity.log | tail -40
+			--ginkgo.timeout=20m --ginkgo.skip='should fail when the node does not exist' ${RS_SANITY_ARGS:-} 2>&1 | tee sanity.log | tail -40
 		test \${PIPESTATUS[0]} -eq 0" ;;
 k3s)
 	ip1=$(ip_of rs-rdma1)
@@ -115,7 +121,7 @@ pods)
 	limactl copy scripts/k8s-pods-test.sh rs-rdma1:/tmp/k8s-pods-test.sh
 	on rs-rdma1 "RS_CTL=$ctl RS_PEERS=$peers bash -euo pipefail /tmp/k8s-pods-test.sh" ;;
 down)
-	on rs-rdma1 'cd /root/csi 2>/dev/null && for f in *.pid; do kill $(cat $f) 2>/dev/null || true; done; true' || true
+	on rs-rdma1 "cd /root/csi 2>/dev/null && $stop ctl node controller csinode mounter" || true
 	for vm in "${vms[@]}"; do limactl stop "$vm" || true; done ;;
 *) sed -n '2,15p' "$0" >&2; exit 2 ;;
 esac

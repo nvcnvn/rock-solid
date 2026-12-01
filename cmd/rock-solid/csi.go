@@ -126,7 +126,6 @@ func serveCSI(cfg csiConfig) error {
 	}
 	id := &csi.Identity{Version: strconv.Itoa(release)}
 	if cfg.Mode == "controller" {
-		id.Controller = true
 		return csi.Server(id, &csi.Controller{Cluster: &csiCluster{cfg: cfg}, Now: time.Now}, nil).Serve(l)
 	}
 	n := &csi.Node{ID: cfg.NodeID, Mounter: csi.NewMountClient(cfg.Socket), FS: csi.HostFS{}}

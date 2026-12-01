@@ -13,11 +13,10 @@ import (
 	"google.golang.org/grpc"
 )
 
-// Identity is the CSI identity service; it names the controller service when the process runs one.
+// Identity is the CSI identity service.
 type Identity struct {
 	csi.UnimplementedIdentityServer
-	Version    string
-	Controller bool
+	Version string
 }
 
 // GetPluginInfo answers the driver's name and version.
@@ -25,13 +24,12 @@ func (i *Identity) GetPluginInfo(context.Context, *csi.GetPluginInfoRequest) (*c
 	return &csi.GetPluginInfoResponse{Name: Name, VendorVersion: i.Version}, nil
 }
 
-// GetPluginCapabilities answers the controller service, if this process runs it.
+// GetPluginCapabilities answers the controller service, which the driver provides from its
+// controller process; the node plugin answers it too, as the driver's identity.
 func (i *Identity) GetPluginCapabilities(context.Context, *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
-	r := &csi.GetPluginCapabilitiesResponse{}
-	if i.Controller {
-		r.Capabilities = append(r.Capabilities, &csi.PluginCapability{Type: &csi.PluginCapability_Service_{Service: &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_CONTROLLER_SERVICE}}})
-	}
-	return r, nil
+	return &csi.GetPluginCapabilitiesResponse{Capabilities: []*csi.PluginCapability{
+		{Type: &csi.PluginCapability_Service_{Service: &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_CONTROLLER_SERVICE}}},
+	}}, nil
 }
 
 // Probe answers ready: a process that serves is ready.
