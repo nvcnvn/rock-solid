@@ -390,7 +390,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **ublk, NVMe-oF, NBD, iSCSI.** Ways to present a block device. ublk lets a user-space process (the daemon) serve a local block device through io_uring. NVMe over Fabrics (NVMe-oF) and iSCSI expose a block device over the network; NBD is Linux's simple network block device. ublk's **user recovery** keeps the device and holds its I/O while the daemon restarts, and with **reissue** hands the requests the dead daemon held to its successor.
 
-**Incarnation.** One run of a daemon process within its session: 1 for the session's first, and a successor's start time for each that resumes it. Every connection's hello and every chunk write and punch carry it. A primary that has seen a newer incarnation of a client's session, or holds a session table naming one, rejects the older one's writes, checking when it orders each write, so bytes a dead daemon left on the wire, or a write the primary already held, cannot land after its successor's. See [Daemon restart and upgrade](design/file-frontend-ops.md#daemon-restart-and-upgrade).
+**Incarnation.** One run of a daemon within its session: 1 for the first, a successor's start time for each that resumes it. Hellos, chunk writes and punches carry it. A primary that has seen a newer incarnation of a session, or holds a session table naming one, rejects the older one's writes when it orders them, so a dead daemon's late bytes cannot land after its successor's. See [Daemon restart and upgrade](design/file-frontend-ops.md#daemon-restart-and-upgrade).
 
 **S3, object, bucket.** S3 is Amazon's object-storage protocol, which many systems implement. An object is a whole blob written at once under a key; a bucket holds objects.
 
