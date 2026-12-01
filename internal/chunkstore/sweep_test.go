@@ -212,14 +212,27 @@ func TestADiskMarkedDownPunchesOncePerTable(t *testing.T) {
 		t.Fatalf("disk %d, marked down under one table, punched %v %d times over 50 calls", d1, ch, sw.token)
 	}
 	tbl := c.table
-	tbl.Epoch++
-	c.call(k, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
-	c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
-		var out ClientOutput
-		_, _ = sw.Next(ctx, rep, cl, &out)
-	})
+	next := func() {
+		c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
+			var out ClientOutput
+			_, _ = sw.Next(ctx, rep, cl, &out)
+		})
+	}
+	publish := func() {
+		tbl.Epoch++
+		c.call(k, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
+	}
+	publish()
+	next()
 	if sw.token != 2 {
 		t.Fatalf("disk %d punched %v %d times once a newer table came, not twice", d1, ch, sw.token)
+	}
+	publish()
+	sw.Answered()
+	next()
+	next()
+	if sw.token != 3 {
+		t.Fatalf("disk %d punched %v %d times, not again under the table that came while its punch was out", d1, ch, sw.token)
 	}
 }
 

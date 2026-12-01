@@ -24,13 +24,14 @@ type Sweeper struct {
 	pg    uint32
 	todo  []core.ChunkID
 	found bool
-	// upFound is set once the pass found a chunk in a PG that marks the disk up, and wait is the
-	// table epoch a pass that found chunks only elsewhere ended under.
-	upFound bool
-	wait    uint64
-	sent    int
-	token   uint64
-	plant   sweepPlants
+	// upFound is set once the pass found a chunk in a PG that marks the disk up, epoch is the table
+	// epoch the pass started under, and wait that of a pass that found chunks only elsewhere: a
+	// table that came during the pass may already mark the disk up.
+	upFound     bool
+	epoch, wait uint64
+	sent        int
+	token       uint64
+	plant       sweepPlants
 }
 
 // sweepPlants are bugs the volume sweep run plants.
@@ -57,8 +58,11 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 			if p == nil || !r.st.Serving() {
 				return false, nil
 			}
-			if s.pg == 0 && r.table.Epoch <= s.wait {
-				return false, nil
+			if s.pg == 0 {
+				if r.table.Epoch <= s.wait {
+					return false, nil
+				}
+				s.epoch = r.table.Epoch
 			}
 			if n := uint32(len(p.PGs)); s.pg < n {
 				if i := slices.IndexFunc(p.PGs[s.pg].Members, func(m Member) bool { return m.Disk == r.cfg.Disk }); i >= 0 && (p.PGs[s.pg].Members[i].Mark == MarkUp || !s.plant.upMembersOnly) {
@@ -77,7 +81,7 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 			}
 			s.wait = 0
 			if !s.upFound {
-				s.wait = r.table.Epoch
+				s.wait = s.epoch
 			}
 			s.pg, s.found, s.upFound = 0, false, false
 			return false, nil
