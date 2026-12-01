@@ -9,18 +9,20 @@
 \* the chunk, and recovery copies a newer version from one disk to another (Sync), so the newest
 \* version of a chunk is what every disk converges to. Placement groups, peering and the term
 \* fence are taken as given (the epoch and purge models check them); a write lands on one up disk
-\* and reaches the others by Sync. Delete is the moment the session table listing the volume is
-\* acknowledged, by every store but those marked down, and Lost the moment the listing again
-\* that drops a disk is; a recovery copy is one step because that listing waits until no PG
-\* that named the disk can still take a copy read from it. Each rule the design states is a BOOLEAN
-\* constant: the ci configurations set every rule TRUE, and each negative configuration changes one.
+\* and reaches the others by Sync, or by Take and a later CopyLand for up to MaxLateCopies copies.
+\* Delete is the moment the session table listing the volume is acknowledged, by every store but
+\* those marked down, and Lost the moment the listing again that drops a disk is; that listing
+\* waits until no PG that named the disk can still take a copy read from it, so no copy is taken
+\* from a lost disk. Each rule the design states is a BOOLEAN constant: the ci configurations set
+\* every rule TRUE, and each negative configuration changes one.
 
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
     Disks,          \* the disks of the volume's pool
     Chunks,         \* the volume's chunk IDs
-    MaxWrites, MaxPunches, MaxDowns, MaxCrashes, MaxLosses, MaxLost
+    MaxWrites, MaxPunches, MaxDowns, MaxCrashes, MaxLosses, MaxLost,
+    MaxLateCopies   \* how many recovery copies may land after they are taken
 
 CONSTANTS
     WritersStopped, \* no write of the volume's chunks is ordered once its record says deleting
@@ -30,7 +32,8 @@ CONSTANTS
     PunchOrdered,   \* a sweep punches through the primary, never deletes its own copy
     EmptyPass,      \* a disk reports swept only after a pass that found no live chunk
     EveryDisk,      \* the record goes only once every disk of the pool reported, down ones too
-    LostResets      \* a disk declared lost voids every report, so each disk sweeps again
+    LostResets,     \* a disk declared lost voids every report, so each disk sweeps again
+    AckAfterCopies  \* a store acknowledges a listing only once the copies it took before are durable
 
 VARIABLES
     ver, live,      \* per disk and chunk: the version held (0 none) and whether it holds data
@@ -45,9 +48,11 @@ VARIABLES
     msgs,           \* punches on their way to a primary
     wq,             \* writes ordered and not answered, as <<disk, chunk, version>>
     strays,         \* writes answered failed whose copy is still on its way to its disk
+    rq,             \* recovery copies taken and not durable, as <<disk, chunk, version, data, source>>
+    lates,          \* how many copies were taken to land later
     writes, punches, downs, crashes, losses
 
-vars == <<ver, live, nv, up, lost, record, swept, active, pending, found, msgs, wq, strays,
+vars == <<ver, live, nv, up, lost, record, swept, active, pending, found, msgs, wq, strays, rq, lates,
           writes, punches, downs, crashes, losses>>
 
 Init ==
@@ -62,12 +67,12 @@ Init ==
     /\ pending = [d \in Disks |-> {}]
     /\ found = [d \in Disks |-> FALSE]
     /\ msgs = {}
-    /\ wq = {} /\ strays = {}
+    /\ wq = {} /\ strays = {} /\ rq = {} /\ lates = 0
     /\ writes = 0 /\ punches = 0 /\ downs = 0 /\ crashes = 0 /\ losses = 0
 
 Counters == <<writes, punches, downs, crashes, losses>>
 Sweep == <<swept, active, pending, found>>
-Writes == <<wq, strays>>
+Writes == <<wq, strays, rq, lates>>
 
 \* Disk d stores version v of c, unless it holds a newer one.
 Store(d, c, v, data) ==
@@ -83,28 +88,28 @@ Write(d, c) ==
     /\ wq' = wq \cup {<<d, c, nv + 1>>}
     /\ nv' = nv + 1
     /\ writes' = writes + 1
-    /\ UNCHANGED <<ver, live, up, lost, record, Sweep, msgs, strays, punches, downs, crashes, losses>>
+    /\ UNCHANGED <<ver, live, up, lost, record, Sweep, msgs, strays, rq, lates, punches, downs, crashes, losses>>
 
 \* The write is durable in d's index, and answered.
 Land(d, c, v) ==
     /\ <<d, c, v>> \in wq /\ d \in up
     /\ wq' = wq \ {<<d, c, v>>}
     /\ Store(d, c, v, TRUE)
-    /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, strays, Counters>>
+    /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, strays, rq, lates, Counters>>
 
 \* The write is answered failed, its primary gone, while its copy may still reach d.
 Fail(d, c, v) ==
     /\ <<d, c, v>> \in wq
     /\ wq' = wq \ {<<d, c, v>>}
     /\ strays' = strays \cup {<<d, c, v>>}
-    /\ UNCHANGED <<ver, live, nv, up, lost, record, Sweep, msgs, Counters>>
+    /\ UNCHANGED <<ver, live, nv, up, lost, record, Sweep, msgs, rq, lates, Counters>>
 
 LandStray(d, c, v) ==
     /\ <<d, c, v>> \in strays /\ d \in up
     /\ record = "live" \/ ~StraysRefused
     /\ strays' = strays \ {<<d, c, v>>}
     /\ Store(d, c, v, TRUE)
-    /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, wq, Counters>>
+    /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, wq, rq, lates, Counters>>
 
 \* Recovery or replication: up disk d takes e's newer version of c.
 Sync(d, e, c) ==
@@ -113,8 +118,25 @@ Sync(d, e, c) ==
     /\ live' = [live EXCEPT ![d][c] = live[e][c]]
     /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, Writes, Counters>>
 
-\* Acked(d): d's store acknowledged the table listing the volume.
-Acked(d) == AckAfterWrites => \A w \in wq : w[1] # d
+\* Up disk d takes a copy of e's newer version of c, which reaches its index later, whatever
+\* becomes of e meanwhile.
+Take(d, e, c) ==
+    /\ d \in up /\ e \in up /\ ver[e][c] > ver[d][c] /\ lates < MaxLateCopies
+    /\ rq' = rq \cup {<<d, c, ver[e][c], live[e][c], e>>}
+    /\ lates' = lates + 1
+    /\ UNCHANGED <<ver, live, nv, up, lost, record, Sweep, msgs, wq, strays, Counters>>
+
+CopyLand(d, c, v, l, e) ==
+    /\ <<d, c, v, l, e>> \in rq /\ d \in up
+    /\ rq' = rq \ {<<d, c, v, l, e>>}
+    /\ Store(d, c, v, l)
+    /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, wq, strays, lates, Counters>>
+
+\* Acked(d): d's store acknowledged the table listing the volume. A copy on its way from a lost
+\* disk was taken before the listing that dropped it.
+Acked(d) ==
+    /\ AckAfterWrites => \A w \in wq : w[1] # d
+    /\ AckAfterCopies => \A r \in rq : r[1] # d \/ r[5] \notin lost
 
 \* DeleteVolume: the record says deleting, in the Txn that removes the volume's key range, and
 \* the table listing the volume is acknowledged: every store acknowledged it but those marked down.
@@ -149,11 +171,12 @@ Lost(d) ==
     /\ live' = [live EXCEPT ![d] = [c \in Chunks |-> FALSE]]
     /\ wq' = {w \in wq : w[1] # d}
     /\ strays' = {w \in strays : w[1] # d}
+    /\ rq' = {r \in rq : r[1] # d}
     /\ IF LostResets
        THEN /\ swept' = {} /\ active' = {} /\ pending' = [e \in Disks |-> {}]
        ELSE /\ active' = active \ {d} /\ pending' = [pending EXCEPT ![d] = {}]
             /\ UNCHANGED swept
-    /\ UNCHANGED <<nv, record, found, msgs, Counters>>
+    /\ UNCHANGED <<nv, record, found, msgs, lates, Counters>>
 
 \* A pass scans the disk's index for the volume's live chunks.
 StartPass(d) ==
@@ -219,7 +242,8 @@ Next ==
     \/ \E w \in wq : Land(w[1], w[2], w[3]) \/ Fail(w[1], w[2], w[3])
     \/ \E w \in strays : LandStray(w[1], w[2], w[3])
     \/ \E c \in Chunks : Lose(c)
-    \/ \E d, e \in Disks, c \in Chunks : Sync(d, e, c)
+    \/ \E d, e \in Disks, c \in Chunks : Sync(d, e, c) \/ Take(d, e, c)
+    \/ \E r \in rq : CopyLand(r[1], r[2], r[3], r[4], r[5])
 
 Spec == Init /\ [][Next]_vars
 

@@ -188,6 +188,7 @@ epoch/neg-resend-recovery-whole-range	none	The rule is appendResendRecords' filt
 epoch/neg-resend-no-watermark	chunkstore.noWatermark	TestATrimmedWriteSentAgainIsStale
 epoch/neg-resend-trim-on-answer	chunkstore.trimOnAnswer	TestAWriteIsStaleOnlyOnceItsClientHeard
 voldel/neg-ack-before-answered	open	Volume writers refused
+voldel/neg-copy-landed	open	Volume writers refused
 voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
 voldel/neg-lost-no-reset	open	Volume record dropped
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
