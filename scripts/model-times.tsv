@@ -164,6 +164,7 @@ epoch/neg-torn-vetoes.cfg	92
 epoch/neg-transfer-keeps-lease.cfg	32
 epoch/neg-widen-past-two-drift.cfg	187
 epoch/neg-write-on-unfound.cfg	155
+purge/ci-create.cfg	6
 purge/ci-extend.cfg	64
 purge/ci-fence.cfg	257
 purge/ci-list.cfg	142

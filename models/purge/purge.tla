@@ -98,7 +98,8 @@ vars == <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry,
 
 Init ==
     /\ size = [i \in Inodes |-> InitSize]
-    /\ allocEnd = [i \in Inodes |-> CeilChunk(InitSize)]
+    \* A create commits alloc_end 1, so a new file's first chunk needs no raise.
+    /\ allocEnd = [i \in Inodes |-> Max(1, CeilChunk(InitSize))]
     /\ aver = [i \in Inodes |-> 0]
     /\ linked = [i \in Inodes |-> TRUE]
     /\ orphan = [i \in Inodes |-> FALSE]
