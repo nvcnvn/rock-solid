@@ -659,3 +659,14 @@ func (s *Store) resetCleaner(ctx *core.Context) {
 	}
 	s.cl.passes, s.cl.sent, s.cl.sentHead, s.cl.tried = nil, s.cl.sent[:0], 0, false
 }
+
+// Room is the live blocks the store's log holds outside its reserve while its cleaner can still
+// free a segment, its disk's size less what its node reports as the log's reserve; 0 while it
+// recovers.
+func (s *Store) Room() uint64 {
+	if s.log == nil {
+		return 0
+	}
+	room, _ := disklog.Room(s.cfg.Log, s.log.Superblock().Geometry, movedEntryBytes)
+	return room
+}
