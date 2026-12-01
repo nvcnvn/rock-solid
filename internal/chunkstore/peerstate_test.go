@@ -22,14 +22,14 @@ func inPG(pg, pgs uint32, n int) []core.ChunkID {
 
 func (h *harness) persist(pg, pgs, interval uint32, missing []ChunkVersion) uint64 {
 	id := h.id()
-	h.s.Persist(&h.ctx, id, pg, pgs, interval, missing, nil, &h.out)
+	h.s.Persist(&h.ctx, id, testPool, pg, pgs, interval, missing, nil, &h.out)
 	h.take()
 	return id
 }
 
 func (h *harness) peerState(pg, pgs uint32) ([]ChunkPeer, uint32) {
 	h.t.Helper()
-	got, decided, err := h.s.PeerState(pg, pgs, nil)
+	got, decided, err := h.s.PeerState(testPool, pg, pgs, nil)
 	if err != nil {
 		h.t.Fatalf("PeerState(%d of %d): %v", pg, pgs, err)
 	}
@@ -123,7 +123,7 @@ func TestAPersistedMissingListListsItsChunks(t *testing.T) {
 	h.sync(h.write(theirs[0], 0, fill(core.BlockSize, 3), 0))
 	kept := MakeVersion(4, 2)
 	id := h.persist(1, 2, 5, []ChunkVersion{{Chunk: ours[0], Version: kept}, {Chunk: ours[2]}})
-	if _, _, err := h.s.PeerState(1, 2, nil); !errors.Is(err, ErrUnresolved) {
+	if _, _, err := h.s.PeerState(testPool, 1, 2, nil); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("PeerState while the list is being persisted: %v", err)
 	}
 	if _, ok := h.replies[id]; ok {
@@ -227,7 +227,7 @@ func TestPeeringStateRefusals(t *testing.T) {
 		if err := h.reply(h.persist(p.pg, p.pgs, p.interval, nil)).Err; !errors.Is(err, ErrRange) {
 			t.Fatalf("persist of PG %d of %d in interval %d: %v", p.pg, p.pgs, p.interval, err)
 		}
-		if _, _, err := h.s.PeerState(p.pg, p.pgs, nil); p.interval != 0 && !errors.Is(err, ErrRange) {
+		if _, _, err := h.s.PeerState(testPool, p.pg, p.pgs, nil); p.interval != 0 && !errors.Is(err, ErrRange) {
 			t.Fatalf("PeerState of PG %d of %d: %v", p.pg, p.pgs, err)
 		}
 	}
@@ -238,7 +238,7 @@ func TestPeeringStateRefusals(t *testing.T) {
 		t.Fatalf("refused lists wrote %d times", n)
 	}
 	id := h.write(other[0], 0, fill(core.BlockSize, 1), 0)
-	if _, _, err := h.s.PeerState(0, 2, nil); !errors.Is(err, ErrUnresolved) {
+	if _, _, err := h.s.PeerState(testPool, 0, 2, nil); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("PeerState with a write pending: %v", err)
 	}
 	if got, _ := h.peerState(1, 2); len(got) != 0 {
@@ -258,7 +258,7 @@ func TestAPrimaryAnswersAListedChunkAsMissing(t *testing.T) {
 	c.until(c.write(pg0, listed, 0, []byte("a")))
 	c.until(c.write(pg0, other, 0, []byte("b")))
 	c.call(c.primary(pg0), func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
-		r.Store().Persist(ctx, 1<<40, pg0.Index, 4, 2, []ChunkVersion{{Chunk: listed, Version: MakeVersion(1, 1)}}, nil, &r.sout)
+		r.Store().Persist(ctx, 1<<40, testPool, pg0.Index, 4, 2, []ChunkVersion{{Chunk: listed, Version: MakeVersion(1, 1)}}, nil, &r.sout)
 		r.drain(ctx, out)
 	})
 	c.settle()
@@ -312,15 +312,15 @@ func TestAPrimaryReportsItsGatedWrites(t *testing.T) {
 	h := newHarness(t, testConfig())
 	h.sync(h.write(chunkC, 0, []byte{1}, 0))
 	h.gated(chunkC, 0, []byte{2}, 4)
-	if _, _, err := h.s.PeerState(0, 1, nil); !errors.Is(err, ErrUnresolved) {
+	if _, _, err := h.s.PeerState(testPool, 0, 1, nil); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("PeerState with 4.1 in flight: %v", err)
 	}
 	h.settle()
 	if got, _ := h.peerState(0, 1); len(got) != 1 || got[0].Whole != MakeVersion(4, 1) || got[0].Logged != MakeVersion(4, 1) {
 		t.Fatalf("reports %+v with 4.1 durable", got)
 	}
-	ci := h.s.chunkSlot(chunkC)
-	oi := h.s.newOp(opWrite, Request{Chunk: chunkC, Gated: true, Interval: 4})
+	ci := h.s.chunkSlot(testPool, chunkC)
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Gated: true, Interval: 4})
 	o := &h.s.ops[oi]
 	o.chunk, o.version, o.left = ci, MakeVersion(4, 2), 1
 	o.items = append(o.items, item{entry: disklog.WriteEntry(testPool, chunkC, o.version, 0, 1)})
@@ -340,12 +340,12 @@ func TestAPrimaryReportsItsGatedWrites(t *testing.T) {
 func TestAPrimarysGatedRecoveryCopyLowersNoWholeVersion(t *testing.T) {
 	h := newRecoveryHarness(t)
 	for i := range uint32(2) {
-		h.s.Write(&h.ctx, Request{ID: h.id(), Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, byte(i+1))), Version: MakeVersion(4, i+1)}, &h.out)
+		h.s.Write(&h.ctx, Request{Pool: testPool, ID: h.id(), Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, byte(i+1))), Version: MakeVersion(4, i+1)}, &h.out)
 		h.take()
 		h.settle()
 	}
-	h.s.Cover(chunkC, 6)
-	h.recoverWrite(Request{Chunk: chunkC, Interval: 6, Gated: true, Ver: MakeVersion(4, 1), Buf: recoveryBuf(h, map[uint16]byte{0: 1})})
+	h.s.Cover(testPool, chunkC, 6)
+	h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, Interval: 6, Gated: true, Ver: MakeVersion(4, 1), Buf: recoveryBuf(h, map[uint16]byte{0: 1})})
 	h.settle()
 	if got, _ := h.peerState(0, 1); len(got) != 1 || got[0].Whole != MakeVersion(4, 2) || got[0].Logged != MakeVersion(4, 2) {
 		t.Fatalf("reports %+v with the recovery copy of 4.1 gated", got)
@@ -358,11 +358,11 @@ func TestAPrimarysGatedRecoveryCopyLowersNoWholeVersion(t *testing.T) {
 func TestAPrimarysGatedRecoveryCopyRaisesNoVersion(t *testing.T) {
 	t.Parallel()
 	h := newRecoveryHarness(t)
-	h.s.Write(&h.ctx, Request{ID: h.id(), Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, 1)), Version: MakeVersion(4, 1)}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: h.id(), Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, 1)), Version: MakeVersion(4, 1)}, &h.out)
 	h.take()
 	h.settle()
-	h.s.Cover(chunkC, 6)
-	h.recoverWrite(Request{Chunk: chunkC, Interval: 6, Gated: true, Ver: MakeVersion(4, 2), Buf: recoveryBuf(h, map[uint16]byte{0: 2})})
+	h.s.Cover(testPool, chunkC, 6)
+	h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, Interval: 6, Gated: true, Ver: MakeVersion(4, 2), Buf: recoveryBuf(h, map[uint16]byte{0: 2})})
 	h.settle()
 	if got, _ := h.peerState(0, 1); len(got) != 1 || got[0].Whole != MakeVersion(4, 1) || got[0].Logged != MakeVersion(4, 1) {
 		t.Fatalf("reports %+v with the recovery copy of 4.2 gated", got)

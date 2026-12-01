@@ -25,7 +25,7 @@ func TestMergeSkipsFailedPendingWrite(t *testing.T) {
 	var block uint16
 	found := false
 	for !found && h.step() {
-		ci, ok := h.s.chunkOf[chunkC]
+		ci, ok := h.s.chunkOf[PoolChunk{testPool, chunkC}]
 		if !ok {
 			continue
 		}
@@ -100,8 +100,8 @@ func TestFailedWriteWithOnlyItsFreezeDurable(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
 	v := h.sync(h.write(chunkC, 0, []byte{1}, 0))
-	ci := h.s.chunkSlot(chunkC)
-	oi := h.s.newOp(opWrite, Request{Chunk: chunkC, Epoch: 1})
+	ci := h.s.chunkSlot(testPool, chunkC)
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Epoch: 1})
 	o := &h.s.ops[oi]
 	o.chunk, o.prevVer, o.version, o.left = ci, v, v+1, 2
 	o.items = append(o.items,

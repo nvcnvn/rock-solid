@@ -236,7 +236,7 @@ func TestAWriterEntryMapsOnlyWithItsWholeVersion(t *testing.T) {
 	t.Parallel()
 	ch := crashChunks[0]
 	workload := func(h *harness) {
-		h.writeReq(ch, 0, fill(core.ChunkSize-core.BlockSize, 1), Request{Request: 5, Oldest: 5, PGs: 1, Session: 7, Incarnation: 1})
+		h.writeReq(ch, 0, fill(core.ChunkSize-core.BlockSize, 1), Request{Pool: testPool, Request: 5, Oldest: 5, PGs: 1, Session: 7, Incarnation: 1})
 		h.settle()
 	}
 	full := newHarness(t, crashConfig())
@@ -287,8 +287,8 @@ func TestAWriterEntryMapsOnlyWithItsWholeVersion(t *testing.T) {
 func TestAFailedWriteLeavesNoResendEntry(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
-	ci := h.s.chunkSlot(chunkC)
-	oi := h.s.newOp(opWrite, Request{Chunk: chunkC, Request: 5, Oldest: 5, PGs: 1, Session: 7, Incarnation: 1})
+	ci := h.s.chunkSlot(testPool, chunkC)
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Request: 5, Oldest: 5, PGs: 1, Session: 7, Incarnation: 1})
 	o := &h.s.ops[oi]
 	v := MakeVersion(0, 1)
 	o.chunk, o.version, o.left = ci, v, 1
@@ -309,9 +309,9 @@ func TestAFailedWriteLeavesNoResendEntry(t *testing.T) {
 func TestAFailedRecoveryWriteLeavesNoCopies(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
-	ci := h.s.chunkSlot(chunkC)
+	ci := h.s.chunkSlot(testPool, chunkC)
 	v := MakeVersion(1, 1)
-	oi := h.s.newOp(opWrite, Request{Chunk: chunkC, Recover: true, PGs: 1})
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Recover: true, PGs: 1})
 	o := &h.s.ops[oi]
 	o.chunk, o.version, o.left = ci, v, 1
 	o.items = append(o.items, item{entry: disklog.ResendEntry(testPool, chunkC, v, 1, 7, 1, 5, v), state: itemDurable},
@@ -381,7 +381,7 @@ func TestAFencedSessionLeavesTheResendTable(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.s.SetSessions(SessionTable{Version: 1, Next: 10, Live: []uint64{7, 8}})
-	for _, r := range []Request{{Request: 5, Oldest: 5}, {Request: 6, Oldest: 6}, {Session: 8, Request: 5, Oldest: 5}} {
+	for _, r := range []Request{{Pool: testPool, Request: 5, Oldest: 5}, {Request: 6, Oldest: 6}, {Session: 8, Request: 5, Oldest: 5}} {
 		r.Session, r.Incarnation, r.PGs = cmp.Or(r.Session, 7), 1, 1
 		h.sync(h.writeReq(chunkC, 0, []byte{byte(r.Session)}, r))
 	}
@@ -552,7 +552,7 @@ func TestATrimHoldsWhenReplayHoldsOrDropsItsVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.changed = true
-		h.s.Write(&h.ctx, Request{ID: h.id(), Chunk: c, Len: core.BlockSize, Buf: buf, Version: MakeVersion(2, uint32(i+1)),
+		h.s.Write(&h.ctx, Request{Pool: testPool, ID: h.id(), Chunk: c, Len: core.BlockSize, Buf: buf, Version: MakeVersion(2, uint32(i+1)),
 			Request: req, Oldest: req, PGs: 1, Session: 7, Incarnation: 1}, &h.out)
 		h.take()
 		h.settle()
@@ -586,7 +586,7 @@ func TestANewerPurgerTermForgetsTheOlderTermsRecords(t *testing.T) {
 		h.s.SeeIncarnation(purger, term)
 		id := h.change(chunkC)
 		h.send(id, change{c: chunkC, off: core.BlockSize, n: core.BlockSize})
-		h.s.Punch(&h.ctx, Request{ID: id, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: term,
+		h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: term,
 			Request: 5, Oldest: 5, PGs: 1}, &h.out)
 		h.take()
 		h.sync(id)

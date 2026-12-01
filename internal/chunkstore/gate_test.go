@@ -18,21 +18,21 @@ func (h *harness) gated(c core.ChunkID, off uint32, data []byte, interval uint32
 func (h *harness) gatedAt(c core.ChunkID, off uint32, data []byte, interval uint32, epoch uint64) uint64 {
 	id := h.change(c)
 	h.send(id, change{c: c, off: off, n: uint32(len(data)), data: data, epoch: epoch})
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: c, Off: off, Len: uint32(len(data)), Buf: h.writeBuf(off, data), Interval: interval, Epoch: epoch, Gated: true}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: c, Off: off, Len: uint32(len(data)), Buf: h.writeBuf(off, data), Interval: interval, Epoch: epoch, Gated: true}, &h.out)
 	h.take()
 	return id
 }
 
 func (h *harness) commit(c core.ChunkID, v uint64) {
 	var id uint64
-	if ci, ok := h.s.chunkOf[c]; ok {
+	if ci, ok := h.s.chunkOf[PoolChunk{testPool, c}]; ok {
 		for _, oi := range h.s.chunks[ci].pending {
 			if o := &h.s.ops[oi]; o.req.Gated && o.version == v {
 				id = o.req.ID
 			}
 		}
 	}
-	h.s.Commit(&h.ctx, c, id, &h.out)
+	h.s.Commit(&h.ctx, testPool, c, id, &h.out)
 	h.take()
 }
 
@@ -70,7 +70,7 @@ func TestAGatedWriteIsMappedOnlyOnceCommitted(t *testing.T) {
 		t.Fatal("a gated write was answered before its commit")
 	}
 	pg := core.PGIndexOf(chunkC.Hash(), 4)
-	if g := h.s.Gated(4); g[pg] != 1 {
+	if g := h.s.Gated(testPool, 4); g[pg] != 1 {
 		t.Fatalf("PG %d counts %v gated writes before the commit, want 1", pg, g)
 	}
 	lg, ok := h.durableAt[w]
@@ -92,7 +92,7 @@ func TestAGatedWriteIsMappedOnlyOnceCommitted(t *testing.T) {
 	if v := h.ok(w); v != lg.Version {
 		t.Fatalf("answered %#x, want %#x", v, lg.Version)
 	}
-	if g := h.s.Gated(4); g[pg] != 0 {
+	if g := h.s.Gated(testPool, 4); g[pg] != 0 {
 		t.Fatalf("PG %d counts %v gated writes after the commit, want 0", pg, g)
 	}
 	if got := h.readNow(chunkC, 99, 4); !bytes.Equal(got, []byte{1, 9, 9, 1}) {
@@ -140,7 +140,7 @@ func TestCommitsAreMappedInVersionOrder(t *testing.T) {
 }
 
 func (h *harness) settleChunk(c core.ChunkID, keep uint64) {
-	if _, err := h.s.Settle(&h.ctx, c, keep, &h.out); err != nil {
+	if _, err := h.s.Settle(&h.ctx, testPool, c, keep, &h.out); err != nil {
 		h.t.Fatal(err)
 	}
 	h.changed = true
@@ -181,7 +181,7 @@ func TestADroppedWriteIsNeverMappedNorMergedOn(t *testing.T) {
 func TestASpentCounterRefusesTheWrite(t *testing.T) {
 	h := newHarness(t, testConfig())
 	id := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Version: MakeVersion(7, math.MaxUint32)}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Version: MakeVersion(7, math.MaxUint32)}, &h.out)
 	h.take()
 	h.sync(id)
 	w := h.gated(chunkC, 0, []byte{2}, 7)
@@ -205,17 +205,17 @@ func TestAMemberLogsThePrimarysVersionsAndEdges(t *testing.T) {
 	h := newHarness(t, testConfig())
 	buf := h.writeBuf(0, bytes.Repeat([]byte{4}, 2*core.BlockSize))
 	id := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: 2 * core.BlockSize, Buf: buf, Version: MakeVersion(5, 2)}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: 2 * core.BlockSize, Buf: buf, Version: MakeVersion(5, 2)}, &h.out)
 	h.take()
 	if v := h.sync(id); v != MakeVersion(5, 2) {
 		t.Fatalf("logged %#x", v)
 	}
-	if h.s.Newest(chunkC) != MakeVersion(5, 2) {
-		t.Fatalf("newest %#x", h.s.Newest(chunkC))
+	if h.s.Newest(testPool, chunkC) != MakeVersion(5, 2) {
+		t.Fatalf("newest %#x", h.s.Newest(testPool, chunkC))
 	}
 	edge := h.writeBuf(0, bytes.Repeat([]byte{8}, core.BlockSize))
 	id = h.change(chunkC)
-	h.s.Punch(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 100, Len: 2*core.BlockSize - 100, Buf: edge, Version: MakeVersion(5, 3)}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 100, Len: 2*core.BlockSize - 100, Buf: edge, Version: MakeVersion(5, 3)}, &h.out)
 	h.take()
 	h.sync(id)
 	got := h.readNow(chunkC, 0, 2*core.BlockSize)
@@ -223,7 +223,7 @@ func TestAMemberLogsThePrimarysVersionsAndEdges(t *testing.T) {
 		t.Fatalf("punch with a sent edge reads % x ... % x", got[:2], got[core.BlockSize-1:core.BlockSize+1])
 	}
 	id = h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: 1, Buf: h.writeBuf(0, []byte{1}), Version: MakeVersion(5, 3)}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: 1, Buf: h.writeBuf(0, []byte{1}), Version: MakeVersion(5, 3)}, &h.out)
 	h.take()
 	h.settle()
 	if r := h.reply(id); !errors.Is(r.Err, ErrVersion) {
@@ -236,10 +236,10 @@ func TestAWriteOfAnOlderIncarnationIsFencedWhenOrdered(t *testing.T) {
 	h.sync(h.write(chunkC, 0, []byte{1}, 0))
 	h.s.SeeIncarnation(9, 100)
 	ok := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: ok, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9, Incarnation: 100}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: ok, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9, Incarnation: 100}, &h.out)
 	h.take()
 	held := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 100}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 100}, &h.out)
 	h.take()
 	h.s.SeeIncarnation(9, 101)
 	h.settle()
@@ -257,10 +257,10 @@ func TestATableIncarnationFencesTheOlderIncarnationsWrites(t *testing.T) {
 	h.s.SetSessions(SessionTable{Version: 1, Next: 10, Live: []uint64{9}, Incs: []uint64{100}})
 	h.s.SeeIncarnation(9, 100)
 	ok := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: ok, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9, Incarnation: 100}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: ok, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9, Incarnation: 100}, &h.out)
 	h.take()
 	held := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 100}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 100}, &h.out)
 	h.take()
 	h.s.SetSessions(SessionTable{Version: 2, Next: 10, Live: []uint64{9}, Incs: []uint64{101}})
 	h.settle()
@@ -275,10 +275,10 @@ func TestAWriteOfAFencedSessionOrNoIncarnationIsRefusedWhenOrdered(t *testing.T)
 	h.sync(h.write(chunkC, 0, []byte{1}, 0))
 	h.s.SeeIncarnation(9, 1)
 	zero := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: zero, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: zero, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Buf: h.writeBuf(0, make([]byte, core.BlockSize)), Session: 9}, &h.out)
 	h.take()
 	held := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 1}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: held, Chunk: chunkC, Off: 6, Len: 1, Buf: h.writeBuf(6, []byte{3}), Session: 9, Incarnation: 1}, &h.out)
 	h.take()
 	h.s.SetSessions(SessionTable{Version: 1, Next: 10})
 	h.settle()
@@ -302,7 +302,7 @@ func TestAStoreKeepsItsNewerSessionTable(t *testing.T) {
 	h.s.SetSessions(SessionTable{Version: 2, Next: 4})
 	h.s.SetSessions(SessionTable{Version: 1, Next: 4, Live: []uint64{3}})
 	id := h.change(chunkC)
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: chunkC, Len: 1, Buf: h.writeBuf(0, []byte{1}), Session: 3, Incarnation: 1}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: 1, Buf: h.writeBuf(0, []byte{1}), Session: 3, Incarnation: 1}, &h.out)
 	h.take()
 	h.settle()
 	if r := h.reply(id); !errors.Is(r.Err, ErrFenced) {
@@ -314,13 +314,13 @@ func TestAMemberServesOnlyFrozenVersions(t *testing.T) {
 	h := newHarness(t, testConfig())
 	v := h.sync(h.write(chunkC, 0, []byte{1}, 0))
 	id := h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: 1, FrozenOnly: true}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: 1, FrozenOnly: true}, &h.out)
 	h.take()
 	if r := h.settleReply(id); !errors.Is(r.Err, ErrNoVersion) {
 		t.Fatalf("a member's live read answered %+v", r)
 	}
 	id = h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: 1, FrozenOnly: true, HasVer: true, Ver: v}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: 1, FrozenOnly: true, HasVer: true, Ver: v}, &h.out)
 	h.take()
 	if r := h.settleReply(id); !errors.Is(r.Err, ErrNoVersion) {
 		t.Fatalf("a member's read at its newest version, not frozen, answered %+v", r)
@@ -381,7 +381,7 @@ func TestAMemberNeverLogsAVersionAfterOneThatFailed(t *testing.T) {
 	other := core.ChunkID{Volume: 1, Inode: 7, Index: 4}
 	h.gated(other, 0, []byte{1}, 3)
 	h.settle()
-	oi := h.s.chunkOf[other]
+	oi := h.s.chunkOf[PoolChunk{testPool, other}]
 	h.s.adm.held, h.s.chunks[oi].held = []int32{oi}, true
 	n := int(h.s.maxWrite) + 1
 	if n >= core.BlocksPerChunk {
@@ -389,7 +389,7 @@ func TestAMemberNeverLogsAVersionAfterOneThatFailed(t *testing.T) {
 	}
 	member := func(v uint64, blocks int) uint64 {
 		id := h.id()
-		h.s.Write(&h.ctx, Request{ID: id, Chunk: chunkC, Len: uint32(blocks) * core.BlockSize, Buf: h.writeBuf(0, make([]byte, blocks*core.BlockSize)), Version: v}, &h.out)
+		h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: uint32(blocks) * core.BlockSize, Buf: h.writeBuf(0, make([]byte, blocks*core.BlockSize)), Version: v}, &h.out)
 		h.take()
 		return id
 	}
@@ -420,8 +420,8 @@ func TestAMemberNeverLogsAVersionAfterOneThatFailed(t *testing.T) {
 // A gated write that fails with none of its items durable leaves the chunk at its version: its primary may have sent that version to members, so it is never handed out again with other bytes.
 func TestAFailedGatedWriteKeepsItsVersion(t *testing.T) {
 	h := newHarness(t, testConfig())
-	ci := h.s.chunkSlot(chunkC)
-	oi := h.s.newOp(opWrite, Request{Chunk: chunkC, Gated: true, Interval: 4})
+	ci := h.s.chunkSlot(testPool, chunkC)
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Gated: true, Interval: 4})
 	o := &h.s.ops[oi]
 	v := MakeVersion(4, 1)
 	o.chunk, o.version, o.left = ci, v, 1
@@ -440,7 +440,7 @@ func TestAFailedGatedWriteKeepsItsVersion(t *testing.T) {
 func TestSettleWaitsForTheChunksWritesToResolve(t *testing.T) {
 	h := newHarness(t, testConfig())
 	w := h.gated(chunkC, 0, []byte{1}, 4)
-	if _, err := h.s.Settle(&h.ctx, chunkC, MakeVersion(4, 1), &h.out); !errors.Is(err, ErrUnresolved) {
+	if _, err := h.s.Settle(&h.ctx, testPool, chunkC, MakeVersion(4, 1), &h.out); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("Settle with 4.1 in flight: %v", err)
 	}
 	h.take()
@@ -486,12 +486,12 @@ func TestAPunchOfAnOlderPurgerTermIsFencedWhenOrdered(t *testing.T) {
 	h.s.SeeIncarnation(purger, 4)
 	cur := h.change(chunkC)
 	h.send(cur, change{c: chunkC, off: core.BlockSize, n: core.BlockSize})
-	h.s.Punch(&h.ctx, Request{ID: cur, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: 4}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: cur, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: 4}, &h.out)
 	h.take()
 	h.sync(cur)
 	old := h.change(chunkC)
 	h.send(old, change{c: chunkC, n: core.BlockSize})
-	h.s.Punch(&h.ctx, Request{ID: old, Chunk: chunkC, Off: 0, Len: core.BlockSize, Session: purger, Incarnation: 3}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: old, Chunk: chunkC, Off: 0, Len: core.BlockSize, Session: purger, Incarnation: 3}, &h.out)
 	h.take()
 	h.settle()
 	if r := h.reply(old); !errors.Is(r.Err, ErrFenced) {

@@ -104,8 +104,8 @@ func TestALeftMemberDropsItsGatedWritesOnceNoIntervalNamesIt(t *testing.T) {
 		l := newLeftRun(t, seed, noPlant)
 		st, at, seg := l.gated()
 		u, _ := st.Log().Usage(seg)
-		if !slices.Contains(st.Unsettled(nil), l.ch) || at == 0 || len(st.pinned) == 0 || len(st.Log().SlotsInUse(nil)) != 1 {
-			t.Fatalf("seed %d: replay did not gate Z in a slot, or the first table dropped it: %v gated, %v pinned", seed, st.Unsettled(nil), st.pinned)
+		if !slices.Contains(chunksOf(st.Unsettled(nil)), l.ch) || at == 0 || len(st.pinned) == 0 || len(st.Log().SlotsInUse(nil)) != 1 {
+			t.Fatalf("seed %d: replay did not gate Z in a slot, or the first table dropped it: %v gated, %v pinned", seed, chunksOf(st.Unsettled(nil)), st.pinned)
 		}
 		if st.replayPoint() >= at || u.Newest <= st.replayPoint() {
 			t.Fatalf("seed %d: replay point %d past gated Z at LSN %d in segment %+v", seed, st.replayPoint(), at, u)
@@ -117,7 +117,7 @@ func TestALeftMemberDropsItsGatedWritesOnceNoIntervalNamesIt(t *testing.T) {
 		}
 		st, left, _ := l.gated()
 		u, _ = st.Log().Usage(seg)
-		if got := st.Unsettled(nil); len(got) != 0 || left != 0 || len(st.pinned) != 0 {
+		if got := chunksOf(st.Unsettled(nil)); len(got) != 0 || left != 0 || len(st.pinned) != 0 {
 			t.Fatalf("seed %d: the left member keeps %v gated, %v pinned", seed, got, st.pinned)
 		}
 		if got := st.replayPoint(); got < at || u.Newest > got {
@@ -133,8 +133,8 @@ func TestALeftMemberThatNeverSettlesKeepsItsGatedWrites(t *testing.T) {
 	t.Parallel()
 	l := newLeftRun(t, 1, func(p *replicaPlants) { p.leftNeverSettles = true })
 	l.tick(10_000_000)
-	if st, at, _ := l.gated(); !slices.Contains(st.Unsettled(nil), l.ch) || st.replayPoint() >= at {
-		t.Fatalf("leftNeverSettles: the left member keeps %v gated, replay point %d, Z at %d", st.Unsettled(nil), st.replayPoint(), at)
+	if st, at, _ := l.gated(); !slices.Contains(chunksOf(st.Unsettled(nil)), l.ch) || st.replayPoint() >= at {
+		t.Fatalf("leftNeverSettles: the left member keeps %v gated, replay point %d, Z at %d", chunksOf(st.Unsettled(nil)), st.replayPoint(), at)
 	}
 }
 
@@ -151,11 +151,11 @@ func TestADroppedGatedWriteLeavesItsSegmentToTheCleaner(t *testing.T) {
 	h.sync(h.memberWrite(z, 0, 4, MakeVersion(2, 1), 0x7e))
 	restart(h)
 	at, seg := heldRecord(h.s)
-	if !slices.Contains(h.s.Unsettled(nil), z) || h.s.replayPoint() >= at {
-		t.Fatalf("replay left %v gated, replay point %d, Z at LSN %d", h.s.Unsettled(nil), h.s.replayPoint(), at)
+	if !slices.Contains(chunksOf(h.s.Unsettled(nil)), z) || h.s.replayPoint() >= at {
+		t.Fatalf("replay left %v gated, replay point %d, Z at LSN %d", chunksOf(h.s.Unsettled(nil)), h.s.replayPoint(), at)
 	}
 	h.settleChunk(z, 0)
-	if got := h.s.Unsettled(nil); len(got) != 0 || h.s.replayPoint() < at {
+	if got := chunksOf(h.s.Unsettled(nil)); len(got) != 0 || h.s.replayPoint() < at {
 		t.Fatalf("dropped Z: %v gated, replay point %d, Z at LSN %d", got, h.s.replayPoint(), at)
 	}
 	for i := range 300 {
@@ -174,8 +174,8 @@ func TestALeftMemberDropsItsGatedWritesAgainAfterARebuild(t *testing.T) {
 	t.Parallel()
 	l := newLeftRun(t, 1, noPlant)
 	l.tick(10_000_000)
-	if st, _, _ := l.gated(); len(st.Unsettled(nil)) != 0 {
-		t.Fatalf("the left member keeps %v gated before the rebuild", st.Unsettled(nil))
+	if st, _, _ := l.gated(); len(chunksOf(st.Unsettled(nil))) != 0 {
+		t.Fatalf("the left member keeps %v gated before the rebuild", chunksOf(st.Unsettled(nil)))
 	}
 	epoch := l.c.table.Epoch
 	l.c.call(l.n, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) {
@@ -212,10 +212,10 @@ func TestALeftMemberDropsItsGatedWritesOnceTheirChunkIsResolved(t *testing.T) {
 			t.Fatal(err)
 		}
 		copy(ctx.Pool.Bytes(buf), bytes.Repeat([]byte{0x44}, core.ChunkSize))
-		rep.st.Write(ctx, Request{ID: 1 << 40, Chunk: l.ch, Len: core.ChunkSize, Buf: buf, Version: MakeVersion(intervalOf(l.z)+1, 1)}, &rep.sout)
+		rep.st.Write(ctx, Request{Pool: testPool, ID: 1 << 40, Chunk: l.ch, Len: core.ChunkSize, Buf: buf, Version: MakeVersion(intervalOf(l.z)+1, 1)}, &rep.sout)
 		rep.SetTable(ctx, tbl, out)
-		if !unresolved(rep.st, l.ch) || !slices.Contains(rep.st.Unsettled(nil), l.ch) {
-			t.Fatalf("Z's chunk resolved before the table: %v gated", rep.st.Unsettled(nil))
+		if !unresolved(rep.st, l.ch) || !slices.Contains(chunksOf(rep.st.Unsettled(nil)), l.ch) {
+			t.Fatalf("Z's chunk resolved before the table: %v gated", chunksOf(rep.st.Unsettled(nil)))
 		}
 	})
 	delete(l.isolated, l.leaving)
@@ -224,7 +224,7 @@ func TestALeftMemberDropsItsGatedWritesOnceTheirChunkIsResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st, at, _ := l.gated(); at != 0 {
-		t.Fatalf("the left member keeps Z gated: %v", st.Unsettled(nil))
+		t.Fatalf("the left member keeps Z gated: %v", chunksOf(st.Unsettled(nil)))
 	}
 }
 
@@ -289,7 +289,7 @@ func TestALeftMembersDroppedWriteSegmentIsCleanedOnceItTakesWrites(t *testing.T)
 	_, at, seg := l.gated()
 	l.tick(10_000_000)
 	st := l.c.reps[l.n].Store()
-	if got := st.Unsettled(nil); len(got) != 0 || at == 0 {
+	if got := chunksOf(st.Unsettled(nil)); len(got) != 0 || at == 0 {
 		t.Fatalf("the left member keeps %v gated, Z at LSN %d", got, at)
 	}
 	ms := l.members()

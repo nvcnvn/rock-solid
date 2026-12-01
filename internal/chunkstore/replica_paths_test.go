@@ -254,8 +254,8 @@ func TestAWriteOfAnOlderIncarnationIsRefused(t *testing.T) {
 	}
 	w = c.update(c.pgFields(pg0), ch, 0, []byte{1}, 0, func(u *Update) { u.Version = 1<<32 | 5 })
 	c.settle()
-	if rp, ok := c.cl.replies[w]; ok || c.reps[0].st.Newest(ch) != 0 {
-		t.Fatalf("incarnation 1 carrying a version, after 2's hello: answered %v %+v, newest %#x", ok, rp, c.reps[0].st.Newest(ch))
+	if rp, ok := c.cl.replies[w]; ok || c.reps[0].st.Newest(testPool, ch) != 0 {
+		t.Fatalf("incarnation 1 carrying a version, after 2's hello: answered %v %+v, newest %#x", ok, rp, c.reps[0].st.Newest(testPool, ch))
 	}
 	w = c.update(c.pgFields(pg0), ch, 0, []byte{1}, 0, func(u *Update) { u.Incarnation = 2 })
 	c.settle()
@@ -376,8 +376,8 @@ func TestAMemberRefusesAFencedSessionsReplicatedWrite(t *testing.T) {
 	c.setSessions(SessionTable{Version: 1, Next: 2}, 1)
 	c.write(pg0, ch, 0, []byte{1})
 	c.settle()
-	if c.reps[0].st.Newest(ch) == 0 || c.reps[2].st.Newest(ch) == 0 || c.reps[1].st.Newest(ch) != 0 {
-		t.Fatalf("newest versions %#x %#x %#x, the member that fenced the session holding one", c.reps[0].st.Newest(ch), c.reps[1].st.Newest(ch), c.reps[2].st.Newest(ch))
+	if c.reps[0].st.Newest(testPool, ch) == 0 || c.reps[2].st.Newest(testPool, ch) == 0 || c.reps[1].st.Newest(testPool, ch) != 0 {
+		t.Fatalf("newest versions %#x %#x %#x, the member that fenced the session holding one", c.reps[0].st.Newest(testPool, ch), c.reps[1].st.Newest(testPool, ch), c.reps[2].st.Newest(testPool, ch))
 	}
 }
 
@@ -390,8 +390,8 @@ func TestAMemberRefusesAnOlderIncarnationsReplicatedWrite(t *testing.T) {
 	c.setSessions(SessionTable{Version: 1, Next: 2, Live: []uint64{1}, Incs: []uint64{2}}, 1)
 	c.write(pg0, ch, 0, []byte{1})
 	c.settle()
-	if c.reps[0].st.Newest(ch) == 0 || c.reps[2].st.Newest(ch) == 0 || c.reps[1].st.Newest(ch) != 0 {
-		t.Fatalf("newest versions %#x %#x %#x, the member whose table names incarnation 2 holding one", c.reps[0].st.Newest(ch), c.reps[1].st.Newest(ch), c.reps[2].st.Newest(ch))
+	if c.reps[0].st.Newest(testPool, ch) == 0 || c.reps[2].st.Newest(testPool, ch) == 0 || c.reps[1].st.Newest(testPool, ch) != 0 {
+		t.Fatalf("newest versions %#x %#x %#x, the member whose table names incarnation 2 holding one", c.reps[0].st.Newest(testPool, ch), c.reps[1].st.Newest(testPool, ch), c.reps[2].st.Newest(testPool, ch))
 	}
 }
 

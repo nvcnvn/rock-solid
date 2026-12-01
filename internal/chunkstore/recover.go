@@ -134,22 +134,22 @@ type cover struct {
 	frozen bool
 }
 
-// Cover starts tracking the blocks of chunk c that the gated writes and punches of interval
+// Cover starts tracking the blocks of chunk c of pool that the gated writes and punches of interval
 // ordered from now on cover, which the chunk's recovery write in that interval leaves out. A
 // primary starts it, for each chunk its peering left a member lacking, before it orders any write
 // of the interval.
-func (s *Store) Cover(c core.ChunkID, interval uint32) {
+func (s *Store) Cover(pool core.PoolID, c core.ChunkID, interval uint32) {
 	if s.covers == nil {
-		s.covers = map[core.ChunkID]cover{}
+		s.covers = map[PoolChunk]cover{}
 	}
-	s.covers[c] = cover{interval: interval}
+	s.covers[PoolChunk{pool, c}] = cover{interval: interval}
 }
 
-// Uncover stops tracking chunk c's covered blocks.
-func (s *Store) Uncover(c core.ChunkID) { delete(s.covers, c) }
+// Uncover stops tracking chunk c of pool's covered blocks.
+func (s *Store) Uncover(pool core.PoolID, c core.ChunkID) { delete(s.covers, PoolChunk{pool, c}) }
 
 // freezeCover stops chunk c's cover growing, for the coverAtRead plant.
-func (s *Store) freezeCover(c core.ChunkID) {
+func (s *Store) freezeCover(c PoolChunk) {
 	if cv, ok := s.covers[c]; ok {
 		cv.frozen = true
 		s.covers[c] = cv
@@ -157,7 +157,7 @@ func (s *Store) freezeCover(c core.ChunkID) {
 }
 
 // covered adds the blocks of gated op o to its chunk's cover, if tracked in the op's interval.
-func (s *Store) covered(c core.ChunkID, o *op) {
+func (s *Store) covered(c PoolChunk, o *op) {
 	cv, ok := s.covers[c]
 	if !ok || cv.interval != uint32(o.version>>32) || cv.frozen {
 		return
@@ -181,7 +181,7 @@ func recoveryBlocks(pool core.BufPool, buf core.IOBuf) int {
 // primary the blocks a gated write of the interval ordered before it covers are left out first,
 // and the buffer that remains, for the members, is kept in o.buf: none when nothing is left.
 func (s *Store) recoverItems(ctx *core.Context, o *op) error {
-	pool, c := s.cfg.Pool, s.chunks[o.chunk].id
+	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	var m blockMap
 	var src []byte
 	if o.req.Buf != core.NoBuf {
@@ -200,11 +200,11 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 		head = recoveryHead(recoveryRecords(src))
 	}
 	if o.req.Gated {
-		cv, ok := s.covers[c]
+		cv, ok := s.covers[PoolChunk{pool, c}]
 		if !ok || cv.interval != o.req.Interval {
 			panic("chunkstore: a recovery write of a chunk whose covered blocks are not tracked")
 		}
-		delete(s.covers, c)
+		delete(s.covers, PoolChunk{pool, c})
 		m.strip(&cv.blocks)
 	}
 	at := func(b uint16) []byte { return src[(head+orig.rank(b))*core.BlockSize:][:core.BlockSize] }
@@ -270,7 +270,7 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 // written blocks and holes, then the written blocks' bytes, fetched into place.
 func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	o := &s.ops[oi]
-	s.rexts = s.ix.Extents(s.rexts[:0], s.cfg.Pool, o.req.Chunk, 0)
+	s.rexts = s.ix.Extents(s.rexts[:0], o.req.Pool, o.req.Chunk, 0)
 	var m blockMap
 	for i := range m.holes {
 		m.holes[i] = ^uint64(0)
@@ -283,7 +283,7 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 			}
 		}
 	}
-	s.recs = s.ix.appendResendRecords(s.recs[:0], s.cfg.Pool, o.req.Chunk, s.rexts)
+	s.recs = s.ix.appendResendRecords(s.recs[:0], o.req.Pool, o.req.Chunk, s.rexts)
 	n := len(s.recs) / resendRecordSize
 	buf, err := ctx.Pool.Alloc((recoveryHead(n) + m.data.count()) * core.BlockSize)
 	if err != nil {

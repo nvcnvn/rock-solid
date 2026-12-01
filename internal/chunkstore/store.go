@@ -51,8 +51,6 @@ const FirstLogIO, EndLogIO core.IOID = 1 << 40, cleanIOBit
 type Config struct {
 	// Log is the disk log's group commit settings.
 	Log disklog.Config
-	// Pool is the pool every chunk of this store belongs to.
-	Pool core.PoolID
 	// Check makes the index's tree verify every piece and merge it builds.
 	Check bool
 	// CleanFree is clean_free, the free segments outside the reserve the cleaner keeps; 0 is DefaultCleanFree, and below 0 the cleaner runs only for items waiting for room.
@@ -74,6 +72,7 @@ const DefaultMergeCache = 64
 // Request is a Write, Punch or Read of a chunk's bytes [Off, Off+Len).
 type Request struct {
 	ID    uint64
+	Pool  core.PoolID
 	Chunk core.ChunkID
 	Off   uint32
 	Len   uint32
@@ -219,7 +218,7 @@ type op struct {
 
 // cachedBlock is a merged block the store keeps: block b of chunk c as version wrote it.
 type cachedBlock struct {
-	c       core.ChunkID
+	c       PoolChunk
 	b       uint16
 	version uint64
 }
@@ -227,6 +226,7 @@ type cachedBlock struct {
 // chunkState is a chunk with operations not yet answered: those ordered, in version order, and those waiting behind a base read.
 type chunkState struct {
 	live    bool
+	pool    core.PoolID
 	id      core.ChunkID
 	version uint64
 	epoch   uint64
@@ -264,6 +264,7 @@ type fetch struct {
 type flushWait struct {
 	id     uint64
 	seq    uint64
+	pool   core.PoolID
 	chunks []core.ChunkID
 }
 
@@ -375,7 +376,7 @@ type Store struct {
 	freeOps    []int32
 	chunks     []chunkState
 	freeChunks []int32
-	chunkOf    map[core.ChunkID]int32
+	chunkOf    map[PoolChunk]int32
 	sent       []sentItem
 	sentHead   int
 	// persists is the ops persisting missing lists, until their records are durable or failed.
@@ -440,7 +441,7 @@ type Store struct {
 	fence    SessionTable
 	// covers is, for each chunk a recovery write waits on at this primary, the blocks the writes of
 	// its interval ordered so far cover; rexts the extents a recovery read reads.
-	covers map[core.ChunkID]cover
+	covers map[PoolChunk]cover
 	rexts  []Extent
 	// cache is the recently merged blocks, held in cacheBuf block for block, replaced in turn from cacheNext.
 	cache     []cachedBlock
@@ -458,11 +459,14 @@ type Store struct {
 	recovered RateMeter
 }
 
+// PoolChunk names a chunk on a disk the pools share: a chunk's identity is its pool and its ID.
+type PoolChunk struct {
+	Pool  core.PoolID
+	Chunk core.ChunkID
+}
+
 func newStore(cfg Config) *Store {
-	if reserved(cfg.Pool) {
-		panic("chunkstore: a store of the index's reserved pool")
-	}
-	return &Store{cfg: cfg, interval: 1, chunkOf: map[core.ChunkID]int32{}, sessions: map[uint64]uint64{}, pinned: map[core.LBA]int32{}}
+	return &Store{cfg: cfg, interval: 1, chunkOf: map[PoolChunk]int32{}, sessions: map[uint64]uint64{}, pinned: map[core.LBA]int32{}}
 }
 
 // Format starts a store on an empty disk.
@@ -597,7 +601,7 @@ func (s *Store) Punch(ctx *core.Context, r Request, out *Output) {
 		r.Buf = core.NoBuf
 	}
 	if s.plant.missingPunchFails && s.unavailable() == nil {
-		if _, ok := s.ix.Chunk(s.cfg.Pool, r.Chunk); !ok {
+		if _, ok := s.ix.Chunk(r.Pool, r.Chunk); !ok {
 			out.Replies = append(out.Replies, Reply{ID: r.ID, Err: ErrNoVersion})
 			return
 		}
@@ -616,7 +620,7 @@ func spanOf(off, n uint32) (first, last uint16) {
 
 func (s *Store) admit(ctx *core.Context, r Request, kind opKind, out *Output) bool {
 	err := s.unavailable()
-	if err == nil && !validRange(r.Off, r.Len) {
+	if err == nil && (!validRange(r.Off, r.Len) || reserved(r.Pool)) {
 		err = ErrRange
 	}
 	switch {
@@ -637,7 +641,7 @@ func (s *Store) admit(ctx *core.Context, r Request, kind opKind, out *Output) bo
 		return false
 	}
 	o := s.newOp(kind, r)
-	ci := s.chunkSlot(r.Chunk)
+	ci := s.chunkSlot(r.Pool, r.Chunk)
 	s.ops[o].chunk = ci
 	cs := &s.chunks[ci]
 	cs.waiting = append(cs.waiting, o)
@@ -675,8 +679,8 @@ func (s *Store) freeOp(i int32) {
 	s.freeOps = append(s.freeOps, i)
 }
 
-func (s *Store) chunkSlot(c core.ChunkID) int32 {
-	if i, ok := s.chunkOf[c]; ok {
+func (s *Store) chunkSlot(pool core.PoolID, c core.ChunkID) int32 {
+	if i, ok := s.chunkOf[PoolChunk{pool, c}]; ok {
 		return i
 	}
 	var i int32
@@ -688,12 +692,12 @@ func (s *Store) chunkSlot(c core.ChunkID) int32 {
 		i = int32(len(s.chunks) - 1)
 	}
 	cs := &s.chunks[i]
-	cs.live, cs.id, cs.pending, cs.waiting = true, c, cs.pending[:0], cs.waiting[:0]
+	cs.live, cs.pool, cs.id, cs.pending, cs.waiting = true, pool, c, cs.pending[:0], cs.waiting[:0]
 	cs.version, cs.epoch, cs.failed, cs.ordered = 0, 0, 0, 0
-	if ch, ok := s.ix.Chunk(s.cfg.Pool, c); ok && !s.plant.forgetVersion {
+	if ch, ok := s.ix.Chunk(pool, c); ok && !s.plant.forgetVersion {
 		cs.version, cs.epoch, cs.ordered = ch.Version, ch.Epoch, ch.Version
 	}
-	s.chunkOf[c] = i
+	s.chunkOf[PoolChunk{pool, c}] = i
 	return i
 }
 
@@ -703,7 +707,7 @@ func (s *Store) releaseChunk(i int32) {
 		return
 	}
 	cs.live = false
-	delete(s.chunkOf, cs.id)
+	delete(s.chunkOf, PoolChunk{cs.pool, cs.id})
 	s.freeChunks = append(s.freeChunks, i)
 }
 
@@ -909,12 +913,12 @@ func (s *Store) base(ctx *core.Context, cs *chunkState, b uint16) (src []byte, e
 			return ctx.Pool.Bytes(it.buf)[int(b-it.entry.First)*core.BlockSize:][:core.BlockSize], Extent{}, false
 		}
 	}
-	e, ok := s.ix.Lookup(s.cfg.Pool, cs.id, b)
+	e, ok := s.ix.Lookup(cs.pool, cs.id, b)
 	if !ok || e.LBA == 0 {
 		return nil, Extent{}, false
 	}
 	for i, k := range s.cache {
-		if k.c == cs.id && k.b == b && k.version == e.Version {
+		if k.c == (PoolChunk{cs.pool, cs.id}) && k.b == b && k.version == e.Version {
 			return ctx.Pool.Bytes(s.cacheBuf)[i*core.BlockSize:][:core.BlockSize], Extent{}, false
 		}
 	}
@@ -933,7 +937,7 @@ func (s *Store) remember(ctx *core.Context, o *op) {
 		}
 		s.cacheBuf = buf
 	}
-	c := s.chunks[o.chunk].id
+	c := PoolChunk{s.chunks[o.chunk].pool, s.chunks[o.chunk].id}
 	first, last := spanOf(o.req.Off, o.req.Len)
 	for k, b := range [2]uint16{first, last} {
 		if _, _, part := partial(o.req.Off, o.req.Len, b); !part || k == 1 && last == first {
@@ -1011,7 +1015,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 	default:
 		o.version = s.nextVersion(cs.version)
 	}
-	pool, c := s.cfg.Pool, cs.id
+	pool, c := cs.pool, cs.id
 	if o.req.Epoch > cs.epoch {
 		o.items = append(o.items, item{entry: disklog.FreezeEntry(pool, c, cs.version, o.req.Epoch)})
 		cs.epoch = o.req.Epoch
@@ -1055,7 +1059,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 			out.Ordered = append(out.Ordered, r)
 			if !o.req.Recover {
 				cs.ordered = o.version
-				s.covered(c, o)
+				s.covered(PoolChunk{pool, c}, o)
 			}
 		}
 	}
@@ -1097,7 +1101,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 // whole chunk the log writes to a chunk slot; a larger write is copied into a buffer per item,
 // since a pool buffer cannot be split.
 func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
-	pool, c := s.cfg.Pool, s.chunks[o.chunk].id
+	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	count := last - first + 1
 	if count <= s.maxWrite || count == core.BlocksPerChunk && s.log.SlotAvailable() && !o.req.Gated {
 		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, first, count), buf: o.req.Buf})
@@ -1120,7 +1124,7 @@ func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
 }
 
 func (s *Store) punchItems(o *op, first, last uint16) {
-	pool, c := s.cfg.Pool, s.chunks[o.chunk].id
+	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	lo, hi := int(first), int(last)
 	if o.edges[0] != core.NoBuf {
 		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, first, 1), buf: o.edges[0]})
@@ -1192,10 +1196,10 @@ func (s *Store) nextVersion(newest uint64) uint64 {
 func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 	r.Buf = core.NoBuf
 	err := s.unavailable()
-	if err == nil && !validRange(r.Off, r.Len) {
+	if err == nil && (!validRange(r.Off, r.Len) || reserved(r.Pool)) {
 		err = ErrRange
 	}
-	pool := s.cfg.Pool
+	pool := r.Pool
 	var mapVer uint64
 	var zeros bool
 	if err == nil {
@@ -1261,7 +1265,7 @@ func (s *Store) readable(r Request, committed uint64) (mapVer uint64, zeros bool
 	case r.Base:
 		first, last := spanOf(r.Off, r.Len)
 		for b := first; b <= last; b++ {
-			if e, ok := s.ix.Lookup(s.cfg.Pool, r.Chunk, b); !ok || e.Version != r.Ver {
+			if e, ok := s.ix.Lookup(r.Pool, r.Chunk, b); !ok || e.Version != r.Ver {
 				return 0, false, ErrNoVersion
 			}
 		}
@@ -1269,10 +1273,10 @@ func (s *Store) readable(r Request, committed uint64) (mapVer uint64, zeros bool
 	case r.FrozenOnly && (!r.HasVer || r.Ver == 0):
 	case !r.FrozenOnly && (!r.HasVer || r.Ver == committed):
 		return 0, false, nil
-	case r.Ver == 0 && s.ix.absent(s.cfg.Pool, r.Chunk):
+	case r.Ver == 0 && s.ix.absent(r.Pool, r.Chunk):
 		return 0, true, nil
 	case r.Ver != 0:
-		if _, ok := s.ix.lookup(s.cfg.Pool, r.Chunk, r.Ver, 0); ok {
+		if _, ok := s.ix.lookup(r.Pool, r.Chunk, r.Ver, 0); ok {
 			return r.Ver, false, nil
 		}
 	}
@@ -1292,9 +1296,9 @@ func (s *Store) finishRead(ctx *core.Context, oi int32, out *Output) {
 	s.freeOp(oi)
 }
 
-// Commit lets the gated write or punch of chunk c that request id ordered be mapped, once the chunk's earlier versions are.
-func (s *Store) Commit(ctx *core.Context, c core.ChunkID, id uint64, out *Output) {
-	ci, ok := s.chunkOf[c]
+// Commit lets the gated write or punch of chunk c of pool that request id ordered be mapped, once the chunk's earlier versions are.
+func (s *Store) Commit(ctx *core.Context, pool core.PoolID, c core.ChunkID, id uint64, out *Output) {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
 	if !ok {
 		return
 	}
@@ -1316,14 +1320,14 @@ func (s *Store) Commit(ctx *core.Context, c core.ChunkID, id uint64, out *Output
 	s.mapResolved(ctx, ci, out)
 }
 
-// Settle is peering's decision on chunk c's gated writes and punches not mapped yet, given as the version keep it kept: those on keep's chain, at keep or below it in keep's interval, and every one before such a one, are mapped in version order, and the others dropped, never mapped, even if committed, the chunk's version and snapshot epoch given back to what the first dropped one found. One ordered in an earlier interval than keep's with none of keep's interval after it is dropped even if keep is above it by number, since an interval this disk missed may have dropped it and built keep on an older version. It returns the newest version it keeps, 0 for none. Dropped records stay in the log until recovery supersedes their blocks, and the caller numbers the chunk's next versions from a later interval, since members may have logged the dropped ones. It returns ErrUnresolved, settling nothing, while a write or punch of the chunk waits to be ordered or has records neither durable nor failed.
-func (s *Store) Settle(ctx *core.Context, c core.ChunkID, keep uint64, out *Output) (uint64, error) {
-	return s.settle(ctx, c, keep, true, out)
+// Settle is peering's decision on chunk c of pool's gated writes and punches not mapped yet, given as the version keep it kept: those on keep's chain, at keep or below it in keep's interval, and every one before such a one, are mapped in version order, and the others dropped, never mapped, even if committed, the chunk's version and snapshot epoch given back to what the first dropped one found. One ordered in an earlier interval than keep's with none of keep's interval after it is dropped even if keep is above it by number, since an interval this disk missed may have dropped it and built keep on an older version. It returns the newest version it keeps, 0 for none. Dropped records stay in the log until recovery supersedes their blocks, and the caller numbers the chunk's next versions from a later interval, since members may have logged the dropped ones. It returns ErrUnresolved, settling nothing, while a write or punch of the chunk waits to be ordered or has records neither durable nor failed.
+func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64, out *Output) (uint64, error) {
+	return s.settle(ctx, pool, c, keep, true, out)
 }
 
 // settle is Settle, which with commit false only drops, leaving the versions it keeps gated.
-func (s *Store) settle(ctx *core.Context, c core.ChunkID, keep uint64, commit bool, out *Output) (uint64, error) {
-	ci, ok := s.chunkOf[c]
+func (s *Store) settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64, commit bool, out *Output) (uint64, error) {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
 	if !ok {
 		return 0, nil
 	}
@@ -1351,16 +1355,16 @@ func (s *Store) settle(ctx *core.Context, c core.ChunkID, keep uint64, commit bo
 		default:
 			o.dropped = true
 			cs.version, cs.epoch = min(cs.version, o.prevVer), min(cs.epoch, o.prevEpoch)
-			s.ix.recoveryDropped(s.cfg.Pool, c, o.version)
+			s.ix.recoveryDropped(pool, c, o.version)
 		}
 	}
 	s.mapResolved(ctx, ci, out)
 	return top, nil
 }
 
-// Ungate maps chunk c's gated writes and punches as a member maps what it logs, each once its records are durable, for a disk that no longer leads the chunk's PG; those whose records failed are never mapped.
-func (s *Store) Ungate(ctx *core.Context, c core.ChunkID, out *Output) {
-	ci, ok := s.chunkOf[c]
+// Ungate maps chunk c of pool's gated writes and punches as a member maps what it logs, each once its records are durable, for a disk that no longer leads the chunk's PG; those whose records failed are never mapped.
+func (s *Store) Ungate(ctx *core.Context, pool core.PoolID, c core.ChunkID, out *Output) {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
 	if !ok {
 		return
 	}
@@ -1373,25 +1377,25 @@ func (s *Store) Ungate(ctx *core.Context, c core.ChunkID, out *Output) {
 }
 
 // Unsettled appends to dst the chunks with gated writes or punches ordered and neither mapped nor dropped.
-func (s *Store) Unsettled(dst []core.ChunkID) []core.ChunkID {
+func (s *Store) Unsettled(dst []PoolChunk) []PoolChunk {
 	for ci := range s.chunks {
 		if cs := &s.chunks[ci]; cs.live && slices.ContainsFunc(cs.pending, func(oi int32) bool { return s.ops[oi].req.Gated }) {
-			dst = append(dst, cs.id)
+			dst = append(dst, PoolChunk{cs.pool, cs.id})
 		}
 	}
 	return dst
 }
 
-// Gated counts, for each PG of the store's pool under pgs PGs, the gated writes and punches
+// Gated counts, for each PG of pool under pgs PGs, the gated writes and punches
 // ordered of its chunks and neither mapped nor dropped: a primary's in flight until it commits
 // them, and after a restart those replay held past the PG's newest decision, which the next one
 // settles. The counts are the store's, valid until the next call.
-func (s *Store) Gated(pgs uint32) []uint32 {
+func (s *Store) Gated(pool core.PoolID, pgs uint32) []uint32 {
 	s.gated = slices.Grow(s.gated[:0], int(pgs))[:pgs]
 	clear(s.gated)
 	for i := range s.chunks {
 		cs := &s.chunks[i]
-		if !cs.live || len(cs.pending) == 0 {
+		if !cs.live || cs.pool != pool || len(cs.pending) == 0 {
 			continue
 		}
 		pg := core.PGIndexOf(cs.id.Hash(), pgs)
@@ -1404,7 +1408,7 @@ func (s *Store) Gated(pgs uint32) []uint32 {
 	return s.gated
 }
 
-// DiskPG is what the disk holds of one PG of the store's pool: the newest interval whose decision
+// DiskPG is what the disk holds of one PG of a pool: the newest interval whose decision
 // it persisted, the writes replay holds of it (Gated) and the chunks its missing lists name, each
 // with the version its list kept.
 type DiskPG struct {
@@ -1412,20 +1416,19 @@ type DiskPG struct {
 	Listed             []ChunkPeer
 }
 
-// DiskPGs is what the disk holds of each PG of the store's pool it persisted a decision for or
+// DiskPGs is what the disk holds of each PG of pool it persisted a decision for or
 // holds a chunk of, numbered under pgs, the largest PG count it persisted a decision under, and
 // how many chunks of the pool it holds, mapped or held by replay alone. A disk that persisted no decision has pgs 0 and no PG,
 // its chunks counted alone. It reads the whole index, so it is for an offline inspect, not a
 // serving store.
-func (s *Store) DiskPGs() (pgs []DiskPG, n uint32, chunks uint32) {
-	pool := s.cfg.Pool
+func (s *Store) DiskPGs(pool core.PoolID) (pgs []DiskPG, n uint32, chunks uint32) {
 	for _, c := range s.ix.PGChunks(nil, pool, 0, 1) {
 		if c.Logged != 0 {
 			chunks++
 		}
 	}
 	for i := range s.chunks {
-		if cs := &s.chunks[i]; cs.live && len(cs.pending) > 0 {
+		if cs := &s.chunks[i]; cs.live && cs.pool == pool && len(cs.pending) > 0 {
 			if ch, _ := s.ix.Chunk(pool, cs.id); ch.Version == 0 {
 				chunks++
 			}
@@ -1435,7 +1438,7 @@ func (s *Store) DiskPGs() (pgs []DiskPG, n uint32, chunks uint32) {
 	if n == 0 {
 		return nil, 0, chunks
 	}
-	gated := s.Gated(n)
+	gated := s.Gated(pool, n)
 	for pg := range n {
 		d := DiskPG{PG: pg, Decided: s.ix.Decided(pool, pg, n), Gated: gated[pg]}
 		held := s.ix.PGChunks(nil, pool, pg, n)
@@ -1451,16 +1454,16 @@ func (s *Store) DiskPGs() (pgs []DiskPG, n uint32, chunks uint32) {
 	return pgs, n, chunks
 }
 
-// Persist logs the missing list the peering of interval decided for PG pg of the pool's pgs PGs,
+// Persist logs the missing list the peering of interval decided for PG pg of pool's pgs PGs,
 // each chunk's kept version, with the image flag on the entries image holds, and after it the PG's decision marker, and answers id once all are
 // durable, as the index takes them together: replay after a crash takes a list only with its
 // marker, so a disk persists a decision whole or not at all. A PG count that is not a power of two,
 // a PG or interval that does not exist or a chunk outside the PG is refused with ErrRange. Once
 // the list is durable, each listed chunk's gated versions that its kept version does not keep are
 // dropped, as replay drops them at the marker; those it keeps wait for Settle.
-func (s *Store) Persist(ctx *core.Context, id uint64, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
+func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
 	err := s.unavailable()
-	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 ||
+	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || reserved(pool) ||
 		slices.ContainsFunc(missing, func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
 		err = ErrRange
 	}
@@ -1471,13 +1474,13 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pg, pgs, interval uint32, 
 	oi := s.newOp(opPersist, Request{ID: id})
 	o := &s.ops[oi]
 	for _, m := range missing {
-		e := disklog.MissingEntry(s.cfg.Pool, m.Chunk, m.Version, interval)
+		e := disklog.MissingEntry(pool, m.Chunk, m.Version, interval)
 		if slices.Contains(image, m) {
-			e = disklog.ImageEntry(s.cfg.Pool, m.Chunk, m.Version, interval)
+			e = disklog.ImageEntry(pool, m.Chunk, m.Version, interval)
 		}
 		o.items = append(o.items, item{entry: e})
 	}
-	o.items = append(o.items, item{entry: disklog.DecisionEntry(s.cfg.Pool, pg, pgs, interval)})
+	o.items = append(o.items, item{entry: disklog.DecisionEntry(pool, pg, pgs, interval)})
 	s.submitPersist(ctx, oi, out)
 }
 
@@ -1485,14 +1488,14 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pg, pgs, interval uint32, 
 // listing and every map, and answers id once that is durable, when the index drops it. Its gated writes and punches
 // are dropped first; while one of its writes or punches waits to be ordered or has records neither durable nor failed,
 // or a member's waits to be mapped, it answers ErrUnresolved, dropping nothing.
-func (s *Store) Drop(ctx *core.Context, id uint64, c core.ChunkID, interval uint32, out *Output) {
+func (s *Store) Drop(ctx *core.Context, id uint64, pool core.PoolID, c core.ChunkID, interval uint32, out *Output) {
 	err := s.unavailable()
-	if err == nil && interval == 0 {
+	if err == nil && (interval == 0 || reserved(pool)) {
 		err = ErrRange
 	}
 	if err == nil {
-		if _, err = s.settle(ctx, c, 0, true, out); err == nil {
-			if ci, ok := s.chunkOf[c]; ok && len(s.chunks[ci].pending) > 0 {
+		if _, err = s.settle(ctx, pool, c, 0, true, out); err == nil {
+			if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok && len(s.chunks[ci].pending) > 0 {
 				err = ErrUnresolved
 			}
 		}
@@ -1502,7 +1505,7 @@ func (s *Store) Drop(ctx *core.Context, id uint64, c core.ChunkID, interval uint
 		return
 	}
 	oi := s.newOp(opPersist, Request{ID: id})
-	s.ops[oi].items = append(s.ops[oi].items, item{entry: disklog.DroppedEntry(s.cfg.Pool, c, interval)})
+	s.ops[oi].items = append(s.ops[oi].items, item{entry: disklog.DroppedEntry(pool, c, interval)})
 	s.submitPersist(ctx, oi, out)
 }
 
@@ -1548,7 +1551,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 			if s.rec == nil {
 				s.freeSlots(false)
 			}
-			if ci, ok := s.chunkOf[last.Chunk]; ok {
+			if ci, ok := s.chunkOf[PoolChunk{last.Pool, last.Chunk}]; ok {
 				cs := &s.chunks[ci]
 				if ch, _ := s.ix.Chunk(last.Pool, last.Chunk); !(Chunk{Version: cs.version, Listed: ch.Listed, ListedIn: ch.ListedIn}).after(last.Interval) {
 					cs.version, cs.epoch, cs.failed, cs.ordered = 0, 0, 0, 0
@@ -1561,7 +1564,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 			e := &o.items[j].entry
 			// No chunk is unresolved here: PeerState answered only once the PG's were, and nothing of
 			// the PG is ordered again before activation.
-			_, _ = s.settle(ctx, e.Chunk, e.Version, false, out)
+			_, _ = s.settle(ctx, e.Pool, e.Chunk, e.Version, false, out)
 		}
 	}
 	out.Replies = append(out.Replies, Reply{ID: o.req.ID, Err: o.err})
@@ -1579,24 +1582,24 @@ func (s *Store) clearListed(d disklog.Entry) {
 	}
 }
 
-// PeerState appends to dst what a member reports to peering of PG pg of the pool's pgs PGs: each
+// PeerState appends to dst what a member reports to peering of PG pg of pool's pgs PGs: each
 // chunk of the PG it logged or lists, and the newest interval whose decision it persisted for the
 // PG, 0 for none. A primary's gated writes and punches that wait for peering's decision, and a
 // member's write behind versions its replay gated, count as logged, and as held whole up to the
 // first whose records failed; its own recovery copy counts once it maps. Until every write and
 // punch of the PG's chunks has its records durable or failed, and every missing list being
 // persisted is resolved, it returns ErrUnresolved, since what it reports would change after.
-func (s *Store) PeerState(pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32, error) {
+func (s *Store) PeerState(pool core.PoolID, pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32, error) {
 	if err := s.unavailable(); err != nil {
 		return dst, 0, err
 	}
-	if core.CheckPGCount(pgs) != nil || pg >= pgs {
+	if core.CheckPGCount(pgs) != nil || pg >= pgs || reserved(pool) {
 		return dst, 0, ErrRange
 	}
 	gated := false
 	for i := range s.chunks {
 		cs := &s.chunks[i]
-		if !cs.live || core.PGIndexOf(cs.id.Hash(), pgs) != pg {
+		if !cs.live || cs.pool != pool || core.PGIndexOf(cs.id.Hash(), pgs) != pg {
 			continue
 		}
 		if len(cs.waiting) > 0 || slices.ContainsFunc(cs.pending, func(oi int32) bool { return s.ops[oi].left > 0 }) {
@@ -1608,13 +1611,13 @@ func (s *Store) PeerState(pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32,
 		return dst, 0, ErrUnresolved
 	}
 	n := len(dst)
-	dst = s.ix.PGChunks(dst, s.cfg.Pool, pg, pgs)
+	dst = s.ix.PGChunks(dst, pool, pg, pgs)
 	for i := range s.chunks {
-		if cs := &s.chunks[i]; gated && cs.live && len(cs.pending) > 0 && core.PGIndexOf(cs.id.Hash(), pgs) == pg {
+		if cs := &s.chunks[i]; gated && cs.live && cs.pool == pool && len(cs.pending) > 0 && core.PGIndexOf(cs.id.Hash(), pgs) == pg {
 			dst = s.peerGated(dst, n, cs)
 		}
 	}
-	return dst, s.ix.Decided(s.cfg.Pool, pg, pgs), nil
+	return dst, s.ix.Decided(pool, pg, pgs), nil
 }
 
 // peerGated folds chunk cs's gated writes and punches into its report among dst[from:], adding
@@ -1649,9 +1652,9 @@ func (s *Store) peerGated(dst []ChunkPeer, from int, cs *chunkState) []ChunkPeer
 	return dst
 }
 
-// Cancel drops chunk c's write or punch of request id if it still waits to be ordered, reporting whether it did: it is never ordered, and is answered with ErrDropped once no base read of its own is in flight.
-func (s *Store) Cancel(ctx *core.Context, c core.ChunkID, id uint64, out *Output) bool {
-	ci, ok := s.chunkOf[c]
+// Cancel drops chunk c of pool's write or punch of request id if it still waits to be ordered, reporting whether it did: it is never ordered, and is answered with ErrDropped once no base read of its own is in flight.
+func (s *Store) Cancel(ctx *core.Context, pool core.PoolID, c core.ChunkID, id uint64, out *Output) bool {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
 	if !ok {
 		return false
 	}
@@ -1668,9 +1671,9 @@ func (s *Store) Cancel(ctx *core.Context, c core.ChunkID, id uint64, out *Output
 	return false
 }
 
-// Newest is chunk c's newest ordered version, counting the versions a member was handed and has yet to order and a primary's versions whose records failed, whose numbers are never given again: not the newest version the disk holds whole.
-func (s *Store) Newest(c core.ChunkID) uint64 {
-	if ci, ok := s.chunkOf[c]; ok {
+// Newest is chunk c of pool's newest ordered version, counting the versions a member was handed and has yet to order and a primary's versions whose records failed, whose numbers are never given again: not the newest version the disk holds whole.
+func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
+	if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok {
 		cs := &s.chunks[ci]
 		v := cs.version
 		for _, oi := range cs.waiting {
@@ -1681,26 +1684,26 @@ func (s *Store) Newest(c core.ChunkID) uint64 {
 	if s.ix == nil {
 		return 0
 	}
-	ch, _ := s.ix.Chunk(s.cfg.Pool, c)
+	ch, _ := s.ix.Chunk(pool, c)
 	return ch.Version
 }
 
-// Overwrites reports whether a write of bytes [off, off+n) of chunk c at snapshot epoch epoch adds no live data: every block it covers is in the chunk's live map, written after the chunk's latest freeze, and it needs no new freeze. It looks up the index once per run of blocks.
-func (s *Store) Overwrites(c core.ChunkID, off, n uint32, epoch uint64) bool {
+// Overwrites reports whether a write of bytes [off, off+n) of chunk c of pool at snapshot epoch epoch adds no live data: every block it covers is in the chunk's live map, written after the chunk's latest freeze, and it needs no new freeze. It looks up the index once per run of blocks.
+func (s *Store) Overwrites(pool core.PoolID, c core.ChunkID, off, n uint32, epoch uint64) bool {
 	if s.ix == nil || !validRange(off, n) {
 		return false
 	}
-	ch, ok := s.ix.Chunk(s.cfg.Pool, c)
+	ch, ok := s.ix.Chunk(pool, c)
 	if !ok || epoch > ch.Epoch {
 		return false
 	}
 	var frozen uint64
 	if ch.Epoch > 0 {
-		frozen, _ = s.ix.FrozenAt(s.cfg.Pool, c, ch.Epoch)
+		frozen, _ = s.ix.FrozenAt(pool, c, ch.Epoch)
 	}
 	first, last := spanOf(off, n)
 	for b := int(first); b <= int(last); {
-		e, ok := s.ix.Lookup(s.cfg.Pool, c, uint16(b))
+		e, ok := s.ix.Lookup(pool, c, uint16(b))
 		if !ok || e.LBA == 0 || e.Version <= frozen {
 			return false
 		}
@@ -1734,14 +1737,14 @@ func (s *Store) SeeIncarnation(session, inc uint64) {
 	}
 }
 
-// Flush completes once every write and punch of the chunks cs submitted before it is answered: since writes are answered once durable, it adds no disk action.
-func (s *Store) Flush(ctx *core.Context, id uint64, cs []core.ChunkID, out *Output) {
+// Flush completes once every write and punch of pool's chunks cs submitted before it is answered: since writes are answered once durable, it adds no disk action.
+func (s *Store) Flush(ctx *core.Context, id uint64, pool core.PoolID, cs []core.ChunkID, out *Output) {
 	if err := s.unavailable(); err != nil {
 		out.Replies = append(out.Replies, Reply{ID: id, Err: err})
 		return
 	}
 	s.seq++
-	s.flushes = append(s.flushes, flushWait{id: id, seq: s.seq, chunks: s.flushChunks(cs)})
+	s.flushes = append(s.flushes, flushWait{id: id, seq: s.seq, pool: pool, chunks: s.flushChunks(cs)})
 	s.checkFlushes(out)
 }
 
@@ -1769,7 +1772,7 @@ func (s *Store) checkFlushes(out *Output) {
 
 func (s *Store) flushWaits(f *flushWait) bool {
 	for _, c := range f.chunks {
-		ci, ok := s.chunkOf[c]
+		ci, ok := s.chunkOf[PoolChunk{f.pool, c}]
 		if !ok {
 			continue
 		}
@@ -2253,7 +2256,7 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 func (s *Store) gateHeld() {
 	for k := range s.held {
 		it := &s.held[k]
-		ci := s.chunkSlot(it.entry.Chunk)
+		ci := s.chunkSlot(it.entry.Pool, it.entry.Chunk)
 		cs := &s.chunks[ci]
 		if n := len(cs.pending); n == 0 || s.ops[cs.pending[n-1]].version != it.entry.Version {
 			kind := opWrite
@@ -2444,7 +2447,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 			}
 		}
 		if o.req.Recover && o.err != nil {
-			s.ix.dropCopies(s.cfg.Pool, cs.id)
+			s.ix.dropCopies(cs.pool, cs.id)
 		}
 		r := Reply{ID: o.req.ID, Version: o.version, Err: o.err}
 		if o.err != nil && !o.holdsVersion() {

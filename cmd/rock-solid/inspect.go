@@ -70,7 +70,7 @@ func inspect(path string, pool uint32) (ops.Inspect, error) {
 	}
 	defer func() { _ = bufs.Close() }()
 	d := &memWrites{f: f, blocks: uint64(size) / core.BlockSize, pool: bufs, written: map[core.LBA][]byte{}}
-	cfg := chunkstore.Config{Log: disklog.DefaultConfig(), Pool: core.PoolID(pool), MergeCache: chunkstore.DefaultMergeCache}
+	cfg := chunkstore.Config{Log: disklog.DefaultConfig(), MergeCache: chunkstore.DefaultMergeCache}
 	cfg.Replicas = func(owner uint32, rep disklog.Replica, maxBlob uint64) error {
 		d.st.AddRemote(owner, 0, uint32(len(d.replicas)), rep)
 		d.replicas = append(d.replicas, &restoring{rep: rep, owner: owner, maxBlob: maxBlob, tree: metaTree(cfg), st: raftshard.NewStorage()})
@@ -94,7 +94,7 @@ func inspect(path string, pool uint32) (ops.Inspect, error) {
 		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: lg.LiveBlocks()},
 		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}}
 	var pgs []chunkstore.DiskPG
-	pgs, in.PGCount, in.Chunks = st.DiskPGs()
+	pgs, in.PGCount, in.Chunks = st.DiskPGs(core.PoolID(pool))
 	for _, pg := range pgs {
 		in.Members = append(in.Members, ops.InspectMember{Pool: pool, PG: pg.PG, Decided: pg.Decided, SinceDecision: pg.Gated})
 		for _, c := range pg.Listed {

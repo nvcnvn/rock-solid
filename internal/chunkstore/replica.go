@@ -166,7 +166,7 @@ type parkedMsg struct {
 	kind    Kind
 	id      core.RequestID
 	ask     uint64
-	chunk   core.ChunkID
+	chunk   PoolChunk
 	version uint64
 	peer    core.NodeID
 	msg     core.Msg
@@ -245,6 +245,7 @@ type Replica struct {
 	// lost is the peers a PeerLost left with writes to send again, which new writes to them wait behind.
 	lost      []core.NodeID
 	unsettled []core.ChunkID
+	pending   []PoolChunk
 	// leftDue is set while the store may keep gated a version of a PG the table names this disk in no interval of;
 	// leftDropped counts the chunks whose gated versions dropLeft dropped, which the seeded runs report.
 	leftDue     bool
@@ -804,9 +805,11 @@ func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, u *Update, out
 	}
 	i := -1
 	if u.Version != 0 {
-		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool { return p.ask != 0 && p.chunk == u.Chunk && p.version == u.Version })
+		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool {
+			return p.ask != 0 && p.chunk == (PoolChunk{u.PG.PG.Pool, u.Chunk}) && p.version == u.Version
+		})
 	}
-	p := parkedMsg{ask: r.unparked, chunk: u.Chunk, version: u.Version, peer: ev.Peer, msg: ev.Msg}
+	p := parkedMsg{ask: r.unparked, chunk: PoolChunk{u.PG.PG.Pool, u.Chunk}, version: u.Version, peer: ev.Peer, msg: ev.Msg}
 	switch {
 	case i >= 0:
 		p.ask = r.parked[i].ask
@@ -913,12 +916,12 @@ func (r *Replica) dropLeft(ctx *core.Context) {
 	if r.leftDue || r.plant.leftNeverSettles {
 		return
 	}
-	r.unsettled = r.st.Unsettled(r.unsettled[:0])
-	for _, c := range r.unsettled {
+	r.pending = r.st.Unsettled(r.pending[:0])
+	for _, c := range r.pending {
 		if pg, ok := r.pgOf(c); !ok || r.names(pg) {
 			continue
 		}
-		if _, err := r.st.Settle(ctx, c, 0, &r.sout); err != nil {
+		if _, err := r.st.Settle(ctx, c.Pool, c.Chunk, 0, &r.sout); err != nil {
 			r.leftDue = true
 		} else {
 			r.leftDropped++
@@ -956,10 +959,10 @@ func (r *Replica) demote(ctx *core.Context, out *ReplicaOutput) {
 		r.release(ctx, i)
 	}
 	if r.plant.mapOnDemote {
-		r.unsettled = r.st.Unsettled(r.unsettled[:0])
-		for _, c := range r.unsettled {
+		r.pending = r.st.Unsettled(r.pending[:0])
+		for _, c := range r.pending {
 			if pg, ok := r.pgOf(c); !ok || r.lead(pg) < 0 {
-				r.st.Ungate(ctx, c, &r.sout)
+				r.st.Ungate(ctx, c.Pool, c.Chunk, &r.sout)
 			}
 		}
 	}
@@ -972,12 +975,12 @@ func (r *Replica) reportOf(pg core.PGID, k uint32) PGReport {
 }
 
 // pgOf is the PG chunk c belongs to in the replica's table.
-func (r *Replica) pgOf(c core.ChunkID) (core.PGID, bool) {
-	p := r.table.pool(r.st.cfg.Pool)
+func (r *Replica) pgOf(c PoolChunk) (core.PGID, bool) {
+	p := r.table.pool(c.Pool)
 	if p == nil {
 		return core.PGID{}, false
 	}
-	return core.PGID{Pool: p.ID, Index: core.PGIndexOf(c.Hash(), uint32(len(p.PGs)))}, true
+	return core.PGID{Pool: p.ID, Index: core.PGIndexOf(c.Chunk.Hash(), uint32(len(p.PGs)))}, true
 }
 
 // keptPrimary reports whether this disk was the primary of every interval of e after from: e's past intervals list them back to its last activated one.
@@ -1025,12 +1028,10 @@ func (r *Replica) Activate(ctx *core.Context, pg core.PGID, interval uint32, out
 
 // Unsettled appends to dst the chunks of pg with versions pending in the store, which, before the PG activates, are an earlier interval's for peering to settle: no member may hold them, so only this disk can name them.
 func (r *Replica) Unsettled(pg core.PGID, dst []core.ChunkID) []core.ChunkID {
-	n := len(dst)
-	all := r.st.Unsettled(dst)
-	dst = all[:n]
-	for _, c := range all[n:] {
+	r.pending = r.st.Unsettled(r.pending[:0])
+	for _, c := range r.pending {
 		if p, ok := r.pgOf(c); ok && p == pg {
-			dst = append(dst, c)
+			dst = append(dst, c.Chunk)
 		}
 	}
 	return dst
@@ -1295,7 +1296,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			r.park(ctx, ev, u.PG.Epoch, out)
 			return
 		}
-	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.Chunk, u.Off, u.Len, u.Snapshot):
+	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
 		freeBuf(ctx, ev.Msg.Buf)
 		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusNoSpace}, out)
 		return
@@ -1333,9 +1334,9 @@ func (r *Replica) resent(ctx *core.Context, ev *core.Event, u *Update, pgs uint3
 	if r.plant.noResendTable {
 		return false
 	}
-	ver, stale := r.st.Index().Resent(r.st.cfg.Pool, u.Chunk, pgs, u.Session, u.Incarnation, uint64(u.ID))
+	ver, stale := r.st.Index().Resent(u.PG.PG.Pool, u.Chunk, pgs, u.Session, u.Incarnation, uint64(u.ID))
 	j := slices.IndexFunc(r.vers, func(v version) bool {
-		return !v.recover && !v.done && v.msgID == u.ID && v.u.Chunk == u.Chunk && v.u.Session == u.Session && v.u.Incarnation == u.Incarnation
+		return !v.recover && !v.done && v.msgID == u.ID && v.u.PG.PG.Pool == u.PG.PG.Pool && v.u.Chunk == u.Chunk && v.u.Session == u.Session && v.u.Incarnation == u.Incarnation
 	})
 	switch {
 	case stale:
@@ -1358,7 +1359,7 @@ func (r *Replica) resent(ctx *core.Context, ev *core.Event, u *Update, pgs uint3
 
 func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, pgs uint32) {
 	id := r.newReq(storeReq{kind: reqClient, peer: ev.Peer, msgID: u.ID, pg: u.PG.PG, chunk: u.Chunk})
-	req := Request{ID: id, Chunk: u.Chunk, Off: u.Off, Len: u.Len, Buf: ev.Msg.Buf, HasVer: u.HasExpect, Ver: u.Expect,
+	req := Request{ID: id, Pool: u.PG.PG.Pool, Chunk: u.Chunk, Off: u.Off, Len: u.Len, Buf: ev.Msg.Buf, HasVer: u.HasExpect, Ver: u.Expect,
 		Epoch: u.Snapshot, Interval: interval, Gated: true, Session: u.Session, Incarnation: u.Incarnation,
 		Request: uint64(u.ID), Oldest: u.Oldest, PGs: pgs}
 	if l := r.lead(u.PG.PG); l >= 0 {
@@ -1390,22 +1391,22 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 	recover := u.Kind == KindRecover
 	gone := e != nil && (!slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk && m.Mark == MarkUp }) || r.plant.goneWhileUp && u.Version&15 == 7)
 	failed := slices.IndexFunc(r.failed, func(f failedVer) bool {
-		return f.chunk == u.Chunk && uint32(f.version>>32) == u.PG.Interval && (f.version == u.Version || f.version < u.Version && !r.plant.logPastFailed || recover)
+		return f.pg.Pool == u.PG.PG.Pool && f.chunk == u.Chunk && uint32(f.version>>32) == u.PG.Interval && (f.version == u.Version || f.version < u.Version && !r.plant.logPastFailed || recover)
 	})
 	unready := r.unready()
 	if failed >= 0 {
 		unready |= r.failed[failed].unready
 	}
 	refuse := e == nil || newer || r.st.Sessions().Fenced(u.Session) && !r.plant.memberNoFence || u.PG.Interval != e.Interval && !r.sameMembersAt(e, u.PG.Interval) || r.plant.sendEpoch && u.PG.Epoch != r.table.Epoch || gone || failed >= 0
-	if !refuse && (recover || u.Version <= r.st.Newest(u.Chunk)) {
+	if !refuse && (recover || u.Version <= r.st.Newest(u.PG.PG.Pool, u.Chunk)) {
 		if j := slices.IndexFunc(r.reqs, func(q storeReq) bool {
-			return q.kind == reqMember && q.chunk == u.Chunk && q.version == u.Version && q.recover == recover
+			return q.kind == reqMember && q.pg.Pool == u.PG.PG.Pool && q.chunk == u.Chunk && q.version == u.Version && q.recover == recover
 		}); j >= 0 {
 			freeBuf(ctx, ev.Msg.Buf)
 			r.dups = append(r.dups, dup{orig: r.reqs[j].id, peer: ev.Peer, msgID: u.ID})
 			return
 		}
-		if !recover || r.listedIn(u.Chunk) == 0 {
+		if !recover || r.listedIn(u.PG.PG.Pool, u.Chunk) == 0 {
 			r.noteFailed(failedVer{pg: u.PG.PG, chunk: u.Chunk, version: u.Version, unready: unready})
 			refuse = true
 		}
@@ -1436,7 +1437,7 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		out.note(trace.OutAccepted, u.Chunk.Hash(), u.Version, 0, 0, 0)
 	}
 	id := r.newReq(storeReq{kind: reqMember, peer: ev.Peer, msgID: u.ID, pg: u.PG.PG, chunk: u.Chunk, version: u.Version, recover: recover, source: u.Source, interval: u.PG.Interval})
-	req := Request{ID: id, Chunk: u.Chunk, Off: u.Off, Len: u.Len, Buf: ev.Msg.Buf, Epoch: u.Snapshot, Version: u.Version, Session: u.Session,
+	req := Request{ID: id, Pool: u.PG.PG.Pool, Chunk: u.Chunk, Off: u.Off, Len: u.Len, Buf: ev.Msg.Buf, Epoch: u.Snapshot, Version: u.Version, Session: u.Session,
 		Incarnation: u.Incarnation, Request: u.Request, Oldest: u.Oldest, PGs: uint32(len(p.PGs))}
 	if r.plant.memberNoFence {
 		req.Session = 0
@@ -1530,7 +1531,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		return false
 	}
 	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk})
-	r.st.Read(ctx, Request{ID: id, Chunk: rd.Chunk, Off: rd.Off, Len: rd.Len, HasVer: rd.HasAt, Ver: rd.At, FrozenOnly: !primary && !base, Base: base}, &r.sout)
+	r.st.Read(ctx, Request{ID: id, Pool: rd.PG.PG.Pool, Chunk: rd.Chunk, Off: rd.Off, Len: rd.Len, HasVer: rd.HasAt, Ver: rd.At, FrozenOnly: !primary && !base, Base: base}, &r.sout)
 	return false
 }
 
@@ -1786,7 +1787,7 @@ func (r *Replica) tryCommit(ctx *core.Context, i int) {
 		return
 	}
 	v.commit = true
-	r.st.Commit(ctx, v.u.Chunk, v.req, &r.sout)
+	r.st.Commit(ctx, v.u.PG.PG.Pool, v.u.Chunk, v.req, &r.sout)
 }
 
 // fail ends a version that failed and every later one of its chunk, which may hold its bytes, so none of them commits: their clients are refused, with ref's table if it is newer, since peering decides whether they stay, and the PG's interval ends, as for a spent counter. The store keeps them pending until Settle.
@@ -1806,12 +1807,12 @@ func (r *Replica) fail(ctx *core.Context, i int, ref Response, out *ReplicaOutpu
 	ref.Kind, ref.Status, ref.Version, ref.Fill = KindReply, StatusRefused, 0, 0
 	for j := len(r.vers) - 1; j >= 0; j-- {
 		w := &r.vers[j]
-		if w.u.Chunk != c || w.u.Version < from || w.u.Version == from && j < i || w.done || w.commit {
+		if w.u.PG.PG.Pool != pg.Pool || w.u.Chunk != c || w.u.Version < from || w.u.Version == from && j < i || w.done || w.commit {
 			continue
 		}
 		w.done = true
 		if r.plant.serveRefused && w.ordered && !w.recover {
-			r.st.Commit(ctx, w.u.Chunk, w.req, &r.sout)
+			r.st.Commit(ctx, w.u.PG.PG.Pool, w.u.Chunk, w.req, &r.sout)
 		}
 		if !w.recover {
 			r.takeReq(w.req)
@@ -1822,11 +1823,11 @@ func (r *Replica) fail(ctx *core.Context, i int, ref Response, out *ReplicaOutpu
 	r.dropWaiting(ctx, out)
 }
 
-// refuseWaiting refuses the clients of chunk c's ordered versions that have not committed; the store keeps them for peering to settle. A version answered or committed by every member it was sent to is left alone, and a recovery write has no client.
-func (r *Replica) refuseWaiting(ctx *core.Context, c core.ChunkID, ref Response, out *ReplicaOutput) {
+// refuseWaiting refuses the clients of chunk c of pool's ordered versions that have not committed; the store keeps them for peering to settle. A version answered or committed by every member it was sent to is left alone, and a recovery write has no client.
+func (r *Replica) refuseWaiting(ctx *core.Context, pool core.PoolID, c core.ChunkID, ref Response, out *ReplicaOutput) {
 	for j := len(r.vers) - 1; j >= 0; j-- {
 		v := &r.vers[j]
-		if v.u.Chunk != c || !v.ordered || v.recover || v.done || v.commit {
+		if v.u.PG.PG.Pool != pool || v.u.Chunk != c || !v.ordered || v.recover || v.done || v.commit {
 			continue
 		}
 		v.done = true
@@ -1843,7 +1844,7 @@ func (r *Replica) dropWaiting(ctx *core.Context, out *ReplicaOutput) {
 		if v.done || v.ordered {
 			continue
 		}
-		if l := r.lead(v.u.PG.PG); l >= 0 && (!r.leads[l].asking || r.plant.orderPastFailed) && r.leads[l].interval == v.interval || !r.st.Cancel(ctx, v.u.Chunk, v.req, &r.sout) {
+		if l := r.lead(v.u.PG.PG); l >= 0 && (!r.leads[l].asking || r.plant.orderPastFailed) && r.leads[l].interval == v.interval || !r.st.Cancel(ctx, v.u.PG.PG.Pool, v.u.Chunk, v.req, &r.sout) {
 			continue
 		}
 		v.done = true
@@ -2043,28 +2044,28 @@ func (r *Replica) resend(out *ReplicaOutput) {
 // ErrActive reports a Settle of a chunk whose PG this disk leads and has activated in its current interval, where the chunk's next versions could take the numbers of those it drops.
 var ErrActive = errors.New("chunkstore: settle of a chunk its primary has activated")
 
-// Settle is peering's decision on chunk c, made before this disk activates as primary in a new interval: the chunk's pending versions on the chain of keep, the version peering kept, are mapped and their clients answered, and the others are dropped and their clients refused, as the store settles them. It settles nothing and returns ErrActive once the PG is active, or ErrUnresolved while one of the chunk's writes waits to be ordered or its records here are neither durable nor failed, which peering waits for, since a version whose local write then failed would be kept torn.
-func (r *Replica) Settle(ctx *core.Context, c core.ChunkID, keep uint64, out *ReplicaOutput) error {
-	if pg, ok := r.pgOf(c); ok {
+// Settle is peering's decision on chunk c of pool, made before this disk activates as primary in a new interval: the chunk's pending versions on the chain of keep, the version peering kept, are mapped and their clients answered, and the others are dropped and their clients refused, as the store settles them. It settles nothing and returns ErrActive once the PG is active, or ErrUnresolved while one of the chunk's writes waits to be ordered or its records here are neither durable nor failed, which peering waits for, since a version whose local write then failed would be kept torn.
+func (r *Replica) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64, out *ReplicaOutput) error {
+	if pg, ok := r.pgOf(PoolChunk{pool, c}); ok {
 		if l := r.lead(pg); l >= 0 && r.leads[l].active {
 			return ErrActive
 		}
 	}
-	if err := r.settle(ctx, c, keep); err != nil {
+	if err := r.settle(ctx, pool, c, keep); err != nil {
 		return err
 	}
 	r.drain(ctx, out)
 	return nil
 }
 
-// settle hands the store peering's decision on chunk c and marks the versions it keeps committed.
-func (r *Replica) settle(ctx *core.Context, c core.ChunkID, keep uint64) error {
-	top, err := r.st.Settle(ctx, c, keep, &r.sout)
+// settle hands the store peering's decision on chunk c of pool and marks the versions it keeps committed.
+func (r *Replica) settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64) error {
+	top, err := r.st.Settle(ctx, pool, c, keep, &r.sout)
 	if err != nil {
 		return err
 	}
 	for i := range r.vers {
-		if v := &r.vers[i]; v.u.Chunk == c && v.ordered && v.u.Version <= top {
+		if v := &r.vers[i]; v.u.PG.PG.Pool == pool && v.u.Chunk == c && v.ordered && v.u.Version <= top {
 			v.commit = true
 		}
 	}

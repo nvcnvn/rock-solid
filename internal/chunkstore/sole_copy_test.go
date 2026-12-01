@@ -109,7 +109,7 @@ func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v uint64, removed func(
 		if !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == c.ids[n] }) || c.reps[n].Store().Index() == nil {
 			continue
 		}
-		if pg, ok := c.reps[n].pgOf(ch); ok {
+		if pg, ok := c.reps[n].pgOf(PoolChunk{testPool, ch}); ok {
 			if iv, ok := c.reps[n].imaged(pg, ch); ok && iv >= v {
 				return nil
 			}

@@ -85,7 +85,7 @@ func TestASpentCounterAsksForTheNextInterval(t *testing.T) {
 	for d := range 3 {
 		c.call(d, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 			buf, _ := ctx.Pool.AllocZeroed(core.BlockSize)
-			r.Store().Write(ctx, Request{ID: 1 << 60, Chunk: ch, Len: core.BlockSize, Buf: buf, Version: MakeVersion(7, math.MaxUint32-2)}, &r.sout)
+			r.Store().Write(ctx, Request{Pool: testPool, ID: 1 << 60, Chunk: ch, Len: core.BlockSize, Buf: buf, Version: MakeVersion(7, math.MaxUint32-2)}, &r.sout)
 			r.drain(ctx, out)
 		})
 	}

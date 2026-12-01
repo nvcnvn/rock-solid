@@ -174,7 +174,7 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 			i++
 			continue
 		}
-		chunks, decided, err := r.st.PeerState(a.pg.Index, uint32(len(p.PGs)), r.peerChunks[:0])
+		chunks, decided, err := r.st.PeerState(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), r.peerChunks[:0])
 		r.peerChunks = chunks
 		if err != nil {
 			i++
@@ -352,7 +352,7 @@ func (r *Replica) findImage(l *lead, pr *peering) {
 		// Recovered compares by number though settling drops by interval: a recovery version dropped
 		// below a kept one of a later interval leaves the index at a version other than the kept one,
 		// which lacks() catches.
-		x, _ := r.st.Index().Chunk(r.st.cfg.Pool, k.chunk)
+		x, _ := r.st.Index().Chunk(l.pg.Pool, k.chunk)
 		k.image = (!slices.ContainsFunc(own, func(c ChunkPeer) bool { return c.Chunk == k.chunk && c.Listed }) ||
 			!r.plant.forgetImage && ok && v == k.kept) && (x.Recovered <= k.kept || r.plant.imageOverDroppedRecovery)
 	}
@@ -360,15 +360,15 @@ func (r *Replica) findImage(l *lead, pr *peering) {
 	m := r.image(l.pg, l.interval)
 	m.chunks = m.chunks[:0]
 	for _, k := range pr.kept {
-		if k.image && (slices.Contains(unsettled, k.chunk) || !r.lacks(k)) {
+		if k.image && (slices.Contains(unsettled, k.chunk) || !r.lacks(l.pg.Pool, k)) {
 			m.chunks = append(m.chunks, ChunkVersion{Chunk: k.chunk, Version: k.kept})
 		}
 	}
 }
 
-// lacks reports whether the primary's index may differ from the version k keeps: it maps another, or holds that one only in part.
-func (r *Replica) lacks(k keptChunk) bool {
-	x, _ := r.st.Index().Chunk(r.st.cfg.Pool, k.chunk)
+// lacks reports whether the primary's index may differ from the version k keeps of a chunk of pool: it maps another, or holds that one only in part.
+func (r *Replica) lacks(pool core.PoolID, k keptChunk) bool {
+	x, _ := r.st.Index().Chunk(pool, k.chunk)
 	return (x.Version != k.kept || x.Whole != k.kept) && !(r.plant.mergeOnDropped && x.Version > k.kept)
 }
 
@@ -397,7 +397,7 @@ func (r *Replica) persist(ctx *core.Context, q persistReq, pgs uint32, list, ima
 	r.peerID++
 	q.id = persistBit | r.peerID
 	r.persists = append(r.persists, q)
-	r.st.Persist(ctx, q.id, q.pg.Index, pgs, q.interval, list, image, &r.sout)
+	r.st.Persist(ctx, q.id, q.pg.Pool, q.pg.Index, pgs, q.interval, list, image, &r.sout)
 }
 
 // persistAsked takes a primary's missing list for the PG's current interval, persisting it; one for another disk is ignored, one tagged with a newer table waits for that table, and one for an older interval is refused.
@@ -439,7 +439,7 @@ func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		r.unsettled = r.Unsettled(q.pg, r.unsettled[:0])
 		for _, c := range r.unsettled {
 			// PeerState answered only once the PG's records were resolved, so nothing is unresolved here.
-			_, _ = r.st.Settle(ctx, c, r.st.Newest(c), &r.sout)
+			_, _ = r.st.Settle(ctx, q.pg.Pool, c, r.st.Newest(q.pg.Pool, c), &r.sout)
 		}
 	}
 	r.persistAnswer(ctx, q.peer, q.msgID, q.pg, done, out)
@@ -495,9 +495,9 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 			kept = pr.kept[j].kept
 		}
 		if copies(e, pr.replies, c) < int(p.MinLive) && !r.plant.ackOnLoneCopy {
-			r.refuseWaiting(ctx, c, r.refusal(l.pg), out)
+			r.refuseWaiting(ctx, l.pg.Pool, c, r.refusal(l.pg), out)
 		}
-		if r.settle(ctx, c, kept) != nil {
+		if r.settle(ctx, l.pg.Pool, c, kept) != nil {
 			return
 		}
 	}
@@ -505,7 +505,7 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 	m.chunks = m.chunks[:0]
 	for j := range pr.kept {
 		k := &pr.kept[j]
-		k.lacking = r.lacks(*k) || !k.image
+		k.lacking = r.lacks(l.pg.Pool, *k) || !k.image
 		k.unfound = k.unfound && k.lacking
 		if !k.lacking {
 			m.chunks = append(m.chunks, ChunkVersion{Chunk: k.chunk, Version: k.kept})

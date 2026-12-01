@@ -131,7 +131,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 					continue
 				}
 				if gated == nil {
-					gated = r.Store().Gated(pgs)
+					gated = r.Store().Gated(p.ID, pgs)
 				}
 				mf := ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
 					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated}

@@ -44,7 +44,7 @@ func (h *harness) memberWrite(c core.ChunkID, first, n uint16, version uint64, v
 	copy(h.pool.Bytes(buf), fill(int(n)*core.BlockSize, v))
 	id := h.id()
 	h.changed = true
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: c, Off: uint32(first) * core.BlockSize, Len: uint32(n) * core.BlockSize, Buf: buf, Version: version}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: c, Off: uint32(first) * core.BlockSize, Len: uint32(n) * core.BlockSize, Buf: buf, Version: version}, &h.out)
 	h.take()
 	return id
 }
@@ -84,7 +84,7 @@ func TestARecoveryReadIsTheChunksLiveImage(t *testing.T) {
 	h.sync(h.write(chunkC, 5*core.BlockSize, fill(core.BlockSize, 7), 0))
 	h.sync(h.punch(chunkC, core.BlockSize, core.BlockSize, 0))
 	id := h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: core.ChunkSize, Recover: true}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: core.ChunkSize, Recover: true}, &h.out)
 	h.take()
 	h.settle()
 	r := h.reply(id)
@@ -98,7 +98,7 @@ func TestARecoveryReadIsTheChunksLiveImage(t *testing.T) {
 	}
 	h.sync(h.persist(0, 1, 2, []ChunkVersion{{Chunk: chunkC, Version: r.Version}}))
 	id = h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: chunkC, Len: core.ChunkSize, Recover: true}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: core.ChunkSize, Recover: true}, &h.out)
 	h.take()
 	h.settle()
 	if r := h.reply(id); r.Err != nil {
@@ -130,12 +130,12 @@ func TestARecoveryWriteReplacesAMembersChunk(t *testing.T) {
 		t.Fatalf("a write of the interval cleared the entry: %+v", ch)
 	}
 	img := map[uint16]byte{1: 1, 2: 1}
-	h.sync(h.recoverWrite(Request{Chunk: chunkC, HasVer: true, Ver: MakeVersion(4, 1), Interval: 4, Buf: recoveryBuf(h, img, 3)}))
-	h.sync(h.recoverWrite(Request{Chunk: c2, HasVer: true, Ver: kept, Interval: 4, Buf: recoveryBuf(h, map[uint16]byte{0: 1, 1: 1, 2: 1, 3: 1})}))
+	h.sync(h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, HasVer: true, Ver: MakeVersion(4, 1), Interval: 4, Buf: recoveryBuf(h, img, 3)}))
+	h.sync(h.recoverWrite(Request{Pool: testPool, Chunk: c2, HasVer: true, Ver: kept, Interval: 4, Buf: recoveryBuf(h, map[uint16]byte{0: 1, 1: 1, 2: 1, 3: 1})}))
 	restart(h)
 	h.sync(h.persist(0, 1, 5, nil))
-	for _, c := range h.s.Unsettled(nil) {
-		h.settleChunk(c, h.s.Newest(c))
+	for _, c := range chunksOf(h.s.Unsettled(nil)) {
+		h.settleChunk(c, h.s.Newest(testPool, c))
 	}
 	for c, v := range map[core.ChunkID]uint64{chunkC: MakeVersion(4, 1), c2: kept} {
 		if ch, _ := h.s.Index().Chunk(testPool, c); ch.ListedIn != 0 || ch.Version != v || ch.Whole != v {
@@ -154,7 +154,7 @@ func TestARecoveryWriteReplacesAMembersChunk(t *testing.T) {
 	}
 	h.changed = true
 	h.sync(h.persist(0, 1, 6, []ChunkVersion{{Chunk: chunkC, Version: MakeVersion(4, 1)}}))
-	h.sync(h.recoverWrite(Request{Chunk: chunkC, HasVer: true, Ver: MakeVersion(4, 1), Interval: 5}))
+	h.sync(h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, HasVer: true, Ver: MakeVersion(4, 1), Interval: 5}))
 	restart(h)
 	if ch, _ := h.s.Index().Chunk(testPool, chunkC); ch.ListedIn != 6 {
 		t.Fatalf("recovery of interval 5 over an entry of interval 6: %+v", ch)
@@ -175,7 +175,7 @@ func TestADroppedRecoveryLeavesTheChunkWholeAtNoVersion(t *testing.T) {
 		h.changed = true
 		h.sync(h.persist(0, 1, 4, []ChunkVersion{{Chunk: chunkC, Version: MakeVersion(3, 2)}}))
 		h.sync(h.memberWrite(chunkC, 0, 1, MakeVersion(4, 1), 5))
-		h.sync(h.recoverWrite(Request{Chunk: chunkC, HasVer: true, Ver: MakeVersion(4, 1), Interval: 4, Buf: recoveryBuf(h, map[uint16]byte{0: 2, 1: 2, 2: 2, 3: 2})}))
+		h.sync(h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, HasVer: true, Ver: MakeVersion(4, 1), Interval: 4, Buf: recoveryBuf(h, map[uint16]byte{0: 2, 1: 2, 2: 2, 3: 2})}))
 		restart(h)
 		h.changed = true
 		h.sync(h.persist(0, 1, 6, []ChunkVersion{{Chunk: chunkC, Version: MakeVersion(6, 5)}}))
@@ -196,12 +196,12 @@ func TestADroppedRecoveryLeavesTheChunkWholeAtNoVersion(t *testing.T) {
 func TestAPrimarysRecoveryWriteLeavesOutWhatTheIntervalCovered(t *testing.T) {
 	h := newRecoveryHarness(t)
 	k := uint32(7)
-	h.s.Cover(chunkC, k)
+	h.s.Cover(testPool, chunkC, k)
 	w := h.id()
-	h.s.Write(&h.ctx, Request{ID: w, Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, 8)), Interval: k, Gated: true}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: w, Chunk: chunkC, Len: core.BlockSize, Buf: h.writeBuf(0, fill(core.BlockSize, 8)), Interval: k, Gated: true}, &h.out)
 	h.take()
 	img := map[uint16]byte{0: 1, 1: 1, 2: 1}
-	rec := h.recoverWrite(Request{Chunk: chunkC, Interval: k, Gated: true, Ver: MakeVersion(3, 1), Buf: recoveryBuf(h, img, 3, 4)})
+	rec := h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, Interval: k, Gated: true, Ver: MakeVersion(3, 1), Buf: recoveryBuf(h, img, 3, 4)})
 	h.settle()
 	m, got := mapOf(t, h.ordered[rec])
 	if len(got) != 2 || got[1] != 1 || got[2] != 1 || m.holes.count() != 2 || m.data.has(0) {
@@ -211,13 +211,13 @@ func TestAPrimarysRecoveryWriteLeavesOutWhatTheIntervalCovered(t *testing.T) {
 	if v2 != v1 || intervalOf(v1) != k {
 		t.Fatalf("recovery took %#x after %#x", v2, v1)
 	}
-	h.s.Commit(&h.ctx, chunkC, rec, &h.out)
+	h.s.Commit(&h.ctx, testPool, chunkC, rec, &h.out)
 	h.take()
 	h.settle()
 	if ch, _ := h.s.Index().Chunk(testPool, chunkC); ch.Version != 0 {
 		t.Fatalf("the recovery write, committed before the write it follows, was mapped: %+v", ch)
 	}
-	h.s.Commit(&h.ctx, chunkC, w, &h.out)
+	h.s.Commit(&h.ctx, testPool, chunkC, w, &h.out)
 	h.take()
 	h.settle()
 	for b, want := range []byte{8, 1, 1, 0} {
@@ -227,19 +227,19 @@ func TestAPrimarysRecoveryWriteLeavesOutWhatTheIntervalCovered(t *testing.T) {
 	}
 
 	c2 := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
-	h.s.Cover(c2, k)
+	h.s.Cover(testPool, c2, k)
 	p := h.id()
-	h.s.Punch(&h.ctx, Request{ID: p, Chunk: c2, Off: 0, Len: core.ChunkSize, Interval: k, Gated: true, Lacking: true}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: p, Chunk: c2, Off: 0, Len: core.ChunkSize, Interval: k, Gated: true, Lacking: true}, &h.out)
 	h.take()
-	rec = h.recoverWrite(Request{Chunk: c2, Interval: k, Gated: true, Buf: recoveryBuf(h, img)})
+	rec = h.recoverWrite(Request{Pool: testPool, Chunk: c2, Interval: k, Gated: true, Buf: recoveryBuf(h, img)})
 	h.settle()
 	if b := h.ordered[rec]; len(b) != 0 {
 		t.Fatalf("after a whole-chunk punch the members get %d bytes", len(b))
 	}
 
 	c3 := core.ChunkID{Volume: 1, Inode: 7, Index: 10}
-	h.s.Cover(c3, k)
-	rec = h.recoverWrite(Request{Chunk: c3, Interval: k, Gated: true, Relay: true, Ver: MakeVersion(3, 1), Buf: recoveryBuf(h, img)})
+	h.s.Cover(testPool, c3, k)
+	rec = h.recoverWrite(Request{Pool: testPool, Chunk: c3, Interval: k, Gated: true, Relay: true, Ver: MakeVersion(3, 1), Buf: recoveryBuf(h, img)})
 	h.settle()
 	if _, got := mapOf(t, h.ordered[rec]); len(got) != 3 || h.durableAt[rec].Version != MakeVersion(3, 1) {
 		t.Fatalf("relaying at %#x hands the members %v", h.durableAt[rec].Version, got)
@@ -293,7 +293,7 @@ func TestBlockMapErrors(t *testing.T) {
 func TestAPrimaryOrdersAPunchOfAChunkItHoldsNothingOf(t *testing.T) {
 	h := newRecoveryHarness(t)
 	p := h.id()
-	h.s.Punch(&h.ctx, Request{ID: p, Chunk: chunkC, Len: core.ChunkSize, Interval: 7, Gated: true, Lacking: true}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: p, Chunk: chunkC, Len: core.ChunkSize, Interval: 7, Gated: true, Lacking: true}, &h.out)
 	h.take()
 	h.settle()
 	if _, ok := h.ordered[p]; !ok {
@@ -301,7 +301,7 @@ func TestAPrimaryOrdersAPunchOfAChunkItHoldsNothingOf(t *testing.T) {
 	}
 	c := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
 	p = h.id()
-	h.s.Punch(&h.ctx, Request{ID: p, Chunk: c, Off: 100, Len: core.BlockSize, Interval: 7, Gated: true, Lacking: true}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: p, Chunk: c, Off: 100, Len: core.BlockSize, Interval: 7, Gated: true, Lacking: true}, &h.out)
 	h.take()
 	h.settle()
 	if got := h.ordered[p]; !bytes.Equal(got, make([]byte, 2*core.BlockSize)) {
@@ -309,7 +309,7 @@ func TestAPrimaryOrdersAPunchOfAChunkItHoldsNothingOf(t *testing.T) {
 	}
 	c.Index = 10
 	p = h.id()
-	h.s.Punch(&h.ctx, Request{ID: p, Chunk: c, Len: core.ChunkSize, Interval: 7, Gated: true}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: p, Chunk: c, Len: core.ChunkSize, Interval: 7, Gated: true}, &h.out)
 	h.take()
 	h.settle()
 	if _, ok := h.ordered[p]; ok || h.replies[p].Err != nil {
@@ -325,7 +325,7 @@ func TestAWriteFailedBeforeItIsOrderedCoversNothing(t *testing.T) {
 	t.Parallel()
 	h := newRecoveryHarness(t)
 	k := uint32(7)
-	h.s.Cover(chunkC, k)
+	h.s.Cover(testPool, chunkC, k)
 	n := 32
 	wbuf := h.writeBuf(0, fill(n*core.BlockSize, 8))
 	var hoard []core.IOBuf
@@ -337,7 +337,7 @@ func TestAWriteFailedBeforeItIsOrderedCoversNothing(t *testing.T) {
 		hoard = append(hoard, b)
 	}
 	w := h.id()
-	h.s.Write(&h.ctx, Request{ID: w, Chunk: chunkC, Len: uint32(n * core.BlockSize), Buf: wbuf, Interval: k, Gated: true}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: w, Chunk: chunkC, Len: uint32(n * core.BlockSize), Buf: wbuf, Interval: k, Gated: true}, &h.out)
 	h.take()
 	for _, b := range hoard {
 		h.pool.Free(b)
@@ -351,7 +351,7 @@ func TestAWriteFailedBeforeItIsOrderedCoversNothing(t *testing.T) {
 		img[b] = 1
 	}
 	kept := MakeVersion(3, 1)
-	rec := h.recoverWrite(Request{Chunk: chunkC, Interval: k, Gated: true, Ver: kept, Buf: recoveryBuf(h, img)})
+	rec := h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, Interval: k, Gated: true, Ver: kept, Buf: recoveryBuf(h, img)})
 	h.settle()
 	m, _ := mapOf(t, h.ordered[rec])
 	if v := h.durableAt[rec].Version; m.data.count() != 40 || v != kept {
@@ -369,7 +369,7 @@ func TestAMemberRefusesARecoveryWriteAtAVersionItLacks(t *testing.T) {
 	h.sync(h.memberWrite(chunkC, 0, 1, MakeVersion(4, 1), 5))
 	img := map[uint16]byte{1: 1}
 	for _, v := range []uint64{MakeVersion(4, 2), kept} {
-		id := h.recoverWrite(Request{Chunk: chunkC, HasVer: true, Ver: v, Interval: 4, Buf: recoveryBuf(h, img)})
+		id := h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, HasVer: true, Ver: v, Interval: 4, Buf: recoveryBuf(h, img)})
 		h.settle()
 		if !errors.Is(h.replies[id].Err, ErrVersion) {
 			t.Fatalf("a recovery write at %#x over 4.1 answered %+v", v, h.replies[id])
@@ -386,7 +386,7 @@ func TestAMemberRefusesARecoveryWriteCarryingAnotherChunksRecord(t *testing.T) {
 	b := h.pool.Bytes(buf)
 	binary.LittleEndian.PutUint32(b[16*blockWords:], 1)
 	copy(b[recordsAt:], appendResendRecord(nil, 7, 1, 5, MakeVersion(1, 1), core.ChunkID{Volume: 1, Inode: 7, Index: 9}))
-	id := h.recoverWrite(Request{Chunk: chunkC, HasVer: true, Ver: kept, Interval: 4, PGs: 1, Buf: buf})
+	id := h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, HasVer: true, Ver: kept, Interval: 4, PGs: 1, Buf: buf})
 	h.settle()
 	if !errors.Is(h.replies[id].Err, ErrMalformed) {
 		t.Fatalf("a recovery write carrying another chunk's record answered %+v", h.replies[id])
@@ -402,7 +402,7 @@ func TestARecoveryReadIntoAFullPoolFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: chunkC, Len: core.ChunkSize, Recover: true}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: core.ChunkSize, Recover: true}, &h.out)
 	h.take()
 	var full *core.PoolExhaustedError
 	if r := h.reply(id); !errors.As(r.Err, &full) || r.Buf != core.NoBuf {
@@ -431,7 +431,7 @@ func TestADropEmptiesAChunkAcrossARestart(t *testing.T) {
 		return n
 	}
 	id := h.id()
-	h.s.Drop(&h.ctx, id, chunkC, 4, &h.out)
+	h.s.Drop(&h.ctx, id, testPool, chunkC, 4, &h.out)
 	h.take()
 	h.sync(id)
 	for range 2 {
@@ -467,17 +467,17 @@ func heldAndListedLater(t *testing.T) *harness {
 func TestADropKeepsAChunkListedLater(t *testing.T) {
 	h := heldAndListedLater(t)
 	id := h.id()
-	h.s.Drop(&h.ctx, id, chunkC, 4, &h.out)
+	h.s.Drop(&h.ctx, id, testPool, chunkC, 4, &h.out)
 	h.take()
 	w := h.memberWrite(chunkC, 1, 1, MakeVersion(4, 1), 4)
 	for _, done := h.replies[id]; !done && h.step(); _, done = h.replies[id] {
 	}
-	if v := h.s.Newest(chunkC); v != MakeVersion(4, 1) {
+	if v := h.s.Newest(testPool, chunkC); v != MakeVersion(4, 1) {
 		t.Fatalf("once the drop is durable, newest %#x, want %#x", v, MakeVersion(4, 1))
 	}
 	h.sync(id)
 	h.sync(w)
-	if x, _ := h.s.Index().Chunk(h.cfg.Pool, chunkC); x.Version != MakeVersion(4, 1) || x.ListedIn != 5 {
+	if x, _ := h.s.Index().Chunk(testPool, chunkC); x.Version != MakeVersion(4, 1) || x.ListedIn != 5 {
 		t.Fatalf("the index holds %+v", x)
 	}
 }
@@ -499,20 +499,20 @@ func TestAWriteOrderedDuringADropOutlivesIt(t *testing.T) {
 	h := newRecoveryHarness(t)
 	h.sync(h.memberWrite(chunkC, 0, 4, MakeVersion(3, 1), 1))
 	id := h.id()
-	h.s.Drop(&h.ctx, id, chunkC, 4, &h.out)
+	h.s.Drop(&h.ctx, id, testPool, chunkC, 4, &h.out)
 	h.take()
 	w := h.memberWrite(chunkC, 1, 1, MakeVersion(5, 1), 5)
 	for _, done := h.replies[id]; !done && h.step(); _, done = h.replies[id] {
 	}
 	if _, done := h.replies[w]; !done {
-		if v := h.s.Newest(chunkC); v != MakeVersion(5, 1) {
+		if v := h.s.Newest(testPool, chunkC); v != MakeVersion(5, 1) {
 			t.Fatalf("with the write pending past the drop, newest %#x, want %#x", v, MakeVersion(5, 1))
 		}
 	}
 	h.sync(id)
 	h.sync(w)
 	for range 2 {
-		if v := h.s.Newest(chunkC); v != MakeVersion(5, 1) {
+		if v := h.s.Newest(testPool, chunkC); v != MakeVersion(5, 1) {
 			t.Fatalf("newest %#x, want %#x", v, MakeVersion(5, 1))
 		}
 		if got := h.readNow(chunkC, core.BlockSize, core.BlockSize); !bytes.Equal(got, fill(core.BlockSize, 5)) {

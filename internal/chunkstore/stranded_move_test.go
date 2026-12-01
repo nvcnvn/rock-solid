@@ -434,7 +434,7 @@ func tornMember(t *testing.T, seed uint64, plant func(*replicaPlants)) (*soleRun
 
 // holdsInPart reports whether s has a version of ch above v with some of its data records durable and not its last.
 func holdsInPart(s *Store, ch core.ChunkID, v uint64) bool {
-	ci, ok := s.chunkOf[ch]
+	ci, ok := s.chunkOf[PoolChunk{testPool, ch}]
 	if !ok {
 		return false
 	}

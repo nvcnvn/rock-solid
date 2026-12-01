@@ -220,19 +220,19 @@ func TestAHeldWriteThatLeavesUnadmittedFreesTheQueue(t *testing.T) {
 		err   error
 	}{
 		{"cancelled", func(h *harness, c core.ChunkID, w uint64) {
-			if !h.s.Cancel(&h.ctx, c, w, &h.out) {
+			if !h.s.Cancel(&h.ctx, testPool, c, w, &h.out) {
 				t.Fatal("the cancel found no write")
 			}
 		}, ErrDropped},
 		{"earlier version failed", func(h *harness, c core.ChunkID, _ uint64) {
-			h.s.memberFailed(&op{chunk: h.s.chunkOf[c], req: Request{Version: h.s.chunks[h.s.chunkOf[c]].version + 1}})
+			h.s.memberFailed(&op{chunk: h.s.chunkOf[PoolChunk{testPool, c}], req: Request{Pool: testPool, Version: h.s.chunks[h.s.chunkOf[PoolChunk{testPool, c}]].version + 1}})
 			h.s.admitHeld(&h.ctx, &h.out)
 		}, ErrVersion},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := slowedStore(t)
 			h.punch(chunk(1), 0, core.BlockSize, 0)
-			ci := h.s.chunkOf[chunk(1)]
+			ci := h.s.chunkOf[PoolChunk{testPool, chunk(1)}]
 			w := h.memberWrite(chunk(1), 0, 1, h.s.chunks[ci].version+2, 'a')
 			if h.s.Admitting() || len(h.s.chunks[ci].pending) == 0 {
 				t.Fatalf("setup: admitting %v with %d pending", h.s.Admitting(), len(h.s.chunks[ci].pending))
@@ -273,8 +273,8 @@ func BenchmarkBucketTick(b *testing.B) {
 func BenchmarkAdmitWrite(b *testing.B) {
 	h := slowedStore(b)
 	h.s.adm.rate = 1
-	ci := h.s.chunkOf[chunk(1)]
-	o := &op{kind: opWrite, chunk: ci, req: Request{Len: core.BlockSize}}
+	ci := h.s.chunkOf[PoolChunk{testPool, chunk(1)}]
+	o := &op{kind: opWrite, chunk: ci, req: Request{Pool: testPool, Len: core.BlockSize}}
 	if _, charged := h.s.charging(h.ctx.Now); !charged {
 		b.Fatal("the bucket does not charge")
 	}

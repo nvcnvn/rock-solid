@@ -87,7 +87,7 @@ func expectVer(r *Rig) {
 	v1 := r.OK(r.Write(c, 0, Fill(core.BlockSize, 1), 0))
 	v2 := r.OK(r.WriteExpect(c, 10, []byte{9}, v1))
 	r.Fails(r.WriteExpect(c, 20, []byte{8}, v1), chunkstore.ErrVersion)
-	if n := r.S.Newest(c); n != v2 {
+	if n := r.S.Newest(PoolID, c); n != v2 {
 		r.T.Fatalf("newest version %#x, want %#x", n, v2)
 	}
 	r.Check()
@@ -112,15 +112,15 @@ func tombstone(r *Rig) {
 	c := Chunk(1)
 	r.OK(r.Write(c, 0, Fill(3*core.BlockSize, 1), 0))
 	v := r.OK(r.Punch(c, 0, core.ChunkSize, 0))
-	if n := r.S.Newest(c); n != v {
+	if n := r.S.Newest(PoolID, c); n != v {
 		r.T.Fatalf("newest version %#x after a whole-chunk punch at %#x", n, v)
 	}
-	if exts := r.S.Index().Extents(nil, pool, c, 0); len(exts) != 0 {
+	if exts := r.S.Index().Extents(nil, PoolID, c, 0); len(exts) != 0 {
 		r.T.Fatalf("live map %+v after a whole-chunk punch", exts)
 	}
 	r.Check()
 	r.Restart()
-	if n := r.S.Newest(c); n != v {
+	if n := r.S.Newest(PoolID, c); n != v {
 		r.T.Fatalf("newest version %#x after a restart, want the tombstone's %#x", n, v)
 	}
 	r.Check()
@@ -135,7 +135,7 @@ func wholeChunk(r *Rig) {
 		r.T.Fatal("a whole-chunk write was answered before it ran")
 	}
 	v := r.OK(id)
-	exts := r.S.Index().Extents(nil, pool, c, 0)
+	exts := r.S.Index().Extents(nil, PoolID, c, 0)
 	if len(exts) < 2 {
 		r.T.Fatalf("a whole-chunk write mapped as %d extents, want several items", len(exts))
 	}
@@ -196,11 +196,11 @@ func restart(r *Rig) {
 	r.Check()
 	newest := make([]uint64, 4)
 	for i := range newest {
-		newest[i] = r.S.Newest(Chunk(1 + uint32(i)))
+		newest[i] = r.S.Newest(PoolID, Chunk(1+uint32(i)))
 	}
 	r.Restart()
 	for i, v := range newest {
-		if n := r.S.Newest(Chunk(1 + uint32(i))); n != v {
+		if n := r.S.Newest(PoolID, Chunk(1+uint32(i))); n != v {
 			r.T.Fatalf("chunk %d at version %#x after a restart, was %#x", i+1, n, v)
 		}
 	}
@@ -287,7 +287,7 @@ func failedWrite(r *Rig, d *SimDisk, rnd *core.Rand) {
 func flippedBit(r *Rig, d *SimDisk, rnd *core.Rand) {
 	c := Chunk(1)
 	r.OK(r.Write(c, 0, Fill(core.BlockSize, 0x55), 0))
-	e, ok := r.S.Index().Lookup(pool, c, 0)
+	e, ok := r.S.Index().Lookup(PoolID, c, 0)
 	if !ok || e.LBA == 0 {
 		r.T.Fatalf("block 0 of a written chunk is not mapped: %+v", e)
 	}

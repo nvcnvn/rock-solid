@@ -95,7 +95,7 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 				l.listed[s]++
 			}
 		}
-		r.st.Cover(t.chunk, l.interval)
+		r.st.Cover(l.pg.Pool, t.chunk, l.interval)
 	}
 }
 
@@ -270,7 +270,7 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		return
 	case !clean:
 		t.targets = 0
-		r.st.Uncover(t.chunk)
+		r.st.Uncover(l.pg.Pool, t.chunk)
 		if j, ok := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok {
 			l.kept[j].unfound = !r.plant.neverUnfound
 		}
@@ -282,12 +282,12 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	}
 	t.busy, rc.src, rc.from = true, src, e.Members[src].Disk
 	if r.plant.coverAtRead {
-		r.st.freezeCover(t.chunk)
+		r.st.freezeCover(PoolChunk{l.pg.Pool, t.chunk})
 	}
 	if rc.from == r.cfg.Disk {
 		rc.read = r.newReq(storeReq{kind: reqRecoverRead, pg: l.pg, chunk: t.chunk})
 		r.recs = append(r.recs, rc)
-		r.st.Read(ctx, Request{ID: rc.read, Chunk: t.chunk, Len: core.ChunkSize, Recover: true}, &r.sout)
+		r.st.Read(ctx, Request{ID: rc.read, Pool: l.pg.Pool, Chunk: t.chunk, Len: core.ChunkSize, Recover: true}, &r.sout)
 	} else {
 		r.nextID++
 		rc.rid, rc.source = core.RequestID(r.nextID), r.addr(rc.from)
@@ -532,14 +532,14 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
 	}
-	if ix := r.st.Index(); ix == nil || listedIn(ix, r.st.cfg.Pool, rd.Chunk) != 0 {
+	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
 	}
 	out.note(trace.OutRecoverRead, rd.Chunk.Hash(), uint64(rd.PG.Interval), 0, 0, 0)
 	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk, recover: true})
-	r.st.Read(ctx, Request{ID: id, Chunk: rd.Chunk, Len: core.ChunkSize, Recover: true}, &r.sout)
+	r.st.Read(ctx, Request{ID: id, Pool: rd.PG.PG.Pool, Chunk: rd.Chunk, Len: core.ChunkSize, Recover: true}, &r.sout)
 	return false
 }
 
@@ -591,7 +591,7 @@ func (r *Replica) orderRecovery(ctx *core.Context, k int, buf core.IOBuf, out *R
 	u := Update{Kind: KindRecover, PG: PGFields{Epoch: r.table.Epoch, PG: rc.pg, Interval: rc.interval}, Chunk: t.chunk, Len: core.ChunkSize, Source: rc.from}
 	r.vers = append(r.vers, version{req: rc.req, epoch: r.table.Epoch, interval: rc.interval, u: u, recover: true})
 	out.note(trace.OutRecoverOrder, t.chunk.Hash(), uint64(rc.from), uint64(rc.interval), 0, 0)
-	r.st.Write(ctx, Request{ID: rc.req, Chunk: t.chunk, Len: core.ChunkSize, Buf: buf, Interval: rc.interval, Gated: true, Recover: true, Ver: t.kept, PGs: uint32(len(p.PGs)),
+	r.st.Write(ctx, Request{ID: rc.req, Pool: rc.pg.Pool, Chunk: t.chunk, Len: core.ChunkSize, Buf: buf, Interval: rc.interval, Gated: true, Recover: true, Ver: t.kept, PGs: uint32(len(p.PGs)),
 		Relay: self < 0 || rc.targets&(1<<self) == 0}, &r.sout)
 }
 
@@ -611,12 +611,12 @@ func (r *Replica) recoveryTarget(v *version, disk uint32) bool {
 	return s >= 0 && s < maxMembers && rc.targets&(1<<s) != 0
 }
 
-// listedIn is the interval whose peering listed chunk c on this disk, 0 for none.
-func (r *Replica) listedIn(c core.ChunkID) uint32 {
+// listedIn is the interval whose peering listed chunk c of pool on this disk, 0 for none.
+func (r *Replica) listedIn(pool core.PoolID, c core.ChunkID) uint32 {
 	if r.st.Index() == nil {
 		return 0
 	}
-	return listedIn(r.st.Index(), r.st.cfg.Pool, c)
+	return listedIn(r.st.Index(), pool, c)
 }
 
 // recoveryDone ends the recovery whose write is store request req: once mapped, the chunk's members
@@ -723,7 +723,7 @@ func (r *Replica) dropRecoveries(old []lead) {
 		}
 		for _, t := range l.todo {
 			if t.targets != 0 {
-				r.st.Uncover(t.chunk)
+				r.st.Uncover(l.pg.Pool, t.chunk)
 			}
 		}
 	}

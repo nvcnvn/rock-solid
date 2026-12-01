@@ -248,7 +248,7 @@ func (r *limitRun) onEvent(n int, ev *core.Event, done bool) {
 			continue
 		}
 		r.seen[key] = true
-		if u := &v.u; u.Kind == KindWrite && !u.Granted && r.heldFull(n, u.PG.PG) && !rep.Store().Overwrites(u.Chunk, u.Off, u.Len, u.Snapshot) {
+		if u := &v.u; u.Kind == KindWrite && !u.Granted && r.heldFull(n, u.PG.PG) && !rep.Store().Overwrites(testPool, u.Chunk, u.Off, u.Len, u.Snapshot) {
 			r.past[key] = true
 		}
 	}

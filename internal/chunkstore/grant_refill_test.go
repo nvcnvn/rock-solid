@@ -382,3 +382,60 @@ func TestARefillNearingWriteLimitTakesTheGrantsToZeroAndCompletes(t *testing.T) 
 		t.Fatalf("the refill completed at %d live blocks at most, write_limit at %d, the daemon holding %d", most, limit, held)
 	}
 }
+
+// P20 with a second pool on the same four disks, its PGs placed as the first's, and the session
+// asking in both while disk 4's PGs refill: half its grant in the first pool and the whole in the
+// second. The leader caps the two pools' grants together within each target's gap, which the
+// targets' room checks sum, so the refill completes past write_limit while both still ask. Capped
+// per pool, the second pool's grant on top of the first's stops the copies short for as long as
+// they ask.
+func TestARefillOnADiskTwoPoolsShareCompletesWhileBothAsk(t *testing.T) {
+	const other = testPool + 1
+	x := newGrantRoom(t, 1, 286, 37, func(a *authority, c *rcluster) {
+		p := a.pool
+		spec := PoolSpec{Replicas: &p.Replicas, MinLive: &p.MinLive, FailureDomain: p.FailureDomain, MaxPerDomain: &p.MaxPerDomain,
+			Locality: p.Locality, Overcommit: &p.Overcommit, WriteLimit: &p.WriteLimit, PGCount: &p.PGCount}
+		if err := a.cp.SetPool(other, spec); err != nil {
+			t.Fatal(err)
+		}
+		a.cp.Commit(0, 0)
+	})
+	held := [2]uint64{x.g / 2, 0}
+	renew := func() {
+		now, raw := x.a.now()
+		for i, pool := range []core.PoolID{testPool, other} {
+			var ok bool
+			if held[i], ok = x.a.cp.Renew(now, raw, pool, x.g/(2-uint64(i)), held[i], held[i], 0); !ok {
+				t.Fatalf("the session heartbeat at %d s went unanswered", x.c.s.Time()/1_000_000)
+			}
+		}
+	}
+	renew()
+	renew()
+	if held[0] == 0 || held[1] == 0 {
+		t.Fatalf("the pools granted %v blocks of %d and %d asked", held, x.g/2, x.g)
+	}
+	lost := uint32(4)
+	x.r.lose(lost)
+	for i := 0; x.r.lost(lost) != nil; i++ {
+		if i == 30 {
+			t.Fatalf("disk %d never declared lost", lost)
+		}
+		x.r.tick(1_000_000)
+		renew()
+	}
+	recovered := func() bool {
+		tbl, _ := x.a.cp.Table()
+		return !slices.ContainsFunc(tbl.Pools, func(p PoolTable) bool { return !p.Recovered() })
+	}
+	for i := 0; !recovered(); i++ {
+		if i == 300 {
+			t.Fatalf("the refill did not complete in 300 s, %d live blocks at most, the session holding %v", x.most(), held)
+		}
+		renew()
+		x.r.tick(1_000_000)
+	}
+	if limit := x.a.size.Blocks * uint64(x.a.pool.WriteLimit) / 100; x.most() <= limit {
+		t.Fatalf("the refill completed at %d live blocks at most, write_limit at %d", x.most(), limit)
+	}
+}

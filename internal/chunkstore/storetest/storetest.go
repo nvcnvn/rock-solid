@@ -47,11 +47,12 @@ const DiskBytes = 256 << 20
 // PoolBytes is the size of the buffer pool each case's store allocates from.
 const PoolBytes = 64 << 20
 
-const pool core.PoolID = 1
+// PoolID is the pool of every chunk the rig writes.
+const PoolID core.PoolID = 1
 
 // Config is the store's configuration in the suite: every check on, no reserve.
 func Config() chunkstore.Config {
-	cfg := chunkstore.Config{Log: disklog.DefaultConfig(), Pool: pool, Check: true}
+	cfg := chunkstore.Config{Log: disklog.DefaultConfig(), Check: true}
 	cfg.Log.Check, cfg.Log.NoReserve = true, true
 	return cfg
 }
@@ -334,7 +335,7 @@ func (r *Rig) WriteExpect(c core.ChunkID, off uint32, data []byte, ver uint64) u
 }
 
 func (r *Rig) write(q chunkstore.Request, data []byte) uint64 {
-	q.ID, q.Buf = r.id(), r.buf(q.Off, data)
+	q.ID, q.Pool, q.Buf = r.id(), PoolID, r.buf(q.Off, data)
 	r.sent[q.ID] = change{c: q.Chunk, off: q.Off, data: slices.Clone(data), n: q.Len}
 	r.S.Write(&r.ctx, q, &r.out)
 	r.take()
@@ -345,7 +346,7 @@ func (r *Rig) write(q chunkstore.Request, data []byte) uint64 {
 func (r *Rig) Punch(c core.ChunkID, off, n uint32, epoch uint64) uint64 {
 	id := r.id()
 	r.sent[id] = change{c: c, off: off, n: n}
-	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Chunk: c, Off: off, Len: n, Epoch: epoch}, &r.out)
+	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Pool: PoolID, Chunk: c, Off: off, Len: n, Epoch: epoch}, &r.out)
 	r.take()
 	return id
 }
@@ -356,7 +357,7 @@ func (r *Rig) PunchAs(c core.ChunkID, off, n uint32, session, inc uint64) uint64
 	id := r.id()
 	r.sent[id] = change{c: c, off: off, n: n}
 	r.S.SeeIncarnation(session, inc)
-	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Chunk: c, Off: off, Len: n, Session: session, Incarnation: inc}, &r.out)
+	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Pool: PoolID, Chunk: c, Off: off, Len: n, Session: session, Incarnation: inc}, &r.out)
 	r.take()
 	return id
 }
@@ -364,14 +365,14 @@ func (r *Rig) PunchAs(c core.ChunkID, off, n uint32, session, inc uint64) uint64
 // Flush sends a flush of chunks cs.
 func (r *Rig) Flush(cs ...core.ChunkID) uint64 {
 	id := r.id()
-	r.S.Flush(&r.ctx, id, cs, &r.out)
+	r.S.Flush(&r.ctx, id, PoolID, cs, &r.out)
 	r.take()
 	return id
 }
 
 // Read sends a read; q's ID is set.
 func (r *Rig) Read(q chunkstore.Request) uint64 {
-	q.ID = r.id()
+	q.ID, q.Pool = r.id(), PoolID
 	r.S.Read(&r.ctx, q, &r.out)
 	r.take()
 	return q.ID

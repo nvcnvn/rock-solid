@@ -35,7 +35,7 @@ func lateAnswer(t *testing.T, p purgePlants) error {
 		pp := meta.PurgePunch{Token: 1<<62 | inode, Session: chunkstore.PurgerSession(fsGroup), Incarnation: term, Volume: 1, Inode: inode}
 		pc := d.purgeClient(ctx, slot, &pp)
 		d.ph.out.Reset()
-		f := chunkstore.File{Pool: d.cfg.Store.Pool, Volume: 1, Inode: core.InodeID(inode)}
+		f := chunkstore.File{Pool: d.cfg.Pool, Volume: 1, Inode: core.InodeID(inode)}
 		if err := pc.cl.Punch(ctx, pp.Token, f, 0, core.ChunkSize, &d.ph.out); err != nil {
 			t.Fatal(err)
 		}

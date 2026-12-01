@@ -249,7 +249,7 @@ func TestAWriteWaitingWhenAnotherChunkEndsTheIntervalIsRefused(t *testing.T) {
 	c.writeWhole(pg0, a, 0, 1, 0xaa)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 		buf, _ := ctx.Pool.AllocZeroed(core.BlockSize)
-		r.Store().Write(ctx, Request{ID: 1 << 60, Chunk: b, Len: core.BlockSize, Buf: buf, Version: MakeVersion(1, math.MaxUint32)}, &r.sout)
+		r.Store().Write(ctx, Request{Pool: testPool, ID: 1 << 60, Chunk: b, Len: core.BlockSize, Buf: buf, Version: MakeVersion(1, math.MaxUint32)}, &r.sout)
 		r.drain(ctx, out)
 	})
 	c.settle()
@@ -307,7 +307,7 @@ func TestSettleIsRefusedOnceThePGIsActive(t *testing.T) {
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 1)
 	var err error
-	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { err = r.Settle(ctx, ch, 0, out) })
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { err = r.Settle(ctx, testPool, ch, 0, out) })
 	if !errors.Is(err, ErrActive) {
 		t.Fatalf("Settle in an active interval: %v", err)
 	}
@@ -587,7 +587,7 @@ func TestActivateWaitsForEveryPendingVersionToBeSettled(t *testing.T) {
 		if got := r.Unsettled(pg0, nil); !slices.Equal(got, []core.ChunkID{ch}) {
 			t.Fatalf("unsettled %v, want %v", got, ch)
 		}
-		if err := r.Settle(ctx, ch, 0, out); err != nil {
+		if err := r.Settle(ctx, testPool, ch, 0, out); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.Activate(ctx, pg0, 2, out); err != nil {

@@ -83,10 +83,12 @@ type giveUpDrop struct {
 // drops them, whether or not it saw the table that gave up. A restart's first table queues every one; holdsGivenUp then
 // leaves out a chunk dropped already.
 func (r *Replica) noteDrops(old, t *Table) {
-	p := t.pool(r.st.cfg.Pool)
-	if p == nil {
-		return
+	for pi := range t.Pools {
+		r.notePoolDrops(old, &t.Pools[pi])
 	}
+}
+
+func (r *Replica) notePoolDrops(old *Table, p *PoolTable) {
 	op := old.pool(p.ID)
 	for i := range p.PGs {
 		e := &p.PGs[i]
@@ -108,7 +110,7 @@ func (r *Replica) noteDrops(old, t *Table) {
 				}
 			}
 			for _, c := range cs {
-				if !slices.ContainsFunc(r.drops, func(d giveUpDrop) bool { return d.chunk == c && d.interval >= g.Interval }) {
+				if !slices.ContainsFunc(r.drops, func(d giveUpDrop) bool { return d.pg.Pool == p.ID && d.chunk == c && d.interval >= g.Interval }) {
 					r.drops = append(r.drops, giveUpDrop{pg: pg, chunk: c, interval: g.Interval})
 				}
 			}
@@ -127,16 +129,16 @@ func (r *Replica) dropGivenUp(ctx *core.Context) {
 		if d := &r.drops[i]; d.id == 0 {
 			r.peerID++
 			d.id = dropBit | r.peerID
-			r.st.Drop(ctx, d.id, d.chunk, d.interval, &r.sout)
+			r.st.Drop(ctx, d.id, d.pg.Pool, d.chunk, d.interval, &r.sout)
 		}
 	}
 }
 
 // holdsGivenUp reports whether the store holds or lists anything of d's chunk, all of it from no later than d's interval.
 func (r *Replica) holdsGivenUp(d giveUpDrop) bool {
-	_, cached := r.st.chunkOf[d.chunk]
-	x, indexed := r.st.ix.Chunk(r.st.cfg.Pool, d.chunk)
-	return (cached || indexed) && intervalOf(r.st.Newest(d.chunk)) <= d.interval && !x.after(d.interval)
+	_, cached := r.st.chunkOf[PoolChunk{d.pg.Pool, d.chunk}]
+	x, indexed := r.st.ix.Chunk(d.pg.Pool, d.chunk)
+	return (cached || indexed) && intervalOf(r.st.Newest(d.pg.Pool, d.chunk)) <= d.interval && !x.after(d.interval)
 }
 
 // dropped takes the store's answer to a drop: done, or asked again on the next drain.

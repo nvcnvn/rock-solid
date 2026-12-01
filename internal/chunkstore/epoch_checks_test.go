@@ -46,11 +46,11 @@ func (c *rcluster) leftGated() error {
 		if rep == nil || !c.s.Node(uint32(n)).Up() || !rep.st.Serving() {
 			continue
 		}
-		p := c.table.pool(rep.st.cfg.Pool)
+		p := c.table.pool(testPool)
 		if p == nil {
 			continue
 		}
-		for _, ch := range rep.st.Unsettled(nil) {
+		for _, ch := range chunksOf(rep.st.Unsettled(nil)) {
 			i := core.PGIndexOf(ch.Hash(), uint32(len(p.PGs)))
 			if !unresolved(rep.st, ch) && !namesDisk(&p.PGs[i], c.ids[n]) {
 				return fmt.Errorf("%s: disk %d keeps %v of PG %d gated", invLeftGated, c.ids[n], ch, i)
@@ -68,7 +68,7 @@ func namesDisk(e *PGEntry, disk uint32) bool {
 
 // unresolved reports whether a write or punch of chunk c in st waits to be ordered or has records neither durable nor failed.
 func unresolved(st *Store, c core.ChunkID) bool {
-	ci, ok := st.chunkOf[c]
+	ci, ok := st.chunkOf[PoolChunk{testPool, c}]
 	if !ok {
 		return false
 	}
@@ -258,7 +258,7 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 			return
 		}
 		x.updates[updateAt{d, u.ID}] = u.Chunk
-		s := memberSeen{u: u, ok: true, newest: r.st.Newest(u.Chunk), next: r.nextID, logging: logging(r, &u)}
+		s := memberSeen{u: u, ok: true, newest: r.st.Newest(testPool, u.Chunk), next: r.nextID, logging: logging(r, &u)}
 		if _, e := r.table.entry(u.PG.PG); e != nil {
 			s.interval = e.Interval
 			s.up = slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk && m.Mark == MarkUp })
@@ -291,7 +291,7 @@ func (x *epochChecks) recovered(d int) {
 			}
 			k := diskChunk{o.cfg.Disk, ch}
 			x.rcvs[k] = rcvAt{n.Fields[1], uint32(n.Fields[3])}
-			if c, _ := o.Store().Index().Chunk(o.st.cfg.Pool, ch); c.ListedIn == 0 && c.Whole >= n.Fields[1] {
+			if c, _ := o.Store().Index().Chunk(testPool, ch); c.ListedIn == 0 && c.Whole >= n.Fields[1] {
 				x.clean[k] = max(x.clean[k], n.Fields[1])
 			}
 		}
@@ -326,7 +326,7 @@ func (x *epochChecks) answers(d int) {
 // copies checks that version v of ch, which node d acknowledged, is on min_live disks: d's, whose store may have stopped since it logged v, those that acknowledged it or whose index holds it, each only while its index lists nothing of the chunk or it persisted the decision of a later interval than the one answering v (as AckIv has it: v's own once every up member of it logged v, the one d's lead activated in otherwise), and those in maintenance in its interval or d's. The min_live is the lower of those two intervals', for a version acknowledged late across a change of it.
 func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 	r := x.c.reps[d]
-	p, ok := r.pgOf(ch)
+	p, ok := r.pgOf(PoolChunk{testPool, ch})
 	if !ok {
 		return
 	}
@@ -369,7 +369,7 @@ func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 		}
 		holds := x.held[heldAt{ch, v, n}] || n == d
 		if o.Store().Serving() {
-			c, _ := o.Store().Index().Chunk(r.st.cfg.Pool, ch)
+			c, _ := o.Store().Index().Chunk(testPool, ch)
 			holds = (holds || c.Whole >= v) && (c.ListedIn == 0 || o.Store().Index().Decided(p.Pool, p.Index, uint32(len(pool.PGs))) > answer)
 			if k := (diskChunk{o.cfg.Disk, ch}); holds && c.ListedIn == 0 {
 				x.clean[k] = max(x.clean[k], v)
@@ -531,7 +531,7 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 		return held
 	}
 	o := x.c.reps[n]
-	c, _ := o.Store().Index().Chunk(o.st.cfg.Pool, ch)
+	c, _ := o.Store().Index().Chunk(testPool, ch)
 	if acked == 0 {
 		return c.ListedIn == 0
 	}

@@ -568,7 +568,7 @@ func (r *raftRig) chunkWrite(c core.ChunkID, data []byte) {
 	}
 	copy(r.pool.Bytes(buf), data)
 	r.chunkIDs++
-	r.s.Write(&r.ctx, Request{ID: r.chunkIDs, Chunk: c, Len: uint32(len(data)), Buf: buf}, &r.out)
+	r.s.Write(&r.ctx, Request{Pool: testPool, ID: r.chunkIDs, Chunk: c, Len: uint32(len(data)), Buf: buf}, &r.out)
 	r.take()
 }
 

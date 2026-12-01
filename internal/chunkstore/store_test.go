@@ -187,7 +187,7 @@ func TestAPIEdges(t *testing.T) {
 		{"atVer no snapshot pins", h.readAt(chunkC, 0, 1, 7), ErrNoVersion},
 	}
 	id := h.id()
-	h.s.Write(&h.ctx, Request{ID: id, Chunk: chunkC, Off: 0, Len: 0, Buf: h.writeBuf(0, []byte{1})}, &h.out)
+	h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: 0, Len: 0, Buf: h.writeBuf(0, []byte{1})}, &h.out)
 	h.take()
 	refused = append(refused, struct {
 		name string

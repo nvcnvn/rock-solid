@@ -213,7 +213,7 @@ func (h *harness) recoveredIndex() {
 	got := dumpIndex(h.s.Index())
 	both := slices.Concat(h.indexBefore, got)
 	skip := map[core.ChunkID]bool{}
-	for _, c := range h.s.Unsettled(nil) {
+	for _, c := range chunksOf(h.s.Unsettled(nil)) {
 		skip[c] = true
 	}
 	for _, kv := range both {

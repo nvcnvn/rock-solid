@@ -238,7 +238,7 @@ type writtenRecord struct {
 }
 
 func testConfig() Config {
-	cfg := Config{Log: disklog.DefaultConfig(), Pool: testPool, Check: true}
+	cfg := Config{Log: disklog.DefaultConfig(), Check: true}
 	cfg.Log.MaxReplayBytes = 1 << 40
 	cfg.Log.Check = true
 	cfg.Log.NoReserve = true
@@ -816,11 +816,11 @@ func (h *harness) writeBuf(off uint32, data []byte) core.IOBuf {
 }
 
 func (h *harness) write(c core.ChunkID, off uint32, data []byte, epoch uint64) uint64 {
-	return h.writeReq(c, off, data, Request{Epoch: epoch})
+	return h.writeReq(c, off, data, Request{Pool: testPool, Epoch: epoch})
 }
 
 func (h *harness) writeExpect(c core.ChunkID, off uint32, data []byte, ver uint64) uint64 {
-	return h.writeReq(c, off, data, Request{HasVer: true, Ver: ver})
+	return h.writeReq(c, off, data, Request{Pool: testPool, HasVer: true, Ver: ver})
 }
 
 // writeReq writes data at off of chunk c with r's other fields.
@@ -835,7 +835,7 @@ func (h *harness) writeReq(c core.ChunkID, off uint32, data []byte, r Request) u
 func (h *harness) punch(c core.ChunkID, off, n uint32, epoch uint64) uint64 {
 	id := h.change(c)
 	h.send(id, change{c: c, off: off, n: n, epoch: epoch})
-	h.s.Punch(&h.ctx, Request{ID: id, Chunk: c, Off: off, Len: n, Epoch: epoch}, &h.out)
+	h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: c, Off: off, Len: n, Epoch: epoch}, &h.out)
 	h.take()
 	return id
 }
@@ -844,21 +844,21 @@ func (h *harness) punch(c core.ChunkID, off, n uint32, epoch uint64) uint64 {
 func (h *harness) drop(c core.ChunkID, interval uint32) uint64 {
 	id := h.id()
 	h.send(id, change{c: c, drop: true})
-	h.s.Drop(&h.ctx, id, c, interval, &h.out)
+	h.s.Drop(&h.ctx, id, testPool, c, interval, &h.out)
 	h.take()
 	return id
 }
 
 func (h *harness) read(c core.ChunkID, off, n uint32) uint64 {
 	id := h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: c, Off: off, Len: n}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: c, Off: off, Len: n}, &h.out)
 	h.take()
 	return id
 }
 
 func (h *harness) readAt(c core.ChunkID, off, n uint32, ver uint64) uint64 {
 	id := h.id()
-	h.s.Read(&h.ctx, Request{ID: id, Chunk: c, Off: off, Len: n, HasVer: true, Ver: ver}, &h.out)
+	h.s.Read(&h.ctx, Request{Pool: testPool, ID: id, Chunk: c, Off: off, Len: n, HasVer: true, Ver: ver}, &h.out)
 	h.take()
 	return id
 }
@@ -955,4 +955,13 @@ func (h *harness) logged(mark int, c core.ChunkID) []string {
 		}
 	}
 	return out
+}
+
+// chunksOf is the chunk IDs of cs.
+func chunksOf(cs []PoolChunk) []core.ChunkID {
+	ids := make([]core.ChunkID, len(cs))
+	for i, c := range cs {
+		ids[i] = c.Chunk
+	}
+	return ids
 }

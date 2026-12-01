@@ -249,13 +249,13 @@ func TestFlush(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
 	mark := len(h.acts)
-	h.s.Flush(&h.ctx, 900, []core.ChunkID{chunkC}, &h.out)
+	h.s.Flush(&h.ctx, 900, testPool, []core.ChunkID{chunkC}, &h.out)
 	h.take()
 	if _, ok := h.replies[900]; !ok || len(h.acts) != mark {
 		t.Fatal("a flush with nothing pending did not complete at once without disk actions")
 	}
 	w := h.write(chunkC, 0, []byte{1}, 0)
-	h.s.Flush(&h.ctx, 901, []core.ChunkID{core.ChunkID{Volume: 5}, chunkC}, &h.out)
+	h.s.Flush(&h.ctx, 901, testPool, []core.ChunkID{core.ChunkID{Volume: 5}, chunkC}, &h.out)
 	h.take()
 	later := h.write(chunkC, 1, []byte{2}, 0)
 	if _, ok := h.replies[901]; ok {

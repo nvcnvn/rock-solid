@@ -591,7 +591,9 @@ func (c *rcluster) readNow(pg core.PGID, ch core.ChunkID, off, n uint32) []byte 
 	return c.cl.data[id][off%core.BlockSize:][:n]
 }
 
-func (c *rcluster) newest(d int, ch core.ChunkID) uint64 { return c.reps[d].Store().Newest(ch) }
+func (c *rcluster) newest(d int, ch core.ChunkID) uint64 {
+	return c.reps[d].Store().Newest(testPool, ch)
+}
 
 // until steps the cluster until request id is answered.
 func (c *rcluster) until(id core.RequestID) {

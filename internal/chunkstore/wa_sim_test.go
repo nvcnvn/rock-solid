@@ -233,7 +233,7 @@ func (r waRun) run(t testing.TB, seed uint64) waResult {
 				c := core.ChunkID{Volume: 1, Inode: 2, Index: uint32(b / core.BlocksPerChunk)}
 				id := h.id()
 				blocksOf[id] = max(n, 1)
-				h.s.Write(&h.ctx, Request{ID: id, Chunk: c, Off: uint32(b%core.BlocksPerChunk) * core.BlockSize, Len: uint32(max(n, 1)) * core.BlockSize, Buf: h.writeBuf(0, data[:max(n, 1)*core.BlockSize])}, &h.out)
+				h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: c, Off: uint32(b%core.BlocksPerChunk) * core.BlockSize, Len: uint32(max(n, 1)) * core.BlockSize, Buf: h.writeBuf(0, data[:max(n, 1)*core.BlockSize])}, &h.out)
 				h.take()
 				outstanding++
 				next += n

@@ -69,7 +69,7 @@ func (bs *benchStore) write(c core.ChunkID, off, n uint32) {
 	if err != nil {
 		bs.b.Fatal(err)
 	}
-	bs.s.Write(&bs.ctx, Request{Chunk: c, Off: off, Len: n, Buf: buf}, &bs.out)
+	bs.s.Write(&bs.ctx, Request{Pool: testPool, Chunk: c, Off: off, Len: n, Buf: buf}, &bs.out)
 }
 
 // BenchmarkStoreWriteBlock writes one whole block to one of 8 chunks through its record's durability and mapping.
@@ -120,7 +120,7 @@ func BenchmarkStoreReadBlock(b *testing.B) {
 	}
 	i := 0
 	op := func() {
-		bs.s.Read(&bs.ctx, Request{Chunk: chunkC, Off: uint32(i%16) * core.BlockSize, Len: core.BlockSize}, &bs.out)
+		bs.s.Read(&bs.ctx, Request{Pool: testPool, Chunk: chunkC, Off: uint32(i%16) * core.BlockSize, Len: core.BlockSize}, &bs.out)
 		bs.complete()
 		i++
 	}
@@ -163,7 +163,7 @@ func BenchmarkStoreReadSlotBlock(b *testing.B) {
 	bs.complete()
 	i := 0
 	op := func() {
-		bs.s.Read(&bs.ctx, Request{Chunk: chunkC, Off: uint32(i%1024) * core.BlockSize, Len: core.BlockSize}, &bs.out)
+		bs.s.Read(&bs.ctx, Request{Pool: testPool, Chunk: chunkC, Off: uint32(i%1024) * core.BlockSize, Len: core.BlockSize}, &bs.out)
 		bs.complete()
 		i++
 	}

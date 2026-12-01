@@ -40,6 +40,8 @@ type DeviceConfig struct {
 	Class  string
 	Loop   uint32
 	Store  chunkstore.Config
+	// Pool is the pool whose chunks the device's purges punch.
+	Pool   core.PoolID
 	Seed   uint64
 	Group  uint64
 	Ctl    core.NodeID

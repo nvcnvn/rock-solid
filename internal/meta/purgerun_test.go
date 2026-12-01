@@ -551,7 +551,7 @@ func (r *purgeRun) check() error {
 		for c := range uint32(purgeChunks) {
 			st, id := r.store(f.ino, c)
 			if !linked {
-				if exts := st.S.Index().Extents(nil, st.Cfg.Pool, id, 0); len(exts) != 0 {
+				if exts := st.S.Index().Extents(nil, storetest.PoolID, id, 0); len(exts) != 0 {
 					return fmt.Errorf("chunk %d of deleted inode %d holds %d extents", c, f.ino, len(exts))
 				}
 				continue

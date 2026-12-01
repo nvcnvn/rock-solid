@@ -208,7 +208,7 @@ func TestADecisionPersistedAndNotActivatedKeepsItsDrops(t *testing.T) {
 	if i := r.c.reps[r.c.node(r.p)].lead(pg0); i < 0 || r.c.reps[r.c.node(r.p)].leads[i].active {
 		t.Fatal("the shape needs the lead not yet active")
 	}
-	if slices.Contains(r.c.reps[r.c.node(r.p)].Store().Unsettled(nil), r.ch) {
+	if slices.Contains(chunksOf(r.c.reps[r.c.node(r.p)].Store().Unsettled(nil)), r.ch) {
 		t.Fatal("the persisted decision left Y gated")
 	}
 	r.loseMemberAndRead(t)
@@ -250,7 +250,7 @@ func TestReplayGatedVersionsKeepTheirSegmentsAndTheReplayPoint(t *testing.T) {
 		}
 	}
 	restart(h)
-	if got := h.s.Unsettled(nil); !slices.Contains(got, whole) || !slices.Contains(got, torn) {
+	if got := chunksOf(h.s.Unsettled(nil)); !slices.Contains(got, whole) || !slices.Contains(got, torn) {
 		t.Fatalf("replay left %v gated", got)
 	}
 	var segs []uint32
@@ -279,9 +279,9 @@ func TestReplayGatedVersionsKeepTheirSegmentsAndTheReplayPoint(t *testing.T) {
 		}
 	}
 	h.persist(0, 1, 3, nil)
-	h.settleChunk(whole, h.s.Newest(whole))
-	h.settleChunk(torn, h.s.Newest(torn))
-	if got := h.s.Unsettled(nil); len(got) != 0 {
+	h.settleChunk(whole, h.s.Newest(testPool, whole))
+	h.settleChunk(torn, h.s.Newest(testPool, torn))
+	if got := chunksOf(h.s.Unsettled(nil)); len(got) != 0 {
 		t.Fatalf("the decision left %v gated", got)
 	}
 	if got := h.readNow(whole, 0, 4*core.BlockSize); !bytes.Equal(got, fill(4*core.BlockSize, 0x7e)) {
@@ -305,7 +305,7 @@ func restartMember(t *testing.T, seed uint64, plant func(*replicaPlants)) (mappe
 	c.s.Restart(uint32(m))
 	r.tick(10_000_000)
 	x, _ := c.reps[m].Store().Index().Chunk(testPool, ch)
-	return x.Whole != 0, c.reps[m].Store().Unsettled(nil)
+	return x.Whole != 0, chunksOf(c.reps[m].Store().Unsettled(nil))
 }
 
 // A member restarts while its PG stays in its interval, so no decision of it comes on its own: the versions replay
@@ -335,19 +335,19 @@ func TestARestartedMemberAnswersPeeringWithAWriteBehindItsGatedOnes(t *testing.T
 		for !c.reps[m].Store().Serving() {
 			c.runFor(1_000)
 		}
-		if got := c.reps[m].Store().Unsettled(nil); !slices.Contains(got, ch) {
+		if got := chunksOf(c.reps[m].Store().Unsettled(nil)); !slices.Contains(got, ch) {
 			t.Fatalf("seed %d: replay left %v gated", seed, got)
 		}
 		c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
 		c.runFor(100_000)
 		r.tick(10_000_000)
-		if got := c.reps[m].Store().Unsettled(nil); len(got) != 0 {
+		if got := chunksOf(c.reps[m].Store().Unsettled(nil)); len(got) != 0 {
 			t.Fatalf("seed %d: the restarted member keeps %v gated", seed, got)
 		}
 		o := c.node(r.members()[0].Disk)
 		want, _ := c.reps[o].Store().Index().Chunk(testPool, ch)
 		got, _ := c.reps[m].Store().Index().Chunk(testPool, ch)
-		peer, _, err := c.reps[m].Store().PeerState(0, 1, nil)
+		peer, _, err := c.reps[m].Store().PeerState(testPool, 0, 1, nil)
 		if want.Whole != want.Version || got.Whole != want.Whole || got.Version != want.Version || err != nil || len(peer) != 1 || peer[0].Whole != want.Whole || peer[0].Logged != want.Version {
 			t.Fatalf("seed %d: the restarted member maps %+v and reports %+v (%v); the other maps %+v", seed, got, peer, err, want)
 		}
@@ -374,7 +374,7 @@ func TestAReplayHeldSlotWriteCountsOnceMapped(t *testing.T) {
 	}
 	h.inv.Off(invReplay)
 	restart(h)
-	if got := h.s.Unsettled(nil); !slices.Contains(got, c) {
+	if got := chunksOf(h.s.Unsettled(nil)); !slices.Contains(got, c) {
 		t.Fatalf("replay left %v gated", got)
 	}
 	h.sync(h.persist(0, 1, 3, nil))
