@@ -209,6 +209,28 @@ func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	}
 }
 
+// A RELEASE in hand when the mount leaves its session is listed Fenced: a successor resuming the
+// new session that counted it as an open would hand out an OPEN of the unlinked file, which the
+// owner, no longer counting the old session's open, frees under that handle.
+func TestAReleaseInHandAcrossASessionChangeIsListedFenced(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+	h.m.SetSession(9, &h.out)
+	listed := h.m.Handles(nil)
+	if !slices.Equal(listed, []Handle{{Fh: fh, Ino: ino, Fenced: true}}) {
+		t.Fatalf("handles %+v", listed)
+	}
+	h.held = false
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ENOENT)
+}
+
 // A successor whose resumed session was fenced serves the requests it held under its new session:
 // no older incarnation of that one can still write, so there is nothing to settle.
 func TestAFencedResumedSessionsSuccessorServesWithoutSettling(t *testing.T) {

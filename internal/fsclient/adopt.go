@@ -20,7 +20,8 @@ type Handle struct {
 // Handles appends to dst each file handle the mount gave the kernel, one whose RELEASE is in hand
 // included until its reply: a successor that missed it would get the resent RELEASE of a handle it
 // does not know and leave the file registered. A handle that still owes the kernel an EIO stays
-// Lost, and one of a session the mount left stays Fenced, failing every request as here.
+// Lost, and one of a session the mount left stays Fenced, failing every request as here, its
+// RELEASE in hand too: a successor would count an open the owner no longer does.
 func (m *Machine) Handles(dst []Handle) []Handle {
 	for _, fh := range m.files {
 		h := m.handles[fh]
@@ -31,7 +32,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode == fuseproto.OpRelease && o.step == 1 {
-			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID})
+			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: o.mreq.Session != m.cfg.Session})
 		}
 	}
 	return dst
