@@ -3,6 +3,7 @@ package fsclient
 import (
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -387,4 +388,78 @@ func (m *Machine) readdir(o *op, out *Output) {
 	fuseproto.PutDataReply(o.reply, o.req.Unique)
 	out.Replies = append(out.Replies, o.reply...)
 	m.end(o, out)
+}
+
+// timeouts are the cache times of an entry and the attributes of ino, of mode, none reaching past
+// the session lease.
+func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
+	t := m.cacheFor()
+	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
+	if t > 0 {
+		m.node(ino).given = m.seq
+	}
+	if mode&meta.ModeType == meta.ModeFile && !m.plant.entryCached {
+		return timeout{}, a
+	}
+	return a, a
+}
+
+// cacheFor is how long the kernel may cache what a reply gives now, and the machine an inode's xattrs read now.
+func (m *Machine) cacheFor() core.Tick {
+	if m.cfg.Strict {
+		return 0
+	}
+	if m.plant.attrPastLease {
+		return cacheTime
+	}
+	return min(cacheTime, remaining(m.left, leaseSlack))
+}
+
+// remaining is the time from now to end, 0 once it passed.
+func remaining(end, now core.Tick) core.Tick {
+	if end > now {
+		return end - now
+	}
+	return 0
+}
+
+// timeout is a cache time as FUSE gives it, in seconds and nanoseconds.
+type timeout struct {
+	sec  uint64
+	nsec uint32
+}
+
+// cacheTime is an entry's and attributes' cache time, and leaseSlack what a timeout keeps from
+// the lease's end, which the timeout counts from the pass's clock reading: the kernel rounds it up
+// to a whole jiffy and trusts it through that jiffy, so up to two ticks past it, 20 ms at the
+// lowest HZ. The kernel counts it from when the requesting thread wakes after the reply, which
+// scheduling delay or a CFS quota can put up to 100 ms later; no constant here bounds that, the
+// 1 s core.ResumeThreshold the session's holder takes off the lease absorbs it.
+const (
+	cacheTime  core.Tick = 1_000_000
+	leaseSlack core.Tick = 25_000
+)
+
+func split(t int64) (uint64, uint32) {
+	s, ns := t/1e9, t%1e9
+	if ns < 0 {
+		s, ns = s-1, ns+1e9
+	}
+	return uint64(s), uint32(ns)
+}
+
+func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
+	f := fuseproto.Attr{Ino: ino, Size: a.Size, Blocks: (a.Size + 511) / 512, Mode: uint32(a.Mode), Nlink: uint32(a.Nlink), UID: uint32(a.UID), GID: uint32(a.GID), Blksize: core.BlockSize}
+	if device(a.Mode) {
+		f.Size, f.Blocks, f.Rdev = 0, 0, uint32(a.Size)
+	}
+	f.Atime, f.AtimeNsec = split(a.Atime)
+	f.Mtime, f.MtimeNsec = split(a.Mtime)
+	f.Ctime, f.CtimeNsec = split(a.Ctime)
+	return f
+}
+
+func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
+	ev, av := m.timeouts(ino, a.Mode)
+	return fuseproto.Entry{NodeID: ino, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
 }
