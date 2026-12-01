@@ -1,10 +1,10 @@
-compare/ci.cfg	10
-compare/ci-five.cfg	26
+compare/ci.cfg	14
+compare/ci-five.cfg	34
 compare/ci-release.cfg	6
-compare/ci-split.cfg	12
+compare/ci-split.cfg	16
 compare/neg-any-marker.cfg	1
 compare/neg-hash-now.cfg	1
-compare/neg-install-runs.cfg	4
+compare/neg-install-runs.cfg	8
 compare/neg-majority-of-reports.cfg	2
 compare/neg-no-group-halt.cfg	1
 compare/neg-no-minority-halt.cfg	1

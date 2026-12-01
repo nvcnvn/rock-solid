@@ -20,7 +20,7 @@ EXTENDS Integers, Sequences, FiniteSets, TLC
 CONSTANTS
     Replicas,       \* the group's voters
     Other,          \* replicas on a release that applies every write differently
-    MaxWrites, MaxMarks, MaxFlips, MaxElections
+    MaxWrites, MaxMarks, MaxFlips, MaxElections, MaxInstalls
 
 CONSTANTS
     PointInTime,        \* a replica hashes its state as of the marker, not as it is when it hashes
@@ -47,7 +47,7 @@ VARIABLES
     ldr,        \* the leader
     reps,       \* the leader's reports, per replica the last it received
     seen,       \* history: per replica and marker, its state as of the marker
-    budget      \* writes, markers, flips and elections left
+    budget      \* writes, markers, flips, elections and installs left
 
 vars == <<log, app, st, halted, chk, msgs, ldr, reps, seen, budget>>
 
@@ -61,7 +61,7 @@ Init ==
     /\ ldr \in Replicas
     /\ reps = [r \in Replicas |-> None]
     /\ seen = [r \in Replicas |-> <<>>]
-    /\ budget = [w |-> MaxWrites, m |-> MaxMarks, f |-> MaxFlips, e |-> MaxElections]
+    /\ budget = [w |-> MaxWrites, m |-> MaxMarks, f |-> MaxFlips, e |-> MaxElections, i |-> MaxInstalls]
 
 Live(r) == ~halted[r]
 Markers == {i \in 1..Len(log) : log[i].t = "m"}
@@ -116,11 +116,12 @@ Flip(r) ==
 
 \* A replica behind the leader installs a snapshot of its state, skipping the entries between.
 Install(r) ==
-    /\ Live(r) /\ Live(ldr) /\ app[r] < app[ldr]
+    /\ budget.i > 0 /\ Live(r) /\ Live(ldr) /\ app[r] < app[ldr]
     /\ app' = [app EXCEPT ![r] = app[ldr]]
     /\ st' = [st EXCEPT ![r] = st[ldr]]
     /\ halted' = [halted EXCEPT ![r] = HaltOnInstall /\ HaltsBy(r, app[ldr])]
-    /\ UNCHANGED <<log, chk, msgs, ldr, reps, seen, budget>>
+    /\ budget' = [budget EXCEPT !.i = @ - 1]
+    /\ UNCHANGED <<log, chk, msgs, ldr, reps, seen>>
 
 \* The hash takes bounded steps over the view; its end is one step here.
 Hash(r) ==
