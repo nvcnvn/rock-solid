@@ -202,5 +202,5 @@
 
 ## Workaround: a node's purges punch the pool of its `-pool`
 - **Where:** `DeviceConfig.Pool` in `internal/node/device.go`, set from the node's `-pool` in `cmd/rock-solid/node_linux.go`; `Device.purge` in `internal/node/purge.go`
-- **Why:** a purge entry and the `PurgePunch` the purger hands its node name a volume and inode but not the volume's pool, while a disk's store serves every pool placed on it, so the node punches each purge in the one pool its flag names. A volume of another pool is never purged and its freed chunks keep their space.
+- **Why:** a purge entry and the `PurgePunch` the purger hands its node name a volume and inode but not the volume's pool, while a disk's store serves every pool placed on it, so the node punches each purge in the one pool its flag names. A volume of another pool is never purged: its freed chunks keep their space, and each punch leaves in the node's pool a tombstone no sweep removes. No data is lost while a volume stays in one pool, since volume IDs are global.
 - **Remove when:** the **Purges name their volume's pool** item lands: each punch carries its volume's pool and the node's `-pool` goes.

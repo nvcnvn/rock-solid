@@ -91,6 +91,7 @@ type rcluster struct {
 type sendKey struct {
 	from, to   core.NodeID
 	boot, conn int
+	pool       core.PoolID
 	chunk      core.ChunkID
 }
 
@@ -353,7 +354,7 @@ func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Ac
 		if DecodeUpdate(a.Msg.Inline(), data, &u) != nil || u.Version == 0 {
 			continue
 		}
-		k := sendKey{from: c.loops[d], to: a.Peer, boot: c.boots[d], conn: c.lost[[2]core.NodeID{c.loops[d], a.Peer}], chunk: u.Chunk}
+		k := sendKey{from: c.loops[d], to: a.Peer, boot: c.boots[d], conn: c.lost[[2]core.NodeID{c.loops[d], a.Peer}], pool: u.PG.PG.Pool, chunk: u.Chunk}
 		if u.Version <= c.sentVer[k] && c.orderErr == nil {
 			c.orderErr = fmt.Errorf("disk %d sent %#x of %v to %v after %#x on one connection", d+1, u.Version, u.Chunk, a.Peer, c.sentVer[k])
 		}

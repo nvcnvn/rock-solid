@@ -44,7 +44,7 @@ func newTwoPools(t *testing.T, otherPGs uint32) *twoPools {
 	for _, pool := range []core.PoolID{testPool, otherPool} {
 		pgs := x.pgs(pool)
 		for i, n := uint32(0), uint32(0); n < 3*pgs; i++ {
-			ch := core.ChunkID{Volume: core.VolumeID(pool), Inode: 7, Index: i}
+			ch := core.ChunkID{Volume: 1, Inode: 7, Index: i}
 			if pg := (core.PGID{Pool: pool, Index: core.PGIndexOf(ch.Hash(), pgs)}); len(x.chunks[pg]) < 3 {
 				x.chunks[pg] = append(x.chunks[pg], ch)
 				n++
@@ -52,7 +52,7 @@ func newTwoPools(t *testing.T, otherPGs uint32) *twoPools {
 		}
 	}
 	x.each(func(pg core.PGID, ch core.ChunkID) {
-		if id := c.write(pg, ch, 0, x.data(ch)); c.status(id) != StatusOK {
+		if id := c.write(pg, ch, 0, x.data(pg.Pool, ch)); c.status(id) != StatusOK {
 			t.Fatalf("the write of %v in %v answered %v", ch, pg, c.reply(id).Status)
 		}
 	})
@@ -75,8 +75,8 @@ func (x *twoPools) each(f func(core.PGID, core.ChunkID)) {
 	}
 }
 
-func (x *twoPools) data(ch core.ChunkID) []byte {
-	return bytes.Repeat([]byte{byte(ch.Volume), byte(ch.Index)}, 4*core.BlockSize/2)
+func (x *twoPools) data(pool core.PoolID, ch core.ChunkID) []byte {
+	return bytes.Repeat([]byte{byte(pool), byte(ch.Index)}, 4*core.BlockSize/2)
 }
 
 // check reads every chunk written back from its PG's primary.
@@ -88,8 +88,8 @@ func (x *twoPools) check(t *testing.T) {
 		if !ok || rp.Status != StatusOK {
 			t.Fatalf("the read of %v in %v answered %+v", ch, pg, rp)
 		}
-		if got := x.c.cl.data[id][:4*core.BlockSize]; !bytes.Equal(got, x.data(ch)) {
-			t.Fatalf("%v in %v reads %d, not %d", ch, pg, got[:4], x.data(ch)[:4])
+		if got := x.c.cl.data[id][:4*core.BlockSize]; !bytes.Equal(got, x.data(pg.Pool, ch)) {
+			t.Fatalf("%v in %v reads %d, not %d", ch, pg, got[:4], x.data(pg.Pool, ch)[:4])
 		}
 	})
 }

@@ -2257,7 +2257,7 @@ func (s *Store) gateHeld() {
 			if it.entry.Kind == disklog.EntryPunch {
 				kind = opPunch
 			}
-			oi := s.newOp(kind, Request{Chunk: it.entry.Chunk, Version: it.entry.Version, Gated: true})
+			oi := s.newOp(kind, Request{Pool: it.entry.Pool, Chunk: it.entry.Chunk, Version: it.entry.Version, Gated: true})
 			o := &s.ops[oi]
 			o.chunk, o.version, o.prevVer, o.prevEpoch, o.answered, o.torn = ci, it.entry.Version, cs.version, cs.epoch, true, true
 			cs.pending = append(cs.pending, oi)

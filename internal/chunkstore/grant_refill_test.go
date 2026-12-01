@@ -384,11 +384,8 @@ func TestARefillNearingWriteLimitTakesTheGrantsToZeroAndCompletes(t *testing.T) 
 }
 
 // P20 with a second pool on the same four disks, its PGs placed as the first's, and the session
-// asking in both while disk 4's PGs refill: half its grant in the first pool and the whole in the
-// second. The leader caps the two pools' grants together within each target's gap, which the
-// targets' room checks sum, so the refill completes past write_limit while both still ask. Capped
-// per pool, the second pool's grant on top of the first's stops the copies short for as long as
-// they ask.
+// asking in both while disk 4's PGs refill. Each disk's store serves both pools, so the refill
+// completes past write_limit while both still ask, with no chunk of one pool recovered in the other.
 func TestARefillOnADiskTwoPoolsShareCompletesWhileBothAsk(t *testing.T) {
 	const other = testPool + 1
 	x := newGrantRoom(t, 1, 286, 37, func(a *authority, c *rcluster) {
