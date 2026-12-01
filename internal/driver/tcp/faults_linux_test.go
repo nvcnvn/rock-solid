@@ -224,3 +224,19 @@ func TestAPeerThatStopsReadingFillsTheSendBufferThenPeerLost(t *testing.T) {
 	}
 	t.Logf("a lost b in %v; b got %d of 7 messages", took, r.Peer(1).Got(a))
 }
+
+// Every packet to b's listening port is dropped, so the connection a dialed ends by the user
+// timeout and a's next send dials into the drop: that dial, too, ends in a PeerLost within the
+// bound, not after the kernel's SYN retries.
+func TestADialIntoASilentDropEndsInPeerLost(t *testing.T) {
+	netFaults(t)
+	n, r, a, b := twoNodes(t)
+	_, q := n.ports(0, b)
+	run(t, fmt.Sprintf("table inet rsfaults {\n chain input {\n  type filter hook input priority 0;\n  tcp dport %d drop\n }\n}\n", q), "nft", "-f", "-")
+	t.Cleanup(func() { _ = exec.Command("nft", "delete", "table", "inet", "rsfaults").Run() })
+	r.Send(0, nettest.Msg{To: b, Inline: 8})
+	n.waitFor("both ends' PeerLost", lostWithin, func() bool { return r.Peer(0).LostFrom(b) > 0 && r.Peer(1).LostFrom(a) > 0 })
+	r.Send(0, nettest.Msg{To: b, Inline: 8})
+	took := n.waitFor("a's PeerLost of its dial", lostWithin, func() bool { return r.Peer(0).LostFrom(b) > 1 })
+	t.Logf("a's dial into the drop ended in %v", took)
+}

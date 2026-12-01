@@ -15,4 +15,4 @@ go test -c -o "$work/tcp.test" ./internal/driver/tcp
 sudo ip netns add "$ns"
 sudo ip netns exec "$ns" ip link set lo up
 sudo timeout --kill-after=30s 20m ip netns exec "$ns" env RS_NETFAULTS=1 "$work/tcp.test" -test.count=1 -test.v \
-	-test.run '^(TestSuiteUnderLossAndDelay|TestASilentDropEndsInOnePeerLost|TestAResetMidFrameDeliversNoPartialFrame|TestAPeerThatStopsReadingFillsTheSendBufferThenPeerLost)$' "$@"
+	-test.run '^(TestSuiteUnderLossAndDelay|TestASilentDropEndsInOnePeerLost|TestAResetMidFrameDeliversNoPartialFrame|TestAPeerThatStopsReadingFillsTheSendBufferThenPeerLost|TestADialIntoASilentDropEndsInPeerLost)$' "$@"
