@@ -277,7 +277,8 @@ func (g *Mount) Fenced() uint64 {
 // bit reads set, as the meta client does: a restarted daemon's node keeps its address, so a
 // device's late answer to a write of the dead start arrives at this one. Releases held behind the old session's
 // re-registrations go at once. The machine adopts its predecessor's handles, all Fenced when the
-// resumed session was refused: the owner no longer counts their opens.
+// resumed session was refused: the owner no longer counts their opens, and no older incarnation of
+// the new session can write, so it serves unsettled.
 func (g *Mount) take(ctx *core.Context, session uint64) {
 	for i := 0; i < len(g.writes); i++ {
 		g.failed(ctx, &g.writes[i].c)
@@ -291,6 +292,9 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m.nextFh = g.resumedInc
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
+	if session != g.resumed {
+		g.unsettled = false
+	}
 	if g.adopted != nil {
 		if session != g.resumed {
 			for i := range g.adopted {
@@ -488,7 +492,8 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		token, c := out.Openers[i].Token, creds(out.Openers[i].PID)
 		g.feed(ctx, func(o *Output) { g.m.OpenerDone(ctx, token, c, o) })
 	}
-	if g.m != nil && g.m.changed {
+	changed := g.m != nil && g.m.changed
+	if changed && !g.plant.stateAfterReplies {
 		g.m.changed = false
 		state()
 	}
@@ -499,6 +504,10 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		b := ctx.Pool.Bytes(buf)
 		write(b[:binary.LittleEndian.Uint32(b)])
 		ctx.Pool.Free(buf)
+	}
+	if changed && g.plant.stateAfterReplies {
+		g.m.changed = false
+		state()
 	}
 }
 

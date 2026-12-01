@@ -49,8 +49,9 @@ func TestAMachinesHandlesNameEachOpenFileAndItsUncommittedWrites(t *testing.T) {
 
 // A file's handles are Lost only while its acknowledged writes reach past its committed size: a
 // write inside the size has its data on the chunks, and an EIO for it would fail a database's
-// fsync after a restart. Past the size every handle is, as the kernel reports a lost writeback to
-// each file open, and a database fsyncs through a handle that never wrote.
+// fsync after a restart, so they are Wrote, the state rewritten for it. Past the size every handle
+// is Lost, as the kernel reports a lost writeback to each file open, and a database fsyncs through
+// a handle that never wrote.
 func TestHandlesAreLostOnlyForWritesPastTheCommittedSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, a := h.create(meta.RootInode, "f")
@@ -59,9 +60,10 @@ func TestHandlesAreLostOnlyForWritesPastTheCommittedSize(t *testing.T) {
 	b := h.open(ino).Fh
 	h.m.changed = false
 	h.ok(h.write(ino, b, 0, []byte("inside")))
-	if got, want := unopened(h.m.Handles(nil)), []Handle{{Fh: a, Ino: ino}, {Fh: b, Ino: ino}}; !slices.Equal(got, want) {
-		t.Fatalf("after a write inside the size the handles are %+v, want %+v", got, want)
+	if got, want := unopened(h.m.Handles(nil)), []Handle{{Fh: a, Ino: ino, Wrote: true}, {Fh: b, Ino: ino, Wrote: true}}; !slices.Equal(got, want) || !h.m.changed {
+		t.Fatalf("after a write inside the size the handles are %+v, changed %v, want %+v", got, h.m.changed, want)
 	}
+	h.m.changed = false
 	h.ok(h.write(ino, b, 9, []byte("past")))
 	if got, want := unopened(h.m.Handles(nil)), []Handle{{Fh: a, Ino: ino, Lost: true}, {Fh: b, Ino: ino, Lost: true}}; !slices.Equal(got, want) || !h.m.changed {
 		t.Fatalf("after a write past the size the handles are %+v, changed %v, want %+v", got, h.m.changed, want)
@@ -69,8 +71,9 @@ func TestHandlesAreLostOnlyForWritesPastTheCommittedSize(t *testing.T) {
 }
 
 // A successor's machine takes its predecessor's handles: the owner's re-registration names their
-// files, a handle whose file had writes no commit carried fails its next WRITE, FLUSH or FSYNC
-// with EIO, once, and the last RELEASE deregisters the file.
+// files, a handle whose file had writes no commit carried fails its next FLUSH or FSYNC with EIO,
+// once, but no WRITE, the file's attributes still owed a commit, and the last RELEASE deregisters
+// the file.
 func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -83,8 +86,8 @@ func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *te
 	if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{ino}) {
 		t.Fatalf("re-registers %v, want %d", got, ino)
 	}
-	h.errno(h.write(ino, fh, 0, []byte("x")), EIO)
-	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino}, {Fh: fh + 1, Ino: ino}}) {
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
+	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino, Wrote: true}, {Fh: fh + 1, Ino: ino, Wrote: true}}) {
 		t.Fatalf("after the EIO the handles are %+v", got)
 	}
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
@@ -202,6 +205,39 @@ func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	}
 	if !g.m.fenced(&fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: 6, Fh: 4}) {
 		t.Fatal("a FLUSH of an adopted handle of the fenced session is served")
+	}
+}
+
+// A successor whose resumed session was fenced serves the requests it held under its new session:
+// no older incarnation of that one can still write, so there is nothing to settle.
+func TestAFencedResumedSessionsSuccessorServesWithoutSettling(t *testing.T) {
+	ctx, g, out, _ := resumedMount(t, plants{})
+	g.SetSession(ctx, 8, meta.SessionLease, out)
+	if len(g.waiting) != 0 {
+		t.Fatalf("under its new session the mount still holds %d requests", len(g.waiting))
+	}
+}
+
+// A successor commits the attributes of a file its predecessor acknowledged a write to inside the
+// committed size, at the handle's next FLUSH: that write's data is on the chunks, but without a new
+// mtime another node's kernel would keep its pages of the file across a later open.
+func TestASuccessorCommitsAnAdoptedOverwritesAttributes(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	before := h.attr(ino)
+	h.now += 1e9
+	h.ok(h.write(ino, fh, 0, []byte("HELLO")))
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.now += 1e9
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Size != 5 || a.Mtime == before.Mtime {
+		t.Fatalf("after the successor's FLUSH the attributes are %+v, before the overwrite %+v", a, before)
 	}
 }
 

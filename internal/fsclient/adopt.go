@@ -8,11 +8,12 @@ import (
 
 // Handle is a file handle the kernel holds, which a successor adopting the mount takes: its number,
 // its file, the unique of the OPEN or CREATE that handed it out, without UniqueResend, Lost, set
-// while the file has acknowledged writes past its committed size, which a crash loses, and Fenced,
-// set when it was opened under a session the mount has left.
+// while the file has acknowledged writes past its committed size, which a crash loses, Wrote, set
+// while it has only writes inside it, whose attributes no commit carried, and Fenced, set when it
+// was opened under a session the mount has left.
 type Handle struct {
-	Fh, Ino, Open uint64
-	Lost, Fenced  bool
+	Fh, Ino, Open       uint64
+	Lost, Wrote, Fenced bool
 }
 
 // Handles appends to dst each file handle the mount gave the kernel, one whose RELEASE is in hand
@@ -24,7 +25,8 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		h := m.handles[fh]
 		n := m.nodes[h.ino]
 		fenced := h.session != m.cfg.Session
-		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Fenced: fenced, Lost: !fenced && (h.lost || n != nil && uncommitted(n))})
+		lost := !fenced && (h.lost || n != nil && uncommitted(n))
+		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote})
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode == fuseproto.OpRelease && o.step == 1 {
@@ -42,7 +44,10 @@ func uncommitted(n *node) bool { return n.wrote && n.written > n.attr.Size }
 // as an open of its file, which a new owner's re-registration names and the last RELEASE ends, or
 // a resent OPEN or CREATE of its Open hands out again (handOut): the predecessor listed it before
 // that reply, which the kernel may never have taken. A Fenced one takes session 0, which no mount
-// serves under, so it fails as it did at the predecessor.
+// serves under, so it fails as it did at the predecessor. A Lost or Wrote one's file commits its
+// attributes, read first, at its next FLUSH or FSYNC with that request's time as its mtime: the
+// predecessor's writes inside the size are on the chunks, but another node's kernel keeps its
+// pages of the file across an open until its mtime changes.
 func (m *Machine) adopt(handles []Handle) {
 	for _, a := range handles {
 		if a.Fenced {
@@ -51,7 +56,7 @@ func (m *Machine) adopt(handles []Handle) {
 			continue
 		}
 		n := m.node(a.Ino)
-		n.sess = m.cfg.Session
+		n.sess, n.wrote = m.cfg.Session, n.wrote || a.Lost || a.Wrote
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
@@ -61,11 +66,13 @@ func (m *Machine) adopt(handles []Handle) {
 	m.changed = true
 }
 
-// lost reports a WRITE, FLUSH or FSYNC on a handle whose writes the predecessor lost, which fails
-// with EIO once, as a kernel reports a lost writeback once to each open file.
+// lost reports a FLUSH or FSYNC on a handle whose writes the predecessor lost, which fails with EIO
+// once, as a kernel reports a lost writeback once to each open file, at its next fsync or close. A
+// WRITE does not: the kernel drops its error when an earlier part of the same call was written, as
+// one the predecessor answered before its crash is.
 func (m *Machine) lost(r *fuseproto.Request) bool {
 	switch r.Opcode {
-	case fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
+	case fuseproto.OpFlush, fuseproto.OpFsync:
 	default:
 		return false
 	}

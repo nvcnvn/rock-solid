@@ -182,10 +182,10 @@ func (m *Machine) wrote(o *op, out *Output) {
 	}
 	n := m.node(o.req.NodeID)
 	if !m.fenced(&o.req) {
-		was := uncommitted(n)
+		was, wrote := uncommitted(n), n.wrote
 		n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
 		n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
-		m.changed = m.changed || !was && uncommitted(n)
+		m.changed = m.changed || !wrote || !was && uncommitted(n)
 	}
 	if m.plant.raiseAfterWrite && past(o, n) {
 		o.data, o.step = nil, writeRaise
@@ -398,7 +398,10 @@ func (m *Machine) commit(o *op, out *Output) {
 			return
 		}
 		o.step = 2
-		if o.again {
+		if n.lastWrite == 0 {
+			n.lastWrite = o.now
+		}
+		if o.again || n.attr.Mode == 0 {
 			m.get(o, 0, ino, meta.InodeAttr, nil, out)
 			o.step = 1
 			return

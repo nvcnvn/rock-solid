@@ -60,6 +60,8 @@ func AppendState(b []byte, st *State) []byte {
 			mark = 2
 		case h.Lost:
 			mark = 1
+		case h.Wrote:
+			mark = 3
 		}
 		b = append(b, mark)
 	}
@@ -85,11 +87,11 @@ func DecodeState(b []byte) (State, error) {
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
 	for h := b[stateHead:end]; len(h) > 0; h = h[stateHandle:] {
-		if h[24] > 2 {
+		if h[24] > 3 {
 			return State{}, ErrState
 		}
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
-			Open: binary.LittleEndian.Uint64(h[16:]), Lost: h[24] == 1, Fenced: h[24] == 2})
+			Open: binary.LittleEndian.Uint64(h[16:]), Lost: h[24] == 1, Fenced: h[24] == 2, Wrote: h[24] == 3})
 	}
 	return st, nil
 }

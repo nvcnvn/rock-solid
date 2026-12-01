@@ -166,6 +166,8 @@ type plants struct {
 	// noIncFence serves a resumed session before its incarnation is acknowledged
 	// (neg-no-incarnation-fence).
 	noIncFence bool
+	// stateAfterReplies writes the mount's state after the replies of a pass rather than before.
+	stateAfterReplies bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
@@ -249,7 +251,7 @@ type handle struct {
 	ino     uint64
 	session uint64
 	// file is a file's handle, not a directory's; lost one a predecessor gave the kernel while its
-	// file had writes no commit carried, which its next WRITE, FLUSH or FSYNC fails with EIO. open
+	// file had writes no commit carried, which its next FLUSH or FSYNC fails with EIO. open
 	// is the unique of the request that handed it out (Handle.Open).
 	file, lost bool
 	open       uint64
