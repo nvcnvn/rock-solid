@@ -316,10 +316,39 @@ func AppendVolume(dst []byte, r *Volume) []byte {
 	return append(binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(dst, uint32(r.Pool)), r.Size), flags)
 }
 
+// ErrBadVolume is a volume record of the wrong length or with an unknown flag.
+var ErrBadVolume = errors.New("meta: bad volume record")
+
+// DecodeVolume decodes a volume record AppendVolume encoded.
+func DecodeVolume(b []byte) (Volume, error) {
+	if len(b) != 13 || b[12] > 1 {
+		return Volume{}, ErrBadVolume
+	}
+	return Volume{Pool: core.PoolID(binary.BigEndian.Uint32(b)), Size: binary.BigEndian.Uint64(b[4:]), CaseIndex: b[12] == 1}, nil
+}
+
+// ReadVolume reads volume f.Volume's record: a check that it is absent, which fails answering the
+// record if the volume exists.
+func (f *FS) ReadVolume() error {
+	f.internal(0)
+	f.op(CheckAbsent(f.appendKey(&Key{Space: SpaceVolume, Volume: f.Volume, Tag: VolumeRecord}), false))
+	return f.end()
+}
+
+// DeleteVolume deletes volume f.Volume's record. Its name key stays, naming a volume with no
+// record, which a create of that name takes over.
+func (f *FS) DeleteVolume() error {
+	f.internal(0)
+	f.op(Delete(f.appendKey(&Key{Space: SpaceVolume, Volume: f.Volume, Tag: VolumeRecord})))
+	return f.end()
+}
+
 // CreateVolume creates volume f.Volume, the ID the volume ID counter holds, absent for ID 1: its
 // record r, the counter past it and its root a, as Root makes it. A failed counter check, the
-// first op, answers with the counter, the ID to take. Volume 0 is ErrBadKey.
-func (f *FS) CreateVolume(r *Volume, a *Attr) error {
+// first op, answers with the counter, the ID to take. A non-nil name also points the volume's name
+// key at it, checked first to be absent, or to hold prev, a volume since deleted; that check, the
+// second op, answers with the volume holding the name. Volume 0 is ErrBadKey.
+func (f *FS) CreateVolume(r *Volume, name []byte, prev uint32, a *Attr) error {
 	f.begin(0)
 	if f.Volume == 0 {
 		f.err = ErrBadKey
@@ -329,6 +358,15 @@ func (f *FS) CreateVolume(r *Volume, a *Attr) error {
 		f.op(CheckAbsent(counter, false))
 	} else {
 		f.op(Check(counter, f.u64(uint64(f.Volume)), false))
+	}
+	if name != nil {
+		key := f.appendKey(&Key{Space: SpaceVolume, Tag: VolumeName, Name: name})
+		if prev == 0 {
+			f.op(CheckAbsent(key, false))
+		} else {
+			f.op(Check(key, f.u64(uint64(prev)), false))
+		}
+		f.op(Put(key, f.u64(uint64(f.Volume))))
 	}
 	f.op(Put(counter, f.u64(uint64(f.Volume)+1)))
 	start := len(f.buf)

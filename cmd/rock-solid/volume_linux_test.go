@@ -67,7 +67,7 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	}
 	g := &m.Plans[1]
 	f := meta.FS{Volume: 2, Req: &meta.Request{ID: 5}}
-	if err := f.CreateVolume(&cfg.Volume, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
+	if err := f.CreateVolume(&cfg.Volume, nil, 0, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 2 {

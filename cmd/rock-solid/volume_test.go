@@ -17,7 +17,7 @@ import (
 // grants do not hold is refused.
 func TestACreateWaitsForAMembershipThatPlacesIt(t *testing.T) {
 	f := meta.FS{Volume: 1, Req: &meta.Request{ID: 7}}
-	if err := f.CreateVolume(&meta.Volume{Pool: 1, Size: 1}, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
+	if err := f.CreateVolume(&meta.Volume{Pool: 1, Size: 1}, nil, 0, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
 		t.Fatal(err)
 	}
 	groups := func(voters ...meta.Replica) []meta.Group {

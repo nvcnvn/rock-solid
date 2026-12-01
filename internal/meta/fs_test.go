@@ -895,7 +895,7 @@ func TestAVolumeCreateMakesOneVolume(t *testing.T) {
 	counter := mustKey(&Key{Space: SpaceVolume, Tag: VolumeRecord})
 	rec := Volume{Pool: 3, Size: 10 << 30, CaseIndex: true}
 	h.f = FS{Volume: 1, Req: &Request{ID: 77}}
-	h.ok(h.f.CreateVolume(&rec, &rootDir))
+	h.ok(h.f.CreateVolume(&rec, nil, 0, &rootDir))
 	sent := h.built()
 	if r := run(t, h.s, sent); r.FailedCheck != -1 {
 		t.Fatalf("the resent create got %+v", r)
@@ -910,13 +910,43 @@ func TestAVolumeCreateMakesOneVolume(t *testing.T) {
 		t.Fatalf("volume 1's root is %x", v)
 	}
 	h.f = FS{Volume: 1, Req: &Request{ID: 78}}
-	r := h.do(h.f.CreateVolume(&rec, &rootDir))
+	r := h.do(h.f.CreateVolume(&rec, nil, 0, &rootDir))
 	if r.FailedCheck != 0 || binary.BigEndian.Uint64(r.Actual) != 2 {
 		t.Fatalf("a second create for ID 1 got %+v, want the counter check failed on 2", r)
 	}
 	h.f.Volume = 2
-	h.ok(h.f.CreateVolume(&rec, &rootDir))
+	h.ok(h.f.CreateVolume(&rec, nil, 0, &rootDir))
 	if v, _ := h.s.tree.Get(counter); binary.BigEndian.Uint64(v) != 3 {
 		t.Fatalf("the counter is %x, want 3", v)
+	}
+}
+
+// A named create fails its name check while the name is taken, answering the volume that holds
+// it, and that volume's record reads back until its deletion; a create that checks the name still
+// names the deleted volume takes the name over.
+func TestAVolumeNameAnswersItsVolume(t *testing.T) {
+	h := &fsT{t: t, s: newTestState(t)}
+	rec := Volume{Pool: 3, Size: 1 << 30}
+	h.f = FS{Volume: 1, Req: &Request{ID: 1}}
+	h.ok(h.f.CreateVolume(&rec, []byte("pvc-a"), 0, &rootDir))
+	h.f = FS{Volume: 2, Req: &Request{ID: 2}}
+	r := h.do(h.f.CreateVolume(&rec, []byte("pvc-a"), 0, &rootDir))
+	if r.FailedCheck != 1 || binary.BigEndian.Uint64(r.Actual) != 1 {
+		t.Fatalf("a second create of pvc-a got %+v, want the name check failed on volume 1", r)
+	}
+	h.f = FS{Volume: 1}
+	r = h.do(h.f.ReadVolume())
+	if got, err := DecodeVolume(r.Actual); r.FailedCheck != 0 || err != nil || got != rec {
+		t.Fatalf("volume 1 reads %+v (%v) from %+v, want %+v", got, err, r, rec)
+	}
+	h.ok(h.f.DeleteVolume())
+	if r := h.do(h.f.ReadVolume()); r.FailedCheck != -1 {
+		t.Fatalf("deleted volume 1 reads %+v", r)
+	}
+	h.f = FS{Volume: 2, Req: &Request{ID: 3}}
+	h.ok(h.f.CreateVolume(&rec, []byte("pvc-a"), 1, &rootDir))
+	h.f = FS{Volume: 3, Req: &Request{ID: 4}}
+	if r := h.do(h.f.CreateVolume(&rec, []byte("pvc-a"), 0, &rootDir)); r.FailedCheck != 1 || binary.BigEndian.Uint64(r.Actual) != 2 {
+		t.Fatalf("a create of pvc-a after the takeover got %+v, want the name check failed on volume 2", r)
 	}
 }

@@ -88,7 +88,7 @@ func createVolume(cfg volumeConfig, now int64) (uint32, error) {
 	end := time.Now().Add(cfg.Timeout)
 	var m meta.Membership
 	for {
-		if err := f.CreateVolume(&cfg.Volume, &root); err != nil {
+		if err := f.CreateVolume(&cfg.Volume, nil, 0, &root); err != nil {
 			return 0, err
 		}
 		g, err := placed(cfg, &m, &f.Txn, end)
