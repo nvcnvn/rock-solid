@@ -223,7 +223,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 // flush hands each opener the credentials of a process that holds only its request's, writes the
 // mount's replies and makes its actions.
 func (d *daemon) flush() {
-	d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, d.reply)
+	d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, func() {}, d.reply)
 	for i := range d.out.Actions {
 		d.act(&d.out.Actions[i])
 	}

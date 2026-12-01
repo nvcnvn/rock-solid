@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // The machine lists each file handle the kernel holds, a directory's not, with whether the file
@@ -43,6 +44,27 @@ func TestAMachinesHandlesNameEachOpenFileAndItsUncommittedWrites(t *testing.T) {
 	}
 	h.serve()
 	want(true)
+}
+
+// A file's handles are Lost only while its acknowledged writes reach past its committed size: a
+// write inside the size has its data on the chunks, and an EIO for it would fail a database's
+// fsync after a restart. Past the size every handle is, as the kernel reports a lost writeback to
+// each file open, and a database fsyncs through a handle that never wrote.
+func TestHandlesAreLostOnlyForWritesPastTheCommittedSize(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, a := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, a, 0, []byte("committed")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: a}))
+	b := h.open(ino).Fh
+	h.m.changed = false
+	h.ok(h.write(ino, b, 0, []byte("inside")))
+	if got, want := h.m.Handles(nil), []Handle{{Fh: a, Ino: ino}, {Fh: b, Ino: ino}}; !slices.Equal(got, want) {
+		t.Fatalf("after a write inside the size the handles are %+v, want %+v", got, want)
+	}
+	h.ok(h.write(ino, b, 9, []byte("past")))
+	if got, want := h.m.Handles(nil), []Handle{{Fh: a, Ino: ino, Lost: true}, {Fh: b, Ino: ino, Lost: true}}; !slices.Equal(got, want) || !h.m.changed {
+		t.Fatalf("after a write past the size the handles are %+v, changed %v, want %+v", got, h.m.changed, want)
+	}
 }
 
 // A successor's machine takes its predecessor's handles: the owner's re-registration names their
@@ -114,9 +136,8 @@ func TestAReadThroughAnAdoptedHandleReadsTheFilesData(t *testing.T) {
 	}
 }
 
-// Every handle a reply gives the kernel is in the state the daemon wrote before that reply, as
-// the daemon does it: Handles when HandlesChanged, then Flush. A CREATE that opens an existing
-// file is answered once Flush hands it its opener's credentials.
+// Every handle a reply gives the kernel is in the state Flush has written before that reply, a
+// CREATE's that opens an existing file once Flush hands it its opener's credentials included.
 func TestAHandleACreateGivesOnItsOpenersCredentialsIsListedBeforeItsReply(t *testing.T) {
 	h := newMount(t, Config{})
 	other := *h
@@ -131,11 +152,8 @@ func TestAHandleACreateGivesOnItsOpenersCredentialsIsListedBeforeItsReply(t *tes
 	g.m = h.m
 	out := &MountOutput{Openers: h.openers}
 	var listed []Handle
-	if g.HandlesChanged() {
-		listed = g.Handles(nil)
-	}
 	n := 0
-	g.Flush(&h.ctx, out, func(uint32) *Creds { return &Creds{} }, func(frame []byte) {
+	g.Flush(&h.ctx, out, func(uint32) *Creds { return &Creds{} }, func() { listed = g.Handles(listed[:0]) }, func(frame []byte) {
 		_, body, err := fuseproto.DecodeReply(frame)
 		if err != nil || len(body) < 128 {
 			t.Fatalf("reply %x, %v", frame, err)
@@ -169,4 +187,19 @@ func TestAHandleOfALeftSessionFailsAtASuccessor(t *testing.T) {
 	h.m.nextFh = 1 << 40
 	h.m.adopt(listed)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
+}
+
+// A successor whose resumed session was fenced starts a new one and takes its predecessor's
+// handles as fenced: the owner no longer counts their opens, so each fails with EIO.
+func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 6}})
+	g.SetSession(ctx, 8, meta.SessionLease, &MountOutput{})
+	if got := g.Handles(nil); !slices.Equal(got, []Handle{{Fh: 3, Ino: 6, Fenced: true}, {Fh: 4, Ino: 6, Fenced: true}}) {
+		t.Fatalf("handles %+v", got)
+	}
+	if !g.m.fenced(&fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: 6, Fh: 4}) {
+		t.Fatal("a FLUSH of an adopted handle of the fenced session is served")
+	}
 }

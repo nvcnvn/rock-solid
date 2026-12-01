@@ -182,9 +182,10 @@ func (m *Machine) wrote(o *op, out *Output) {
 	}
 	n := m.node(o.req.NodeID)
 	if !m.fenced(&o.req) {
+		was := uncommitted(n)
 		n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
-		m.changed = m.changed || !n.wrote
 		n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
+		m.changed = m.changed || !was && uncommitted(n)
 	}
 	if m.plant.raiseAfterWrite && past(o, n) {
 		o.data, o.step = nil, writeRaise
@@ -195,9 +196,10 @@ func (m *Machine) wrote(o *op, out *Output) {
 	m.landed(o, n, out)
 }
 
-// read reads through to the chunks, clamped to the file's size as the node holds it. What chunks
-// answer once the session lease ran out is not served: an owner may have fenced the session and
-// freed the file, its purge zeroing the bytes, so the read waits to read again (Leased).
+// read reads through to the chunks, clamped to the file's size as the node holds it, read first
+// when it holds none, as for a successor's adopted handle: a short answer cuts the kernel's size.
+// What chunks answer once the session lease ran out is not served: an owner may have fenced the
+// session and freed the file, its purge zeroing the bytes, so the read waits to read again (Leased).
 func (m *Machine) read(o *op, out *Output) {
 	if o.step == writeChunk {
 		if o.errno != 0 {
@@ -216,7 +218,19 @@ func (m *Machine) read(o *op, out *Output) {
 		m.done(o)
 		return
 	}
-	size := shown(m.node(o.req.NodeID)).Size
+	ino := o.req.NodeID
+	switch n := m.node(ino); {
+	case o.step == writeReread && !m.older(o, ino):
+		if _, ok := m.took(o, ino); !ok {
+			m.fail(o, ENOENT, out)
+			return
+		}
+	case o.step == 0 && n.attr.Mode == 0:
+		m.fetch(o, ino, false, out)
+		o.step = writeReread
+		return
+	}
+	size := shown(m.node(ino)).Size
 	if o.req.Offset >= size || o.req.Size == 0 {
 		m.empty(o, out)
 		return

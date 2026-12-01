@@ -219,15 +219,6 @@ func (g *Mount) Handles(dst []Handle) []Handle {
 	return g.m.Handles(dst)
 }
 
-// HandlesChanged reports whether Handles, or the session, changed since the last call.
-func (g *Mount) HandlesChanged() bool {
-	if g.m == nil || !g.m.changed {
-		return false
-	}
-	g.m.changed = false
-	return true
-}
-
 // Session is the session the mount serves under, or resumes before the first SetSession; 0 before
 // either.
 func (g *Mount) Session() uint64 {
@@ -285,7 +276,8 @@ func (g *Mount) Fenced() uint64 {
 // answers arrive on the same connections. The first numbers them from the start's inc, below the
 // bit reads set, as the meta client does: a restarted daemon's node keeps its address, so a
 // device's late answer to a write of the dead start arrives at this one. Releases held behind the old session's
-// re-registrations go at once.
+// re-registrations go at once. The machine adopts its predecessor's handles, all Fenced when the
+// resumed session was refused: the owner no longer counts their opens.
 func (g *Mount) take(ctx *core.Context, session uint64) {
 	for i := 0; i < len(g.writes); i++ {
 		g.failed(ctx, &g.writes[i].c)
@@ -296,12 +288,15 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg := g.cfg
 		cfg.Session = session
 		g.m = New(cfg)
-		if session == g.resumed {
-			g.m.nextFh = g.resumedInc
-		}
+		g.m.nextFh = g.resumedInc
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
-	if session == g.resumed && g.adopted != nil {
+	if g.adopted != nil {
+		if session != g.resumed {
+			for i := range g.adopted {
+				g.adopted[i].Fenced = true
+			}
+		}
 		g.m.adopt(g.adopted)
 		g.adopted = nil
 	}
@@ -484,13 +479,18 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 }
 
 // Flush hands the machine each of out's Openers' credentials as creds reads them, nil when it
-// cannot, which may add more to out, then writes each of out's Replies and Data frames with write,
-// freeing the Data buffers.
-func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32) *Creds, write func(frame []byte)) {
+// cannot, which may add more to out, calls state if Handles or the session changed since its last
+// call, then writes each of out's Replies and Data frames with write, freeing the Data buffers: a
+// successor adopting the mount after any reply knows every handle the kernel holds.
+func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32) *Creds, state func(), write func(frame []byte)) {
 	g.out = out
 	for i := 0; i < len(out.Openers); i++ {
 		token, c := out.Openers[i].Token, creds(out.Openers[i].PID)
 		g.feed(ctx, func(o *Output) { g.m.OpenerDone(ctx, token, c, o) })
+	}
+	if g.m != nil && g.m.changed {
+		g.m.changed = false
+		state()
 	}
 	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		write(b[:binary.LittleEndian.Uint32(b)])

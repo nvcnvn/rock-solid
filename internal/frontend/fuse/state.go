@@ -33,7 +33,7 @@ const (
 var ErrState = errors.New("fuse: not a whole mount state")
 
 // AppendState appends st: its version, session, INIT parameters, the count of handles, each
-// handle's number, inode and whether it lost writes, then a CRC-32C of all before it, by which a
+// handle's number, inode and whether it lost writes or its session was fenced, then a CRC-32C of all before it, by which a
 // successor tells a whole state from one its predecessor's crash cut short. The daemon writes it
 // over the last, which may be longer, so what follows it is not part of it.
 func AppendState(b []byte, st *State) []byte {
@@ -45,11 +45,14 @@ func AppendState(b []byte, st *State) []byte {
 	for _, h := range st.Handles {
 		b = binary.LittleEndian.AppendUint64(b, h.Fh)
 		b = binary.LittleEndian.AppendUint64(b, h.Ino)
-		var lost byte
-		if h.Lost {
-			lost = 1
+		var mark byte
+		switch {
+		case h.Fenced:
+			mark = 2
+		case h.Lost:
+			mark = 1
 		}
-		b = append(b, lost)
+		b = append(b, mark)
 	}
 	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
 }
@@ -73,10 +76,10 @@ func DecodeState(b []byte) (State, error) {
 	}
 	st := State{Session: binary.LittleEndian.Uint64(b[4:]), Params: p}
 	for h := b[stateHead:end]; len(h) > 0; h = h[stateHandle:] {
-		if h[16] > 1 {
+		if h[16] > 2 {
 			return State{}, ErrState
 		}
-		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]), Lost: h[16] == 1})
+		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]), Lost: h[16] == 1, Fenced: h[16] == 2})
 	}
 	return st, nil
 }
@@ -86,6 +89,9 @@ func DecodeState(b []byte) (State, error) {
 // failed write is reported by Refused: the mount serves on, but its successor would adopt an older
 // state.
 func (d *Daemon) writeState() {
+	if d.state < 0 {
+		return
+	}
 	d.sbuf = AppendState(d.sbuf[:0], d.current())
 	if _, err := unix.Pwrite(d.state, d.sbuf, 0); err != nil {
 		d.refused = fmt.Errorf("fuse: the mount's state: %w", err)

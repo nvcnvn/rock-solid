@@ -234,13 +234,10 @@ func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core
 	return acts, d.broken
 }
 
-// flush rewrites the mount's state if it changed, reads the credentials of each opener the mount
-// asked for, writes the replies it framed and appends its actions to acts.
+// flush reads the credentials of each opener the mount asked for, rewrites the mount's state if it
+// changed, writes the replies it framed and appends its actions to acts.
 func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
-	if d.state >= 0 && d.g.HandlesChanged() {
-		d.writeState()
-	}
-	d.g.Flush(ctx, &d.out, d.opener, d.write)
+	d.g.Flush(ctx, &d.out, d.opener, d.writeState, d.write)
 	return append(acts, d.out.Actions...)
 }
 

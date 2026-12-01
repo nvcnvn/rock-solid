@@ -14,7 +14,7 @@ import (
 // A mount's state reads back as written, and one cut short, as by a crash in its write, or with a
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
-	st := State{Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 1 << 40, Ino: 2}}}
+	st := State{Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}}}
 	b := AppendState(nil, &st)
 	got, err := DecodeState(append(b, "an older, longer state's tail"...))
 	if err != nil || got.Session != st.Session || got.Params != st.Params || !slices.Equal(got.Handles, st.Handles) {
@@ -30,7 +30,7 @@ func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
 }
 
 func FuzzDecodeState(f *testing.F) {
-	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}}}))
+	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 4, Ino: 9, Fenced: true}}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		st, err := DecodeState(b)
 		if err != nil {
@@ -52,6 +52,7 @@ func TestTheDaemonsStateNamesEachOpenFile(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	k.d.state = int(f.Fd())
+	k.d.writeState()
 	want := func(hs ...fsclient.Handle) {
 		t.Helper()
 		b, err := os.ReadFile(f.Name())
