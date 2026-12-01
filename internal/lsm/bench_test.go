@@ -295,12 +295,19 @@ func collectionCost() (cpu time.Duration, goal uint64) {
 // as Go objects multiply: the bar collectUnderGarbage reads under load, held here without load.
 func TestATreeOnSlabsCostsCollectionNothing(t *testing.T) {
 	const n = 500_000
-	one := spreadTree(t, 1, nil)
-	oneCPU, oneGoal := collectionCost()
-	one.Close()
-	tr := spreadTree(t, n, nil)
-	cpu, goal := collectionCost()
-	tr.Close()
+	spreadTree(t, 1, nil)
+	// A shared runner's stall inflates a measure and never shrinks one, so each round measures with
+	// and without the tree back to back and the test keeps the least of each.
+	oneCPU, cpu := time.Duration(1<<63-1), time.Duration(1<<63-1)
+	oneGoal, goal := uint64(1<<64-1), uint64(0)
+	for range 5 {
+		c, g := collectionCost()
+		oneCPU, oneGoal = min(oneCPU, c), min(oneGoal, g)
+		tr := spreadTree(t, n, nil)
+		c, g = collectionCost()
+		tr.Close()
+		cpu, goal = min(cpu, c), max(goal, g)
+	}
 	m := newPointerful(n)
 	controlCPU, _ := collectionCost()
 	runtime.KeepAlive(m)
