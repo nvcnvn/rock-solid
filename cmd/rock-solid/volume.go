@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/netip"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -20,14 +21,17 @@ import (
 
 const volumeUsage = `usage:
   rock-solid volume create -pool <pool> -size <bytes> [-case-index] -ctl node=host:port,... -peers node=host:port,...
-      make a filesystem volume; -peers names the storage nodes by their first loop's address`
+      make a filesystem volume; -peers names the storage nodes by their first loop's address
+  rock-solid volume show <volume> -ctl node=host:port,... -peers node=host:port,...
+      print a volume's record`
 
-// volumeConfig is a volume create's settings: where the control plane and the storage nodes are,
-// and the volume's record.
+// volumeConfig is a volume command's settings: where the control plane and the storage nodes are,
+// and the record of a volume to create, or Show, the volume to print.
 type volumeConfig struct {
 	adminConfig
 	Peers  []voter
 	Volume meta.Volume
+	Show   uint32
 }
 
 // runVolume runs `rock-solid volume create`, args after the program's name, and returns its exit
@@ -37,6 +41,9 @@ func runVolume(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, volumeUsage)
 		return 2
+	}
+	if cfg.Show != 0 {
+		return showVolume(cfg, stdout, stderr)
 	}
 	id, err := createVolume(cfg, time.Now().UnixNano())
 	if err != nil {
@@ -59,6 +66,18 @@ func parseVolume(args []string) (volumeConfig, error) {
 	fs.Uint64Var(&cfg.Volume.Size, "size", 0, "the volume's size in bytes")
 	fs.BoolVar(&cfg.Volume.CaseIndex, "case-index", false, "keep case-folded names, for volumes shared over SMB")
 	pos, err := parseMixed(fs, args)
+	if err == nil && len(pos) == 3 && pos[1] == "show" {
+		id, perr := strconv.ParseUint(pos[2], 10, 32)
+		if perr != nil || id == 0 {
+			return cfg, fmt.Errorf("%q is not a volume ID above 0", pos[2])
+		}
+		cfg.Show = uint32(id)
+		if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
+			return cfg, err
+		}
+		cfg.Peers, err = parseAddrs("-peers", *peers)
+		return cfg, err
+	}
 	switch {
 	case err != nil:
 		return cfg, err
@@ -115,6 +134,38 @@ func createVolume(cfg volumeConfig, now int64) (uint32, error) {
 		}
 		f.Volume = uint32(next)
 	}
+}
+
+// showVolume prints volume cfg.Show's record, or that it has none.
+func showVolume(cfg volumeConfig, stdout, stderr io.Writer) int {
+	f := meta.FS{Volume: cfg.Show}
+	if err := f.ReadVolume(); err != nil {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+		return 1
+	}
+	end := time.Now().Add(cfg.Timeout)
+	var m meta.Membership
+	g, err := placed(cfg, &m, &f.Txn, end)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+		return 1
+	}
+	r, err := sendTxn(cfg.Peers, &m, g, &f.Txn, end)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+		return 1
+	}
+	if r.FailedCheck == -1 {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: volume %d does not exist\n", cfg.Show)
+		return 1
+	}
+	v, err := meta.DecodeVolume(r.Actual)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: volume %d: %v\n", cfg.Show, err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "volume %d: pool %d, size %d bytes, case_index %t\n", cfg.Show, v.Pool, v.Size, v.CaseIndex)
+	return 0
 }
 
 // errNotYet is a membership that does not yet say where a create goes.

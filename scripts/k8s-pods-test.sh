@@ -1,0 +1,42 @@
+# k8s-pods-test.sh, run by k8s-lima.sh pods on the k3s server as root: two pods on the two nodes
+# write one ReadWriteMany PVC under an fsGroup; a file made before them keeps its group, so kubelet
+# changed no ownership below the root; an SMB class's volume keeps case_index.
+k() { k3s kubectl "$@"; }
+pod() { # name node uid fsGroup command
+	local sc=""
+	[ "$4" != - ] && sc="\"fsGroup\": $4,"
+	k apply -f - <<YAML
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "$1"},
+ "spec": {"nodeName": "$2", "restartPolicy": "Never",
+  "securityContext": {$sc "runAsUser": $3, "runAsGroup": $3},
+  "containers": [{"name": "c", "image": "busybox:1.36", "command": ["sh", "-euc", $(printf '%s' "$5" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')],
+   "volumeMounts": [{"name": "v", "mountPath": "/data"}]}],
+  "volumes": [{"name": "v", "persistentVolumeClaim": {"claimName": "shared"}}]}}
+YAML
+}
+done_ok() { k wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$1" --timeout=180s || { k describe pod "$1" | tail -20; k logs "$1"; exit 1; }; }
+
+k delete pod --ignore-not-found seed a b >/dev/null
+k delete -f /tmp/k8s-pods.yaml --ignore-not-found --wait >/dev/null
+k apply -f /tmp/k8s-pods.yaml
+k wait --for=jsonpath='{.status.phase}'=Bound pvc/shared pvc/smb --timeout=120s
+
+pod seed rs-rdma1 0 - 'echo old > /data/old; ls -ln /data'
+done_ok seed
+k delete pod seed --wait
+pod a rs-rdma1 1000 2000 'echo a > /data/a; until [ -f /data/b ]; do sleep 1; done; cat /data/b; ls -lnd /data /data/*'
+pod b rs-rdma2 1000 2000 'echo b > /data/b; until [ -f /data/a ]; do sleep 1; done; cat /data/a'
+done_ok a
+done_ok b
+k logs a | tee /tmp/pods-a.log
+# The root has the pod's fsGroup and setgid; what the pods made is the group's; the seed's file is not.
+grep -Eq '^drwxrwsr-x +[0-9]+ +0 +2000 .* /data$' /tmp/pods-a.log
+grep -Eq ' 1000 +2000 .* /data/a$' /tmp/pods-a.log
+grep -Eq ' 1000 +2000 .* /data/b$' /tmp/pods-a.log
+grep -Eq ' 0 +0 .* /data/old$' /tmp/pods-a.log
+[ "$(k get volumeattachments -o json | python3 -c 'import json,sys; print(sorted({a["spec"]["nodeName"] for a in json.load(sys.stdin)["items"] if a["spec"]["attacher"] == "csi.rock-solid.io"}))')" = "['rs-rdma1', 'rs-rdma2']" ]
+smb=$(k get pv "$(k get pvc smb -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.csi.volumeHandle}')
+/root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" | tee /dev/stderr | grep -q 'case_index true'
+k delete pod a b --wait
+k delete -f /tmp/k8s-pods.yaml --wait
+echo "== pods test passed"

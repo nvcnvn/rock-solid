@@ -26,7 +26,7 @@ func volume(ctlPort, nodePort int, args ...string) (int, string) {
 // the leader adds the first data group once the node reports and the node hosts its voter; a
 // create takes ID 1; the Txn of a create sent twice, as after a lost answer, is answered both
 // times and makes one volume, so the next create takes ID 3; and after the node and the control
-// plane restart, the map keeps its data group, volume 1's record reads back and the next create
+// plane restart, the map keeps its data group, volume show prints volume 1's record and the next create
 // takes ID 4.
 func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	t.Parallel()
@@ -93,10 +93,10 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	if n := onCtl(t, pc, func(_ *core.Context, c *meta.Control) int { return len(c.ShardMap().Groups) }); n != 2 {
 		t.Fatalf("after the restart the map has %d groups", n)
 	}
-	rec := meta.AppendVolume(nil, &meta.Volume{Pool: 1, Size: 1 << 30})
-	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: 1, Tag: meta.VolumeRecord})
-	if r, err := sendTxn(cfg.Peers, &m, g, &meta.Txn{Ops: []meta.Op{meta.Check(key, rec, false)}}, time.Now().Add(60*time.Second)); err != nil || r.FailedCheck != -1 {
-		t.Fatalf("volume 1's record after the restart: %+v, %v", r, err)
+	var shown bytes.Buffer
+	if code := runVolume([]string{"volume", "show", "1", "-ctl", fmt.Sprintf("1=127.0.0.1:%d", base), "-group", fmt.Sprint(ctlGroup),
+		"-peers", fmt.Sprintf("2=127.0.0.1:%d", base+1), "-timeout", "60s"}, &shown, &shown); code != 0 || shown.String() != "volume 1: pool 1, size 1073741824 bytes, case_index false\n" {
+		t.Fatalf("volume show 1 after the restart exited %d: %s", code, shown.String())
 	}
 	if code, said := volume(base, base+1, "-pool", "1", "-size", "1"); code != 0 || !strings.Contains(said, "volume 4 created") {
 		t.Fatalf("the create after the restart exited %d: %s\nthe node said:\n%s", code, said, again.String())
