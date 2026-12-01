@@ -59,8 +59,9 @@ type poolGrants struct {
 	writeLimit uint8
 	ready      bool
 	// copying is whether, as of the last step, the pool's table moves a PG or a PG may still copy
-	// to an up member.
-	copying bool
+	// to an up member; held whether a pool sharing an up member disk with it, itself included, is
+	// copying or no fill yet covers the end of its copying.
+	copying, held bool
 	// since is when ready last changed, calm when copying last ended, each or the pool's first step
 	// under this leader.
 	since, calm core.Tick
@@ -68,10 +69,21 @@ type poolGrants struct {
 	// level, and cover the oldest fill of its disks.
 	room, gap, level uint64
 	cover            core.Tick
-	flushes          []flushAt
-	figures          chunkstore.Figures
-	cond             chunkstore.Conditions
+	// gaps is g_d of each up disk holding a member, by disk, and near the indexes in pgrants of the
+	// pools with a member on one of them, itself included.
+	gaps    []diskGap
+	near    []int
+	flushes []flushAt
+	figures chunkstore.Figures
+	cond    chunkstore.Conditions
 }
+
+type diskGap struct {
+	disk uint32
+	gap  uint64
+}
+
+func cmpGap(g diskGap, disk uint32) int { return cmp.Compare(g.disk, disk) }
 
 type flushAt struct {
 	at     core.Tick
@@ -98,10 +110,11 @@ func (f *diskFill) own(id core.PoolID, blocks uint64) uint64 {
 
 // grantPlants are bugs a test plants: a new leader counting a session it has not heard from at
 // nothing and one it has at the grant it says it holds, a lapsed session's grant dropped once
-// it is fenced, grants capped by half of available only and not by the smallest gap, and a
-// shrunk grant counted at its new value before a heartbeat echoes it.
+// it is fenced, grants capped by half of available only and not by the smallest gap, a shrunk
+// grant counted at its new value before a heartbeat echoes it, and grants capped and held per pool
+// only, not across the pools sharing a disk.
 type grantPlants struct {
-	unheardZero, dropLapsed, noGapCap, shrinkAtOnce bool
+	unheardZero, dropLapsed, noGapCap, shrinkAtOnce, perPool bool
 }
 
 // Granted is the total of grants the leader counts outstanding on pool id, which its answer to a
@@ -294,13 +307,13 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 	if renewed {
 		lim := c.limit(pg)
 		others := c.counted(pb.Pool, session)
-		g = min(e.ask, max(e.buffered, pg.level), lim-min(lim, others))
+		g = min(e.ask, max(e.buffered, pg.level), lim-min(lim, others), c.shared(pg, others))
 	}
 	prev := e.grant
-	if pg.copying || pg.cover < pg.calm+FillCover {
+	if pg.held {
 		// A raise reaches the primaries' totals a report later and the leader's fill of a copy's
-		// target trails the copies, so while copies may run, and until a fill covers their end, no
-		// grant grows.
+		// target trails the copies, so while copies to a disk may run, and until a fill covers
+		// their end, no grant of a pool on it grows.
 		g = min(g, prev)
 	}
 	e.grant, e.count = g, max(e.count, g)
@@ -308,6 +321,38 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		e.count = max(g, e.buffered)
 	}
 	return g
+}
+
+// shared is the most a grant in pg may be so that, on each of pg's disks, the grants of every pool
+// with a member there keep (1 + k) × Σ + F within the smallest of their gaps, as a replica's room
+// check sums every pool's grants on a disk; others is what pg counts for its other sessions.
+// ponytail: first come, first served across pools; split each disk's gap between its pools if one
+// pool's daemons starve another's.
+func (c *Control) shared(pg *poolGrants, others uint64) uint64 {
+	if len(pg.near) < 2 || c.gplant.noGapCap {
+		return math.MaxUint64
+	}
+	c.sums = c.sums[:0]
+	for _, j := range pg.near {
+		if q := &c.pgrants[j]; q.id == pg.id {
+			c.sums = append(c.sums, others)
+		} else {
+			c.sums = append(c.sums, c.counted(q.id, 0))
+		}
+	}
+	out := uint64(math.MaxUint64)
+	for _, d := range pg.gaps {
+		gap, f, sum := d.gap, uint64(0), uint64(0)
+		for n, j := range pg.near {
+			q := &c.pgrants[j]
+			if k, ok := slices.BinarySearchFunc(q.gaps, d.disk, cmpGap); ok {
+				gap, f, sum = min(gap, q.gaps[k].gap), f+q.flushed(), sum+c.sums[n]
+			}
+		}
+		room := (gap - min(f, gap)) / (1 + ReuseBudget)
+		out = min(out, room-min(room, sum))
+	}
+	return out
 }
 
 // copying reports whether a PG of pool id may still copy to an up member: one not recorded
@@ -493,6 +538,7 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			}
 		}
 		ready, cover, gap := true, core.Tick(math.MaxUint64), uint64(math.MaxUint64)
+		pg.gaps = pg.gaps[:0]
 		for k := range disks {
 			d := &disks[k]
 			f := c.diskFill(d.ID)
@@ -518,9 +564,12 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 				// Recovery's room check keeps a chunk for the copy it starts, so within a chunk of
 				// write_limit the grants leave that chunk too, or a refill stops there for as long
 				// as daemons ask.
-				gap = min(gap, df.Blocks-min(max(df.Live+core.BlocksPerChunk, df.Limit)+f.reserve, df.Blocks))
+				g := df.Blocks - min(max(df.Live+core.BlocksPerChunk, df.Limit)+f.reserve, df.Blocks)
+				gap = min(gap, g)
+				pg.gaps = append(pg.gaps, diskGap{df.ID, g})
 			}
 		}
+		slices.SortFunc(pg.gaps, func(a, b diskGap) int { return cmp.Compare(a.disk, b.disk) })
 		pg.ready, pg.room, pg.gap, pg.cover = ready && gap != math.MaxUint64, pg.figures.Ungranted, gap, cover
 		pg.writeLimit = cp.Pool.WriteLimit
 		if old != nil && old.ready != pg.ready {
@@ -539,6 +588,20 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		lim := c.limit(&pg)
 		pg.level = c.level(cp.ID, lim-min(lim, c.fixed(cp.ID)))
 		next = append(next, pg)
+	}
+	for i := range next {
+		pg := &next[i]
+		pg.near, pg.held = pg.near[:0], false
+		for j := range next {
+			q := &next[j]
+			if j == i || !c.gplant.perPool && slices.ContainsFunc(q.gaps, func(g diskGap) bool {
+				_, ok := slices.BinarySearchFunc(pg.gaps, g.disk, cmpGap)
+				return ok
+			}) {
+				pg.near = append(pg.near, j)
+				pg.held = pg.held || q.copying || q.cover < q.calm+FillCover
+			}
+		}
 	}
 	c.pgrants = next
 	c.watch.Forget(&c.table)

@@ -125,12 +125,14 @@ type Control struct {
 	current   bool
 	plant     sessionPlants
 	// Space grants: this leader lease, each session's grants, the sessions heard from or started under it,
-	// each pool's room, each disk's fill, when this leader first stepped, and a scratch report.
+	// each pool's room, each disk's fill, when this leader first stepped, a scratch report, and
+	// scratch counts of the pools sharing a disk.
 	issuer     Issuer
 	grants     []grantEntry
 	heard      []uint64
 	pgrants    []poolGrants
 	fills      []diskFill
+	sums       []uint64
 	grantsFrom struct {
 		set bool
 		at  core.Tick
