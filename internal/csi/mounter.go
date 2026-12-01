@@ -176,6 +176,9 @@ func (m *Mounter) start(volume uint32, path string, served bool, again time.Dura
 			delete(m.children, path)
 			m.save()
 		default:
+			if time.Since(c.started) >= maxAgain {
+				c.again = m.Again
+			}
 			log.Printf("mounter: volume %d's daemon at %s exited (%v), so a successor adopts its mount in %v", volume, path, c.err, c.again)
 			time.AfterFunc(c.again, func() { m.again(c, path) })
 		}
@@ -190,10 +193,7 @@ func (m *Mounter) again(c *child, path string) {
 	if m.children[path] != c {
 		return
 	}
-	again := m.Again
-	if time.Since(c.started) < maxAgain {
-		again = min(2*c.again, maxAgain)
-	}
+	again := min(2*c.again, maxAgain)
 	if _, err := m.start(c.volume, path, true, again); err != nil {
 		log.Printf("mounter: volume %d at %s: %v", c.volume, path, err)
 		c.again = again
