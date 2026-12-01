@@ -24,9 +24,10 @@ type Sweeper struct {
 	pg    uint32
 	todo  []core.ChunkID
 	found bool
-	// upFound is set once the pass found a chunk in a PG that marks the disk up, epoch is the table
-	// epoch the pass started under, and wait that of a pass that found chunks only elsewhere: a
-	// table that came during the pass may already mark the disk up.
+	// upFound is set once the pass found a chunk in a PG that marks the disk up, and epoch is the
+	// table epoch the pass started under. wait is the table epoch the next pass must exceed, 0 for
+	// none: the start epoch of a pass that found chunks only where the disk is not marked up, since
+	// a table that came during the pass may already mark it up.
 	upFound     bool
 	epoch, wait uint64
 	sent        int
