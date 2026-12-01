@@ -469,6 +469,19 @@ func TestCutTooLongForAFragment(t *testing.T) {
 	checkReads(t, tr, m, probes)
 }
 
+// A range removal over a mixed memtable's fragment removes the put its cut left inside it, past
+// the removals before it.
+func TestRangeRemovalOverMixedFragment(t *testing.T) {
+	tr := newTree(t, 1<<20)
+	m := model{}
+	put(t, tr, m, "b1", "1")
+	delRange(t, tr, m, "b", "c")
+	k5 := "b5" + strings.Repeat("x", MaxKey-2)
+	put(t, tr, m, k5, "5")
+	delRange(t, tr, m, "b", "c")
+	checkReads(t, tr, m, []string{"b", "b1", k5, "c", ""})
+}
+
 // A scan that starts inside a fragment and is bounded inside it returns nothing and searches no
 // layer past the bound; unbounded, it moves the older layer past the fragment in one search. The
 // memtable holds only the fragment, so its entries are not searched.
