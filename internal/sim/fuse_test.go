@@ -912,11 +912,13 @@ func TestAResendRequeuesTheRequestsADaemonReadAndNeverAnswered(t *testing.T) {
 	if err := d.m.Write(fuseproto.AppendResend(nil)); err != nil {
 		t.Fatal(err)
 	}
-	first, _ := d.m.Read()
+	if _, ok := d.m.Read(); !ok {
+		t.Fatal("the first resend requeued nothing")
+	}
 	if err := d.m.Write(fuseproto.AppendResend(nil)); err != nil {
 		t.Fatal(err)
 	}
-	first, _ = d.m.Read()
+	first, _ := d.m.Read()
 	u := binary.LittleEndian.Uint64(lost[8:])
 	if got := binary.LittleEndian.Uint64(first[8:]); got != u|fuseproto.UniqueResend || !bytes.Equal(first[16:], lost[16:]) {
 		t.Fatalf("first after the resend: unique %x, want %x", got, u|fuseproto.UniqueResend)
