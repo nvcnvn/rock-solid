@@ -86,8 +86,9 @@ func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *te
 	if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{ino}) {
 		t.Fatalf("re-registers %v, want %d", got, ino)
 	}
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
-	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino, Wrote: true}, {Fh: fh + 1, Ino: ino, Wrote: true}}) {
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	h.errno(u, EIO)
+	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino, Failed: u, Wrote: true}, {Fh: fh + 1, Ino: ino, Wrote: true}}) {
 		t.Fatalf("after the EIO the handles are %+v", got)
 	}
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
@@ -239,6 +240,28 @@ func TestASuccessorCommitsAnAdoptedOverwritesAttributes(t *testing.T) {
 	if a := h.attr(ino); a.Size != 5 || a.Mtime == before.Mtime {
 		t.Fatalf("after the successor's FLUSH the attributes are %+v, before the overwrite %+v", a, before)
 	}
+}
+
+// A FLUSH or FSYNC that failed with EIO for lost writes fails again when the kernel resends it to a
+// successor: a crash may have cut its reply after the state that no longer marks the handle Lost,
+// and the kernel would never hear of the loss.
+func TestAResentLostEIOFailsAgainAtTheNextSuccessor(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}})
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	h.errno(u, EIO)
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 41
+	h.m.adopt(listed)
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: u | fuseproto.UniqueResend, NodeID: ino, Fh: fh}, &h.out)
+	h.serve()
+	h.errno(u|fuseproto.UniqueResend, EIO)
 }
 
 // unopened is hs with no Open.

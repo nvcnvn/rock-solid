@@ -10,10 +10,11 @@ import (
 // its file, the unique of the OPEN or CREATE that handed it out, without UniqueResend, Lost, set
 // while the file has acknowledged writes past its committed size, which a crash loses, Wrote, set
 // while it has only writes inside it, whose attributes no commit carried, and Fenced, set when it
-// was opened under a session the mount has left.
+// was opened under a session the mount has left. Failed is the unique of the FLUSH or FSYNC that
+// took a Lost handle's EIO, without UniqueResend, which fails again if resent.
 type Handle struct {
-	Fh, Ino, Open       uint64
-	Lost, Wrote, Fenced bool
+	Fh, Ino, Open, Failed uint64
+	Lost, Wrote, Fenced   bool
 }
 
 // Handles appends to dst each file handle the mount gave the kernel, one whose RELEASE is in hand
@@ -26,7 +27,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		n := m.nodes[h.ino]
 		fenced := h.session != m.cfg.Session
 		lost := !fenced && (h.lost || n != nil && uncommitted(n))
-		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote})
+		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote})
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode == fuseproto.OpRelease && o.step == 1 {
@@ -60,14 +61,15 @@ func (m *Machine) adopt(handles []Handle) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: a.Lost, open: a.Open}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: a.Lost, open: a.Open, failed: a.Failed}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
 }
 
 // lost reports a FLUSH or FSYNC on a handle whose writes the predecessor lost, which fails with EIO
-// once, as a kernel reports a lost writeback once to each open file, at its next fsync or close. A
+// once, as a kernel reports a lost writeback once to each open file, at its next fsync or close,
+// and again when resent: a crash may have cut that EIO's reply after the state that cleared Lost. A
 // WRITE does not: the kernel drops its error when an earlier part of the same call was written, as
 // one the predecessor answered before its crash is.
 func (m *Machine) lost(r *fuseproto.Request) bool {
@@ -77,10 +79,16 @@ func (m *Machine) lost(r *fuseproto.Request) bool {
 		return false
 	}
 	h := m.handles[r.Fh]
-	if h == nil || !h.lost {
+	u := r.Unique &^ fuseproto.UniqueResend
+	switch {
+	case h == nil:
+		return false
+	case h.failed == u:
+		return true
+	case !h.lost:
 		return false
 	}
-	h.lost, m.changed = false, true
+	h.lost, h.failed, m.changed = false, u, true
 	return true
 }
 

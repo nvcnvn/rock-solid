@@ -28,7 +28,7 @@ const stateVersion = 2
 
 const (
 	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
-	stateHandle = 8 + 8 + 8 + 1
+	stateHandle = 8 + 8 + 8 + 8 + 1
 	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
 	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
 	// sparse, so the gap costs no memory.
@@ -54,6 +54,7 @@ func AppendState(b []byte, st *State) []byte {
 		b = binary.LittleEndian.AppendUint64(b, h.Fh)
 		b = binary.LittleEndian.AppendUint64(b, h.Ino)
 		b = binary.LittleEndian.AppendUint64(b, h.Open)
+		b = binary.LittleEndian.AppendUint64(b, h.Failed)
 		var mark byte
 		switch {
 		case h.Fenced:
@@ -87,11 +88,11 @@ func DecodeState(b []byte) (State, error) {
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
 	for h := b[stateHead:end]; len(h) > 0; h = h[stateHandle:] {
-		if h[24] > 3 {
+		if h[32] > 3 {
 			return State{}, ErrState
 		}
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
-			Open: binary.LittleEndian.Uint64(h[16:]), Lost: h[24] == 1, Fenced: h[24] == 2, Wrote: h[24] == 3})
+			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: h[32] == 1, Fenced: h[32] == 2, Wrote: h[32] == 3})
 	}
 	return st, nil
 }
