@@ -172,7 +172,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.take(ctx, session)
 	}
 	g.until = ctx.Now
-	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence {
+	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence || g.resumed != 0 && !g.mapped {
 		return
 	}
 	g.until += left
@@ -195,13 +195,18 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 	g.waiting = g.waiting[:0]
 }
 
-// Resume takes over session from a predecessor under incarnation inc, before the session's first
-// SetSession. Until Settled, the mount holds every request and answers no drain, as while its lease
-// has lapsed: its predecessor's chunk writes may still land, so none of its files may close and
-// no drain may count them done.
-func (g *Mount) Resume(session, inc uint64) {
+// Resume takes over session from a predecessor that negotiated INIT p, under incarnation inc,
+// before the session's first SetSession. Until Settled, the mount holds every request and answers
+// no drain, as while its lease has lapsed: its predecessor's chunk writes may still land, so none
+// of its files may close and no drain may count them done. It holds the requests until it has a
+// shard map too, as the kernel resends them at once.
+func (g *Mount) Resume(session, inc uint64, p fuseproto.Params) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
+	g.params, g.inited = p, true
 }
+
+// Session is the session the mount serves under, 0 before the first.
+func (g *Mount) Session() uint64 { return g.session }
 
 // Settled takes the node's word that every storage node refuses the resumed session's older
 // incarnations; the next SetSession serves what the mount held.

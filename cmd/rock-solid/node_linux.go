@@ -248,6 +248,9 @@ type nodeMachine struct {
 }
 
 func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	if m.mnt != nil && m.nl.N == nil {
+		m.mnt.adopt(ctx, &m.nl.Cfg)
+	}
 	m.nl.Begin(ctx)
 	m.p.loops[0].mail.run(ctx)
 	if m.mnt != nil {

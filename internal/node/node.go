@@ -30,8 +30,9 @@ const (
 // Config is a node's place in the cluster: its ID, the release its format level is, the loops of
 // the control-plane group's voters and its group ID, the seed of the source its start draws
 // from, which the daemon takes from the operating system at each start, its role: meta, holding
-// metadata and no PG member, client, holding neither, or else storage, holding both; and whether
-// it holds a client session, as a node that mounts a volume does.
+// metadata and no PG member, client, holding neither, or else storage, holding both; whether
+// it holds a client session, as a node that mounts a volume does; and Resume, a session its
+// predecessor held that it takes over under incarnation Incarnation, 0 for a new session.
 type Config struct {
 	Node     uint32
 	Release  uint32
@@ -41,6 +42,8 @@ type Config struct {
 	MetaOnly bool
 	Client   bool
 	Session  bool
+
+	Resume, Incarnation uint64
 }
 
 // Hand is a session table for the replica on Device, answering its ask Answers, 0 when unasked.
@@ -212,6 +215,9 @@ func New(cfg Config) *Node {
 	n.start = uint64(n.rng.Uint32()) << 32
 	if cfg.Session {
 		n.sess = meta.NewSessionClient(meta.ClientLease, cfg.Node, n.start, n.rng)
+		if cfg.Resume != 0 {
+			n.sess.Resume(cfg.Resume, cfg.Incarnation)
+		}
 	}
 	return n
 }
@@ -301,13 +307,6 @@ func (n *Node) Session(ctx *core.Context) (uint64, core.Tick) {
 	}
 	_, left, _ := n.sess.Held(lease.Now(ctx))
 	return n.sess.Session(), left
-}
-
-// Resume takes over session, which a predecessor on this node held, under incarnation inc.
-func (n *Node) Resume(session, inc uint64) {
-	if n.sess != nil {
-		n.sess.Resume(session, inc)
-	}
 }
 
 // Settled reports whether every storage node refuses the writes of the session's older incarnations.

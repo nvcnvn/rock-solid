@@ -29,7 +29,7 @@ func TestTheHolderGivesBackTheDescriptorsAndStateItHolds(t *testing.T) {
 
 	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
 	o, _ := fsclient.Negotiate(&in)
-	params := fuseproto.Params{Kernel: in, Daemon: o}
+	params := State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}
 	state, err := NewState(&params)
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestTheHolderGivesBackTheDescriptorsAndStateItHolds(t *testing.T) {
 	if n, err := unix.Read(got[0], b); n != 1 || err != nil || b[0] != 'x' {
 		t.Fatalf("the pipe given back read %d %q %v", n, b, err)
 	}
-	if saved, err := ReadState(got[2]); err != nil || saved != params || fsclient.Adopt(&saved) != nil {
+	if saved, err := ReadState(got[2]); err != nil || saved != params || fsclient.Adopt(&saved.Params) != nil {
 		t.Fatalf("state %+v, %v", saved, err)
 	}
 	if none, err := Take(sock, "/mnt/b"); err != nil || len(none) != 0 {
@@ -119,7 +119,7 @@ func TestAHeldMountsRequestReadByADeadDaemonIsResentToItsSuccessor(t *testing.T)
 	if err := dev.Write(fuseproto.AppendInit(nil, r.Unique, &o)); err != nil {
 		t.Fatal(err)
 	}
-	state, err := NewState(&params)
+	state, err := NewState(&State{Session: 7, Params: params})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +143,8 @@ func TestAHeldMountsRequestReadByADeadDaemonIsResentToItsSuccessor(t *testing.T)
 	}
 	t.Cleanup(func() { closeAll(got) })
 	saved, err := ReadState(got[1])
-	if err != nil || fsclient.Adopt(&saved) != nil {
-		t.Fatalf("saved parameters %+v, %v", saved, err)
+	if err != nil || saved.Session != 7 || fsclient.Adopt(&saved.Params) != nil {
+		t.Fatalf("saved state %+v, %v", saved, err)
 	}
 	succ := Device{Fd: got[0]}
 	if err := succ.Write(fuseproto.AppendResend(nil)); err != nil {

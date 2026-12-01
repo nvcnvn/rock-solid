@@ -188,17 +188,17 @@ func closeAll(fds []int) {
 // stateVersion leads a mount's state memfd, so a successor of another release can tell its layout.
 const stateVersion = 1
 
-// stateSize is a state memfd's length: its version and the mount's INIT parameters.
-const stateSize = 4 + fuseproto.ParamsSize
+// stateSize is a state memfd's length: its version, the mount's session and its INIT parameters.
+const stateSize = 4 + 8 + fuseproto.ParamsSize
 
-// NewState is a memfd holding the mount's negotiated INIT parameters, which the holder keeps beside
-// its /dev/fuse descriptor for a successor to check.
-func NewState(p *fuseproto.Params) (int, error) {
+// NewState is a memfd holding st, which the holder keeps beside the mount's /dev/fuse descriptor.
+func NewState(st *State) (int, error) {
 	fd, err := unix.MemfdCreate("rock-solid-mount", unix.MFD_CLOEXEC)
 	if err != nil {
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
-	b := fuseproto.AppendParams(binary.LittleEndian.AppendUint32(make([]byte, 0, stateSize), stateVersion), p)
+	b := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint32(make([]byte, 0, stateSize), stateVersion), st.Session)
+	b = fuseproto.AppendParams(b, &st.Params)
 	if _, err := unix.Pwrite(fd, b, 0); err != nil {
 		_ = unix.Close(fd)
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
@@ -206,15 +206,16 @@ func NewState(p *fuseproto.Params) (int, error) {
 	return fd, nil
 }
 
-// ReadState is the INIT parameters state memfd fd holds.
-func ReadState(fd int) (fuseproto.Params, error) {
+// ReadState is the state memfd fd holds.
+func ReadState(fd int) (State, error) {
 	b := make([]byte, stateSize)
 	n, err := unix.Pread(fd, b, 0)
 	if err != nil {
-		return fuseproto.Params{}, fmt.Errorf("fuse: the mount's state: %w", err)
+		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
 	}
 	if n != stateSize || binary.LittleEndian.Uint32(b) != stateVersion {
-		return fuseproto.Params{}, fmt.Errorf("fuse: a mount state of %d bytes, version %d", n, binary.LittleEndian.Uint32(b))
+		return State{}, fmt.Errorf("fuse: a mount state of %d bytes, version %d", n, binary.LittleEndian.Uint32(b))
 	}
-	return fuseproto.DecodeParams(b[4:])
+	p, err := fuseproto.DecodeParams(b[12:])
+	return State{Session: binary.LittleEndian.Uint64(b[4:]), Params: p}, err
 }

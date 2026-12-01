@@ -383,7 +383,7 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 func TestAResumedMountClosesNothingUntilSettled(t *testing.T) {
 	ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.Resume(7, 9)
+	g.Resume(7, 9, fuseproto.Params{})
 	var out MountOutput
 	g.SetSession(&ctx, 7, meta.SessionLease, &out)
 	tbl := runTable()

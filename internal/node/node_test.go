@@ -796,6 +796,25 @@ func TestAClientOnlyNodeWithNoMountTakesNoSession(t *testing.T) {
 	}
 }
 
+// A node that resumes its predecessor's session sends no start: its first heartbeat names the
+// session and its new incarnation, and it is settled once an answer names that incarnation.
+func TestANodeResumingASessionBeatsUnderItsNewIncarnation(t *testing.T) {
+	r := &run{t: t, n: New(Config{Node: 4, Release: 1, Ctls: []core.NodeID{ctl}, Group: group, Seed: 3, Client: true, Session: true, Resume: 5, Incarnation: 9}),
+		ctx: core.Context{Now: 1, Raw: 1, Pool: sim.NewPool(1<<20, 0)}}
+	r.n.Start(&r.ctx, &r.out)
+	ms := r.sends(meta.KindSessionBeat)
+	var b meta.SessionBeat
+	if len(r.sends(meta.KindSessionStart)) != 0 || len(ms) != 1 || meta.DecodeSessionBeat(r.ctx.Pool, &ms[0], &b) != nil || b.Session != 5 || b.Incarnation != 9 || r.n.Settled() {
+		t.Fatalf("resumed: %d heartbeats, %+v, settled %v", len(ms), b, r.n.Settled())
+	}
+	r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
+		return meta.EncodeRenewed(pool, group, 7, &meta.SessionAnswer{Request: b.Request, Incarnation: 9, Raw: r.ctx.Raw, Status: meta.SessionRenewed}, m)
+	})
+	if !r.n.Settled() {
+		t.Fatal("not settled by an answer naming its incarnation")
+	}
+}
+
 // A client-only node that mounts, with no device, starts its session, sending the same start
 // again until it is answered, renews it rate_gap after its first answer and every second after, holds its lease from
 // its second answer until it lapses, takes it back on the next answer, ends it on Resumed, and

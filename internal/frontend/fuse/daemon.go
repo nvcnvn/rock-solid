@@ -127,6 +127,36 @@ func (d *Daemon) Attach(ctx *core.Context, dev Device) error {
 	return nil
 }
 
+// State is what a mount's state memfd holds for a successor: the session it served under, which the
+// successor resumes, and the INIT parameters it negotiated, which the successor checks.
+type State struct {
+	Session uint64
+	Params  fuseproto.Params
+}
+
+// Adopt makes dev, a mount a predecessor served and the holder gave back with st, the device the
+// daemon serves, under incarnation inc of st's session, which the node resumes too
+// (fsclient.Mount.Resume). It refuses saved parameters other than its own with
+// fsclient.ErrParams, and writes FUSE_NOTIFY_RESEND before it returns, so before any read of the
+// device: the kernel requeues every request the predecessor read and never answered.
+func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, inc uint64) error {
+	if err := fsclient.Adopt(&st.Params); err != nil {
+		return err
+	}
+	if err := d.Attach(ctx, dev); err != nil {
+		return err
+	}
+	d.g.Resume(st.Session, inc, st.Params)
+	return dev.Write(fuseproto.AppendResend(nil))
+}
+
+// Settled takes the node's word that the resumed session's older incarnations are fenced
+// (fsclient.Mount.Settled).
+func (d *Daemon) Settled() { d.g.Settled() }
+
+// Session is the session the mount serves under, 0 before the node's first.
+func (d *Daemon) Session() uint64 { return d.g.Session() }
+
 // SetSession hands the mount the node's session and its lease's time left
 // (fsclient.Mount.SetSession), first in a pass.
 func (d *Daemon) SetSession(ctx *core.Context, session uint64, left core.Tick, acts []core.Action) []core.Action {

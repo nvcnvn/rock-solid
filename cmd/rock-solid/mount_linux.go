@@ -80,8 +80,9 @@ func (m *mount) hold() {
 		return
 	}
 	m.held = true
+	st := fuse.State{Session: m.d.Session(), Params: p}
 	go func(dev int) {
-		state, err := fuse.NewState(&p)
+		state, err := fuse.NewState(&st)
 		if err == nil {
 			err = fuse.Hold(m.holder, m.path, []int{dev, state})
 			_ = unix.Close(state)
@@ -105,6 +106,9 @@ func (m *mount) logRefused() {
 // name.
 func (m *mount) session(ctx *core.Context, n *node.Node, acts []core.Action) []core.Action {
 	id, left := n.Session(ctx)
+	if n.Settled() {
+		m.d.Settled()
+	}
 	acts = m.d.SetSession(ctx, id, left, acts)
 	m.logRefused()
 	return acts

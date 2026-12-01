@@ -486,3 +486,39 @@ func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
 		t.Fatalf("the two GETATTRs asked for %+v", sends)
 	}
 }
+
+// A successor adopting a mount refuses saved parameters other than its own and writes nothing;
+// with its own, its first frame to the device is FUSE_NOTIFY_RESEND.
+func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fds[0]); _ = unix.Close(fds[1]) })
+	if err := unix.SetNonblock(fds[0], true); err != nil {
+		t.Fatal(err)
+	}
+	ctx := core.Context{Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
+	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
+	o, _ := fsclient.Negotiate(&in)
+	st := State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}
+	other := st
+	other.Params.Daemon.MaxWrite++
+	d := New(Config{Volume: 1, Pool: 1, Inc: 1})
+	b := make([]byte, 4096)
+	if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &other, 9); !errors.Is(err, fsclient.ErrParams) {
+		t.Fatalf("adopted another daemon's parameters: %v", err)
+	}
+	if n, _ := unix.Read(fds[0], b); n > 0 {
+		t.Fatalf("wrote %x after refusing", b[:n])
+	}
+	if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &st, 9); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := unix.Read(fds[0], b); !bytes.Equal(b[:max(n, 0)], fuseproto.AppendResend(nil)) {
+		t.Fatalf("first frame %x", b[:max(n, 0)])
+	}
+	if p, ok := d.Params(); !ok || p != st.Params {
+		t.Fatalf("the adopted mount's parameters %+v, %v", p, ok)
+	}
+}
