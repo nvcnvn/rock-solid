@@ -368,3 +368,18 @@ func TestStatusWithNothingRead(t *testing.T) {
 		t.Fatalf("%s\n%+v", text, st.Now)
 	}
 }
+
+func TestAClientNodeTheClusterListsThatDoesNotAnswerIsNamedAsSuch(t *testing.T) {
+	c := newCluster(1)
+	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 20, Release: 7, Roles: []string{"client"}}, Session: Session{ID: 9, Incarnation: 1}})
+	c.node(10).Ctl.Sessions.Sessions = append(c.node(10).Ctl.Sessions.Sessions, SessionEntry{ID: 9, Node: 20, Incarnation: 1})
+	for _, f := range c.facts {
+		f.Node.Hosts = append(f.Node.Hosts, Host{Node: 20, Addr: "10.0.0.20:0"})
+	}
+	c.unread = append(c.unread, 20)
+	st := Assess(&Input{Cluster: "homelab", At: at, Reads: c.discover(admin(1), admin(2), admin(3), admin(10)).Reads()})
+	want := "can't reach node-20, which holds no disk in the cluster map (loop port open, admin port closed); the session table lists 1 mount on it"
+	if !strings.Contains(st.Text(), "■ "+want+" · node_unreached") {
+		t.Fatalf("status does not say the client node did not answer:\n%s", st.Text())
+	}
+}

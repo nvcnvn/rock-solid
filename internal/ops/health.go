@@ -695,8 +695,14 @@ func (v *view) items(st *Status) {
 		switch {
 		case n.Mark == "down":
 			st.Now = append(st.Now, item("member_down", NodeName(n.Node)+" is down in the cluster map", explainNode(n.Node)))
-		case !n.Read && n.Mark != "":
-			st.Now = append(st.Now, item("node_unreached", n.CantReach(), explainNode(n.Node)))
+		case !n.Read && n.Node != 0:
+			text := n.CantReach()
+			if n.Mark == "" {
+				if mounts := countMounts(st.Mounts, n.Node); mounts > 0 {
+					text += "; the session table lists " + count(mounts, "mount") + " on it"
+				}
+			}
+			st.Now = append(st.Now, item("node_unreached", text, explainNode(n.Node)))
 		case len(n.Unanswered) > 0:
 			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
 		}
@@ -760,6 +766,10 @@ func (v *view) items(st *Status) {
 			st.Coming = append(st.Coming, item("rebuild_pending", fmt.Sprintf("rebuild of %s on disk %d (%s) starts %s unless it returns", count(n, "PG"), d.Disk, NodeName(d.Node), Stamp(at)), explainDisk(d.Disk)))
 		}
 	}
+}
+
+func countMounts(ms []MountStatus, node uint32) int {
+	return len(slices.DeleteFunc(slices.Clone(ms), func(m MountStatus) bool { return m.Node != node }))
 }
 
 func mountName(m MountStatus) string {

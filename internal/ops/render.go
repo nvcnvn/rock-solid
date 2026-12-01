@@ -34,6 +34,8 @@ func (n *NodeStatus) CantReach() string {
 	s := "can't reach " + n.name()
 	if n.Mark != "" {
 		s += ", which the cluster map marks " + n.Mark
+	} else {
+		s += ", which holds no disk in the cluster map"
 	}
 	var kube string
 	if n.Kube != "unknown" {
