@@ -142,6 +142,8 @@ spec:
       nodeSelector: {{- toYaml .Values.csi.nodeSelector | nindent 8 }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      # No hostPID or shareProcessNamespace: the mounter is PID 1 of its own PID namespace, so its
+      # death kills every daemon before a new mounter pod's successors adopt their mounts.
       containers:
         - name: mounter
           image: {{ include "rock-solid.image" . }}

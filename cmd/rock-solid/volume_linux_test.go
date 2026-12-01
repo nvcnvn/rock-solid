@@ -27,7 +27,8 @@ func volume(ctlPort, nodePort int, args ...string) (int, string) {
 // create takes ID 1; the Txn of a create sent twice, as after a lost answer, is answered both
 // times and makes one volume, named pvc-b, so the next create takes ID 3; and after the node and
 // the control plane restart, the map keeps its data group, volume show prints volume 1's record and
-// pvc-b's by its name, volume list prints all three, and the next create takes ID 4.
+// pvc-b's by its name with the client node ID claimed for its mount, volume list prints all three
+// with pvc-b's name and claim, and the next create takes ID 4.
 func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	t.Parallel()
 	dir := testDir(t)
@@ -75,6 +76,13 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 			t.Fatalf("send %d of one create got %+v, %v", i, r, err)
 		}
 	}
+	c := meta.FS{}
+	if err := c.ClaimClient(1<<24|5, []byte("worker-1/2")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := sendTxn(cfg.Peers, &m, g, &c.Txn, time.Now().Add(30*time.Second)); err != nil || r.FailedCheck != -1 {
+		t.Fatalf("the claim got %+v, %v", r, err)
+	}
 	if code, said := volume(base, base+1, "-pool", "1", "-size", "1"); code != 0 || !strings.Contains(said, "volume 3 created") {
 		t.Fatalf("the create after a resent one exited %d: %s", code, said)
 	}
@@ -99,8 +107,8 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 		t.Fatalf("volume show 1 after the restart exited %d: %s", code, shown.String())
 	}
 	for _, c := range []struct{ args, want string }{
-		{"show pvc-b", "volume 2 (pvc-b): pool 1, size 1 bytes, case_index false\n"},
-		{"list", "volume 1: pool 1, size 1073741824 bytes, case_index false\nvolume 2: pool 1, size 1 bytes, case_index false\nvolume 3: pool 1, size 1 bytes, case_index false\n"},
+		{"show pvc-b", "volume 2 (pvc-b): pool 1, size 1 bytes, case_index false\n  client node 16777221 claimed for worker-1/2\n"},
+		{"list", "volume 1: pool 1, size 1073741824 bytes, case_index false\nvolume 2 (pvc-b): pool 1, size 1 bytes, case_index false\n  client node 16777221 claimed for worker-1/2\nvolume 3: pool 1, size 1 bytes, case_index false\n"},
 	} {
 		shown.Reset()
 		args := append([]string{"volume"}, strings.Fields(c.args)...)

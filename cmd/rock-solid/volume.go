@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -23,9 +24,10 @@ const volumeUsage = `usage:
   rock-solid volume create -pool <pool> -size <bytes> [-case-index] -ctl node=host:port,... -peers node=host:port,...
       make a filesystem volume; -peers names the storage nodes by their first loop's address
   rock-solid volume show <volume>|<CSI name> -ctl node=host:port,... -peers node=host:port,...
-      print a volume's record, found by its ID or the name a CSI create gave it (a PV's name)
+      print a volume's record, found by its ID or the name a CSI create gave it (a PV's name),
+      and the client node IDs CSI claimed for its mounts
   rock-solid volume list -ctl node=host:port,... -peers node=host:port,...
-      print every volume's record`
+      print every volume's record, CSI name and claims; volumes it could not read are named last`
 
 // volumeConfig is a volume command's settings: where the control plane and the storage nodes are,
 // and the record of a volume to create, or Show, the volume to print, by ID or CSI name, or List.
@@ -150,59 +152,66 @@ func createVolume(cfg volumeConfig, now int64) (uint32, error) {
 }
 
 // showVolumes prints the record of volume cfg.Show, of the volume CSI named cfg.ShowName, or with
-// cfg.List of every volume the ID counter has handed out that still has one.
+// cfg.List of every volume the ID counter has handed out that still has one, each with its CSI
+// name and the client node IDs claimed for its mounts. It fetches the membership once. Listing,
+// each volume's read has its own deadline, and one that fails is noted after the rest.
 func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 	end := time.Now().Add(cfg.Timeout)
 	var m meta.Membership
-	// read is the value of key that t, a check that it is absent, answers, nil if it is absent.
-	read := func(t *meta.Txn) ([]byte, error) {
-		g, err := placed(cfg, &m, t, end)
-		if err != nil {
-			return nil, err
-		}
-		r, err := sendTxn(cfg.Peers, &m, g, t, end)
-		if err != nil || r.FailedCheck == -1 {
-			return nil, err
-		}
-		return r.Actual, nil
+	f := meta.FS{}
+	if err := f.ReadVolume(); err != nil {
+		return err
 	}
-	ids, name := []uint32{cfg.Show}, ""
+	g, err := placed(cfg, &m, &f.Txn, end)
+	if err != nil {
+		return err
+	}
+	r, err := sendTxn(cfg.Peers, &m, g, &f.Txn, end)
+	if err != nil {
+		return err
+	}
+	names, err := scanVolumes(cfg.Peers, &m, meta.VolumeName, end)
+	if err != nil {
+		return err
+	}
+	claims, err := scanVolumes(cfg.Peers, &m, meta.VolumeClient, end)
+	if err != nil {
+		return err
+	}
+	named := map[uint32]string{}
+	for _, kv := range names {
+		var k meta.Key
+		if meta.DecodeKey(kv.Key, &k) == nil && len(kv.Value) == 8 {
+			named[uint32(binary.BigEndian.Uint64(kv.Value))] = string(k.Name)
+		}
+	}
+	first, last := cfg.Show, cfg.Show
 	switch {
 	case cfg.ShowName != "":
-		f := meta.FS{}
-		if err := f.ReadVolumeName([]byte(cfg.ShowName)); err != nil {
-			return err
-		}
-		b, err := read(&f.Txn)
-		if err != nil {
-			return err
-		}
-		if len(b) != 8 {
+		i := slices.IndexFunc(names, func(kv meta.KV) bool {
+			var k meta.Key
+			return meta.DecodeKey(kv.Key, &k) == nil && string(k.Name) == cfg.ShowName
+		})
+		if i < 0 || len(names[i].Value) != 8 {
 			return fmt.Errorf("no volume is named %s", cfg.ShowName)
 		}
-		ids, name = []uint32{uint32(binary.BigEndian.Uint64(b))}, " ("+cfg.ShowName+")"
+		first = uint32(binary.BigEndian.Uint64(names[i].Value))
+		last = first
 	case cfg.List:
-		f := meta.FS{}
-		if err := f.ReadVolume(); err != nil {
-			return err
-		}
-		b, err := read(&f.Txn)
-		if err != nil {
-			return err
-		}
-		ids = nil
-		// ponytail: one Txn per ID ever handed out; a scan of volume/ once the Txn has one.
-		for id := uint64(1); len(b) == 8 && id < binary.BigEndian.Uint64(b) && id <= math.MaxUint32; id++ {
-			ids = append(ids, uint32(id))
+		first, last = 1, 0
+		if len(r.Actual) == 8 {
+			last = uint32(min(binary.BigEndian.Uint64(r.Actual)-1, math.MaxUint32))
 		}
 	}
-	for _, id := range ids {
-		f := meta.FS{Volume: id}
-		if err := f.ReadVolume(); err != nil {
-			return err
-		}
-		b, err := read(&f.Txn)
+	var failed []string
+	var lastErr error
+	// ponytail: one Txn per ID ever handed out; a scan of volume/ once there are thousands.
+	for id := uint64(first); id <= uint64(last); id++ {
+		b, err := readVolume(cfg, &m, uint32(id))
 		switch {
+		case err != nil && cfg.List:
+			failed, lastErr = append(failed, strconv.FormatUint(id, 10)), err
+			continue
 		case err != nil:
 			return err
 		case b == nil && cfg.List:
@@ -214,13 +223,77 @@ func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("volume %d: %w", id, err)
 		}
-		deleting := ""
+		name, deleting := "", ""
+		if n, ok := named[uint32(id)]; ok {
+			name = " (" + n + ")"
+		}
 		if v.Deleting {
 			deleting = ", deleting"
 		}
 		_, _ = fmt.Fprintf(stdout, "volume %d%s: pool %d, size %d bytes, case_index %t%s\n", id, name, v.Pool, v.Size, v.CaseIndex, deleting)
+		suffix := "/" + strconv.FormatUint(id, 10)
+		for _, kv := range claims {
+			var k meta.Key
+			if meta.DecodeKey(kv.Key, &k) == nil && strings.HasSuffix(string(kv.Value), suffix) {
+				_, _ = fmt.Fprintf(stdout, "  client node %d claimed for %s\n", k.ID, kv.Value)
+			}
+		}
+	}
+	if len(failed) > 0 {
+		_, _ = fmt.Fprintf(stdout, "volumes %s not read: %v\n", strings.Join(failed, ", "), lastErr)
 	}
 	return nil
+}
+
+// readVolume reads volume id's record from the group m places it in, nil if it has none.
+func readVolume(cfg volumeConfig, m *meta.Membership, id uint32) ([]byte, error) {
+	f := meta.FS{Volume: id}
+	if err := f.ReadVolume(); err != nil {
+		return nil, err
+	}
+	g, err := target(m, 0, &f.Txn)
+	if err != nil {
+		return nil, err
+	}
+	r, err := sendTxn(cfg.Peers, m, g, &f.Txn, time.Now().Add(cfg.Timeout))
+	if err != nil || r.FailedCheck == -1 {
+		return nil, err
+	}
+	return r.Actual, nil
+}
+
+// scanVolumes reads every key under volume/{0}/ with tag.
+func scanVolumes(peers []voter, m *meta.Membership, tag byte, end time.Time) ([]meta.KV, error) {
+	k, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Tag: tag, Name: []byte{0}, ID: 1})
+	if err != nil {
+		return nil, err
+	}
+	prefix := k[:6]
+	smap := meta.ShardMap{Groups: m.Plans}
+	id, err := smap.RouteScan(prefix, meta.PrefixEnd(prefix))
+	if err != nil {
+		return nil, err
+	}
+	g := &m.Plans[slices.IndexFunc(m.Plans, func(g meta.Group) bool { return g.ID == id })]
+	var kvs []meta.KV
+	rd := meta.Read{Start: prefix, End: meta.PrefixEnd(prefix), Limit: meta.MaxScanBytes}
+	for {
+		var a meta.ReadAnswer
+		err := toLeader(peers, m, g, end, func(pool core.BufPool, addr netip.AddrPort, self core.NodeID, token uint64, deadline time.Time) (bool, error, error) {
+			var err error
+			var sent bool
+			a, sent, err = tryRead(pool, addr, self, g.ID, token, &rd, deadline)
+			return sent, a.Err, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		kvs = append(kvs, a.KVs...)
+		if !a.More || len(a.KVs) == 0 {
+			return kvs, nil
+		}
+		rd.Start = append(slices.Clone(a.KVs[len(a.KVs)-1].Key), 0)
+	}
 }
 
 // errNotYet is a membership that does not yet say where a create goes.
@@ -272,11 +345,23 @@ func target(m *meta.Membership, pool core.PoolID, t *meta.Txn) (*meta.Group, err
 // errUnanswered is a Txn sent and never answered, which may have committed.
 var errUnanswered = errors.New("sent and not answered")
 
-// sendTxn sends t to group g's leader and returns its result. It tries g's voters in turn at the
-// loops m names for their disks, each at its node's first-loop address in peers plus the loop,
-// goes to the leader a NotLeader names, and sends t again, unchanged, after a dropped answer, a
-// lost connection or attemptWait of silence, until end; any other error is the Txn's.
+// sendTxn sends t to group g's leader and returns its result, as toLeader sends.
 func sendTxn(peers []voter, m *meta.Membership, g *meta.Group, t *meta.Txn, end time.Time) (meta.Result, error) {
+	var r meta.Result
+	err := toLeader(peers, m, g, end, func(pool core.BufPool, addr netip.AddrPort, self core.NodeID, token uint64, deadline time.Time) (bool, error, error) {
+		a, sent, err := tryTxn(pool, addr, self, g.ID, token, t, deadline)
+		r = a.Result
+		return sent, a.Err, err
+	})
+	return r, err
+}
+
+// toLeader has try send a request to group g's leader. It tries g's voters in turn at the loops m
+// names for their disks, each at its node's first-loop address in peers plus the loop, goes to the
+// leader a NotLeader names, and has try send the same request again, under the same token, after
+// a dropped answer, a lost connection or attemptWait of silence, until end; any other error the
+// answer carries is returned. try returns whether it sent, the answer's error and its own.
+func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, try func(pool core.BufPool, addr netip.AddrPort, self core.NodeID, token uint64, deadline time.Time) (bool, error, error)) error {
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
 	self := core.NodeID{Node: 1<<31 | rand.Uint32()>>1}
 	token := rand.Uint64() >> 1
@@ -293,34 +378,32 @@ func sendTxn(peers []voter, m *meta.Membership, g *meta.Group, t *meta.Txn, end 
 		if deadline.After(end) {
 			deadline = end
 		}
-		a, out, err := tryTxn(pool, addr, self, g.ID, token, t, deadline)
+		out, aErr, err := try(pool, addr, self, token, deadline)
 		sent = sent || out
 		var nl meta.NotLeader
 		switch {
 		case err != nil:
 			last = fmt.Errorf("replica %d of group %d at %v: %w", v.ID, g.ID, addr, err)
-		case errors.As(a.Err, &nl):
-			last = a.Err
+		case errors.As(aErr, &nl):
+			last = aErr
 			if i := slices.IndexFunc(g.Voters, func(r meta.Replica) bool { return r.ID == nl.Leader }); nl.Leader != 0 && i >= 0 {
 				at = i
 			} else {
 				time.Sleep(time.Second)
 			}
-		case errors.Is(a.Err, raft.ErrProposalDropped) || errors.Is(a.Err, meta.ErrOverloaded):
-			last = a.Err
+		case errors.Is(aErr, raft.ErrProposalDropped) || errors.Is(aErr, meta.ErrOverloaded):
+			last = aErr
 			at--
-		case errors.Is(a.Err, meta.ErrHalted):
-			last = a.Err
-		case a.Err != nil:
-			return meta.Result{}, a.Err
+		case errors.Is(aErr, meta.ErrHalted):
+			last = aErr
 		default:
-			return a.Result, nil
+			return aErr
 		}
 	}
 	if sent {
-		return meta.Result{}, fmt.Errorf("%w by group %d's leader: %w", errUnanswered, g.ID, last)
+		return fmt.Errorf("%w by group %d's leader: %w", errUnanswered, g.ID, last)
 	}
-	return meta.Result{}, fmt.Errorf("no answer from group %d's leader: %w", g.ID, last)
+	return fmt.Errorf("no answer from group %d's leader: %w", g.ID, last)
 }
 
 // loopAddr is the address of the loop m names for voter v's disk.
@@ -360,6 +443,39 @@ func tryTxn(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, tok
 		if ok && g == group && kind == meta.KindAnswer && tok == token {
 			var a meta.Answer
 			err := meta.DecodeAnswer(pool, &msg, &a)
+			freeMsg(pool, &msg)
+			return a, true, err
+		}
+		freeMsg(pool, &msg)
+	}
+}
+
+// tryRead sends r under token to the loop at addr and waits until deadline for its answer, whose
+// keys and values it copies; it reports whether it sent r.
+func tryRead(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, token uint64, r *meta.Read, deadline time.Time) (meta.ReadAnswer, bool, error) {
+	c, err := tcp.Dial(addr, self, pool, time.Until(deadline))
+	if err != nil {
+		return meta.ReadAnswer{}, false, err
+	}
+	defer func() { _ = c.Close() }()
+	var msg core.Msg
+	if err := meta.EncodeRead(pool, group, token, r, &msg); err != nil {
+		return meta.ReadAnswer{}, false, err
+	}
+	if err := c.Send(&msg); err != nil {
+		return meta.ReadAnswer{}, true, err
+	}
+	for {
+		if err := c.Recv(deadline, &msg); err != nil {
+			return meta.ReadAnswer{}, true, err
+		}
+		g, kind, tok, ok := meta.Peek(&msg)
+		if ok && g == group && kind == meta.KindReadAnswer && tok == token {
+			var a meta.ReadAnswer
+			err := meta.DecodeReadAnswer(pool, &msg, &a)
+			for i := range a.KVs {
+				a.KVs[i] = meta.KV{Key: slices.Clone(a.KVs[i].Key), Value: slices.Clone(a.KVs[i].Value)}
+			}
 			freeMsg(pool, &msg)
 			return a, true, err
 		}

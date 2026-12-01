@@ -340,14 +340,6 @@ func (f *FS) ReadVolume() error {
 	return f.end()
 }
 
-// ReadVolumeName reads the ID of the volume a CSI create named name: a check that the name's key
-// is absent, which fails answering the ID.
-func (f *FS) ReadVolumeName(name []byte) error {
-	f.internal(0)
-	f.op(CheckAbsent(f.appendKey(&Key{Space: SpaceVolume, Tag: VolumeName, Name: name}), false))
-	return f.end()
-}
-
 // DeleteVolume starts deleting volume f.Volume, whose record is r: it sets the record's Deleting
 // and removes the volume's fs/ range, in one Txn checked on r, so the range goes only with a record
 // saying deleting, which keeps the pool for the sweep of its chunks. A failed check, the first op,

@@ -245,8 +245,8 @@ func parseCtl(args []string) (ctlConfig, error) {
 	}
 	cfg.Recorder.place(*node)
 	cfg.Flags = flagsOf(fs)
-	if *node >= clientNodes {
-		return cfg, fmt.Errorf("-node %d is not below %d: a voter's ID is below the client daemons'", *node, clientNodes)
+	if *node >= firstClientNode {
+		return cfg, fmt.Errorf("-node %d is not below %d: a voter's ID is below the client daemons'", *node, firstClientNode)
 	}
 	if cfg.Group == math.MaxUint64 {
 		return cfg, errors.New("-group leaves no ID for the first data group, the next one")
@@ -297,9 +297,9 @@ func replayFits(maxReplayBytes, diskBytes uint64) error {
 // takes a daemon's.
 const daemonNodes = 1 << 31
 
-// clientNodes bounds the node IDs of voters and of storage and meta daemons: CSI draws its client
-// daemons' from [clientNodes, daemonNodes) (csi.ClientNode).
-const clientNodes = 1 << 24
+// firstClientNode bounds the node IDs of voters and of storage and meta daemons: CSI draws its client
+// daemons' from [firstClientNode, daemonNodes) (csi.ClientNode).
+const firstClientNode = 1 << 24
 
 // parseAddrs parses s, node=host:port pairs separated by commas, each node above 0, below
 // daemonNodes and named once.
@@ -366,8 +366,8 @@ func parseNode(args []string) (nodeConfig, error) {
 		return cfg, fmt.Errorf("-role %q is not storage, meta or client", *role)
 	}
 	cfg.MetaOnly, cfg.Client = *role == "meta", *role == "client"
-	if !cfg.Client && *node >= clientNodes {
-		return cfg, fmt.Errorf("-node %d is not below %d: a %s node's ID is below the client daemons'", *node, clientNodes, *role)
+	if !cfg.Client && *node >= firstClientNode {
+		return cfg, fmt.Errorf("-node %d is not below %d: a %s node's ID is below the client daemons'", *node, firstClientNode, *role)
 	}
 	if *node >= daemonNodes || *pool > math.MaxUint32 {
 		return cfg, fmt.Errorf("-node %d is not below %d, where a daemon's node lies, or -pool %d is past 32 bits", *node, daemonNodes, *pool)
