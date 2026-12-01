@@ -106,6 +106,14 @@ spec:
             - {name: socket, mountPath: /csi}
             - {name: kubelet, mountPath: {{ .Values.csi.kubeletDir }}, mountPropagation: Bidirectional}
             - {name: host, mountPath: /var/lib/rock-solid}
+        # Keeps the /dev/fuse descriptor each of the mounter's daemons hands it, so a mount
+        # outlives its daemon and the mounter pod: their successors adopt it.
+        - name: holder
+          image: {{ include "rock-solid.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [holder, -socket=/var/lib/rock-solid/holder.sock]
+          volumeMounts:
+            - {name: host, mountPath: /var/lib/rock-solid}
         - name: registrar
           image: {{ .Values.csi.registrar }}
           args: [--csi-address=/csi/csi.sock, --kubelet-registration-path={{ $sock }}/csi.sock]
@@ -142,6 +150,8 @@ spec:
             - csi
             - mounter
             - -socket=/var/lib/rock-solid/mounter.sock
+            - -holder=/var/lib/rock-solid/holder.sock
+            - -state=/var/lib/rock-solid/mounts.json
             - -node-name=$(NODE_NAME)
             {{- include "rock-solid.cluster" . | nindent 12 }}
           env:

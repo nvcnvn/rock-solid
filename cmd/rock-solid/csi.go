@@ -30,8 +30,11 @@ const csiUsage = `usage:
   rock-solid csi node -endpoint unix:///path -node-id <name> -mounter /path/mounter.sock
       the CSI node service, which asks the mounter for each staged volume
   rock-solid csi mounter -socket /path/mounter.sock -node-name <name> -ctl node=host:port,... -peers node=host:port,...
+          [-holder /path/holder.sock -state /path/mounts.json]
       the node's mounts, each a client-role daemon (rock-solid node -role client) of its own; its
-      -timeout, how long a daemon may take to mount, stays under kubelet's 2m NodeStage timeout`
+      -timeout, how long a daemon may take to mount, stays under kubelet's 2m NodeStage timeout;
+      the daemons hand their descriptors to the holder (rock-solid holder), and -state names the
+      staged volumes, whose daemons a restarted mounter starts again to adopt their mounts`
 
 // csiConfig is a csi command's settings; which apply depends on Mode.
 type csiConfig struct {
@@ -42,6 +45,8 @@ type csiConfig struct {
 	Admins   []string
 	NodeID   string
 	Socket   string
+	Holder   string
+	State    string
 }
 
 func parseCSI(args []string) (csiConfig, error) {
@@ -62,6 +67,8 @@ func parseCSI(args []string) (csiConfig, error) {
 	fs.StringVar(&cfg.NodeID, "node-name", "", "the Kubernetes node's name")
 	fs.StringVar(&cfg.Socket, "mounter", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
 	fs.StringVar(&cfg.Socket, "socket", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
+	fs.StringVar(&cfg.Holder, "holder", "", "the descriptor holder's socket, which each daemon hands its mount to; empty for none")
+	fs.StringVar(&cfg.State, "state", "", "the file that names the staged volumes, so a restarted mounter starts their daemons again; empty for none")
 	if err := fs.Parse(args[1:]); err != nil {
 		return cfg, err
 	}
@@ -140,11 +147,19 @@ func runMounter(cfg csiConfig) error {
 		Wait:     cfg.Timeout,
 		Mounted:  csi.Mounted,
 		Unmount:  csi.Unmount,
+		State:    cfg.State,
+		Again:    time.Second,
 		Command: func(node, volume uint32, path string) *exec.Cmd {
 			cmd := exec.Command(self, mountArgs(cfg, node, volume, path)...)
 			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 			return cmd
 		},
+	}
+	if cfg.Holder != "" {
+		m.Release = csi.HolderRelease(cfg.Holder)
+	}
+	if err := m.Restore(); err != nil {
+		return err
 	}
 	if err := os.Remove(cfg.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -163,9 +178,13 @@ const kubeletStageTimeout = 2 * time.Minute
 // mountArgs is the command line of node's daemon mounting volume at path, on loopback since
 // nothing dials a client.
 func mountArgs(cfg csiConfig, node, volume uint32, path string) []string {
-	return []string{"node", "-role", "client", "-node", strconv.FormatUint(uint64(node), 10),
+	args := []string{"node", "-role", "client", "-node", strconv.FormatUint(uint64(node), 10),
 		"-ctl", joinVoters(cfg.Ctls), "-peers", joinVoters(cfg.Peers), "-group", strconv.FormatUint(cfg.Group, 10),
 		"-listen", "127.0.0.1:0", "-mount", fmt.Sprintf("%d:%s", volume, path)}
+	if cfg.Holder != "" {
+		args = append(args, "-holder", cfg.Holder)
+	}
+	return args
 }
 
 func joinVoters(vs []voter) string {

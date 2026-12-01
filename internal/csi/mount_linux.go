@@ -5,22 +5,43 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nvcnvn/rock-solid/internal/frontend/fuse"
 )
+
+// HolderRelease is a Mounter's Release through the descriptor holder at sock.
+func HolderRelease(sock string) func(path string) error {
+	return func(path string) error { return fuse.Release(sock, path) }
+}
 
 // HostFS is NodeFS on the host's mount table.
 type HostFS struct{}
 
-// Mounted reports whether path is a mount point: its device differs from its parent's, or it is
-// a FUSE mount whose daemon is gone.
+// Mounted reports whether path is a mount point, by the mount table rather than a stat of path:
+// a stat of a FUSE mount whose descriptor the holder keeps waits until a daemon serves it again.
 func Mounted(path string) bool {
-	var st, up unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil {
-		return errors.Is(err, unix.ENOTCONN)
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return false
 	}
-	return unix.Stat(filepath.Dir(path), &up) == nil && st.Dev != up.Dev
+	path = filepath.Join(dir, filepath.Base(path))
+	b, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(b)) {
+		if f := strings.Fields(line); len(f) > 4 && mountinfoEscapes.Replace(f[4]) == path {
+			return true
+		}
+	}
+	return false
 }
+
+// mountinfoEscapes undoes the octal escapes of /proc/self/mountinfo's mount points.
+var mountinfoEscapes = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 
 // Unmount detaches the mount at path, which a dead daemon's mount needs.
 func Unmount(path string) error {

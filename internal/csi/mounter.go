@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -24,7 +27,10 @@ type MountRequest struct {
 }
 
 // Mounter serves the node's mounts: each volume's mount is a client-role daemon of its own, its
-// child, until a daemon serves several mounts.
+// child, until a daemon serves several mounts. Each daemon hands its /dev/fuse descriptor to the
+// node plugin's descriptor holder, so a mount outlives its daemon and the mounter: a daemon that
+// served and exits is started again, and a restarted mounter starts again the daemons its State
+// names, each adopting its mount from the holder.
 type Mounter struct {
 	// Command is the child that mounts volume at path as node.
 	Command func(node, volume uint32, path string) *exec.Cmd
@@ -36,6 +42,12 @@ type Mounter struct {
 	// Wait is how long a child may take to mount, under kubelet's two-minute NodeStage timeout so
 	// a slow stage is cleaned up here rather than left to a cancelled request.
 	Wait time.Duration
+	// Release has the descriptor holder close what it holds for path; nil for no holder.
+	Release func(path string) error
+	// State is the file that names the staged volumes; "" keeps none.
+	State string
+	// Again is how long after a daemon that served exits its successor starts.
+	Again time.Duration
 
 	mu       sync.Mutex
 	children map[string]*child
@@ -46,7 +58,12 @@ type child struct {
 	cmd    *exec.Cmd
 	done   chan struct{}
 	err    error
+	// served is set once the daemon's mount served, after which its exit starts a successor.
+	served bool
 }
+
+// stopWait is how long an unstage waits for a daemon's exit on SIGTERM before it kills it.
+const stopWait = 10 * time.Second
 
 // The node IDs children draw from: past any storage node's, below the command line's.
 const (
@@ -97,40 +114,112 @@ var (
 	errSlow = errors.New("the daemon did not mount in time")
 )
 
-// mount starts volume's daemon at path unless it runs there, and waits until it serves. A new
-// daemon first clears whatever an earlier one left mounted there, so the wait sees its own mount; a
-// wait that fails stops the daemon and clears the path, since kubelet sends no unstage for a stage
-// that failed.
-func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
+// Restore starts the daemon of every volume State names as staged, without clearing its path: each
+// adopts the mount the holder kept from its predecessor.
+func (m *Mounter) Restore() error {
+	b, err := os.ReadFile(m.State)
+	if m.State == "" || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	staged := map[string]uint32{}
+	if err == nil {
+		err = json.Unmarshal(b, &staged)
+	}
+	if err != nil {
+		return fmt.Errorf("mounter state %s: %w", m.State, err)
+	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	for path, volume := range staged {
+		if _, err := m.start(volume, path, true); err != nil {
+			log.Printf("mounter: volume %d at %s not started again: %v", volume, path, err)
+		}
+	}
+	return nil
+}
+
+// start starts volume's daemon at path, in m.mu, and names it in State.
+func (m *Mounter) start(volume uint32, path string, served bool) (*child, error) {
 	if m.children == nil {
 		m.children = map[string]*child{}
 	}
+	c := &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served}
+	if err := c.cmd.Start(); err != nil {
+		return nil, err
+	}
+	m.children[path] = c
+	m.save()
+	go func() {
+		c.err = c.cmd.Wait()
+		close(c.done)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		switch {
+		case m.children[path] != c:
+		case !c.served:
+			delete(m.children, path)
+			m.save()
+		default:
+			log.Printf("mounter: volume %d's daemon at %s exited (%v), so a successor adopts its mount", volume, path, c.err)
+			time.AfterFunc(m.Again, func() { m.again(c, path) })
+		}
+	}()
+	return c, nil
+}
+
+// again starts the successor of c, the daemon at path that exited, unless an unstage ended it.
+func (m *Mounter) again(c *child, path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.children[path] != c {
+		return
+	}
+	if _, err := m.start(c.volume, path, true); err != nil {
+		log.Printf("mounter: volume %d at %s: %v", c.volume, path, err)
+		time.AfterFunc(m.Again, func() { m.again(c, path) })
+	}
+}
+
+// save writes the staged volumes to State, in m.mu.
+func (m *Mounter) save() {
+	if m.State == "" {
+		return
+	}
+	staged := make(map[string]uint32, len(m.children))
+	for path, c := range m.children {
+		staged[path] = c.volume
+	}
+	b, _ := json.Marshal(staged)
+	tmp := m.State + ".tmp"
+	err := os.WriteFile(tmp, b, 0o600)
+	if err == nil {
+		err = os.Rename(tmp, m.State)
+	}
+	if err != nil {
+		log.Printf("mounter: a restart will not know what is staged: %v", err)
+	}
+}
+
+// mount starts volume's daemon at path unless it runs there, and waits until it serves. A new
+// daemon first clears whatever an earlier one left mounted or held there, so the wait sees its own
+// mount; a wait that fails stops the daemon and clears the path, since kubelet sends no unstage
+// for a stage that failed.
+func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
+	m.mu.Lock()
 	c := m.children[path]
 	switch {
 	case c != nil && c.volume != volume:
 		m.mu.Unlock()
 		return fmt.Errorf("%w: volume %d at %s", errBusy, c.volume, path)
 	case c == nil:
-		if err := m.clear(path); err != nil {
+		err := m.clear(path)
+		if err == nil {
+			c, err = m.start(volume, path, false)
+		}
+		if err != nil {
 			m.mu.Unlock()
 			return err
 		}
-		c = &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{})}
-		if err := c.cmd.Start(); err != nil {
-			m.mu.Unlock()
-			return err
-		}
-		m.children[path] = c
-		go func() {
-			c.err = c.cmd.Wait()
-			close(c.done)
-			m.mu.Lock()
-			if m.children[path] == c {
-				delete(m.children, path)
-			}
-			m.mu.Unlock()
-		}()
 	}
 	m.mu.Unlock()
 	deadline := time.NewTimer(m.Wait)
@@ -148,33 +237,51 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 		case <-tick.C:
 		}
 	}
+	m.mu.Lock()
+	c.served = true
+	m.mu.Unlock()
 	return nil
 }
 
-// unmount stops path's daemon and clears the path, which the daemon never does itself.
+// unmount clears the path, which the daemon never does itself, then stops path's daemon: SIGTERM,
+// and SIGKILL if it has not exited in stopWait.
 func (m *Mounter) unmount(path string) error {
 	m.mu.Lock()
 	c := m.children[path]
 	delete(m.children, path)
+	m.save()
 	m.mu.Unlock()
+	err := m.clear(path)
 	if c != nil {
-		_ = c.cmd.Process.Kill()
-		<-c.done
+		_ = c.cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-c.done:
+		case <-time.After(stopWait):
+			_ = c.cmd.Process.Kill()
+			<-c.done
+		}
 	}
-	return m.clear(path)
+	return errors.Join(err, m.release(path))
 }
 
-// clear detaches every mount stacked at path.
+// clear detaches every mount stacked at path and has the holder close what it kept of them.
 func (m *Mounter) clear(path string) error {
 	for range 64 {
 		if !m.Mounted(path) {
-			return nil
+			return m.release(path)
 		}
 		if err := m.Unmount(path); err != nil {
 			return err
 		}
 	}
 	return fmt.Errorf("%s is still mounted after 64 unmounts", path)
+}
+
+func (m *Mounter) release(path string) error {
+	if m.Release == nil {
+		return nil
+	}
+	return m.Release(path)
 }
 
 // MountClient asks a Mounter over its Unix socket.

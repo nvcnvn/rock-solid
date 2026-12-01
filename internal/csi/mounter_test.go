@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +26,9 @@ type fakeMounts struct {
 	mounted map[string]int
 	starts  int
 	nodes   []uint32
+	// unmounts counts Unmount calls, and released names each path the holder was asked to release.
+	unmounts int
+	released []string
 }
 
 func (f *fakeMounts) mounter(cmd string) *Mounter {
@@ -41,8 +46,28 @@ func (f *fakeMounts) mounter(cmd string) *Mounter {
 			return exec.Command(cmd, "60")
 		},
 		Mounted: func(path string) bool { return f.at(path) > 0 },
-		Unmount: func(path string) error { f.mu.Lock(); defer f.mu.Unlock(); f.mounted[path]--; return nil },
+		Unmount: func(path string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.mounted[path]--
+			f.unmounts++
+			return nil
+		},
+		Release: func(path string) error { f.mu.Lock(); defer f.mu.Unlock(); f.released = append(f.released, path); return nil },
+		Again:   10 * time.Millisecond,
 	}
+}
+
+func (f *fakeMounts) count() (starts, unmounts int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts, f.unmounts
+}
+
+func (m *Mounter) child(path string) *child {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.children[path]
 }
 
 func (f *fakeMounts) at(path string) int {
@@ -168,5 +193,81 @@ func TestMounterClearsStackedMounts(t *testing.T) {
 	}
 	if n := f.at("/stage/a"); n != 0 {
 		t.Fatalf("after the unstage the path holds %d mounts", n)
+	}
+}
+
+// A daemon that served and exits, as in a crash, is started again under the same node ID without
+// its path being cleared, so it adopts the mount the holder kept; an unstage clears the path first,
+// then stops the daemon with SIGTERM, has the holder release the path and starts no successor.
+func TestMounterStartsAgainADaemonThatServedAndExits(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	c := serve(t, m)
+	if err := c.Mount(context.Background(), 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.child("/stage/a").cmd.Process.Kill()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if starts, _ := f.count(); starts == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon that exited was not started again")
+		}
+	}
+	if _, unmounts := f.count(); unmounts != 0 || f.nodes[0] != f.nodes[1] {
+		t.Fatalf("the successor's start unmounted %d times, node IDs %v", unmounts, f.nodes)
+	}
+	ch := m.child("/stage/a")
+	if err := c.Mount(context.Background(), 0, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	if ws, ok := ch.cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signal() != syscall.SIGTERM {
+		t.Fatalf("the unstage ended the daemon with %v, want SIGTERM", ch.cmd.ProcessState)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if starts, _ := f.count(); starts != 2 || f.at("/stage/a") != 0 || !slices.Contains(f.released, "/stage/a") {
+		t.Fatalf("after the unstage: %d starts, %d mounts, released %v", starts, f.at("/stage/a"), f.released)
+	}
+}
+
+// A restarted mounter starts the daemon of each volume its predecessor staged, without clearing
+// the path, and a stage sent again finds it running; an unstaged volume is not started again.
+func TestMounterRestoreStartsTheStagedDaemons(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "mounts.json")
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	m.State = state
+	c := serve(t, m)
+	for _, p := range []string{"/stage/a", "/stage/b"} {
+		if err := c.Mount(context.Background(), 7, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Mount(context.Background(), 0, "/stage/b"); err != nil {
+		t.Fatal(err)
+	}
+	old := m.child("/stage/a")
+	m.mu.Lock()
+	m.children = nil
+	m.mu.Unlock()
+	_ = old.cmd.Process.Kill()
+
+	g := &fakeMounts{mounted: map[string]int{}}
+	n := g.mounter("sleep")
+	n.State = state
+	if err := n.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if ch := n.child("/stage/a"); ch != nil {
+			_ = ch.cmd.Process.Kill()
+		}
+	})
+	if err := serve(t, n).Mount(context.Background(), 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	if starts, unmounts := g.count(); starts != 1 || unmounts != 0 || n.child("/stage/b") != nil {
+		t.Fatalf("the restored mounter started %d daemons and unmounted %d times; /stage/b's daemon %v", starts, unmounts, n.child("/stage/b"))
 	}
 }

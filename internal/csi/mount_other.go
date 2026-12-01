@@ -9,6 +9,9 @@ type HostFS struct{}
 
 var errLinux = errors.New("csi: mounts need Linux")
 
+// HolderRelease is a Release that fails off Linux.
+func HolderRelease(string) func(string) error { return func(string) error { return errLinux } }
+
 // Mounted reports false: no mount is served off Linux.
 func Mounted(string) bool { return false }
 
