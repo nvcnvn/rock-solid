@@ -104,9 +104,9 @@ func (n *suiteNet) waitFor(what string, limit time.Duration, done func() bool) t
 	return time.Since(start)
 }
 
-// kernelBusy reports a TCP socket of this namespace with something in flight: a handshake or
-// close not yet acknowledged, sent bytes its peer's socket neither acknowledged nor holds unread,
-// or an established socket whose peer's is gone, as when a reset was lost.
+// kernelBusy reports a TCP socket of this namespace with something in flight: a handshake not yet
+// done, or sent bytes or a close not yet acknowledged while its peer's socket holds nothing unread,
+// or is gone, as when a reset was lost. A sender whose peer holds unread bytes waits on a reader.
 func kernelBusy(t testing.TB) bool {
 	f, err := os.Open("/proc/net/tcp")
 	if err != nil {
@@ -128,12 +128,17 @@ func kernelBusy(t testing.TB) bool {
 	}
 	const established, synSent, synRecv, finWait1, closeWait, lastAck, closing = 1, 2, 3, 4, 8, 9, 11
 	for k, s := range socks {
+		p, ok := socks[[2]string{k[1], k[0]}]
 		switch s.st {
-		case synSent, synRecv, finWait1, lastAck, closing:
+		case synSent, synRecv:
 			return true
-		case established, closeWait:
-			p, ok := socks[[2]string{k[1], k[0]}]
-			if !ok && s.st == established || s.tx > 0 && p.rx == 0 {
+		case established, finWait1, lastAck, closing:
+			if !ok || s.st != established && p.rx == 0 {
+				return true
+			}
+			fallthrough
+		case closeWait:
+			if s.tx > 0 && p.rx == 0 {
 				return true
 			}
 		}
