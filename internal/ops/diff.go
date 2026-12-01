@@ -165,6 +165,7 @@ func (s *Seen) Diff(in *Input, added []Inspect) *Diff {
 	d.openDisks()
 	d.softState()
 	d.halted()
+	d.purgers()
 	d.attached()
 	s.rows = d.now
 	order := map[string]int{Never: 0, Act: 1, Settling: 2}
@@ -539,6 +540,36 @@ func (d *differ) softState() {
 		Text:    fmt.Sprintf("%s holds %s", d.leaderName(), strings.Join(what, " and ")),
 		Meaning: "a leader learns sizes, fills and failed devices from each node's reports after a failover; until then such a disk takes no new PG and no part in its pools' figures, grants or capacity conditions, no balancing move happens anywhere in its pools (drains go on), and `rock-solid disk failed` answers short",
 		Action:  "check that those disks' nodes reach the leader: rock-solid status"}, age: -1, settle: 2 * heartbeat})
+}
+
+// purgers raises a row for each led group whose purger is missing, or holds entries it has not finished for a second;
+// past purgeStallAfter the second turns to Act.
+func (d *differ) purgers() {
+	for _, f := range d.v.read {
+		for _, r := range f.Replicas {
+			p := r.Purge
+			if p == nil || r.Leader != r.ID || !p.HasTable {
+				continue
+			}
+			group, n := d.groupName(r.Group), NodeName(f.Node.ID)
+			subject := fmt.Sprintf("the purger of %s", group)
+			action := "rock-solid explain group " + d.groupArg(r.Group)
+			stalled := time.Duration(p.StalledUs) * time.Microsecond
+			switch {
+			case !p.Running:
+				d.add(row{Row: Row{Kind: "purger-missing", Class: Act, Node: f.Node.ID, Subject: subject,
+					Text:    fmt.Sprintf("%s leads %s and holds a placement table, but runs no purger for it", n, group),
+					Meaning: "no purge entry of the group is run: the chunks of files unlinked or truncated stay, and a write that waits on a truncate's purge waits for ever",
+					Action:  action}, age: -1})
+			case p.Pending > 0 && stalled >= purgeSeen:
+				d.add(row{Row: Row{Kind: "purge-pending", Class: Settling, Node: f.Node.ID, Subject: subject,
+					Text:      fmt.Sprintf("%s's purger of %s holds %s, none finished for %s", n, group, purgeEntries(p.Pending), stalled.Round(time.Second)),
+					Meaning:   "a truncate's entry waits for every mount that had the file open to answer its drain or be fenced, up to recall_timeout plus session_lease; a write extending the file waits for the entry",
+					Action:    action + ": a drain waits on a mount, or a punch is refused",
+					Meanwhile: "none: the purger runs the entry once its drain ends"}, age: stalled, settle: purgeStallAfter})
+			}
+		}
+	}
 }
 
 func (d *differ) halted() {

@@ -75,6 +75,11 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	for i := range d.metas {
 		if sh := d.running(i); sh != nil {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
+			if r := &f.Replicas[len(f.Replicas)-1]; r.Leader == r.ID {
+				p := ops.PurgeFacts{HasTable: d.rep != nil && d.rep.Table().Epoch != 0}
+				p.Running, p.Pending, p.StalledUs = d.sv.PurgerState(ctx, r.Group)
+				r.Purge = &p
+			}
 		}
 	}
 	f.Pairs = ops.AppendPairs(f.Pairs, d.cfg.Loop, d.cfg.Meta.Shard.Raft.Holder, d.cfg.Meta.Shard.Raft.Grantor, lease.Now(ctx))

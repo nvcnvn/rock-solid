@@ -418,6 +418,18 @@ type Replica struct {
 	Followers []Follower `json:"followers,omitempty"`
 	Incoming  []uint64   `json:"joint_incoming,omitempty"`
 	Outgoing  []uint64   `json:"joint_outgoing,omitempty"`
+	// Purge is the state of the purger of a metadata group this replica leads on a storage node, nil for any other replica.
+	Purge *PurgeFacts `json:"purge,omitempty"`
+}
+
+// PurgeFacts is a led group's purger: whether one runs, whether its node holds the placement table it waits for
+// before it starts, the purge entries of the slot it last read that are pending, and how long it has gone
+// without finding none, recording progress or removing a run while some are.
+type PurgeFacts struct {
+	Running   bool      `json:"running"`
+	HasTable  bool      `json:"has_table"`
+	Pending   uint32    `json:"pending"`
+	StalledUs core.Tick `json:"stalled_us"`
 }
 
 // Follower is a follower's match index, as its leader tracks it, whether its fortification of

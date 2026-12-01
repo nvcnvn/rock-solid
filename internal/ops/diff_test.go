@@ -62,6 +62,10 @@ var disagreements = []disagreement{
 	}},
 	{"halted", Act, func(c *cluster) { c.halt(2, "decode") }},
 	{"halted-by-comparison", Act, func(c *cluster) { c.halt(2, "comparison") }},
+	{"purger-missing", Act, func(c *cluster) { c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true} }},
+	{"purge-pending", Settling, func(c *cluster) {
+		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 2, StalledUs: 5_000_000}
+	}},
 	{"no-leader", Settling, func(c *cluster) { c.unread = append(c.unread, 10) }},
 	{"attached-to-fenced", Settling, func(c *cluster) {
 		c.fence(0)
@@ -154,6 +158,7 @@ func TestSettlingDeadlines(t *testing.T) {
 		{"leader-soft-state", stamp(2*time.Second + AnswerAge), nil},
 		{"halted", stamp(-30*time.Second + 10*time.Minute), nil},
 		{"halted-by-comparison", stamp(-30*time.Second + 10*time.Minute), nil},
+		{"purge-pending", stamp(-5*time.Second + time.Minute), nil},
 	} {
 		c := newCluster(3)
 		if x.make != nil {
@@ -334,7 +339,7 @@ func TestDiffSchemaGolden(t *testing.T) {
 	}
 	kinds := []string{"old-table", "old-session-table", "fenced-session", "fenced-session-lease-running", "member-down", "recovering",
 		"stuck", "catching-up", "down-disk-open", "leader-soft-state", "halted", "attached-to-fenced", "no-leader",
-		"halted-by-comparison"}
+		"halted-by-comparison", "purger-missing", "purge-pending"}
 	for _, k := range kinds {
 		if !slices.ContainsFunc(disagreements, func(x disagreement) bool { return x.kind == k }) {
 			t.Errorf("no scenario raises kind %q, which only a v2 may rename or drop", k)
@@ -563,5 +568,27 @@ func TestKubernetesUnknown(t *testing.T) {
 	df = (&Seen{}).Diff(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), KubeErr: "no Kubernetes read (kubectl: exec: not found)"}, nil)
 	if len(df.Unknown) != 0 || df.Kubernetes != "no Kubernetes read (kubectl: exec: not found)" || !strings.Contains(df.Text(), "\nno Kubernetes read (kubectl: exec: not found)\n") {
 		t.Fatalf("no Kubernetes read: %q %q\n%s", df.Unknown, df.Kubernetes, df.Text())
+	}
+}
+
+func TestAPurgeThatWaitsPastItsDeadlineIsActAndAYoungOneIsNotShown(t *testing.T) {
+	for _, c := range []struct {
+		stalled time.Duration
+		class   string
+	}{{500 * time.Millisecond, ""}, {5 * time.Second, Settling}, {purgeStallAfter - time.Second, Settling}, {purgeStallAfter, Act}, {10 * time.Minute, Act}} {
+		cl := newCluster(3)
+		cl.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 2, StalledUs: core.Tick(c.stalled.Microseconds())}
+		r := rowOf(cl.diff(&Seen{}, at), "purge-pending")
+		switch {
+		case c.class == "" && r != nil:
+			t.Errorf("a purge held %v shows a row: %+v", c.stalled, *r)
+		case c.class != "" && (r == nil || r.Class != c.class):
+			t.Errorf("a purge held %v is %+v, want class %s", c.stalled, r, c.class)
+		}
+	}
+	cl := newCluster(3)
+	cl.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: false}
+	if r := rowOf(cl.diff(&Seen{}, at), "purger-missing"); r != nil {
+		t.Errorf("a leader that holds no placement table yet is missing its purger: %+v", *r)
 	}
 }

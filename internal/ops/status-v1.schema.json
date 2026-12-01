@@ -242,6 +242,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "purge": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "text": {
             "type": "string",
             "x-rock-solid-name": true

@@ -11,6 +11,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -540,4 +541,48 @@ func lapseRun(t *testing.T, seed uint64, p purgePlants) error {
 		return errors.New("the cut leader sent no punch of its term")
 	}
 	return r.finish(1)
+}
+
+// A storage node's facts say, for the filesystem group it leads, that its purger runs and holds nothing
+// once the entries are purged; a replica that does not lead reports none.
+func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
+	r := newPurgeRun(t, 0, purgePlants{})
+	if err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.change(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.finish(1); err != nil {
+		t.Fatal(err)
+	}
+	lead, _ := r.leader()
+	var leaders, others int
+	for _, sr := range r.ns {
+		ctx := r.s.Node(sr.id).Context()
+		for _, dm := range sr.dms {
+			if dm.dl.D == nil {
+				continue
+			}
+			var f ops.Facts
+			dm.dl.D.Facts(&ctx, &f)
+			for _, rep := range f.Replicas {
+				switch {
+				case rep.Group != fsGroup:
+				case rep.Leader == rep.ID && dm == lead:
+					leaders++
+					if p := rep.Purge; p == nil || !p.Running || !p.HasTable || p.Pending != 0 {
+						t.Errorf("the leader of group %d reports its purger as %+v", rep.Group, p)
+					}
+				case rep.Purge != nil:
+					t.Errorf("replica %d of group %d, which does not lead, reports a purger: %+v", rep.ID, rep.Group, *rep.Purge)
+				default:
+					others++
+				}
+			}
+		}
+	}
+	if leaders != 1 || others == 0 {
+		t.Fatalf("%d leaders and %d other replicas of group %d reported", leaders, others, fsGroup)
+	}
 }

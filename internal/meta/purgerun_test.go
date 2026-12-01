@@ -792,3 +792,56 @@ func TestAPurgerPassesOverAnEntryThatDoesNotDecode(t *testing.T) {
 		t.Fatalf("the purge list holds %+v, %v", sc.KVs, err)
 	}
 }
+
+// PurgerState says whether a group's purger runs, how many entries it last read are pending, and how
+// long it has gone without finishing or recording one while some are: a file's entry whose drain
+// no mount answers stays pending and its stall grows, and removing it ends both.
+func TestAPurgersStateCountsPendingEntriesAndTheTimeSinceItMoved(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	state := func() (running bool, pending uint32, stalled core.Tick) {
+		o.step(func(ctx *core.Context, out *Output) {
+			running, pending, stalled = o.sv.PurgerState(ctx, o.c.n[o.l].s.group)
+		})
+		return
+	}
+	if running, _, _ := state(); running {
+		t.Fatal("a purger runs before the leader's first Purge call")
+	}
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	o.reg(RegOpen, 1)
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("the purger sent %v with no entry", ps)
+	}
+	if running, pending, stalled := state(); !running || pending != 0 || stalled != 0 {
+		t.Fatalf("an idle purger is running %v with %d pending, stalled %d", running, pending, stalled)
+	}
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("the purger sent %v before the drain", ps)
+	}
+	o.later(PurgeIdle)
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("the purger sent %v before the drain", ps)
+	}
+	o.later(RecallTimeout / 2)
+	o.purge()
+	running, pending, stalled := state()
+	if !running || pending != 1 || stalled < RecallTimeout/2 {
+		t.Fatalf("with its entry undrained for %d, the purger is running %v with %d pending, stalled %d", RecallTimeout/2, running, pending, stalled)
+	}
+	o.reg(RegDrained, 1)
+	ps := o.purge()
+	if len(ps) != 1 {
+		t.Fatalf("the purger sent %+v once drained", ps)
+	}
+	o.sv.Punched(ps[0].Token, true)
+	o.step(func(ctx *core.Context, out *Output) { o.sv.Purge(ctx, o.c.n[o.l].s, out, nil) })
+	if running, pending, stalled := state(); !running || pending != 0 || stalled != 0 {
+		t.Fatalf("after its entry was removed, the purger is running %v with %d pending, stalled %d", running, pending, stalled)
+	}
+}

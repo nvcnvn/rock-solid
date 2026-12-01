@@ -90,6 +90,7 @@ func (v *view) groups() []GroupStatus {
 			}
 		}
 		s.rate(uint32(len(g.Voters)), live, causes)
+		s.Purge, s.purgeBad = v.purger(g.Group)
 		if n := len(g.Voters); s.Health == Healthy && n < groupVoters {
 			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata", n, groupVoters)
 		}
@@ -193,4 +194,50 @@ func (v *view) controlGroup() GroupStatus {
 		s.Health, s.Text = Degraded, "electing a leader"
 	}
 	return s
+}
+
+// purgeStallAfter is how long a purger may hold entries without finishing one before `status` says so: past
+// recall_timeout plus session_lease (40 s), the longest a file's drain waits on a silent mount.
+const purgeStallAfter = time.Minute
+
+// purgeSeen is how long a purger holds entries unfinished before `facts --diff` shows a row: a purge normally
+// ends within 100 ms of its last change.
+const purgeSeen = time.Second
+
+// leaderPurger is the purger facts of the replica that leads group, with its node, nil when no node read leads it
+// on a storage node.
+func (v *view) leaderPurger(group uint64) (node uint32, p *PurgeFacts) {
+	for _, f := range v.read {
+		for i := range f.Replicas {
+			if r := &f.Replicas[i]; r.Group == group && r.Purge != nil && r.Leader == r.ID {
+				return f.Node.ID, r.Purge
+			}
+		}
+	}
+	return 0, nil
+}
+
+// purger is the state of group's purger as its leader reports it, and whether it is missing or stalled.
+func (v *view) purger(group uint64) (string, bool) {
+	node, p := v.leaderPurger(group)
+	switch {
+	case p == nil:
+		return "", false
+	case !p.HasTable:
+		return "its leader " + NodeName(node) + " holds no placement table yet, which its purger waits for", false
+	case !p.Running:
+		return "no purger runs on its leader " + NodeName(node) + ", so its purge entries are never run", true
+	case p.Pending == 0:
+		return "its purger on " + NodeName(node) + " runs, with no entry pending", false
+	}
+	stalled := time.Duration(p.StalledUs) * time.Microsecond
+	text := fmt.Sprintf("its purger on %s holds %s, none finished for %s", NodeName(node), purgeEntries(p.Pending), stalled.Round(time.Second))
+	return text, stalled >= purgeStallAfter
+}
+
+func purgeEntries(n uint32) string {
+	if n == 1 {
+		return "1 purge entry"
+	}
+	return fmt.Sprintf("%d purge entries", n)
 }

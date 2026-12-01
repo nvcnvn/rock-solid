@@ -188,6 +188,11 @@ type GroupStatus struct {
 	Leader  uint64  `json:"leader"`
 	Health  State   `json:"health"`
 	Text    string  `json:"text" name:"yes"`
+	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
+	// whose leader this collector did not read.
+	Purge string `json:"purge" name:"no"`
+	// purgeBad is whether Purge says the purger is missing or stalled.
+	purgeBad bool
 }
 
 // MountStatus is a mount: its node, volume and the pod from its publish path, its session, and

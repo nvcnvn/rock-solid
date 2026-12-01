@@ -68,6 +68,9 @@ var scenarios = map[string]func(c *cluster){
 	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
 	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
 	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
+	"purge_stalled": func(c *cluster) {
+		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 90_000_000}
+	},
 	"wear": func(c *cluster) {
 		c.node(1).Disks[0].Health = DiskHealth{WearPercent: 50, WrittenBytes: 2 << 40, WrittenDayBytes: 1 << 40}
 	},
@@ -410,6 +413,33 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 		}
 		if want := "cause    " + c.cause + "\nrejoin   " + c.wait + "\n"; !strings.Contains(got, want) {
 			t.Errorf("%s: explain disk 3 says\n%s\nwant it to hold\n%s", c.name, got, want)
+		}
+	}
+}
+
+func TestStatusFlagsAPurgerThatIsMissingOrHoldsEntriesTooLong(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		purge PurgeFacts
+		item  string
+	}{
+		{"missing", PurgeFacts{HasTable: true}, "metadata group 2: no purger runs on its leader node-1, so its purge entries are never run · purge_stalled"},
+		{"stalled", PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 90_000_000}, "metadata group 2: its purger on node-1 holds 3 purge entries, none finished for 1m30s · purge_stalled"},
+		{"waiting for a table", PurgeFacts{}, ""},
+		{"young", PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 59_000_000}, ""},
+		{"idle", PurgeFacts{HasTable: true, Running: true}, ""},
+	} {
+		cl := newCluster(1)
+		cl.node(1).Replicas[0].Purge = &c.purge
+		st := cl.status()
+		if got := strings.Contains(st.Text(), "■ "+c.item); got != (c.item != "") || st.Fires("purge_stalled") != (c.item != "") {
+			t.Errorf("%s: status\n%s\nwant the item %q: %v", c.name, st.Text(), c.item, c.item != "")
+		}
+		if c.name == "stalled" {
+			got, err := st.Explain("group", "2")
+			if want := "purger   its purger on node-1 holds 3 purge entries, none finished for 1m30s\n"; err != nil || !strings.Contains(got, want) {
+				t.Errorf("explain group 2 says %q, %v; want it to hold %q", got, err, want)
+			}
 		}
 	}
 }

@@ -934,6 +934,25 @@
             "minimum": 0,
             "type": "integer"
           },
+          "purge": {
+            "properties": {
+              "has_table": {
+                "type": "boolean"
+              },
+              "pending": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "running": {
+                "type": "boolean"
+              },
+              "stalled_us": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "term": {
             "minimum": 0,
             "type": "integer"

@@ -388,6 +388,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString("\n")
 		}
+		if g.Purge != "" {
+			b.WriteString("purger   " + g.Purge + "\n")
+		}
 	case "mount", "volume":
 		found := false
 		for _, m := range st.Mounts {

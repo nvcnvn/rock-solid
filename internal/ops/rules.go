@@ -57,6 +57,7 @@ var Rules = []Rule{
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
 	{"recorder_not_writing", Healthy, "the flight recorder's last write", "#flight-recorder-and-support-bundle", "free the recorder's directory"},
 	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
+	{"purge_stalled", Degraded, "each led metadata group's purger: whether it runs and how long it has held entries without finishing one", "#freeing-space", "find why the purger's leader finishes none: a mount that does not answer its drain, a PG refusing punches, or no purger"},
 	{"wear", Healthy, "each disk's wear and what was written to it in the last day", "#volume-size-and-capacity", "plan the disk's replacement"},
 }
 
@@ -262,6 +263,11 @@ func (v *view) ruleItems(st *Status) {
 				st.Now = append(st.Now, item("failing_needed", fmt.Sprintf("%s, short of voters, keeps one on failing disk %d", groupName(g), vt.Disk), "rock-solid explain group "+groupArg(g)))
 				break
 			}
+		}
+	}
+	for _, g := range st.Groups {
+		if g.purgeBad {
+			st.Now = append(st.Now, item("purge_stalled", groupName(g)+": "+g.Purge, "rock-solid explain group "+groupArg(g)))
 		}
 	}
 	for _, n := range st.Nodes {

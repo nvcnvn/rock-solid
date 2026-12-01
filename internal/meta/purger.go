@@ -40,7 +40,8 @@ type PurgePunch struct {
 
 // purger is a group's purger in term: the run of entries it read, the entry at it punches, the
 // punches of it sent since the entry's start, the tokens of those in flight, and the Txn it waits
-// on. failed abandons the run once its punches are in; idle is when it may read the lists again,
+// on. pending is the entries of the slot it last read, drained or not, and moved when it last
+// found no entry, recorded progress or removed a run, progressed that one happened since. failed abandons the run once its punches are in; idle is when it may read the lists again,
 // from cursor; woken, that an entry was added or a drain answered since its pass began, which then
 // goes on from the lists' start rather than wait; refused, that a punch of its last run failed, whose
 // wait no wake cuts short.
@@ -51,6 +52,9 @@ type purger struct {
 	step        uint64
 	flight      []uint64
 	txn         uint64
+	pending     uint32
+	moved       core.Tick
+	progressed  bool
 	failed      bool
 	idle        core.Tick
 	woken       bool
@@ -108,11 +112,14 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	if i < 0 {
 		i = len(sv.purgers)
-		sv.purgers = append(sv.purgers, purger{group: s.group, term: s.raft.Term()})
+		sv.purgers = append(sv.purgers, purger{group: s.group, term: s.raft.Term(), moved: ctx.Now})
 	}
 	p := &sv.purgers[i]
 	if t := s.raft.Term(); p.term != t {
-		*p = purger{group: s.group, term: t, run: p.run[:0], flight: p.flight[:0], cursor: p.cursor}
+		*p = purger{group: s.group, term: t, run: p.run[:0], flight: p.flight[:0], cursor: p.cursor, moved: ctx.Now}
+	}
+	if p.progressed {
+		p.moved, p.progressed = ctx.Now, false
 	}
 	if p.txn != 0 {
 		return dst
@@ -264,10 +271,26 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	case t.progress:
 		e := &p.run[p.at]
 		e.read.Start, p.step = (e.read.Start/core.ChunkSize+p.step)*core.ChunkSize, 0
+		p.progressed = true
 	default:
-		p.run = p.run[:0]
+		p.run, p.pending = p.run[:0], 0
+		p.progressed = true
 	}
 	return true
+}
+
+// PurgerState is the state of the purger of group, which a replica that leads it runs: whether
+// one runs, how many entries of the slot it last read are pending, and how long it has gone
+// without finding none, recording progress or removing a run while some are.
+func (sv *Server) PurgerState(ctx *core.Context, group uint64) (running bool, pending uint32, stalled core.Tick) {
+	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == group })
+	if i < 0 {
+		return false, 0, 0
+	}
+	if p := &sv.purgers[i]; p.pending > 0 {
+		return true, p.pending, ctx.Now - min(p.moved, ctx.Now)
+	}
+	return true, 0, 0
 }
 
 // scanPurges reads into p's run the first entries of the next slot of s's group, from p's cursor,
@@ -277,7 +300,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 // ended: it ends the run before it, and a run starts after the ones that begin the list. ponytail: a slot whose first PurgeRun entries all
 // fail to decode is passed over for good; seek past them if such corruption is ever seen.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
-	p.at, p.step, p.refused = 0, 0, false
+	p.at, p.step, p.refused, p.pending = 0, 0, false, 0
 	end := []byte{SpaceFS + 1}
 	for range purgeSeeks {
 		if len(p.cursor) == 0 {
@@ -290,6 +313,9 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 			p.cursor = p.cursor[:0]
 			if !p.woken {
 				p.idle = ctx.Now + PurgeIdle
+				if p.pending == 0 {
+					p.moved = ctx.Now
+				}
 				return false
 			}
 			p.woken = false
@@ -311,6 +337,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 				}
 				continue
 			}
+			p.pending++
 			if at := (inodeAt{s.group, k.volume, binary.BigEndian.Uint64(kv.Key[len(lo):])}); !sv.reg.drained(ctx.Now, s, at, e) && !sv.pplant.noDrain {
 				if len(p.run) > 0 {
 					break
