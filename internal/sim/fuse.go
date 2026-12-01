@@ -1,9 +1,11 @@
 package sim
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -63,6 +65,9 @@ type Mount struct {
 	queue   [][]byte
 	replies map[uint64]func(errno int32, body []byte) error
 	blocked []func()
+	// processing are the requests the daemon read and has not answered, in the order read, which
+	// FUSE_NOTIFY_RESEND requeues.
+	processing []sent
 
 	ready, autoInval, bigWrites, noFlush, noFsync bool
 	maxWrite, maxPages                            int64
@@ -70,6 +75,11 @@ type Mount struct {
 	longest                                       core.Tick
 	dentries                                      map[string]dentry
 	inodes                                        map[uint64]*inode
+}
+
+type sent struct {
+	unique uint64
+	frame  []byte
 }
 
 type dentry struct {
@@ -136,6 +146,9 @@ func (m *Mount) Read() ([]byte, bool) {
 	}
 	f := m.queue[0]
 	m.queue = m.queue[1:]
+	if u := binary.LittleEndian.Uint64(f[8:]); m.replies[u] != nil {
+		m.processing = append(m.processing, sent{u, f})
+	}
 	return f, true
 }
 
@@ -158,6 +171,7 @@ func (m *Mount) Write(frame []byte) error {
 		return errUnique
 	}
 	delete(m.replies, h.Unique)
+	m.processing = slices.DeleteFunc(m.processing, func(r sent) bool { return r.unique == h.Unique })
 	err = then(-h.Error, body)
 	// Only a reply unlocks a page or completes INIT, which the blocked operations wait on.
 	b := m.blocked
@@ -168,9 +182,14 @@ func (m *Mount) Write(frame []byte) error {
 	return err
 }
 
-// notify follows fuse_notify (dev.c) for inval_inode, fuse_reverse_inval_inode (inode.c): the
-// attributes go stale, and the pages from off, all of them for a length of 0 or less, are dropped.
+// notify follows fuse_notify (dev.c) for resend (fuse_resend) and for inval_inode,
+// fuse_reverse_inval_inode (inode.c): the attributes go stale, and the pages from off, all of them
+// for a length of 0 or less, are dropped.
 func (m *Mount) notify(code int32, body []byte) error {
+	if code == fuseproto.NotifyResend {
+		m.resend()
+		return nil
+	}
 	if code != fuseproto.NotifyInvalInode {
 		return errUnhandled
 	}
@@ -194,6 +213,28 @@ func (m *Mount) notify(code int32, body []byte) error {
 	}
 	return nil
 }
+
+// resend follows fuse_resend (dev.c): every request the daemon read and has not answered goes
+// back ahead of those it has not read, its unique marked with UniqueResend, which its reply must
+// carry, in the order of the processing hash's buckets and, within one, the order read.
+func (m *Mount) resend() {
+	slices.SortStableFunc(m.processing, func(a, b sent) int { return cmp.Compare(pqHash(a.unique), pqHash(b.unique)) })
+	q := make([][]byte, 0, len(m.processing)+len(m.queue))
+	for _, r := range m.processing {
+		u := r.unique | fuseproto.UniqueResend
+		f := slices.Clone(r.frame)
+		binary.LittleEndian.PutUint64(f[8:], u)
+		m.replies[u] = m.replies[r.unique]
+		delete(m.replies, r.unique)
+		q = append(q, f)
+	}
+	m.queue = append(q, m.queue...)
+	m.processing = m.processing[:0]
+}
+
+// pqHash is fuse_req_hash (dev.c): hash_long of the unique, its interrupt bit cleared, into
+// FUSE_PQ_HASH_BITS of 8.
+func pqHash(unique uint64) uint64 { return (unique &^ 1) * 0x61C8864680B583EB >> 56 }
 
 func (m *Mount) send(r *fuseproto.Request, then func(errno int32, body []byte) error) {
 	m.unique += 2 // fuse_get_unique_locked (dev.c): FUSE_REQ_ID_STEP

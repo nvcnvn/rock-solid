@@ -892,3 +892,40 @@ func TestPlantedDaemonsBreakCloseToOpen(t *testing.T) {
 		}
 	}
 }
+
+// FUSE_NOTIFY_RESEND requeues each request the daemon read and never answered ahead of those it
+// has not read, its unique marked with UniqueResend, and only a reply carrying that unique ends
+// the call, as a successor adopting the mount answers its predecessor's requests.
+func TestAResendRequeuesTheRequestsADaemonReadAndNeverAnswered(t *testing.T) {
+	c := newMounts(t, 1, 1, tier1)
+	c.file("f", []byte("hello"))
+	d := c.d[0]
+	p, q := c.proc(0), c.proc(0)
+	c.s.Advance(c.s.Time() + 1)
+	p.Open("f", 0)
+	lost, ok := d.m.Read()
+	if !ok {
+		t.Fatal("the open sent nothing")
+	}
+	q.Open("f", 0)
+	if err := d.m.Write(fuseproto.AppendResend(nil)); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := d.m.Read()
+	u := binary.LittleEndian.Uint64(lost[8:])
+	if got := binary.LittleEndian.Uint64(first[8:]); got != u|fuseproto.UniqueResend || !bytes.Equal(first[16:], lost[16:]) {
+		t.Fatalf("first after the resend: unique %x, want %x", got, u|fuseproto.UniqueResend)
+	}
+	var r fuseproto.Request
+	if err := fuseproto.Decode(lost, &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.m.Write(d.reply(&r)); err == nil {
+		t.Fatal("a reply under the unique sent first ended the resent request")
+	}
+	d.serve(first)
+	c.pump()
+	if p.Busy() || p.Errno != 0 || q.Busy() || q.Errno != 0 {
+		t.Fatalf("after the resent request's reply the opens are busy %v %v, errno %d %d", p.Busy(), q.Busy(), p.Errno, q.Errno)
+	}
+}
