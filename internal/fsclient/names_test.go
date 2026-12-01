@@ -90,3 +90,24 @@ func TestMknodMakesFIFOsSocketsDevicesAndFiles(t *testing.T) {
 	h.errno(mknod("fifo", 0o010644, 0), EEXIST)
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("null")}))
 }
+
+func TestASetgidDirectoryGivesItsGroupAndADirectoryItsSetgid(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: d, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode | fuseproto.AttrGID, Mode: 0o2775, GID: 2000}}))
+	in := func(dir uint64, op fuseproto.Opcode, name string, mode uint32) fuseproto.Attr {
+		t.Helper()
+		u := h.send(fuseproto.Request{Opcode: op, NodeID: dir, Name: []byte(name), Mode: mode, UID: 1000, GID: 1000})
+		e, _ := fuseproto.DecodeEntry(h.ok(u)[:128])
+		return e.Attr
+	}
+	if a := in(d, fuseproto.OpCreate, "f", uint32(meta.ModeFile|0o644)); a.GID != 2000 || a.Mode != uint32(meta.ModeFile|0o644) {
+		t.Fatalf("a file made in a setgid directory: %+v", a)
+	}
+	if a := in(d, fuseproto.OpMkdir, "e", 0o755); a.GID != 2000 || a.Mode != uint32(meta.ModeDir|0o2755) {
+		t.Fatalf("a directory made in a setgid directory: %+v", a)
+	}
+	if a := in(meta.RootInode, fuseproto.OpCreate, "g", uint32(meta.ModeFile|0o644)); a.GID != 1000 {
+		t.Fatalf("a file made in a plain directory: %+v", a)
+	}
+}

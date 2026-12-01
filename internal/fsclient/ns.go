@@ -52,6 +52,10 @@ const (
 )
 
 // create serves CREATE, MKDIR, SYMLINK and MKNOD.
+// modeSetgid is S_ISGID: what is made in a directory that has it takes the directory's group,
+// and a directory made there has it too, as on a local filesystem; the kernel leaves both to us.
+const modeSetgid = 0o2000
+
 func (m *Machine) create(o *op, out *Output) {
 	dir, mkdir := o.req.NodeID, o.req.Opcode == fuseproto.OpMkdir
 	switch o.step {
@@ -143,11 +147,15 @@ func (m *Machine) create(o *op, out *Output) {
 			return
 		}
 		o.attr = meta.Attr{Mode: uint64(o.req.Mode), Nlink: 1, UID: uint64(o.req.UID), GID: uint64(o.req.GID), Atime: o.now, Mtime: o.now, Ctime: o.now}
+		var setgid uint64
+		if p := m.node(dir).attr; p.Mode&modeSetgid != 0 {
+			o.attr.GID, setgid = p.GID, modeSetgid
+		}
 		up := m.node(dir).parent
 		var err error
 		switch o.req.Opcode {
 		case fuseproto.OpMkdir:
-			o.attr.Mode, o.attr.Nlink = meta.ModeDir|uint64(o.req.Mode)&^meta.ModeType, 2
+			o.attr.Mode, o.attr.Nlink = meta.ModeDir|uint64(o.req.Mode)&^meta.ModeType|setgid, 2
 			err = o.fs.Mkdir(dir, up, o.req.Name, o.child, &o.attr, o.fresh, o.now)
 		case fuseproto.OpSymlink:
 			o.attr.Mode, o.attr.Size = meta.ModeSymlink|0o777, uint64(len(o.req.NewName))

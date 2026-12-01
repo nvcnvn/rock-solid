@@ -29,12 +29,11 @@ pod b lima-rs-rdma2 1000 2000 'echo b > /data/b; until [ -f /data/a ]; do sleep 
 done_ok a
 done_ok b
 k logs a | tee /tmp/pods-a.log
-# The root has the pod's fsGroup, group rwx and setgid, so uid 1000 wrote in it; the seed's file
-# keeps its group, so nothing below the root changed. (What a pod makes takes its own group until
-# the filesystem client gives a create in a setgid directory the directory's group.)
+# The root has the pod's fsGroup, group rwx and setgid, so uid 1000 wrote in it and what it made
+# takes the root's group; the seed's file keeps its group, so nothing below the root changed.
 grep -Eq '^drwxrwsr-x +[0-9]+ +0 +2000 .* /data$' /tmp/pods-a.log
-grep -Eq ' 1000 +[0-9]+ .* /data/a$' /tmp/pods-a.log
-grep -Eq ' 1000 +[0-9]+ .* /data/b$' /tmp/pods-a.log
+grep -Eq ' 1000 +2000 .* /data/a$' /tmp/pods-a.log
+grep -Eq ' 1000 +2000 .* /data/b$' /tmp/pods-a.log
 grep -Eq ' 0 +0 .* /data/old$' /tmp/pods-a.log
 [ "$(k get volumeattachments -o json | python3 -c 'import json,sys; print(sorted({a["spec"]["nodeName"] for a in json.load(sys.stdin)["items"] if a["spec"]["attacher"] == "csi.rock-solid.io"}))')" = "['lima-rs-rdma1', 'lima-rs-rdma2']" ]
 smb=$(k get pv "$(k get pvc smb -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.csi.volumeHandle}')
