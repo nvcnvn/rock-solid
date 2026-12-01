@@ -2,6 +2,7 @@ package csi
 
 import (
 	"context"
+	"errors"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
@@ -59,7 +60,11 @@ func (n *Node) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequ
 		return nil, err
 	}
 	if err := n.Mounter.Mount(ctx, id, req.GetStagingTargetPath()); err != nil {
-		return nil, status.Errorf(codes.Internal, "mount volume %d at %s: %v", id, req.GetStagingTargetPath(), err)
+		code := codes.Internal
+		if errors.Is(err, errSlow) {
+			code = codes.Unavailable
+		}
+		return nil, status.Errorf(code, "mount volume %d at %s: %v", id, req.GetStagingTargetPath(), err)
 	}
 	return &csi.NodeStageVolumeResponse{}, nil
 }

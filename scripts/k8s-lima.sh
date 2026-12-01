@@ -71,12 +71,12 @@ sanity)
 	on rs-rdma1 "
 		command -v csi-sanity >/dev/null || {
 			command -v go >/dev/null || { curl -fsSL https://go.dev/dl/go1.27.4.linux-arm64.tar.gz | tar -C /usr/local -xz; ln -sf /usr/local/go/bin/go /usr/local/bin/go; }
-			GOBIN=/usr/local/bin GOTOOLCHAIN=local go install github.com/kubernetes-csi/csi-test/v5/cmd/csi-sanity@${RS_CSI_TEST:-latest}
+			GOBIN=/usr/local/bin GOTOOLCHAIN=local go install github.com/kubernetes-csi/csi-test/v5/cmd/csi-sanity@${RS_CSI_TEST:-v5.6.0}
 		}
 		cd /root/csi; mkdir -p s
 		$stop controller csinode mounter
 		nohup ./rock-solid csi controller -endpoint unix:///root/csi/s/c.sock -ctl $ctl -peers $peers -admin $admin > controller.log 2>&1 & echo \$! > controller.pid
-		nohup ./rock-solid csi mounter -socket /root/csi/s/m.sock -node-name rs-rdma1 -ip ${ip1} -ctl $ctl -peers $peers > mounter.log 2>&1 & echo \$! > mounter.pid
+		nohup ./rock-solid csi mounter -socket /root/csi/s/m.sock -node-name rs-rdma1 -ctl $ctl -peers $peers > mounter.log 2>&1 & echo \$! > mounter.pid
 		nohup ./rock-solid csi node -endpoint unix:///root/csi/s/n.sock -node-id rs-rdma1 -mounter /root/csi/s/m.sock > csinode.log 2>&1 & echo \$! > csinode.pid
 		sleep 2
 		printf 'pool: \"1\"\n' > params.yaml

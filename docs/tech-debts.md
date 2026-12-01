@@ -195,6 +195,11 @@
 - **Why:** a daemon mounts one volume, given at its start, and a session ends its re-registration once, which is right for one mount ([key layout](design/metastore-keys.md#metastore-keys-and-transactions)). So the node's mounter runs `rock-solid node -role client -mount` per staged volume, each a session with a node ID drawn from the node's name and the volume, which two mounts of a cluster share with odds of about n² ÷ 2³² for n mounts.
 - **Remove when:** a daemon serves several mounts on one session. The mounter's socket call stays; its children go.
 
+## Workaround: a CSI mounter restart ends its node's mounts
+- **Where:** `internal/csi/mounter.go`; the mounter DaemonSet in `charts/rock-solid/templates/csi.yaml`
+- **Why:** each volume's daemon is a process in the mounter's container and the only holder of its mount's `/dev/fuse` descriptor, so when a node's mounter pod restarts (its `OnDelete` roll, an OOM kill, a crash) every mount on that node answers `ENOTCONN` until its pods go and kubelet unstages it.
+- **Remove when:** **Daemon restart by descriptor handoff** lands and the node plugin holds each daemon's descriptors ([Daemon restart and upgrade](design/file-frontend-ops.md#daemon-restart-and-upgrade)).
+
 ## Workaround: CSI DeleteVolume deletes the record alone
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`; `FS.DeleteVolume` in `internal/meta/fsops.go`
 - **Why:** nothing removes a volume's `fs/{volume}/` range or its chunks yet, so a deleted volume's files keep their space.

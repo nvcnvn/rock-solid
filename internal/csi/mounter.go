@@ -33,7 +33,8 @@ type Mounter struct {
 	Unmount func(path string) error
 	// NodeName names this Kubernetes node, which each child's node ID is drawn from.
 	NodeName string
-	// Wait is how long a child may take to mount.
+	// Wait is how long a child may take to mount, under kubelet's two-minute NodeStage timeout so
+	// a slow stage is cleaned up here rather than left to a cancelled request.
 	Wait time.Duration
 
 	mu       sync.Mutex
@@ -62,7 +63,7 @@ func ClientNode(name string, volume uint32) uint32 {
 }
 
 // ServeHTTP answers POST /mount with a MountRequest: 204 once the mount serves, 409 if its path
-// holds another volume's mount, 500 if the daemon could not mount it.
+// holds another volume's mount, 503 if the daemon did not mount it in time, 500 if it could not.
 func (m *Mounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req MountRequest
 	if r.Method != http.MethodPost || r.URL.Path != "/mount" {
@@ -82,6 +83,8 @@ func (m *Mounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errBusy):
 		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, errSlow):
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	default:
@@ -89,9 +92,15 @@ func (m *Mounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var errBusy = errors.New("another volume is mounted there")
+var (
+	errBusy = errors.New("another volume is mounted there")
+	errSlow = errors.New("the daemon did not mount in time")
+)
 
-// mount starts volume's daemon at path unless it runs there, and waits until it serves.
+// mount starts volume's daemon at path unless it runs there, and waits until it serves. A new
+// daemon first clears whatever an earlier one left mounted there, so the wait sees its own mount; a
+// wait that fails stops the daemon and clears the path, since kubelet sends no unstage for a stage
+// that failed.
 func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 	m.mu.Lock()
 	if m.children == nil {
@@ -103,6 +112,10 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("%w: volume %d at %s", errBusy, c.volume, path)
 	case c == nil:
+		if err := m.clear(path); err != nil {
+			m.mu.Unlock()
+			return err
+		}
 		c = &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{})}
 		if err := c.cmd.Start(); err != nil {
 			m.mu.Unlock()
@@ -127,9 +140,9 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 	for !m.Mounted(path) {
 		select {
 		case <-c.done:
-			return fmt.Errorf("volume %d's daemon exited before it mounted %s: %v", volume, path, c.err)
+			return errors.Join(fmt.Errorf("volume %d's daemon exited before it mounted %s: %v", volume, path, c.err), m.unmount(path))
 		case <-deadline.C:
-			return fmt.Errorf("volume %d's daemon has not mounted %s after %v", volume, path, m.Wait)
+			return errors.Join(fmt.Errorf("%w: volume %d at %s after %v", errSlow, volume, path, m.Wait), m.unmount(path))
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
@@ -138,7 +151,7 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 	return nil
 }
 
-// unmount stops path's daemon and unmounts it, which the daemon never does itself.
+// unmount stops path's daemon and clears the path, which the daemon never does itself.
 func (m *Mounter) unmount(path string) error {
 	m.mu.Lock()
 	c := m.children[path]
@@ -148,10 +161,20 @@ func (m *Mounter) unmount(path string) error {
 		_ = c.cmd.Process.Kill()
 		<-c.done
 	}
-	if m.Mounted(path) {
-		return m.Unmount(path)
+	return m.clear(path)
+}
+
+// clear detaches every mount stacked at path.
+func (m *Mounter) clear(path string) error {
+	for range 64 {
+		if !m.Mounted(path) {
+			return nil
+		}
+		if err := m.Unmount(path); err != nil {
+			return err
+		}
 	}
-	return nil
+	return fmt.Errorf("%s is still mounted after 64 unmounts", path)
 }
 
 // MountClient asks a Mounter over its Unix socket.
@@ -180,8 +203,11 @@ func (c *MountClient) Mount(ctx context.Context, volume uint32, path string) err
 	}
 	defer r.Body.Close()
 	msg, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
-	if r.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("mounter: %s: %s", strconv.Itoa(r.StatusCode), bytes.TrimSpace(msg))
+	switch r.StatusCode {
+	case http.StatusNoContent:
+		return nil
+	case http.StatusServiceUnavailable:
+		return fmt.Errorf("mounter: %w%s", errSlow, bytes.TrimPrefix(bytes.TrimSpace(msg), []byte(errSlow.Error())))
 	}
-	return nil
+	return fmt.Errorf("mounter: %s: %s", strconv.Itoa(r.StatusCode), bytes.TrimSpace(msg))
 }

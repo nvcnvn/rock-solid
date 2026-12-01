@@ -143,11 +143,9 @@ spec:
             - mounter
             - -socket=/var/lib/rock-solid/mounter.sock
             - -node-name=$(NODE_NAME)
-            - -ip=$(HOST_IP)
             {{- include "rock-solid.cluster" . | nindent 12 }}
           env:
             - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
-            - {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
           # Privileged for /dev/fuse and mount(2); Bidirectional so a mount under the kubelet
           # directory reaches the host, and the pods, rather than staying in this container.
           securityContext: {privileged: true}

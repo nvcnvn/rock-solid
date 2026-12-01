@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -30,8 +29,9 @@ const csiUsage = `usage:
       the CSI controller service; -admin names the control-plane voters' admin ports, which GetCapacity reads
   rock-solid csi node -endpoint unix:///path -node-id <name> -mounter /path/mounter.sock
       the CSI node service, which asks the mounter for each staged volume
-  rock-solid csi mounter -socket /path/mounter.sock -node-name <name> -ctl node=host:port,... -peers node=host:port,... -ip <addr>
-      the node's mounts, each a client-role daemon (rock-solid node -role client) of its own`
+  rock-solid csi mounter -socket /path/mounter.sock -node-name <name> -ctl node=host:port,... -peers node=host:port,...
+      the node's mounts, each a client-role daemon (rock-solid node -role client) of its own; its
+      -timeout, how long a daemon may take to mount, stays under kubelet's 2m NodeStage timeout`
 
 // csiConfig is a csi command's settings; which apply depends on Mode.
 type csiConfig struct {
@@ -42,7 +42,6 @@ type csiConfig struct {
 	Admins   []string
 	NodeID   string
 	Socket   string
-	IP       netip.Addr
 }
 
 func parseCSI(args []string) (csiConfig, error) {
@@ -63,7 +62,6 @@ func parseCSI(args []string) (csiConfig, error) {
 	fs.StringVar(&cfg.NodeID, "node-name", "", "the Kubernetes node's name")
 	fs.StringVar(&cfg.Socket, "mounter", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
 	fs.StringVar(&cfg.Socket, "socket", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
-	ip := fs.String("ip", "", "the address each mount's daemon listens on")
 	if err := fs.Parse(args[1:]); err != nil {
 		return cfg, err
 	}
@@ -93,8 +91,8 @@ func parseCSI(args []string) (csiConfig, error) {
 		if cfg.NodeID == "" {
 			return cfg, errors.New("no -node-name")
 		}
-		if cfg.IP, err = netip.ParseAddr(*ip); err != nil {
-			return cfg, fmt.Errorf("-ip: %w", err)
+		if cfg.Timeout >= kubeletStageTimeout {
+			return cfg, fmt.Errorf("-timeout %v: a mount must fail here before kubelet gives up at %v", cfg.Timeout, kubeletStageTimeout)
 		}
 	default:
 		return cfg, fmt.Errorf("mode %q is not controller, node or mounter", cfg.Mode)
@@ -159,11 +157,15 @@ func runMounter(cfg csiConfig) error {
 	return http.Serve(l, m)
 }
 
-// mountArgs is the command line of node's daemon mounting volume at path.
+// kubeletStageTimeout is how long kubelet waits for NodeStageVolume.
+const kubeletStageTimeout = 2 * time.Minute
+
+// mountArgs is the command line of node's daemon mounting volume at path, on loopback since
+// nothing dials a client.
 func mountArgs(cfg csiConfig, node, volume uint32, path string) []string {
 	return []string{"node", "-role", "client", "-node", strconv.FormatUint(uint64(node), 10),
 		"-ctl", joinVoters(cfg.Ctls), "-peers", joinVoters(cfg.Peers), "-group", strconv.FormatUint(cfg.Group, 10),
-		"-listen", netip.AddrPortFrom(cfg.IP, 0).String(), "-mount", fmt.Sprintf("%d:%s", volume, path)}
+		"-listen", "127.0.0.1:0", "-mount", fmt.Sprintf("%d:%s", volume, path)}
 }
 
 func joinVoters(vs []voter) string {
