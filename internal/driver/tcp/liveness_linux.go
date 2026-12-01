@@ -4,14 +4,15 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // userTimeout ends a connection whose data or keepalive probes go unacknowledged this long, or
-// whose peer's window stays shut as long: the control plane's failover budget (ops.Failover), by
-// which the core has acted on its own deadlines. keepIdle and keepInterval, in seconds, probe an
-// idle connection, so a silent drop ends it as one that carries data.
+// whose peer's window stays shut as long. keepIdle and keepInterval, in seconds, probe an idle
+// connection, so a silent drop ends it as one that carries data.
 const (
-	userTimeout  = 7500 * time.Millisecond
+	userTimeout  = time.Duration(core.PeerTimeout) * time.Microsecond
 	keepIdle     = 2
 	keepInterval = 1
 )

@@ -11,10 +11,10 @@ import (
 )
 
 // A dialed and an accepted socket both carry the keepalives and the user timeout, no shorter than
-// a control-plane failover.
+// a control-plane failover on a clock running 22.6% fast.
 func TestDialedAndAcceptedSocketsEndADeadConnection(t *testing.T) {
-	if userTimeout < ops.Failover {
-		t.Fatalf("user timeout %v is shorter than a failover, %v", userTimeout, ops.Failover)
+	if userTimeout*1000 < ops.Failover*1226 {
+		t.Fatalf("user timeout %v is shorter than a failover, %v, on a clock running 22.6%% fast", userTimeout, ops.Failover)
 	}
 	lfd, port, err := ListenTCP(netip.MustParseAddrPort("127.0.0.1:0"))
 	if err != nil {
