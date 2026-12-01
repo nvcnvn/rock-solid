@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"runtime"
 	"slices"
@@ -32,6 +33,9 @@ type devRun struct {
 	opened *meta.OpenedDisk
 	failed bool
 	pages  looptest.Pages
+	// blocks is the device's size, devBlocks when 0, and tune changes its store's settings.
+	blocks uint64
+	tune   func(*chunkstore.Config)
 	// counting has onEvent add the mallocs and bytes the device's calls allocate to allocs and
 	// bytes, leaving out the simulated disk's and the harness's.
 	counting      bool
@@ -68,7 +72,10 @@ func (r *devRun) start(seed uint64) {
 	cfg := storetest.Config()
 	cfg.Log.NoReserve = false
 	cfg.Pages = &r.pages
-	r.d = NewDevice(&r.ctx, DeviceConfig{Device: 7, Blocks: devBlocks, Class: "ssd", Loop: 3, Store: cfg, Seed: seed, Group: group}, &r.out)
+	if r.tune != nil {
+		r.tune(&cfg)
+	}
+	r.d = NewDevice(&r.ctx, DeviceConfig{Device: 7, Blocks: cmp.Or(r.blocks, devBlocks), Class: "ssd", Loop: 3, Store: cfg, Seed: seed, Group: group}, &r.out)
 	r.take()
 }
 

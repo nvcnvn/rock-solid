@@ -425,6 +425,18 @@ func (s *Store) CleanDue() *CleanJob {
 	return nil
 }
 
+// CleanWaiting is the cleaner passes whose job is due or out with a worker: one that stays
+// waiting is a cleaner that has stopped.
+func (s *Store) CleanWaiting() int {
+	n := 0
+	for _, p := range s.cl.passes {
+		if p.job.phase == jobDue || p.job.phase == jobRunning {
+			n++
+		}
+	}
+	return n
+}
+
 // InstallClean takes back a job CleanDue returned, once its Run has finished, and sends its copies
 // to the log, or quarantines its victim if Run found a damaged block. A job whose pass the store
 // dropped since, as a rebuild of its index or a stop does, only frees its buffers.

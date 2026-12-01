@@ -13,8 +13,10 @@ import (
 
 // writingDevice is a device whose replica, disk 5, is the active primary of PG 1.0, a member of
 // PG 1.1 behind disk 6 and knows session 5.
-func writingDevice(tb testing.TB) *devRun {
-	d := newDevRun(tb, sim.NewDisk(devBlocks))
+func writingDevice(tb testing.TB) *devRun { return writing(newDevRun(tb, sim.NewDisk(devBlocks))) }
+
+// writing starts d as writingDevice describes.
+func writing(d *devRun) *devRun {
 	d.start(1)
 	d.settle()
 	d.out.Reset()
@@ -38,11 +40,16 @@ func (r *devRun) write(id uint64) bool { return r.writeTo(id, 7) }
 
 // writeTo has the device take a one-block write of session 5 to inode, settles it and reports whether it was acknowledged.
 func (r *devRun) writeTo(id uint64, inode core.InodeID) bool {
+	return r.writeAt(id, inode, 0, core.BlockSize)
+}
+
+// writeAt has the device take a write of n bytes at off of session 5 to inode, settles it and reports whether it was acknowledged.
+func (r *devRun) writeAt(id uint64, inode core.InodeID, off, n uint32) bool {
 	u := chunkstore.Update{Kind: chunkstore.KindWrite, ID: core.RequestID(id), PG: chunkstore.PGFields{Epoch: 2, PG: core.PGID{Pool: 1}, Interval: 1},
-		Session: 5, Incarnation: 1, Chunk: core.ChunkID{Volume: 1, Inode: inode}, Len: core.BlockSize}
+		Session: 5, Incarnation: 1, Chunk: core.ChunkID{Volume: 1, Inode: inode}, Off: off, Len: n, Oldest: id}
 	ev := core.Event{Kind: core.EvNetRecv, Peer: client}
 	ev.Msg.Len = uint16(len(chunkstore.AppendUpdate(ev.Msg.Body[:0], &u)))
-	buf, err := r.ctx.Pool.AllocZeroed(core.BlockSize)
+	buf, err := r.ctx.Pool.AllocZeroed(int(n))
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -1,0 +1,62 @@
+package node
+
+import (
+	"math/rand/v2"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// workBlocks is a device of 128 MiB, 4,096 segments of 32 KiB.
+const workBlocks = 1 << 15
+
+// A device written one and a half times over in 4 KiB overwrites of eight chunks, as the daemon
+// runs it, keeps acknowledging every write: its cleaner copies the live blocks of its victims, and
+// its index's merges keep its runs few across a checkpoint every 256 KiB of log.
+func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
+	r := newDevRun(t, sim.NewDisk(workBlocks))
+	r.blocks = workBlocks
+	r.tune = func(c *chunkstore.Config) { c.Log.MaxReplayBytes, c.Log.CompactionStepBytes = 256<<10, 256<<10 }
+	writing(r)
+	st := r.d.Store()
+	rng := rand.New(rand.NewPCG(1, 2))
+	var inodes []core.InodeID
+	for i := core.InodeID(7); len(inodes) < 8; i++ {
+		if core.PGIndexOf(core.ChunkID{Volume: 1, Inode: i}.Hash(), 2) == 0 {
+			inodes = append(inodes, i)
+		}
+	}
+	for i := range workBlocks * 3 / 2 {
+		r.ctx.Now, r.ctx.Raw = r.ctx.Now+100, r.ctx.Raw+100
+		inode, off := inodes[rng.IntN(len(inodes))], uint32(rng.IntN(core.BlocksPerChunk))*core.BlockSize
+		if !r.writeAt(uint64(i)+1, inode, off, core.BlockSize) && !r.admitted() {
+			t.Fatalf("write %d was not acknowledged: %d segments free, %d cleaner passes waiting on their job, cleaner %+v, %d index runs",
+				i, st.Log().FreeSegments(), st.CleanWaiting(), st.CleanStats(), st.Index().Tree().Runs())
+		}
+	}
+	if runs := st.Index().Tree().Runs(); runs > 8 {
+		t.Errorf("the index holds %d runs", runs)
+	}
+	if cs := st.CleanStats(); cs.Copied == 0 || cs.Freed == 0 {
+		t.Errorf("the cleaner %+v", cs)
+	}
+}
+
+// admitted lets a second pass, then a second more, until the store admits the write it held, and
+// reports whether it acknowledged it.
+func (r *devRun) admitted() bool {
+	for range 60 {
+		r.ctx.Now, r.ctx.Raw = r.ctx.Now+1_000_000, r.ctx.Raw+1_000_000
+		r.onEvent(&core.Event{Kind: core.EvTimer, Timer: chunkstore.AdmitTimer})
+		r.take()
+		r.settle()
+		rps := r.replies()
+		r.sent = r.sent[:0]
+		if len(rps) != 0 {
+			return len(rps) == 1 && rps[0].Status == chunkstore.StatusOK
+		}
+	}
+	return false
+}
