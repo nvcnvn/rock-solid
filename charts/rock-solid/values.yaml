@@ -22,3 +22,36 @@ monitoring:
   labels: {}
   # absentFor is how long the exporter's series may be missing before the absence alert fires.
   absentFor: 5m
+
+# cluster is where the storage cluster is, as every rock-solid command line names it.
+cluster:
+  # ctl is the control-plane voters, node=host:port, comma-separated.
+  ctl: ""
+  # peers is the storage nodes, node=host:port of each one's first loop, comma-separated.
+  peers: ""
+  # admin is the control-plane voters' admin ports, host:port, comma-separated; GetCapacity reads them.
+  admin: ""
+  group: 1
+
+csi:
+  enabled: true
+  kubeletDir: /var/lib/kubelet
+  # hostDir is the host directory the flight recorder writes to and the mounter's socket lives in,
+  # so both outlive their containers.
+  hostDir: /var/lib/rock-solid
+  provisioner: registry.k8s.io/sig-storage/csi-provisioner:v5.2.0
+  attacher: registry.k8s.io/sig-storage/csi-attacher:v4.8.1
+  registrar: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0
+  # nodeSelector picks the nodes that mount volumes: every node a pod using one may run on.
+  nodeSelector: {}
+
+# storageClasses each make volumes in pool; caseIndex keeps case-folded names, for volumes shared over SMB.
+storageClasses:
+  - {name: rock-solid, pool: 1, caseIndex: false}
+  - {name: rock-solid-smb, pool: 1, caseIndex: true}
+
+# storage runs a storage daemon on each Kubernetes node listed, with that node's rock-solid node ID,
+# first loop address and devices; empty runs none, for a cluster run outside Kubernetes.
+storage:
+  nodes: []
+  # - {name: worker-1, node: 2, listen: "10.0.0.2:7100", devices: [/dev/disk/by-id/nvme-a], role: storage, memory: 4096}

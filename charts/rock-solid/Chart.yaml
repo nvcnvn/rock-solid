@@ -1,6 +1,6 @@
 apiVersion: v2
 name: rock-solid
-description: rock-solid's exporter and its alerts; the storage DaemonSets and CSI driver join it as their items land.
+description: rock-solid's CSI driver for ReadWriteMany filesystem volumes, its storage daemons, its exporter and its alerts.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

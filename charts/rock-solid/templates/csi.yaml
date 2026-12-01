@@ -1,0 +1,175 @@
+{{- if .Values.csi.enabled }}
+{{- $sock := printf "%s/plugins/csi.rock-solid.io" .Values.csi.kubeletDir }}
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: csi.rock-solid.io
+spec:
+  # attachRequired gives each node's use of a volume a VolumeAttachment, which facts --diff reads.
+  attachRequired: true
+  podInfoOnMount: false
+  fsGroupPolicy: File
+  volumeLifecycleModes: [Persistent]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-csi-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-csi-controller
+rules:
+  - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, list, watch, create, delete, patch, update]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, watch, update]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims/status], verbs: [patch, update]}
+  - {apiGroups: [""], resources: [events], verbs: [list, watch, create, update, patch]}
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csinodes], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments], verbs: [get, list, watch, patch]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments/status], verbs: [patch]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, watch, list, delete, update, create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-csi-controller
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Name }}-csi-controller}
+subjects:
+  - {kind: ServiceAccount, name: {{ .Release.Name }}-csi-controller, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-csi-controller
+  labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-csi-controller
+      containers:
+        - name: controller
+          image: {{ include "rock-solid.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - csi
+            - controller
+            - -endpoint=unix:///csi/csi.sock
+            {{- include "rock-solid.cluster" . | nindent 12 }}
+            - -admin={{ required "cluster.admin names the control-plane voters' admin ports" .Values.cluster.admin }}
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: provisioner
+          image: {{ .Values.csi.provisioner }}
+          args: [--csi-address=/csi/csi.sock, --leader-election, --default-fstype=]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: attacher
+          image: {{ .Values.csi.attacher }}
+          args: [--csi-address=/csi/csi.sock, --leader-election]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+      volumes:
+        - {name: socket, emptyDir: {}}
+---
+# The node plugin and the mounter are two pods, so the plugin restarts without touching a mount.
+# Both roll only when deleted, one node at a time.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}-csi-node
+  labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      nodeSelector: {{- toYaml .Values.csi.nodeSelector | nindent 8 }}
+      containers:
+        - name: node
+          image: {{ include "rock-solid.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [csi, node, -endpoint=unix:///csi/csi.sock, "-node-id=$(NODE_NAME)", -mounter=/var/lib/rock-solid/mounter.sock]
+          env:
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: kubelet, mountPath: {{ .Values.csi.kubeletDir }}, mountPropagation: Bidirectional}
+            - {name: host, mountPath: /var/lib/rock-solid}
+        - name: registrar
+          image: {{ .Values.csi.registrar }}
+          args: [--csi-address=/csi/csi.sock, --kubelet-registration-path={{ $sock }}/csi.sock]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: registration, mountPath: /registration}
+      volumes:
+        - {name: socket, hostPath: {path: {{ $sock }}, type: DirectoryOrCreate}}
+        - {name: kubelet, hostPath: {path: {{ .Values.csi.kubeletDir }}, type: Directory}}
+        - {name: registration, hostPath: {path: {{ .Values.csi.kubeletDir }}/plugins_registry, type: Directory}}
+        - {name: host, hostPath: {path: {{ .Values.csi.hostDir }}, type: DirectoryOrCreate}}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}-mounter
+  labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      nodeSelector: {{- toYaml .Values.csi.nodeSelector | nindent 8 }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: mounter
+          image: {{ include "rock-solid.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - csi
+            - mounter
+            - -socket=/var/lib/rock-solid/mounter.sock
+            - -node-name=$(NODE_NAME)
+            - -ip=$(HOST_IP)
+            {{- include "rock-solid.cluster" . | nindent 12 }}
+          env:
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+          # Privileged for /dev/fuse and mount(2); Bidirectional so a mount under the kubelet
+          # directory reaches the host, and the pods, rather than staying in this container.
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: kubelet, mountPath: {{ .Values.csi.kubeletDir }}, mountPropagation: Bidirectional}
+            - {name: host, mountPath: /var/lib/rock-solid}
+            - {name: fuse, mountPath: /dev/fuse}
+      volumes:
+        - {name: kubelet, hostPath: {path: {{ .Values.csi.kubeletDir }}, type: Directory}}
+        - {name: host, hostPath: {path: {{ .Values.csi.hostDir }}, type: DirectoryOrCreate}}
+        - {name: fuse, hostPath: {path: /dev/fuse, type: CharDevice}}
+{{- range .Values.storageClasses }}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .name }}
+provisioner: csi.rock-solid.io
+parameters:
+  pool: {{ .pool | quote }}
+  caseIndex: {{ .caseIndex | quote }}
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+{{- end }}
+{{- end }}
