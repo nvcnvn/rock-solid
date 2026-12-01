@@ -28,6 +28,8 @@ type storageNode struct {
 	loops []*nodeLoop
 	nm    *nodeMachine
 	facts facts
+	// jobs are the merge steps and cleaner jobs running off the device loops.
+	jobs sync.WaitGroup
 }
 
 type nodeLoop struct {
@@ -204,6 +206,7 @@ func (p *storageNode) Run() error {
 	}
 	p.loops[0].l.Run()
 	wg.Wait()
+	p.jobs.Wait()
 	close(stop)
 	p.close()
 	if p.nm.mnt != nil {
@@ -352,6 +355,15 @@ func (m *deviceMachine) done(acts []core.Action) []core.Action {
 	}
 	if o, ok := m.dl.Out.Clone(); ok {
 		m.p.loops[0].mail.post(func(ctx *core.Context) { m.p.nm.take(ctx, m.dl.Cfg.Device, &o) })
+	}
+	if d := m.dl.D; d != nil {
+		nl := m.p.loops[m.dl.Cfg.Loop]
+		for j, ok := d.Due(); ok; j, ok = d.Due() {
+			m.p.jobs.Go(func() {
+				j.Run(nl.pool)
+				nl.mail.post(func(ctx *core.Context) { d.Install(ctx, j, &m.dl.Out) })
+			})
+		}
 	}
 	return append(acts, m.dl.Out.Actions...)
 }

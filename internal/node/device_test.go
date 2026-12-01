@@ -33,14 +33,18 @@ type devRun struct {
 	opened *meta.OpenedDisk
 	failed bool
 	pages  looptest.Pages
-	// blocks is the device's size, devBlocks when 0, and tune changes its store's settings.
-	blocks uint64
-	tune   func(*chunkstore.Config)
 	// counting has onEvent add the mallocs and bytes the device's calls allocate to allocs and
 	// bytes, leaving out the simulated disk's and the harness's.
 	counting      bool
 	allocs, bytes uint64
 	ms            runtime.MemStats
+
+	// blocks is the device's size, devBlocks when 0, and tune changes its store's settings.
+	blocks uint64
+	tune   func(*chunkstore.Config)
+	// jobs are the merge steps and cleaner jobs the device handed out, which step runs unless hold.
+	jobs []Job
+	hold bool
 }
 
 // onEvent hands the device ev.
@@ -104,10 +108,23 @@ func (r *devRun) take() {
 	}
 	r.failed = r.failed || r.out.Failed
 	r.out.Actions = r.out.Actions[:0]
+	for j, ok := r.d.Due(); ok; j, ok = r.d.Due() {
+		r.jobs = append(r.jobs, j)
+	}
 }
 
-// step runs the oldest disk action and hands the device its completion; false once none is left.
+// step runs the oldest disk action and hands the device its completion, or with none the oldest
+// job the device handed out, as its worker would, and installs it; false once neither is left.
 func (r *devRun) step() bool {
+	if len(r.work) == 0 && len(r.jobs) > 0 && !r.hold {
+		j := r.jobs[0]
+		r.jobs = r.jobs[1:]
+		j.Run(r.ctx.Pool)
+		r.out.Reset()
+		r.d.Install(&r.ctx, j, &r.out)
+		r.take()
+		return true
+	}
 	if len(r.work) == 0 {
 		return false
 	}

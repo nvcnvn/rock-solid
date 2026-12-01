@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -14,7 +15,9 @@ const workBlocks = 1 << 15
 
 // A device written one and a half times over in 4 KiB overwrites of eight chunks, as the daemon
 // runs it, keeps acknowledging every write: its cleaner copies the live blocks of its victims, and
-// its index's merges keep its runs few across a checkpoint every 256 KiB of log.
+// its index's merges keep its runs few across a checkpoint every 256 KiB of log. While its jobs are
+// held, as the daemon held them before it ran any, the writes stop with the facts showing a cleaner
+// pass waiting on its job, and go on once they run.
 func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
 	r := newDevRun(t, sim.NewDisk(workBlocks))
 	r.blocks = workBlocks
@@ -28,16 +31,26 @@ func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
 			inodes = append(inodes, i)
 		}
 	}
+	r.hold = true
 	for i := range workBlocks * 3 / 2 {
 		r.ctx.Now, r.ctx.Raw = r.ctx.Now+100, r.ctx.Raw+100
 		inode, off := inodes[rng.IntN(len(inodes))], uint32(rng.IntN(core.BlocksPerChunk))*core.BlockSize
-		if !r.writeAt(uint64(i)+1, inode, off, core.BlockSize) && !r.admitted() {
+		if r.writeAt(uint64(i)+1, inode, off, core.BlockSize) {
+			continue
+		}
+		if r.hold {
+			if k := facts(r); k.CleanerWaiting == 0 {
+				t.Fatalf("write %d was held with no cleaner pass waiting on its job in the facts", i)
+			}
+			r.hold = false
+		}
+		if !r.admitted() {
 			t.Fatalf("write %d was not acknowledged: %d segments free, %d cleaner passes waiting on their job, cleaner %+v, %d index runs",
 				i, st.Log().FreeSegments(), st.CleanWaiting(), st.CleanStats(), st.Index().Tree().Runs())
 		}
 	}
-	if runs := st.Index().Tree().Runs(); runs > 8 {
-		t.Errorf("the index holds %d runs", runs)
+	if runs, k := st.Index().Tree().Runs(), facts(r); runs > 8 || k.IndexRuns != uint32(runs) || k.CleanerWaiting != 0 || r.hold {
+		t.Errorf("the index holds %d runs, the facts %+v; the jobs held to the end: %v", runs, k, r.hold)
 	}
 	if cs := st.CleanStats(); cs.Copied == 0 || cs.Freed == 0 {
 		t.Errorf("the cleaner %+v", cs)
@@ -59,4 +72,11 @@ func (r *devRun) admitted() bool {
 		}
 	}
 	return false
+}
+
+// facts is the device's disk as its facts show it.
+func facts(r *devRun) ops.Disk {
+	var f ops.Facts
+	r.d.Facts(&r.ctx, &f)
+	return f.Disks[0]
 }

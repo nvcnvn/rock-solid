@@ -144,7 +144,9 @@ type Map struct {
 	ReportsTo uint32 `json:"reports_to"`
 }
 
-// Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last heartbeat.
+// Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last
+// heartbeat. IndexRuns is its chunk index's sorted runs, which grow without merges, and
+// CleanerWaiting its cleaner passes waiting on their job, which stay while the cleaner is stuck.
 type Disk struct {
 	Loop        uint32     `json:"loop"`
 	Path        string     `json:"path" name:"yes"`
@@ -162,6 +164,9 @@ type Disk struct {
 	Sessions    uint64     `json:"session_table_version"`
 	MemberAckUs []Latency  `json:"member_ack_p99"`
 	Health      DiskHealth `json:"health"`
+
+	IndexRuns      uint32 `json:"index_runs"`
+	CleanerWaiting uint32 `json:"cleaner_passes_waiting"`
 }
 
 // DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical

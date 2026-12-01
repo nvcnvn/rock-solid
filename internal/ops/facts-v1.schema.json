@@ -270,6 +270,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "cleaner_passes_waiting": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "device": {
             "pattern": "^[0-9]+$",
             "type": "string",
@@ -343,6 +347,10 @@
               }
             },
             "type": "object"
+          },
+          "index_runs": {
+            "minimum": 0,
+            "type": "integer"
           },
           "log": {
             "pattern": "^[0-9]+$",

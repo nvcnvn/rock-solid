@@ -54,6 +54,10 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.Reserve = l.ReserveBlocks()
 		}
 		k.OldestIOUs = d.st.Oldest(ctx.Now)
+		k.CleanerWaiting = uint32(d.st.CleanWaiting())
+		if x := d.st.Index(); x != nil {
+			k.IndexRuns = uint32(x.Tree().Runs())
+		}
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		io, sum := d.st.Errors()
 		k.Health.IOErrors, k.Health.ChecksumErrors = io.N, sum.N
