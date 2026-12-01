@@ -805,9 +805,8 @@ func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, u *Update, out
 	}
 	i := -1
 	if u.Version != 0 {
-		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool {
-			return p.ask != 0 && p.chunk == (PoolChunk{u.PG.PG.Pool, u.Chunk}) && p.version == u.Version
-		})
+		k := PoolChunk{u.PG.PG.Pool, u.Chunk}
+		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool { return p.ask != 0 && p.chunk == k && p.version == u.Version })
 	}
 	p := parkedMsg{ask: r.unparked, chunk: PoolChunk{u.PG.PG.Pool, u.Chunk}, version: u.Version, peer: ev.Peer, msg: ev.Msg}
 	switch {

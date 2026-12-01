@@ -8,6 +8,12 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
+// PoolChunk names a chunk on a disk the pools share: a chunk's identity is its pool and its ID.
+type PoolChunk struct {
+	Pool  core.PoolID
+	Chunk core.ChunkID
+}
+
 // blockWords is the 64-bit words of a bitmap over a chunk's blocks.
 const blockWords = core.BlocksPerChunk / 64
 

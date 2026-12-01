@@ -381,7 +381,7 @@ func TestAFencedSessionLeavesTheResendTable(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.s.SetSessions(SessionTable{Version: 1, Next: 10, Live: []uint64{7, 8}})
-	for _, r := range []Request{{Pool: testPool, Request: 5, Oldest: 5}, {Request: 6, Oldest: 6}, {Session: 8, Request: 5, Oldest: 5}} {
+	for _, r := range []Request{{Request: 5, Oldest: 5}, {Request: 6, Oldest: 6}, {Session: 8, Request: 5, Oldest: 5}} {
 		r.Session, r.Incarnation, r.PGs = cmp.Or(r.Session, 7), 1, 1
 		h.sync(h.writeReq(chunkC, 0, []byte{byte(r.Session)}, r))
 	}

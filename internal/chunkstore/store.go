@@ -459,12 +459,6 @@ type Store struct {
 	recovered RateMeter
 }
 
-// PoolChunk names a chunk on a disk the pools share: a chunk's identity is its pool and its ID.
-type PoolChunk struct {
-	Pool  core.PoolID
-	Chunk core.ChunkID
-}
-
 func newStore(cfg Config) *Store {
 	return &Store{cfg: cfg, interval: 1, chunkOf: map[PoolChunk]int32{}, sessions: map[uint64]uint64{}, pinned: map[core.LBA]int32{}}
 }

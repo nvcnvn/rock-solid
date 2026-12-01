@@ -825,7 +825,7 @@ func (h *harness) writeExpect(c core.ChunkID, off uint32, data []byte, ver uint6
 
 // writeReq writes data at off of chunk c with r's other fields.
 func (h *harness) writeReq(c core.ChunkID, off uint32, data []byte, r Request) uint64 {
-	r.ID, r.Chunk, r.Off, r.Len, r.Buf = h.change(c), c, off, uint32(len(data)), h.writeBuf(off, data)
+	r.ID, r.Pool, r.Chunk, r.Off, r.Len, r.Buf = h.change(c), testPool, c, off, uint32(len(data)), h.writeBuf(off, data)
 	h.send(r.ID, change{c: c, off: off, n: r.Len, data: data, epoch: r.Epoch})
 	h.s.Write(&h.ctx, r, &h.out)
 	h.take()

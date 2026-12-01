@@ -42,7 +42,7 @@ func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
 	dm := &devMachine{sr: sr}
 	store := storetest.Config()
 	store.Log.NoReserve, store.Pages = false, &dm.pages
-	dm.dl = DeviceLoop{Cfg: DeviceConfig{Device: uint64(sr.id)<<8 | uint64(k), Blocks: runBlocks, Class: "ssd", Loop: uint32(k) + 1, Store: store,
+	dm.dl = DeviceLoop{Cfg: DeviceConfig{Device: uint64(sr.id)<<8 | uint64(k), Blocks: runBlocks, Class: "ssd", Loop: uint32(k) + 1, Store: store, Pool: runPool,
 		Seed: n.Fork().Uint64(), Group: runGroup, Ctl: sr.ctls[0]}, plants: sr.r.plants}
 	dm.dl.Cfg.Meta.Shard.Tree = lsm.Config{MaxPiece: 32 << 10, StepBytes: int(store.Log.CompactionStepBytes), Pages: &dm.pages}
 	dm.k = looptest.NewKernel(sr.r.s, sr.id)
