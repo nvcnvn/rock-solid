@@ -284,30 +284,7 @@ func TestAPausedClientsKernelServesNoStalePageAfterItsLeaseEnds(t *testing.T) {
 		h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
 		var now core.Tick
 		k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
-		pump := func() {
-			for fr, ok := k.Read(); ok; fr, ok = k.Read() {
-				var rq fuseproto.Request
-				if err := fuseproto.Decode(fr, &rq); err != nil {
-					t.Fatal(err)
-				}
-				h.replies = h.replies[:0]
-				if rq.Opcode == fuseproto.OpInit {
-					o, err := Negotiate(&rq.Init)
-					if err != nil {
-						t.Fatal(err)
-					}
-					h.replies = append(h.replies, fuseproto.AppendInit(nil, rq.Unique, &o))
-				} else {
-					h.m.Request(&h.ctx, h.now, &rq, &h.out)
-					h.serve()
-				}
-				for _, b := range h.replies {
-					if err := k.Write(b); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-		}
+		pump := func() { h.kernel(k, -1) }
 		h.m.left = 300_000
 		p := k.Process(0)
 		p.Open("f", 0)
@@ -441,4 +418,83 @@ func TestAnEarlierStartsChunkReplyAnswersNoWriteOfTheNext(t *testing.T) {
 		}
 	}
 	t.Fatal("start 2 sent no chunk write")
+}
+
+// An open whose LOOKUP is answered before a fence, its size counting the old session's write, and
+// whose OPEN after: the take drops the kernel's attributes, so a READ through the handle answered
+// short of that size does not cut it and make the kernel discard the answer to another open's
+// LOOKUP, sent before, with the size another node's close committed since.
+func TestAnOpenStraddlingAFenceSeesTheSizeAnotherNodeCommitted(t *testing.T) {
+	page := bytes.Repeat([]byte{1}, sim.PageSize)
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, page))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, sim.PageSize, page))
+	var now core.Tick
+	k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+	pump := func(frames int) { h.kernel(k, frames) }
+	h.m.left = meta.SessionLease
+	pump(-1)
+	p := k.Process(0)
+	p.Open("f", 0)
+	pump(1)
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.deliver(k)
+	pump(-1)
+	if p.Busy() {
+		t.Fatal("the open across the fence did not end")
+	}
+	three := bytes.Repeat([]byte{2}, 3*sim.PageSize)
+	h.data[ino] = three
+	a := h.attr(ino)
+	a.Size, a.Mtime = 3*sim.PageSize, a.Mtime+1e9
+	h.setAttr(ino, a)
+	p.Read(sim.PageSize, sim.PageSize)
+	q := k.Process(1)
+	q.Open("f", 0)
+	pump(-1)
+	q.Read(0, 3*sim.PageSize)
+	pump(-1)
+	if q.Busy() || !bytes.Equal(q.Data, three) {
+		t.Fatalf("the open after another node's close read %d bytes, want %d", len(q.Data), len(three))
+	}
+}
+
+// kernel serves the requests k sends, at most frames of them unless frames is negative, and
+// writes the machine's replies to k.
+func (h *mount) kernel(k *sim.Mount, frames int) {
+	for ; frames != 0; frames-- {
+		fr, ok := k.Read()
+		if !ok {
+			return
+		}
+		var rq fuseproto.Request
+		if err := fuseproto.Decode(fr, &rq); err != nil {
+			h.t.Fatal(err)
+		}
+		h.replies = h.replies[:0]
+		if rq.Opcode == fuseproto.OpInit {
+			o, err := Negotiate(&rq.Init)
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			h.replies = append(h.replies, fuseproto.AppendInit(nil, rq.Unique, &o))
+		} else {
+			h.m.Request(&h.ctx, h.now, &rq, &h.out)
+			h.serve()
+		}
+		h.deliver(k)
+	}
+}
+
+// deliver writes the machine's replies to kernel k.
+func (h *mount) deliver(k *sim.Mount) {
+	for _, b := range h.replies {
+		if err := k.Write(b); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	h.replies = h.replies[:0]
 }
