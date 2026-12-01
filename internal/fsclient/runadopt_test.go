@@ -160,8 +160,10 @@ func (r *fsRun) resume(d, old *daemon) {
 		case i < 0 || !old.st[i].Lost || d.raised == 0:
 		default:
 			r.lose(pr, pr.op, !pr.p.Busy())
-			if a, _, _, ok := r.look(r.current(), pr.ino); ok && r.current() != nil {
-				pr.lostMtime = a.Mtime
+			if s := r.current(); s != nil {
+				if a, _, _, ok := r.look(s, pr.ino); ok {
+					pr.lostMtime = a.Mtime
+				}
 			}
 		}
 	}
@@ -211,9 +213,10 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 		}
 		r.adopt.failedAt[pr.op] = true
 		r.adopt.failed++
-		if a, _, _, ok := r.look(r.current(), pr.ino); ok && r.current() != nil && pr.lostMtime != 0 && a.Mtime <= pr.lostMtime &&
-			!r.excused(pr, op, int32(EIO)) && r.adopt.err == nil {
-			r.adopt.err = fmt.Errorf("client %d's %+v failed as lost without committing its file's attributes, mtime %d", pr.client, op, a.Mtime)
+		if s := r.current(); s != nil && pr.lostMtime != 0 && !r.excused(pr, op, int32(EIO)) && r.adopt.err == nil {
+			if a, _, _, ok := r.look(s, pr.ino); ok && a.Mtime <= pr.lostMtime {
+				r.adopt.err = fmt.Errorf("client %d's %+v failed as lost without committing its file's attributes, mtime %d", pr.client, op, a.Mtime)
+			}
 		}
 		return true
 	}
