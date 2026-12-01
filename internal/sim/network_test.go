@@ -688,6 +688,33 @@ func TestMessagesToAPausedNodeWaitForItOrAreLost(t *testing.T) {
 	}
 }
 
+// A pause that keeps messages but outlasts core.PeerTimeout fails its connections, as the driver's
+// user timeout does: the running end hears at the timeout, the paused end once it has the
+// messages already on their way to it.
+func TestAKeptPausePastThePeerTimeoutFailsItsConnection(t *testing.T) {
+	c := newCluster(1, sim.DefaultSettings(), nodes(2)...)
+	c.m[1].timeout = 30 * second
+	c.ping(1, 0)
+	c.settle(t)
+	from := c.s.Node(1).Context().Now
+	c.s.Pause(0, clock.PauseCounted, core.PeerTimeout+second, false)
+	c.ping(1, 0)
+	c.settle(t)
+	lostAt := core.Tick(0)
+	for i, ev := range c.m[1].events {
+		if ev.Kind == core.EvPeerLost {
+			lostAt = c.m[1].at[i].Now - from
+		}
+	}
+	last := c.m[0].events[len(c.m[0].events)-1]
+	if err := c.s.DriverContract(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.m[0].received(msgRequest)) != 2 || last.Kind != core.EvPeerLost || !slices.Equal(c.m[1].lostWith, []int{1}) || lostAt < core.PeerTimeout || lostAt > core.PeerTimeout+1000 {
+		t.Fatalf("node 0 got %d requests, its last event %v; node 1's PeerLost %v, %d after the pause", len(c.m[0].received(msgRequest)), last.Kind, c.m[1].lostWith, lostAt)
+	}
+}
+
 func TestANodeSeesOnlyItsOwnClocks(t *testing.T) {
 	set := sim.DefaultSettings()
 	set.ClockNum, set.ClockDen = 0, 1

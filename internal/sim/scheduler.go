@@ -638,6 +638,7 @@ func (n *Node) start() {
 }
 
 // Pause stands node id still for d from now, its clocks as stop says; the messages sent to it wait for it, or with lost are lost and break their connections.
+// A connection whose other end's clocks pass core.PeerTimeout within the pause fails then, as the driver's user timeout ends it: that end's PeerLost comes then, and the paused end's after what was already on its way to it.
 func (s *Scheduler) Pause(id uint32, stop clock.Stop, d core.Tick, lost bool) {
 	n := s.nodes[id]
 	if !n.up || n.paused || stop == clock.Running {
@@ -657,6 +658,8 @@ func (s *Scheduler) Pause(id uint32, stop clock.Stop, d core.Tick, lost bool) {
 	n.clock.Stop(s.now, stop)
 	if lost {
 		s.breakConns(id)
+	} else {
+		s.expire(id, s.now+d)
 	}
 }
 

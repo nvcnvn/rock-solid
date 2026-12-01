@@ -84,8 +84,8 @@ func TestHeartbeatsQueuedBehindAFrozenPauseEndTheLeasesBeforeAReadBehindThem(t *
 	if st := c.readStatus(pg0, ch); st != StatusOK {
 		t.Fatalf("a read before the pause: %v", st)
 	}
-	c.s.Pause(0, clock.PauseFrozen, 10_000_000, false)
-	c.runFor(9_000_000)
+	c.s.Pause(0, clock.PauseFrozen, 8_000_000, false)
+	c.runFor(7_000_000)
 	id := c.read(pg0, ch, 0, 1, 0)
 	c.until(id)
 	if st := c.reply(id).Status; st != StatusRefused {

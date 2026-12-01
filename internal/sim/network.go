@@ -216,6 +216,23 @@ func (s *Scheduler) breakConns(id uint32) {
 	}
 }
 
+// expire queues, for each connection of node id paused until end, its other end's PeerLost at the
+// time that end's clocks pass core.PeerTimeout, if before end; peerLost then fails the paused end.
+func (s *Scheduler) expire(id uint32, end core.Tick) {
+	for i := range s.conns {
+		c := &s.conns[i]
+		e := slices.IndexFunc(c.ends[:], func(n core.NodeID) bool { return n.Node == id })
+		if e < 0 || c.broken || c.done[1-e] || c.ends[1-e].Node == id {
+			continue
+		}
+		other := c.ends[1-e]
+		m := s.nodes[other.Node].clock
+		if at, ok := m.When(s.now, m.Read(s.now).Boot+core.PeerTimeout); ok && at < end {
+			s.items = append(s.items, item{kind: ChoosePeerLost, node: other.Node, loop: other.Loop, at: at, from: c.ends[e], conn: c.id})
+		}
+	}
+}
+
 // head reports whether item i is the first message or PeerLost still on its way from its sender loop to its receiver loop, so each direction delivers in order.
 func (s *Scheduler) head(i int) bool {
 	it := &s.items[i]
@@ -279,12 +296,36 @@ func (s *Scheduler) peerLost(it item) {
 	s.now = max(s.now, it.at)
 	i := s.connIndex(it.conn)
 	c := &s.conns[i]
-	c.done[c.end(core.NodeID{Node: it.node, Loop: it.loop})] = true
+	e := c.end(core.NodeID{Node: it.node, Loop: it.loop})
+	if !c.broken && !c.done[1-e] {
+		s.keepSent(c, e)
+		s.failAt(c, 1-e, s.now)
+	}
+	c.done[e] = true
 	if c.done[0] && c.done[1] {
 		s.conns = slices.Delete(s.conns, i, i+1)
 	}
 	ev := core.Event{Kind: core.EvPeerLost, Peer: it.from}
 	s.nodes[it.node].feed(it.loop, &ev)
+}
+
+// keepSent copies out what end e sent on c that is still on its way, freeing its reply buffers, as
+// the driver frees a failed connection's sends while the kernel still carries them.
+func (s *Scheduler) keepSent(c *conn, e int) {
+	n := s.nodes[c.ends[e].Node]
+	for i := range s.items {
+		it := &s.items[i]
+		if it.kind != ChooseDeliver || it.conn != c.id || it.from != c.ends[e] || it.fromGen != n.gen || it.data != nil || !n.pool.Valid(it.act.Msg.Buf) {
+			continue
+		}
+		it.data = slices.Clone(n.pool.Bytes(it.act.Msg.Buf))
+		if it.act.Reply {
+			it.act.Reply = false
+			sent := *it
+			sent.act.Reply = true
+			s.release(&sent)
+		}
+	}
 }
 
 // lose records a message lost on its way, if its sender still runs, and frees it as sent.
