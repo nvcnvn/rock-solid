@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"slices"
@@ -161,5 +162,62 @@ func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	err := runSweepRun(t, 0, sweepPlants{sweptOnSend: true})
 	if err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
 		t.Fatalf("the planted sweep at seed 0: %v", err)
+	}
+}
+
+// A disk the table marks down in a PG still holds that PG's chunks: at min_live 1, W lands on disk
+// 1 alone, then disk 1 is cut off and the others come back to a PG that waits for it. Every disk
+// sweeps volume 1, disk 1 under the table that marks it down; once all three reported swept, disk
+// 1's return must not bring W back.
+func TestADiskMarkedDownIsNotSweptPastItsChunks(t *testing.T) {
+	t.Parallel()
+	r := newSoleRun(t, 3, 1, 3)
+	c := r.c
+	ch := chunkIn(pg0, 1, 0)
+	ms := r.members()
+	d1, d2, d3 := ms[0].Disk, ms[1].Disk, ms[2].Disk
+	r.lose(d2)
+	r.publish()
+	c.untilActive()
+	c.settle()
+	r.lose(d3)
+	r.publish()
+	w := bytes.Repeat([]byte{0x22}, core.BlockSize)
+	if rp, ok := r.answered(c.write(pg0, ch, 0, w), 100_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("W on disk %d alone answered %+v, %v", d1, rp, ok)
+	}
+	r.lose(d1)
+	r.back(d2)
+	r.back(d3)
+	r.tick(2_000_000)
+	if !slices.ContainsFunc(r.members(), func(m Member) bool { return m.Disk == d1 && m.Mark == MarkDown }) {
+		t.Fatalf("disk %d is not a member marked down: %v", d1, r.members())
+	}
+	tbl := c.table
+	c.call(c.node(d1), func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
+	if got := c.reps[c.node(d1)].Store().Index().VolumeChunks(nil, testPool, 1, 0, 1); !slices.Contains(got, ch) {
+		t.Fatalf("disk %d holds %v of volume 1, not W's chunk %v", d1, got, ch)
+	}
+	all := true
+	for k := range c.reps {
+		cl := NewClient(ClientConfig{Session: PurgerSession(uint64(100 + k)), Incarnation: 1})
+		var swept bool
+		var err error
+		c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
+			var out ClientOutput
+			swept, err = NewSweeper(testPool, 1).Next(ctx, rep, cl, &out)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = all && swept
+	}
+	if !all {
+		return
+	}
+	r.back(d1)
+	r.tick(5_000_000)
+	if rp, got := r.read(ch); rp.Status == StatusOK && bytes.Equal(got, w) {
+		t.Fatalf("every disk reported its sweep of volume 1, disk %d marked down, and W reads back from it once it returns", d1)
 	}
 }
