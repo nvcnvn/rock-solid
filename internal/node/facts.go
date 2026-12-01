@@ -48,8 +48,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	var k *ops.Disk
 	f.Disks, k = grow(f.Disks)
 	*k = ops.Disk{Loop: d.cfg.Loop, Device: d.cfg.Device, State: phases[d.phase], Log: d.opened.Log, Blocks: d.opened.Blocks,
-		Reserve: d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
+		Room: d.opened.Blocks - d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
 	if d.st != nil {
+		k.Reserve = d.st.Log().ReserveBlocks()
 		k.OldestIOUs = d.st.Oldest(ctx.Now)
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		io, sum := d.st.Errors()

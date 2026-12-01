@@ -154,6 +154,7 @@ type Disk struct {
 	Log         uint64     `json:"log,string" name:"no"`
 	Blocks      uint64     `json:"blocks"`
 	Reserve     uint64     `json:"reserve_blocks"`
+	Room        uint64     `json:"room_blocks"`
 	Fill        uint64     `json:"fill_blocks"`
 	OldestIOUs  core.Tick  `json:"oldest_io_age_us"`
 	Run         uint64     `json:"run,string" name:"no"`

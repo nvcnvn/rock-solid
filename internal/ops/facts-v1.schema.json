@@ -381,6 +381,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "room_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "run": {
             "pattern": "^[0-9]+$",
             "type": "string",

@@ -68,7 +68,8 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	var f ops.Facts
 	d.d.Facts(&d.ctx, &f)
 	k := f.Disks[0]
-	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Disk != 5 || k.Log != d.opened.Log || k.Blocks != devBlocks || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {
+	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Disk != 5 || k.Log != d.opened.Log || k.Blocks != devBlocks ||
+		k.Reserve != d.d.st.Log().ReserveBlocks() || k.Room != d.d.st.Room() || k.Room == 0 || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {
 		t.Fatalf("disk %+v", f.Disks)
 	}
 	want := []ops.Member{{Disk: 5, Pool: 1, PG: 0, Interval: 1, Role: "primary", Active: true, State: "active", Decided: 1, Activated: 1},
