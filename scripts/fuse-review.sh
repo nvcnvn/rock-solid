@@ -21,7 +21,7 @@ go test -c -o "$work/fuse.test" ./internal/frontend/fuse
 go test -c -o "$work/cmd.test" ./cmd/rock-solid
 go build -o "$work/rock-solid" ./cmd/rock-solid
 echo "== kernel tests"
-(cd "$work" && sudo env RS_FUSE_DIR="$work" "$work/fuse.test" -test.run 'TestAMount' -test.count=1 -test.v)
+(cd "$work" && sudo env RS_FUSE_DIR="$work" "$work/fuse.test" -test.run 'TestAMount|TestAHeldMount|TestTheHolder' -test.count=1 -test.v)
 (cd "$work" && sudo env RS_FUSE_DIR="$work" RS_URING_DIR="$work" "$work/cmd.test" -test.run '^TestAMount(CreatesWritesReadsAndUnlinksThroughTheKernel|NobodyServesLeavesNothingMounted|OnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill)$' -test.count=1 -test.v -test.timeout 20m)
 
 echo "== ctl and node from the shell"

@@ -37,3 +37,29 @@ func TestInitTakesParallelDiropsAndAutoInvalDataAndNeverWritebackOrTimeout(t *te
 		t.Errorf("major 8 answered %v", err)
 	}
 }
+
+// A successor adopts a mount whose saved INIT answer is its own and refuses one that took a flag,
+// a size or a version it would not.
+func TestASuccessorRefusesSavedParametersOtherThanItsOwn(t *testing.T) {
+	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: 1<<64 - 1}
+	o, err := Negotiate(&in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Adopt(&fuseproto.Params{Kernel: in, Daemon: o}); err != nil {
+		t.Fatalf("own parameters refused: %v", err)
+	}
+	for _, change := range []func(*fuseproto.Params){
+		func(p *fuseproto.Params) { p.Daemon.Flags |= fuseproto.FlagWritebackCache },
+		func(p *fuseproto.Params) { p.Daemon.Flags &^= fuseproto.FlagParallelDirops },
+		func(p *fuseproto.Params) { p.Daemon.MaxWrite /= 2 },
+		func(p *fuseproto.Params) { p.Daemon.Minor-- },
+		func(p *fuseproto.Params) { p.Kernel.Major = 8 },
+	} {
+		p := fuseproto.Params{Kernel: in, Daemon: o}
+		change(&p)
+		if err := Adopt(&p); err != ErrParams {
+			t.Errorf("parameters %+v adopted: %v", p, err)
+		}
+	}
+}

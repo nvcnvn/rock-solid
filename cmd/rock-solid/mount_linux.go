@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"slices"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
@@ -24,13 +26,17 @@ type mount struct {
 	drv     *mountDriver
 	path    string
 	mounted bool
+	// holder is the descriptor holder's socket, "" for none, and held set once the mount's
+	// descriptor and state went to it, after the kernel's INIT.
+	holder string
+	held   bool
 	// stop stops the node, and err is why: a mount that could not start.
 	stop func()
 	err  error
 }
 
 func newMount(cfg nodeConfig, td *tcp.Driver) *mount {
-	return &mount{d: fuse.New(fuse.Config{Volume: cfg.Mount, Pool: core.PoolID(cfg.Pool), Inc: rand.Uint64()}), drv: &mountDriver{Driver: td}, path: cfg.MountPath}
+	return &mount{d: fuse.New(fuse.Config{Volume: cfg.Mount, Pool: core.PoolID(cfg.Pool), Inc: rand.Uint64()}), drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder}
 }
 
 // takes reports whether ev is the mount's rather than the node's: a message or lost connection of
@@ -53,6 +59,7 @@ func (m *mount) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 	}
 	acts, err := m.d.Serve(ctx, acts)
 	m.logRefused()
+	m.hold()
 	if err != nil {
 		if !errors.Is(err, fuse.ErrGone) {
 			log.Printf("mount %s: %v", m.path, err)
@@ -62,6 +69,29 @@ func (m *mount) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 		m.drv.on = false
 	}
 	return acts
+}
+
+// hold hands the device and a state memfd holding the negotiated INIT to the holder, once the
+// kernel's INIT is answered, off the loop. A failure is logged: the mount serves on, but does not
+// outlive the process.
+func (m *mount) hold() {
+	p, ok := m.d.Params()
+	if m.holder == "" || m.held || !ok {
+		return
+	}
+	m.held = true
+	go func(dev int) {
+		state, err := fuse.NewState(&p)
+		if err == nil {
+			err = fuse.Hold(m.holder, m.path, []int{dev, state})
+			_ = unix.Close(state)
+		}
+		if err != nil {
+			log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
+			return
+		}
+		log.Printf("mount %s: held by %s", m.path, m.holder)
+	}(m.d.Fd())
 }
 
 func (m *mount) logRefused() {

@@ -15,6 +15,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
@@ -106,6 +107,12 @@ func (d *Daemon) Refused() error {
 	d.refused = nil
 	return err
 }
+
+// Params are the INIT parameters the mount negotiated, false before the kernel's INIT.
+func (d *Daemon) Params() (fuseproto.Params, bool) { return d.g.Params() }
+
+// Fd is the device's descriptor.
+func (d *Daemon) Fd() int { return d.dev.Fd }
 
 // Volume is the mount's volume.
 func (d *Daemon) Volume() uint32 { return d.cfg.Volume }

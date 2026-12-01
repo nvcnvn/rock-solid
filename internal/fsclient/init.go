@@ -27,3 +27,17 @@ func Negotiate(in *fuseproto.InitIn) (fuseproto.InitOut, error) {
 	return fuseproto.InitOut{Major: 7, Minor: 45, MaxReadahead: in.MaxReadahead, Flags: in.Flags & wanted,
 		MaxWrite: MaxWrite, TimeGran: 1, MaxPages: MaxWrite / 4096}, nil
 }
+
+// ErrParams is a mount whose saved INIT parameters are not what this daemon answers the same
+// kernel: the kernel never negotiates again, so the mount needs a remount.
+var ErrParams = errors.New("fsclient: the mount's saved INIT parameters differ from this daemon's")
+
+// Adopt checks the saved parameters of a mount another daemon negotiated: this daemon answers the
+// kernel's INIT exactly as saved, or it refuses the mount.
+func Adopt(saved *fuseproto.Params) error {
+	o, err := Negotiate(&saved.Kernel)
+	if err != nil || o != saved.Daemon {
+		return ErrParams
+	}
+	return nil
+}

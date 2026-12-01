@@ -83,6 +83,10 @@ type Mount struct {
 	writes       []heldWrite
 	held         []TxnSend
 	dead, fenced uint64
+
+	// params are the INIT the mount negotiated, once inited.
+	params fuseproto.Params
+	inited bool
 }
 
 // waitingFrame is a request frame read at wall-clock time now while the lease had lapsed.
@@ -210,6 +214,10 @@ func attrRequest(frame []byte, ino uint64) bool {
 	op := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:]))
 	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[16:]) == ino
 }
+
+// Params are the INIT parameters the mount negotiated, false before the kernel's INIT: a
+// successor adopting the mount checks them (Adopt).
+func (g *Mount) Params() (fuseproto.Params, bool) { return g.params, g.inited }
 
 // Fenced is the session an owner refused as fenced since the last call, 0 if none: the node starts
 // a new one.
@@ -406,6 +414,7 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 			out.Replies = fuseproto.AppendError(out.Replies, g.rq.Unique, EPROTO)
 			return fmt.Errorf("fsclient: %w: %d.%d", err, g.rq.Init.Major, g.rq.Init.Minor)
 		}
+		g.params, g.inited = fuseproto.Params{Kernel: g.rq.Init, Daemon: o}, true
 		out.Replies = fuseproto.AppendInit(out.Replies, g.rq.Unique, &o)
 	default:
 		g.feed(ctx, func(o *Output) { g.m.Request(ctx, now, &g.rq, o) })

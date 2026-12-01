@@ -125,6 +125,9 @@ type nodeConfig struct {
 	// Mount is the volume the node mounts at MountPath, 0 for none.
 	Mount     uint32
 	MountPath string
+	// Holder is the descriptor holder's socket, which keeps the mount's /dev/fuse descriptor and
+	// state for a successor; "" for none.
+	Holder string
 	// Session gives the node a client session with no mount; only tests set it, to renew a session
 	// over TCP without the root a mount needs.
 	Session bool
@@ -188,8 +191,10 @@ func main() {
 		os.Exit(runFacts(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "csi":
 		os.Exit(runCSI(os.Args[2:], os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "holder":
+		os.Exit(runHolder(os.Args[2:], os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|disk|pool|pg|volume|inspect|status|explain|audit|exporter|facts|support-bundle|debug|csi [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|holder|disk|pool|pg|volume|inspect|status|explain|audit|exporter|facts|support-bundle|debug|csi [flags]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -335,6 +340,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	role := fs.String("role", "storage", "storage, holding PG members and metadata, meta, holding metadata alone, or client, holding a client session and no device")
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
 	mount := fs.String("mount", "", "a volume to mount through FUSE as volume:path, such as 1:/mnt/vol1")
+	fs.StringVar(&cfg.Holder, "holder", "", "the socket of the descriptor holder (rock-solid holder) that keeps the mount's descriptors across restarts; empty for none")
 	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
