@@ -29,5 +29,7 @@ One file per phase, or per part of a long one, in build order:
 - [Phase 5: default drivers](phase-5.md)
 - [Phase 6: file frontend](phase-6.md)
   - Milestone 1: one node · Many nodes, Tier 1 · Restarts, Kubernetes and SMB
+- [Phase 6: deleting volumes](phase-6-volumes.md)
+  - Volume deletion
 - [Phase 6: operating the cluster](phase-6-operating.md)
   - Operating the cluster
