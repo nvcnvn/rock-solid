@@ -22,14 +22,15 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // the state's session is no longer live, takes a new one, its handles failing as fenced. Half the
 // crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
 // by client and open, an adoption listed Lost, whose closes fail, and unclaimed those listed Lost that
-// no process held, handed out again to an OPEN the crash left in flight. adoptions, cuts and failed count
+// no process held, by node until its daemon's next start, handed out again to an OPEN the crash
+// left in flight. adoptions, cuts and failed count
 // the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 type adoptRun struct {
 	adopting bool
 	adopt    struct {
 		kept                    [clientNodes]*daemon
 		lostOpens               map[lostOpen]bool
-		unclaimed               map[uint64]bool
+		unclaimed               [clientNodes]map[uint64]bool
 		err                     error
 		adoptions, cuts, failed int
 	}
@@ -136,18 +137,16 @@ func (r *fsRun) resume(d, old *daemon) {
 	p, _ := old.g.Params()
 	d.g.Resume(old.stSession, inc, p, old.st)
 	r.adopt.adoptions++
-	held := map[uint64]bool{}
+	held, unclaimed := map[uint64]bool{}, map[uint64]bool{}
 	for _, pr := range d.procs {
 		held[pr.p.Fh()] = true
 	}
 	for _, h := range old.st {
 		if h.Lost && d.raised != 0 && !held[h.Fh] {
-			if r.adopt.unclaimed == nil {
-				r.adopt.unclaimed = map[uint64]bool{}
-			}
-			r.adopt.unclaimed[h.Fh] = true
+			unclaimed[h.Fh] = true
 		}
 	}
+	r.adopt.unclaimed[d.k] = unclaimed
 	for _, pr := range d.procs {
 		fh := pr.p.Fh()
 		if fh == 0 {
@@ -179,8 +178,8 @@ func (r *fsRun) lose(pr *runProc, op int, returned bool) {
 // opened marks Lost the handle pr's open just returned, if an adoption listed it Lost while no
 // process held it.
 func (r *fsRun) opened(pr *runProc) {
-	if fh := pr.p.Fh(); r.adopt.unclaimed[fh] {
-		delete(r.adopt.unclaimed, fh)
+	if fh := pr.p.Fh(); r.adopt.unclaimed[pr.d.k][fh] {
+		delete(r.adopt.unclaimed[pr.d.k], fh)
 		r.lose(pr, pr.op, true)
 	}
 }

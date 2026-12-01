@@ -130,7 +130,7 @@ func metaDisk(i int) uint32 { return uint32(11 + i) }
 
 func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	old := r.adopt.kept[k]
-	r.adopt.kept[k] = nil
+	r.adopt.kept[k], r.adopt.unclaimed[k] = nil, nil
 	r.incs++
 	if old == nil || old.live != old.stSession {
 		r.session++
