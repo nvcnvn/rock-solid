@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ var everyName = []string{
 	"1000252 2 event pass=81 PeerLost peer=5.1",
 	"1001207 2 event pass=82 DiskDone io=41 err=ok",
 	"1001207 2 event pass=82 Timer timer=9",
+	"1001207 2 event pass=82 Timer timer=poll",
+	"1001207 2 event pass=82 Timer timer=meta+2",
 	"1001207 2 event pass=82 Resumed",
 	"1000253 2 action pass=81 NetSend peer=7.3 msg=peering_reply",
 	"1000253 2 action pass=81 DiskRead io=40 lba=67 len=4096",
@@ -22,6 +25,7 @@ var everyName = []string{
 	"1000253 2 action pass=81 DiskFsync round=7 io=42 linked=1",
 	"1000253 2 action pass=81 DiskTrim io=43 lba=1024 len=1048576",
 	"1000253 2 action pass=81 SetTimer timer=9 at=2000000",
+	"1000253 2 action pass=81 SetTimer timer=purg+0 at=2000000",
 	"1000253 2 action pass=81 Entry round=7 type=freeze vol=1 inode=2 index=3",
 	"1000250 2 syscall pass=81 epoll_wait ready=3",
 	"1000251 2 syscall pass=81 read fd=17 bytes=4096",
@@ -318,5 +322,39 @@ func TestAMessageTypePastTheNamedOnesRoundTrips(t *testing.T) {
 	got, err := Parse(r.Append(nil))
 	if err != nil || got != r {
 		t.Fatalf("got %+v, %v, want %+v", got, err, r)
+	}
+}
+
+func TestATimerIDWithANamePrintsAsItAndOnlyAsIt(t *testing.T) {
+	for _, c := range []struct {
+		id   uint64
+		text string
+	}{
+		{0x706f6c6c, "poll"},
+		{0x6d657461<<32 | 2, "meta+2"},
+		{0x70757267 << 32, "purg+0"},
+		{1, "1"},
+		{9, "9"},
+		{0x706f6c6c00 | 'x', ""},
+		{1<<32 | 0x706f6c6c, ""},
+		{0x4d657461 << 32, ""},
+	} {
+		if c.text == "" {
+			c.text = strconv.FormatUint(c.id, 10)
+		}
+		r := Record{Tick: 1, Loop: 2, Pass: 3, Name: EvTimer}
+		r.Fields[0] = c.id
+		line := "1 2 event pass=3 Timer timer=" + c.text
+		if got := string(r.Append(nil)); got != line {
+			t.Errorf("timer %#x printed %q, want %q", c.id, got, line)
+		}
+		if back, err := Parse([]byte(line)); err != nil || back != r {
+			t.Errorf("%q parsed back to %+v, %v; want %+v", line, back, err, r)
+		}
+	}
+	for _, text := range []string{"1886351468", "Poll", "pollx", "poll+", "poll++1", "pol", "meta+01", "meta+4294967296", "poll1", "1poll"} {
+		if _, err := Parse([]byte("1 2 event pass=3 Timer timer=" + text)); !errors.Is(err, ErrSyntax) {
+			t.Errorf("timer=%s gave %v, want ErrSyntax", text, err)
+		}
 	}
 }

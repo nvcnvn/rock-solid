@@ -243,6 +243,7 @@ const (
 	typeMsg
 	typeResult
 	typeEntry
+	typeTimer
 )
 
 type field struct {
@@ -263,7 +264,7 @@ var (
 	fLen    = field{"len", typeNum}
 	fPeer   = field{"peer", typePeer}
 	fMsg    = field{"msg", typeMsg}
-	fTimer  = field{"timer", typeNum}
+	fTimer  = field{"timer", typeTimer}
 	fAt     = field{"at", typeNum}
 	fFD     = field{"fd", typeNum}
 	fBytes  = field{"bytes", typeNum}
@@ -496,8 +497,35 @@ func appendValue(b []byte, t fieldType, v uint64) []byte {
 		return appendEnum(b, resultText, v)
 	case typeEntry:
 		return appendEnum(b, entryText, v)
+	case typeTimer:
+		if name, index, ok := timerName(v); ok {
+			b = append(b, name[:]...)
+			if v>>32 != 0 {
+				b = append(b, '+')
+				b = strconv.AppendUint(b, index, 10)
+			}
+			return b
+		}
 	}
 	return strconv.AppendUint(b, v, 10)
+}
+
+// timerName reads timer ID v as the four lowercase letters the daemon's timers are named by,
+// as `poll` in its low half, or `meta` in its high half with the index of the replica or purger
+// it belongs to in the low one, which print as `meta+2`.
+func timerName(v uint64) (name [4]byte, index uint64, ok bool) {
+	word, index := uint32(v), uint64(0)
+	if v>>32 != 0 {
+		word, index = uint32(v>>32), v&(1<<32-1)
+	}
+	for i := range name {
+		c := byte(word >> (8 * (3 - i)))
+		if c < 'a' || c > 'z' {
+			return name, 0, false
+		}
+		name[i] = c
+	}
+	return name, index, true
 }
 
 func appendEnum(b []byte, names []string, v uint64) []byte {
@@ -677,8 +705,44 @@ func parseValue(t fieldType, v []byte) (uint64, error) {
 		return parseEnum(resultText, v)
 	case typeEntry:
 		return parseEnum(entryText, v)
+	case typeTimer:
+		return parseTimer(v)
 	}
 	return parseNumber(v, 64)
+}
+
+// parseTimer reads the numbers and the names appendValue writes, a number only for an ID that
+// has no name.
+func parseTimer(v []byte) (uint64, error) {
+	if len(v) < 4 || v[0] < 'a' || v[0] > 'z' {
+		n, err := parseNumber(v, 64)
+		if err != nil {
+			return 0, err
+		}
+		if _, _, named := timerName(n); named {
+			return 0, fmt.Errorf("%w: timer %q has a name", ErrSyntax, v)
+		}
+		return n, nil
+	}
+	name, index, high := cut(v[4:], '+')
+	if len(name) != 0 || len(v) > 4 && !high {
+		return 0, fmt.Errorf("%w: timer %q is not a name of four lowercase letters", ErrSyntax, v)
+	}
+	var word uint64
+	for _, c := range v[:4] {
+		if c < 'a' || c > 'z' {
+			return 0, fmt.Errorf("%w: timer %q is not a name of four lowercase letters", ErrSyntax, v)
+		}
+		word = word<<8 | uint64(c)
+	}
+	if !high {
+		return word, nil
+	}
+	i, err := parseNumber(index, 32)
+	if err != nil {
+		return 0, err
+	}
+	return word<<32 | i, nil
 }
 
 func parseEnum(names []string, v []byte) (uint64, error) {
