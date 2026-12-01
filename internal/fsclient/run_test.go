@@ -336,6 +336,7 @@ func sink(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 // run steps the run under its faults for runFor, then heals every partition and runs quietFor
 // more without faults, Step's own partitions included, checking the invariants every 2,000 steps and at the end.
 func (r *fsRun) run() error {
+	defer r.dumpOnPanic()
 	for steps := 0; ; steps++ {
 		r.dumpAt()
 		now := r.s.Time()

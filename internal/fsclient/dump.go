@@ -45,7 +45,7 @@ func (g *Mount) Dump(b []byte) []byte {
 	b = strconv.AppendInt(append(b, " frames "...), int64(len(g.waiting)), 10)
 	b = append(b, '\n')
 	for i := range g.adopted {
-		b = appendHandle(append(b, "  adopted, not yet taken: "...), &g.adopted[i])
+		b = append(appendHandle(append(b, "  adopted, not yet taken: "...), &g.adopted[i]), '\n')
 	}
 	if g.m != nil {
 		b = g.m.Dump(b)
@@ -69,7 +69,7 @@ func appendRead(b []byte, s *sentRead) []byte {
 }
 
 // Dump appends the machine's state as text lines: its session, each request in hand with the step
-// it is at, and each file handle as a successor would adopt it (Handles).
+// it is at, and each file handle as a successor would adopt it (Handles) with its session.
 func (m *Machine) Dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, "  machine session "...), m.cfg.Session, 10)
 	b = strconv.AppendInt(append(b, " lease-left "...), int64(m.left), 10)
@@ -89,6 +89,8 @@ func (m *Machine) Dump(b []byte) []byte {
 	}
 	for _, h := range m.Handles(nil) {
 		b = appendHandle(append(b, "  handle "...), &h)
+		b = strconv.AppendUint(append(b, " session "...), m.handleSession(h.Fh), 10)
+		b = append(b, '\n')
 	}
 	return b
 }
@@ -123,5 +125,19 @@ func appendHandle(b []byte, h *Handle) []byte {
 	if h.Wrote {
 		b = append(b, " Wrote"...)
 	}
-	return append(b, '\n')
+	return b
+}
+
+// handleSession is the session handle fh was opened under, or, for a RELEASE in hand, the one the
+// RELEASE arrived under.
+func (m *Machine) handleSession(fh uint64) uint64 {
+	if h := m.handles[fh]; h != nil {
+		return h.session
+	}
+	for _, o := range m.ops {
+		if o.req.Opcode == fuseproto.OpRelease && o.req.Fh == fh {
+			return o.mreq.Session
+		}
+	}
+	return 0
 }

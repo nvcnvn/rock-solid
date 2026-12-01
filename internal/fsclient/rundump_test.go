@@ -94,6 +94,14 @@ func appendMsg(b []byte, m *core.Msg) []byte {
 	return strconv.AppendUint(append(b, " token "...), tok, 10)
 }
 
+// dumpOnPanic, deferred, logs the run's state when a machine panics, then panics again.
+func (r *fsRun) dumpOnPanic() {
+	if p := recover(); p != nil {
+		r.t.Logf("state:\n%s", r.dump(nil))
+		panic(p)
+	}
+}
+
 // dumpAt logs the run's state once the scheduler has taken -seeds.dump-at steps.
 func (r *fsRun) dumpAt() {
 	if at := seeds.DumpAt(); at != 0 && !r.dumped && r.s.Steps() >= at {
@@ -113,8 +121,11 @@ func plantedDump(t *testing.T) (dump []byte, handle string) {
 	if !errors.As(r.run(), &v) {
 		t.Fatal("the planted run passed")
 	}
-	_, after, _ := strings.Cut(v.Err.Error(), "holds handle ")
-	fh, node, _ := strings.Cut(after, ",")
+	_, after, ok := strings.Cut(v.Err.Error(), "holds handle ")
+	fh, node, ok2 := strings.Cut(after, ",")
+	if !ok || !ok2 {
+		t.Fatalf("the planted run failed naming no handle: %v", v.Err)
+	}
 	return v.Dump, "handle fh " + strings.Replace(fh, " of node ", " node ", 1) + strings.TrimSuffix(node, " which no process holds")
 }
 
