@@ -51,7 +51,8 @@ type openRow struct {
 // its key and the rows of each inode and of each group; the orphans to look at once their last
 // opener left, and the set of them and of those whose free is in flight, which a look skips; the
 // free Txns proposed, by token; the newest session table;
-// the groups this replica owns, the asks for a table they made, and the sessions to evict.
+// the groups this replica owns, the asks for a table they and the drains made, the drains' ask not
+// yet answered, and the sessions to evict.
 type registry struct {
 	rows    []openRow
 	index   map[openKey]int
@@ -65,6 +66,7 @@ type registry struct {
 	known   bool
 	owners  []ownership
 	asks    uint64
+	fetch   uint64
 	evicts  []uint64
 	drains  []drain
 	fs      FS
@@ -351,8 +353,9 @@ func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
 
 // drainAsks asks, for the drains of o's group, each mount not yet answered to drain the file
 // every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
-// still waited on after recall, again each recall, as for an unanswered recall. A drain of another
-// term is dropped.
+// still waited on after recall, again each recall, as for an unanswered recall. A mount whose
+// session the table does not list yet, and has not fenced, is asked once a newer table lists it:
+// the drain asks for one, as a grace period does. A drain of another term is dropped.
 func (g *registry) drainAsks(now core.Tick, o *ownership, recall core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
 	g.drains = slices.DeleteFunc(g.drains, func(d drain) bool { return d.at.group == o.group && d.term != o.term })
 	for i := range g.drains {
@@ -373,6 +376,10 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, recall core.Tick, acts
 		for _, w := range d.wait {
 			j := slices.Index(g.sess.Live, w.session)
 			if j < 0 {
+				if g.fetch == 0 && g.holds(w.session) {
+					g.asks++
+					g.fetch = g.asks
+				}
 				continue
 			}
 			a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: g.sess.Nodes[j]}}
@@ -475,6 +482,9 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 		}
 		g.known = true
 	}
+	if answers >= g.fetch {
+		g.fetch = 0
+	}
 	t = &g.sess
 	g.retain(func(r *openRow) bool {
 		switch {
@@ -507,6 +517,9 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 // from the control plane and hands it to SetSessions as answering every ask made before the fetch
 // went out.
 func (sv *Server) FetchSessions() uint64 {
+	if sv.reg.fetch != 0 {
+		return sv.reg.asks
+	}
 	for _, o := range sv.reg.owners {
 		if o.ask != 0 {
 			return sv.reg.asks

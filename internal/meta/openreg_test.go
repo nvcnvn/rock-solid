@@ -783,3 +783,47 @@ func TestADrainOfAFreedFileEnds(t *testing.T) {
 		t.Fatalf("sessions %v evicted over a freed file's drain", got)
 	}
 }
+
+// A drain waiting on a session newer than the owner's session table asks for a newer table, as a
+// grace period does, and reaches the mount through it rather than evicting it; a session that
+// table shows fenced is asked for no table again and evicted after recall_timeout.
+func TestADrainOfASessionNewerThanTheOwnersTableReachesItsMount(t *testing.T) {
+	for _, fenced := range []bool{false, true} {
+		o := newOwner(t, regPlants{})
+		o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+		o.reg(RegOpen, 2)
+		a, b := regAttr, regAttr
+		b.Size, b.AllocEnd = 3, 0
+		if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+			t.Fatal(err)
+		}
+		o.propose()
+		o.purge()
+		o.step(func(*core.Context, *Output) {})
+		if o.sv.FetchSessions() == 0 {
+			t.Fatal("a drain waiting on a session its table does not list asked for no newer table")
+		}
+		if fenced {
+			o.table(chunkstore.SessionTable{Version: 2, Acked: 1, Next: 3, Live: []uint64{1}, Nodes: []uint32{3}})
+		} else {
+			o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}})
+		}
+		o.later(ReclaimGap)
+		if got := o.drains(); len(got) != 0 == fenced {
+			t.Fatalf("with session 2 fenced %v, the owner asked sessions %v to drain the file", fenced, got)
+		}
+		if k := o.sv.FetchSessions(); k != 0 {
+			t.Fatalf("with session 2 fenced %v, the owner asks for a table again (%d)", fenced, k)
+		}
+		if !fenced {
+			o.reg(RegDrained, 2)
+			if ps := o.purge(); len(ps) != 1 || ps[0].Off != 3 {
+				t.Fatalf("once drained, the purger sent %+v, want the punch from byte 3", ps)
+			}
+		}
+		o.later(RecallTimeout)
+		if got := o.sv.Evictions(nil); len(got) != 0 == !fenced {
+			t.Fatalf("with session 2 fenced %v, sessions %v evicted after recall_timeout", fenced, got)
+		}
+	}
+}
