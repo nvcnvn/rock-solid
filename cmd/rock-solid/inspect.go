@@ -29,7 +29,7 @@ var errHeld = errors.New("the disk is held, by its daemon, another inspect, a mo
 func runInspect(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	pool := fs.Uint("pool", 1, "the pool the disk's store serves, its node's -pool")
+	pool := fs.Uint("pool", 1, "the pool whose PGs on the disk to list")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

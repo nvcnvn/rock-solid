@@ -11,7 +11,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// twoPools is a cluster of four disks on the real control plane holding two rep3 pools of four PGs each,
+// twoPools is a cluster of four disks on the real control plane holding two rep3 pools, of four PGs and of otherPGs,
 // placed on the same disks, with volume v of pool v's chunks written.
 type twoPools struct {
 	a      *authority
