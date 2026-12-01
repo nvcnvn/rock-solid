@@ -726,8 +726,8 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	m.run(o, out)
 }
 
-// made reports o a request whose Txn makes an inode, as its step after the send says, whose
-// replay record names that inode.
+// made reports whether o's last send was a create's Txn, whose replay record ends with the inode
+// it made.
 func made(o *op) bool {
 	switch o.req.Opcode {
 	case fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpSymlink, fuseproto.OpMknod:

@@ -837,11 +837,8 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	}
 }
 
-// The crash run's found seeds. 162: a fence dropped a write the node had told its kernel of in a
-// LOOKUP, so a READ through a later handle came back short of the kernel's size, cut it, and made
-// it drop the answer to another open's LOOKUP, sent before, with the size a close committed since;
-// then a write of a fenced session waited for good for the purge of the file its owner had freed,
-// as the run has no purger.
+// The crash run's found seeds, kept as regression runs; the bugs they found have moved off them
+// and the unit tests beside each fix cover those.
 func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 	for _, seed := range []uint64{162} {
 		if err := newFSRun(t, seed, plants{}).run(); err != nil {

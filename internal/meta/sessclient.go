@@ -137,7 +137,7 @@ func (s *SessionClient) Answer(leader core.NodeID, run uint64, a *SessionAnswer,
 		return false
 	}
 	s.answered, s.arrived = a.Request, t.Raw
-	s.settled = s.settled || a.Incarnation >= s.inc
+	s.settled = s.settled || a.Incarnation == s.inc
 	switch a.Status {
 	case SessionRenewed:
 		if s.plant.windowPerNode {

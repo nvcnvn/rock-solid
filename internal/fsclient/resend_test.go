@@ -403,9 +403,9 @@ func (h *mount) linkAgain(ino uint64, name string) {
 	}
 }
 
-// A resent CREATE or MKDIR whose first send applied answers the inode it made, not one the
+// A resent CREATE, MKDIR or MKNOD whose first send applied answers the inode it made, not one the
 // restarted daemon drew for it.
-func TestAResentCreateOrMkdirAnswersTheInodeItMade(t *testing.T) {
+func TestAResentCreateMkdirOrMknodAnswersTheInodeItMade(t *testing.T) {
 	for _, op := range []fuseproto.Opcode{fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpMknod} {
 		h := newMount(t, Config{})
 		r := fuseproto.Request{Opcode: op, NodeID: meta.RootInode, Name: []byte("n"), Mode: uint32(meta.ModeFile | 0o644)}

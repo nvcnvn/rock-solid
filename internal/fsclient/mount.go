@@ -384,7 +384,7 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		if ev.Msg.Buf != core.NoBuf {
 			ctx.Pool.Free(ev.Msg.Buf)
 		}
-		if err == nil && session == g.session && g.mapped {
+		if err == nil && session == g.session && g.mapped && (!g.unsettled || g.plant.noIncFence) {
 			g.reclaim(ctx, group, term)
 		}
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group() && kind == meta.KindDrain:
