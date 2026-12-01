@@ -153,3 +153,20 @@ func TestAHandleACreateGivesOnItsOpenersCredentialsIsListedBeforeItsReply(t *tes
 		t.Fatalf("%d replies", n)
 	}
 }
+
+// A handle of a session the mount left, whose acknowledged writes that session's end dropped, fails
+// its FLUSH with EIO at a successor too, as it did at its predecessor.
+func TestAHandleOfALeftSessionFailsAtASuccessor(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("unflushed")))
+	h.m.SetSession(9, &h.out)
+	h.serve()
+	listed := h.m.Handles(nil)
+	cfg := h.m.cfg
+	h.m = New(cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
+}
