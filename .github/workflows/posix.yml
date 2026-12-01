@@ -1,5 +1,5 @@
 # The POSIX and fsx suites (scripts/posix.sh) over real FUSE mounts on a hosted runner: nightly, on
-# demand, and on a push to main or a gate branch that changes the mount's code. Not part of the gate.
+# demand, and on a push to a gate branch that changes the mount's code. Not part of the gate.
 name: posix
 
 on:
@@ -7,7 +7,7 @@ on:
     - cron: "17 2 * * *"
   workflow_dispatch:
   push:
-    branches: [main, gate/**]
+    branches: [gate/**]
     paths:
       - cmd/rock-solid/mount*.go
       - internal/frontend/**
