@@ -834,6 +834,11 @@ func TestAPurgersStateCountsPendingEntriesAndTheTimeSinceItMoved(t *testing.T) {
 	if !running || pending != 1 || stalled < RecallTimeout/2 {
 		t.Fatalf("with its entry undrained for %d, the purger is running %v with %d pending, stalled %d", RecallTimeout/2, running, pending, stalled)
 	}
+	o.sv.wake(o.c.n[o.l].s.group)
+	o.purge()
+	if _, pending, _ := state(); pending != 1 {
+		t.Fatalf("a woken purger that read the lists again from their start counts %d pending, want its one entry once", pending)
+	}
 	o.reg(RegDrained, 1)
 	ps := o.purge()
 	if len(ps) != 1 {

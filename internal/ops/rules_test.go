@@ -427,7 +427,8 @@ func TestStatusFlagsAPurgerThatIsMissingOrHoldsEntriesTooLong(t *testing.T) {
 	}{
 		{"missing", PurgeFacts{HasTable: true}, "metadata group 2: no purger runs on its leader node-1, so its purge entries are never run · purge_stalled"},
 		{"stalled", PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 90_000_000}, "metadata group 2: its purger on node-1 holds 3 purge entries, none finished for 1m30s · purge_stalled"},
-		{"waiting for a table", PurgeFacts{}, ""},
+		{"waiting for a table", PurgeFacts{NoTableUs: 59_000_000}, ""},
+		{"no table for a minute", PurgeFacts{NoTableUs: 90_000_000}, "metadata group 2: its leader node-1 has held no placement table for 1m30s, which its purger waits for · purge_stalled"},
 		{"young", PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 59_000_000}, ""},
 		{"idle", PurgeFacts{HasTable: true, Running: true}, ""},
 	} {

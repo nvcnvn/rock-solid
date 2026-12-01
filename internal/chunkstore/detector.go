@@ -113,7 +113,7 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 // since NormalFrom (0 until then), once its heartbeats are normal, which both waits count from.
 type DownState struct {
 	Failed, Inherited, Damped, Normal bool
-	NormalFrom             core.Tick
+	NormalFrom                        core.Tick
 }
 
 // Down is disk id's DownState, false for a disk the detector does not hold down.

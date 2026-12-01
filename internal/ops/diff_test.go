@@ -62,7 +62,7 @@ var disagreements = []disagreement{
 	}},
 	{"halted", Act, func(c *cluster) { c.halt(2, "decode") }},
 	{"halted-by-comparison", Act, func(c *cluster) { c.halt(2, "comparison") }},
-	{"purger-missing", Act, func(c *cluster) { c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true} }},
+	{"purger-missing", Settling, func(c *cluster) { c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true} }},
 	{"purge-pending", Settling, func(c *cluster) {
 		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 2, StalledUs: 5_000_000}
 	}},
@@ -590,5 +590,32 @@ func TestAPurgeThatWaitsPastItsDeadlineIsActAndAYoungOneIsNotShown(t *testing.T)
 	cl.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: false}
 	if r := rowOf(cl.diff(&Seen{}, at), "purger-missing"); r != nil {
 		t.Errorf("a leader that holds no placement table yet is missing its purger: %+v", *r)
+	}
+}
+
+func TestAMissingPurgerSettlesForASecondBeforeItIsAct(t *testing.T) {
+	c := newCluster(3)
+	c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true}
+	var s Seen
+	if r := rowOf(c.diff(&s, at), "purger-missing"); r == nil || r.Class != Settling {
+		t.Fatalf("a purger missing at first sight is %+v, want class %s", r, Settling)
+	}
+	if r := rowOf(c.diff(&s, at.Add(purgeSeen+AnswerAge)), "purger-missing"); r == nil || r.Class != Act {
+		t.Fatalf("a purger still missing a second on is %+v, want class %s", r, Act)
+	}
+}
+
+func TestAHaltedLeaderRaisesOnlyTheHaltedRow(t *testing.T) {
+	for _, p := range []PurgeFacts{{HasTable: true}, {HasTable: true, Running: true, Pending: 2, StalledUs: 90_000_000}} {
+		c := newCluster(3)
+		c.node(1).Replicas[0].Purge = &p
+		c.halt(1, "decode")
+		df := c.diff(&Seen{}, at)
+		if rowOf(df, "halted") == nil || rowOf(df, "purger-missing") != nil || rowOf(df, "purge-pending") != nil {
+			t.Errorf("a halted leader with purger %+v raises %+v, want the halted row alone", p, df.Rows)
+		}
+		if st := c.status(); st.Fires("purge_stalled") {
+			t.Errorf("a halted leader with purger %+v raises purge_stalled:\n%s", p, st.Text())
+		}
 	}
 }

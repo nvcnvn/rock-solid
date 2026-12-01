@@ -77,6 +77,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
 			if r := &f.Replicas[len(f.Replicas)-1]; r.Leader == r.ID {
 				p := ops.PurgeFacts{HasTable: d.rep != nil && d.rep.Table().Epoch != 0}
+				if !p.HasTable {
+					p.NoTableUs = ctx.Now - min(d.start.Boot, ctx.Now)
+				}
 				p.Running, p.Pending, p.StalledUs = d.sv.PurgerState(ctx, r.Group)
 				r.Purge = &p
 			}
@@ -263,7 +266,6 @@ func committed(c *meta.Control, k *ops.Ctl) {
 	}
 }
 
-// soft is leader c's soft state at now.
 func downCause(st chunkstore.DownState) string {
 	switch {
 	case st.Inherited:
@@ -274,6 +276,7 @@ func downCause(st chunkstore.DownState) string {
 	return "silent"
 }
 
+// soft is leader c's soft state at now.
 func soft(now core.Tick, c *meta.Control) *ops.Leader {
 	l := &ops.Leader{}
 	if det := c.Detector(); det != nil {

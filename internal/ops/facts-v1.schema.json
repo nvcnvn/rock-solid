@@ -939,6 +939,10 @@
               "has_table": {
                 "type": "boolean"
               },
+              "no_table_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "pending": {
                 "minimum": 0,
                 "type": "integer"

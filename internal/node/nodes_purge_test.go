@@ -571,7 +571,7 @@ func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
 				case rep.Group != fsGroup:
 				case rep.Leader == rep.ID && dm == lead:
 					leaders++
-					if p := rep.Purge; p == nil || !p.Running || !p.HasTable || p.Pending != 0 {
+					if p := rep.Purge; p == nil || !p.Running || !p.HasTable || p.NoTableUs != 0 || p.Pending != 0 {
 						t.Errorf("the leader of group %d reports its purger as %+v", rep.Group, p)
 					}
 				case rep.Purge != nil:

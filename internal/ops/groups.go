@@ -209,7 +209,7 @@ const purgeSeen = time.Second
 func (v *view) leaderPurger(group uint64) (node uint32, p *PurgeFacts) {
 	for _, f := range v.read {
 		for i := range f.Replicas {
-			if r := &f.Replicas[i]; r.Group == group && r.Purge != nil && r.Leader == r.ID {
+			if r := &f.Replicas[i]; r.Group == group && r.Purge != nil && r.Leader == r.ID && r.HaltIndex == 0 {
 				return f.Node.ID, r.Purge
 			}
 		}
@@ -224,6 +224,9 @@ func (v *view) purger(group uint64) (string, bool) {
 	case p == nil:
 		return "", false
 	case !p.HasTable:
+		if waited := time.Duration(p.NoTableUs) * time.Microsecond; waited >= purgeStallAfter {
+			return fmt.Sprintf("its leader %s has held no placement table for %s, which its purger waits for", NodeName(node), waited.Round(time.Second)), true
+		}
 		return "its leader " + NodeName(node) + " holds no placement table yet, which its purger waits for", false
 	case !p.Running:
 		return "no purger runs on its leader " + NodeName(node) + ", so its purge entries are never run", true
@@ -231,13 +234,6 @@ func (v *view) purger(group uint64) (string, bool) {
 		return "its purger on " + NodeName(node) + " runs, with no entry pending", false
 	}
 	stalled := time.Duration(p.StalledUs) * time.Microsecond
-	text := fmt.Sprintf("its purger on %s holds %s, none finished for %s", NodeName(node), purgeEntries(p.Pending), stalled.Round(time.Second))
+	text := fmt.Sprintf("its purger on %s holds %s, none finished for %s", NodeName(node), count(int(p.Pending), "purge entry"), stalled.Round(time.Second))
 	return text, stalled >= purgeStallAfter
-}
-
-func purgeEntries(n uint32) string {
-	if n == 1 {
-		return "1 purge entry"
-	}
-	return fmt.Sprintf("%d purge entries", n)
 }

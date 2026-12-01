@@ -40,11 +40,11 @@ type PurgePunch struct {
 
 // purger is a group's purger in term: the run of entries it read, the entry at it punches, the
 // punches of it sent since the entry's start, the tokens of those in flight, and the Txn it waits
-// on. pending is the entries of the slot it last read, drained or not, and moved when it last
-// found no entry, recorded progress or removed a run, progressed that one happened since. failed abandons the run once its punches are in; idle is when it may read the lists again,
-// from cursor; woken, that an entry was added or a drain answered since its pass began, which then
-// goes on from the lists' start rather than wait; refused, that a punch of its last run failed, whose
-// wait no wake cuts short.
+// on. pending is the entries its last scan found, drained or not, and moved when it last found
+// none, recorded progress or removed a run, progressed that one happened since. failed abandons the
+// run once its punches are in; idle is when it may read the lists again, from cursor; woken, that an
+// entry was added or a drain answered since its pass began, which then goes on from the lists' start
+// rather than wait; refused, that a punch of its last run failed, whose wait no wake cuts short.
 type purger struct {
 	group, term uint64
 	run         []runEntry
@@ -280,7 +280,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 }
 
 // PurgerState is the state of the purger of group, which a replica that leads it runs: whether
-// one runs, how many entries of the slot it last read are pending, and how long it has gone
+// one runs, how many entries its last scan found, and how long it has gone
 // without finding none, recording progress or removing a run while some are.
 func (sv *Server) PurgerState(ctx *core.Context, group uint64) (running bool, pending uint32, stalled core.Tick) {
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == group })
@@ -318,7 +318,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 				}
 				return false
 			}
-			p.woken = false
+			p.woken, p.pending = false, 0
 			continue
 		}
 		k := decodePurgeKey(sv.scan.KVs[0].Key)

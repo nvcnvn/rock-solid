@@ -542,13 +542,14 @@ func (d *differ) softState() {
 		Action:  "check that those disks' nodes reach the leader: rock-solid status"}, age: -1, settle: 2 * heartbeat})
 }
 
-// purgers raises a row for each led group whose purger is missing, or holds entries it has not finished for a second;
-// past purgeStallAfter the second turns to Act.
+// purgers raises a row for each led group, not halted, whose purger is missing or holds entries it has not finished
+// for a second; the first settles for purgeSeen, since a leader starts its purger at its next event after its node
+// receives the table, and the second turns to Act past purgeStallAfter.
 func (d *differ) purgers() {
 	for _, f := range d.v.read {
 		for _, r := range f.Replicas {
 			p := r.Purge
-			if p == nil || r.Leader != r.ID || !p.HasTable {
+			if p == nil || r.Leader != r.ID || r.HaltIndex != 0 || !p.HasTable {
 				continue
 			}
 			group, n := d.groupName(r.Group), NodeName(f.Node.ID)
@@ -557,13 +558,14 @@ func (d *differ) purgers() {
 			stalled := time.Duration(p.StalledUs) * time.Microsecond
 			switch {
 			case !p.Running:
-				d.add(row{Row: Row{Kind: "purger-missing", Class: Act, Node: f.Node.ID, Subject: subject,
-					Text:    fmt.Sprintf("%s leads %s and holds a placement table, but runs no purger for it", n, group),
-					Meaning: "no purge entry of the group is run: the chunks of files unlinked or truncated stay, and a write that waits on a truncate's purge waits for ever",
-					Action:  action}, age: -1})
+				d.add(row{Row: Row{Kind: "purger-missing", Class: Settling, Node: f.Node.ID, Subject: subject,
+					Text:      fmt.Sprintf("%s leads %s and holds a placement table, but runs no purger for it", n, group),
+					Meaning:   "no purge entry of the group is run: the chunks of files unlinked or truncated stay, and a write that waits on a truncate's purge waits for ever",
+					Action:    action,
+					Meanwhile: "none: the leader starts its purger at its next event once its node holds the table"}, age: -1, settle: purgeSeen})
 			case p.Pending > 0 && stalled >= purgeSeen:
 				d.add(row{Row: Row{Kind: "purge-pending", Class: Settling, Node: f.Node.ID, Subject: subject,
-					Text:      fmt.Sprintf("%s's purger of %s holds %s, none finished for %s", n, group, purgeEntries(p.Pending), stalled.Round(time.Second)),
+					Text:      fmt.Sprintf("%s's purger of %s holds %s, none finished for %s", n, group, count(int(p.Pending), "purge entry"), stalled.Round(time.Second)),
 					Meaning:   "a truncate's entry waits for every mount that had the file open to answer its drain or be fenced, up to recall_timeout plus session_lease; a write extending the file waits for the entry",
 					Action:    action + ": a drain waits on a mount, or a punch is refused",
 					Meanwhile: "none: the purger runs the entry once its drain ends"}, age: stalled, settle: purgeStallAfter})
