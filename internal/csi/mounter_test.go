@@ -258,22 +258,21 @@ func TestMounterRestoreStartsTheStagedDaemons(t *testing.T) {
 	m.mu.Unlock()
 	_ = old.cmd.Process.Kill()
 
-	g := &fakeMounts{mounted: map[string]int{}}
+	g := &fakeMounts{mounted: map[string]int{"/stage/a": 1, "/stage/b": 1}}
 	n := g.mounter("sleep")
 	n.State = state
 	if err := n.Restore(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if ch := n.child("/stage/a"); ch != nil {
-			_ = ch.cmd.Process.Kill()
-		}
-	})
-	if err := serve(t, n).Mount(context.Background(), 7, "/stage/a"); err != nil {
+	nc := serve(t, n)
+	if err := nc.Mount(context.Background(), 7, "/stage/a"); err != nil {
 		t.Fatal(err)
 	}
 	if starts, unmounts := g.count(); starts != 1 || unmounts != 0 || n.child("/stage/b") != nil {
 		t.Fatalf("the restored mounter started %d daemons and unmounted %d times; /stage/b's daemon %v", starts, unmounts, n.child("/stage/b"))
+	}
+	if err := nc.Mount(context.Background(), 0, "/stage/a"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -334,5 +333,32 @@ func TestMounterRestoreStartsNoDaemonForAPathNoLongerMounted(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if starts, _ := g.count(); starts != 0 {
 		t.Fatalf("the restored mounter started a daemon %d times for a path nothing mounts", starts)
+	}
+}
+
+// A successor that cannot adopt exits at once; each one in a row waits twice as long as the one
+// before it to start, so a mount that waits for its unstage does not start a daemon every Again.
+func TestMounterBacksOffASuccessorThatExitsAtOnce(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	c := serve(t, m)
+	if err := c.Mount(context.Background(), 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	sleep := m.Command
+	m.Command = func(node, volume uint32, path string) *exec.Cmd {
+		sleep(node, volume, path)
+		return exec.Command("true")
+	}
+	m.mu.Unlock()
+	_ = m.child("/stage/a").cmd.Process.Kill()
+	time.Sleep(300 * time.Millisecond)
+	starts, _ := f.count()
+	if err := c.Mount(context.Background(), 0, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	if starts < 3 || starts > 8 {
+		t.Fatalf("in 300 ms at Again 10 ms the successors started %d times, want them backing off", starts)
 	}
 }

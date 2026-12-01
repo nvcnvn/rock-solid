@@ -46,7 +46,8 @@ type Mounter struct {
 	Release func(path string) error
 	// State is the file that names the staged volumes; "" keeps none.
 	State string
-	// Again is how long after a daemon that served exits its successor starts.
+	// Again is how long after a daemon that served exits its successor starts, doubled for each
+	// successor in a row that exits soon.
 	Again time.Duration
 
 	mu       sync.Mutex
@@ -60,7 +61,14 @@ type child struct {
 	err    error
 	// served is set once the daemon's mount served, after which its exit starts a successor.
 	served bool
+	// again is how long after its exit its successor starts: Again, doubled up to maxAgain for
+	// each daemon in a row that exits within maxAgain, as one that cannot adopt does.
+	again   time.Duration
+	started time.Time
 }
+
+// maxAgain caps the wait before a successor starts.
+const maxAgain = time.Minute
 
 // stopWait is how long an unstage waits for a daemon's exit on SIGTERM before it kills it.
 const stopWait = 10 * time.Second
@@ -114,8 +122,10 @@ var (
 	errSlow = errors.New("the daemon did not mount in time")
 )
 
-// Restore starts the daemon of every volume State names as staged, without clearing its path: each
-// adopts the mount the holder kept from its predecessor.
+// Restore starts the daemon of every volume State names as staged and still mounted, without
+// clearing its path: each adopts the mount the holder kept from its predecessor. A path no longer
+// mounted, as after a reboot, is dropped and what the holder kept of it released: kubelet stages
+// again what its pods still need.
 func (m *Mounter) Restore() error {
 	b, err := os.ReadFile(m.State)
 	if m.State == "" || errors.Is(err, os.ErrNotExist) {
@@ -131,19 +141,25 @@ func (m *Mounter) Restore() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for path, volume := range staged {
-		if _, err := m.start(volume, path, true); err != nil {
+		if !m.Mounted(path) {
+			log.Printf("mounter: volume %d at %s is no longer mounted, so it is not started again (release: %v)", volume, path, m.release(path))
+			continue
+		}
+		if _, err := m.start(volume, path, true, m.Again); err != nil {
 			log.Printf("mounter: volume %d at %s not started again: %v", volume, path, err)
 		}
 	}
+	m.save()
 	return nil
 }
 
-// start starts volume's daemon at path, in m.mu, and names it in State.
-func (m *Mounter) start(volume uint32, path string, served bool) (*child, error) {
+// start starts volume's daemon at path, in m.mu, whose successor waits again after it exits; a
+// served daemon is named in State.
+func (m *Mounter) start(volume uint32, path string, served bool, again time.Duration) (*child, error) {
 	if m.children == nil {
 		m.children = map[string]*child{}
 	}
-	c := &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served}
+	c := &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served, again: again, started: time.Now()}
 	if err := c.cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -160,8 +176,8 @@ func (m *Mounter) start(volume uint32, path string, served bool) (*child, error)
 			delete(m.children, path)
 			m.save()
 		default:
-			log.Printf("mounter: volume %d's daemon at %s exited (%v), so a successor adopts its mount", volume, path, c.err)
-			time.AfterFunc(m.Again, func() { m.again(c, path) })
+			log.Printf("mounter: volume %d's daemon at %s exited (%v), so a successor adopts its mount in %v", volume, path, c.err, c.again)
+			time.AfterFunc(c.again, func() { m.again(c, path) })
 		}
 	}()
 	return c, nil
@@ -174,9 +190,14 @@ func (m *Mounter) again(c *child, path string) {
 	if m.children[path] != c {
 		return
 	}
-	if _, err := m.start(c.volume, path, true); err != nil {
+	again := m.Again
+	if time.Since(c.started) < maxAgain {
+		again = min(2*c.again, maxAgain)
+	}
+	if _, err := m.start(c.volume, path, true, again); err != nil {
 		log.Printf("mounter: volume %d at %s: %v", c.volume, path, err)
-		time.AfterFunc(m.Again, func() { m.again(c, path) })
+		c.again = again
+		time.AfterFunc(again, func() { m.again(c, path) })
 	}
 }
 
@@ -187,7 +208,9 @@ func (m *Mounter) save() {
 	}
 	staged := make(map[string]uint32, len(m.children))
 	for path, c := range m.children {
-		staged[path] = c.volume
+		if c.served {
+			staged[path] = c.volume
+		}
 	}
 	b, _ := json.Marshal(staged)
 	tmp := m.State + ".tmp"
@@ -214,7 +237,7 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 	case c == nil:
 		err := m.clear(path)
 		if err == nil {
-			c, err = m.start(volume, path, false)
+			c, err = m.start(volume, path, false, m.Again)
 		}
 		if err != nil {
 			m.mu.Unlock()
@@ -239,6 +262,7 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 	}
 	m.mu.Lock()
 	c.served = true
+	m.save()
 	m.mu.Unlock()
 	return nil
 }
