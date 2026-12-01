@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -352,4 +353,40 @@ func TestAGetxattrOfACapabilityAnotherNodeRemovedAnswersENODATA(t *testing.T) {
 	}
 	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino, Name: []byte("security.capability")}))
 	h.errno(h.getxattr(ino, "security.capability", 0), ENODATA)
+}
+
+// A file with more xattrs than a fetch reads: a name that sorts before the last head read is known
+// absent from the fetch alone, and one past it is read.
+func TestAGetxattrPastTheFetchedHeadsReadsOnlyNamesAfterThem(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	for i := range xattrsCached + 1 {
+		h.ok(h.setxattr(ino, "user."+strconv.Itoa(i), []byte{byte(i)}, 0))
+	}
+	reads := func(name string) (int, uint64) {
+		h.held = true
+		u := h.getxattr(ino, name, 64)
+		n := 0
+		for len(h.reads) > 0 {
+			rs := h.reads
+			h.reads, n = nil, n+len(rs)
+			for _, rd := range rs {
+				h.answerRead(rd)
+			}
+			h.serve()
+		}
+		h.held = false
+		h.m.nodes[ino].xUntil = 0
+		return n, u
+	}
+	n, u := reads("security.capability")
+	h.errno(u, ENODATA)
+	if n != 1 {
+		t.Fatalf("%d reads for a name before the fetched heads", n)
+	}
+	last := "user." + strconv.Itoa(xattrsCached)
+	n, u = reads(last)
+	if v := h.ok(u); n != 2 || !bytes.Equal(v, []byte{xattrsCached}) {
+		t.Fatalf("%d reads answered %q for %s", n, v, last)
+	}
 }

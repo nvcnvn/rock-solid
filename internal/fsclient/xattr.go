@@ -15,6 +15,11 @@ const (
 	listLimit    = 1024
 )
 
+// capability is the xattr the kernel removes before an unprivileged write when GETXATTR answers it
+// is there, failing the write on any error but EOPNOTSUPP, so its presence is never answered from
+// the cache: another node's write may have removed it.
+var capability = []byte("security.capability")
+
 // attrSlot is the token slot of an attribute fetch, which tookScan takes.
 const attrSlot = -2
 
@@ -46,7 +51,8 @@ func (m *Machine) tookScan(o *op, kvs []meta.KV) {
 }
 
 // cachedXattr looks name up in the xattrs ino's node read with its attributes: its head, whether
-// it is there, and whether the cache knows, being current and holding it or every xattr.
+// it is there, and whether the cache knows, being current and holding it, every xattr, or the heads
+// past name, as the fetch scans them in key order.
 func (m *Machine) cachedXattr(ino uint64, name []byte) (head []byte, ok, known bool) {
 	n := m.nodes[ino]
 	if n == nil || m.tick >= n.xUntil {
@@ -57,7 +63,7 @@ func (m *Machine) cachedXattr(ino uint64, name []byte) (head []byte, ok, known b
 			return kv.Value, true, true
 		}
 	}
-	return nil, false, n.xall
+	return nil, false, n.xall || len(n.xattrs) > 0 && bytes.Compare(name, n.xattrs[len(n.xattrs)-1].Key) < 0
 }
 
 // sized answers a GETXATTR or LISTXATTR with v, or with its length when the request asks for that.
@@ -74,9 +80,10 @@ func (m *Machine) sized(o *op, v []byte, out *Output) {
 	m.end(o, out)
 }
 
-// getxattr serves GETXATTR from the node's cached heads while they are current, or else from an
-// attribute fetch that refills them, as the kernel asks for security.capability before every
-// write; or a read of the head when the fetch does not hold it; and then the pieces past the head.
+// getxattr serves GETXATTR from the node's cached heads while they are current, but for a
+// capability they hold, or else from an attribute fetch that refills them, as the kernel asks for
+// security.capability before every write; or a read of the head when neither answers; and then
+// the pieces past the head.
 func (m *Machine) getxattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	switch o.step {
@@ -90,7 +97,7 @@ func (m *Machine) getxattr(o *op, out *Output) {
 		}
 		head, ok, known := m.cachedXattr(ino, o.req.Name)
 		switch {
-		case o.again || !known && (o.step == 3 || m.cacheFor() == 0):
+		case o.again || !known && (o.step == 3 || m.cacheFor() == 0) || ok && o.step == 0 && bytes.Equal(o.req.Name, capability):
 			o.step = 1
 			m.get(o, 0, ino, meta.InodeXattr, o.req.Name, out)
 			return
