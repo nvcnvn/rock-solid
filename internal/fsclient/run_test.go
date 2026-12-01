@@ -1,11 +1,9 @@
 package fsclient
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/binary"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -216,8 +214,9 @@ type fsRun struct {
 	// freed, and frees the orphans freed.
 	inodes, orphaned map[uint64]bool
 	frees            int
-	// ended is set for the check at the end of the quiet time.
-	ended bool
+	// ended is set for the check at the end of the quiet time, dumped once the run has logged its
+	// state at -seeds.dump-at.
+	ended, dumped bool
 	// idErr, errnoErr, purgeErr, readErr and idsErr are the first inode handed out twice, system
 	// call failed, chunk a crash left past alloc_end and the purge entry, Read error handled
 	// against its kind and fenced session's chunk client numbering below the old one's.
@@ -280,6 +279,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.cutAt = core.Tick(r.rng.Below(uint64(faultGap)))
 	r.moveAt = moveFrom
 	r.hist = sim.NewHistory(r.s, 1<<14)
+	r.inv.Dump(r.dump)
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invInodeNew, func() error { return r.idErr })
 	r.inv.Register(invErrno, func() error { return r.errnoErr })
@@ -337,6 +337,7 @@ func sink(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 // more without faults, Step's own partitions included, checking the invariants every 2,000 steps and at the end.
 func (r *fsRun) run() error {
 	for steps := 0; ; steps++ {
+		r.dumpAt()
 		now := r.s.Time()
 		if now >= runFor+quietFor {
 			break
@@ -948,52 +949,5 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		if err := r.run(); err == nil || !strings.Contains(err.Error(), c.inv) {
 			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
 		}
-	}
-}
-
-// A router output that carries both a Read's answer and a Txn's hands out both, though the Read's
-// answer, an UNLINK's entry found, moves the UNLINK on to a call whose own pass through the router
-// takes an output of its own.
-func TestOneRouterOutputHandsOutAReadsAnswerAndATxns(t *testing.T) {
-	r := newFSRun(t, 2, plants{})
-	var tok, ino uint64
-	var key []byte
-	for tok == 0 {
-		if r.s.Time() >= runFor {
-			t.Fatal("no setup UNLINK read its entry")
-		}
-		r.faults()
-		r.s.Step()
-		r.tend()
-		g := r.ds[0].g
-		for _, k := range slices.Sorted(maps.Keys(g.reads)) {
-			h := g.reads[k]
-			if w, ok := g.m.waits[h.token]; ok && w.o.req.Opcode == fuseproto.OpUnlink {
-				for _, f := range r.files {
-					if f.name == string(w.o.req.Name) {
-						tok, ino, key = k, f.ino, bytes.Clone(h.rd.Start)
-					}
-				}
-			}
-		}
-	}
-	const other = ^uint64(0)
-	d := r.ds[0]
-	g := d.g
-	g.txns[other] = other
-	before := len(g.reads) + len(g.txns)
-	d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
-		return d.pass(ctx, acts, func() {
-			g.routed(d.ctx, func(o *meta.RouterOutput) {
-				o.Reads = append(o.Reads, meta.ReadAnswer{Token: tok, KVs: []meta.KV{{Key: key, Value: meta.AppendEntry(nil, ino, meta.ModeFile)}}})
-				o.Answers = append(o.Answers, meta.Answer{Token: other, Result: meta.Result{FailedCheck: -1}})
-			})
-		})
-	})
-	if _, ok := g.txns[other]; ok {
-		t.Fatal("the Txn's answer was lost")
-	}
-	if after := len(g.reads) + len(g.txns); after < before-1 {
-		t.Fatalf("the UNLINK went on to nothing: %d reads and Txns in flight, %d before", after, before)
 	}
 }

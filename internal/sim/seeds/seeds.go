@@ -16,7 +16,11 @@ var (
 	count = flag.Int("seeds", 0, "seeds each seeded test runs, in place of its own count")
 	from  = flag.Int64("seeds.first", -1, "the first seed each seeded test runs, in place of its own")
 	shard = flag.String("seeds.shard", "", "i/k: run only the i-th of k equal contiguous parts of the seeds")
+	dump  = flag.Uint64("seeds.dump-at", 0, "log the state of a run that dumps it once its scheduler has taken this many steps")
 )
+
+// DumpAt is the scheduler step -seeds.dump-at names, 0 for none.
+func DumpAt() uint64 { return *dump }
 
 // Default reports whether no seed flag is set, so each test runs its own seeds and a check across them holds.
 func Default() bool {

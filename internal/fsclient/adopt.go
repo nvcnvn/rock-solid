@@ -32,7 +32,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode == fuseproto.OpRelease && o.step == 1 {
-			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: o.mreq.Session != m.cfg.Session})
+			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: o.mreq.Session != m.cfg.Session && !m.plant.releaseUnfenced})
 		}
 	}
 	return dst

@@ -168,6 +168,8 @@ type plants struct {
 	noIncFence bool
 	// stateAfterReplies writes the mount's state after the replies of a pass rather than before.
 	stateAfterReplies bool
+	// releaseUnfenced lists a RELEASE in hand under a session the mount has left without Fenced.
+	releaseUnfenced bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

@@ -1,0 +1,127 @@
+package fsclient
+
+import (
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// Dump appends the mount's state as text lines, for a failed run's report: its session, the one it
+// resumed and whether that is settled, its lease's end, the Reads it sent and holds, its Txns in
+// flight, the handles a predecessor listed that the machine has yet to take, then the machine's.
+func (g *Mount) Dump(b []byte) []byte {
+	b = strconv.AppendUint(append(b, "  mount inc "...), g.inc, 10)
+	b = strconv.AppendUint(append(b, " session "...), g.session, 10)
+	b = strconv.AppendUint(append(b, " resumed "...), g.resumed, 10)
+	b = strconv.AppendUint(append(b, " resumed-inc "...), g.resumedInc, 10)
+	if g.unsettled {
+		b = append(b, " unsettled"...)
+	} else {
+		b = append(b, " settled"...)
+	}
+	b = strconv.AppendUint(append(b, " dead "...), g.dead, 10)
+	b = strconv.AppendUint(append(b, " fenced "...), g.fenced, 10)
+	b = strconv.AppendUint(append(b, " lease-until "...), uint64(g.until), 10)
+	b = append(b, '\n')
+	for _, tok := range slices.Sorted(maps.Keys(g.reads)) {
+		b = appendRead(append(b, "  read sent "...), g.reads[tok])
+	}
+	for _, s := range g.parked {
+		b = appendRead(append(b, "  read parked "...), s)
+	}
+	for _, s := range g.polls {
+		b = appendRead(append(b, "  read polled "...), s)
+	}
+	for _, tok := range slices.Sorted(maps.Keys(g.txns)) {
+		b = strconv.AppendUint(append(b, "  txn sent "...), tok, 10)
+		b = strconv.AppendUint(append(b, " request "...), g.txns[tok], 10)
+		b = append(b, '\n')
+	}
+	b = strconv.AppendInt(append(b, "  lapse holds txns "...), int64(len(g.held)), 10)
+	b = strconv.AppendInt(append(b, " writes "...), int64(len(g.writes)), 10)
+	b = strconv.AppendInt(append(b, " frames "...), int64(len(g.waiting)), 10)
+	b = append(b, '\n')
+	for i := range g.adopted {
+		b = appendHandle(append(b, "  adopted, not yet taken: "...), &g.adopted[i])
+	}
+	if g.m != nil {
+		b = g.m.Dump(b)
+	}
+	return b
+}
+
+var regNames = [...]string{meta.RegOpen: "open", meta.RegRelease: "release",
+	meta.RegReopen: "reopen", meta.RegReclaimed: "reclaimed", meta.RegDrained: "drained"}
+
+func appendRead(b []byte, s *sentRead) []byte {
+	b = strconv.AppendUint(append(b, "token "...), s.token, 10)
+	b = strconv.AppendUint(append(b, " group "...), s.group, 10)
+	if s.rd.Reg != meta.RegNone && int(s.rd.Reg) < len(regNames) {
+		b = append(append(b, " reg "...), regNames[s.rd.Reg]...)
+		b = strconv.AppendUint(append(b, " session "...), s.rd.Session, 10)
+		b = strconv.AppendUint(append(b, " term "...), s.rd.Term, 10)
+	}
+	b = strconv.AppendQuote(append(b, " start "...), string(s.rd.Start))
+	return append(b, '\n')
+}
+
+// Dump appends the machine's state as text lines: its session, each request in hand with the step
+// it is at, and each file handle as a successor would adopt it (Handles).
+func (m *Machine) Dump(b []byte) []byte {
+	b = strconv.AppendUint(append(b, "  machine session "...), m.cfg.Session, 10)
+	b = strconv.AppendInt(append(b, " lease-left "...), int64(m.left), 10)
+	b = strconv.AppendInt(append(b, " blocked "...), int64(len(m.blocked)), 10)
+	b = strconv.AppendInt(append(b, " parked "...), int64(len(m.parked)), 10)
+	b = append(b, '\n')
+	for _, o := range m.ops {
+		b = append(b, "  op "...)
+		b = appendOpcode(b, o.req.Opcode)
+		b = strconv.AppendUint(append(b, " 0x"...), o.req.Unique, 16)
+		b = strconv.AppendUint(append(b, " node "...), o.req.NodeID, 10)
+		b = strconv.AppendUint(append(b, " fh "...), o.req.Fh, 10)
+		b = strconv.AppendInt(append(b, " step "...), int64(o.step), 10)
+		b = strconv.AppendInt(append(b, " pending "...), int64(o.pending), 10)
+		b = strconv.AppendUint(append(b, " session "...), o.mreq.Session, 10)
+		b = append(b, '\n')
+	}
+	for _, h := range m.Handles(nil) {
+		b = appendHandle(append(b, "  handle "...), &h)
+	}
+	return b
+}
+
+func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
+	switch c {
+	case opReserveInodes:
+		return append(b, "reserve-inodes"...)
+	case opReadFree:
+		return append(b, "read-free"...)
+	case opReserveSlots:
+		return append(b, "reserve-slots"...)
+	case opDrain:
+		return append(b, "drain"...)
+	}
+	return c.AppendName(b)
+}
+
+func appendHandle(b []byte, h *Handle) []byte {
+	b = strconv.AppendUint(append(b, "fh "...), h.Fh, 10)
+	b = strconv.AppendUint(append(b, " node "...), h.Ino, 10)
+	b = strconv.AppendUint(append(b, " open 0x"...), h.Open, 16)
+	if h.Failed != 0 {
+		b = strconv.AppendUint(append(b, " failed 0x"...), h.Failed, 16)
+	}
+	if h.Fenced {
+		b = append(b, " Fenced"...)
+	}
+	if h.Lost {
+		b = append(b, " Lost"...)
+	}
+	if h.Wrote {
+		b = append(b, " Wrote"...)
+	}
+	return append(b, '\n')
+}

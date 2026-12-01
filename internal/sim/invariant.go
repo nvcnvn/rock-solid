@@ -5,6 +5,7 @@ import "fmt"
 // Invariants is a run's registry of named invariants, which the run checks together at its check points.
 type Invariants struct {
 	list []invariant
+	dump func(b []byte) []byte
 }
 
 type invariant struct {
@@ -13,13 +14,20 @@ type invariant struct {
 	off   bool
 }
 
-// Violation is an invariant a check found broken: its name and what its check reported.
+// Violation is an invariant a check found broken: its name, what its check reported and the run's
+// state then, as the function given to Dump wrote it.
 type Violation struct {
 	Name string
 	Err  error
+	Dump []byte
 }
 
-func (v *Violation) Error() string { return fmt.Sprintf("invariant %q: %v", v.Name, v.Err) }
+func (v *Violation) Error() string {
+	if len(v.Dump) == 0 {
+		return fmt.Sprintf("invariant %q: %v", v.Name, v.Err)
+	}
+	return fmt.Sprintf("invariant %q: %v\nstate:\n%s", v.Name, v.Err, v.Dump)
+}
 
 func (v *Violation) Unwrap() error { return v.Err }
 
@@ -30,6 +38,9 @@ func (r *Invariants) Register(name string, check func() error) {
 	}
 	r.list = append(r.list, invariant{name: name, check: check})
 }
+
+// Dump has every Violation carry the run's state as f appends it, deterministic for a seed.
+func (r *Invariants) Dump(f func(b []byte) []byte) { r.dump = f }
 
 // Off stops checking the registered invariant name, for a run that breaks it on purpose.
 func (r *Invariants) Off(name string) { r.list[r.find(name)].off = true }
@@ -51,7 +62,11 @@ func (r *Invariants) Check() error {
 			continue
 		}
 		if err := inv.check(); err != nil {
-			return &Violation{Name: inv.name, Err: err}
+			v := &Violation{Name: inv.name, Err: err}
+			if r.dump != nil {
+				v.Dump = r.dump(nil)
+			}
+			return v
 		}
 	}
 	return nil
