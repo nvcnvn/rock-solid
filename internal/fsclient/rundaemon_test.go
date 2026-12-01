@@ -727,7 +727,7 @@ func (d *daemon) reply(frame []byte) {
 		}
 		return
 	}
-	if rq.Opcode == fuseproto.OpCreate {
+	if rq.Opcode == fuseproto.OpCreate || rq.Opcode == fuseproto.OpMknod {
 		if h.Error != 0 {
 			panic(fmt.Sprintf("setup's create of %q failed with errno %d", rq.Name, -h.Error))
 		}
@@ -742,6 +742,9 @@ func (d *daemon) reply(frame []byte) {
 			if f := &d.r.files[i]; f.name == string(rq.Name) {
 				f.ino = e.NodeID
 			}
+		}
+		if rq.Opcode == fuseproto.OpMknod {
+			return
 		}
 		o, err := fuseproto.DecodeOpen(body[128:])
 		if err != nil {

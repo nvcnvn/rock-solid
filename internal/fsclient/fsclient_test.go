@@ -455,6 +455,29 @@ func TestReaddirplusListsEveryNameAcrossCalls(t *testing.T) {
 	}
 }
 
+// A CREATE commits alloc_end 1, so the new file's first small write sends its chunk write and no
+// raise; a MKNOD or MKDIR keeps 0.
+func TestACreateAndASmallWriteNeedNoRaise(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	if a := h.attr(ino); a.AllocEnd != 1 {
+		t.Fatalf("a new file's alloc_end %d", a.AllocEnd)
+	}
+	h.held = true
+	h.write(ino, fh, 0, make([]byte, 100))
+	if len(h.sent) != 0 || len(h.chunks) != 1 {
+		t.Fatalf("a new file's first write sent %d Txns and %d chunk writes", len(h.sent), len(h.chunks))
+	}
+	h.held = false
+	if a := h.attr(h.mkdir(meta.RootInode, "d")); a.AllocEnd != 0 {
+		t.Fatalf("a directory's alloc_end %d", a.AllocEnd)
+	}
+	n := h.entry(h.send(fuseproto.Request{Opcode: fuseproto.OpMknod, NodeID: meta.RootInode, Name: []byte("n"), Mode: uint32(meta.ModeFile | 0o644)}))
+	if a := h.attr(n.NodeID); a.AllocEnd != 0 {
+		t.Fatalf("a MKNOD's alloc_end %d", a.AllocEnd)
+	}
+}
+
 func TestWritesRaiseAllocEndFirstByDoublingSteps(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -471,7 +494,7 @@ func TestWritesRaiseAllocEndFirstByDoublingSteps(t *testing.T) {
 		}
 		written = c*core.ChunkSize + 4096
 	}
-	want := []uint64{1, 3, 7, 15, 31, 47}
+	want := []uint64{1, 2, 4, 8, 16, 32, 48}
 	if len(ends) != len(want) {
 		t.Fatalf("alloc_end went %v, want %v", ends, want)
 	}

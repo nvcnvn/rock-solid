@@ -175,6 +175,9 @@ func (m *Machine) create(o *op, out *Output) {
 			if device(o.attr.Mode) {
 				o.attr.Size = uint64(o.req.Rdev)
 			}
+			if o.req.Opcode == fuseproto.OpCreate {
+				o.attr.AllocEnd = 1
+			}
 			err = o.fs.Create(dir, up, o.req.Name, o.child, &o.attr, nil, o.now)
 		}
 		o.step = 3

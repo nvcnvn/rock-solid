@@ -681,8 +681,14 @@ func (r *fsRun) churn(d *daemon, f *runFile) {
 }
 
 // createStep is setup's CREATE of name in the root directory.
+// createStep makes file a by CREATE, which commits alloc_end 1, and b by MKNOD, which leaves it 0,
+// so the runs write both a file's first chunk without a raise and one past alloc_end.
 func createStep(name string) fuseproto.Request {
-	return fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte(name), Mode: uint32(meta.ModeFile | 0o644)}
+	op := fuseproto.OpCreate
+	if strings.HasPrefix(name, "b") {
+		op = fuseproto.OpMknod
+	}
+	return fuseproto.Request{Opcode: op, NodeID: meta.RootInode, Name: []byte(name), Mode: uint32(meta.ModeFile | 0o644)}
 }
 
 // pauseStops are the stops a pause draws: every kind but a stop in place on kvm-clock, which no
@@ -875,17 +881,17 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	}{
 		{plants{noIDBase: true}, 1, invIDs},
 		{plants{noAbandon: true}, 3, invLive},
-		{plants{dropRefused: true}, 8, invLive},
+		{plants{dropRefused: true}, 2, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
 		{plants{entryCached: true}, 1, invCloseToOpen},
-		{plants{staleKept: true}, 7, invCloseToOpen},
+		{plants{staleKept: true}, 96, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
-		{plants{openUnheld: true}, 14, invOrphanOpen},
-		{plants{handOutStale: true}, 11, invOrphanOpen},
-		{plants{noReclaim: true}, 7, invOrphanOpen},
-		{plants{handOutFirst: true}, 20, invOrphanOpen},
-		{plants{fencedServed: true}, 2, invErrno},
+		{plants{openUnheld: true}, 11, invOrphanOpen},
+		{plants{handOutStale: true}, 23, invOrphanOpen},
+		{plants{noReclaim: true}, 3, invOrphanOpen},
+		{plants{handOutFirst: true}, 3, invOrphanOpen},
+		{plants{fencedServed: true}, 6, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.inv.Only(c.inv)
@@ -941,7 +947,7 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{attrPastLease: true}, 2, invTimeout},
-		{plants{keepOnResume: true}, 1, invResumeTrust},
+		{plants{keepOnResume: true}, 2, invResumeTrust},
 		{plants{writeLapsed: true}, 1, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)

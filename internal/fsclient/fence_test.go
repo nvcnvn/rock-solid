@@ -157,7 +157,7 @@ func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.held = true
-	u := h.write(ino, fh, 0, []byte("raised"))
+	u := h.write(ino, fh, core.ChunkSize, []byte("raised"))
 	h.m.SetSession(8, &Output{})
 	h.held = false
 	for len(h.reads)+len(h.sent) > 0 {

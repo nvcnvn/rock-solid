@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -190,7 +191,7 @@ func TestAWriteBeforeItsRaiseLeavesAChunkThePurgeMisses(t *testing.T) {
 		h.m.plant.raiseAfterWrite = planted
 		ino, fh := h.create(meta.RootInode, "f")
 		h.held = true
-		h.write(ino, fh, 0, []byte("x"))
+		h.write(ino, fh, core.ChunkSize, []byte("x"))
 		for _, c := range h.chunks {
 			h.answerChunk(c)
 		}
