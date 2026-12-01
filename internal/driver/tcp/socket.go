@@ -13,7 +13,8 @@ func sockaddr(ap netip.AddrPort) (int, unix.Sockaddr) {
 	return unix.AF_INET6, &unix.SockaddrInet6{Port: int(ap.Port()), Addr: ap.Addr().As16()}
 }
 
-// ListenTCP opens a non-blocking listening socket on ap, port 0 for any, and returns it and its port.
+// ListenTCP opens a non-blocking listening socket on ap, port 0 for any, whose connections have
+// keepalives and a user timeout, and returns it and its port.
 func ListenTCP(ap netip.AddrPort) (int, int, error) {
 	family, sa := sockaddr(ap)
 	fd, err := unix.Socket(family, unix.SOCK_STREAM, 0)
@@ -22,6 +23,9 @@ func ListenTCP(ap netip.AddrPort) (int, int, error) {
 	}
 	unix.CloseOnExec(fd)
 	err = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
+	if err == nil {
+		err = liveness(fd)
+	}
 	if err == nil {
 		err = unix.Bind(fd, sa)
 	}
@@ -48,7 +52,7 @@ func ListenTCP(ap netip.AddrPort) (int, int, error) {
 	return fd, 0, nil
 }
 
-// DialTCP opens a non-blocking stream to ap with TCP_NODELAY, connected or connecting: a failed
+// DialTCP opens a non-blocking stream to ap with TCP_NODELAY, keepalives and a user timeout, connected or connecting: a failed
 // connect shows as an error on the connection's first read or write.
 func DialTCP(ap netip.AddrPort) (int, error) {
 	family, sa := sockaddr(ap)
@@ -60,6 +64,9 @@ func DialTCP(ap netip.AddrPort) (int, error) {
 	err = unix.SetNonblock(fd, true)
 	if err == nil {
 		err = unix.SetsockoptInt(fd, unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+	}
+	if err == nil {
+		err = liveness(fd)
 	}
 	if err == nil {
 		if err = unix.Connect(fd, sa); err == unix.EINPROGRESS {
