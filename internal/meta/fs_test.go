@@ -939,7 +939,10 @@ func TestAVolumeNameAnswersItsVolume(t *testing.T) {
 	if got, err := DecodeVolume(r.Actual); r.FailedCheck != 0 || err != nil || got != rec {
 		t.Fatalf("volume 1 reads %+v (%v) from %+v, want %+v", got, err, r, rec)
 	}
-	h.ok(h.f.DeleteVolume())
+	h.ok(h.f.DeleteVolume(&rec))
+	gone := rec
+	gone.Deleting = true
+	h.ok(h.f.DropVolume(&gone))
 	if r := h.do(h.f.ReadVolume()); r.FailedCheck != -1 {
 		t.Fatalf("deleted volume 1 reads %+v", r)
 	}

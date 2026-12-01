@@ -304,14 +304,19 @@ type Volume struct {
 	Pool      core.PoolID
 	Size      uint64
 	CaseIndex bool
+	// Deleting says the volume's keys are gone and its pool's disks are sweeping its chunks.
+	Deleting bool
 }
 
 // AppendVolume appends r's encoding to dst: the pool in 32 bits, the size in 64 and a flags
-// byte whose low bit is CaseIndex.
+// byte whose low bit is CaseIndex and next bit Deleting.
 func AppendVolume(dst []byte, r *Volume) []byte {
 	var flags byte
 	if r.CaseIndex {
 		flags = 1
+	}
+	if r.Deleting {
+		flags |= 2
 	}
 	return append(binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(dst, uint32(r.Pool)), r.Size), flags)
 }
@@ -321,10 +326,10 @@ var ErrBadVolume = errors.New("meta: bad volume record")
 
 // DecodeVolume decodes a volume record AppendVolume encoded.
 func DecodeVolume(b []byte) (Volume, error) {
-	if len(b) != 13 || b[12] > 1 {
+	if len(b) != 13 || b[12] > 3 {
 		return Volume{}, ErrBadVolume
 	}
-	return Volume{Pool: core.PoolID(binary.BigEndian.Uint32(b)), Size: binary.BigEndian.Uint64(b[4:]), CaseIndex: b[12] == 1}, nil
+	return Volume{Pool: core.PoolID(binary.BigEndian.Uint32(b)), Size: binary.BigEndian.Uint64(b[4:]), CaseIndex: b[12]&1 != 0, Deleting: b[12]&2 != 0}, nil
 }
 
 // ReadVolume reads volume f.Volume's record: a check that it is absent, which fails answering the
@@ -335,11 +340,44 @@ func (f *FS) ReadVolume() error {
 	return f.end()
 }
 
-// DeleteVolume deletes volume f.Volume's record. Its name key stays, naming a volume with no
-// record, which a create of that name takes over.
-func (f *FS) DeleteVolume() error {
+// DeleteVolume starts deleting volume f.Volume, whose record is r: it sets the record's Deleting
+// and removes the volume's fs/ range, in one Txn checked on r, so the range goes only with a record
+// saying deleting, which keeps the pool for the sweep of its chunks. A failed check, the first op,
+// answers with the record, absent once DropVolume removed it. A record already deleting is set
+// again, and its empty range removed again. Volume 0 is ErrBadKey.
+func (f *FS) DeleteVolume(r *Volume) error {
 	f.internal(0)
-	f.op(Delete(f.appendKey(&Key{Space: SpaceVolume, Volume: f.Volume, Tag: VolumeRecord})))
+	if f.Volume == 0 {
+		f.err = ErrBadKey
+	}
+	key := f.appendKey(&Key{Space: SpaceVolume, Volume: f.Volume, Tag: VolumeRecord})
+	start := len(f.buf)
+	f.buf = AppendVolume(f.buf, r)
+	f.op(Check(key, f.val(start), false))
+	d := *r
+	d.Deleting = true
+	start = len(f.buf)
+	f.buf = AppendVolume(f.buf, &d)
+	f.op(Put(key, f.val(start)))
+	prefix := f.bound(0)[:5]
+	f.op(DeleteRange(prefix, PrefixEnd(prefix)))
+	return f.end()
+}
+
+// DropVolume removes volume f.Volume's record r, deleting, once every disk of its pool has swept
+// its chunks. Its name key stays, naming a volume with no record, which a create of that name takes
+// over. A failed check, the first op, answers with the record. Volume 0, or a record not
+// deleting, is ErrBadKey.
+func (f *FS) DropVolume(r *Volume) error {
+	f.internal(0)
+	key := f.appendKey(&Key{Space: SpaceVolume, Volume: f.Volume, Tag: VolumeRecord})
+	start := len(f.buf)
+	f.buf = AppendVolume(f.buf, r)
+	f.op(Check(key, f.val(start), false))
+	if f.Volume == 0 || !r.Deleting {
+		f.err = ErrBadKey
+	}
+	f.op(Delete(key))
 	return f.end()
 }
 
