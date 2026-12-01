@@ -35,11 +35,13 @@ type runProc struct {
 	// truncAt is when its last truncate of the file it holds returned.
 	truncAt core.Tick
 	// lost is set from an adoption that listed its handle Lost, whose EIO the next fsync or close,
-	// the call at lostFrom or after, takes: lostBy, plus one. lostMtime is the file's stored mtime
-	// at that adoption, 0 if unknown, which that call's commit raises.
-	lost             bool
-	lostFrom, lostBy int
-	lostMtime        int64
+	// the call at lostFrom or after, takes: lostBy, plus one. crashMtime is the file's stored mtime
+	// at its daemon's last crash, 0 if unknown, and lostMtime that at the crash that lost its
+	// writes, which a commit of theirs, by that call at the latest, raises: one in flight at the
+	// crash may land after it.
+	lost                  bool
+	lostFrom, lostBy      int
+	crashMtime, lostMtime int64
 }
 
 func (pr *runProc) Ready() bool {

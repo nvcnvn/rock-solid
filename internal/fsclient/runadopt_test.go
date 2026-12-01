@@ -66,8 +66,18 @@ func (r *fsRun) cut(d *daemon) bool {
 
 // keep leaves the mount of crashing daemon d to its successor, once held.
 func (r *fsRun) keep(d *daemon) {
-	if r.adopting && d.given {
-		r.adopt.kept[d.k] = d
+	if !r.adopting || !d.given {
+		return
+	}
+	r.adopt.kept[d.k] = d
+	s := r.current()
+	for _, pr := range d.procs {
+		pr.crashMtime = 0
+		if s != nil && pr.ino != 0 {
+			if a, _, _, ok := r.look(s, pr.ino); ok {
+				pr.crashMtime = a.Mtime
+			}
+		}
 	}
 }
 
@@ -160,11 +170,7 @@ func (r *fsRun) resume(d, old *daemon) {
 		case i < 0 || !old.st[i].Lost || d.raised == 0:
 		default:
 			r.lose(pr, pr.op, !pr.p.Busy())
-			if s := r.current(); s != nil {
-				if a, _, _, ok := r.look(s, pr.ino); ok {
-					pr.lostMtime = a.Mtime
-				}
-			}
+			pr.lostMtime = pr.crashMtime
 		}
 	}
 }
