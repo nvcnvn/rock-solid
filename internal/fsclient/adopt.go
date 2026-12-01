@@ -101,15 +101,23 @@ func (m *Machine) unfile(fh uint64) {
 }
 
 // resent is the file handle of the machine's session that the first send of resent OPEN or CREATE
-// r handed out, 0 if none.
+// r handed out, 0 if none. One of a session the mount left is dropped: the kernel never took it.
 func (m *Machine) resent(r *fuseproto.Request) uint64 {
 	if r.Unique&fuseproto.UniqueResend == 0 {
 		return 0
 	}
 	for _, fh := range m.files {
-		if h := m.handles[fh]; h.open == r.Unique&^fuseproto.UniqueResend && h.session == m.cfg.Session {
+		h := m.handles[fh]
+		if h.open != r.Unique&^fuseproto.UniqueResend {
+			continue
+		}
+		if h.session == m.cfg.Session {
 			return fh
 		}
+		delete(m.handles, fh)
+		m.freeFh = append(m.freeFh, h)
+		m.unfile(fh)
+		return 0
 	}
 	return 0
 }

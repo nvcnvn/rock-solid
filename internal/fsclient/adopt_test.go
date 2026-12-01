@@ -297,6 +297,32 @@ func TestAResentOpenAnswersTheHandleItsFirstSendListed(t *testing.T) {
 	}
 }
 
+// A successor drops a Fenced handle whose OPEN the kernel resends: the predecessor listed it before
+// its reply, which the kernel never took, so no RELEASE would ever end it.
+func TestAResentOpenDropsTheFencedHandleItsFirstSendListed(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.open(ino)
+	u := h.unique
+	listed := h.m.Handles(nil)
+	for i := range listed {
+		listed[i].Fenced = true
+	}
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
+	h.serve()
+	o, err := fuseproto.DecodeOpen(h.ok(u | fuseproto.UniqueResend))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.m.Handles(nil); len(got) != len(listed) || !slices.ContainsFunc(got, func(g Handle) bool { return g.Fh == o.Fh && !g.Fenced }) {
+		t.Fatalf("after the resent OPEN the machine holds %+v, listed %+v", got, listed)
+	}
+}
+
 // A successor takes the kernel's FORGET of a node only its predecessor looked up, and a
 // BATCH_FORGET of one it never heard of, without a reply, a node made for it, or the adopted
 // handle of a forgotten file losing its node.
