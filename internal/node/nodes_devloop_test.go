@@ -17,8 +17,8 @@ import (
 const mailTimer core.TimerID = 0x6d61696c
 
 // devMachine is a device's loop as the daemon runs it: a loop.Loop stepped by the scheduler over
-// the node's disk, its DeviceLoop the machine, its mail run at its next event, its store's log
-// served to the loop, and what the device outputs for the node mailed to the node's loop. The
+// the node's disk, its DeviceLoop the machine, its mail run at its next event, its store's merge
+// steps and cleaner jobs run and installed as mail, its store's log served to the loop, and what the device outputs for the node mailed to the node's loop. The
 // scheduler's network reaches the loop through its inbox, and the loop's sends leave through the
 // scheduler, as its pass's actions.
 type devMachine struct {
@@ -135,6 +135,14 @@ func (dm *devMachine) done(acts []core.Action) []core.Action {
 	}
 	if o, ok := dm.dl.Out.Clone(); ok {
 		dm.sr.toNode(dm.dl.Cfg.Device, o)
+	}
+	if d := dm.dl.D; d != nil {
+		for j, ok := d.Due(); ok; j, ok = d.Due() {
+			dm.post(func(ctx *core.Context) {
+				j.Run(ctx.Pool)
+				d.Install(ctx, j, &dm.dl.Out)
+			})
+		}
 	}
 	return append(acts, dm.dl.Out.Actions...)
 }

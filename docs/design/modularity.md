@@ -142,7 +142,7 @@ A pass (`Loop.Pass`) waits, then reads the clocks, delivers `Resumed`, fires due
 
 - **Read-mostly tables** (the placement table, the session table) are immutable values published through `atomic.Pointer`: a reader loads the current one without a lock, an update publishes a new one, and the collector frees the old.
 - **Latency paths use typed atomics and fixed slot tables** instead of a mutex, a map and a channel: queue-depth-1 p50 67 against 84 µs. Counters written by different cores are padded to a cache line.
-- **CPU-heavy background work runs on worker goroutines** (cleaner copies, erasure coding, compaction) that send results to the owning loop's inbox as events, so each index keeps one writer. In stepped tests their jobs run inline as steps of the simulator's scheduler. The cleaner's copy work costs Go 1.12 to 1.24× Rust.
+- **CPU-heavy background work runs on worker goroutines** (cleaner copies, erasure coding, compaction) that send results to the owning loop's inbox as events, so each index keeps one writer. A device's loop starts a goroutine for each merge step and cleaner job its store hands out (`node.Device.Due`), which mails the finished job back through the inbox for the loop to install (`Device.Install`). The store already bounds how many are out, a step per merge worker and a job per cleaner pass, so these goroutines are the disk's workers; long-lived workers fed by a queue would add the queue and its shutdown for the same bound. The node waits for jobs out before it unmaps the pools their buffers live in. In stepped tests the jobs run inline as steps of the scheduler or the harness. The cleaner's copy work costs Go 1.12 to 1.24× Rust.
 
 **Libraries and build**
 
