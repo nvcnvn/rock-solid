@@ -21,7 +21,7 @@ Pools are cluster objects (a `Pool` custom resource, stored under `ctl/pool/` in
 | `max_per_domain` | 1 | Shards of one PG allowed in one failure domain |
 | `locality` | `node` with one copy, `spread` otherwise | Keep each volume on one node, or spread it over every disk |
 | `overcommit` | On | Let volume sizes add up to more than the pool holds |
-| `write_limit` | Per disk by segment size: 90% on disks of 128 GiB and up, 85% from 32 GiB, 75% from 16 GiB, lower below | Disk fill past which writes that add data are refused; see [Volume size and capacity](capacity.md#volume-size-and-capacity) |
+| `write_limit` | Per disk by segment size: 90% on disks of 128 GiB and up, 85% from 64 GiB, 80% from 32 GiB, 65% from 16 GiB, lower below, always under the disk's room | Disk fill past which writes that add data are refused; see [Volume size and capacity](capacity.md#volume-size-and-capacity) |
 | `disk_class` | Any | Only disks of one class, such as NVMe. A disk's class is the one its node reports when the disk joins the [disk record](epochs.md#epoch-changes-and-failure-detection), committed with its entry |
 | `pg_count` | Sized from the disk count | Power of two; see [placement groups](chunkstore.md#data-layer-chunkstore) |
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 func TestPoolDefaults(t *testing.T) {
@@ -191,6 +192,26 @@ func TestPresets(t *testing.T) {
 		f := p.Capacity(nodes(1, 1, 1, 1, 1, 1), 0, 0)
 		if f.Balanced != f.Capacity/uint64(i+1) {
 			t.Fatalf("%s holds %d of %d", name, f.Balanced, f.Capacity)
+		}
+	}
+}
+
+// Each segment size's default write_limit sits at least two points under the room of its smallest
+// and largest disks at the default log settings, so a pool at its limit still grants and refills.
+// Under 128 KiB segments the default settings leave a disk less room than the 10% a write_limit
+// must pass, so those test disks keep 45%.
+func TestTheDefaultWriteLimitSitsUnderTheRoom(t *testing.T) {
+	for seg := uint64(128 << 10); seg <= disklog.MaxSegmentBytes; seg *= 2 {
+		for _, n := range []uint64{4096, 8191, 1 << 20} {
+			size := seg * n
+			g, err := disklog.GeometryFor(size)
+			if err != nil || g.SegmentBytes() != seg {
+				continue
+			}
+			room, ok := disklog.Room(disklog.DefaultConfig(), g, movedEntryBytes)
+			if limit := uint64(DefaultWriteLimit(size)); !ok || (limit+2)*g.DiskBlocks() > room*100 {
+				t.Errorf("a disk of %d MiB on %d KiB segments: default write_limit %d%%, room %.1f%% (%v)", size>>20, seg>>10, limit, float64(room)*100/float64(g.DiskBlocks()), ok)
+			}
 		}
 	}
 }

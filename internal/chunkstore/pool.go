@@ -238,14 +238,18 @@ func DefaultWriteLimit(diskBytes uint64) uint8 {
 	switch seg := g.SegmentBytes(); {
 	case seg >= 32<<20:
 		return 90
-	case seg >= 8<<20:
+	case seg >= 16<<20:
 		return 85
+	case seg >= 8<<20:
+		return 80
 	case seg >= 4<<20:
-		return 75
+		return 65
 	case seg >= 512<<10:
-		return 55
+		return 40
+	case seg >= 256<<10:
+		return 30
 	case seg >= 128<<10:
-		return 50
+		return 20
 	}
 	return 45
 }
