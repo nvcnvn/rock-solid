@@ -340,8 +340,8 @@ type LeaderDisk struct {
 	Stalled bool `json:"stalled_in_flap_window"`
 	Slow    bool `json:"slow_in_flap_window"`
 	// Cause, Damped, Normal and NormalAgeUs say why a down disk is held down and what its rejoin waits on:
-	// "failed" (a stall, a failed log or fail-slow) or "silent" (no heartbeat or probe answer), whether flap
-	// damping holds it, and how long its heartbeats have been normal, which the waits count from.
+	// "failed" (a stall, a failed log or fail-slow), "silent" (no heartbeat or probe answer) or "inherited"
+	// (down before this leader took over, held as failed), whether flap damping holds it, and how long its heartbeats have been normal, which the waits count from.
 	Cause       string    `json:"cause,omitempty" name:"no"`
 	Damped      bool      `json:"damped,omitempty"`
 	Normal      bool      `json:"normal,omitempty"`

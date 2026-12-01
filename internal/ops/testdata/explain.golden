@@ -31,7 +31,7 @@ disk 3    down
 $ rock-solid explain disk 3
 disk 3  down, on node-3
 down     since 2026-11-28 14:04:30 UTC
-cause    not known: no leader was read, or the one read does not hold the disk down itself (it took over after the disk went down, or runs an older release)
+cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)
 heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window
 next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
 pgs      1.0 1.1 1.2 1.3 1.4 1.5

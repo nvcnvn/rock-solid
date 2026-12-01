@@ -45,6 +45,8 @@ type watched struct {
 	down  bool
 	since core.Tick
 	cause downCause
+	// inherited is set for a disk the record already had down when the detector first saw it: it never saw why, and holds it as failed.
+	inherited bool
 	// damped holds the disk down until a whole flap_window passes normal; marks are its last FlapCount marks, oldest first.
 	damped bool
 	marks  []core.Tick
@@ -106,10 +108,11 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 
 // DownState is why a down disk is held down and what its rejoin waits on: Failed for a stall, a
 // failed log or fail-slow, which wait SlowDiskWindow normal, against silence, which waits for
-// the next normal heartbeat; Damped for the flap damping, which waits FlapWindow; and Normal,
+// the next normal heartbeat; Inherited for a disk the record had down before this detector saw it,
+// held as Failed without knowing why; Damped for the flap damping, which waits FlapWindow; and Normal,
 // since NormalFrom (0 until then), once its heartbeats are normal, which both waits count from.
 type DownState struct {
-	Failed, Damped, Normal bool
+	Failed, Inherited, Damped, Normal bool
 	NormalFrom             core.Tick
 }
 
@@ -119,7 +122,7 @@ func (d *Detector) Down(id uint32) (DownState, bool) {
 	if w == nil || !w.down {
 		return DownState{}, false
 	}
-	st := DownState{Failed: w.cause == causeFailed, Damped: w.damped, Normal: w.normal}
+	st := DownState{Failed: w.cause == causeFailed, Inherited: w.inherited, Damped: w.damped, Normal: w.normal}
 	if w.normal {
 		st.NormalFrom = w.normalFrom
 	}
@@ -145,7 +148,7 @@ func (d *Detector) sync(now core.Tick) {
 	for len(d.disks) < len(d.rec.Disks()) {
 		w := watched{heard: now}
 		if r := d.rec.Disks()[len(d.disks)]; !r.Up {
-			w.down, w.since, w.cause = true, r.DownSince, causeFailed
+			w.down, w.since, w.cause, w.inherited = true, r.DownSince, causeFailed, true
 		}
 		d.disks = append(d.disks, w)
 	}
@@ -323,6 +326,9 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause downCause) {
 	if w.down {
 		w.cause = max(w.cause, cause)
+		if cause == causeFailed {
+			w.inherited = false
+		}
 		return
 	}
 	w.down, w.since, w.cause, w.slow, w.normal, w.probe = true, now, cause, false, false, 0
@@ -350,7 +356,7 @@ func (d *Detector) rejoin(id uint32, w *watched, now core.Tick) {
 	if w.cause == causeFailed && now-w.normalFrom < SlowDiskWindow && !stopped {
 		return
 	}
-	w.down, w.damped, w.cause = false, false, 0
+	w.down, w.damped, w.cause, w.inherited = false, false, 0, false
 	d.rec.Up(id)
 	d.changes++
 }

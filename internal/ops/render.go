@@ -430,8 +430,10 @@ func (d *DiskStatus) rejoinText() string {
 		cause = "silent: no heartbeat for node_down_after, or no answer to a probe"
 	case "failed":
 		cause = "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
+	case "inherited":
+		cause = "not known: it was down before this leader took over, which holds it as if it had failed"
 	default:
-		return "cause    not known: no leader was read, or the one read does not hold the disk down itself (it took over after the disk went down, or runs an older release)\n"
+		return "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)\n"
 	}
 	if d.Damped {
 		cause += "; flap damping holds it down too"
@@ -440,7 +442,7 @@ func (d *DiskStatus) rejoinText() string {
 	switch {
 	case d.Damped:
 		wait, window = time.Duration(chunkstore.FlapWindow)*time.Microsecond, "flap_window"
-	case d.Cause == "failed":
+	case d.Cause != "silent":
 		wait, window = time.Duration(chunkstore.SlowDiskWindow)*time.Microsecond, "slow_disk_window"
 	}
 	rejoin := "at its next normal heartbeat"

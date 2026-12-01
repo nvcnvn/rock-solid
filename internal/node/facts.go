@@ -264,6 +264,16 @@ func committed(c *meta.Control, k *ops.Ctl) {
 }
 
 // soft is leader c's soft state at now.
+func downCause(st chunkstore.DownState) string {
+	switch {
+	case st.Inherited:
+		return "inherited"
+	case st.Failed:
+		return "failed"
+	}
+	return "silent"
+}
+
 func soft(now core.Tick, c *meta.Control) *ops.Leader {
 	l := &ops.Leader{}
 	if det := c.Detector(); det != nil {
@@ -277,7 +287,7 @@ func soft(now core.Tick, c *meta.Control) *ops.Leader {
 			if mark == chunkstore.MarkDown {
 				ld.DownAgeUs = now - min(since, now)
 				if st, ok := det.Down(d.ID); ok {
-					ld.Cause, ld.Damped, ld.Normal = map[bool]string{true: "failed", false: "silent"}[st.Failed], st.Damped, st.Normal
+					ld.Cause, ld.Damped, ld.Normal = downCause(st), st.Damped, st.Normal
 					if st.Normal {
 						ld.NormalAgeUs = now - min(st.NormalFrom, now)
 					}

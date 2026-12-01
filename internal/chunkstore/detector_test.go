@@ -687,6 +687,21 @@ func TestDownSaysWhyADiskIsHeldAndFromWhenItIsNormal(t *testing.T) {
 	}
 }
 
+func TestAnInheritedDownDiskIsSeenToFailOnceItStalls(t *testing.T) {
+	h := newDetector(t, 3, rep3Pool, sec)
+	h.beats(sec, 2*sec)
+	h.beat(3*sec, 1, MemberTimeoutAfter, false)
+	h.d = NewDetector(&h.rec, 20*sec, new(uint64))
+	h.d.View(&h.table, h.pools())
+	if st, _ := h.d.Down(1); !st.Inherited {
+		t.Fatalf("Down(1) = %+v, want Inherited", st)
+	}
+	h.beat(21*sec, 1, MemberTimeoutAfter, false)
+	if st, _ := h.d.Down(1); st.Inherited || !st.Failed {
+		t.Fatalf("after a stall it saw, Down(1) = %+v, want Failed and not Inherited", st)
+	}
+}
+
 // cli-gaps review: a leader that takes over with a disk already down in the record never saw why it went down; it
 // holds it down "as if it had failed". Down must tell that apart from a stall it saw, or explain disk names a stall,
 // failed log or slowness as the cause of a disk that may have gone silent (the status contract says the cause is

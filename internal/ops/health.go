@@ -138,9 +138,9 @@ type DiskStatus struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	Flaps      uint32    `json:"flaps"`
 	Drain      bool      `json:"drain"`
-	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow) or "silent"
-	// (no heartbeat or probe answer), "" while it does not know: no leader read, or one that took over after the
-	// disk went down. Damped, Normal and NormalAgeUs are what the disk's rejoin waits on.
+	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow), "silent"
+	// (no heartbeat or probe answer) or "inherited" (down before this leader took over, held as failed), "" while
+	// no leader that holds the disk down was read. Damped, Normal and NormalAgeUs are what the disk's rejoin waits on.
 	Cause       string    `json:"cause" name:"no"`
 	Damped      bool      `json:"damped"`
 	Normal      bool      `json:"normal"`
