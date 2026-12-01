@@ -96,7 +96,7 @@ func TestPoolChanges(t *testing.T) {
 // An unset write_limit gives each disk its segment size's default; a set one applies to every disk as set.
 func TestWriteLimitPerDisk(t *testing.T) {
 	sizes := []uint64{1 << 40, 256 << 30, 128 << 30, 64 << 30, 32 << 30, 16 << 30, 8 << 30, 1 << 30}
-	defaults := []uint8{90, 90, 90, 85, 85, 75, 55, 50}
+	defaults := []uint8{90, 90, 90, 85, 80, 65, 40, 30}
 	disks := make([]Disk, len(sizes))
 	for i, s := range sizes {
 		disks[i] = Disk{ID: uint32(i), Node: uint32(i), Blocks: s / core.BlockSize, Slots: 1}
