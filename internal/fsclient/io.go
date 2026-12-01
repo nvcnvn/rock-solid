@@ -183,6 +183,7 @@ func (m *Machine) wrote(o *op, out *Output) {
 	n := m.node(o.req.NodeID)
 	if !m.fenced(&o.req) {
 		n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
+		m.changed = m.changed || !n.wrote
 		n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
 	}
 	if m.plant.raiseAfterWrite && past(o, n) {
@@ -393,7 +394,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if o.step == 1 {
 			if _, ok := m.took(o, ino); !ok {
-				n.wrote = false
+				n.wrote, m.changed = false, true
 				m.empty(o, out)
 				return
 			}
@@ -420,7 +421,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		n.attr = o.attr
 		m.change(n)
 		if n.lastWrite <= o.wtime && n.written <= o.attr.Size {
-			n.wrote, n.written = false, 0
+			n.wrote, n.written, m.changed = false, 0, true
 		}
 		m.empty(o, out)
 	}

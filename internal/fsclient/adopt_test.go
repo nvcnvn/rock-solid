@@ -1,0 +1,98 @@
+package fsclient
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// The machine lists each file handle the kernel holds, a directory's not, with whether the file
+// has writes no commit carried, until the reply to its RELEASE: a successor that took a list
+// without it would never deregister a file whose release the predecessor sent but did not answer.
+func TestAMachinesHandlesNameEachOpenFileAndItsUncommittedWrites(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode}))
+	want := func(changed bool, hs ...Handle) {
+		t.Helper()
+		if got := h.m.Handles(nil); !slices.Equal(got, hs) {
+			t.Fatalf("handles %+v, want %+v", got, hs)
+		}
+		if c := h.m.changed; c != changed {
+			t.Fatalf("changed %v, want %v", c, changed)
+		}
+		h.m.changed = false
+	}
+	want(true, Handle{Fh: fh, Ino: ino})
+	h.ok(h.write(ino, fh, 0, []byte("unflushed")))
+	want(true, Handle{Fh: fh, Ino: ino, Lost: true})
+	h.ok(h.write(ino, fh, 9, []byte("more")))
+	want(false, Handle{Fh: fh, Ino: ino, Lost: true})
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	want(true, Handle{Fh: fh, Ino: ino})
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+	h.m.changed = false
+	want(false, Handle{Fh: fh, Ino: ino})
+	h.held = false
+	for _, rd := range h.reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	want(true)
+}
+
+// A successor's machine takes its predecessor's handles: the owner's re-registration names their
+// files, a handle whose file had writes no commit carried fails its next WRITE, FLUSH or FSYNC
+// with EIO, once, and the last RELEASE deregisters the file.
+func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.regs = nil
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}, {Fh: fh + 1, Ino: ino}})
+	if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{ino}) {
+		t.Fatalf("re-registers %v, want %d", got, ino)
+	}
+	h.errno(h.write(ino, fh, 0, []byte("x")), EIO)
+	if got := h.m.Handles(nil); !slices.Equal(got, []Handle{{Fh: fh, Ino: ino}, {Fh: fh + 1, Ino: ino}}) {
+		t.Fatalf("after the EIO the handles are %+v", got)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh + 1}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.wantRegs()
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh + 1}))
+	h.wantRegs(meta.RegRelease)
+}
+
+// A resumed mount takes the handles its predecessor listed, and once settled re-registers their
+// files when a new owner asks.
+func TestAResumedMountReregistersItsPredecessorsOpensOnceSettled(t *testing.T) {
+	ctx, g, out, _ := resumedMount(t, plants{}, Handle{Fh: 3, Ino: 6})
+	g.Settled()
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	var m core.Msg
+	if err := meta.EncodeReclaim(ctx.Pool, runGroup, 7, 2, &m); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	g.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Msg: m}, out)
+	attr, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: 6, Tag: meta.InodeAttr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rd meta.Read
+	for _, a := range out.Actions {
+		if a.Kind == core.ActNetSend && meta.DecodeRead(ctx.Pool, &a.Msg, &rd) == nil && rd.Reg == meta.RegReopen && string(rd.Start) == string(attr) {
+			return
+		}
+	}
+	t.Fatalf("no re-registration of inode 6 in %+v", out.Actions)
+}

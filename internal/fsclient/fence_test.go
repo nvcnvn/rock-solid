@@ -379,10 +379,10 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 
 // resumedMount is a mount mapped and leased that resumed session 7 under incarnation 9, planted
 // with p, whose drain hands it a drain of inode 5 and which has been handed a resent RELEASE of it.
-func resumedMount(t *testing.T, p plants) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
+func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
 	ctx = &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g = NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.Resume(7, 9, fuseproto.Params{})
+	g.Resume(7, 9, fuseproto.Params{}, handles)
 	out = &MountOutput{}
 	g.SetSession(ctx, 7, meta.SessionLease, out)
 	g.plant, g.m.plant = p, p
@@ -598,7 +598,7 @@ func (h *mount) deliver(k *sim.Mount) {
 // predecessor gave the kernel, which may still release them: none is taken for one of its own.
 func TestAResumedMountsHandlesAreAboveItsPredecessors(t *testing.T) {
 	_, g, _, _ := resumedMount(t, plants{})
-	if fh := g.m.handle(5); fh <= 9 {
+	if fh := g.m.handle(5, true); fh <= 9 {
 		t.Fatalf("the resumed mount's first handle is %d", fh)
 	}
 }

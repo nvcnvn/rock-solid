@@ -83,12 +83,16 @@ type Daemon struct {
 	refused error
 	broken  error
 	creds   fsclient.Creds
+	// state is the mount's state memfd, -1 until State makes it; st and sbuf are its contents.
+	state int
+	st    State
+	sbuf  []byte
 }
 
 // New is a daemon of cfg's mount, with no session, shard map or device yet. The volume's one data
 // group spans every slot.
 func New(cfg Config) *Daemon {
-	return &Daemon{cfg: cfg, g: fsclient.NewMount(fsclient.Config{Volume: cfg.Volume, Pool: cfg.Pool, Mount: 1, SlotLimit: 1<<32 - 1}, cfg.Inc)}
+	return &Daemon{cfg: cfg, g: fsclient.NewMount(fsclient.Config{Volume: cfg.Volume, Pool: cfg.Pool, Mount: 1, SlotLimit: 1<<32 - 1}, cfg.Inc), state: -1}
 }
 
 // Ready reports whether the daemon can serve: it holds a session and a shard map that places
@@ -127,13 +131,6 @@ func (d *Daemon) Attach(ctx *core.Context, dev Device) error {
 	return nil
 }
 
-// State is what a mount's state memfd holds for a successor: the session it served under, which the
-// successor resumes, and the INIT parameters it negotiated, which the successor checks.
-type State struct {
-	Session uint64
-	Params  fuseproto.Params
-}
-
 // Adopt makes dev, a mount a predecessor served and the holder gave back with st, the device the
 // daemon serves, under incarnation inc of st's session, which the node resumes too
 // (fsclient.Mount.Resume). It refuses saved parameters other than its own with
@@ -146,7 +143,7 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, inc uint64) err
 	if err := d.Attach(ctx, dev); err != nil {
 		return err
 	}
-	d.g.Resume(st.Session, inc, st.Params)
+	d.g.Resume(st.Session, inc, st.Params, st.Handles)
 	return dev.Write(fuseproto.AppendResend(nil))
 }
 
@@ -237,9 +234,12 @@ func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core
 	return acts, d.broken
 }
 
-// flush reads the credentials of each opener the mount asked for, writes the replies it framed and
-// appends its actions to acts.
+// flush rewrites the mount's state if it changed, reads the credentials of each opener the mount
+// asked for, writes the replies it framed and appends its actions to acts.
 func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
+	if d.state >= 0 && d.g.HandlesChanged() {
+		d.writeState()
+	}
 	d.g.Flush(ctx, &d.out, d.opener, d.write)
 	return append(acts, d.out.Actions...)
 }

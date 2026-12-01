@@ -87,6 +87,8 @@ type Mount struct {
 	// resumedInc, unsettled until every storage node refuses the older incarnations' writes.
 	resumed, resumedInc uint64
 	unsettled           bool
+	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
+	adopted []Handle
 
 	// params are the INIT the mount negotiated, once inited.
 	params fuseproto.Params
@@ -201,14 +203,39 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 // of its files may close and no drain may count them done. It holds the requests until it has a
 // shard map too, as the kernel resends them at once. It numbers its handles from inc, a start time
 // in microseconds, above every handle the predecessor gave the kernel: each took an open's
-// registration, far longer than a microsecond, since the predecessor's own start.
-func (g *Mount) Resume(session, inc uint64, p fuseproto.Params) {
+// registration, far longer than a microsecond, since the predecessor's own start. The machine
+// takes handles, those the predecessor listed (Handles), as its own.
+func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
 	g.params, g.inited = p, true
+	g.adopted = handles
 }
 
-// Session is the session the mount serves under, 0 before the first.
-func (g *Mount) Session() uint64 { return g.session }
+// Handles appends to dst the file handles a successor adopting the mount takes (Machine.Handles).
+func (g *Mount) Handles(dst []Handle) []Handle {
+	if g.m == nil {
+		return append(dst, g.adopted...)
+	}
+	return g.m.Handles(dst)
+}
+
+// HandlesChanged reports whether Handles, or the session, changed since the last call.
+func (g *Mount) HandlesChanged() bool {
+	if g.m == nil || !g.m.changed {
+		return false
+	}
+	g.m.changed = false
+	return true
+}
+
+// Session is the session the mount serves under, or resumes before the first SetSession; 0 before
+// either.
+func (g *Mount) Session() uint64 {
+	if g.session == 0 {
+		return g.resumed
+	}
+	return g.session
+}
 
 // Settled takes the node's word that every storage node refuses the resumed session's older
 // incarnations; the next SetSession serves what the mount held.
@@ -274,6 +301,10 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		}
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
+	if session == g.resumed && g.adopted != nil {
+		g.m.adopt(g.adopted)
+		g.adopted = nil
+	}
 	n := len(g.held)
 	for i := range n {
 		tok := g.held[i].Token

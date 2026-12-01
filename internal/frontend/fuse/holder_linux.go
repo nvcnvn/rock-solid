@@ -1,15 +1,12 @@
 package fuse
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
 	"sync"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 )
 
 // The holder protocol ("Daemon restart and upgrade"): one request and one answer per message on a
@@ -185,21 +182,13 @@ func closeAll(fds []int) {
 	}
 }
 
-// stateVersion leads a mount's state memfd, so a successor of another release can tell its layout.
-const stateVersion = 1
-
-// stateSize is a state memfd's length: its version, the mount's session and its INIT parameters.
-const stateSize = 4 + 8 + fuseproto.ParamsSize
-
 // NewState is a memfd holding st, which the holder keeps beside the mount's /dev/fuse descriptor.
 func NewState(st *State) (int, error) {
 	fd, err := unix.MemfdCreate("rock-solid-mount", unix.MFD_CLOEXEC)
 	if err != nil {
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
-	b := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint32(make([]byte, 0, stateSize), stateVersion), st.Session)
-	b = fuseproto.AppendParams(b, &st.Params)
-	if _, err := unix.Pwrite(fd, b, 0); err != nil {
+	if _, err := unix.Pwrite(fd, AppendState(nil, st), 0); err != nil {
 		_ = unix.Close(fd)
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
@@ -208,14 +197,26 @@ func NewState(st *State) (int, error) {
 
 // ReadState is the state memfd fd holds.
 func ReadState(fd int) (State, error) {
-	b := make([]byte, stateSize)
-	n, err := unix.Pread(fd, b, 0)
-	if err != nil {
+	var s unix.Stat_t
+	if err := unix.Fstat(fd, &s); err != nil {
 		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
 	}
-	if n != stateSize || binary.LittleEndian.Uint32(b) != stateVersion {
-		return State{}, fmt.Errorf("fuse: a mount state of %d bytes, version %d", n, binary.LittleEndian.Uint32(b))
+	b := make([]byte, s.Size)
+	if _, err := unix.Pread(fd, b, 0); err != nil {
+		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
 	}
-	p, err := fuseproto.DecodeParams(b[12:])
-	return State{Session: binary.LittleEndian.Uint64(b[4:]), Params: p}, err
+	return DecodeState(b)
+}
+
+// State is the mount's state memfd, made on the first call after the kernel's INIT, which the
+// daemon keeps open and rewrites before each reply that changes it.
+func (d *Daemon) State() (int, error) {
+	if d.state < 0 {
+		fd, err := NewState(d.current())
+		if err != nil {
+			return -1, err
+		}
+		d.state = fd
+	}
+	return d.state, nil
 }

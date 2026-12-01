@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestTheHolderGivesBackTheDescriptorsAndStateItHolds(t *testing.T) {
 
 	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
 	o, _ := fsclient.Negotiate(&in)
-	params := State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}
+	params := State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}}}
 	state, err := NewState(&params)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestTheHolderGivesBackTheDescriptorsAndStateItHolds(t *testing.T) {
 	if n, err := unix.Read(got[0], b); n != 1 || err != nil || b[0] != 'x' {
 		t.Fatalf("the pipe given back read %d %q %v", n, b, err)
 	}
-	if saved, err := ReadState(got[2]); err != nil || saved != params || fsclient.Adopt(&saved.Params) != nil {
+	if saved, err := ReadState(got[2]); err != nil || saved.Session != params.Session || saved.Params != params.Params || !slices.Equal(saved.Handles, params.Handles) || fsclient.Adopt(&saved.Params) != nil {
 		t.Fatalf("state %+v, %v", saved, err)
 	}
 	if none, err := Take(sock, "/mnt/b"); err != nil || len(none) != 0 {

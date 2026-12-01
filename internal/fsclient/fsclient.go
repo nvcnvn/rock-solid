@@ -178,6 +178,10 @@ type Machine struct {
 	// held is the inodes with handles under the session, which a new owner's re-registration names.
 	held   []uint64
 	nextFh uint64
+	// files is the numbers of the file handles in handles, and changed is set when they, or whether
+	// their files lost writes, change.
+	files   []uint64
+	changed bool
 	// ops are the requests in hand, the oldest first.
 	ops     []*op
 	free    []*op
@@ -244,6 +248,9 @@ type node struct {
 type handle struct {
 	ino     uint64
 	session uint64
+	// file is a file's handle, not a directory's; lost one a predecessor gave the kernel while its
+	// file had writes no commit carried, which its next WRITE, FLUSH or FSYNC fails with EIO.
+	file, lost bool
 	// count is the entries a directory handle returned, the last of them named last.
 	count uint64
 	last  []byte
@@ -335,7 +342,7 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 		lower(n, ino, 0, out)
 		n.wrote = false
 	}
-	m.cfg.Session, m.held = session, m.held[:0]
+	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
 }
 
 // asksAttr reports an attribute request for ino in hand that the kernel sent with no attributes
@@ -366,8 +373,8 @@ func (m *Machine) node(ino uint64) *node {
 	return n
 }
 
-// handle opens a handle of ino and returns its number.
-func (m *Machine) handle(ino uint64) uint64 {
+// handle opens a handle of ino, a file's or a directory's, and returns its number.
+func (m *Machine) handle(ino uint64, file bool) uint64 {
 	var h *handle
 	if k := len(m.freeFh); k > 0 {
 		h, m.freeFh = m.freeFh[k-1], m.freeFh[:k-1]
@@ -375,9 +382,12 @@ func (m *Machine) handle(ino uint64) uint64 {
 	} else {
 		h = &handle{}
 	}
-	h.ino, h.session = ino, m.cfg.Session
+	h.ino, h.session, h.file = ino, m.cfg.Session, file
 	m.nextFh++
 	m.handles[m.nextFh] = h
+	if file {
+		m.files, m.changed = append(m.files, m.nextFh), true
+	}
 	return m.nextFh
 }
 
@@ -497,7 +507,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
-	if m.fenced(r) {
+	if m.fenced(r) || m.lost(r) {
 		m.fail(o, EIO, out)
 		return
 	}
@@ -854,7 +864,7 @@ func (m *Machine) run(o *op, out *Output) {
 	case fuseproto.OpOpen:
 		m.open(o, out)
 	case fuseproto.OpOpendir:
-		out.Replies = fuseproto.AppendOpen(out.Replies, o.req.Unique, fuseproto.Open{Fh: m.handle(o.req.NodeID)})
+		out.Replies = fuseproto.AppendOpen(out.Replies, o.req.Unique, fuseproto.Open{Fh: m.handle(o.req.NodeID, false)})
 		m.done(o)
 	case fuseproto.OpReaddirplus:
 		m.readdir(o, out)

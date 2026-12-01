@@ -98,6 +98,7 @@ func (m *Machine) fenced(r *fuseproto.Request) bool {
 func (m *Machine) release(o *op, out *Output) {
 	h := m.handles[o.req.Fh]
 	if o.step == 1 || h == nil {
+		m.changed = m.changed || o.step == 1
 		m.empty(o, out)
 		return
 	}
@@ -109,6 +110,9 @@ func (m *Machine) release(o *op, out *Output) {
 	}
 	delete(m.handles, o.req.Fh)
 	m.freeFh = append(m.freeFh, h)
+	if h.file {
+		m.unfile(o.req.Fh)
+	}
 	if n != nil && o.req.Opcode == fuseproto.OpRelease {
 		defer m.drop(h.ino, n)
 	}
@@ -127,7 +131,7 @@ func (m *Machine) release(o *op, out *Output) {
 		return
 	}
 	lower(n, h.ino, 0, out)
-	n.wrote = false
+	n.wrote, m.changed = false, true
 	m.get(o, 0, h.ino, meta.InodeAttr, nil, out)
 	m.reg(meta.RegRelease, h.session, out)
 	o.step = 1
@@ -313,7 +317,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.opens++; n.opens == 1 {
 		m.held = append(m.held, ino)
 	}
-	fh := m.handle(ino)
+	fh := m.handle(ino, true)
 	if create {
 		n.lookups++
 		a := shown(n)

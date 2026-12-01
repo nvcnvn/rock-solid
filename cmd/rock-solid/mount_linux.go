@@ -7,8 +7,6 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
@@ -71,23 +69,22 @@ func (m *mount) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 	return acts
 }
 
-// hold hands the device and a state memfd holding the negotiated INIT to the holder, once the
-// kernel's INIT is answered, off the loop. A failure is logged: the mount serves on, but does not
-// outlive the process.
+// hold hands the device and the daemon's state memfd to the holder, once the kernel's INIT is
+// answered, off the loop. A failure is logged: the mount serves on, but does not outlive the
+// process.
 func (m *mount) hold() {
-	p, ok := m.d.Params()
+	_, ok := m.d.Params()
 	if m.holder == "" || m.held || !ok {
 		return
 	}
 	m.held = true
-	st := fuse.State{Session: m.d.Session(), Params: p}
+	state, err := m.d.State()
+	if err != nil {
+		log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
+		return
+	}
 	go func(dev int) {
-		state, err := fuse.NewState(&st)
-		if err == nil {
-			err = fuse.Hold(m.holder, m.path, []int{dev, state})
-			_ = unix.Close(state)
-		}
-		if err != nil {
+		if err := fuse.Hold(m.holder, m.path, []int{dev, state}); err != nil {
 			log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
 			return
 		}
