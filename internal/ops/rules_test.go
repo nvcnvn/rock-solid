@@ -443,3 +443,14 @@ func TestStatusFlagsAPurgerThatIsMissingOrHoldsEntriesTooLong(t *testing.T) {
 		}
 	}
 }
+
+// cli-gaps review: with no control-plane voter read, the collector holds no cluster map, so an unread
+// storage node must not be described as holding no disk in it.
+func TestAnUnreadStorageNodeWithNoMapReadIsNotCalledDiskless(t *testing.T) {
+	c := newCluster(1)
+	c.unread = []uint32{3, 10}
+	text := c.status().Text()
+	if strings.Contains(text, "node-3, which holds no disk in the cluster map") {
+		t.Fatalf("status calls storage node-3 diskless though it read no cluster map:\n%s", text)
+	}
+}
