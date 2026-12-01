@@ -81,7 +81,11 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 					p.NoTableUs = ctx.Now - min(d.start.Boot, ctx.Now)
 				}
 				p.Running, p.Pending, p.StalledUs = d.sv.PurgerState(ctx, r.Group)
-				r.Purge = &p
+				if len(d.purges) < len(d.metas) {
+					d.purges = make([]ops.PurgeFacts, len(d.metas))
+				}
+				d.purges[i] = p
+				r.Purge = &d.purges[i]
 			}
 		}
 	}

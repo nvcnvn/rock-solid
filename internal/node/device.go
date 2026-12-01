@@ -112,10 +112,12 @@ type Device struct {
 	cfg                                DeviceConfig
 	rng                                *core.Rand
 	start                              lease.Time
-	phase                              devicePhase
-	st                                 *chunkstore.Store
-	rep                                *chunkstore.Replica
-	log                                uint64
+	// purges holds the purger facts Facts hands out, one per metadata group, so a call allocates none.
+	purges []ops.PurgeFacts
+	phase  devicePhase
+	st     *chunkstore.Store
+	rep    *chunkstore.Replica
+	log    uint64
 	// restarted is set when the store was opened rather than formatted.
 	restarted bool
 	// held and epoch are the session version and placement epoch last output.
