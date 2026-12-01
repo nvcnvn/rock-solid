@@ -98,6 +98,15 @@ shards=${SHARDS:-1}
 part=
 [ "$shards" = 1 ] || part="part $shard/$shards of "
 only=" ${*:-} "
+for name in "$@"; do
+	grep -qE "^[^ ]+ $name [0-9]+$" <<<"$tests" && continue
+	where=$(grep -rl --include='*_test.go' "^func $name(" internal tools cmd 2>/dev/null | head -1 || true)
+	if [ -n "$where" ]; then
+		echo "skipped $name: not in this script's list, which holds the tests that take a seed count; it is a plain test: go test -count=1 -run '^$name\$' ./$(dirname "$where")" >&2
+	else
+		echo "skipped $name: no such test under internal, tools or cmd" >&2
+	fi
+done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM

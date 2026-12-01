@@ -13,7 +13,8 @@
 # model's ci configurations at depth 100, splitting SIM_SECONDS (default 3600) per model evenly
 # among them, each with a fresh seed, printed for replay. fetch only downloads TLC. sim skips
 # FairSpec configurations: TLC 1.7.4's -simulate reports a liveness violation wherever a trace
-# reaches a terminal state. A model/config.cfg argument runs that configuration alone. TLC uses
+# reaches a terminal state. A model/config.cfg argument, with or without a leading models/, runs that
+# configuration alone. TLC uses
 # WORKERS (default 4) workers and a heap of HEAP (default 4g).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -71,6 +72,7 @@ summary() {
 }
 
 for arg in $models; do
+	arg=${arg#models/}
 	model=${arg%%/*}
 	[ -f "models/$model/$model.tla" ] || { echo "FAIL $model: no models/$model/$model.tla"; failed=1; continue; }
 	for kind in ci deep; do
