@@ -125,6 +125,7 @@ type NodeStatus struct {
 	Recorder Recorder `json:"recorder"`
 	// ReportsTo is the control-plane voter's node it sends its heartbeats to, 0 for none.
 	ReportsTo uint32 `json:"reports_to"`
+	mapRead   bool
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -409,7 +410,7 @@ func (v *view) nodes() []NodeStatus {
 	slices.SortFunc(ns, func(a, b NodeStatus) int { return cmp.Compare(a.Node, b.Node) })
 	for i := range ns {
 		n := &ns[i]
-		n.Mark = v.nodeMark(n.Node)
+		n.Mark, n.mapRead = v.nodeMark(n.Node), v.ctl != nil
 		if v.in.Kube != nil {
 			n.Kube = "no such node"
 			host, _, _ := splitPort(n.Addr)

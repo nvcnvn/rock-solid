@@ -27,6 +27,16 @@ func (n *NodeStatus) release() string {
 	return strconv.FormatUint(uint64(n.Release), 10)
 }
 
+func (n *NodeStatus) markText() string {
+	switch {
+	case n.Mark != "":
+		return n.Mark
+	case n.mapRead:
+		return "no mark in the cluster map"
+	}
+	return "cluster map not read"
+}
+
 // CantReach is why this collector holds no report of n, in the words every screen uses: the
 // cluster map's mark kept apart, its Kubernetes node and which of its ports accept a connection.
 func (n *NodeStatus) CantReach() string {
@@ -36,7 +46,7 @@ func (n *NodeStatus) CantReach() string {
 	s := "can't reach " + n.name()
 	if n.Mark != "" {
 		s += ", which the cluster map marks " + n.Mark
-	} else {
+	} else if n.mapRead {
 		s += ", which holds no disk in the cluster map"
 	}
 	var kube string
@@ -295,7 +305,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			return "", fmt.Errorf("%w: no node %s", ErrExplain, name)
 		}
 		n := st.Nodes[i]
-		b.WriteString(fmt.Sprintf("%s  %s\n", n.name(), cmp.Or(n.Mark, "no mark in the cluster map")))
+		b.WriteString(fmt.Sprintf("%s  %s\n", n.name(), n.markText()))
 		if n.Read {
 			b.WriteString(fmt.Sprintf("report   read from %s, release %s, roles %s\n", n.Addr, n.release(), strings.Join(n.Roles, ", ")))
 		} else {
