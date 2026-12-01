@@ -41,7 +41,7 @@ smb=$(k get pv "$(k get pvc smb -o jsonpath='{.spec.volumeName}')" -o jsonpath='
 /root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" | tee /dev/stderr | grep -q 'case_index true'
 k delete pod a b --wait
 k delete -f /tmp/k8s-pods.yaml --wait
-# The provisioner deletes each PV once its attachments are gone, and DeleteVolume its record.
+# The provisioner deletes each PV once its attachments are gone, and DeleteVolume marks its record deleting.
 k wait --for=delete pv --all --timeout=180s
-! /root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" -timeout 5s
+/root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" -timeout 5s | tee /dev/stderr | grep -q ', deleting$'
 echo "== pods test passed"

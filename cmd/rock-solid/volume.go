@@ -164,7 +164,11 @@ func showVolume(cfg volumeConfig, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: volume %d: %v\n", cfg.Show, err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "volume %d: pool %d, size %d bytes, case_index %t\n", cfg.Show, v.Pool, v.Size, v.CaseIndex)
+	deleting := ""
+	if v.Deleting {
+		deleting = ", deleting"
+	}
+	_, _ = fmt.Fprintf(stdout, "volume %d: pool %d, size %d bytes, case_index %t%s\n", cfg.Show, v.Pool, v.Size, v.CaseIndex, deleting)
 	return 0
 }
 
