@@ -37,9 +37,10 @@ func TestACutStateLeavesTheLastWholeOne(t *testing.T) {
 	k.d.state = tempState(t)
 	k.d.writeState()
 	k.d.writeState()
-	whole, err := ReadState(k.d.state)
-	if err != nil || whole.Seq != 2 {
-		t.Fatalf("read %+v, %v", whole, err)
+	for slot, seq := range []uint64{2, 1} {
+		if st, err := readSlot(k.d.state, int64(slot)*stateSlot); err != nil || st.Seq != seq {
+			t.Fatalf("slot %d holds %+v, %v, want seq %d", slot, st, err, seq)
+		}
 	}
 	b := AppendState(nil, &State{Seq: 3, Session: 7, Handles: []fsclient.Handle{{Fh: 1, Ino: 2}}})
 	if _, err := unix.Pwrite(k.d.state, b[:len(b)-5], stateSlot); err != nil {
