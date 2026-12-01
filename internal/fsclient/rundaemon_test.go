@@ -266,6 +266,7 @@ func (d *daemon) act(a *core.Action) {
 		case ok && kind == meta.KindTxn:
 			d.created(&a.Msg)
 			d.lapseAtRaise()
+			d.crashAtCommit()
 		case !ok && a.Peer.Node >= devAt(0).Node && a.Peer.Node < firstClient:
 			d.wrote(&a.Msg)
 		}
@@ -285,6 +286,30 @@ func (d *daemon) lapseAtRaise() {
 	}
 	d.cutUntil, d.withheld = now+runLease+1+core.Tick(r.rng.Below(uint64(maxCut-runLease))), d.ctx.Now+1
 	d.fenceLapse = r.rng.Chance(1, 2)
+}
+
+// crashAtCommit has the adoption run's daemon, one time in eight that it sends a Txn while a
+// FLUSH's or FSYNC's commit is in flight, crash within 3 ms, so the commit may land with its reply cut and the kernel
+// resend the request to the successor, whose commit replays the first send's result.
+func (d *daemon) crashAtCommit() {
+	r := d.r
+	if !r.adopting || !slices.ContainsFunc(d.g.m.ops, func(o *op) bool {
+		return (o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync) && o.step == 3
+	}) || !r.rng.Chance(1, 8) {
+		return
+	}
+	d.crashAt = min(d.crashAt, r.s.Time()+core.Tick(r.rng.Below(3000)))
+}
+
+// crashAtTake has the adoption run's daemon, one time in two that it takes a new session while a
+// RELEASE waits on its deregistration, crash within 3 ms, so its successor resumes the new
+// session with that RELEASE in hand.
+func (d *daemon) crashAtTake() {
+	r := d.r
+	if !r.adopting || !slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.req.Opcode == fuseproto.OpRelease && o.step == 1 }) || !r.rng.Chance(1, 2) {
+		return
+	}
+	d.crashAt = min(d.crashAt, r.s.Time()+core.Tick(r.rng.Below(3000)))
 }
 
 // created checks that no inode a Txn creates was created by a request of another replay key.
@@ -316,8 +341,9 @@ func (d *daemon) created(msg *core.Msg) {
 	}
 }
 
-// wrote notes the chunk a write goes to and, half the time for a file's first and one time in 32
-// for another, crashes the daemon within 3 ms; one time in 16 it fences its session within 1 ms,
+// wrote notes the chunk a write goes to and, half the time for a file's first, one time in 32
+// for another and, in the adoption run, one in four inside the file's committed size, so its
+// successor adopts an overwrite, crashes the daemon within 3 ms; one time in 16 it fences its session within 1 ms,
 // while the write is in flight.
 func (d *daemon) wrote(msg *core.Msg) {
 	r := d.r
@@ -333,7 +359,8 @@ func (d *daemon) wrote(msg *core.Msg) {
 	if !ok || l < last {
 		r.last[ino] = last
 	}
-	if r.rng.Chance(1, 32) || !ok && r.rng.Chance(1, 2) {
+	end := last*core.ChunkSize + uint64(d.upd.Off) + uint64(d.upd.Len)
+	if n := d.g.m.nodes[ino]; r.rng.Chance(1, 32) || !ok && r.rng.Chance(1, 2) || r.adopting && n != nil && end <= n.attr.Size && r.rng.Chance(1, 4) {
 		d.crashAt = min(d.crashAt, r.s.Time()+core.Tick(r.rng.Below(3000)))
 	}
 	if r.rng.Chance(1, 16) {
@@ -812,6 +839,7 @@ func (r *fsRun) take(d *daemon) {
 				r.lateTables++
 			}
 			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
+			d.crashAtTake()
 			if d.leaseEnd == 0 {
 				d.renew(false)
 			}

@@ -87,10 +87,10 @@ func (d *daemon) snapshot() { d.st, d.stSession = d.g.Handles(d.st[:0]), d.g.Ses
 // cutFlush flushes as the daemon does, writing the state into the memfd, but in the flush that
 // writes the state once its crash is due only the first one to three of the state and the frames,
 // in the order the mount writes them; the crash comes before the next step, and no action of its
-// pass is made.
+// pass is made. From runFor, when no crash comes, it cuts nothing.
 func (d *daemon) cutFlush() {
 	limit := -1
-	if d.cutting && d.g.m != nil && (d.g.m.changed || len(d.out.Openers) > 0) {
+	if d.cutting && d.r.s.Time() < runFor && d.g.m != nil && (d.g.m.changed || len(d.out.Openers) > 0) {
 		limit = 1 + int(d.r.rng.Below(3))
 	}
 	n := 0
