@@ -120,6 +120,8 @@ cleanup() {
 	if [ -e "$work/kept" ]; then
 		wait "$watchdog" || true
 	elif [ -n "$watchdog" ]; then
+		# Its sleep outlives the subshell and holds what the run inherited, the heavy lock among them.
+		pkill -P "$watchdog" 2>/dev/null || true
 		kill "$watchdog" 2>/dev/null || true
 	fi
 	[ "$rc" = 0 ] || keep
