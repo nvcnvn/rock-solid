@@ -131,12 +131,21 @@ func (m *Machine) create(o *op, out *Output) {
 			return
 		}
 		o.step = 1
-		if m.up(o, dir, out) {
+		up, bare := m.up(o, dir, out), m.node(dir).attr.Nlink == 0
+		if bare {
+			// A successor that adopted the mount holds no attributes until the kernel asks again.
+			m.get(o, 1, dir, meta.InodeAttr, nil, out)
+		}
+		if up || bare {
 			return
 		}
 		fallthrough
 	case 1:
 		if !m.gotUp(o, dir) {
+			m.fail(o, ENOENT, out)
+			return
+		}
+		if o.attr = m.node(dir).attr; o.attr.Nlink == 0 && !tookAttr(o, 1, &o.attr) {
 			m.fail(o, ENOENT, out)
 			return
 		}
@@ -146,9 +155,10 @@ func (m *Machine) create(o *op, out *Output) {
 		if o.child == 0 && !m.inode(o, mkdir, out) {
 			return
 		}
+		p := o.attr
 		o.attr = meta.Attr{Mode: uint64(o.req.Mode), Nlink: 1, UID: uint64(o.req.UID), GID: uint64(o.req.GID), Atime: o.now, Mtime: o.now, Ctime: o.now}
 		var setgid uint64
-		if p := m.node(dir).attr; p.Mode&modeSetgid != 0 {
+		if p.Mode&modeSetgid != 0 {
 			o.attr.GID, setgid = p.GID, modeSetgid
 		}
 		up := m.node(dir).parent

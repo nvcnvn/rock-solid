@@ -68,6 +68,8 @@ func newMount(t *testing.T, cfg Config) *mount {
 	}
 	m := New(cfg)
 	m.left = meta.SessionLease
+	// The kernel asks for the root's attributes before anything is made in it.
+	m.node(meta.RootInode).attr = rootAttr
 	return &mount{t: t, m: m, s: s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}}
 }
 
