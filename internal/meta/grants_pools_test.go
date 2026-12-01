@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -83,5 +84,27 @@ func TestACopyingPoolHoldsTheRaisesOfAPoolSharingItsDisk(t *testing.T) {
 	r.recoverPool2()
 	if g := r.beat(0, PoolBeat{Ask: mib(10)}); g != mib(10) {
 		t.Fatalf("pool 1 granted %v MiB of 10 once pool 2 recovered", inMiB([]uint64{g}))
+	}
+}
+
+// Pool 1's three sessions take their whole asks of a disk both pools share, then pool 2's three
+// ask 256 MiB each: what the disk cap leaves pool 2 is divided between them max-min fairly, as
+// within one pool, not taken whole by the first to ask.
+func TestAPoolDividesWhatTheSharedDiskCapLeavesIt(t *testing.T) {
+	const n = 6
+	r := twoPools(t, n)
+	r.recoverPool2()
+	gs := make([]uint64, n)
+	for range 3 {
+		for r.settle(r.inputs()) {
+		}
+		for i := range gs {
+			gs[i] = r.beat(i, PoolBeat{Pool: poolOf(i, n), Ask: mib(256), Held: gs[i]})
+		}
+		r.tick(sec)
+		r.fills()
+	}
+	if lo, hi := slices.Min(gs[n/2:]), slices.Max(gs[n/2:]); hi > lo+mib(1) {
+		t.Fatalf("pool 2's sessions hold %v MiB of what pool 1's %v leave", inMiB(gs[n/2:]), inMiB(gs[:n/2]))
 	}
 }
