@@ -71,6 +71,7 @@ func (pr *runProc) next() {
 	}
 	if pr.open && pr.ino == 0 && p.Errno == 0 {
 		pr.ino = r.hist.Ops()[pr.op].Output[1]
+		r.opened(pr)
 		if pr.id != 0 {
 			pr.size = max(pr.size, r.sizes[pr.ino])
 		}

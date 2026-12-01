@@ -21,13 +21,15 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // run's session table raises, holding every request until each device holds that table, or, when
 // the state's session is no longer live, takes a new one, its handles failing as fenced. Half the
 // crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
-// by client and open, an adoption listed Lost, whose closes fail. adoptions, cuts and failed count
+// by client and open, an adoption listed Lost, whose closes fail, and unclaimed those listed Lost that
+// no process held, handed out again to an OPEN the crash left in flight. adoptions, cuts and failed count
 // the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 type adoptRun struct {
 	adopting bool
 	adopt    struct {
 		kept                    [clientNodes]*daemon
 		lostOpens               map[lostOpen]bool
+		unclaimed               map[uint64]bool
 		err                     error
 		adoptions, cuts, failed int
 	}
@@ -134,6 +136,18 @@ func (r *fsRun) resume(d, old *daemon) {
 	p, _ := old.g.Params()
 	d.g.Resume(old.stSession, inc, p, old.st)
 	r.adopt.adoptions++
+	held := map[uint64]bool{}
+	for _, pr := range d.procs {
+		held[pr.p.Fh()] = true
+	}
+	for _, h := range old.st {
+		if h.Lost && d.raised != 0 && !held[h.Fh] {
+			if r.adopt.unclaimed == nil {
+				r.adopt.unclaimed = map[uint64]bool{}
+			}
+			r.adopt.unclaimed[h.Fh] = true
+		}
+	}
 	for _, pr := range d.procs {
 		fh := pr.p.Fh()
 		if fh == 0 {
@@ -145,15 +159,29 @@ func (r *fsRun) resume(d, old *daemon) {
 			r.adopt.err = fmt.Errorf("at %d daemon %d's state lists no handle %d, which client %d holds", r.s.Time(), d.k, fh, pr.client)
 		case i < 0 || !old.st[i].Lost || d.raised == 0:
 		default:
-			if r.adopt.lostOpens == nil {
-				r.adopt.lostOpens = map[lostOpen]bool{}
-			}
-			r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] = true
-			pr.lost, pr.lostFrom, pr.lostBy = !pr.closing, pr.op, 0
-			if !pr.p.Busy() {
-				pr.lostFrom++
-			}
+			r.lose(pr, pr.op, !pr.p.Busy())
 		}
+	}
+}
+
+// lose marks pr's handle Lost from its call at op, or the next one if that returned.
+func (r *fsRun) lose(pr *runProc, op int, returned bool) {
+	if r.adopt.lostOpens == nil {
+		r.adopt.lostOpens = map[lostOpen]bool{}
+	}
+	r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] = true
+	pr.lost, pr.lostFrom, pr.lostBy = true, op, 0
+	if returned {
+		pr.lostFrom++
+	}
+}
+
+// opened marks Lost the handle pr's open just returned, if an adoption listed it Lost while no
+// process held it.
+func (r *fsRun) opened(pr *runProc) {
+	if fh := pr.p.Fh(); r.adopt.unclaimed[fh] {
+		delete(r.adopt.unclaimed, fh)
+		r.lose(pr, pr.op, true)
 	}
 }
 
