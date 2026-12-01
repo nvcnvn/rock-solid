@@ -431,6 +431,9 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		m.probe(o, errno, out)
 		return
 	}
+	if o.req.Opcode == fuseproto.OpOpen || o.req.Opcode == fuseproto.OpCreate {
+		m.resent(&o.req)
+	}
 	out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	m.end(o, out)
 }

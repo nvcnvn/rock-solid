@@ -339,6 +339,27 @@ func TestAResentOpenDropsTheFencedHandleItsFirstSendListed(t *testing.T) {
 	}
 }
 
+// A resent OPEN that fails, here as the mount left its session while it ran, drops the handle its
+// first send listed: the kernel never holds it, so no RELEASE ever ends it.
+func TestAFailedResentOpenDropsTheHandleItsFirstSendListed(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.open(ino)
+	u := h.unique
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed)
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
+	h.m.SetSession(h.m.cfg.Session+1, &h.out)
+	h.serve()
+	h.errno(u|fuseproto.UniqueResend, EIO)
+	if got := h.m.Handles(nil); len(got) != len(listed)-1 {
+		t.Fatalf("after the failed resent OPEN the machine holds %+v, listed %+v", got, listed)
+	}
+}
+
 // A successor takes the kernel's FORGET of a node only its predecessor looked up, and a
 // BATCH_FORGET of one it never heard of, without a reply, a node made for it, or the adopted
 // handle of a forgotten file losing its node.

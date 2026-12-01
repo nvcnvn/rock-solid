@@ -101,7 +101,8 @@ func (m *Machine) unfile(fh uint64) {
 }
 
 // resent is the file handle of the machine's session that the first send of resent OPEN or CREATE
-// r handed out, 0 if none. One of a session the mount left is dropped: the kernel never took it.
+// r handed out, 0 if none. One of a session the mount left is dropped, also when r fails: the
+// kernel never took it.
 func (m *Machine) resent(r *fuseproto.Request) uint64 {
 	if r.Unique&fuseproto.UniqueResend == 0 {
 		return 0
