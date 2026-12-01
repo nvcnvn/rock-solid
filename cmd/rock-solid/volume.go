@@ -22,16 +22,20 @@ import (
 const volumeUsage = `usage:
   rock-solid volume create -pool <pool> -size <bytes> [-case-index] -ctl node=host:port,... -peers node=host:port,...
       make a filesystem volume; -peers names the storage nodes by their first loop's address
-  rock-solid volume show <volume> -ctl node=host:port,... -peers node=host:port,...
-      print a volume's record`
+  rock-solid volume show <volume>|<CSI name> -ctl node=host:port,... -peers node=host:port,...
+      print a volume's record, found by its ID or the name a CSI create gave it (a PV's name)
+  rock-solid volume list -ctl node=host:port,... -peers node=host:port,...
+      print every volume's record`
 
 // volumeConfig is a volume command's settings: where the control plane and the storage nodes are,
-// and the record of a volume to create, or Show, the volume to print.
+// and the record of a volume to create, or Show, the volume to print, by ID or CSI name, or List.
 type volumeConfig struct {
 	adminConfig
-	Peers  []voter
-	Volume meta.Volume
-	Show   uint32
+	Peers    []voter
+	Volume   meta.Volume
+	Show     uint32
+	ShowName string
+	List     bool
 }
 
 // runVolume runs `rock-solid volume create`, args after the program's name, and returns its exit
@@ -42,8 +46,12 @@ func runVolume(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, volumeUsage)
 		return 2
 	}
-	if cfg.Show != 0 {
-		return showVolume(cfg, stdout, stderr)
+	if cfg.Show != 0 || cfg.ShowName != "" || cfg.List {
+		if err := showVolumes(cfg, stdout); err != nil {
+			_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	id, err := createVolume(cfg, time.Now().UnixNano())
 	if err != nil {
@@ -66,12 +74,17 @@ func parseVolume(args []string) (volumeConfig, error) {
 	fs.Uint64Var(&cfg.Volume.Size, "size", 0, "the volume's size in bytes")
 	fs.BoolVar(&cfg.Volume.CaseIndex, "case-index", false, "keep case-folded names, for volumes shared over SMB")
 	pos, err := parseMixed(fs, args)
-	if err == nil && len(pos) == 3 && pos[1] == "show" {
-		id, perr := strconv.ParseUint(pos[2], 10, 32)
-		if perr != nil || id == 0 {
-			return cfg, fmt.Errorf("%q is not a volume ID above 0", pos[2])
+	if err == nil && (len(pos) == 3 && pos[1] == "show" || slices.Equal(pos, []string{"volume", "list"})) {
+		switch id, perr := strconv.ParseUint(pos[len(pos)-1], 10, 32); {
+		case pos[1] == "list":
+			cfg.List = true
+		case perr == nil && id == 0:
+			return cfg, errors.New("no volume has ID 0")
+		case perr == nil:
+			cfg.Show = uint32(id)
+		default:
+			cfg.ShowName = pos[2]
 		}
-		cfg.Show = uint32(id)
 		if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 			return cfg, err
 		}
@@ -117,7 +130,7 @@ func createVolume(cfg volumeConfig, now int64) (uint32, error) {
 		r, err := sendTxn(cfg.Peers, &m, g, &f.Txn, end)
 		switch {
 		case errors.Is(err, errUnanswered):
-			return 0, fmt.Errorf("%w; volume %d may exist, and a second create would make another: no command lists volumes yet, its record is volume/%d/record in group %d", err, f.Volume, f.Volume, g.ID)
+			return 0, fmt.Errorf("%w; volume %d may exist, and a second create would make another: rock-solid volume list shows it, its record is volume/%d/record in group %d", err, f.Volume, f.Volume, g.ID)
 		case err != nil:
 			return 0, err
 		case r.FailedCheck == -1:
@@ -136,40 +149,78 @@ func createVolume(cfg volumeConfig, now int64) (uint32, error) {
 	}
 }
 
-// showVolume prints volume cfg.Show's record, or that it has none.
-func showVolume(cfg volumeConfig, stdout, stderr io.Writer) int {
-	f := meta.FS{Volume: cfg.Show}
-	if err := f.ReadVolume(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
-		return 1
-	}
+// showVolumes prints the record of volume cfg.Show, of the volume CSI named cfg.ShowName, or with
+// cfg.List of every volume the ID counter has handed out that still has one.
+func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 	end := time.Now().Add(cfg.Timeout)
 	var m meta.Membership
-	g, err := placed(cfg, &m, &f.Txn, end)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
-		return 1
+	// read is the value of key that t, a check that it is absent, answers, nil if it is absent.
+	read := func(t *meta.Txn) ([]byte, error) {
+		g, err := placed(cfg, &m, t, end)
+		if err != nil {
+			return nil, err
+		}
+		r, err := sendTxn(cfg.Peers, &m, g, t, end)
+		if err != nil || r.FailedCheck == -1 {
+			return nil, err
+		}
+		return r.Actual, nil
 	}
-	r, err := sendTxn(cfg.Peers, &m, g, &f.Txn, end)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
-		return 1
+	ids, name := []uint32{cfg.Show}, ""
+	switch {
+	case cfg.ShowName != "":
+		f := meta.FS{}
+		if err := f.ReadVolumeName([]byte(cfg.ShowName)); err != nil {
+			return err
+		}
+		b, err := read(&f.Txn)
+		if err != nil {
+			return err
+		}
+		if len(b) != 8 {
+			return fmt.Errorf("no volume is named %s", cfg.ShowName)
+		}
+		ids, name = []uint32{uint32(binary.BigEndian.Uint64(b))}, " ("+cfg.ShowName+")"
+	case cfg.List:
+		f := meta.FS{}
+		if err := f.ReadVolume(); err != nil {
+			return err
+		}
+		b, err := read(&f.Txn)
+		if err != nil {
+			return err
+		}
+		ids = nil
+		// ponytail: one Txn per ID ever handed out; a scan of volume/ once the Txn has one.
+		for id := uint64(1); len(b) == 8 && id < binary.BigEndian.Uint64(b) && id <= math.MaxUint32; id++ {
+			ids = append(ids, uint32(id))
+		}
 	}
-	if r.FailedCheck == -1 {
-		_, _ = fmt.Fprintf(stderr, "rock-solid: volume %d does not exist\n", cfg.Show)
-		return 1
+	for _, id := range ids {
+		f := meta.FS{Volume: id}
+		if err := f.ReadVolume(); err != nil {
+			return err
+		}
+		b, err := read(&f.Txn)
+		switch {
+		case err != nil:
+			return err
+		case b == nil && cfg.List:
+			continue
+		case b == nil:
+			return fmt.Errorf("volume %d does not exist", id)
+		}
+		v, err := meta.DecodeVolume(b)
+		if err != nil {
+			return fmt.Errorf("volume %d: %w", id, err)
+		}
+		deleting := ""
+		if v.Deleting {
+			deleting = ", deleting"
+		}
+		_, _ = fmt.Fprintf(stdout, "volume %d%s: pool %d, size %d bytes, case_index %t%s\n", id, name, v.Pool, v.Size, v.CaseIndex, deleting)
 	}
-	v, err := meta.DecodeVolume(r.Actual)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "rock-solid: volume %d: %v\n", cfg.Show, err)
-		return 1
-	}
-	deleting := ""
-	if v.Deleting {
-		deleting = ", deleting"
-	}
-	_, _ = fmt.Fprintf(stdout, "volume %d: pool %d, size %d bytes, case_index %t%s\n", cfg.Show, v.Pool, v.Size, v.CaseIndex, deleting)
-	return 0
+	return nil
 }
 
 // errNotYet is a membership that does not yet say where a create goes.

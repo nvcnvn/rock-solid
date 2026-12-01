@@ -25,9 +25,9 @@ func volume(ctlPort, nodePort int, args ...string) (int, string) {
 // Volumes made by the command line over TCP on one storage node whose device runs on io_uring:
 // the leader adds the first data group once the node reports and the node hosts its voter; a
 // create takes ID 1; the Txn of a create sent twice, as after a lost answer, is answered both
-// times and makes one volume, so the next create takes ID 3; and after the node and the control
-// plane restart, the map keeps its data group, volume show prints volume 1's record and the next create
-// takes ID 4.
+// times and makes one volume, named pvc-b, so the next create takes ID 3; and after the node and
+// the control plane restart, the map keeps its data group, volume show prints volume 1's record and
+// pvc-b's by its name, volume list prints all three, and the next create takes ID 4.
 func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	t.Parallel()
 	dir := testDir(t)
@@ -67,7 +67,7 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	}
 	g := &m.Plans[1]
 	f := meta.FS{Volume: 2, Req: &meta.Request{ID: 5}}
-	if err := f.CreateVolume(&cfg.Volume, nil, 0, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
+	if err := f.CreateVolume(&cfg.Volume, []byte("pvc-b"), 0, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 2 {
@@ -97,6 +97,17 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	if code := runVolume([]string{"volume", "show", "1", "-ctl", fmt.Sprintf("1=127.0.0.1:%d", base), "-group", fmt.Sprint(ctlGroup),
 		"-peers", fmt.Sprintf("2=127.0.0.1:%d", base+1), "-timeout", "60s"}, &shown, &shown); code != 0 || shown.String() != "volume 1: pool 1, size 1073741824 bytes, case_index false\n" {
 		t.Fatalf("volume show 1 after the restart exited %d: %s", code, shown.String())
+	}
+	for _, c := range []struct{ args, want string }{
+		{"show pvc-b", "volume 2 (pvc-b): pool 1, size 1 bytes, case_index false\n"},
+		{"list", "volume 1: pool 1, size 1073741824 bytes, case_index false\nvolume 2: pool 1, size 1 bytes, case_index false\nvolume 3: pool 1, size 1 bytes, case_index false\n"},
+	} {
+		shown.Reset()
+		args := append([]string{"volume"}, strings.Fields(c.args)...)
+		if code := runVolume(append(args, "-ctl", fmt.Sprintf("1=127.0.0.1:%d", base), "-group", fmt.Sprint(ctlGroup),
+			"-peers", fmt.Sprintf("2=127.0.0.1:%d", base+1)), &shown, &shown); code != 0 || shown.String() != c.want {
+			t.Fatalf("volume %s exited %d: %s", c.args, code, shown.String())
+		}
 	}
 	if code, said := volume(base, base+1, "-pool", "1", "-size", "1"); code != 0 || !strings.Contains(said, "volume 4 created") {
 		t.Fatalf("the create after the restart exited %d: %s\nthe node said:\n%s", code, said, again.String())
