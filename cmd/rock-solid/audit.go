@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
@@ -27,7 +28,7 @@ func (a *auditor) pass(named []uint32) []ops.Read {
 	li := ops.LeaderRead(a.found)
 	if li >= 0 {
 		out = append(out, a.timed(a.found[li].Addr, ""))
-		a.wait(ops.AnswerAge)
+		a.wait(ops.AnswerAge + time.Millisecond)
 	}
 	var addrs []string
 	for i, r := range a.found {
@@ -46,7 +47,7 @@ func (a *auditor) pass(named []uint32) []ops.Read {
 	wg.Wait()
 	out = append(out, reads...)
 	if li >= 0 {
-		a.wait(ops.AnswerAge)
+		a.wait(ops.AnswerAge + time.Millisecond)
 		out = append(out, a.timed(a.found[li].Addr, ""))
 	}
 	return out

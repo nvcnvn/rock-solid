@@ -222,9 +222,9 @@ func (au *Audit) Confirm(second *Audit) {
 		j := slices.IndexFunc(second.Checks, func(s CheckResult) bool { return s.Check == c.Check })
 		switch {
 		case j < 0 || second.Checks[j].Result != Failed:
-			c.Result, c.Why = Unknown, "a second read did not show it: "+c.Violations[0].Text
+			c.Result, c.Why = Unknown, "not confirmed: a second read did not show it: "+c.Violations[0].Text
 		case !sameRuns(c.Nodes, second.Checks[j].Nodes):
-			c.Result, c.Why = Unknown, "a node it named restarted before the second read: "+c.Violations[0].Text
+			c.Result, c.Why = Unknown, "not confirmed: a node it named restarted before the second read: "+c.Violations[0].Text
 		default:
 			c.Confirmed = true
 			continue

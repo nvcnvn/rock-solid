@@ -187,9 +187,11 @@ func (s *facts) answer(gone <-chan struct{}, k factsKey, build func() ([]byte, e
 	}
 }
 
-// buildOnce runs build as the one build in flight and keeps its answer for a second; a PG no table
-// holds is kept as an empty answer, so asking for it again is rate-limited like any other path.
+// buildOnce runs build as the one build in flight and keeps its answer for a second from the
+// build's start, when its parts were copied; a PG no table holds is kept as an empty answer, so
+// asking for it again is rate-limited like any other path.
 func (s *facts) buildOnce(k factsKey, build func() ([]byte, error)) (b []byte, err error) {
+	start := s.now()
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -204,7 +206,7 @@ func (s *facts) buildOnce(k factsKey, build func() ([]byte, error)) (b []byte, e
 				keep = []byte{}
 			}
 			c := ops.Cache{}
-			c.Keep(now, keep)
+			c.Keep(start, keep)
 			s.cache[k] = c
 		}
 		close(s.flight)
