@@ -66,9 +66,11 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 			t.Fatalf("a write was never acknowledged, the last answer %+v", rp)
 		}
 	}
-	if !within(20*time.Second, func() bool {
+	// The daemon's fill is resummed on a heartbeat every chunkstore.RetryAfter (1 s), so it is
+	// settled only once it holds across two of them.
+	if !within(30*time.Second, func() bool {
 		was := f.Disks[0].Fill
-		time.Sleep(time.Second)
+		time.Sleep(2500 * time.Millisecond)
 		f = getFacts(t, &p.facts)
 		return f.Disks[0].Fill == was && f.Replicas[0].Commit == f.Replicas[0].Applied && f.Replicas[0].Term > 0
 	}) {
