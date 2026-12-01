@@ -2,6 +2,7 @@ name: maelstrom
 
 on:
   push:
+    branches: [gate/**]
     paths: [internal/raftshard/**, internal/lease/**, internal/core/**, third_party/raft/**, tools/maelstrom/**, scripts/maelstrom.sh, go.mod, go.sum, .github/workflows/maelstrom.yml]
   pull_request:
     paths: [internal/raftshard/**, internal/lease/**, internal/core/**, third_party/raft/**, tools/maelstrom/**, scripts/maelstrom.sh, go.mod, go.sum, .github/workflows/maelstrom.yml]

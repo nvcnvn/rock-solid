@@ -6,7 +6,7 @@ name: gate
 
 on:
   push:
-    branches: [main, gate/**]
+    branches: [gate/**]
   pull_request:
   workflow_dispatch:
 
