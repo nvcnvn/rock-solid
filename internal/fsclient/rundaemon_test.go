@@ -89,6 +89,10 @@ type daemon struct {
 	renewing bool
 	// resumed is set by a resume until its pass ends, when the run checks the kernel's trust.
 	resumed bool
+	// inc is the incarnation of its live session, 0 for a session's first, and the rest is its
+	// adoption's (adoptRun).
+	inc uint64
+	adoptState
 }
 
 // answered reports a Read answer d holds from node id to an open's registration.
@@ -125,10 +129,14 @@ const setupUnique = 1 << 40
 func metaDisk(i int) uint32 { return uint32(11 + i) }
 
 func (r *fsRun) bootDaemon(n *sim.Node, k int) {
+	old := r.adopt.kept[k]
+	r.adopt.kept[k] = nil
 	r.incs++
-	r.session++
+	if old == nil || old.live != old.stSession {
+		r.session++
+		r.next = r.session + 1
+	}
 	r.version++
-	r.next = r.session + 1
 	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
 		session: r.session, live: r.session, refusedIDs: map[core.RequestID]bool{}}
 	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
@@ -148,9 +156,12 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	// The kernel counts its timeouts in jiffies, which follow CLOCK_MONOTONIC.
 	d.mount = sim.NewMount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
+	if old != nil {
+		r.adopted(d, old)
+	}
 	r.ds[k] = d
 	for i := range r.files {
-		if f := &r.files[i]; k == 0 && (f.ino == 0 || r.rng.Chance(1, 2)) {
+		if f := &r.files[i]; k == 0 && (f.ino == 0 || old == nil && r.rng.Chance(1, 2)) {
 			if f.ino != 0 {
 				d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(f.name)})
 			}
@@ -159,7 +170,10 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	d.loop = n.Start(sim.MachineFunc(d.onEvent), nil)
 	n.AddActor(d.loop, d)
-	for range 4 {
+	for _, pr := range d.procs {
+		n.AddActor(d.loop, pr)
+	}
+	for range 4 - len(d.procs) {
 		r.clients++
 		r.nodeOf = append(r.nodeOf, k)
 		pr := &runProc{d: d, p: d.mount.Process(r.clients - 1), client: r.clients - 1}
@@ -168,6 +182,9 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		return d.pass(ctx, acts, func() {
+			if old != nil {
+				r.resume(d, old)
+			}
 			d.leaseEnd, d.lastPass = d.ctx.Now+runLease, r.s.Time()
 			d.g.SetSession(d.ctx, d.session, runLease, &d.out)
 			d.g.m.plant, d.g.plant = r.plant, r.plant
@@ -191,6 +208,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	c := *ctx
 	c.Pool = runPool{BufPool: ctx.Pool, d: d}
 	d.ctx, d.acts = &c, acts
+	before := len(acts)
 	d.out.Reset()
 	f()
 	d.flush()
@@ -214,6 +232,9 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.next()
 		d.flush()
 	}
+	if d.cutDone {
+		return d.acts[:before]
+	}
 	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
 		d.frames = append(d.frames, fr)
 	}
@@ -221,9 +242,14 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 }
 
 // flush hands each opener the credentials of a process that holds only its request's, writes the
-// mount's replies and makes its actions.
+// mount's state and replies and makes its actions; in the adoption run, a crash cutting it writes
+// only some of them (cutFlush).
 func (d *daemon) flush() {
-	d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, func() {}, d.reply)
+	if d.r.adopting {
+		d.cutFlush()
+	} else {
+		d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, func() {}, d.reply)
+	}
 	for i := range d.out.Actions {
 		d.act(&d.out.Actions[i])
 	}
@@ -411,7 +437,8 @@ func (d *daemon) sendRoot() {
 }
 
 // routedRoot makes the root client's actions and, once the root's Txn is answered, sends setup's
-// first request, or the Txn again for an answer that promises nothing.
+// first request, unless an adopting daemon's churn sent one already, or the Txn again for an
+// answer that promises nothing.
 func (d *daemon) routedRoot() {
 	d.acts = append(d.acts, d.rout.Actions...)
 	for _, a := range d.rout.Answers {
@@ -420,7 +447,7 @@ func (d *daemon) routedRoot() {
 		case errResend(a.Err):
 			d.sendRoot()
 		default:
-			d.advance = true
+			d.advance = !d.waiting
 		}
 	}
 }
@@ -452,7 +479,7 @@ func (d *daemon) next() {
 			r.gaps[f.name] = append(r.gaps[f.name], [2]core.Tick{r.s.Time(), 0})
 		}
 	}
-	rq.Unique = setupUnique + 2*uint64(d.step)
+	rq.Unique = setupUnique + 2*(d.stepsBefore+uint64(d.step))
 	d.frame = fuseproto.AppendRequest(d.frame[:0], &rq)
 	if err := d.g.Request(d.ctx, d.realtime(), d.frame, &d.out); err != nil {
 		panic(err)
@@ -647,7 +674,7 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 
 // reply writes a reply to the mount, or takes a setup reply and sends setup's next request.
 func (d *daemon) reply(frame []byte) {
-	if binary.LittleEndian.Uint64(frame[8:]) < setupUnique {
+	if u := binary.LittleEndian.Uint64(frame[8:]); u < setupUnique || u&fuseproto.UniqueResend != 0 {
 		// Setup's requests, which the kernel never sent, open files it may not hold.
 		if err := d.mount.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) {
 			panic(fmt.Sprintf("the mount refused a reply: %v", err))
@@ -770,7 +797,7 @@ func (r *fsRun) take(d *daemon) {
 	if d.lapseFenced {
 		r.lapseFences++
 	}
-	d.takeAt, d.session, d.live, d.lapseFenced, r.next = 0, r.session, r.session, false, r.session+1
+	d.takeAt, d.session, d.live, d.lapseFenced, d.inc, r.next = 0, r.session, r.session, false, 0, r.session+1
 	clear(d.refusedIDs)
 	r.faultAt[d.k] = append(r.faultAt[d.k], r.s.Time())
 	r.takes[d.k] = append(r.takes[d.k], r.s.Time())

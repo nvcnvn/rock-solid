@@ -1,0 +1,242 @@
+package fsclient
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+const invAdopted = "an adopting daemon's state lists every file handle the kernel holds, and each one that lost acknowledged writes fails its next fsync or close with EIO"
+
+// adoptRun is the run's crash with adoption, set by adopting: a daemon whose kernel answered INIT
+// leaves its node's holder the mount, kept, which its successor adopts, as cmd/rock-solid's adopt
+// does, rather than mounting again: the kernel and its processes live on, and the successor
+// writes FUSE_NOTIFY_RESEND, then resumes the state's session under a new incarnation, which the
+// run's session table raises, holding every request until each device holds that table, or, when
+// the state's session is no longer live, takes a new one, its handles failing as fenced. Half the
+// crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
+// by client and open, an adoption listed Lost, whose closes fail. adoptions, cuts and failed count
+// the adoptions, the crashes that cut a state's flush and the calls failed as lost.
+type adoptRun struct {
+	adopting bool
+	adopt    struct {
+		kept                    [clientNodes]*daemon
+		lostOpens               map[lostOpen]bool
+		err                     error
+		adoptions, cuts, failed int
+	}
+}
+
+type lostOpen struct {
+	client uint32
+	at     core.Tick
+}
+
+// adoptState is a daemon's for its successor: st and stSession the state it last wrote, as its
+// memfd holds it, from given, once the kernel's INIT was answered, when the daemon hands it to the
+// holder; cutting from when its crash is due until a flush that writes the state, which the crash
+// cuts, cutDone; raised the session table's key whose devices refuse its predecessor's
+// incarnation, 0 once settled; and stepsBefore the setup steps its predecessors on the mount took,
+// whose uniques the session's replay keys hold.
+type adoptState struct {
+	st                             []Handle
+	stSession, raised, stepsBefore uint64
+	given, cutting, cutDone        bool
+}
+
+// cut has the adoption run's daemon d, whose crash is due, crash half the time in its next flush
+// that writes the state, or 1 ms later if none comes.
+func (r *fsRun) cut(d *daemon) bool {
+	if !r.adopting || d.cutting || !r.rng.Chance(1, 2) {
+		return false
+	}
+	d.cutting, d.crashAt = true, r.s.Time()+1000
+	return true
+}
+
+// keep leaves the mount of crashing daemon d to its successor, once held.
+func (r *fsRun) keep(d *daemon) {
+	if r.adopting && d.given {
+		r.adopt.kept[d.k] = d
+	}
+}
+
+// snapshot writes the mount's state, as the daemon writes its memfd.
+func (d *daemon) snapshot() { d.st, d.stSession = d.g.Handles(d.st[:0]), d.g.Session() }
+
+// cutFlush flushes as the daemon does, writing the state into the memfd, but in the flush that
+// writes the state once its crash is due only the first one to three of the state and the frames,
+// in the order the mount writes them; the crash comes before the next step, and no action of its
+// pass is made.
+func (d *daemon) cutFlush() {
+	limit := -1
+	if d.cutting && d.g.m != nil && (d.g.m.changed || len(d.out.Openers) > 0) {
+		limit = 1 + int(d.r.rng.Below(3))
+	}
+	n := 0
+	happens := func() bool {
+		n++
+		return !d.cutDone && (limit < 0 || n <= limit)
+	}
+	d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, func() {
+		if happens() {
+			d.snapshot()
+		}
+	}, func(frame []byte) {
+		if happens() {
+			d.reply(frame)
+		}
+	})
+	if limit >= 0 && !d.cutDone {
+		d.cutDone, d.crashAt = true, d.r.s.Time()
+		d.r.adopt.cuts++
+	}
+	if _, ok := d.g.Params(); ok && !d.given && !d.cutDone {
+		d.given = true
+		d.snapshot()
+	}
+}
+
+// adopted makes d the successor of old: its kernel, processes and, if still live, the session
+// of its state, whose new incarnation the table raises; a state's session no longer live is a fault
+// that fails each handle.
+func (r *fsRun) adopted(d, old *daemon) {
+	d.mount, d.procs, d.ready = old.mount, old.procs, true
+	d.stepsBefore = old.stepsBefore + uint64(old.step)
+	for _, pr := range d.procs {
+		pr.d = d
+	}
+	now := r.s.Time()
+	r.faultAt[d.k] = append(r.faultAt[d.k], now)
+	if old.live != old.stSession {
+		r.takes[d.k] = append(r.takes[d.k], now)
+		return
+	}
+	d.session, d.live, d.raised = old.stSession, old.stSession, r.key()
+}
+
+// resume writes FUSE_NOTIFY_RESEND, then resumes old's state at d, first in its first pass,
+// checking that the state lists every handle the kernel holds, and marking each listed Lost.
+func (r *fsRun) resume(d, old *daemon) {
+	if err := d.mount.Write(fuseproto.AppendResend(nil)); err != nil {
+		panic(err)
+	}
+	inc := uint64(d.ctx.Now)
+	if d.raised != 0 {
+		d.inc = inc
+	}
+	p, _ := old.g.Params()
+	d.g.Resume(old.stSession, inc, p, old.st)
+	r.adopt.adoptions++
+	for _, pr := range d.procs {
+		fh := pr.p.Fh()
+		if fh == 0 {
+			continue
+		}
+		i := slices.IndexFunc(old.st, func(h Handle) bool { return h.Fh == fh })
+		switch {
+		case i < 0 && !pr.closing && r.adopt.err == nil:
+			r.adopt.err = fmt.Errorf("at %d daemon %d's state lists no handle %d, which client %d holds", r.s.Time(), d.k, fh, pr.client)
+		case i < 0 || !old.st[i].Lost || d.raised == 0:
+		default:
+			if r.adopt.lostOpens == nil {
+				r.adopt.lostOpens = map[lostOpen]bool{}
+			}
+			r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] = true
+			pr.lost, pr.lostFrom, pr.lostBy = !pr.closing, pr.op, 0
+			if !pr.p.Busy() {
+				pr.lostFrom++
+			}
+		}
+	}
+}
+
+// lostCall checks the call pr made last, if the first fsync or close since the adoption that
+// listed its handle Lost, failed with EIO, and reports whether it did.
+func (r *fsRun) lostCall(pr *runProc) bool {
+	if pr.lostBy != 0 {
+		return pr.lostBy == pr.op+1
+	}
+	op := r.hist.Ops()[pr.op]
+	switch op.Input[0] & 0xff {
+	case sim.FileFsync, sim.FileClose:
+	default:
+		return false
+	}
+	if pr.op < pr.lostFrom {
+		return false
+	}
+	if pr.p.Errno == int32(EIO) {
+		pr.lostBy = pr.op + 1
+		r.adopt.failed++
+		return true
+	}
+	if r.adopt.err == nil {
+		r.adopt.err = fmt.Errorf("client %d's %+v through a handle whose writes a crash lost returned errno %d", pr.client, op, pr.p.Errno)
+	}
+	pr.lost = false
+	return false
+}
+
+// settle tells each adopting daemon its predecessor's incarnation is fenced once every device holds
+// the table that raised it.
+func (r *fsRun) settle() {
+	for _, d := range r.ds {
+		if d == nil || d.raised == 0 || !d.n.Up() || slices.ContainsFunc(r.devs[:], func(dv *devRep) bool { return dv.table < d.raised }) {
+			continue
+		}
+		d.raised = 0
+		d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
+			return d.pass(ctx, acts, func() {
+				d.g.Settled()
+				d.renew(false)
+			})
+		})
+	}
+}
+
+// The mount's run with every daemon crash whose mount was held adopted by its successor, half of
+// them cutting a flush that writes the state: every invariant holds; the state lists every handle
+// the kernel holds, and each one that lost acknowledged writes fails its next fsync or close
+// with EIO, its close counting as failed. Over ten seeds 200 daemons adopt their mounts, 20
+// crashes cut a state's flush and 25 calls fail as lost.
+func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
+	var adoptions, cuts, failed int
+	seeds.Run(t, 1, 10, func(seed uint64) {
+		r := newFSRun(t, seed, plants{})
+		r.adopting = true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		adoptions, cuts, failed = adoptions+r.adopt.adoptions, cuts+r.adopt.cuts, failed+r.adopt.failed
+	})
+	if seeds.Default() && (adoptions < 200 || cuts < 20 || failed < 25) {
+		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
+	}
+	t.Logf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
+}
+
+// Planted, a state written after the replies it guards leaves, at a crash between them, a handle
+// the kernel holds that its successor does not know: it would never re-register the file, so its
+// owner could free it under the handle. Some seed of the first ten catches it.
+func TestPlantedStateAfterRepliesFailsTheAdoptionRun(t *testing.T) {
+	for seed := uint64(1); seed <= 10; seed++ {
+		r := newFSRun(t, seed, plants{stateAfterReplies: true})
+		r.adopting = true
+		r.inv.Only(invAdopted)
+		if err := r.run(); err != nil {
+			if !strings.Contains(err.Error(), invAdopted) {
+				t.Fatalf("seed %d: %v", seed, err)
+			}
+			t.Logf("seed %d: %v", seed, err)
+			return
+		}
+	}
+	t.Fatal("no seed of the first ten caught the planted run")
+}

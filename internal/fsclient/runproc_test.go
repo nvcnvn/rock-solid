@@ -34,6 +34,10 @@ type runProc struct {
 	linger core.Tick
 	// truncAt is when its last truncate of the file it holds returned.
 	truncAt core.Tick
+	// lost is set from an adoption that listed its handle Lost, whose EIO the next fsync or close,
+	// the call at lostFrom or after, takes: lostBy, plus one.
+	lost             bool
+	lostFrom, lostBy int
 }
 
 func (pr *runProc) Ready() bool {
@@ -71,9 +75,10 @@ func (pr *runProc) next() {
 			pr.size = max(pr.size, r.sizes[pr.ino])
 		}
 	}
+	lostEIO := pr.lost && r.lostCall(pr)
 	if p.Errno != 0 {
 		op := r.hist.Ops()[pr.op]
-		if !r.excused(pr, op, p.Errno) {
+		if !lostEIO && !r.excused(pr, op, p.Errno) {
 			if r.errnoErr == nil {
 				r.errnoErr = fmt.Errorf("client %d's system call %+v failed with errno %d", pr.client, op, p.Errno)
 			}
@@ -81,6 +86,9 @@ func (pr *runProc) next() {
 			return
 		}
 		pr.failedUnder(op)
+		if lostEIO {
+			pr.size, pr.left = pr.written, 0
+		}
 	}
 	if pr.closing {
 		if f := &r.files[pr.file]; f.writer == pr {

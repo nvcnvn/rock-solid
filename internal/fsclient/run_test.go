@@ -226,6 +226,7 @@ type fsRun struct {
 	// truncating runs the truncate workload and the purger, whose ghost state tg holds.
 	truncating bool
 	tg         truncGhost
+	adoptRun
 }
 
 // runFile is a name of the root directory: its inode and the handle writing it.
@@ -298,6 +299,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invLapsedServe, func() error { return r.servedErr })
 	r.inv.Register(invResumeTrust, func() error { return r.trustErr })
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
+	r.inv.Register(invAdopted, func() error { return r.adopt.err })
 	r.inv.Register(invCloseToOpen, func() error {
 		if r.truncating {
 			return nil
@@ -348,6 +350,7 @@ func (r *fsRun) run() error {
 				r.take(d)
 			}
 		}
+		r.settle()
 		if now < runFor {
 			r.faults()
 			if !r.s.Step() {
@@ -460,11 +463,12 @@ func (r *fsRun) faults() {
 			r.s.Pause(d.n.ID(), d.stop, d.stopFor, d.stopLost)
 			d.stopFor = 0
 		}
-		if d.n.Up() && now >= d.crashAt && r.steady(d.n.ID()) {
+		if d.n.Up() && now >= d.crashAt && r.steady(d.n.ID()) && !d.cutDone {
 			d.crashAt = now + core.Tick(r.rng.Below(uint64(faultGap)))
 		}
-		if d.n.Up() && now >= d.crashAt && (!r.calm || r.crashCalm) {
+		if d.n.Up() && now >= d.crashAt && (!r.calm || r.crashCalm || d.cutDone) && !r.cut(d) {
 			r.crashed()
+			r.keep(d)
 			// A setup request the crash left in flight may still apply, after the next start's: the
 			// file goes on under a new name, which only the next start touches.
 			if d.waiting {
@@ -716,7 +720,7 @@ func (r *fsRun) tend() {
 		}
 		dv.table = r.key()
 		o := nodepkg.Output{Member: true, Disks: ds, Table: &tbl,
-			Hands: []nodepkg.Hand{{Device: uint64(i) + 1, Table: chunkstore.SessionTable{Version: t.Version, Next: t.Next, Live: t.Live}}}}
+			Hands: []nodepkg.Hand{{Device: uint64(i) + 1, Table: chunkstore.SessionTable{Version: t.Version, Next: t.Next, Live: t.Live, Incs: t.Incs}}}}
 		n.Call(dv.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 			dv.out.Reset()
 			dv.d.Take(ctx, &o, &dv.out)
@@ -734,7 +738,7 @@ func (r *fsRun) sessions() chunkstore.SessionTable {
 	slices.SortFunc(ds, func(a, b *daemon) int { return cmp.Compare(a.live, b.live) })
 	for _, d := range ds {
 		if d.live != 0 {
-			t.Live, t.Nodes = append(t.Live, d.live), append(t.Nodes, clientAt[d.k])
+			t.Live, t.Nodes, t.Incs = append(t.Live, d.live), append(t.Nodes, clientAt[d.k]), append(t.Incs, d.inc)
 		}
 	}
 	return t
