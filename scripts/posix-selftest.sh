@@ -55,5 +55,21 @@ start=$SECONDS
 (cd "$root" && RS_POSIX_SRC=$t/src RS_POSIX_BASE=$t/base RS_POSIX_MINUTES=4 scripts/posix.sh pjdfstest | cat >/dev/null)
 [ $((SECONDS - start)) -lt 200 ] || { echo "posix-selftest FAIL: a passing run held its output open for $((SECONDS - start)) s" >&2; failed=1; }
 
+# A run past its time limit with a stopped client node ends that node too.
+stub <<EOF
+m=\$(dirname "\$PWD")
+p=\$(cat "\$(dirname "\$m")/pids/\$(echo "\$m" | tr / _)")
+echo "\$p" >"$t/stopped"
+kill -STOP "\$p"
+touch x
+EOF
+(cd "$root" && RS_POSIX_SRC=$t/src RS_POSIX_BASE=$t/base RS_POSIX_MINUTES=1 scripts/posix.sh pjdfstest) || true
+p=$(cat "$t/stopped")
+if sudo kill -0 "$p" 2>/dev/null; then
+	echo "posix-selftest FAIL: the stopped node $p outlived the run" >&2
+	failed=1
+	sudo kill -KILL "$p"
+fi
+
 [ "$failed" = 0 ] && echo "posix-selftest: posix.sh failed every run"
 exit "$failed"
