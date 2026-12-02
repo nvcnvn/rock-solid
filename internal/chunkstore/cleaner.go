@@ -337,7 +337,7 @@ func (s *Store) startVictim(ctx *core.Context, p *cleanPass) bool {
 		if s.raft != nil {
 			s.cl.stats.Rewrites += s.raft.MarkRewrite(seg)
 		}
-		if s.log.Free(ctx, seg, &s.lout) == nil {
+		if s.free(ctx, seg) == nil {
 			s.cl.stats.Freed++
 			p.freed++
 		}
@@ -653,7 +653,7 @@ func (s *Store) copyResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 func (s *Store) finishVictim(ctx *core.Context, p *cleanPass) {
 	j := &p.job
 	s.freePieces(ctx, &j.CleanJob)
-	if !j.failed && !j.bad && s.log.Free(ctx, j.segment, &s.lout) == nil {
+	if !j.failed && !j.bad && s.free(ctx, j.segment) == nil {
 		s.cl.stats.Freed++
 		p.freed++
 	}
