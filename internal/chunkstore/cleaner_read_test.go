@@ -92,10 +92,11 @@ func testAHeldReadKeepsItsVictim(t *testing.T, kill bool) {
 }
 
 // Reads and overwrites of six chunks, with the disk completing commands in any order while the
-// cleaner moves the blocks under the reads: every read returns the bytes of the block's last write
-// acknowledged before it was issued, or of a write in flight with it. The chunks fit the store's
-// room, past which its cleaner may find no victim and refuse writes, and the cleaner starts at its
-// default free segments, so it copies blocks live under the reads.
+// cleaner moves the blocks under the reads and the store keeps record headers: every read returns
+// the bytes of the block's last write acknowledged before it was issued, or of a write in flight
+// with it. The chunks fit the store's room, past which its cleaner may find no victim and refuse
+// writes, and the cleaner starts at its default free segments, so it copies live blocks under the
+// reads.
 func TestReadsCompletingOutOfOrderReadWhatWasWritten(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 11, 1, func(seed uint64) { readsOutOfOrder(t, seed) })
@@ -104,6 +105,7 @@ func TestReadsCompletingOutOfOrderReadWhatWasWritten(t *testing.T) {
 func readsOutOfOrder(t *testing.T, seed uint64) {
 	cfg := cleanConfig()
 	cfg.CleanFree = DefaultCleanFree
+	cfg.HeaderCache = 32
 	h := newHarnessOn(t, cfg, cleanGeo)
 	h.merging = true
 	r := core.NewRand(seed)

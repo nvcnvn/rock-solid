@@ -55,6 +55,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 		k.OldestIOUs = d.st.Oldest(ctx.Now)
 		k.CleanerWaiting = uint32(d.st.CleanWaiting())
+		k.HeaderCache = uint32(d.st.HeaderCache())
 		if x := d.st.Index(); x != nil {
 			k.IndexRuns = uint32(x.Tree().Runs())
 		}

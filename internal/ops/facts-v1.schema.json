@@ -287,6 +287,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "header_cache_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "health": {
             "properties": {
               "checksum_error_age_us": {

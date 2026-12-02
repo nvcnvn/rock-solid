@@ -35,6 +35,10 @@ func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Exten
 	return nil
 }
 
+// HeaderCache is how many record headers the store keeps: Config.HeaderCache, or 0 once its pool
+// could not hold them.
+func (s *Store) HeaderCache() int { return s.cfg.HeaderCache }
+
 // kept is the slot of hdrBuf that holds the record header at lba, -1 if none.
 func (s *Store) kept(lba core.LBA) int {
 	if len(s.hdrs) == 0 {
@@ -47,7 +51,8 @@ func (s *Store) kept(lba core.LBA) int {
 }
 
 // keep keeps fetch f's record header, verified, when it is one block long, in place of the one
-// its slot held.
+// its slot held. The cache's buffer comes from the pool at the first header kept; a pool that
+// cannot hold it turns the cache off rather than scan for it again at every read.
 func (s *Store) keep(ctx *core.Context, f *fetch) {
 	if s.cfg.HeaderCache == 0 || f.hdrLen != 1 || s.kept(f.header) >= 0 {
 		return
@@ -55,6 +60,7 @@ func (s *Store) keep(ctx *core.Context, f *fetch) {
 	if s.hdrBuf == core.NoBuf {
 		buf, err := ctx.Pool.Alloc(s.cfg.HeaderCache * core.BlockSize)
 		if err != nil {
+			s.cfg.HeaderCache = 0
 			return
 		}
 		s.hdrBuf, s.hdrs = buf, make([]core.LBA, s.cfg.HeaderCache)

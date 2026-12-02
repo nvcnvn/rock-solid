@@ -112,8 +112,14 @@ func BenchmarkStoreWriteByteOnPending(b *testing.B) {
 }
 
 // BenchmarkStoreReadBlock reads one block, checking its CRC32C against its record header.
-func BenchmarkStoreReadBlock(b *testing.B) {
+func BenchmarkStoreReadBlock(b *testing.B) { benchRead(b, 0) }
+
+// BenchmarkStoreReadBlockOfAKeptHeader reads one block whose record header the store keeps.
+func BenchmarkStoreReadBlockOfAKeptHeader(b *testing.B) { benchRead(b, DefaultHeaderCache) }
+
+func benchRead(b *testing.B, headers int) {
 	bs := newBenchStore(b, sim.NewDisk(diskBytes/core.BlockSize))
+	bs.s.cfg.HeaderCache = headers
 	for i := range 16 {
 		bs.write(chunkC, uint32(i)*core.BlockSize, core.BlockSize)
 		bs.complete()
@@ -126,6 +132,11 @@ func BenchmarkStoreReadBlock(b *testing.B) {
 	}
 	for range 1000 {
 		op()
+	}
+	for j := range uint16(16) {
+		if e, _ := bs.s.Index().Lookup(testPool, chunkC, j); headers > 0 && bs.s.kept(e.Header) < 0 {
+			b.Fatalf("the store kept no header for block %d", j)
+		}
 	}
 	b.ReportAllocs()
 	for b.Loop() {

@@ -147,6 +147,8 @@ type Map struct {
 // Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last
 // heartbeat. IndexRuns is its chunk index's sorted runs, which grow without merges, and
 // CleanerWaiting its cleaner passes waiting on their job, which stay while the cleaner is stuck.
+// HeaderCache is the record headers its store keeps, 0 when the cache is off, as when its pool
+// could not hold it.
 type Disk struct {
 	Loop        uint32     `json:"loop"`
 	Path        string     `json:"path" name:"yes"`
@@ -167,6 +169,7 @@ type Disk struct {
 
 	IndexRuns      uint32 `json:"index_runs"`
 	CleanerWaiting uint32 `json:"cleaner_passes_waiting"`
+	HeaderCache    uint32 `json:"header_cache_blocks"`
 }
 
 // DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical
