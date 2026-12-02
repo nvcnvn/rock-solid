@@ -212,6 +212,29 @@ func cutOf(i int) uint64 {
 
 // prepare places the filesystem group, commits each volume and its files, and writes every chunk.
 func (r *purgeRun) prepare() error {
+	if err := r.volumes(); err != nil {
+		return err
+	}
+	for vol := range uint32(r.vols) {
+		vol++
+		for i := range purgeFiles {
+			if err := r.commit(fmt.Sprintf("volume %d's file %d's create", vol, i), vol, func(a *meta.RoundShard) bool { _, ok := attrOf(a, vol, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
+				at := meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1, Size: fileChunks * core.ChunkSize, AllocEnd: fileChunks}
+				return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &at, nil, 1)
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := r.write(); err != nil {
+		return err
+	}
+	r.t.Logf("files written at %d", r.s.Time())
+	return nil
+}
+
+// volumes places the pools and the filesystem group, and commits each volume.
+func (r *purgeRun) volumes() error {
 	if err := r.setup(); err != nil {
 		return err
 	}
@@ -231,19 +254,7 @@ func (r *purgeRun) prepare() error {
 		}); err != nil {
 			return err
 		}
-		for i := range purgeFiles {
-			if err := r.commit(fmt.Sprintf("volume %d's file %d's create", vol, i), vol, func(a *meta.RoundShard) bool { _, ok := attrOf(a, vol, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
-				at := meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1, Size: fileChunks * core.ChunkSize, AllocEnd: fileChunks}
-				return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &at, nil, 1)
-			}); err != nil {
-				return err
-			}
-		}
 	}
-	if err := r.write(); err != nil {
-		return err
-	}
-	r.t.Logf("files written at %d", r.s.Time())
 	return nil
 }
 

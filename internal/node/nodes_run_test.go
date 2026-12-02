@@ -207,6 +207,8 @@ type storeRep struct {
 	nl      NodeLoop
 	box     mailbox
 	dms     []*devMachine
+	// wb is the write-back run's mount, which node 4 serves on its loop 0 beside the node.
+	wb *wbRun
 }
 
 // mailbox is the node loop's mail: calls run on the loop one per step, in the order posted.
@@ -237,18 +239,28 @@ func (sr *storeRep) boot(n *sim.Node) {
 	}
 	n.Call(l0, func(ctx *core.Context, acts []core.Action) []core.Action {
 		sr.nl.Begin(ctx)
-		return sr.nodeDone(acts)
+		return sr.nodeDone(ctx, acts)
 	})
 }
 
 func (sr *storeRep) onNode(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	sr.nl.Begin(ctx)
+	if sr.wb != nil {
+		acts = sr.wb.session(ctx, acts)
+		if sr.wb.takes(sr.ctls, ev) {
+			return sr.nodeDone(ctx, sr.wb.onEvent(ctx, ev, acts))
+		}
+	}
 	sr.nl.N.OnEvent(ctx, ev, &sr.nl.Out)
-	return sr.nodeDone(acts)
+	return sr.nodeDone(ctx, acts)
 }
 
-// nodeDone mails each device what the node output for it.
-func (sr *storeRep) nodeDone(acts []core.Action) []core.Action {
+// nodeDone hands the mount, if any, what the node output, then mails each device what the node
+// output for it.
+func (sr *storeRep) nodeDone(ctx *core.Context, acts []core.Action) []core.Action {
+	if sr.wb != nil {
+		acts = sr.wb.take(ctx, acts)
+	}
 	for _, dm := range sr.dms {
 		if o, ok := sr.nl.Out.Clone(); ok {
 			dm.post(func(ctx *core.Context) {
@@ -270,7 +282,7 @@ func (sr *storeRep) toNode(device uint64, o DeviceOutput) {
 	sr.box.fs = append(sr.box.fs, func(ctx *core.Context, acts []core.Action) []core.Action {
 		sr.nl.Begin(ctx)
 		sr.nl.Take(ctx, device, &o)
-		return sr.nodeDone(acts)
+		return sr.nodeDone(ctx, acts)
 	})
 }
 

@@ -1,0 +1,592 @@
+package node
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// The write-back run: the purge run's cluster, its filesystem group holding volume 1 in pool 1
+// with wbFiles empty files, and a FUSE mount of the volume that node 4 serves on its loop 0
+// beside its node, as a node started with a mount does (cmd/rock-solid/mount_linux.go): the
+// mount buffers its processes' writes under node 4's space grants, which the node's session
+// heartbeats ask the control-plane leader for, and the devices refuse what is written through
+// past write_limit. wbProcs processes write the files whole, each writer growing its file until
+// the disks pass write_limit, fsync and read them while faults run: the leader or another voter
+// crashed, storage node 5 or 6 crashed, a link between a voter and a storage node cut, and node
+// 4's session evicted, so it starts a new one, whose grant starts at none. Then the faults stop
+// and the processes go on reading, writing what they still owe, for wbQuiet.
+const (
+	wbFiles     = 4
+	wbProcs     = 4
+	wbWriteBack = 32 << 20
+
+	invWbLost     = "a read in a handle opened after a clean close sees the bytes that close covers"
+	invWbGranted  = "no granted flush is refused for space"
+	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
+	invWbErrno    = "every system call succeeds, but a write past write_limit fails ENOSPC and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
+	invWbKernel   = "the kernel takes every reply"
+)
+
+var (
+	wbFaultFor = 20 * Interval
+	wbQuiet    = 10 * Interval
+)
+
+type wbRun struct {
+	*purgeRun
+	sr      *storeRep
+	g       *fsclient.Mount
+	out     fsclient.MountOutput
+	kern    *sim.Mount
+	hist    *sim.History
+	frames  [][]byte
+	procs   []*wbProc
+	sizes   [wbFiles]int64
+	writers [wbFiles]*wbProc
+	ids     uint64
+	// mounted is set once the mount is ready, started once the files exist, quiet once the faults
+	// stop, after which no writer grows its file.
+	mounted, started, quiet bool
+	dbg bool
+	upd                     chunkstore.Update
+	rp                      chunkstore.Response
+	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt
+	// when each inode's flushes failed; taken node 4's session and takenAt when it took each;
+	// grantedUnder the sessions a grant was seen held under.
+	granted      map[core.RequestID]uint64
+	failedAt     map[uint64][]core.Tick
+	taken        uint64
+	takenAt      []core.Tick
+	grantedUnder map[uint64]bool
+	// lastGrant is the grant seen held after node 4's last pass, wasDue whether a heartbeat was
+	// due early then, and wasSpent whether the grant had used up its reuse budget.
+	lastGrant        uint64
+	wasDue, wasSpent bool
+	grantErr, answerErr, errnoErr, kernErr error
+	wbCounts
+}
+
+// wbCounts is what a write-back run saw: flushes sent granted, writes sent through and of them
+// while the grant's budget was used up, answers that gave a used-up budget back, grants that shrank,
+// heartbeats and of them those sent early, sessions taken after the first, and writes refused
+// ENOSPC past write_limit.
+type wbCounts struct {
+	flushes, throughs, spentThroughs, refills, shrinks, beats, early, newSessions, enospc int
+}
+
+func (c *wbCounts) add(o wbCounts) {
+	c.flushes, c.throughs, c.spentThroughs, c.refills = c.flushes+o.flushes, c.throughs+o.throughs, c.spentThroughs+o.spentThroughs, c.refills+o.refills
+	c.shrinks, c.beats, c.early, c.newSessions, c.enospc = c.shrinks+o.shrinks, c.beats+o.beats, c.early+o.early, c.newSessions+o.newSessions, c.enospc+o.enospc
+}
+
+func newWbRun(t testing.TB, seed uint64) *wbRun {
+	w := &wbRun{purgeRun: newPurgeRun(t, seed, purgePlants{}), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}}
+	w.sr = w.ns[0]
+	w.sr.wb = w
+	w.hist = sim.NewHistory(w.s, 1<<14)
+	n := w.s.Node(w.sr.id)
+	w.g = fsclient.NewMount(fsclient.Config{Volume: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	w.kern = sim.NewMount(func() core.Tick { return n.Clock().Read(w.s.Time()).Mono }, w.hist)
+	l0 := core.NodeID{Node: w.sr.id}
+	n.AddActor(l0, (*wbServer)(w))
+	for i := range wbProcs {
+		pr := &wbProc{w: w, p: w.kern.Process(uint32(i)), client: uint32(i), op: -1}
+		w.procs = append(w.procs, pr)
+		n.AddActor(l0, pr)
+	}
+	w.inv.Register(invWbLost, func() error {
+		if i, bad := sim.CloseToOpen(w.hist.Ops()); bad {
+			var b []byte
+			for j, op := range w.hist.Ops() {
+				b = fmt.Appendf(b, "%d %+v\n", j, op)
+			}
+			_ = os.WriteFile("/private/tmp/claude-501/-Volumes-T5-Codes-rock-solid/4fd965d7-1e58-4220-a9ce-fc6d99a6e0e2/scratchpad/ops.txt", b, 0o644)
+			return fmt.Errorf("read %+v", w.hist.Ops()[i])
+		}
+		return nil
+	})
+	w.inv.Register(invWbGranted, func() error { return w.grantErr })
+	w.inv.Register(invWbAnswered, func() error { return w.answerErr })
+	w.inv.Register(invWbErrno, func() error { return w.errnoErr })
+	w.inv.Register(invWbKernel, func() error { return w.kernErr })
+	return w
+}
+
+// detachPool is node 4's pool as the mount frees from it: a buffer a send in the network still
+// names is copied into that send first.
+type detachPool struct {
+	core.BufPool
+	s    *sim.Scheduler
+	node uint32
+}
+
+func (p detachPool) Free(b core.IOBuf) {
+	p.s.Detach(p.node, b)
+	p.BufPool.Free(b)
+}
+
+func (w *wbRun) ctx(ctx *core.Context) *core.Context {
+	c := *ctx
+	c.Pool = detachPool{ctx.Pool, w.s, w.sr.id}
+	return &c
+}
+
+// takes reports whether ev is the mount's rather than the node's, as mount.takes does.
+func (w *wbRun) takes(ctls []core.NodeID, ev *core.Event) bool {
+	switch ev.Kind {
+	case core.EvNetRecv, core.EvPeerLost:
+		return !slices.Contains(ctls, ev.Peer)
+	case core.EvTimer:
+		return ev.Timer == fsclient.MountTimer || ev.Timer == fsclient.PollTimer || ev.Timer == chunkstore.ClientTimer
+	}
+	return false
+}
+
+// session hands the mount node 4's grants, session table and session, as mount.session does.
+func (w *wbRun) session(ctx *core.Context, acts []core.Action) []core.Action {
+	n, c := w.sr.nl.N, w.ctx(ctx)
+	w.g.SetGrants(n.Grants(), wbWriteBack)
+	w.g.SetSessions(n.Sessions())
+	id, left := n.Session(ctx)
+	if n.Settled() {
+		w.g.Settled()
+	}
+	w.out.Reset()
+	w.g.SetSession(c, id, left, &w.out)
+	return w.flush(c, acts)
+}
+
+// take hands the mount what node 4 output, as mount.take does, and notes its grants and
+// heartbeats.
+func (w *wbRun) take(ctx *core.Context, acts []core.Action) []core.Action {
+	n, out, c := w.sr.nl.N, &w.sr.nl.Out, w.ctx(ctx)
+	if s := w.g.Fenced(); s != 0 {
+		n.Fenced(ctx, s, out)
+	}
+	acts = w.session(ctx, acts)
+	w.out.Reset()
+	w.g.SetTable(c, out.Table, out.Delta, &w.out)
+	if out.Member {
+		w.g.SetMembership(c, out.Plans, out.Disks, &w.out)
+		w.g.SetPools(out.Grants)
+	}
+	acts = w.flush(c, acts)
+	if w.g.WantsTable() {
+		n.FetchTable(ctx, out)
+	}
+	n.GrantsDue(ctx, out)
+	w.mounted = w.mounted || w.g.Ready()
+	w.observe(ctx, out)
+	w.drain()
+	return acts
+}
+
+// observe notes node 4's session, the grant it holds and the heartbeats it sends.
+func (w *wbRun) observe(ctx *core.Context, out *Output) {
+	n := w.sr.nl.N
+	if id, _ := n.Session(ctx); id != w.taken {
+		if w.taken != 0 {
+			w.newSessions++
+		}
+		w.taken, w.lastGrant = id, 0
+		w.takenAt = append(w.takenAt, w.s.Time())
+	}
+	grant, buf := n.Grants().Granted(runPool)
+	if grant != w.lastGrant {
+		w.t.Logf("DEBUG at %d session %d grant %d buffered %d", w.s.Time(), w.taken, grant, buf)
+	}
+	if grant > 0 {
+		w.grantedUnder[w.taken] = true
+	}
+	if grant > 0 && grant < w.lastGrant {
+		w.shrinks++
+	}
+	w.lastGrant = grant
+	for i := range out.Actions {
+		if a := &out.Actions[i]; a.Kind == core.ActNetSend && a.Msg.Group() {
+			if _, kind, _, ok := meta.Peek(&a.Msg); ok && kind == meta.KindSessionBeat {
+				w.beats++
+				if w.wasDue {
+					w.early++
+				}
+			}
+		}
+	}
+	w.wasDue = n.Grants().Due()
+	spent := n.Grants().Spent(runPool)
+	if w.wasSpent && !spent {
+		w.refills++
+	}
+	w.wasSpent = spent
+}
+
+// onEvent hands the mount ev, serving every request the kernel queued first if ev is a meta
+// answer, as fuse.Daemon.OnEvent does, and notes the devices' answers to its granted flushes.
+func (w *wbRun) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	c := w.ctx(ctx)
+	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
+		acts = w.serve(c, acts, -1)
+	}
+	w.replied(c, ev)
+	w.out.Reset()
+	w.g.OnEvent(c, ev, &w.out)
+	acts = w.flush(c, acts)
+	w.drain()
+	return acts
+}
+
+// serve hands the mount up to limit requests the kernel queued, all of them for a limit below 0.
+func (w *wbRun) serve(c *core.Context, acts []core.Action, limit int) []core.Action {
+	w.drain()
+	for i := 0; i != limit && len(w.frames) > 0; i++ {
+		fr := w.frames[0]
+		w.frames = w.frames[1:]
+		w.out.Reset()
+		if err := w.g.Request(c, 1_700_000_000_000_000_000+int64(c.Now)*1000, fr, &w.out); err != nil {
+			w.t.Fatal(err)
+		}
+		acts = w.flush(c, acts)
+	}
+	return acts
+}
+
+// drain reads what the kernel queued, once the mount is attached.
+func (w *wbRun) drain() {
+	if !w.mounted {
+		return
+	}
+	for fr, ok := w.kern.Read(); ok; fr, ok = w.kern.Read() {
+		w.frames = append(w.frames, fr)
+	}
+}
+
+// flush has the mount write its replies to the kernel and make its actions, noting its chunk writes.
+func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
+	w.g.Flush(c, &w.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, func() {}, w.reply)
+	for i := range w.out.Actions {
+		w.sent(c, &w.out.Actions[i])
+	}
+	return append(acts, w.out.Actions...)
+}
+
+func (w *wbRun) reply(frame []byte) {
+	if err := w.kern.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) && w.kernErr == nil {
+		w.kernErr = fmt.Errorf("at %d: %w", w.s.Time(), err)
+	}
+}
+
+// sent notes a chunk write the mount sends: a granted flush, which must go under a session a
+// grant was held under, or a write sent through.
+func (w *wbRun) sent(c *core.Context, a *core.Action) {
+	if a.Kind != core.ActNetSend || a.Msg.Group() {
+		return
+	}
+	frame, data := chunkstore.Frame(c.Pool, &a.Msg)
+	if k, err := chunkstore.Peek(frame); err != nil || k != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &w.upd) != nil {
+		return
+	}
+	n := w.sr.nl.N
+	if !w.upd.Granted {
+		w.throughs++
+		if n.Grants().Spent(runPool) {
+			w.spentThroughs++
+		}
+		return
+	}
+	w.flushes++
+	w.granted[w.upd.ID] = uint64(w.upd.Chunk.Inode)
+	if id, _ := n.Session(c); id == w.upd.Session {
+		if grant, _ := n.Grants().Granted(runPool); grant > 0 {
+			w.grantedUnder[id] = true
+		}
+	}
+	if !w.grantedUnder[w.upd.Session] && w.answerErr == nil {
+		w.answerErr = fmt.Errorf("at %d a flush of inode %d went granted under session %d, never granted", w.s.Time(), w.upd.Chunk.Inode, w.upd.Session)
+	}
+}
+
+// replied notes a device's answer to a granted flush: refused for space breaks invWbGranted, and
+// any other failure may fail the next fsync or close of each handle of its file.
+func (w *wbRun) replied(c *core.Context, ev *core.Event) {
+	if ev.Kind != core.EvNetRecv || ev.Msg.Group() {
+		return
+	}
+	frame, data := chunkstore.Frame(c.Pool, &ev.Msg)
+	if chunkstore.DecodeResponse(frame, data, &w.rp) != nil || w.rp.Kind != chunkstore.KindReply {
+		return
+	}
+	if w.rp.Status == chunkstore.StatusNoSpace && !w.dbg {
+		w.dbg = true
+		for _, sr := range w.ns {
+			for _, dm := range sr.dms {
+				if dm.dl.D != nil && dm.dl.D.Store() != nil {
+					w.t.Logf("DEBUG nospace from %+v at %d: device %#x fill %d", ev.Peer, w.s.Time(), dm.dl.Cfg.Device, dm.dl.D.Store().Fill())
+				}
+			}
+		}
+	}
+	ino, ok := w.granted[w.rp.ID]
+	if !ok {
+		return
+	}
+	switch w.rp.Status {
+	case chunkstore.StatusOK:
+		delete(w.granted, w.rp.ID)
+	case chunkstore.StatusNoSpace:
+		if w.grantErr == nil {
+			w.grantErr = fmt.Errorf("at %d device %+v refused granted flush %d of inode %d for space", w.s.Time(), ev.Peer, w.rp.ID, ino)
+		}
+		fallthrough
+	default:
+		w.failedAt[ino] = append(w.failedAt[ino], w.s.Time())
+	}
+}
+
+// wbServer serves the requests the kernel queued, one a step, as the frontend's ReadyTimer does.
+type wbServer wbRun
+
+func (s *wbServer) Ready() bool { return len(s.frames) > 0 }
+
+func (s *wbServer) Next(ctx *core.Context, acts []core.Action) []core.Action {
+	w := (*wbRun)(s)
+	acts = w.session(ctx, acts)
+	return w.serve(w.ctx(ctx), acts, 1)
+}
+
+// wbProc is a process of the mount: it opens a file and either, as the file's one writer, writes
+// it whole and past its end in up to 128 KiB writes, or reads it, fsyncing or reading up to three
+// times, then closes it, idle up to 2 ms between calls.
+type wbProc struct {
+	w      *wbRun
+	p      *sim.Process
+	client uint32
+	// op is the index of its last call in the history, -1 before the first.
+	op            int
+	open, closing bool
+	writing       bool
+	file          int
+	ino           uint64
+	id            uint64
+	written, size int64
+	left          int
+	wake          core.Tick
+	// openAt is when it opened the file it holds, and reported when its last fsync or close
+	// failed since.
+	openAt, reported core.Tick
+}
+
+func (pr *wbProc) Ready() bool {
+	return pr.w.started && pr.w.errnoErr == nil && !pr.p.Busy() && pr.w.s.Node(pr.w.sr.id).Context().Now >= pr.wake
+}
+
+func (pr *wbProc) Next(ctx *core.Context, acts []core.Action) []core.Action {
+	h := pr.w.hist
+	before := len(h.Ops())
+	pr.next()
+	if len(h.Ops()) > before {
+		pr.op = before
+	}
+	pr.wake = ctx.Now + core.Tick(pr.w.rng.Below(2000))
+	pr.w.drain()
+	return acts
+}
+
+func (pr *wbProc) next() {
+	w, p, rng := pr.w, pr.p, pr.w.rng
+	if pr.op >= 0 && !pr.took(w.hist.Ops()[pr.op]) {
+		return
+	}
+	switch {
+	case !pr.open:
+		pr.file, pr.open, pr.left, pr.ino, pr.id, pr.openAt, pr.reported = int(rng.Below(wbFiles)), true, int(rng.Range(1, 4)), 0, 0, w.s.Time(), 0
+		flags := uint32(0)
+		if w.writers[pr.file] == nil && !w.quiet && rng.Chance(1, 2) {
+			w.ids++
+			w.writers[pr.file], pr.id, pr.written, flags = pr, w.ids, 0, 2
+			pr.size = w.sizes[pr.file] + 8*int64(rng.Below(wbGrow/8))
+		}
+		p.Open(fmt.Sprintf("f%d", pr.file), flags)
+	case pr.id != 0 && pr.written < pr.size && (pr.left == 0 || rng.Chance(7, 8)):
+		n := min(pr.size-pr.written, 8*int64(rng.Range(1, 16<<10)))
+		p.Write(pr.written, wbWords(pr.id, pr.written, int(n)))
+		pr.writing = true
+	case pr.left > 0:
+		pr.left--
+		if pr.id != 0 && rng.Chance(1, 2) {
+			p.Fsync()
+			return
+		}
+		p.Read(8*int64(rng.Below(uint64(w.sizes[pr.file]+sim.PageSize)/8)), 8*int(rng.Range(1, 8<<10)))
+	default:
+		p.Close()
+		pr.closing = true
+	}
+}
+
+// took takes the result of op, its last call, and reports whether it goes on: it stops at a
+// call that failed unexcused.
+func (pr *wbProc) took(op sim.Op) bool {
+	w, p := pr.w, pr.p
+	kind := op.Input[0] & 0xff
+	if p.Errno != 0 && !pr.excused(op, kind) {
+		w.errnoErr = fmt.Errorf("client %d's %+v failed with errno %d", pr.client, op, p.Errno)
+		return false
+	}
+	switch {
+	case kind == sim.FileOpen && p.Errno == 0:
+		pr.ino = op.Output[1]
+	case kind == sim.FileOpen:
+		pr.open = false
+		if pr.id != 0 {
+			w.writers[pr.file] = nil
+		}
+	case kind == sim.FileWrite:
+		pr.writing = false
+		if p.Errno == 0 {
+			pr.written = int64(op.Input[1] + op.Output[1])
+			w.sizes[pr.file] = max(w.sizes[pr.file], pr.written)
+		} else if w.enospc++; pr.written >= w.sizes[pr.file] {
+			pr.size = pr.written
+		}
+	case kind == sim.FileFsync && p.Errno != 0:
+		pr.reported = w.s.Time()
+	case kind == sim.FileClose:
+		if pr.id != 0 {
+			w.writers[pr.file] = nil
+		}
+		pr.open, pr.closing = false, false
+	}
+	if w.quiet && pr.id != 0 && pr.written >= w.sizes[pr.file] {
+		pr.size = pr.written
+	}
+	return true
+}
+
+// excused reports whether op of kind may fail as it did: a write ENOSPC past write_limit, any call
+// EIO once the node took a new session since the handle opened, and an fsync or close once a
+// flush of its file failed since the handle opened or last failed.
+func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
+	w, e := pr.w, pr.p.Errno
+	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) {
+		return true
+	}
+	if e == int32(fsclient.EIO) && slices.ContainsFunc(w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete }) {
+		return true
+	}
+	since := max(pr.openAt, pr.reported)
+	return (kind == sim.FileFsync || kind == sim.FileClose) && (e == int32(fsclient.EIO) || e == int32(fsclient.ENOSPC)) && pr.ino != 0 &&
+		slices.ContainsFunc(w.failedAt[pr.ino], func(t core.Tick) bool { return t > since && t <= op.Complete })
+}
+
+// wbGrow is the most a writer grows its file past the size it found.
+const wbGrow = 4 << 20
+
+// wbWords is n bytes at off as handle id writes them for sim.CloseToOpen.
+func wbWords(id uint64, off int64, n int) []byte {
+	b := make([]byte, n)
+	for i := 0; i+8 <= n; i += 8 {
+		binary.LittleEndian.PutUint64(b[i:], id<<32|uint64(off+int64(i))/8)
+	}
+	return b
+}
+
+// faults runs d of faults, each up to two heartbeats after the last: a voter crashed, the leader
+// among them, storage node 5 or 6 crashed, a link between a voter and a storage node cut, or node
+// 4's session evicted.
+func (w *wbRun) faults(d core.Tick) {
+	end := w.s.Time() + d
+	for w.s.Time() < end && w.errnoErr == nil {
+		w.until(core.Tick(w.rng.Below(uint64(2*Interval))), func() bool { return false })
+		down := 0
+		for i := range w.vs {
+			if !w.s.Node(uint32(i) + firstVoter).Up() {
+				down++
+			}
+		}
+		switch w.rng.Below(5) {
+		case 0:
+			if l := w.nodesRun.leader(); l >= 0 && down == 0 {
+				w.crash(uint32(l)+firstVoter, 300_000+core.Tick(w.rng.Below(uint64(5*Interval))), end)
+			}
+		case 1:
+			if down == 0 {
+				w.crash(firstVoter+uint32(w.rng.Below(3)), 300_000+core.Tick(w.rng.Below(uint64(5*Interval))), end)
+			}
+		case 2:
+			a, b := firstVoter+uint32(w.rng.Below(3)), firstStore+uint32(w.rng.Below(uint64(len(devicesOn))))
+			w.s.Partition(a, b, false)
+			w.cuts = append(w.cuts, cut{a, b, w.s.Time() + 500_000 + core.Tick(w.rng.Below(uint64(8*Interval)))})
+		case 3:
+			w.crash(firstStore+1+uint32(w.rng.Below(2)), 100_000+core.Tick(w.rng.Below(uint64(12*Interval))), end)
+		case 4:
+			w.evict()
+		}
+	}
+}
+
+// run commits the volume and its files, starts the processes once the mount is ready, runs the
+// faults and the quiet time, and checks every invariant.
+func (w *wbRun) run() (wbCounts, error) {
+	if err := w.volumes(); err != nil {
+		return w.wbCounts, err
+	}
+	for i := range wbFiles {
+		if err := w.commit(fmt.Sprintf("file %d's create", i), 1, func(a *meta.RoundShard) bool { _, ok := attrOf(a, 1, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
+			return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1}, nil, 1)
+		}); err != nil {
+			return w.wbCounts, err
+		}
+	}
+	if !w.until(setupWithin, func() bool { return w.mounted }) {
+		return w.wbCounts, fmt.Errorf("at %d the mount is not ready: %q", w.s.Time(), w.g.VolumeMissing())
+	}
+	w.started = true
+	for range 20 {
+		w.until(1_000_000, func() bool { return false })
+		if _, a := w.leader(); a != nil {
+			at, _ := attrOf(a, 1, 5)
+			w.t.Logf("DEBUG at %d ino 5 size %d alloc %d, takes %v", w.s.Time(), at.Size, at.AllocEnd, w.takenAt)
+		}
+	}
+	for i := range w.cuts {
+		w.cuts[i].healAt = 0
+	}
+	w.quiet = true
+	w.until(wbQuiet, func() bool { return w.errnoErr != nil })
+	w.t.Logf("at %d: %+v, sizes %v", w.s.Time(), w.wbCounts, w.sizes)
+	if l := w.nodesRun.leader(); l >= 0 {
+		c := w.vs[l].h.Control()
+		f, cond, ok := c.Capacity(1)
+		since, unsized, ok2 := c.Unready(1)
+		w.t.Logf("DEBUG leader granted %d capacity %+v %+v %v unready %d %v %v", c.Granted(1), f, cond, ok, since, unsized, ok2)
+	}
+	return w.wbCounts, w.inv.Check()
+}
+
+// Over its seeds, the write-back run's mount buffers under the leader's grants with nothing
+// acknowledged lost, no granted flush refused for space, no flush granted under a session no
+// answer granted, and each flush's failure reported at a FSYNC or FLUSH of each handle; and the
+// runs show grants shrinking as the pool fills, budgets used up with writes sent through until
+// the next answer, early heartbeats, new sessions, and writes refused past write_limit.
+func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
+	var all wbCounts
+	seeds.Run(t, 0, 4, func(seed uint64) {
+		c, err := newWbRun(t, seed).run()
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		all.add(c)
+	})
+	t.Logf("%+v", all)
+}

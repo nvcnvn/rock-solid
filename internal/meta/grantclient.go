@@ -162,6 +162,13 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 	return true
 }
 
+// Spent reports whether pool p's grant has used up its reuse budget, so Buffer writes nothing
+// through it until the next answer.
+func (g *GrantClient) Spent(p core.PoolID) bool {
+	c := g.of(p)
+	return c.grant > 0 && !g.plant.wholeLease && c.flushed-c.since+c.buffered >= (1+ReuseBudget)*c.grant
+}
+
 // Granted is pool p's grant held and what is buffered under it, in blocks.
 func (g *GrantClient) Granted(p core.PoolID) (grant, buffered uint64) {
 	c := g.of(p)
