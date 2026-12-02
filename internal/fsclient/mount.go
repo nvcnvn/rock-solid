@@ -71,8 +71,9 @@ type Mount struct {
 	reclaims []reclaim
 	key, end []byte
 	parked   []*sentRead
-	// polls are the Reads held for PollTimer.
-	polls []*sentRead
+	// polls are the Reads held for PollTimer, armed at pollAt.
+	polls  []*sentRead
+	pollAt core.Tick
 
 	// until is when the session lease ends on CLOCK_BOOTTIME. waiting are the requests read since it
 	// ended, or before the volume's record gave the pool. writes are the chunk writes asked for since,
@@ -123,6 +124,8 @@ type heldWrite struct {
 type sentRead struct {
 	token, group uint64
 	rd           meta.Read
+	// due is when a polled Read goes.
+	due core.Tick
 	// record marks the read of the volume's record.
 	record bool
 }
@@ -482,7 +485,17 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		polls := g.polls
 		g.polls = nil
 		for _, h := range polls {
+			if h.due > ctx.Now {
+				if len(g.polls) == 0 || h.due < g.pollAt {
+					g.pollAt = h.due
+				}
+				g.polls = append(g.polls, h)
+				continue
+			}
 			g.send(ctx, h, false)
+		}
+		if len(g.polls) > 0 {
+			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: PollTimer, At: g.pollAt})
 		}
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group(), ev.Kind == core.EvTimer && ev.Timer == MountTimer:
 		g.routed(ctx, func(o *meta.RouterOutput) { g.mc.OnEvent(ctx, ev, o) })
@@ -678,9 +691,11 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		return
 	}
 	if rd.Poll {
+		h.due = ctx.Now + max(PurgePoll, rd.After)
 		g.polls = append(g.polls, h)
-		if len(g.polls) == 1 {
-			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: PollTimer, At: ctx.Now + PurgePoll})
+		if len(g.polls) == 1 || h.due < g.pollAt {
+			g.pollAt = h.due
+			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: PollTimer, At: h.due})
 		}
 		return
 	}

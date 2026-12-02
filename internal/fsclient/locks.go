@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -18,6 +19,11 @@ const (
 
 // lockScan is the most lock keys of a file a lock request reads: one per session holding it.
 const lockScan = 4096
+
+// LockPollMax is the longest a SETLKW held out by another session waits to read the keys again:
+// it waits PurgePoll first, twice as long each time after, and PurgePoll again once the session
+// table changes.
+const LockPollMax = core.Tick(200_000)
 
 // lockRange is bytes [start, end] an owner holds in mode, meta.LockShared or meta.LockExclusive.
 type lockRange struct {
@@ -133,6 +139,9 @@ func (m *Machine) SetSessions(t *chunkstore.SessionTable) {
 		return
 	}
 	s.Version, s.Acked, s.Next, s.Live, m.sessKnown = t.Version, t.Acked, t.Next, append(s.Live[:0], t.Live...), true
+	for _, o := range m.ops {
+		o.lpoll = 0
+	}
 }
 
 // holding reports whether session id may still hold its lock keys: unless the table shows it gone
@@ -160,13 +169,13 @@ func (m *Machine) fileLocks(ino uint64, add bool) *fileLocks {
 	return fl
 }
 
-// scanLocks reads the file's lock keys into o.scan, after PurgePoll when poll.
+// scanLocks reads the file's lock keys into o.scan, after PurgePoll or o.lpoll when poll.
 func (m *Machine) scanLocks(o *op, poll bool, out *Output) {
 	start := len(o.vbuf)
 	o.vbuf = m.bound(o.vbuf, o.req.NodeID, meta.InodeLock)
 	mid := len(o.vbuf)
 	o.vbuf = m.bound(o.vbuf, o.req.NodeID, meta.InodeLock+1)
-	out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll})
+	out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll, After: o.lpoll})
 }
 
 // holders are the lock keys o's scan found, each with whether its session may still hold it.
@@ -185,8 +194,8 @@ func (m *Machine) holders(o *op) []meta.Holder {
 // this mount holding a conflicting lock answers EAGAIN, or holds a SETLKW in memory until it lets
 // go. Otherwise, when the strongest mode the mount's owners would hold differs from its key's,
 // the session's key changes first through FS.Lock or FS.Unlock: another session's live key
-// answers EAGAIN, or holds a SETLKW, which reads the keys again every PurgePoll until its holder
-// releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
+// answers EAGAIN, or holds a SETLKW, which reads the keys again, waiting longer each time up to
+// LockPollMax, until its holder releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
 // another node may have written while the session held no key; weakening it first commits the
 // file's writes, as NFS flushes data under a lock at its release, so the next holder reads them.
 func (m *Machine) setlk(o *op, out *Output) {
@@ -264,7 +273,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case errors.Is(err, meta.ErrLocked) && o.req.Opcode != fuseproto.OpSetlkw:
 			m.fail(o, EAGAIN, out)
 		case errors.Is(err, meta.ErrLocked):
-			fl.busy, o.step = nil, 0
+			fl.busy, o.step, o.lpoll = nil, 0, min(max(2*o.lpoll, PurgePoll), LockPollMax)
 			m.scanLocks(o, true, out)
 			m.wake(fl, out)
 		case err != nil:

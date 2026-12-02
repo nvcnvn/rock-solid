@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 const wholeFile = 1<<63 - 1
@@ -349,5 +351,72 @@ func TestAReleaseCommitsTheFilesWritesFirst(t *testing.T) {
 		if got := b.read(ino, bfh, 0, 5); string(got) != "hello" {
 			t.Fatalf("lock type %d: the other node read %q after the release", typ, got)
 		}
+	}
+}
+
+// A SETLKW held out by another session reads the keys again after PurgePoll, then twice as long
+// each time up to LockPollMax, and after PurgePoll again once the session table changes.
+func TestABlockedSetlkwBacksOffItsRescan(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	b.held = true
+	b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, true))
+	b.settle()
+	after := func() core.Tick {
+		t.Helper()
+		i := slices.IndexFunc(b.reads, func(rd Read) bool { return rd.Poll })
+		if i < 0 {
+			t.Fatal("the blocked SETLKW polls no more")
+		}
+		return max(PurgePoll, b.reads[i].After)
+	}
+	for _, want := range []core.Tick{PurgePoll, 2 * PurgePoll, 4 * PurgePoll, 8 * PurgePoll, 16 * PurgePoll, LockPollMax, LockPollMax} {
+		if got := after(); got != want {
+			t.Fatalf("the SETLKW waits %d to look again, want %d", got, want)
+		}
+		b.pollOnce()
+	}
+	b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 9, Live: []uint64{7, 8}})
+	b.pollOnce()
+	if got := after(); got != PurgePoll {
+		t.Fatalf("after the session table changed the SETLKW waits %d, want %d", got, PurgePoll)
+	}
+}
+
+// A Mount sends each polled Read once its own wait is over, and re-arms its timer for the next.
+func TestAMountHoldsEachPolledReadForItsOwnWait(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20}, 1)
+	out := &MountOutput{}
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	mapMount(ctx, g, out)
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: 2, Tag: meta.InodeLock})
+	armed := func() core.Tick {
+		t.Helper()
+		i := slices.IndexFunc(out.Actions, func(a core.Action) bool { return a.Kind == core.ActSetTimer && a.Timer == PollTimer })
+		if i < 0 {
+			t.Fatal("no poll timer armed")
+		}
+		return out.Actions[i].At
+	}
+	out.Reset()
+	g.out = out
+	g.read(ctx, Read{Token: 1, Start: key, End: append(slices.Clone(key), 0), Limit: 1, Poll: true, After: 5 * PurgePoll})
+	g.read(ctx, Read{Token: 2, Start: key, End: append(slices.Clone(key), 0), Limit: 1, Poll: true})
+	if at := armed(); at != 1+5*PurgePoll {
+		t.Fatalf("first armed at %d", at)
+	}
+	out.Actions = slices.DeleteFunc(out.Actions, func(a core.Action) bool { return a.Kind == core.ActSetTimer && a.At == 1+5*PurgePoll })
+	if at := armed(); at != 1+PurgePoll {
+		t.Fatalf("a shorter wait re-armed the timer at %d", at)
+	}
+	ctx.Now = 1 + PurgePoll
+	out.Reset()
+	g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: PollTimer}, out)
+	if len(g.polls) != 1 || g.polls[0].token != 1 || armed() != 1+5*PurgePoll {
+		t.Fatalf("after the first wait %d polls are held, the next armed at %d", len(g.polls), armed())
 	}
 }

@@ -80,8 +80,9 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
-	// Poll holds the Read for PurgePoll before it is sent.
-	Poll bool
+	// Poll holds the Read for PurgePoll, or After if longer, before it is sent.
+	Poll  bool
+	After core.Tick
 }
 
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.
@@ -384,11 +385,13 @@ type op struct {
 	flushed                uint64
 	flushErr               fuseproto.Errno
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
-	// kernel interrupts it, and committed once it committed the file's writes before weakening it.
+	// kernel interrupts it, and committed once it committed the file's writes before weakening it;
+	// lpoll is how long a SETLKW held out by another session waits to read the keys again.
 	lmode     byte
 	lsess     uint64
 	intr      bool
 	committed bool
+	lpoll     core.Tick
 }
 
 // New is a mount's machine.
