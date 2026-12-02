@@ -226,6 +226,26 @@ func TestPoolsAreCheckedThenCommittedUnderCtl(t *testing.T) {
 	}
 }
 
+// A pool made from one preset changes to any other: the preset sets min_live with replicas, so
+// the pool's old min_live is not kept past the new replicas, as from rep2 to none.
+func TestPresetChangesToAnyPreset(t *testing.T) {
+	for _, from := range []string{"none", "rep2", "rep3"} {
+		for _, to := range []string{"none", "rep2", "rep3"} {
+			r := newCtlRun(t)
+			in := &ControlInputs{Disks: disks(0, 1, 2, 3)}
+			a, _ := chunkstore.Preset(from)
+			b, _ := chunkstore.Preset(to)
+			if err := r.ctl.SetPool(1, a, in.Disks); err != nil {
+				t.Fatal(err)
+			}
+			r.step(in)
+			if err := r.ctl.SetPool(1, b, in.Disks); err != nil {
+				t.Errorf("%s to %s: %v", from, to, err)
+			}
+		}
+	}
+}
+
 // Raising replicas starts a new interval of every PG of the pool.
 func TestRaisingReplicasStartsAnIntervalOfEveryPG(t *testing.T) {
 	r := newCtlRun(t)

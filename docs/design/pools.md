@@ -27,7 +27,7 @@ Pools are cluster objects (a `Pool` custom resource, stored under `ctl/pool/` in
 
 **Overwrites only ever hit copies.** A 4K overwrite in a 4 data + 2 parity stripe reads the old block and both parity shards, then writes the block and two new parity shards, which must land together on three nodes or leave a write hole after a crash: 3 reads and 3 cross-node writes, where three copies cost 3 writes and no read. So a chunk in an erasure-coded pool takes one of two forms, `replicas` copies or `data + parity` shards, and is only overwritten as copies. It is encoded when it is written whole or once it goes idle, as [Windows Azure Storage](https://www.usenix.org/system/files/conference/atc12/atc12-final181_0.pdf) does with its extents ([When chunks are encoded](#when-chunks-are-encoded)).
 
-**Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed.
+**Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed. A preset sets `min_live` to its default with the copies, so a pool changes from any preset to any other, and one set to a preset again loses a `min_live` set by hand.
 
 | Pool | Copies | Shards | Survives | Failure domains needed | Usable / raw, encoded | Suits |
 | --- | --- | --- | --- | --- | --- | --- |

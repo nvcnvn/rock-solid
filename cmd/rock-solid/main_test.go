@@ -105,7 +105,7 @@ func TestParseAdminTakesEachCommand(t *testing.T) {
 		"disk drain 7 -ctl 1=127.0.0.1:7000":                     {Op: meta.AdminDrain, Disk: 7},
 		"-ctl 1=127.0.0.1:7000 disk undrain 8":                   {Op: meta.AdminUndrain, Disk: 8},
 		"disk failed -ctl 1=127.0.0.1:7000,2=127.0.0.1:7001":     {Op: meta.AdminFailed},
-		"pool 2 -ctl 1=127.0.0.1:7000 -preset rep2 -pg-count 64": {Op: meta.AdminPool, Pool: 2, Spec: chunkstore.PoolSpec{Replicas: new(2), PGCount: new(uint32(64))}},
+		"pool 2 -ctl 1=127.0.0.1:7000 -preset rep2 -pg-count 64": {Op: meta.AdminPool, Pool: 2, Spec: chunkstore.PoolSpec{Replicas: new(2), MinLive: new(2), PGCount: new(uint32(64))}},
 		"pool 3 -ctl 1=127.0.0.1:7000 -overcommit=false -failure-domain disk": {Op: meta.AdminPool, Pool: 3,
 			Spec: chunkstore.PoolSpec{Overcommit: new(false), FailureDomain: "disk"}},
 		"pg give-up 2 0 -ctl 1=127.0.0.1:7000":    {Op: meta.AdminGiveUp, Pool: 2},

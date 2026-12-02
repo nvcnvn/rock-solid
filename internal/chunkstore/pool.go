@@ -69,17 +69,14 @@ type Pool struct {
 	PGCount       uint32
 }
 
-// Preset is the spec of a named preset pool: none, rep2 or rep3.
+// Preset is the spec of a named preset pool: none, rep2 or rep3. It sets min_live to its default
+// with replicas, so a pool changed to a preset keeps no min_live of the pool before.
 func Preset(name string) (PoolSpec, bool) {
-	switch name {
-	case "none":
-		return PoolSpec{Replicas: new(1)}, true
-	case "rep2":
-		return PoolSpec{Replicas: new(2)}, true
-	case "rep3":
-		return PoolSpec{Replicas: new(3)}, true
+	replicas, ok := map[string]int{"none": 1, "rep2": 2, "rep3": 3}[name]
+	if !ok {
+		return PoolSpec{}, false
 	}
-	return PoolSpec{}, false
+	return PoolSpec{Replicas: new(replicas), MinLive: new(min(replicas, 2))}, true
 }
 
 // NewPool resolves spec's defaults, sizing an unset pg_count for disks, and checks every setting.
