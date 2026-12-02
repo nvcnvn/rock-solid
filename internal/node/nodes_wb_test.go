@@ -586,7 +586,22 @@ func (w *wbRun) run() (wbCounts, error) {
 	w.quiet = true
 	w.until(wbQuiet, func() bool { return w.errnoErr != nil })
 	w.t.Logf("at %d: %+v, sizes %v", w.s.Time(), w.wbCounts, w.sizes)
+	if err := w.stuck(); err != nil {
+		return w.wbCounts, err
+	}
 	return w.wbCounts, w.inv.Check()
+}
+
+// stuck is the first process whose last call, invoked over half the quiet time before the run's
+// end, has not returned: once the faults stop, every call returns, with or without an error.
+func (w *wbRun) stuck() error {
+	for _, pr := range w.procs {
+		if op := w.hist.Ops()[max(pr.op, 0)]; pr.p.Busy() && op.Invoke+wbQuiet/2 < w.s.Time() {
+			w.t.Logf("mount:\n%s", w.g.Dump(nil))
+			return fmt.Errorf("at %d client %d's call %+v, invoked at %d, has not returned", w.s.Time(), pr.client, op, op.Invoke)
+		}
+	}
+	return nil
 }
 
 // wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed: one
