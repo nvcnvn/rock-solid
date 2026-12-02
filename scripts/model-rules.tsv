@@ -120,21 +120,21 @@ purge/neg-tail-in-memory	fsclient.tailInMemory	TestPlantedTruncateBugsFailTheTru
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unlink-open	meta.unlinkOpen	TestPlantedRegistryBugsFreeAnOpenOrphan
-recall/neg-ack-before-size	open	phase 7
-recall/neg-answer-early	open	phase 7
-recall/neg-any-ack	open	phase 7
+recall/neg-ack-before-size	open	Write-shared I/O
+recall/neg-answer-early	open	Cache modes under the seeded run
+recall/neg-any-ack	open	Cache modes under the seeded run
 recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLapseRun
-recall/neg-evict-at-once	open	phase 7
-recall/neg-grace-by-time	open	phase 7
-recall/neg-keep-cache	open	phase 7
-recall/neg-leave-ws-early	open	phase 7
-recall/neg-no-drop	open	phase 7
-recall/neg-no-flush	open	phase 7
-recall/neg-no-reval	open	phase 7
-recall/neg-open-in-grace	open	phase 7
-recall/neg-open-skips-holder	open	phase 7
-recall/neg-rereg-no-wrote	open	phase 7
-recall/neg-timeout-answer	open	phase 7
+recall/neg-evict-at-once	open	Cache modes under the seeded run
+recall/neg-grace-by-time	open	Cache modes under the seeded run
+recall/neg-keep-cache	open	Cache modes under the seeded run
+recall/neg-leave-ws-early	open	Cache modes under the seeded run
+recall/neg-no-drop	open	Cache modes under the seeded run
+recall/neg-no-flush	open	Cache modes under the seeded run
+recall/neg-no-reval	open	Cache modes under the seeded run
+recall/neg-open-in-grace	open	Cache modes under the seeded run
+recall/neg-open-skips-holder	open	Cache modes under the seeded run
+recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
+recall/neg-timeout-answer	open	Cache modes under the seeded run
 epoch/neg-answer-for-old-disk	chunkstore.answerForOldDisk	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-current-min-live	chunkstore.currentMinLive	TestPlantedBugsBreakTheirTraces
 epoch/neg-fail-only-one	none	The rule is fail's loop over a chunk's later versions (replica.go), and cutting it breaks nothing: a member refuses each later version of a chunk past one it failed (replica.go, memberUpdate's failed check), and a version failing on the primary's own log fails the later ones queued behind it, so each is refused in its own right; the model's wait comes from its refusal costing a fault

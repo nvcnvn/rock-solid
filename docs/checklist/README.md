@@ -1,6 +1,6 @@
-# Build checklist: phases 1 to 6
+# Build checklist: phases 1 to 7
 
-Phases 1 to 5 of the [roadmap](../design/roadmap.md#roadmap-and-open-questions) produce nothing a user can run; phase 6, the file frontend, is the first usable product. This list breaks phases 1 to 6 into building blocks that can each be reviewed on their own. An item is a **component** (a state machine or driver), a **lib** (a dependency or a shared encoding) or a **test** (a suite, harness or measurement). Each one names its package under `internal/` and what must hold before it is reviewed. The design lives in [docs/design/](../design/README.md); items link to it rather than restate it. Each item ends with its test plan: what its tests must show, by test name. An item's open question is settled in the design before the item is reviewed.
+Phases 1 to 5 of the [roadmap](../design/roadmap.md#roadmap-and-open-questions) produce nothing a user can run; phase 6, the file frontend, is the first usable product. This list breaks phases 1 to 7 into building blocks that can each be reviewed on their own. An item is a **component** (a state machine or driver), a **lib** (a dependency or a shared encoding) or a **test** (a suite, harness or measurement). Each one names its package under `internal/` and what must hold before it is reviewed. The design lives in [docs/design/](../design/README.md); items link to it rather than restate it. Each item ends with its test plan: what its tests must show, by test name. An item's open question is settled in the design before the item is reviewed.
 
 Items are in build order within a phase. An item can start once the items it uses are reviewed.
 
@@ -37,3 +37,5 @@ One file per phase, or per part of a long one, in build order:
   - Operating the cluster · Metadata repair
 - [Phase 6: file system test runs](phase-6-testing.md)
   - File system test runs
+- [Phase 7: Tier 2 cache coherence](phase-7.md)
+  - Cache modes · Handing the registry over · Real mounts and SMB · Seeing it work
