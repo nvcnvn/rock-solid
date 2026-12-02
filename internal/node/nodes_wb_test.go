@@ -23,7 +23,9 @@ import (
 // mount buffers its processes' writes under node 4's space grants, which the node's session
 // heartbeats ask the control-plane leader for, and the devices refuse what is written through
 // past write_limit. wbProcs processes write the files whole, each writer growing its file until
-// the disks pass write_limit, fsync and read them while faults run: the leader or another voter
+// the disks pass write_limit, fsync and read them, first until node 4 holds a grant, since a new
+// leader grants nothing until its fills are fresh and a pool copying grows no grant, so faults
+// from the start leave most runs no grant to buffer under; then while faults run: the leader or another voter
 // crashed, storage node 5 or 6 crashed, a link between a voter and a storage node cut, and node
 // 4's session evicted, so it starts a new one, whose grant starts at none. Then the faults stop
 // and the processes go on reading, writing what they still owe, for wbQuiet: long enough for a
@@ -47,8 +49,9 @@ const (
 var wbDisk = runDisk{writeLimit: 15, replay: 4 << 20}
 
 var (
-	wbFaultFor = 20 * Interval
-	wbQuiet    = meta.DeadWait + 10*Interval
+	wbGrantWithin = 15 * Interval
+	wbFaultFor    = 20 * Interval
+	wbQuiet       = meta.DeadWait + 10*Interval
 )
 
 type wbRun struct {
@@ -639,7 +642,8 @@ func (w *wbRun) faults(d core.Tick) {
 }
 
 // run commits the volume and its files, starts the processes once the mount is ready, runs the
-// faults and the quiet time, and checks every invariant.
+// faults once node 4 holds a grant or wbGrantWithin passed, then the quiet time, and checks every
+// invariant.
 func (w *wbRun) run() (wbCounts, error) {
 	if err := w.volumes(); err != nil {
 		return w.wbCounts, err
@@ -655,6 +659,7 @@ func (w *wbRun) run() (wbCounts, error) {
 		return w.wbCounts, fmt.Errorf("at %d the mount is not ready: %q", w.s.Time(), w.g.VolumeMissing())
 	}
 	w.started = true
+	w.until(wbGrantWithin, func() bool { return w.grant > 0 })
 	w.faults(wbFaultFor)
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
