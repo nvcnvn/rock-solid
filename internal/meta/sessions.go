@@ -250,7 +250,8 @@ func (c *Control) timer(id uint64, t lease.Time) *sessTimer {
 
 // sessClock restarts every count at t after a stall, and at the start of a leader lease: a new
 // leader's first, since renewals lived only in the old leader's memory, or one regained, since no
-// session could renew in between. Grants start over at a lease lost or regained, under a new issuer.
+// session could renew in between. A lease's start also forgets every eviction, as the model's
+// Elect does; owners ask again. Grants start over at a lease lost or regained, under a new issuer.
 func (c *Control) sessClock(t lease.Time, leased bool) {
 	c.stall(t)
 	if leased != c.leased {
@@ -259,6 +260,9 @@ func (c *Control) sessClock(t lease.Time, leased bool) {
 	if leased && !c.leased {
 		if !c.plant.noFullLease {
 			c.restart(t)
+		}
+		for i := range c.timers {
+			c.timers[i].evict = false
 		}
 		c.issuer.Start = max(t.Raw, c.issuer.Start+1)
 	}
