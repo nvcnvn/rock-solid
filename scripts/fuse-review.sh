@@ -83,28 +83,43 @@ wait "$holder"
 echo "node 3's flock -x waited ${waited} ms for node 2's to end"
 [ "$waited" -ge 1000 ]
 cat > "$work/count.py" <<'PY'
-import sqlite3, sys
+import sqlite3, sys, time
 c = sqlite3.connect(sys.argv[1], timeout=120, isolation_level=None)
-for _ in range(int(sys.argv[2])):
+start = time.monotonic()
+for i in range(int(sys.argv[2])):
     c.execute("BEGIN IMMEDIATE")
     n = c.execute("SELECT n FROM c").fetchone()[0]
     c.execute("UPDATE c SET n = ?", (n + 1,))
     c.execute("COMMIT")
+    if i == 0:
+        print(int((time.monotonic() - start) * 1000))
 PY
 sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1], isolation_level=None); c.execute("PRAGMA journal_mode=DELETE"); c.execute("CREATE TABLE c(n)"); c.execute("INSERT INTO c VALUES (0)")' "$mnt/db"
+# count runs 50 increments from a process on each mount given, all starting together, and prints
+# the longest any waited for its first transaction, in ms.
 count() {
 	local ps=()
 	for m in "$@"; do
-		sudo python3 "$work/count.py" "$m/db" 50 &
+		sudo python3 "$work/count.py" "$m/db" 50 > "$work/first.${#ps[@]}" &
 		ps+=($!)
 	done
 	for p in "${ps[@]}"; do wait "$p"; done
+	cat "$work"/first.* | sort -n | tail -1
+	rm "$work"/first.*
 }
-count "$mnt" "$mnt"
-count "$mnt" "$mnt" "$mnt2" "$mnt2"
+count "$mnt" "$mnt" > /dev/null
+# Widened, each node's shared key refuses the other's reserved one, and connections starting
+# together retry in step until the daemon's random wait before a refusal parts them.
+runs=${RS_SQLITE_RUNS:-1}
+worst=0
+for _ in $(seq "$runs"); do
+	w=$(count "$mnt" "$mnt" "$mnt2" "$mnt2")
+	worst=$((w > worst ? w : worst))
+done
 got=$(sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); print(c.execute("SELECT n FROM c").fetchone()[0], c.execute("PRAGMA integrity_check").fetchone()[0])' "$mnt2/db")
-echo "SQLite counted: $got"
-[ "$got" = "300 ok" ]
+echo "SQLite counted: $got; across $runs runs of four connections on two nodes, the longest wait for a first transaction was $worst ms"
+[ "$got" = "$((100 + 200 * runs)) ok" ]
+[ "$worst" -le 5000 ]
 echo "== a write under a lock reads back on the other node once unlocked, with no fsync or close"
 sudo python3 - "$mnt/under-lock" "$mnt2/under-lock" <<'PY'
 import fcntl, os, sys, time

@@ -235,11 +235,13 @@ type Machine struct {
 	use     usage
 	// locks are the files the mount's lock owners hold or wait on, and sessions the newest
 	// session table the node holds, once sessKnown, which says whose lock keys are free. lockVal
-	// is the value of the lock keys the daemon writes, naming it among its session's daemons.
+	// is the value of the lock keys the daemon writes, naming it among its session's daemons;
+	// lockRng draws the waits before refusals, seeded by the session.
 	locks     []*fileLocks
 	sessions  chunkstore.SessionTable
 	sessKnown bool
 	lockVal   []byte
+	lockRng   *core.Rand
 }
 
 // node is what the machine knows of an inode.

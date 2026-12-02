@@ -194,8 +194,9 @@ func (m *Machine) holders(o *op) []meta.Holder {
 // this mount holding a conflicting lock answers EAGAIN, or holds a SETLKW in memory until it lets
 // go. Otherwise, when the strongest mode the mount's owners would hold differs from its key's,
 // the session's key changes first through FS.Lock or FS.Unlock: another session's live key
-// answers EAGAIN, or holds a SETLKW, which reads the keys again, waiting longer each time up to
-// LockPollMax, until its holder releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
+// answers EAGAIN after a random wait of PurgePoll to twice that, so that two nodes' processes
+// retrying on one schedule fall out of step, or holds a SETLKW, which reads the keys again,
+// waiting longer each time up to LockPollMax, until its holder releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
 // another node may have written while the session held no key; weakening it first commits the
 // file's writes, as NFS flushes data under a lock at its release, so the next holder reads them.
 func (m *Machine) setlk(o *op, out *Output) {
@@ -271,7 +272,12 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
 		case errors.Is(err, meta.ErrLocked) && o.req.Opcode != fuseproto.OpSetlkw:
-			m.fail(o, EAGAIN, out)
+			if m.lockRng == nil {
+				m.lockRng = core.NewRand(m.cfg.Session)
+			}
+			fl.busy, o.step, o.lpoll = nil, 3, PurgePoll+core.Tick(m.lockRng.Below(uint64(PurgePoll)))
+			m.scanLocks(o, true, out)
+			m.wake(fl, out)
 		case errors.Is(err, meta.ErrLocked):
 			fl.busy, o.step, o.lpoll = nil, 0, min(max(2*o.lpoll, PurgePoll), LockPollMax)
 			m.scanLocks(o, true, out)
@@ -292,6 +298,8 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		fl.key = o.lmode
 		m.granted(o, fl, out)
+	case 3:
+		m.fail(o, EAGAIN, out)
 	}
 }
 
