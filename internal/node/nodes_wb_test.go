@@ -24,7 +24,9 @@ import (
 // the disks pass write_limit, fsync and read them while faults run: the leader or another voter
 // crashed, storage node 5 or 6 crashed, a link between a voter and a storage node cut, and node
 // 4's session evicted, so it starts a new one, whose grant starts at none. Then the faults stop
-// and the processes go on reading, writing what they still owe, for wbQuiet.
+// and the processes go on reading, writing what they still owe, for wbQuiet: long enough for a
+// session evicted again under a leader elected as the faults stop, which waits dead_wait from that
+// leader's start, to be fenced and the mount to start a new one.
 const (
 	wbFiles     = 4
 	wbProcs     = 4
@@ -43,7 +45,7 @@ var wbDisk = runDisk{writeLimit: 15, replay: 4 << 20}
 
 var (
 	wbFaultFor = 20 * Interval
-	wbQuiet    = 10 * Interval
+	wbQuiet    = meta.DeadWait + 10*Interval
 )
 
 type wbRun struct {
