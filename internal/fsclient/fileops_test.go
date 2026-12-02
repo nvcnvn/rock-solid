@@ -132,3 +132,19 @@ func TestCopyFileRangeFromAnotherNode(t *testing.T) {
 		t.Fatalf("another node reads %d bytes of the copy, want %d as copied", len(got), len(want))
 	}
 }
+
+// A punch zeroes bytes another node committed since this node last read the file's attributes:
+// it answers success, so a stale size must not cut its range.
+func TestAPunchReachesBytesAnotherNodeCommitted(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	data := pattern(10000)
+	b.ok(b.write(ino, bfh, 0, data))
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: bfh}))
+	h.ok(h.fallocate(ino, fh, 0, 10000, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize))
+	if got := b.read(ino, bfh, 0, 10000); !bytes.Equal(got, make([]byte, 10000)) {
+		t.Fatal("a punch answered success but left bytes another node committed")
+	}
+}
