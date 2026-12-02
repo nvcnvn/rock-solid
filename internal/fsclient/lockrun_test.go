@@ -39,7 +39,6 @@ type lockRun struct {
 	tab      chunkstore.SessionTable
 	fencedAt map[uint64]uint64
 	plant    plants
-	err      error
 	// orderErr is the first grant invLockOrder found too early.
 	orderErr error
 	// trace is the run's last events, which a failure shows.
