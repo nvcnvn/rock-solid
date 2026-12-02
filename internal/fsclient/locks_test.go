@@ -259,3 +259,74 @@ func TestALockTakingTheKeyDropsTheKernelsCacheOfTheFile(t *testing.T) {
 		t.Fatal("a lock under the key held dropped the kernel's cache")
 	}
 }
+
+// successor replaces h's daemon by one that adopts handles hs and locks ls, as a restart does.
+func (h *mount) successor(hs []Handle, ls []Lock) {
+	h.reads, h.sent = nil, nil
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh, h.m.lockVal = 1<<40, []byte{1}
+	h.m.adopt(hs, &h.out)
+	h.m.adoptLocks(ls, &h.out)
+	h.serve()
+}
+
+// A successor knows its predecessor's lock owners: one of its own owners and another node are
+// refused while the old owner holds, and the old owner's close frees the key.
+func TestASuccessorKeepsItsPredecessorsLocks(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.m.changed = false
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	if !h.m.changed {
+		t.Fatal("a lock left the state to write unchanged")
+	}
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, true)), EAGAIN)
+	b := otherNode(h)
+	b.errno(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockRead, true)), EAGAIN)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, LockOwner: 1, OpFlags: fuseproto.ReleaseFlockUnlock}))
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the adopted owner's close left keys %+v", ks)
+	}
+}
+
+// An unlock whose Txn applied before the daemon stopped, unanswered, leaves its owner holding at
+// the successor until the kernel sends it again, and that resent unlock frees the key, which the
+// successor's own reading of the keys had taken again.
+func TestASuccessorSettlesAnUnlockItsPredecessorLeftInFlight(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)))
+	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
+	h.held = true
+	unlock := lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)
+	unlock.Unique = h.send(unlock)
+	h.drainHeld()
+	h.held = false
+	h.successor(hs, ls)
+
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false)), EAGAIN)
+	h.ok(h.resend(unlock))
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the resent unlock left keys %+v", ks)
+	}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+}
+
+// A close answered while its release of the owner's locks is in flight lists the owner no more,
+// and the successor frees the key the release did not.
+func TestASuccessorFreesTheKeyOfAReleaseLeftInFlight(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.held = true
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}))
+	h.held = false
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the successor left keys %+v", ks)
+	}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+}

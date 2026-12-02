@@ -229,10 +229,12 @@ type Machine struct {
 	wbBytes int
 	use     usage
 	// locks are the files the mount's lock owners hold or wait on, and sessions the newest
-	// session table the node holds, once sessKnown, which says whose lock keys are free.
+	// session table the node holds, once sessKnown, which says whose lock keys are free. lockVal
+	// is the value of the lock keys the daemon writes, naming it among its session's daemons.
 	locks     []*fileLocks
 	sessions  chunkstore.SessionTable
 	sessKnown bool
+	lockVal   []byte
 }
 
 // node is what the machine knows of an inode.

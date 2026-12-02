@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 
@@ -174,7 +175,7 @@ func (m *Machine) holders(o *op) []meta.Holder {
 	for _, kv := range o.scan {
 		var k meta.Key
 		if meta.DecodeKey(kv.Key, &k) == nil && k.Tag == meta.InodeLock {
-			hs = append(hs, meta.Holder{Mode: k.Mode, Session: k.Session, Live: m.holding(k.Session)})
+			hs = append(hs, meta.Holder{Mode: k.Mode, Session: k.Session, Live: m.holding(k.Session), Value: kv.Value})
 		}
 	}
 	return hs
@@ -212,13 +213,14 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
-		if o.lmode == fl.key {
+		settle := o.req.Unique == 0 && o.req.LockOwner == 0
+		if o.lmode == fl.key && !settle {
 			m.granted(o, fl, out)
 			return
 		}
-		fl.busy, o.lsess = o, m.cfg.Session
-		if o.lmode == 0 {
-			_ = o.fs.Unlock(o.req.NodeID, fl.key, o.lsess)
+		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
+		if o.lmode == 0 && !settle && !o.again {
+			_ = o.fs.Unlock(o.req.NodeID, fl.key, o.lsess, m.writer())
 			o.step = 2
 			m.sendTxn(o, out)
 			return
@@ -226,7 +228,23 @@ func (m *Machine) setlk(o *op, out *Output) {
 		o.step = 1
 		m.scanLocks(o, false, out)
 	case 1:
-		err := o.fs.Lock(o.req.NodeID, o.lmode, o.lsess, m.holders(o))
+		hs := m.holders(o)
+		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
+		var val []byte
+		fl.key = 0
+		if own >= 0 {
+			fl.key, val = hs[own].Mode, hs[own].Value
+		}
+		var err error
+		switch {
+		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
+			m.granted(o, fl, out)
+			return
+		case o.lmode == 0:
+			err = o.fs.Unlock(o.req.NodeID, fl.key, o.lsess, val)
+		default:
+			err = o.fs.Lock(o.req.NodeID, o.lmode, o.lsess, hs, m.writer())
+		}
 		switch {
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
@@ -255,6 +273,13 @@ func (m *Machine) setlk(o *op, out *Output) {
 	}
 }
 
+// writer is the value of the lock keys the daemon writes. A key naming another of the session's
+// daemons, a predecessor, is rewritten before it is relied on, so a dead predecessor's late
+// unlock, which checks its own value, deletes no key its successor holds.
+func (m *Machine) writer() []byte {
+	return m.lockVal
+}
+
 // granted gives o's owner its lock in memory and answers it.
 func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
 	w, _ := fl.after(o.req.LockOwner, &o.req)
@@ -268,6 +293,7 @@ func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
 	default:
 		fl.owners = append(fl.owners, w)
 	}
+	m.changed = true
 	m.empty(o, out)
 }
 
@@ -364,6 +390,13 @@ func (m *Machine) unlockOwner(ino, owner uint64, out *Output) {
 	if fl := m.fileLocks(ino, false); fl == nil || fl.owner(owner) < 0 {
 		return
 	}
+	m.lockOp(ino, owner, out)
+	m.changed = true
+}
+
+// lockOp starts the mount's own unlock of owner's locks of ino; with owner 0, which no kernel
+// owner is, it settles the file's key, read back.
+func (m *Machine) lockOp(ino, owner uint64, out *Output) {
 	o := m.newOp()
 	o.req = fuseproto.Request{Opcode: fuseproto.OpSetlk, NodeID: ino, LockOwner: owner, Lock: fuseproto.Lock{End: 1<<64 - 1, Type: fuseproto.LockUnlock}}
 	o.fs.Volume, o.fs.Req = m.cfg.Volume, nil
@@ -375,5 +408,60 @@ func (m *Machine) unlockOwner(ino, owner uint64, out *Output) {
 func (m *Machine) dropLocks() {
 	for _, fl := range m.locks {
 		fl.owners, fl.key = nil, 0
+	}
+}
+
+// Lock is a lock a successor adopting the mount takes: owner Owner's, of process PID, on bytes
+// [Start, End] of file Ino in Mode; one of Owner 0 names a file whose lock key the session may hold.
+type Lock struct {
+	Ino, Owner, Start, End uint64
+	PID                    uint32
+	Mode                   byte
+}
+
+// Locks appends to dst the locks a successor adopting the mount takes: each owner's ranges, but an
+// owner's whose release the mount began itself, for a close the kernel may have had answered, and
+// one of Owner 0 for each file none of them names.
+func (m *Machine) Locks(dst []Lock) []Lock {
+	for _, fl := range m.locks {
+		n := len(dst)
+		for _, w := range fl.owners {
+			if slices.ContainsFunc(m.ops, func(o *op) bool { return releasing(o, fl.ino, w.id) }) {
+				continue
+			}
+			for _, r := range w.ranges {
+				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, PID: w.pid, Start: r.start, End: r.end, Mode: r.mode})
+			}
+		}
+		if len(dst) == n {
+			dst = append(dst, Lock{Ino: fl.ino})
+		}
+	}
+	return dst
+}
+
+// releasing reports o, the mount's own release of owner's locks of ino.
+func releasing(o *op, ino, owner uint64) bool {
+	return o.req.Opcode == fuseproto.OpSetlk && o.req.Unique == 0 && o.req.NodeID == ino && o.req.LockOwner == owner
+}
+
+// adoptLocks takes the locks a predecessor listed (Locks), then settles each file's key: the
+// predecessor's last change of it may have applied or not, so the key is read back, and set to
+// the strongest mode the owners hold.
+func (m *Machine) adoptLocks(locks []Lock, out *Output) {
+	for _, l := range locks {
+		fl := m.fileLocks(l.Ino, true)
+		if l.Owner == 0 {
+			continue
+		}
+		i := fl.owner(l.Owner)
+		if i < 0 {
+			i = len(fl.owners)
+			fl.owners = append(fl.owners, lockOwner{id: l.Owner, pid: l.PID})
+		}
+		fl.owners[i].ranges = append(fl.owners[i].ranges, lockRange{l.Start, l.End, l.Mode})
+	}
+	for _, fl := range slices.Clone(m.locks) {
+		m.lockOp(fl.ino, 0, out)
 	}
 }

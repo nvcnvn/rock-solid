@@ -53,7 +53,7 @@ func answerRecord(t *testing.T, ctx *core.Context, g *Mount, out *MountOutput, k
 func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.Resume(7, 9, fuseproto.Params{}, nil)
+	g.Resume(7, 9, fuseproto.Params{}, nil, nil)
 	g.Settled()
 	out := &MountOutput{}
 	g.SetSession(ctx, 7, meta.SessionLease, out)

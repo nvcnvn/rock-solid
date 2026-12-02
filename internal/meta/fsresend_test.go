@@ -221,11 +221,11 @@ func (w *fsWork) build(o *fsOp) error {
 			if err := DecodeKey(kv.Key, &k); err != nil {
 				w.h.t.Fatal(err)
 			}
-			held = append(held, Holder{k.Mode, k.Session, true})
+			held = append(held, Holder{k.Mode, k.Session, true, nil})
 		}
-		return f.Lock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), held)
+		return f.Lock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), held, nil)
 	case 9:
-		return f.Unlock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2))
+		return f.Unlock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), nil)
 	}
 	head, ok := w.h.s.tree.Get(w.h.key(e.inode, InodeXattr, "user.x"))
 	if !ok && o.kind == 11 {

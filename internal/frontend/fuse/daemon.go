@@ -164,7 +164,7 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 	if err := d.Attach(ctx, dev); err != nil {
 		return err
 	}
-	d.g.Resume(st.Session, inc, st.Params, st.Handles)
+	d.g.Resume(st.Session, inc, st.Params, st.Handles, st.Locks)
 	d.state, d.st.Seq = state, st.Seq
 	return dev.Write(fuseproto.AppendResend(nil))
 }

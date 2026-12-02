@@ -1191,7 +1191,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	lockOp := func(c *runClient, mode byte) {
 		id := c.sc.Session()
 		if mode == 0 {
-			own.ok(own.f.Unlock(lockInode, c.mode, id))
+			own.do(own.f.Unlock(lockInode, c.mode, id, nil)) // another Lock may have freed it, its session not Holding
 			c.mode = 0
 			return
 		}
@@ -1201,9 +1201,9 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			if err := DecodeKey(kv.Key, &k); err != nil {
 				t.Fatal(err)
 			}
-			keys = append(keys, Holder{k.Mode, k.Session, r.ctl.Holding(k.Session)})
+			keys = append(keys, Holder{k.Mode, k.Session, r.ctl.Holding(k.Session), nil})
 		}
-		err := own.f.Lock(lockInode, mode, id, keys)
+		err := own.f.Lock(lockInode, mode, id, keys, nil)
 		if errors.Is(err, ErrLocked) {
 			return
 		}

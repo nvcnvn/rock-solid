@@ -146,7 +146,7 @@ func (r *fsRun) resume(d, old *daemon) {
 		d.inc = inc
 	}
 	p, _ := old.g.Params()
-	d.g.Resume(old.stSession, inc, p, old.st)
+	d.g.Resume(old.stSession, inc, p, old.st, nil)
 	r.adopt.adoptions++
 	held, unclaimed := map[uint64]bool{}, map[uint64]bool{}
 	for _, pr := range d.procs {

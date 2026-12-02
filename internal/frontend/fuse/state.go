@@ -10,25 +10,32 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
 // State is what a mount's state memfd holds for a successor: the session it serves under, which the
 // successor resumes, the INIT parameters it negotiated, which the successor checks, and the file
-// handles the kernel holds, which the successor adopts. Seq numbers the writes of the memfd, the
-// predecessor's included.
+// handles the kernel holds and the locks its processes hold, which the successor adopts. Seq
+// numbers the writes of the memfd, the predecessor's included.
 type State struct {
 	Seq     uint64
 	Session uint64
 	Params  fuseproto.Params
 	Handles []fsclient.Handle
+	Locks   []fsclient.Lock
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout.
-const stateVersion = 2
+// statePrev, the previous release's, lists no locks: an upgrade adopts its mounts with none.
+const (
+	stateVersion = 3
+	statePrev    = 2
+)
 
 const (
 	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
 	stateHandle = 8 + 8 + 8 + 8 + 1
+	stateLock   = 8 + 8 + 8 + 8 + 4 + 1
 	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
 	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
 	// sparse, so the gap costs no memory.
@@ -40,7 +47,8 @@ var ErrState = errors.New("fuse: not a whole mount state")
 
 // AppendState appends st: its version, Seq, session, INIT parameters, the count of handles, each
 // handle's number, inode, its open's request, the request that took its EIO and its mark (Lost,
-// Fenced, Wrote or Unheld), then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// Fenced, Wrote or Unheld), the count of locks, each lock's inode, owner, first and last byte,
+// process and mode, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
 // what follows it is not part of it.
 func AppendState(b []byte, st *State) []byte {
@@ -68,6 +76,15 @@ func AppendState(b []byte, st *State) []byte {
 		}
 		b = append(b, mark)
 	}
+	b = binary.LittleEndian.AppendUint32(b, uint32(len(st.Locks)))
+	for _, l := range st.Locks {
+		b = binary.LittleEndian.AppendUint64(b, l.Ino)
+		b = binary.LittleEndian.AppendUint64(b, l.Owner)
+		b = binary.LittleEndian.AppendUint64(b, l.Start)
+		b = binary.LittleEndian.AppendUint64(b, l.End)
+		b = binary.LittleEndian.AppendUint32(b, l.PID)
+		b = append(b, l.Mode)
+	}
 	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
 }
 
@@ -76,27 +93,52 @@ func DecodeState(b []byte) (State, error) {
 	if len(b) < stateHead {
 		return State{}, ErrState
 	}
-	if v := binary.LittleEndian.Uint32(b); v != stateVersion {
+	v := binary.LittleEndian.Uint32(b)
+	if v != stateVersion && v != statePrev {
 		return State{}, fmt.Errorf("fuse: a mount state of version %d", v)
 	}
-	n := uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))
-	end := stateHead + n*stateHandle
+	end := stateEnd(b)
 	if uint64(len(b)) < end+4 || core.CRC32C(b[:end]) != binary.LittleEndian.Uint32(b[end:]) {
 		return State{}, ErrState
+	}
+	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
+	if v == statePrev {
+		locks = end + 4
 	}
 	p, err := fuseproto.DecodeParams(b[20 : stateHead-4])
 	if err != nil {
 		return State{}, err
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
-	for h := b[stateHead:end]; len(h) > 0; h = h[stateHandle:] {
+	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
 		if h[32] > 4 {
 			return State{}, ErrState
 		}
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
 			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: h[32] == 1, Fenced: h[32] == 2, Wrote: h[32] == 3, Unheld: h[32] == 4})
 	}
+	for l := b[min(locks, end):end]; len(l) > 0; l = l[stateLock:] {
+		lk := fsclient.Lock{Ino: binary.LittleEndian.Uint64(l), Owner: binary.LittleEndian.Uint64(l[8:]), Start: binary.LittleEndian.Uint64(l[16:]),
+			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36]}
+		if lk.Owner == 0 && lk.Mode != 0 || lk.Owner != 0 && lk.Mode != meta.LockShared && lk.Mode != meta.LockExclusive {
+			return State{}, ErrState
+		}
+		st.Locks = append(st.Locks, lk)
+	}
 	return st, nil
+}
+
+// stateEnd is where the checksum of the state b starts with lies, as its counts say: past b's end
+// when b is cut short of them.
+func stateEnd(b []byte) uint64 {
+	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
+	if binary.LittleEndian.Uint32(b) == statePrev {
+		return locks - 4
+	}
+	if uint64(len(b)) < locks {
+		return locks
+	}
+	return locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*stateLock
 }
 
 // ReadState is the newest whole state of the two slots of the memfd fd: a crash that cut its last
@@ -122,16 +164,23 @@ func readSlot(fd int, off int64) (State, error) {
 	} else if n < stateHead {
 		return State{}, ErrState
 	}
-	n := stateHead + uint64(binary.LittleEndian.Uint32(head[stateHead-4:]))*stateHandle + 4
-	if n > stateSlot {
-		return State{}, ErrState
+	b := head
+	for {
+		n := stateEnd(b) + 4
+		if n > stateSlot {
+			return State{}, ErrState
+		}
+		if n <= uint64(len(b)) {
+			return DecodeState(b)
+		}
+		b = make([]byte, n)
+		got, err := unix.Pread(fd, b, off)
+		if err != nil {
+			return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
+		} else if got < len(b) {
+			return State{}, ErrState
+		}
 	}
-	b := make([]byte, n)
-	got, err := unix.Pread(fd, b, off)
-	if err != nil {
-		return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
-	}
-	return DecodeState(b[:got])
 }
 
 // writeState writes the mount's state into the slot of its next Seq, before the replies of the
@@ -164,6 +213,6 @@ func (d *Daemon) writeState() {
 // current is the mount's state now.
 func (d *Daemon) current() *State {
 	p, _ := d.g.Params()
-	d.st.Session, d.st.Params, d.st.Handles = d.g.Session(), p, d.g.Handles(d.st.Handles[:0])
+	d.st.Session, d.st.Params, d.st.Handles, d.st.Locks = d.g.Session(), p, d.g.Handles(d.st.Handles[:0]), d.g.Locks(d.st.Locks[:0])
 	return &d.st
 }

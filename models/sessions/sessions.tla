@@ -60,8 +60,10 @@ CONSTANTS
     RefuseStarts,           \* the leader refuses a start from a node out of service
     StartChecksFact,        \* a start's Txn checks the node's out-of-service key
     FactChecksHead,         \* the out-of-service fact's Txn checks the session table's head
-    IncAfterAck             \* the leader names a raised incarnation only once its version is
+    IncAfterAck,            \* the leader names a raised incarnation only once its version is
                             \* acknowledged (FALSE: once it commits)
+    UnlockChecksInc         \* an unlock deletes the lock key only if the key names the
+                            \* incarnation that sent it
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -146,7 +148,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -324,19 +326,27 @@ CrashClient(c) ==
 
 \* The client daemon dies and a successor resumes its session, and its lock, under a new
 \* incarnation, with no lease until a renewal; the dead daemon's writes in flight can still land.
+\* A daemon that dies releasing the lock, its writes answered, as a release commits them first,
+\* leaves its unlock in flight, to land at any later step; the successor holds the lock no more
+\* and serves the unlock again (Release).
 RestartClient(c) ==
     /\ Acting(c) /\ Live(c) /\ budget.restart > 0
-    /\ cl' = [cl EXCEPT ![c].inc = @ + 1, ![c].settled = FALSE, ![c].on = FALSE, ![c].out = -1,
-                        ![c].wn = 0, ![c].B = None]
+    /\ \E releasing \in IF lockHolder = c /\ ~\E w \in writes : w.c = c THEN BOOLEAN ELSE {FALSE} :
+        cl' = [cl EXCEPT ![c].inc = @ + 1, ![c].settled = FALSE, ![c].on = FALSE, ![c].out = -1,
+                         ![c].wn = 0, ![c].B = None,
+                         ![c].late = IF releasing THEN cl[c].inc ELSE 0,
+                         ![c].holds = IF releasing THEN 0 ELSE @]
     /\ budget' = [budget EXCEPT !.restart = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
                    hist>>
 
-\* An answer names the successor's incarnation, once its version is acknowledged.
+\* An answer names the successor's incarnation, once its version is acknowledged. The successor
+\* rewrites the lock key it holds to name its own incarnation.
 Settle(c) ==
     /\ Acting(c) /\ Active /\ ~cl[c].settled /\ incs[c].inc = cl[c].inc
     /\ IncAfterAck => incs[c].at <= acked
-    /\ cl' = [cl EXCEPT ![c].settled = TRUE]
+    /\ cl' = [cl EXCEPT ![c].settled = TRUE,
+                        ![c].kinc = IF lockHolder = c THEN cl[c].inc ELSE @]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
                    budget, hist>>
 
@@ -347,6 +357,14 @@ Release(c) ==
     /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
     /\ lockHolder' = 0
     /\ cl' = [cl EXCEPT ![c].holds = 0]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
+
+\* The dead daemon's unlock lands, and frees the key if it is still the session's.
+LateUnlock(c) ==
+    /\ WithLock /\ cl[c].late # 0 /\ lockHolder = c
+    /\ UnlockChecksInc => cl[c].kinc = cl[c].late
+    /\ lockHolder' = 0
+    /\ cl' = [cl EXCEPT ![c].late = 0]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
 
 -----------------------------------------------------------------------------
@@ -647,14 +665,15 @@ Answered(w) ==
                    budget, hist>>
 
 \* The owner grants the lock to the next client once the holder's session has left the
-\* table (with the rule off, once its fence commits); the next holder deletes the old key.
+\* table (with the rule off, once its fence commits); the next holder deletes the old key, and
+\* its own names its incarnation. A lock has two holders, and one more for each restart.
 Grant(c) ==
-    /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c) /\ lockGen < 2
+    /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c) /\ lockGen < 2 + MaxRestarts
     /\ \/ lockHolder = 0
        \/ lockHolder # 0 /\ IF ReleaseOnAck THEN LeftTable(lockHolder) ELSE ~Live(lockHolder)
     /\ lockHolder' = c
     /\ lockGen' = lockGen + 1
-    /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1]
+    /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, budget, hist>>
 
 -----------------------------------------------------------------------------
@@ -713,6 +732,7 @@ Next ==
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
                           \/ Evict(c) \/ Write(c) \/ Grant(c) \/ StageStart(c)
                           \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ RaiseInc(c)
+                          \/ LateUnlock(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
     \/ \E t \in 1 .. MaxTerms, m \in req : Renew(t, m)
     \/ FenceDue \/ AckCommit \/ LoseLease \/ Stall \/ Wake \/ Lose \/ Activate

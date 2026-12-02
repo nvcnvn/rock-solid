@@ -199,7 +199,7 @@ func TestAHandleOfALeftSessionFailsAtASuccessor(t *testing.T) {
 func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 6}})
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 6}}, nil)
 	g.SetSession(ctx, 8, meta.SessionLease, &MountOutput{})
 	if got := g.Handles(nil); !slices.Equal(got, []Handle{{Fh: 3, Ino: 6, Fenced: true}, {Fh: 4, Ino: 6, Fenced: true}}) {
 		t.Fatalf("handles %+v", got)

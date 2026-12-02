@@ -355,7 +355,7 @@ func TestUnlink(t *testing.T) {
 	h.create(dir, "f", f, a)
 	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.x"), b("v"), nil, false, 0))
 	a = *h.read(f)
-	h.ok(h.f.Lock(f, LockExclusive, 7, nil))
+	h.ok(h.f.Lock(f, LockExclusive, 7, nil, nil))
 	must(h.s.tree.Put(h.slotKey(0, SlotUsed, 0), be(10)))
 
 	// Last link: an orphan, and once its owner frees it nothing of the inode stays.
@@ -673,39 +673,47 @@ func TestLocks(t *testing.T) {
 	h := newFS(t)
 	f := ino(0, 2)
 	h.create(RootInode, "f", f, plain)
-	h.ok(h.f.Lock(f, LockExclusive, 7, nil))
+	h.ok(h.f.Lock(f, LockExclusive, 7, nil, nil))
 	if !h.has(mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: f, Tag: InodeLock, Mode: LockExclusive, Session: 7})) {
 		t.Fatal("LOCK_EX")
 	}
-	if err := h.f.Lock(f, LockExclusive, 8, []Holder{{LockExclusive, 7, true}}); !errors.Is(err, ErrLocked) {
+	if err := h.f.Lock(f, LockExclusive, 8, []Holder{{LockExclusive, 7, true, nil}}, nil); !errors.Is(err, ErrLocked) {
 		t.Fatal("a live holder must refuse")
 	}
 	// Session 7 has left the session table: its key goes in the Txn that grants 8's.
-	h.ok(h.f.Lock(f, LockExclusive, 8, []Holder{{LockExclusive, 7, false}}))
-	h.ok(h.f.Unlock(f, LockExclusive, 8))
+	h.ok(h.f.Lock(f, LockExclusive, 8, []Holder{{LockExclusive, 7, false, nil}}, nil))
+	h.ok(h.f.Unlock(f, LockExclusive, 8, nil))
 
-	h.ok(h.f.Lock(f, LockShared, 1, nil))
-	h.ok(h.f.Lock(f, LockShared, 2, []Holder{{LockShared, 1, true}}))
-	if err := h.f.Lock(f, LockExclusive, 3, []Holder{{LockShared, 1, true}, {LockShared, 2, true}}); !errors.Is(err, ErrLocked) {
+	h.ok(h.f.Lock(f, LockShared, 1, nil, nil))
+	h.ok(h.f.Lock(f, LockShared, 2, []Holder{{LockShared, 1, true, nil}}, nil))
+	if err := h.f.Lock(f, LockExclusive, 3, []Holder{{LockShared, 1, true, nil}, {LockShared, 2, true, nil}}, nil); !errors.Is(err, ErrLocked) {
 		t.Fatal("LOCK_EX over two shared holders")
 	}
-	h.ok(h.f.Unlock(f, LockShared, 1))
-	h.ok(h.f.Unlock(f, LockShared, 2))
+	h.ok(h.f.Unlock(f, LockShared, 1, nil))
+	h.ok(h.f.Unlock(f, LockShared, 2, nil))
 
 	// Conversions: session 4's own key goes in the Txn that takes the other mode.
-	h.ok(h.f.Lock(f, LockShared, 4, nil))
-	h.ok(h.f.Lock(f, LockExclusive, 4, []Holder{{LockShared, 4, true}}))
-	h.ok(h.f.Lock(f, LockShared, 4, []Holder{{LockExclusive, 4, true}}))
+	h.ok(h.f.Lock(f, LockShared, 4, nil, nil))
+	h.ok(h.f.Lock(f, LockExclusive, 4, []Holder{{LockShared, 4, true, nil}}, nil))
+	h.ok(h.f.Lock(f, LockShared, 4, []Holder{{LockExclusive, 4, true, nil}}, nil))
 	if ks := h.keysOf(f); len(ks) != 2 || !h.has(mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: f, Tag: InodeLock, Mode: LockShared, Session: 4})) {
 		t.Fatalf("after LOCK_SH, LOCK_EX, LOCK_SH by one session: %q, want the attributes and l/s/4", ks)
 	}
-	h.ok(h.f.Unlock(f, LockShared, 4))
+	h.ok(h.f.Unlock(f, LockShared, 4, nil))
+
+	// An unlock deletes only a key holding the value it names: a dead daemon's late unlock leaves
+	// the key its successor wrote.
+	h.ok(h.f.Lock(f, LockExclusive, 4, nil, []byte{2}))
+	if r := h.do(h.f.Unlock(f, LockExclusive, 4, []byte{1})); r.FailedCheck == -1 || h.f.Txn.Ops[r.FailedCheck].Final {
+		t.Fatal("an unlock naming another writer deleted the key")
+	}
+	h.ok(h.f.Unlock(f, LockExclusive, 4, []byte{2}))
 
 	// A key added in a gap after the scan fails that gap's CheckEmpty.
-	h.ok(h.f.Lock(f, LockShared, 5, nil))
-	h.f.Lock(f, LockExclusive, 9, []Holder{{LockShared, 5, false}})
+	h.ok(h.f.Lock(f, LockShared, 5, nil, nil))
+	h.f.Lock(f, LockExclusive, 9, []Holder{{LockShared, 5, false, nil}}, nil)
 	built := h.built()
-	h.ok(h.f.Lock(f, LockShared, 6, nil))
+	h.ok(h.f.Lock(f, LockShared, 6, nil, nil))
 	if r := run(t, h.s, built); r.FailedCheck == -1 {
 		t.Fatal("two exclusive holders")
 	}
@@ -815,7 +823,7 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 	a.Adopt(2)
 	pending := Purge{5000, 4}
 	r := Rename{SrcDir: ino(2, 1), DstDir: ino(3, 1), Src: b("a"), Dst: b("b"), Child: ino(2, 5), ChildMode: ModeDir, Over: ino(3, 9), OverAttr: &plain, Ancestors: []Ancestor{{ino(3, 1), RootInode}}}
-	held := []Holder{{LockShared, 3, false}, {LockExclusive, 4, false}}
+	held := []Holder{{LockShared, 3, false, nil}, {LockExclusive, 4, false, nil}}
 	small := plain
 	small.Size = 5000
 	big := plain
@@ -832,8 +840,8 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 		_ = f.Unlink(ino(2, 1), name, i, &big, 1)
 		_ = f.Rename(&r, 1)
 		_ = f.SetAttr(i, &big, &small, &pending)
-		_ = f.Lock(i, LockExclusive, 5, held)
-		_ = f.Unlock(i, LockExclusive, 5)
+		_ = f.Lock(i, LockExclusive, 5, held, nil)
+		_ = f.Unlock(i, LockExclusive, 5, nil)
 		_ = f.Mkdir(ino(2, 1), RootInode, name, ino(3, 1), &rootDir, true, 1)
 		_ = f.Link(ino(2, 1), RootInode, name, i, &plain, 1)
 		_ = f.Rmdir(ino(2, 1), name, ino(3, 1), 1)

@@ -94,6 +94,8 @@ type Mount struct {
 	unsettled           bool
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted []Handle
+	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
+	adoptedLocks []Lock
 
 	// params are the INIT the mount negotiated, once inited.
 	params fuseproto.Params
@@ -238,11 +240,11 @@ func (g *Mount) replay(ctx *core.Context) {
 // shard map too, as the kernel resends them at once. It numbers its handles from inc, a start time
 // in microseconds, above every handle the predecessor gave the kernel: each took an open's
 // registration, far longer than a microsecond, since the predecessor's own start. The machine
-// takes handles, those the predecessor listed (Handles), as its own.
-func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle) {
+// takes handles and locks, those the predecessor listed (Handles, Locks), as its own.
+func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle, locks []Lock) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
 	g.params, g.inited = p, true
-	g.adopted = handles
+	g.adopted, g.adoptedLocks = handles, locks
 }
 
 // Handles appends to dst the file handles a successor adopting the mount takes (Machine.Handles).
@@ -251,6 +253,14 @@ func (g *Mount) Handles(dst []Handle) []Handle {
 		return append(dst, g.adopted...)
 	}
 	return g.m.Handles(dst)
+}
+
+// Locks appends to dst the locks a successor adopting the mount takes (Machine.Locks).
+func (g *Mount) Locks(dst []Lock) []Lock {
+	if g.m == nil {
+		return append(dst, g.adoptedLocks...)
+	}
+	return g.m.Locks(dst)
 }
 
 // Session is the session the mount serves under, or resumes before the first SetSession; 0 before
@@ -312,7 +322,8 @@ func (g *Mount) Fenced() uint64 {
 // device's late answer to a write of the dead start arrives at this one. Releases held behind the old session's
 // re-registrations go at once. The machine adopts its predecessor's handles, all Fenced when the
 // resumed session was refused: the owner no longer counts their opens, and no older incarnation of
-// the new session can write, so it serves unsettled.
+// the new session can write, so it serves unsettled. It adopts the predecessor's locks only under
+// the resumed session: a fence freed the old one's keys.
 func (g *Mount) take(ctx *core.Context, session uint64) {
 	for i := 0; i < len(g.writes); i++ {
 		g.failed(ctx, &g.writes[i].c)
@@ -326,7 +337,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg := g.cfg
 		cfg.Session = session
 		g.m = New(cfg)
-		g.m.nextFh = g.resumedInc
+		g.m.nextFh, g.m.lockVal = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc)
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	if session != g.resumed {
@@ -341,6 +352,10 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.feed(ctx, func(o *Output) { g.m.adopt(g.adopted, o) })
 		g.adopted = nil
 	}
+	if g.adoptedLocks != nil && session == g.resumed {
+		g.feed(ctx, func(o *Output) { g.m.adoptLocks(g.adoptedLocks, o) })
+	}
+	g.adoptedLocks = nil
 	n := len(g.held)
 	for i := range n {
 		tok := g.held[i].Token

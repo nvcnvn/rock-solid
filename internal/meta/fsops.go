@@ -86,11 +86,13 @@ type Field struct {
 	V   uint64
 }
 
-// Holder is a lock key a scan of the inode's l/ found, and whether its session is live.
+// Holder is a lock key a scan of the inode's l/ found, with its value, and whether its session is
+// live.
 type Holder struct {
 	Mode    byte
 	Session uint64
 	Live    bool
+	Value   []byte
 }
 
 func slotOf(inode uint64) uint32 { return uint32(inode >> SeqBits) }
@@ -703,10 +705,11 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut bool) error
 	return f.end()
 }
 
-// Lock takes a flock of mode on inode for session, given the holders a scan of the inode's l/
-// found, in key order; a shared lock needs only l/x/. The keys of dead sessions and session's own
-// go in the same Txn, and one a live session holds in a conflicting mode is ErrLocked.
-func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder) error {
+// Lock takes a flock of mode on inode for session, its key holding value, given the holders a scan
+// of the inode's l/ found, in key order; a shared lock needs only l/x/. The keys of dead sessions
+// and session's own go in the same Txn, each checked on the value scanned, and one a live session
+// holds in a conflicting mode is ErrLocked.
+func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value []byte) error {
 	f.begin(slotOf(inode))
 	from := f.bound(inode, InodeLock)
 	if mode == LockShared {
@@ -724,21 +727,32 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder) error 
 		if bytes.Compare(from, k) < 0 {
 			f.op(CheckEmpty(from, k, false))
 		}
-		f.op(Check(k, nil, false))
-		f.op(Delete(k))
 		start := len(f.buf)
+		f.buf = append(f.buf, h.Value...)
+		f.op(Check(k, f.val(start), false))
+		f.op(Delete(k))
+		start = len(f.buf)
 		f.buf = append(append(f.buf, k...), 0)
 		from = f.val(start)
 	}
 	f.op(CheckEmpty(from, f.bound(inode, InodeLock+1), false))
-	f.op(Put(f.lockKey(inode, mode, session), nil))
+	start := len(f.buf)
+	f.buf = append(f.buf, value...)
+	v := f.val(start)
+	f.op(Put(f.lockKey(inode, mode, session), v))
 	return f.end()
 }
 
-// Unlock drops session's lock of mode on inode.
-func (f *FS) Unlock(inode uint64, mode byte, session uint64) error {
+// Unlock drops session's lock of mode on inode if its key holds value, as the writer it names
+// wrote it: a dead writer's late unlock leaves its successor's key alone. Otherwise the non-final
+// check fails.
+func (f *FS) Unlock(inode uint64, mode byte, session uint64, value []byte) error {
 	f.begin(slotOf(inode))
-	f.op(Delete(f.lockKey(inode, mode, session)))
+	k := f.lockKey(inode, mode, session)
+	start := len(f.buf)
+	f.buf = append(f.buf, value...)
+	f.op(Check(k, f.val(start), false))
+	f.op(Delete(k))
 	return f.end()
 }
 

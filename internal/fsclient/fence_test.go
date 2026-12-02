@@ -382,7 +382,7 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
 	ctx = &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g = NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.Resume(7, 9, fuseproto.Params{}, handles)
+	g.Resume(7, 9, fuseproto.Params{}, handles, nil)
 	out = &MountOutput{}
 	g.SetSession(ctx, 7, meta.SessionLease, out)
 	g.plant, g.m.plant = p, p
