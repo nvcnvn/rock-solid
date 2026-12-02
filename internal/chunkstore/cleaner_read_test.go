@@ -93,31 +93,36 @@ func testAHeldReadKeepsItsVictim(t *testing.T, kill bool) {
 
 // Reads and overwrites of six chunks, with the disk completing commands in any order while the
 // cleaner moves the blocks under the reads: every read returns the bytes of the block's last write
-// acknowledged before it was issued, or of a write in flight with it.
+// acknowledged before it was issued, or of a write in flight with it. The chunks fit the store's
+// room, past which its cleaner may find no victim and refuse writes, and the cleaner starts at its
+// default free segments, so it copies blocks live under the reads.
 func TestReadsCompletingOutOfOrderReadWhatWasWritten(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 11, 1, func(seed uint64) { readsOutOfOrder(t, seed) })
 }
 
 func readsOutOfOrder(t *testing.T, seed uint64) {
-	h := newHarnessOn(t, cleanConfig(), cleanGeo)
+	cfg := cleanConfig()
+	cfg.CleanFree = DefaultCleanFree
+	h := newHarnessOn(t, cfg, cleanGeo)
 	h.merging = true
 	r := core.NewRand(seed)
 	chunks := []core.ChunkID{chunk(1), chunk(2), chunk(3), chunk(4), chunk(5), chunk(6)}
-	const blocks = 6 * 64
+	const per = 40
+	const blocks = 6 * per
 	if room := h.s.Room(); blocks > room {
-		t.Fatalf("the chunks' %d blocks pass the store's room of %d, past which its cleaner may find no victim", blocks, room)
+		t.Fatalf("the chunks' %d blocks pass the store's room of %d", blocks, room)
 	}
 	var value, written [blocks][]byte
 	var writing [blocks]uint64
 	for i, c := range chunks {
-		data := make([]byte, 64*core.BlockSize)
+		data := make([]byte, per*core.BlockSize)
 		r.Fill(data)
 		for off := 0; off < len(data); off += 8 * core.BlockSize {
 			h.sync(h.write(c, uint32(off), data[off:][:8*core.BlockSize], 0))
 		}
-		for b := range 64 {
-			value[i*64+b] = data[b*core.BlockSize:][:core.BlockSize]
+		for b := range per {
+			value[i*per+b] = data[b*core.BlockSize:][:core.BlockSize]
 		}
 	}
 	type pending struct {
@@ -133,7 +138,7 @@ func readsOutOfOrder(t *testing.T, seed uint64) {
 			}
 			got := h.bytesOf(rd.id, 0, core.BlockSize)
 			if !slices.ContainsFunc(rd.may, func(b []byte) bool { return string(b) == string(got) }) {
-				t.Fatalf("a read of block %d of %v returned bytes no write wrote", rd.block%64, chunks[rd.block/64])
+				t.Fatalf("a read of block %d of %v returned bytes no write wrote", rd.block%per, chunks[rd.block/per])
 			}
 			return true
 		})
@@ -147,7 +152,7 @@ func readsOutOfOrder(t *testing.T, seed uint64) {
 	h.shuffle = r.Fork()
 	for range 8 * int(cleanGeo.DiskBlocks()) {
 		k := int(r.Below(blocks))
-		rd := &pending{h.read(chunks[k/64], uint32(k%64)*core.BlockSize, core.BlockSize), k, [][]byte{value[k]}}
+		rd := &pending{h.read(chunks[k/per], uint32(k%per)*core.BlockSize, core.BlockSize), k, [][]byte{value[k]}}
 		if writing[k] != 0 {
 			rd.may = append(rd.may, written[k])
 		}
@@ -155,7 +160,7 @@ func readsOutOfOrder(t *testing.T, seed uint64) {
 		if k := int(r.Below(blocks)); writing[k] == 0 {
 			written[k] = make([]byte, core.BlockSize)
 			r.Fill(written[k])
-			writing[k] = h.write(chunks[k/64], uint32(k%64)*core.BlockSize, written[k], 0)
+			writing[k] = h.write(chunks[k/per], uint32(k%per)*core.BlockSize, written[k], 0)
 			for _, rd := range reads {
 				if rd.block == k {
 					rd.may = append(rd.may, written[k])

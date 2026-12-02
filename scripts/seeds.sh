@@ -41,6 +41,7 @@ internal/chunkstore TestP7SplitsAPoolWithWritesInFlight 400
 internal/lsm TestMetamorphic 1000
 internal/chunkstore TestMetamorphic 1000
 internal/chunkstore TestCleanerSurvivesCrashes 500
+internal/chunkstore TestReadsCompletingOutOfOrderReadWhatWasWritten 1000
 internal/chunkstore TestRecoveryAndRebuildEqualLiveIndex 200
 internal/chunkstore TestRecoveriesMatchTheCrashOracle 200
 internal/chunkstore TestRaftShardsOnTheStoreCheckpointCompactAndRecover 200
