@@ -285,9 +285,9 @@ type loadingRun struct {
 type plants struct {
 	// writeAfterDeleting orders every write of a volume its table lists as being deleted,
 	// strayLanded a member's replicated one; ackBeforeAnswered acknowledges a listing at once, copyLanded without
-	// waiting for the recovery copies taken before it (models/voldel's neg-write-after-deleting,
-	// neg-stray-landed, neg-ack-before-answered and neg-copy-landed).
-	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded bool
+	// waiting for the recovery copies taken before it, passBeforeOwnAck sweeps once the table alone acknowledges
+	// (models/voldel's neg-write-after-deleting, neg-stray-landed, neg-ack-before-answered, neg-copy-landed and neg-pass-before-own-ack).
+	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded, passBeforeOwnAck bool
 	// writerAtLog puts a gated version's writer into the resend table once logged rather than once
 	// mapped, and removes no entry where its version goes, so a version peering drops keeps its
 	// entry (the epoch change model's KeepDroppedIds).

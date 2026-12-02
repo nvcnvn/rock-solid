@@ -133,7 +133,11 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	for _, h := range nr.Halts {
 		dst = append(dst, byte(h.Cause))
 	}
-	return appendVolumes(appendVolumes(dst, nr.Unacked), nr.Deleting)
+	dst = binary.AppendUvarint(appendVolumes(appendVolumes(dst, nr.Unacked), nr.Deleting), uint64(len(nr.Swept)))
+	for _, v := range nr.Swept {
+		dst = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(dst, uint64(v.Disk)), uint64(v.Pool)), uint64(v.Volume)), v.Round)
+	}
+	return dst
 }
 
 // A list of volumes is its length, then each one's pool and ID, as uvarints.
@@ -171,7 +175,7 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 	flags := d.byte()
 	*nr = NodeReport{Node: uint32(node), Release: uint32(release), Meta: flags&1 != 0, MetaOnly: flags&2 != 0,
 		Epoch: d.uvarint(), Sessions: d.uvarint(), Opened: nr.Opened[:0], Failed: nr.Failed[:0], Halts: nr.Halts[:0], Replicas: nr.Replicas[:0],
-		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0]}
+		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0], Swept: nr.Swept[:0]}
 	if node > 0xffffffff || release > 0xffffffff || flags > 3 {
 		return ErrMalformed
 	}
@@ -219,10 +223,25 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 		nr.Unacked = d.volumes(nr.Unacked)
 		nr.Deleting = d.volumes(nr.Deleting)
 	}
+	for n := d.countIf(); n > 0; n-- {
+		disk, pool, v := d.uvarint(), d.uvarint(), d.uvarint()
+		if disk > math.MaxUint32 || pool > math.MaxUint32 || v > math.MaxUint32 {
+			d.bad = true
+		}
+		nr.Swept = append(nr.Swept, SweptVolume{Disk: uint32(disk), Pool: core.PoolID(pool), Volume: core.VolumeID(v), Round: d.uvarint()})
+	}
 	if d.bad || len(d.b) != 0 {
 		return ErrMalformed
 	}
 	return nil
+}
+
+// countIf is a count, or 0 at the end of the bytes, where an older release's message ends.
+func (d *decoder) countIf() uint64 {
+	if len(d.b) == 0 {
+		return 0
+	}
+	return d.count()
 }
 
 // count is a count of items of at least a byte each, or 0 and bad for more than the bytes left.

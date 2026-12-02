@@ -93,8 +93,8 @@ type ReplicaRef struct {
 // meta, nothing else, the table epoch and session-table version it holds, the disks it opened, the
 // devices it left to the operator (chunkstore.StartFailed), its halted replicas and its metadata
 // replicas; the volumes listed as being deleted whose round a store of it does not acknowledge
-// yet, while it waits for its writes of them; and the deleting volume records of the shards it
-// leads; both by pool and volume.
+// yet, while it waits for its writes of them; the deleting volume records of the shards it
+// leads, both by pool and volume; and the deleting volumes its disks swept.
 type NodeReport struct {
 	Node     uint32
 	Release  uint32
@@ -108,6 +108,16 @@ type NodeReport struct {
 	Replicas []ReplicaReport
 	Unacked  []chunkstore.DeletingVolume
 	Deleting []chunkstore.DeletingVolume
+	Swept    []SweptVolume
+}
+
+// SweptVolume is a deleting volume a disk of the node swept: the disk, by its ID in the placement
+// table, the volume's pool and ID, and the round of the volume's sweeps its pass started in.
+type SweptVolume struct {
+	Disk   uint32
+	Pool   core.PoolID
+	Volume core.VolumeID
+	Round  uint64
 }
 
 // FailedDevice is a device a node reports failed, by its stable identity, for the operator.

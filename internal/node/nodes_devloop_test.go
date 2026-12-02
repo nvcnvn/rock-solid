@@ -161,6 +161,9 @@ func (dm *devMachine) Execute(a *core.Action) {
 		if dm.sr.r.sent != nil {
 			dm.sr.r.sent(dm, a)
 		}
+		if dm.sr.r.hold != nil && dm.sr.r.hold(dm, a) {
+			return
+		}
 		dm.sends = append(dm.sends, *a)
 		return
 	}

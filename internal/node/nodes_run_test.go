@@ -95,8 +95,12 @@ type nodesRun struct {
 	evicts  bool
 	erng    *core.Rand
 	evictAt core.Tick
-	// sent, if set, sees each send a device's loop makes.
+	// sent, if set, sees each send a device's loop makes, and hold, if set, keeps back each one it
+	// reports true for: the scheduler never sees it.
 	sent func(dm *devMachine, a *core.Action)
+	hold func(dm *devMachine, a *core.Action) bool
+	// take, if set, sees and may change what a node mails each of its devices.
+	take func(dm *devMachine, o *Output)
 	// pools is how many pools setup places on the disks, from runPool up.
 	pools int
 }
@@ -250,6 +254,9 @@ func (sr *storeRep) nodeDone(acts []core.Action) []core.Action {
 			dm.post(func(ctx *core.Context) {
 				if o.Table != nil {
 					dm.handed = max(dm.handed, o.Table.Epoch)
+				}
+				if sr.r.take != nil {
+					sr.r.take(dm, &o)
 				}
 				dm.dl.Take(ctx, &o)
 			})

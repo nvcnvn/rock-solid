@@ -82,6 +82,10 @@ const purgerSessions = 1 << 63
 // one's with ErrFenced when it orders them, as it does an older incarnation's.
 func PurgerSession(group uint64) uint64 { return purgerSessions | group }
 
+// SweeperSession is the session of the sweepers of disk: a purger session the session table never
+// fences, apart from every shard group's while group IDs stay below 2^62.
+func SweeperSession(disk uint32) uint64 { return purgerSessions | 1<<62 | uint64(disk) }
+
 // newer reports whether t is newer than u: a later version, or the same with later starts.
 func (t *SessionTable) newer(u *SessionTable) bool {
 	return t.Version > u.Version || t.Version == u.Version && t.Next > u.Next
@@ -128,6 +132,18 @@ func (s *Store) Acknowledges(pool core.PoolID, v core.VolumeID) bool {
 		s.acks[i] = 0
 	}
 	return ok && s.acks[i] == 0
+}
+
+// Sweeps reports whether the disk may sweep volume v of pool, and the round of the volume's sweeps
+// it is in: the table the store holds lists the volume unswept with that round acknowledged, and
+// the store acknowledges it too, since the table counts a store marked down without its
+// acknowledgement, which may return with a write it took before still to land.
+func (s *Store) Sweeps(pool core.PoolID, v core.VolumeID) (round uint64, ok bool) {
+	d := s.fence.deleting(pool, v)
+	if d == nil || !d.Acked || d.Swept || !s.plant.passBeforeOwnAck && !s.Acknowledges(pool, v) {
+		return 0, false
+	}
+	return d.Round, true
 }
 
 // answering reports whether an op the store took before seq, of a chunk of volume v of pool, is

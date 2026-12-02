@@ -132,10 +132,7 @@ func (d *Device) dropPurgers(ctx *core.Context) {
 	}
 }
 
-// purgeOut takes a client's output: its answers go to the purger; a send to the device's own
-// loop, whose chunk replica may be the primary, waits for loopback; any other goes out
-// Established but a hello, so a connect that completes after the lease ended writes no punch.
-// A client that waits for a newer table has the node fetch it.
+// purgeOut takes a purger client's output: its answers go to the purger, its sends out.
 func (d *Device) purgeOut(ctx *core.Context, out *DeviceOutput) {
 	ph := &d.ph
 	ph.answered = ph.answered || len(ph.out.Done) > 0
@@ -143,7 +140,16 @@ func (d *Device) purgeOut(ctx *core.Context, out *DeviceOutput) {
 		d.sv.Punched(c.Token, c.Status == chunkstore.StatusOK || c.Status == chunkstore.StatusUnfound)
 		freeBuf(ctx, c.Buf)
 	}
-	for _, a := range ph.out.Actions {
+	d.clientSends(&ph.out, out)
+}
+
+// clientSends takes a purger or sweeper client's sends: one to the device's own loop, whose chunk
+// replica may be the primary, waits for loopback; any other goes out Established but a hello, so
+// a connect that completes after the lease ended writes no punch. A client that waits for a newer
+// table has the node fetch it.
+func (d *Device) clientSends(co *chunkstore.ClientOutput, out *DeviceOutput) {
+	ph := &d.ph
+	for _, a := range co.Actions {
 		if a.Kind == core.ActNetSend && a.Peer == ph.self {
 			ph.local = append(ph.local, core.Event{Kind: core.EvNetRecv, Peer: ph.self, Msg: a.Msg})
 			continue
@@ -153,10 +159,10 @@ func (d *Device) purgeOut(ctx *core.Context, out *DeviceOutput) {
 		}
 		out.Actions = append(out.Actions, a)
 	}
-	if ph.out.Fetch > d.rep.Table().Epoch {
+	if co.Fetch > d.rep.Table().Epoch {
 		out.Fetch = true
 	}
-	ph.out.Reset()
+	co.Reset()
 }
 
 // loopback delivers the sends between the purger clients and the device's own chunk replica, an
@@ -186,6 +192,9 @@ func (d *Device) purgeAnswer(ctx *core.Context, ev *core.Event, out *DeviceOutpu
 	var rp chunkstore.Response
 	if k, err := chunkstore.Peek(frame); err != nil || k != chunkstore.KindReply || chunkstore.DecodeResponse(frame, data, &rp) != nil {
 		return false
+	}
+	if d.sweepAnswer(ctx, ev, &rp, out) {
+		return true
 	}
 	d.dropPurgers(ctx)
 	ph := &d.ph
@@ -219,7 +228,7 @@ func (d *Device) purgeEvent(ctx *core.Context, ev *core.Event, out *DeviceOutput
 	return timer
 }
 
-// purgeTable hands each purger client the chunk replica's newer table, and the disks' loops.
+// purgeTable hands each purger client and the sweeper client the chunk replica's newer table.
 func (d *Device) purgeTable(ctx *core.Context, out *DeviceOutput) {
 	d.dropPurgers(ctx)
 	ph := &d.ph
@@ -228,9 +237,14 @@ func (d *Device) purgeTable(ctx *core.Context, out *DeviceOutput) {
 		ph.clients[i].cl.SetTable(ctx, *d.rep.Table(), &ph.out)
 		d.purgeOut(ctx, out)
 	}
+	if h := &d.sw; h.cl != nil {
+		h.out.Reset()
+		h.cl.SetTable(ctx, *d.rep.Table(), &h.out)
+		d.sweepOut(ctx, out)
+	}
 }
 
-// purgeAddrs keeps the disks' loops for the clients, and the device's own.
+// purgeAddrs keeps the disks' loops for the purger and sweeper clients, and the device's own.
 func (d *Device) purgeAddrs(ds []meta.DiskAddr) {
 	ph := &d.ph
 	ph.addrs = append(ph.addrs[:0], ds...)
@@ -240,6 +254,9 @@ func (d *Device) purgeAddrs(ds []meta.DiskAddr) {
 		}
 		for i := range ph.clients {
 			ph.clients[i].cl.SetAddr(a.Disk, a.At)
+		}
+		if d.sw.cl != nil {
+			d.sw.cl.SetAddr(a.Disk, a.At)
 		}
 	}
 }

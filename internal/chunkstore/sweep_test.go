@@ -16,10 +16,11 @@ import (
 const invVolumeSwept = "once every disk swept a deleted volume, none of its chunks holds data in its newest version"
 
 // volSweep deletes the client run's volume while its second writer still writes: at stop the
-// session table lists the volume, and once every disk marked up acknowledges that table it starts a
-// sweeper of the volume per disk, each under a purger session of its own, which passes only while
-// its own store acknowledges the table, and restarts one not yet swept a random time later, its
-// client and the punches it has not sent lost.
+// session table lists the volume, and once every disk marked up acknowledges that table a newer one
+// marks the round acknowledged and a sweeper of the volume starts per disk, each under its
+// disk's SweeperSession, which passes only while its store holds that table and acknowledges the round
+// itself (Store.Sweeps), and restarts one not yet swept a random time later, its client and the
+// punches it has not sent lost.
 type volSweep struct {
 	plant   sweepPlants
 	stop    core.Tick
@@ -42,7 +43,7 @@ func (v *volSweep) punch(id core.RequestID) (core.ChunkID, bool) {
 // sweep hands the writer's Sweeper its next call; one that sent nothing tries again 50 ms later.
 func (w *clientWriter) sweep(ctx *core.Context, acts []core.Action) []core.Action {
 	c := w.n.r.d.rcluster
-	if !c.s.Node(uint32(w.disk)).Up() || !c.reps[w.disk].Store().Acknowledges(testPool, 1) {
+	if _, ok := c.reps[w.disk].Store().Sweeps(testPool, 1); !c.s.Node(uint32(w.disk)).Up() || !ok {
 		w.idle = c.s.Time() + 50_000
 		return acts
 	}
@@ -73,11 +74,11 @@ func (w *clientWriter) sweep(ctx *core.Context, acts []core.Action) []core.Actio
 func (v *volSweep) sweeper(n *clientNode, disk int, inc uint64) *clientWriter {
 	c := n.r.d.rcluster
 	i := len(n.ws)
-	sw := NewSweeper(testPool, 1)
+	sw := NewSweeper(testPool, 1, 0)
 	sw.plant = v.plant
 	w := &clientWriter{n: n, i: i, rng: n.r.rng.Fork(), start: c.s.Time(), stop: math.MaxInt64, ops: map[uint64]faultOp{}, left: map[uint64]uint32{},
 		parts: map[core.RequestID]clientPart{}, reissued: true, sw: sw, disk: disk}
-	w.cl = NewClient(ClientConfig{Session: PurgerSession(uint64(100 + disk)), Incarnation: inc, IDBase: core.RequestID(i+1) * clientIDSpan})
+	w.cl = NewClient(ClientConfig{Session: SweeperSession(uint32(disk)), Incarnation: inc, IDBase: core.RequestID(i+1) * clientIDSpan})
 	if x := c.hist; x != nil {
 		w.hist = x.clients
 		x.clients++
@@ -98,6 +99,12 @@ func (v *volSweep) tend(r *readRun, n *clientNode) {
 		}
 	case !v.started && r.fenced(true):
 		v.started, v.crashAt = true, now+core.Tick(r.rng.Below(3_000_000))
+		acked := c.sessions.Deleting[0]
+		acked.Acked = true
+		c.sessions = SessionTable{Version: 3, Next: 3, Live: c.sessions.Live, Deleting: []DeletingVolume{acked}}
+		for n := range r.due {
+			r.due[n] = now + core.Tick(r.rng.Below(uint64(RetryAfter)))
+		}
 		for k := range c.reps {
 			v.ws = append(v.ws, v.sweeper(n, k, 1))
 		}
@@ -134,7 +141,7 @@ func (v *volSweep) check(c *rcluster) error {
 	pgs := uint32(len(c.table.pool(testPool).PGs))
 	for k, rep := range c.reps {
 		for pg := range pgs {
-			for _, ch := range rep.Store().Index().VolumeChunks(nil, testPool, 1, pg, pgs) {
+			for _, ch := range volumeChunks(rep.Store().Index(), 1, pg, pgs) {
 				mine, _ := rep.Store().Index().Chunk(testPool, ch)
 				if !slices.ContainsFunc(c.reps, func(o *Replica) bool {
 					theirs, _ := o.Store().Index().Chunk(testPool, ch)
@@ -146,6 +153,14 @@ func (v *volSweep) check(c *rcluster) error {
 		}
 	}
 	return nil
+}
+
+// volumeChunks is every chunk of volume v in PG pg of the test pool's pgs whose live map holds a
+// block in x.
+func volumeChunks(x *Index, v core.VolumeID, pg, pgs uint32) []core.ChunkID {
+	budget := math.MaxInt
+	got, _ := x.VolumeChunks(nil, testPool, v, pg, pgs, nil, &budget)
+	return got
 }
 
 func runSweepRun(t *testing.T, seed uint64, plant sweepPlants) error {
@@ -199,9 +214,9 @@ func TestSweepRunSeed281ReadSentAgainIsReadAgain(t *testing.T) {
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
-	err := runSweepRun(t, 0, sweepPlants{sweptOnSend: true})
+	err := runSweepRun(t, 26, sweepPlants{sweptOnSend: true})
 	if err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
-		t.Fatalf("the planted sweep at seed 0: %v", err)
+		t.Fatalf("the planted sweep at seed 26: %v", err)
 	}
 }
 
@@ -248,8 +263,8 @@ func TestADiskMarkedDownPunchesOncePerTable(t *testing.T) {
 	r, ch, d1 := markedDownWithW(t)
 	c := r.c
 	k := c.node(d1)
-	sw := NewSweeper(testPool, 1)
-	cl := NewClient(ClientConfig{Session: PurgerSession(uint64(100 + k)), Incarnation: 1})
+	sw := NewSweeper(testPool, 1, 0)
+	cl := NewClient(ClientConfig{Session: SweeperSession(uint32(k)), Incarnation: 1})
 	for range 50 {
 		before := sw.token
 		c.call(k, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
@@ -317,7 +332,7 @@ func markedDownWithW(t *testing.T) (*soleRun, core.ChunkID, uint32) {
 	}
 	tbl := c.table
 	c.call(c.node(d1), func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
-	if got := c.reps[c.node(d1)].Store().Index().VolumeChunks(nil, testPool, 1, 0, 1); !slices.Contains(got, ch) {
+	if got := volumeChunks(c.reps[c.node(d1)].Store().Index(), 1, 0, 1); !slices.Contains(got, ch) {
 		t.Fatalf("disk %d holds %v of volume 1, not W's chunk %v", d1, got, ch)
 	}
 	return r, ch, d1
@@ -330,8 +345,8 @@ func markedDownSweepKeeps(t *testing.T, plant sweepPlants) bool {
 	c := r.c
 	w := bytes.Repeat([]byte{0x22}, core.BlockSize)
 	for k := range c.reps {
-		cl := NewClient(ClientConfig{Session: PurgerSession(uint64(100 + k)), Incarnation: 1})
-		sw := NewSweeper(testPool, 1)
+		cl := NewClient(ClientConfig{Session: SweeperSession(uint32(k)), Incarnation: 1})
+		sw := NewSweeper(testPool, 1, 0)
 		sw.plant = plant
 		var swept bool
 		var err error
@@ -350,4 +365,77 @@ func markedDownSweepKeeps(t *testing.T, plant sweepPlants) bool {
 	r.tick(5_000_000)
 	rp, got := r.read(ch)
 	return rp.Status == StatusOK && bytes.Equal(got, w)
+}
+
+// A pass over more chunk keys than a call reads spreads over calls, each but the last asking to be
+// called again at once, and punches each chunk of the volume once and no other volume's. A chunk
+// of the volume that lands behind where the pass reads, as only a recovery copy can once the store
+// acknowledges the round, is left to the next pass: this one punched, so it does not report.
+func TestASweepPassReadsALargeIndexOverCalls(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(2, 2))
+	write := func(ch core.ChunkID) {
+		c.writeWhole(core.PGID{Pool: testPool, Index: core.PGIndexOf(ch.Hash(), 2)}, ch, 0, 1, 0x11)
+	}
+	var want []core.ChunkID
+	for i := range uint32(24) {
+		ch := core.ChunkID{Volume: 2, Inode: 7, Index: i}
+		if i%4 == 0 {
+			ch.Volume = 1
+			want = append(want, ch)
+		}
+		write(ch)
+	}
+	sw := NewSweeper(testPool, 1, 0)
+	sw.scan = 5
+	cl := NewClient(ClientConfig{Session: SweeperSession(1), Incarnation: 1})
+	for d := range uint32(3) {
+		cl.SetAddr(d+1, core.NodeID{Node: d + 1})
+	}
+	var got []core.ChunkID
+	next := func() (swept bool) {
+		c.call(0, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
+			var out ClientOutput
+			var err error
+			cl.SetTable(ctx, c.table, &out)
+			if swept, err = sw.Next(ctx, rep, cl, &out); err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range out.Actions {
+				var u Update
+				if k, err := Peek(a.Msg.Inline()); err == nil && k == KindPunch && DecodeUpdate(a.Msg.Inline(), 0, &u) == nil {
+					got = append(got, u.Chunk)
+				}
+			}
+		})
+		return swept
+	}
+	if next() || !sw.More() || len(sw.at) == 0 {
+		t.Fatalf("the first call of a pass over 24 chunk keys, 5 a call, stopped at %x, asking again at once %v", sw.at, sw.More())
+	}
+	late := core.ChunkID{Volume: 1, Inode: 8}
+	for bytes.Compare(appendChunkPrefix(nil, testPool, late), sw.at) >= 0 {
+		late.Index++
+	}
+	write(late)
+	calls := 1
+	for ; sw.More(); calls++ {
+		if next() {
+			t.Fatal("a pass that punched reported the disk swept")
+		}
+	}
+	slices.SortFunc(got, compareChunk)
+	slices.SortFunc(want, compareChunk)
+	if calls < 5 || !slices.Equal(got, want) {
+		t.Fatalf("a pass over 24 chunk keys, 5 a call, took %d calls and punched %v, not %v", calls, got, want)
+	}
+	for range got {
+		sw.Answered()
+	}
+	got = got[:0]
+	for next(); sw.More() || len(got) == 0; next() {
+	}
+	if !slices.Contains(got, late) {
+		t.Fatalf("the pass after the one %v landed behind punched %v", late, got)
+	}
 }

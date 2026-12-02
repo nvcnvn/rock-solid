@@ -55,6 +55,7 @@ type DeviceConfig struct {
 // replica and its server, a session ask for Node.Ask, a table fetch for Node.FetchTable, and the
 // session version and placement epoch it holds and, if Acks, the deleting volumes whose round its
 // store does not acknowledge, when they changed, for Node.Held, Node.HeldEpoch and Node.Unacked;
+// if Sweeps, the deleting volumes its disk swept, when they changed, for Node.Swept;
 // from its server, the sessions to evict for Node.Evict; and, if Reported, its MetaStore
 // replicas' reports, their halts and the deleting volume records of those that lead, for
 // Node.Replicas, Node.Halts and Node.Deleting.
@@ -73,13 +74,15 @@ type DeviceOutput struct {
 	Evicts   []uint64
 	Unacked  []chunkstore.DeletingVolume
 	Acks     bool
+	Swept    []meta.SweptVolume
+	Sweeps   bool
 	// Trace is the records of the replica's output, for the loop's recorder.
 	Trace []trace.Record
 }
 
 // Reset empties the output for reuse.
 func (o *DeviceOutput) Reset() {
-	*o = DeviceOutput{Actions: o.Actions[:0], Metas: o.Metas[:0], Halts: o.Halts[:0], Deleting: o.Deleting[:0], Unacked: o.Unacked[:0], Evicts: o.Evicts[:0], Trace: o.Trace[:0]}
+	*o = DeviceOutput{Actions: o.Actions[:0], Metas: o.Metas[:0], Halts: o.Halts[:0], Deleting: o.Deleting[:0], Unacked: o.Unacked[:0], Swept: o.Swept[:0], Evicts: o.Evicts[:0], Trace: o.Trace[:0]}
 }
 
 // Clone is o without its actions, for the node's loop; false when it holds nothing for the node.
@@ -90,8 +93,8 @@ func (o *DeviceOutput) Clone() (DeviceOutput, bool) {
 		d := *o.Opened
 		c.Opened = &d
 	}
-	c.Metas, c.Halts, c.Deleting, c.Unacked, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Deleting), slices.Clone(o.Unacked), slices.Clone(o.Evicts)
-	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
+	c.Metas, c.Halts, c.Deleting, c.Unacked, c.Swept, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Deleting), slices.Clone(o.Unacked), slices.Clone(o.Swept), slices.Clone(o.Evicts)
+	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
 }
 
 type devicePhase uint8
@@ -164,6 +167,7 @@ type Device struct {
 	// leads; what dropped the group deletes them.
 	unmapped []disklog.Replica
 	ph       purgeHost
+	sw       sweepHost
 }
 
 // removedMeta is a removed MetaStore replica: its group, replica ID and owner key, and whether
@@ -348,14 +352,20 @@ func (d *Device) OnEvent(ctx *core.Context, ev *core.Event, out *DeviceOutput) {
 			d.purge(ctx, out)
 		}
 		return
-	case d.purgeEvent(ctx, ev, out), d.rep != nil && ev.Kind == core.EvNetRecv && d.purgeAnswer(ctx, ev, out):
+	case d.purgeEvent(ctx, ev, out), d.sweepEvent(ctx, ev, out), d.rep != nil && ev.Kind == core.EvNetRecv && d.purgeAnswer(ctx, ev, out):
 		d.purge(ctx, out)
+		if d.sw.answered {
+			d.sweep(ctx, out)
+		}
 		return
 	case d.rep != nil:
 		d.rep.OnEvent(ctx, ev, &d.rout)
 		d.take(ctx, out)
 		if d.ph.answered {
 			d.purge(ctx, out)
+		}
+		if d.sw.answered {
+			d.sweep(ctx, out)
 		}
 		return
 	case ev.Kind == core.EvNetRecv:
@@ -557,6 +567,7 @@ func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, epoch uint64, gs [
 		TakeMembership(ctx, d.rep, ds, epoch, gs)
 	}
 	d.take(ctx, out)
+	d.sweep(ctx, out)
 }
 
 // free proposes, on each replica here, the frees of the orphans the server holds that no mount has
@@ -600,6 +611,7 @@ func (d *Device) Hand(ctx *core.Context, h *Hand, out *DeviceOutput) {
 	if d.rep != nil {
 		d.rep.SetSessions(ctx, h.Table, answered(h.Answers, d.repAsk, d.repAt), &d.rout)
 		d.take(ctx, out)
+		d.sweep(ctx, out)
 	}
 }
 

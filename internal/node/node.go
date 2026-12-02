@@ -116,6 +116,7 @@ type replica struct {
 	held, epoch              uint64
 	asked, covered, answered uint64
 	deleting, unacked        []chunkstore.DeletingVolume
+	swept                    []meta.SweptVolume
 }
 
 // Node is a storage node's machine. Its heartbeat reports the session version every running
@@ -388,6 +389,13 @@ func (n *Node) Unacked(device uint64, ds []chunkstore.DeletingVolume) {
 	}
 }
 
+// Swept records the deleting volumes the disk on device swept, each with the round its pass started in.
+func (n *Node) Swept(device uint64, vs []meta.SweptVolume) {
+	if r := n.replica(device); r != nil {
+		r.swept = append(r.swept[:0], vs...)
+	}
+}
+
 // Deleting records the deleting volume records of the shards the device's replicas lead.
 func (n *Node) Deleting(device uint64, ds []chunkstore.DeletingVolume) {
 	if r := n.replica(device); r != nil {
@@ -591,6 +599,9 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 	if o.Acks {
 		n.Unacked(device, o.Unacked)
 	}
+	if o.Sweeps {
+		n.Swept(device, o.Swept)
+	}
 	n.HeldEpoch(device, o.Epoch)
 	if o.Reported {
 		n.Replicas(device, o.Metas)
@@ -613,13 +624,14 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 		n.haltRep = append(n.haltRep, meta.HaltReport{Group: h.halt.Group, ID: h.halt.ID, Index: h.halt.Index, Cause: h.halt.Cause, Age: ctx.Now - min(h.halt.Since, ctx.Now)})
 	}
 	*nr = meta.NodeReport{Node: n.cfg.Node, Release: n.cfg.Release, Meta: !n.cfg.Client, MetaOnly: n.cfg.MetaOnly, Epoch: n.epoch, Sessions: n.table.Version, Opened: n.opened, Failed: n.failed,
-		Halts: n.haltRep, Replicas: n.metaRep, Deleting: nr.Deleting[:0], Unacked: nr.Unacked[:0]}
+		Halts: n.haltRep, Replicas: n.metaRep, Deleting: nr.Deleting[:0], Unacked: nr.Unacked[:0], Swept: nr.Swept[:0]}
 	for _, r := range n.reps {
 		if r.runs {
 			nr.Sessions, nr.Epoch = min(nr.Sessions, r.held), min(nr.Epoch, r.epoch)
 			nr.Unacked = union(nr.Unacked, r.unacked)
 		}
 		nr.Deleting = union(nr.Deleting, r.deleting)
+		nr.Swept = append(nr.Swept, r.swept...)
 	}
 	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
 	if meta.EncodeNodeReport(ctx.Pool, n.cfg.Group, nr, &a.Msg) == nil {

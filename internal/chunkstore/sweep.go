@@ -9,20 +9,33 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// SweepInFlight is how many punches a Sweeper keeps without a final answer.
-const SweepInFlight = 16
+// SweepInFlight is how many punches a Sweeper keeps without a final answer, and SweepScan how many
+// chunk keys its Next reads at most, so a pass over a large index spreads over many calls.
+const (
+	SweepInFlight = 16
+	SweepScan     = 1024
+)
 
 // Sweeper sweeps one disk's chunk index for a deleted volume's chunks in every PG the disk is a
 // member of, whatever its mark, since a member marked down may hold a chunk's newest copy. It
 // punches each through the PG's primary, so the punch is ordered above every version and recovery
 // cannot bring the chunk back. The disk is swept once a pass finds no chunk, every punch before it
-// answered. A pass that found chunks only in PGs that mark the disk down or in maintenance waits
+// answered. Its pass reads the index in key order, so a block that lands behind it during the pass
+// is not found by that pass: only a recovery copy can, the owner starting the sweep once the store
+// acknowledges the round, and the copy's source punches it through the PG's primary on this disk
+// too. A pass that found chunks only in PGs that mark the disk down or in maintenance waits
 // for a newer table before the next starts: the up members answer its punches at once, but the
 // disk's own copies go only once it is marked up again and recovery reaches them.
 type Sweeper struct {
-	f     File
-	pg    uint32
-	todo  []core.ChunkID
+	f    File
+	pg   uint32
+	todo []core.ChunkID
+	// at is the chunk key the pass reads PG pg from next, empty at its start, taken under pgs PGs;
+	// scan is how many chunk keys a call reads at most, and more is set once a call stopped there.
+	at    []byte
+	pgs   uint32
+	scan  int
+	more  bool
 	found bool
 	// upFound is set once the pass found a chunk in a PG that marks the disk up, and epoch is the
 	// table epoch the pass started under. wait is the table epoch the next pass must exceed, 0 for
@@ -30,6 +43,7 @@ type Sweeper struct {
 	// a table that came during the pass may already mark it up.
 	upFound     bool
 	epoch, wait uint64
+	round       uint64
 	sent        int
 	token       uint64
 	plant       sweepPlants
@@ -43,35 +57,60 @@ type sweepPlants struct {
 	upMembersOnly bool
 }
 
-// NewSweeper makes a Sweeper of volume v of the pool.
-func NewSweeper(pool core.PoolID, v core.VolumeID) *Sweeper {
-	return &Sweeper{f: File{Pool: pool, Volume: v}}
+// NewSweeper makes a Sweeper of volume v of the pool, whose punches take the tokens above tokens.
+func NewSweeper(pool core.PoolID, v core.VolumeID, tokens uint64) *Sweeper {
+	return &Sweeper{f: File{Pool: pool, Volume: v}, token: tokens, scan: SweepScan}
 }
 
-// Next scans the disk's next PGs and hands cl the punches of the chunks it found, keeping up to
-// SweepInFlight without a final answer, and reports whether the disk is swept. It scans nothing
-// while the store replays or the table lacks the pool. A false answer with nothing sent waits
-// for an answer, or for its owner to call again after an idle wait.
+// More reports whether the last Next stopped at SweepScan chunk keys with the pass unfinished, so
+// its owner calls again at once rather than after an idle wait.
+func (s *Sweeper) More() bool { return s.more }
+
+// Round is the round of the volume's sweeps, as the table the store holds lists it, that the
+// latest pass started in.
+func (s *Sweeper) Round() uint64 { return s.round }
+
+// Next reads the disk's index on from where the pass stopped, at most SweepScan chunk keys, and
+// hands cl the punches of the chunks it found, keeping up to SweepInFlight without a final answer,
+// and reports whether the disk is swept. It reads nothing while the store replays or the table
+// lacks the pool. A false answer with nothing sent and More false waits for an answer, or for its
+// owner to call again after an idle wait.
 func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOutput) (swept bool, err error) {
+	budget := s.scan
+	s.more = false
 	for s.sent < SweepInFlight {
 		if len(s.todo) == 0 {
 			p := r.table.pool(s.f.Pool)
 			if p == nil || !r.st.Serving() {
 				return false, nil
 			}
-			if s.pg == 0 {
+			if s.pg == 0 && len(s.at) == 0 {
 				if r.table.Epoch <= s.wait {
 					return false, nil
 				}
 				s.epoch = r.table.Epoch
+				if d := r.st.fence.deleting(s.f.Pool, s.f.Volume); d != nil {
+					s.round = d.Round
+				}
 			}
 			if n := uint32(len(p.PGs)); s.pg < n {
+				if budget <= 0 {
+					s.more = true
+					return false, nil
+				}
+				if n != s.pgs {
+					s.at, s.pgs = s.at[:0], n
+				}
 				if i := slices.IndexFunc(p.PGs[s.pg].Members, func(m Member) bool { return m.Disk == r.cfg.Disk }); i >= 0 && (p.PGs[s.pg].Members[i].Mark == MarkUp || !s.plant.upMembersOnly) {
-					s.todo = r.st.Index().VolumeChunks(s.todo, s.f.Pool, s.f.Volume, s.pg, n)
+					s.todo, s.at = r.st.Index().VolumeChunks(s.todo, s.f.Pool, s.f.Volume, s.pg, n, s.at, &budget)
 					s.found = s.found || len(s.todo) > 0
 					s.upFound = s.upFound || len(s.todo) > 0 && p.PGs[s.pg].Members[i].Mark == MarkUp
+				} else {
+					s.at = s.at[:0]
 				}
-				s.pg++
+				if len(s.at) == 0 {
+					s.pg++
+				}
 				continue
 			}
 			if s.sent > 0 && !s.plant.sweptOnSend {
@@ -104,16 +143,26 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 func (s *Sweeper) Answered() { s.sent-- }
 
 // VolumeChunks appends to dst, in key order, each chunk of volume v in PG pg of the pool's pgs PGs
-// whose live map holds a block on the disk, seeking past each chunk's maps.
-func (x *Index) VolumeChunks(dst []core.ChunkID, pool core.PoolID, v core.VolumeID, pg, pgs uint32) []core.ChunkID {
+// whose live map holds a block on the disk, seeking past each chunk's maps. It starts at chunk key
+// at, the PG's first when at is empty, and reads at most *budget chunk keys, taking each from it;
+// it returns the chunk key to start at next, in at's storage, empty once the PG is read to its end.
+func (x *Index) VolumeChunks(dst []core.ChunkID, pool core.PoolID, v core.VolumeID, pg, pgs uint32, at []byte, budget *int) ([]core.ChunkID, []byte) {
 	shift := 64 - bits.TrailingZeros32(pgs)
 	x.lo = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(x.lo[:0], uint32(pool)), uint64(pg)<<shift)
+	if bytes.Compare(at, x.lo) > 0 {
+		x.lo = append(x.lo[:0], at...)
+	}
+	at = at[:0]
 	x.tree.Iter(&x.it)
 	for ok := x.it.SeekGE(x.lo); ok; {
 		k := x.it.Key()
 		if len(k) < chunkKeySize || core.PoolID(binary.BigEndian.Uint32(k)) != pool || binary.BigEndian.Uint64(k[4:])>>shift != uint64(pg) {
 			break
 		}
+		if *budget <= 0 {
+			return dst, append(at, k[:chunkKeySize]...)
+		}
+		*budget--
 		x.hi = append(x.hi[:0], k[:chunkKeySize]...)
 		if c := core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[12:])); c.Volume == v {
 			x.key = binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint64(append(x.key[:0], x.hi...), 0), 0)
@@ -126,5 +175,5 @@ func (x *Index) VolumeChunks(dst []core.ChunkID, pool core.PoolID, v core.Volume
 		}
 		ok = x.it.SeekGE(x.hi)
 	}
-	return dst
+	return dst, at
 }

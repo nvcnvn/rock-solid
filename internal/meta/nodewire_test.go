@@ -32,7 +32,8 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 			Halts:  []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltDecode, Age: 4}, {Group: 1, ID: 3, Index: 5, Cause: HaltCompare, Age: 6}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 4, ConfIndex: 1 << 40, Joint: true, Voters: []uint64{1, 2, 4}},
 				{Group: 1 << 63, ID: 3, Removed: true}, {Group: 2, ID: 5, Joint: true, Removed: true, Voters: many}},
-			Unacked: []chunkstore.DeletingVolume{{Pool: 7, Volume: 9}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 1 << 31}, {Pool: 1 << 31, Volume: 2}}},
+			Unacked: []chunkstore.DeletingVolume{{Pool: 7, Volume: 9}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 1 << 31}, {Pool: 1 << 31, Volume: 2}},
+			Swept: []SweptVolume{{Disk: 1 << 31, Pool: 7, Volume: 9, Round: 1 << 40}, {Disk: 2, Pool: 1, Volume: 1 << 31, Round: 3}}},
 	} {
 		var m core.Msg
 		if err := EncodeNodeReport(pool, 1, &nr, &m); err != nil {
@@ -42,7 +43,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 		if g, k, _, _ := Peek(&m); g != 1 || k != KindNodeReport {
 			t.Fatalf("report framed as group %d kind %#x", g, k)
 		}
-		if err := DecodeNodeReport(pool, &m, &got); err != nil || !bytes.Equal(appendNodeReport(nil, &got), appendNodeReport(nil, &nr)) {
+		if err := DecodeNodeReport(pool, &m, &got); err != nil || !bytes.Equal(appendNodeReport(nil, &got), appendNodeReport(nil, &nr)) || !slices.Equal(got.Swept, nr.Swept) {
 			t.Fatalf("decoded %v: %+v, sent %+v", err, got, nr)
 		}
 		if m.Buf != core.NoBuf {
@@ -96,7 +97,7 @@ func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
 	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
 		t.Fatal(err)
 	}
-	m.Len -= uint16(len(in.Halts)) + 2
+	m.Len -= uint16(len(in.Halts)) + 3
 	var nr NodeReport
 	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
 		t.Fatal(err)
@@ -201,7 +202,8 @@ func FuzzDecodeNodeReport(f *testing.F) {
 		nr := NodeReport{Node: 2, Release: 1, Meta: true, Sessions: 3, Opened: []OpenedDisk{{Device: 5, Log: 6, Blocks: 7, Class: "ssd", Loop: 2}},
 			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Cause: HaltCompare, Age: 5}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}},
-			Unacked:  []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}, {Pool: 2, Volume: 1}}}
+			Unacked:  []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}, {Pool: 2, Volume: 1}},
+			Swept: []SweptVolume{{Disk: 3, Pool: 1, Volume: 4, Round: 2}}}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var nr NodeReport

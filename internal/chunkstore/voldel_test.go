@@ -118,3 +118,47 @@ func TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered(t *test
 		})
 	}
 }
+
+// A disk sweeps volume 1 once the table it holds has the volume's round acknowledged and its own
+// store acknowledges that round too, never while a write of the volume it took before is in flight,
+// and not once the table marks the volume swept.
+func TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		plant plants
+		own   bool
+		wrong string
+	}{
+		{name: "fixed", own: true, wrong: "a disk sweeps with a write of the volume it took before the round in flight"},
+		{name: "neg-pass-before-own-ack", plant: plants{passBeforeOwnAck: true}, wrong: "the planted disk waits for its own store to acknowledge the round"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, testConfig())
+			h.s.plant = tc.plant
+			w := h.write(chunkC, 0, []byte{1}, 0)
+			h.s.SetSessions(deletingVolume1(2, 2))
+			if _, ok := h.s.Sweeps(testPool, 1); ok {
+				t.Fatal("a disk sweeps a round the table does not have acknowledged")
+			}
+			acked := deletingVolume1(3, 2)
+			acked.Deleting[0].Acked = true
+			h.s.SetSessions(acked)
+			if _, ok := h.s.Sweeps(testPool, 1); ok == tc.own {
+				t.Error(tc.wrong)
+			}
+			h.sync(w)
+			if round, ok := h.s.Sweeps(testPool, 1); !ok || round != 2 {
+				t.Fatalf("with the write answered the disk sweeps %v, round %d", ok, round)
+			}
+			if _, ok := h.s.Sweeps(testPool, 3); ok {
+				t.Error("a disk sweeps a volume the table does not list")
+			}
+			swept := deletingVolume1(4, 2)
+			swept.Deleting[0].Acked, swept.Deleting[0].Swept = true, true
+			h.s.SetSessions(swept)
+			if _, ok := h.s.Sweeps(testPool, 1); ok {
+				t.Error("a disk sweeps a volume the table marks swept")
+			}
+		})
+	}
+}
