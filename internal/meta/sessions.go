@@ -97,6 +97,9 @@ type SessionTable struct {
 // their nodes and incarnations, and the volumes being deleted.
 func (t *SessionTable) Storage() chunkstore.SessionTable {
 	s := chunkstore.SessionTable{Version: t.Version, Acked: t.Acked, Next: t.Next, Deleting: slices.Clone(t.Deleting)}
+	for i := range s.Deleting {
+		s.Deleting[i].Gone = 0
+	}
 	for _, e := range t.Sessions {
 		if e.Fenced == 0 {
 			s.Live, s.Nodes, s.Incs = append(s.Live, e.ID), append(s.Nodes, e.Node), append(s.Incs, e.Incarnation)
@@ -298,6 +301,8 @@ type sessionPlants struct {
 	deadWaitLease, countOnOwnClock, answerWithoutLease, evictAtOnce, noFullLease bool
 	releaseOnCommit, ackReachableOnly, ackWaitsDown, upWithOldTable              bool
 	answerOnCommit                                                               bool
+	// lostNoReset is voldel's: a disk declared lost starts no new round of a volume's sweeps.
+	lostNoReset bool
 	// noHeadCheck is not the model's: a session Txn without its check of the table's head.
 	noHeadCheck bool
 }
@@ -407,26 +412,50 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		return ok
 	})
 	n.Deleting = slices.DeleteFunc(slices.Clone(c.sess.Deleting), func(d chunkstore.DeletingVolume) bool {
-		left := d.Swept && len(ops) < maxSessionOps && !slices.ContainsFunc(n.Sessions, func(e SessionEntry) bool { return e.ID < d.Next && e.Fenced == 0 })
+		left := d.Swept && len(ops) < maxSessionOps && !c.named(d) && !slices.ContainsFunc(n.Sessions, func(e SessionEntry) bool { return e.ID < d.Next && e.Fenced == 0 })
 		if left {
 			ops, p.push = append(ops, Delete(deletingKey(&d))), true
 		}
 		return left
 	})
+	gone := c.goneDisks()
+	for i := range n.Deleting {
+		d := &n.Deleting[i]
+		if d.Swept || len(ops) >= maxSessionOps {
+			continue
+		}
+		switch {
+		case d.Gone != gone && !c.plant.lostNoReset:
+			if c.namesGone(d.Pool) {
+				continue
+			}
+			d.Round, d.Acked, d.Gone = c.sess.Version+1, false, gone
+		case d.Acked && c.sweptBy(d):
+			d.Swept = true
+		default:
+			continue
+		}
+		p.push = true
+		ops = append(ops, Put(deletingKey(d), appendDeletingRecord(nil, d)))
+	}
 	for i := range n.Deleting {
 		if d := &n.Deleting[i]; !d.Acked && len(ops) < maxSessionOps && c.acknowledged(d.Round, d) {
 			d.Acked, p.push = true, true
-			ops = append(ops, Put(deletingKey(d), appendDeleting(nil, d)))
+			ops = append(ops, Put(deletingKey(d), appendDeletingRecord(nil, d)))
 		}
 	}
 	for _, d := range c.lists {
 		if len(ops) >= maxSessionOps {
 			break
 		}
-		d.Since, d.Round, d.Next = c.sess.Version+1, c.sess.Version+1, c.sess.Next
+		d.Since, d.Round, d.Next, d.Gone = c.sess.Version+1, c.sess.Version+1, c.sess.Next, gone
+		if c.namesGone(d.Pool) {
+			// The round that counts starts once no PG names a gone disk, as for a loss after the listing.
+			d.Gone--
+		}
 		i, _ := slices.BinarySearchFunc(n.Deleting, d, cmpDeleting)
 		n.Deleting = slices.Insert(n.Deleting, i, d)
-		ops, p.push = append(ops, Put(deletingKey(&d), appendDeleting(nil, &d))), true
+		ops, p.push = append(ops, Put(deletingKey(&d), appendDeletingRecord(nil, &d))), true
 	}
 	if p.push {
 		n.Version++
@@ -485,6 +514,53 @@ func (c *Control) list(pool core.PoolID, v core.VolumeID) {
 	}
 }
 
+// goneDisks counts the disks the committed record holds gone, which only grows: a disk declared
+// lost or removed, or one whose device reported another log.
+func (c *Control) goneDisks() uint32 {
+	n := uint32(0)
+	for _, e := range c.disks {
+		if e.Gone {
+			n++
+		}
+	}
+	return n
+}
+
+// namesGone reports whether a PG of pool names a disk gone from the record, as a member or in an
+// interval since its last activated one, so a member may still take a copy read from it.
+func (c *Control) namesGone(pool core.PoolID) bool {
+	i := slices.IndexFunc(c.table.Pools, func(pt chunkstore.PoolTable) bool { return pt.ID == pool })
+	if i < 0 {
+		return false
+	}
+	t := chunkstore.Table{Pools: c.table.Pools[i : i+1]}
+	return slices.ContainsFunc(c.disks, func(e DiskEntry) bool { return e.Gone && names(&t, e.ID, true) })
+}
+
+// named reports whether a node's latest heartbeat names d's record deleting, so its drop has not
+// applied on that shard leader.
+func (c *Control) named(d chunkstore.DeletingVolume) bool {
+	return slices.ContainsFunc(c.nodes, func(n nodeState) bool {
+		return slices.ContainsFunc(n.deleting, func(x chunkstore.DeletingVolume) bool { return cmpDeleting(x, d) == 0 })
+	})
+}
+
+// sweptBy reports whether every disk the committed record holds and has not gone, down ones
+// included, reported a pass of d's round in its node's latest heartbeat.
+func (c *Control) sweptBy(d *chunkstore.DeletingVolume) bool {
+	for _, e := range c.disks {
+		if e.Gone {
+			continue
+		}
+		want := SweptVolume{Disk: e.ID, Pool: d.Pool, Volume: d.Volume, Round: d.Round}
+		i := slices.IndexFunc(c.nodes, func(n nodeState) bool { return n.id == e.Node })
+		if i < 0 || !slices.Contains(c.nodes[i].swept, want) {
+			return false
+		}
+	}
+	return true
+}
+
 func cmpDeleting(a, b chunkstore.DeletingVolume) int {
 	return cmp.Or(cmp.Compare(a.Pool, b.Pool), cmp.Compare(a.Volume, b.Volume))
 }
@@ -494,9 +570,15 @@ func deletingKey(d *chunkstore.DeletingVolume) []byte {
 	return ctlKey(CtlDeleting, bigEndian.AppendUint32(bigEndian.AppendUint32(nil, uint32(d.Pool)), uint32(d.Volume)))
 }
 
-// A volume being deleted holds the version first listing it, the version its round started at,
-// the next session ID when it was listed and its flags, 1 once its round is acknowledged and 2
-// once swept, as uvarints.
+// A volume being deleted holds what appendDeleting writes and the count of gone disks its round
+// started at, as a uvarint.
+func appendDeletingRecord(dst []byte, d *chunkstore.DeletingVolume) []byte {
+	return binary.AppendUvarint(appendDeleting(dst, d), uint64(d.Gone))
+}
+
+// appendDeleting writes, as a storage node is sent it, the version first listing a volume being
+// deleted, the version its round started at, the next session ID when it was listed and its
+// flags, 1 once its round is acknowledged and 2 once swept, as uvarints.
 func appendDeleting(dst []byte, d *chunkstore.DeletingVolume) []byte {
 	var flags uint64
 	if d.Acked {
@@ -512,16 +594,17 @@ func appendDeleting(dst []byte, d *chunkstore.DeletingVolume) []byte {
 }
 
 // decodeDeleting decodes the volume being deleted under key name; ErrMalformed for a name not of
-// 8 bytes, a round before the version first listing it, or anything appendDeleting would not write.
+// 8 bytes, a round before the version first listing it, or anything appendDeletingRecord would not write.
 func decodeDeleting(name, b []byte) (chunkstore.DeletingVolume, error) {
 	d := decoder{b: b}
 	e := chunkstore.DeletingVolume{Since: d.uvarint(), Round: d.uvarint(), Next: d.uvarint()}
-	flags := d.uvarint()
-	if len(name) != 8 || d.bad || len(d.b) != 0 || flags > 3 || e.Since == 0 || e.Round < e.Since {
+	flags, gone := d.uvarint(), d.uvarint()
+	e.Gone = uint32(gone)
+	if len(name) != 8 || d.bad || len(d.b) != 0 || flags > 3 || gone > math.MaxUint32 || e.Since == 0 || e.Round < e.Since {
 		return chunkstore.DeletingVolume{}, ErrMalformed
 	}
 	e.Pool, e.Volume, e.Acked, e.Swept = core.PoolID(bigEndian.Uint32(name)), core.VolumeID(bigEndian.Uint32(name[4:])), flags&1 != 0, flags&2 != 0
-	if !bytes.Equal(appendDeleting(nil, &e), b) {
+	if !bytes.Equal(appendDeletingRecord(nil, &e), b) {
 		return chunkstore.DeletingVolume{}, ErrMalformed
 	}
 	return e, nil

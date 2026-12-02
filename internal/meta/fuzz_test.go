@@ -279,7 +279,7 @@ func FuzzDecodeCtl(f *testing.F) {
 		add(sessionKey(e.ID), appendSession(nil, &e))
 	}
 	for _, d := range []chunkstore.DeletingVolume{{Pool: 1, Volume: 4, Since: 1, Round: 1, Next: 2, Acked: true}, {Pool: 2, Volume: 1, Since: 1, Round: 1, Next: 3, Swept: true}} {
-		add(deletingKey(&d), appendDeleting(nil, &d))
+		add(deletingKey(&d), appendDeletingRecord(nil, &d))
 	}
 	add(ctlKey(CtlShardMap, nil), bigEndian.AppendUint64(nil, 1))
 	for _, g := range []Group{{ID: 1, LastID: 3}, {ID: 2, Start: PrefixEnd([]byte{SpaceCtl}), LastID: 3}} {

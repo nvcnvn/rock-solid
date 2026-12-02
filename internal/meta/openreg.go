@@ -50,7 +50,8 @@ type openRow struct {
 // registry is who has each file open: a row per inode and mount, in no order, each row's index by
 // its key and the rows of each inode and of each group; the orphans to look at once their last
 // opener left, and the set of them and of those whose free is in flight, which a look skips; the
-// free Txns proposed, by token; the newest session table;
+// free Txns proposed, by token; the groups of the DropVolume Txns proposed, by token; the newest
+// session table;
 // the groups this replica owns, the asks for a table they and the drains made, the drains' ask not
 // yet answered, and the sessions to evict.
 type registry struct {
@@ -62,6 +63,7 @@ type registry struct {
 	listed  map[inodeAt]struct{}
 	spare   []inodeAt
 	freeing map[uint64]inodeAt
+	drops   map[uint64]uint64
 	sess    chunkstore.SessionTable
 	known   bool
 	owners  []ownership
@@ -94,6 +96,7 @@ type ownership struct {
 	scanning              bool
 	from                  []byte
 	stepped               core.Tick
+	swept                 uint64
 }
 
 // waiting is a session a new owner waits on to re-register: its ID, its node, and the version of
@@ -133,7 +136,7 @@ type regPlants struct {
 }
 
 func newRegistry() registry {
-	return registry{index: map[openKey]int{}, opens: map[inodeAt]int{}, groups: map[uint64]int{}, listed: map[inodeAt]struct{}{}, freeing: map[uint64]inodeAt{}}
+	return registry{index: map[openKey]int{}, opens: map[inodeAt]int{}, groups: map[uint64]int{}, listed: map[inodeAt]struct{}{}, freeing: map[uint64]inodeAt{}, drops: map[uint64]uint64{}}
 }
 
 // open reports whether any mount has at open.
@@ -451,9 +454,21 @@ func puts(group uint64, t *Txn, tag byte) (inodeAt, bool) {
 	return inodeAt{}, false
 }
 
-// answered takes the answer to a free Txn the registry proposed under token, and looks again at
-// an orphan whose free did not apply.
+// answered takes the answer to a free or DropVolume Txn the registry proposed under token: it
+// looks again at an orphan whose free did not apply, and at the table's swept volumes once a drop
+// failed with an error rather than its check.
 func (g *registry) answered(a *Answer) bool {
+	if group, ok := g.drops[a.Token]; ok {
+		delete(g.drops, a.Token)
+		if a.Err != nil {
+			for i := range g.owners {
+				if g.owners[i].group == group {
+					g.owners[i].swept = 0
+				}
+			}
+		}
+		return true
+	}
 	at, ok := g.freeing[a.Token]
 	if !ok {
 		return false
@@ -476,6 +491,7 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 	if !g.known || t.Version > g.sess.Version || t.Version == g.sess.Version && t.Acked >= g.sess.Acked {
 		g.sess.Version, g.sess.Acked, g.sess.Next = t.Version, t.Acked, t.Next
 		g.sess.Live = append(g.sess.Live[:0], t.Live...)
+		g.sess.Deleting = append(g.sess.Deleting[:0], t.Deleting...)
 		g.sess.Nodes = append(g.sess.Nodes[:0], t.Nodes...)
 		for len(g.sess.Nodes) < len(g.sess.Live) {
 			g.sess.Nodes = append(g.sess.Nodes, 0)
@@ -574,6 +590,21 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 		}
 		acts = g.drainAsks(ctx.Now, o, sv.Recall, acts, ctx.Pool)
 	}
+	if o != nil && o.swept != g.sess.Version {
+		o.swept = g.sess.Version
+		for _, d := range g.sess.Deleting {
+			if !d.Swept || !g.dropTxn(s, d) {
+				continue
+			}
+			sv.next++
+			token := ServerToken | sv.next
+			if submit(&g.fs.Txn, token) != nil {
+				o.swept = 0
+				continue
+			}
+			g.drops[token] = s.group
+		}
+	}
 	if len(g.frees) == 0 {
 		return acts
 	}
@@ -633,6 +664,19 @@ func (g *registry) freeTxn(s *Shard, at inodeAt) bool {
 	}
 	g.fs.Volume, g.fs.Req = at.volume, nil
 	return g.fs.Free(at.inode, &a, pending) == nil
+}
+
+// dropTxn builds in g.fs the Txn that drops the record of d, a volume the session table marks
+// swept, if s's state holds it deleting in d's pool.
+func (g *registry) dropTxn(s *Shard, d chunkstore.DeletingVolume) bool {
+	g.key, _ = AppendKey(g.key[:0], &Key{Space: SpaceVolume, Volume: uint32(d.Volume), Tag: VolumeRecord})
+	v, ok := g.get(s)
+	r, err := DecodeVolume(v)
+	if !ok || err != nil || !r.Deleting || r.Pool != d.Pool {
+		return false
+	}
+	g.fs.Volume, g.fs.Req = uint32(d.Volume), nil
+	return g.fs.DropVolume(&r) == nil
 }
 
 // get reads the key in g.key from s's state.

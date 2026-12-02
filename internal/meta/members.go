@@ -129,17 +129,19 @@ type FailedDevice struct {
 // nodeState is what the leader last heard from a node and when, and the resend round it last sent
 // the node the whole table in.
 type nodeState struct {
-	id      uint32
-	heard   core.Tick
-	release uint32
-	meta    bool
-	only    bool
-	sent    uint64
-	sessV   uint64
-	unacked []chunkstore.DeletingVolume
-	halts   []Halt
-	failed  []uint64
-	reps    []ReplicaReport
+	id       uint32
+	heard    core.Tick
+	release  uint32
+	meta     bool
+	only     bool
+	sent     uint64
+	sessV    uint64
+	unacked  []chunkstore.DeletingVolume
+	swept    []SweptVolume
+	deleting []chunkstore.DeletingVolume
+	halts    []Halt
+	failed   []uint64
+	reps     []ReplicaReport
 }
 
 // DiskEntry is a disk as the record commits it: Up and Gone as the record has them, DownSince unset, its age while down and not gone in whole AgeSteps, and its drain.
@@ -165,7 +167,8 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 	for _, h := range nr.Halts {
 		n.halts = append(n.halts, Halt{Group: h.Group, ID: h.ID, Index: h.Index, Cause: h.Cause, Since: now - min(h.Age, now)})
 	}
-	n.sessV, n.unacked, n.failed, n.reps = nr.Sessions, append(n.unacked[:0], nr.Unacked...), append(n.failed[:0], nr.Failed...), n.reps[:0]
+	n.sessV, n.unacked, n.swept, n.failed, n.reps = nr.Sessions, append(n.unacked[:0], nr.Unacked...), append(n.swept[:0], nr.Swept...), append(n.failed[:0], nr.Failed...), n.reps[:0]
+	n.deleting = append(n.deleting[:0], nr.Deleting...)
 	for _, d := range nr.Deleting {
 		c.list(d.Pool, d.Volume)
 	}

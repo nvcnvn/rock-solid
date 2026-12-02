@@ -23,13 +23,15 @@ type SessionTable struct {
 // DeletingVolume is a volume the session table lists as being deleted: its pool and ID, the
 // version first listing it, the version its current round of sweeps started at, the session ID the
 // table would hand out next when it was listed, whether every store not marked down acknowledged
-// its round, and whether every disk of the pool swept it.
+// its round, and whether every disk swept it; and how many disks the control plane's record held
+// gone when the round started, which storage nodes are not sent.
 type DeletingVolume struct {
 	Pool         core.PoolID
 	Volume       core.VolumeID
 	Since, Round uint64
 	Next         uint64
 	Acked, Swept bool
+	Gone         uint32
 }
 
 // Deletes reports whether the table lists volume v of pool as being deleted.
