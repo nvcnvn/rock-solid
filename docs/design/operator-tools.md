@@ -52,7 +52,7 @@ The command line and the UI act at node scope, because that is how an operator t
 
 | Action | Command | Refused when | Way back |
 | --- | --- | --- | --- |
-| Maintenance until a time | `rock-solid node maintenance <node> --for <duration>` | The node is not up, or [`rock-solid node safe-to-stop`](operating.md#safe-operations) answers no for it: it holds a chunk's last clean copy, or a metadata group with a voter on the node, the control-plane group included, would be left without a majority of up voters | `--end`; the mark ends by itself when the node is back or at its deadline |
+| Maintenance until a time | `rock-solid node maintenance <node> --for <duration>` | The node is not up, or [`rock-solid node safe-to-stop`](operating.md#safe-operations) answers no for it: it holds a chunk's last clean copy, or a metadata group with a voter on the node, the control-plane group included, would be left without a majority of up voters | `--end`; the mark ends by itself when the node is back or at its deadline; `--force` takes it despite a no, and the audit entry records the override |
 | Rebuild now | `rock-solid node refill <node>` | The node is not down, or no eligible disk can take its members | None: the new members stay, and the old ones leave once the new ones recover |
 | Wait longer | `rock-solid node hold <node> --for <duration>` | The node is not down | `--end` |
 | Drain a disk | `rock-solid disk drain <disk>` | Placement finds no destination for some member ([Pins and drains](chunkstore.md#data-layer-chunkstore)) | `rock-solid disk undrain <disk>` |
