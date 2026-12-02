@@ -1,0 +1,150 @@
+package meta
+
+import (
+	"cmp"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// GrantClient is a client daemon's side of its node's space grants ("Space grants" in
+// docs/design/file-frontend.md): what it may buffer in each pool, what it asks and reports on each
+// session heartbeat, and the answers it takes.
+type GrantClient struct {
+	pools []clientGrant
+	// answered is the request of the last answer taken, and from its issuer.
+	answered uint64
+	from     Issuer
+	plant    grantClientPlants
+}
+
+// clientGrant is one pool's grant as the daemon holds it, in blocks: the grant, what it holds
+// buffered, its cumulative count of blocks flushed, that count at the send of the heartbeat whose
+// answer set the grant, from which the reuse budget counts, and at each heartbeat sent since; early
+// once it sent a heartbeat at half the budget, and its writes in the current second from at and in
+// the one before.
+type clientGrant struct {
+	pool                     core.PoolID
+	grant, buffered, flushed uint64
+	since                    uint64
+	sent                     []sentFlushed
+	early                    bool
+	at                       core.Tick
+	cur, prev                uint64
+}
+
+type sentFlushed struct{ req, flushed uint64 }
+
+// grantClientPlants are the daemon-side grant bugs a test plants: a grant reused for the whole
+// session lease rather than a budget, the window counted from the answer's arrival rather than its
+// heartbeat's send, flushes reported since the last heartbeat rather than cumulatively, and a grant
+// below what the daemon holds buffered raised to it and reused.
+type grantClientPlants struct {
+	wholeLease, fromReply, sinceBeat, floorReused bool
+}
+
+// maxUnanswered is the most heartbeats a pool keeps the flush count of while unanswered: an
+// answer to an older one, past a session lease, is taken for no grant.
+const maxUnanswered = 32
+
+// grantSecond is the window a daemon's write rate is counted over.
+const grantSecond = core.Tick(1_000_000)
+
+func (g *GrantClient) of(p core.PoolID) *clientGrant {
+	i, ok := slices.BinarySearchFunc(g.pools, p, func(c clientGrant, p core.PoolID) int { return cmp.Compare(c.pool, p) })
+	if !ok {
+		g.pools = slices.Insert(g.pools, i, clientGrant{pool: p})
+	}
+	return &g.pools[i]
+}
+
+// Buffer counts a write of n blocks to pool p at now and reports whether it may be buffered: within
+// the grant with what is buffered, and within (1 + k) grants of flushes and buffered blocks since the
+// window began. One that may not is written through.
+func (g *GrantClient) Buffer(p core.PoolID, n uint64, now core.Tick) bool {
+	c := g.of(p)
+	if now >= c.at+grantSecond {
+		c.prev = c.cur
+		if now >= c.at+2*grantSecond {
+			c.prev = 0
+		}
+		c.cur, c.at = 0, now
+	}
+	c.cur += n
+	if c.buffered+n > c.grant || !g.plant.wholeLease && c.flushed-c.since+c.buffered+n > (1+ReuseBudget)*c.grant {
+		return false
+	}
+	c.buffered += n
+	return true
+}
+
+// Flushed takes n buffered blocks of pool p flushed, or dropped by a flush that failed, and
+// reports whether a heartbeat is due at once: the flushes since the window began reached half the
+// budget.
+func (g *GrantClient) Flushed(p core.PoolID, n uint64) bool {
+	c := g.of(p)
+	c.buffered -= min(n, c.buffered)
+	c.flushed += n
+	if c.early || c.grant == 0 || c.flushed-c.since < c.grant || g.plant.wholeLease {
+		return false
+	}
+	c.early = true
+	return true
+}
+
+// Beat appends to b, a heartbeat SessionClient.Beat filled, each pool's ask, buffered blocks, held
+// grant and cumulative flush count, and the issuer of the grants held.
+func (g *GrantClient) Beat(b *SessionBeat) {
+	b.Issuer = g.from
+	for i := range g.pools {
+		c := &g.pools[i]
+		flushed := c.flushed
+		if g.plant.sinceBeat && len(c.sent) > 0 {
+			flushed -= c.sent[len(c.sent)-1].flushed
+		}
+		if len(c.sent) == maxUnanswered {
+			c.sent = c.sent[:copy(c.sent, c.sent[1:])]
+		}
+		c.sent = append(c.sent, sentFlushed{b.Request, c.flushed})
+		b.Pools = append(b.Pools, PoolBeat{Pool: c.pool, Ask: min(WritebackBuffer, c.buffered+max(c.cur, c.prev)), Buffered: c.buffered, Held: c.grant, Flushed: flushed})
+	}
+}
+
+// Answer takes the answer a to a heartbeat, if its request is newer than the last answer taken and
+// its issuer not older than the one held: each pool's grant, its reuse budget counted from the
+// heartbeat's send. A fence ends every grant. It reports whether it took a.
+func (g *GrantClient) Answer(a *SessionAnswer) bool {
+	if a.Request <= g.answered || cmp.Or(cmp.Compare(a.Issuer.Term, g.from.Term), cmp.Compare(a.Issuer.Start, g.from.Start)) < 0 {
+		return false
+	}
+	g.answered, g.from = a.Request, a.Issuer
+	for i := range g.pools {
+		c := &g.pools[i]
+		j := slices.IndexFunc(c.sent, func(s sentFlushed) bool { return s.req == a.Request })
+		if j < 0 {
+			continue
+		}
+		c.since = c.sent[j].flushed
+		if g.plant.fromReply {
+			c.since = c.flushed
+		}
+		c.sent = c.sent[:copy(c.sent, c.sent[j+1:])]
+		c.grant, c.early = 0, false
+		if a.Status == SessionFenced {
+			continue
+		}
+		if k := slices.IndexFunc(a.Grants, func(pg PoolGrant) bool { return pg.Pool == c.pool }); k >= 0 {
+			c.grant = a.Grants[k].Grant
+		}
+		if g.plant.floorReused {
+			c.grant = max(c.grant, c.buffered)
+		}
+	}
+	return true
+}
+
+// Granted is pool p's grant held and what is buffered under it, in blocks.
+func (g *GrantClient) Granted(p core.PoolID) (grant, buffered uint64) {
+	c := g.of(p)
+	return c.grant, c.buffered
+}

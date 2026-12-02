@@ -1,7 +1,6 @@
 package meta
 
 import (
-	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -75,44 +74,25 @@ func (d *grantDisk) land(b uint64, granted bool) bool {
 }
 
 // grantDaemon is a client daemon in the grant run: its session's heartbeats, the leader it sends
-// them to and when it learns a new one, the grant it holds and its issuer, what it holds buffered, its cumulative
-// count of blocks flushed and that count at each heartbeat it sent, and the most it writes and
-// flushes per step; it asks for a second of its writes. since is the flushed count when it sent the heartbeat whose
-// reply set its grant, from which its reuse budget counts; early that it sent its heartbeat at
-// half the budget since. A dead daemon is cut off from the leader but not from storage, and an
-// idle one writes nothing new.
+// them to and when it learns a new one, its grants (GrantClient), its pool, and the most it writes
+// and flushes per step; it asks for a second of its writes. A dead daemon is cut off from the
+// leader but not from storage, and an idle one writes nothing new.
 type grantDaemon struct {
 	sessClient
 	to                   int
 	learn, next          core.Tick
-	grant, buffered      uint64
-	from                 Issuer
-	flushed              uint64
-	since                uint64
-	sent                 []sentAt
+	gc                   GrantClient
 	pool                 core.PoolID
-	early, dead, fenced  bool
-	idle                 bool
+	dead, fenced, idle   bool
 	writeRate, flushRate uint64
 }
-
-type sentAt struct{ req, flushed uint64 }
 
 // landable is the most g can still land under its grant: what it holds buffered, or what its
 // reuse budget leaves.
 func (g *grantDaemon) landable() uint64 {
-	used := g.flushed - g.since
-	return max(g.buffered, (1+ReuseBudget)*g.grant-min(used, (1+ReuseBudget)*g.grant))
-}
-
-// buffer writes w blocks: buffered while within its grant and its reuse budget, through to d
-// otherwise.
-func (g *grantDaemon) buffer(w uint64, d *grantDisk) {
-	if g.buffered+w <= g.grant && g.flushed-g.since+g.buffered+w <= (1+ReuseBudget)*g.grant {
-		g.buffered += w
-		return
-	}
-	d.land(w, false)
+	c := g.gc.of(g.pool)
+	used, budget := c.flushed-c.since, (1+ReuseBudget)*c.grant
+	return max(c.buffered, budget-min(used, budget))
 }
 
 // grantMsg is a session heartbeat to control-plane node, its answer, or a disk's fill from node.
@@ -136,7 +116,7 @@ const (
 // on 1 to 3 small disks for 60 s, tight with heavier writers, 8 GiB disks and more deaths, through leader failovers with the old leader answering a while, lost and
 // delayed heartbeats and fills, primaries reporting each table's PGs recovered at its next step, daemons cut off from the leader that stream under their grants
 // until fenced, and space freed, checking the invariants after every 10 ms step.
-func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, only ...string) error {
+func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, dp grantClientPlants, only ...string) error {
 	const step = core.Tick(10_000)
 	const faultsEnd, end = 40 * sec, 60 * sec
 	rng := rand.New(rand.NewPCG(seed, 9))
@@ -164,7 +144,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 	}
 	gs := make([]*grantDaemon, 6+rng.IntN(5))
 	for i, c := range r.startSessions(len(gs)) {
-		gs[i] = &grantDaemon{sessClient: *c, to: r.l, next: ticks(100), writeRate: rng.Uint64N(mib(3)), flushRate: 1 + rng.Uint64N(mib(4))}
+		gs[i] = &grantDaemon{sessClient: *c, to: r.l, next: ticks(100), gc: GrantClient{plant: dp}, writeRate: rng.Uint64N(mib(3)), flushRate: 1 + rng.Uint64N(mib(4))}
 		if tight {
 			gs[i].writeRate += mib(3)
 		}
@@ -280,17 +260,11 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 				r.event(uint32(m.node), chunkstore.AppendReport(nil, &chunkstore.Report{ID: 1, Disks: []chunkstore.DiskState{{Log: logOf(uint32(m.node)), Fill: m.fill}}}))
 			case grantReply:
 				g := gs[m.daemon]
-				if g.dead || g.fenced || m.ans.Request <= g.answered || cmp.Or(cmp.Compare(m.ans.Issuer.Term, g.from.Term), cmp.Compare(m.ans.Issuer.Start, g.from.Start)) < 0 {
+				if g.dead || g.fenced || !g.gc.Answer(&m.ans) {
 					continue
 				}
 				g.answered, g.arrived = m.ans.Request, now
-				if m.ans.Status == SessionFenced {
-					g.fenced, g.buffered = true, 0
-					continue
-				}
-				i := slices.IndexFunc(g.sent, func(s sentAt) bool { return s.req == m.ans.Request })
-				g.grant, g.since, g.early, g.from = m.ans.Grants[0].Grant, g.sent[i].flushed, false, m.ans.Issuer
-				g.sent = g.sent[i+1:]
+				g.fenced = m.ans.Status == SessionFenced
 			case grantBeat:
 				a := SessionAnswer{Grants: make([]PoolGrant, 0, 1)}
 				ok := false
@@ -313,12 +287,13 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 			if g.fenced {
 				continue
 			}
-			if !g.idle && (int(now/sec)+i)%4 != 0 {
-				g.buffer(rng.Uint64N(g.writeRate+1), pick(g.pool))
+			if w := rng.Uint64N(g.writeRate + 1); !g.idle && (int(now/sec)+i)%4 != 0 && !g.gc.Buffer(g.pool, w, now) {
+				pick(g.pool).land(w, false)
 			}
-			if f := min(g.buffered, g.flushRate); f > 0 {
-				g.buffered -= f
-				g.flushed += f
+			early := false
+			if _, buffered := g.gc.Granted(g.pool); buffered > 0 {
+				f := min(buffered, g.flushRate)
+				early = g.gc.Flushed(g.pool, f)
 				if !slices.ContainsFunc(r.ctl.SessionTable().Sessions, func(e SessionEntry) bool { return e.ID == g.id }) {
 					continue
 				}
@@ -329,20 +304,17 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 			if now >= g.learn {
 				g.to = r.l
 			}
-			early := !g.early && g.grant > 0 && g.flushed-g.since >= g.grant
 			if now < g.next && !early {
 				continue
 			}
-			if early {
-				g.early = true
-			} else {
+			if !early {
 				g.next = now + sec
 			}
 			g.req++
-			g.sent = append(g.sent, sentAt{g.req, g.flushed})
-			pb := PoolBeat{Pool: g.pool, Ask: min(WritebackBuffer, g.buffered+100*g.writeRate), Buffered: g.buffered, Held: g.grant, Flushed: g.flushed}
+			b := SessionBeat{Session: g.id, Request: g.req, Sent: now, Answered: g.answered, Arrived: g.arrived}
+			g.gc.Beat(&b)
 			if !g.dead && rng.IntN(20) != 0 {
-				msgs = append(msgs, grantMsg{at: now + ticks(3), daemon: i, node: g.to, kind: grantBeat, beat: SessionBeat{Session: g.id, Request: g.req, Sent: now, Answered: g.answered, Arrived: g.arrived, Issuer: g.from, Pools: []PoolBeat{pb}}})
+				msgs = append(msgs, grantMsg{at: now + ticks(3), daemon: i, node: g.to, kind: grantBeat, beat: b})
 			}
 		}
 
@@ -394,7 +366,7 @@ func TestNoGrantedFlushIsRefusedForSpace(t *testing.T) {
 			tight bool
 			pools int
 		}{{false, 1}, {true, 1}, {true, 2}} {
-			if err := grantsRun(t, seed, run.tight, run.pools, grantPlants{}); err != nil {
+			if err := grantsRun(t, seed, run.tight, run.pools, grantPlants{}, grantClientPlants{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -404,7 +376,7 @@ func TestNoGrantedFlushIsRefusedForSpace(t *testing.T) {
 // Seed 102 of the tight grant run: a reply that renews a node's buffered floor above the room
 // left under the cap opens a reuse window of (1 + k) × the floor, and the daemons land past g_d.
 func TestAReplyNeverGrantsPastTheCap(t *testing.T) {
-	if err := grantsRun(t, 102, true, 1, grantPlants{}); err != nil {
+	if err := grantsRun(t, 102, true, 1, grantPlants{}, grantClientPlants{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -435,7 +407,7 @@ func lapseRun(t *testing.T, pl grantPlants) error {
 
 // Each planted counting bug fails an invariant: a lapsed session's grant dropped before its fence
 // is acknowledged, which the grant run's disks have too much slack to show, and a new leader
-// counting a session at no more than it says it holds, at seed 37 of the tight run (12 of the first 200);
+// counting a session at no more than it says it holds, at seed 1 of the tight run (5 of the first 100);
 // and grants capped and held per pool only, in the tight run with two pools (129 of the first 200).
 func TestPlantedGrantBugsOverrun(t *testing.T) {
 	if err := lapseRun(t, grantPlants{}); err != nil {
@@ -444,13 +416,13 @@ func TestPlantedGrantBugsOverrun(t *testing.T) {
 	if err := lapseRun(t, grantPlants{dropLapsed: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
 		t.Errorf("no lapsed count, lapse while others ask: %v", err)
 	}
-	if err := grantsRun(t, 37, true, 1, grantPlants{unheardZero: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
-		t.Errorf("no failover count at seed 37 of the tight run: %v", err)
+	if err := grantsRun(t, 1, true, 1, grantPlants{unheardZero: true}, grantClientPlants{}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
+		t.Errorf("no failover count at seed 1 of the tight run: %v", err)
 	}
-	if !grantRoomBreaksWithin(t, 6, 1, grantPlants{noGapCap: true}) {
+	if !grantRoomBreaksWithin(t, 6, 1, grantPlants{noGapCap: true}, grantClientPlants{}) {
 		t.Error("grants capped by half of available only broke nothing in 6 seeds of the tight run")
 	}
-	if !grantRoomBreaksWithin(t, 8, 2, grantPlants{perPool: true}) {
+	if !grantRoomBreaksWithin(t, 8, 2, grantPlants{perPool: true}, grantClientPlants{}) {
 		t.Error("grants capped and held per pool broke nothing in 8 seeds of the tight run with two pools")
 	}
 	if g := shrinkRun(t, grantPlants{shrinkAtOnce: true}).Granted(); g != mib(150) {
@@ -460,11 +432,33 @@ func TestPlantedGrantBugsOverrun(t *testing.T) {
 
 // grantRoomBreaksWithin reports whether the tight grant run of pools with pl breaks invGrantRoom
 // in one of the first n seeds, n about 5 / the plant's rate over 500 seeds.
-func grantRoomBreaksWithin(t *testing.T, n uint64, pools int, pl grantPlants) bool {
+func grantRoomBreaksWithin(t *testing.T, n uint64, pools int, pl grantPlants, dp grantClientPlants) bool {
 	for seed := range n {
-		if err := grantsRun(t, seed, true, pools, pl, invGrantRoom); err != nil && strings.Contains(err.Error(), invGrantRoom) {
+		if err := grantsRun(t, seed, true, pools, pl, dp, invGrantRoom); err != nil && strings.Contains(err.Error(), invGrantRoom) {
 			return true
 		}
 	}
 	return false
+}
+
+// Each planted daemon-side grant bug lets daemons land past what the leader counts: a grant reused
+// for the whole session lease (9 of the first 100 seeds of the tight run break it first); and, in
+// the tight run with two pools, a reuse window counted from the answer's arrival (seed 66, 23 of
+// the first 1,000), flushes reported since the last heartbeat (seed 325, 1 of the first 1,000),
+// which the leader mostly takes for a restarted count and charges a whole window, and a grant
+// below what the daemon holds buffered raised to it (seed 27, 38 of the first 1,000).
+func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
+	if !grantRoomBreaksWithin(t, 12, 1, grantPlants{}, grantClientPlants{wholeLease: true}) {
+		t.Error("a grant reused for the whole lease broke nothing in 12 seeds of the tight run")
+	}
+	for _, c := range []struct {
+		name string
+		seed uint64
+		dp   grantClientPlants
+	}{{"window from the reply", 66, grantClientPlants{fromReply: true}}, {"flushes since the last heartbeat", 325, grantClientPlants{sinceBeat: true}},
+		{"floor reused", 27, grantClientPlants{floorReused: true}}} {
+		if err := grantsRun(t, c.seed, true, 2, grantPlants{}, c.dp, invGrantRoom); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
+			t.Errorf("%s at seed %d of the tight run with two pools: %v", c.name, c.seed, err)
+		}
+	}
 }
