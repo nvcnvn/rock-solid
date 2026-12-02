@@ -464,7 +464,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Support bundle.** One file for an issue report: the recorders' window and memory rings from every node, their reports, and Kubernetes' objects cut to an allowlist and its events, with names replaced by keyed hashes unless asked otherwise ([Flight recorder and support bundle](design/operator-tools.md#flight-recorder-and-support-bundle)).
 
-**Maintenance.** A mark an operator puts on an up node before a planned reboot, until a time. Writes stop waiting for its disks, which still count toward `min_live`, so its PGs keep accepting writes on fewer copies instead of stopping or copying data away ([Writes and `min_live`](design/pools.md#pools-and-redundancy), [Actions](design/operator-tools.md#actions)).
+**Maintenance.** A mark put on an up node before a planned reboot, until a time or its node's return. Writes stop waiting for its disks, which still count toward `min_live`, so its PGs accept writes on fewer copies instead of stopping or copying data away ([Writes and `min_live`](design/pools.md#pools-and-redundancy), [Actions](design/operator-tools.md#actions)).
 
 **Cut off.** A mount whose session the control plane fenced: its writes are refused everywhere, and every call on a file opened before the fence fails with `EIO` for good, so the application must reopen its files once the daemon has a new session ([Sessions and fencing](design/sessions.md#sessions-and-fencing)).
 
