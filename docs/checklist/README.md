@@ -33,6 +33,8 @@ One file per phase, or per part of a long one, in build order:
   - Restarts, Kubernetes and SMB
 - [Phase 6: deleting volumes](phase-6-volumes.md)
   - Volume deletion
+- [Phase 6: locks](phase-6-locks.md)
+  - Locks
 - [Phase 6: operating the cluster](phase-6-operating.md)
   - Operating the cluster · Metadata repair
 - [Phase 6: file system test runs](phase-6-testing.md)
