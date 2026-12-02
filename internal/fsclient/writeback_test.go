@@ -232,11 +232,12 @@ func (r *fsRun) lossReported(pr *runProc) {
 const refuseOdds = 20
 
 // refuse answers ev, if a flush from a daemon whose node injects faults, with no space one time in
-// refuseOdds, as a replica past its write_limit would, and every resend of that flush the same: the
-// flush's acknowledged bytes are lost. A refusal whose answer the network drops while a resend
-// lands would lose nothing.
+// refuseOdds, as a replica past its write_limit would, and every resend of that flush the same,
+// even once the node no longer injects: the flush's acknowledged bytes are lost. A refusal whose
+// answer the network drops while a resend lands would lose nothing.
 func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
-	if !r.writeBack || ev.Kind != core.EvNetRecv || !r.injects(ev.Peer.Node) {
+	k := daemonOf(ev.Peer.Node)
+	if !r.writeBack || ev.Kind != core.EvNetRecv || k < 0 {
 		return core.Action{}, false
 	}
 	frame, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
@@ -244,14 +245,15 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 	if kind, err := chunkstore.Peek(frame); err != nil || kind != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &u) != nil || !u.Granted {
 		return core.Action{}, false
 	}
-	k := daemonOf(ev.Peer.Node)
 	if r.refusing[k] == nil {
 		r.refusing[k] = map[core.RequestID]bool{}
 	}
 	refused, seen := r.refusing[k][u.ID]
-	if chance := r.rng.Chance(1, refuseOdds); !seen {
-		refused = chance
-		r.refusing[k][u.ID] = refused
+	if r.injects(ev.Peer.Node) {
+		if chance := r.rng.Chance(1, refuseOdds); !seen {
+			refused = chance
+			r.refusing[k][u.ID] = refused
+		}
 	}
 	if !refused {
 		return core.Action{}, false

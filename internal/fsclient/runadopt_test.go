@@ -286,6 +286,17 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack(t *testing.T) {
 	})
 }
 
+// The write-back adoption run's found seeds, kept as regression runs.
+func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *testing.T) {
+	for _, seed := range []uint64{40} {
+		r := newFSRun(t, seed, plants{})
+		r.adopting, r.writeBack = true, true
+		if err := r.run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
+
 // The mount's run with every daemon crash whose mount was held adopted by its successor, half of
 // them cutting a flush that writes the state: every invariant holds; the state lists every handle
 // the kernel holds, and each one that lost acknowledged writes fails its next fsync or close
