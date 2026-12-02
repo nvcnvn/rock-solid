@@ -732,6 +732,22 @@ func TestTheCloseToOpenCheck(t *testing.T) {
 	if _, broken := sim.CloseToOpen(ops); broken {
 		t.Error("a close that failed was held to its data")
 	}
+	synced := append([]sim.Op{}, writer[:2]...)
+	synced = append(synced, op(0, 3, 4, [4]uint64{sim.FileFsync | file}, [4]uint64{5}), writer[2],
+		op(1, 6, 7, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
+		op(1, 7, 8, [4]uint64{sim.FileRead | file, 0, 24}, [4]uint64{0, 8, 6, 8}))
+	if _, broken := sim.CloseToOpen(synced); broken {
+		t.Error("a close after an fsync that failed was held to its data")
+	}
+	rewrote := append([]sim.Op{}, writer[:2]...)
+	rewrote = append(rewrote, op(0, 3, 4, [4]uint64{sim.FileFsync | file}, [4]uint64{5}),
+		op(0, 4, 5, [4]uint64{sim.FileWrite | file, 0, 16, 7 << 32}, [4]uint64{0, 16}),
+		op(0, 5, 6, [4]uint64{sim.FileClose | file}, [4]uint64{}),
+		op(1, 7, 8, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
+		op(1, 8, 9, [4]uint64{sim.FileRead | file, 0, 24}, [4]uint64{0, 16, 6, 16}))
+	if _, broken := sim.CloseToOpen(rewrote); !broken {
+		t.Error("a write after a failed fsync, closed clean, was not held to its data")
+	}
 }
 
 const invCloseToOpen = "every open after a close sees that close's data"

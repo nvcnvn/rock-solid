@@ -4,7 +4,10 @@ import "github.com/nvcnvn/rock-solid/internal/core"
 
 // CloseToOpen checks file operations recorded as a Mount's processes record them for close-to-open
 // consistency: a read in a handle opened after a close of a handle that wrote the file returns
-// the bytes that close covers, none older. A close that failed promises nothing. It returns the index of the first read that breaks the
+// the bytes that close covers, none older. A close that failed promises nothing, and an fsync of
+// its handle that failed excuses the writes before it: a write lost after it was acknowledged is
+// reported once to each handle, at whichever comes first, so a clean close after that covers only
+// the writes since, and only reads from at or past the first of them are checked. It returns the index of the first read that breaks the
 // rule, and false if none does. The histories it checks are written so that a read's words name
 // what it saw: every 8-byte word a handle writes holds that handle's ID, which rises from one
 // writing handle of a file to the next, above its offset/8 (id<<32 | offset/8); one handle writes
@@ -13,13 +16,14 @@ import "github.com/nvcnvn/rock-solid/internal/core"
 // its own offset, and a word past that end is a later writer's or still zero.
 func CloseToOpen(ops []Op) (int, bool) {
 	type closed struct {
-		at      core.Tick
-		id, end uint64
+		at            core.Tick
+		id, end, from uint64
 	}
 	type session struct {
-		ino     uint64
-		open    core.Tick
-		id, end uint64
+		ino           uint64
+		open          core.Tick
+		id, end, from uint64
+		cut           bool
 	}
 	var sessions []session
 	held := map[uint32]int{}
@@ -36,11 +40,18 @@ func CloseToOpen(ops []Op) (int, bool) {
 		case FileWrite:
 			if ok && op.Done && op.Output[0] == 0 {
 				sessions[s].id = op.Input[3] >> 32
+				if sessions[s].cut {
+					sessions[s].from = min(sessions[s].from, op.Input[1])
+				}
 				sessions[s].end = max(sessions[s].end, op.Input[1]+op.Output[1])
+			}
+		case FileFsync:
+			if ok && op.Done && op.Output[0] != 0 {
+				sessions[s].id, sessions[s].end, sessions[s].from, sessions[s].cut = 0, 0, ^uint64(0), true
 			}
 		case FileClose:
 			if ok && op.Done && op.Output[0] == 0 && sessions[s].id != 0 {
-				closes[sessions[s].ino] = append(closes[sessions[s].ino], closed{op.Complete, sessions[s].id, sessions[s].end})
+				closes[sessions[s].ino] = append(closes[sessions[s].ino], closed{op.Complete, sessions[s].id, sessions[s].end, sessions[s].from})
 			}
 			delete(held, op.Client)
 		case FileRead, FileMapRead:
@@ -54,14 +65,17 @@ func CloseToOpen(ops []Op) (int, bool) {
 		if !ok || !op.Done || op.Output[0] != 0 {
 			continue
 		}
-		var id, end uint64
+		var id, end, from uint64
 		for _, c := range closes[sessions[s].ino] {
 			if c.at < sessions[s].open {
-				id, end = max(id, c.id), max(end, c.end)
+				if c.id > id {
+					id, from = c.id, c.from
+				}
+				end = max(end, c.end)
 			}
 		}
 		off, n, got, least, zero := op.Input[1], op.Input[2], op.Output[1], op.Output[2], op.Output[3]
-		if end > off && got < min(n, end-off) || got > 0 && (least < max(id, 1) || zero < min(off+got, end)) {
+		if end > off && got < min(n, end-off) || off >= from && got > 0 && (least < max(id, 1) || zero < min(off+got, end)) {
 			return i, true
 		}
 	}
