@@ -360,24 +360,24 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 	gs := []PoolGrant{{Pool: 0, Grant: 5}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100, Available: 1 << 60}}
 	plans := []Group{{ID: 1, LastID: 3, Boot: 3, Voters: []Replica{{ID: 1, Node: 1}, {ID: 2, Node: 2}, {ID: 3, Node: 3}}},
 		{ID: 9, Start: []byte("k"), LastID: 5, Boot: 1, Voters: []Replica{{ID: 4, Node: 7, Disk: 1 << 31}, {ID: 5, Node: 8, Disk: 2}}}}
-	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans}} {
+	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans, Acked: 1 << 45}} {
 		if err := EncodeDisks(pool, 1, &sent, &m); err != nil {
 			t.Fatal(err)
 		}
 		got := Membership{Disks: []DiskAddr{{Disk: 9}}, Grants: []PoolGrant{{Pool: 9}}, Plans: []Group{{ID: 9}}}
 		err := DecodeDisks(pool, &m, &got)
-		if err != nil || !slices.Equal(got.Disks, sent.Disks) || !slices.Equal(got.Grants, sent.Grants) || got.MapV != sent.MapV ||
+		if err != nil || !slices.Equal(got.Disks, sent.Disks) || !slices.Equal(got.Grants, sent.Grants) || got.MapV != sent.MapV || got.Acked != sent.Acked ||
 			!slices.EqualFunc(got.Plans, sent.Plans, func(a, b Group) bool { return bytes.Equal(appendGroup(nil, &a), appendGroup(nil, &b)) && a.ID == b.ID }) {
 			t.Fatalf("decoded %v: %d disks, %d pools and %d plans, sent %d, %d and %d", err, len(got.Disks), len(got.Grants), len(got.Plans), len(sent.Disks), len(sent.Grants), len(sent.Plans))
 		}
 		free(&core.Context{Pool: pool}, &m)
 	}
 	golden := Membership{Disks: []DiskAddr{{Disk: 1, Log: 2, At: core.NodeID{Node: 3, Loop: 4}, Blocks: 300, Reserve: 6, Live: 7, Filled: true}, {Disk: 2, Log: 8}},
-		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}}
+		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}, Acked: 3}
 	if err := EncodeDisks(pool, 1, &golden, &m); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b0000" {
+	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b000003" {
 		t.Errorf("membership body %x", b)
 	}
 	free(&core.Context{Pool: pool}, &m)

@@ -61,6 +61,8 @@ type Membership struct {
 	Grants []PoolGrant
 	MapV   uint64
 	Plans  []Group
+	// Acked is the session table's acknowledged version, which a node holding an older one fetches.
+	Acked uint64
 }
 
 // DiskAddr is a disk of the committed membership record: its ID, its log, the loop that owns it,
@@ -448,6 +450,7 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 	for i := range m.Plans {
 		body = appendBytes(binary.AppendUvarint(body, m.Plans[i].ID), appendGroup(nil, &m.Plans[i]))
 	}
+	body = binary.AppendUvarint(body, m.Acked)
 	return encodeBody(pool, group, KindDisks, 0, body, msg)
 }
 
@@ -491,6 +494,7 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 		}
 		m.Plans = append(m.Plans, g)
 	}
+	m.Acked = d.uvarint()
 	if d.bad || len(d.b) != 0 {
 		m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
 		return ErrMalformed

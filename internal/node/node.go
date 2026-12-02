@@ -619,7 +619,8 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 	}
 }
 
-// heartbeat sends the control plane the node's report and arms the next.
+// heartbeat sends the control plane the node's report, and a fetch of the session table while the
+// leader's last answer named a newer acknowledged version than the node holds, and arms the next.
 func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 	nr := &n.report
 	// With no replica running this reports the version only received, safe while a store's fence
@@ -645,6 +646,14 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
 	if meta.EncodeNodeReport(ctx.Pool, n.cfg.Group, nr, &a.Msg) == nil {
 		out.Actions = append(out.Actions, a)
+	}
+	// The push that acknowledges a version's fences goes once, and the report names the version
+	// only, so a lost one would hold a lock waiting on a fenced holder's key until the next version.
+	// The push goes before the answer, so a node fetches only once one is lost. Token 0 answers no
+	// replica's fetch.
+	f := core.Action{Kind: core.ActNetSend, Peer: n.Ctl()}
+	if n.table.Acked < n.disks.Acked && meta.EncodeSessionFetch(ctx.Pool, n.cfg.Group, 0, &f.Msg) == nil {
+		out.Actions = append(out.Actions, f)
 	}
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: HeartbeatTimer, At: ctx.Now + Interval})
 }

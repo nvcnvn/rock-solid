@@ -518,7 +518,7 @@ func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) 
 	// ponytail: every entry in every answer, as a restarted node needs the settings of each group
 	// its disks may hold before they recover; an answer past core.MaxMsgData is not sent, so send
 	// a node only its own groups past a start once maps grow to thousands of groups.
-	m.MapV, m.Plans = c.smapV, c.smap.Groups
+	m.MapV, m.Plans, m.Acked = c.smapV, c.smap.Groups, c.sess.Acked
 }
 
 func (c *Control) diskOfLog(log uint64) uint32 {
