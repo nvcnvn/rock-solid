@@ -282,6 +282,10 @@
     "mounts": {
       "items": {
         "properties": {
+          "locks": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "name": {
             "type": "string",
             "x-rock-solid-name": true
@@ -309,6 +313,10 @@
           "volume": {
             "minimum": 0,
             "type": "integer"
+          },
+          "why": {
+            "type": "string",
+            "x-rock-solid-name": false
           }
         },
         "type": "object"

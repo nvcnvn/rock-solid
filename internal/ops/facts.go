@@ -462,12 +462,14 @@ type Session struct {
 }
 
 // Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
-// record, mounted and attach failed, and Error why it waits or failed.
+// record, mounted and attach failed; Error why it waits or failed; and Locks "node-local until
+// remount" for a mount whose INIT left locks to its node's kernel.
 type Mount struct {
 	Volume uint32 `json:"volume"`
 	Path   string `json:"path" name:"yes"`
 	State  string `json:"state,omitempty" name:"no"`
 	Error  string `json:"error,omitempty" name:"no"`
+	Locks  string `json:"locks,omitempty" name:"no"`
 }
 
 // PGFacts is the node's answer on /facts/pg/<pool>.<pg>: its members of the PG and, as primary, up to chunkstore.MaxReportUnfound unfound chunks.

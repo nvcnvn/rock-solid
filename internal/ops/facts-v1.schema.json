@@ -774,6 +774,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "locks": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "path": {
             "type": "string",
             "x-rock-solid-name": true

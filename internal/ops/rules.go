@@ -48,6 +48,8 @@ var Rules = []Rule{
 	{"pool_not_ready", Degraded, "whether the leader has a fill of every disk of the pool", "#volume-size-and-capacity", "reach the disks' nodes"},
 	{"disk_unsized", Degraded, "the disks the pool's figures leave out", "#volume-size-and-capacity", "reach the disk's node"},
 	{"mount_cut_off", Degraded, "each mount's session in the session table", "#sessions-and-fencing", "restart the pod, so its application reopens its files"},
+	{"mount_waiting", Degraded, "each mount's state in its node's facts", "#file-frontend-rwx-filesystem", "the volume was deleted or never made: stop what mounts it, or create the volume"},
+	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: restart the pod, or run rock-solid mount again"},
 	{"mixed_releases", Healthy, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},

@@ -37,6 +37,9 @@ func (m *mount) adopt(ctx *core.Context, cfg *node.Config) {
 		return
 	}
 	log.Printf("volume %d adopted at %s, session %d incarnation %d", m.d.Volume(), m.path, cfg.Resume, cfg.Incarnation)
+	if m.d.NodeLocalLocks() {
+		log.Printf("mount %s: negotiated without cluster locks, so its locks exclude nothing beyond this node until it is mounted again", m.path)
+	}
 }
 
 func (m *mount) adoptFds(ctx *core.Context, cfg *node.Config, fds []int) error {

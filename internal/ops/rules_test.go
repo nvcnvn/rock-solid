@@ -55,8 +55,13 @@ var scenarios = map[string]func(c *cluster){
 		p := &c.node(10).Leader.Pools[0]
 		p.Ready, p.NotReadyUs = false, notReadyGrace
 	},
-	"disk_unsized":          func(c *cluster) { c.node(10).Leader.Pools[0].Unsized = []uint32{1} },
-	"mount_cut_off":         func(c *cluster) { c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4 },
+	"disk_unsized":  func(c *cluster) { c.node(10).Leader.Pools[0].Unsized = []uint32{1} },
+	"mount_cut_off": func(c *cluster) { c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4 },
+	"mount_waiting": func(c *cluster) {
+		m := &c.node(1).Mounts[0]
+		m.State, m.Error = "waiting for volume record", "the volume is deleting"
+	},
+	"mount_locks_local":     func(c *cluster) { c.node(1).Mounts[0].Locks = "node-local until remount" },
 	"mixed_releases":        func(c *cluster) { c.node(1).Node.Release = 8 },
 	"lossy_link":            func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
 	"no_control_plane_read": func(c *cluster) { c.unread = append(c.unread, 10) },
@@ -455,5 +460,23 @@ func TestAnUnreadStorageNodeWithNoMapReadIsNotCalledDiskless(t *testing.T) {
 	text := c.status().Text()
 	if strings.Contains(text, "node-3, which holds no disk in the cluster map") {
 		t.Fatalf("status calls storage node-3 diskless though it read no cluster map:\n%s", text)
+	}
+}
+
+// A mount waiting for its volume record is not working, and says why; one whose locks are
+// node-local says so beside its state.
+func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T) {
+	c := newCluster(1)
+	scenarios["mount_waiting"](c)
+	scenarios["mount_locks_local"](c)
+	st := c.status()
+	if m := st.Mounts[0]; m.State != "waiting for volume record" || m.Why != "the volume is deleting" || m.Locks != "node-local until remount" {
+		t.Fatalf("mount status %+v", m)
+	}
+	text := st.Text() + st.MountsText()
+	for _, want := range []string{"waits for its volume record: the volume is deleting · mount_waiting", "takes locks on its node only, until it is mounted again · mount_locks_local", "0 working", "waiting for volume record node-1     the mount of volume 3: the volume is deleting; locks node-local until remount"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("status lacks %q:\n%s", want, text)
+		}
 	}
 }

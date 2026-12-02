@@ -177,18 +177,20 @@ func (st *Status) Text() string {
 		}
 	}
 	b.WriteString(fmt.Sprintf("groups    %d: %d healthy, %d short or without a majority, %d halted; control plane: %s\n", len(st.Groups)-1, healthy, other, halted, ctl))
-	var working, cut, unreached int
+	var working, cut, unreached, stopped int
 	for _, m := range st.Mounts {
 		switch m.State {
 		case "working":
 			working++
 		case "cut off":
 			cut++
-		default:
+		case "can't reach":
 			unreached++
+		default:
+			stopped++
 		}
 	}
-	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d on nodes this collector can't reach\n", len(st.Mounts), working, cut, unreached))
+	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d waiting or failed, %d on nodes this collector can't reach\n", len(st.Mounts), working, cut, stopped, unreached))
 	b.WriteString(fmt.Sprintf("map       %s\n", st.Map.text()))
 	return b.String()
 }
@@ -232,7 +234,14 @@ func (st *Status) MountsText() string {
 		b.WriteString("no mounts\n")
 	}
 	for _, m := range st.Mounts {
-		b.WriteString(fmt.Sprintf("%-12s %-10s %s\n", m.State, NodeName(m.Node), mountName(m)))
+		b.WriteString(fmt.Sprintf("%-12s %-10s %s", m.State, NodeName(m.Node), mountName(m)))
+		if m.Why != "" {
+			b.WriteString(": " + m.Why)
+		}
+		if m.Locks != "" {
+			b.WriteString("; locks " + m.Locks)
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }

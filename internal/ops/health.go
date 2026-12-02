@@ -197,7 +197,9 @@ type GroupStatus struct {
 }
 
 // MountStatus is a mount: its node, volume and the pod from its publish path, its session, and
-// whether it works, is cut off (its session fenced) or is on a node this collector cannot reach.
+// whether it works, is cut off (its session fenced), waits for its volume record or failed to
+// attach, with Why from its node, or is on a node this collector cannot reach; Locks is its
+// node's "node-local until remount" for a mount whose locks exclude nothing beyond its node.
 type MountStatus struct {
 	Node    uint32 `json:"node"`
 	Volume  uint32 `json:"volume"`
@@ -206,6 +208,8 @@ type MountStatus struct {
 	Path    string `json:"path" name:"yes"`
 	Session uint64 `json:"session"`
 	State   string `json:"state" name:"no"`
+	Why     string `json:"why,omitempty" name:"no"`
+	Locks   string `json:"locks,omitempty" name:"no"`
 }
 
 // view is the cluster map a status is computed from, beside the reads.
@@ -594,9 +598,12 @@ func (v *view) mounts() []MountStatus {
 	var out []MountStatus
 	for _, f := range v.read {
 		for _, m := range f.Mounts {
-			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Path: m.Path, Session: f.Session.ID, State: "working"}
-			if v.fenced(f.Session.ID) {
+			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Path: m.Path, Session: f.Session.ID, State: "working", Locks: m.Locks}
+			switch {
+			case v.fenced(f.Session.ID):
 				s.State = "cut off"
+			case m.State == "waiting for volume record" || m.State == "attach failed":
+				s.State, s.Why = m.State, m.Error
 			}
 			if k := v.in.Kube; k != nil {
 				for _, p := range k.Pods {
@@ -756,8 +763,14 @@ func (v *view) items(st *Status) {
 		}
 	}
 	for _, m := range st.Mounts {
-		if m.State == "cut off" {
+		switch m.State {
+		case "cut off":
 			st.Now = append(st.Now, item("mount_cut_off", fmt.Sprintf("%s on %s is cut off", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
+		case "waiting for volume record":
+			st.Now = append(st.Now, item("mount_waiting", fmt.Sprintf("%s on %s waits for its volume record: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
+		}
+		if m.Locks != "" {
+			st.Now = append(st.Now, item("mount_locks_local", fmt.Sprintf("%s on %s takes locks on its node only, until it is mounted again", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
 		}
 	}
 	v.ruleItems(st)

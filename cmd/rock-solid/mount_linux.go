@@ -214,6 +214,9 @@ func (m *mount) fact() ops.Mount {
 		f.State, f.Error = "attach failed", m.err.Error()
 	case m.mounted:
 		f.State = "mounted"
+		if m.d.NodeLocalLocks() {
+			f.Locks = "node-local until remount"
+		}
 	case m.missing != "":
 		f.State, f.Error = "waiting for volume record", m.missing
 	}

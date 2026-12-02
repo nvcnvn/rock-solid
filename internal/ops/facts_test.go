@@ -178,7 +178,7 @@ func sample() Facts {
 		Members:    []Member{{Disk: 4, Pool: 1, PG: 2, Interval: 3, Role: "primary", Active: true}},
 		Replicas:   []Replica{{Group: 2, ID: 9, Loop: 1, Term: 3, Leader: 9, Commit: 10, Applied: 10, Lease: true, Followers: []Follower{{ID: 8, Match: 10, Live: true}}}},
 		Session:    Session{ID: 5, Incarnation: 1, LeaseLeftUs: 3_000_000},
-		Mounts:     []Mount{{1, "/mnt/v", "waiting for volume record", "no record"}},
+		Mounts:     []Mount{{Volume: 1, Path: "/mnt/v", State: "waiting for volume record", Error: "no record"}},
 		Unanswered: []uint32{3},
 		Table:      Table{Epoch: 3, Pools: []PoolTable{{Pool: 1, Replicas: 2, MinLive: 1, PGs: []PG{{Interval: 3, Activated: 3, Recovered: true, Members: []TableMember{{4, "up", false}, {5, "down", true}}}}}}},
 		Ctl: &Ctl{Format: 1, Pools: []Pool{{1, 2, 1, 0, 0, "disk", "ssd", 4}}, Table: Table{Epoch: 3, Pools: []PoolTable{{Pool: 1, Replicas: 2, MinLive: 1, PGs: []PG{{Interval: 3, Activated: 3, Recovered: true, Members: []TableMember{{4, "up", false}, {5, "down", true}}}}}}},

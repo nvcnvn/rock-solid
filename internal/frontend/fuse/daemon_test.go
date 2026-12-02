@@ -536,6 +536,36 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 	}
 }
 
+// A mount an older daemon negotiated without the lock flags is adopted as it was, and reports its
+// locks node-local; one with them does not.
+func TestAMountAdoptedWithoutLockFlagsIsReported(t *testing.T) {
+	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops | fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks}
+	o, _ := fsclient.Negotiate(&in)
+	older := o
+	older.Flags &^= fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
+	for _, c := range []struct {
+		daemon fuseproto.InitOut
+		local  bool
+	}{{o, false}, {older, true}} {
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Close(fds[0]); _ = unix.Close(fds[1]) })
+		ctx := core.Context{Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
+		d := New(Config{Volume: 1, Pool: 1, Inc: 1})
+		if d.NodeLocalLocks() {
+			t.Fatal("a daemon before INIT reports node-local locks")
+		}
+		if err := d.Adopt(&ctx, Device{Fd: fds[1]}, &State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: c.daemon}}, -1, 9); err != nil {
+			t.Fatal(err)
+		}
+		if d.NodeLocalLocks() != c.local {
+			t.Fatalf("adopted with flags %#x, NodeLocalLocks %v", c.daemon.Flags, !c.local)
+		}
+	}
+}
+
 // A daemon whose mount is not attached yet takes a meta answer, the answer to its read of the
 // volume's record, and a Resumed with no device to read dry.
 func TestADaemonWithNoDeviceTakesAMetaAnswerAndAResume(t *testing.T) {

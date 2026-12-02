@@ -134,6 +134,14 @@ func (d *Daemon) Refused() error {
 // Params are the INIT parameters the mount negotiated, false before the kernel's INIT.
 func (d *Daemon) Params() (fuseproto.Params, bool) { return d.g.Params() }
 
+// NodeLocalLocks reports a mount whose INIT left locks to the node's kernel, as an older daemon
+// negotiated it: they exclude nothing across nodes until the volume is mounted again.
+func (d *Daemon) NodeLocalLocks() bool {
+	const both = fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
+	p, ok := d.g.Params()
+	return ok && p.Daemon.Flags&both != both
+}
+
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }
 
