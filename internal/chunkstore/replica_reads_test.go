@@ -287,11 +287,13 @@ func (r *readRun) fenceNode(n int) {
 	})
 }
 
-// fenced reports whether every node with a disk the detector marks up holds the newest session table.
-func (r *readRun) fenced() bool {
+// fenced reports whether every node with a disk the detector marks up holds the newest session
+// table, and with listed acknowledges its listing of volume 1.
+func (r *readRun) fenced(listed bool) bool {
 	c := r.d.rcluster
 	for _, x := range r.d.a.rec.Disks() {
-		if m, _ := r.d.mark(x.ID); m == MarkUp && c.reps[x.Node].Store().Sessions().Version < c.sessions.Version {
+		st := c.reps[x.Node].Store()
+		if m, _ := r.d.mark(x.ID); m == MarkUp && (st.Sessions().Version < c.sessions.Version || listed && !st.Acknowledges(testPool, 1)) {
 			return false
 		}
 	}
@@ -433,7 +435,7 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 			r.fenceNode(n)
 		}
 	}
-	if *second == math.MaxInt64 && r.fenced() {
+	if *second == math.MaxInt64 && r.fenced(false) {
 		*second = now
 	}
 }
@@ -665,7 +667,8 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	if clients {
 		cn = newClientNode(r, first, second)
 		if r.sweep != nil {
-			r.sweep.stop = max(cn.ws[0].stop, cn.ws[1].stop)
+			r.sweep.stop = cn.ws[1].stop - core.Tick(r.rng.Below(8_000_000))
+			cn.ws[1].stop = math.MaxInt64
 			c.inv.Register(invVolumeSwept, func() error {
 				if !r.ended {
 					return nil

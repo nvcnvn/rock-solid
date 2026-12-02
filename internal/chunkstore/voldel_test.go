@@ -1,0 +1,120 @@
+package chunkstore
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// deletingVolume1 is a session table at version v listing testPool's volume 1 as being deleted,
+// its round starting at round.
+func deletingVolume1(v, round uint64) SessionTable {
+	return SessionTable{Version: v, Next: 10, Deleting: []DeletingVolume{{Pool: testPool, Volume: 1, Since: 1, Round: round, Next: 10}}}
+}
+
+// A store holding a table that lists volume 1 refuses its writes when it orders them, before any
+// base read of its own, one queued behind a base read before the listing came and a member's
+// replicated one included, and still orders its punches; another volume's writes go on.
+func TestAListedVolumesWriteIsRefusedAndItsPunchOrdered(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		plant                  plants
+		primary, member, punch bool
+	}{
+		{name: "fixed", primary: true, member: true, punch: true},
+		{name: "neg-write-after-deleting", plant: plants{writeAfterDeleting: true}, punch: true},
+		{name: "neg-stray-landed", plant: plants{strayLanded: true}, primary: true, punch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, testConfig())
+			h.s.plant = tc.plant
+			other := core.ChunkID{Volume: 2, Inode: 7, Index: 3}
+			h.sync(h.write(chunkC, 0, []byte{1}, 0))
+			first := h.write(chunkC, core.BlockSize, make([]byte, core.BlockSize), 0)
+			queued := h.write(chunkC, 6, []byte{3}, 0)
+			h.s.SetSessions(deletingVolume1(1, 1))
+			h.settle()
+			h.ok(first)
+			mark := len(h.acts)
+			later := h.write(chunkC, 0, []byte{5}, 0)
+			h.settle()
+			if n := h.actions(mark, core.ActDiskRead); (n == 0) != tc.primary {
+				t.Errorf("a write of volume 1 after the listing read %d blocks", n)
+			}
+			member := h.memberWrite(core.ChunkID{Volume: 1, Inode: 8}, 0, 1, MakeVersion(5, 1), 4)
+			punch := h.punch(chunkC, 0, core.ChunkSize, 0)
+			others := h.write(other, 0, []byte{6}, 0)
+			h.settle()
+			h.ok(others)
+			for _, w := range []struct {
+				what    string
+				id      uint64
+				refused bool
+			}{
+				{"a write queued before the listing", queued, tc.primary},
+				{"a write after it", later, tc.primary},
+				{"a member's replicated write", member, tc.member},
+			} {
+				if err := h.reply(w.id).Err; errors.Is(err, ErrDeleted) != w.refused {
+					t.Errorf("%s of volume 1 answered %v", w.what, err)
+				}
+			}
+			if err := h.reply(punch).Err; err != nil {
+				t.Errorf("a punch of volume 1 answered %v", err)
+			}
+		})
+	}
+}
+
+// A store acknowledges a table's round of volume 1 only once a write of it ordered before is
+// answered, and a new round only once a recovery copy taken before is durable; a table that starts
+// no new round it acknowledges at once, and volume 3, listed beside volume 1 with nothing in flight,
+// is not held back by volume 1's write.
+func TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		plant        plants
+		write, copy_ bool
+	}{
+		{name: "fixed", write: true, copy_: true},
+		{name: "neg-ack-before-answered", plant: plants{ackBeforeAnswered: true}},
+		{name: "neg-copy-landed", plant: plants{copyLanded: true}, write: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, testConfig())
+			h.s.plant = tc.plant
+			h.s.SetSessions(SessionTable{Version: 1, Next: 10})
+			if h.s.Acknowledges(testPool, 1) {
+				t.Fatal("a store acknowledges a volume its table does not list")
+			}
+			w := h.write(chunkC, 0, []byte{1}, 0)
+			both := deletingVolume1(2, 2)
+			both.Deleting = append(both.Deleting, DeletingVolume{Pool: testPool, Volume: 3, Since: 2, Round: 2, Next: 10})
+			h.s.SetSessions(both)
+			if h.s.Acknowledges(testPool, 1) == tc.write {
+				t.Error("with a write of volume 1 in flight the store acknowledges its listing")
+			}
+			if !h.s.Acknowledges(testPool, 3) {
+				t.Error("a write of volume 1 in flight holds back volume 3's listing")
+			}
+			h.sync(w)
+			if !h.s.Acknowledges(testPool, 1) {
+				t.Fatal("with the write answered the store does not acknowledge the listing")
+			}
+			h.s.SetSessions(SessionTable{Version: 3, Next: 10, Deleting: deletingVolume1(2, 2).Deleting})
+			if !h.s.Acknowledges(testPool, 1) {
+				t.Fatal("a table that starts no new round is not acknowledged")
+			}
+			c := h.recoverWrite(Request{Pool: testPool, Chunk: core.ChunkID{Volume: 1, Inode: 9}, HasVer: true, Ver: MakeVersion(4, 1), Interval: 5, Buf: recoveryBuf(h, map[uint16]byte{0: 1})})
+			h.s.SetSessions(deletingVolume1(4, 4))
+			if h.s.Acknowledges(testPool, 1) == tc.copy_ {
+				t.Error("with a recovery copy of volume 1 in flight the store acknowledges a new round")
+			}
+			h.sync(c)
+			if !h.s.Acknowledges(testPool, 1) {
+				t.Fatal("with the copy durable the store does not acknowledge the new round")
+			}
+		})
+	}
+}

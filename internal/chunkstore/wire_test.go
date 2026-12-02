@@ -429,7 +429,7 @@ func TestWireRejectsBadFields(t *testing.T) {
 	for _, c := range []struct {
 		k  Kind
 		st Status
-	}{{KindAck, StatusMismatch}, {KindAck, StatusMissing}, {KindReply, StatusMissing}, {KindReadReply, StatusNoSpace}, {KindReadReply, StatusMismatch}, {KindAck, StatusStale}, {KindReadReply, StatusStale}, {KindReply, 7}, {KindAck, 255}} {
+	}{{KindAck, StatusMismatch}, {KindAck, StatusMissing}, {KindReply, StatusMissing}, {KindReadReply, StatusNoSpace}, {KindReadReply, StatusMismatch}, {KindAck, StatusStale}, {KindReadReply, StatusStale}, {KindAck, StatusDeleted}, {KindReply, 8}, {KindAck, 255}} {
 		mustMalformed(t, "a status its reply kind does not take", AppendResponse(nil, &Response{Kind: c.k, Status: c.st, Interval: 1}), 0)
 	}
 	mustMalformed(t, "an expected version on a recovery write", AppendUpdate(nil, &Update{Kind: KindRecover, PG: wirePG, Len: core.ChunkSize, Version: MakeVersion(1, 1), HasExpect: true, Expect: MakeVersion(1, 1)}), 0)

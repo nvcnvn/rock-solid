@@ -1,16 +1,62 @@
 package chunkstore
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 // SessionTable is the control plane's session table as a storage node checks writes against it:
 // its version, the version every storage node acknowledged, the next session ID it hands out, its
 // live sessions in order, each one's node, which inode owners ask to re-register, and its newest
-// incarnation, 0 or absent for one whose older incarnations the table does not fence.
+// incarnation, 0 or absent for one whose older incarnations the table does not fence; and the
+// volumes being deleted, in pool and volume order.
 type SessionTable struct {
 	Version, Acked, Next uint64
 	Live                 []uint64
 	Nodes                []uint32
 	Incs                 []uint64
+	Deleting             []DeletingVolume
+}
+
+// DeletingVolume is a volume the session table lists as being deleted: its pool and ID, the
+// version first listing it, the version its current round of sweeps started at, the session ID the
+// table would hand out next when it was listed, whether every store not marked down acknowledged
+// its round, and whether every disk of the pool swept it.
+type DeletingVolume struct {
+	Pool         core.PoolID
+	Volume       core.VolumeID
+	Since, Round uint64
+	Next         uint64
+	Acked, Swept bool
+}
+
+// Deletes reports whether the table lists volume v of pool as being deleted.
+func (t *SessionTable) Deletes(pool core.PoolID, v core.VolumeID) bool {
+	return t.deleting(pool, v) != nil
+}
+
+func (t *SessionTable) deleting(pool core.PoolID, v core.VolumeID) *DeletingVolume {
+	if i, ok := slices.BinarySearchFunc(t.Deleting, DeletingVolume{Pool: pool, Volume: v}, cmpDeleting); ok {
+		return &t.Deleting[i]
+	}
+	return nil
+}
+
+func cmpDeleting(a, b DeletingVolume) int {
+	if a.Pool != b.Pool {
+		return cmp.Compare(a.Pool, b.Pool)
+	}
+	return cmp.Compare(a.Volume, b.Volume)
+}
+
+// startsRound reports whether t lists a volume, or a round of one, that u does not.
+func (t *SessionTable) startsRound(u *SessionTable) bool {
+	return slices.ContainsFunc(t.Deleting, func(d DeletingVolume) bool {
+		o := u.deleting(d.Pool, d.Volume)
+		return o == nil || o.Round != d.Round
+	})
 }
 
 // Fenced reports whether session id was handed out and is no longer live.

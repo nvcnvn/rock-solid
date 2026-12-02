@@ -59,6 +59,8 @@ const (
 	StatusMissing
 	StatusUnfound
 	StatusStale
+	// StatusDeleted answers a write of a volume being deleted.
+	StatusDeleted
 )
 
 func replyTakes(k Kind, st Status) bool {
@@ -67,7 +69,7 @@ func replyTakes(k Kind, st Status) bool {
 	case KindAck:
 		set = 1<<StatusOK | 1<<StatusNoSpace | 1<<StatusRefused
 	case KindReply:
-		set = 1<<StatusOK | 1<<StatusNoSpace | 1<<StatusRefused | 1<<StatusMismatch | 1<<StatusUnfound | 1<<StatusStale
+		set = 1<<StatusOK | 1<<StatusNoSpace | 1<<StatusRefused | 1<<StatusMismatch | 1<<StatusUnfound | 1<<StatusStale | 1<<StatusDeleted
 	case KindReadReply:
 		set = 1<<StatusOK | 1<<StatusRefused | 1<<StatusMissing | 1<<StatusUnfound
 	}

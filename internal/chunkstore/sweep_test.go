@@ -15,10 +15,11 @@ import (
 // invVolumeSwept is the volume sweep run's check, property NoChunkOfDeletedVolume of the volume deletion model.
 const invVolumeSwept = "once every disk swept a deleted volume, none of its chunks holds data in its newest version"
 
-// volSweep deletes the client run's volume once its writers stopped: it fences the second session
-// at its stop, and once every disk marked up holds that fence starts a sweeper of the volume per
-// disk, each under a purger session of its own, and restarts one not yet swept a random time
-// later, its client and the punches it has not sent lost.
+// volSweep deletes the client run's volume while its second writer still writes: at stop the
+// session table lists the volume, and once every disk marked up acknowledges that table it starts a
+// sweeper of the volume per disk, each under a purger session of its own, which passes only while
+// its own store acknowledges the table, and restarts one not yet swept a random time later, its
+// client and the punches it has not sent lost.
 type volSweep struct {
 	plant   sweepPlants
 	stop    core.Tick
@@ -41,7 +42,7 @@ func (v *volSweep) punch(id core.RequestID) (core.ChunkID, bool) {
 // sweep hands the writer's Sweeper its next call; one that sent nothing tries again 50 ms later.
 func (w *clientWriter) sweep(ctx *core.Context, acts []core.Action) []core.Action {
 	c := w.n.r.d.rcluster
-	if !c.s.Node(uint32(w.disk)).Up() {
+	if !c.s.Node(uint32(w.disk)).Up() || !c.reps[w.disk].Store().Acknowledges(testPool, 1) {
 		w.idle = c.s.Time() + 50_000
 		return acts
 	}
@@ -91,8 +92,11 @@ func (v *volSweep) tend(r *readRun, n *clientNode) {
 	switch {
 	case now < v.stop || c.sessions.Version == 0:
 	case c.sessions.Version == 1:
-		c.sessions = SessionTable{Version: 2, Next: 3}
-	case !v.started && r.fenced():
+		c.sessions = SessionTable{Version: 2, Next: 3, Live: c.sessions.Live, Deleting: []DeletingVolume{{Pool: testPool, Volume: 1, Since: 2, Round: 2, Next: 3}}}
+		for n := range r.due {
+			r.due[n] = now + core.Tick(r.rng.Below(uint64(RetryAfter)))
+		}
+	case !v.started && r.fenced(true):
 		v.started, v.crashAt = true, now+core.Tick(r.rng.Below(3_000_000))
 		for k := range c.reps {
 			v.ws = append(v.ws, v.sweeper(n, k, 1))
@@ -123,7 +127,7 @@ func (v *volSweep) check(c *rcluster) error {
 	if !v.done() {
 		var st []string
 		for _, w := range v.ws {
-			st = append(st, fmt.Sprintf("node %d swept %v, %d punches unanswered, pass at PG %d found %v", w.disk, w.swept, w.sw.sent, w.sw.pg, w.sw.found))
+			st = append(st, fmt.Sprintf("node %d swept %v, %d punches unanswered, pass at PG %d found %v, acknowledges the listing %v", w.disk, w.swept, w.sw.sent, w.sw.pg, w.sw.found, c.reps[w.disk].Store().Acknowledges(testPool, 1)))
 		}
 		return fmt.Errorf("%s: the sweep did not end: %s", invVolumeSwept, strings.Join(st, "; "))
 	}
@@ -145,13 +149,21 @@ func (v *volSweep) check(c *rcluster) error {
 }
 
 func runSweepRun(t *testing.T, seed uint64, plant sweepPlants) error {
-	return runReadRun(t, seed, true, true, &readPlant{set: func(r *readRun) { r.sweep = &volSweep{plant: plant, punched: map[core.RequestID]core.ChunkID{}} }})
+	return runDeleteRun(t, seed, plant, plants{})
 }
 
-// Model voldel's NoChunkOfDeletedVolume on the client run: once its writers' sessions are fenced,
-// every disk sweeps the volume while primaries change, nodes are cut off, paused and rebooted, and
-// one sweeper restarts mid-sweep; once each disk reported, no chunk of the volume holds data in its
-// newest version on any disk.
+// runDeleteRun is the volume sweep run with plant in each sweeper and stores in each store.
+func runDeleteRun(t *testing.T, seed uint64, plant sweepPlants, stores plants) error {
+	return runReadRun(t, seed, true, true, &readPlant{set: func(r *readRun) {
+		r.sweep = &volSweep{plant: plant, punched: map[core.RequestID]core.ChunkID{}}
+		r.d.storePlants = stores
+	}})
+}
+
+// Model voldel's NoChunkOfDeletedVolume on the client run: once the session table lists the volume,
+// while writer 2 still writes, every disk sweeps it while primaries change, nodes are cut off,
+// paused and rebooted, and one sweeper restarts mid-sweep; once each disk reported, no chunk of
+// the volume holds data in its newest version on any disk.
 func TestNoChunkOfADeletedVolumeOutlivesItsSweep(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
@@ -168,6 +180,26 @@ func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	err := runSweepRun(t, 0, sweepPlants{sweptOnSend: true})
 	if err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
 		t.Fatalf("the planted sweep at seed 0: %v", err)
+	}
+}
+
+// Model voldel's neg-write-after-deleting and neg-ack-before-answered on the sweep run: a store that
+// orders the listed volume's writes lands writer 2's chunks after the sweep passed them (seed 0),
+// and one that acknowledges the listing at once lets a sweep start while a write ordered before the
+// listing is still unanswered, which lands behind it (seed 37).
+func TestPlantedListingBugsLeaveAChunk(t *testing.T) {
+	t.Parallel()
+	for _, p := range []struct {
+		name string
+		seed uint64
+		plants
+	}{
+		{"writes of a listed volume ordered", 0, plants{writeAfterDeleting: true}},
+		{"listing acknowledged at once", 37, plants{ackBeforeAnswered: true}},
+	} {
+		if err := runDeleteRun(t, p.seed, sweepPlants{}, p.plants); err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
+			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		}
 	}
 }
 

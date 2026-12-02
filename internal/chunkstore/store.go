@@ -30,6 +30,8 @@ var (
 	ErrCounter = errors.New("chunkstore: chunk's version counter spent in this interval")
 	// ErrFenced reports a write or punch of a session the session table fenced, or of a client incarnation older than the newest the store has seen of its session.
 	ErrFenced = errors.New("chunkstore: write from a fenced session or an older incarnation of its session")
+	// ErrDeleted reports a write of a volume the session table lists as being deleted.
+	ErrDeleted = errors.New("chunkstore: write of a volume being deleted")
 	// ErrDropped reports a gated write or punch that Settle dropped, or one Cancel dropped before it was ordered.
 	ErrDropped = errors.New("chunkstore: write dropped")
 	// ErrUnresolved reports a Settle of a chunk with a write or punch still waiting to be ordered or with records not yet durable or failed, or a PeerState of a PG with such a chunk or a missing list still being persisted.
@@ -281,6 +283,11 @@ type loadingRun struct {
 }
 
 type plants struct {
+	// writeAfterDeleting orders every write of a volume its table lists as being deleted,
+	// strayLanded a member's replicated one; ackBeforeAnswered acknowledges a listing at once, copyLanded without
+	// waiting for the recovery copies taken before it (models/voldel's neg-write-after-deleting,
+	// neg-stray-landed, neg-ack-before-answered and neg-copy-landed).
+	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded bool
 	// writerAtLog puts a gated version's writer into the resend table once logged rather than once
 	// mapped, and removes no entry where its version goes, so a version peering drops keeps its
 	// entry (the epoch change model's KeepDroppedIds).
@@ -439,6 +446,9 @@ type Store struct {
 	// sessions is the newest incarnation seen of each client session.
 	sessions map[uint64]uint64
 	fence    SessionTable
+	// acks is, for each volume fence lists as being deleted, the op sequence its round waits for,
+	// 0 once acknowledged: Acknowledges.
+	acks []uint64
 	// covers is, for each chunk a recovery write waits on at this primary, the blocks the writes of
 	// its interval ordered so far cover; rexts the extents a recovery read reads.
 	covers map[PoolChunk]cover
@@ -716,6 +726,9 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 		o := &s.ops[oi]
 		if o.reads > 0 {
 			return
+		}
+		if o.err == nil && o.kind == opWrite && !o.req.Recover && s.fence.Deletes(cs.pool, cs.id.Volume) && !s.plant.writeAfterDeleting && !(o.req.Version != 0 && s.plant.strayLanded) {
+			o.err = ErrDeleted
 		}
 		if o.err == nil && !o.based {
 			if s.startBases(ctx, oi) {
@@ -1715,14 +1728,56 @@ func (s *Store) SetSessions(t SessionTable) {
 		return
 	}
 	fences := t.Next-uint64(len(t.Live)) > s.fence.Next-uint64(len(s.fence.Live))
-	s.fence = t
+	if t.startsRound(&s.fence) && !s.plant.ackBeforeAnswered {
+		s.seq++
+	}
+	acks := make([]uint64, len(t.Deleting))
+	for i, d := range t.Deleting {
+		acks[i] = s.seq
+		if j, ok := slices.BinarySearchFunc(s.fence.Deleting, d, cmpDeleting); ok && s.fence.Deleting[j].Round == d.Round {
+			acks[i] = s.acks[j]
+		} else if s.plant.ackBeforeAnswered {
+			acks[i] = 0
+		}
+	}
+	s.fence, s.acks = t, acks
 	if fences && s.phase == serving {
 		s.ix.forgetSessions(&s.fence)
 	}
 }
 
-// Sessions is the session table the store holds, whose version its node's heartbeat reports.
+// Sessions is the session table the store holds.
 func (s *Store) Sessions() *SessionTable { return &s.fence }
+
+// Acknowledges reports whether the table the store holds lists volume v of pool and the store
+// acknowledges its round: every write and recovery copy of the volume it took before applying the
+// round is answered, so a sweep that starts once every store acknowledges it finds every copy the
+// store will ever map. A store that cannot answer one, its PG unable to activate, holds back that
+// volume alone.
+func (s *Store) Acknowledges(pool core.PoolID, v core.VolumeID) bool {
+	i, ok := slices.BinarySearchFunc(s.fence.Deleting, DeletingVolume{Pool: pool, Volume: v}, cmpDeleting)
+	if ok && s.acks[i] != 0 && !s.answering(pool, v, s.acks[i]) {
+		s.acks[i] = 0
+	}
+	return ok && s.acks[i] == 0
+}
+
+// answering reports whether an op the store took before seq, of a chunk of volume v of pool, is
+// not answered.
+func (s *Store) answering(pool core.PoolID, v core.VolumeID, seq uint64) bool {
+	for i := range s.chunks {
+		cs := &s.chunks[i]
+		if !cs.live || cs.pool != pool || cs.id.Volume != v {
+			continue
+		}
+		for _, q := range [2][]int32{cs.pending, cs.waiting} {
+			if slices.ContainsFunc(q, func(oi int32) bool { o := &s.ops[oi]; return o.seq < seq && !(o.req.Recover && s.plant.copyLanded) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // SeeIncarnation records incarnation inc of a client session; the store refuses the older incarnations' writes and punches with ErrFenced when it orders them.
 func (s *Store) SeeIncarnation(session, inc uint64) {

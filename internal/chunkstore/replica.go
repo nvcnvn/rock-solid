@@ -1737,6 +1737,8 @@ func statusOf(err error) Status {
 		return StatusNoSpace
 	case errors.Is(err, ErrVersion):
 		return StatusMismatch
+	case errors.Is(err, ErrDeleted):
+		return StatusDeleted
 	}
 	return StatusRefused
 }
@@ -1911,7 +1913,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 			fill = r.freshFill(ctx)
 		}
 		resp := Response{Kind: KindAck, Status: statusOf(rp.Err), Version: rp.Version, Fill: fill}
-		if resp.Status == StatusMismatch {
+		if resp.Status == StatusMismatch || resp.Status == StatusDeleted {
 			resp.Status = StatusRefused
 		}
 		if resp.Status != StatusOK {
