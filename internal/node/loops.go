@@ -35,13 +35,15 @@ func (m *NodeLoop) Take(ctx *core.Context, device uint64, o *DeviceOutput) {
 // first membership, whose shard map gives the settings of the MetaStore replicas its disk may
 // hold, and Out, what the calls since the last Reset output, of which Out.Clone is what the
 // node's loop takes. Until the Device starts the loop keeps the voter the node last moved to and
-// the newest placement table and delta, which the Device takes as it starts, and drops messages.
-// Cfg.Meta's tree is the caller's; the loop draws its Raft seed and leases at the start.
+// the newest placement table and delta, which the Device takes as it starts, answers a Txn or
+// Read as a server with no replica of its group does, and drops other messages. Cfg.Meta's tree
+// is the caller's; the loop draws its Raft seed and leases at the start.
 type DeviceLoop struct {
 	Cfg    DeviceConfig
 	D      *Device
 	Out    DeviceOutput
 	early  Output
+	sv     meta.Server
 	plants loopPlants
 }
 
@@ -58,7 +60,12 @@ func (m *DeviceLoop) OnEvent(ctx *core.Context, ev *core.Event) {
 	switch {
 	case m.D != nil:
 		m.D.OnEvent(ctx, ev, &m.Out)
-	case ev.Kind == core.EvNetRecv:
+	case ev.Kind != core.EvNetRecv:
+	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindTxn:
+		m.Out.Actions = m.sv.ServeRound(ctx, ev, nil, m.Out.Actions)
+	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindRead:
+		m.Out.Actions = m.sv.ServeRead(ctx, ev, nil, m.Out.Actions)
+	default:
 		free(ctx, &ev.Msg)
 	}
 }
