@@ -18,14 +18,18 @@ assumes you know Kubernetes, Helm and CSI.
 
 The [build checklist](checklist/README.md) lists what is still to come.
 
-## What you run and what the chart runs
+## Two ways to install
 
-You run the cluster itself on your hosts, outside Kubernetes: the control-plane voters
-(`rock-solid ctl`) and a storage node per host with disks (`rock-solid node`). The chart runs the CSI
-controller, a node plugin and a mounter on every node that mounts volumes, an exporter, two
-StorageClasses (`rock-solid`, and `rock-solid-smb` for case-insensitive names), and optionally a
-ServiceMonitor and alert rules. Leave the chart's `storage.nodes` empty: the daemons it starts get the
-whole `cluster.peers` list, which names themselves, and `rock-solid node` refuses that.
+The chart always runs the CSI controller, a node plugin and a mounter on every node that mounts
+volumes, an exporter, two StorageClasses (`rock-solid`, and `rock-solid-smb` for case-insensitive
+names), and optionally a ServiceMonitor and alert rules. Then pick one:
+
+- **Let the chart form the cluster** (`mode: incluster`, [step 2](#2-let-the-chart-form-the-cluster)):
+  it also runs the control-plane voters and a storage node on the Kubernetes nodes and drives you
+  name, and creates pool 1. `helm install` is the whole install.
+- **Create a cluster yourself first** (`mode: external`, [step 3](#3-or-create-a-cluster-yourself-first)):
+  you run the voters (`rock-solid ctl`) and storage nodes (`rock-solid node`) on hosts, outside
+  Kubernetes, and the chart connects to them.
 
 ## Requirements
 
@@ -33,13 +37,17 @@ whole `cluster.peers` list, which names themselves, and `rock-solid node` refuse
   the oldest on which a mount outlives its daemon. io_uring enabled (`sysctl kernel.io_uring_disabled`
   is 0), and `/dev/fuse` on every node that mounts (`modprobe fuse`).
 - **Disks:** whole drives named by `/dev/disk/by-id/...`, never a `/dev/sdX` name, which can change
-  across reboots. A storage node formats a drive only if its first 64 MiB are zeros; any other drive
-  it reports failed and never writes. For a trial, a loop device over a file of a few GiB will do
-  (`losetup -f --show disk.img`).
+  across reboots. A storage node formats a drive only if the first 4 KiB and the 4 KiB below 64 MiB,
+  where its superblocks go, read as zeros. A drive with a partition table or a filesystem fails that
+  check and is reported failed, never written. Data elsewhere on the drive is not looked for, so name
+  only drives you mean to give it, and zero their first 64 MiB. For a trial, a loop device over a
+  file will do (`fallocate -l 4G disk.img && losetup -f --show disk.img`).
 - **Space in `/var/lib/rock-solid`** on each host and node: 1 GiB for a voter's log, and up to 2 GiB of
   flight-recorder files per daemon, each mount's daemon included (`-recorder-bytes`).
-- **Hosts:** three, each running a voter and one storage node: a pool's copies go to different storage
-  nodes, so one per host puts them on different hosts. One host works for a trial, with no failover.
+- **Hosts** (Kubernetes nodes, in-cluster): three, each running a voter and one storage node: a pool's
+  copies go to different storage nodes, so one per host puts them on different hosts. One or two
+  hosts work for a trial, with no failover; `status` then reads DEGRADED, as the first metadata group
+  needs three storage nodes. With two hosts: one voter, a storage node on each, preset `rep2`.
 - **Ports,** open between all hosts and every Kubernetes node: a voter's port (7000 below) and admin
   port (9401); a storage node's first port and one more per drive (7100 and 7101 for one drive) and its
   admin port (9400). Client daemons on the nodes only dial out.
@@ -51,8 +59,8 @@ whole `cluster.peers` list, which names themselves, and `rock-solid node` refuse
 
 Builds of `main` are published as the image `ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart
 `oci://ghcr.io/nvcnvn/charts/rock-solid` version `0.0.0-main-<commit>`, `<commit>` being the first 8
-characters of the commit; a `v*` tag publishes both under its version. The hosts run the same
-commit's binary:
+characters of the commit; a `v*` tag publishes both under its version. The `rock-solid` command,
+and an external cluster's hosts, run the same commit's binary:
 
 ```sh
 git clone https://github.com/nvcnvn/rock-solid && cd rock-solid   # then check out the commit you want
@@ -60,27 +68,71 @@ C=$(git rev-parse HEAD | cut -c1-8)
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o rock-solid ./cmd/rock-solid   # or GOARCH=arm64
 ```
 
-`go` fetches the toolchain `go.mod` names. Copy the static binary to `/usr/local/bin` on every host;
-the commands below run as root.
+`go` fetches the toolchain `go.mod` names. Copy the static binary to `/usr/local/bin` where you run
+it; on hosts, the commands below run as root.
 
-## 2. Start the cluster on the hosts
+## 2. Let the chart form the cluster
 
-With hosts 10.0.0.1, 10.0.0.2 and 10.0.0.3, voters 1 to 3 and storage nodes 11 to 13 (node IDs are
-yours to choose, each used once, below 16,777,216):
+With Kubernetes nodes `worker-1` to `worker-3` at 10.0.0.1 to 10.0.0.3 (each `name` is the node's
+`kubernetes.io/hostname` label: `kubectl get nodes -L kubernetes.io/hostname`), voters 1 to 3 and
+storage nodes 11 to 13 (node IDs are yours to choose, each used once, below 16,777,216), first zero
+each drive's first 64 MiB on its node, so its storage node formats it; the chart never does:
+
+```sh
+dd if=/dev/zero of=/dev/disk/by-id/nvme-EXAMPLE bs=1M count=64 oflag=direct
+```
+
+```yaml
+# rock-solid.yaml
+mode: incluster
+voters:            # 1 or 3, each on its own node
+  - {name: worker-1, node: 1, address: "10.0.0.1:7000"}
+  - {name: worker-2, node: 2, address: "10.0.0.2:7000"}
+  - {name: worker-3, node: 3, address: "10.0.0.3:7000"}
+storage:
+  nodes:           # add more devices to a list, one per drive
+    - {name: worker-1, node: 11, listen: "10.0.0.1:7100", devices: [/dev/disk/by-id/nvme-EXAMPLE]}
+    - {name: worker-2, node: 12, listen: "10.0.0.2:7100", devices: [/dev/disk/by-id/nvme-EXAMPLE]}
+    - {name: worker-3, node: 13, listen: "10.0.0.3:7100", devices: [/dev/disk/by-id/nvme-EXAMPLE]}
+pool: {id: 1, preset: rep3}   # rep3: three copies on three storage nodes; rep2 two; none one
+monitoring:
+  enabled: false   # true needs the Prometheus Operator's CRDs and monitoring.labels
+csi:
+  nodeSelector: {} # the nodes whose pods mount volumes; each needs /dev/fuse
+```
+
+```sh
+C=<the commit from step 1, 8 characters>
+helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version 0.0.0-main-$C \
+  --namespace rock-solid --create-namespace -f rock-solid.yaml --wait
+```
+
+The install ends once pool 1 exists: a Job creates it, retried until the voters have a leader and
+the drives have joined. A voter keeps its log in `/var/lib/rock-solid` on its node, and a storage
+node's admin port is 9400, a voter's 9401. Helm prints notes only for a value still missing, so a
+complete install prints none. Add `tolerations` to run voters and storage nodes on tainted nodes.
+
+If the install fails in its post-install hook, `kubectl -n rock-solid logs job/rs-pool-1` says why,
+and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 5) lists a drive a node would not format.
+Zero that drive, delete its storage pod (`kubectl -n rock-solid delete pod -l
+rock-solid.io/node=<id>`), and run `helm upgrade` with the same file.
+
+## 3. Or: create a cluster yourself first
+
+With hosts 10.0.0.1 to 10.0.0.3 and the node IDs of step 2:
 
 ```sh
 CTL=1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000
+PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100
 DEV=/dev/disk/by-id/nvme-EXAMPLE
 
 # on each host, once: zero the drive's first 64 MiB so the storage node formats it
 dd if=/dev/zero of=$DEV bs=1M count=64 oflag=direct
 mkdir -p /var/lib/rock-solid
 
-# on 10.0.0.1 (on the others, -node 2 or 3 and that host's address)
+# on 10.0.0.1 (on the others, -node 2 or 3, 12 or 13, and that host's address)
 rock-solid ctl -node 1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -format -admin 10.0.0.1:9401
-# on 10.0.0.1: -peers names the other storage nodes, never this one
-rock-solid node -node 11 -ctl $CTL -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400 \
-  -peers 12=10.0.0.2:7100,13=10.0.0.3:7100
+rock-solid node -node 11 -ctl $CTL -peers $PEERS -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400
 ```
 
 Run both under a supervisor that restarts them, such as `systemd-run --unit rs-ctl -p Restart=always
@@ -96,31 +148,19 @@ joined, so retry:
 until rock-solid pool 1 -ctl $CTL -preset rep3; do sleep 2; done
 ```
 
-## 3. Install the chart
-
-Write the addresses into a values file (`--set` would split them at the commas):
+Then install the chart with step 2's `helm install` and this values file, with `monitoring` and
+`csi` as there (`--set` would split the addresses at the commas):
 
 ```yaml
 # rock-solid.yaml
+mode: external
 cluster:
   ctl: "1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000"
   peers: "11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100"   # every storage node
   admin: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401"            # the voters' admin ports
 exporter:
   nodes: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400"
-monitoring:
-  enabled: false   # true needs the Prometheus Operator's CRDs and monitoring.labels
-csi:
-  nodeSelector: {} # the nodes whose pods mount volumes; each needs /dev/fuse
 ```
-
-```sh
-C=<the commit from step 1, 8 characters>
-helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version 0.0.0-main-$C \
-  --namespace rock-solid --create-namespace -f rock-solid.yaml --wait
-```
-
-Helm prints notes only for a value still missing, so a complete install prints none.
 
 ## 4. A volume shared by pods on two nodes
 
@@ -161,7 +201,7 @@ Once both pods run, `kubectl exec deploy/rwx-demo -- ls /data` lists both pods' 
 
 `rock-solid status` reads every daemon's admin port directly and sets what each reports beside the
 control plane's record and what `kubectl` shows; run it from any machine that reaches the admin ports.
-Give it every admin address once (it saves the list after a full read):
+Set every admin address in each shell you run it from:
 
 ```sh
 export ROCK_SOLID_NODES=10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400
@@ -174,7 +214,7 @@ rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 
 Each mount is served by a daemon on its Kubernetes node, which has no admin port, so `status` lists it
 as a node it can't reach (`node-<id>`, with a "next" step), and `status mounts` as `can't reach node-<id>
-session <n>`, while the cluster reads healthy; `explain volume` finds nothing to explain. `volume show`
+session <n>`, while its PGs read healthy; `explain volume` finds nothing to explain. `volume show`
 names the Kubernetes node behind each of those IDs. [Operating the cluster](design/operating.md) says
 what each state means.
 
@@ -189,6 +229,7 @@ helm uninstall rs --namespace rock-solid
 kubectl delete namespace rock-solid
 ```
 
-Then on each host stop `rock-solid node` and `rock-solid ctl`, zero each drive's first 64 MiB as in
-step 2, and remove `/var/lib/rock-solid` (the voters' logs and the flight recorder's files). On each
-Kubernetes node remove `/var/lib/rock-solid` too (the mounter's state and recorder files).
+Then, for an external cluster, stop `rock-solid node` and `rock-solid ctl` on each host. On each host
+and Kubernetes node, zero each drive's first 64 MiB as in step 2, and remove `/var/lib/rock-solid`
+(the voters' logs, the mounter's state and the flight recorder's files). Remove `~/.config/rock-solid`
+where you ran `status`.
