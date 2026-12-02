@@ -415,7 +415,8 @@ func (m *Machine) drain(o *op, out *Output) {
 // builds its Txn fails EIO, as the owner may have purged past its writes without that drain. A
 // resent one whose first send's commit landed commits again under a replay ID of its own: writes
 // acknowledged while that send was in flight need a later mtime, and the replayed result is not
-// what its Txn would have set.
+// what its Txn would have set. An FDATASYNC whose writes leave the size as it is commits nothing:
+// POSIX asks it for what reading the data back needs, and the mtime waits for the next commit.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
@@ -469,6 +470,10 @@ func (m *Machine) commit(o *op, out *Output) {
 			return
 		}
 		a := n.attr
+		if n.written <= a.Size && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
+			m.empty(o, out)
+			return
+		}
 		if n.written > a.Size && m.unpurged(n) {
 			m.unlock(o, out)
 			m.purge(o, ino, false, out)

@@ -276,3 +276,30 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 	}
 	return a, true
 }
+
+// An FDATASYNC sends the file's buffered writes and commits only a size they extend: POSIX asks it
+// for what reading the data back needs, not the mtime, which the next close or FSYNC commits.
+func TestAnFdatasyncCommitsOnlyASizeItsWritesExtend(t *testing.T) {
+	h := newMount(t, Config{Grants: granted(0, 2), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	datasync := func() {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh, OpFlags: fuseproto.FsyncFdatasync}))
+	}
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	datasync()
+	a := h.attr(ino)
+	if a.Size != 5 {
+		t.Fatalf("an extending fdatasync committed size %d, want 5", a.Size)
+	}
+	h.now = a.Mtime + 1e9
+	h.ok(h.write(ino, fh, 0, []byte("H")))
+	wrote, n := h.now, len(h.txns)
+	datasync()
+	if string(h.data[ino]) != "Hello" || len(h.txns) != n {
+		t.Fatalf("an fdatasync inside the size left %q on the chunks and sent %d Txns", h.data[ino], len(h.txns)-n)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if b := h.attr(ino); b.Mtime != wrote {
+		t.Fatalf("the close after it committed mtime %d, want the write's %d", b.Mtime, wrote)
+	}
+}
