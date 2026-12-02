@@ -7,19 +7,24 @@ import (
 )
 
 // mapGated maps a gated item, counting its blocks live again, and notes it against each segment
-// whose records it took blocks from.
+// whose records it took blocks from and each slot segment it emptied a chunk slot of.
 func (s *Store) mapGated(it *item) {
 	s.unmappedLive(it, 1)
+	n := len(s.ix.freed)
 	s.mapItem(it)
 	for _, c := range s.changes {
 		if seg := uint64(c.Header) / uint64(s.sb.SegmentBlocks); c.Delta < 0 {
 			s.overwrote[seg] = max(s.overwrote[seg], it.lsn)
 		}
 	}
+	for _, slot := range s.ix.freed[n:] {
+		seg := uint64(slot) / uint64(s.sb.SegmentBlocks)
+		s.overwrote[seg] = max(s.overwrote[seg], it.lsn)
+	}
 }
 
 // replayRemaps reports whether replay would map blocks in segment seg again: a gated write past
-// the replay floor took them out.
+// the replay floor took them out, or emptied a chunk slot there.
 func (s *Store) replayRemaps(seg uint32) bool { return s.overwrote[seg] > s.log.ReplayFloor() }
 
 // unmappedLive takes a gated item's blocks out of its segment's live count while the index does not map it (sign -1), or puts them back as it does (+1): the log counts a record's blocks live once durable.

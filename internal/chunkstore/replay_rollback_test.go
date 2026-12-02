@@ -538,3 +538,43 @@ func TestTheCleanerKeepsWhatAGatedWriteOverwroteUntilTheFloorPassesIt(t *testing
 	}
 	h.holds()
 }
+
+// The chunk slot a gated write emptied when the decision mapped it stays out of the log's free slots until the replay
+// floor passes the write: replay from a checkpoint frozen before the mapping holds the write and maps the chunk to the
+// slot again. Given to another chunk, the slot left the first chunk reading the other's bytes until the decision.
+func TestASlotAGatedWriteEmptiedWaitsUntilTheFloorPassesIt(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	h.inv.Off(invMove)
+	h.inv.Off(invReads)
+	a, b := chunk(2), chunk(3)
+	old, gated, other := pattern(1, core.ChunkSize), pattern(2, core.ChunkSize), pattern(3, core.ChunkSize)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.sync(h.write(chunk(4), 0, pattern(4, core.ChunkSize), 0))
+	h.sync(h.write(a, 0, old, 0))
+	slot, _ := h.s.Index().Lookup(testPool, a, 0)
+	h.gated(a, 0, gated, 2)
+	h.settle()
+	v := h.s.Newest(testPool, a)
+	h.s.beginCheckpoint(&h.ctx, true, &h.out)
+	h.commit(a, v)
+	h.settle()
+	h.sync(h.write(chunk(5), 0, fill(core.BlockSize, 0x55), 0))
+	h.sync(h.write(b, 0, other, 0))
+	if e, _ := h.s.Index().Lookup(testPool, b, 0); e.LBA == slot.LBA {
+		t.Fatalf("b took a's old slot at %d, the floor %d", e.LBA, h.s.Log().ReplayFloor())
+	}
+	h.checkSlots()
+	h.inv.Off(invReplay)
+	restart(h)
+	h.holds()
+	if got := h.readNow(a, 0, core.ChunkSize); !bytes.Equal(got, old) {
+		t.Fatalf("before the decision a reads %x, not the version replay maps", got[:8])
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(a, v)
+	if got := h.readNow(b, 0, core.ChunkSize); !bytes.Equal(got, other) {
+		t.Fatalf("b reads %x", got[:8])
+	}
+	h.holds()
+	h.checkSlots()
+}

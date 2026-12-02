@@ -2106,6 +2106,9 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	case disklog.RecoveryFailed:
 		s.recoveryFailed(ctx, ev.Err)
 	}
+	if len(s.freed) > 0 && s.rec == nil {
+		s.freeSlots(false)
+	}
 }
 
 // replay applies a replayed record's entries in order, holding back each write and punch of an
@@ -2443,7 +2446,8 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 // A slot a read in flight reads from waits until the read completes, so the log never reuses or
 // TRIMs it under the read. A slot a held write names waits too: replay can hold both a version that
 // overwrote the slot and another chunk's later write the log gave it to, and mapping the first takes
-// away the index's last reference while the second still names it.
+// away the index's last reference while the second still names it. So does a slot in a segment
+// replayRemaps holds: replay would hold the gated write that emptied it and map its chunk there again.
 func (s *Store) freeSlots(recovered bool) {
 	s.freed = s.ix.TakeFreed(s.freed)
 	if s.log.Err() != nil {
@@ -2454,7 +2458,7 @@ func (s *Store) freeSlots(recovered bool) {
 	for _, lba := range s.freed {
 		switch {
 		case s.ix.Live(lba) != 0:
-		case s.reading(lba) || s.pinned[lba] > 0:
+		case s.replayRemaps(uint32(uint64(lba)/uint64(s.sb.SegmentBlocks))) || s.reading(lba) || s.pinned[lba] > 0:
 			waiting = append(waiting, lba)
 		default:
 			if err := s.log.FreeSlot(lba, &s.lout); err != nil && !recovered {
@@ -2511,9 +2515,15 @@ func (s *Store) readsFrom(seg uint32) bool {
 	return false
 }
 
-// CheckSlots verifies that the chunk slots the log holds in use are exactly those the index's maps refer to.
+// CheckSlots verifies that the chunk slots the log holds in use are exactly those the index's maps refer to and those
+// waiting for the replay floor to pass the gated write that emptied them.
 func (s *Store) CheckSlots() error {
 	var referred []core.LBA
+	for _, lba := range s.freed {
+		if s.replayRemaps(uint32(uint64(lba) / uint64(s.sb.SegmentBlocks))) {
+			referred = append(referred, lba)
+		}
+	}
 	var it lsm.Iter
 	s.ix.Tree().Iter(&it)
 	for ok := it.SeekGE(nil); ok; ok = it.Next() {
