@@ -1186,12 +1186,12 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 
 	// The lock's owner, a shard holding the inode's lock keys, frees a key whose session is not
 	// Holding in the committed table, and grants nothing to a session fenced there.
-	own := newFS(t)
-	const lockInode = RootInode
+	own, lockInode := newFS(t), RootInode
 	lockOp := func(c *runClient, mode byte) {
-		id := c.sc.Session()
 		if mode == 0 {
-			own.do(own.f.Unlock(lockInode, c.mode, id, nil)) // another Lock may have freed it, its session not Holding
+			if r := own.do(own.f.Unlock(lockInode, c.mode, c.sc.Session(), nil)); r.FailedCheck > 0 {
+				t.Fatalf("an unlock failed check %d, where only its key's may, once another Lock freed it for a session not Holding", r.FailedCheck)
+			}
 			c.mode = 0
 			return
 		}
@@ -1203,22 +1203,22 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			}
 			keys = append(keys, Holder{k.Mode, k.Session, r.ctl.Holding(k.Session), nil})
 		}
-		err := own.f.Lock(lockInode, mode, id, keys, nil)
+		err := own.f.Lock(lockInode, mode, c.sc.Session(), keys, nil)
 		if errors.Is(err, ErrLocked) {
 			return
 		}
 		own.ok(err)
 		for _, k := range keys {
-			if k.Live || k.Session == id || mode == LockShared && k.Mode != LockExclusive {
+			if k.Live || k.Session == c.sc.Session() || mode == LockShared && k.Mode != LockExclusive {
 				continue
 			}
 			for _, d := range disks {
 				if d.Up && !held[d.Node].Fenced(k.Session) && misordered == nil {
-					misordered = fmt.Errorf("session %d's lock went to session %d while node %d holds version %d of its fence %d, table %+v, at %v", k.Session, id, d.Node, held[d.Node].Version, fences[k.Session], r.ctl.SessionTable(), now)
+					misordered = fmt.Errorf("session %d's lock went to session %d while node %d holds version %d of its fence %d, table %+v, at %v", k.Session, c.sc.Session(), d.Node, held[d.Node].Version, fences[k.Session], r.ctl.SessionTable(), now)
 				}
 			}
 		}
-		c.mode, c.lockSess = mode, id
+		c.mode, c.lockSess = mode, c.sc.Session()
 	}
 	if only != "" {
 		inv.Only(only)

@@ -196,7 +196,7 @@ func (d *Daemon) writeState() {
 	d.sbuf = AppendState(d.sbuf[:0], st)
 	var err error
 	if len(d.sbuf) > stateSlot {
-		err = fmt.Errorf("fuse: the mount's state of %d handles outgrows its slot", len(st.Handles))
+		err = fmt.Errorf("fuse: the mount's state of %d handles and %d locks outgrows its slot", len(st.Handles), len(st.Locks))
 	} else if n, werr := unix.Pwrite(d.state, d.sbuf, int64(st.Seq%2)*stateSlot); werr != nil {
 		err = fmt.Errorf("fuse: the mount's state: %w", werr)
 	} else if n != len(d.sbuf) {

@@ -480,8 +480,9 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 
 // Each planted bug breaks its invariant within the first 50 seeds: a key taken from a fenced
 // session before its fence is acknowledged, a lock granted over a conflicting owner of the node,
-// and a successor that adopts no lock; and within the first 600, keys that name no daemon, so a
-// dead one's late unlock frees its successor's (about 1 seed in 700).
+// and a successor that adopts no lock; and within the first 3000, keys that name no daemon, so a
+// dead one's late unlock frees its successor's (seeds 343, 617 and 1215 among the first, so a
+// change to the run's draws still finds one).
 func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 	for i, c := range []struct {
 		p     plants
@@ -491,7 +492,7 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 		{plants{lockUnacked: true}, invLockOrder, 50},
 		{plants{lockLocal: true}, invLockHolder, 50},
 		{plants{locksDropped: true}, invLockHolder, 50},
-		{plants{lockNoWriter: true}, invLockHolder, 600},
+		{plants{lockNoWriter: true}, invLockHolder, 3000},
 	} {
 		found := false
 		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
