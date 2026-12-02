@@ -59,7 +59,7 @@ sudo rm "$mnt/f"
 echo "== locks from two nodes"
 mnt2="$work/mnt2"
 mkdir "$mnt2"
-sudo "$rs" node -node 3 -ctl "$ctl" -listen "127.0.0.1:$((port + 2))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -recorder "$work/recorder-3" > "$work/node3.log" 2>&1 &
+sudo "$rs" node -node 3 -ctl "$ctl" -listen "127.0.0.1:$((port + 10))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -recorder "$work/recorder-3" > "$work/node3.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 60); do mountpoint -q "$mnt2" && break; sleep 1; done
 mountpoint "$mnt2" || { tail -50 "$work/node3.log"; exit 1; }
