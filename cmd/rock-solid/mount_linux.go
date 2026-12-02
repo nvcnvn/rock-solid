@@ -155,6 +155,7 @@ func (m *mount) logRefused() {
 // name.
 func (m *mount) session(ctx *core.Context, n *node.Node, acts []core.Action) []core.Action {
 	m.d.SetGrants(n.Grants(), mountWriteBack)
+	m.d.SetSessions(n.Sessions())
 	id, left := n.Session(ctx)
 	if n.Settled() {
 		m.d.Settled()

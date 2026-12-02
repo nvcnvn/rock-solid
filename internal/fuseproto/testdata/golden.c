@@ -197,7 +197,7 @@ int main(void)
 	in(FUSE_STATFS, 0x172, 1);
 	emit("statfs");
 
-	in(FUSE_INTERRUPT, 0x174, 0);
+	in(FUSE_BMAP, 0x174, 0);
 	put(&(struct fuse_interrupt_in){.unique = 0x15c}, sizeof(struct fuse_interrupt_in));
 	emit("unknown");
 
@@ -276,6 +276,27 @@ int main(void)
 	str("null");
 	emit("mknod");
 
+	struct fuse_lk_in lki = {.fh = 7, .owner = 0x99,
+				 .lk = {.start = 24, .end = 0x7fffffffffffffff, .type = 1 /* F_WRLCK */, .pid = 4242}};
+	in(FUSE_SETLKW, 0x190, 7);
+	put(&lki, sizeof(lki));
+	emit("setlkw");
+
+	lki.lk = (struct fuse_file_lock){.start = 0, .end = 0x7fffffffffffffff, .type = 0 /* F_RDLCK */, .pid = 4242};
+	lki.lk_flags = FUSE_LK_FLOCK;
+	in(FUSE_SETLK, 0x192, 7);
+	put(&lki, sizeof(lki));
+	emit("setlk");
+
+	in(FUSE_GETLK, 0x194, 7);
+	put(&lki, sizeof(lki));
+	emit("getlk");
+
+	struct fuse_interrupt_in iri = {.unique = 0x190};
+	in(FUSE_INTERRUPT, 0x195, 0);
+	put(&iri, sizeof(iri));
+	emit("interrupt");
+
 	/* Replies and notifications. */
 	struct fuse_init_out io = {.major = 7, .minor = 45, .max_readahead = 131072,
 				   .flags = FUSE_ASYNC_READ | FUSE_PARALLEL_DIROPS | FUSE_MAX_PAGES |
@@ -346,6 +367,11 @@ int main(void)
 
 	out(0, 0x162);
 	emit("empty_reply");
+
+	struct fuse_lk_out lko = {.lk = {.start = 0, .end = 0x7fffffffffffffff, .type = 1, .pid = 4243}};
+	out(0, 0x194);
+	put(&lko, sizeof(lko));
+	emit("getlk_reply");
 
 	out(-17, FUSE_UNIQUE_RESEND | 0x14c);
 	emit("error_reply");

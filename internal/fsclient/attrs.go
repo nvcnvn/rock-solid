@@ -82,7 +82,7 @@ func (m *Machine) fenced(r *fuseproto.Request) bool {
 			return false
 		}
 		fh = r.Setattr.Fh
-	case fuseproto.OpRead, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
+	case fuseproto.OpRead, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync, fuseproto.OpGetlk, fuseproto.OpSetlk, fuseproto.OpSetlkw:
 	default:
 		return false
 	}

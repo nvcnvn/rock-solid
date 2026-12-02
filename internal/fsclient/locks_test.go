@@ -1,0 +1,261 @@
+package fsclient
+
+import (
+	"encoding/binary"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+const wholeFile = 1<<63 - 1
+
+var le = binary.LittleEndian
+
+// lk is a lock request of owner on ino through fh: bytes [start, end] of typ, a flock when flock.
+func lk(op fuseproto.Opcode, ino, fh, owner uint64, start, end uint64, typ uint32, flock bool) fuseproto.Request {
+	r := fuseproto.Request{Opcode: op, NodeID: ino, Fh: fh, LockOwner: owner, PID: uint32(owner), Lock: fuseproto.Lock{Start: start, End: end, Type: typ, PID: uint32(owner)}}
+	if flock {
+		r.OpFlags = fuseproto.LockFlock
+	}
+	return r
+}
+
+// otherNode is a second node's machine over h's store, under session 8.
+func otherNode(h *mount) *mount {
+	other := *h
+	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	other.m.left = meta.SessionLease
+	other.m.node(meta.RootInode).attr = rootAttr
+	return &other
+}
+
+// pollOnce answers a polled Read h holds, as the mount would after PurgePoll, and what follows
+// from it but polls; false when h holds none.
+func (h *mount) pollOnce() bool {
+	i := slices.IndexFunc(h.reads, func(rd Read) bool { return rd.Poll })
+	if i < 0 {
+		return false
+	}
+	rd := h.reads[i]
+	h.reads = slices.Delete(h.reads, i, i+1)
+	h.held = true
+	h.answerRead(rd)
+	h.serve()
+	h.settle()
+	return true
+}
+
+// settle answers every Read h holds but polls, and every Txn, until only polls are left.
+func (h *mount) settle() {
+	for {
+		if i := slices.IndexFunc(h.reads, func(rd Read) bool { return !rd.Poll }); i >= 0 {
+			rd := h.reads[i]
+			h.reads = slices.Delete(h.reads, i, i+1)
+			h.answerRead(rd)
+		} else if len(h.sent) > 0 {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+		} else {
+			return
+		}
+		h.serve()
+	}
+}
+
+func lockKeys(h *mount, ino uint64) []meta.Key {
+	var r meta.ScanResult
+	from, to := h.m.bound(nil, ino, meta.InodeLock), h.m.bound(nil, ino, meta.InodeLock+1)
+	if err := h.s.Scan(from, to, 100, &r); err != nil {
+		h.t.Fatal(err)
+	}
+	var ks []meta.Key
+	for _, kv := range r.KVs {
+		var k meta.Key
+		if err := meta.DecodeKey(kv.Key, &k); err != nil {
+			h.t.Fatal(err)
+		}
+		ks = append(ks, k)
+	}
+	return ks
+}
+
+func TestSharedAndExclusiveLocksFromTwoNodes(t *testing.T) {
+	for _, flock := range []bool{true, false} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "db")
+		b := otherNode(h)
+		bfh := b.open(ino).Fh
+
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, flock)))
+		b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, flock)))
+		b.errno(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, flock)), EAGAIN)
+		h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, flock)), EAGAIN)
+		b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, flock)))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, flock)))
+		b.errno(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, flock)), EAGAIN)
+		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockExclusive || ks[0].Session != 7 {
+			t.Fatalf("flock %v: lock keys %+v, want session 7's exclusive alone", flock, ks)
+		}
+		_, body := b.reply(b.send(lk(fuseproto.OpGetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, flock)))
+		if got := (fuseproto.Lock{Start: le.Uint64(body), End: le.Uint64(body[8:]), Type: le.Uint32(body[16:])}); got.Type != fuseproto.LockWrite || got.Start != 0 || got.End != wholeFile {
+			t.Fatalf("flock %v: GETLK against another node's exclusive lock answered %+v", flock, got)
+		}
+	}
+}
+
+func TestAModeConversionIsOneTxn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true)))
+	for _, typ := range []uint32{fuseproto.LockWrite, fuseproto.LockRead} {
+		h.txns = nil
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, typ, true)))
+		if len(h.txns) != 1 {
+			t.Fatalf("a conversion to %d sent %d Txns", typ, len(h.txns))
+		}
+		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != lockMode(typ) {
+			t.Fatalf("after a conversion to %d the keys are %+v", typ, ks)
+		}
+	}
+}
+
+func TestTwoOwnersOnOneNodeConflictWithoutATxn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	// SQLite's rollback journal: a SHARED range, then RESERVED and PENDING bytes, all write locks
+	// widened to the whole file.
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+1, 1<<30+1, fuseproto.LockWrite, false)))
+	h.txns = nil
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)), EAGAIN)
+	if len(h.txns) != 0 {
+		t.Fatalf("a conflict between two owners of one node sent %d Txns", len(h.txns))
+	}
+	_, body := h.reply(h.send(lk(fuseproto.OpGetlk, ino, fh, 2, 1<<30+1, 1<<30+1, fuseproto.LockRead, false)))
+	if typ, pid := le.Uint32(body[16:]), le.Uint32(body[20:]); typ != fuseproto.LockWrite || pid != 1 {
+		t.Fatalf("GETLK against owner 1 answered type %d of process %d", typ, pid)
+	}
+	// Dropping the RESERVED byte leaves owner 1 its SHARED range: the file shared, readers in.
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+1, 1<<30+1, fuseproto.LockUnlock, false)))
+	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockShared {
+		t.Fatalf("owner 1 holding only a read range leaves keys %+v", ks)
+	}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)))
+	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockShared {
+		t.Fatalf("owner 2 still reading leaves keys %+v", ks)
+	}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("no owner holding anything leaves keys %+v", ks)
+	}
+}
+
+func TestABlockingLockIsGrantedOnceItsHolderReleasesOrIsFenced(t *testing.T) {
+	for _, fence := range []bool{false, true} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		b := otherNode(h)
+		bfh := b.open(ino).Fh
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+
+		// A local waiter on the same node waits in memory, behind owner 1.
+		h.held = true
+		local := h.send(lk(fuseproto.OpSetlkw, ino, fh, 3, 0, wholeFile, fuseproto.LockWrite, true))
+		if len(h.reads)+len(h.sent) != 0 {
+			t.Fatalf("fence %v: a waiter behind a local owner sent %d reads and %d Txns", fence, len(h.reads), len(h.sent))
+		}
+		h.held = false
+
+		b.held = true
+		u := b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, true))
+		b.settle()
+		for range 3 {
+			if !b.pollOnce() {
+				t.Fatalf("fence %v: a blocked SETLKW polls no more while its holder lives", fence)
+			}
+		}
+		if fence {
+			b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 1, Next: 9, Live: []uint64{8}})
+			if !b.pollOnce() {
+				t.Fatalf("a blocked SETLKW stops polling once its holder is fenced but not acknowledged")
+			}
+			b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 9, Live: []uint64{8}})
+		} else {
+			h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, true)))
+			h.ok(local)
+			h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, wholeFile, fuseproto.LockUnlock, true)))
+		}
+		if !b.pollOnce() {
+			t.Fatalf("fence %v: the SETLKW stopped polling before its grant", fence)
+		}
+		b.ok(u)
+		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Session != 8 || ks[0].Mode != meta.LockExclusive {
+			t.Fatalf("fence %v: the waiter's grant left keys %+v", fence, ks)
+		}
+	}
+}
+
+func TestAnInterruptedBlockingLockAnswersEINTR(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	local := h.send(lk(fuseproto.OpSetlkw, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: local})
+	h.errno(local, EINTR)
+
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	b.held = true
+	u := b.send(lk(fuseproto.OpSetlkw, ino, bfh, 3, 0, wholeFile, fuseproto.LockWrite, false))
+	b.settle()
+	b.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: u})
+	if !b.pollOnce() {
+		t.Fatal("the interrupted SETLKW's poll is gone")
+	}
+	b.errno(u, EINTR)
+	if b.m.Pending() != 0 {
+		t.Fatalf("an interrupted SETLKW left %d requests in hand", b.m.Pending())
+	}
+}
+
+func TestACloseReleasesItsOwnersLocks(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 5, 9, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 2}))
+	if ks := lockKeys(h, ino); len(ks) != 1 {
+		t.Fatalf("a close by another process released owner 1's lock: keys %+v", ks)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}))
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("owner 1's close left keys %+v", ks)
+	}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, LockOwner: 3, OpFlags: fuseproto.ReleaseFlockUnlock}))
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the last close of a flock's file left keys %+v", ks)
+	}
+}
+
+// A lock that gives the session its key drops the kernel's pages and attributes of the file, as
+// another node may have written it since the kernel read them; one taken under the key held drops
+// nothing.
+func TestALockTakingTheKeyDropsTheKernelsCacheOfTheFile(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	h.replies = nil
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 0, fuseproto.LockRead, false)))
+	if !h.invalidated(ino) {
+		t.Fatal("a lock taking the key left the kernel's cache of the file")
+	}
+	h.replies = nil
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, 0, fuseproto.LockRead, false)))
+	if h.invalidated(ino) {
+		t.Fatal("a lock under the key held dropped the kernel's cache")
+	}
+}

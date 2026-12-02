@@ -3,7 +3,9 @@ package fuseproto
 // INIT flags, joined as InitIn.Flags and InitOut.Flags join flags and flags2.
 const (
 	FlagAsyncRead      = 1 << 0
+	FlagPosixLocks     = 1 << 1
 	FlagBigWrites      = 1 << 5
+	FlagFlockLocks     = 1 << 10
 	FlagAutoInvalData  = 1 << 12
 	FlagDoReaddirplus  = 1 << 13
 	FlagAsyncDIO       = 1 << 15
@@ -155,6 +157,13 @@ func AppendEmpty(dst []byte, unique uint64) []byte {
 // rest of frame being its body: READ's data or READDIRPLUS's records, already in place.
 func PutDataReply(frame []byte, unique uint64) {
 	appendOutHeader(frame[:0], len(frame)-OutHeaderSize, 0, unique)
+}
+
+// AppendLock appends GETLK's reply: lk, a lock that conflicts, or one of LockUnlock for none.
+func AppendLock(dst []byte, unique uint64, lk Lock) []byte {
+	dst = appendOutHeader(dst, 24, 0, unique)
+	dst = le.AppendUint64(le.AppendUint64(dst, lk.Start), lk.End)
+	return le.AppendUint32(le.AppendUint32(dst, lk.Type), lk.PID)
 }
 
 // AppendEntry appends the reply of LOOKUP, MKDIR or LINK.

@@ -43,8 +43,12 @@ const (
 	OpOpendir     Opcode = 27
 	OpReleasedir  Opcode = 29
 	OpFsyncdir    Opcode = 30
+	OpGetlk       Opcode = 31
+	OpSetlk       Opcode = 32
+	OpSetlkw      Opcode = 33
 	OpAccess      Opcode = 34
 	OpCreate      Opcode = 35
+	OpInterrupt   Opcode = 36
 	OpBatchForget Opcode = 42
 	OpReaddirplus Opcode = 44
 	OpRename2     Opcode = 45
@@ -53,7 +57,27 @@ const (
 )
 
 // NoReply reports whether the kernel expects no reply to op.
-func (op Opcode) NoReply() bool { return op == OpForget || op == OpBatchForget }
+func (op Opcode) NoReply() bool { return op == OpForget || op == OpBatchForget || op == OpInterrupt }
+
+// Lock types, fuse_file_lock's type: fcntl(2)'s F_RDLCK, F_WRLCK and F_UNLCK.
+const (
+	LockRead   uint32 = 0
+	LockWrite  uint32 = 1
+	LockUnlock uint32 = 2
+)
+
+// LockFlock is the GETLK, SETLK and SETLKW flag (OpFlags) of a flock(2) lock, FUSE_LK_FLOCK.
+const LockFlock = 1
+
+// ReleaseFlockUnlock is the RELEASE flag (OpFlags) of a file whose flock(2) lock its LockOwner
+// holds, FUSE_RELEASE_FLOCK_UNLOCK.
+const ReleaseFlockUnlock = 1 << 1
+
+// Lock is fuse_file_lock: bytes [Start, End] of a lock of Type, held by process PID.
+type Lock struct {
+	Start, End uint64
+	Type, PID  uint32
+}
 
 // Sizes of the fixed parts of frames.
 const (
@@ -126,6 +150,10 @@ type Request struct {
 	NLookup uint64
 	// Forgets holds BATCH_FORGET's records; Forget reads them.
 	Forgets []byte
+
+	// Lock is GETLK's, SETLK's and SETLKW's lock, and Interrupted the request INTERRUPT names.
+	Lock        Lock
+	Interrupted uint64
 
 	Setattr Setattr
 	Init    InitIn
@@ -350,6 +378,19 @@ func (r *Request) decodeBody(b []byte) error {
 		if len(b) != 0 {
 			return ErrBody
 		}
+	case OpGetlk, OpSetlk, OpSetlkw:
+		if len(b) != 48 {
+			return ErrBody
+		}
+		r.Fh = le.Uint64(b)
+		r.LockOwner = le.Uint64(b[8:])
+		r.Lock = Lock{Start: le.Uint64(b[16:]), End: le.Uint64(b[24:]), Type: le.Uint32(b[32:]), PID: le.Uint32(b[36:])}
+		r.OpFlags = le.Uint32(b[40:])
+	case OpInterrupt:
+		if len(b) != 8 {
+			return ErrBody
+		}
+		r.Interrupted = le.Uint64(b)
 	case OpInit:
 		// INIT's length follows the kernel's version, not the minor this codec speaks.
 		r.Init, err = decodeInitIn(b)

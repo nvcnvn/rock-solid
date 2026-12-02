@@ -14,11 +14,12 @@ const MaxWrite = 128 << 10
 // mount once a request outlives it ("Daemon restart and upgrade"), FUSE over io_uring, which loses
 // requests in a crash, or SETXATTR_EXT, whose longer SETXATTR body the codec does not decode.
 const wanted = fuseproto.FlagAsyncRead | fuseproto.FlagBigWrites | fuseproto.FlagAutoInvalData |
-	fuseproto.FlagDoReaddirplus | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages | fuseproto.FlagAsyncDIO
+	fuseproto.FlagDoReaddirplus | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages | fuseproto.FlagAsyncDIO |
+	fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
 
 // optional are the flags of wanted an older daemon did not take, so a mount it negotiated without
 // them is adopted as negotiated.
-const optional = fuseproto.FlagAsyncDIO
+const optional = fuseproto.FlagAsyncDIO | fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
 
 // maxBackground is how many background requests, async direct I/O's pieces and readahead, the
 // kernel keeps at the daemon in place of its default 12: a 32-deep ring's 128 KiB pieces twice

@@ -16,7 +16,7 @@ func TestInitTakesParallelDiropsAndAutoInvalDataAndNeverWritebackOrTimeout(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []uint64{fuseproto.FlagParallelDirops, fuseproto.FlagAutoInvalData, fuseproto.FlagDoReaddirplus, fuseproto.FlagAsyncDIO} {
+	for _, f := range []uint64{fuseproto.FlagParallelDirops, fuseproto.FlagAutoInvalData, fuseproto.FlagDoReaddirplus, fuseproto.FlagAsyncDIO, fuseproto.FlagPosixLocks, fuseproto.FlagFlockLocks} {
 		if o.Flags&f == 0 {
 			t.Errorf("flag %#x not taken: %#x", f, o.Flags)
 		}
@@ -67,16 +67,16 @@ func TestASuccessorRefusesSavedParametersOtherThanItsOwn(t *testing.T) {
 	}
 }
 
-// A successor adopts a mount an older daemon negotiated without FUSE_ASYNC_DIO or a background
-// limit, as negotiated: the kernel sends that mount's direct I/O synchronously, or 12 background
-// requests at a time, which the daemon serves all the same.
+// A successor adopts a mount an older daemon negotiated without FUSE_ASYNC_DIO, the lock flags or
+// a background limit, as negotiated: the kernel sends that mount's direct I/O synchronously, or 12
+// background requests at a time, and keeps its locks itself, which the daemon serves all the same.
 func TestASuccessorAdoptsAMountNegotiatedWithoutAsyncDIO(t *testing.T) {
 	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: 1<<64 - 1}
 	o, err := Negotiate(&in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.Flags &^= fuseproto.FlagAsyncDIO
+	o.Flags &^= fuseproto.FlagAsyncDIO | fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
 	o.MaxBackground, o.CongestionThreshold = 0, 0
 	if err := Adopt(&fuseproto.Params{Kernel: in, Daemon: o}); err != nil {
 		t.Fatalf("a mount without FUSE_ASYNC_DIO refused: %v", err)

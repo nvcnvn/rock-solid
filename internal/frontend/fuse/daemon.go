@@ -115,6 +115,9 @@ func (d *Daemon) SetPools(pools []meta.PoolGrant) { d.g.SetPools(pools) }
 // VolumeMissing says why the mount still waits for its volume's record (fsclient.Mount.VolumeMissing).
 func (d *Daemon) VolumeMissing() string { return d.g.VolumeMissing() }
 
+// SetSessions takes the newest session table the node holds (fsclient.Mount.SetSessions).
+func (d *Daemon) SetSessions(t *chunkstore.SessionTable) { d.g.SetSessions(t) }
+
 // SetGrants makes the mount buffer WRITEs under the node's space grants g (fsclient.Mount.SetGrants).
 func (d *Daemon) SetGrants(g *meta.GrantClient, writeBack int) { d.g.SetGrants(g, writeBack) }
 

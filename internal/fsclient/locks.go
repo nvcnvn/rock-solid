@@ -1,0 +1,379 @@
+package fsclient
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// The errnos of locks.
+const (
+	EINTR  fuseproto.Errno = 4
+	EAGAIN fuseproto.Errno = 11
+)
+
+// lockScan is the most lock keys of a file a lock request reads: one per session holding it.
+const lockScan = 4096
+
+// lockRange is bytes [start, end] an owner holds in mode, meta.LockShared or meta.LockExclusive.
+type lockRange struct {
+	start, end uint64
+	mode       byte
+}
+
+// lockOwner is one lock owner's ranges of a file: a process's fcntl locks, or an open file's flock.
+type lockOwner struct {
+	id     uint64
+	pid    uint32
+	ranges []lockRange
+}
+
+// fileLocks is what the mount's lock owners hold of one file. key is the mode of the session's
+// lock key, the strongest any owner holds; busy the request whose scan or Txn changes the key,
+// which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
+// this mount holds out.
+type fileLocks struct {
+	ino     uint64
+	owners  []lockOwner
+	key     byte
+	busy    *op
+	waiting []*op
+}
+
+func lockMode(typ uint32) byte {
+	switch typ {
+	case fuseproto.LockRead:
+		return meta.LockShared
+	case fuseproto.LockWrite:
+		return meta.LockExclusive
+	}
+	return 0
+}
+
+func lockType(mode byte) uint32 {
+	if mode == meta.LockExclusive {
+		return fuseproto.LockWrite
+	}
+	return fuseproto.LockRead
+}
+
+func (w *lockOwner) mode() byte {
+	var m byte
+	for _, r := range w.ranges {
+		m = max(m, r.mode)
+	}
+	return m
+}
+
+// set gives the owner's bytes [start, end] mode, 0 to unlock them.
+func (w *lockOwner) set(start, end uint64, mode byte) {
+	var rs []lockRange
+	for _, r := range w.ranges {
+		if r.end < start || r.start > end {
+			rs = append(rs, r)
+			continue
+		}
+		if r.start < start {
+			rs = append(rs, lockRange{r.start, start - 1, r.mode})
+		}
+		if r.end > end {
+			rs = append(rs, lockRange{end + 1, r.end, r.mode})
+		}
+	}
+	if mode != 0 {
+		rs = append(rs, lockRange{start, end, mode})
+	}
+	w.ranges = rs
+}
+
+func (fl *fileLocks) owner(id uint64) int {
+	return slices.IndexFunc(fl.owners, func(w lockOwner) bool { return w.id == id })
+}
+
+// conflict is the index of an owner other than id whose locks conflict with mode on the whole
+// file, or -1.
+func (fl *fileLocks) conflict(id uint64, mode byte) int {
+	return slices.IndexFunc(fl.owners, func(w lockOwner) bool {
+		m := w.mode()
+		return w.id != id && m != 0 && (mode == meta.LockExclusive || m == meta.LockExclusive)
+	})
+}
+
+// after is owner id's ranges once r's lock applies, and need the key's mode then.
+func (fl *fileLocks) after(id uint64, r *fuseproto.Request) (w lockOwner, need byte) {
+	w = lockOwner{id: id, pid: r.Lock.PID}
+	if i := fl.owner(id); i >= 0 {
+		w.ranges = slices.Clone(fl.owners[i].ranges)
+	}
+	w.set(r.Lock.Start, r.Lock.End, lockMode(r.Lock.Type))
+	need = w.mode()
+	for _, o := range fl.owners {
+		if o.id != id {
+			need = max(need, o.mode())
+		}
+	}
+	return w, need
+}
+
+// SetSessions takes the newest session table the node holds, which says whose lock keys are free.
+func (g *Mount) SetSessions(t *chunkstore.SessionTable) {
+	if g.m != nil {
+		g.m.SetSessions(t)
+	}
+}
+
+// SetSessions takes the newest session table the node holds, which says whose lock keys are free.
+func (m *Machine) SetSessions(t *chunkstore.SessionTable) {
+	s := &m.sessions
+	if m.sessKnown && (t.Version < s.Version || t.Version == s.Version && t.Next <= s.Next && t.Acked <= s.Acked) {
+		return
+	}
+	s.Version, s.Acked, s.Next, s.Live, m.sessKnown = t.Version, t.Acked, t.Next, append(s.Live[:0], t.Live...), true
+}
+
+// holding reports whether session id may still hold its lock keys: unless the table shows it gone
+// with every fence acknowledged, as Control.Holding has it; a fence not yet acknowledged leaves
+// the key held, as does an ID the table has not handed out.
+func (m *Machine) holding(id uint64) bool {
+	s := &m.sessions
+	if !m.sessKnown || id >= s.Next || id == m.cfg.Session {
+		return true
+	}
+	_, live := slices.BinarySearch(s.Live, id)
+	return live || s.Acked < s.Version
+}
+
+func (m *Machine) fileLocks(ino uint64, add bool) *fileLocks {
+	if i := slices.IndexFunc(m.locks, func(fl *fileLocks) bool { return fl.ino == ino }); i >= 0 {
+		return m.locks[i]
+	}
+	if !add {
+		return nil
+	}
+	// ponytail: a linear search of the files locked; index them if a mount locks many at once.
+	fl := &fileLocks{ino: ino}
+	m.locks = append(m.locks, fl)
+	return fl
+}
+
+// scanLocks reads the file's lock keys into o.scan, after PurgePoll when poll.
+func (m *Machine) scanLocks(o *op, poll bool, out *Output) {
+	start := len(o.vbuf)
+	o.vbuf = m.bound(o.vbuf, o.req.NodeID, meta.InodeLock)
+	mid := len(o.vbuf)
+	o.vbuf = m.bound(o.vbuf, o.req.NodeID, meta.InodeLock+1)
+	out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll})
+}
+
+// holders are the lock keys o's scan found, each with whether its session may still hold it.
+func (m *Machine) holders(o *op) []meta.Holder {
+	var hs []meta.Holder
+	for _, kv := range o.scan {
+		var k meta.Key
+		if meta.DecodeKey(kv.Key, &k) == nil && k.Tag == meta.InodeLock {
+			hs = append(hs, meta.Holder{Mode: k.Mode, Session: k.Session, Live: m.holding(k.Session)})
+		}
+	}
+	return hs
+}
+
+// setlk takes a SETLK or SETLKW, or a close's release of an owner's locks (Unique 0). An owner of
+// this mount holding a conflicting lock answers EAGAIN, or holds a SETLKW in memory until it lets
+// go. Otherwise, when the strongest mode the mount's owners would hold differs from its key's,
+// the session's key changes first through FS.Lock or FS.Unlock: another session's live key
+// answers EAGAIN, or holds a SETLKW, which reads the keys again every PurgePoll until its holder
+// releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
+// another node may have written while the session held no key.
+func (m *Machine) setlk(o *op, out *Output) {
+	fl := m.fileLocks(o.req.NodeID, true)
+	switch o.step {
+	case 0:
+		if o.intr {
+			m.fail(o, EINTR, out)
+			return
+		}
+		if fl.busy != nil && fl.busy != o {
+			fl.waiting = append(fl.waiting, o)
+			return
+		}
+		if mode := lockMode(o.req.Lock.Type); mode != 0 && fl.conflict(o.req.LockOwner, mode) >= 0 {
+			if o.req.Opcode != fuseproto.OpSetlkw {
+				m.fail(o, EAGAIN, out)
+				return
+			}
+			if fl.busy == o {
+				fl.busy = nil
+				m.wake(fl, out)
+			}
+			fl.waiting = append(fl.waiting, o)
+			return
+		}
+		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
+		if o.lmode == fl.key {
+			m.granted(o, fl, out)
+			return
+		}
+		fl.busy, o.lsess = o, m.cfg.Session
+		if o.lmode == 0 {
+			_ = o.fs.Unlock(o.req.NodeID, fl.key, o.lsess)
+			o.step = 2
+			m.sendTxn(o, out)
+			return
+		}
+		o.step = 1
+		m.scanLocks(o, false, out)
+	case 1:
+		err := o.fs.Lock(o.req.NodeID, o.lmode, o.lsess, m.holders(o))
+		switch {
+		case errors.Is(err, meta.ErrLocked) && o.intr:
+			m.fail(o, EINTR, out)
+		case errors.Is(err, meta.ErrLocked) && o.req.Opcode != fuseproto.OpSetlkw:
+			m.fail(o, EAGAIN, out)
+		case errors.Is(err, meta.ErrLocked):
+			fl.busy, o.step = nil, 0
+			m.scanLocks(o, true, out)
+			m.wake(fl, out)
+		case err != nil:
+			m.fail(o, EIO, out)
+		default:
+			o.step = 2
+			m.sendTxn(o, out)
+		}
+	case -1:
+		if o.lsess != m.cfg.Session {
+			m.fail(o, EIO, out)
+			return
+		}
+		if fl.key == 0 {
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, 0, 0)
+		}
+		fl.key = o.lmode
+		m.granted(o, fl, out)
+	}
+}
+
+// granted gives o's owner its lock in memory and answers it.
+func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
+	w, _ := fl.after(o.req.LockOwner, &o.req)
+	i := fl.owner(w.id)
+	switch {
+	case len(w.ranges) == 0 && i >= 0:
+		fl.owners = slices.Delete(fl.owners, i, i+1)
+	case len(w.ranges) == 0:
+	case i >= 0:
+		fl.owners[i] = w
+	default:
+		fl.owners = append(fl.owners, w)
+	}
+	m.empty(o, out)
+}
+
+// getlk answers a GETLK with a lock that conflicts with its own, unwidened: a range an owner of
+// this mount holds over the bytes asked, or a live session's exclusive key, as a lock of the whole
+// file by no process; or with its own as LockUnlock. A session's shared key says only that some of
+// its owners read some range, so it answers no conflict: SQLite asks for its RESERVED byte to tell
+// a live writer from a hot journal, and a reader's SHARED range there is neither.
+func (m *Machine) getlk(o *op, out *Output) {
+	if o.step == 0 {
+		mode := lockMode(o.req.Lock.Type)
+		if fl := m.fileLocks(o.req.NodeID, false); fl != nil {
+			for _, w := range fl.owners {
+				for _, r := range w.ranges {
+					if w.id != o.req.LockOwner && r.start <= o.req.Lock.End && r.end >= o.req.Lock.Start && (mode == meta.LockExclusive || r.mode == meta.LockExclusive) {
+						m.lockReply(o, fuseproto.Lock{Start: r.start, End: r.end, Type: lockType(r.mode), PID: w.pid}, out)
+						return
+					}
+				}
+			}
+		}
+		o.step = 1
+		m.scanLocks(o, false, out)
+		return
+	}
+	lk := o.req.Lock
+	lk.Type = fuseproto.LockUnlock
+	for _, h := range m.holders(o) {
+		if h.Live && h.Session != m.cfg.Session && h.Mode == meta.LockExclusive {
+			lk = fuseproto.Lock{End: 1<<63 - 1, Type: lockType(h.Mode)}
+			break
+		}
+	}
+	m.lockReply(o, lk, out)
+}
+
+func (m *Machine) lockReply(o *op, lk fuseproto.Lock, out *Output) {
+	out.Replies = fuseproto.AppendLock(out.Replies, o.req.Unique, lk)
+	m.end(o, out)
+}
+
+// lockEnded hands the file's lock requests on once o, a lock request, ends: the next waits
+// behind no busy one, and each SETLKW held out by an owner looks again.
+func (m *Machine) lockEnded(o *op, out *Output) {
+	fl := m.fileLocks(o.req.NodeID, false)
+	if fl == nil {
+		return
+	}
+	if fl.busy == o {
+		fl.busy = nil
+	}
+	fl.waiting = slices.DeleteFunc(fl.waiting, func(p *op) bool { return p == o })
+	m.wake(fl, out)
+	if len(fl.owners) == 0 && fl.key == 0 && fl.busy == nil && len(fl.waiting) == 0 && !slices.ContainsFunc(m.ops, func(p *op) bool { return p != o && locking(p) && p.req.NodeID == fl.ino }) {
+		m.locks = slices.DeleteFunc(m.locks, func(f *fileLocks) bool { return f == fl })
+	}
+}
+
+func (m *Machine) wake(fl *fileLocks, out *Output) {
+	ws := fl.waiting
+	fl.waiting = nil
+	for _, p := range ws {
+		m.run(p, out)
+	}
+}
+
+func locking(o *op) bool {
+	switch o.req.Opcode {
+	case fuseproto.OpGetlk, fuseproto.OpSetlk, fuseproto.OpSetlkw:
+		return true
+	}
+	return false
+}
+
+// interrupt fails the SETLKW unique names with EINTR: at once while an owner holds it out, or
+// once its read or Txn in flight answers and it holds no lock. One already answered is gone.
+func (m *Machine) interrupt(unique uint64, out *Output) {
+	i := slices.IndexFunc(m.ops, func(o *op) bool {
+		return o.req.Opcode == fuseproto.OpSetlkw && o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
+	})
+	if i < 0 {
+		return
+	}
+	o := m.ops[i]
+	o.intr = true
+	if fl := m.fileLocks(o.req.NodeID, false); o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) {
+		m.fail(o, EINTR, out)
+	}
+}
+
+// unlockOwner lets go of owner's locks of ino, as a close does: every close of a process's file its
+// fcntl locks, the last close of an open file its flock.
+func (m *Machine) unlockOwner(ino, owner uint64, out *Output) {
+	if fl := m.fileLocks(ino, false); fl == nil || fl.owner(owner) < 0 {
+		return
+	}
+	o := m.newOp()
+	o.req = fuseproto.Request{Opcode: fuseproto.OpSetlk, NodeID: ino, LockOwner: owner, Lock: fuseproto.Lock{End: 1<<64 - 1, Type: fuseproto.LockUnlock}}
+	o.fs.Volume, o.fs.Req = m.cfg.Volume, nil
+	m.run(o, out)
+}
+
+// dropLocks forgets every lock of a session the mount left: its keys are free once its fence is
+// acknowledged, and a request in flight under it fails.
+func (m *Machine) dropLocks() {
+	for _, fl := range m.locks {
+		fl.owners, fl.key = nil, 0
+	}
+}

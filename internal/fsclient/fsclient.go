@@ -228,6 +228,11 @@ type Machine struct {
 	// wbBytes is the pool bytes the files' write-back buffers hold.
 	wbBytes int
 	use     usage
+	// locks are the files the mount's lock owners hold or wait on, and sessions the newest
+	// session table the node holds, once sessKnown, which says whose lock keys are free.
+	locks     []*fileLocks
+	sessions  chunkstore.SessionTable
+	sessKnown bool
 }
 
 // node is what the machine knows of an inode.
@@ -372,6 +377,11 @@ type op struct {
 	flush, granting, sized bool
 	flushed                uint64
 	flushErr               fuseproto.Errno
+	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
+	// kernel interrupts it.
+	lmode byte
+	lsess uint64
+	intr  bool
 }
 
 // New is a mount's machine.
@@ -389,6 +399,9 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 		lower(n, ino, 0, out)
 		n.wrote = false
 		m.unbuffer(n)
+	}
+	if session != m.cfg.Session {
+		m.dropLocks()
 	}
 	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
 }
@@ -523,6 +536,9 @@ func (m *Machine) lockOpen(o *op, n *node) bool {
 // unlock hands o's locks on until a queued request takes each: its inode's, and a CREATE's of
 // the file it opens. One may end without them, as a commit finding nothing left to commit does.
 func (m *Machine) unlock(o *op, out *Output) {
+	if locking(o) {
+		m.lockEnded(o, out)
+	}
 	m.unhold(o, o.req.NodeID, out)
 	if o.req.Opcode == fuseproto.OpCreate {
 		m.unhold(o, o.child, out)
@@ -555,6 +571,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 			m.forget(r.Forget(i))
 		}
 		return
+	case fuseproto.OpInterrupt:
+		m.interrupt(r.Interrupted, out)
+		return
 	}
 	m.seq++
 	m.resending = r.Unique&fuseproto.UniqueResend != 0
@@ -575,6 +594,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		return
 	}
 	o.lost = m.lost(r)
+	if r.Opcode == fuseproto.OpFlush || r.Opcode == fuseproto.OpRelease && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 {
+		m.unlockOwner(r.NodeID, r.LockOwner, out)
+	}
 	if r.Opcode == fuseproto.OpWrite {
 		m.write(o, r.Data, out)
 		return
@@ -850,62 +872,6 @@ func (m *Machine) internalDone(o *op, out *Output) {
 	}
 }
 
-func (m *Machine) internal(kind fuseproto.Opcode, slot uint32, out *Output) *op {
-	o := m.newOp()
-	o.req.Opcode, o.slot = kind, slot
-	o.fs.Volume, o.fs.CaseIndex, o.fs.Req = m.cfg.Volume, false, nil
-	switch kind {
-	case opReserveInodes:
-		_ = o.fs.ReserveInodes(slot)
-		m.sendTxn(o, out)
-	case opReadFree:
-		m.get(o, 0, 0, meta.SlotFree, nil, out)
-	case opReserveSlots:
-		_ = o.fs.ReserveSlots(0)
-		m.sendTxn(o, out)
-	}
-	return o
-}
-
-func (m *Machine) needSlots(out *Output) {
-	if !m.alloc.NeedSlots() {
-		return
-	}
-	if m.alloc.Free() {
-		m.internal(opReserveSlots, 0, out)
-	} else {
-		m.internal(opReadFree, 0, out)
-	}
-}
-
-// inode takes a new inode ID in dir's slot, or for a directory sequence 1 of a fresh slot;
-// false holds the request until a reservation lands.
-func (m *Machine) inode(o *op, dir bool, out *Output) bool {
-	if dir {
-		s, ok := m.alloc.Slot()
-		m.needSlots(out)
-		if ok {
-			o.child, o.fresh, o.slot = uint64(s)<<meta.SeqBits|1, true, s
-			return true
-		}
-		if !m.alloc.NoSlots() {
-			m.blocked = append(m.blocked, o)
-			return false
-		}
-	}
-	slot := uint32(o.req.NodeID >> meta.SeqBits)
-	id, ok := m.alloc.Inode(slot)
-	if m.alloc.NeedInodes(slot) {
-		m.internal(opReserveInodes, slot, out)
-	}
-	if !ok {
-		m.blocked = append(m.blocked, o)
-		return false
-	}
-	o.child = id
-	return true
-}
-
 // run moves o on from its step, once every answer it waits for is in.
 func (m *Machine) run(o *op, out *Output) {
 	if o.pending > 0 {
@@ -974,6 +940,10 @@ func (m *Machine) run(o *op, out *Output) {
 		m.raised(o, out)
 	case fuseproto.OpFlush, fuseproto.OpFsync:
 		m.commit(o, out)
+	case fuseproto.OpSetlk, fuseproto.OpSetlkw:
+		m.setlk(o, out)
+	case fuseproto.OpGetlk:
+		m.getlk(o, out)
 	default:
 		m.perCall(o, out)
 	}

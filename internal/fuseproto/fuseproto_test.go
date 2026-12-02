@@ -117,6 +117,16 @@ var goldenRequests = map[string]Request{
 	"mknod": with(hdr(OpMknod, 0x18e, 1), func(r *Request) {
 		r.Mode, r.Rdev, r.Umask, r.Name = 020644, 1<<8|3, 022, []byte("null")
 	}),
+	"setlkw": with(hdr(OpSetlkw, 0x190, 7), func(r *Request) {
+		r.Fh, r.LockOwner, r.Lock = 7, 0x99, Lock{Start: 24, End: 1<<63 - 1, Type: LockWrite, PID: 4242}
+	}),
+	"setlk": with(hdr(OpSetlk, 0x192, 7), func(r *Request) {
+		r.Fh, r.LockOwner, r.OpFlags, r.Lock = 7, 0x99, LockFlock, Lock{End: 1<<63 - 1, Type: LockRead, PID: 4242}
+	}),
+	"getlk": with(hdr(OpGetlk, 0x194, 7), func(r *Request) {
+		r.Fh, r.LockOwner, r.OpFlags, r.Lock = 7, 0x99, LockFlock, Lock{End: 1<<63 - 1, Type: LockRead, PID: 4242}
+	}),
+	"interrupt": with(hdr(OpInterrupt, 0x195, 0), func(r *Request) { r.Interrupted = 0x190 }),
 }
 
 func TestGoldenRequestsDecode(t *testing.T) {
@@ -133,7 +143,7 @@ func TestGoldenRequestsDecode(t *testing.T) {
 	}
 
 	var r Request
-	if err := Decode(frames["unknown"], &r); !errors.Is(err, ErrOpcode) || r.Unique != 0x174 || r.Opcode != 36 {
+	if err := Decode(frames["unknown"], &r); !errors.Is(err, ErrOpcode) || r.Unique != 0x174 || r.Opcode != 37 {
 		t.Errorf("unknown opcode: %v, %+v", err, r)
 	}
 }
@@ -207,6 +217,7 @@ func TestGoldenRepliesEncode(t *testing.T) {
 		"statfs_reply": AppendStatfs(nil, 0x172, &Statfs{Blocks: 1000, Bfree: 900, Bavail: 800, Files: 100, Ffree: 90,
 			Bsize: 4096, NameLen: 255, Frsize: 4096}),
 		"empty_reply": AppendEmpty(nil, 0x162),
+		"getlk_reply": AppendLock(nil, 0x194, Lock{End: 1<<63 - 1, Type: LockWrite, PID: 4243}),
 		"error_reply": AppendError(nil, 0x800000000000014c, 17),
 		"readdirplus_reply": func() []byte {
 			b := make([]byte, OutHeaderSize)

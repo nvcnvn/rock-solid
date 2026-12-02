@@ -317,6 +317,9 @@ func (n *Node) Session(ctx *core.Context) (uint64, core.Tick) {
 	return n.sess.Session(), left
 }
 
+// Sessions is the newest session table the node holds.
+func (n *Node) Sessions() *chunkstore.SessionTable { return &n.table }
+
 // Settled reports whether every storage node refuses the writes of the session's older incarnations.
 func (n *Node) Settled() bool { return n.sess == nil || n.sess.Settled() }
 
