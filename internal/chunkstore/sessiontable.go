@@ -86,3 +86,70 @@ func PurgerSession(group uint64) uint64 { return purgerSessions | group }
 func (t *SessionTable) newer(u *SessionTable) bool {
 	return t.Version > u.Version || t.Version == u.Version && t.Next > u.Next
 }
+
+// SetSessions applies t if it is newer than the table the store holds: from then on the store
+// refuses, with ErrFenced when it orders them, the writes and punches of the sessions t fenced,
+// those already queued included, and its index drops their resend table. A replay may bring that
+// table back, so the store drops it again when it serves after one, or at its first table.
+func (s *Store) SetSessions(t SessionTable) {
+	if !t.newer(&s.fence) {
+		return
+	}
+	fences := t.Next-uint64(len(t.Live)) > s.fence.Next-uint64(len(s.fence.Live))
+	if t.startsRound(&s.fence) && !s.plant.ackBeforeAnswered {
+		s.seq++
+	}
+	acks := make([]uint64, len(t.Deleting))
+	for i, d := range t.Deleting {
+		acks[i] = s.seq
+		if j, ok := slices.BinarySearchFunc(s.fence.Deleting, d, cmpDeleting); ok && s.fence.Deleting[j].Round == d.Round {
+			acks[i] = s.acks[j]
+		} else if s.plant.ackBeforeAnswered {
+			acks[i] = 0
+		}
+	}
+	s.fence, s.acks = t, acks
+	if fences && s.phase == serving {
+		s.ix.forgetSessions(&s.fence)
+	}
+}
+
+// Sessions is the session table the store holds.
+func (s *Store) Sessions() *SessionTable { return &s.fence }
+
+// Acknowledges reports whether the table the store holds lists volume v of pool and the store
+// acknowledges its round: every write and recovery copy of the volume it took before applying the
+// round is answered, so a sweep that starts once every store acknowledges it finds every copy the
+// store will ever map. A store that cannot answer one, its PG unable to activate, holds back that
+// volume alone.
+func (s *Store) Acknowledges(pool core.PoolID, v core.VolumeID) bool {
+	i, ok := slices.BinarySearchFunc(s.fence.Deleting, DeletingVolume{Pool: pool, Volume: v}, cmpDeleting)
+	if ok && s.acks[i] != 0 && !s.answering(pool, v, s.acks[i]) {
+		s.acks[i] = 0
+	}
+	return ok && s.acks[i] == 0
+}
+
+// answering reports whether an op the store took before seq, of a chunk of volume v of pool, is
+// not answered.
+func (s *Store) answering(pool core.PoolID, v core.VolumeID, seq uint64) bool {
+	for i := range s.chunks {
+		cs := &s.chunks[i]
+		if !cs.live || cs.pool != pool || cs.id.Volume != v {
+			continue
+		}
+		for _, q := range [2][]int32{cs.pending, cs.waiting} {
+			if slices.ContainsFunc(q, func(oi int32) bool { o := &s.ops[oi]; return o.seq < seq && !(o.req.Recover && s.plant.copyLanded) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SeeIncarnation records incarnation inc of a client session; the store refuses the older incarnations' writes and punches with ErrFenced when it orders them.
+func (s *Store) SeeIncarnation(session, inc uint64) {
+	if inc > s.sessions[session] {
+		s.sessions[session] = inc
+	}
+}

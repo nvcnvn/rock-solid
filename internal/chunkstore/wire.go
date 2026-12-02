@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 // WireVersion is the first byte of every message, its protocol byte.
@@ -865,4 +866,18 @@ func allZero(b []byte) bool {
 		}
 	}
 	return true
+}
+
+func statusOf(err error) Status {
+	switch {
+	case err == nil:
+		return StatusOK
+	case errors.Is(err, disklog.ErrNoSpace):
+		return StatusNoSpace
+	case errors.Is(err, ErrVersion):
+		return StatusMismatch
+	case errors.Is(err, ErrDeleted):
+		return StatusDeleted
+	}
+	return StatusRefused
 }

@@ -1729,20 +1729,6 @@ func (r *Replica) logged(ctx *core.Context, l Reply, out *ReplicaOutput) {
 	r.tryCommit(ctx, i)
 }
 
-func statusOf(err error) Status {
-	switch {
-	case err == nil:
-		return StatusOK
-	case errors.Is(err, disklog.ErrNoSpace):
-		return StatusNoSpace
-	case errors.Is(err, ErrVersion):
-		return StatusMismatch
-	case errors.Is(err, ErrDeleted):
-		return StatusDeleted
-	}
-	return StatusRefused
-}
-
 // ack takes a member's acknowledgment of a version, which ends its send only if it answers the latest.
 func (r *Replica) ack(ctx *core.Context, peer core.NodeID, rp *Response, out *ReplicaOutput) {
 	req := uint64(rp.ID & (1<<sendShift - 1))
