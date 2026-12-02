@@ -99,7 +99,7 @@ type Daemon struct {
 // New is a daemon of cfg's mount, with no session, shard map or device yet. The volume's one data
 // group spans every slot.
 func New(cfg Config) *Daemon {
-	return &Daemon{cfg: cfg, g: fsclient.NewMount(fsclient.Config{Volume: cfg.Volume, Pool: cfg.Pool, Mount: 1, SlotLimit: 1<<32 - 1}, cfg.Inc), state: -1}
+	return &Daemon{cfg: cfg, g: fsclient.NewMount(fsclient.Config{Volume: cfg.Volume, Pool: cfg.Pool, Mount: 1, SlotLimit: 1<<32 - 1}, cfg.Inc), state: -1, buf: core.NoBuf}
 }
 
 // Ready reports whether the daemon can serve: it holds a session and a shard map that places
@@ -226,9 +226,10 @@ func (d *Daemon) Serve(ctx *core.Context, acts []core.Action) ([]core.Action, er
 	return d.serve(ctx, acts, batch)
 }
 
-// serve reads and serves up to limit requests from the device, or all it holds for a limit below 0.
+// serve reads and serves up to limit requests from the device, or all it holds for a limit below 0;
+// none before Attach.
 func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core.Action, error) {
-	for i := 0; i != limit && d.broken == nil; i++ {
+	for i := 0; i != limit && d.broken == nil && d.buf != core.NoBuf; i++ {
 		buf := ctx.Pool.Bytes(d.buf)[:ReadBuffer]
 		n, err := d.dev.Read(buf)
 		if err != nil {

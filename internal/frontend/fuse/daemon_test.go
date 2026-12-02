@@ -535,3 +535,16 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 		t.Fatalf("the adopted daemon's first state write %+v, %v, want seq 6 in its predecessor's memfd", got, err)
 	}
 }
+
+// A daemon whose mount is not attached yet takes a meta answer, the answer to its read of the
+// volume's record, and a Resumed with no device to read dry.
+func TestADaemonWithNoDeviceTakesAMetaAnswerAndAResume(t *testing.T) {
+	ctx := core.Context{Pool: core.NewPool([][]byte{make([]byte, 1<<20)}, 0)}
+	d := New(Config{Volume: 1, Inc: 1})
+	ev := core.Event{Kind: core.EvNetRecv}
+	if err := meta.EncodeReadAnswer(ctx.Pool, 2, &meta.ReadAnswer{Token: 1}, &ev.Msg); err != nil {
+		t.Fatal(err)
+	}
+	d.OnEvent(&ctx, &ev, nil)
+	d.Resumed(&ctx, nil)
+}
