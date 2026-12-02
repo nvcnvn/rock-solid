@@ -1,10 +1,12 @@
 package node
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -35,7 +37,8 @@ const (
 	invWbLost     = "a read in a handle opened after a clean close sees the bytes that close covers"
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
-	invWbErrno    = "every system call succeeds, but a write past write_limit fails ENOSPC and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read fails EIO when a primary answers it from its missing list"
+	invWbBudget   = "no write is buffered past the grant the leader's last answer taken gave node 4, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
+	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read fails EIO when a primary answers a read of one of its chunks from its missing list"
 	invWbKernel   = "the kernel takes every reply"
 )
 
@@ -65,34 +68,53 @@ type wbRun struct {
 	mounted, started, quiet bool
 	upd                     chunkstore.Update
 	rp                      chunkstore.Response
-	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt
-	// when each inode's flushes failed; taken node 4's session and takenAt when it took each;
-	// beatOf the session of each heartbeat node 4 sent, by request, and grantedUnder the sessions
-	// an answer to one of their heartbeats granted space.
+	// granted is the inode of each granted chunk write sent and not yet answered, by ID, and reads
+	// the chunk of each read sent; failedAt when each inode's flushes failed; taken node 4's session
+	// and takenAt when it took each; sentBeats each heartbeat node 4 sent in its session, by
+	// request, and grantedUnder the sessions an answer to one of their heartbeats granted space.
 	granted      map[core.RequestID]uint64
+	reads        map[core.RequestID]core.ChunkID
 	failedAt     map[uint64][]core.Tick
 	taken        uint64
 	takenAt      []core.Tick
-	beatOf       map[uint64]uint64
+	sentBeats    map[uint64]wbBeat
 	grantedUnder map[uint64]bool
 	beat         meta.SessionBeat
 	answer       meta.SessionAnswer
+	rd           chunkstore.Read
+	// grant is pool 1's grant from the last answer node 4 took, as GrantClient.Answer takes one
+	// (the newest request from an issuer not older), base the flush count its heartbeat reported,
+	// and charged node 4's flushed and buffered blocks at the last check of invWbBudget.
+	grant, base, charged, answeredReq, beatSession uint64
+	issuer                                         meta.Issuer
 	// cut is the reads that returned less than they asked, with no error, when a page past those
 	// bytes may have failed EIO (mayEIO): the kernel returns what it copied first.
 	cut []int
-	// missingAt is when a primary answered a read of a chunk on its own missing list, which fails
-	// the read (roadmap.md's open question on such reads).
-	missingAt []core.Tick
-	// lastGrant is the grant seen held after node 4's last pass, wasDue whether a heartbeat was
-	// due early then, and wasSpent whether the grant had used up its reuse budget.
-	lastGrant                              uint64
-	wasDue, wasSpent                       bool
-	grantErr, answerErr, errnoErr, kernErr error
+	// missing is each read a primary answered from its own missing list, which fails the read
+	// (roadmap.md's open question on such reads), and noSpaceAt when a device refused a write
+	// sent through for space.
+	missing   []missedRead
+	noSpaceAt []core.Tick
+	// wasDue is whether a heartbeat was due early after node 4's last pass.
+	wasDue                                            bool
+	grantErr, answerErr, budgetErr, errnoErr, kernErr error
 	wbCounts
 }
 
+// wbBeat is a heartbeat of node 4: its session, and whether it reported pool 1 and that pool's
+// flush count.
+type wbBeat struct {
+	session, flushed uint64
+	pool             bool
+}
+
+type missedRead struct {
+	chunk core.ChunkID
+	at    core.Tick
+}
+
 // wbCounts is what a write-back run saw: flushes sent granted, writes sent through and of them
-// while the grant's budget was used up, answers that gave a used-up budget back, grants that shrank,
+// while the observed grant's budget was used up, answers that gave a used-up budget back, grants that shrank,
 // heartbeats and of them those sent early, sessions taken after the first, and writes refused
 // ENOSPC past write_limit.
 type wbCounts struct {
@@ -105,7 +127,7 @@ func (c *wbCounts) add(o wbCounts) {
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
-	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, beatOf: map[uint64]uint64{}}
+	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, reads: map[core.RequestID]core.ChunkID{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]
 	w.sr.wb = w
 	w.hist = sim.NewHistory(w.s, 1<<14)
@@ -131,6 +153,7 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	})
 	w.inv.Register(invWbGranted, func() error { return w.grantErr })
 	w.inv.Register(invWbAnswered, func() error { return w.answerErr })
+	w.inv.Register(invWbBudget, func() error { return w.budgetErr })
 	w.inv.Register(invWbErrno, func() error { return w.errnoErr })
 	w.inv.Register(invWbKernel, func() error { return w.kernErr })
 	return w
@@ -205,25 +228,28 @@ func (w *wbRun) take(ctx *core.Context, acts []core.Action) []core.Action {
 	return acts
 }
 
-// observe notes node 4's session, the grant it holds and the heartbeats it sends.
+// observe notes node 4's session and the heartbeats it sends: one in a new session holds no grant.
 func (w *wbRun) observe(ctx *core.Context, out *Output) {
 	n := w.sr.nl.N
 	if id, _ := n.Session(ctx); id != w.taken {
 		if w.taken != 0 {
 			w.newSessions++
 		}
-		w.taken, w.lastGrant = id, 0
+		w.taken = id
 		w.takenAt = append(w.takenAt, w.s.Time())
 	}
-	grant, _ := n.Grants().Granted(runPool)
-	if grant > 0 && grant < w.lastGrant {
-		w.shrinks++
-	}
-	w.lastGrant = grant
 	for i := range out.Actions {
 		if a := &out.Actions[i]; a.Kind == core.ActNetSend && a.Msg.Group() {
 			if _, kind, _, ok := meta.Peek(&a.Msg); ok && kind == meta.KindSessionBeat && meta.DecodeSessionBeat(ctx.Pool, &a.Msg, &w.beat) == nil {
-				w.beatOf[w.beat.Request] = w.beat.Session
+				if w.beat.Session != w.beatSession {
+					w.beatSession, w.grant = w.beat.Session, 0
+					clear(w.sentBeats)
+				}
+				b := wbBeat{session: w.beat.Session}
+				if i := slices.IndexFunc(w.beat.Pools, func(p meta.PoolBeat) bool { return p.Pool == runPool }); i >= 0 {
+					b.flushed, b.pool = w.beat.Pools[i].Flushed, true
+				}
+				w.sentBeats[w.beat.Request] = b
 				w.beats++
 				if w.wasDue {
 					w.early++
@@ -232,14 +258,10 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		}
 	}
 	w.wasDue = n.Grants().Due()
-	spent := n.Grants().Spent(runPool)
-	if w.wasSpent && !spent {
-		w.refills++
-	}
-	w.wasSpent = spent
 }
 
-// answered notes an answer to node 4's heartbeat that grants pool 1 space, before node 4 takes it.
+// answered takes an answer to node 4's heartbeat, before node 4 takes it: pool 1's grant and the
+// flush count its budget counts from, and whether it granted the heartbeat's session space.
 func (w *wbRun) answered(ctx *core.Context, ev *core.Event) {
 	if ev.Kind != core.EvNetRecv || !ev.Msg.Group() {
 		return
@@ -247,12 +269,50 @@ func (w *wbRun) answered(ctx *core.Context, ev *core.Event) {
 	if _, kind, _, ok := meta.Peek(&ev.Msg); !ok || kind != meta.KindRenewed {
 		return
 	}
-	if _, err := meta.DecodeRenewed(ctx.Pool, &ev.Msg, &w.answer); err != nil || w.answer.Status != meta.SessionRenewed {
+	a := &w.answer
+	if _, err := meta.DecodeRenewed(ctx.Pool, &ev.Msg, a); err != nil {
 		return
 	}
-	if slices.ContainsFunc(w.answer.Grants, func(g meta.PoolGrant) bool { return g.Pool == runPool && g.Grant > 0 }) {
-		w.grantedUnder[w.beatOf[w.answer.Request]] = true
+	grant := uint64(0)
+	if i := slices.IndexFunc(a.Grants, func(g meta.PoolGrant) bool { return g.Pool == runPool }); i >= 0 && a.Status != meta.SessionFenced {
+		grant = a.Grants[i].Grant
 	}
+	b, ok := w.sentBeats[a.Request]
+	if a.Status == meta.SessionRenewed && grant > 0 {
+		w.grantedUnder[b.session] = true
+	}
+	if a.Request <= w.answeredReq || cmp.Or(cmp.Compare(a.Issuer.Term, w.issuer.Term), cmp.Compare(a.Issuer.Start, w.issuer.Start)) < 0 {
+		return
+	}
+	w.answeredReq, w.issuer = a.Request, a.Issuer
+	if !ok || !b.pool {
+		return
+	}
+	if grant > 0 && grant < w.grant {
+		w.shrinks++
+	}
+	_, buffered, flushed := w.sr.nl.N.Grants().Granted(runPool)
+	used := w.used(buffered + flushed)
+	w.grant, w.base = grant, b.flushed
+	if used && !w.used(buffered+flushed) {
+		w.refills++
+	}
+}
+
+// used reports whether charged, node 4's flushed and buffered blocks, used up the budget of the
+// grant observed.
+func (w *wbRun) used(charged uint64) bool {
+	return w.grant > 0 && charged-w.base >= (1+meta.ReuseBudget)*w.grant
+}
+
+// budget checks what node 4 buffered since the last check against the grant observed.
+func (w *wbRun) budget() {
+	_, buffered, flushed := w.sr.nl.N.Grants().Granted(runPool)
+	c := buffered + flushed
+	if c > w.charged && (buffered > w.grant || c-w.base > (1+meta.ReuseBudget)*w.grant) && w.budgetErr == nil {
+		w.budgetErr = fmt.Errorf("at %d node 4 buffered %d blocks, %d buffered and %d flushed since the heartbeat of the grant of %d answered", w.s.Time(), c-w.charged, buffered, c-buffered-w.base, w.grant)
+	}
+	w.charged = c
 }
 
 // onEvent hands the mount ev, serving every request the kernel queued first if ev is a meta
@@ -298,6 +358,7 @@ func (w *wbRun) drain() {
 // flush has the mount write its replies to the kernel and make its actions, noting its chunk writes.
 func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
 	w.g.Flush(c, &w.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, func() {}, w.reply)
+	w.budget()
 	for i := range w.out.Actions {
 		w.sent(c, &w.out.Actions[i])
 	}
@@ -317,13 +378,16 @@ func (w *wbRun) sent(c *core.Context, a *core.Action) {
 		return
 	}
 	frame, data := chunkstore.Frame(c.Pool, &a.Msg)
-	if k, err := chunkstore.Peek(frame); err != nil || k != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &w.upd) != nil {
+	k, err := chunkstore.Peek(frame)
+	if err == nil && k == chunkstore.KindRead && chunkstore.DecodeRead(frame, data, &w.rd) == nil {
+		w.reads[w.rd.ID] = w.rd.Chunk
+	}
+	if err != nil || k != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &w.upd) != nil {
 		return
 	}
-	n := w.sr.nl.N
 	if !w.upd.Granted {
 		w.throughs++
-		if n.Grants().Spent(runPool) {
+		if _, buffered, flushed := w.sr.nl.N.Grants().Granted(runPool); w.used(buffered + flushed) {
 			w.spentThroughs++
 		}
 		return
@@ -345,14 +409,20 @@ func (w *wbRun) replied(c *core.Context, ev *core.Event) {
 	if chunkstore.DecodeResponse(frame, data, &w.rp) != nil {
 		return
 	}
-	if w.rp.Kind == chunkstore.KindReadReply && w.rp.Status == chunkstore.StatusMissing {
-		w.missingAt = append(w.missingAt, w.s.Time())
+	if chunk, ok := w.reads[w.rp.ID]; ok && w.rp.Kind == chunkstore.KindReadReply {
+		delete(w.reads, w.rp.ID)
+		if w.rp.Status == chunkstore.StatusMissing {
+			w.missing = append(w.missing, missedRead{chunk, w.s.Time()})
+		}
 	}
 	if w.rp.Kind != chunkstore.KindReply {
 		return
 	}
 	ino, ok := w.granted[w.rp.ID]
 	if !ok {
+		if w.rp.Status == chunkstore.StatusNoSpace {
+			w.noSpaceAt = append(w.noSpaceAt, w.s.Time())
+		}
 		return
 	}
 	switch w.rp.Status {
@@ -493,13 +563,13 @@ func (pr *wbProc) took(op sim.Op) bool {
 	return true
 }
 
-// excused reports whether op of kind may fail as it did: a write ENOSPC past write_limit, any call
-// EIO once the node took a new session since the handle opened, a read EIO a primary's missing
-// chunk answered, and an fsync or close once a
-// flush of its file failed since the handle opened or last failed.
+// excused reports whether op of kind may fail as it did: a write ENOSPC while a device refused a
+// write through for space, any call EIO once the node took a new session since the handle opened, a
+// read EIO a primary's missing chunk answered, and an fsync or close once a flush of its file failed
+// since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
-	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) {
+	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) && slices.ContainsFunc(w.noSpaceAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete }) {
 		return true
 	}
 	if e == int32(fsclient.EIO) && pr.mayEIO(op, kind) {
@@ -511,11 +581,15 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 }
 
 // mayEIO reports whether op of kind may fail EIO: once node 4 took a new session since the
-// handle opened, or for a read, once a primary answered a read from its missing list while op ran.
+// handle opened, or for a read, once a primary answered a read of a chunk op covers from its
+// missing list while op ran.
 func (pr *wbProc) mayEIO(op sim.Op, kind uint64) bool {
 	w := pr.w
+	first, last := op.Input[1]/core.ChunkSize, (op.Input[1]+max(op.Input[2], 1)-1)/core.ChunkSize
 	return slices.ContainsFunc(w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete }) ||
-		kind == sim.FileRead && slices.ContainsFunc(w.missingAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete })
+		kind == sim.FileRead && slices.ContainsFunc(w.missing, func(m missedRead) bool {
+			return uint64(m.chunk.Inode) == pr.ino && uint64(m.chunk.Index) >= first && uint64(m.chunk.Index) <= last && m.at >= op.Invoke && m.at <= op.Complete
+		})
 }
 
 // wbGrow is the most a writer grows its file past the size it found.
@@ -645,26 +719,17 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	}
 }
 
-// A daemon that reuses its grant for the whole session lease, rather than its reuse budget,
-// never uses a budget up, so over the write-back run's seeds no write goes through for want of
-// one and no heartbeat goes early.
+// A daemon whose Buffer drops its reuse budget, reusing its grant for the whole session lease,
+// buffers past the budget the leader's last answer gave, which fails a write-back run.
 func TestAPlantedGrantClientBugFailsTheWriteBackRun(t *testing.T) {
-	var all wbCounts
 	for seed := range uint64(wbSeeds) {
 		w := newWbRun(t, wbFirstSeed+seed)
 		w.sr.nl.N.Grants().PlantWholeLease()
-		c, err := w.run()
-		if err != nil {
-			t.Fatalf("seed %d: %v", wbFirstSeed+seed, err)
-		}
-		all.add(c)
-	}
-	s := all.short()
-	for _, want := range []string{"spentThroughs", "refills", "early"} {
-		if !slices.Contains(s, want) {
-			t.Errorf("the planted runs showed %s: %+v", want, all)
+		if _, err := w.run(); err != nil && strings.Contains(err.Error(), invWbBudget) {
+			return
 		}
 	}
+	t.Errorf("no planted run of seeds %d to %d broke %q", wbFirstSeed, wbFirstSeed+wbSeeds-1, invWbBudget)
 }
 
 // Seed 28 crashes a store whose cleaner had freed a segment holding blocks a gated write overwrote after the replay

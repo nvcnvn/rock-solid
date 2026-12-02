@@ -32,7 +32,7 @@ func TestAGrantAnswerIsTakenOnlyFromANewerRequestAndAnIssuerNotOlder(t *testing.
 	if beatAnswer(&g, 7, Issuer{Term: 3, Start: 9}, 500) {
 		t.Error("an answer of an earlier lease in the same term was taken")
 	}
-	if grant, _ := g.Granted(1); grant != 100 {
+	if grant, _, _ := g.Granted(1); grant != 100 {
 		t.Errorf("grant %d, want 100", grant)
 	}
 	b := SessionBeat{Request: 8}

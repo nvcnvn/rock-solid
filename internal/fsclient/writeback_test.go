@@ -42,7 +42,7 @@ func TestWritesAreBufferedUnderTheGrantAndFlushedBeforeTheyAreNeeded(t *testing.
 	if len(h.data[ino]) != 0 {
 		t.Fatalf("buffered writes reached the chunks: %d bytes", len(h.data[ino]))
 	}
-	if _, buffered := g.Granted(0); buffered != 1 {
+	if _, buffered, _ := g.Granted(0); buffered != 1 {
 		t.Fatalf("three appends in one block charged %d blocks", buffered)
 	}
 	if got := h.read(ino, fh, 0, 300); !bytes.Equal(got, want[:300]) {
@@ -61,7 +61,7 @@ func TestWritesAreBufferedUnderTheGrantAndFlushedBeforeTheyAreNeeded(t *testing.
 	if a := h.attr(ino); a.Size != 400 || !bytes.Equal(h.data[ino], want) {
 		t.Fatalf("after the fsync size %d, chunks %q", a.Size, h.data[ino])
 	}
-	if grant, buffered := g.Granted(0); grant != 2 || buffered != 0 {
+	if grant, buffered, _ := g.Granted(0); grant != 2 || buffered != 0 {
 		t.Fatalf("after its flushes the grant holds %d of %d blocks buffered", buffered, grant)
 	}
 
@@ -72,7 +72,7 @@ func TestWritesAreBufferedUnderTheGrantAndFlushedBeforeTheyAreNeeded(t *testing.
 	if len(h.data[ino]) != 3*core.BlockSize {
 		t.Fatalf("a write past a 2-block grant left the chunks %d bytes long, want the 2 blocks before it flushed", len(h.data[ino]))
 	}
-	if _, buffered := g.Granted(0); buffered != 1 {
+	if _, buffered, _ := g.Granted(0); buffered != 1 {
 		t.Fatalf("after a write past the grant flushed the rest %d blocks are buffered, want its 1", buffered)
 	}
 }
@@ -89,7 +89,7 @@ func TestAWriteFillingItsChunkFlushesIt(t *testing.T) {
 	if len(h.data[ino]) != core.ChunkSize {
 		t.Fatalf("a full chunk left %d bytes on the chunks", len(h.data[ino]))
 	}
-	if _, buffered := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
+	if _, buffered, _ := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
 		t.Fatalf("after a full chunk's flush %d blocks and %d pool bytes stay buffered", buffered, h.m.wbBytes)
 	}
 }
@@ -117,7 +117,7 @@ func TestAFailedFlushReachesEachHandleOnce(t *testing.T) {
 	h.ok(h.sync(fuseproto.OpFlush, ino, b))
 	h.ok(h.sync(fuseproto.OpFlush, ino, c))
 	h.ok(h.sync(fuseproto.OpFlush, ino, a))
-	if _, buffered := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
+	if _, buffered, _ := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
 		t.Fatalf("a failed flush left %d blocks and %d pool bytes buffered", buffered, h.m.wbBytes)
 	}
 }

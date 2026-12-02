@@ -45,7 +45,8 @@ type grantClientPlants struct {
 	wholeLease, fromReply, sinceBeat, floorReused bool
 }
 
-// PlantWholeLease plants a grant reused for the whole session lease, for the runs of other packages.
+// PlantWholeLease plants a grant reused for the whole session lease: Buffer drops its budget
+// clause. For the runs of other packages.
 func (g *GrantClient) PlantWholeLease() { g.plant.wholeLease = true }
 
 // maxUnanswered is the most heartbeats a pool keeps the flush count of while unanswered: an
@@ -106,7 +107,7 @@ func (g *GrantClient) Due() bool {
 }
 
 func (g *GrantClient) due(c *clientGrant) bool {
-	return !c.early && c.grant > 0 && c.flushed-c.since >= c.grant && !g.plant.wholeLease
+	return !c.early && c.grant > 0 && c.flushed-c.since >= c.grant
 }
 
 // Beat appends to b, a heartbeat SessionClient.Beat filled, each pool's ask, buffered blocks, held
@@ -165,15 +166,9 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 	return true
 }
 
-// Spent reports whether pool p's grant has used up its reuse budget, so Buffer writes nothing
-// through it until the next answer.
-func (g *GrantClient) Spent(p core.PoolID) bool {
+// Granted is pool p's grant held, what is buffered under it and the count of blocks flushed, in
+// blocks.
+func (g *GrantClient) Granted(p core.PoolID) (grant, buffered, flushed uint64) {
 	c := g.of(p)
-	return c.grant > 0 && !g.plant.wholeLease && c.flushed-c.since+c.buffered >= (1+ReuseBudget)*c.grant
-}
-
-// Granted is pool p's grant held and what is buffered under it, in blocks.
-func (g *GrantClient) Granted(p core.PoolID) (grant, buffered uint64) {
-	c := g.of(p)
-	return c.grant, c.buffered
+	return c.grant, c.buffered, c.flushed
 }

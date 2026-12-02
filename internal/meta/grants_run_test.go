@@ -290,7 +290,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 			if w := rng.Uint64N(g.writeRate + 1); !g.idle && (int(now/sec)+i)%4 != 0 && !g.gc.Buffer(g.pool, w, now) {
 				pick(g.pool).land(w, false)
 			}
-			if _, buffered := g.gc.Granted(g.pool); buffered > 0 {
+			if _, buffered, _ := g.gc.Granted(g.pool); buffered > 0 {
 				f := min(buffered, g.flushRate)
 				g.gc.Flushed(g.pool, f)
 				if !slices.ContainsFunc(r.ctl.SessionTable().Sessions, func(e SessionEntry) bool { return e.ID == g.id }) {
