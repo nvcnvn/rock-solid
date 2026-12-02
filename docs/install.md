@@ -10,7 +10,9 @@ assumes you know Kubernetes, Helm and CSI.
   so a new build means stopping the workloads and every daemon.
 - No metadata export or restore, and a control-plane voter whose disk is lost is never replaced:
   losing most voters' disks loses the cluster, and with one voter, losing its disk does.
-- A deleted PVC's space is never freed, a PVC's size is not enforced, and `flock` is not supported.
+- A deleted PVC's space returns once every disk of the cluster is up or declared lost and a lost
+  disk's PGs have refilled on the others; a pool with no disk to refill them on keeps it.
+- A PVC's size is not enforced, and `flock` is not supported.
 - Use pool 1 for every StorageClass: a mount writes in pool 1 whatever its class says.
 - No port authenticates: the cluster network must be trusted.
 - A mount survives a restart of its node's mounter pod, but deleting a node's `rs-csi-node` pod drops
