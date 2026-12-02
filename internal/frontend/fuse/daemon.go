@@ -108,6 +108,9 @@ func (d *Daemon) Ready() bool { return d.g.Ready() }
 // WantsTable reports that the daemon holds no placement table, or its chunk client waits for a newer one.
 func (d *Daemon) WantsTable() bool { return d.g.WantsTable() }
 
+// SetGrants makes the mount buffer WRITEs under the node's space grants g (fsclient.Mount.SetGrants).
+func (d *Daemon) SetGrants(g *meta.GrantClient, writeBack int) { d.g.SetGrants(g, writeBack) }
+
 // Refused takes the last error the device gave a reply since the last call, nil if none: the
 // kernel failed that request and the mount serves on. EINVAL is not among them: the kernel gives
 // it a frame it cannot take, before it finds the request, which then never ends; only an encoder

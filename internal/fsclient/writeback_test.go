@@ -1,0 +1,275 @@
+package fsclient
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// granted is a node's grants holding blocks of pool p.
+func granted(p core.PoolID, blocks uint64) *meta.GrantClient {
+	g := &meta.GrantClient{}
+	g.Buffer(p, 0, 0)
+	b := meta.SessionBeat{Request: 1}
+	g.Beat(&b)
+	g.Answer(&meta.SessionAnswer{Request: 1, Status: meta.SessionRenewed, Grants: []meta.PoolGrant{{Pool: p, Grant: blocks}}})
+	return g
+}
+
+func (h *mount) sync(op fuseproto.Opcode, ino, fh uint64) uint64 {
+	return h.send(fuseproto.Request{Opcode: op, NodeID: ino, Fh: fh})
+}
+
+// Writes within the grant are acknowledged with nothing sent; a READ of them, an FSYNC and a write
+// past the grant each send what is buffered first, as one chunk write marked granted, the last
+// then buffered under the grant its flush gave back.
+func TestWritesAreBufferedUnderTheGrantAndFlushedBeforeTheyAreNeeded(t *testing.T) {
+	g := granted(0, 2)
+	h := newMount(t, Config{Grants: g, WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	want := bytes.Repeat([]byte("abcdefghij"), 40)
+	for off := 0; off < 300; off += 100 {
+		h.ok(h.write(ino, fh, uint64(off), want[off:off+100]))
+	}
+	if len(h.data[ino]) != 0 {
+		t.Fatalf("buffered writes reached the chunks: %d bytes", len(h.data[ino]))
+	}
+	if _, buffered := g.Granted(0); buffered != 1 {
+		t.Fatalf("three appends in one block charged %d blocks", buffered)
+	}
+	if got := h.read(ino, fh, 0, 300); !bytes.Equal(got, want[:300]) {
+		t.Fatalf("a read of buffered bytes got %q", got)
+	}
+	h.ok(h.write(ino, fh, 300, want[300:]))
+	h.held = true
+	u := h.sync(fuseproto.OpFsync, ino, fh)
+	if len(h.chunks) != 1 || !h.chunks[0].Granted || h.chunks[0].Off != 300 || len(h.chunks[0].Data) != 100 || len(h.sent) != 0 {
+		t.Fatalf("an fsync sent %d Txns and chunk writes %+v, want one granted flush of [300, 400) first", len(h.sent), h.chunks)
+	}
+	h.held = false
+	h.answerChunk(h.chunks[0])
+	h.serve()
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 400 || !bytes.Equal(h.data[ino], want) {
+		t.Fatalf("after the fsync size %d, chunks %q", a.Size, h.data[ino])
+	}
+	if grant, buffered := g.Granted(0); grant != 2 || buffered != 0 {
+		t.Fatalf("after its flushes the grant holds %d of %d blocks buffered", buffered, grant)
+	}
+
+	block := make([]byte, core.BlockSize)
+	h.ok(h.write(ino, fh, core.BlockSize, block))
+	h.ok(h.write(ino, fh, 2*core.BlockSize, block))
+	h.ok(h.write(ino, fh, 3*core.BlockSize, block))
+	if len(h.data[ino]) != 3*core.BlockSize {
+		t.Fatalf("a write past a 2-block grant left the chunks %d bytes long, want the 2 blocks before it flushed", len(h.data[ino]))
+	}
+	if _, buffered := g.Granted(0); buffered != 1 {
+		t.Fatalf("after a write past the grant flushed the rest %d blocks are buffered, want its 1", buffered)
+	}
+}
+
+// A write that fills its chunk is answered once the chunk is flushed.
+func TestAWriteFillingItsChunkFlushesIt(t *testing.T) {
+	g := granted(0, meta.WritebackBuffer)
+	h := newMount(t, Config{Grants: g, WriteBack: 8 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	part := make([]byte, 1<<20)
+	for off := uint64(0); off < core.ChunkSize; off += uint64(len(part)) {
+		h.ok(h.write(ino, fh, off, part))
+	}
+	if len(h.data[ino]) != core.ChunkSize {
+		t.Fatalf("a full chunk left %d bytes on the chunks", len(h.data[ino]))
+	}
+	if _, buffered := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
+		t.Fatalf("after a full chunk's flush %d blocks and %d pool bytes stay buffered", buffered, h.m.wbBytes)
+	}
+}
+
+// A failed flush drops the data and fails the next FLUSH or FSYNC of every handle open on the
+// file with its errno, once each.
+func TestAFailedFlushReachesEachHandleOnce(t *testing.T) {
+	g := granted(0, 16)
+	h := newMount(t, Config{Grants: g, WriteBack: 1 << 20})
+	ino, a := h.create(meta.RootInode, "f")
+	b := h.open(ino).Fh
+	h.ok(h.write(ino, a, 0, []byte("lost")))
+	h.held = true
+	u := h.sync(fuseproto.OpFsync, ino, a)
+	if len(h.chunks) != 1 {
+		t.Fatalf("an fsync sent %d chunk writes", len(h.chunks))
+	}
+	h.held = false
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+	h.serve()
+	h.errno(u, ENOSPC)
+	h.errno(h.sync(fuseproto.OpFlush, ino, b), ENOSPC)
+	h.ok(h.sync(fuseproto.OpFlush, ino, b))
+	h.ok(h.sync(fuseproto.OpFlush, ino, a))
+	if _, buffered := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
+		t.Fatalf("a failed flush left %d blocks and %d pool bytes buffered", buffered, h.m.wbBytes)
+	}
+}
+
+// The mounts' run with their WRITEs buffered keeps its invariants: a flush the chunk client
+// refuses for want of pool is sent again, and one a device refuses for space fails its handles'
+// next FLUSH or FSYNC as the processes expect of a lost write.
+func TestAMountsHistoriesKeepTheirInvariantsWritingBack(t *testing.T) {
+	seeds.Run(t, 1, 20, func(seed uint64) {
+		r := newFSRun(t, seed, plants{})
+		r.writeBack = true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
+// The write-back run's found seeds, kept as regression runs.
+func TestAMountsHistoriesKeepTheirInvariantsWritingBackOnTheirFoundSeeds(t *testing.T) {
+	for _, seed := range []uint64{98} {
+		r := newFSRun(t, seed, plants{})
+		r.writeBack = true
+		if err := r.run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
+
+// Planted, a refused flush's error set on the flushing request's handle alone lets another handle
+// of the file close clean, one set on every handle of the mount fails a file no refusal touched,
+// one reported at every FLUSH and FSYNC fails a later one under no new
+// refusal, and a flush the chunk client refused for want of pool, failed rather than sent again,
+// loses acknowledged bytes to a shortage of the node's own memory.
+func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
+	for _, c := range []struct {
+		p    plants
+		seed uint64
+		inv  string
+	}{
+		{plants{lossToOwnOnly: true}, 7, invLossReported},
+		{plants{lossToAll: true}, 0, invErrno},
+		{plants{lossKept: true}, 2, invErrno},
+		{plants{flushDropped: true}, 2, invErrno},
+	} {
+		r := newFSRun(t, c.seed, c.p)
+		r.writeBack = true
+		r.inv.Only(c.inv)
+		if err := r.run(); err == nil || !strings.Contains(err.Error(), c.inv) {
+			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+		}
+	}
+}
+
+// A write that never reaches the buffer, here one across a chunk boundary, still counts in the
+// next heartbeat's ask, as one buffered does.
+func TestAWriteThroughCountsInTheAsk(t *testing.T) {
+	g := granted(0, 64)
+	h := newMount(t, Config{Grants: g, WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, core.ChunkSize-100, make([]byte, 200)))
+	b := meta.SessionBeat{Request: 2}
+	g.Beat(&b)
+	if len(b.Pools) != 1 || b.Pools[0].Ask != 2 {
+		t.Fatalf("a write through two blocks asked %+v, want 2 blocks", b.Pools)
+	}
+}
+
+// A buffered write allocates nothing.
+func BenchmarkABufferedWrite(b *testing.B) {
+	h := newMount(b, Config{Grants: granted(0, meta.WritebackBuffer), WriteBack: 8 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	r := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: core.BlockSize, Data: make([]byte, core.BlockSize)}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		r.Unique, r.Offset = uint64(2*i+1<<20), uint64(i%16)*core.BlockSize
+		h.out.Reset()
+		h.m.Request(&h.ctx, h.now, &r, &h.out)
+		if len(h.out.Chunks) != 0 {
+			b.Fatal("a buffered write sent a chunk write")
+		}
+	}
+}
+
+// lossReported checks pr's last call, an fsync or close, in a run writing back: one invoked after a
+// refused flush of its file, which loses acknowledged writes, that returned without reporting a
+// loss since breaks invLossReported.
+func (r *fsRun) lossReported(pr *runProc) {
+	if pr.op >= len(r.hist.Ops()) {
+		return
+	}
+	op := r.hist.Ops()[pr.op]
+	if kind := op.Input[0] & 0xff; op.Client != pr.client || kind != sim.FileFsync && kind != sim.FileClose {
+		return
+	}
+	if pr.p.Errno == 0 {
+		if pr.owed != 0 && op.Invoke >= pr.owed && r.lossErr == nil {
+			r.lossErr = fmt.Errorf("client %d's %+v returned though a flush of its file was refused at %d", pr.client, op, pr.owed)
+		}
+		return
+	}
+	if pr.p.Errno != int32(EIO) && pr.p.Errno != int32(ENOSPC) {
+		return
+	}
+	prior := pr.reported
+	if prior >= op.Invoke {
+		return
+	}
+	pr.reported, pr.owed = op.Complete, 0
+}
+
+// refuseOdds is the odds against a device refusing a flush for space in a run writing back.
+const refuseOdds = 20
+
+// refuse answers ev, if a flush from a daemon whose node injects faults, with no space one time in
+// refuseOdds, as a replica past its write_limit would, and every resend of that flush the same: the
+// flush's acknowledged bytes are lost. A refusal whose answer the network drops while a resend
+// lands would lose nothing.
+func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
+	if !r.writeBack || ev.Kind != core.EvNetRecv || !r.injects(ev.Peer.Node) {
+		return core.Action{}, false
+	}
+	frame, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
+	var u chunkstore.Update
+	if kind, err := chunkstore.Peek(frame); err != nil || kind != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &u) != nil || !u.Granted {
+		return core.Action{}, false
+	}
+	k := daemonOf(ev.Peer.Node)
+	if r.refusing[k] == nil {
+		r.refusing[k] = map[core.RequestID]bool{}
+	}
+	refused, seen := r.refusing[k][u.ID]
+	if chance := r.rng.Chance(1, refuseOdds); !seen {
+		refused = chance
+		r.refusing[k][u.ID] = refused
+	}
+	if !refused {
+		return core.Action{}, false
+	}
+	ino, now := uint64(u.Chunk.Inode), r.s.Time()
+	if r.refusedAt[k] == nil {
+		r.refusedAt[k] = map[uint64][]core.Tick{}
+	}
+	r.refusedAt[k][ino] = append(r.refusedAt[k][ino], now)
+	for _, q := range r.ds[k].procs {
+		if q.ino == ino && q.owed == 0 {
+			q.owed = now
+		}
+	}
+	if ev.Msg.Buf != core.NoBuf {
+		ctx.Pool.Free(ev.Msg.Buf)
+	}
+	a := core.Action{Kind: core.ActNetSend, Peer: ev.Peer, Reply: true}
+	rp := chunkstore.Response{Kind: chunkstore.KindReply, ID: u.ID, Status: chunkstore.StatusNoSpace}
+	if err := chunkstore.Attach(ctx.Pool, &a.Msg, chunkstore.AppendResponse(nil, &rp), core.NoBuf); err != nil {
+		panic(err)
+	}
+	return a, true
+}

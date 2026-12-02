@@ -23,7 +23,7 @@ var rootAttr = meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2, Mtime: 10, Ctime:
 // mount is one machine over a real State, its chunks in memory; it answers every read, Txn and
 // chunk call at once unless held.
 type mount struct {
-	t      *testing.T
+	t      testing.TB
 	m      *Machine
 	s      *meta.State
 	ctx    core.Context
@@ -47,7 +47,7 @@ type mount struct {
 	openers     []Opener
 }
 
-func newMount(t *testing.T, cfg Config) *mount {
+func newMount(t testing.TB, cfg Config) *mount {
 	s, err := meta.NewState(lsm.Config{MaxPiece: 64 << 10}, 0)
 	if err != nil {
 		t.Fatal(err)

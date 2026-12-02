@@ -83,6 +83,10 @@ type Mount struct {
 	writes       []heldWrite
 	held         []TxnSend
 	dead, fenced uint64
+
+	// refused are the flushes the chunk client refused for want of pool, sent again at the next
+	// SetSession; their Data, the machine's buffer, lives until they complete.
+	refused []ChunkCall
 	// resumed is the session a predecessor held, which the mount took over under incarnation
 	// resumedInc, unsettled until every storage node refuses the older incarnations' writes.
 	resumed, resumedInc uint64
@@ -152,6 +156,15 @@ func NewMount(cfg Config, inc uint64) *Mount {
 	return &Mount{cfg: cfg, inc: inc, mc: meta.NewClient(r, inc), txns: map[uint64]uint64{}, reads: map[uint64]*sentRead{}}
 }
 
+// SetGrants makes the mount buffer WRITEs under the node's space grants g, in up to writeBack bytes
+// of its loop's pool.
+func (g *Mount) SetGrants(gc *meta.GrantClient, writeBack int) {
+	g.cfg.Grants, g.cfg.WriteBack = gc, writeBack
+	if g.m != nil {
+		g.m.cfg.Grants, g.m.cfg.WriteBack = gc, writeBack
+	}
+}
+
 // Ready reports whether the mount can serve: it holds a session and a shard map that places every
 // voter's loop.
 func (g *Mount) Ready() bool { return g.m != nil && g.mapped }
@@ -185,6 +198,11 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.chunk(ctx, &g.writes[i].c)
 	}
 	g.writes = g.writes[:0]
+	n := len(g.refused)
+	for i := 0; i < n; i++ {
+		g.chunk(ctx, &g.refused[i])
+	}
+	g.refused = append(g.refused[:0], g.refused[n:]...)
 	for _, s := range g.held {
 		g.txn(ctx, s)
 	}
@@ -283,7 +301,10 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	for i := 0; i < len(g.writes); i++ {
 		g.failed(ctx, &g.writes[i].c)
 	}
-	g.writes = g.writes[:0]
+	for i := 0; i < len(g.refused); i++ {
+		g.failed(ctx, &g.refused[i])
+	}
+	g.writes, g.refused = g.writes[:0], g.refused[:0]
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if g.m == nil {
 		cfg := g.cfg
@@ -533,8 +554,9 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 	g.out.Openers = append(g.out.Openers, o.Openers...)
 }
 
-// chunk makes one chunk-client call. One the client cannot take, as with its pool exhausted,
-// completes each chunk it covers with an error, which the machine answers EIO.
+// chunk makes one chunk-client call. A flush the client refuses for want of pool waits to be sent
+// again, as a shortage of this node's memory loses no acknowledged write; any other call it cannot
+// take completes each chunk it covers with an error, which the machine answers EIO.
 func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 	var err error
 	if !c.Read && ctx.Now >= g.until && !g.plant.writeLapsed {
@@ -552,9 +574,13 @@ func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 		if c.Read {
 			err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
 		} else {
-			err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, false, o)
+			err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, c.Granted, o)
 		}
 	})
+	if err != nil && c.Granted && errors.Is(err, core.ErrPoolExhausted) && !g.plant.flushDropped {
+		g.refused = append(g.refused, *c)
+		return
+	}
 	if err != nil && !g.plant.dropRefused {
 		g.failed(ctx, c)
 	}

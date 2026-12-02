@@ -198,7 +198,8 @@ func (r *fsRun) opened(pr *runProc) {
 
 // lostCall checks the call pr made last, if the first fsync or close since the adoption that
 // listed its handle Lost, failed with EIO, after a commit of its file's attributes, unless a fault
-// excuses it, and reports whether it did.
+// excuses it, and reports whether it did. In a run writing back, ENOSPC from a refused flush since
+// the handle's last report stands for the EIO: a handle keeps only its latest loss to report.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
 		return pr.lostBy == pr.op+1
@@ -212,14 +213,14 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.op < pr.lostFrom {
 		return false
 	}
-	if pr.p.Errno == int32(EIO) {
+	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && r.excused(pr, op, e) {
 		pr.lostBy = pr.op + 1
 		if r.adopt.failedAt == nil {
 			r.adopt.failedAt = map[int]bool{}
 		}
 		r.adopt.failedAt[pr.op] = true
 		r.adopt.failed++
-		if s := r.current(); s != nil && pr.lostMtime != 0 && !r.excused(pr, op, int32(EIO)) && r.adopt.err == nil {
+		if s := r.current(); s != nil && pr.lostMtime != 0 && !r.excused(pr, op, pr.p.Errno) && r.adopt.err == nil {
 			if a, _, _, ok := r.look(s, pr.ino); ok && a.Mtime <= pr.lostMtime {
 				r.adopt.err = fmt.Errorf("client %d's %+v failed as lost without committing its file's attributes, mtime %d", pr.client, op, a.Mtime)
 			}
@@ -271,6 +272,18 @@ func (r *fsRun) settle() {
 			})
 		})
 	}
+}
+
+// The adoption run with WRITEs buffered keeps its invariants: a successor fails each handle whose
+// file had bytes its predecessor buffered, and a close that failed so promises close-to-open nothing.
+func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack(t *testing.T) {
+	seeds.Run(t, 1, 10, func(seed uint64) {
+		r := newFSRun(t, seed, plants{})
+		r.adopting, r.writeBack = true, true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
 }
 
 // The mount's run with every daemon crash whose mount was held adopted by its successor, half of

@@ -16,6 +16,7 @@ const (
 	writeChunk
 	writeLanded
 	writePurge
+	writeFlush
 )
 
 func (m *Machine) file(ino uint64) chunkstore.File {
@@ -66,6 +67,14 @@ func (m *Machine) purged(o *op, n *node) bool {
 	return true
 }
 
+// errnoOf is a failed chunk write's errno: ENOSPC for space, EIO otherwise.
+func errnoOf(s chunkstore.Status) fuseproto.Errno {
+	if s == chunkstore.StatusNoSpace {
+		return ENOSPC
+	}
+	return EIO
+}
+
 // write writes data through to its chunks' primaries, raising alloc_end first when it reaches a
 // chunk at or past it: a crash between would leave a chunk that the inode's purge, which frees
 // chunks below alloc_end, misses. While a drain of the file runs it waits behind it as a raise
@@ -84,8 +93,13 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	o.req.Size = uint32(len(data))
 	n := m.node(o.req.NodeID)
-	if !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n)) || m.plant.raiseAfterWrite {
+	if m.buffer(o, n, data) {
+		m.buffered(o, n, out)
+		return
+	}
+	if n.wb.buf == core.NoBuf && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
+		m.through(o)
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
 		return
 	}
@@ -119,7 +133,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		o.step = writeRaise
 		fallthrough
 	case writeRaise:
-		if !m.lock(o, n) {
+		if !m.lock(o, n) || !m.flush(o, n, out) {
 			return
 		}
 		if extends(o, n) && m.unpurged(n) {
@@ -147,6 +161,10 @@ func (m *Machine) raised(o *op, out *Output) {
 		}
 		o.step = writeRaise
 		m.raised(o, out)
+	case writeFlush:
+		m.unlock(o, out)
+		o.step = writeLanded
+		m.landed(o, n, out)
 	case -1:
 		n.attr = o.attr
 		m.change(n)
@@ -169,7 +187,12 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
+	if m.buffer(o, n, o.data) {
+		m.buffered(o, n, out)
+		return
+	}
 	o.step = writeChunk
+	m.through(o)
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
 }
 
@@ -182,10 +205,7 @@ func (m *Machine) wrote(o *op, out *Output) {
 	}
 	n := m.node(o.req.NodeID)
 	if !m.fenced(&o.req) {
-		was, wrote := uncommitted(n), n.wrote
-		n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
-		n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
-		m.changed = m.changed || !wrote || !was && uncommitted(n)
+		m.count(o, n)
 	}
 	if m.plant.raiseAfterWrite && past(o, n) {
 		o.data, o.step = nil, writeRaise
@@ -219,6 +239,14 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	ino := o.req.NodeID
+	if n := m.node(ino); o.step == writeFlush || o.step == 0 && n.wb.buf != core.NoBuf {
+		o.step = writeFlush
+		if !m.lock(o, n) || !m.flush(o, n, out) {
+			return
+		}
+		m.unlock(o, out)
+		o.step = 0
+	}
 	switch n := m.node(ino); {
 	case o.step == writeReread && m.older(o, ino):
 		m.fetch(o, ino, false, out)
@@ -291,17 +319,24 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		delete(m.waits, c.Token)
 	}
 	switch {
+	case o.flush:
+		if c.Status != chunkstore.StatusOK {
+			o.flushErr = max(o.flushErr, errnoOf(c.Status))
+		}
 	case c.Status == chunkstore.StatusOK && o.req.Opcode == fuseproto.OpRead && c.Buf != core.NoBuf:
 		b := ctx.Pool.Bytes(c.Buf)[c.Off%core.BlockSize:]
 		reply := m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)]
 		copy(reply[fuseproto.OutHeaderSize+int(c.Off-o.req.Offset):], b[:min(len(b), int(c.Len))])
 	case c.Status == chunkstore.StatusOK, c.Status == chunkstore.StatusUnfound && o.req.Opcode == fuseproto.OpRead:
-	case c.Status == chunkstore.StatusNoSpace:
-		o.errno = ENOSPC
 	default:
-		o.errno = EIO
+		o.errno = errnoOf(c.Status)
 	}
 	if o.pending > 0 {
+		return
+	}
+	if o.flush {
+		m.flushDone(o, m.node(o.req.NodeID))
+		m.run(o, out)
 		return
 	}
 	if o.req.Opcode == fuseproto.OpRead {
@@ -349,6 +384,9 @@ func (m *Machine) drain(o *op, out *Output) {
 		n.draining, o.step = true, drainWrites
 		fallthrough
 	case drainWrites:
+		if !m.flush(o, n, out) {
+			return
+		}
 		if slices.ContainsFunc(m.ops, func(p *op) bool {
 			return p.req.Opcode == fuseproto.OpWrite && p.req.NodeID == ino && p.step == writeChunk
 		}) {
@@ -421,6 +459,9 @@ func (m *Machine) commit(o *op, out *Output) {
 				m.empty(o, out)
 				return
 			}
+		}
+		if o.step = 2; !m.flush(o, n, out) {
+			return
 		}
 		if n.zeroEnd > n.zeroAt {
 			o.step = writeChunk

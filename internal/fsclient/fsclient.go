@@ -61,6 +61,10 @@ type Config struct {
 	SlotLimit uint32
 	// Strict sets every timeout handed the kernel to 0.
 	Strict bool
+	// Grants are the node's space grants, which WRITEs are buffered under, up to WriteBack bytes of
+	// the loop's pool; with none every WRITE goes through.
+	Grants    *meta.GrantClient
+	WriteBack int
 }
 
 // Read asks for the keys of [Start, End), at most Limit, from the shard leader's lease reads; Reg
@@ -93,6 +97,8 @@ type ChunkCall struct {
 	Off   uint64
 	N     uint32
 	Data  []byte
+	// Granted marks a flush of buffered bytes, under the node's space grant.
+	Granted bool
 }
 
 // Opener asks for the credentials of process PID beyond its request's, for a CREATE that opens a
@@ -170,6 +176,11 @@ type plants struct {
 	stateAfterReplies bool
 	// releaseUnfenced lists a RELEASE in hand under a session the mount has left without Fenced.
 	releaseUnfenced bool
+	// lossToOwnOnly sets a failed flush's EIO on the flushing request's handle alone, lossToAll on
+	// every handle of the mount, lossKept reports it at every FLUSH and FSYNC rather than once, and
+	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
+	// again.
+	lossToOwnOnly, lossToAll, lossKept, flushDropped bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
@@ -212,6 +223,8 @@ type Machine struct {
 	parked []*op
 	// tick is the call in hand's ctx.Now.
 	tick core.Tick
+	// wbBytes is the pool bytes the files' write-back buffers hold.
+	wbBytes int
 }
 
 // node is what the machine knows of an inode.
@@ -255,16 +268,19 @@ type node struct {
 	xbuf   []byte
 	xUntil core.Tick
 	xall   bool
+	wb     wbuf
 }
 
 type handle struct {
 	ino     uint64
 	session uint64
-	// file is a file's handle, not a directory's; lost one a predecessor gave the kernel while its
-	// file had writes no commit carried, which its next FLUSH or FSYNC fails with EIO. open
-	// is the unique of the request that handed it out (Handle.Open), failed that of the request
-	// that took its EIO (Handle.Failed).
-	file, lost   bool
+	// file is a file's handle, not a directory's; lost the errno of writes acknowledged and then
+	// lost, as by a failed flush or a predecessor that gave the kernel the handle while its file
+	// had writes no commit carried, which its next FLUSH or FSYNC fails with. open is the unique
+	// of the request that handed it out (Handle.Open), failed that of the request that took its
+	// errno (Handle.Failed).
+	file         bool
+	lost         fuseproto.Errno
 	open, failed uint64
 	// count is the entries a directory handle returned, the last of them named last.
 	count uint64
@@ -314,7 +330,7 @@ type op struct {
 	// from fresh reads, under a replay ID of its own when the check was final.
 	resolved bool
 	again    bool
-	lost     bool
+	lost     fuseproto.Errno
 	cached   bool
 	over     uint64
 	omode    uint64
@@ -345,6 +361,11 @@ type op struct {
 	settled, replayed bool
 	// rereads counts a pieced read's reads again from its head.
 	rereads int
+	// flush is set while a flush of its file's buffer that it sent is in flight, of flushed
+	// blocks, failed with flushErr; granting once its WRITE asked the grant to buffer it.
+	flush, granting bool
+	flushed         uint64
+	flushErr        fuseproto.Errno
 }
 
 // New is a mount's machine.
@@ -361,6 +382,7 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 		n := m.nodes[ino]
 		lower(n, ino, 0, out)
 		n.wrote = false
+		m.unbuffer(n)
 	}
 	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
 }
@@ -452,8 +474,8 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 }
 
 func (m *Machine) empty(o *op, out *Output) {
-	if o.lost {
-		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, EIO)
+	if o.lost != 0 {
+		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	} else {
 		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
 	}

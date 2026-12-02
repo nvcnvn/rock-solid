@@ -139,6 +139,9 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	r.version++
 	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
 		session: r.session, live: r.session, refusedIDs: map[core.RequestID]bool{}}
+	if r.writeBack {
+		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+	}
 	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
 	d.fenceAt = r.s.Time() + core.Tick(r.rng.Below(uint64(fenceGap)))
 	d.churnAt = r.s.Time() + core.Tick(r.rng.Below(uint64(churnGap)))

@@ -78,7 +78,7 @@ Simulated FUSE clients (`sim.Mount`) are the kernel side of a mount as `fs/fuse`
 - a flush under a space grant is never refused for space, and on every disk of a pool (1 + k) times the grants outstanding, plus the flushes not yet in fill reports, never exceed the gap between the larger of its fill and `write_limit` and its log reserve;
 - a disk passes `write_limit` only through granted flushes, overwrites of blocks it holds live and unshared, punches and recovery;
 - a PG whose copying has made no progress for `stuck_after` makes its pool `Stuck`, and a node reboot changes no capacity figure;
-- every failed write the daemon acknowledged reaches each handle open on its file at the time, once, at its next `write()`, `fsync` or `close`;
+- every failed write the daemon acknowledged reaches each handle open on its file at the time, once, at its next `fsync` or `close`;
 - no block write that needs new space completes with an error while the pool is full, unless an operator failed it;
 - a chunk index rebuilt from the log equals the one recovered from its manifest, replay rebuilds every map and record count the store held, a chunk's live map never holds two entries for one block, and a shard recovered from its manifest and log equals its state before the crash;
 - at most one Raft leader per shard per term, a committed entry is never lost, and a replica keeps its term and vote across a crash;

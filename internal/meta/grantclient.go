@@ -65,6 +65,20 @@ func (g *GrantClient) of(p core.PoolID) *clientGrant {
 // window began. One that may not is written through.
 func (g *GrantClient) Buffer(p core.PoolID, n uint64, now core.Tick) bool {
 	c := g.of(p)
+	c.count(n, now)
+	if c.buffered+n > c.grant || !g.plant.wholeLease && c.flushed-c.since+c.buffered+n > (1+ReuseBudget)*c.grant {
+		return false
+	}
+	c.buffered += n
+	return true
+}
+
+// Wrote counts a write of n blocks to pool p at now that was written through without asking
+// Buffer, for the next heartbeat's ask.
+func (g *GrantClient) Wrote(p core.PoolID, n uint64, now core.Tick) { g.of(p).count(n, now) }
+
+// count counts n blocks written at now in the current second.
+func (c *clientGrant) count(n uint64, now core.Tick) {
 	if now >= c.at+grantSecond {
 		c.prev = c.cur
 		if now >= c.at+2*grantSecond {
@@ -73,11 +87,6 @@ func (g *GrantClient) Buffer(p core.PoolID, n uint64, now core.Tick) bool {
 		c.cur, c.at = 0, now
 	}
 	c.cur += n
-	if c.buffered+n > c.grant || !g.plant.wholeLease && c.flushed-c.since+c.buffered+n > (1+ReuseBudget)*c.grant {
-		return false
-	}
-	c.buffered += n
-	return true
 }
 
 // Flushed takes n buffered blocks of pool p flushed, or dropped by a flush that failed.

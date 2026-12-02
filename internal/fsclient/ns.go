@@ -349,7 +349,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		o.step = 0
 		m.setattr(o, out)
 	case 0:
-		if !m.lock(o, n) {
+		if !m.lock(o, n) || resize && !m.flush(o, n, out) {
 			return
 		}
 		m.fetch(o, ino, o.again || n.attr.Mode&meta.ModeType == meta.ModeDir, out)

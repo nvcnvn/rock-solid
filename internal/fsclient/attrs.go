@@ -106,7 +106,7 @@ func (m *Machine) release(o *op, out *Output) {
 	n := m.nodes[h.ino]
 	file := n != nil && o.req.Opcode == fuseproto.OpRelease && h.session == m.cfg.Session
 	last := file && m.opens(n) == 1
-	if last && !m.lock(o, n) {
+	if last && (!m.lock(o, n) || !m.flush(o, n, out)) {
 		return
 	}
 	delete(m.handles, o.req.Fh)

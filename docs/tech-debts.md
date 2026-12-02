@@ -115,6 +115,11 @@
 - **Why:** a replica keeps a message tagged with a newer table epoch than its own, with its pool buffer, until it adopts a table at least that new, and nothing bounds how many it keeps, so a client or peer naming an epoch the control plane never publishes holds pool buffers until a table that new arrives.
 - **Remove when:** a table fetch from the control plane answers with its newest epoch; the replica then refuses a parked message once the newest table is older than the epoch it names, and refuses messages past a bound.
 
+## Workaround: a mount buffers at most 32 MiB
+- **Where:** `mountWriteBack` in `cmd/rock-solid/loops_linux.go` and the pool sizing in `cmd/rock-solid/node_linux.go`; `Config.WriteBack` and `room` in `internal/fsclient/writeback.go`
+- **Why:** a mount's buffer lives in its loop's pool, and the chunk client copies each flush into the pool again (`Client.Write` in `internal/chunkstore/client.go`), so the pool grows by twice the mount's share. The design's `writeback_buffer` of 256 MiB would cost 512 MiB per loop, so a mount buffers 32 MiB, and a write past its share flushes its own file and goes through rather than evicting another file's partial chunk. A flush whose copy finds the pool full waits for the next pass ([Errors after acknowledgment](design/file-frontend.md#client-design)).
+- **Remove when:** the chunk client sends a flush from the buffer it is handed, without a copy; the share can then grow to `writeback_buffer`.
+
 ## Workaround: a primary trusts a flush's granted flag
 - **Where:** `clientUpdate` in `internal/chunkstore/replica.go`
 - **Why:** a client marks a flush under a space grant in the update's flags, and `write_limit` admission lets it through on that mark alone, since phase 3 has no record of which client holds which grant; a client that sets the flag wrongly can fill a disk past its `write_limit` ([Admission against `write_limit`](design/chunkstore.md#data-layer-chunkstore)).

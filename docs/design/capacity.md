@@ -89,4 +89,4 @@ No system read warns about stranded space or predicts whether losing a domain le
 | Space grant (buffered file writes) | Daemon, at `write()` | The write goes through to the primary instead of the buffer |
 | `write_limit`, for writes that add data | Primary | `ENOSPC` from `write()` on a file volume; on a block volume the write is held until the pool has room ([Block frontend](block-and-snapshots.md#block-frontend)) |
 | Cleaner behind | Disk log | Slower writes, then waiting ([Writers slow down](log-cleaning.md#log-space-and-cleaning)) |
-| Only the reserve free, nothing to clean | Disk log | `NoSpace`, which reaches a file's writer late, at its next `write()`, `fsync` or `close` ([Client design](file-frontend.md#client-design)) |
+| Only the reserve free, nothing to clean | Disk log | `NoSpace`, which reaches a file's writer late, at its next `fsync` or `close` ([Client design](file-frontend.md#client-design)) |

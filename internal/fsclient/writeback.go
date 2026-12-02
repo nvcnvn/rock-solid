@@ -1,0 +1,161 @@
+package fsclient
+
+import (
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+)
+
+// wbuf is a file's write-back buffer: the acknowledged bytes [base, hi) of one chunk no flush has
+// sent yet, held in buf from file offset at, and the blocks counted against the grant for them.
+// One a flush in flight sent stays until the flush completes, empty (base == hi): the chunk
+// client copies the bytes only when the call is made.
+type wbuf struct {
+	buf          core.IOBuf
+	size         int
+	at, base, hi uint64
+	charged      uint64
+}
+
+// blocks is the physical blocks a write of [a, b) touches.
+func blocks(a, b uint64) uint64 {
+	if b <= a {
+		return 0
+	}
+	return (b+core.BlockSize-1)/core.BlockSize - a/core.BlockSize
+}
+
+// buffer takes o's write of data into its file's buffer and reports whether it did: only with no
+// request changing the file's attributes, no drain, its handle's session live, alloc_end and any
+// purge it waits for behind it, within one chunk and joining the bytes buffered there, within the
+// mount's share of the loop's pool and under the node's space grant.
+func (m *Machine) buffer(o *op, n *node, data []byte) bool {
+	off, end := o.req.Offset, o.req.Offset+uint64(len(data))
+	w := &n.wb
+	if m.cfg.Grants == nil || n.busy != nil || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && m.unpurged(n) ||
+		off/core.ChunkSize != (end-1)/core.ChunkSize {
+		return false
+	}
+	base, hi := off, end
+	if w.base < w.hi {
+		if off/core.ChunkSize != w.base/core.ChunkSize || off > w.hi || end < w.base {
+			return false
+		}
+		base, hi = min(base, w.base), max(hi, w.hi)
+	}
+	if !m.room(w, base, hi) {
+		return false
+	}
+	add := blocks(base, hi) - w.charged
+	o.granting = true
+	if !m.cfg.Grants.Buffer(m.cfg.Pool, add, m.tick) {
+		if w.base == w.hi {
+			m.unbuffer(n)
+		}
+		return false
+	}
+	copy(m.pool.Bytes(w.buf)[off-w.at:], data)
+	m.changed = m.changed || w.charged == 0
+	w.base, w.hi, w.charged = base, hi, w.charged+add
+	m.count(o, n)
+	return true
+}
+
+// room makes w's buffer hold [base, hi), growing it by doubling within the chunk, and reports
+// whether the mount's share of the pool and the pool had room.
+func (m *Machine) room(w *wbuf, base, hi uint64) bool {
+	at := base / core.BlockSize * core.BlockSize
+	if w.buf != core.NoBuf && at >= w.at && hi <= w.at+uint64(w.size) {
+		return true
+	}
+	if w.buf != core.NoBuf {
+		at = min(at, w.at)
+	}
+	size := max(int(hi-at), 2*w.size)
+	size = min((size+core.BlockSize-1)/core.BlockSize*core.BlockSize, int(core.ChunkSize-at%core.ChunkSize))
+	if m.wbBytes-w.size+size > m.cfg.WriteBack {
+		return false
+	}
+	b, err := m.pool.Alloc(size)
+	if err != nil {
+		return false
+	}
+	if w.buf != core.NoBuf {
+		copy(m.pool.Bytes(b)[w.base-at:], m.pool.Bytes(w.buf)[w.base-w.at:w.hi-w.at])
+		m.pool.Free(w.buf)
+	}
+	m.wbBytes += size - w.size
+	w.buf, w.size, w.at = b, size, at
+	return true
+}
+
+// count counts o's write as acknowledged, for the size the next commit sets.
+func (m *Machine) count(o *op, n *node) {
+	was, wrote := uncommitted(n), n.wrote
+	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
+	n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
+	m.changed = m.changed || !wrote || !was && uncommitted(n)
+}
+
+// buffered answers a buffered WRITE, once a write that fills its chunk flushed it.
+func (m *Machine) buffered(o *op, n *node, out *Output) {
+	if n.wb.hi%core.ChunkSize == 0 && m.lock(o, n) && !m.flush(o, n, out) {
+		o.step = writeFlush
+		return
+	}
+	o.step = writeLanded
+	m.landed(o, n, out)
+}
+
+// flush sends n's buffered bytes as a chunk write marked granted, which o, holding n, waits for,
+// and reports whether nothing was left to send. A flush in flight is not sent again.
+func (m *Machine) flush(o *op, n *node, out *Output) bool {
+	w := &n.wb
+	if w.base == w.hi {
+		return true
+	}
+	m.chunks(o, ChunkCall{Off: w.base, Data: m.pool.Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
+	o.flush, o.flushed = true, w.charged
+	w.base, w.charged = w.hi, 0
+	return false
+}
+
+// flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure set on
+// every handle open on the file, reported once to each at its next FLUSH or FSYNC, o's own first.
+func (m *Machine) flushDone(o *op, n *node) {
+	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
+	if w := &n.wb; w.buf != core.NoBuf && w.base == w.hi {
+		m.unbuffer(n)
+	}
+	e := o.flushErr
+	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
+	if e == 0 {
+		return
+	}
+	for _, fh := range m.files {
+		if h := m.handles[fh]; (h.ino == o.req.NodeID || m.plant.lossToAll) && h.session == m.cfg.Session && (!m.plant.lossToOwnOnly || fh == o.req.Fh) {
+			h.lost, m.changed = e, true
+		}
+	}
+	if o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync {
+		o.lost = max(o.lost, m.lost(&o.req))
+	}
+}
+
+// through counts o's WRITE, sent through, in the grant's ask unless it asked to be buffered.
+func (m *Machine) through(o *op) {
+	if m.cfg.Grants != nil && !o.granting {
+		m.cfg.Grants.Wrote(m.cfg.Pool, blocks(o.req.Offset, o.req.Offset+uint64(o.req.Size)), m.tick)
+	}
+}
+
+// unbuffer drops n's buffer, its bytes counted flushed.
+func (m *Machine) unbuffer(n *node) {
+	w := &n.wb
+	if w.buf == core.NoBuf {
+		return
+	}
+	m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
+	m.pool.Free(w.buf)
+	m.wbBytes -= w.size
+	*w = wbuf{}
+}

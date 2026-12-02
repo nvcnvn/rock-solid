@@ -151,6 +151,7 @@ func (m *mount) logRefused() {
 // what the old one's chunk client holds and frees its buffers, which a send of this pass may still
 // name.
 func (m *mount) session(ctx *core.Context, n *node.Node, acts []core.Action) []core.Action {
+	m.d.SetGrants(n.Grants(), mountWriteBack)
 	id, left := n.Session(ctx)
 	if n.Settled() {
 		m.d.Settled()
@@ -176,6 +177,7 @@ func (m *mount) take(ctx *core.Context, n *node.Node, out *node.Output, acts []c
 	if m.d.WantsTable() {
 		n.FetchTable(ctx, out)
 	}
+	n.GrantsDue(ctx, out)
 	if m.mounted || !m.d.Ready() {
 		return acts
 	}

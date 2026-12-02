@@ -219,6 +219,9 @@ func (dv *devRep) boot(n *sim.Node) {
 }
 
 func (dv *devRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	if a, ok := dv.r.refuse(ctx, ev); ok {
+		return append(acts, a)
+	}
 	dv.out.Reset()
 	dv.d.OnEvent(ctx, ev, &dv.out)
 	return dv.finish(acts)

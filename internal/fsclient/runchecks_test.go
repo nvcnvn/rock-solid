@@ -154,6 +154,13 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if errno == int32(EIO) && (r.faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op)) {
 		return true
 	}
+	since := pr.openAt
+	if pr.reported < op.Invoke {
+		since = max(since, pr.reported)
+	}
+	if kind := op.Input[0] & 0xff; errno == int32(ENOSPC) && (kind == sim.FileFsync || kind == sim.FileClose) && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+		return true
+	}
 	if (errno == int32(EIO) || errno == int32(ENOENT)) && slices.ContainsFunc(r.untaken[k], func(u [2]core.Tick) bool {
 		return u[0] <= op.Complete && (u[1] == 0 || u[1] >= op.Invoke)
 	}) && slices.ContainsFunc(r.gaps[pr.name], func(g [2]core.Tick) bool {
@@ -180,8 +187,9 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 // it short, every word it returned still checked; with each close of a handle its daemon's new
 // session fenced failed, as the writes the fence failed did not land; and with each write through
 // a handle an adoption listed Lost ending at 0, as the crash lost those past the committed size,
-// while the fsync or close that failed as lost succeeds: it committed the attributes of the
-// writes inside the size, which another node's open must see.
+// while the fsync or close that failed as lost succeeds, unless the daemon wrote back: it committed
+// the attributes of the writes inside the size, which another node's open must see, and only a
+// daemon writing through had them all on the chunks.
 func (r *fsRun) unfaulted() []sim.Op {
 	ops := slices.Clone(r.hist.Ops())
 	opened := make([]core.Tick, r.clients)
@@ -199,7 +207,7 @@ func (r *fsRun) unfaulted() []sim.Op {
 			op.Output[0] = uint64(EIO)
 		case kind == sim.FileWrite && lost:
 			op.Input[1], op.Output[1] = 0, 0
-		case r.adopt.failedAt[i]:
+		case r.adopt.failedAt[i] && !r.writeBack:
 			op.Output[0] = 0
 		}
 	}

@@ -1,8 +1,10 @@
 package fsclient
 
 import (
+	"cmp"
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 )
 
@@ -27,7 +29,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		h := m.handles[fh]
 		n := m.nodes[h.ino]
 		fenced := h.session != m.cfg.Session
-		lost := !fenced && (h.lost || n != nil && uncommitted(n))
+		lost := !fenced && (h.lost != 0 || n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf))
 		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote})
 	}
 	for _, o := range m.ops {
@@ -62,35 +64,47 @@ func (m *Machine) adopt(handles []Handle) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: a.Lost, open: a.Open, failed: a.Failed}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
 }
 
-// lost reports a FLUSH or FSYNC on a handle whose writes the predecessor lost, which fails with EIO
-// once, as a kernel reports a lost writeback once to each open file, at its next fsync or close,
-// and again when resent: a crash may have cut that EIO's reply after the state that cleared Lost.
+// lost is the errno of a FLUSH or FSYNC on a handle whose acknowledged writes were lost, 0 if
+// none: a failed flush's, or EIO for writes the predecessor lost. It fails the request once, as a
+// kernel reports a lost writeback once to each open file, at its next fsync or close, and again,
+// EIO, when resent: a crash may have cut that reply after the state that cleared Lost.
 // The resent one reports writes lost at that crash too, as a kernel folds every writeback error
 // before an fsync returns into its EIO, so the handle is Lost no more. A WRITE does not fail: the
 // kernel drops its error when an earlier part of the same call was written, as one the
 // predecessor answered before its crash is.
-func (m *Machine) lost(r *fuseproto.Request) bool {
+func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 	switch r.Opcode {
 	case fuseproto.OpFlush, fuseproto.OpFsync:
 	default:
-		return false
+		return 0
 	}
 	h := m.handles[r.Fh]
 	u := r.Unique &^ fuseproto.UniqueResend
 	switch {
 	case h == nil:
-		return false
-	case h.failed != u && !h.lost:
-		return false
+		return 0
+	case h.failed != u && h.lost == 0:
+		return 0
 	}
-	h.lost, h.failed, m.changed = false, u, true
-	return true
+	e := cmp.Or(h.lost, EIO)
+	h.lost, h.failed, m.changed = 0, u, true
+	if m.plant.lossKept {
+		h.lost = e
+	}
+	return e
+}
+
+func lostErr(lost bool) fuseproto.Errno {
+	if lost {
+		return EIO
+	}
+	return 0
 }
 
 // unfile drops released handle fh from files.

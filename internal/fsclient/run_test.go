@@ -29,7 +29,8 @@ const (
 	invSlot         = "a file's entry is in its directory's slot"
 	invAncestor     = "no directory is its own ancestor"
 	invDirs         = "each directory's P names the one directory holding its entry, and its nlink is 2 plus its subdirectories"
-	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran"
+	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, writing back, an fsync or close ENOSPC under a refused flush since its handle opened or last failed"
+	invLossReported = "a write lost after it was acknowledged fails the next fsync or close of each handle of its file open on its node then"
 	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for"
 	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
 	invIDs          = "a fenced session's chunk client numbers its requests above every ID the old one took"
@@ -133,12 +134,14 @@ type fsRun struct {
 	s     *sim.Scheduler
 	rng   *core.Rand
 	plant plants
-	hist  *sim.History
-	inv   sim.Invariants
-	reps  [3]*metaRep
-	devs  [3]*devRep
-	ds    [clientNodes]*daemon
-	files [2]runFile
+	// writeBack has the daemons buffer WRITEs under a grant they never use up.
+	writeBack bool
+	hist      *sim.History
+	inv       sim.Invariants
+	reps      [3]*metaRep
+	devs      [3]*devRep
+	ds        [clientNodes]*daemon
+	files     [2]runFile
 	// dirs has both daemons make and move directories across each other (see dirStep), and
 	// dirMoves counts the moves across directories that succeeded.
 	dirs     bool
@@ -198,6 +201,12 @@ type fsRun struct {
 	// faultAt are, per client node, the times of the faults that may fail a system call in flight
 	// with EIO: fences, refused allocations and Reads answered with an error that lasts.
 	faultAt [clientNodes][]core.Tick
+	// refusedAt are, per client node in a run writing back and per inode, the times a device
+	// refused a flush of the file's for space, which loses the flush's acknowledged bytes.
+	refusedAt [clientNodes]map[uint64][]core.Tick
+	// refusing is, per client node and chunk write ID, whether devices refuse that write: decided
+	// at its first arrival, so that no resend of a refused write lands.
+	refusing [clientNodes]map[core.RequestID]bool
 	// takes are, per client node, the times its daemon took a new session: a handle opened before
 	// one fails EIO after it. untaken are the times from each fence the replicas may have been
 	// handed before the daemon took its new session to that take, 0 until it did.
@@ -221,7 +230,9 @@ type fsRun struct {
 	// call failed, chunk a crash left past alloc_end and the purge entry, Read error handled
 	// against its kind and fenced session's chunk client numbering below the old one's.
 	idErr, errnoErr, purgeErr, readErr, idsErr error
-	scan                                       meta.ScanResult
+	// lossErr is the first fsync or close that missed a lost write's EIO.
+	lossErr error
+	scan    meta.ScanResult
 	// truncating runs the truncate workload and the purger, whose ghost state tg holds.
 	truncating bool
 	tg         truncGhost
@@ -283,6 +294,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invInodeNew, func() error { return r.idErr })
 	r.inv.Register(invErrno, func() error { return r.errnoErr })
+	r.inv.Register(invLossReported, func() error { return r.lossErr })
 	r.inv.Register(invMtime, r.mtimeKept)
 	r.inv.Register(invSlot, r.slotsKept)
 	r.inv.Register(invAncestor, r.noCycle)

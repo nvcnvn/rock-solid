@@ -30,6 +30,10 @@ type runProc struct {
 	name   string
 	ino    uint64
 	openAt core.Tick
+	// reported is when its last fsync or close that failed EIO or ENOSPC returned, and owed, if not
+	// 0, when a device refused a flush of its file while it held it, a loss its next fsync or close
+	// invoked since reports.
+	reported, owed core.Tick
 	// linger is the most a lingering handle waits before each call.
 	linger core.Tick
 	// truncAt is when its last truncate of the file it holds returned.
@@ -81,7 +85,9 @@ func (pr *runProc) next() {
 		}
 	}
 	lostEIO := pr.lost && r.lostCall(pr)
-	if p.Errno != 0 {
+	// A process holding no file idles on the call it last took, which next takes again: that
+	// call was checked, and its handle's inode is gone.
+	if p.Errno != 0 && pr.open {
 		op := r.hist.Ops()[pr.op]
 		if !lostEIO && !r.excused(pr, op, p.Errno) {
 			if r.errnoErr == nil {
@@ -95,11 +101,14 @@ func (pr *runProc) next() {
 			pr.size, pr.left = pr.written, 0
 		}
 	}
+	if r.writeBack {
+		r.lossReported(pr)
+	}
 	if pr.closing {
 		if f := &r.files[pr.file]; f.writer == pr {
 			f.writer = nil
 		}
-		pr.open, pr.closing, pr.id, pr.ino = false, false, 0, 0
+		pr.open, pr.closing, pr.id, pr.ino, pr.reported, pr.owed = false, false, 0, 0, 0, 0
 	}
 	if r.truncating {
 		pr.truncNext()
