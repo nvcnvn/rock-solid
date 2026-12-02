@@ -91,7 +91,7 @@ func inspect(path string, pool uint32) (ops.Inspect, error) {
 		}
 	}
 	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()),
-		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: lg.LiveBlocks()},
+		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: st.Fill()},
 		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}}
 	var pgs []chunkstore.DiskPG
 	pgs, in.PGCount, in.Chunks = st.DiskPGs(core.PoolID(pool))

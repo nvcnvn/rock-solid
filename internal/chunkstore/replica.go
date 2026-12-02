@@ -366,7 +366,7 @@ func (r *Replica) pool(id core.PoolID) *poolInfo {
 // fill is this disk's live blocks, summed again, with each pool's, once fillEvery has passed while the store serves.
 func (r *Replica) fill(ctx *core.Context) uint64 {
 	if r.st.Serving() && (r.liveAt == 0 || ctx.Now-r.liveAt >= fillEvery) {
-		r.live, r.liveAt = r.st.Log().LiveBlocks(), max(ctx.Now, 1)
+		r.live, r.liveAt = r.st.Fill(), max(ctx.Now, 1)
 		r.poolLive = r.st.Index().PoolsLive(r.poolLive[:0])
 	}
 	return r.live
@@ -378,7 +378,7 @@ func (r *Replica) freshFill(ctx *core.Context) uint64 {
 	if !r.st.Serving() {
 		return r.fill(ctx)
 	}
-	return r.st.Log().LiveBlocks()
+	return r.st.Fill()
 }
 
 // full reports whether a disk holding one of the PG's members has reached its pool's write_limit: its live blocks plus the pool's outstanding grants times the disk's share, rounded up, against ⌊its size in blocks × write_limit⌋.

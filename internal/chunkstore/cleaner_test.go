@@ -484,25 +484,10 @@ func TestTheCleanerKeepsTheHeadersOfLiveSlotWrites(t *testing.T) {
 // A slot lane segment whose live blocks are only a slot write its record header holds the
 // checksums of is never freed while the chunk lives, so once the lane moves on it is never a
 // victim, however short of clean_free, and a restart that loads the chunk's record from the
-// index's runs counts it again. Rewrites of another whole chunk fill the lane past the segment.
+// index's runs counts it again.
 func TestASegmentOfSlotHeadersAloneIsNoVictim(t *testing.T) {
 	t.Parallel()
-	cfg := cleanConfig()
-	cfg.Log.MaxReplayBytes = 64 * core.BlockSize
-	h := newHarnessOn(t, cfg, slotGeometry)
-	whole, other := core.ChunkID{Volume: 3, Inode: 1, Index: 1}, core.ChunkID{Volume: 3, Inode: 1, Index: 2}
-	h.sync(h.write(whole, 0, pattern(0, core.ChunkSize), 0))
-	e, _ := h.s.Index().Lookup(testPool, whole, 0)
-	seg := uint32(uint64(e.Header) / uint64(slotGeometry.SegmentBlocks))
-	for i := 0; ; i++ {
-		if i == 5000 {
-			t.Fatal("the slot lane never left the segment of the first chunk's header")
-		}
-		h.sync(h.write(other, 0, pattern(uint64(i+1), core.ChunkSize), 0))
-		if o, _ := h.s.Index().Lookup(testPool, other, 0); uint32(uint64(o.Header)/uint64(slotGeometry.SegmentBlocks)) != seg {
-			break
-		}
-	}
+	h, whole, seg := slotHeaderSegment(t)
 	for i := range 300 {
 		id := h.write(chunk(1), 0, fill(64*core.BlockSize, byte(i)), 0)
 		h.settle()
@@ -521,6 +506,57 @@ func TestASegmentOfSlotHeadersAloneIsNoVictim(t *testing.T) {
 	}
 	if got := h.readNow(whole, 0, core.ChunkSize); !bytes.Equal(got, pattern(0, core.ChunkSize)) {
 		t.Fatal("the whole chunk does not read back")
+	}
+}
+
+// slotHeaderSegment is a store whose slot lane has left the segment holding whole's header, every
+// other header there dead: rewrites of another whole chunk fill the lane past the segment.
+func slotHeaderSegment(t *testing.T) (h *harness, whole core.ChunkID, seg uint32) {
+	cfg := cleanConfig()
+	cfg.Log.MaxReplayBytes = 64 * core.BlockSize
+	h = newHarnessOn(t, cfg, slotGeometry)
+	whole, other := core.ChunkID{Volume: 3, Inode: 1, Index: 1}, core.ChunkID{Volume: 3, Inode: 1, Index: 2}
+	h.sync(h.write(whole, 0, pattern(0, core.ChunkSize), 0))
+	e, _ := h.s.Index().Lookup(testPool, whole, 0)
+	seg = uint32(uint64(e.Header) / uint64(slotGeometry.SegmentBlocks))
+	for i := 0; ; i++ {
+		if i == 5000 {
+			t.Fatal("the slot lane never left the segment of the first chunk's header")
+		}
+		h.sync(h.write(other, 0, pattern(uint64(i+1), core.ChunkSize), 0))
+		if o, _ := h.s.Index().Lookup(testPool, other, 0); uint32(uint64(o.Header)/uint64(slotGeometry.SegmentBlocks)) != seg {
+			return h, whole, seg
+		}
+	}
+}
+
+// A segment the cleaner skips for one live slot write's header among dead ones counts in the disk's
+// fill at its whole size, as a slot segment does, and still counts the slot write: a segment's live
+// blocks count the slot writes whose headers it holds, standing for the used slots of their slot
+// segment, which counts only its free ones.
+func TestASegmentHoldingSlotHeadersCountsWhole(t *testing.T) {
+	t.Parallel()
+	h, _, seg := slotHeaderSegment(t)
+	for i := 0; !h.s.Log().Cleanable(seg); i++ {
+		if i == 100 {
+			t.Fatalf("segment %d never became cleanable", seg)
+		}
+		id := h.write(chunk(1), 0, fill(64*core.BlockSize, byte(i)), 0)
+		h.settle()
+		h.ok(id)
+	}
+	geo := h.s.Log().Superblock().Geometry
+	var want uint64
+	for s := range geo.SegmentCount {
+		switch u, _ := h.s.Log().Usage(s); {
+		case u.State == disklog.SegmentSlot || s == seg:
+			want += uint64(geo.SegmentBlocks)
+		case u.State != disklog.SegmentFree:
+			want += uint64(u.Live - h.s.Index().SlotHeld(s))
+		}
+	}
+	if got := h.s.Fill(); got < want {
+		t.Fatalf("fill %d, want at least %d: slot segments and segment %d whole, the rest's own blocks", got, want, seg)
 	}
 }
 

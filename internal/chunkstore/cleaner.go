@@ -682,3 +682,17 @@ func (s *Store) Room() uint64 {
 	room, _ := disklog.Room(s.cfg.Log, s.log.Superblock().Geometry, movedEntryBytes)
 	return room
 }
+
+// Fill is the disk's live blocks, each segment holding the header of a live slot write counted at
+// its whole size beside the slot blocks it holds: no cleaner frees it, so the rest of it is no room.
+// The slot lane's open segment counts so too, which keeps the fill a function of the disk alone.
+func (s *Store) Fill() uint64 {
+	n, whole := s.log.LiveBlocks(), uint64(s.sb.SegmentBlocks)
+	for seg, held := range s.ix.slotHeld {
+		u, _ := s.log.Usage(uint32(seg))
+		if own := uint64(u.Live) - min(uint64(held), uint64(u.Live)); held > 0 && u.State == disklog.SegmentUsed && own < whole {
+			n += whole - own
+		}
+	}
+	return n
+}
