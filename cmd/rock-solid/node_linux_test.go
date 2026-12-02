@@ -57,7 +57,7 @@ func TestAStartThatFailsReturnsItsError(t *testing.T) {
 	defer unix.Close(fd)
 	taken := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))
 	free := netip.MustParseAddrPort("127.0.0.1:0")
-	if _, err := newNode(nodeConfig{Node: 2, Ctls: []voter{{1, free}}, Group: 1, Listen: taken, Devices: []string{filepath.Join(t.TempDir(), "dev")}, Class: "ssd", Pool: 1}); err == nil {
+	if _, err := newNode(nodeConfig{Node: 2, Ctls: []voter{{1, free}}, Group: 1, Listen: taken, Devices: []string{filepath.Join(t.TempDir(), "dev")}, Class: "ssd"}); err == nil {
 		t.Error("a node started on a port taken")
 	}
 	if _, err := newCtl(ctlConfig{Node: 1, Voters: []voter{{1, free}}, Group: 1, Listen: free, Disk: filepath.Join(t.TempDir(), "missing")}); err == nil {

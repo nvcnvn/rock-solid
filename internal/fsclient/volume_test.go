@@ -1,0 +1,89 @@
+package fsclient
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// mapMount hands g the run's shard map and disks, which makes it mapped.
+func mapMount(ctx *core.Context, g *Mount, out *MountOutput) {
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	disks := []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}
+	for i := range 3 {
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+	}
+	g.SetMembership(ctx, []meta.Group{{ID: 1}, plan}, disks, out)
+}
+
+// answerRecord answers the Read of volume vol's record among out's actions with kvs, failing t if
+// there is none.
+func answerRecord(t *testing.T, ctx *core.Context, g *Mount, out *MountOutput, kvs []meta.KV) {
+	t.Helper()
+	key, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range out.Actions {
+		var rd meta.Read
+		if a.Kind != core.ActNetSend || meta.DecodeRead(ctx.Pool, &a.Msg, &rd) != nil || string(rd.Start) != string(key) {
+			continue
+		}
+		group, _, token, _ := meta.Peek(&a.Msg)
+		var m core.Msg
+		if err := meta.EncodeReadAnswer(ctx.Pool, group, &meta.ReadAnswer{Token: token, KVs: kvs}, &m); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		g.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Peer: a.Peer, Msg: m}, out)
+		return
+	}
+	t.Fatalf("no Read of the volume's record in %+v", out.Actions)
+}
+
+// A mount given no pool reads its volume's record once mapped and serves nothing before it: an
+// absent record is read again after a wait, and the record's pool and case_index are the ones its
+// chunks and Txns then use.
+func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, nil)
+	g.Settled()
+	out := &MountOutput{}
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	mapMount(ctx, g, out)
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	frame := fuseproto.AppendRequest(nil, &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: 2, NodeID: meta.RootInode})
+	if err := g.Request(ctx, 0, frame, out); err != nil {
+		t.Fatal(err)
+	}
+	if g.Ready() || len(g.waiting) != 1 {
+		t.Fatalf("before the record: ready %t, %d requests held", g.Ready(), len(g.waiting))
+	}
+	answerRecord(t, ctx, g, out, nil)
+	if g.Ready() || slices.ContainsFunc(out.Actions, func(a core.Action) bool { return a.Kind == core.ActNetSend }) {
+		t.Fatalf("an absent record: ready %t, actions %+v", g.Ready(), out.Actions)
+	}
+	ctx.Now += raftshard.ElectionTick * raftshard.TickInterval
+	out.Reset()
+	g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: MountTimer}, out)
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
+	answerRecord(t, ctx, g, out, []meta.KV{{Key: key, Value: meta.AppendVolume(nil, &meta.Volume{Pool: 2, Size: 1 << 30, CaseIndex: true})}})
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	if !g.Ready() || len(g.waiting) != 0 || g.m.Pending() != 1 {
+		t.Fatalf("after the record: ready %t, %d requests held, %d in hand", g.Ready(), len(g.waiting), g.m.Pending())
+	}
+	if f := g.m.file(5); f.Pool != 2 {
+		t.Fatalf("a chunk of the volume goes to pool %d", f.Pool)
+	}
+	o := g.m.newOp()
+	if g.m.mutating(o); !o.fs.CaseIndex {
+		t.Fatal("a Txn of the volume keeps no case_index")
+	}
+}

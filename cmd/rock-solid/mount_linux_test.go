@@ -35,8 +35,10 @@ func mounted(dir string) bool {
 }
 
 // Through the kernel, on a control plane and one storage node over a file-backed disk mounting
-// volume 1: a file created, written and closed reads back the same bytes from another process and
-// from another uid, `ls` lists it, and once unlinked it is gone. Needs root and RS_FUSE_DIR.
+// volume 1 of pool 2, the only pool, which the node is told nothing of: a file created, written and
+// closed reads back the same bytes from another process and from another uid, `ls` lists it, a
+// truncate to 1 byte and back reads zeros past the byte, as its purge freed the chunks in the
+// volume's pool, and once unlinked it is gone. Needs root and RS_FUSE_DIR.
 func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
@@ -69,10 +71,10 @@ func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	}) {
 		t.Fatalf("the node never hosted the first data group's voter; the node said:\n%s", out.String())
 	}
-	if code, said := admin(pc, "pool", "1", "-replicas", "1", "-min-live", "1", "-failure-domain", "disk", "-pg-count", "8"); code != 0 {
+	if code, said := admin(pc, "pool", "2", "-replicas", "1", "-min-live", "1", "-failure-domain", "disk", "-pg-count", "8"); code != 0 {
 		t.Fatalf("the pool command exited %d: %s", code, said)
 	}
-	if code, said := volume(base, base+1, "-pool", "1", "-size", "1073741824"); code != 0 || !strings.Contains(said, "volume 1 created") {
+	if code, said := volume(base, base+1, "-pool", "2", "-size", "1073741824"); code != 0 || !strings.Contains(said, "volume 1 created") {
 		t.Fatalf("the create exited %d: %s\nthe node said:\n%s", code, said, out.String())
 	}
 	if !within(60*time.Second, func() bool { return mounted(mnt) }) {
@@ -91,6 +93,16 @@ func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	}
 	if es, err := os.ReadDir(mnt); err != nil || len(es) != 1 || es[0].Name() != "f" {
 		t.Fatalf("ls: %v, %v", es, err)
+	}
+	if err := os.Truncate(f, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(f, int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+	want := append(data[:1:1], make([]byte, len(data)-1)...)
+	if got, err := exec.Command("cat", f).Output(); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("after a truncate to 1 byte and back, read %d bytes, %d of them zero, %v", len(got), bytes.Count(got, []byte{0}), err)
 	}
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)

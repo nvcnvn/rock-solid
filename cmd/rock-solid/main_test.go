@@ -31,7 +31,7 @@ func TestParseNodeRefusesABadConfiguration(t *testing.T) {
 		"-node 2147483648 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a",
 		"-node 2 -ctl 2147483648=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a",
 		"-node 2 -ctl 1=127.0.0.1:7000 -peers 2147483648=127.0.0.1:7200 -listen 127.0.0.1:7100 -device /dev/a",
-		"-node 2 -pool 4294967297 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a",
+		"-node 2 -pool 1 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a",
 		"-node 1 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a",
 		"-node 2 -ctl 1=127.0.0.1:7000 -peers 1=127.0.0.1:7200 -listen 127.0.0.1:7100 -device /dev/a",
 		"-node 2 -ctl 1=127.0.0.1:7000 -peers 3=127.0.0.1:7200,3=127.0.0.1:7300 -listen 127.0.0.1:7100 -device /dev/a",

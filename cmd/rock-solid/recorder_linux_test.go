@@ -30,7 +30,7 @@ func TestRecorderLinesParse(t *testing.T) {
 	device(t, a, false)
 	rec := filepath.Join(t.TempDir(), "recorder")
 	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
-		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+		Class: "ssd", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
 	dev := p.loops[1]
 	dev.mail.post(func(*core.Context) {
 		dev.dm.dl.Out.Trace = append(dev.dm.dl.Out.Trace, trace.Record{Name: trace.OutAdopt, Fields: [trace.MaxFields]uint64{99}})
@@ -83,7 +83,7 @@ func TestRecorderRecordsAStall(t *testing.T) {
 	device(t, a, false)
 	rec := filepath.Join(t.TempDir(), "recorder")
 	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
-		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+		Class: "ssd", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
 	read := func() []byte {
 		var text []byte
 		fs, _ := filepath.Glob(filepath.Join(rec, "*"+traceSuffix))
@@ -162,7 +162,7 @@ func TestRecorderHealthInFacts(t *testing.T) {
 	}
 	rec := filepath.Join(blocker, "recorder")
 	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
-		Class: "ssd", Pool: 1, Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+		Class: "ssd", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
 	var f ops.Facts
 	if !within(30*time.Second, func() bool {
 		b, err := get(&p.facts, "/facts")
@@ -194,7 +194,7 @@ func TestRingsLeaveALateLoopsDump(t *testing.T) {
 	a := filepath.Join(dir, "late-dev-a")
 	device(t, a, false)
 	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
-		Class: "ssd", Pool: 1, Recorder: recorderConfig{Records: 1 << 12}})
+		Class: "ssd", Recorder: recorderConfig{Records: 1 << 12}})
 	p.facts.wait = 100 * time.Millisecond
 	p.loops[1].mail.post(func(*core.Context) { time.Sleep(time.Second) })
 	w := httptest.NewRecorder()
@@ -213,7 +213,7 @@ func TestMemoryBudgetCountsRings(t *testing.T) {
 	dir := t.TempDir()
 	start := func(memory int64, records int) error {
 		p, err := newNode(nodeConfig{Node: 2, Ctls: []voter{{1, local(1)}}, Group: 1, Listen: local(freeBase(t, 2)), Devices: []string{filepath.Join(dir, "none")},
-			Class: "ssd", Pool: 1, Memory: memory, Recorder: recorderConfig{Records: records}})
+			Class: "ssd", Memory: memory, Recorder: recorderConfig{Records: records}})
 		if err == nil {
 			p.close()
 		}

@@ -115,8 +115,6 @@ type nodeConfig struct {
 	// Devices are the paths of the node's devices, its loops 1 on.
 	Devices []string
 	Class   string
-	// Pool is the -mount volume's pool.
-	Pool uint32
 	// Memory is the daemon's memory budget in MiB, 0 for none.
 	Memory int64
 	// MetaOnly is role meta: the node holds metadata and no PG member; Client is role client: it
@@ -340,7 +338,6 @@ func parseNode(args []string) (nodeConfig, error) {
 	peers := fs.String("peers", "", "the storage nodes as node=host:port, comma-separated, each its first loop's address; this node's own entry, if named, must be its -listen")
 	fs.Var((*devices)(&cfg.Devices), "device", "a device of the node, by a path that names the drive at every start, such as its /dev/disk/by-id link; given once per device")
 	fs.StringVar(&cfg.Class, "class", "ssd", "the class of the node's devices")
-	pool := fs.Uint("pool", 1, "the pool of the -mount volume, whose writes go to it")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
 	role := fs.String("role", "storage", "storage, holding PG members and metadata, meta, holding metadata alone, or client, holding a client session and no device")
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
@@ -370,8 +367,8 @@ func parseNode(args []string) (nodeConfig, error) {
 	if !cfg.Client && *node >= firstClientNode {
 		return cfg, fmt.Errorf("-node %d is not below %d: a %s node's ID is below the client daemons'", *node, firstClientNode, *role)
 	}
-	if *node >= daemonNodes || *pool > math.MaxUint32 {
-		return cfg, fmt.Errorf("-node %d is not below %d, where a daemon's node lies, or -pool %d is past 32 bits", *node, daemonNodes, *pool)
+	if *node >= daemonNodes {
+		return cfg, fmt.Errorf("-node %d is not below %d, where a daemon's node lies", *node, daemonNodes)
 	}
 	if cfg.Group == math.MaxUint64 {
 		return cfg, errors.New("-group leaves no ID for the first data group, the next one")
@@ -379,7 +376,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	if cfg.Memory < 0 || cfg.Memory >= 1<<43 {
 		return cfg, fmt.Errorf("-memory %d MiB is not 0 or a budget", cfg.Memory)
 	}
-	cfg.Node, cfg.Pool = uint32(*node), uint32(*pool)
+	cfg.Node = uint32(*node)
 	var err error
 	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 		return cfg, err

@@ -117,7 +117,7 @@ func TestFactsAnsweredByEachLoop(t *testing.T) {
 	device(t, b, false)
 	base := freeBase(t, 3)
 	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a, b},
-		Class: "ssd", Pool: 1, Flags: []ops.Flag{{Name: "node", Value: "2"}}})
+		Class: "ssd", Flags: []ops.Flag{{Name: "node", Value: "2"}}})
 	calls := countFills(&p.facts)
 	var f ops.Facts
 	if !within(60*time.Second, func() bool {
@@ -197,7 +197,7 @@ func TestFactsWithAStuckLoop(t *testing.T) {
 	device(t, a, false)
 	device(t, b, false)
 	base := freeBase(t, 2)
-	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a, b}, Class: "ssd", Pool: 1})
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a, b}, Class: "ssd"})
 	stuck := make(chan struct{})
 	release := sync.OnceFunc(func() { close(stuck) })
 	t.Cleanup(release)
@@ -241,7 +241,7 @@ func TestFactsWaitedPastASecondAreBuiltAgain(t *testing.T) {
 	device(t, a, false)
 	device(t, b, false)
 	base := freeBase(t, 2)
-	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a, b}, Class: "ssd", Pool: 1})
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a, b}, Class: "ssd"})
 	stuck, started := make(chan struct{}), make(chan struct{}, 1)
 	release := sync.OnceFunc(func() { close(stuck) })
 	t.Cleanup(release)
@@ -285,7 +285,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		device(t, a, false)
 		base := freeBase(t, 4)
 		ctls := []voter{{1, local(base + 3)}}
-		p := runNode(t, nodeConfig{Node: 2, Ctls: ctls, Group: ctlGroup, Listen: local(base), Devices: []string{a}, Class: "ssd", Pool: 1})
+		p := runNode(t, nodeConfig{Node: 2, Ctls: ctls, Group: ctlGroup, Listen: local(base), Devices: []string{a}, Class: "ssd"})
 		q := runNode(t, nodeConfig{Node: 3, Ctls: ctls, Group: ctlGroup, Listen: local(base + 2), Client: true})
 		f := getFacts(t, &p.facts)
 		if f.Node.ID != 2 || len(f.Disks) != 1 || f.Disks[0].State != "waiting" || f.Disks[0].Path != a || f.Map.Epoch != 0 || f.Map.ReportsTo != 1 {
@@ -301,7 +301,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		c, stop := runCtlOn(t, dir, 0, true)
 		a := filepath.Join(dir, "facts-joined-dev")
 		device(t, a, false)
-		p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 1)), Devices: []string{a}, Class: "ssd", Pool: 1})
+		p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 1)), Devices: []string{a}, Class: "ssd"})
 		var f ops.Facts
 		if !within(60*time.Second, func() bool {
 			f = getFacts(t, &p.facts)

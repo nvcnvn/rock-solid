@@ -74,10 +74,11 @@ type Mount struct {
 	// polls are the Reads held for PollTimer.
 	polls []*sentRead
 
-	// until is when the session lease ends on CLOCK_BOOTTIME; waiting are the requests read since,
-	// writes the chunk writes asked for since, each with its data copied, off the pool, which may
-	// be exhausted in a long lapse, and held the Txns the machine built since. dead is a session an
-	// owner refused as fenced, which holds no lease again, and fenced the same until Fenced reports it.
+	// until is when the session lease ends on CLOCK_BOOTTIME. waiting are the requests read since it
+	// ended, or before the volume's record gave the pool. writes are the chunk writes asked for since,
+	// each with its data copied off the pool, which may be exhausted in a long lapse, and held the
+	// Txns the machine built since. dead is a session an owner refused as fenced, which holds no lease
+	// again, and fenced the same until Fenced reports it.
 	until        core.Tick
 	waiting      []waitingFrame
 	writes       []heldWrite
@@ -97,6 +98,8 @@ type Mount struct {
 	// params are the INIT the mount negotiated, once inited.
 	params fuseproto.Params
 	inited bool
+	// asking is set while a read of the volume's record is in flight.
+	asking bool
 }
 
 // waitingFrame is a request frame read at wall-clock time now while the lease had lapsed.
@@ -116,6 +119,8 @@ type heldWrite struct {
 type sentRead struct {
 	token, group uint64
 	rd           meta.Read
+	// record marks the read of the volume's record.
+	record bool
 }
 
 // reclaim is a new owner's ask that the mount re-register its opens of group: the newest term
@@ -165,9 +170,9 @@ func (g *Mount) SetGrants(gc *meta.GrantClient, writeBack int) {
 	}
 }
 
-// Ready reports whether the mount can serve: it holds a session and a shard map that places every
-// voter's loop.
-func (g *Mount) Ready() bool { return g.m != nil && g.mapped }
+// Ready reports whether the mount can serve: it holds a session, a shard map that places every
+// voter's loop and its volume's pool.
+func (g *Mount) Ready() bool { return g.m != nil && g.mapped && g.cfg.Pool != 0 }
 
 // WantsTable reports that the mount holds no placement table, or its chunk client waits for a newer one.
 func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.table.Epoch }
@@ -187,6 +192,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.take(ctx, session)
 	}
 	g.until = ctx.Now
+	g.askVolume(ctx)
 	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence || g.resumed != 0 && !g.mapped {
 		return
 	}
@@ -207,8 +213,16 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.txn(ctx, s)
 	}
 	g.held = g.held[:0]
+	g.replay(ctx)
+}
+
+// replay serves the requests held while the lease had lapsed or the volume's pool was unknown.
+func (g *Mount) replay(ctx *core.Context) {
+	if g.cfg.Pool == 0 {
+		return
+	}
 	for i := range g.waiting {
-		if err := g.Request(ctx, g.waiting[i].now, g.waiting[i].frame, out); err != nil {
+		if err := g.Request(ctx, g.waiting[i].now, g.waiting[i].frame, g.out); err != nil {
 			panic(fmt.Sprintf("fsclient: a held request: %v", err))
 		}
 	}
@@ -410,6 +424,7 @@ func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []met
 		}
 	})
 	g.smap, g.mapped = smap, true
+	g.askVolume(ctx)
 }
 
 func (g *Mount) setAddrs() {
@@ -481,7 +496,7 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 		}
 		out.Replies = fuseproto.AppendError(out.Replies, binary.LittleEndian.Uint64(frame[8:]), errno)
 	case err != nil:
-	case g.rq.Opcode != fuseproto.OpInit && ctx.Now >= g.until:
+	case g.rq.Opcode != fuseproto.OpInit && (ctx.Now >= g.until || g.cfg.Pool == 0):
 		if n := len(g.waiting); n < cap(g.waiting) {
 			g.waiting = g.waiting[:n+1]
 		} else {
@@ -636,7 +651,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 	} else {
 		h = new(sentRead)
 	}
-	h.token, h.group = rd.Token, 0
+	h.token, h.group, h.record = rd.Token, 0, false
 	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term}
 	if rd.End == nil {
 		h.rd.End = nil
@@ -802,6 +817,10 @@ func (g *Mount) routed(ctx *core.Context, f func(o *meta.RouterOutput)) {
 		}
 		if a.Err != nil && (!lasting(a.Err) || g.plant.retryLasting) {
 			g.send(ctx, h, true)
+			continue
+		}
+		if h.record {
+			g.tookVolume(ctx, h, a)
 			continue
 		}
 		tok := h.token

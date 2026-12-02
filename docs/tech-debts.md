@@ -204,8 +204,3 @@
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
 - **Remove when:** the **Volume record dropped** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
-
-## Workaround: a mount's pool is its node's `-pool`
-- **Where:** `nodeConfig.Pool` in `cmd/rock-solid/main.go`, from the node's `-pool`, handed to `fuse.Config.Pool` in `cmd/rock-solid/mount_linux.go`
-- **Why:** a mount does not read its volume's record yet, so it writes the volume's chunks in the pool its node's flag names, while purges punch them in the record's pool. A mount whose `-pool` is not its volume's writes chunks that the volume's purges never reach.
-- **Remove when:** the mount takes its pool and `case_index` from its volume's record, the unticked **A mount takes its pool from its volume's record** in phase 6; then `-pool` goes.

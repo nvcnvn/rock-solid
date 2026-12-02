@@ -29,7 +29,7 @@ func TestFactsDiffOnARunningCluster(t *testing.T) {
 		device(t, dev, false)
 		other := 5 - n
 		p, stop := runNodeStop(t, nodeConfig{Node: n, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(base + 2*int(n-2)),
-			Peers: []voter{{other, local(base + 2*int(other-2))}}, Devices: []string{dev}, Class: "ssd", Pool: 1})
+			Peers: []voter{{other, local(base + 2*int(other-2))}}, Devices: []string{dev}, Class: "ssd"})
 		addrs, stops = append(addrs, p.facts.ln.Addr().String()), append(stops, stop)
 	}
 	if !within(60*time.Second, func() bool {

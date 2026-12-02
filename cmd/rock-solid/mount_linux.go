@@ -42,7 +42,7 @@ type mount struct {
 
 func newMount(cfg nodeConfig, td *tcp.Driver) *mount {
 	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder}
-	m.d = fuse.New(fuse.Config{Volume: cfg.Mount, Pool: core.PoolID(cfg.Pool), Inc: rand.Uint64(), StateFailed: m.unhold})
+	m.d = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold})
 	return m
 }
 

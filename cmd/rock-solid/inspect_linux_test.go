@@ -17,7 +17,7 @@ func TestInspectRefusesHeldDisk(t *testing.T) {
 	a := filepath.Join(dir, "inspect-held-dev")
 	device(t, a, false)
 	base := freeBase(t, 3)
-	runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 2)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a}, Class: "ssd", Pool: 1})
+	runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(base + 2)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a}, Class: "ssd"})
 	if in, err := inspect(a, 1); !errors.Is(err, errHeld) {
 		t.Fatalf("an inspect of a disk its daemon holds gave %+v, %v", in, err)
 	}
@@ -36,7 +36,7 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	device(t, a, false)
 	base := freeBase(t, 2)
 	p, stop := runNodeStop(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a},
-		Class: "ssd", Pool: 1})
+		Class: "ssd"})
 	var f ops.Facts
 	if !within(60*time.Second, func() bool {
 		f = getFacts(t, &p.facts)

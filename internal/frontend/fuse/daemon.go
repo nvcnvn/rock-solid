@@ -63,8 +63,9 @@ func (d Device) Write(b []byte) error {
 	return err
 }
 
-// Config is a daemon's mount: its volume, the pool its chunks go to, and Inc, which names this
-// start of the process and differs between starts (meta.NewClient).
+// Config is a daemon's mount: its volume, the pool its chunks go to, 0 to take the pool and
+// case_index from the volume's record, and Inc, which names this start of the process and differs
+// between starts (meta.NewClient).
 type Config struct {
 	Volume uint32
 	Pool   core.PoolID
