@@ -21,8 +21,8 @@ func (g *Mount) askVolume(ctx *core.Context) {
 	g.send(ctx, &sentRead{record: true, rd: meta.Read{Start: key, End: append(key, 0), Limit: 1}}, false)
 }
 
-// tookVolume takes the answer a to h, the read of the volume's record: the record's pool and
-// case_index become the mount's. An error, no record or one deleting reads it again after the
+// tookVolume takes the answer a to h, the read of the volume's record: the record's pool,
+// case_index and size become the mount's. An error, no record or one deleting reads it again after the
 // router's election wait: the volume may be created after the node starts.
 func (g *Mount) tookVolume(ctx *core.Context, h *sentRead, a *meta.ReadAnswer) {
 	if a.Err != nil || len(a.KVs) != 1 || !bytes.Equal(a.KVs[0].Key, h.rd.Start) {
@@ -35,11 +35,24 @@ func (g *Mount) tookVolume(ctx *core.Context, h *sentRead, a *meta.ReadAnswer) {
 		return
 	}
 	g.asking = false
-	g.cfg.Pool, g.cfg.CaseIndex = v.Pool, v.CaseIndex
+	g.cfg.Pool, g.cfg.CaseIndex, g.cfg.Size = v.Pool, v.CaseIndex, v.Size
 	if g.m != nil {
-		g.m.cfg.Pool, g.m.cfg.CaseIndex = v.Pool, v.CaseIndex
+		g.m.cfg.Pool, g.m.cfg.CaseIndex, g.m.cfg.Size = v.Pool, v.CaseIndex, v.Size
 	}
 	if ctx.Now < g.until {
 		g.replay(ctx)
+	}
+}
+
+// SetPools takes the pools' figures of the node's last membership answer, of which the machine
+// keeps its pool's available figure for statfs.
+func (g *Mount) SetPools(pools []meta.PoolGrant) {
+	if g.m == nil {
+		return
+	}
+	for _, p := range pools {
+		if p.Pool == g.cfg.Pool {
+			g.m.SetPool(p.Available)
+		}
 	}
 }

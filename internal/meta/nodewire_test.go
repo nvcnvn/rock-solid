@@ -357,7 +357,7 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 		ds = append(ds, DiskAddr{Disk: uint32(i)*7 + 1, Log: uint64(i) << 40, At: core.NodeID{Node: uint32(i), Loop: 1 << 31},
 			Blocks: uint64(i) << 30, Reserve: uint64(i), Live: uint64(i%2) * uint64(i), Filled: i%2 == 1})
 	}
-	gs := []PoolGrant{{Pool: 0, Grant: 5}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100}}
+	gs := []PoolGrant{{Pool: 0, Grant: 5}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100, Available: 1 << 60}}
 	plans := []Group{{ID: 1, LastID: 3, Boot: 3, Voters: []Replica{{ID: 1, Node: 1}, {ID: 2, Node: 2}, {ID: 3, Node: 3}}},
 		{ID: 9, Start: []byte("k"), LastID: 5, Boot: 1, Voters: []Replica{{ID: 4, Node: 7, Disk: 1 << 31}, {ID: 5, Node: 8, Disk: 2}}}}
 	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans}} {
@@ -373,11 +373,11 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 		free(&core.Context{Pool: pool}, &m)
 	}
 	golden := Membership{Disks: []DiskAddr{{Disk: 1, Log: 2, At: core.NodeID{Node: 3, Loop: 4}, Blocks: 300, Reserve: 6, Live: 7, Filled: true}, {Disk: 2, Log: 8}},
-		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80}}}
+		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}}
 	if err := EncodeDisks(pool, 1, &golden, &m); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500000" {
+	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b0000" {
 		t.Errorf("membership body %x", b)
 	}
 	free(&core.Context{Pool: pool}, &m)
@@ -411,7 +411,7 @@ func FuzzDecodeStarted(f *testing.F) {
 
 func FuzzDecodeDisks(f *testing.F) {
 	fuzzRecode(f, Membership{Disks: []DiskAddr{{Disk: 1, Log: 5, At: core.NodeID{Node: 2, Loop: 1}, Blocks: 9, Reserve: 2, Live: 3, Filled: true}, {Disk: 4, Log: 6, At: core.NodeID{Node: 3}}},
-		Epoch: 6, Grants: []PoolGrant{{Pool: 1, Grant: 7, WriteLimit: 90}, {Pool: 3}}, MapV: 4, Plans: []Group{{ID: 2, Start: []byte{1}, LastID: 4, Boot: 3, Voters: []Replica{{ID: 4, Node: 2, Disk: 1}}}}},
+		Epoch: 6, Grants: []PoolGrant{{Pool: 1, Grant: 7, WriteLimit: 90, Available: 11}, {Pool: 3}}, MapV: 4, Plans: []Group{{ID: 2, Start: []byte{1}, LastID: 4, Boot: 3, Voters: []Replica{{ID: 4, Node: 2, Disk: 1}}}}},
 		func(pool core.BufPool, g uint64, m *Membership, msg *core.Msg) error {
 			return EncodeDisks(pool, g, m, msg)
 		},

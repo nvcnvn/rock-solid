@@ -37,11 +37,13 @@ type Issuer struct {
 }
 
 // PoolGrant is a pool's grant in a session heartbeat's answer, in blocks, or its grants outstanding
-// in the answer to a node's report, which also carries its write_limit, 0 for each disk's default.
+// in the answer to a node's report, which also carries its write_limit, 0 for each disk's default,
+// and its available figure in blocks as of the last step, which statfs reports.
 type PoolGrant struct {
 	Pool       core.PoolID
 	Grant      uint64
 	WriteLimit uint8
+	Available  uint64
 }
 
 // grantEntry is a session's grant in a pool: its last ask and buffered blocks, the grant last
@@ -511,7 +513,7 @@ func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) 
 		m.Disks = append(m.Disks, DiskAddr{Disk: d.ID, Log: d.Log, At: loop, Blocks: f.blocks, Reserve: f.reserve, Live: f.live, Filled: fresh})
 	}
 	for _, pg := range c.pgrants {
-		m.Grants = append(m.Grants, PoolGrant{Pool: pg.id, Grant: c.Granted(pg.id), WriteLimit: pg.writeLimit})
+		m.Grants = append(m.Grants, PoolGrant{Pool: pg.id, Grant: c.Granted(pg.id), WriteLimit: pg.writeLimit, Available: pg.figures.Available})
 	}
 	// ponytail: every entry in every answer, as a restarted node needs the settings of each group
 	// its disks may hold before they recover; an answer past core.MaxMsgData is not sent, so send

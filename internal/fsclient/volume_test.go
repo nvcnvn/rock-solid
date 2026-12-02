@@ -48,8 +48,8 @@ func answerRecord(t *testing.T, ctx *core.Context, g *Mount, out *MountOutput, k
 }
 
 // A mount given no pool reads its volume's record once mapped and serves nothing before it: an
-// absent record is read again after a wait, and the record's pool and case_index are the ones its
-// chunks and Txns then use.
+// absent record is read again after a wait, and the record's pool, case_index and size are the ones
+// its chunks, Txns and statfs then use, with its pool's available figure.
 func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20}, 1)
@@ -79,8 +79,11 @@ func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 	if !g.Ready() || len(g.waiting) != 0 || g.m.Pending() != 1 {
 		t.Fatalf("after the record: ready %t, %d requests held, %d in hand", g.Ready(), len(g.waiting), g.m.Pending())
 	}
-	if f := g.m.file(5); f.Pool != 2 {
-		t.Fatalf("a chunk of the volume goes to pool %d", f.Pool)
+	if f := g.m.file(5); f.Pool != 2 || g.m.cfg.Size != 1<<30 {
+		t.Fatalf("a chunk of the volume goes to pool %d, its size is %d", f.Pool, g.m.cfg.Size)
+	}
+	if g.SetPools([]meta.PoolGrant{{Pool: 1, Available: 3}, {Pool: 2, Available: 7}}); !g.m.use.poolKnown || g.m.use.avail != 7 {
+		t.Fatalf("the pool's available figure taken as %d", g.m.use.avail)
 	}
 	o := g.m.newOp()
 	if g.m.mutating(o); !o.fs.CaseIndex {

@@ -65,6 +65,8 @@ type Config struct {
 	// the loop's pool; with none every WRITE goes through.
 	Grants    *meta.GrantClient
 	WriteBack int
+	// Size is the volume's size in bytes, which WRITEs may not extend its files past; 0 for none.
+	Size uint64
 }
 
 // Read asks for the keys of [Start, End), at most Limit, from the shard leader's lease reads; Reg
@@ -225,6 +227,7 @@ type Machine struct {
 	tick core.Tick
 	// wbBytes is the pool bytes the files' write-back buffers hold.
 	wbBytes int
+	use     usage
 }
 
 // node is what the machine knows of an inode.
@@ -298,9 +301,11 @@ type got struct {
 	ok bool
 }
 
-// The internal requests: inode and slot reservations, which no FUSE request names.
+// The internal requests: a sum of the volume's usage, inode and slot reservations and drains,
+// which no FUSE request names.
 const (
-	opReserveInodes fuseproto.Opcode = 1<<32 - 1 - iota
+	opSum fuseproto.Opcode = 1<<32 - 1 - iota
+	opReserveInodes
 	opReadFree
 	opReserveSlots
 	opDrain
@@ -362,10 +367,11 @@ type op struct {
 	// rereads counts a pieced read's reads again from its head.
 	rereads int
 	// flush is set while a flush of its file's buffer that it sent is in flight, of flushed
-	// blocks, failed with flushErr; granting once its WRITE asked the grant to buffer it.
-	flush, granting bool
-	flushed         uint64
-	flushErr        fuseproto.Errno
+	// blocks, failed with flushErr; granting once its WRITE asked the grant to buffer it; sized once
+	// its growth of a file counted against the volume's size.
+	flush, granting, sized bool
+	flushed                uint64
+	flushErr               fuseproto.Errno
 }
 
 // New is a mount's machine.
@@ -823,6 +829,10 @@ func (m *Machine) failed(o *op, out *Output) {
 		m.end(o, out)
 		return
 	}
+	if o.req.Opcode == opSum {
+		m.sumEnded(o, out)
+		return
+	}
 	if o.req.Opcode == opReadFree {
 		m.alloc.SlotsFailed()
 		m.internalDone(o, out)
@@ -909,6 +919,8 @@ func (m *Machine) run(o *op, out *Output) {
 		o.vbuf, o.scan = o.vbuf[:0], o.scan[:0]
 	}
 	switch o.req.Opcode {
+	case opSum:
+		m.sumStep(o, out)
 	case opDrain:
 		m.drain(o, out)
 	case opReadFree:
@@ -933,8 +945,7 @@ func (m *Machine) run(o *op, out *Output) {
 	case fuseproto.OpRelease, fuseproto.OpReleasedir:
 		m.release(o, out)
 	case fuseproto.OpStatfs:
-		out.Replies = fuseproto.AppendStatfs(out.Replies, o.req.Unique, &fuseproto.Statfs{Blocks: 1 << 40, Bfree: 1 << 40, Bavail: 1 << 40, Files: 1 << 40, Ffree: 1 << 40, Bsize: core.BlockSize, NameLen: NameMax, Frsize: core.BlockSize})
-		m.done(o)
+		m.statfs(o, out)
 	case fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpSymlink, fuseproto.OpMknod:
 		if o.trunc {
 			m.setattr(o, out)

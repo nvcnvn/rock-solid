@@ -17,6 +17,7 @@ const (
 	writeLanded
 	writePurge
 	writeFlush
+	writeQuota
 )
 
 func (m *Machine) file(ino uint64) chunkstore.File {
@@ -93,6 +94,9 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	o.req.Size = uint32(len(data))
 	n := m.node(o.req.NodeID)
+	if !m.fits(o, n, end, data, out) {
+		return
+	}
 	if m.buffer(o, n, data) {
 		m.buffered(o, n, out)
 		return
@@ -118,6 +122,11 @@ func (m *Machine) raised(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
 	switch o.step {
+	case writeQuota:
+		if m.fits(o, n, o.req.Offset+uint64(o.req.Size), nil, out) {
+			o.step = writeRaise
+			m.raised(o, out)
+		}
 	case 0:
 		m.fetch(o, ino, false, out)
 		o.step = writeReread

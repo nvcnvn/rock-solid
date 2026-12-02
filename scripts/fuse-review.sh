@@ -2,7 +2,7 @@
 # fuse-review.sh: the FUSE mount's review on Linux, as root through sudo: the kernel tests of
 # internal/frontend/fuse and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
-# process and another uid, ls, unlink. Everything lives in a fresh directory under
+# process and another uid, ls, df showing the volume's size, a write past it refused, unlink. Everything lives in a fresh directory under
 # $RS_FUSE_BASE (default $HOME/fuse); every mount under it is unmounted and it is removed on exit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,6 +47,10 @@ cmp "$work/data" <(sudo cat "$mnt/f")
 cmp "$work/data" <(sudo bash -c 'exec 3<"$1"; setpriv --reuid=65534 --regid=65534 --clear-groups cat /dev/fd/3/f' _ "$mnt")
 sudo ls -l "$mnt"
 [ "$(sudo ls "$mnt")" = f ]
+df -B1 "$mnt"
+[ "$(df -B1 --output=size "$mnt" | tail -1 | tr -d ' ')" = $((1 << 30)) ]
+if sudo dd if=/dev/zero of="$mnt/f" bs=1 count=1 seek=$((1 << 30)) conv=notrunc 2> "$work/dd.err"; then exit 1; fi
+grep -q 'No space left' "$work/dd.err"
 sudo rm "$mnt/f"
 [ -z "$(sudo ls "$mnt")" ]
 echo "== review run passed"

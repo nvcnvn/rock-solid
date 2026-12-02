@@ -162,7 +162,7 @@
 
 ## Workaround: the node wire has no compatibility rule across releases
 - **Where:** `internal/meta/nodewire.go`: `NodeReport` and the other kinds a storage node and the control plane exchange
-- **Why:** before the first release no two releases run together, so the encoding changes in place: `OpenedDisk.Loop` sits inside each opened disk, not at the end of the body. Across releases, an old node's report fails to decode at a new leader, which drops it, so the node looks dead and its disks are marked down, and a new node's report read by an old leader takes the new field as the next one. `NodeReport.Release` cannot help, since the decode fails as a whole. The [upgrade rule](design/on-disk-format.md#on-disk-format) covers disk formats only.
+- **Why:** before the first release no two releases run together, so the encoding changes in place: `OpenedDisk.Loop` sits inside each opened disk, and `PoolGrant.WriteLimit` and `Available` inside each pool grant of the membership answer, not at the end of the body; a field appended at the end would not help either, since a decoder refuses trailing bytes. Across releases, an old node's report fails to decode at a new leader, which drops it, so the node looks dead and its disks are marked down, and a new node's report read by an old leader takes the new field as the next one. `NodeReport.Release` cannot help, since the decode fails as a whole. The [upgrade rule](design/on-disk-format.md#on-disk-format) covers disk formats only.
 - **Remove when:** before the first release, the design's upgrade rule covers the node wire, as it covers disk formats: a version on each message, or fields only ever appended and ignored when unknown, with a test that the previous release's messages decode.
 
 ## Workaround: a replayed `Result` read by older daemons
@@ -204,3 +204,8 @@
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
 - **Remove when:** the **Volume record dropped** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
+
+## Workaround: a volume's usage summed one slot at a time
+- **Where:** `sum` and `sumStep` in `internal/fsclient/statfs.go`
+- **Why:** the [quota](design/capacity.md#volume-size-and-capacity) sums a byte counter per inode slot, and a directory takes a slot, so a sum of a volume of D directories is D lease reads on the volume's data group, 64 at a time. A mount sums every `statfs_cache` (5 s) while it serves `statfs` or writes that extend files, so the load is per writing mount, not per `df`: 10,000 directories cost each such mount 157 rounds and 2,000 reads a second, 100,000 directories 1,563 rounds and 20,000 reads a second, and a sum that slow lets the volume overshoot by more than one cache period's writes. A counter per slot is what keeps size changes from conflicting; adding them up on the read side was the least code.
+- **Remove when:** a volume of more than about 10,000 directories is in use: the shard keeps the sum, the counters added up as their `Update`s apply, and a mount reads it in one lease read.

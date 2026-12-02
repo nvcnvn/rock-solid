@@ -109,6 +109,9 @@ func (d *Daemon) Ready() bool { return d.g.Ready() }
 // WantsTable reports that the daemon holds no placement table, or its chunk client waits for a newer one.
 func (d *Daemon) WantsTable() bool { return d.g.WantsTable() }
 
+// SetPools takes the pools' figures of the node's membership answer (fsclient.Mount.SetPools).
+func (d *Daemon) SetPools(pools []meta.PoolGrant) { d.g.SetPools(pools) }
+
 // SetGrants makes the mount buffer WRITEs under the node's space grants g (fsclient.Mount.SetGrants).
 func (d *Daemon) SetGrants(g *meta.GrantClient, writeBack int) { d.g.SetGrants(g, writeBack) }
 

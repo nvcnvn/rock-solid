@@ -38,7 +38,8 @@ func mounted(dir string) bool {
 // volume 1 of pool 2, the only pool, which the node is told nothing of: a file created, written and
 // closed reads back the same bytes from another process and from another uid, `ls` lists it, a
 // truncate to 1 byte and back reads zeros past the byte, as its purge freed the chunks in the
-// volume's pool, and once unlinked it is gone. Needs root and RS_FUSE_DIR.
+// volume's pool, statfs shows the volume's size, a write past it fails ENOSPC, and once unlinked
+// the file is gone. Needs root and RS_FUSE_DIR.
 func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
@@ -80,6 +81,10 @@ func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	if !within(60*time.Second, func() bool { return mounted(mnt) }) {
 		t.Fatalf("the node never mounted %s; it said:\n%s", mnt, out.String())
 	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(mnt, &st); err != nil || st.Blocks*uint64(st.Bsize) != 1<<30 || st.Bfree != st.Blocks {
+		t.Fatalf("statfs of the empty 1 GiB volume: %+v, %v", st, err)
+	}
 	f := filepath.Join(mnt, "f")
 	data := bytes.Repeat([]byte("rock-solid "), 30000)
 	if err := os.WriteFile(f, data, 0o644); err != nil {
@@ -103,6 +108,11 @@ func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	want := append(data[:1:1], make([]byte, len(data)-1)...)
 	if got, err := exec.Command("cat", f).Output(); err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("after a truncate to 1 byte and back, read %d bytes, %d of them zero, %v", len(got), bytes.Count(got, []byte{0}), err)
+	}
+	if h, err := os.OpenFile(f, os.O_WRONLY, 0); err != nil {
+		t.Fatal(err)
+	} else if _, err := h.WriteAt([]byte{1}, 1<<30); !errors.Is(err, unix.ENOSPC) || h.Close() != nil {
+		t.Fatalf("a write past the volume's size: %v", err)
 	}
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)

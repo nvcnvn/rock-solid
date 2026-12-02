@@ -172,6 +172,7 @@ func (m *mount) take(ctx *core.Context, n *node.Node, out *node.Output, acts []c
 	acts = m.d.SetTable(ctx, out.Table, out.Delta, acts)
 	if out.Member {
 		acts = m.d.SetMembership(ctx, out.Plans, out.Disks, acts)
+		m.d.SetPools(out.Grants)
 	}
 	m.logRefused()
 	if m.d.WantsTable() {
