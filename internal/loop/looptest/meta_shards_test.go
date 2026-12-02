@@ -803,3 +803,41 @@ func TestALearnerCrashedAtEveryStepOfASnapshotRestoreKeepsWhatItAcknowledged(t *
 	}
 	t.Logf("%d restarts before the snapshot, %d on it, %d after the learner acknowledged it", before, after, acks)
 }
+
+// TestAMetaShardRestartsOnRunsAStepCheckpointNamesAgain has a due checkpoint flush a replica's
+// tree with Txns applied past its log's base, and the replica compact to them once the manifest is
+// durable; a step checkpoint, naming a merge step of the chunk index, names the replica's runs
+// again with the replay LSN the replica reported since. A restart on that manifest restores the
+// replica with every Txn it answered.
+func TestAMetaShardRestartsOnRunsAStepCheckpointNamesAgain(t *testing.T) {
+	cfg := storetest.Config()
+	cfg.Log.MaxReplayBytes = 1 << 20
+	sh := newMetaShards(t, cfg, 0)
+	sh.tick()
+	for n := range 4 {
+		sh.propose(0, 8, 600)
+		sh.r.Write(storetest.Chunk(uint32(n)), 0, storetest.Fill(core.BlockSize, byte(n)), 0)
+		sh.r.Settle()
+	}
+	a := sh.reps[0].a
+	sh.lg.Send(0, loop.Mail{Shard: a.ID(), Kind: loop.MailShare, Share: 1})
+	sh.loops[1].Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: 1})
+	sh.r.Settle()
+	if base := a.Storage().Base().Index; base <= 1 {
+		t.Fatalf("the replica, full, did not compact: its base is %d", base)
+	}
+	tree := sh.r.S.Index().Tree()
+	if tree.MarkRewrite(tree.RunCosts(nil)[0].Pieces[0].Segment) == 0 {
+		t.Fatal("no run of the chunk index to rewrite")
+	}
+	sh.r.Write(storetest.Chunk(4), 0, storetest.Fill(core.BlockSize, 4), 0)
+	sh.r.Settle()
+	sh.r.S.Log().NameNewest()
+	sh.r.Write(storetest.Chunk(5), 0, storetest.Fill(core.BlockSize, 5), 0)
+	sh.r.Restart()
+	if a = sh.reps[0].a; a.Err() != nil {
+		t.Fatalf("the replica failed its restart: %v", a.Err())
+	}
+	sh.tick()
+	sh.check(0)
+}
