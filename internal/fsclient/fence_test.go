@@ -34,6 +34,7 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: fh}}), EIO)
 	h.errno(h.fallocate(ino, fh, 0, 1<<20, 0), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpLseek, NodeID: ino, Fh: fh, OpFlags: fuseproto.SeekData}), EIO)
 	fh2 := h.open(ino).Fh
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: ino, Fh: fh, OutNodeID: ino, OutFh: fh2, OutOffset: 64, Length: 6}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: ino, Fh: fh2, OutNodeID: ino, OutFh: fh, OutOffset: 64, Length: 6}), EIO)

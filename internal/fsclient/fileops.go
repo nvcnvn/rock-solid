@@ -5,28 +5,28 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 )
 
-// fallocPunched is the step of a punch whose chunk punches completed.
-const fallocPunched = 1
+// The steps of a FALLOCATE that allocates raising the size, or punches.
+const (
+	fallocFetched = iota + 1
+	fallocPunched
+)
 
 // fallocate answers FALLOCATE. An allocation reserves nothing, as the store is thin: one raising
 // the size runs as a SETATTR of the size, never lowering it, and one under KEEP_SIZE only checks
-// that the volume's size has room for it. A punch flushes the file's buffered writes, zeroes the
-// range through the chunks' punches, then sets the mtime as a SETATTR does, so another node's
-// next open drops its cache of the file.
+// that the volume's size has room for it. A punch flushes the node's buffered writes to the file,
+// zeroes the range below the size and alloc_end, as fresh attributes give them, through the
+// chunks' punches, then sets the mtime as a SETATTR does, so another node's next open drops its
+// cache of the file. Its range may pass the largest file.
 func (m *Machine) fallocate(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
 	off, end := o.req.Offset, o.req.Offset+o.req.Length
+	punch := o.req.OpFlags == fuseproto.FallocPunchHole|fuseproto.FallocKeepSize
 	switch {
 	case o.req.Setattr.Valid != 0:
 		m.setattr(o, out)
-	case end < off || end > core.ChunkSize<<32:
+	case end < off || end > core.ChunkSize<<32 && !punch:
 		m.fail(o, EFBIG, out)
-	case o.req.OpFlags == 0 && end > shown(n).Size:
-		o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
-		m.setattr(o, out)
-	case o.req.OpFlags == 0:
-		m.empty(o, out)
 	case o.req.OpFlags == fuseproto.FallocKeepSize:
 		grow := end - min(end, shown(n).Size)
 		if m.fits(o, n, end, nil, out) {
@@ -35,22 +35,45 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			}
 			m.empty(o, out)
 		}
-	case o.req.OpFlags != fuseproto.FallocPunchHole|fuseproto.FallocKeepSize:
+	case o.req.OpFlags != 0 && !punch:
 		m.fail(o, EOPNOTSUPP, out)
 	case o.step == fallocPunched:
 		o.step = 0
 		o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrMtimeNow}
 		m.setattr(o, out)
-	case !m.lock(o, n) || !m.flush(o, n, out):
-	case off >= min(end, shown(n).Size):
-		m.empty(o, out)
+	case o.step == 0:
+		if m.lock(o, n) && m.flush(o, n, out) {
+			m.fetch(o, ino, false, out)
+			o.step = fallocFetched
+		}
+	case m.older(o, ino):
+		m.fetch(o, ino, false, out)
 	default:
-		o.step = fallocPunched
-		m.chunks(o, ChunkCall{Off: off, Punch: min(end, shown(n).Size) - off}, out)
+		if _, ok := m.took(o, ino); !ok {
+			m.fail(o, ENOENT, out)
+			return
+		}
+		if m.fenced(&o.req) {
+			m.fail(o, EIO, out)
+			return
+		}
+		a := shown(n)
+		stop := min(end, a.Size, a.AllocEnd*core.ChunkSize)
+		switch {
+		case !punch && end > a.Size:
+			o.step = 0
+			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
+			m.setattr(o, out)
+		case !punch || off >= stop:
+			m.empty(o, out)
+		default:
+			o.step = fallocPunched
+			m.chunks(o, ChunkCall{Off: off, Punch: stop - off}, out)
+		}
 	}
 }
 
-// lseek answers SEEK_DATA and SEEK_HOLE from the file's attributes, read first: past alloc_end
+// lseek answers SEEK_DATA and SEEK_HOLE from the file's attributes, fetched first: past alloc_end
 // no chunk holds data, so the bytes from there to the size are a hole, and the bytes below it
 // count as data, as the machine knows no more of which chunks exist.
 func (m *Machine) lseek(o *op, out *Output) {
@@ -96,6 +119,10 @@ func (m *Machine) copied(o *op, out *Output) {
 	data := m.pool.Bytes(o.buf)[fuseproto.OutHeaderSize : fuseproto.OutHeaderSize+int(o.req.Size)]
 	o.src, o.buf = o.buf, core.NoBuf
 	o.req.Opcode, o.req.NodeID, o.req.Fh, o.req.Offset, o.step = fuseproto.OpWrite, o.req.OutNodeID, o.req.OutFh, o.req.OutOffset, 0
+	if m.fenced(&o.req) {
+		m.fail(o, EIO, out)
+		return
+	}
 	m.write(o, data, out)
 }
 

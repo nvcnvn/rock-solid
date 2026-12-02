@@ -23,8 +23,8 @@ func pattern(n int) []byte {
 }
 
 // An allocation raises the size as a truncate up does, within the volume's size, and under
-// KEEP_SIZE changes nothing; a punch zeroes its range and changes the mtime, so another node's
-// open drops its cache. Other modes are not supported.
+// KEEP_SIZE changes nothing; a punch zeroes its range, which may pass the largest file, and changes
+// the mtime, so another node's open drops its cache. Other modes are not supported.
 func TestFallocateFromAnotherNode(t *testing.T) {
 	const size = 8 << 20
 	h := newMount(t, Config{Size: size})
@@ -63,6 +63,8 @@ func TestFallocateFromAnotherNode(t *testing.T) {
 	if got := b.read(ino, bfh, 1<<20-4096, 8192); len(got) != 4096 || !bytes.Equal(got, make([]byte, 4096)) {
 		t.Fatalf("another node reads %d bytes at the allocation's end, want 4096 zeros", len(got))
 	}
+	h.errno(h.fallocate(ino, fh, 0, 1<<62, 0), EFBIG)
+	h.ok(h.fallocate(ino, fh, 0, 1<<62, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize))
 }
 
 // SEEK_DATA and SEEK_HOLE find data below the file's alloc_end and a hole past it to its size,
@@ -187,6 +189,12 @@ func TestAPunchWhoseSessionWasLeftDuringItsFlushFails(t *testing.T) {
 	h.m.SetSession(8, &out)
 	h.answerChunk(flush)
 	h.serve()
+	for len(h.reads) > 0 {
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.answerRead(rd)
+		h.serve()
+	}
 	for _, c := range h.chunks {
 		if c.Punch != 0 {
 			t.Fatalf("a punch on a handle of the session the mount left was sent under the new one: %+v", c)
@@ -223,4 +231,23 @@ func TestACopyWhoseSessionWasLeftDuringItsReadFails(t *testing.T) {
 	h.held = false
 	h.serve()
 	h.errno(u, EIO)
+}
+
+// An allocation raises the size another node lowered since this node last read the file's
+// attributes, once the truncate's purge is done, rather than take the stale size for already
+// covering its range.
+func TestAnAllocationRaisesASizeAnotherNodeLowered(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(10000)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	a.Size = 0
+	h.setAttr(ino, a)
+	purge, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(purge)}})
+	h.ok(h.fallocate(ino, fh, 0, 5000, 0))
+	if a := h.attr(ino); a.Size != 5000 {
+		t.Fatalf("size %d after an allocation of 5000 bytes over a file another node truncated to 0", a.Size)
+	}
 }
