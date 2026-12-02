@@ -6,10 +6,16 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
-// mapGated maps a gated item, counting its blocks live again, and notes it against each segment
-// whose records it took blocks from and each slot segment it emptied a chunk slot of.
+// mapGated maps a gated item, counting its blocks live again, as mapHeld does.
 func (s *Store) mapGated(it *item) {
 	s.unmappedLive(it, 1)
+	s.mapHeld(it)
+}
+
+// mapHeld maps an item replay may hold again, gated or a member's of an interval at or past its
+// PG's newest decision, and notes it against each segment whose records it took blocks from and
+// each slot segment it emptied a chunk slot of.
+func (s *Store) mapHeld(it *item) {
 	n := len(s.ix.freed)
 	s.mapItem(it)
 	for _, c := range s.changes {
@@ -23,8 +29,8 @@ func (s *Store) mapGated(it *item) {
 	}
 }
 
-// replayRemaps reports whether replay would map blocks in segment seg again: a gated write past
-// the replay floor took them out, or emptied a chunk slot there.
+// replayRemaps reports whether replay would map blocks in segment seg again: a write it holds,
+// past the replay floor, took them out, or emptied a chunk slot there.
 func (s *Store) replayRemaps(seg uint32) bool { return s.overwrote[seg] > s.log.ReplayFloor() }
 
 // unmappedLive takes a gated item's blocks out of its segment's live count while the index does not map it (sign -1), or puts them back as it does (+1): the log counts a record's blocks live once durable.

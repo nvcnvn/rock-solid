@@ -437,8 +437,8 @@ type Store struct {
 	// pinned counts, for each chunk slot, the slot writes replay held that wait in a gated op for a
 	// decision: the slot stays in use while any does.
 	pinned map[core.LBA]int32
-	// overwrote is, for each segment, the LSN of the newest gated write whose mapping took blocks
-	// out of its records' counts. Replay holds that write again until a decision settles it, so
+	// overwrote is, for each segment, the LSN of the newest write replay holds whose mapping took
+	// blocks out of its records' counts. Replay holds that write again until a decision settles it, so
 	// the index it rebuilds maps those blocks: the cleaner leaves the segment until the replay
 	// floor passes the write.
 	overwrote []uint64
@@ -2400,9 +2400,12 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 		for j := range o.items {
 			it := &o.items[j]
 			if it.state == itemDurable && s.rec == nil && !mapped {
-				if o.req.Gated {
+				switch {
+				case o.req.Gated:
 					s.mapGated(it)
-				} else {
+				case s.gates(&it.entry):
+					s.mapHeld(it)
+				default:
 					s.mapItem(it)
 				}
 			}
@@ -2447,7 +2450,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 // TRIMs it under the read. A slot a held write names waits too: replay can hold both a version that
 // overwrote the slot and another chunk's later write the log gave it to, and mapping the first takes
 // away the index's last reference while the second still names it. So does a slot in a segment
-// replayRemaps holds: replay would hold the gated write that emptied it and map its chunk there again.
+// replayRemaps holds: replay would hold the write that emptied it and map its chunk there again.
 func (s *Store) freeSlots(recovered bool) {
 	s.freed = s.ix.TakeFreed(s.freed)
 	if s.log.Err() != nil {

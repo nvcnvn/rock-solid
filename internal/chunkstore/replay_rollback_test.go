@@ -420,6 +420,7 @@ func TestAReusedSlotOfTwoHeldWritesIsFreedOnce(t *testing.T) {
 	h.sync(h.persist(0, 1, 2, nil))
 	h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(2, 1), 0xbb))
 	h.sync(h.memberWrite(a, 0, 1, MakeVersion(2, 2), 0xbc))
+	h.reuseUnfloored()
 	h.sync(h.memberWrite(b, 0, core.BlocksPerChunk, MakeVersion(2, 1), 0xcc))
 	if e, _ := h.s.Index().Lookup(testPool, b, 0); e.LBA != first[0] {
 		t.Fatalf("b took the slot at %d, not a's first at %v", e.LBA, first)
@@ -470,6 +471,14 @@ func TestADroppedHeldSlotWriteFreesItsSlot(t *testing.T) {
 	}
 }
 
+// reuseUnfloored lets the log reuse the chunk slots writes replay holds emptied, as a store that did not wait for the
+// replay floor to pass them did, and syncs the writes the log needs to hand them out again.
+func (h *harness) reuseUnfloored() {
+	clear(h.s.overwrote)
+	h.sync(h.write(chunk(5), 0, fill(core.BlockSize, 0x55), 0))
+	h.sync(h.write(chunk(5), 0, fill(core.BlockSize, 0x56), 0))
+}
+
 // A slot waiting to go back on a held write that a decision then drops is queued once and freed once: TakeFreed keeps
 // out of its list only the slots it adds itself, so dropSlot must not queue a slot already waiting.
 func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
@@ -481,6 +490,7 @@ func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
 	h.sync(h.persist(0, 1, 2, nil))
 	h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(2, 1), 0xbb))
 	h.sync(h.memberWrite(a, 0, 1, MakeVersion(2, 2), 0xbc))
+	h.reuseUnfloored()
 	h.sync(h.memberWrite(b, 0, core.BlocksPerChunk, MakeVersion(2, 1), 0xcc))
 	if e, _ := h.s.Index().Lookup(testPool, b, 0); e.LBA != first[0] {
 		t.Fatalf("b took the slot at %d, not a's first at %v", e.LBA, first)
