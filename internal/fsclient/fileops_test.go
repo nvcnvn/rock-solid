@@ -148,3 +148,21 @@ func TestAPunchReachesBytesAnotherNodeCommitted(t *testing.T) {
 		t.Fatal("a punch answered success but left bytes another node committed")
 	}
 }
+
+// A punch sends nothing at or past alloc_end: no chunk there holds data, and a partial punch of a
+// tombstoned chunk there writes a zero block that no purge, which stops at alloc_end, frees.
+func TestAPunchSendsNothingPastAllocEnd(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(8192)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 3 * core.ChunkSize}}))
+	end := h.attr(ino).AllocEnd
+	h.held = true
+	h.fallocate(ino, fh, core.ChunkSize+4096, 4096, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize)
+	for _, c := range h.chunks {
+		if c.Punch != 0 && (c.Off+c.Punch-1)/core.ChunkSize >= end {
+			t.Fatalf("a punch sent [%d, +%d) at or past alloc_end %d chunks: a tombstoned chunk there gets a zero block no purge frees", c.Off, c.Punch, end)
+		}
+	}
+}
