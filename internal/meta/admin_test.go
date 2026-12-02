@@ -76,8 +76,8 @@ func TestAPoolCommandIsAnsweredOnceItCommits(t *testing.T) {
 }
 
 // Commands the leader refuses are answered at once with why: a declaration for an up disk and for
-// an unknown one, a removal of a disk not drained, a pool the pool rules refuse and a command that
-// does not decode.
+// an unknown one, a removal of a disk not drained, a pool the pool rules refuse, a reserved pool ID
+// and a command that does not decode.
 func TestARefusedCommandIsAnsweredWithItsReason(t *testing.T) {
 	r := newHostRun(t)
 	r.lead()
@@ -93,6 +93,10 @@ func TestARefusedCommandIsAnsweredWithItsReason(t *testing.T) {
 		{Admin{Op: AdminLost, Disk: 9}, ErrUnknownDisk.Error()},
 		{Admin{Op: AdminRemove, Disk: 1}, ErrNotDrained.Error()},
 		{Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{Data: &data}}, "data"},
+		{Admin{Op: AdminPool, Pool: 0, Spec: spec(1, 8)}, ErrReservedPool.Error()},
+		{Admin{Op: AdminPool, Pool: chunkstore.RecordPool, Spec: spec(1, 8)}, ErrReservedPool.Error()},
+		{Admin{Op: AdminPool, Pool: chunkstore.DecisionPool, Spec: spec(1, 8)}, ErrReservedPool.Error()},
+		{Admin{Op: AdminPool, Pool: chunkstore.ResendPool, Spec: spec(1, 8)}, ErrReservedPool.Error()},
 	} {
 		r.admin(uint64(i+1), c.a)
 		if got := r.answers(); len(got[uint64(i+1)]) != 1 || !strings.Contains(got[uint64(i+1)][0].Refused, c.want) {
@@ -100,11 +104,11 @@ func TestARefusedCommandIsAnsweredWithItsReason(t *testing.T) {
 		}
 	}
 	var m core.Msg
-	if err := encodeBody(r.pool, hostGroup, KindAdmin, 9, []byte{byte(AdminFailed), 0}, &m); err != nil {
+	if err := encodeBody(r.pool, hostGroup, KindAdmin, 99, []byte{byte(AdminFailed), 0}, &m); err != nil {
 		t.Fatal(err)
 	}
 	r.recv(operator, m)
-	if got := r.answers(); len(got[9]) != 1 || got[9][0].Refused == "" {
+	if got := r.answers(); len(got[99]) != 1 || got[99][0].Refused == "" {
 		t.Fatalf("a malformed command answered %+v", got)
 	}
 	if len(r.h.Control().Pools()) != 0 || r.h.Control().Disks()[0].Gone {

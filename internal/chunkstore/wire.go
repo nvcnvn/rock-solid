@@ -784,7 +784,7 @@ func (r *reader) pools(dst []PoolLive) []PoolLive {
 	}
 	for ; n > 0; n-- {
 		p := PoolLive{Pool: core.PoolID(r.u32()), Live: r.u64()}
-		if reserved(p.Pool) || p.Live == 0 || len(dst) > 0 && p.Pool <= dst[len(dst)-1].Pool {
+		if Reserved(p.Pool) || p.Live == 0 || len(dst) > 0 && p.Pool <= dst[len(dst)-1].Pool {
 			r.bad = true
 			return dst
 		}

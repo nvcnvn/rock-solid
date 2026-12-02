@@ -23,7 +23,7 @@ func FuzzDecodeKey(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if reserved(k.Pool) {
+		if Reserved(k.Pool) {
 			t.Fatalf("accepted a key in a reserved pool: %x", b)
 		}
 		if got := AppendKey(nil, k); !bytes.Equal(got, b) {

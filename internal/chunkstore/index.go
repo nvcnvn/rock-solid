@@ -74,7 +74,7 @@ func appendChunkPrefix(dst []byte, pool core.PoolID, c core.ChunkID) []byte {
 
 // DecodeKey decodes an extent's key, checking its hash names its chunk.
 func DecodeKey(b []byte) (Key, error) {
-	if len(b) != KeySize || reserved(core.PoolID(binary.BigEndian.Uint32(b))) {
+	if len(b) != KeySize || Reserved(core.PoolID(binary.BigEndian.Uint32(b))) {
 		return Key{}, ErrBadKey
 	}
 	k := Key{
@@ -135,10 +135,6 @@ func decodeExtent(key, v []byte) (Extent, bool) {
 		Count:   binary.LittleEndian.Uint16(v[16:]),
 		Header:  core.LBA(binary.LittleEndian.Uint64(v[18:])),
 	}, true
-}
-
-func reserved(pool core.PoolID) bool {
-	return pool == RecordPool || pool == DecisionPool || pool == ResendPool
 }
 
 // Chunk is a chunk's entry: its current version, the snapshot epoch of its last freeze, the newest
@@ -259,7 +255,7 @@ func (x *Index) CountPools(dst []PoolLive) []PoolLive {
 			continue
 		}
 		pool := core.PoolID(binary.BigEndian.Uint32(k))
-		if reserved(pool) {
+		if Reserved(pool) {
 			continue
 		}
 		i, found := slices.BinarySearchFunc(dst[start:], pool, cmpPool)
@@ -326,7 +322,7 @@ func (x *Index) must(err error) {
 func (x *Index) Apply(ev *disklog.Event) error {
 	for i := range ev.Entries {
 		e := &ev.Entries[i]
-		if e.Kind != disklog.EntryBlob && reserved(e.Pool) {
+		if e.Kind != disklog.EntryBlob && Reserved(e.Pool) {
 			return ErrReservedPool
 		}
 		if e.Kind == disklog.EntrySlot && x.segmentBlocks < core.BlocksPerChunk {

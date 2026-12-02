@@ -614,7 +614,7 @@ func spanOf(off, n uint32) (first, last uint16) {
 
 func (s *Store) admit(ctx *core.Context, r Request, kind opKind, out *Output) bool {
 	err := s.unavailable()
-	if err == nil && (!validRange(r.Off, r.Len) || reserved(r.Pool)) {
+	if err == nil && (!validRange(r.Off, r.Len) || Reserved(r.Pool)) {
 		err = ErrRange
 	}
 	switch {
@@ -1190,7 +1190,7 @@ func (s *Store) nextVersion(newest uint64) uint64 {
 func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 	r.Buf = core.NoBuf
 	err := s.unavailable()
-	if err == nil && (!validRange(r.Off, r.Len) || reserved(r.Pool)) {
+	if err == nil && (!validRange(r.Off, r.Len) || Reserved(r.Pool)) {
 		err = ErrRange
 	}
 	pool := r.Pool
@@ -1457,7 +1457,7 @@ func (s *Store) DiskPGs(pool core.PoolID) (pgs []DiskPG, n uint32, chunks uint32
 // dropped, as replay drops them at the marker; those it keeps wait for Settle.
 func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
 	err := s.unavailable()
-	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || reserved(pool) ||
+	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || Reserved(pool) ||
 		slices.ContainsFunc(missing, func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
 		err = ErrRange
 	}
@@ -1484,7 +1484,7 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs,
 // or a member's waits to be mapped, it answers ErrUnresolved, dropping nothing.
 func (s *Store) Drop(ctx *core.Context, id uint64, pool core.PoolID, c core.ChunkID, interval uint32, out *Output) {
 	err := s.unavailable()
-	if err == nil && (interval == 0 || reserved(pool)) {
+	if err == nil && (interval == 0 || Reserved(pool)) {
 		err = ErrRange
 	}
 	if err == nil {
@@ -1587,7 +1587,7 @@ func (s *Store) PeerState(pool core.PoolID, pg, pgs uint32, dst []ChunkPeer) ([]
 	if err := s.unavailable(); err != nil {
 		return dst, 0, err
 	}
-	if core.CheckPGCount(pgs) != nil || pg >= pgs || reserved(pool) {
+	if core.CheckPGCount(pgs) != nil || pg >= pgs || Reserved(pool) {
 		return dst, 0, ErrRange
 	}
 	gated := false

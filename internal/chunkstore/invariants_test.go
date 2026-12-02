@@ -243,7 +243,7 @@ func (h *harness) recoveredIndex() {
 
 // chunkOfKey is the chunk an index key belongs to, if any.
 func chunkOfKey(k string) (core.ChunkID, bool) {
-	if len(k) < chunkKeySize || reserved(core.PoolID(binary.BigEndian.Uint32([]byte(k)))) {
+	if len(k) < chunkKeySize || Reserved(core.PoolID(binary.BigEndian.Uint32([]byte(k)))) {
 		return core.ChunkID{}, false
 	}
 	return core.ChunkIDFromBytes([core.ChunkIDSize]byte([]byte(k)[12:chunkKeySize])), true
@@ -689,7 +689,7 @@ func (h *harness) ackedReadable() error {
 	}
 	for _, kv := range dumpIndex(ix) {
 		k := []byte(kv[0])
-		if reserved(core.PoolID(binary.BigEndian.Uint32(k))) {
+		if Reserved(core.PoolID(binary.BigEndian.Uint32(k))) {
 			continue
 		}
 		if c := core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[12:chunkKeySize])); !hasChunk(m, c) {

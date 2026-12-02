@@ -191,6 +191,10 @@ func (c *Control) Detector() *chunkstore.Detector { return c.det }
 // Lead is what PG pg's primary last reported of it in a heartbeat, nil for none of the table's pg_count.
 func (c *Control) Lead(pg core.PGID) *chunkstore.LeadState { return c.watch.Lead(&c.table, pg) }
 
+// ErrReservedPool reports a pool ID no pool may take: 0, which names no pool, or one under which a
+// disk's index keeps its own entries.
+var ErrReservedPool = errors.New("meta: pool 0 names no pool, and the top pool IDs are reserved for a disk's chunk index")
+
 // SetPool checks a pool's create or update against the pool rules and the committed pool, and
 // stages it for the next commit in place of any change of the pool staged before; an update keeps
 // each setting spec leaves out as the next commit gives it. disks are the cluster's, each at the
@@ -198,6 +202,9 @@ func (c *Control) Lead(pg core.PGID) *chunkstore.LeadState { return c.watch.Lead
 // nothing, and one that changes nothing unstages the pool. A new pool, or a change of its
 // replicas, min_live or pg_count, whose first table is more than one Txn holds is ErrTooLarge.
 func (c *Control) SetPool(id core.PoolID, spec chunkstore.PoolSpec, disks []chunkstore.Disk) error {
+	if id == 0 || chunkstore.Reserved(id) {
+		return ErrReservedPool
+	}
 	i, ok := slices.BinarySearchFunc(c.pools, id, cmpPool)
 	if ok {
 		spec = keep(spec, c.nextPool(id))

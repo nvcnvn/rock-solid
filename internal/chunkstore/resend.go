@@ -314,3 +314,8 @@ func (x *Index) copied(e *disklog.Entry) {
 func (x *Index) dropCopies(pool core.PoolID, c core.ChunkID) {
 	x.copies = slices.DeleteFunc(x.copies, func(r disklog.Entry) bool { return r.Pool == pool && r.Chunk == c })
 }
+
+// Reserved reports whether pool is one the index keeps its own entries under, which no chunk may use.
+func Reserved(pool core.PoolID) bool {
+	return pool == RecordPool || pool == DecisionPool || pool == ResendPool
+}
