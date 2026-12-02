@@ -36,9 +36,9 @@ ctl="1=127.0.0.1:$port"
 mnt="$work/mnt"
 mkdir "$mnt"
 fallocate -l 1G "$work/dev"
-sudo "$rs" ctl -node 1 -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" > "$work/ctl.log" 2>&1 &
+sudo "$rs" ctl -node 1 -admin "127.0.0.1:$((port + 21))" -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" > "$work/ctl.log" 2>&1 &
 pids+=($!)
-sudo "$rs" node -node 2 -ctl "$ctl" -listen "127.0.0.1:$((port + 1))" -device "$work/dev" -mount "1:$mnt" -recorder "$work/recorder-2" > "$work/node.log" 2>&1 &
+sudo "$rs" node -node 2 -admin "127.0.0.1:$((port + 22))" -ctl "$ctl" -listen "127.0.0.1:$((port + 1))" -device "$work/dev" -mount "1:$mnt" -recorder "$work/recorder-2" > "$work/node.log" 2>&1 &
 pids+=($!)
 until "$rs" pool 1 -ctl "$ctl" -replicas 1 -min-live 1 -failure-domain disk -pg-count 8 -timeout 5s; do sleep 1; done
 "$rs" volume create -pool 1 -size $((1 << 30)) -ctl "$ctl" -peers "2=127.0.0.1:$((port + 1))" -timeout 60s
@@ -53,6 +53,7 @@ cmp "$work/data" <(sudo bash -c 'exec 3<"$1"; setpriv --reuid=65534 --regid=6553
 sudo ls -l "$mnt"
 [ "$(sudo ls "$mnt")" = f ]
 df -B1 "$mnt"
+"$rs" facts "127.0.0.1:$((port + 22))" -nodes "127.0.0.1:$((port + 21)),127.0.0.1:$((port + 22))" -kubectl none | jq -c '.mounts[]'
 [ "$(df -B1 --output=size "$mnt" | tail -1 | tr -d ' ')" = $((1 << 30)) ]
 if sudo dd if=/dev/zero of="$mnt/f" bs=1 count=1 seek=$((1 << 30)) conv=notrunc 2> "$work/dd.err"; then exit 1; fi
 grep -q 'No space left' "$work/dd.err"
@@ -64,7 +65,7 @@ mkdir "$mnt2"
 sudo "$rs" holder -socket "$work/holder.sock" > "$work/holder.log" 2>&1 &
 pids+=($!)
 node3() {
-	sudo "$rs" node -node 3 -ctl "$ctl" -listen "127.0.0.1:$((port + 10))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -holder "$work/holder.sock" -recorder "$work/recorder-3" > "$work/$1" 2>&1 &
+	sudo "$rs" node -node 3 -admin "127.0.0.1:$((port + 23))" -ctl "$ctl" -listen "127.0.0.1:$((port + 10))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -holder "$work/holder.sock" -recorder "$work/recorder-3" > "$work/$1" 2>&1 &
 	n3=$!
 	pids+=($n3)
 }
