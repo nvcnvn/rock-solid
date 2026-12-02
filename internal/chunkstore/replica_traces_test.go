@@ -43,7 +43,7 @@ func (c *rcluster) hello(n int, inc uint64) {
 	c.nextID++
 	h := Hello{ID: c.nextID, Session: 1, Incarnation: inc}
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(n)}}
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(n)}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendHello(nil, &h)))
 		return append(acts, a)
 	})

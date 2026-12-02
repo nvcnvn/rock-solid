@@ -52,6 +52,8 @@ type rcluster struct {
 	// declared is the disks declared lost, which no longer count as able to serve.
 	declared map[uint32]bool
 	orderErr error
+	// zeroErr is the first send a replica made to the zero address, which no loop holds.
+	zeroErr error
 	// passes is each pass of each replica's loop: the actions it emitted.
 	passes [][][]core.Action
 	// notes is the trace records of each replica's last pass.
@@ -96,6 +98,18 @@ type sendKey struct {
 }
 
 const invSendOrder = "a primary sends a chunk's writes to each member in version order, again after a reconnect"
+
+const invNoZeroSend = "no replica sends to the zero address, which names no loop"
+
+// ReplicaLoop is the loop of node's replica in the replica runs. Production numbers nodes from 1,
+// so the zero address a replica answers for a member whose loop it does not know reaches no loop:
+// node 0 runs its replica as loop 1, behind an idle loop 0.
+func ReplicaLoop(node uint32) core.NodeID {
+	if node == 0 {
+		return core.NodeID{Loop: 1}
+	}
+	return core.NodeID{Node: node}
+}
 
 type rclient struct {
 	replies map[core.RequestID]Response
@@ -202,6 +216,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	c := &rcluster{t: t, s: s, table: tbl, cl: &rclient{replies: map[core.RequestID]Response{}, data: map[core.RequestID][]byte{}, sent: map[core.RequestID]core.IOBuf{}},
 		sentVer: map[sendKey]uint64{}, lost: map[[2]core.NodeID]int{}, sessions: SessionTable{Next: 2, Live: []uint64{1}}}
 	c.inv.Register(invSendOrder, func() error { return c.orderErr })
+	c.inv.Register(invNoZeroSend, func() error { return c.zeroErr })
 	disks := 0
 	for _, p := range tbl.Pools {
 		for _, e := range p.PGs {
@@ -220,10 +235,13 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	}
 	c.ids, c.logs, c.reformat, c.boots = make([]uint32, disks), make([]uint64, disks), make([]bool, disks), make([]int, disks)
 	for d := range disks {
-		c.ids[d], c.logs[d] = uint32(d+1), 0x5eed+uint64(d)
+		c.ids[d], c.logs[d], c.loops[d] = uint32(d+1), 0x5eed+uint64(d), ReplicaLoop(uint32(d))
 	}
 	for d := range disks {
 		c.s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: geo.DiskBlocks(), Settings: sim.DefaultDiskSettings()}}, func(n *sim.Node) {
+			if d == 0 {
+				n.Start(sim.MachineFunc(func(_ *core.Context, _ *core.Event, acts []core.Action) []core.Action { return acts }), nil)
+			}
 			out := ReplicaOutput{Trace: make([]trace.Record, 0, 256)}
 			m := sim.MachineFunc(func(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 				out.Reset()
@@ -343,6 +361,9 @@ func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Ac
 	}
 	for i := range out.Actions {
 		a := &out.Actions[i]
+		if a.Kind == core.ActNetSend && a.Peer == (core.NodeID{}) && c.zeroErr == nil {
+			c.zeroErr = fmt.Errorf("disk %d sent kind %d to the zero address", d+1, a.Msg.Body[1])
+		}
 		var u Update
 		if k := Kind(a.Msg.Body[1]); a.Kind != core.ActNetSend || a.Msg.Len < headSize || k != KindReplicaWrite && k != KindReplicaPunch {
 			continue
@@ -530,7 +551,7 @@ func (c *rcluster) update(pgf PGFields, ch core.ChunkID, off uint32, data []byte
 	id = u.ID
 	u.Oldest = max(u.Oldest, sendOnceOldest(id))
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: lead - 1}}
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(int(lead) - 1)}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 		if u.Kind == KindWrite {
 			buf, err := ctx.Pool.AllocZeroed(dataBytes(u.Off, u.Len))
@@ -563,7 +584,7 @@ func (c *rcluster) read(pg core.PGID, ch core.ChunkID, off, n uint32, to int) co
 	id := c.nextID
 	rd := Read{ID: id, PG: c.pgFields(pg), Chunk: ch, Off: off, Len: n}
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(to)}}
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(to)}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
 		c.hist.invoke(ctx, 0, &a)
 		return append(acts, a)
@@ -644,7 +665,7 @@ const unsized = uint64(1) << 48
 // since a replica copies nothing to a disk of unknown size.
 func (c *rcluster) address(rep *Replica) {
 	for k, id := range c.ids {
-		rep.SetAddr(id, core.NodeID{Node: uint32(k)})
+		rep.SetAddr(id, c.loops[k])
 		if rep.disk(id).blocks == 0 {
 			rep.SetDisk(id, unsized, 0)
 		}
@@ -667,7 +688,7 @@ func TestAPurgersPunchFromItsClientIsFencedByItsTerm(t *testing.T) {
 		var id core.RequestID
 		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
 			for k, d := range c.ids {
-				cl.SetAddr(d, core.NodeID{Node: uint32(k)})
+				cl.SetAddr(d, c.loops[k])
 			}
 			cl.SetTable(ctx, c.table, &out)
 			if err := cl.Punch(ctx, 1, File{Pool: pg0.Pool, Volume: ch.Volume, Inode: ch.Inode}, uint64(ch.Index)*core.ChunkSize, core.BlockSize, &out); err != nil {
@@ -701,4 +722,12 @@ func TestAPurgersPunchFromItsClientIsFencedByItsTerm(t *testing.T) {
 	if rp := punch(3); rp.Status == StatusOK {
 		t.Fatalf("term 3's punch after term 4's answered %+v", rp)
 	}
+}
+
+// at is the address of node k's replica, or of no loop for an index no replica has.
+func (c *rcluster) at(k int) core.NodeID {
+	if k < 0 || k >= len(c.loops) {
+		return core.NodeID{Node: uint32(k)}
+	}
+	return c.loops[k]
 }

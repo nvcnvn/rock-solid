@@ -248,7 +248,7 @@ func (pc *primaryClient) Next(ctx *core.Context, acts []core.Action) []core.Acti
 		session, oldest = pc.session, uint64(slices.Min(slices.Collect(maps.Keys(pc.at))))
 	}
 	u := Update{Kind: KindWrite, ID: id, Oldest: oldest, PG: c.pgFields(pg0), Session: session, Incarnation: 1, Chunk: op.c, Off: off, Len: n}
-	a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(max(0, c.primary(pg0)))}}
+	a := core.Action{Kind: core.ActNetSend, Peer: c.at(max(0, c.primary(pg0)))}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 	buf, err := ctx.Pool.AllocZeroed(dataBytes(off, n))
 	if err != nil {

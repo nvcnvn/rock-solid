@@ -425,7 +425,7 @@ func (g *ctlGroup) Renew(now, raw core.Tick, pool core.PoolID, ask, held, buffer
 func (g *ctlGroup) Granted(pool core.PoolID) uint64 { return g.ctl.Granted(pool) }
 
 func (g *ctlGroup) Membership(now, raw core.Tick, pool core.BufPool, msg *core.Msg) error {
-	g.ctl.Membership(lease.Time{Boot: now, Raw: raw}, &g.member, func(d *meta.DiskEntry) (core.NodeID, bool) { return core.NodeID{Node: d.Node}, true })
+	g.ctl.Membership(lease.Time{Boot: now, Raw: raw}, &g.member, func(d *meta.DiskEntry) (core.NodeID, bool) { return chunkstore.ReplicaLoop(d.Node), true })
 	return meta.EncodeDisks(pool, ctlGroupID, &g.member, msg)
 }
 

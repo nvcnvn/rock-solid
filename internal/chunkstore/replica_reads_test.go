@@ -493,7 +493,7 @@ func (w *incWriter) Next(ctx *core.Context, acts []core.Action) []core.Action {
 		w.hello = true
 		for n := range c.reps {
 			c.nextID++
-			a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(n)}}
+			a := core.Action{Kind: core.ActNetSend, Peer: c.at(n)}
 			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendHello(nil, &Hello{ID: c.nextID, Session: w.session, Incarnation: w.inc})))
 			acts = append(acts, a)
 		}
@@ -539,7 +539,7 @@ func (w *incWriter) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	delete(c.cl.replies, id)
 	w.at[id] = c.s.Time()
 	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(slices.Min(slices.Collect(maps.Keys(w.at)))), PG: c.pgFields(pg), Session: w.session, Incarnation: w.inc, Chunk: op.c, Off: op.off, Len: op.n}
-	a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(c.node(lead))}}
+	a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.node(lead))}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 	buf, err := ctx.Pool.AllocZeroed(dataBytes(op.off, op.n))
 	if err != nil {
@@ -570,7 +570,7 @@ func (rd *pgReader) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	id := c.nextID
 	read := Read{ID: id, PG: PGFields{Epoch: tbl.Epoch, PG: pg, Interval: e.Interval}, Chunk: chunkIn(pg, 4, uint32(rd.rng.Below(2))), Len: 4 * core.BlockSize}
 	r.reads[id] = readVersion{pg: pg, chunk: read.Chunk}
-	a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(rd.rng.Below(uint64(len(c.reps))))}}
+	a := core.Action{Kind: core.ActNetSend, Peer: c.at(int(rd.rng.Below(uint64(len(c.reps)))))}
 	if own := c.reps[a.Peer.Node].table; rd.rng.Chance(1, 2) {
 		if _, e := own.entry(pg); e != nil {
 			read.PG = PGFields{Epoch: own.Epoch, PG: pg, Interval: e.Interval}

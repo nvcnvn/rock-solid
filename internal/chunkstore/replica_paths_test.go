@@ -170,7 +170,7 @@ func TestAMemberAcceptsOnlyThePGsCurrentInterval(t *testing.T) {
 		id := c.nextID
 		u := Update{Kind: KindReplicaWrite, ID: id, PG: PGFields{Epoch: epoch, PG: pg7, Interval: tag}, Chunk: ch, Len: core.BlockSize, Version: ver}
 		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-			a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(member)}}
+			a := core.Action{Kind: core.ActNetSend, Peer: c.at(member)}
 			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 			a.Msg.Buf, _ = ctx.Pool.AllocZeroed(core.BlockSize)
 			c.cl.sent[id] = a.Msg.Buf
@@ -243,7 +243,7 @@ func TestAWriteOfAnOlderIncarnationIsRefused(t *testing.T) {
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: 0}}
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(0)}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendHello(nil, &Hello{ID: 99, Session: 1, Incarnation: 2})))
 		return append(acts, a)
 	})

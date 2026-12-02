@@ -22,7 +22,7 @@ func (c *rcluster) replicaWrite(node int, ch core.ChunkID, v uint64, edit ...fun
 		f(&u)
 	}
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: uint32(node)}}
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(node)}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 		a.Msg.Buf, _ = ctx.Pool.AllocZeroed(core.BlockSize)
 		c.cl.sent[id] = a.Msg.Buf
@@ -658,5 +658,34 @@ func TestThePrimarysOwnDiskFailingAVersionEndsTheInterval(t *testing.T) {
 	}
 	if len(c.asks) != 1 || c.asks[0] != (PGFields{Epoch: 1, PG: pg0, Interval: 1}) {
 		t.Fatalf("asks %+v", c.asks)
+	}
+}
+
+// A primary whose PG names an up member no loop is known for asks the other members for a base,
+// fans its writes out and, once a cut to disk 2 heals, resends them to the others alone: a send to
+// the zero address fails the run. The PG is activated, as its peering cannot reach that member.
+func TestNoReplicaSendsToAMemberWithNoKnownLoop(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		e.Members = slices.Insert(e.Members, 1, Member{Disk: 9})
+		e.Interval = 2
+	}), false)
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.Activate(ctx, pg0, 2, out) })
+	e, _ := c.reps[0].Store().Index().Lookup(testPool, ch, 2)
+	c.s.Node(0).Disk(0).FlipBit(e.BlockLBA(2), 4000, 1)
+	c.s.Partition(0, 1, false)
+	w := c.write(pg0, ch, 2*core.BlockSize, []byte{1})
+	c.runFor(MemberTimeoutAfter / 2)
+	c.s.Heal(0, 1)
+	c.runFor(MemberTimeoutAfter / 4)
+	if _, ok := c.cl.replies[w]; ok {
+		t.Fatalf("a write disk 9 never acknowledged answered %+v", c.reply(w))
+	}
+	if got := c.diskBlock(1, ch, 2); got[0] != 1 || got[4000] != 0xaa {
+		t.Fatalf("disk 2 holds % x", []byte{got[0], got[4000]})
 	}
 }

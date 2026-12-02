@@ -219,7 +219,7 @@ func (n *clientNode) tend() {
 			w.given = t.Epoch
 			c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
 				for k, id := range c.ids {
-					w.cl.SetAddr(id, core.NodeID{Node: uint32(k)})
+					w.cl.SetAddr(id, c.at(k))
 				}
 				return w.call(ctx, acts, nil, func(ctx *core.Context, o *ClientOutput) { w.cl.SetTable(ctx, t, o) })
 			})
