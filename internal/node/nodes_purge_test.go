@@ -73,7 +73,7 @@ func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
 func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 	var u chunkstore.Update
 	if k, err := chunkstore.Peek(a.Msg.Inline()); err != nil || k != chunkstore.KindPunch || chunkstore.DecodeUpdate(a.Msg.Inline(), 0, &u) != nil ||
-		u.Session&chunkstore.PurgerSession(0) == 0 {
+		u.Session&chunkstore.PurgerSession(0) == 0 || u.Session == chunkstore.SweeperSession(uint32(u.Session)) {
 		return
 	}
 	r.punches++
