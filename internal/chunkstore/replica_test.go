@@ -152,7 +152,7 @@ func (c *rclient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) 
 		panic("a request answered twice")
 	case rp.Kind == KindReply && rp.Status == StatusStale && (!dup || !final(old.Status)) && c.stale == nil:
 		c.stale = fmt.Errorf("%s: request %d answered stale, its client holding %+v", invStaleOnlyHeard, rp.ID, old)
-	case dup && old.Status == StatusOK && rp.Status == StatusOK && old.Version != rp.Version && c.once == nil:
+	case dup && rp.Kind == KindReply && old.Status == StatusOK && rp.Status == StatusOK && old.Version != rp.Version && c.once == nil:
 		c.once = fmt.Errorf("%s: request %d answered OK as %#x and as %#x", invAppliedOnce, rp.ID, old.Version, rp.Version)
 	}
 	if !dup || !final(old.Status) {

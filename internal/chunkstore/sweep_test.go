@@ -173,6 +173,28 @@ func TestNoChunkOfADeletedVolumeOutlivesItsSweep(t *testing.T) {
 	})
 }
 
+// Seed 94 of TestNoChunkOfADeletedVolumeOutlivesItsSweep: disk 2's reboot left writer 2's
+// acknowledged 7.15 of a chunk among the versions its replay gated, and disk 2 was paused before it
+// persisted a decision, so marked down; the next primary, whose other members logged the dropped
+// 7.16 and list the chunk, calls it unfound. Disk 2 is its source: its peering report counts the
+// gated versions whole.
+func TestSweepRunSeed94GatedCopyIsASource(t *testing.T) {
+	t.Parallel()
+	if err := runSweepRun(t, 94, sweepPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 281 of TestNoChunkOfADeletedVolumeOutlivesItsSweep: writer 2's read, its answer held up on
+// the way back, is sent again to the PG's next primary, which answers it at a later version before
+// the first answer arrives. A read sent again is read again: only a write's answers must agree.
+func TestSweepRunSeed281ReadSentAgainIsReadAgain(t *testing.T) {
+	t.Parallel()
+	if err := runSweepRun(t, 281, sweepPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Model voldel's neg-done-on-send: a disk reported swept at the end of a pass that sent its
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {

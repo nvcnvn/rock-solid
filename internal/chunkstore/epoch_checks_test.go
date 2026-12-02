@@ -520,7 +520,7 @@ func (x *epochChecks) sources() error {
 	return nil
 }
 
-// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged or since a recovery a later decision kept, holds it whole if running, and lists nothing, lists only a version above it that it lacks though it was that version's primary, or runs no store to say.
+// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged or since a recovery a later decision kept, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it lacks though it was that version's primary, or runs no store to say.
 func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked uint64) bool {
 	if m.Mark != MarkUp && acked == 0 {
 		return false
@@ -535,7 +535,7 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 	if acked == 0 {
 		return c.ListedIn == 0
 	}
-	return held && c.Whole >= acked && (c.ListedIn == 0 || c.Listed > acked && c.Version < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
+	return held && max(c.Whole, gatedWhole(o.Store(), ch)) >= acked && (c.ListedIn == 0 || c.Listed > acked && c.Version < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
 }
 
 // identities checks the disk record and the disks the nodes run: each disk ID keeps the log ID it was first given, and no log ID is up under two disk IDs.
@@ -569,4 +569,18 @@ func (x *epochChecks) identities() error {
 		ran[r.cfg.Log] = r.cfg.Disk
 	}
 	return nil
+}
+
+// gatedWhole is the newest version of ch that store s holds whole among its gated writes and
+// punches, as its peering report would count them, of those whose records are durable, 0 for none.
+func gatedWhole(s *Store, ch core.ChunkID) uint64 {
+	ci, ok := s.chunkOf[PoolChunk{testPool, ch}]
+	if !ok {
+		return 0
+	}
+	cs := s.chunks[ci]
+	if i := slices.IndexFunc(cs.pending, func(oi int32) bool { o := &s.ops[oi]; return !o.dropped && o.left > 0 }); i >= 0 {
+		cs.pending = cs.pending[:i]
+	}
+	return s.peerGated(nil, 0, &cs)[0].Whole
 }
