@@ -61,7 +61,7 @@
 
 ## Documents
 - `docs/design/` is the design, including every decision and why it was made, one topic per file
-  and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 6, one file per
+  and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 7, one file per
   phase or part of one, each item with its test plan by test name; `docs/glossary.md` explains the
   terms they use. The `design-doc` skill says which change goes where.
 - No tracked file passes 60 KiB of Markdown or 1,000 lines of Go, tests included
