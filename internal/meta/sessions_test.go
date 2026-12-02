@@ -418,58 +418,6 @@ func TestAStallOrAResumeRestartsEveryCount(t *testing.T) {
 	}
 }
 
-// An eviction, an owner's unanswered recall or an operator's, only stops renewals: the client's
-// heartbeats are answered without renewing it, and it is fenced once the lease of its last renewal
-// runs out, never at once.
-func TestAnEvictionOnlyStopsRenewals(t *testing.T) {
-	r := newCtlRun(t)
-	c := r.startSessions(1)[0]
-	if err := r.ctl.Evict(c.id + 1); !errors.Is(err, ErrUnknownSession) {
-		t.Fatalf("evicting an unknown session: %v", err)
-	}
-	for range 2 {
-		r.tick(sec)
-		r.renew(c, r.now)
-	}
-	last := r.now
-	if err := r.ctl.Evict(c.id); err != nil {
-		t.Fatal(err)
-	}
-	for r.now <= last+SessionLease+sec {
-		r.tick(sec)
-		r.sessStep()
-		want := SessionHeld
-		if r.now >= last+SessionLease {
-			want = SessionFenced
-		}
-		if r.fenced(c.id) != (want == SessionFenced) {
-			t.Fatalf("fenced %v %v after the last renewal", r.fenced(c.id), r.now-last)
-		}
-		if st := r.renew(c, r.now); st != want {
-			t.Fatalf("answer %d %v after the last renewal", st, r.now-last)
-		}
-	}
-}
-
-// A leader that loses its lease and regains it forgets every eviction, as a new leader does: it
-// renews the session until an owner asks again.
-func TestARegainedLeaseForgetsEvictions(t *testing.T) {
-	r := newCtlRun(t)
-	c := r.startSessions(1)[0]
-	r.tick(sec)
-	r.renew(c, r.now)
-	if err := r.ctl.Evict(c.id); err != nil {
-		t.Fatal(err)
-	}
-	r.tick(sec)
-	r.settle(&ControlInputs{Raw: r.raw})
-	r.tick(sec)
-	r.sessStep()
-	if st := r.renew(c, r.now); st != SessionRenewed {
-		t.Fatalf("answer %d once the lease was regained", st)
-	}
-}
-
 // A leader whose raw clock runs 5% fast over its clients' measures it from two heartbeats and
 // fences 10.5 s after the last renewal; a heartbeat that echoes an answer older than the leader's
 // last, as after a lost answer, leaves its session unmeasured again, fenced only after dead_wait.

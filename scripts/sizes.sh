@@ -16,7 +16,7 @@ internal/chunkstore/store.go 2907
 internal/chunkstore/replica.go 2103
 internal/disklog/groupcommit.go 2040
 internal/disklog/recovery.go 1508
-internal/meta/sessions_test.go 1499
+internal/meta/sessions_test.go 1466
 internal/loop/looptest/node_metas_test.go 1339
 internal/meta/ctlhost_test.go 1332
 internal/chunkstore/index.go 1251
