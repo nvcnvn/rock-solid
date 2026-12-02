@@ -140,6 +140,8 @@ type cleaner struct {
 	tried     bool
 	ents      []disklog.Entry
 	candidate []victimScore
+	// floorSegs are the segments the last pass found cleanable but for the replay floor.
+	floorSegs []uint32
 	pieces    []disklog.BlobRef
 	items     []disklog.Item
 	tickets   []disklog.Ticket
@@ -158,6 +160,12 @@ func (s *Store) cleanFree() int {
 		return DefaultCleanFree
 	}
 	return s.cfg.CleanFree
+}
+
+// roomShort reports whether free segments outside the reserve are short of clean_free or items
+// wait for room.
+func (s *Store) roomShort() bool {
+	return s.log.FreeOutsideReserve() < s.cleanFree() || s.log.Stalled()
 }
 
 // cleanWorkers is how many passes run at once: one, and a second once the free segments
@@ -186,7 +194,7 @@ func (s *Store) clean(ctx *core.Context) bool {
 // cleanRound starts passes as clean does and drives every running one, reporting whether one
 // finished.
 func (s *Store) cleanRound(ctx *core.Context) bool {
-	for len(s.cl.passes) < s.cleanWorkers() && (s.log.FreeOutsideReserve() < s.cleanFree() || s.log.Stalled()) {
+	for len(s.cl.passes) < s.cleanWorkers() && s.roomShort() {
 		if s.cleanerIdle() {
 			break
 		}
@@ -245,9 +253,13 @@ func (s *Store) isVictim(seg uint32) bool {
 func (s *Store) pickVictims() (victims []uint32, snapshot bool) {
 	geo := s.sb.Geometry
 	room := s.log.CleanerRoom()
-	s.cl.candidate = s.cl.candidate[:0]
+	s.cl.candidate, s.cl.floorSegs = s.cl.candidate[:0], s.cl.floorSegs[:0]
 	for seg := uint32(1); seg < geo.SegmentCount; seg++ {
-		if !s.log.Cleanable(seg) || s.isVictim(seg) || s.replayRemaps(seg) {
+		if !s.log.Cleanable(seg) || s.isVictim(seg) {
+			continue
+		}
+		if s.replayRemaps(seg) {
+			s.cl.floorSegs = append(s.cl.floorSegs, seg)
 			continue
 		}
 		if s.log.HoldsManifestPiece(seg) {

@@ -1998,7 +1998,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 			s.removeShards()
 		}
 		if !s.checkpointing && !s.retryAfter {
-			if due := s.log.CheckpointDue() || s.fullDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
+			if due := s.log.CheckpointDue() || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
 				s.beginCheckpoint(ctx, due, out)
 			}
 		}
@@ -2400,13 +2400,10 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 		for j := range o.items {
 			it := &o.items[j]
 			if it.state == itemDurable && s.rec == nil && !mapped {
-				switch {
-				case o.req.Gated:
+				if o.req.Gated {
 					s.mapGated(it)
-				case s.gates(&it.entry):
-					s.mapHeld(it)
-				default:
-					s.mapItem(it)
+				} else {
+					s.mapUngated(it)
 				}
 			}
 			if o.dropped && !o.mapped {

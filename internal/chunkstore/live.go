@@ -1,7 +1,10 @@
 package chunkstore
 
 import (
+	"cmp"
 	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
@@ -27,6 +30,47 @@ func (s *Store) mapHeld(it *item) {
 		seg := uint64(slot) / uint64(s.sb.SegmentBlocks)
 		s.overwrote[seg] = max(s.overwrote[seg], it.lsn)
 	}
+}
+
+// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it.
+func (s *Store) mapUngated(it *item) {
+	if s.gates(&it.entry) {
+		s.mapHeld(it)
+	} else {
+		s.mapItem(it)
+	}
+}
+
+// floorDue reports whether room the store is short of waits for the replay floor to pass writes
+// replay holds, two segments of it or more, the slots it would free and the segments the cleaner
+// would take, and a checkpoint begun now would pass the oldest of them. A checkpoint that already
+// passes it has a segment header name the newest manifest instead. Log bytes pace checkpoints and
+// their naming, and a slot write adds almost none: whole-chunk overwrites could otherwise hold
+// every slot until the disk is full.
+func (s *Store) floorDue() bool {
+	if !s.roomShort() {
+		return false
+	}
+	room, oldest := uint64(0), uint64(0)
+	hold := func(seg uint32, blocks uint64) {
+		if w := s.overwrote[seg]; s.replayRemaps(seg) {
+			room, oldest = room+blocks, cmp.Or(min(oldest, w), w)
+		}
+	}
+	for _, seg := range s.cl.floorSegs {
+		hold(seg, uint64(s.sb.SegmentBlocks))
+	}
+	for _, lba := range s.freed {
+		hold(uint32(uint64(lba)/uint64(s.sb.SegmentBlocks)), core.BlocksPerChunk)
+	}
+	switch {
+	case room < 2*uint64(s.sb.SegmentBlocks):
+		return false
+	case oldest <= s.replayLSN:
+		s.log.NameNewest()
+		return false
+	}
+	return s.replayPoint() >= oldest
 }
 
 // replayRemaps reports whether replay would map blocks in segment seg again: a write it holds,
