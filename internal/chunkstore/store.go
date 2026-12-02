@@ -74,9 +74,6 @@ type Config struct {
 // DefaultMergeCache is the merged-block cache of a replica primary's store: 64 blocks, 256 KiB per disk.
 const DefaultMergeCache = 64
 
-// DefaultHeaderCache is the record header cache of a store: 1,024 headers, 4 MiB per disk.
-const DefaultHeaderCache = 1024
-
 // Request is a Write, Punch or Read of a chunk's bytes [Off, Off+Len).
 type Request struct {
 	ID    uint64
@@ -1778,83 +1775,6 @@ func (s *Store) flushWaits(f *flushWait) bool {
 		}
 	}
 	return false
-}
-
-func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Extent) error {
-	data, err := ctx.Pool.Alloc(int(n) * core.BlockSize)
-	if err != nil {
-		return err
-	}
-	hdr, err := ctx.Pool.Alloc(core.BlockSize)
-	if err != nil {
-		ctx.Pool.Free(data)
-		return err
-	}
-	var fi int32
-	if k := len(s.freeFetch); k > 0 {
-		fi = s.freeFetch[k-1]
-		s.freeFetch = s.freeFetch[:k-1]
-	} else {
-		s.fetches = append(s.fetches, fetch{})
-		fi = int32(len(s.fetches) - 1)
-	}
-	s.fetches[fi] = fetch{op: oi, first: first, n: n, version: e.Version, lba: e.BlockLBA(first), header: e.Header, data: data, hdr: hdr, hdrLen: 1, waiting: 2}
-	s.ops[oi].reads++
-	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 0), LBA: e.BlockLBA(first), Buf: data, Len: uint64(n) * core.BlockSize})
-	if k := s.kept(e.Header); k >= 0 {
-		copy(ctx.Pool.Bytes(hdr), ctx.Pool.Bytes(s.hdrBuf)[k*core.BlockSize:][:core.BlockSize])
-		s.fetches[fi].waiting = 1
-		return nil
-	}
-	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 1), LBA: e.Header, Buf: hdr, Len: core.BlockSize})
-	return nil
-}
-
-// kept is the slot of hdrBuf that holds the record header at lba, -1 if none.
-func (s *Store) kept(lba core.LBA) int {
-	if len(s.hdrs) == 0 {
-		return -1
-	}
-	if k := int(uint64(lba) % uint64(len(s.hdrs))); s.hdrs[k] == lba {
-		return k
-	}
-	return -1
-}
-
-// keep keeps fetch f's record header, verified, when it is one block long, in place of the one
-// its slot held.
-func (s *Store) keep(ctx *core.Context, f *fetch) {
-	if s.cfg.HeaderCache == 0 || f.hdrLen != 1 || s.kept(f.header) >= 0 {
-		return
-	}
-	if s.hdrBuf == core.NoBuf {
-		buf, err := ctx.Pool.Alloc(s.cfg.HeaderCache * core.BlockSize)
-		if err != nil {
-			return
-		}
-		s.hdrBuf, s.hdrs = buf, make([]core.LBA, s.cfg.HeaderCache)
-	}
-	k := int(uint64(f.header) % uint64(len(s.hdrs)))
-	s.hdrs[k] = f.header
-	copy(ctx.Pool.Bytes(s.hdrBuf)[k*core.BlockSize:][:core.BlockSize], ctx.Pool.Bytes(f.hdr))
-}
-
-// free frees log segment seg and drops the record headers kept from it, which its next records overwrite.
-func (s *Store) free(ctx *core.Context, seg uint32) error {
-	if err := s.log.Free(ctx, seg, &s.lout); err != nil {
-		return err
-	}
-	n := core.LBA(s.sb.SegmentBlocks)
-	for k, lba := range s.hdrs {
-		if uint32(lba/n) == seg {
-			s.hdrs[k] = 0
-		}
-	}
-	return nil
-}
-
-func fetchIO(fi int32, part uint64) core.IOID {
-	return core.IOID(fetchIOBit | uint64(fi)<<1 | part)
 }
 
 // OnEvent takes a disk completion, the log's TRIM timer or the store's AdmitTimer.
