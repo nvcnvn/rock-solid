@@ -196,3 +196,31 @@ func TestAPunchWhoseSessionWasLeftDuringItsFlushFails(t *testing.T) {
 	h.serve()
 	h.errno(u, EIO)
 }
+
+// A copy whose destination handle's session the mount left while it read the source fails EIO
+// rather than write under the new session, as a WRITE whose session was left during its raise does.
+func TestACopyWhoseSessionWasLeftDuringItsReadFails(t *testing.T) {
+	h := newMount(t, Config{})
+	src, sfh := h.create(meta.RootInode, "src")
+	h.ok(h.write(src, sfh, 0, pattern(8000)))
+	dst, dfh := h.create(meta.RootInode, "dst")
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: src, Fh: sfh, OutNodeID: dst, OutFh: dfh, Length: 8000})
+	if len(h.chunks) != 1 || !h.chunks[0].Read {
+		t.Fatalf("want the source read alone in flight, got %+v", h.chunks)
+	}
+	rd := h.chunks[0]
+	h.chunks = nil
+	var out Output
+	h.m.SetSession(8, &out)
+	h.answerChunk(rd)
+	h.serve()
+	for _, c := range h.chunks {
+		if !c.Read && c.Punch == 0 {
+			t.Fatalf("a copy to a handle of the session the mount left wrote under the new one: %+v", c.Off)
+		}
+	}
+	h.held = false
+	h.serve()
+	h.errno(u, EIO)
+}
