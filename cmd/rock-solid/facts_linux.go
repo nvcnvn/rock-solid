@@ -267,6 +267,9 @@ func (s *facts) facts() ([]byte, error) {
 	if !slices.Contains(late, 0) {
 		p := &s.parts[0]
 		f.Node, f.Map, f.Session, f.Ctl, f.Leader = p.Node, p.Map, p.Session, p.Ctl, p.Leader
+		if len(p.Mounts) != 0 {
+			f.Mounts = slices.Clone(p.Mounts)
+		}
 	}
 	f.Node.Run, f.Node.UptimeUs, f.Node.Wall = s.run, s.now(), time.Now().UTC().Format(time.RFC3339Nano)
 	f.Node.Flags, f.Node.Hosts = s.flags, append(slices.Clip(s.hosts), f.Node.Hosts...)

@@ -99,6 +99,9 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	links(p.loops[i].td, f)
 	if i == 0 {
 		p.nm.nl.N.Facts(ctx, f)
+		if p.nm.mnt != nil {
+			f.Mounts = append(f.Mounts, p.nm.mnt.fact())
+		}
 		return
 	}
 	dl := &p.loops[i].dm.dl

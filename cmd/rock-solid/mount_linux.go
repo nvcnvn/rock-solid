@@ -16,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/node"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // mount is a node's FUSE mount, served on loop 0 beside the node's machine, a loop that hosts no
@@ -35,9 +36,11 @@ type mount struct {
 	holdFailed atomic.Bool
 	holdAt     core.Tick
 	holding    chan struct{}
-	// stop stops the node, and err is why: a mount that could not start.
-	stop func()
-	err  error
+	// stop stops the node, and err is why: a mount that could not start. missing is why the
+	// daemon waits for the volume's record, as last logged.
+	stop    func()
+	err     error
+	missing string
 }
 
 func newMount(cfg nodeConfig, td *tcp.Driver) *mount {
@@ -179,6 +182,7 @@ func (m *mount) take(ctx *core.Context, n *node.Node, out *node.Output, acts []c
 		n.FetchTable(ctx, out)
 	}
 	n.GrantsDue(ctx, out)
+	m.logMissing()
 	if m.mounted || !m.d.Ready() {
 		return acts
 	}
@@ -188,6 +192,31 @@ func (m *mount) take(ctx *core.Context, n *node.Node, out *node.Output, acts []c
 		m.stop()
 	}
 	return acts
+}
+
+// logMissing logs why the daemon waits for its volume's record, once per reason.
+func (m *mount) logMissing() {
+	why := m.d.VolumeMissing()
+	if why == m.missing {
+		return
+	}
+	if m.missing = why; why != "" {
+		log.Printf("mount %s: volume %d: %s; waiting for its record", m.path, m.d.Volume(), why)
+	}
+}
+
+// fact is the mount as the node's facts show it.
+func (m *mount) fact() ops.Mount {
+	f := ops.Mount{Volume: m.d.Volume(), Path: m.path, State: "starting"}
+	switch {
+	case m.err != nil:
+		f.State, f.Error = "attach failed", m.err.Error()
+	case m.mounted:
+		f.State = "mounted"
+	case m.missing != "":
+		f.State, f.Error = "waiting for volume record", m.missing
+	}
+	return f
 }
 
 // attach mounts the volume and serves its device on the loop; a device the daemon has no buffer

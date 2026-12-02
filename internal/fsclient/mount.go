@@ -98,8 +98,10 @@ type Mount struct {
 	// params are the INIT the mount negotiated, once inited.
 	params fuseproto.Params
 	inited bool
-	// asking is set while a read of the volume's record is in flight.
-	asking bool
+	// asking is set while a read of the volume's record is in flight, and missing says why the last
+	// read gave no pool.
+	asking  bool
+	missing string
 }
 
 // waitingFrame is a request frame read at wall-clock time now while the lease had lapsed.

@@ -461,10 +461,13 @@ type Session struct {
 	RenewalAgeUs core.Tick `json:"renewal_age_us"`
 }
 
-// Mount is a volume the node mounts, and where.
+// Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
+// record, mounted and attach failed, and Error why it waits or failed.
 type Mount struct {
 	Volume uint32 `json:"volume"`
 	Path   string `json:"path" name:"yes"`
+	State  string `json:"state,omitempty" name:"no"`
+	Error  string `json:"error,omitempty" name:"no"`
 }
 
 // PGFacts is the node's answer on /facts/pg/<pool>.<pg>: its members of the PG and, as primary, up to chunkstore.MaxReportUnfound unfound chunks.

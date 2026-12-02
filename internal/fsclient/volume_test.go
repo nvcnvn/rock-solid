@@ -48,7 +48,7 @@ func answerRecord(t *testing.T, ctx *core.Context, g *Mount, out *MountOutput, k
 }
 
 // A mount given no pool reads its volume's record once mapped and serves nothing before it: an
-// absent record is read again after a wait, and the record's pool, case_index and size are the ones
+// absent or deleting record is read again after a wait, which the mount reports, and the record's pool, case_index and size are the ones
 // its chunks, Txns and statfs then use, with its pool's available figure.
 func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
@@ -67,17 +67,23 @@ func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 		t.Fatalf("before the record: ready %t, %d requests held", g.Ready(), len(g.waiting))
 	}
 	answerRecord(t, ctx, g, out, nil)
-	if g.Ready() || slices.ContainsFunc(out.Actions, func(a core.Action) bool { return a.Kind == core.ActNetSend }) {
-		t.Fatalf("an absent record: ready %t, actions %+v", g.Ready(), out.Actions)
+	if g.Ready() || slices.ContainsFunc(out.Actions, func(a core.Action) bool { return a.Kind == core.ActNetSend }) || g.VolumeMissing() != "no record" {
+		t.Fatalf("an absent record: ready %t, missing %q, actions %+v", g.Ready(), g.VolumeMissing(), out.Actions)
 	}
-	ctx.Now += raftshard.ElectionTick * raftshard.TickInterval
-	out.Reset()
-	g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: MountTimer}, out)
 	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
-	answerRecord(t, ctx, g, out, []meta.KV{{Key: key, Value: meta.AppendVolume(nil, &meta.Volume{Pool: 2, Size: 1 << 30, CaseIndex: true})}})
+	again := func(v meta.Volume) {
+		ctx.Now += raftshard.ElectionTick * raftshard.TickInterval
+		out.Reset()
+		g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: MountTimer}, out)
+		answerRecord(t, ctx, g, out, []meta.KV{{Key: key, Value: meta.AppendVolume(nil, &v)}})
+	}
+	if again(meta.Volume{Pool: 2, Deleting: true}); g.Ready() || g.VolumeMissing() != "the volume is deleting" {
+		t.Fatalf("a deleting record: ready %t, missing %q", g.Ready(), g.VolumeMissing())
+	}
+	again(meta.Volume{Pool: 2, Size: 1 << 30, CaseIndex: true})
 	g.SetSession(ctx, 7, meta.SessionLease, out)
-	if !g.Ready() || len(g.waiting) != 0 || g.m.Pending() != 1 {
-		t.Fatalf("after the record: ready %t, %d requests held, %d in hand", g.Ready(), len(g.waiting), g.m.Pending())
+	if !g.Ready() || len(g.waiting) != 0 || g.m.Pending() != 1 || g.VolumeMissing() != "" {
+		t.Fatalf("after the record: ready %t, %d requests held, %d in hand, missing %q", g.Ready(), len(g.waiting), g.m.Pending(), g.VolumeMissing())
 	}
 	if f := g.m.file(5); f.Pool != 2 || g.m.cfg.Size != 1<<30 {
 		t.Fatalf("a chunk of the volume goes to pool %d, its size is %d", f.Pool, g.m.cfg.Size)

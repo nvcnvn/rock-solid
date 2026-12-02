@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"errors"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -25,16 +26,13 @@ func (g *Mount) askVolume(ctx *core.Context) {
 // case_index and size become the mount's. An error, no record or one deleting reads it again after the
 // router's election wait: the volume may be created after the node starts.
 func (g *Mount) tookVolume(ctx *core.Context, h *sentRead, a *meta.ReadAnswer) {
-	if a.Err != nil || len(a.KVs) != 1 || !bytes.Equal(a.KVs[0].Key, h.rd.Start) {
+	v, err := volumeOf(h, a)
+	if err != nil {
+		g.missing = err.Error()
 		g.send(ctx, h, true)
 		return
 	}
-	v, err := meta.DecodeVolume(a.KVs[0].Value)
-	if err != nil || v.Deleting || v.Pool == 0 {
-		g.send(ctx, h, true)
-		return
-	}
-	g.asking = false
+	g.missing, g.asking = "", false
 	g.cfg.Pool, g.cfg.CaseIndex, g.cfg.Size = v.Pool, v.CaseIndex, v.Size
 	if g.m != nil {
 		g.m.cfg.Pool, g.m.cfg.CaseIndex, g.m.cfg.Size = v.Pool, v.CaseIndex, v.Size
@@ -43,6 +41,36 @@ func (g *Mount) tookVolume(ctx *core.Context, h *sentRead, a *meta.ReadAnswer) {
 		g.replay(ctx)
 	}
 }
+
+// Why a read of the volume's record gives a mount no pool.
+var (
+	errNoRecord = errors.New("no record")
+	errDeleting = errors.New("the volume is deleting")
+	errNoPool   = errors.New("the record names no pool")
+)
+
+// volumeOf is the volume's record that a, the answer to h, holds, or why it gives the mount no pool.
+func volumeOf(h *sentRead, a *meta.ReadAnswer) (meta.Volume, error) {
+	switch {
+	case a.Err != nil:
+		return meta.Volume{}, a.Err
+	case len(a.KVs) != 1 || !bytes.Equal(a.KVs[0].Key, h.rd.Start):
+		return meta.Volume{}, errNoRecord
+	}
+	v, err := meta.DecodeVolume(a.KVs[0].Value)
+	switch {
+	case err != nil:
+	case v.Deleting:
+		err = errDeleting
+	case v.Pool == 0:
+		err = errNoPool
+	}
+	return v, err
+}
+
+// VolumeMissing says why the last read of the volume's record gave the mount no pool, "" once one
+// did or before any answered.
+func (g *Mount) VolumeMissing() string { return g.missing }
 
 // SetPools takes the pools' figures of the node's last membership answer, of which the machine
 // keeps its pool's available figure for statfs.
