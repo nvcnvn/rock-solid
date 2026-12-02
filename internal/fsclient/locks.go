@@ -144,7 +144,7 @@ func (m *Machine) holding(id uint64) bool {
 		return true
 	}
 	_, live := slices.BinarySearch(s.Live, id)
-	return live || s.Acked < s.Version
+	return live || s.Acked < s.Version && !m.plant.lockUnacked
 }
 
 func (m *Machine) fileLocks(ino uint64, add bool) *fileLocks {
@@ -201,7 +201,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			fl.waiting = append(fl.waiting, o)
 			return
 		}
-		if mode := lockMode(o.req.Lock.Type); mode != 0 && fl.conflict(o.req.LockOwner, mode) >= 0 {
+		if mode := lockMode(o.req.Lock.Type); mode != 0 && fl.conflict(o.req.LockOwner, mode) >= 0 && !m.plant.lockLocal {
 			if o.req.Opcode != fuseproto.OpSetlkw {
 				m.fail(o, EAGAIN, out)
 				return
@@ -237,6 +237,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 		o.step = 1
 		m.scanLocks(o, false, out)
 	case 1:
+		if o.lsess != m.cfg.Session {
+			m.fail(o, EIO, out)
+			return
+		}
 		hs := m.holders(o)
 		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
 		var val []byte
@@ -286,6 +290,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 // daemons, a predecessor, is rewritten before it is relied on, so a dead predecessor's late
 // unlock, which checks its own value, deletes no key its successor holds.
 func (m *Machine) writer() []byte {
+	if m.plant.lockNoWriter {
+		return nil
+	}
 	return m.lockVal
 }
 
@@ -464,6 +471,9 @@ func releasing(o *op, ino, owner uint64) bool {
 // predecessor's last change of it may have applied or not, so the key is read back, and set to
 // the strongest mode the owners hold.
 func (m *Machine) adoptLocks(locks []Lock, out *Output) {
+	if m.plant.locksDropped {
+		return
+	}
 	for _, l := range locks {
 		fl := m.fileLocks(l.Ino, true)
 		if l.Owner == 0 {

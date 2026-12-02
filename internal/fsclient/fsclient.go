@@ -183,6 +183,10 @@ type plants struct {
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
 	// again.
 	lossToOwnOnly, lossToAll, lossKept, flushDropped bool
+	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
+	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
+	// lockNoWriter writes lock keys that name no daemon.
+	lockUnacked, lockLocal, locksDropped, lockNoWriter bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

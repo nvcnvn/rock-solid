@@ -1,0 +1,521 @@
+package fsclient
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+const (
+	invLockHolder = "at most one lock holder"
+	invLockOrder  = "a lock reaches its next holder only once every node holds its old holder's fence"
+)
+
+// lockRun is three nodes' machines over one store, whose processes lock one file whole, as flock
+// and SQLite do. Every read and Txn is answered in random order, polls among them, the run's
+// session table fences a node's session, acknowledges the fence late and reaches each node late,
+// a fenced node takes a new session, and a node's daemon restarts: its successor adopts the
+// handles and locks of the predecessor's last state, and the kernel resends each request left
+// unanswered, and its interrupt. Each of the dead daemon's Txns in flight applies before the
+// successor starts or, one that puts no key, at a later step; one that puts a key may never apply,
+// as a late Put can leak a key (an unticked item), but a late unlock must not free one.
+type lockRun struct {
+	t        *testing.T
+	rng      *rand.Rand
+	lrng     *rand.Rand
+	inv      sim.Invariants
+	nodes    []*lockNode
+	owners   []*runOwner
+	ino      uint64
+	tab      chunkstore.SessionTable
+	fencedAt map[uint64]uint64
+	plant    plants
+	err      error
+	// orderErr is the first grant invLockOrder found too early.
+	orderErr error
+	// trace is the run's last events, which a failure shows.
+	trace []string
+	// late are dead daemons' Txns still in flight.
+	late []lateTxn
+
+	grants, blocked, fences, restarts, resent, interrupts int
+}
+
+type lateTxn struct {
+	n *lockNode
+	t *meta.Txn
+}
+
+// lockNode is a node's daemon and the state it last wrote for a successor.
+type lockNode struct {
+	h  *mount
+	fh uint64
+	hs []Handle
+	ls []Lock
+}
+
+// runOwner is a process's lock owner: the mode it relies on, from its lock's answer until it asks
+// to weaken it, and the request it waits on, Unique 0 for none, interrupted once intr.
+type runOwner struct {
+	node    int
+	id      uint64
+	mode    byte
+	pending fuseproto.Request
+	intr    bool
+}
+
+func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
+	h := newMount(t, Config{})
+	r := &lockRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x10c5)), lrng: rand.New(rand.NewPCG(seed, 0x1a7e)), plant: p, fencedAt: map[uint64]uint64{}}
+	var fh uint64
+	r.ino, fh = h.create(meta.RootInode, "db")
+	r.tab = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8, 9}}
+	for i := range 3 {
+		n := &lockNode{h: h, fh: fh}
+		if i > 0 {
+			other := *h
+			other.m, other.out, other.replies = New(Config{Volume: vol, Session: uint64(7 + i), Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+			other.m.left = meta.SessionLease
+			other.m.node(meta.RootInode).attr = rootAttr
+			n.h = &other
+			n.fh = n.h.open(r.ino).Fh
+		}
+		r.nodes = append(r.nodes, n)
+		for k := range 2 {
+			r.owners = append(r.owners, &runOwner{node: i, id: uint64(100*(i+1) + k)})
+		}
+	}
+	for _, n := range r.nodes {
+		n.h.m.plant = p
+		n.h.m.SetSessions(&r.tab)
+		n.h.held, n.h.replies = true, nil
+		n.hs, n.ls = n.h.m.Handles(nil), n.h.m.Locks(nil)
+	}
+	r.inv.Dump(func(b []byte) []byte { return append(b, strings.Join(r.trace, "\n")...) })
+	r.inv.Register(invLockHolder, r.oneHolder)
+	r.inv.Register(invLockOrder, func() error { return r.orderErr })
+	return r
+}
+
+func (r *lockRun) log(format string, args ...any) {
+	if len(r.trace) == 80 {
+		r.trace = r.trace[1:]
+	}
+	r.trace = append(r.trace, fmt.Sprintf(format, args...))
+}
+
+func (r *lockRun) live(n *lockNode) bool {
+	_, ok := slices.BinarySearch(r.tab.Live, n.h.m.cfg.Session)
+	return ok
+}
+
+func (r *lockRun) oneHolder() error {
+	var shared, excl []uint64
+	for _, o := range r.owners {
+		if !r.live(r.nodes[o.node]) {
+			continue
+		}
+		switch o.mode {
+		case meta.LockShared:
+			shared = append(shared, o.id)
+		case meta.LockExclusive:
+			excl = append(excl, o.id)
+		}
+	}
+	if len(excl) > 1 || len(excl) == 1 && len(shared) > 0 {
+		return fmt.Errorf("owners %v hold exclusive locks beside shared ones of %v", excl, shared)
+	}
+	return nil
+}
+
+// apply applies t for n, first checking that a lock key it puts for a live session meets only
+// keys of sessions whose fence is acknowledged.
+func (r *lockRun) apply(n *lockNode, t *meta.Txn) meta.Result {
+	before := lockKeys(n.h, r.ino)
+	res := n.h.apply(t)
+	if res.FailedCheck != -1 || r.orderErr != nil {
+		return res
+	}
+	for _, op := range t.Ops {
+		var k meta.Key
+		if op.Kind != meta.OpPut || meta.DecodeKey(op.Key, &k) != nil || k.Tag != meta.InodeLock {
+			continue
+		}
+		if _, live := slices.BinarySearch(r.tab.Live, k.Session); !live {
+			continue
+		}
+		for _, b := range before {
+			if b.Session == k.Session || b.Mode != meta.LockExclusive && k.Mode != meta.LockExclusive {
+				continue
+			}
+			if at := r.fencedAt[b.Session]; at == 0 || r.tab.Acked < at {
+				r.orderErr = fmt.Errorf("session %d took a mode %d key beside session %d's mode %d, fenced at version %d, acknowledged %d", k.Session, k.Mode, b.Session, b.Mode, at, r.tab.Acked)
+			}
+		}
+	}
+	return res
+}
+
+func (r *lockRun) run() error {
+	for range 600 {
+		r.step()
+		if err := r.settle(); err != nil {
+			return err
+		}
+	}
+	return r.heal()
+}
+
+func (r *lockRun) step() {
+	n := r.nodes[r.rng.IntN(len(r.nodes))]
+	switch x := r.rng.IntN(100); {
+	case x < 30:
+		r.ask(r.owners[r.rng.IntN(len(r.owners))])
+	case x < 70:
+		r.deliver(n, false)
+	case x < 78:
+		r.deliver(n, true)
+	case x < 82:
+		r.interrupt(r.owners[r.rng.IntN(len(r.owners))])
+	case x < 87:
+		n.h.m.SetSessions(&r.tab)
+	case x < 89:
+		r.fence(n)
+	case x < 92:
+		r.tab.Acked = r.tab.Version
+	case x < 95:
+		if !r.live(n) {
+			r.newSession(n)
+		}
+	case x < 97:
+		r.restart(n)
+	case x < 99:
+		r.applyLate()
+	}
+}
+
+// applyLate applies one of the dead daemons' Txns still in flight.
+func (r *lockRun) applyLate() {
+	if len(r.late) == 0 {
+		return
+	}
+	i := r.lrng.IntN(len(r.late))
+	l := r.late[i]
+	r.late = slices.Delete(r.late, i, i+1)
+	res := r.apply(l.n, l.t)
+	r.log("a dead daemon's Txn %v lands late, answered %d, keys now %+v", l.t.Ops, res.FailedCheck, lockKeys(l.n.h, r.ino))
+}
+
+// ask has o, waiting on nothing, lock, unlock or close.
+func (r *lockRun) ask(o *runOwner) {
+	if o.pending.Unique != 0 {
+		return
+	}
+	n := r.nodes[o.node]
+	var req fuseproto.Request
+	switch x := r.rng.IntN(10); {
+	case x < 4 && o.mode != 0:
+		req = lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, true)
+	case x < 5 && o.mode != 0:
+		req = fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: r.ino, Fh: n.fh, LockOwner: o.id}
+	default:
+		typ := uint32(fuseproto.LockRead)
+		if r.rng.IntN(2) == 0 {
+			typ = fuseproto.LockWrite
+		}
+		op := fuseproto.OpSetlk
+		if r.rng.IntN(2) == 0 {
+			op = fuseproto.OpSetlkw
+		}
+		req = lk(op, r.ino, n.fh, o.id, 0, wholeFile, typ, true)
+	}
+	if req.Opcode == fuseproto.OpFlush {
+		o.mode = 0
+	} else {
+		o.mode = min(o.mode, lockMode(req.Lock.Type))
+	}
+	n.h.unique += 2
+	req.Unique = n.h.unique
+	r.log("session %d: owner %d sends %d op %d type %d", n.h.m.cfg.Session, o.id, req.Unique, req.Opcode, req.Lock.Type)
+	o.pending, o.intr = req, false
+	n.h.now++
+	n.h.m.Request(&n.h.ctx, n.h.now, &req, &n.h.out)
+	n.h.serve()
+}
+
+func (r *lockRun) interrupt(o *runOwner) {
+	if o.pending.Opcode != fuseproto.OpSetlkw || o.intr {
+		return
+	}
+	o.intr = true
+	r.interrupts++
+	r.log("owner %d interrupts %d", o.id, o.pending.Unique)
+	r.nodes[o.node].h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: o.pending.Unique})
+}
+
+// deliver answers one of n's reads or Txns in hand, or one of its polls.
+func (r *lockRun) deliver(n *lockNode, poll bool) {
+	h := n.h
+	var reads []int
+	for i, rd := range h.reads {
+		if rd.Poll == poll {
+			reads = append(reads, i)
+		}
+	}
+	k := len(reads)
+	if !poll {
+		k += len(h.sent)
+	}
+	if k == 0 {
+		return
+	}
+	if i := r.rng.IntN(k); i < len(reads) {
+		rd := h.reads[reads[i]]
+		h.reads = slices.Delete(h.reads, reads[i], reads[i]+1)
+		h.answerRead(rd)
+		r.log("session %d: read answered (poll %v)", h.m.cfg.Session, poll)
+	} else {
+		s := h.sent[i-len(reads)]
+		h.sent = slices.Delete(h.sent, i-len(reads), i-len(reads)+1)
+		res := r.apply(n, s.Txn)
+		r.log("session %d: Txn %v answered %d, keys now %+v", h.m.cfg.Session, s.Txn.Ops, res.FailedCheck, lockKeys(h, r.ino))
+		h.m.TxnDone(&h.ctx, s.Token, &res, nil, &h.out)
+	}
+	h.serve()
+}
+
+// fence ends n's session in the run's table, unacknowledged.
+func (r *lockRun) fence(n *lockNode) {
+	s := n.h.m.cfg.Session
+	if i, ok := slices.BinarySearch(r.tab.Live, s); ok {
+		r.tab.Live = slices.Delete(r.tab.Live, i, i+1)
+		r.tab.Version++
+		r.fencedAt[s] = r.tab.Version
+		r.fences++
+		r.log("session %d fenced at %d", s, r.tab.Version)
+	}
+}
+
+// newSession has n, fenced, take a new session: its processes' locks are gone, and they open the
+// file again, as the old handle fails.
+func (r *lockRun) newSession(n *lockNode) {
+	id := r.tab.Next
+	r.tab.Next++
+	r.tab.Live = append(r.tab.Live, id)
+	r.tab.Version++
+	for _, o := range r.owners {
+		if r.nodes[o.node] == n {
+			o.mode = 0
+		}
+	}
+	r.log("session %d takes new session %d", n.h.m.cfg.Session, id)
+	n.h.m.SetSession(id, &n.h.out)
+	n.h.serve()
+	n.h.held = false
+	n.fh = n.h.open(r.ino).Fh
+	n.h.held = true
+	n.h.replies = slices.DeleteFunc(n.h.replies, func(b []byte) bool { return le.Uint64(b[8:]) == n.h.unique })
+}
+
+// restart replaces n's daemon by a successor adopting its last state, after some of its Txns in
+// flight applied, and resends each request left unanswered.
+func (r *lockRun) restart(n *lockNode) {
+	h := n.h
+	for _, s := range h.sent {
+		switch {
+		case r.rng.IntN(2) == 0:
+			r.apply(n, s.Txn)
+			r.log("session %d: Txn %v applied as its daemon stops", h.m.cfg.Session, s.Txn.Ops)
+		case !slices.ContainsFunc(s.Txn.Ops, func(op meta.Op) bool { return op.Kind == meta.OpPut }):
+			r.late = append(r.late, lateTxn{n, s.Txn})
+		}
+	}
+	r.log("session %d restarts with locks %+v", h.m.cfg.Session, n.ls)
+	h.reads, h.sent = nil, nil
+	old := h.m
+	r.restarts++
+	h.m = New(old.cfg)
+	h.m.left, h.m.plant, h.m.nextFh = meta.SessionLease, r.plant, 1<<40+uint64(r.restarts)<<20
+	h.m.lockVal = []byte{byte(r.restarts)}
+	h.m.sessions, h.m.sessKnown = old.sessions, old.sessKnown
+	h.m.sessions.Live = slices.Clone(old.sessions.Live)
+	h.m.node(meta.RootInode).attr = rootAttr
+	h.m.adopt(n.hs, &h.out)
+	h.m.adoptLocks(n.ls, &h.out)
+	h.serve()
+	for _, o := range r.owners {
+		if r.nodes[o.node] != n || o.pending.Unique == 0 {
+			continue
+		}
+		o.pending.Unique |= fuseproto.UniqueResend
+		r.resent++
+		h.now++
+		req := o.pending
+		h.m.Request(&h.ctx, h.now, &req, &h.out)
+		h.serve()
+		if o.intr {
+			h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: o.pending.Unique})
+		}
+	}
+}
+
+// settle takes each node's replies, after the state its daemon writes before them, and checks
+// the invariants.
+func (r *lockRun) settle() error {
+	for _, n := range r.nodes {
+		if n.h.m.changed {
+			n.hs, n.ls, n.h.m.changed = n.h.m.Handles(n.hs[:0]), n.h.m.Locks(n.ls[:0]), false
+		}
+		for _, b := range n.h.replies {
+			u := le.Uint64(b[8:])
+			if u == 0 {
+				continue
+			}
+			i := slices.IndexFunc(r.owners, func(o *runOwner) bool {
+				return r.nodes[o.node] == n && o.pending.Unique&^fuseproto.UniqueResend == u&^fuseproto.UniqueResend
+			})
+			if i < 0 {
+				return fmt.Errorf("a reply %x to %d at session %d, which no process waits on", b, u, n.h.m.cfg.Session)
+			}
+			o := r.owners[i]
+			r.log("session %d: owner %d's %d answered %d", n.h.m.cfg.Session, o.id, u, -int32(le.Uint32(b[4:])))
+			switch errno := fuseproto.Errno(-int32(le.Uint32(b[4:]))); {
+			case errno == 0 && o.pending.Opcode != fuseproto.OpFlush:
+				o.mode = lockMode(o.pending.Lock.Type)
+				if o.mode != 0 {
+					r.grants++
+					if o.pending.Opcode == fuseproto.OpSetlkw {
+						r.blocked++
+					}
+				}
+			case errno == 0, errno == EAGAIN, errno == EINTR, errno == EIO:
+			default:
+				return fmt.Errorf("owner %d's request %+v failed with errno %d", o.id, o.pending, errno)
+			}
+			o.pending, o.intr = fuseproto.Request{}, false
+		}
+		n.h.replies = n.h.replies[:0]
+	}
+	return r.inv.Check()
+}
+
+// heal stops the faults: every fenced node takes a new session, every fence is acknowledged and
+// known, and each process lets go or is interrupted, until no request is left and no live
+// session holds a key.
+func (r *lockRun) heal() error {
+	for len(r.late) > 0 {
+		r.applyLate()
+	}
+	for _, n := range r.nodes {
+		if !r.live(n) {
+			r.newSession(n)
+		}
+	}
+	r.tab.Acked = r.tab.Version
+	for _, n := range r.nodes {
+		n.h.m.SetSessions(&r.tab)
+	}
+	for range 200 {
+		for _, o := range r.owners {
+			switch {
+			case o.pending.Unique == 0 && o.mode != 0:
+				n := r.nodes[o.node]
+				o.mode, o.pending = 0, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, true)
+				o.pending.Unique = n.h.send(o.pending)
+			case o.pending.Opcode == fuseproto.OpSetlkw && !o.intr:
+				r.interrupt(o)
+			}
+		}
+		for _, n := range r.nodes {
+			for len(n.h.sent) > 0 || slices.ContainsFunc(n.h.reads, func(rd Read) bool { return !rd.Poll }) {
+				r.deliver(n, false)
+			}
+			r.deliver(n, true)
+		}
+		if err := r.settle(); err != nil {
+			return err
+		}
+		quiet := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.mode != 0 })
+		for _, n := range r.nodes {
+			quiet = quiet && n.h.m.Pending() == 0
+		}
+		if quiet {
+			for _, k := range lockKeys(r.nodes[0].h, r.ino) {
+				if slices.ContainsFunc(r.nodes, func(n *lockNode) bool { return n.h.m.cfg.Session == k.Session }) {
+					return fmt.Errorf("session %d's key of mode %d is left with no process holding a lock\n%s", k.Session, k.Mode, strings.Join(r.trace, "\n"))
+				}
+			}
+			return nil
+		}
+	}
+	var left []string
+	for _, n := range r.nodes {
+		left = append(left, fmt.Sprintf("session %d: %d requests", n.h.m.cfg.Session, n.h.m.Pending()))
+	}
+	return errors.New("the healed run never went quiet: " + strings.Join(left, ", "))
+}
+
+func TestTheLockRunKeepsItsInvariants(t *testing.T) {
+	var grants, blocked, fences, restarts, resent, interrupts int
+	seeds.Run(t, 1, 20, func(seed uint64) {
+		r := newLockRun(t, seed, plants{})
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		grants, blocked, fences, restarts, resent, interrupts = grants+r.grants, blocked+r.blocked, fences+r.fences, restarts+r.restarts, resent+r.resent, interrupts+r.interrupts
+	})
+	t.Logf("%d grants, %d of them blocking, %d fences, %d restarts resending %d requests, %d interrupts", grants, blocked, fences, restarts, resent, interrupts)
+	if seeds.Default() && (grants < 500 || blocked < 100 || fences < 20 || restarts < 20 || resent < 10 || interrupts < 20) {
+		t.Fatal("the run's faults came too seldom")
+	}
+}
+
+// Each planted bug breaks its invariant within the first 50 seeds: a key taken from a fenced
+// session before its fence is acknowledged, a lock granted over a conflicting owner of the node,
+// and a successor that adopts no lock; and within the first 600, keys that name no daemon, so a
+// dead one's late unlock frees its successor's (about 1 seed in 700).
+func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
+	for i, c := range []struct {
+		p     plants
+		inv   string
+		seeds uint64
+	}{
+		{plants{lockUnacked: true}, invLockOrder, 50},
+		{plants{lockLocal: true}, invLockHolder, 50},
+		{plants{locksDropped: true}, invLockHolder, 50},
+		{plants{lockNoWriter: true}, invLockHolder, 600},
+	} {
+		found := false
+		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
+			r := newLockRun(t, seed, c.p)
+			r.inv.Only(c.inv)
+			err := r.run()
+			found = err != nil && strings.Contains(err.Error(), c.inv)
+		}
+		if !found {
+			t.Errorf("plant %d: no seed broke %q", i, c.inv)
+		}
+	}
+}
+
+// Seeds of the lock run that once failed. 474: a lock request read the keys under a session the
+// node then left, and took its old session's key for the new one's, so the next lock was granted
+// with no key. 89: a daemon died with a Lock Txn in flight for a file its state did not list, as
+// the state was written again only once a lock was granted, so its successor never settled the
+// key the Txn put.
+func TestTheLockRunsFoundSeeds(t *testing.T) {
+	for _, seed := range []uint64{474, 89} {
+		if err := newLockRun(t, seed, plants{}).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
