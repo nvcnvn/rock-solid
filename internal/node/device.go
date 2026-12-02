@@ -341,7 +341,11 @@ func (d *Device) Store() *chunkstore.Store { return d.st }
 func (d *Device) OnEvent(ctx *core.Context, ev *core.Event, out *DeviceOutput) {
 	switch {
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group():
-		out.Actions = d.free(ctx, d.recvGroup(ctx, ev, out.Actions))
+		in := ev.Msg.Inline()
+		read := len(in) > 9 && in[9] == meta.KindRead
+		if out.Actions = d.recvGroup(ctx, ev, out.Actions); !read {
+			out.Actions = d.free(ctx, out.Actions)
+		}
 		d.serverAsks(out)
 		d.purge(ctx, out)
 		return
@@ -571,7 +575,9 @@ func (d *Device) Disks(ctx *core.Context, ds []meta.DiskAddr, epoch uint64, gs [
 }
 
 // free proposes, on each replica here, the frees of the orphans the server holds that no mount has
-// open, which a Read served, an answer replied or a session table may have left.
+// open, which a Read served, an answer replied or a session table may have left. A Read's
+// leaves them for the next Txn's round, or the Raft timer's, as a round of their own would hold
+// up that Txn for its fsync.
 func (d *Device) free(ctx *core.Context, acts []core.Action) []core.Action {
 	for i, a := range d.metas {
 		if !d.closed(i) {

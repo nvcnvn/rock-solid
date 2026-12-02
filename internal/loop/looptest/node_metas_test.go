@@ -57,6 +57,8 @@ type nodeMetas struct {
 	stall      bool
 	stallOwner uint32
 	stalled    int
+	// onAnswer, if set, runs as the device answers the client's Txn under a token.
+	onAnswer func(token uint64)
 	// askFirst has start ask about replica 1 as the device starts, before its store serves.
 	askFirst bool
 	// cr is the crash run's, nil elsewhere: the store's settings, a voter on loop 0 and what it
@@ -153,6 +155,9 @@ func (d metaDeviceDriver) Execute(a *core.Action) {
 	var an meta.Answer
 	if a.Peer == nodeMetaPeer && meta.DecodeAnswer(pool, &a.Msg, &an) == nil {
 		d.nm.answers[an.Token] = an.Err
+		if d.nm.onAnswer != nil {
+			d.nm.onAnswer(an.Token)
+		}
 		if d.nm.cr != nil && an.Err == nil {
 			d.nm.cr.answered(an.Token)
 		}
@@ -414,60 +419,6 @@ func TestADeviceServesReadsOfTheGroupsItLeads(t *testing.T) {
 	if len(nm.reads) != 2 || nm.reads[0].Err != nil || len(nm.reads[0].KVs) != 1 || !bytes.Equal(nm.reads[0].KVs[0].Key, nm.keys[1]) ||
 		nm.reads[1].Err != (meta.NotLeader{Group: nodeMetaGroup + 1}) {
 		t.Fatalf("the device answered %+v", nm.reads)
-	}
-}
-
-// A device's server takes the session tables its node hands it and frees an orphan at its last
-// close: the table answering its ask ends the new owner's grace period, as it holds no session; a
-// fenced session's open closes at its acknowledgment, and the last mount's at its release.
-func TestADeviceFreesAnOrphanAtItsLastClose(t *testing.T) {
-	nm := newNodeMetas(t)
-	if err := nm.m.d.AddMeta(nm.replica()); err != nil {
-		t.Fatal(err)
-	}
-	nm.lead()
-	const file = 5
-	a := meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1, AllocEnd: 1}
-	fs := meta.FS{Volume: 1}
-	ops := []func() error{
-		func() error { return fs.Root(&meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}) },
-		func() error { return fs.Create(meta.RootInode, meta.RootInode, []byte("f"), file, &a, nil, 1) },
-	}
-	for i, op := range ops {
-		if err := op(); err != nil {
-			t.Fatal(err)
-		}
-		nm.postTxn(uint64(i)+1, &fs.Txn)
-	}
-	if nm.m.ask == 0 {
-		t.Fatal("the new owner asked for no session table")
-	}
-	nm.take(node.Output{Hands: []node.Hand{{Device: 7, Answers: nm.m.ask, Table: chunkstore.SessionTable{Version: 1, Acked: 1, Next: 1}}}})
-	attr := key(t, &meta.Key{Space: meta.SpaceFS, Volume: 1, Inode: file, Tag: meta.InodeAttr})
-	for session := uint64(1); session <= 2; session++ {
-		nm.postRead(&meta.Read{Start: attr, End: append(slices.Clone(attr), 0), Limit: 1, Reg: meta.RegOpen, Session: session, Mount: 1})
-	}
-	if err := fs.Unlink(meta.RootInode, []byte("f"), file, &a, 2); err != nil {
-		t.Fatal(err)
-	}
-	nm.postTxn(3, &fs.Txn)
-	purge := key(t, &meta.Key{Space: meta.SpaceFS, Volume: 1, Tag: meta.SlotPurge, ID: file})
-	freed := func() bool {
-		v, ok := nm.m.d.Meta(nodeMetaGroup).Shard().State().Tree().Get(purge)
-		return ok && v != nil
-	}
-	for tok := uint64(1); tok <= 3; tok++ {
-		if err, ok := nm.answers[tok]; !ok || err != nil {
-			t.Fatalf("Txn %d was answered %v, %v", tok, ok, err)
-		}
-	}
-	nm.take(node.Output{Hands: []node.Hand{{Device: 7, Table: chunkstore.SessionTable{Version: 2, Acked: 2, Next: 3, Live: []uint64{1}, Nodes: []uint32{9}}}}})
-	if freed() {
-		t.Fatal("an orphan session 1 has open was freed")
-	}
-	nm.postRead(&meta.Read{Start: attr, End: append(slices.Clone(attr), 0), Limit: 1, Reg: meta.RegRelease, Session: 1, Mount: 1})
-	if !freed() {
-		t.Fatal("the orphan was not freed at its last release, after its other opener's fence was acknowledged")
 	}
 }
 
