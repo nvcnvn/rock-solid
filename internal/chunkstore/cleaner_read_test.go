@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // A read issued before the cleaner moves its block, whose disk reads are held while the copy
@@ -95,11 +96,18 @@ func testAHeldReadKeepsItsVictim(t *testing.T, kill bool) {
 // acknowledged before it was issued, or of a write in flight with it.
 func TestReadsCompletingOutOfOrderReadWhatWasWritten(t *testing.T) {
 	t.Parallel()
+	seeds.Run(t, 11, 1, func(seed uint64) { readsOutOfOrder(t, seed) })
+}
+
+func readsOutOfOrder(t *testing.T, seed uint64) {
 	h := newHarnessOn(t, cleanConfig(), cleanGeo)
 	h.merging = true
-	r := core.NewRand(11)
+	r := core.NewRand(seed)
 	chunks := []core.ChunkID{chunk(1), chunk(2), chunk(3), chunk(4), chunk(5), chunk(6)}
 	const blocks = 6 * 64
+	if room := h.s.Room(); blocks > room {
+		t.Fatalf("the chunks' %d blocks pass the store's room of %d, past which its cleaner may find no victim", blocks, room)
+	}
 	var value, written [blocks][]byte
 	var writing [blocks]uint64
 	for i, c := range chunks {
