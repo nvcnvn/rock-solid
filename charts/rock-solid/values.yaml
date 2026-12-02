@@ -42,8 +42,9 @@ csi:
   provisioner: registry.k8s.io/sig-storage/csi-provisioner:v5.2.0
   attacher: registry.k8s.io/sig-storage/csi-attacher:v4.8.1
   registrar: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0
-  # Deleting a node's mounter pod ends every rock-solid mount on that node until the node plugin
-  # holds the daemons' descriptors (docs/tech-debts.md).
+  # A node's mounts outlive a restart of its mounter pod, whose new daemons adopt them from the node
+  # plugin's holder; deleting the node plugin pod drops what the holder keeps, so after that a daemon
+  # crash or a mounter restart ends the node's mounts.
   # nodeSelector picks the nodes that mount volumes: every node a pod using one may run on.
   nodeSelector: {}
 

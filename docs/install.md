@@ -29,14 +29,17 @@ whole `cluster.peers` list, which names themselves, and `rock-solid node` refuse
 
 ## Requirements
 
-- **Linux** 6.12 or later on every host and node, amd64 or arm64, with io_uring enabled
-  (`sysctl kernel.io_uring_disabled` is 0); before 6.9 a mount cannot outlive its daemon. `/dev/fuse`
-  on every node that mounts (`modprobe fuse`).
+- **Linux** on every host and node, amd64 or arm64: 6.12 or later is what it is built for; 6.9 is
+  the oldest on which a mount outlives its daemon. io_uring enabled (`sysctl kernel.io_uring_disabled`
+  is 0), and `/dev/fuse` on every node that mounts (`modprobe fuse`).
 - **Disks:** whole drives named by `/dev/disk/by-id/...`, never a `/dev/sdX` name, which can change
   across reboots. A storage node formats a drive only if its first 64 MiB are zeros; any other drive
-  it reports failed and never writes. Each voter keeps its log in a 1 GiB file.
-- **Hosts:** three, each running a voter and a storage node, for three copies of everything. One host
-  works for a trial, with no failover.
+  it reports failed and never writes. For a trial, a loop device over a file of a few GiB will do
+  (`losetup -f --show disk.img`).
+- **Space in `/var/lib/rock-solid`** on each host and node: 1 GiB for a voter's log, and up to 2 GiB of
+  flight-recorder files per daemon, each mount's daemon included (`-recorder-bytes`).
+- **Hosts:** three, each running a voter and one storage node: a pool's copies go to different storage
+  nodes, so one per host puts them on different hosts. One host works for a trial, with no failover.
 - **Ports,** open between all hosts and every Kubernetes node: a voter's port (7000 below) and admin
   port (9401); a storage node's first port and one more per drive (7100 and 7101 for one drive) and its
   admin port (9400). Client daemons on the nodes only dial out.
@@ -80,9 +83,10 @@ rock-solid node -node 11 -ctl $CTL -listen 10.0.0.1:7100 -device $DEV -admin 10.
   -peers 12=10.0.0.2:7100,13=10.0.0.3:7100
 ```
 
-Run both under systemd or another supervisor that restarts them; `-format` only formats a file that
-was never formatted, so it stays in the command line. Add `-device` once per drive, and `-memory <MiB>`
-to bound a daemon's memory.
+Run both under a supervisor that restarts them, such as `systemd-run --unit rs-ctl -p Restart=always
+rock-solid ctl ...` (or a `.service` file); `-format` only formats a file that was never formatted,
+so it stays in the command line. Add `-device` once per drive, and `-memory <MiB>` to bound a
+daemon's memory.
 
 Once the storage nodes are up, create pool 1 with three copies, each on another node (`-preset rep2`
 for two, `-preset none` for one host). It fails until the voters have a leader and the drives have
@@ -111,9 +115,12 @@ csi:
 ```
 
 ```sh
+C=<the commit from step 1, 8 characters>
 helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version 0.0.0-main-$C \
   --namespace rock-solid --create-namespace -f rock-solid.yaml --wait
 ```
+
+Helm prints notes only for a value still missing, so a complete install prints none.
 
 ## 4. A volume shared by pods on two nodes
 
@@ -158,13 +165,18 @@ Give it every admin address once (it saves the list after a full read):
 
 ```sh
 export ROCK_SOLID_NODES=10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400
-rock-solid status                      # health, worst first; -o json, --watch
-rock-solid status mounts               # every mount and its pod
-rock-solid explain volume <PV name>    # also: explain pg|mount|node|disk|group <name>
+CTL=1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000
+PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100
+rock-solid status                      # health, worst first; -o json, --watch; explain pg|node|disk|group <name>
+rock-solid volume show <PV name> -ctl $CTL -peers $PEERS   # a volume's record and the nodes mounting it
 rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 ```
 
-[Operating the cluster](design/operating.md) says what each state means.
+Each mount is served by a daemon on its Kubernetes node, which has no admin port, so `status` lists it
+as a node it can't reach (`node-<id>`, with a "next" step), and `status mounts` as `can't reach node-<id>
+session <n>`, while the cluster reads healthy; `explain volume` finds nothing to explain. `volume show`
+names the Kubernetes node behind each of those IDs. [Operating the cluster](design/operating.md) says
+what each state means.
 
 ## Uninstall and wipe the disks
 
@@ -172,8 +184,9 @@ Delete the workloads and their PVCs first, while the provisioner still runs to d
 
 ```sh
 kubectl delete deploy/rwx-demo pvc/shared
-kubectl get pv                        # wait until no rock-solid PV is left
+kubectl get pv -o jsonpath='{range .items[?(@.spec.csi.driver=="csi.rock-solid.io")]}{.metadata.name}{"\n"}{end}'   # until empty
 helm uninstall rs --namespace rock-solid
+kubectl delete namespace rock-solid
 ```
 
 Then on each host stop `rock-solid node` and `rock-solid ctl`, zero each drive's first 64 MiB as in
