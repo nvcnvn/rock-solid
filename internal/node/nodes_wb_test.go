@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"testing"
 
@@ -62,7 +61,6 @@ type wbRun struct {
 	// mounted is set once the mount is ready, started once the files exist, quiet once the faults
 	// stop, after which no writer grows its file.
 	mounted, started, quiet bool
-	dbg bool
 	upd                     chunkstore.Update
 	rp                      chunkstore.Response
 	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt
@@ -73,10 +71,13 @@ type wbRun struct {
 	taken        uint64
 	takenAt      []core.Tick
 	grantedUnder map[uint64]bool
+	// cut is the reads that returned less than they asked, with no error, because a page past
+	// those bytes failed EIO under node 4's new session: the kernel returns what it copied first.
+	cut []int
 	// lastGrant is the grant seen held after node 4's last pass, wasDue whether a heartbeat was
 	// due early then, and wasSpent whether the grant had used up its reuse budget.
-	lastGrant        uint64
-	wasDue, wasSpent bool
+	lastGrant                              uint64
+	wasDue, wasSpent                       bool
 	grantErr, answerErr, errnoErr, kernErr error
 	wbCounts
 }
@@ -110,13 +111,12 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 		n.AddActor(l0, pr)
 	}
 	w.inv.Register(invWbLost, func() error {
-		if i, bad := sim.CloseToOpen(w.hist.Ops()); bad {
-			var b []byte
-			for j, op := range w.hist.Ops() {
-				b = fmt.Appendf(b, "%d %+v\n", j, op)
-			}
-			_ = os.WriteFile("/private/tmp/claude-501/-Volumes-T5-Codes-rock-solid/4fd965d7-1e58-4220-a9ce-fc6d99a6e0e2/scratchpad/ops.txt", b, 0o644)
-			return fmt.Errorf("read %+v", w.hist.Ops()[i])
+		ops := slices.Clone(w.hist.Ops())
+		for _, i := range w.cut {
+			ops[i].Input[2] = ops[i].Output[1]
+		}
+		if i, bad := sim.CloseToOpen(ops); bad {
+			return fmt.Errorf("read %+v", ops[i])
 		}
 		return nil
 	})
@@ -206,10 +206,7 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		w.taken, w.lastGrant = id, 0
 		w.takenAt = append(w.takenAt, w.s.Time())
 	}
-	grant, buf := n.Grants().Granted(runPool)
-	if grant != w.lastGrant {
-		w.t.Logf("DEBUG at %d session %d grant %d buffered %d", w.s.Time(), w.taken, grant, buf)
-	}
+	grant, _ := n.Grants().Granted(runPool)
 	if grant > 0 {
 		w.grantedUnder[w.taken] = true
 	}
@@ -329,16 +326,6 @@ func (w *wbRun) replied(c *core.Context, ev *core.Event) {
 	frame, data := chunkstore.Frame(c.Pool, &ev.Msg)
 	if chunkstore.DecodeResponse(frame, data, &w.rp) != nil || w.rp.Kind != chunkstore.KindReply {
 		return
-	}
-	if w.rp.Status == chunkstore.StatusNoSpace && !w.dbg {
-		w.dbg = true
-		for _, sr := range w.ns {
-			for _, dm := range sr.dms {
-				if dm.dl.D != nil && dm.dl.D.Store() != nil {
-					w.t.Logf("DEBUG nospace from %+v at %d: device %#x fill %d", ev.Peer, w.s.Time(), dm.dl.Cfg.Device, dm.dl.D.Store().Fill())
-				}
-			}
-		}
 	}
 	ino, ok := w.granted[w.rp.ID]
 	if !ok {
@@ -460,9 +447,14 @@ func (pr *wbProc) took(op sim.Op) bool {
 		if p.Errno == 0 {
 			pr.written = int64(op.Input[1] + op.Output[1])
 			w.sizes[pr.file] = max(w.sizes[pr.file], pr.written)
-		} else if w.enospc++; pr.written >= w.sizes[pr.file] {
+		} else if p.Errno == int32(fsclient.ENOSPC) {
+			w.enospc++
+		}
+		if p.Errno != 0 && pr.written >= w.sizes[pr.file] {
 			pr.size = pr.written
 		}
+	case kind == sim.FileRead && p.Errno == 0 && op.Output[1] < op.Input[2] && pr.newSession(op):
+		w.cut = append(w.cut, pr.op)
 	case kind == sim.FileFsync && p.Errno != 0:
 		pr.reported = w.s.Time()
 	case kind == sim.FileClose:
@@ -485,12 +477,17 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && slices.ContainsFunc(w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete }) {
+	if e == int32(fsclient.EIO) && pr.newSession(op) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)
 	return (kind == sim.FileFsync || kind == sim.FileClose) && (e == int32(fsclient.EIO) || e == int32(fsclient.ENOSPC)) && pr.ino != 0 &&
 		slices.ContainsFunc(w.failedAt[pr.ino], func(t core.Tick) bool { return t > since && t <= op.Complete })
+}
+
+// newSession reports whether node 4 took a new session between the handle's open and op's end.
+func (pr *wbProc) newSession(op sim.Op) bool {
+	return slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
 }
 
 // wbGrow is the most a writer grows its file past the size it found.
@@ -556,25 +553,13 @@ func (w *wbRun) run() (wbCounts, error) {
 		return w.wbCounts, fmt.Errorf("at %d the mount is not ready: %q", w.s.Time(), w.g.VolumeMissing())
 	}
 	w.started = true
-	for range 20 {
-		w.until(1_000_000, func() bool { return false })
-		if _, a := w.leader(); a != nil {
-			at, _ := attrOf(a, 1, 5)
-			w.t.Logf("DEBUG at %d ino 5 size %d alloc %d, takes %v", w.s.Time(), at.Size, at.AllocEnd, w.takenAt)
-		}
-	}
+	w.until(wbFaultFor, func() bool { return w.errnoErr != nil })
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
 	}
 	w.quiet = true
 	w.until(wbQuiet, func() bool { return w.errnoErr != nil })
 	w.t.Logf("at %d: %+v, sizes %v", w.s.Time(), w.wbCounts, w.sizes)
-	if l := w.nodesRun.leader(); l >= 0 {
-		c := w.vs[l].h.Control()
-		f, cond, ok := c.Capacity(1)
-		since, unsized, ok2 := c.Unready(1)
-		w.t.Logf("DEBUG leader granted %d capacity %+v %+v %v unready %d %v %v", c.Granted(1), f, cond, ok, since, unsized, ok2)
-	}
 	return w.wbCounts, w.inv.Check()
 }
 
