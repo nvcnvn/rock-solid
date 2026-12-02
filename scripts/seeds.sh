@@ -95,6 +95,7 @@ internal/fsclient TestTheLockRunKeepsItsInvariants 2000
 internal/fsclient TestLockersRetryingInStepOnTwoNodesGetThrough 1000
 internal/node TestAuditorQuietOnPassingSeeds 300
 internal/node TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles 40
+internal/node TestMountsWriteBackUnderTheLeadersGrants 40
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
