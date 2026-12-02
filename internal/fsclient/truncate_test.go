@@ -57,6 +57,32 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	}
 }
 
+// A drain at another node's truncate below the size the kernel was shown drops the kernel's
+// attributes of the file even with every write of the node committed: a short READ would cut the
+// kernel's size and drop an older LOOKUP's answer. A reopen reads the new size.
+func TestADrainLoweringTheStoredSizeDropsTheKernelsSize(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if _, _, a, err := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))); err != nil || a.Size != 6 {
+		t.Fatalf("shown size %d: %v", a.Size, err)
+	}
+	a := h.attr(ino)
+	a.Size = 1
+	h.setAttr(ino, a)
+	h.replies = nil
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.serve()
+	if !h.invalidated(ino) {
+		t.Fatal("the drain left the kernel a size the truncate lowered")
+	}
+	h.open(ino)
+	if _, _, a, err := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))); err != nil || a.Size != 1 {
+		t.Fatalf("a reopen reads size %d: %v", a.Size, err)
+	}
+}
+
 // A smaller size truncates, its own writes not yet committed past it cut and the purge entry from
 // the new size merged into the pending one; a larger one waits, polling the entry, until no purge
 // is pending, then extends.

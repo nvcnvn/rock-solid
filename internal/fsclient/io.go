@@ -372,7 +372,8 @@ func (m *Machine) Drain(ctx *core.Context, ino, term uint64, out *Output) {
 
 // drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,
 // answers with a RegDrained read of the attributes, and takes them, the bytes it wrote past
-// their size cut by the truncate.
+// their size cut by the truncate. A size it showed the kernel that they lower drops the kernel's
+// attributes, as lower does.
 func (m *Machine) drain(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -397,10 +398,14 @@ func (m *Machine) drain(o *op, out *Output) {
 		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.over
 		o.step = drainAnswer
 	case drainAnswer:
+		was := shown(n).Size
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
 			if !m.plant.noCut {
-				lower(n, ino, n.attr.Size, out)
+				n.written = min(n.written, n.attr.Size)
+			}
+			if shown(n).Size < was {
+				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
 			}
 		}
 		n.draining = false
