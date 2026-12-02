@@ -17,6 +17,9 @@ spec:
     spec:
       nodeSelector: {kubernetes.io/hostname: {{ .name }}}
       hostNetwork: true
+      {{- with $.Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: node
           image: {{ include "rock-solid.image" $ }}
@@ -27,7 +30,7 @@ spec:
             - -role={{ .role | default "storage" }}
             - -listen={{ .listen }}
             - -memory={{ .memory | default 0 }}
-            - -admin=:{{ $.Values.exporter.adminPort }}
+            - -admin={{ include "rock-solid.host" .listen }}:{{ $.Values.exporter.adminPort }}
             {{- range .devices }}
             - -device={{ . }}
             {{- end }}

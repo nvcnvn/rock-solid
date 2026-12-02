@@ -12,6 +12,9 @@
 #   install  import the image into both nodes and helm-install the chart against the cluster
 #   pull V   helm-install chart version V and its image as the release workflow published them to
 #            GHCR, in place of an earlier install
+#   incluster  helm-install the chart forming the cluster itself, a voter on rs-rdma1 and a storage
+#            node on each VM over a loop device on a fresh file, pool 1 of two copies; upgrade it
+#            again, which changes nothing, run pods against it, then uninstall it
 #   pods     two pods, one per node, write one PVC with an fsGroup; an SMB class's PVC keeps case_index
 #   restart  a pod's fsynced appends go on, none lost and the volume not mounted again, across a
 #            delete of its node's mounter pod
@@ -52,6 +55,26 @@ helm_install() {
 	on rs-rdma1 "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 		helm upgrade --install rs $* --wait --timeout 5m --set monitoring.enabled=false --set exporter.nodes=$admin \
 			--set cluster.ctl=$ctl --set cluster.peers=$peers --set cluster.admin=$admin"
+}
+
+# load_image imports the binary as the image into both nodes and copies the chart to rs-rdma1's /tmp/chart.
+load_image() {
+	dir=$(mktemp -d)
+	mkdir "$dir/root"
+	cp "$out/rock-solid" "$dir/root/rock-solid"
+	tar -C "$dir/root" --uid 0 --gid 0 --numeric-owner -cf "$dir/layer.tar" rock-solid
+	diff=$(shasum -a 256 "$dir/layer.tar" | cut -d' ' -f1)
+	printf '{"architecture":"arm64","os":"linux","config":{"Entrypoint":["/rock-solid"]},"rootfs":{"type":"layers","diff_ids":["sha256:%s"]}}' "$diff" > "$dir/config.json"
+	printf '[{"Config":"config.json","RepoTags":["%s"],"Layers":["layer.tar"]}]' "$image" > "$dir/manifest.json"
+	tar -C "$dir" -cf "$out/image.tar" config.json manifest.json layer.tar
+	rm -rf "$dir"
+	for vm in "${vms[@]}"; do
+		limactl copy "$out/image.tar" "$vm:/tmp/image.tar"
+		on "$vm" 'k3s ctr images import /tmp/image.tar'
+	done
+	rm -rf "$out/chart"; cp -R charts/rock-solid "$out/chart"
+	on rs-rdma1 'rm -rf /tmp/chart'
+	limactl copy -r "$out/chart" rs-rdma1:/tmp/
 }
 
 case ${1:-} in
@@ -108,22 +131,41 @@ k3s)
 install)
 	build
 	addrs
-	dir=$(mktemp -d)
-	mkdir "$dir/root"
-	cp "$out/rock-solid" "$dir/root/rock-solid"
-	tar -C "$dir/root" --uid 0 --gid 0 --numeric-owner -cf "$dir/layer.tar" rock-solid
-	diff=$(shasum -a 256 "$dir/layer.tar" | cut -d' ' -f1)
-	printf '{"architecture":"arm64","os":"linux","config":{"Entrypoint":["/rock-solid"]},"rootfs":{"type":"layers","diff_ids":["sha256:%s"]}}' "$diff" > "$dir/config.json"
-	printf '[{"Config":"config.json","RepoTags":["%s"],"Layers":["layer.tar"]}]' "$image" > "$dir/manifest.json"
-	tar -C "$dir" -cf "$out/image.tar" config.json manifest.json layer.tar
-	rm -rf "$dir"
-	for vm in "${vms[@]}"; do
-		limactl copy "$out/image.tar" "$vm:/tmp/image.tar"
-		on "$vm" 'k3s ctr images import /tmp/image.tar'
-	done
-	rm -rf "$out/chart"; cp -R charts/rock-solid "$out/chart"
-	limactl copy -r "$out/chart" rs-rdma1:/tmp/
+	load_image
 	helm_install /tmp/chart --set image.repository=${image%:*} --set image.tag=${image##*:} --set image.pullPolicy=Never ;;
+incluster)
+	build
+	load_image
+	ip1=$(ip_of rs-rdma1)
+	ip2=$(ip_of rs-rdma2)
+	on rs-rdma1 "KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm uninstall rs --wait 2>/dev/null || true; cd /root/csi && $stop ctl node controller csinode mounter"
+	dev=()
+	for vm in "${vms[@]}"; do
+		dev[${#dev[@]}]=$(on "$vm" 'rm -rf /var/lib/rock-solid; cd /root/csi
+			losetup -j /root/csi/disk | cut -d: -f1 | xargs -r -n1 losetup -d
+			rm -f disk; fallocate -l 2G disk; losetup -f --show /root/csi/disk')
+	done
+	on rs-rdma1 "cat > /tmp/incluster.yaml <<YAML
+mode: incluster
+voters: [{name: lima-rs-rdma1, node: 1, address: \"$ip1:7000\"}]
+storage:
+  nodes:
+    - {name: lima-rs-rdma1, node: 2, listen: \"$ip1:7100\", devices: [${dev[0]}]}
+    - {name: lima-rs-rdma2, node: 3, listen: \"$ip2:7100\", devices: [${dev[1]}]}
+pool: {id: 1, preset: rep2}
+monitoring: {enabled: false}
+image: {repository: ${image%:*}, tag: ${image##*:}, pullPolicy: Never}
+YAML
+		export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+		helm install rs /tmp/chart -f /tmp/incluster.yaml --wait --timeout 5m
+		helm upgrade rs /tmp/chart -f /tmp/incluster.yaml --wait --timeout 2m"
+	limactl copy scripts/k8s-pods.yaml rs-rdma1:/tmp/k8s-pods.yaml
+	limactl copy scripts/k8s-pods-test.sh rs-rdma1:/tmp/k8s-pods-test.sh
+	on rs-rdma1 "RS_CTL=1=$ip1:7000 RS_PEERS=2=$ip1:7100,3=$ip2:7100 bash -euo pipefail /tmp/k8s-pods-test.sh
+		KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm uninstall rs --wait"
+	for vm in "${vms[@]}"; do
+		on "$vm" 'rm -rf /var/lib/rock-solid; losetup -j /root/csi/disk | cut -d: -f1 | xargs -r -n1 losetup -d; rm -f /root/csi/disk'
+	done ;;
 pull)
 	addrs
 	# The DaemonSets roll only when deleted, so an upgrade would keep the old image's pods.
@@ -140,5 +182,5 @@ restart)
 down)
 	on rs-rdma1 "cd /root/csi 2>/dev/null && $stop ctl node controller csinode mounter" || true
 	for vm in "${vms[@]}"; do limactl stop "$vm" || true; done ;;
-*) sed -n '2,19p' "$0" >&2; exit 2 ;;
+*) sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac

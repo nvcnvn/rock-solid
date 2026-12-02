@@ -62,7 +62,7 @@ spec:
             - controller
             - -endpoint=unix:///csi/csi.sock
             {{- include "rock-solid.cluster" . | nindent 12 }}
-            - -admin={{ required "cluster.admin names the control-plane voters' admin ports" .Values.cluster.admin }}
+            - -admin={{ include "rock-solid.admin" . }}
           volumeMounts:
             - {name: socket, mountPath: /csi}
         - name: provisioner

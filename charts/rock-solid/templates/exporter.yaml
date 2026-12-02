@@ -18,7 +18,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - exporter
-            - --nodes={{ .Values.exporter.nodes }}
+            - --nodes={{ include "rock-solid.exporterNodes" . }}
             - --admin-port={{ .Values.exporter.adminPort }}
             - --kubectl=none
             - --listen=:{{ .Values.exporter.port }}

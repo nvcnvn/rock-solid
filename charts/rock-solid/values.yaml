@@ -5,7 +5,8 @@ image:
 
 exporter:
   # nodes are the admin addresses the exporter starts reading from, comma-separated, such as
-  # "10.0.0.1:9400,10.0.0.2:9400"; it finds the rest from their answers. Replace the placeholder.
+  # "10.0.0.1:9400,10.0.0.2:9400"; it finds the rest from their answers. Replace the placeholder
+  # for an external cluster; incluster reads its voters and storage nodes.
   nodes: "<node>:9400"
   adminPort: 9400
   port: 9410
@@ -23,7 +24,13 @@ monitoring:
   # absentFor is how long the exporter's series may be missing before the absence alert fires.
   absentFor: 5m
 
-# cluster is where the storage cluster is, as every rock-solid command line names it.
+# mode is where the storage cluster runs: external, a cluster you run, which cluster names; or
+# incluster, which the chart runs on the Kubernetes nodes voters and storage.nodes name, creating
+# pool below once both are up.
+mode: external
+
+# cluster is where an external cluster is, as every rock-solid command line names it; incluster
+# fills ctl, peers and admin from voters and storage.nodes.
 cluster:
   # ctl is the control-plane voters, node=host:port, comma-separated.
   ctl: ""
@@ -32,6 +39,23 @@ cluster:
   # admin is the control-plane voters' admin ports, host:port, comma-separated; GetCapacity reads them.
   admin: ""
   group: 1
+
+# voters (incluster) are the control-plane voters, 1 or 3, each on its own Kubernetes node, named
+# by its kubernetes.io/hostname label, with a node ID no other daemon has and the address it
+# listens on; its admin port is voterAdminPort on that address. A voter keeps its log in
+# csi.hostDir on its node, formatting the file only when it was never written.
+voters: []
+  # - {name: worker-1, node: 1, address: "10.0.0.1:7000"}
+voterAdminPort: 9401
+
+# pool (incluster) is created once the voters and storage nodes answer, and set again at each
+# upgrade, which changes nothing while it is the same: preset rep3 keeps three copies on three
+# storage nodes, rep2 two, none one; each sets min_live to its default.
+pool: {id: 1, preset: rep3}
+
+# tolerations go on the voter and storage node pods, so they run on tainted nodes, such as
+# [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}].
+tolerations: []
 
 csi:
   enabled: true
@@ -54,7 +78,13 @@ storageClasses:
   - {name: rock-solid-smb, pool: 1, caseIndex: true}
 
 # storage runs a storage daemon on each Kubernetes node listed, with that node's rock-solid node ID,
-# first loop address and devices; empty runs none, for a cluster run outside Kubernetes.
+# first loop address and devices, in either mode; name is the node's kubernetes.io/hostname label,
+# and its admin port exporter.adminPort on the listen address. A device is a whole drive by its
+# /dev/disk/by-id/ path. The daemon formats a drive only if the first 4 KiB and the 4 KiB below
+# 64 MiB, where its superblocks go, read as zeros; one with a partition table or a filesystem is
+# reported failed and never written. Data elsewhere is not looked for, so name only drives you mean
+# to give it, and zero their first 64 MiB:
+#   dd if=/dev/zero of=/dev/disk/by-id/<drive> bs=1M count=64 oflag=direct
 storage:
   nodes: []
-  # - {name: worker-1, node: 2, listen: "10.0.0.2:7100", devices: [/dev/disk/by-id/nvme-a], role: storage, memory: 4096}
+  # - {name: worker-1, node: 11, listen: "10.0.0.1:7100", devices: [/dev/disk/by-id/nvme-a], role: storage, memory: 4096}
