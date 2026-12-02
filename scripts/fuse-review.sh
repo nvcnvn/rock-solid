@@ -3,8 +3,10 @@
 # internal/frontend/fuse and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
 # process and another uid, ls, df showing the volume's size, a write past it refused, unlink; then a
-# client node mounting the same volume, whose `flock -x` waits for node 2's to end, and SQLite in
-# rollback-journal mode counting from processes on one node and then on both, no update lost.
+# client node mounting the same volume, whose `flock -x` waits for node 2's to end, SQLite in
+# rollback-journal mode counting from processes on one node and then on both, no update lost, a
+# write under a lock read on the other node once unlocked, and a flock that holds across a kill
+# of node 3's daemon, whose successor adopts the mount from `rock-solid holder`.
 # Everything lives in a fresh directory under
 # $RS_FUSE_BASE (default $HOME/fuse); every mount under it is unmounted and it is removed on exit.
 set -euo pipefail
@@ -59,8 +61,14 @@ sudo rm "$mnt/f"
 echo "== locks from two nodes"
 mnt2="$work/mnt2"
 mkdir "$mnt2"
-sudo "$rs" node -node 3 -ctl "$ctl" -listen "127.0.0.1:$((port + 10))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -recorder "$work/recorder-3" > "$work/node3.log" 2>&1 &
+sudo "$rs" holder -socket "$work/holder.sock" > "$work/holder.log" 2>&1 &
 pids+=($!)
+node3() {
+	sudo "$rs" node -node 3 -ctl "$ctl" -listen "127.0.0.1:$((port + 10))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -holder "$work/holder.sock" -recorder "$work/recorder-3" > "$work/$1" 2>&1 &
+	n3=$!
+	pids+=($n3)
+}
+node3 node3.log
 for _ in $(seq 60); do mountpoint -q "$mnt2" && break; sleep 1; done
 mountpoint "$mnt2" || { tail -50 "$work/node3.log"; exit 1; }
 sudo touch "$mnt/lock"
@@ -97,4 +105,37 @@ count "$mnt" "$mnt" "$mnt2" "$mnt2"
 got=$(sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); print(c.execute("SELECT n FROM c").fetchone()[0], c.execute("PRAGMA integrity_check").fetchone()[0])' "$mnt2/db")
 echo "SQLite counted: $got"
 [ "$got" = "300 ok" ]
+echo "== a write under a lock reads back on the other node once unlocked, with no fsync or close"
+sudo python3 - "$mnt/under-lock" "$mnt2/under-lock" <<'PY'
+import fcntl, os, sys, time
+a = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+time.sleep(1)
+b = os.open(sys.argv[2], os.O_RDONLY)
+assert os.pread(b, 100, 0) == b""
+fcntl.lockf(a, fcntl.LOCK_EX)
+os.write(a, b"written under a lock")
+fcntl.lockf(a, fcntl.LOCK_UN)
+fcntl.lockf(b, fcntl.LOCK_SH)
+got = os.pread(b, 100, 0)
+print("node 3 read under its lock:", got)
+assert got == b"written under a lock", got
+PY
+echo "== a lock across node 3's daemon restart"
+for _ in $(seq 30); do grep -q "held by" "$work/node3.log" && break; sleep 1; done
+grep "held by" "$work/node3.log"
+sudo touch "$mnt/rlock"
+sudo flock -x "$mnt2/rlock" sleep 30 &
+owner=$!
+sleep 2
+sudo kill -9 $(pgrep -P "$n3")
+node3 node3b.log
+for _ in $(seq 60); do grep -q "adopted at" "$work/node3b.log" && break; sleep 1; done
+grep "adopted at" "$work/node3b.log" || { tail -50 "$work/node3b.log"; exit 1; }
+if sudo flock -n -x "$mnt2/rlock" true; then echo "node 3's successor granted a lock its predecessor's owner holds"; exit 1; fi
+if sudo flock -n -x "$mnt/rlock" true; then echo "node 2 took a lock the adopted owner holds"; exit 1; fi
+start=$(date +%s%3N)
+sudo flock -w 90 -x "$mnt/rlock" true
+waited=$(( $(date +%s%3N) - start ))
+wait "$owner"
+echo "node 2's flock -x waited ${waited} ms for the owner node 3's successor adopted to close"
 echo "== review run passed"
