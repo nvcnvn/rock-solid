@@ -2,7 +2,10 @@
 # fuse-review.sh: the FUSE mount's review on Linux, as root through sudo: the kernel tests of
 # internal/frontend/fuse and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
-# process and another uid, ls, df showing the volume's size, a write past it refused, unlink. Everything lives in a fresh directory under
+# process and another uid, ls, df showing the volume's size, a write past it refused, unlink; then a
+# client node mounting the same volume, whose `flock -x` waits for node 2's to end, and SQLite in
+# rollback-journal mode counting from processes on one node and then on both, no update lost.
+# Everything lives in a fresh directory under
 # $RS_FUSE_BASE (default $HOME/fuse); every mount under it is unmounted and it is removed on exit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -53,4 +56,45 @@ if sudo dd if=/dev/zero of="$mnt/f" bs=1 count=1 seek=$((1 << 30)) conv=notrunc 
 grep -q 'No space left' "$work/dd.err"
 sudo rm "$mnt/f"
 [ -z "$(sudo ls "$mnt")" ]
+echo "== locks from two nodes"
+mnt2="$work/mnt2"
+mkdir "$mnt2"
+sudo "$rs" node -node 3 -ctl "$ctl" -listen "127.0.0.1:$((port + 2))" -peers "2=127.0.0.1:$((port + 1))" -role client -mount "1:$mnt2" -recorder "$work/recorder-3" > "$work/node3.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 60); do mountpoint -q "$mnt2" && break; sleep 1; done
+mountpoint "$mnt2" || { tail -50 "$work/node3.log"; exit 1; }
+sudo touch "$mnt/lock"
+sudo flock -x "$mnt/lock" sleep 3 &
+holder=$!
+sleep 1
+if sudo flock -n -x "$mnt2/lock" true; then echo "node 3 took the lock node 2 holds"; exit 1; fi
+start=$(date +%s%N)
+sudo flock -x "$mnt2/lock" true
+waited=$((($(date +%s%N) - start) / 1000000))
+wait "$holder"
+echo "node 3's flock -x waited ${waited} ms for node 2's to end"
+[ "$waited" -ge 1000 ]
+cat > "$work/count.py" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1], timeout=120, isolation_level=None)
+for _ in range(int(sys.argv[2])):
+    c.execute("BEGIN IMMEDIATE")
+    n = c.execute("SELECT n FROM c").fetchone()[0]
+    c.execute("UPDATE c SET n = ?", (n + 1,))
+    c.execute("COMMIT")
+PY
+sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1], isolation_level=None); c.execute("PRAGMA journal_mode=DELETE"); c.execute("CREATE TABLE c(n)"); c.execute("INSERT INTO c VALUES (0)")' "$mnt/db"
+count() {
+	local ps=()
+	for m in "$@"; do
+		sudo python3 "$work/count.py" "$m/db" 50 &
+		ps+=($!)
+	done
+	for p in "${ps[@]}"; do wait "$p"; done
+}
+count "$mnt" "$mnt"
+count "$mnt" "$mnt" "$mnt2" "$mnt2"
+got=$(sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); print(c.execute("SELECT n FROM c").fetchone()[0], c.execute("PRAGMA integrity_check").fetchone()[0])' "$mnt2/db")
+echo "SQLite counted: $got"
+[ "$got" = "300 ok" ]
 echo "== review run passed"
