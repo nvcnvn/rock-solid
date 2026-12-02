@@ -262,6 +262,7 @@ func (sr *storeRep) onNode(ctx *core.Context, ev *core.Event, acts []core.Action
 		if sr.wb.takes(sr.ctls, ev) {
 			return sr.nodeDone(ctx, sr.wb.onEvent(ctx, ev, acts))
 		}
+		sr.wb.answered(ctx, ev)
 	}
 	sr.nl.N.OnEvent(ctx, ev, &sr.nl.Out)
 	return sr.nodeDone(ctx, acts)

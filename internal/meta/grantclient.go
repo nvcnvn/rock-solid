@@ -45,6 +45,9 @@ type grantClientPlants struct {
 	wholeLease, fromReply, sinceBeat, floorReused bool
 }
 
+// PlantWholeLease plants a grant reused for the whole session lease, for the runs of other packages.
+func (g *GrantClient) PlantWholeLease() { g.plant.wholeLease = true }
+
 // maxUnanswered is the most heartbeats a pool keeps the flush count of while unanswered: an
 // answer to an older one, past a session lease, is taken for no grant.
 const maxUnanswered = 32

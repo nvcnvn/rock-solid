@@ -33,7 +33,7 @@ const (
 	invWbLost     = "a read in a handle opened after a clean close sees the bytes that close covers"
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
-	invWbErrno    = "every system call succeeds, but a write past write_limit fails ENOSPC and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
+	invWbErrno    = "every system call succeeds, but a write past write_limit fails ENOSPC and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read fails EIO when a primary answers it from its missing list"
 	invWbKernel   = "the kernel takes every reply"
 )
 
@@ -65,15 +65,22 @@ type wbRun struct {
 	rp                      chunkstore.Response
 	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt
 	// when each inode's flushes failed; taken node 4's session and takenAt when it took each;
-	// grantedUnder the sessions a grant was seen held under.
+	// beatOf the session of each heartbeat node 4 sent, by request, and grantedUnder the sessions
+	// an answer to one of their heartbeats granted space.
 	granted      map[core.RequestID]uint64
 	failedAt     map[uint64][]core.Tick
 	taken        uint64
 	takenAt      []core.Tick
+	beatOf       map[uint64]uint64
 	grantedUnder map[uint64]bool
-	// cut is the reads that returned less than they asked, with no error, because a page past
-	// those bytes failed EIO under node 4's new session: the kernel returns what it copied first.
+	beat         meta.SessionBeat
+	answer       meta.SessionAnswer
+	// cut is the reads that returned less than they asked, with no error, when a page past those
+	// bytes may have failed EIO (mayEIO): the kernel returns what it copied first.
 	cut []int
+	// missingAt is when a primary answered a read of a chunk on its own missing list, which fails
+	// the read (roadmap.md's open question on such reads).
+	missingAt []core.Tick
 	// lastGrant is the grant seen held after node 4's last pass, wasDue whether a heartbeat was
 	// due early then, and wasSpent whether the grant had used up its reuse budget.
 	lastGrant                              uint64
@@ -96,7 +103,7 @@ func (c *wbCounts) add(o wbCounts) {
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
-	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}}
+	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, beatOf: map[uint64]uint64{}}
 	w.sr = w.ns[0]
 	w.sr.wb = w
 	w.hist = sim.NewHistory(w.s, 1<<14)
@@ -207,16 +214,14 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		w.takenAt = append(w.takenAt, w.s.Time())
 	}
 	grant, _ := n.Grants().Granted(runPool)
-	if grant > 0 {
-		w.grantedUnder[w.taken] = true
-	}
 	if grant > 0 && grant < w.lastGrant {
 		w.shrinks++
 	}
 	w.lastGrant = grant
 	for i := range out.Actions {
 		if a := &out.Actions[i]; a.Kind == core.ActNetSend && a.Msg.Group() {
-			if _, kind, _, ok := meta.Peek(&a.Msg); ok && kind == meta.KindSessionBeat {
+			if _, kind, _, ok := meta.Peek(&a.Msg); ok && kind == meta.KindSessionBeat && meta.DecodeSessionBeat(ctx.Pool, &a.Msg, &w.beat) == nil {
+				w.beatOf[w.beat.Request] = w.beat.Session
 				w.beats++
 				if w.wasDue {
 					w.early++
@@ -230,6 +235,22 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		w.refills++
 	}
 	w.wasSpent = spent
+}
+
+// answered notes an answer to node 4's heartbeat that grants pool 1 space, before node 4 takes it.
+func (w *wbRun) answered(ctx *core.Context, ev *core.Event) {
+	if ev.Kind != core.EvNetRecv || !ev.Msg.Group() {
+		return
+	}
+	if _, kind, _, ok := meta.Peek(&ev.Msg); !ok || kind != meta.KindRenewed {
+		return
+	}
+	if _, err := meta.DecodeRenewed(ctx.Pool, &ev.Msg, &w.answer); err != nil || w.answer.Status != meta.SessionRenewed {
+		return
+	}
+	if slices.ContainsFunc(w.answer.Grants, func(g meta.PoolGrant) bool { return g.Pool == runPool && g.Grant > 0 }) {
+		w.grantedUnder[w.beatOf[w.answer.Request]] = true
+	}
 }
 
 // onEvent hands the mount ev, serving every request the kernel queued first if ev is a meta
@@ -307,11 +328,6 @@ func (w *wbRun) sent(c *core.Context, a *core.Action) {
 	}
 	w.flushes++
 	w.granted[w.upd.ID] = uint64(w.upd.Chunk.Inode)
-	if id, _ := n.Session(c); id == w.upd.Session {
-		if grant, _ := n.Grants().Granted(runPool); grant > 0 {
-			w.grantedUnder[id] = true
-		}
-	}
 	if !w.grantedUnder[w.upd.Session] && w.answerErr == nil {
 		w.answerErr = fmt.Errorf("at %d a flush of inode %d went granted under session %d, never granted", w.s.Time(), w.upd.Chunk.Inode, w.upd.Session)
 	}
@@ -324,7 +340,13 @@ func (w *wbRun) replied(c *core.Context, ev *core.Event) {
 		return
 	}
 	frame, data := chunkstore.Frame(c.Pool, &ev.Msg)
-	if chunkstore.DecodeResponse(frame, data, &w.rp) != nil || w.rp.Kind != chunkstore.KindReply {
+	if chunkstore.DecodeResponse(frame, data, &w.rp) != nil {
+		return
+	}
+	if w.rp.Kind == chunkstore.KindReadReply && w.rp.Status == chunkstore.StatusMissing {
+		w.missingAt = append(w.missingAt, w.s.Time())
+	}
+	if w.rp.Kind != chunkstore.KindReply {
 		return
 	}
 	ino, ok := w.granted[w.rp.ID]
@@ -453,7 +475,7 @@ func (pr *wbProc) took(op sim.Op) bool {
 		if p.Errno != 0 && pr.written >= w.sizes[pr.file] {
 			pr.size = pr.written
 		}
-	case kind == sim.FileRead && p.Errno == 0 && op.Output[1] < op.Input[2] && pr.newSession(op):
+	case kind == sim.FileRead && p.Errno == 0 && op.Output[1] < op.Input[2] && pr.mayEIO(op, kind):
 		w.cut = append(w.cut, pr.op)
 	case kind == sim.FileFsync && p.Errno != 0:
 		pr.reported = w.s.Time()
@@ -470,14 +492,15 @@ func (pr *wbProc) took(op sim.Op) bool {
 }
 
 // excused reports whether op of kind may fail as it did: a write ENOSPC past write_limit, any call
-// EIO once the node took a new session since the handle opened, and an fsync or close once a
+// EIO once the node took a new session since the handle opened, a read EIO a primary's missing
+// chunk answered, and an fsync or close once a
 // flush of its file failed since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && pr.newSession(op) {
+	if e == int32(fsclient.EIO) && pr.mayEIO(op, kind) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)
@@ -485,9 +508,12 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 		slices.ContainsFunc(w.failedAt[pr.ino], func(t core.Tick) bool { return t > since && t <= op.Complete })
 }
 
-// newSession reports whether node 4 took a new session between the handle's open and op's end.
-func (pr *wbProc) newSession(op sim.Op) bool {
-	return slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
+// mayEIO reports whether op of kind may fail EIO: once node 4 took a new session since the
+// handle opened, or for a read, once a primary answered a read from its missing list while op ran.
+func (pr *wbProc) mayEIO(op sim.Op, kind uint64) bool {
+	w := pr.w
+	return slices.ContainsFunc(w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete }) ||
+		kind == sim.FileRead && slices.ContainsFunc(w.missingAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete })
 }
 
 // wbGrow is the most a writer grows its file past the size it found.
@@ -553,7 +579,7 @@ func (w *wbRun) run() (wbCounts, error) {
 		return w.wbCounts, fmt.Errorf("at %d the mount is not ready: %q", w.s.Time(), w.g.VolumeMissing())
 	}
 	w.started = true
-	w.until(wbFaultFor, func() bool { return w.errnoErr != nil })
+	w.faults(wbFaultFor)
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
 	}
@@ -563,14 +589,33 @@ func (w *wbRun) run() (wbCounts, error) {
 	return w.wbCounts, w.inv.Check()
 }
 
+// wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed: one
+// shows each of wbCounts.short's counts.
+const wbFirstSeed, wbSeeds = 10, 4
+
+// short names the counts that show nothing a write-back run's seeds should show together.
+func (c *wbCounts) short() []string {
+	var s []string
+	for _, n := range []struct {
+		name string
+		n    int
+	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"newSessions", c.newSessions}, {"enospc", c.enospc}} {
+		if n.n == 0 {
+			s = append(s, n.name)
+		}
+	}
+	return s
+}
+
 // Over its seeds, the write-back run's mount buffers under the leader's grants with nothing
 // acknowledged lost, no granted flush refused for space, no flush granted under a session no
 // answer granted, and each flush's failure reported at a FSYNC or FLUSH of each handle; and the
 // runs show grants shrinking as the pool fills, budgets used up with writes sent through until
-// the next answer, early heartbeats, new sessions, and writes refused past write_limit.
+// the next answer, which gives the budget back, early heartbeats, new sessions, and writes
+// refused past write_limit.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
-	seeds.Run(t, 0, 4, func(seed uint64) {
+	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {
 		c, err := newWbRun(t, seed).run()
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -578,4 +623,29 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 		all.add(c)
 	})
 	t.Logf("%+v", all)
+	if s := all.short(); seeds.Default() && len(s) != 0 {
+		t.Errorf("over the seeds no run showed %v", s)
+	}
+}
+
+// A daemon that reuses its grant for the whole session lease, rather than its reuse budget,
+// never uses a budget up, so over the write-back run's seeds no write goes through for want of
+// one and no heartbeat goes early.
+func TestAPlantedGrantClientBugFailsTheWriteBackRun(t *testing.T) {
+	var all wbCounts
+	for seed := range uint64(wbSeeds) {
+		w := newWbRun(t, wbFirstSeed+seed)
+		w.sr.nl.N.Grants().PlantWholeLease()
+		c, err := w.run()
+		if err != nil {
+			t.Fatalf("seed %d: %v", wbFirstSeed+seed, err)
+		}
+		all.add(c)
+	}
+	s := all.short()
+	for _, want := range []string{"spentThroughs", "refills", "early"} {
+		if !slices.Contains(s, want) {
+			t.Errorf("the planted runs showed %s: %+v", want, all)
+		}
+	}
 }
