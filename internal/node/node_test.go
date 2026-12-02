@@ -191,6 +191,19 @@ func TestTheHeartbeatReportsTheVersionEveryReplicaHolds(t *testing.T) {
 		t.Fatalf("the heartbeat arms %+v", a)
 	}
 
+	r.n.Held(11, 3)
+	r.n.Unacked(10, []chunkstore.DeletingVolume{{Pool: 1, Volume: 6}})
+	r.n.Unacked(11, []chunkstore.DeletingVolume{{Pool: 1, Volume: 6}, {Pool: 1, Volume: 7}})
+	if nr := r.report(); nr.Sessions != 3 || !slices.Equal(nr.Unacked, []chunkstore.DeletingVolume{{Pool: 1, Volume: 6}, {Pool: 1, Volume: 7}}) {
+		t.Fatalf("volume 6 unacknowledged by both replicas, 7 by one, reported as %+v at %d", nr.Unacked, nr.Sessions)
+	}
+	del := []chunkstore.DeletingVolume{{Pool: 1, Volume: 5}}
+	r.n.Deleting(10, del)
+	r.n.Deleting(11, del)
+	if nr := r.report(); !slices.Equal(nr.Deleting, del) {
+		t.Fatalf("a deleting record two replicas name reported as %+v", nr.Deleting)
+	}
+
 	bare := newRun(t, 1)
 	bare.table(0, chunkstore.SessionTable{Version: 4, Next: 5})
 	if nr := bare.report(); nr.Sessions != 4 {

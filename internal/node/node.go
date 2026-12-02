@@ -115,10 +115,11 @@ type replica struct {
 	runs                     bool
 	held, epoch              uint64
 	asked, covered, answered uint64
+	deleting, unacked        []chunkstore.DeletingVolume
 }
 
 // Node is a storage node's machine. Its heartbeat reports the session version every running
-// replica's store holds, which the control plane takes as their acknowledgement, and the placement
+// replica's store holds, the deleting volumes whose round one of them does not acknowledge, and the placement
 // epoch every running replica holds; a table only received does not count. A device whose log no
 // membership names, as one the control plane refused, runs no replica and never pins the report. A replica's ask for the session table is one fetch from the control plane at a time,
 // and an answer stands for the asks made before its fetch went out, which it hands back by number.
@@ -380,6 +381,20 @@ func (n *Node) Held(device, v uint64) {
 	}
 }
 
+// Unacked records the deleting volumes whose round the store on device does not acknowledge.
+func (n *Node) Unacked(device uint64, ds []chunkstore.DeletingVolume) {
+	if r := n.replica(device); r != nil {
+		r.unacked = append(r.unacked[:0], ds...)
+	}
+}
+
+// Deleting records the deleting volume records of the shards the device's replicas lead.
+func (n *Node) Deleting(device uint64, ds []chunkstore.DeletingVolume) {
+	if r := n.replica(device); r != nil {
+		r.deleting = append(r.deleting[:0], ds...)
+	}
+}
+
 // HeldEpoch records that the replica on device holds placement epoch e, as its SetTable or
 // ApplyDelta left it.
 func (n *Node) HeldEpoch(device, e uint64) {
@@ -573,10 +588,14 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 		n.FetchTable(ctx, out)
 	}
 	n.Held(device, o.Held)
+	if o.Acks {
+		n.Unacked(device, o.Unacked)
+	}
 	n.HeldEpoch(device, o.Epoch)
 	if o.Reported {
 		n.Replicas(device, o.Metas)
 		n.Halts(device, o.Halts)
+		n.Deleting(device, o.Deleting)
 	}
 }
 
@@ -594,17 +613,28 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 		n.haltRep = append(n.haltRep, meta.HaltReport{Group: h.halt.Group, ID: h.halt.ID, Index: h.halt.Index, Cause: h.halt.Cause, Age: ctx.Now - min(h.halt.Since, ctx.Now)})
 	}
 	*nr = meta.NodeReport{Node: n.cfg.Node, Release: n.cfg.Release, Meta: !n.cfg.Client, MetaOnly: n.cfg.MetaOnly, Epoch: n.epoch, Sessions: n.table.Version, Opened: n.opened, Failed: n.failed,
-		Halts: n.haltRep, Replicas: n.metaRep}
+		Halts: n.haltRep, Replicas: n.metaRep, Deleting: nr.Deleting[:0], Unacked: nr.Unacked[:0]}
 	for _, r := range n.reps {
 		if r.runs {
 			nr.Sessions, nr.Epoch = min(nr.Sessions, r.held), min(nr.Epoch, r.epoch)
+			nr.Unacked = union(nr.Unacked, r.unacked)
 		}
+		nr.Deleting = union(nr.Deleting, r.deleting)
 	}
 	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
 	if meta.EncodeNodeReport(ctx.Pool, n.cfg.Group, nr, &a.Msg) == nil {
 		out.Actions = append(out.Actions, a)
 	}
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: HeartbeatTimer, At: ctx.Now + Interval})
+}
+
+func union(dst, ds []chunkstore.DeletingVolume) []chunkstore.DeletingVolume {
+	for _, d := range ds {
+		if !slices.Contains(dst, d) {
+			dst = append(dst, d)
+		}
+	}
+	return dst
 }
 
 func (n *Node) replica(device uint64) *replica {

@@ -53,9 +53,11 @@ type DeviceConfig struct {
 // DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions;
 // once its start ends, the disk Opened for Node.Opened, or Failed for Node.Failed; from its
 // replica and its server, a session ask for Node.Ask, a table fetch for Node.FetchTable, and the
-// session version and placement epoch it holds when they changed, for Node.Held and
-// Node.HeldEpoch; from its server, the sessions to evict for Node.Evict; and, if Reported, its
-// MetaStore replicas' reports and their halts, for Node.Replicas and Node.Halts.
+// session version and placement epoch it holds and, if Acks, the deleting volumes whose round its
+// store does not acknowledge, when they changed, for Node.Held, Node.HeldEpoch and Node.Unacked;
+// from its server, the sessions to evict for Node.Evict; and, if Reported, its MetaStore
+// replicas' reports, their halts and the deleting volume records of those that lead, for
+// Node.Replicas, Node.Halts and Node.Deleting.
 type DeviceOutput struct {
 	Actions  []core.Action
 	Opened   *meta.OpenedDisk
@@ -67,14 +69,17 @@ type DeviceOutput struct {
 	Reported bool
 	Metas    []meta.ReplicaReport
 	Halts    []meta.Halt
+	Deleting []chunkstore.DeletingVolume
 	Evicts   []uint64
+	Unacked  []chunkstore.DeletingVolume
+	Acks     bool
 	// Trace is the records of the replica's output, for the loop's recorder.
 	Trace []trace.Record
 }
 
 // Reset empties the output for reuse.
 func (o *DeviceOutput) Reset() {
-	*o = DeviceOutput{Actions: o.Actions[:0], Metas: o.Metas[:0], Halts: o.Halts[:0], Evicts: o.Evicts[:0], Trace: o.Trace[:0]}
+	*o = DeviceOutput{Actions: o.Actions[:0], Metas: o.Metas[:0], Halts: o.Halts[:0], Deleting: o.Deleting[:0], Unacked: o.Unacked[:0], Evicts: o.Evicts[:0], Trace: o.Trace[:0]}
 }
 
 // Clone is o without its actions, for the node's loop; false when it holds nothing for the node.
@@ -85,8 +90,8 @@ func (o *DeviceOutput) Clone() (DeviceOutput, bool) {
 		d := *o.Opened
 		c.Opened = &d
 	}
-	c.Metas, c.Halts, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Evicts)
-	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
+	c.Metas, c.Halts, c.Deleting, c.Unacked, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Deleting), slices.Clone(o.Unacked), slices.Clone(o.Evicts)
+	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
 }
 
 type devicePhase uint8
@@ -120,8 +125,10 @@ type Device struct {
 	log    uint64
 	// restarted is set when the store was opened rather than formatted.
 	restarted bool
-	// held and epoch are the session version and placement epoch last output.
-	held, epoch uint64
+	// held and epoch are the session version and placement epoch last output, unacked the deleting
+	// volumes the store did not acknowledge, and unack the scratch they are found in.
+	held, epoch    uint64
+	unacked, unack []chunkstore.DeletingVolume
 	// dropped is the newest epoch of a delta dropped before the replica ran.
 	dropped uint64
 	opened  meta.OpenedDisk
@@ -715,6 +722,7 @@ func (d *Device) report(ctx *core.Context, out *DeviceOutput) {
 		}
 		r := sh.Report(nil)
 		out.Metas = append(out.Metas, r)
+		out.Deleting = sh.Deleting(out.Deleting)
 		if at := sh.Halted(); at != 0 {
 			h := meta.Halt{Group: r.Group, ID: r.ID, Index: at, Cause: sh.HaltCause(), Since: ctx.Now}
 			if j := slices.IndexFunc(seen, func(o meta.Halt) bool { return o.Group == h.Group && o.ID == h.ID && o.Index == h.Index }); j >= 0 {
@@ -848,6 +856,16 @@ func (d *Device) take(ctx *core.Context, out *DeviceOutput) {
 	out.Fetch = out.Fetch || d.rout.Fetch != 0 || d.rout.Whole
 	if v := d.st.Sessions().Version; v != d.held {
 		out.Held, d.held = v, v
+	}
+	d.unack = d.unack[:0]
+	for _, x := range d.st.Sessions().Deleting {
+		if !d.st.Acknowledges(x.Pool, x.Volume) {
+			d.unack = append(d.unack, chunkstore.DeletingVolume{Pool: x.Pool, Volume: x.Volume})
+		}
+	}
+	if !slices.Equal(d.unack, d.unacked) {
+		d.unacked = append(d.unacked[:0], d.unack...)
+		out.Unacked, out.Acks = append(out.Unacked[:0], d.unack...), true
 	}
 	newer := d.rep.Table().Epoch != d.epoch
 	if newer {
