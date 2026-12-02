@@ -70,16 +70,17 @@
   index. Files over the limit when the rule came in are on its allowlist, which only shrinks.
 - Docs say what the spec and code can't: decisions and why, with the alternatives rejected;
   contracts in plain words; a map into specs and packages; operating facts (budgets, how to run,
-  open questions, tech debt). They don't restate spec actions or code steps, trace-mapping rules
-  (those live in `tools/tracedata` and `tools/votersdata`, with a rule's reason beside it), or
-  per-test evidence, state counts, timings and discrepancy tables (commit messages hold those).
-- Docs and code state current facts, arranged so they are easiest to read and understand.
-  Git history keeps the past; don't preserve it in the text. A reversed decision is rewritten
-  as the new decision.
-- When a doc needs updating, consider rewriting the whole doc or section instead of patching
-  it or appending a block. Appended blocks drift into a changelog.
-- Before adding content, check for duplication elsewhere in the doc (and related docs).
-  Merge or remove duplicates, and rewrite when that gives a clearer result.
+  open questions, tech debt). They don't restate spec actions or code steps, or trace-mapping
+  rules (those live in `tools/tracedata` and `tools/votersdata`, with a rule's reason beside it).
+- Code and docs are fact-dense: they state what is true now, arranged so a reader learns it in
+  one pass, never by replaying the file from its start. The reasoning behind a change, per-test
+  evidence, state counts, timings and discrepancy tables go in its commit message. A reversed
+  decision is rewritten as the new decision; never append "changed X" or "update:" blocks.
+- When a doc needs updating, rewrite the section, or the whole doc, rather than patch or append.
+  Before adding content, look for it elsewhere in the doc and related docs, and merge.
+- A record worth keeping on purpose gets a file of its own, saying what it measures, what it
+  doesn't, and the commit and date of each entry: `docs/benchmarks/` holds benchmark results
+  kept to compare later changes against.
 
 ## Spikes and studies
 - `spikes/` holds throwaway experiments that answered one design question each, and `studies/`

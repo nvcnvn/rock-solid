@@ -15,6 +15,7 @@ The rules in [CLAUDE.md](../../../CLAUDE.md) ("Documents", "Tech debt") apply. T
 | A choice between real alternatives that is now settled | The design section that owns it, plus its "Alternatives considered" row (see Decisions below) |
 | Workaround, version pin, pre-release dependency | `docs/tech-debts.md` entry, in the same change as the code |
 | Experiment results | The spike's README, then its row in `docs/design/spikes.md` (see the `spike` skill) |
+| Benchmark results kept to compare later changes against | A file under `docs/benchmarks/`: what it measures and what it does not, then one dated entry per run with its commit and setup |
 | A buildable piece of phases 1 to 7, and what its tests must show | The phase's file in `docs/checklist/`: the item's scope, needs, review condition and test plan by test name |
 | A contract: what must hold, in plain words | The design section that owns it; the checklist item's test plan names the tests that show it |
 | Why a trace-mapping rule maps as it does | A comment beside its function in `tools/tracedata` or `tools/votersdata`, not a doc |
@@ -22,7 +23,7 @@ The rules in [CLAUDE.md](../../../CLAUDE.md) ("Documents", "Tech debt") apply. T
 
 ## What docs hold
 
-Docs say what the spec and code can't. Keep decisions and why, with the alternatives rejected; contracts in plain words (what must hold); a map into specs, packages and settings; operating facts (budgets, how to run, open questions, tech debt). Leave out restated spec actions or code steps, field-by-field layouts the code's types state, trace-mapping rules, per-test evidence (seeds, catch rates, counts), state counts and timings, and discrepancy tables: the code, the spec and commit messages hold those. A measured number stays only as a decision's reason, named with its spike.
+Docs say what the spec and code can't. Keep decisions and why, with the alternatives rejected; contracts in plain words (what must hold); a map into specs, packages and settings; operating facts (budgets, how to run, open questions, tech debt). Leave out restated spec actions or code steps, field-by-field layouts the code's types state, trace-mapping rules, per-test evidence (seeds, catch rates, counts), state counts and timings, and discrepancy tables: the code, the spec and commit messages hold those. A measured number stays only as a decision's reason, named with its spike, or in a record kept on purpose under `docs/benchmarks/`.
 
 ## Editing the design
 
