@@ -174,8 +174,10 @@ start() { sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/pids/$1" "${@:2}"; }
 start ctl "$rs" ctl -node 1 -admin 127.0.0.1:$((port + 1001)) -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" >"$work/ctl.log" 2>&1 &
 start storage "$rs" node -node 2 -admin 127.0.0.1:$((port + 1002)) -ctl "$ctl" -listen "${storage#2=}" -device "$work/dev" -recorder "$work/recorder-2" >"$work/node-2.log" 2>&1 &
 until "$rs" pool 1 -ctl "$ctl" -replicas 1 -min-live 1 -failure-domain disk -pg-count 8 -timeout 5s >/dev/null; do sleep 1; done
+# A volume's size caps its files' logical sizes, sparse or not: pjdfstest truncates a file to ~0.9 PiB
+# (truncate/12.t) and writes past 2 GiB (open/25.t), so the volumes are 8 PiB over the 4 GiB disk.
 for v in 1 2 3; do
-	"$rs" volume create -pool 1 -size $((2 << 30)) -ctl "$ctl" -peers "$storage" -timeout 60s
+	"$rs" volume create -pool 1 -size $((1 << 53)) -ctl "$ctl" -peers "$storage" -timeout 60s
 done
 smount() { sudo bash -c '. "$1/env"; mount_volume "$2" "$3"' _ "$work" "$@"; }
 

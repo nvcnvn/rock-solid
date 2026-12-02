@@ -327,8 +327,8 @@ func (m *Machine) unlink(o *op, out *Output) {
 
 func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 
-// setattr serves SETATTR of mode, owner, times and size. A larger size counts against the volume's
-// size as a WRITE's growth does; a smaller one is a truncate, which
+// setattr serves SETATTR of mode, owner, times and size. A larger size is EFBIG past the largest
+// file and counts against the volume's size as a WRITE's growth does; a smaller one is a truncate, which
 // cuts the node's own writes past it too; one past the committed size waits for a purge a
 // truncate the node took may have left pending, even below the node's own writes, as it commits
 // that size over the purge's range. A CREATE with O_TRUNC of a file another node created first truncates it
@@ -350,6 +350,10 @@ func (m *Machine) setattr(o *op, out *Output) {
 		o.step = 0
 		m.setattr(o, out)
 	case 0, writeQuota:
+		if resize && s.Size > core.ChunkSize<<32 {
+			m.fail(o, EFBIG, out)
+			return
+		}
 		if resize && !m.fits(o, n, s.Size, nil, out) || !m.lock(o, n) || resize && !m.flush(o, n, out) {
 			return
 		}

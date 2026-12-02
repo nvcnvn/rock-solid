@@ -137,7 +137,8 @@ func TestAFirstWriteToAVolumeAnotherNodeFilledIsRefused(t *testing.T) {
 }
 
 // A SETATTR raising a file's size counts against the volume's size as a WRITE does: one past the
-// size is refused with ENOSPC, and the rest stays for writes.
+// size is refused with ENOSPC, and the rest stays for writes. One past the largest file a WRITE
+// reaches is EFBIG, whatever room is left.
 func TestATruncateRaisingTheSizePastTheVolumesIsRefused(t *testing.T) {
 	const size = 1 << 20
 	h := newMount(t, Config{Size: size})
@@ -146,6 +147,7 @@ func TestATruncateRaisingTheSizePastTheVolumesIsRefused(t *testing.T) {
 	raise := func(to uint64) uint64 {
 		return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: f, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: to}})
 	}
+	h.errno(raise(core.ChunkSize<<32+1), EFBIG)
 	h.errno(raise(size+1), ENOSPC)
 	h.ok(raise(size - 8192))
 	if errno, _ := h.reply(h.write(f, fh, size-8192, make([]byte, 16384))); errno != int32(ENOSPC) {
