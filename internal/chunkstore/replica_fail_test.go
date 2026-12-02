@@ -689,3 +689,16 @@ func TestNoReplicaSendsToAMemberWithNoKnownLoop(t *testing.T) {
 		t.Fatalf("disk 2 holds % x", []byte{got[0], got[4000]})
 	}
 }
+
+// A primary peering a PG that names an up member no loop is known for asks the others alone: a
+// send to the zero address fails the run.
+func TestNoPeeringAskToAMemberWithNoKnownLoop(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		e.Members = slices.Insert(e.Members, 1, Member{Disk: 9})
+		e.Interval = 2
+	}), false)
+	c.runFor(MemberTimeoutAfter / 4)
+}

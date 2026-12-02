@@ -1195,14 +1195,14 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 	freeBuf(ctx, buf)
 }
 
-// askBase sends the next up member of the PG a read of the base block at its version, or fails the write once none is left to ask: after a member's refusal or a lost connection to it.
+// askBase sends the next up member of the PG whose loop it knows a read of the base block at its version, or fails the write once none is left to ask: after a member's refusal or a lost connection to it.
 func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 	f := &r.bases[i]
 	_, e := r.table.entry(f.pg)
 	for e != nil && f.tried < len(e.Members) {
 		m := e.Members[f.tried]
 		f.tried++
-		if m.Mark != MarkUp || m.Disk == r.cfg.Disk {
+		if m.Mark != MarkUp || m.Disk == r.cfg.Disk || !r.reachable(m.Disk) {
 			continue
 		}
 		rd := Read{ID: f.rid, PG: PGFields{Epoch: r.table.Epoch, PG: f.pg, Interval: e.Interval}, Chunk: f.Chunk,
@@ -1658,7 +1658,7 @@ func (r *Replica) ordered(ctx *core.Context, o Reply, out *ReplicaOutput) {
 	}
 	v.sentAt = ctx.Now
 	for k := range v.n {
-		if !slices.Contains(r.lost, r.addr(v.members[k])) {
+		if r.reachable(v.members[k]) && !slices.Contains(r.lost, r.addr(v.members[k])) {
 			r.send(v, k, out)
 			v.timed |= 1 << k
 		}
@@ -2033,7 +2033,7 @@ func (r *Replica) resend(out *ReplicaOutput) {
 			continue
 		}
 		for k := range v.n {
-			if v.acked&(1<<k) == 0 && v.out&(1<<k) == 0 {
+			if v.acked&(1<<k) == 0 && v.out&(1<<k) == 0 && r.reachable(v.members[k]) {
 				r.send(v, k, out)
 			}
 		}

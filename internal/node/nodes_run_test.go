@@ -63,6 +63,7 @@ const (
 	invVoters    = "no voter fails"
 	invLoops     = "no device loop loses an event or blocks with work pending"
 	invStart     = "a replica starts on the newest placement table its device's loop was handed"
+	invZeroSend  = "no device sends to the zero address, which names no loop"
 )
 
 // cut is a link cut between nodes a and b until healAt.
@@ -83,8 +84,8 @@ type nodesRun struct {
 	cuts []cut
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
-	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr error
-	epoch, sessions                                                    uint64
+	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr error
+	epoch, sessions                                                             uint64
 	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for
 	// none; planted plants a bug in each voter's host running, every step; with evicts the
 	// leader evicts node 4's session at evictAt, drawn from erng once a round.
@@ -112,6 +113,7 @@ func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 	r.inv.Register(invCurrent, func() error { return r.currentErr })
 	r.inv.Register(invUp, func() error { return r.upErr })
 	r.inv.Register(invStart, func() error { return r.startErr })
+	r.inv.Register(invZeroSend, func() error { return r.zeroErr })
 	var ctls []core.NodeID
 	r.s.AddNode(runClock, nil, func(*sim.Node) {})
 	for i := range r.vs {

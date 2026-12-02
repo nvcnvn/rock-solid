@@ -155,6 +155,9 @@ func (dm *devMachine) Flush() bool              { return false }
 // Execute keeps a send for the scheduler and runs a disk action on the loop's disk.
 func (dm *devMachine) Execute(a *core.Action) {
 	if a.Kind == core.ActNetSend {
+		if a.Peer == (core.NodeID{}) && dm.sr.r.zeroErr == nil {
+			dm.sr.r.zeroErr = fmt.Errorf("node %d's device sent % x to the zero address", dm.sr.id, a.Msg.Body[:2])
+		}
 		if dm.sr.r.sent != nil {
 			dm.sr.r.sent(dm, a)
 		}
