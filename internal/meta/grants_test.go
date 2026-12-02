@@ -2,6 +2,7 @@ package meta
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -531,24 +532,37 @@ func TestAHeartbeatBeforeTheFirstStepIsUnanswered(t *testing.T) {
 }
 
 // BenchmarkSessionHeartbeatWithGrants answers heartbeats of 1,000 sessions asking 64 MiB each of
-// one pool, whose gap cap binds, so the water level is searched on every heartbeat.
+// pool 1, alone or beside 7 idle pools on its disks, whose counts its shared cap sums.
 func BenchmarkSessionHeartbeatWithGrants(b *testing.B) {
-	const n = 1000
-	r := roomy(&testing.T{}, n)
-	asks := make([]uint64, n)
-	for i := range asks {
-		asks[i] = mib(64)
-	}
-	gs := r.rounds(2, asks, make([]uint64, n))
-	beat := SessionBeat{Issuer: r.ctl.issuer, Pools: []PoolBeat{{Pool: 1, Ask: mib(64)}}}
-	a := SessionAnswer{Grants: make([]PoolGrant, 0, 1)}
-	b.ReportAllocs()
-	for i := 0; b.Loop(); i++ {
-		c := r.sess[i%n]
-		c.req++
-		beat.Session, beat.Request, beat.Pools[0].Held = c.id, c.req, gs[i%n]
-		r.ctl.Renew(r.at(), true, &beat, &a)
-		gs[i%n] = a.Grants[0].Grant
+	for _, pools := range []int{1, 8} {
+		b.Run(fmt.Sprintf("pools=%d", pools), func(b *testing.B) {
+			const n = 1000
+			r := roomy(&testing.T{}, n)
+			one := 1
+			for p := 2; p <= pools; p++ {
+				if err := r.ctl.SetPool(core.PoolID(p), chunkstore.PoolSpec{Replicas: &one, MinLive: &one, PGCount: new(uint32(8))}, r.in.Disks); err != nil {
+					b.Fatal(err)
+				}
+			}
+			asks := make([]uint64, n)
+			for i := range asks {
+				asks[i] = mib(64)
+			}
+			gs := r.rounds(2, asks, make([]uint64, n))
+			if near := len(r.ctl.poolGrant(1).near); near != pools {
+				b.Fatalf("pool 1 shares its disks with %d pools, want %d", near, pools)
+			}
+			beat := SessionBeat{Issuer: r.ctl.issuer, Pools: []PoolBeat{{Pool: 1, Ask: mib(64)}}}
+			a := SessionAnswer{Grants: make([]PoolGrant, 0, 1)}
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				c := r.sess[i%n]
+				c.req++
+				beat.Session, beat.Request, beat.Pools[0].Held = c.id, c.req, gs[i%n]
+				r.ctl.Renew(r.at(), true, &beat, &a)
+				gs[i%n] = a.Grants[0].Grant
+			}
+		})
 	}
 }
 

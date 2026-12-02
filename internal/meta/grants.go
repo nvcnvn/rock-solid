@@ -66,9 +66,10 @@ type poolGrants struct {
 	// under this leader.
 	since, calm core.Tick
 	// room is the pool's available figure before grants, gap its smallest g_d, level its water
-	// level, and cover the oldest fill of its disks.
-	room, gap, level uint64
-	cover            core.Tick
+	// level, cover the oldest fill of its disks, and total what it counts of every session, kept
+	// as heartbeats change their counts.
+	room, gap, level, total uint64
+	cover                   core.Tick
 	// gaps is g_d of each up disk holding a member, by disk, and near the indexes in pgrants of the
 	// pools with a member on one of them, itself included.
 	gaps    []diskGap
@@ -178,10 +179,23 @@ func (c *Control) heardFrom(session uint64) bool {
 	return ok
 }
 
+// hear marks session heard from; first heard, it no longer counts writeback_buffer in a pool it
+// has no entry in.
 func (c *Control) hear(session uint64) {
-	if i, ok := slices.BinarySearch(c.heard, session); !ok {
-		c.heard = slices.Insert(c.heard, i, session)
+	i, ok := slices.BinarySearch(c.heard, session)
+	if ok {
+		return
 	}
+	if si, in := slices.BinarySearchFunc(c.sess.Sessions, session, cmpSession); in && !c.stale {
+		was := c.countOf(&c.sess.Sessions[si], nil)
+		for j := range c.pgrants {
+			q := &c.pgrants[j]
+			if _, has := slices.BinarySearchFunc(c.grants, grantEntry{session: session, pool: q.id}, cmpGrant); !has {
+				q.total -= was
+			}
+		}
+	}
+	c.heard = slices.Insert(c.heard, i, session)
 }
 
 // each calls f with every session of the table and its entry in pool id, nil if it has none, in
@@ -208,15 +222,32 @@ func (c *Control) each(id core.PoolID, f func(s *SessionEntry, e *grantEntry)) {
 func (c *Control) counted(id core.PoolID, skip uint64) uint64 {
 	var sum uint64
 	c.each(id, func(s *SessionEntry, e *grantEntry) {
-		switch {
-		case s.ID == skip || s.Fenced != 0 && c.gplant.dropLapsed:
-		case e != nil:
-			sum += e.count
-		case !c.heardFrom(s.ID) && !c.gplant.unheardZero:
-			sum += WritebackBuffer
+		if s.ID != skip {
+			sum += c.countOf(s, e)
 		}
 	})
 	return sum
+}
+
+// countOf is what the leader counts session s at in a pool where its entry is e, nil if it has none.
+func (c *Control) countOf(s *SessionEntry, e *grantEntry) uint64 {
+	switch {
+	case s.Fenced != 0 && c.gplant.dropLapsed:
+	case e != nil:
+		return e.count
+	case !c.heardFrom(s.ID) && !c.gplant.unheardZero:
+		return WritebackBuffer
+	}
+	return 0
+}
+
+// countPools sets each pool's total from the session table, after a change to what it counts
+// other than a heartbeat's own or a session first heard.
+func (c *Control) countPools() {
+	for i := range c.pgrants {
+		c.pgrants[i].total = c.counted(c.pgrants[i].id, 0)
+	}
+	c.stale = false
 }
 
 // flushed is what the pool's nodes reported flushed that the fills the leader holds may not include.
@@ -261,6 +292,9 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 // copy or until fills cover the end of its copying, and counted at the larger of it and the old
 // count until echoed. Only a renewed session is granted anything.
 func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *SessionAnswer) {
+	if c.stale {
+		c.countPools()
+	}
 	for i := range b.Pools {
 		pb := &b.Pools[i]
 		g := uint64(0)
@@ -276,9 +310,15 @@ func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *Sess
 
 func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *PoolBeat, pg *poolGrants, renewed bool) uint64 {
 	k1 := uint64(1 + ReuseBudget)
+	si, _ := slices.BinarySearchFunc(c.sess.Sessions, session, cmpSession)
+	s := &c.sess.Sessions[si]
 	key := grantEntry{session: session, pool: pb.Pool}
 	i, ok := slices.BinarySearchFunc(c.grants, key, cmpGrant)
-	if !ok {
+	var was uint64
+	if ok {
+		was = c.countOf(s, &c.grants[i])
+	} else {
+		was = c.countOf(s, nil)
 		// What it may have landed in the window an earlier lease's grant opened, which no fill
 		// this lease holds includes yet; and until it echoes a grant of this lease, an earlier
 		// lease's late reply may still reach it.
@@ -306,7 +346,7 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 	g := uint64(0)
 	if renewed {
 		lim := c.limit(pg)
-		others := c.counted(pb.Pool, session)
+		others := pg.total - was
 		g = min(e.ask, max(e.buffered, pg.level), lim-min(lim, others), c.shared(pg, others))
 	}
 	prev := e.grant
@@ -320,6 +360,7 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 	if c.gplant.shrinkAtOnce && g < prev {
 		e.count = max(g, e.buffered)
 	}
+	pg.total = pg.total - was + c.countOf(s, e)
 	return g
 }
 
@@ -332,21 +373,17 @@ func (c *Control) shared(pg *poolGrants, others uint64) uint64 {
 	if len(pg.near) < 2 || c.gplant.noGapCap {
 		return math.MaxUint64
 	}
-	c.sums = c.sums[:0]
-	for _, j := range pg.near {
-		if q := &c.pgrants[j]; q.id == pg.id {
-			c.sums = append(c.sums, others)
-		} else {
-			c.sums = append(c.sums, c.counted(q.id, 0))
-		}
-	}
 	out := uint64(math.MaxUint64)
 	for _, d := range pg.gaps {
 		gap, f, sum := d.gap, uint64(0), uint64(0)
-		for n, j := range pg.near {
+		for _, j := range pg.near {
 			q := &c.pgrants[j]
 			if k, ok := slices.BinarySearchFunc(q.gaps, d.disk, cmpGap); ok {
-				gap, f, sum = min(gap, q.gaps[k].gap), f+q.flushed(), sum+c.sums[n]
+				n := q.total
+				if q.id == pg.id {
+					n = others
+				}
+				gap, f, sum = min(gap, q.gaps[k].gap), f+q.flushed(), sum+n
 			}
 		}
 		room := (gap - min(f, gap)) / (1 + ReuseBudget)
@@ -380,7 +417,7 @@ func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) bool {
 // resetGrants forgets every grant and session heard, and readies no pool until fills after the
 // next step under a lease cover what was flushed before it.
 func (c *Control) resetGrants() {
-	c.grants, c.heard, c.grantsFrom.set = c.grants[:0], c.heard[:0], false
+	c.grants, c.heard, c.grantsFrom.set, c.stale = c.grants[:0], c.heard[:0], false, true
 	for i := range c.pgrants {
 		c.pgrants[i].ready = false
 	}
@@ -585,8 +622,6 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			pg.calm = now
 		}
 		pg.copying = copying
-		lim := c.limit(&pg)
-		pg.level = c.level(cp.ID, lim-min(lim, c.fixed(cp.ID)))
 		next = append(next, pg)
 	}
 	for i := range next {
@@ -604,5 +639,13 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		}
 	}
 	c.pgrants = next
+	c.countPools()
+	for i := range c.pgrants {
+		// Under the disk cap the other pools on its disks leave it, so its sessions divide
+		// that max-min, rather than the first to ask taking it whole.
+		pg := &c.pgrants[i]
+		target := min(c.limit(pg), c.shared(pg, 0))
+		pg.level = c.level(pg.id, target-min(target, c.fixed(pg.id)))
+	}
 	c.watch.Forget(&c.table)
 }

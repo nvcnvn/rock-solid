@@ -126,13 +126,13 @@ type Control struct {
 	plant     sessionPlants
 	// Space grants: this leader lease, each session's grants, the sessions heard from or started under it,
 	// each pool's room, each disk's fill, when this leader first stepped, a scratch report, and
-	// scratch counts of the pools sharing a disk.
+	// whether a pool's total needs counting again.
 	issuer     Issuer
 	grants     []grantEntry
 	heard      []uint64
 	pgrants    []poolGrants
 	fills      []diskFill
-	sums       []uint64
+	stale      bool
 	grantsFrom struct {
 		set bool
 		at  core.Tick
@@ -578,7 +578,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 		c.resendPlans(out)
 		return err
 	}
-	c.ctlState, c.current = p.next, c.current || p.session
+	c.ctlState, c.current, c.stale = p.next, c.current || p.session, true
 	c.exits = slices.DeleteFunc(c.exits, func(x diskExit) bool { return c.disks[x.id-1].Gone })
 	c.asks, c.acts, c.rcv = c.asks[p.asks:], c.acts[p.acts:], c.rcv[p.rc:]
 	c.edits = append(p.kept, c.edits[p.edits:]...)
@@ -765,7 +765,7 @@ func (c *Control) load(st *State) error {
 	if err != nil {
 		return err
 	}
-	c.ctlState = s
+	c.ctlState, c.stale = s, true
 	return nil
 }
 

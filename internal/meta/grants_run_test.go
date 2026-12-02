@@ -23,8 +23,14 @@ const (
 
 // overCap is why a grant g to session in pool p, the leader's counts and F as they stand, would
 // break invGrantCap: on a disk of the pool, (1 + k) × the counts of every pool on it + their F past
-// the smallest of their gaps, or 2 × the pool's count + its F past its available figure.
+// the smallest of their gaps, or 2 × the pool's count + its F past its available figure; or a
+// pool's running total that is not what it counts.
 func (c *Control) overCap(p core.PoolID, session, g uint64, now core.Tick) error {
+	for i := range c.pgrants {
+		if q := &c.pgrants[i]; !c.stale && q.total != c.counted(q.id, 0) {
+			return fmt.Errorf("pool %d totals %d, counts %d at %v", q.id, q.total, c.counted(q.id, 0), now)
+		}
+	}
 	pg := c.poolGrant(p)
 	own := c.counted(p, session) + g
 	if f := pg.flushed(); 2*own+f > pg.room {
