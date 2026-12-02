@@ -1,6 +1,11 @@
 package meta
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
+)
 
 // beatAnswer sends g's heartbeat req and answers it with grant from issuer.
 func beatAnswer(g *GrantClient, req uint64, from Issuer, grant uint64) bool {
@@ -49,8 +54,11 @@ func TestADaemonBuffersOnlyUnderItsGrantAndBudget(t *testing.T) {
 	if !g.Buffer(1, 10, 1) || g.Buffer(1, 1, 2) {
 		t.Fatal("not buffered exactly to the grant")
 	}
-	if g.Flushed(1, 9) || !g.Flushed(1, 1) {
-		t.Error("no early heartbeat exactly at one grant flushed")
+	if g.Flushed(1, 9); g.Due() {
+		t.Error("a heartbeat due before one grant flushed")
+	}
+	if g.Flushed(1, 1); !g.Due() {
+		t.Error("no early heartbeat at one grant flushed")
 	}
 	for range 2 {
 		if !g.Buffer(1, 10, 3) {
@@ -75,5 +83,45 @@ func TestADaemonBuffersOnlyUnderItsGrantAndBudget(t *testing.T) {
 	g.Flushed(1, 7)
 	if !g.Buffer(1, 1, 7) {
 		t.Error("not buffered once drained below the grant")
+	}
+}
+
+// An early heartbeat goes only with no heartbeat unanswered and rate_gap since the last answer
+// arrived, as the sessions model's SendRenewal allows.
+func TestAnEarlyHeartbeatWaitsForTheLastAnswerAndRateGap(t *testing.T) {
+	s := NewSessionClient(ClientLease, 1, 0, core.NewRand(1))
+	start, _ := s.Starting()
+	s.Started(start, 7)
+	leader := core.NodeID{Node: 9}
+	var b SessionBeat
+	if !s.Beat(leader, lease.Time{Boot: 10, Raw: 10}, &b) {
+		t.Fatal("no first heartbeat")
+	}
+	if s.BeatEarly(leader, lease.Time{Boot: 20, Raw: 20}, &b) {
+		t.Error("an early heartbeat went with one unanswered")
+	}
+	s.Answer(leader, 1, &SessionAnswer{Request: b.Request, Status: SessionRenewed, Raw: 15}, lease.Time{Boot: 30, Raw: 30})
+	if s.BeatEarly(leader, lease.Time{Boot: 29 + ClientLease.RateGap, Raw: 29 + ClientLease.RateGap}, &b) {
+		t.Error("an early heartbeat went within rate_gap of the last answer")
+	}
+	if !s.BeatEarly(leader, lease.Time{Boot: 30 + ClientLease.RateGap, Raw: 30 + ClientLease.RateGap}, &b) || b.Session != 7 {
+		t.Errorf("no early heartbeat rate_gap after the last answer: %+v", b)
+	}
+}
+
+// A heartbeat reports the pool's flushes counted since the daemon's start, not since the last
+// heartbeat, so the leader loses no report with a heartbeat; planted, it reports the latter.
+func TestAHeartbeatReportsItsFlushesCumulatively(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		g := GrantClient{plant: grantClientPlants{sinceBeat: plant}}
+		g.Flushed(1, 3)
+		var b SessionBeat
+		g.Beat(&b)
+		g.Flushed(1, 2)
+		b = SessionBeat{Request: 1}
+		g.Beat(&b)
+		if got := b.Pools[0].Flushed; got == 5 == plant {
+			t.Errorf("planted %v: the second heartbeat reported %d flushed, the daemon flushed 5", plant, got)
+		}
 	}
 }

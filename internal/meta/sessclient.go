@@ -118,6 +118,31 @@ func (s *SessionClient) Beat(leader core.NodeID, t lease.Time, b *SessionBeat) b
 	if s.id == 0 || !s.h.Due(leader, t) {
 		return false
 	}
+	s.beat(leader, t, b)
+	return true
+}
+
+// BeatEarly fills b with a heartbeat to leader ahead of its time, as space grants ask once a
+// daemon used half its reuse budget: only with no heartbeat unanswered and rate_gap since the last
+// answer arrived, as the sessions model's SendRenewal allows.
+func (s *SessionClient) BeatEarly(leader core.NodeID, t lease.Time, b *SessionBeat) bool {
+	if at, ok := s.EarlyAt(t); !ok || at > t.Boot {
+		return false
+	}
+	s.beat(leader, t, b)
+	return true
+}
+
+// EarlyAt is the boot time from which BeatEarly may send at t, and false while no session is held
+// or a heartbeat is unanswered.
+func (s *SessionClient) EarlyAt(t lease.Time) (core.Tick, bool) {
+	if s.id == 0 || s.answered != s.last {
+		return 0, false
+	}
+	return t.Boot + s.cfg.RateGap - min(s.cfg.RateGap, t.Raw-min(s.arrived, t.Raw)), true
+}
+
+func (s *SessionClient) beat(leader core.NodeID, t lease.Time, b *SessionBeat) {
 	s.seq++
 	req := s.base | s.seq&0xffffffff
 	s.last = req
@@ -126,7 +151,6 @@ func (s *SessionClient) Beat(leader core.NodeID, t lease.Time, b *SessionBeat) b
 		s.grantors = append(s.grantors, leader)
 	}
 	*b = SessionBeat{Session: s.id, Incarnation: s.inc, Request: req, Sent: t.Raw, Answered: s.answered, Arrived: s.arrived, Pools: b.Pools[:0]}
-	return true
 }
 
 // Answer takes leader's answer a, from its loop's run ID run, arriving at t. A renewal is a grant to

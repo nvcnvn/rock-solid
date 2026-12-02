@@ -52,7 +52,7 @@ func (c *Config) Margin(bound uint64) uint64 {
 	return c.Drift + max(bound, PPM+c.Drift/2) - (PPM + c.Drift/2)
 }
 
-// windowCap is the grants a window holds without growing: a rate_window of renewals a heartbeat apart, with room for asks after detections.
+// windowCap is the grants a window holds without growing: a rate_window of renewals a heartbeat apart, with room for asks after detections. A session's early heartbeats, up to one a rate_gap, grow it past that, off the data path.
 const windowCap = 32
 
 // sample is a grant in a holder's rate window: its request's send and its arrival on the holder's raw clock, and the grantor's raw reading.

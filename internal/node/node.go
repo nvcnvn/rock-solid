@@ -160,10 +160,14 @@ type Node struct {
 	// sess is the client session, if the node holds one, startAt when its start request sent may go
 	// again, and beat and ans a heartbeat and an answer.
 	sess    *meta.SessionClient
+	grants  meta.GrantClient
 	startAt core.Tick
 	sent    uint64
 	beat    meta.SessionBeat
-	ans     meta.SessionAnswer
+
+	// earlyArmed is set while SessionTimer is armed for an early heartbeat's rate_gap to end.
+	earlyArmed bool
+	ans        meta.SessionAnswer
 }
 
 // Ctl is the control-plane voter the node talks to.
@@ -321,6 +325,21 @@ func (n *Node) Fenced(ctx *core.Context, session uint64, out *Output) {
 	}
 }
 
+// Grants is the node's space grants, which its mounts buffer under.
+func (n *Node) Grants() *meta.GrantClient { return &n.grants }
+
+// GrantsDue sends a heartbeat ahead of its time if a mount's flushes used half a pool's reuse
+// budget and the session allows one now (meta.SessionClient.BeatEarly); otherwise the session's
+// timer is armed for when it will.
+func (n *Node) GrantsDue(ctx *core.Context, out *Output) {
+	if n.sess == nil || !n.grants.Due() {
+		return
+	}
+	if at, ok := n.sess.EarlyAt(lease.Now(ctx)); ok && (at <= ctx.Now || !n.earlyArmed) {
+		n.session(ctx, out)
+	}
+}
+
 // session sends the session's start, again each Interval until answered, or its heartbeat to the
 // voter the node talks to when one is due, and arms SessionTimer for the next.
 func (n *Node) session(ctx *core.Context, out *Output) {
@@ -337,10 +356,18 @@ func (n *Node) session(ctx *core.Context, out *Output) {
 		at = n.startAt
 	} else {
 		t := lease.Now(ctx)
-		if n.sess.Beat(n.Ctl(), t, &n.beat) && meta.EncodeSessionBeat(ctx.Pool, n.cfg.Group, &n.beat, &a.Msg) == nil {
-			out.Actions = append(out.Actions, a)
+		if beat := n.sess.Beat(n.Ctl(), t, &n.beat) || n.grants.Due() && n.sess.BeatEarly(n.Ctl(), t, &n.beat); beat {
+			n.grants.Beat(&n.beat)
+			if meta.EncodeSessionBeat(ctx.Pool, n.cfg.Group, &n.beat, &a.Msg) == nil {
+				out.Actions = append(out.Actions, a)
+			}
 		}
 		at = n.sess.Next(n.Ctl(), t)
+		early, ok := n.sess.EarlyAt(t)
+		n.earlyArmed = ok && n.grants.Due()
+		if n.earlyArmed {
+			at = min(at, early)
+		}
 	}
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: SessionTimer, At: max(at, ctx.Now+1)})
 }
@@ -453,6 +480,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	case meta.KindRenewed:
 		if run, err := meta.DecodeRenewed(ctx.Pool, &ev.Msg, &n.ans); err == nil && n.sess != nil {
 			n.sess.Answer(ev.Peer, run, &n.ans, lease.Now(ctx))
+			n.grants.Answer(&n.ans)
 			n.session(ctx, out)
 		}
 		return

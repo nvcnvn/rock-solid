@@ -12,6 +12,8 @@ import (
 // session heartbeat, and the answers it takes.
 type GrantClient struct {
 	pools []clientGrant
+	// session is the session of the last heartbeat.
+	session uint64
 	// answered is the request of the last answer taken, and from its issuer.
 	answered uint64
 	from     Issuer
@@ -78,26 +80,33 @@ func (g *GrantClient) Buffer(p core.PoolID, n uint64, now core.Tick) bool {
 	return true
 }
 
-// Flushed takes n buffered blocks of pool p flushed, or dropped by a flush that failed, and
-// reports whether a heartbeat is due at once: the flushes since the window began reached half the
-// budget.
-func (g *GrantClient) Flushed(p core.PoolID, n uint64) bool {
+// Flushed takes n buffered blocks of pool p flushed, or dropped by a flush that failed.
+func (g *GrantClient) Flushed(p core.PoolID, n uint64) {
 	c := g.of(p)
 	c.buffered -= min(n, c.buffered)
 	c.flushed += n
-	if c.early || c.grant == 0 || c.flushed-c.since < c.grant || g.plant.wholeLease {
-		return false
-	}
-	c.early = true
-	return true
+}
+
+// Due reports whether a heartbeat is due at once: in a pool, the flushes since the window began
+// reached half the budget, and no heartbeat went since.
+func (g *GrantClient) Due() bool {
+	return slices.ContainsFunc(g.pools, func(c clientGrant) bool { return g.due(&c) })
+}
+
+func (g *GrantClient) due(c *clientGrant) bool {
+	return !c.early && c.grant > 0 && c.flushed-c.since >= c.grant && !g.plant.wholeLease
 }
 
 // Beat appends to b, a heartbeat SessionClient.Beat filled, each pool's ask, buffered blocks, held
-// grant and cumulative flush count, and the issuer of the grants held.
+// grant and cumulative flush count, and the issuer of the grants held. A new session holds no grant.
 func (g *GrantClient) Beat(b *SessionBeat) {
 	b.Issuer = g.from
 	for i := range g.pools {
 		c := &g.pools[i]
+		if b.Session != g.session {
+			c.grant, c.since, c.sent = 0, c.flushed, c.sent[:0]
+		}
+		c.early = c.early || g.due(c)
 		flushed := c.flushed
 		if g.plant.sinceBeat && len(c.sent) > 0 {
 			flushed -= c.sent[len(c.sent)-1].flushed
@@ -108,6 +117,7 @@ func (g *GrantClient) Beat(b *SessionBeat) {
 		c.sent = append(c.sent, sentFlushed{b.Request, c.flushed})
 		b.Pools = append(b.Pools, PoolBeat{Pool: c.pool, Ask: min(WritebackBuffer, c.buffered+max(c.cur, c.prev)), Buffered: c.buffered, Held: c.grant, Flushed: flushed})
 	}
+	g.session = b.Session
 }
 
 // Answer takes the answer a to a heartbeat, if its request is newer than the last answer taken and
