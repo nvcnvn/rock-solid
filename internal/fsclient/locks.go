@@ -187,7 +187,8 @@ func (m *Machine) holders(o *op) []meta.Holder {
 // the session's key changes first through FS.Lock or FS.Unlock: another session's live key
 // answers EAGAIN, or holds a SETLKW, which reads the keys again every PurgePoll until its holder
 // releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
-// another node may have written while the session held no key.
+// another node may have written while the session held no key; weakening it first commits the
+// file's writes, as NFS flushes data under a lock at its release, so the next holder reads them.
 func (m *Machine) setlk(o *op, out *Output) {
 	fl := m.fileLocks(o.req.NodeID, true)
 	switch o.step {
@@ -213,6 +214,14 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
+		if n := m.nodes[o.req.NodeID]; o.lmode < fl.key && !o.committed && n != nil && (n.wrote || n.zeroEnd != 0) {
+			o.committed = true
+			m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: o.req.NodeID, Fh: o.req.Fh}, o.now, out)
+			if !m.lock(o, n) {
+				return
+			}
+			m.unhold(o, o.req.NodeID, out)
+		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
 		if o.lmode == fl.key && !settle {
 			m.granted(o, fl, out)
@@ -397,8 +406,14 @@ func (m *Machine) unlockOwner(ino, owner uint64, out *Output) {
 // lockOp starts the mount's own unlock of owner's locks of ino; with owner 0, which no kernel
 // owner is, it settles the file's key, read back.
 func (m *Machine) lockOp(ino, owner uint64, out *Output) {
+	m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpSetlk, NodeID: ino, LockOwner: owner, Lock: fuseproto.Lock{End: 1<<64 - 1, Type: fuseproto.LockUnlock}}, 0, out)
+}
+
+// ownRequest runs r, a request of the mount's own read at now under unique 0, which takes no
+// reply, and whose Txns carry no replay key.
+func (m *Machine) ownRequest(r fuseproto.Request, now int64, out *Output) {
 	o := m.newOp()
-	o.req = fuseproto.Request{Opcode: fuseproto.OpSetlk, NodeID: ino, LockOwner: owner, Lock: fuseproto.Lock{End: 1<<64 - 1, Type: fuseproto.LockUnlock}}
+	o.req, o.now = r, now
 	o.fs.Volume, o.fs.Req = m.cfg.Volume, nil
 	m.run(o, out)
 }

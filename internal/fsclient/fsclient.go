@@ -380,10 +380,11 @@ type op struct {
 	flushed                uint64
 	flushErr               fuseproto.Errno
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
-	// kernel interrupts it.
-	lmode byte
-	lsess uint64
-	intr  bool
+	// kernel interrupts it, and committed once it committed the file's writes before weakening it.
+	lmode     byte
+	lsess     uint64
+	intr      bool
+	committed bool
 }
 
 // New is a mount's machine.

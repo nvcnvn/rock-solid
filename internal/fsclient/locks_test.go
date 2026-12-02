@@ -330,3 +330,24 @@ func TestASuccessorFreesTheKeyOfAReleaseLeftInFlight(t *testing.T) {
 	}
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
 }
+
+// As NFS does for data under a lock, a release or downgrade commits the file's writes before the
+// key weakens: a write under a lock on one node, unlocked, reads back on another that takes the
+// lock, with no fsync or close between.
+func TestAReleaseCommitsTheFilesWritesFirst(t *testing.T) {
+	for _, typ := range []uint32{fuseproto.LockUnlock, fuseproto.LockRead} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "db")
+		b := otherNode(h)
+		bfh := b.open(ino).Fh
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.ok(h.write(ino, fh, 0, []byte("hello")))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, typ, false)))
+		b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, false)))
+		// The kernel, its attributes dropped by the lock, asks for them before it reads.
+		b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+		if got := b.read(ino, bfh, 0, 5); string(got) != "hello" {
+			t.Fatalf("lock type %d: the other node read %q after the release", typ, got)
+		}
+	}
+}
