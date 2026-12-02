@@ -133,9 +133,11 @@ type Node struct {
 	reps     []replica
 	table    chunkstore.SessionTable
 	fetching bool
-	fetchSeq uint64
-	fetchAt  core.Tick
-	report   meta.NodeReport
+	// badSessions counts the session tables dropped as malformed.
+	badSessions uint64
+	fetchSeq    uint64
+	fetchAt     core.Tick
+	report      meta.NodeReport
 	// ctl is the voter the node talks to, moveAt when it may move to another, served when it last
 	// answered with a membership, the node moved to it or its clocks resumed, tableAt when it may
 	// fetch the placement table again, wanted whether a fetch has had no table or delta since, and
@@ -524,7 +526,11 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	}
 	var t chunkstore.SessionTable
-	if kind != meta.KindSessions || meta.DecodeSessions(ctx.Pool, &ev.Msg, &t) != nil {
+	if kind != meta.KindSessions {
+		return
+	}
+	if meta.DecodeSessions(ctx.Pool, &ev.Msg, &t) != nil {
+		n.badSessions++
 		return
 	}
 	newer := newerSessions(&t, &n.table)

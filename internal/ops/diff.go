@@ -298,10 +298,14 @@ func (d *differ) tables() {
 				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat, leader: true})
 		}
 		if f.Map.Sessions < k.Sessions.Version {
+			act := fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))
+			if f.Map.SessionsMalformed != 0 {
+				act = fmt.Sprintf("%s dropped %d session tables as malformed: run the leader's release on it", n, f.Map.SessionsMalformed)
+			}
 			d.add(row{Row: Row{Kind: "old-session-table", Class: Settling, Node: f.Node.ID, Subject: n, Epoch: f.Map.Sessions,
 				Text:    fmt.Sprintf("%s holds session table %d; the cluster map is at %d", n, f.Map.Sessions, k.Sessions.Version),
 				Meaning: "the newer table's fences are not acknowledged until every node holds it",
-				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat, leader: true})
+				Action:  act}, age: -1, settle: 2 * heartbeat, leader: true})
 		}
 	}
 }

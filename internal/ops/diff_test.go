@@ -619,3 +619,14 @@ func TestAHaltedLeaderRaisesOnlyTheHaltedRow(t *testing.T) {
 		}
 	}
 }
+
+// A node behind on the session table that dropped tables as malformed is told to match the
+// leader's release, not to check its link.
+func TestAnOldSessionTableNamesTheTablesDroppedAsMalformed(t *testing.T) {
+	c := newCluster(3)
+	c.node(2).Map.Sessions = 3
+	c.node(2).Map.SessionsMalformed = 4
+	if r := rowOf(c.diff(&Seen{}, at), "old-session-table"); r == nil || !strings.Contains(r.Action, "dropped 4 session tables as malformed") {
+		t.Fatalf("row %+v", r)
+	}
+}

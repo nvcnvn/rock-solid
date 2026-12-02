@@ -16,6 +16,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "session_tables_malformed": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "shard_map_version": {
           "minimum": 0,
           "type": "integer"

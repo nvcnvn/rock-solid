@@ -154,3 +154,18 @@ func BenchmarkWriteWhileFactsRequested(b *testing.B) {
 		})
 	}
 }
+
+// A session table the node cannot decode is dropped and counted in its facts, so a node stuck on
+// an older table because of a format drift says why.
+func TestANodeCountsTheSessionTablesItRefusesAsMalformed(t *testing.T) {
+	r := newRun(t, 1, 10)
+	if hs := r.table(0, chunkstore.SessionTable{Version: 2, Acked: 3}); len(hs) != 0 {
+		t.Fatalf("a malformed table handed %+v", hs)
+	}
+	r.table(0, chunkstore.SessionTable{Version: 2, Next: 5})
+	var f ops.Facts
+	r.n.Facts(&r.ctx, &f)
+	if f.Map.SessionsMalformed != 1 || f.Map.Sessions != 2 {
+		t.Fatalf("facts after one malformed table and one good %+v", f.Map)
+	}
+}

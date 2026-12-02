@@ -34,7 +34,7 @@ func (n *Node) Facts(ctx *core.Context, f *ops.Facts) {
 	if n.cfg.Session && !n.cfg.Client {
 		f.Node.Roles = append(f.Node.Roles, "mount")
 	}
-	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, ReportsTo: n.Ctl().Node}
+	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions}
 	if n.sess != nil {
 		inc, left, age := n.sess.Held(lease.Now(ctx))
 		f.Session = ops.Session{ID: n.sess.Session(), Incarnation: inc, LeaseLeftUs: left, RenewalAgeUs: age}

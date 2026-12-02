@@ -142,6 +142,8 @@ type Map struct {
 	ShardMap  uint64 `json:"shard_map_version"`
 	Format    uint32 `json:"format_level,omitempty"`
 	ReportsTo uint32 `json:"reports_to"`
+	// SessionsMalformed counts the session tables the node dropped as malformed since it started.
+	SessionsMalformed uint64 `json:"session_tables_malformed,omitempty"`
 }
 
 // Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last
