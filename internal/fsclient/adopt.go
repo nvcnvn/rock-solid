@@ -13,28 +13,44 @@ import (
 // while the file has acknowledged writes past its committed size, which a crash loses, Wrote, set
 // while it has only writes inside it, whose attributes no commit carried, and Fenced, set when it
 // was opened under a session the mount has left. Failed is the unique of the FLUSH or FSYNC that
-// took a Lost handle's EIO, without UniqueResend, which fails again if resent.
+// took a Lost handle's EIO, without UniqueResend, which fails again if resent. Unheld is set on
+// one the kernel never took whose release the mount began, which a successor ends.
 type Handle struct {
-	Fh, Ino, Open, Failed uint64
-	Lost, Wrote, Fenced   bool
+	Fh, Ino, Open, Failed       uint64
+	Lost, Wrote, Fenced, Unheld bool
 }
 
 // Handles appends to dst each file handle the mount gave the kernel, one whose RELEASE is in hand
 // included until its reply: a successor that missed it would get the resent RELEASE of a handle it
 // does not know and leave the file registered. A handle that still owes the kernel an EIO stays
 // Lost, and one of a session the mount left stays Fenced, failing every request as here, its
-// RELEASE in hand too: a successor would count an open the owner no longer does.
+// RELEASE in hand too: a successor would count an open the owner no longer does. One the machine
+// releases itself (unheld) is Unheld until its deregistration is answered, unless its session was
+// left: no RELEASE of it would reach a successor.
 func (m *Machine) Handles(dst []Handle) []Handle {
 	for _, fh := range m.files {
 		h := m.handles[fh]
 		n := m.nodes[h.ino]
 		fenced := h.session != m.cfg.Session
+		if h.unheld {
+			if !fenced {
+				dst = append(dst, Handle{Fh: fh, Ino: h.ino, Unheld: true})
+			}
+			continue
+		}
 		lost := !fenced && (h.lost != 0 || n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf))
 		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote})
 	}
 	for _, o := range m.ops {
-		if o.req.Opcode == fuseproto.OpRelease && o.step == 1 {
-			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: o.mreq.Session != m.cfg.Session && !m.plant.releaseUnfenced})
+		if o.req.Opcode != fuseproto.OpRelease || o.step != 1 {
+			continue
+		}
+		fenced := o.mreq.Session != m.cfg.Session
+		switch {
+		case o.req.Unique != 0:
+			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: fenced})
+		case !fenced:
+			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Unheld: true})
 		}
 	}
 	return dst
@@ -51,9 +67,13 @@ func uncommitted(n *node) bool { return n.wrote && n.written > n.attr.Size }
 // serves under, so it fails as it did at the predecessor. A Lost or Wrote one's file commits its
 // attributes, read first, at its next FLUSH or FSYNC with that request's time as its mtime: the
 // predecessor's writes inside the size are on the chunks, but another node's kernel keeps its
-// pages of the file across an open until its mtime changes.
-func (m *Machine) adopt(handles []Handle) {
+// pages of the file across an open until its mtime changes. An Unheld one it releases at once, a
+// Fenced Unheld one it drops.
+func (m *Machine) adopt(handles []Handle, out *Output) {
 	for _, a := range handles {
+		if a.Fenced && a.Unheld {
+			continue
+		}
 		if a.Fenced {
 			m.handles[a.Fh] = &handle{ino: a.Ino, file: true, open: a.Open}
 			m.files = append(m.files, a.Fh)
@@ -68,6 +88,11 @@ func (m *Machine) adopt(handles []Handle) {
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
+	for _, a := range handles {
+		if a.Unheld && !a.Fenced {
+			m.unheld(a.Fh, out)
+		}
+	}
 }
 
 // lost is the errno of a FLUSH or FSYNC on a handle whose acknowledged writes were lost, 0 if
@@ -113,6 +138,18 @@ func (m *Machine) unfile(fh uint64) {
 	m.files[i] = m.files[len(m.files)-1]
 	m.files = m.files[:len(m.files)-1]
 	m.changed = true
+}
+
+// unheld releases fh, which a resent OPEN or CREATE that failed handed out at its first send, as
+// a RELEASE of it would, under unique 0, which takes no reply. Its handle is listed Unheld, so a
+// successor releases it too: no RELEASE of it would reach one.
+func (m *Machine) unheld(fh uint64, out *Output) {
+	h := m.handles[fh]
+	h.unheld, m.changed = true, true
+	o := m.newOp()
+	o.req.Opcode, o.req.NodeID, o.req.Fh = fuseproto.OpRelease, h.ino, fh
+	m.mutating(o)
+	m.run(o, out)
 }
 
 // resent is the file handle of the machine's session that the first send of resent OPEN or CREATE

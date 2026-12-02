@@ -122,7 +122,7 @@ func TestASetgidDirectoryGivesItsGroupAtASuccessor(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(nil)
+	h.m.adopt(nil, &h.out)
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: d, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), UID: 1000, GID: 1000})
 	if e, _ := fuseproto.DecodeEntry(h.ok(u)[:128]); e.Attr.GID != 2000 {
 		t.Fatalf("a file a successor made in a setgid directory has group %d, want 2000", e.Attr.GID)

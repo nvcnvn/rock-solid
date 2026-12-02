@@ -125,6 +125,9 @@ func appendHandle(b []byte, h *Handle) []byte {
 	if h.Wrote {
 		b = append(b, " Wrote"...)
 	}
+	if h.Unheld {
+		b = append(b, " Unheld"...)
+	}
 	return b
 }
 

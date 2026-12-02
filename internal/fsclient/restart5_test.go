@@ -18,7 +18,7 @@ func TestAReadThroughAnAdoptedHandleWhoseFetchIsOvertakenReadsTheFilesData(t *te
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt([]Handle{{Fh: fh, Ino: ino}})
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}}, &h.out)
 	h.held = true
 	rd := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 5})
 	h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})

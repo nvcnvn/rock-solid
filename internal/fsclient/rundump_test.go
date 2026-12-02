@@ -110,12 +110,11 @@ func (r *fsRun) dumpAt() {
 	}
 }
 
-// plantedDump is the state dump of seed 278 of the adoption run with a RELEASE in hand listed
-// unfenced after the mount left its session, which the successor adopts as its own open, the bug
-// 290fd772 fixed; and the handle the failure names.
+// plantedDump is the state dump of seed 69 of the write-back adoption run with the handle of a
+// failed resent OPEN kept, which no process holds; and the handle the failure names.
 func plantedDump(t *testing.T) (dump []byte, handle string) {
-	r := newFSRun(t, 278, plants{releaseUnfenced: true})
-	r.adopting = true
+	r := newFSRun(t, 69, plants{failedOpenKept: true})
+	r.adopting, r.writeBack = true, true
 	r.inv.Only(invAdopted)
 	var v *sim.Violation
 	if !errors.As(r.run(), &v) {

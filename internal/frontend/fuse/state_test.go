@@ -17,7 +17,7 @@ import (
 // A mount's state reads back as written, and one cut short, as by a crash in its write, or with a
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
-	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}}}
+	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}}}
 	b := AppendState(nil, &st)
 	got, err := DecodeState(append(b, "an older, longer state's tail"...))
 	if err != nil || got.Seq != st.Seq || got.Session != st.Session || got.Params != st.Params || !slices.Equal(got.Handles, st.Handles) {

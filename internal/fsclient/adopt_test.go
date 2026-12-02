@@ -82,7 +82,7 @@ func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *te
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}, {Fh: fh + 1, Ino: ino}})
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}, {Fh: fh + 1, Ino: ino}}, &h.out)
 	if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{ino}) {
 		t.Fatalf("re-registers %v, want %d", got, ino)
 	}
@@ -135,7 +135,7 @@ func TestAReadThroughAnAdoptedHandleReadsTheFilesData(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt([]Handle{{Fh: fh, Ino: ino}})
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}}, &h.out)
 	if got := h.read(ino, fh, 0, 5); string(got) != "hello" {
 		t.Fatalf("a READ through the adopted handle answered %q, want %q", got, "hello")
 	}
@@ -190,7 +190,7 @@ func TestAHandleOfALeftSessionFailsAtASuccessor(t *testing.T) {
 	h.m = New(cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
 }
 
@@ -227,7 +227,7 @@ func TestAReleaseInHandAcrossASessionChangeIsListedFenced(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ENOENT)
 }
 
@@ -256,7 +256,7 @@ func TestASuccessorCommitsAnAdoptedOverwritesAttributes(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.now += 1e9
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
 	if a := h.attr(ino); a.Size != 5 || a.Mtime == before.Mtime {
@@ -273,14 +273,14 @@ func TestAResentLostEIOFailsAgainAtTheNextSuccessor(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}})
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}}, &h.out)
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
 	h.errno(u, EIO)
 	listed := h.m.Handles(nil)
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 41
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: u | fuseproto.UniqueResend, NodeID: ino, Fh: fh}, &h.out)
 	h.serve()
 	h.errno(u|fuseproto.UniqueResend, EIO)
@@ -295,7 +295,7 @@ func TestAResentLostEIOReportsALaterLossToo(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true, Failed: 99}})
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true, Failed: 99}}, &h.out)
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: 99 | fuseproto.UniqueResend, NodeID: ino, Fh: fh}, &h.out)
 	h.serve()
 	h.errno(99|fuseproto.UniqueResend, EIO)
@@ -322,7 +322,7 @@ func TestAResentOpenAnswersTheHandleItsFirstSendListed(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
 	h.serve()
 	if o, err := fuseproto.DecodeOpen(h.ok(u | fuseproto.UniqueResend)); err != nil || o.Fh != first {
@@ -349,7 +349,7 @@ func TestAResentOpenDropsTheFencedHandleItsFirstSendListed(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
 	h.serve()
 	o, err := fuseproto.DecodeOpen(h.ok(u | fuseproto.UniqueResend))
@@ -372,13 +372,80 @@ func TestAFailedResentOpenDropsTheHandleItsFirstSendListed(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
 	h.m.SetSession(h.m.cfg.Session+1, &h.out)
 	h.serve()
 	h.errno(u|fuseproto.UniqueResend, EIO)
 	if got := h.m.Handles(nil); len(got) != len(listed)-1 {
 		t.Fatalf("after the failed resent OPEN the machine holds %+v, listed %+v", got, listed)
+	}
+}
+
+// A resent OPEN of a handle the successor adopted under its own session that fails releases that
+// handle as its RELEASE would: the kernel never holds it, and the file's last open deregisters.
+func TestAFailedResentOpenReleasesTheAdoptedHandleItsFirstSendListed(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.open(ino)
+	u := h.unique
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed, &h.out)
+	h.regs, h.replies, h.held = nil, nil, true
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
+	h.serve()
+	h.held = false
+	for _, rd := range h.reads {
+		h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+	}
+	h.serve()
+	h.errno(u|fuseproto.UniqueResend, EIO)
+	if len(h.replies) != 1 {
+		t.Fatalf("replies %x, want only the OPEN's", h.replies)
+	}
+	h.wantRegs(meta.RegOpen, meta.RegRelease)
+	if got := h.m.Handles(nil); len(got) != 0 || len(h.m.held) != 0 {
+		t.Fatalf("after the failed resent OPEN the machine holds %+v, files %v", got, h.m.held)
+	}
+}
+
+// A successor of a mount that crashed while the release of a failed resent OPEN's handle waited
+// for its deregistration deregisters the open itself: no RELEASE of that handle will reach it.
+func TestASuccessorDeregistersTheHandleAFailedResentOpenWasReleasing(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.open(ino)
+	u := h.unique
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	listed := h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed, &h.out)
+	h.regs, h.held = nil, true
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
+	h.serve()
+	reads := h.reads
+	h.reads = nil
+	for _, rd := range reads {
+		h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+	}
+	h.serve()
+	h.wantRegs(meta.RegOpen, meta.RegRelease)
+	listed = h.m.Handles(nil)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 2 << 40
+	h.held, h.out = false, Output{}
+	h.m.adopt(listed, &h.out)
+	h.serve()
+	h.wantRegs(meta.RegRelease)
+	if got := h.m.Handles(nil); len(got) != 0 || len(h.m.held) != 0 {
+		t.Fatalf("after the successor's release the machine holds %+v, files %v", got, h.m.held)
 	}
 }
 
@@ -392,7 +459,7 @@ func TestASuccessorTakesForgetsOfNodesItDoesNotKnow(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt([]Handle{{Fh: fh, Ino: ino}})
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}}, &h.out)
 	h.replies = nil
 	h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 3})
 	batch := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, 99), 1)
@@ -418,7 +485,7 @@ func TestAResentFlushCommitsAgainPastItsFirstSendsCommit(t *testing.T) {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.now += 1e9
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: u | fuseproto.UniqueResend, NodeID: ino, Fh: fh}, &h.out)
 	h.serve()
@@ -445,7 +512,7 @@ func TestASuccessorCommitsALostFilesAttributesAtTheCloseThatFails(t *testing.T) 
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
-	h.m.adopt(listed)
+	h.m.adopt(listed, &h.out)
 	h.now += 1e9
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
 	if a := h.attr(ino); a.Mtime == before.Mtime {

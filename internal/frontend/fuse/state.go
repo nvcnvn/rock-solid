@@ -39,8 +39,8 @@ const (
 var ErrState = errors.New("fuse: not a whole mount state")
 
 // AppendState appends st: its version, Seq, session, INIT parameters, the count of handles, each
-// handle's number, inode, its open's request and whether it lost writes or its session was fenced,
-// then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// handle's number, inode, its open's request, the request that took its EIO and its mark (Lost,
+// Fenced, Wrote or Unheld), then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
 // what follows it is not part of it.
 func AppendState(b []byte, st *State) []byte {
@@ -63,6 +63,8 @@ func AppendState(b []byte, st *State) []byte {
 			mark = 1
 		case h.Wrote:
 			mark = 3
+		case h.Unheld:
+			mark = 4
 		}
 		b = append(b, mark)
 	}
@@ -88,11 +90,11 @@ func DecodeState(b []byte) (State, error) {
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
 	for h := b[stateHead:end]; len(h) > 0; h = h[stateHandle:] {
-		if h[32] > 3 {
+		if h[32] > 4 {
 			return State{}, ErrState
 		}
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
-			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: h[32] == 1, Fenced: h[32] == 2, Wrote: h[32] == 3})
+			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: h[32] == 1, Fenced: h[32] == 2, Wrote: h[32] == 3, Unheld: h[32] == 4})
 	}
 	return st, nil
 }

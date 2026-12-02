@@ -174,8 +174,8 @@ type plants struct {
 	noIncFence bool
 	// stateAfterReplies writes the mount's state after the replies of a pass rather than before.
 	stateAfterReplies bool
-	// releaseUnfenced lists a RELEASE in hand under a session the mount has left without Fenced.
-	releaseUnfenced bool
+	// failedOpenKept keeps the handle a resent OPEN or CREATE that fails handed out at its first send.
+	failedOpenKept bool
 	// lossToOwnOnly sets a failed flush's EIO on the flushing request's handle alone, lossToAll on
 	// every handle of the mount, lossKept reports it at every FLUSH and FSYNC rather than once, and
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
@@ -278,8 +278,8 @@ type handle struct {
 	// lost, as by a failed flush or a predecessor that gave the kernel the handle while its file
 	// had writes no commit carried, which its next FLUSH or FSYNC fails with. open is the unique
 	// of the request that handed it out (Handle.Open), failed that of the request that took its
-	// errno (Handle.Failed).
-	file         bool
+	// errno (Handle.Failed). unheld is set once the machine releases it itself (Handle.Unheld).
+	file, unheld bool
 	lost         fuseproto.Errno
 	open, failed uint64
 	// count is the entries a directory handle returned, the last of them named last.
@@ -466,17 +466,25 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		m.probe(o, errno, out)
 		return
 	}
+	var fh uint64
 	if o.req.Opcode == fuseproto.OpOpen || o.req.Opcode == fuseproto.OpCreate {
-		m.resent(&o.req)
+		fh = m.resent(&o.req)
 	}
-	out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
+	if o.req.Unique != 0 {
+		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
+	}
 	m.end(o, out)
+	if fh != 0 && !m.plant.failedOpenKept {
+		m.unheld(fh, out)
+	}
 }
 
 func (m *Machine) empty(o *op, out *Output) {
-	if o.lost != 0 {
+	switch {
+	case o.req.Unique == 0:
+	case o.lost != 0:
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
-	} else {
+	default:
 		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
 	}
 	m.end(o, out)

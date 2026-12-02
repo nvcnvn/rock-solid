@@ -322,7 +322,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 				g.adopted[i].Fenced = true
 			}
 		}
-		g.m.adopt(g.adopted)
+		g.feed(ctx, func(o *Output) { g.m.adopt(g.adopted, o) })
 		g.adopted = nil
 	}
 	n := len(g.held)
