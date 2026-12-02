@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"encoding/binary"
 	"slices"
 	"testing"
@@ -418,5 +419,27 @@ func TestAMountHoldsEachPolledReadForItsOwnWait(t *testing.T) {
 	g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: PollTimer}, out)
 	if len(g.polls) != 1 || g.polls[0].token != 1 || armed() != 1+5*PurgePoll {
 		t.Fatalf("after the first wait %d polls are held, the next armed at %d", len(g.polls), armed())
+	}
+}
+
+// A lock request that finds the session's key naming another daemon, as a dead predecessor's late
+// Put leaves it, and fails to rewrite it, leaves the next request of the key's mode to rewrite it
+// rather than rely on it.
+func TestAKeyNamingAnotherDaemonIsRewrittenAfterAFailedRewrite(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)))
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, false)))
+	k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeLock, Mode: meta.LockShared, Session: 7})
+	foreign := []byte{0, 0, 0, 0, 0, 0, 0, 9}
+	h.apply(&meta.Txn{Ops: []meta.Op{{Kind: meta.OpPut, Key: k, Value: foreign}}})
+
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)), EAGAIN)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 4, 0, wholeFile, fuseproto.LockRead, false)))
+	var r meta.ScanResult
+	if err := h.s.Scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil || len(r.KVs) != 1 || bytes.Equal(r.KVs[0].Value, foreign) {
+		t.Fatalf("the session's key after a shared lock relied on it: %+v, %v", r.KVs, err)
 	}
 }

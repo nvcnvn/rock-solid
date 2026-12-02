@@ -39,13 +39,15 @@ type lockOwner struct {
 }
 
 // fileLocks is what the mount's lock owners hold of one file. key is the mode of the session's
-// lock key, the strongest any owner holds; busy the request whose scan or Txn changes the key,
+// lock key, the strongest any owner holds, and foreign set while its value names another daemon,
+// which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
 // this mount holds out.
 type fileLocks struct {
 	ino     uint64
 	owners  []lockOwner
 	key     byte
+	foreign bool
 	busy    *op
 	waiting []*op
 }
@@ -233,7 +235,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.unhold(o, o.req.NodeID, out)
 		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
-		if o.lmode == fl.key && !settle {
+		if o.lmode == fl.key && !settle && !fl.foreign {
 			m.granted(o, fl, out)
 			return
 		}
@@ -258,6 +260,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if own >= 0 {
 			fl.key, val = hs[own].Mode, hs[own].Value
 		}
+		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
 		var err error
 		switch {
 		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
@@ -296,7 +299,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if fl.key == 0 {
 			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, 0, 0)
 		}
-		fl.key = o.lmode
+		fl.key, fl.foreign = o.lmode, false
 		m.granted(o, fl, out)
 	case 3:
 		m.fail(o, EAGAIN, out)
@@ -305,7 +308,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 
 // writer is the value of the lock keys the daemon writes. A key naming another of the session's
 // daemons, a predecessor, is rewritten before it is relied on, so a dead predecessor's late
-// unlock, which checks its own value, deletes no key its successor holds.
+// unlock, which checks its own value, deletes no key its successor holds. The value names the
+// daemon, not the grant, so a live daemon's unlock resent, whose first copy applied after the
+// daemon took the key again, would delete the new key: internal/driver/tcp rules that out, as only
+// a shard's leader proposes, nothing forwards, and a peer's new connection replaces its old one.
 func (m *Machine) writer() []byte {
 	if m.plant.lockNoWriter {
 		return nil
@@ -446,7 +452,7 @@ func (m *Machine) ownRequest(r fuseproto.Request, now int64, out *Output) {
 // acknowledged, and a request in flight under it fails.
 func (m *Machine) dropLocks() {
 	for _, fl := range m.locks {
-		fl.owners, fl.key = nil, 0
+		fl.owners, fl.key, fl.foreign = nil, 0, false
 	}
 }
 
