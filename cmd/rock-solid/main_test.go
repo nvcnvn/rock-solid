@@ -53,6 +53,19 @@ func TestParseNodeRefusesABadConfiguration(t *testing.T) {
 	}
 }
 
+// A node whose -peers names it at its own -listen leaves itself out of its peers, so every daemon
+// can be given the whole list; one naming it at another address is refused.
+func TestNodePeersNameItself(t *testing.T) {
+	base := "-node 2 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a -peers "
+	cfg, err := parseNode(strings.Fields(base + "2=127.0.0.1:7100,3=127.0.0.1:7200"))
+	if err != nil || len(cfg.Peers) != 1 || cfg.Peers[0].Node != 3 {
+		t.Fatalf("named at its own -listen: %v, peers %v", err, cfg.Peers)
+	}
+	if _, err := parseNode(strings.Fields(base + "2=127.0.0.1:7300,3=127.0.0.1:7200")); err == nil {
+		t.Fatal("named at another address: taken")
+	}
+}
+
 // A voter's node ID past 32 bits, or among the client daemons' or in the upper half the command
 // line draws its own from, is refused, as is a group ID with no next ID for the first data group.
 func TestParseCtlRefusesANodeOutOfRange(t *testing.T) {
