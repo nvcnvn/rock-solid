@@ -437,6 +437,11 @@ type Store struct {
 	// pinned counts, for each chunk slot, the slot writes replay held that wait in a gated op for a
 	// decision: the slot stays in use while any does.
 	pinned map[core.LBA]int32
+	// overwrote is, for each segment, the LSN of the newest gated write whose mapping took blocks
+	// out of its records' counts. Replay holds that write again until a decision settles it, so
+	// the index it rebuilds maps those blocks: the cleaner leaves the segment until the replay
+	// floor passes the write.
+	overwrote []uint64
 
 	apply   disklog.Event
 	marks   []disklog.Entry
@@ -554,6 +559,7 @@ func (s *Store) resume(log *disklog.Log) error {
 		s.ix.EndReplay()
 		s.ix.forgetSessions(&s.fence)
 	}
+	s.overwrote = make([]uint64, s.sb.SegmentCount)
 	s.ix.TrackLive(true)
 	s.adm.bucket = bucket{}
 	s.phase, s.checkpointing, s.inPiece, s.piecesOut, s.pieceWait = serving, false, false, 0, false
@@ -1322,8 +1328,7 @@ func (s *Store) Commit(ctx *core.Context, pool core.PoolID, c core.ChunkID, id u
 			if s.plant.mapOnCommit && o.left == 0 && o.err == nil {
 				for j := range o.items {
 					if it := &o.items[j]; it.state == itemDurable {
-						s.unmappedLive(it, 1)
-						s.mapItem(it)
+						s.mapGated(it)
 					}
 				}
 				o.mapped = true
@@ -2393,9 +2398,10 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 			it := &o.items[j]
 			if it.state == itemDurable && s.rec == nil && !mapped {
 				if o.req.Gated {
-					s.unmappedLive(it, 1)
+					s.mapGated(it)
+				} else {
+					s.mapItem(it)
 				}
-				s.mapItem(it)
 			}
 			if o.dropped && !o.mapped {
 				s.dropSlot(it)
@@ -2532,26 +2538,6 @@ func (s *Store) mapItem(it *item) {
 		panic("chunkstore: the index refused the store's own entry: " + err.Error())
 	}
 	s.reportLive()
-}
-
-// unmappedLive takes a gated item's blocks out of its segment's live count while the index does not map it (sign -1), or puts them back as it does (+1): the log counts a record's blocks live once durable.
-func (s *Store) unmappedLive(it *item, sign int) {
-	if it.entry.Kind != disklog.EntryWrite && it.entry.Kind != disklog.EntrySlot || it.entry.Count == 0 {
-		return
-	}
-	if err := s.log.AddLive(uint32(uint64(it.lba)/uint64(s.sb.SegmentBlocks)), sign*int(it.entry.Count)); err != nil {
-		panic("chunkstore: the usage table refused a gated item's count: " + err.Error())
-	}
-}
-
-// reportLive hands the log's usage table the changes to record counts the index made.
-func (s *Store) reportLive() {
-	s.changes = s.ix.TakeChanges(s.changes[:0])
-	for _, c := range s.changes {
-		if err := s.log.AddLive(uint32(uint64(c.Header)/uint64(s.sb.SegmentBlocks)), int(c.Delta)); err != nil {
-			panic("chunkstore: the usage table refused a record count change: " + err.Error())
-		}
-	}
 }
 
 // piecesDead hands the log the run pieces the index no longer names.

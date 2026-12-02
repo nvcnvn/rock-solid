@@ -649,3 +649,12 @@ func TestAPlantedGrantClientBugFailsTheWriteBackRun(t *testing.T) {
 		}
 	}
 }
+
+// Seed 28 crashes a store whose cleaner had freed a segment holding blocks a gated write overwrote after the replay
+// floor: replay held the write again, the rebuilt index mapped the blocks into the segment, reused for metadata,
+// and the decision's mapping of the write panicked on the usage table.
+func TestTheWriteBackRunSurvivesSeed28sReplayHeldOverwrite(t *testing.T) {
+	if _, err := newWbRun(t, 28).run(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -848,6 +848,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		c.inv.Register(inv, func() error { return f.errs[inv] })
 	}
 	c.inv.Register(invMappedAnswers, f.mapped)
+	c.inv.Register(invUsage, c.usage)
 	if plant != nil {
 		plant.set(c)
 		for n := range c.reps {

@@ -247,7 +247,7 @@ func (s *Store) pickVictims() (victims []uint32, snapshot bool) {
 	room := s.log.CleanerRoom()
 	s.cl.candidate = s.cl.candidate[:0]
 	for seg := uint32(1); seg < geo.SegmentCount; seg++ {
-		if !s.log.Cleanable(seg) || s.isVictim(seg) {
+		if !s.log.Cleanable(seg) || s.isVictim(seg) || s.replayRemaps(seg) {
 			continue
 		}
 		if s.log.HoldsManifestPiece(seg) {

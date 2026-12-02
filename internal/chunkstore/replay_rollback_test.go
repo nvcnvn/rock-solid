@@ -499,3 +499,42 @@ func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
 	restart(h)
 	h.checkSlots()
 }
+
+// A checkpoint frozen before a gated write is mapped replays from before the write, which replay then holds until a
+// decision settles it, mapping again the blocks the write overwrote: the cleaner frees no segment holding them until the
+// replay floor passes the write. Freed and reused by that checkpoint's pieces, such a segment left the restarted index
+// mapping a chunk into metadata, and the decision's mapping took its blocks from a metadata segment's live count (seed 28
+// of TestMountsWriteBackUnderTheLeadersGrants).
+func TestTheCleanerKeepsWhatAGatedWriteOverwroteUntilTheFloorPassesIt(t *testing.T) {
+	h := newHarness(t, cleanConfig())
+	h.inv.Off(invMove)
+	h.inv.Off(invReads)
+	c := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.sync(h.write(c, 0, fill(4*core.BlockSize, 0x11), 0))
+	for i := range 40 {
+		h.sync(h.write(chunk(1), 0, fill(64*core.BlockSize, byte(i)), 0))
+	}
+	seg := uint32(uint64(h.s.ix.overlapping(nil, testPool, c, 0, 0, 4)[0].Header) / uint64(h.s.sb.SegmentBlocks))
+	h.gated(c, 0, fill(4*core.BlockSize, 0x22), 2)
+	h.settle()
+	v := h.s.Newest(testPool, c)
+	h.s.beginCheckpoint(&h.ctx, true, &h.out)
+	h.commit(c, v)
+	h.clean(int(h.s.sb.SegmentCount))
+	if u, _ := h.s.Log().Usage(seg); u.State != disklog.SegmentUsed {
+		t.Fatalf("segment %d holding what the gated write overwrote is %+v, the floor %d", seg, u, h.s.Log().ReplayFloor())
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	h.holds()
+	if got := h.readNow(c, 0, 4*core.BlockSize); !bytes.Equal(got, fill(4*core.BlockSize, 0x11)) {
+		t.Fatalf("before the decision the chunk reads %x, not the version replay maps", got[:8])
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(c, v)
+	if got := h.readNow(c, 0, 4*core.BlockSize); !bytes.Equal(got, fill(4*core.BlockSize, 0x22)) {
+		t.Fatalf("the gated write reads %x", got[:8])
+	}
+	h.holds()
+}

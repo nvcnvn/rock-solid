@@ -1,6 +1,9 @@
 package chunkstore
 
-import "github.com/nvcnvn/rock-solid/internal/core"
+import (
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
 
 // DefaultHeaderCache is the record header cache of a store: 1,024 headers, 4 MiB per disk.
 const DefaultHeaderCache = 1024
@@ -72,6 +75,9 @@ func (s *Store) keep(ctx *core.Context, f *fetch) {
 
 // free frees log segment seg and drops the record headers kept from it, which its next records overwrite.
 func (s *Store) free(ctx *core.Context, seg uint32) error {
+	if s.replayRemaps(seg) {
+		return disklog.ErrNotCleanable
+	}
 	if err := s.log.Free(ctx, seg, &s.lout); err != nil {
 		return err
 	}

@@ -64,6 +64,7 @@ const (
 	invLoops     = "no device loop loses an event or blocks with work pending"
 	invStart     = "a replica starts on the newest placement table its device's loop was handed"
 	invZeroSend  = "no device sends to the zero address, which names no loop"
+	invUsage     = "every running store's usage table counts the blocks its index refers to"
 )
 
 // cut is a link cut between nodes a and b until healAt.
@@ -130,6 +131,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	r.inv.Register(invUp, func() error { return r.upErr })
 	r.inv.Register(invStart, func() error { return r.startErr })
 	r.inv.Register(invZeroSend, func() error { return r.zeroErr })
+	r.inv.Register(invUsage, r.usage)
 	var ctls []core.NodeID
 	r.s.AddNode(runClock, nil, func(*sim.Node) {})
 	for i := range r.vs {
@@ -561,6 +563,23 @@ func (r *nodesRun) unsettled() string {
 		}
 	}
 	return ""
+}
+
+// usage checks each running store's usage table against its index.
+func (r *nodesRun) usage() error {
+	for _, sr := range r.ns {
+		if !r.s.Node(sr.id).Up() {
+			continue
+		}
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil && d.Store() != nil {
+				if err := d.Store().CheckUsage(); err != nil {
+					return fmt.Errorf("device %#x: %w", dm.dl.Cfg.Device, err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // checkReplicas records the first running replica on an up node that reports to a voter other

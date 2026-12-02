@@ -39,6 +39,19 @@ func (c *rcluster) heldWrites() error {
 	return nil
 }
 
+// usage is the first running disk whose usage table counts fewer blocks than its index refers to.
+func (c *rcluster) usage() error {
+	for n, r := range c.reps {
+		if r == nil || !c.s.Node(uint32(n)).Up() {
+			continue
+		}
+		if err := r.st.CheckUsage(); err != nil {
+			return fmt.Errorf("disk %d: %w", c.ids[n], err)
+		}
+	}
+	return nil
+}
+
 // leftGated is the first running disk whose store keeps gated a write of a PG the cluster's table names it in no
 // interval of since the last activated, but one whose writes there are still unresolved.
 func (c *rcluster) leftGated() error {
