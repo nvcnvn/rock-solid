@@ -142,6 +142,9 @@ func (d *Daemon) NodeLocalLocks() bool {
 	return ok && p.Daemon.Flags&both != both
 }
 
+// LocksRefused counts the times another session's lock key refused a lock request.
+func (d *Daemon) LocksRefused() uint64 { return d.g.LocksRefused() }
+
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }
 

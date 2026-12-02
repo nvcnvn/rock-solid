@@ -307,6 +307,14 @@ func attrRequest(frame []byte, ino uint64) bool {
 // successor adopting the mount checks them (Adopt).
 func (g *Mount) Params() (fuseproto.Params, bool) { return g.params, g.inited }
 
+// LocksRefused counts the times another session's lock key refused a lock request.
+func (g *Mount) LocksRefused() uint64 {
+	if g.m == nil {
+		return 0
+	}
+	return g.m.LocksRefused()
+}
+
 // Fenced is the session an owner refused as fenced since the last call, 0 if none: the node starts
 // a new one.
 func (g *Mount) Fenced() uint64 {

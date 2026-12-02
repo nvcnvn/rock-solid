@@ -768,6 +768,8 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item("mount_cut_off", fmt.Sprintf("%s on %s is cut off", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
 		case "waiting for volume record":
 			st.Now = append(st.Now, item("mount_waiting", fmt.Sprintf("%s on %s waits for its volume record: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
+		case "attach failed":
+			st.Now = append(st.Now, item("mount_attach_failed", fmt.Sprintf("%s on %s failed to attach: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
 		}
 		if m.Locks != "" {
 			st.Now = append(st.Now, item("mount_locks_local", fmt.Sprintf("%s on %s takes locks on its node only, until it is mounted again", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))

@@ -103,6 +103,9 @@ func TestSharedAndExclusiveLocksFromTwoNodes(t *testing.T) {
 		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockExclusive || ks[0].Session != 7 {
 			t.Fatalf("flock %v: lock keys %+v, want session 7's exclusive alone", flock, ks)
 		}
+		if h.m.LocksRefused() != 1 || b.m.LocksRefused() != 2 {
+			t.Fatalf("flock %v: locks refused by another session %d and %d, want 1 and 2", flock, h.m.LocksRefused(), b.m.LocksRefused())
+		}
 		_, body := b.reply(b.send(lk(fuseproto.OpGetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, flock)))
 		if got := (fuseproto.Lock{Start: le.Uint64(body), End: le.Uint64(body[8:]), Type: le.Uint32(body[16:])}); got.Type != fuseproto.LockWrite || got.Start != 0 || got.End != wholeFile {
 			t.Fatalf("flock %v: GETLK against another node's exclusive lock answered %+v", flock, got)

@@ -61,6 +61,10 @@ var scenarios = map[string]func(c *cluster){
 		m := &c.node(1).Mounts[0]
 		m.State, m.Error = "waiting for volume record", "the volume is deleting"
 	},
+	"mount_attach_failed": func(c *cluster) {
+		m := &c.node(1).Mounts[0]
+		m.State, m.Error = "attach failed", "mount /mnt/v3: no such device"
+	},
 	"mount_locks_local":     func(c *cluster) { c.node(1).Mounts[0].Locks = "node-local until remount" },
 	"mixed_releases":        func(c *cluster) { c.node(1).Node.Release = 8 },
 	"lossy_link":            func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
@@ -473,10 +477,19 @@ func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T
 	if m := st.Mounts[0]; m.State != "waiting for volume record" || m.Why != "the volume is deleting" || m.Locks != "node-local until remount" {
 		t.Fatalf("mount status %+v", m)
 	}
-	text := st.Text() + st.MountsText()
-	for _, want := range []string{"waits for its volume record: the volume is deleting · mount_waiting", "takes locks on its node only, until it is mounted again · mount_locks_local", "0 working", "waiting for volume record node-1     the mount of volume 3: the volume is deleting; locks node-local until remount"} {
+	ex, err := st.Explain("mount", "3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := st.Text() + st.MountsText() + ex
+	for _, want := range []string{"waits for its volume record: the volume is deleting · mount_waiting", "takes locks on its node only, until it is mounted again · mount_locks_local", "0 working", "waiting for volume record node-1     the mount of volume 3: the volume is deleting; locks node-local until remount", "why      the volume is deleting\n", "locks    node-local until remount\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("status lacks %q:\n%s", want, text)
 		}
+	}
+	c = newCluster(1)
+	scenarios["mount_attach_failed"](c)
+	if text := c.status().Text(); !strings.Contains(text, "failed to attach: mount /mnt/v3: no such device · mount_attach_failed") {
+		t.Errorf("status lacks the attach failure:\n%s", text)
 	}
 }

@@ -778,6 +778,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "locks_refused": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "path": {
             "type": "string",
             "x-rock-solid-name": true

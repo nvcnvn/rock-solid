@@ -416,6 +416,12 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if kind == "mount" && (m.Pod == name || strconv.Itoa(int(m.Volume)) == name) || kind == "volume" && (m.Name == name || strconv.Itoa(int(m.Volume)) == name) {
 				found = true
 				b.WriteString(fmt.Sprintf("%s on %s  %s\n", mountName(m), NodeName(m.Node), m.State))
+				if m.Why != "" {
+					b.WriteString("why      " + m.Why + "\n")
+				}
+				if m.Locks != "" {
+					b.WriteString("locks    " + m.Locks + "\n")
+				}
 				b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
 			}
 		}

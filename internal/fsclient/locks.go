@@ -271,6 +271,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 		default:
 			err = o.fs.Lock(o.req.NodeID, o.lmode, o.lsess, hs, m.writer())
 		}
+		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 {
+			m.locksRefused++
+		}
 		switch {
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
@@ -513,3 +516,7 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 		m.lockOp(fl.ino, 0, out)
 	}
 }
+
+// LocksRefused counts the times another session's lock key refused a lock request, a waiting
+// SETLKW once per try.
+func (m *Machine) LocksRefused() uint64 { return m.locksRefused }

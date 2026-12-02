@@ -208,7 +208,7 @@ func (m *mount) logMissing() {
 
 // fact is the mount as the node's facts show it.
 func (m *mount) fact() ops.Mount {
-	f := ops.Mount{Volume: m.d.Volume(), Path: m.path, State: "starting"}
+	f := ops.Mount{Volume: m.d.Volume(), Path: m.path, State: "starting", LocksRefused: m.d.LocksRefused()}
 	switch {
 	case m.err != nil:
 		f.State, f.Error = "attach failed", m.err.Error()

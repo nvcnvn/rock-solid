@@ -237,11 +237,12 @@ type Machine struct {
 	// session table the node holds, once sessKnown, which says whose lock keys are free. lockVal
 	// is the value of the lock keys the daemon writes, naming it among its session's daemons;
 	// lockRng draws the waits before refusals, seeded by the session.
-	locks     []*fileLocks
-	sessions  chunkstore.SessionTable
-	sessKnown bool
-	lockVal   []byte
-	lockRng   *core.Rand
+	locks        []*fileLocks
+	sessions     chunkstore.SessionTable
+	sessKnown    bool
+	lockVal      []byte
+	lockRng      *core.Rand
+	locksRefused uint64
 }
 
 // node is what the machine knows of an inode.
