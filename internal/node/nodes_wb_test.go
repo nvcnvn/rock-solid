@@ -588,10 +588,10 @@ func (w *wbRun) run() (wbCounts, error) {
 	w.quiet = true
 	w.until(wbQuiet, func() bool { return w.errnoErr != nil })
 	w.t.Logf("at %d: %+v, sizes %v", w.s.Time(), w.wbCounts, w.sizes)
-	if err := w.stuck(); err != nil {
+	if err := w.inv.Check(); err != nil {
 		return w.wbCounts, err
 	}
-	return w.wbCounts, w.inv.Check()
+	return w.wbCounts, w.stuck()
 }
 
 // stuck is the first process whose last call, invoked over half the quiet time before the run's

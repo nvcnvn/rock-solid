@@ -65,6 +65,7 @@ const (
 	invStart     = "a replica starts on the newest placement table its device's loop was handed"
 	invZeroSend  = "no device sends to the zero address, which names no loop"
 	invUsage     = "every running store's usage table counts the blocks its index refers to"
+	invRestored  = "every MetaStore replica a store restores holds a log contiguous from its base through its commit index"
 )
 
 // cut is a link cut between nodes a and b until healAt.
@@ -132,6 +133,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	r.inv.Register(invStart, func() error { return r.startErr })
 	r.inv.Register(invZeroSend, func() error { return r.zeroErr })
 	r.inv.Register(invUsage, r.usage)
+	r.inv.Register(invRestored, r.restored)
 	var ctls []core.NodeID
 	r.s.AddNode(runClock, nil, func(*sim.Node) {})
 	for i := range r.vs {
@@ -575,6 +577,26 @@ func (r *nodesRun) usage() error {
 			if d := dm.dl.D; d != nil && d.Store() != nil {
 				if err := d.Store().CheckUsage(); err != nil {
 					return fmt.Errorf("device %#x: %w", dm.dl.Cfg.Device, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// restored is the first MetaStore replica on an up node that its replay stopped on a round that
+// leaves a gap in its log, or that ends below its commit index.
+func (r *nodesRun) restored() error {
+	for _, sr := range r.ns {
+		if !r.s.Node(sr.id).Up() {
+			continue
+		}
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil {
+				for _, a := range d.metas {
+					if a != nil && errors.Is(a.Err(), raftshard.ErrBadRound) {
+						return fmt.Errorf("device %#x, replica %d of owner %d: %w", dm.dl.Cfg.Device, a.ReplicaID(), a.Owner(), a.Err())
+					}
 				}
 			}
 		}

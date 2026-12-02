@@ -429,10 +429,14 @@ func (a *RoundShard) restore() {
 
 // recovered ends the replay: the replica starts on what it restored, or, with nothing mailed,
 // writes its boot state as a new replica does, which a crash before that round was durable left
-// unwritten.
+// unwritten. A log restored ending below its hard state's commit index is ErrBadRound, as a gap
+// in it is.
 func (a *RoundShard) recovered(ctx *core.Context) {
 	a.restore()
 	a.rs.Replayed()
+	if last, _ := a.st.LastIndex(); a.replayed && a.st.HardState().Commit > last {
+		a.fail(raftshard.ErrBadRound)
+	}
 	if a.err != nil {
 		return
 	}
@@ -452,8 +456,9 @@ func (a *RoundShard) recovered(ctx *core.Context) {
 	a.merge()
 }
 
-// beginFlush marks the tree with the storage's base and the index applied, or the snapshot's base
-// once the state restored one the replica has yet to be told durable, begins its flush for
+// beginFlush marks the tree with the index applied and the base the log compacts to once the
+// flush is durable, that index, or the snapshot's base once the state restored one the replica has
+// yet to be told durable, begins its flush for
 // checkpoint cp, names the runs it carries, asks for the manifest to be named in a segment header
 // if it holds the snapshot, and replies its first piece. A replica not yet started
 // writes nothing: its manifest names it with the runs the one before named, and the replay LSN
@@ -466,6 +471,16 @@ func (a *RoundShard) beginFlush(cp uint64) {
 	}
 	a.mark, a.conf = a.shard.Applied()
 	base := a.st.Base()
+	if a.mark > base.Index {
+		term, err := a.st.Term(a.mark)
+		if a.fail(err); err != nil {
+			a.piece()
+			return
+		}
+		// A step checkpoint names these runs again with the replay LSN reported after the
+		// compaction to the mark, so the mark is their base.
+		base = raftpb.SnapshotMetadata{Index: a.mark, Term: term, ConfState: a.conf}
+	}
 	if a.snapTaken {
 		base, a.mark = a.snap.Metadata, 0
 	}
