@@ -95,24 +95,27 @@ func TestAWriteFillingItsChunkFlushesIt(t *testing.T) {
 }
 
 // A failed flush drops the data and fails the next FLUSH or FSYNC of every handle open on the
-// file with its errno, once each.
+// file with its errno, once each, one that waited for the flush included.
 func TestAFailedFlushReachesEachHandleOnce(t *testing.T) {
 	g := granted(0, 16)
 	h := newMount(t, Config{Grants: g, WriteBack: 1 << 20})
 	ino, a := h.create(meta.RootInode, "f")
-	b := h.open(ino).Fh
+	b, c := h.open(ino).Fh, h.open(ino).Fh
 	h.ok(h.write(ino, a, 0, []byte("lost")))
 	h.held = true
 	u := h.sync(fuseproto.OpFsync, ino, a)
 	if len(h.chunks) != 1 {
 		t.Fatalf("an fsync sent %d chunk writes", len(h.chunks))
 	}
+	waited := h.sync(fuseproto.OpFlush, ino, c)
 	h.held = false
 	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
 	h.serve()
 	h.errno(u, ENOSPC)
+	h.errno(waited, ENOSPC)
 	h.errno(h.sync(fuseproto.OpFlush, ino, b), ENOSPC)
 	h.ok(h.sync(fuseproto.OpFlush, ino, b))
+	h.ok(h.sync(fuseproto.OpFlush, ino, c))
 	h.ok(h.sync(fuseproto.OpFlush, ino, a))
 	if _, buffered := g.Granted(0); buffered != 0 || h.m.wbBytes != 0 {
 		t.Fatalf("a failed flush left %d blocks and %d pool bytes buffered", buffered, h.m.wbBytes)

@@ -120,7 +120,8 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 }
 
 // flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure set on
-// every handle open on the file, reported once to each at its next FLUSH or FSYNC, o's own first.
+// every handle open on the file, reported once to each at its next FLUSH or FSYNC, those in hand
+// first, as one that waited for the flush took its handle's report before the failure.
 func (m *Machine) flushDone(o *op, n *node) {
 	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
 	if w := &n.wb; w.buf != core.NoBuf && w.base == w.hi {
@@ -136,8 +137,10 @@ func (m *Machine) flushDone(o *op, n *node) {
 			h.lost, m.changed = e, true
 		}
 	}
-	if o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync {
-		o.lost = max(o.lost, m.lost(&o.req))
+	for _, p := range m.ops {
+		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.NodeID == o.req.NodeID && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
+			p.lost = max(p.lost, m.lost(&p.req))
+		}
 	}
 }
 
