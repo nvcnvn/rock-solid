@@ -1,0 +1,134 @@
+package fsclient
+
+import (
+	"bytes"
+	"encoding/binary"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+func (h *mount) fallocate(ino, fh, off, n uint64, mode uint32) uint64 {
+	return h.send(fuseproto.Request{Opcode: fuseproto.OpFallocate, NodeID: ino, Fh: fh, Offset: off, Length: n, OpFlags: mode})
+}
+
+func pattern(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i%251 + 1)
+	}
+	return b
+}
+
+// An allocation raises the size as a truncate up does, within the volume's size, and under
+// KEEP_SIZE changes nothing; a punch zeroes its range and changes the mtime, so another node's
+// open drops its cache. Other modes are not supported.
+func TestFallocateFromAnotherNode(t *testing.T) {
+	const size = 8 << 20
+	h := newMount(t, Config{Size: size})
+	h.ctx.Now = 1
+	ino, fh := h.create(meta.RootInode, "f")
+	data := pattern(10000)
+	h.ok(h.write(ino, fh, 0, data))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+
+	h.ok(h.fallocate(ino, fh, 0, 1<<20, 0))
+	if a := h.attr(ino); a.Size != 1<<20 {
+		t.Fatalf("size %d after an allocation of 1 MiB", a.Size)
+	}
+	h.ok(h.fallocate(ino, fh, 0, 4096, 0))
+	h.ok(h.fallocate(ino, fh, 0, 2<<20, fuseproto.FallocKeepSize))
+	if a := h.attr(ino); a.Size != 1<<20 {
+		t.Fatalf("size %d after allocations within it and under KEEP_SIZE, want 1 MiB", a.Size)
+	}
+	h.errno(h.fallocate(ino, fh, 0, size+1, 0), ENOSPC)
+	h.errno(h.fallocate(ino, fh, 0, size+1, fuseproto.FallocKeepSize), ENOSPC)
+	h.errno(h.fallocate(ino, fh, 0, 4096, 0x10), EOPNOTSUPP)
+
+	before := h.attr(ino)
+	h.now += 1e9
+	h.ok(h.fallocate(ino, fh, 100, 200, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize))
+	if a := h.attr(ino); a.Size != 1<<20 || a.Mtime == before.Mtime {
+		t.Fatalf("a punch left size %d and mtime %d (was %d), want 1 MiB and a new mtime", a.Size, a.Mtime, before.Mtime)
+	}
+	want := bytes.Clone(data)
+	clear(want[100:300])
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	if got := b.read(ino, bfh, 0, 10000); !bytes.Equal(got, want) {
+		t.Fatal("another node reads the punched file wrong")
+	}
+	if got := b.read(ino, bfh, 1<<20-4096, 8192); len(got) != 4096 || !bytes.Equal(got, make([]byte, 4096)) {
+		t.Fatalf("another node reads %d bytes at the allocation's end, want 4096 zeros", len(got))
+	}
+}
+
+// SEEK_DATA and SEEK_HOLE find data below the file's alloc_end and a hole past it to its size,
+// where both answer ENXIO.
+func TestLseekFindsHolesAndData(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 64 << 20}}))
+	h.ok(h.write(ino, fh, 4096, []byte("data")))
+	end := h.attr(ino).AllocEnd * core.ChunkSize
+	if end == 0 || end >= 64<<20 {
+		t.Fatalf("alloc_end %d bytes, want a hole past it", end)
+	}
+	seek := func(off uint64, whence uint32) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpLseek, NodeID: ino, Fh: fh, Offset: off, OpFlags: whence})
+	}
+	for _, c := range []struct {
+		off    uint64
+		whence uint32
+		want   uint64
+	}{{0, fuseproto.SeekData, 0}, {4096, fuseproto.SeekData, 4096}, {0, fuseproto.SeekHole, end}, {end, fuseproto.SeekHole, end}, {end + 1, fuseproto.SeekHole, end + 1}} {
+		if b := h.ok(seek(c.off, c.whence)); len(b) != 8 || binary.LittleEndian.Uint64(b) != c.want {
+			t.Errorf("lseek(%d, %d) answered %x, want %d", c.off, c.whence, b, c.want)
+		}
+	}
+	if _, _, a, _ := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))); a.Blocks != end/512 {
+		t.Errorf("st_blocks %d, want alloc_end's %d", a.Blocks, end/512)
+	}
+	h.errno(seek(end, fuseproto.SeekData), ENXIO)
+	h.errno(seek(64<<20, fuseproto.SeekHole), ENXIO)
+	h.errno(seek(64<<20, fuseproto.SeekData), ENXIO)
+}
+
+// A copy reads the source and writes the destination inside the daemon, at most MaxWrite bytes a
+// request, and answers how many it copied: none from the source's end.
+func TestCopyFileRangeFromAnotherNode(t *testing.T) {
+	h := newMount(t, Config{})
+	src, sfh := h.create(meta.RootInode, "src")
+	data := pattern(300 << 10)
+	for off := 0; off < len(data); off += MaxWrite {
+		h.ok(h.write(src, sfh, uint64(off), data[off:min(len(data), off+MaxWrite)]))
+	}
+	dst, dfh := h.create(meta.RootInode, "dst")
+	in, at := uint64(1000), uint64(5000)
+	for {
+		b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: src, Fh: sfh, Offset: in, OutNodeID: dst, OutFh: dfh, OutOffset: at, Length: 1 << 30}))
+		n := uint64(binary.LittleEndian.Uint32(b))
+		if n > MaxWrite {
+			t.Fatalf("one copy answered %d bytes, more than MaxWrite", n)
+		}
+		if n == 0 {
+			break
+		}
+		in, at = in+n, at+n
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: dst, Fh: dfh}))
+	b := otherNode(h)
+	bfh := b.open(dst).Fh
+	var got []byte
+	for off := uint64(0); ; off += MaxWrite {
+		r := b.read(dst, bfh, off, MaxWrite)
+		if got = append(got, r...); len(r) < MaxWrite {
+			break
+		}
+	}
+	if want := append(make([]byte, 5000), data[1000:]...); !bytes.Equal(got, want) {
+		t.Fatalf("another node reads %d bytes of the copy, want %d as copied", len(got), len(want))
+	}
+}

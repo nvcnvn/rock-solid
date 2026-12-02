@@ -127,6 +127,13 @@ var goldenRequests = map[string]Request{
 		r.Fh, r.LockOwner, r.OpFlags, r.Lock = 7, 0x99, LockFlock, Lock{End: 1<<63 - 1, Type: LockRead, PID: 4242}
 	}),
 	"interrupt": with(hdr(OpInterrupt, 0x195, 0), func(r *Request) { r.Interrupted = 0x190 }),
+	"fallocate": with(hdr(OpFallocate, 0x196, 7), func(r *Request) {
+		r.Fh, r.Offset, r.Length, r.OpFlags = 7, 4096, 1<<20, FallocKeepSize|FallocPunchHole
+	}),
+	"lseek": with(hdr(OpLseek, 0x198, 7), func(r *Request) { r.Fh, r.Offset, r.OpFlags = 7, 8192, SeekHole }),
+	"copy_file_range": with(hdr(OpCopyFileRange, 0x19a, 7), func(r *Request) {
+		r.Fh, r.Offset, r.OutNodeID, r.OutFh, r.OutOffset, r.Length = 7, 4096, 9, 8, 12288, 1<<30
+	}),
 }
 
 func TestGoldenRequestsDecode(t *testing.T) {
@@ -212,6 +219,7 @@ func TestGoldenRepliesEncode(t *testing.T) {
 			return b
 		}(),
 		"write_reply":      AppendWrite(nil, 0x15e, 8),
+		"lseek_reply":      AppendLseek(nil, 0x198, 1<<22),
 		"xattr_size_reply": AppendXattrSize(nil, 0x184, 23),
 		"data_reply":       AppendData(nil, 0x18a, []byte("../target/f0")),
 		"statfs_reply": AppendStatfs(nil, 0x172, &Statfs{Blocks: 1000, Bfree: 900, Bavail: 800, Files: 100, Ffree: 90,

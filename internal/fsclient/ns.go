@@ -377,6 +377,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 			}
 			pending = &p
 		}
+		if o.req.Opcode == fuseproto.OpFallocate {
+			s.Size = max(s.Size, shown(n).Size)
+		}
 		if resize && s.Size > a.Size && (!m.purged(o, n) || m.unpurged(n)) {
 			m.unlock(o, out)
 			m.purge(o, ino, pending != nil, out)
@@ -444,8 +447,12 @@ func (m *Machine) setattr(o *op, out *Output) {
 				n.zeroAt, n.zeroEnd = s, (s/core.BlockSize+1)*core.BlockSize
 			}
 		}
-		if o.trunc {
+		switch {
+		case o.trunc:
 			m.handOut(o, n, ino, true, out)
+			return
+		case o.req.Opcode == fuseproto.OpFallocate:
+			m.empty(o, out)
 			return
 		}
 		a := shown(n)

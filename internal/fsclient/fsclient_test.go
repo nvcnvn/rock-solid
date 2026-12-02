@@ -110,17 +110,16 @@ func (h *mount) answerTxn(s TxnSend) {
 
 func (h *mount) answerChunk(c ChunkCall) {
 	b := h.data[uint64(c.File.Inode)]
-	if !c.Read {
+	if c.Punch != 0 {
+		clear(b[min(c.Off, uint64(len(b))):min(c.Off+c.Punch, uint64(len(b)))])
+	} else if !c.Read {
 		if end := c.Off + uint64(len(c.Data)); end > uint64(len(b)) {
 			b = append(b, make([]byte, end-uint64(len(b)))...)
 		}
 		copy(b[c.Off:], c.Data)
 		h.data[uint64(c.File.Inode)] = b
 	}
-	end := c.Off + uint64(c.N)
-	if !c.Read {
-		end = c.Off + uint64(len(c.Data))
-	}
+	end := c.Off + c.len()
 	for off := c.Off; off < end; off = (off/core.ChunkSize + 1) * core.ChunkSize {
 		n := min(end, (off/core.ChunkSize+1)*core.ChunkSize) - off
 		done := chunkstore.Completion{Token: c.Token, Off: off, Len: uint32(n), Status: chunkstore.StatusOK}

@@ -27,12 +27,20 @@ func (m *Machine) file(ino uint64) chunkstore.File {
 // chunks sends one chunk-client call for o, which waits for a completion per chunk it covers.
 func (m *Machine) chunks(o *op, c ChunkCall, out *Output) {
 	c.Token, c.File = m.token(o, 0), m.file(o.req.NodeID)
-	n := uint64(c.N)
-	if !c.Read {
-		n = uint64(len(c.Data))
-	}
+	n := c.len()
 	o.pending += int((c.Off+n-1)/core.ChunkSize - c.Off/core.ChunkSize)
 	out.Chunks = append(out.Chunks, c)
+}
+
+// len is the bytes c covers.
+func (c *ChunkCall) len() uint64 {
+	switch {
+	case c.Read:
+		return uint64(c.N)
+	case c.Punch != 0:
+		return c.Punch
+	}
+	return uint64(len(c.Data))
 }
 
 // past reports that a write of o's reaches a chunk at or past n's alloc_end.
@@ -241,6 +249,10 @@ func (m *Machine) read(o *op, out *Output) {
 			m.parked = append(m.parked, o)
 			return
 		}
+		if o.copy {
+			m.copied(o, out)
+			return
+		}
 		fuseproto.PutDataReply(m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)], o.req.Unique)
 		out.Data = append(out.Data, o.buf)
 		o.buf = core.NoBuf
@@ -271,7 +283,12 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	size := shown(m.node(ino)).Size
-	if o.req.Offset >= size || o.req.Size == 0 {
+	switch {
+	case (o.req.Offset >= size || o.req.Size == 0) && o.copy:
+		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
+		m.done(o)
+		return
+	case o.req.Offset >= size || o.req.Size == 0:
 		m.empty(o, out)
 		return
 	}

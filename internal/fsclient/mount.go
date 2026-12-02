@@ -624,9 +624,12 @@ func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 		return
 	}
 	g.chunked(ctx, func(o *chunkstore.ClientOutput) {
-		if c.Read {
+		switch {
+		case c.Read:
 			err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
-		} else {
+		case c.Punch != 0:
+			err = g.cl.Punch(ctx, c.Token, c.File, c.Off, c.Punch, o)
+		default:
 			err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, c.Granted, o)
 		}
 	})
@@ -641,11 +644,7 @@ func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 
 // failed completes each chunk c covers with an error, which the machine answers EIO.
 func (g *Mount) failed(ctx *core.Context, c *ChunkCall) {
-	n := uint64(c.N)
-	if !c.Read {
-		n = uint64(len(c.Data))
-	}
-	for off := c.Off; off < c.Off+n; off = (off/core.ChunkSize + 1) * core.ChunkSize {
+	for off, n := c.Off, c.len(); off < c.Off+n; off = (off/core.ChunkSize + 1) * core.ChunkSize {
 		done := chunkstore.Completion{Token: c.Token, Off: off, Status: chunkstore.StatusMissing, Buf: core.NoBuf}
 		g.feed(ctx, func(o *Output) { g.m.ChunkDone(ctx, &done, o) })
 	}

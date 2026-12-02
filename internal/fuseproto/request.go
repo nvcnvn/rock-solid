@@ -50,10 +50,15 @@ const (
 	OpCreate      Opcode = 35
 	OpInterrupt   Opcode = 36
 	OpBatchForget Opcode = 42
+	OpFallocate   Opcode = 43
 	OpReaddirplus Opcode = 44
 	OpRename2     Opcode = 45
-	OpTmpfile     Opcode = 51
-	OpStatx       Opcode = 52
+	OpLseek       Opcode = 46
+	// OpCopyFileRange is the COPY_FILE_RANGE the kernel sends on a daemon's ENOSYS to
+	// COPY_FILE_RANGE_64, which this codec leaves unknown.
+	OpCopyFileRange Opcode = 47
+	OpTmpfile       Opcode = 51
+	OpStatx         Opcode = 52
 )
 
 // NoReply reports whether the kernel expects no reply to op.
@@ -64,6 +69,18 @@ const (
 	LockRead   uint32 = 0
 	LockWrite  uint32 = 1
 	LockUnlock uint32 = 2
+)
+
+// FALLOCATE's modes (OpFlags), fallocate(2)'s FALLOC_FL_KEEP_SIZE and FALLOC_FL_PUNCH_HOLE.
+const (
+	FallocKeepSize  = 1
+	FallocPunchHole = 2
+)
+
+// LSEEK's whences (OpFlags), lseek(2)'s SEEK_DATA and SEEK_HOLE; the kernel answers the others.
+const (
+	SeekData = 3
+	SeekHole = 4
 )
 
 // LockFlock is the GETLK, SETLK and SETLKW flag (OpFlags) of a flock(2) lock, FUSE_LK_FLOCK.
@@ -125,8 +142,14 @@ type Request struct {
 	// Data is WRITE's bytes or SETXATTR's value, in the frame where the kernel put them.
 	Data []byte
 
-	Fh     uint64
-	Offset uint64
+	// Fh and Offset are COPY_FILE_RANGE's source, and OutNodeID, OutFh and OutOffset its
+	// destination; Length is its length and FALLOCATE's.
+	Fh        uint64
+	Offset    uint64
+	OutNodeID uint64
+	OutFh     uint64
+	OutOffset uint64
+	Length    uint64
 	// Size is the length of READ, READDIRPLUS, WRITE and SETXATTR, or the buffer GETXATTR and
 	// LISTXATTR fill, 0 asking for the length only.
 	Size uint32
@@ -134,7 +157,8 @@ type Request struct {
 	// RELEASEDIR.
 	Flags uint32
 	// OpFlags are the opcode's own flags: FUSE_OPEN_*, FUSE_READ_*, FUSE_WRITE_*, FUSE_RELEASE_*,
-	// FUSE_GETATTR_* (GETATTR, STATX), FUSE_FSYNC_* (FSYNC, FSYNCDIR), RENAME2's RENAME_* or SETXATTR's XATTR_*.
+	// FUSE_GETATTR_* (GETATTR, STATX), FUSE_FSYNC_* (FSYNC, FSYNCDIR), RENAME2's RENAME_*,
+	// SETXATTR's XATTR_*, FALLOCATE's mode, LSEEK's whence or COPY_FILE_RANGE's flags.
 	OpFlags   uint32
 	LockOwner uint64
 	Mode      uint32
@@ -386,6 +410,27 @@ func (r *Request) decodeBody(b []byte) error {
 		r.LockOwner = le.Uint64(b[8:])
 		r.Lock = Lock{Start: le.Uint64(b[16:]), End: le.Uint64(b[24:]), Type: le.Uint32(b[32:]), PID: le.Uint32(b[36:])}
 		r.OpFlags = le.Uint32(b[40:])
+	case OpFallocate:
+		if len(b) != 32 {
+			return ErrBody
+		}
+		r.Fh, r.Offset, r.Length = le.Uint64(b), le.Uint64(b[8:]), le.Uint64(b[16:])
+		r.OpFlags = le.Uint32(b[24:])
+	case OpLseek:
+		if len(b) != 24 {
+			return ErrBody
+		}
+		r.Fh, r.Offset = le.Uint64(b), le.Uint64(b[8:])
+		r.OpFlags = le.Uint32(b[16:])
+	case OpCopyFileRange:
+		if len(b) != 56 {
+			return ErrBody
+		}
+		r.Fh, r.Offset, r.OutNodeID, r.OutFh = le.Uint64(b), le.Uint64(b[8:]), le.Uint64(b[16:]), le.Uint64(b[24:])
+		r.OutOffset, r.Length = le.Uint64(b[32:]), le.Uint64(b[40:])
+		if le.Uint64(b[48:]) != 0 {
+			return ErrBody
+		}
 	case OpInterrupt:
 		if len(b) != 8 {
 			return ErrBody

@@ -22,6 +22,7 @@ const (
 	EPERM        fuseproto.Errno = 1
 	ENOENT       fuseproto.Errno = 2
 	EIO          fuseproto.Errno = 5
+	ENXIO        fuseproto.Errno = 6
 	E2BIG        fuseproto.Errno = 7
 	EACCES       fuseproto.Errno = 13
 	EEXIST       fuseproto.Errno = 17
@@ -91,8 +92,8 @@ type TxnSend struct {
 	Txn   *meta.Txn
 }
 
-// ChunkCall is a chunk-client call: Read N bytes at Off of File, or write Data there, which
-// aliases the request's frame or the machine's memory until the call is made.
+// ChunkCall is a chunk-client call: Read N bytes at Off of File, zero Punch bytes there, or write
+// Data there, which aliases the request's frame or the machine's memory until the call is made.
 type ChunkCall struct {
 	Token uint64
 	Read  bool
@@ -100,6 +101,7 @@ type ChunkCall struct {
 	Off   uint64
 	N     uint32
 	Data  []byte
+	Punch uint64
 	// Granted marks a flush of buffered bytes, under the node's space grant.
 	Granted bool
 }
@@ -339,8 +341,11 @@ type op struct {
 	names   []byte
 	data    []byte
 	reply   []byte
-	// buf holds a READ's reply or a WRITE's data, off the Go heap; data aliases a WRITE's.
+	// buf holds a READ's reply or a WRITE's data, off the Go heap; data aliases a WRITE's. src
+	// holds what a COPY_FILE_RANGE, copy, read while it writes it.
 	buf   core.IOBuf
+	src   core.IOBuf
+	copy  bool
 	fetch uint64
 	// purgeAt is the sequence at which its read of the file's purge entry was sent.
 	purgeAt uint64
@@ -470,7 +475,7 @@ func (m *Machine) newOp() *op {
 	if k := len(m.free); k > 0 {
 		o, m.free = m.free[k-1], m.free[:k-1]
 	} else {
-		o = &op{buf: core.NoBuf}
+		o = &op{buf: core.NoBuf, src: core.NoBuf}
 	}
 	m.ops = append(m.ops, o)
 	return o
@@ -484,10 +489,12 @@ func (m *Machine) done(o *op) {
 			break
 		}
 	}
-	if o.buf != core.NoBuf {
-		m.pool.Free(o.buf)
+	for _, b := range [...]core.IOBuf{o.buf, o.src} {
+		if b != core.NoBuf {
+			m.pool.Free(b)
+		}
 	}
-	*o = op{scan: o.scan[:0], vbuf: o.vbuf[:0], xval: o.xval[:0], anc: o.anc[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
+	*o = op{src: core.NoBuf, scan: o.scan[:0], vbuf: o.vbuf[:0], xval: o.xval[:0], anc: o.anc[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
 	m.free = append(m.free, o)
 }
 
@@ -959,19 +966,5 @@ func (m *Machine) run(o *op, out *Output) {
 		m.getlk(o, out)
 	default:
 		m.perCall(o, out)
-	}
-}
-
-// perCall answers the opcodes whose ENOSYS the kernel would remember for the mount's life.
-func (m *Machine) perCall(o *op, out *Output) {
-	switch o.req.Opcode {
-	case fuseproto.OpAccess, fuseproto.OpFsyncdir:
-		m.empty(o, out)
-	case fuseproto.OpRename2:
-		m.fail(o, EINVAL, out)
-	case fuseproto.OpTmpfile:
-		m.fail(o, EOPNOTSUPP, out)
-	default:
-		m.fail(o, fuseproto.ENOSYS, out)
 	}
 }

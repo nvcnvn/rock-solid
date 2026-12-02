@@ -2,7 +2,8 @@
 # fuse-review.sh: the FUSE mount's review on Linux, as root through sudo: the kernel tests of
 # internal/frontend/fuse and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
-# process and another uid, ls, df showing the volume's size, a write past it refused, unlink; then a
+# process and another uid, ls, df showing the volume's size, a write past it refused, fallocate
+# and a punched hole, SEEK_HOLE and a sparse cp, copy_file_range served by the daemon, unlink; then a
 # client node mounting the same volume, whose `flock -x` waits for node 2's to end, SQLite in
 # rollback-journal mode counting from processes on one node and then on both, no update lost, a
 # write under a lock read on the other node once unlocked, and a flock that holds across a kill
@@ -57,7 +58,43 @@ df -B1 "$mnt"
 [ "$(df -B1 --output=size "$mnt" | tail -1 | tr -d ' ')" = $((1 << 30)) ]
 if sudo dd if=/dev/zero of="$mnt/f" bs=1 count=1 seek=$((1 << 30)) conv=notrunc 2> "$work/dd.err"; then exit 1; fi
 grep -q 'No space left' "$work/dd.err"
-sudo rm "$mnt/f"
+echo "== fallocate, a punched hole, SEEK_HOLE, a sparse cp and copy_file_range"
+sudo fallocate -l 64M "$mnt/alloc"
+sudo fallocate -n -l 128M "$mnt/alloc"
+[ "$(sudo stat -c %s "$mnt/alloc")" = $((64 << 20)) ]
+if sudo fallocate -l 2G "$mnt/big" 2> "$work/falloc.err"; then exit 1; fi
+grep -q 'No space left' "$work/falloc.err"
+sudo cp "$work/data" "$mnt/p"
+sudo fallocate -p -o 4096 -l 8192 "$mnt/p"
+sudo truncate -s 256M "$mnt/sparse"
+sudo dd if="$work/data" of="$mnt/sparse" bs=4096 count=1 conv=notrunc status=none
+sudo python3 - "$mnt" "$work/data" <<'PY'
+import errno, os, sys
+mnt, data = sys.argv[1], open(sys.argv[2], 'rb').read()
+assert open(f'{mnt}/p', 'rb').read() == data[:4096] + bytes(8192) + data[12288:], 'the punched file reads wrong'
+fd = os.open(f'{mnt}/sparse', os.O_RDONLY)
+at, hole, st = os.lseek(fd, 0, os.SEEK_DATA), os.lseek(fd, 0, os.SEEK_HOLE), os.fstat(fd)
+try:
+    os.lseek(fd, hole, os.SEEK_DATA)
+    sys.exit('data past the hole')
+except OSError as e:
+    assert e.errno == errno.ENXIO, e
+print(f'sparse file of {st.st_size} bytes: data at {at}, a hole from {hole} to the end, {st.st_blocks} blocks')
+assert at == 0 and hole == 4 << 20 and st.st_blocks == hole // 512
+src, dst = os.open(f'{mnt}/f', os.O_RDONLY), os.open(f'{mnt}/f.copy', os.O_WRONLY | os.O_CREAT, 0o644)
+first = n = os.copy_file_range(src, dst, 1 << 30)
+while (k := os.copy_file_range(src, dst, 1 << 30)) > 0:
+    n += k
+os.close(dst)
+assert open(f'{mnt}/f.copy', 'rb').read() == data, 'the copy reads wrong'
+print(f'copy_file_range copied {n} bytes, {first} in its first call, served by the daemon')
+assert first == 128 << 10
+PY
+sudo cp --sparse=always "$mnt/sparse" "$work/sparse.copy"
+sudo cmp "$mnt/sparse" "$work/sparse.copy"
+sudo du -B1 "$mnt/sparse" "$work/sparse.copy"
+[ "$(sudo du -B1 "$work/sparse.copy" | cut -f1)" -le $((4 << 20)) ]
+sudo rm "$mnt/f" "$mnt/f.copy" "$mnt/alloc" "$mnt/big" "$mnt/p" "$mnt/sparse" "$work/sparse.copy"
 [ -z "$(sudo ls "$mnt")" ]
 echo "== locks from two nodes"
 mnt2="$work/mnt2"

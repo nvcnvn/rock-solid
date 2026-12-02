@@ -297,6 +297,23 @@ int main(void)
 	put(&iri, sizeof(iri));
 	emit("interrupt");
 
+	struct fuse_fallocate_in fai = {.fh = 7, .offset = 4096, .length = 1 << 20,
+					.mode = 3 /* FALLOC_FL_KEEP_SIZE | FALLOC_FL_PUNCH_HOLE */};
+	in(FUSE_FALLOCATE, 0x196, 7);
+	put(&fai, sizeof(fai));
+	emit("fallocate");
+
+	struct fuse_lseek_in lsi = {.fh = 7, .offset = 8192, .whence = 4 /* SEEK_HOLE */};
+	in(FUSE_LSEEK, 0x198, 7);
+	put(&lsi, sizeof(lsi));
+	emit("lseek");
+
+	struct fuse_copy_file_range_in cfi = {.fh_in = 7, .off_in = 4096, .nodeid_out = 9,
+					      .fh_out = 8, .off_out = 12288, .len = 1 << 30};
+	in(FUSE_COPY_FILE_RANGE, 0x19a, 7);
+	put(&cfi, sizeof(cfi));
+	emit("copy_file_range");
+
 	/* Replies and notifications. */
 	struct fuse_init_out io = {.major = 7, .minor = 45, .max_readahead = 131072,
 				   .flags = FUSE_ASYNC_READ | FUSE_PARALLEL_DIROPS | FUSE_MAX_PAGES |
@@ -348,6 +365,11 @@ int main(void)
 	out(0, 0x15e);
 	put(&wo, sizeof(wo));
 	emit("write_reply");
+
+	struct fuse_lseek_out lso = {.offset = 1 << 22};
+	out(0, 0x198);
+	put(&lso, sizeof(lso));
+	emit("lseek_reply");
 
 	struct fuse_getxattr_out gxo = {.size = 23};
 	out(0, 0x184);

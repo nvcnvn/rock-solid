@@ -218,9 +218,15 @@ func AppendCreate(dst []byte, unique uint64, e *Entry, o Open) []byte {
 	return appendOpen(appendEntry(appendOutHeader(dst, entrySize+openSize, 0, unique), e), o)
 }
 
-// AppendWrite appends the reply of a WRITE that wrote size bytes.
+// AppendWrite appends the reply of a WRITE that wrote size bytes, or a COPY_FILE_RANGE that
+// copied them.
 func AppendWrite(dst []byte, unique uint64, size uint32) []byte {
 	return le.AppendUint64(appendOutHeader(dst, 8, 0, unique), uint64(size))
+}
+
+// AppendLseek appends the reply of an LSEEK that found offset off.
+func AppendLseek(dst []byte, unique, off uint64) []byte {
+	return le.AppendUint64(appendOutHeader(dst, 8, 0, unique), off)
 }
 
 // AppendXattrSize appends the reply of a GETXATTR or LISTXATTR asking for the length only.

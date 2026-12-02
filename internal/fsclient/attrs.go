@@ -82,7 +82,8 @@ func (m *Machine) fenced(r *fuseproto.Request) bool {
 			return false
 		}
 		fh = r.Setattr.Fh
-	case fuseproto.OpRead, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync, fuseproto.OpGetlk, fuseproto.OpSetlk, fuseproto.OpSetlkw:
+	case fuseproto.OpRead, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync, fuseproto.OpGetlk, fuseproto.OpSetlk, fuseproto.OpSetlkw,
+		fuseproto.OpFallocate, fuseproto.OpLseek, fuseproto.OpCopyFileRange:
 	default:
 		return false
 	}
@@ -453,8 +454,11 @@ func split(t int64) (uint64, uint32) {
 
 func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 	f := fuseproto.Attr{Ino: ino, Size: a.Size, Blocks: (a.Size + 511) / 512, Mode: uint32(a.Mode), Nlink: uint32(a.Nlink), UID: uint32(a.UID), GID: uint32(a.GID), Blksize: core.BlockSize}
-	if device(a.Mode) {
+	switch {
+	case device(a.Mode):
 		f.Size, f.Blocks, f.Rdev = 0, 0, uint32(a.Size)
+	case a.Mode&meta.ModeType == meta.ModeFile:
+		f.Blocks = (min(a.Size, a.AllocEnd*core.ChunkSize) + 511) / 512
 	}
 	f.Atime, f.AtimeNsec = split(a.Atime)
 	f.Mtime, f.MtimeNsec = split(a.Mtime)

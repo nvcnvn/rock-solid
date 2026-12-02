@@ -33,7 +33,10 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh}), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: fh}}), EIO)
+	h.errno(h.fallocate(ino, fh, 0, 1<<20, 0), EIO)
 	fh2 := h.open(ino).Fh
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: ino, Fh: fh, OutNodeID: ino, OutFh: fh2, OutOffset: 64, Length: 6}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: ino, Fh: fh2, OutNodeID: ino, OutFh: fh, OutOffset: 64, Length: 6}), EIO)
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
 	if len(h.regs) != 1 || h.regs[0].Reg != meta.RegOpen || h.regs[0].Session != 8 {
 		t.Fatalf("registrations %+v, want one open under session 8", h.regs)
