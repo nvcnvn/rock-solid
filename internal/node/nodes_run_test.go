@@ -103,12 +103,24 @@ type nodesRun struct {
 	take func(dm *devMachine, o *Output)
 	// pools is how many pools setup places on the disks, from runPool up.
 	pools int
+	disk  runDisk
+}
+
+// runDisk is how a run sets up its storage disks: the write_limit of the pools it places, 0 for
+// the default, and each log's replay window and merge step, 0 for disklog's.
+type runDisk struct {
+	writeLimit uint8
+	replay     uint64
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
+	return newNodesRunOf(t, seed, p, runDisk{})
+}
+
+func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun {
 	set := sim.DefaultSettings()
 	set.PoolBytes = 32 << 20
-	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1}
+	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, disk: d}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invVoters, func() error { return r.voterErr })
 	r.inv.Register(invLoops, r.loopsRun)
@@ -399,7 +411,10 @@ func (r *nodesRun) setup() error {
 	l := r.leader()
 	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
 		c := r.vs[l].h.Control()
-		replicas, pgs := 2, uint32(8)
+		replicas, pgs, limit := 2, uint32(8), &r.disk.writeLimit
+		if *limit == 0 {
+			limit = nil
+		}
 		ds := c.AppendDisks(nil)
 		for i := range ds {
 			for _, e := range c.Disks() {
@@ -409,7 +424,7 @@ func (r *nodesRun) setup() error {
 			}
 		}
 		for p := range core.PoolID(r.pools) {
-			if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, ds); err != nil {
+			if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs, WriteLimit: limit}, ds); err != nil {
 				r.t.Fatal(err)
 			}
 		}

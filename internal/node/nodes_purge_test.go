@@ -57,7 +57,11 @@ type purgeRun struct {
 }
 
 func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
-	r := &purgeRun{nodesRun: newNodesRun(t, seed, loopPlants{purge: p}), vols: 1}
+	return newPurgeRunOf(t, seed, p, runDisk{})
+}
+
+func newPurgeRunOf(t testing.TB, seed uint64, p purgePlants, d runDisk) *purgeRun {
+	r := &purgeRun{nodesRun: newNodesRunOf(t, seed, loopPlants{purge: p}, d), vols: 1}
 	r.inv.Register(invPunch, func() error { return r.punchErr })
 	r.inv.Register(invPurged, func() error { return r.purgeErr })
 	r.sent = r.checkPunch

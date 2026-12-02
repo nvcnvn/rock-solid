@@ -38,6 +38,10 @@ const (
 	invWbKernel   = "the kernel takes every reply"
 )
 
+// wbDisk gives the run's 256 MiB disks a log reserve that leaves the grants room above write_limit,
+// and a write_limit its writers pass within the run.
+var wbDisk = runDisk{writeLimit: 15, replay: 4 << 20}
+
 var (
 	wbFaultFor = 20 * Interval
 	wbQuiet    = 10 * Interval
@@ -91,7 +95,7 @@ func (c *wbCounts) add(o wbCounts) {
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
-	w := &wbRun{purgeRun: newPurgeRun(t, seed, purgePlants{}), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}}
+	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}}
 	w.sr = w.ns[0]
 	w.sr.wb = w
 	w.hist = sim.NewHistory(w.s, 1<<14)
