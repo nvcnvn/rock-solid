@@ -57,8 +57,6 @@ type nodeMetas struct {
 	stall      bool
 	stallOwner uint32
 	stalled    int
-	// onAnswer, if set, runs as the device answers the client's Txn under a token.
-	onAnswer func(token uint64)
 	// askFirst has start ask about replica 1 as the device starts, before its store serves.
 	askFirst bool
 	// cr is the crash run's, nil elsewhere: the store's settings, a voter on loop 0 and what it
@@ -155,9 +153,6 @@ func (d metaDeviceDriver) Execute(a *core.Action) {
 	var an meta.Answer
 	if a.Peer == nodeMetaPeer && meta.DecodeAnswer(pool, &a.Msg, &an) == nil {
 		d.nm.answers[an.Token] = an.Err
-		if d.nm.onAnswer != nil {
-			d.nm.onAnswer(an.Token)
-		}
 		if d.nm.cr != nil && an.Err == nil {
 			d.nm.cr.answered(an.Token)
 		}

@@ -666,7 +666,8 @@ func (sv *Server) Serve(ctx *core.Context, ev *core.Event, s *Shard, out *Output
 }
 
 // ServeRound is Serve for a, a replica on the round driver, or nil when the node hosts none of
-// the group. The Txn waits before it is proposed, as the replica may answer it within the call.
+// the group. The Txn waits before it is proposed, as the replica may answer it within the call,
+// and the frees the server holds go in its entry, as a round of their own would hold it up.
 func (sv *Server) ServeRound(ctx *core.Context, ev *core.Event, a *RoundShard, acts []core.Action) []core.Action {
 	group, _, token, ok := Peek(&ev.Msg)
 	err := DecodeTxn(ctx.Pool, &ev.Msg, &sv.t)
@@ -682,6 +683,9 @@ func (sv *Server) ServeRound(ctx *core.Context, ev *core.Event, a *RoundShard, a
 		local := ServerToken | sv.next
 		sv.waits[local] = sv.wait(group, ev.Peer, token)
 		sv.held[group]++
+		if a.Shard() != nil {
+			acts = sv.free(ctx, a.Shard(), acts, func(t *Txn, token uint64) error { return a.gather(ctx, t, token) })
+		}
 		if acts, err = a.submit(ctx, &sv.t, local, acts); err != nil {
 			sv.release(local)
 		}

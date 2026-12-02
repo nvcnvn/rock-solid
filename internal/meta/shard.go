@@ -181,7 +181,21 @@ func (s *Shard) Txn(ctx *core.Context, t *Txn, token uint64, out *Output) error 
 
 func (s *Shard) submit(ctx *core.Context, t *Txn, token uint64, out *Output) error {
 	// A Txn is proposed at once when no round is in flight, or else gathered with the others
-	// arriving during the round into one entry, which the round's Durable proposes.
+	// arriving during the round into one entry, which the round's Durable proposes. Txns gathered
+	// while none is go out with it, refused or not.
+	err := s.gather(ctx, t, token, out)
+	if len(s.batch) > 0 && !s.raft.Flushing() {
+		s.propose(ctx)
+	}
+	if err == nil {
+		s.after(ctx)
+	}
+	return err
+}
+
+// gather adds t to the entry the next proposal sends, under token.
+func (s *Shard) gather(ctx *core.Context, t *Txn, token uint64, out *Output) error {
+	s.out = out
 	n, err := t.Check()
 	if err != nil {
 		return err
@@ -195,7 +209,6 @@ func (s *Shard) submit(ctx *core.Context, t *Txn, token uint64, out *Output) err
 	if s.halted != 0 {
 		return ErrHalted
 	}
-	s.out = out
 	if len(s.batch)+n > maxBatchBytes {
 		s.propose(ctx)
 	}
@@ -204,10 +217,6 @@ func (s *Shard) submit(ctx *core.Context, t *Txn, token uint64, out *Output) err
 	}
 	s.batch = appendTxn(s.batch, t)
 	s.queued = append(s.queued, token)
-	if !s.raft.Flushing() {
-		s.propose(ctx)
-	}
-	s.after(ctx)
 	return nil
 }
 

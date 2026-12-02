@@ -396,6 +396,30 @@ func TestOneEntryPerLeaderPerRound(t *testing.T) {
 	c.agree()
 }
 
+// A Txn gathered while no round is in flight goes out in the entry of the next submit, even one
+// refused for its own fault, so a server's free gathered before a client's Txn is never stranded.
+func TestAGatheredTxnGoesOutWithTheNextSubmit(t *testing.T) {
+	c := newGroup(t, 3, false)
+	l := c.elect()
+	c.n[l].rounds = nil
+	c.call(l, func(ctx *core.Context, out *Output) {
+		g := ops(Put(b("gathered"), b("1")))
+		if err := c.n[l].s.gather(ctx, &g, 1, out); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.n[l].s.submit(ctx, &Txn{}, 2, out); !errors.Is(err, ErrNoOps) {
+			t.Fatalf("an empty Txn was refused %v", err)
+		}
+	})
+	c.settle()
+	if a := c.answer(l, 1); a.Err != nil || a.Result.FailedCheck != -1 {
+		t.Fatalf("the gathered Txn answered %+v", a)
+	}
+	if !slices.Equal(c.n[l].rounds, []int{1}) {
+		t.Fatalf("the leader's rounds held %v Txn entries, want [1]", c.n[l].rounds)
+	}
+}
+
 func TestAThousandCreatesOverAHundredRoundsAllCommit(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()

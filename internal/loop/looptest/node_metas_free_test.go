@@ -84,20 +84,27 @@ func TestADeviceFreesAnOrphanAtItsLastClose(t *testing.T) {
 }
 
 // An orphan an unlink leaves is freed in the round of the next Txn the device serves rather than
-// in a round of its own after the next Read, as each round's fsync holds up the Txns behind it:
-// the free has applied by the time that Txn is answered.
+// in a round of its own after the next Read, as each round's fsync holds up the Txns behind it: the
+// free and that Txn go out as one Raft entry.
 func TestAnOrphansFreeGoesOutInTheNextTxnsRound(t *testing.T) {
 	nm, fs := owning(t, 5, 6)
 	nm.unlink(fs, 4, 5)
 	attr := key(t, &meta.Key{Space: meta.SpaceFS, Volume: 1, Inode: 6, Tag: meta.InodeAttr})
+	before := nm.lastIndex()
 	nm.postRead(&meta.Read{Start: attr, End: append(slices.Clone(attr), 0), Limit: 1})
 	if nm.freed(5) {
 		t.Fatal("a Read freed the orphan in a round of its own")
 	}
-	var freed bool
-	nm.onAnswer = func(token uint64) { freed = freed || token == 5 && nm.freed(5) }
 	nm.unlink(fs, 5, 6)
-	if !freed {
-		t.Fatal("the orphan's free did not apply in the next Txn's round")
+	if !nm.freed(5) {
+		t.Fatal("the next Txn did not free the orphan")
 	}
+	if n := nm.lastIndex() - before; n != 1 {
+		t.Fatalf("the orphan's free and the next Txn took %d Raft entries", n)
+	}
+}
+
+func (nm *nodeMetas) lastIndex() uint64 {
+	i, _ := nm.m.d.Meta(nodeMetaGroup).Storage().LastIndex()
+	return i
 }

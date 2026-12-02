@@ -175,14 +175,29 @@ func (a *RoundShard) Txn(ctx *core.Context, t *Txn, token uint64, out []core.Act
 }
 
 func (a *RoundShard) submit(ctx *core.Context, t *Txn, token uint64, out []core.Action) ([]core.Action, error) {
-	switch {
-	case a.shard == nil || a.err != nil:
-		return out, NotLeader{Group: a.cfg.Shard.Raft.Group}
-	case a.rs.Full() && a.shard.Raft().Leader() == a.cfg.Shard.Raft.ID:
-		return out, ErrOverloaded
+	if err := a.refuses(); err != nil {
+		return out, err
 	}
 	err := a.shard.submit(ctx, t, token, &a.out)
 	return a.after(ctx, out), err
+}
+
+// gather adds t to the entry the replica's next submit proposes, or refuses it as submit does.
+func (a *RoundShard) gather(ctx *core.Context, t *Txn, token uint64) error {
+	if err := a.refuses(); err != nil {
+		return err
+	}
+	return a.shard.gather(ctx, t, token, &a.out)
+}
+
+func (a *RoundShard) refuses() error {
+	switch {
+	case a.shard == nil || a.err != nil:
+		return NotLeader{Group: a.cfg.Shard.Raft.Group}
+	case a.rs.Full() && a.shard.Raft().Leader() == a.cfg.Shard.Raft.ID:
+		return ErrOverloaded
+	}
+	return nil
 }
 
 // after writes the replica's new round, hands over its answers and actions, and tells the loop
