@@ -114,6 +114,8 @@ type Control struct {
 	probes uint64
 	starts []SessionStart
 	raises []SessionEntry
+	// lists is the volumes whose deleting records shard leaders named and the table does not list.
+	lists  []chunkstore.DeletingVolume
 	timers []sessTimer
 	// seen is the time of the last input, leased whether the leader held its lease then,
 	// tableTurn whether a session commit went last, so the table's step goes next, and current
@@ -853,6 +855,11 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			f := d.uvarint()
 			bad = len(name) != 0 || d.bad || len(d.b) != 0 || f == 0 || f > math.MaxUint32 || !bytes.Equal(binary.AppendUvarint(nil, f), v)
 			s.format = uint32(f)
+		case CtlDeleting:
+			e, err := decodeDeleting(name, v)
+			bad = err != nil || e.Round > s.sess.Version || e.Next > s.sess.Next ||
+				len(s.sess.Deleting) > 0 && cmpDeleting(s.sess.Deleting[len(s.sess.Deleting)-1], e) >= 0
+			s.sess.Deleting = append(s.sess.Deleting, e)
 		case CtlShardMap:
 			switch {
 			case len(name) == 0 && len(v) == 8:

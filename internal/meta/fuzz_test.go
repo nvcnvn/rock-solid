@@ -239,8 +239,10 @@ func fuzzCtlKVs(data []byte) []KV {
 
 // The control plane's ctl/ keys decode without a panic, and a state that decodes holds a table
 // whose CRC32C is its head's, a shard map whose ranges CheckRanges accepts, disks only under a
-// record version, and sessions only under the session table's head, below its next ID and fenced
-// at most at its version, which its acknowledged version does not pass.
+// record version, sessions only under the session table's head, below its next ID and fenced at
+// most at its version, which its acknowledged version does not pass, and volumes being deleted in
+// rising order, each listed after its first listing and at most at the table's version, and below
+// its next ID.
 func FuzzDecodeCtl(f *testing.F) {
 	var seed []byte
 	add := func(k, v []byte) { seed = append(append(append(seed, byte(len(k)-1), byte(len(v))), k[1:]...), v...) }
@@ -276,6 +278,9 @@ func FuzzDecodeCtl(f *testing.F) {
 	for _, e := range []SessionEntry{{ID: 1, Node: 4, Incarnation: 1, Fenced: 1}, {ID: 2, Node: 300, Incarnation: 1}} {
 		add(sessionKey(e.ID), appendSession(nil, &e))
 	}
+	for _, d := range []chunkstore.DeletingVolume{{Pool: 1, Volume: 4, Since: 1, Round: 1, Next: 2, Acked: true}, {Pool: 2, Volume: 1, Since: 1, Round: 1, Next: 3, Swept: true}} {
+		add(deletingKey(&d), appendDeleting(nil, &d))
+	}
 	add(ctlKey(CtlShardMap, nil), bigEndian.AppendUint64(nil, 1))
 	for _, g := range []Group{{ID: 1, LastID: 3}, {ID: 2, Start: PrefixEnd([]byte{SpaceCtl}), LastID: 3}} {
 		g.Voters = []Replica{{1, 0, 1}, {2, 1, 2}, {3, 2, 3}}
@@ -297,6 +302,11 @@ func FuzzDecodeCtl(f *testing.F) {
 		ss := &s.sess
 		if ss.Acked > ss.Version || slices.ContainsFunc(ss.Sessions, func(e SessionEntry) bool { return e.ID == 0 || e.ID >= ss.Next || e.Fenced > ss.Version }) {
 			t.Fatalf("decoded the session table %+v", ss)
+		}
+		for i, d := range ss.Deleting {
+			if d.Since == 0 || d.Round < d.Since || d.Round > ss.Version || d.Next > ss.Next || i > 0 && cmpDeleting(ss.Deleting[i-1], d) >= 0 {
+				t.Fatalf("decoded the volumes being deleted %+v under %+v", ss.Deleting, ss)
+			}
 		}
 	})
 }

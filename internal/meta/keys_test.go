@@ -282,7 +282,7 @@ func TestKeyErrors(t *testing.T) {
 		"truncated inode":            attr[:10],
 		"no tag":                     attr[:13],
 		"unknown inode tag":          at(attr, 13, 0x08),
-		"unknown ctl tag":            {SpaceCtl, 0x07},
+		"unknown ctl tag":            {SpaceCtl, 0x08},
 		"unknown volume tag":         {SpaceVolume, 0, 0, 0, 5, 0x04},
 		"piece of an attribute":      at(attr, 13, InodeAttr|PieceBit),
 		"replay missing its ID":      good[:33],

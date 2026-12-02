@@ -133,7 +133,27 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	for _, h := range nr.Halts {
 		dst = append(dst, byte(h.Cause))
 	}
+	return appendVolumes(appendVolumes(dst, nr.Unacked), nr.Deleting)
+}
+
+// A list of volumes is its length, then each one's pool and ID, as uvarints.
+func appendVolumes(dst []byte, vs []chunkstore.DeletingVolume) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(vs)))
+	for _, v := range vs {
+		dst = binary.AppendUvarint(binary.AppendUvarint(dst, uint64(v.Pool)), uint64(v.Volume))
+	}
 	return dst
+}
+
+func (d *decoder) volumes(vs []chunkstore.DeletingVolume) []chunkstore.DeletingVolume {
+	for n := d.count(); n > 0; n-- {
+		pool, v := d.uvarint(), d.uvarint()
+		if pool > math.MaxUint32 || v > math.MaxUint32 {
+			d.bad = true
+		}
+		vs = append(vs, chunkstore.DeletingVolume{Pool: core.PoolID(pool), Volume: core.VolumeID(v)})
+	}
+	return vs
 }
 
 // DecodeNodeReport decodes a NodeReport message into nr, reusing its slices; one that does not
@@ -150,7 +170,8 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 	node, release := d.uvarint(), d.uvarint()
 	flags := d.byte()
 	*nr = NodeReport{Node: uint32(node), Release: uint32(release), Meta: flags&1 != 0, MetaOnly: flags&2 != 0,
-		Epoch: d.uvarint(), Sessions: d.uvarint(), Opened: nr.Opened[:0], Failed: nr.Failed[:0], Halts: nr.Halts[:0], Replicas: nr.Replicas[:0]}
+		Epoch: d.uvarint(), Sessions: d.uvarint(), Opened: nr.Opened[:0], Failed: nr.Failed[:0], Halts: nr.Halts[:0], Replicas: nr.Replicas[:0],
+		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0]}
 	if node > 0xffffffff || release > 0xffffffff || flags > 3 {
 		return ErrMalformed
 	}
@@ -194,6 +215,10 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 			nr.Halts[i].Cause = HaltCause(d.byte())
 		}
 	}
+	if len(d.b) != 0 {
+		nr.Unacked = d.volumes(nr.Unacked)
+		nr.Deleting = d.volumes(nr.Deleting)
+	}
 	if d.bad || len(d.b) != 0 {
 		return ErrMalformed
 	}
@@ -231,20 +256,25 @@ func EncodeSessions(pool core.BufPool, group, token uint64, t *chunkstore.Sessio
 		}
 		body, last = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(body, id-last), uint64(node)), inc), id
 	}
+	body = binary.AppendUvarint(body, uint64(len(t.Deleting)))
+	for _, d := range t.Deleting {
+		body = appendDeleting(binary.AppendUvarint(binary.AppendUvarint(body, uint64(d.Pool)), uint64(d.Volume)), &d)
+	}
 	return encodeBody(pool, group, KindSessions, token, body, msg)
 }
 
-// DecodeSessions decodes a session table message into t, reusing its Live, Nodes and Incs; one that does not
-// decode, acknowledges past its version, or whose live IDs are not rising, nonzero and below its
-// next ID, is ErrMalformed. Peek
-// gives the fetch it answers.
+// DecodeSessions decodes a session table message into t, reusing its Live, Nodes, Incs and
+// Deleting; one that does not decode, acknowledges past its version, whose live IDs are not
+// rising, nonzero and below its next ID, or whose volumes being deleted are not rising, or list
+// one in a round before its first listing or after the version, or past the next ID, is
+// ErrMalformed. Peek gives the fetch it answers.
 func DecodeSessions(pool core.BufPool, msg *core.Msg, t *chunkstore.SessionTable) error {
 	b, err := msgBody(pool, KindSessions, msg)
 	if err != nil {
 		return err
 	}
 	d := decoder{b: b}
-	*t = chunkstore.SessionTable{Version: d.uvarint(), Acked: d.uvarint(), Next: d.uvarint(), Live: t.Live[:0], Nodes: t.Nodes[:0], Incs: t.Incs[:0]}
+	*t = chunkstore.SessionTable{Version: d.uvarint(), Acked: d.uvarint(), Next: d.uvarint(), Live: t.Live[:0], Nodes: t.Nodes[:0], Incs: t.Incs[:0], Deleting: t.Deleting[:0]}
 	last := uint64(0)
 	for n := d.count(); n > 0; n-- {
 		gap := d.uvarint()
@@ -255,6 +285,18 @@ func DecodeSessions(pool core.BufPool, msg *core.Msg, t *chunkstore.SessionTable
 		}
 		last += gap
 		t.Live, t.Nodes, t.Incs = append(t.Live, last), append(t.Nodes, uint32(node)), append(t.Incs, inc)
+	}
+	for n := d.count(); n > 0; n-- {
+		pool, v := d.uvarint(), d.uvarint()
+		e := chunkstore.DeletingVolume{Pool: core.PoolID(pool), Volume: core.VolumeID(v), Since: d.uvarint(), Round: d.uvarint(), Next: d.uvarint()}
+		flags := d.uvarint()
+		e.Acked, e.Swept = flags&1 != 0, flags&2 != 0
+		k := len(t.Deleting)
+		if pool > math.MaxUint32 || v > math.MaxUint32 || flags > 3 || e.Since == 0 || e.Round < e.Since || e.Round > t.Version || e.Next > t.Next ||
+			k > 0 && cmpDeleting(t.Deleting[k-1], e) >= 0 {
+			return ErrMalformed
+		}
+		t.Deleting = append(t.Deleting, e)
 	}
 	if d.bad || len(d.b) != 0 || t.Acked > t.Version || len(t.Live) > 0 && last >= t.Next {
 		return ErrMalformed

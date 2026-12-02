@@ -92,7 +92,9 @@ type ReplicaRef struct {
 // heartbeats: the format level its release writes, whether it holds metadata and, with role
 // meta, nothing else, the table epoch and session-table version it holds, the disks it opened, the
 // devices it left to the operator (chunkstore.StartFailed), its halted replicas and its metadata
-// replicas.
+// replicas; the volumes listed as being deleted whose round a store of it does not acknowledge
+// yet, while it waits for its writes of them; and the deleting volume records of the shards it
+// leads; both by pool and volume.
 type NodeReport struct {
 	Node     uint32
 	Release  uint32
@@ -104,6 +106,8 @@ type NodeReport struct {
 	Failed   []uint64
 	Halts    []HaltReport
 	Replicas []ReplicaReport
+	Unacked  []chunkstore.DeletingVolume
+	Deleting []chunkstore.DeletingVolume
 }
 
 // FailedDevice is a device a node reports failed, by its stable identity, for the operator.
@@ -122,6 +126,7 @@ type nodeState struct {
 	only    bool
 	sent    uint64
 	sessV   uint64
+	unacked []chunkstore.DeletingVolume
 	halts   []Halt
 	failed  []uint64
 	reps    []ReplicaReport
@@ -150,7 +155,10 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 	for _, h := range nr.Halts {
 		n.halts = append(n.halts, Halt{Group: h.Group, ID: h.ID, Index: h.Index, Cause: h.Cause, Since: now - min(h.Age, now)})
 	}
-	n.sessV, n.failed, n.reps = nr.Sessions, append(n.failed[:0], nr.Failed...), n.reps[:0]
+	n.sessV, n.unacked, n.failed, n.reps = nr.Sessions, append(n.unacked[:0], nr.Unacked...), append(n.failed[:0], nr.Failed...), n.reps[:0]
+	for _, d := range nr.Deleting {
+		c.list(d.Pool, d.Volume)
+	}
 	for _, r := range nr.Replicas {
 		r.Voters = slices.Clone(r.Voters)
 		n.reps = append(n.reps, r)

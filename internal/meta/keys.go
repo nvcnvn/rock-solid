@@ -26,6 +26,7 @@ const (
 	CtlSession
 	CtlFormat
 	CtlShardMap
+	CtlDeleting
 )
 
 // The tags under volume/{id}/; volume/{0}/record is the volume ID counter, volume/{0}/name/{name}
@@ -114,7 +115,7 @@ const (
 )
 
 var (
-	ctlLayouts    = [...]layout{CtlPool: rest, CtlPlacement: rest, CtlMembership: rest, CtlSession: id, CtlFormat: rest, CtlShardMap: rest}
+	ctlLayouts    = [...]layout{CtlPool: rest, CtlPlacement: rest, CtlMembership: rest, CtlSession: id, CtlFormat: rest, CtlShardMap: rest, CtlDeleting: rest}
 	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name, VolumeClient: id}
 	fsLayouts     = [...]layout{
 		InodeAttr: empty, InodeXattr: name, InodeTarget: empty, InodeLock: lock, InodeEntry: name, InodeFolded: name, InodeParent: empty,

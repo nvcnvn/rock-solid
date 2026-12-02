@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -30,7 +31,8 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 			Failed: many,
 			Halts:  []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltDecode, Age: 4}, {Group: 1, ID: 3, Index: 5, Cause: HaltCompare, Age: 6}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 4, ConfIndex: 1 << 40, Joint: true, Voters: []uint64{1, 2, 4}},
-				{Group: 1 << 63, ID: 3, Removed: true}, {Group: 2, ID: 5, Joint: true, Removed: true, Voters: many}}},
+				{Group: 1 << 63, ID: 3, Removed: true}, {Group: 2, ID: 5, Joint: true, Removed: true, Voters: many}},
+			Unacked: []chunkstore.DeletingVolume{{Pool: 7, Volume: 9}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 1 << 31}, {Pool: 1 << 31, Volume: 2}}},
 	} {
 		var m core.Msg
 		if err := EncodeNodeReport(pool, 1, &nr, &m); err != nil {
@@ -47,7 +49,8 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 			pool.Free(m.Buf)
 		}
 	}
-	for _, st := range []chunkstore.SessionTable{{}, {Version: 3, Acked: 2, Next: 9, Live: []uint64{1, 5, 8}, Nodes: []uint32{4, 1 << 31, 0}, Incs: []uint64{1, 1 << 40, 3}}, {Version: 1, Next: many[99] + 1, Live: many}} {
+	deleting := []chunkstore.DeletingVolume{{Pool: 1, Volume: 2, Since: 1, Round: 3, Next: 9, Acked: true, Swept: true}, {Pool: 1 << 31, Volume: 1, Since: 2, Round: 2, Next: 4, Acked: true}, {Pool: 1 << 31, Volume: 3, Since: 3, Round: 3, Next: 9}}
+	for _, st := range []chunkstore.SessionTable{{}, {Version: 3, Acked: 2, Next: 9, Live: []uint64{1, 5, 8}, Nodes: []uint32{4, 1 << 31, 0}, Incs: []uint64{1, 1 << 40, 3}, Deleting: deleting}, {Version: 1, Next: many[99] + 1, Live: many}} {
 		var m core.Msg
 		if err := EncodeSessions(pool, 1, 7, &st, &m); err != nil {
 			t.Fatal(err)
@@ -57,7 +60,8 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 			t.Fatalf("token %d", tok)
 		}
 		if err := DecodeSessions(pool, &m, &got); err != nil || got.Version != st.Version || got.Acked != st.Acked || got.Next != st.Next || !slices.Equal(got.Live, st.Live) ||
-			st.Nodes != nil && !slices.Equal(got.Nodes, st.Nodes) || len(got.Nodes) != len(got.Live) || st.Incs != nil && !slices.Equal(got.Incs, st.Incs) {
+			st.Nodes != nil && !slices.Equal(got.Nodes, st.Nodes) || len(got.Nodes) != len(got.Live) || st.Incs != nil && !slices.Equal(got.Incs, st.Incs) ||
+			!slices.Equal(got.Deleting, st.Deleting) {
 			t.Fatalf("decoded %v: %+v, sent %+v", err, got, st)
 		}
 		if m.Buf != core.NoBuf {
@@ -92,7 +96,7 @@ func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
 	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
 		t.Fatal(err)
 	}
-	m.Len -= uint16(len(in.Halts))
+	m.Len -= uint16(len(in.Halts)) + 2
 	var nr NodeReport
 	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
 		t.Fatal(err)
@@ -120,6 +124,21 @@ func TestASessionTableWhoseLiveIDsDoNotRiseBelowNextIsMalformed(t *testing.T) {
 	_ = EncodeSessions(pool, 1, 0, &st, &m)
 	if err := DecodeSessions(pool, &m, &st); err != ErrMalformed {
 		t.Errorf("a table acknowledged past its version decodes: %v", err)
+	}
+	for _, del := range [][]chunkstore.DeletingVolume{
+		{{Pool: 1, Volume: 2, Since: 1, Round: 1}, {Pool: 1, Volume: 2, Since: 1, Round: 1}},
+		{{Pool: 2, Volume: 1, Since: 1, Round: 1}, {Pool: 1, Volume: 2, Since: 1, Round: 1}},
+		{{Pool: 1, Volume: 2, Round: 1}},
+		{{Pool: 1, Volume: 2, Since: 2, Round: 1}},
+		{{Pool: 1, Volume: 2, Since: 1, Round: 4}},
+		{{Pool: 1, Volume: 2, Since: 1, Round: 1, Next: 10}},
+	} {
+		var m core.Msg
+		st := chunkstore.SessionTable{Version: 3, Next: 9, Deleting: del}
+		_ = EncodeSessions(pool, 1, 0, &st, &m)
+		if err := DecodeSessions(pool, &m, &st); err != ErrMalformed {
+			t.Errorf("volumes being deleted %+v decode: %v", del, err)
+		}
 	}
 }
 
@@ -181,7 +200,8 @@ func FuzzDecodeNodeReport(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
 		nr := NodeReport{Node: 2, Release: 1, Meta: true, Sessions: 3, Opened: []OpenedDisk{{Device: 5, Log: 6, Blocks: 7, Class: "ssd", Loop: 2}},
 			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Cause: HaltCompare, Age: 5}},
-			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}}}
+			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}},
+			Unacked:  []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}, {Pool: 2, Volume: 1}}}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var nr NodeReport
@@ -193,13 +213,26 @@ func FuzzDecodeNodeReport(f *testing.F) {
 		if err := EncodeNodeReport(pool, g, &nr, &again); err != nil {
 			panic(err)
 		}
+		if len(wireBytes(pool, &again)) > len(wireBytes(pool, m)) {
+			// An older release's report lacks the halt causes or the volume lists: it decodes to the
+			// longer current form, which must itself decode to the same report.
+			var nr2 NodeReport
+			if err := DecodeNodeReport(pool, &again, &nr2); err != nil || !bytes.Equal(appendNodeReport(nil, &nr2), appendNodeReport(nil, &nr)) {
+				panic(fmt.Sprintf("an older report decodes to %+v, which decodes to %+v (%v)", nr, nr2, err))
+			}
+			if again.Buf != core.NoBuf {
+				pool.Free(again.Buf)
+			}
+			return core.Msg{}, false
+		}
 		return again, true
 	})
 }
 
 func FuzzDecodeSessions(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		_ = EncodeSessions(pool, 1, 4, &chunkstore.SessionTable{Version: 2, Acked: 1, Next: 9, Live: []uint64{3, 8}}, m)
+		_ = EncodeSessions(pool, 1, 4, &chunkstore.SessionTable{Version: 2, Acked: 1, Next: 9, Live: []uint64{3, 8},
+			Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4, Since: 1, Round: 2, Next: 9, Acked: true, Swept: true}, {Pool: 1, Volume: 5, Since: 2, Round: 2, Next: 9}}}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var st chunkstore.SessionTable
 		var again core.Msg

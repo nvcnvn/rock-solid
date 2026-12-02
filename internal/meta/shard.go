@@ -6,6 +6,7 @@ import (
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
@@ -259,6 +260,34 @@ func (s *Shard) Report(dst []uint64) ReplicaReport {
 	removed, _ := s.raft.Removed()
 	return ReplicaReport{Group: s.group, ID: s.id, ConfIndex: s.raft.ConfIndex(), Joint: len(cs.VotersOutgoing) != 0, Removed: removed,
 		Voters: append(dst[:0], cs.Voters...)}
+}
+
+// Deleting appends to dst, while the replica leads its group, the pool and ID of each volume record
+// in its state that says deleting, which its node's heartbeat names for the control plane to list.
+func (s *Shard) Deleting(dst []chunkstore.DeletingVolume) []chunkstore.DeletingVolume {
+	if s.raft.Leader() != s.id || s.halted != 0 {
+		return dst
+	}
+	var r ScanResult
+	start := []byte{SpaceVolume}
+	for {
+		if s.state.Scan(start, []byte{SpaceVolume + 1}, 256, &r) != nil {
+			return dst
+		}
+		for _, kv := range r.KVs {
+			var k Key
+			if DecodeKey(kv.Key, &k) != nil || k.Tag != VolumeRecord || k.Volume == 0 {
+				continue
+			}
+			if v, err := DecodeVolume(kv.Value); err == nil && v.Deleting {
+				dst = append(dst, chunkstore.DeletingVolume{Pool: v.Pool, Volume: core.VolumeID(k.Volume)})
+			}
+		}
+		if !r.More {
+			return dst
+		}
+		start = after(r.KVs[len(r.KVs)-1].Key)
+	}
 }
 
 // Name is the replica's group and replica ID.

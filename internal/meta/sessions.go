@@ -83,18 +83,20 @@ type SessionEntry struct {
 	Start       uint64
 }
 
-// SessionTable is the committed session table: its version, which counts fence commits, the
-// version every storage node acknowledged, the next session ID, and the sessions in ID order,
-// those fenced at or below Acked having left it.
+// SessionTable is the committed session table: its version, which counts fence commits and
+// changes to the volumes being deleted, the version every storage node acknowledged, the next
+// session ID, the sessions in ID order, those fenced at or below Acked having left it, and the
+// volumes being deleted in pool and volume order.
 type SessionTable struct {
 	Version, Acked, Next uint64
 	Sessions             []SessionEntry
+	Deleting             []chunkstore.DeletingVolume
 }
 
-// Storage is t as a storage node holds it: its versions, next session ID, and live sessions with
-// their nodes and incarnations.
+// Storage is t as a storage node holds it: its versions, next session ID, live sessions with
+// their nodes and incarnations, and the volumes being deleted.
 func (t *SessionTable) Storage() chunkstore.SessionTable {
-	s := chunkstore.SessionTable{Version: t.Version, Acked: t.Acked, Next: t.Next}
+	s := chunkstore.SessionTable{Version: t.Version, Acked: t.Acked, Next: t.Next, Deleting: slices.Clone(t.Deleting)}
 	for _, e := range t.Sessions {
 		if e.Fenced == 0 {
 			s.Live, s.Nodes, s.Incs = append(s.Live, e.ID), append(s.Nodes, e.Node), append(s.Incs, e.Incarnation)
@@ -316,8 +318,9 @@ func (c *Control) due(tm *sessTimer, t lease.Time) bool {
 	return t.Boot-min(tm.at.Boot, t.Boot) >= w && t.Raw-min(tm.at.Raw, t.Raw) >= w
 }
 
-// acknowledged reports whether every node with a disk committed up holds session-table version v.
-func (c *Control) acknowledged(v uint64) bool {
+// acknowledged reports whether every node with a disk committed up holds session-table version
+// v and, given d, acknowledges d's round.
+func (c *Control) acknowledged(v uint64, d *chunkstore.DeletingVolume) bool {
 	for _, e := range c.disks {
 		if !e.Up && (!c.plant.ackWaitsDown || e.Gone) {
 			continue
@@ -326,7 +329,7 @@ func (c *Control) acknowledged(v uint64) bool {
 		if i < 0 && c.plant.ackReachableOnly {
 			continue
 		}
-		if i < 0 || c.nodes[i].sessV < v {
+		if i < 0 || c.nodes[i].sessV < v || d != nil && slices.ContainsFunc(c.nodes[i].unacked, func(u chunkstore.DeletingVolume) bool { return cmpDeleting(u, *d) == 0 }) {
 			return false
 		}
 	}
@@ -399,10 +402,36 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 			ops = append(ops, Put(sessionKey(r.ID), appendSession(nil, e)))
 		}
 	}
+	c.lists = slices.DeleteFunc(c.lists, func(d chunkstore.DeletingVolume) bool {
+		_, ok := slices.BinarySearchFunc(c.sess.Deleting, d, cmpDeleting)
+		return ok
+	})
+	n.Deleting = slices.DeleteFunc(slices.Clone(c.sess.Deleting), func(d chunkstore.DeletingVolume) bool {
+		left := d.Swept && len(ops) < maxSessionOps && !slices.ContainsFunc(n.Sessions, func(e SessionEntry) bool { return e.ID < d.Next && e.Fenced == 0 })
+		if left {
+			ops, p.push = append(ops, Delete(deletingKey(&d))), true
+		}
+		return left
+	})
+	for i := range n.Deleting {
+		if d := &n.Deleting[i]; !d.Acked && len(ops) < maxSessionOps && c.acknowledged(d.Round, d) {
+			d.Acked, p.push = true, true
+			ops = append(ops, Put(deletingKey(d), appendDeleting(nil, d)))
+		}
+	}
+	for _, d := range c.lists {
+		if len(ops) >= maxSessionOps {
+			break
+		}
+		d.Since, d.Round, d.Next = c.sess.Version+1, c.sess.Version+1, c.sess.Next
+		i, _ := slices.BinarySearchFunc(n.Deleting, d, cmpDeleting)
+		n.Deleting = slices.Insert(n.Deleting, i, d)
+		ops, p.push = append(ops, Put(deletingKey(&d), appendDeleting(nil, &d))), true
+	}
 	if p.push {
 		n.Version++
 	}
-	if c.sess.Version > c.sess.Acked && c.acknowledged(c.sess.Version) {
+	if c.sess.Version > c.sess.Acked && c.acknowledged(c.sess.Version, nil) {
 		n.Acked, p.push = c.sess.Version, true
 	}
 	n.Sessions = slices.DeleteFunc(n.Sessions, func(e SessionEntry) bool {
@@ -445,6 +474,58 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 }
 
 func sessionKey(id uint64) []byte { return ctlKey(CtlSession, bigEndian.AppendUint64(nil, id)) }
+
+// list stages volume v of pool, whose deleting record a shard leader named, for the next Step to
+// list as being deleted, unless the table lists it or it is staged.
+func (c *Control) list(pool core.PoolID, v core.VolumeID) {
+	d := chunkstore.DeletingVolume{Pool: pool, Volume: v}
+	_, listed := slices.BinarySearchFunc(c.sess.Deleting, d, cmpDeleting)
+	if !listed && !slices.ContainsFunc(c.lists, func(x chunkstore.DeletingVolume) bool { return cmpDeleting(x, d) == 0 }) {
+		c.lists = append(c.lists, d)
+	}
+}
+
+func cmpDeleting(a, b chunkstore.DeletingVolume) int {
+	return cmp.Or(cmp.Compare(a.Pool, b.Pool), cmp.Compare(a.Volume, b.Volume))
+}
+
+// A volume being deleted is keyed by its pool and ID, 32 bits each.
+func deletingKey(d *chunkstore.DeletingVolume) []byte {
+	return ctlKey(CtlDeleting, bigEndian.AppendUint32(bigEndian.AppendUint32(nil, uint32(d.Pool)), uint32(d.Volume)))
+}
+
+// A volume being deleted holds the version first listing it, the version its round started at,
+// the next session ID when it was listed and its flags, 1 once its round is acknowledged and 2
+// once swept, as uvarints.
+func appendDeleting(dst []byte, d *chunkstore.DeletingVolume) []byte {
+	var flags uint64
+	if d.Acked {
+		flags |= 1
+	}
+	if d.Swept {
+		flags |= 2
+	}
+	for _, v := range [...]uint64{d.Since, d.Round, d.Next, flags} {
+		dst = binary.AppendUvarint(dst, v)
+	}
+	return dst
+}
+
+// decodeDeleting decodes the volume being deleted under key name; ErrMalformed for a name not of
+// 8 bytes, a round before the version first listing it, or anything appendDeleting would not write.
+func decodeDeleting(name, b []byte) (chunkstore.DeletingVolume, error) {
+	d := decoder{b: b}
+	e := chunkstore.DeletingVolume{Since: d.uvarint(), Round: d.uvarint(), Next: d.uvarint()}
+	flags := d.uvarint()
+	if len(name) != 8 || d.bad || len(d.b) != 0 || flags > 3 || e.Since == 0 || e.Round < e.Since {
+		return chunkstore.DeletingVolume{}, ErrMalformed
+	}
+	e.Pool, e.Volume, e.Acked, e.Swept = core.PoolID(bigEndian.Uint32(name)), core.VolumeID(bigEndian.Uint32(name[4:])), flags&1 != 0, flags&2 != 0
+	if !bytes.Equal(appendDeleting(nil, &e), b) {
+		return chunkstore.DeletingVolume{}, ErrMalformed
+	}
+	return e, nil
+}
 
 // The session table's head, under session ID 0: the next ID, the version and the acknowledged
 // version, 8 bytes each.
