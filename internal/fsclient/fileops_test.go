@@ -166,3 +166,33 @@ func TestAPunchSendsNothingPastAllocEnd(t *testing.T) {
 		}
 	}
 }
+
+// A punch whose handle's session the mount left while it waited for its flush fails EIO rather
+// than punch under the new session, as a WRITE whose session was left during its raise does.
+func TestAPunchWhoseSessionWasLeftDuringItsFlushFails(t *testing.T) {
+	g := granted(0, 64)
+	h := newMount(t, Config{Grants: g, WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(8000)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.held = true
+	u := h.fallocate(ino, fh, 0, 4096, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize)
+	if len(h.chunks) != 1 || h.chunks[0].Punch != 0 {
+		t.Fatalf("want the flush alone in flight, got %+v", h.chunks)
+	}
+	flush := h.chunks[0]
+	h.chunks = nil
+	var out Output
+	h.m.SetSession(8, &out)
+	h.answerChunk(flush)
+	h.serve()
+	for _, c := range h.chunks {
+		if c.Punch != 0 {
+			t.Fatalf("a punch on a handle of the session the mount left was sent under the new one: %+v", c)
+		}
+	}
+	h.held = false
+	h.serve()
+	h.errno(u, EIO)
+}
