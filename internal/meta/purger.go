@@ -29,18 +29,20 @@ const (
 )
 
 // PurgePunch is a punch a purger asks its host to send, under Token: chunk Index of a volume's
-// inode, zeroed from byte Off of the chunk to its end, which deletes the chunk when Off is 0. It
-// carries the purger's chunkstore.PurgerSession and its Raft term as the incarnation.
+// inode in Pool, its volume's record's, zeroed from byte Off of the chunk to its end, which
+// deletes the chunk when Off is 0. It carries the purger's chunkstore.PurgerSession and its Raft
+// term as the incarnation.
 type PurgePunch struct {
 	Token, Session, Incarnation uint64
+	Pool                        core.PoolID
 	Volume                      uint32
 	Inode                       uint64
 	Index, Off                  uint32
 }
 
-// purger is a group's purger in term: the run of entries it read, the entry at it punches, the
-// punches of it sent since the entry's start, the tokens of those in flight, and the Txn it waits
-// on. pending is the entries its last scan found, drained or not, and moved when it last found
+// purger is a group's purger in term: the run of entries it read and their volume's pool, the
+// entry at it punches, the punches of it sent since the entry's start, the tokens of those in
+// flight, and the Txn it waits on. pending is the entries its last scan found, drained or not, and moved when it last found
 // none, recorded progress or removed a run, progressed that one happened since. failed abandons the
 // run once its punches are in; idle is when it may read the lists again, from cursor; woken, that an
 // entry was added or a drain answered since its pass began, which then goes on from the lists' start
@@ -48,6 +50,7 @@ type PurgePunch struct {
 type purger struct {
 	group, term uint64
 	run         []runEntry
+	pool        core.PoolID
 	at          int
 	step        uint64
 	flight      []uint64
@@ -164,7 +167,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		}
 		sv.next++
 		k := decodePurgeKey(e.key)
-		pp := PurgePunch{Token: ServerToken | sv.next, Session: chunkstore.PurgerSession(s.group), Incarnation: p.term,
+		pp := PurgePunch{Token: ServerToken | sv.next, Session: chunkstore.PurgerSession(s.group), Incarnation: p.term, Pool: p.pool,
 			Volume: k.volume, Inode: binary.BigEndian.Uint64(e.key[len(e.key)-8:]), Index: uint32(c), Off: off}
 		if sv.pplant.noTerm {
 			pp.Incarnation = 1
@@ -298,7 +301,8 @@ func (sv *Server) PurgerState(ctx *core.Context, group uint64) (running bool, pe
 // waits PurgeIdle, unless the purger was woken since. A slot whose list has more stays the cursor's while it gives a run. An entry
 // that does not decode is counted in BadPurges and kept, as is one whose file's drain has not
 // ended: it ends the run before it, and a run starts after the ones that begin the list. ponytail: a slot whose first PurgeRun entries all
-// fail to decode is passed over for good; seek past them if such corruption is ever seen.
+// fail to decode is passed over for good; seek past them if such corruption is ever seen. A volume
+// with no record in s is passed over whole and counted in BadPurges, since its entries name no pool.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 	p.at, p.step, p.refused, p.pending = 0, 0, false, 0
 	end := []byte{SpaceFS + 1}
@@ -322,6 +326,15 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 			continue
 		}
 		k := decodePurgeKey(sv.scan.KVs[0].Key)
+		if p.pool = sv.poolOf(s, k.volume); p.pool == 0 {
+			sv.BadPurges++
+			if k.volume == 1<<32-1 {
+				p.cursor = append(p.cursor[:0], SpaceFS+1)
+			} else {
+				p.cursor = appendFSHead(p.cursor[:0], k.volume+1, 0)
+			}
+			continue
+		}
 		slot := k.inode >> SeqBits << SeqBits
 		lo := appendSlotTag(nil, k.volume, slot, SlotPurge)
 		hi := appendSlotTag(nil, k.volume, slot, SlotPurge+1)
@@ -361,6 +374,19 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 		}
 	}
 	return false
+}
+
+// poolOf is the pool of volume's record in s, 0 if s holds none.
+func (sv *Server) poolOf(s *Shard, volume uint32) core.PoolID {
+	key, err := AppendKey(nil, &Key{Space: SpaceVolume, Volume: volume, Tag: VolumeRecord})
+	if err != nil || s.Scan(key, after(key), 1, &sv.scan) != nil || len(sv.scan.KVs) == 0 {
+		return 0
+	}
+	r, err := DecodeVolume(sv.scan.KVs[0].Value)
+	if err != nil {
+		return 0
+	}
+	return r.Pool
 }
 
 // fsHead is the length of an fs/ key's space, volume and inode.

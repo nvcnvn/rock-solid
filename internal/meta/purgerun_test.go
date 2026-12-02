@@ -395,6 +395,7 @@ func (r *purgeRun) act() {
 	case !r.root:
 		o.kind = opRoot
 		r.fs.Root(&Attr{Mode: ModeDir | 0o755, Nlink: 2})
+		r.fs.Txn.Ops = append(r.fs.Txn.Ops, putRecord(1, 1))
 	case len(live) < purgeFiles && r.rng.Chance(1, 4) || len(live) == 0:
 		f := &purgeFile{ino: r.next, name: fmt.Appendf(nil, "f%d", r.next)}
 		if r.rng.Chance(1, purgeKeepOdds) {
@@ -739,7 +740,7 @@ func TestAPurgerSendsNoPunchOnceItsLeaseLapsed(t *testing.T) {
 		l := c.elect()
 		c.heartbeat()
 		key := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: 1 << SeqBits, Tag: SlotPurge, ID: 1<<SeqBits | 3})
-		c.txn(l, Txn{Ops: []Op{Put(key, AppendPurge(nil, Purge{Start: 0, End: 2}))}}, 1)
+		c.txn(l, Txn{Ops: []Op{putRecord(1, 1), Put(key, AppendPurge(nil, Purge{Start: 0, End: 2}))}}, 1)
 		c.settle()
 		sv := NewServer()
 		sv.window, sv.pplant.noLease = 1, plant
@@ -774,7 +775,7 @@ func TestAPurgerPassesOverAnEntryThatDoesNotDecode(t *testing.T) {
 	key := func(ino uint64) []byte {
 		return mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: 1 << SeqBits, Tag: SlotPurge, ID: 1<<SeqBits | ino})
 	}
-	c.txn(l, Txn{Ops: []Op{Put(key(3), []byte("x")), Put(key(4), AppendPurge(nil, Purge{Start: 0, End: 1}))}}, 1)
+	c.txn(l, Txn{Ops: []Op{putRecord(1, 1), Put(key(3), []byte("x")), Put(key(4), AppendPurge(nil, Purge{Start: 0, End: 1}))}}, 1)
 	c.settle()
 	sv := NewServer()
 	var ps []PurgePunch

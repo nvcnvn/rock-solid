@@ -96,12 +96,14 @@ type nodesRun struct {
 	evictAt core.Tick
 	// sent, if set, sees each send a device's loop makes.
 	sent func(dm *devMachine, a *core.Action)
+	// pools is how many pools setup places on the disks, from runPool up.
+	pools int
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 	set := sim.DefaultSettings()
 	set.PoolBytes = 32 << 20
-	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn))}
+	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invVoters, func() error { return r.voterErr })
 	r.inv.Register(invLoops, r.loopsRun)
@@ -385,12 +387,14 @@ func (r *nodesRun) setup() error {
 				}
 			}
 		}
-		if err := c.SetPool(runPool, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, ds); err != nil {
-			r.t.Fatal(err)
+		for p := range core.PoolID(r.pools) {
+			if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, ds); err != nil {
+				r.t.Fatal(err)
+			}
 		}
 		return acts
 	})
-	if !r.until(setupWithin, func() bool { l := r.leader(); return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == 1 }) {
+	if !r.until(setupWithin, func() bool { l := r.leader(); return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == r.pools }) {
 		return errors.New("the pool was never placed")
 	}
 	r.t.Logf("pool placed at %d", r.s.Time())

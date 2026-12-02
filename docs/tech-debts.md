@@ -200,7 +200,7 @@
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
 - **Remove when:** the **Volume record dropped** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
 
-## Workaround: a node's purges punch the pool of its `-pool`
-- **Where:** `DeviceConfig.Pool` in `internal/node/device.go`, set from the node's `-pool` in `cmd/rock-solid/node_linux.go`; `Device.purge` in `internal/node/purge.go`
-- **Why:** a purge entry and the `PurgePunch` the purger hands its node name a volume and inode but not the volume's pool, while a disk's store serves every pool placed on it, so the node punches each purge in the one pool its flag names. A volume of another pool is never purged: its freed chunks keep their space, and each punch leaves in the node's pool a tombstone no sweep removes. No data is lost while a volume stays in one pool, since volume IDs are global.
-- **Remove when:** the **Purges name their volume's pool** item lands: each punch carries its volume's pool and the node's `-pool` goes.
+## Workaround: a mount's pool is its node's `-pool`
+- **Where:** `nodeConfig.Pool` in `cmd/rock-solid/main.go`, from the node's `-pool`, handed to `fuse.Config.Pool` in `cmd/rock-solid/mount_linux.go`
+- **Why:** a mount does not read its volume's record yet, so it writes the volume's chunks in the pool its node's flag names, while purges punch them in the record's pool. A mount whose `-pool` is not its volume's writes chunks that the volume's purges never reach.
+- **Remove when:** the mount takes its pool and `case_index` from its volume's record, the unticked **A mount takes its pool from its volume's record** in phase 6; then `-pool` goes.

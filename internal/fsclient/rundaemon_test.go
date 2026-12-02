@@ -197,6 +197,11 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			if err := d.root.Root(&rootAttr); err != nil {
 				panic(err)
 			}
+			rec, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
+			if err != nil {
+				panic(err)
+			}
+			d.root.Txn.Ops = append(d.root.Txn.Ops, meta.Put(rec, meta.AppendVolume(nil, &meta.Volume{Pool: 1})))
 			d.sendRoot()
 		})
 	})

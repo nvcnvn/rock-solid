@@ -33,7 +33,7 @@ func newOwner(t *testing.T, p regPlants) *owner {
 	if err := o.fs.Root(&Attr{Mode: ModeDir | 0o755, Nlink: 2}); err != nil {
 		t.Fatal(err)
 	}
-	o.c.txn(o.l, o.fs.Txn, 1)
+	o.c.txn(o.l, Txn{Ops: append(o.fs.Txn.Ops, putRecord(1, 1))}, 1)
 	a := regAttr
 	if err := o.fs.Create(RootInode, RootInode, []byte("f"), regFile, &a, nil, 1); err != nil {
 		t.Fatal(err)

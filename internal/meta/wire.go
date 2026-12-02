@@ -610,7 +610,8 @@ type Server struct {
 	pt      Txn
 	pbuf    []byte
 	pplant  purgePlants
-	// BadPurges counts the reads of purge entries that do not decode, which the purger passes over.
+	// BadPurges counts the reads of purge entries that do not decode and the passes over a volume
+	// with no record in the shard, whose entries name no pool, which the purger passes over.
 	BadPurges uint64
 	// window and every are PurgeWindow and PurgeProgress, which a test lowers.
 	window int

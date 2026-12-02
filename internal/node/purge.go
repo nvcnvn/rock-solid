@@ -70,7 +70,7 @@ func (d *Device) purge(ctx *core.Context, out *DeviceOutput) {
 		for _, p := range ph.punches {
 			pc := d.purgeClient(ctx, i, &p)
 			ph.out.Reset()
-			f := chunkstore.File{Pool: d.cfg.Pool, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}
+			f := chunkstore.File{Pool: p.Pool, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}
 			if pc.cl.Punch(ctx, p.Token, f, uint64(p.Index)*core.ChunkSize+uint64(p.Off), core.ChunkSize-uint64(p.Off), &ph.out) != nil {
 				d.sv.Punched(p.Token, false)
 			}

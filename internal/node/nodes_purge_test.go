@@ -18,8 +18,8 @@ import (
 
 // The purge run: the nodes run's cluster with a filesystem group, fsGroup, whose voters the
 // control plane places on the storage nodes' devices, and a mount on a node of its own. The mount
-// creates purgeFiles files of fileChunks chunks and writes a block into each chunk under node 4's
-// session. Then, under faults (a storage node crashed and restarted, the filesystem group's
+// creates each volume, volume v in pool v, with purgeFiles files of fileChunks chunks, and writes
+// a block into each chunk under node 4's session. Then, under faults (a storage node crashed and restarted, the filesystem group's
 // leader's among them, and links between storage nodes cut), it unlinks some files and
 // truncates the others, sending each change to the group's leader until the leader's state shows
 // it. Once every link heals and every node is back, every purge entry must be gone within
@@ -38,6 +38,8 @@ var purgeWithin = 30 * Interval
 
 type purgeRun struct {
 	*nodesRun
+	// vols is how many volumes the run makes, each in a pool of its own.
+	vols    int
 	mount   core.NodeID
 	cl      *chunkstore.Client
 	cout    chunkstore.ClientOutput
@@ -55,7 +57,7 @@ type purgeRun struct {
 }
 
 func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
-	r := &purgeRun{nodesRun: newNodesRun(t, seed, loopPlants{purge: p})}
+	r := &purgeRun{nodesRun: newNodesRun(t, seed, loopPlants{purge: p}), vols: 1}
 	r.inv.Register(invPunch, func() error { return r.punchErr })
 	r.inv.Register(invPurged, func() error { return r.purgeErr })
 	r.sent = r.checkPunch
@@ -131,8 +133,9 @@ func (r *purgeRun) leader() (*devMachine, *meta.RoundShard) {
 	return nil, nil
 }
 
-func fsKey(k meta.Key) []byte {
-	k.Space, k.Volume = meta.SpaceFS, 1
+// fsKey is k in volume v's fs/ space.
+func fsKey(v uint32, k meta.Key) []byte {
+	k.Space, k.Volume = meta.SpaceFS, v
 	b, err := meta.AppendKey(nil, &k)
 	if err != nil {
 		panic(err)
@@ -143,14 +146,14 @@ func fsKey(k meta.Key) []byte {
 // get reads key from a's state.
 func get(a *meta.RoundShard, key []byte) ([]byte, bool) { return a.Shard().State().Tree().Get(key) }
 
-func attrOf(a *meta.RoundShard, ino uint64) (meta.Attr, bool) {
+func attrOf(a *meta.RoundShard, vol uint32, ino uint64) (meta.Attr, bool) {
 	var at meta.Attr
-	v, ok := get(a, fsKey(meta.Key{Inode: ino, Tag: meta.InodeAttr}))
+	v, ok := get(a, fsKey(vol, meta.Key{Inode: ino, Tag: meta.InodeAttr}))
 	return at, ok && meta.DecodeAttr(v, &at) == nil
 }
 
-func pendingOf(a *meta.RoundShard, ino uint64) *meta.Purge {
-	v, ok := get(a, fsKey(meta.Key{Tag: meta.SlotPurge, ID: ino}))
+func pendingOf(a *meta.RoundShard, vol uint32, ino uint64) *meta.Purge {
+	v, ok := get(a, fsKey(vol, meta.Key{Tag: meta.SlotPurge, ID: ino}))
 	if !ok {
 		return nil
 	}
@@ -161,9 +164,9 @@ func pendingOf(a *meta.RoundShard, ino uint64) *meta.Purge {
 	return &p
 }
 
-// commit sends the Txn build makes from the leader's state until done holds of that state, again
-// every 10 heartbeats while it does not.
-func (r *purgeRun) commit(what string, done func(a *meta.RoundShard) bool, build func(fs *meta.FS, a *meta.RoundShard) error) error {
+// commit sends the Txn build makes in volume vol from the leader's state until done holds of that
+// state, again every 10 heartbeats while it does not.
+func (r *purgeRun) commit(what string, vol uint32, done func(a *meta.RoundShard) bool, build func(fs *meta.FS, a *meta.RoundShard) error) error {
 	r.sentAt = 0
 	ok := r.until(60*Interval, func() bool {
 		dm, a := r.leader()
@@ -176,7 +179,7 @@ func (r *purgeRun) commit(what string, done func(a *meta.RoundShard) bool, build
 		if r.sentAt != 0 && r.s.Time() < r.sentAt+10*Interval {
 			return false
 		}
-		fs := meta.FS{Volume: 1}
+		fs := meta.FS{Volume: vol}
 		if err := build(&fs, a); err != nil {
 			r.t.Fatalf("%s: %v", what, err)
 		}
@@ -207,7 +210,7 @@ func cutOf(i int) uint64 {
 	return [...]uint64{core.ChunkSize / 3, 2*core.ChunkSize + 5*core.BlockSize + 17, core.ChunkSize, 0}[i/2%4]
 }
 
-// prepare places the filesystem group, commits its root and files, and writes every chunk.
+// prepare places the filesystem group, commits each volume and its files, and writes every chunk.
 func (r *purgeRun) prepare() error {
 	if err := r.setup(); err != nil {
 		return err
@@ -221,17 +224,20 @@ func (r *purgeRun) prepare() error {
 		}
 		return acts
 	})
-	if err := r.commit("the root", func(a *meta.RoundShard) bool { _, ok := attrOf(a, meta.RootInode); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
-		return fs.Root(&meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2})
-	}); err != nil {
-		return err
-	}
-	for i := range purgeFiles {
-		if err := r.commit(fmt.Sprintf("file %d's create", i), func(a *meta.RoundShard) bool { _, ok := attrOf(a, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
-			at := meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1, Size: fileChunks * core.ChunkSize, AllocEnd: fileChunks}
-			return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &at, nil, 1)
+	for vol := range uint32(r.vols) {
+		vol++
+		if err := r.commit(fmt.Sprintf("volume %d", vol), vol, func(a *meta.RoundShard) bool { _, ok := attrOf(a, vol, meta.RootInode); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
+			return fs.CreateVolume(&meta.Volume{Pool: core.PoolID(vol)}, nil, 0, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2})
 		}); err != nil {
 			return err
+		}
+		for i := range purgeFiles {
+			if err := r.commit(fmt.Sprintf("volume %d's file %d's create", vol, i), vol, func(a *meta.RoundShard) bool { _, ok := attrOf(a, vol, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
+				at := meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1, Size: fileChunks * core.ChunkSize, AllocEnd: fileChunks}
+				return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &at, nil, 1)
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	if err := r.write(); err != nil {
@@ -241,20 +247,29 @@ func (r *purgeRun) prepare() error {
 	return nil
 }
 
-// change commits file i's unlink, or its truncate to cutOf(i).
+// change commits file i's unlink, or its truncate to cutOf(i), in every volume.
 func (r *purgeRun) change(i int) error {
-	if r.unlinks(i) {
-		return r.commit(fmt.Sprintf("file %d's unlink", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return !ok || at.Nlink == 0 }, func(fs *meta.FS, a *meta.RoundShard) error {
-			at, _ := attrOf(a, fileIno(i))
-			return fs.Unlink(meta.RootInode, fileName(i), fileIno(i), &at, 2)
-		})
+	for vol := range uint32(r.vols) {
+		vol++
+		var err error
+		if r.unlinks(i) {
+			err = r.commit(fmt.Sprintf("volume %d's file %d's unlink", vol, i), vol, func(a *meta.RoundShard) bool { at, ok := attrOf(a, vol, fileIno(i)); return !ok || at.Nlink == 0 }, func(fs *meta.FS, a *meta.RoundShard) error {
+				at, _ := attrOf(a, vol, fileIno(i))
+				return fs.Unlink(meta.RootInode, fileName(i), fileIno(i), &at, 2)
+			})
+		} else {
+			err = r.commit(fmt.Sprintf("volume %d's file %d's truncate", vol, i), vol, func(a *meta.RoundShard) bool { at, ok := attrOf(a, vol, fileIno(i)); return ok && at.Size == cutOf(i) }, func(fs *meta.FS, a *meta.RoundShard) error {
+				at, _ := attrOf(a, vol, fileIno(i))
+				b := at
+				b.Size = cutOf(i)
+				return fs.Truncate(fileIno(i), &at, &b, pendingOf(a, vol, fileIno(i)))
+			})
+		}
+		if err != nil {
+			return err
+		}
 	}
-	return r.commit(fmt.Sprintf("file %d's truncate", i), func(a *meta.RoundShard) bool { at, ok := attrOf(a, fileIno(i)); return ok && at.Size == cutOf(i) }, func(fs *meta.FS, a *meta.RoundShard) error {
-		at, _ := attrOf(a, fileIno(i))
-		b := at
-		b.Size = cutOf(i)
-		return fs.Truncate(fileIno(i), &at, &b, pendingOf(a, fileIno(i)))
-	})
+	return nil
 }
 
 // finish heals every link and runs until no purge entry is left and the stores hold no chunk of
@@ -287,7 +302,8 @@ func (r *purgeRun) run() error {
 	return r.finish(purgeFiles)
 }
 
-// write writes a block of ones at the start of every chunk of every file, under node 4's session.
+// write writes a block of ones at the start of every chunk of every file of every volume, under
+// node 4's session.
 func (r *purgeRun) write() error {
 	sr := r.ns[0]
 	ctx4 := r.s.Node(sr.id).Context()
@@ -315,17 +331,19 @@ func (r *purgeRun) write() error {
 		}
 		r.cout.Reset()
 		r.cl.SetTable(ctx, table, &r.cout)
-		for i := range purgeFiles {
-			f := chunkstore.File{Pool: runPool, Volume: 1, Inode: core.InodeID(fileIno(i))}
-			for c := range uint64(fileChunks) {
-				if err := r.cl.Write(ctx, 1, f, c*core.ChunkSize, block, false, &r.cout); err != nil {
-					r.t.Fatal(err)
+		for vol := range r.vols {
+			for i := range purgeFiles {
+				f := chunkstore.File{Pool: core.PoolID(vol + 1), Volume: core.VolumeID(vol + 1), Inode: core.InodeID(fileIno(i))}
+				for c := range uint64(fileChunks) {
+					if err := r.cl.Write(ctx, 1, f, c*core.ChunkSize, block, false, &r.cout); err != nil {
+						r.t.Fatal(err)
+					}
 				}
 			}
 		}
 		return append(acts, r.cout.Actions...)
 	})
-	if !r.until(setupWithin, func() bool { return r.written == purgeFiles*fileChunks }) {
+	if !r.until(setupWithin, func() bool { return r.written == r.vols*purgeFiles*fileChunks }) {
 		return fmt.Errorf("at %d %d of the mount's writes were answered", r.s.Time(), r.written)
 	}
 	return nil
@@ -382,42 +400,57 @@ func (r *purgeRun) purged() bool {
 		return false
 	}
 	var sc meta.ScanResult
-	err := a.Shard().Scan(fsKey(meta.Key{Tag: meta.SlotPurge}), fsKey(meta.Key{Tag: meta.SlotPurge + 1}), 1, &sc)
-	return err == nil && len(sc.KVs) == 0
+	for vol := range uint32(r.vols) {
+		if err := a.Shard().Scan(fsKey(vol+1, meta.Key{Tag: meta.SlotPurge}), fsKey(vol+1, meta.Key{Tag: meta.SlotPurge + 1}), 1, &sc); err != nil || len(sc.KVs) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
-// purging reports whether the filesystem group's leader holds file i's purge entry.
+// purging reports whether the filesystem group's leader holds file i's purge entry in volume 1.
 func (r *purgeRun) purging(i int) bool {
 	_, a := r.leader()
-	return a != nil && pendingOf(a, fileIno(i)) != nil
+	return a != nil && pendingOf(a, 1, fileIno(i)) != nil
 }
 
-// held is how many chunks of file i past its change the stores of their PGs' members hold, a
-// chunk counted once per member that holds it. A disk a PG left keeps its copies, which no purge
-// reaches.
+// held is how many chunks of file i past its change, in every volume, the stores of their PGs'
+// members hold in the volume's pool, a chunk counted once per member that holds it. A disk a PG
+// left keeps its copies, which no purge reaches.
 func (r *purgeRun) held(i int) int {
 	n, from := 0, uint64(0)
 	if !r.unlinks(i) {
 		from = meta.Chunks(cutOf(i))
 	}
-	for c := from; c < fileChunks; c++ {
-		id := core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(i)), Index: uint32(c)}
-		for _, sr := range r.ns {
-			for _, dm := range sr.dms {
-				if d := dm.dl.D; d != nil && d.Store() != nil && d.Store().Index() != nil && d.Replica() != nil && member(d.Replica(), id) &&
-					len(d.Store().Index().Extents(nil, runPool, id, 0)) != 0 {
+	for vol := range r.vols {
+		pool := core.PoolID(vol + 1)
+		for c := from; c < fileChunks; c++ {
+			id := core.ChunkID{Volume: core.VolumeID(vol + 1), Inode: core.InodeID(fileIno(i)), Index: uint32(c)}
+			r.stores(func(d *Device) {
+				if member(d.Replica(), pool, id) && len(d.Store().Index().Extents(nil, pool, id, 0)) != 0 {
 					n++
 				}
-			}
+			})
 		}
 	}
 	return n
 }
 
-// member reports whether rep's disk is a member of chunk c's PG in its table.
-func member(rep *chunkstore.Replica, c core.ChunkID) bool {
+// stores calls f with every device running a store and a replica.
+func (r *purgeRun) stores(f func(d *Device)) {
+	for _, sr := range r.ns {
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil && d.Store() != nil && d.Store().Index() != nil && d.Replica() != nil {
+				f(d)
+			}
+		}
+	}
+}
+
+// member reports whether rep's disk is a member of chunk c's PG of pool in its table.
+func member(rep *chunkstore.Replica, pool core.PoolID, c core.ChunkID) bool {
 	t := rep.Table()
-	i := slices.IndexFunc(t.Pools, func(p chunkstore.PoolTable) bool { return p.ID == runPool })
+	i := slices.IndexFunc(t.Pools, func(p chunkstore.PoolTable) bool { return p.ID == pool })
 	if i < 0 {
 		return false
 	}
@@ -485,6 +518,29 @@ func TestAnUnlinkedFilesChunksAreFreedOnAStorageNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.finish(1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A truncate in each of two pools on the same disks frees its chunks in its own pool: each punch
+// names its volume's pool.
+func TestATruncateInEachOfTwoPoolsFreesItsChunksInItsOwnPool(t *testing.T) {
+	r := newPurgeRun(t, 0, purgePlants{})
+	r.pools, r.vols = 2, 2
+	if err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	const file = 1
+	if r.unlinks(file) || r.held(file) == 0 {
+		t.Fatalf("file %d is unlinked, or no store holds its chunks before its truncate", file)
+	}
+	if err := r.change(file); err != nil {
+		t.Fatal(err)
+	}
+	if !r.until(purgeWithin, func() bool { return r.purged() && r.held(file) == 0 }) {
+		t.Fatalf("at %d purge entries left %v, the stores hold %d chunks past the cuts", r.s.Time(), !r.purged(), r.held(file))
+	}
+	if err := r.inv.Check(); err != nil {
 		t.Fatal(err)
 	}
 }
