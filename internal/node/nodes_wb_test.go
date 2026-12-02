@@ -535,7 +535,7 @@ func wbWords(id uint64, off int64, n int) []byte {
 // 4's session evicted.
 func (w *wbRun) faults(d core.Tick) {
 	end := w.s.Time() + d
-	for w.s.Time() < end && w.errnoErr == nil {
+	for w.s.Time() < end && w.errnoErr == nil && !w.stopped() {
 		w.until(core.Tick(w.rng.Below(uint64(2*Interval))), func() bool { return false })
 		down := 0
 		for i := range w.vs {

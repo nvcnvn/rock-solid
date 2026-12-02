@@ -117,6 +117,16 @@ func (dm *devMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, a
 	return dm.done(acts)
 }
 
+// resumed checks the usage table of a store that starts serving on log against its index, before
+// a replica settles on it a write replay held, and stops the run at the first mismatch.
+func (dm *devMachine) resumed(log *disklog.Log) {
+	if r := dm.sr.r; log != nil && r.usageErr == nil {
+		if err := dm.dl.D.Store().CheckUsage(); err != nil {
+			r.usageErr = fmt.Errorf("at %d device %#x as its store resumed: %w", r.s.Time(), dm.dl.Cfg.Device, err)
+		}
+	}
+}
+
 func (dm *devMachine) OnReply(_ *loop.Log, r loop.Reply) { dm.dl.OnReply(r) }
 
 // done serves the loop the store's log and mails the node what the device output for it.
@@ -133,6 +143,7 @@ func (dm *devMachine) done(acts []core.Action) []core.Action {
 			log = st.Log()
 		}
 		if dm.lg.Log() != log {
+			dm.resumed(log)
 			dm.lg.Serve(log)
 		}
 	}

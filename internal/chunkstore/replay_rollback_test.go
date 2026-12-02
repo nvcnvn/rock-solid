@@ -578,3 +578,39 @@ func TestASlotAGatedWriteEmptiedWaitsUntilTheFloorPassesIt(t *testing.T) {
 	h.holds()
 	h.checkSlots()
 }
+
+// A member's write is not gated, so it is mapped once durable, but replay holds it all the same when its interval is at
+// or past the PG's newest persisted decision: the cleaner keeps the segment holding what it overwrote until the replay
+// floor passes it too. Freed, that segment was reused for metadata, and the restarted store's settle of the write took
+// its blocks from a metadata segment's live count (seed 11 of TestMountsWriteBackUnderTheLeadersGrants).
+func TestTheCleanerKeepsWhatAMemberWriteReplayHoldsOverwroteUntilTheFloorPassesIt(t *testing.T) {
+	h := newHarness(t, cleanConfig())
+	h.inv.Off(invMove)
+	h.inv.Off(invReads)
+	c := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.sync(h.write(c, 0, fill(4*core.BlockSize, 0x11), 0))
+	for i := range 40 {
+		h.sync(h.write(chunk(1), 0, fill(64*core.BlockSize, byte(i)), 0))
+	}
+	seg := uint32(uint64(h.s.ix.overlapping(nil, testPool, c, 0, 0, 4)[0].Header) / uint64(h.s.sb.SegmentBlocks))
+	h.s.beginCheckpoint(&h.ctx, true, &h.out)
+	v := MakeVersion(2, 1)
+	h.sync(h.writeReq(c, 0, fill(4*core.BlockSize, 0x22), Request{Version: v}))
+	h.clean(int(h.s.sb.SegmentCount))
+	if u, _ := h.s.Log().Usage(seg); u.State != disklog.SegmentUsed {
+		t.Fatalf("segment %d holding what the member's write overwrote is %+v, the floor %d", seg, u, h.s.Log().ReplayFloor())
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	h.holds()
+	if got := h.readNow(c, 0, 4*core.BlockSize); !bytes.Equal(got, fill(4*core.BlockSize, 0x11)) {
+		t.Fatalf("before the decision the chunk reads %x, not the version replay maps", got[:8])
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(c, v)
+	if got := h.readNow(c, 0, 4*core.BlockSize); !bytes.Equal(got, fill(4*core.BlockSize, 0x22)) {
+		t.Fatalf("the member's write reads %x", got[:8])
+	}
+	h.holds()
+}

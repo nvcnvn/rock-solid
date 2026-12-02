@@ -86,8 +86,8 @@ type nodesRun struct {
 	cuts []cut
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
-	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr error
-	epoch, sessions                                                             uint64
+	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr error
+	epoch, sessions                                                                       uint64
 	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for
 	// none; planted plants a bug in each voter's host running, every step; with evicts the
 	// leader evicts node 4's session at evictAt, drawn from erng once a round.
@@ -344,8 +344,9 @@ func (r *nodesRun) until(within core.Tick, done func() bool) bool {
 	return true
 }
 
-// stopped reports whether the auditor confirmed a violation, which ends the run.
-func (r *nodesRun) stopped() bool { return r.audit != nil && r.audit.err != nil }
+// stopped reports whether the auditor confirmed a violation or a store resumed with a usage table
+// short of its index, either of which ends the run.
+func (r *nodesRun) stopped() bool { return r.audit != nil && r.audit.err != nil || r.usageErr != nil }
 
 // step takes a step, healing a link once due and evicting once due.
 func (r *nodesRun) step() {
@@ -569,6 +570,9 @@ func (r *nodesRun) unsettled() string {
 
 // usage checks each running store's usage table against its index.
 func (r *nodesRun) usage() error {
+	if r.usageErr != nil {
+		return r.usageErr
+	}
 	for _, sr := range r.ns {
 		if !r.s.Node(sr.id).Up() {
 			continue
