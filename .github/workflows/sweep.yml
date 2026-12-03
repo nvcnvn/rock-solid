@@ -1,13 +1,13 @@
-# The seed sweep: every hour, scripts/seeds.sh over the next fresh range of seeds at the head of main
-# (SEEDS_RANGE, the k-th range of each test's own count), split across at most 3 hosted jobs, recorded in
+# The seed sweep: every half hour, scripts/seeds.sh over the next fresh range of seeds at the head of main
+# (SEEDS_RANGE, the k-th range of each test's own count), split across at most 6 hosted jobs, recorded in
 # ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
-# command and facts dump. scripts/sweep-rate.sh reads the ledger. Its jobs share the cap of 9 hosted
-# jobs that agents' try runs keep under (tryrun.sh), so the gate keeps the rest of the account's 20.
+# command and facts dump. scripts/sweep-rate.sh reads the ledger. Its jobs and agents' try runs
+# (tryrun.sh, itself capped at 9) stay under 12 hosted jobs, so the gate keeps 8 of the account's 20.
 name: sweep
 
 on:
   schedule:
-    - cron: "41 * * * *"
+    - cron: "11,41 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -39,8 +39,8 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          MAX_JOBS: 3
-          TOTAL_CAP: 9
+          MAX_JOBS: 6
+          TOTAL_CAP: 12
         run: |
           busy=0
           for wf in try.yml sweep.yml; do
