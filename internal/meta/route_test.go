@@ -429,14 +429,48 @@ func TestARouterTakesAReclaimsAskerAsItsGroupsLeader(t *testing.T) {
 	}
 	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1, Err: NotLeader{Group: dataGroup, Leader: 2, Node: 1, Term: 3}}, &out)
 	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1}, &out)
-	r.Led(dataGroup, 4, 2)
-	r.Led(dataGroup, 2, 1)
+	r.Led(&ctx, dataGroup, 4, 2, &out)
+	r.Led(&ctx, dataGroup, 2, 1, &out)
 	out.Reset()
 	if err := r.Read(&ctx, &rd, 2, &out); err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Sends) != 1 || out.Sends[0].Node != 2 {
 		t.Fatalf("after node 2's ask in term 4 the router sent %+v", out.Sends)
+	}
+}
+
+// A Read in flight to an owner that then stopped goes again to the node a newer owner's ask names,
+// once, and its first answer settles it: a stopped node keeps its connections and holds the Read
+// unanswered, and a client whose re-registration it holds is evicted.
+func TestARouterSendsAReadInFlightAgainToANewerAsker(t *testing.T) {
+	m := oneShard(0)
+	r, err := NewRouter(&m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out RouterOutput
+	ctx := core.Context{Now: 1}
+	rd := Read{Start: attr(1, 2, 1), Limit: 1, Reg: RegReclaimed, Session: 7, Mount: 1, Term: 3}
+	r.Led(&ctx, dataGroup, 3, 1, &out)
+	if err := r.Read(&ctx, &rd, 1, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	r.Led(&ctx, dataGroup, 2, 0, &out)
+	r.Led(&ctx, dataGroup, 3, 1, &out)
+	if len(out.Sends) != 0 {
+		t.Fatalf("asks of the leader's term or older sent %+v", out.Sends)
+	}
+	r.Led(&ctx, dataGroup, 4, 2, &out)
+	r.Led(&ctx, dataGroup, 4, 2, &out)
+	if len(out.Sends) != 1 || out.Sends[0].Node != 2 || out.Sends[0].Token != 1 || out.Sends[0].Read != &rd {
+		t.Fatalf("after node 2's ask in term 4 the router sent %+v", out.Sends)
+	}
+	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1}, &out)
+	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1}, &out)
+	if len(out.Reads) != 1 || out.Reads[0].Err != nil {
+		t.Fatalf("the Read sent again was answered %+v", out.Reads)
 	}
 }
 

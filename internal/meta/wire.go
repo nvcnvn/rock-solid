@@ -506,6 +506,12 @@ func (c *Client) ReadLater(ctx *core.Context, rd *Read, out *RouterOutput) (uint
 	return c.next, nil
 }
 
+// Led takes node as group's leader in term, as Router.Led does, and sends what it sends again.
+func (c *Client) Led(ctx *core.Context, group, term uint64, node uint32, out *RouterOutput) {
+	c.R.Led(ctx, group, term, node, out)
+	c.send(ctx, out)
+}
+
 // OnEvent takes an Answer or ReadAnswer message, the router's timer or a lost peer; it frees a
 // message's buffer and drops one that is neither. An answer whose body does not decode settles its
 // Txn or Read as dropped, since the router has no timeout.

@@ -482,7 +482,7 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 			ctx.Pool.Free(ev.Msg.Buf)
 		}
 		if err == nil {
-			g.mc.R.Led(group, term, ev.Peer.Node)
+			g.routed(ctx, func(o *meta.RouterOutput) { g.mc.Led(ctx, group, term, ev.Peer.Node, o) })
 		}
 		if err == nil && session == g.session && g.mapped && (!g.unsettled || g.plant.noIncFence) {
 			g.reclaim(ctx, group, term)

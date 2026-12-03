@@ -306,7 +306,7 @@ func (r *Router) route(group uint64) *route {
 // Led takes node as group's leader in term, as an owner's ask to re-register names it: a leader
 // that stopped answers no NotLeader to redirect the router, and an owner evicts a session that
 // does not re-register within a lease.
-func (r *Router) Led(group, term uint64, node uint32) {
+func (r *Router) Led(ctx *core.Context, group, term uint64, node uint32, out *RouterOutput) {
 	if c := r.route(group); term > c.term || term == c.term && !c.known {
 		c.term, c.node, c.known = term, node, true
 	}

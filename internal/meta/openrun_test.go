@@ -492,7 +492,7 @@ func (c *openClient) onEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 		acts = append(acts, core.Action{Kind: core.ActSetTimer, Timer: openTick, At: ctx.Now + openGap})
 	} else if _, kind, _, _ := Peek(&ev.Msg); ev.Kind == core.EvNetRecv && kind == KindReclaim {
 		if group, session, term, err := DecodeReclaim(ctx.Pool, &ev.Msg); err == nil && session == c.session {
-			c.c.R.Led(group, term, ev.Peer.Node)
+			c.c.Led(ctx, group, term, ev.Peer.Node, &c.out)
 			c.asked, c.term = true, max(c.term, term)
 			c.reclaim(ctx)
 		}
@@ -684,6 +684,17 @@ func TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen(t *testing.T) {
 	})
 	if seeds.Default() && (paused < 15 || regs < 15) {
 		t.Fatalf("the leader stopped %d times, %d re-registrations ended while it stood still", paused, regs)
+	}
+}
+
+// A client whose re-registration step was in flight to an owner the run then stopped ignored a
+// newer owner's asks while it waited on the stopped one, which answers nothing, and was evicted
+// (seeds 753, 1135, 1389).
+func TestOpenRunsThatOnceEvictedARunningClient(t *testing.T) {
+	for _, seed := range []uint64{753, 1135, 1389} {
+		if err := newOpenRun(t, seed, regPlants{}).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
 	}
 }
 
