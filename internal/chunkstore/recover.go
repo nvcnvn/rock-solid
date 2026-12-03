@@ -191,7 +191,8 @@ func recoveryBlocks(pool core.BufPool, buf core.IOBuf) int {
 // recoverItems builds a recovery write's items: unless it relays, a write of each run of the blocks
 // its buffer carries and a punch of each run of holes, and then the entry that ends it. At the
 // primary the blocks a gated write of the interval ordered before it covers are left out first,
-// and the buffer that remains, for the members, is kept in o.buf: none when nothing is left.
+// and the buffer that remains, for the members, is kept in o.buf: its head, with the source's
+// resend records and session table version, even when no block is left.
 func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	var m blockMap
@@ -255,7 +256,7 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 	if !o.req.Relay {
 		o.items = append(o.items, item{entry: disklog.RecoveredEntry(pool, c, o.version, o.req.Interval)})
 	}
-	if !o.req.Gated || m.empty() {
+	if !o.req.Gated || src == nil {
 		return nil
 	}
 	n := m.data.count()

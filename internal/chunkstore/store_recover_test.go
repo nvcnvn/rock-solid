@@ -191,8 +191,9 @@ func TestADroppedRecoveryLeavesTheChunkWholeAtNoVersion(t *testing.T) {
 
 // A primary's recovery write leaves out every block a gated write of its interval ordered before it
 // covers, writing or punching only the rest, at that write's version, and hands the members that
-// remainder; a whole-chunk punch of the interval leaves it nothing to carry, and one ordered before
-// any write of the interval takes the kept version. One that relays logs nothing.
+// remainder; after a whole-chunk punch of the interval it carries its head alone, for the source's
+// resend records, and one ordered before any write of the interval takes the kept version. One that
+// relays logs nothing.
 func TestAPrimarysRecoveryWriteLeavesOutWhatTheIntervalCovered(t *testing.T) {
 	h := newRecoveryHarness(t)
 	k := uint32(7)
@@ -233,8 +234,8 @@ func TestAPrimarysRecoveryWriteLeavesOutWhatTheIntervalCovered(t *testing.T) {
 	h.take()
 	rec = h.recoverWrite(Request{Pool: testPool, Chunk: c2, Interval: k, Gated: true, Buf: recoveryBuf(h, img)})
 	h.settle()
-	if b := h.ordered[rec]; len(b) != 0 {
-		t.Fatalf("after a whole-chunk punch the members get %d bytes", len(b))
+	if m, got := mapOf(t, h.ordered[rec]); len(h.ordered[rec]) != core.BlockSize || len(got) != 0 || !m.empty() {
+		t.Fatalf("after a whole-chunk punch the members get %d bytes", len(h.ordered[rec]))
 	}
 
 	c3 := core.ChunkID{Volume: 1, Inode: 7, Index: 10}
