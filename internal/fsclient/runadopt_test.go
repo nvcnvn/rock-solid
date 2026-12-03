@@ -291,7 +291,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack(t *testing.T) {
 
 // The write-back adoption run's found seeds, kept as regression runs.
 func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{40} {
+	for _, seed := range []uint64{40, 506} {
 		r := newFSRun(t, seed, plants{})
 		r.adopting, r.writeBack = true, true
 		if err := r.run(); err != nil {
