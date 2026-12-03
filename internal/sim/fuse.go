@@ -17,8 +17,9 @@ const PageSize = 4096
 // File operations a mount's processes record, the low byte of an operation's first input word;
 // the rest of that word is the file's node ID, which an open reports in its second output word.
 // Inputs: open (flags), read and mapped read (offset, length), write (offset, length, the data's
-// first 8 bytes as a little-endian word), fsync, close and truncate (size). Outputs begin with the errno; a write's
-// go on with the bytes written, and a read's with the bytes returned, then with what its 8-byte
+// first 8 bytes as a little-endian word), fsync, close, truncate (size) and copy (source offset,
+// length, destination offset). Outputs begin with the errno; a write's and a copy's go on with the
+// bytes written, and a read's with the bytes returned, then with what its 8-byte
 // words say when each holds id<<32 | its offset/8: the least ID among the words that are not zero,
 // a word holding another offset counting as ID 0, and the offset of the first zero word, or of the
 // read's end if none is.
@@ -30,6 +31,7 @@ const (
 	FileFsync
 	FileClose
 	FileTruncate
+	FileCopy
 )
 
 const (
@@ -480,6 +482,36 @@ func (p *Process) Truncate(size int64) {
 			}
 		}
 		p.finish([OpWords]uint64{uint64(errno)})
+		return nil
+	})
+}
+
+// CopyRange copies n bytes of the file at src to dst with copy_file_range(2), both through the
+// handle it holds, the ranges apart (generic_copy_file_checks, fs/read_write.c): COPY_FILE_RANGE
+// with attribute changes held off while it may raise the size, then the pages it copied over
+// dropped and the size taken (__fuse_copy_file_range, file.c), a short copy returned as it is.
+func (p *Process) CopyRange(src, dst int64, n int) {
+	p.start([OpWords]uint64{FileCopy | p.held(), uint64(src), uint64(n), uint64(dst)})
+	h := p.file
+	in := h.in
+	if in.size < uint64(dst)+uint64(n) {
+		in.sizeUnstable = true
+	}
+	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(src),
+		OutNodeID: in.id, OutFh: h.fh, OutOffset: uint64(dst), Length: uint64(n)}, func(errno int32, body []byte) error {
+		in.sizeUnstable = false
+		size, err := fuseproto.DecodeWrite(body)
+		switch {
+		case errno != 0:
+			p.finish([OpWords]uint64{uint64(errno)})
+			return nil
+		case err != nil || int(size) > n:
+			p.finish([OpWords]uint64{eio})
+			return cmp.Or(err, fuseproto.ErrReply)
+		}
+		in.invalidate(dst/PageSize, (dst+int64(size)+PageSize-1)/PageSize-1)
+		p.m.updateSize(in, uint64(dst)+uint64(size), int64(size))
+		p.finish([OpWords]uint64{0, uint64(size)})
 		return nil
 	})
 }

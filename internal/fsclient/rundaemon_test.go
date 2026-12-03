@@ -388,6 +388,10 @@ func (d *daemon) wrote(msg *core.Msg) {
 		return
 	}
 	id := binary.LittleEndian.Uint64(d.ctx.Pool.Bytes(msg.Buf)[d.upd.Off%core.BlockSize:]) >> 32
+	if id == 0 {
+		// A copy of a hole writes zeros, which name no handle.
+		return
+	}
 	i := slices.IndexFunc(d.procs, func(pr *runProc) bool { return pr.id == id })
 	if r.truncating {
 		i = -1

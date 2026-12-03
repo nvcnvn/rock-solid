@@ -29,7 +29,7 @@ const (
 	invSlot         = "a file's entry is in its directory's slot"
 	invAncestor     = "no directory is its own ancestor"
 	invDirs         = "each directory's P names the one directory holding its entry, and its nlink is 2 plus its subdirectories"
-	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, writing back, an fsync or close ENOSPC under a refused flush since its handle opened or last failed"
+	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write ENOSPC under a refused flush since its handle opened or last failed"
 	invLossReported = "a write lost after it was acknowledged fails the next fsync or close of each handle of its file open on its node then"
 	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for"
 	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
@@ -142,6 +142,10 @@ type fsRun struct {
 	devs      [3]*devRep
 	ds        [clientNodes]*daemon
 	files     [2]runFile
+
+	// copying has each writer copy its file's bytes too, copyErr the first read back that missed them.
+	copying bool
+	copyErr error
 	// dirs has both daemons make and move directories across each other (see dirStep), and
 	// dirMoves counts the moves across directories that succeeded.
 	dirs     bool

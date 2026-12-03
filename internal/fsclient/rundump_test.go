@@ -73,7 +73,7 @@ func (d *daemon) dump(b []byte) []byte {
 }
 
 var callNames = [...]string{sim.FileOpen: "open", sim.FileRead: "read", sim.FileMapRead: "mapped read",
-	sim.FileWrite: "write", sim.FileFsync: "fsync", sim.FileClose: "close", sim.FileTruncate: "truncate"}
+	sim.FileWrite: "write", sim.FileFsync: "fsync", sim.FileClose: "close", sim.FileTruncate: "truncate", sim.FileCopy: "copy"}
 
 func appendFlag(b []byte, name string, v bool) []byte {
 	if v {

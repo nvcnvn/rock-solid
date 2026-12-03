@@ -145,20 +145,23 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 }
 
 // excused reports a call that failed with errno under a fault the run injected: EIO under a fault
-// on the process's node or on a handle its daemon's new session fenced; EIO or ENOENT on a file
+// on the process's node or on a handle its daemon's new session fenced, or from a read or copy
+// after one since the handle's open or last report, as a loss the handle holds fails those; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; and, for daemon 1, which runs no
-// setup, ENOENT from an open overlapping a gap of the name it opened.
+// setup, ENOENT from an open overlapping a gap of the name it opened; and ENOSPC from any call but
+// an open or a write under a flush of its file refused since the handle's open or last report.
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
-	k := pr.d.k
-	if errno == int32(EIO) && (r.faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op)) {
-		return true
-	}
+	k, kind := pr.d.k, op.Input[0]&0xff
 	since := pr.openAt
 	if pr.reported < op.Invoke {
 		since = max(since, pr.reported)
 	}
-	if kind := op.Input[0] & 0xff; errno == int32(ENOSPC) && (kind == sim.FileFsync || kind == sim.FileClose) && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+	reads := kind == sim.FileRead || kind == sim.FileMapRead || kind == sim.FileCopy
+	if errno == int32(EIO) && (r.faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && r.faulted(k, since, op.Complete)) {
+		return true
+	}
+	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
 		return true
 	}
 	if (errno == int32(EIO) || errno == int32(ENOENT)) && slices.ContainsFunc(r.untaken[k], func(u [2]core.Tick) bool {
@@ -182,9 +185,11 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	return false
 }
 
-// unfaulted is the history with each read that succeeded asking for what it got if a fault on its
-// node overlapped it or its daemon took a new session since its handle's open, as either may cut
-// it short, every word it returned still checked; with each close of a handle its daemon's new
+// unfaulted is the history with each read back of a copy reading nothing, as its words lie at
+// other offsets (invCopyRead checks it); each read that succeeded asking for what it got if a fault on its
+// node overlapped it, its daemon took a new session since its handle's open, or the handle holds a
+// loss to report, a crash's or a refused flush's since its open, as each may cut it short, every
+// word it returned still checked; with each close of a handle its daemon's new
 // session fenced failed, as the writes the fence failed did not land; and with each write through
 // a handle an adoption listed Lost ending at 0, as the crash lost those past the committed size,
 // while the fsync or close that failed as lost succeeds, unless the daemon wrote back: it committed
@@ -200,8 +205,11 @@ func (r *fsRun) unfaulted() []sim.Op {
 		switch kind := op.Input[0] & 0xff; {
 		case kind == sim.FileOpen:
 			opened[op.Client] = op.Invoke
+		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Input[1] >= copyAt:
+			op.Input[2], op.Output[1] = 0, 0
 		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 &&
-			(r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], opened[op.Client], op.Complete)):
+			(r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], opened[op.Client], op.Complete) ||
+				lost || within(r.refusedAt[k][op.Input[0]>>8], opened[op.Client], op.Complete)):
 			op.Input[2] = op.Output[1]
 		case kind == sim.FileClose && within(r.takes[k], opened[op.Client], op.Complete):
 			op.Output[0] = uint64(EIO)

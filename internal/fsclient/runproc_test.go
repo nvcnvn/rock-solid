@@ -46,6 +46,12 @@ type runProc struct {
 	lost                  bool
 	lostFrom, lostBy      int
 	crashMtime, lostMtime int64
+
+	// copied is its last copy that returned since its open, which a read back checks, and copying
+	// and backing are set while its last call is a copy or that read. untrusted is set once a call
+	// of its handle failed, as its writes may be lost: it copies no more.
+	copied                      copyRange
+	copying, backing, untrusted bool
 }
 
 func (pr *runProc) Ready() bool {
@@ -84,6 +90,9 @@ func (pr *runProc) next() {
 			pr.size = max(pr.size, r.sizes[pr.ino])
 		}
 	}
+	if r.copying {
+		r.copyNext(pr)
+	}
 	lostEIO := pr.lost && r.lostCall(pr)
 	// A process holding no file idles on the call it last took, which next takes again: that
 	// call was checked, and its handle's inode is gone.
@@ -97,6 +106,7 @@ func (pr *runProc) next() {
 			return
 		}
 		pr.failedUnder(op)
+		pr.untrusted = true
 		if lostEIO {
 			pr.size, pr.left = pr.written, 0
 		}
@@ -109,6 +119,7 @@ func (pr *runProc) next() {
 			f.writer = nil
 		}
 		pr.open, pr.closing, pr.id, pr.ino, pr.reported, pr.owed = false, false, 0, 0, 0, 0
+		pr.copied, pr.untrusted = copyRange{}, false
 	}
 	if r.truncating {
 		pr.truncNext()
@@ -139,6 +150,8 @@ func (pr *runProc) next() {
 		p.Write(pr.written, words(pr.id, pr.written, int(n)))
 		pr.written, pr.writing = pr.written+n, true
 		r.sizes[pr.ino] = max(r.sizes[pr.ino], pr.written)
+	case r.copying && pr.id != 0 && !pr.untrusted && pr.left > 0 && pr.written >= 8 && rng.Chance(1, 3):
+		pr.copyCall()
 	case pr.left > 0:
 		pr.left--
 		off, n := 8*int64(rng.Below(uint64(r.sizes[pr.ino]+sim.PageSize)/8)), 8*int(rng.Range(1, 1024))

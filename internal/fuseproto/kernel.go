@@ -26,7 +26,8 @@ const (
 )
 
 // AppendRequest appends r as the kernel sends it, for the opcodes a simulated kernel or setup
-// sends: INIT, LOOKUP, UNLINK, CREATE, GETATTR, OPEN, READ, WRITE, FLUSH, RELEASE and FSYNC.
+// sends: INIT, LOOKUP, UNLINK, CREATE, GETATTR, OPEN, READ, WRITE, FLUSH, RELEASE, FSYNC and
+// COPY_FILE_RANGE.
 func AppendRequest(dst []byte, r *Request) []byte {
 	start := len(dst)
 	dst = le.AppendUint32(dst, 0)
@@ -102,6 +103,10 @@ func AppendRequest(dst []byte, r *Request) []byte {
 	case OpFsync:
 		dst = le.AppendUint64(dst, r.Fh)
 		dst = le.AppendUint64(dst, uint64(r.OpFlags))
+	case OpCopyFileRange:
+		for _, v := range [...]uint64{r.Fh, r.Offset, r.OutNodeID, r.OutFh, r.OutOffset, r.Length, 0} {
+			dst = le.AppendUint64(dst, v)
+		}
 	default:
 		panic(fmt.Sprintf("fuseproto: no request encoder for opcode %d", r.Opcode))
 	}
