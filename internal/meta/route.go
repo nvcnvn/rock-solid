@@ -303,6 +303,15 @@ func (r *Router) route(group uint64) *route {
 	return &r.routes[k]
 }
 
+// Led takes node as group's leader in term, as an owner's ask to re-register names it: a leader
+// that stopped answers no NotLeader to redirect the router, and an owner evicts a session that
+// does not re-register within a lease.
+func (r *Router) Led(group, term uint64, node uint32) {
+	if c := r.route(group); term > c.term || term == c.term && !c.known {
+		c.term, c.node, c.known = term, node, true
+	}
+}
+
 // Txn sends t, which stays the caller's and unchanged until an Answer under token settles it, to
 // its group's leader, or refuses it with Route's error before sending anything.
 func (r *Router) Txn(ctx *core.Context, t *Txn, token uint64, out *RouterOutput) error {

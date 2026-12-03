@@ -412,6 +412,34 @@ func TestARouterHoldsAReadRefusedInTheGracePeriod(t *testing.T) {
 	}
 }
 
+// A new owner's ask to re-register names the group's leader: the router sends the group's next Read
+// there rather than to a cached leader that stopped, which answers nothing (issue #20), but an ask
+// of an older term changes nothing.
+func TestARouterTakesAReclaimsAskerAsItsGroupsLeader(t *testing.T) {
+	m := oneShard(0)
+	r, err := NewRouter(&m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out RouterOutput
+	ctx := core.Context{Now: 1}
+	rd := Read{Start: attr(1, 2, 1), Limit: 1, Reg: RegOpen, Session: 7, Mount: 1}
+	if err := r.Read(&ctx, &rd, 1, &out); err != nil {
+		t.Fatal(err)
+	}
+	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1, Err: NotLeader{Group: dataGroup, Leader: 2, Node: 1, Term: 3}}, &out)
+	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1}, &out)
+	r.Led(dataGroup, 4, 2)
+	r.Led(dataGroup, 2, 1)
+	out.Reset()
+	if err := r.Read(&ctx, &rd, 2, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sends) != 1 || out.Sends[0].Node != 2 {
+		t.Fatalf("after node 2's ask in term 4 the router sent %+v", out.Sends)
+	}
+}
+
 // A NotLeader of an older term leaves the cache as it is; a lost node fails the Txns sent to it
 // as dropped, since each may have applied, and the router forgets it led.
 func TestTheRouteCacheKeepsTheNewestTerm(t *testing.T) {

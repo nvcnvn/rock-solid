@@ -481,6 +481,9 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		if ev.Msg.Buf != core.NoBuf {
 			ctx.Pool.Free(ev.Msg.Buf)
 		}
+		if err == nil {
+			g.mc.R.Led(group, term, ev.Peer.Node)
+		}
 		if err == nil && session == g.session && g.mapped && (!g.unsettled || g.plant.noIncFence) {
 			g.reclaim(ctx, group, term)
 		}
