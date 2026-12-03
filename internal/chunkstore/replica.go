@@ -785,22 +785,6 @@ func (r *Replica) unpark(ctx *core.Context, out *ReplicaOutput) {
 	r.unparked = 0
 }
 
-// SetSessions hands the replica session table t, which its store applies if newer, and takes again
-// the writes that waited for it. answers is the FetchSessions t was read after, 0 for a table sent
-// unasked: a write that waited since that ask or before is refused if its session is still newer than
-// the store's table, since it was never handed out. A store holding no table takes only an answer: it
-// may have lost a session floor with its memory, and a push can be older than that floor.
-func (r *Replica) SetSessions(ctx *core.Context, t SessionTable, answers uint64, out *ReplicaOutput) {
-	if answers == 0 && r.st.fence.Next == 0 {
-		return
-	}
-	r.setSessions(t, answers)
-	r.wantSessions = false
-	r.unpark(ctx, out)
-	r.armRetry(ctx, out)
-	r.drain(ctx, out)
-}
-
 // parkSessions keeps ev, a write to chunk k at version from a session newer than the store's session
 // table or a recovery read at a store holding none, until the replica holds a table that knows it, a
 // member's resent write replacing its copy. It reports false, for the caller to refuse ev, once a
