@@ -18,6 +18,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -29,9 +30,10 @@ import (
 // from the seed, so its first voter is often a follower, and node 4 holds a client session, which
 // each of its starts renews under a new ID. Once every disk joined, the leader's Control takes a
 // pool over them. Then each of runRounds rounds faults for faultFor: a voter crashed, the leader
-// among them, and restarted, a link between a voter and another node cut, and a storage node
-// crashed and restarted, at most one voter down at once. Then every node comes back and every link
-// heals, and once a leader leads every node and every device's replica runs, within settleWithin,
+// among them, and restarted, the leader or every voter paused past node_down_after, their clocks
+// as a stop of any kind leaves them (every voter as a stop of a cluster's only voter), a link
+// between a voter and another node cut, and a storage node crashed and restarted; but for the
+// pause of every voter, at most one voter is down or paused at once. Then every node comes back and every link heals, and once a leader leads every node and every device's replica runs, within settleWithin,
 // every running replica must report to its node's voter, hold the placement epoch and session
 // version committed then within three heartbeats, and keep its disk up, which the run checks
 // again past node_down_after. Then one storage node restarts within node_down_after, with no
@@ -454,11 +456,11 @@ func (r *nodesRun) faults() {
 		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
 		down := 0
 		for i := range r.vs {
-			if !r.s.Node(uint32(i) + firstVoter).Up() {
+			if n := r.s.Node(uint32(i) + firstVoter); !n.Up() || n.Paused() {
 				down++
 			}
 		}
-		switch r.rng.Below(4) {
+		switch r.rng.Below(5) {
 		case 0:
 			if i := int(r.rng.Below(3)); down == 0 {
 				r.crash(uint32(i)+firstVoter, 300_000+core.Tick(r.rng.Below(uint64(5*Interval))), end)
@@ -476,6 +478,18 @@ func (r *nodesRun) faults() {
 		case 3:
 			id := uint32(firstStore + r.rng.Below(uint64(len(devicesOn))))
 			r.crash(id, 100_000+core.Tick(r.rng.Below(uint64(12*Interval))), end)
+		case 4:
+			if l := r.leader(); l >= 0 && down == 0 {
+				stop := clock.Stop(1 + r.rng.Below(uint64(clock.HeldMigration)))
+				d, lost := chunkstore.NodeDownAfter+core.Tick(r.rng.Below(uint64(3*chunkstore.NodeDownAfter))), r.rng.Below(2) == 0
+				ids := []int{l}
+				if r.rng.Below(2) == 0 {
+					ids = []int{0, 1, 2}
+				}
+				for _, i := range ids {
+					r.s.Pause(uint32(i)+firstVoter, stop, d, lost)
+				}
+			}
 		}
 	}
 }
