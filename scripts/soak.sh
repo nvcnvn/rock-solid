@@ -9,6 +9,8 @@
 # picks one fault at a time: `kill -9` of a storage node then a restart, `kill -9` of a client
 # daemon whose successor must adopt its mount, SIGSTOP of a daemon past its lease, or a node cut
 # off; each healed fault must leave `rock-solid status` healthy within RS_SOAK_HEAL seconds (300).
+# RS_SOAK_FAULTS lists the kinds drawn from (default all: kill-storage kill-client stop-storage
+# stop-other partition), to leave out one whose bug is open.
 #
 # A workload failure, a daemon exiting unasked, a workload silent for RS_SOAK_HANG seconds (300) or a
 # failed check stops the run: it keeps the operator's views (status, facts, explain, a support
@@ -346,17 +348,21 @@ wait_healthy() {
 }
 nemesis_loop() {
 	RANDOM=$seed
-	local end=$((SECONDS + minutes * 60)) kind n d all=(ctl storage-2 storage-3 storage-4 client-10 client-11)
+	local end=$((SECONDS + minutes * 60)) kind n d faults
+	read -ra faults <<<"${RS_SOAK_FAULTS:-kill-storage kill-client stop-storage stop-other partition}"
 	nlog() { echo "$(date -u '+%F %T') $(date +%s) $*" >>"$work/nemesis.log"; }
 	nlog "seed $seed"
 	while [ $SECONDS -lt $end ] && ! stopped; do
 		sleep $((20 + RANDOM % 40))
 		stopped && return
-		case $((RANDOM % 4)) in
-		0) n=storage-$((2 + RANDOM % 3)) d=$((5 + RANDOM % 40)) kind=kill-storage ;;
-		1) n=client-$((10 + RANDOM % 2)) d=$((RANDOM % 10)) kind=kill-client ;;
-		2) n=${all[RANDOM % 6]} d=$((15 + RANDOM % 30)) kind=stop ;;
-		3) n=${all[1 + RANDOM % 5]} d=$((10 + RANDOM % 50)) kind=partition ;;
+		kind=${faults[RANDOM % ${#faults[@]}]}
+		case $kind in
+		kill-storage) n=storage-$((2 + RANDOM % 3)) d=$((5 + RANDOM % 40)) ;;
+		kill-client) n=client-$((10 + RANDOM % 2)) d=$((RANDOM % 10)) ;;
+		stop-storage) n=storage-$((2 + RANDOM % 3)) d=$((15 + RANDOM % 30)) ;;
+		stop-other) n=$(echo ctl client-10 client-11 | cut -d' ' -f$((1 + RANDOM % 3))) d=$((15 + RANDOM % 30)) ;;
+		partition) n=$(echo storage-2 storage-3 storage-4 client-10 client-11 | cut -d' ' -f$((1 + RANDOM % 5))) d=$((10 + RANDOM % 50)) ;;
+		*) fail "RS_SOAK_FAULTS names no fault $kind" && return ;;
 		esac
 		nlog fault $kind $n for $d s
 		case $kind in
@@ -373,7 +379,7 @@ nemesis_loop() {
 				[ "$(grep -c 'adopted at' "$work/$n.log" || true)" -gt "$adopted" ] || { fail "$n's successor never adopted its mount"; return; }
 			fi
 			;;
-		stop)
+		stop-*)
 			sudo kill -STOP "$(pid $n)"
 			sleep "$d"
 			sudo kill -CONT "$(pid $n)"
