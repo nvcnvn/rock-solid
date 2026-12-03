@@ -740,15 +740,15 @@ func TestACloneOutlivesTheNodesBuffers(t *testing.T) {
 	}
 }
 
-// What a device's machine outputs reaches the node: its opened disk joins the report, its ask
-// fetches the session table, its table fetch fetches the placement table, and the version it
-// holds is what the report acknowledges.
+// What a device's machine outputs reaches the node: its opened disk joins the report and is handed
+// no table, its ask fetches the session table and is handed the answer, its table fetch fetches the
+// placement table, and the version it holds is what the report acknowledges.
 func TestADevicesOutputFeedsTheNode(t *testing.T) {
 	r := newRun(t, 1)
 	r.table(0, chunkstore.SessionTable{Version: 3, Next: 5})
 	r.out.Reset()
 	r.n.Take(&r.ctx, 10, &DeviceOutput{Opened: &meta.OpenedDisk{Device: 10, Log: 10 << 8}}, &r.out)
-	if len(r.out.Hands) != 1 || r.out.Hands[0].Device != 10 || r.out.Hands[0].Table.Version != 3 {
+	if len(r.out.Hands) != 0 {
 		t.Fatalf("the device opened was handed %+v", r.out.Hands)
 	}
 	r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
@@ -756,8 +756,9 @@ func TestADevicesOutputFeedsTheNode(t *testing.T) {
 	})
 	r.out.Reset()
 	r.n.Take(&r.ctx, 10, &DeviceOutput{Ask: 1, Fetch: true, Held: 3, Epoch: 2}, &r.out)
-	if r.fetch() == 0 {
-		t.Fatal("the device's ask fetched no session table")
+	tok := r.fetch()
+	if hs := r.table(tok, chunkstore.SessionTable{Version: 3, Next: 5}); tok == 0 || len(hs) != 1 || hs[10].Answers != 1 {
+		t.Fatalf("the device's ask fetched no session table, or the answer, no newer than the node's, handed %+v", hs)
 	}
 	r.out.Reset()
 	r.n.Take(&r.ctx, 10, &DeviceOutput{Fetch: true}, &r.out)

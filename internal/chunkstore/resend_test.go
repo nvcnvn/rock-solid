@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -784,5 +785,58 @@ func TestASessionFloorAFetchAnswersBelowIsDropped(t *testing.T) {
 	c.settle()
 	if rp := c.reply(w); rp.Status != StatusOK {
 		t.Fatalf("after the ask since the floor rose was answered, a write answered %+v", rp)
+	}
+}
+
+// A disk reopened in a running node has lost the session floor it copied under, and the node's
+// newest table may be older than it, so the node hands it none (node.Opened) and it asks for one
+// as it opens: disk 2 copies A from disk 1, which holds the fence, then crashes and reopens while
+// its node has not had the fence's table yet. Its new holder serves the read once disk 3 grants it
+// a lease.
+func TestAReopenedStoreFetchesTheTableItCopiedUnder(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	ws, zs := bytes.Repeat([]byte{'w'}, 100), bytes.Repeat([]byte{'z'}, 100)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown) }), true)
+	c.settle()
+	w := c.sendX(0, ch, ws, 0)
+	c.drop = func(_ int, a *core.Action) bool {
+		var rp Response
+		return a.Reply && DecodeResponse(a.Msg.Inline(), 0, &rp) == nil && rp.Kind == KindReply && rp.ID == w
+	}
+	c.settle()
+	c.drop = nil
+	z := c.sendX(0, ch, zs, w)
+	c.settle()
+	if rp := c.reply(z); rp.Status != StatusOK {
+		t.Fatalf("Z answered %+v", rp)
+	}
+	fenced := SessionTable{Version: 1, Next: 2}
+	c.setSessions(fenced, 0)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) }), true)
+	c.settle()
+	if l := c.listed(1, ch); l.ListedIn != 0 {
+		t.Fatalf("disk 2 still lists A: %+v", l)
+	}
+	c.sessions = SessionTable{}
+	c.s.CrashRandom(1)
+	c.s.Restart(1)
+	for !c.s.Node(1).Up() && c.step() {
+	}
+	if c.sessionAsks[1] == 0 {
+		t.Fatal("the reopened disk asked for no session table")
+	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) }), true)
+	c.sendX(w, ch, ws, w)
+	c.settle()
+	c.setSessions(fenced, 1)
+	c.settle()
+	if rp, ok := c.cl.replies[w]; ok && rp.Status == StatusOK && intervalOf(rp.Version) >= 4 {
+		t.Fatalf("W sent again was ordered again as %#x", rp.Version)
+	}
+	c.runFor(lease.DefaultConfig.Lease + 500_000)
+	if got := c.readNow(pg0, ch, 0, 100); !bytes.Equal(got, zs) {
+		t.Fatalf("read %q after the acknowledged Z", got[:1])
 	}
 }
