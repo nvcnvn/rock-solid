@@ -614,7 +614,7 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 	st := r.s.rn.BasicStatus()
 	r.leads = st.RaftState == raft.StateLeader && !r.deleted
 	if c.rep != nil {
-		c.replaced(r, &st)
+		c.replaced(r, &st, ctx.Now)
 	}
 	r.noteState(&st)
 	r.noteSupport(ctx, &st)

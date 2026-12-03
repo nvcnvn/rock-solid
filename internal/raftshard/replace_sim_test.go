@@ -65,8 +65,13 @@ type replacement struct {
 	// top is the highest index a running old voter applied since the plan, last when, and gap the longest wait between two such indexes before the swap.
 	top       uint64
 	last, gap core.Tick
-	// commits is, per replica, its commit index after each pass of the last two heartbeats.
-	commits [simNodes + 1][]commitAt
+	// commits is, per replica, its commit index after each pass of the last two heartbeats of its
+	// node's CLOCK_BOOTTIME, which a restore from a snapshot stops; proposed is the term and applied
+	// configuration's index of the change it last proposed, and bar its commit index a heartbeat
+	// before the pass that proposed it.
+	commits  [simNodes + 1][]commitAt
+	proposed [simNodes + 1][2]uint64
+	bar      [simNodes + 1]uint64
 	// swapBy is the leader that proposed the swap, or -1, handed whether it handed its leadership
 	// on, and leadRemoved whether the cut-off replica learned its removal leading.
 	swapBy      int
@@ -312,16 +317,23 @@ func (c *simCluster) applied(r *simReplica, index, v uint64) {
 }
 
 // replaced checks a pass of r against the replacement: a learner it promotes holds, durably, every
-// entry r had committed a heartbeat earlier; only the cut-off replica reports itself removed. It records when the plan's
+// entry r had committed a heartbeat, on r's own clock, before the pass that proposed the promotion,
+// which may hand it out in a Ready only passes later; only the cut-off replica reports itself removed. It records when the plan's
 // configuration first applies, and has r's storage take a snapshot at its applied index, as a
 // point-in-time view gives one on demand, and compact all but 10 entries below it.
-func (c *simCluster) replaced(r *simReplica, st *raft.BasicStatus) {
+func (c *simCluster) replaced(r *simReplica, st *raft.BasicStatus, boot core.Tick) {
 	p := c.rep
 	now := c.s.Time()
 	h := &p.commits[r.id]
-	*h = append(*h, commitAt{at: now, commit: st.Commit})
-	for len(*h) > 1 && (*h)[1].at <= now-2*HeartbeatTick*TickInterval {
+	if len(*h) != 0 && (*h)[len(*h)-1].at > boot {
+		*h = nil
+	}
+	*h = append(*h, commitAt{at: boot, commit: st.Commit})
+	for len(*h) > 1 && (*h)[1].at <= boot-2*HeartbeatTick*TickInterval {
 		*h = (*h)[1:]
+	}
+	if key := [2]uint64{r.s.confTerm, r.s.confAt}; r.s.confTerm == st.Term && key != p.proposed[r.id] {
+		p.proposed[r.id], p.bar[r.id] = key, p.committedBy(r.id, boot-HeartbeatTick*TickInterval)
 	}
 	if r.out.Flush != 0 && st.RaftState == raft.StateLeader && c.promoted == nil {
 		for _, e := range r.s.rd.Entries {
@@ -336,8 +348,8 @@ func (c *simCluster) replaced(r *simReplica, st *raft.BasicStatus) {
 				if ch.Type != raftpb.ConfChangeAddNode || !slices.Contains(r.s.conf.Learners, ch.NodeID) {
 					continue
 				}
-				if last, _ := c.storage[ch.NodeID-1].LastIndex(); last < p.committedBy(r.id, now-HeartbeatTick*TickInterval) {
-					c.promoted = fmt.Errorf("replica %d promoted learner %d at index %d holding up to %d, %d committed a heartbeat earlier", r.id, ch.NodeID, e.Index, last, p.committedBy(r.id, now-HeartbeatTick*TickInterval))
+				if last, _ := c.storage[ch.NodeID-1].LastIndex(); last < p.bar[r.id] {
+					c.promoted = fmt.Errorf("replica %d promoted learner %d at index %d holding up to %d, %d committed a heartbeat before it proposed that", r.id, ch.NodeID, e.Index, last, p.bar[r.id])
 				}
 			}
 		}
@@ -579,6 +591,17 @@ func TestAVoterRestartedMidSwapKeepsTheConfigurationItKnewCommitted(t *testing.T
 			t.Fatalf("seed %d: regressed %d, handed %v, swapped at %d, removed %v, the new replica caught up %v", seed, c.rep.regressed, c.rep.handed, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
 		}
 	})
+}
+
+// Seeds that found bugs: 200554 and 300534, a leader restored from a snapshot, its clocks frozen
+// for seconds, that then promoted a learner as caught up to its commit index of a heartbeat of its
+// own clock earlier, which the check judged on the scheduler's clock.
+func TestAVoterRestartedMidSwapRegressionSeeds(t *testing.T) {
+	for _, seed := range []uint64{200554, 300534} {
+		if c := regressCluster(seed, plants{}).run(t, seed); !c.done {
+			t.Fatalf("seed %d: swapped at %d, removed %v, the new replica caught up %v", seed, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
+		}
+	}
 }
 
 // The voter model's neg-hard-state-old: with rounds that write only their own Ready's hard state,
