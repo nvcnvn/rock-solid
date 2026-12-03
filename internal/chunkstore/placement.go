@@ -723,7 +723,7 @@ func (pl *placer) converged() bool {
 	return true
 }
 
-// balance makes up to limit moves while some disk is outside its fill margin: from the disk furthest above its target that has an up member of an unpinned PG to the eligible disk furthest below, if that leaves it no higher than the source; else one that brings a disk outside its margin nearer it and takes none outside its own. While a disk that keeps its members has no known size, only disks that shed theirs are sources.
+// balance makes up to limit moves while some disk is outside its fill margin: from the disk furthest above its target that has an up member of an unpinned PG to the eligible disk furthest below, if that leaves it no higher than the source; else one that brings a disk outside its margin nearer it and takes none outside its own; else one that makes room for such a move. While a disk that keeps its members has no known size, only disks that shed theirs are sources.
 func (pl *placer) balance(limit int) int {
 	held := slices.ContainsFunc(pl.disks, func(d Disk) bool { return d.Blocks == 0 && !d.sheds(pl.now) })
 	var order []int
@@ -741,7 +741,7 @@ func (pl *placer) balance(limit int) int {
 		}
 		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(pl.ratio(b), pl.ratio(a)) })
 		slices.SortStableFunc(dests, func(a, b int) int { return cmp.Compare(pl.after(a), pl.after(b)) })
-		if !pl.moveOne(order, dests) && !pl.moveNearer(order, dests) {
+		if !pl.moveOne(order, dests) && !pl.moveNearer(order, dests) && !pl.makeRoom(order, dests) {
 			break
 		}
 		moves++
@@ -787,21 +787,53 @@ func (pl *placer) moveNearer(order, dests []int) bool {
 	return false
 }
 
+// makeRoom moves a member off a disk at its margin's top that a disk above its margin could move to, onto a disk that stays within its margin, lowering Σ load²/target; the next move is then a nearer one.
+func (pl *placer) makeRoom(order, dests []int) bool {
+	for _, src := range order {
+		if t := pl.target[src]; float64(pl.load[src]) <= t+margin(t) {
+			continue
+		}
+		for _, k := range order {
+			tk, nk := pl.target[k], float64(pl.load[k])
+			if tk == 0 || nk-1 < tk-margin(tk) || pl.movable(src, k) < 0 {
+				continue
+			}
+			for _, j := range dests {
+				tj, nj := pl.target[j], float64(pl.load[j])
+				if j != src && tj > 0 && nj+1 <= tj+margin(tj) && (2*nj+1)/tj < (2*nk-1)/tk && pl.move(k, j) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // move adds disk k to the lowest unpinned PG with no leaving member whose up member on disk src it may replace, marking that member leaving, if there is one; the PG's interval must be recovered and its members unchanged since, so each is complete when the move starts.
 func (pl *placer) move(src, k int) bool {
+	i := pl.movable(src, k)
+	if i < 0 {
+		return false
+	}
+	e := &pl.entries[i]
+	e.Members[slices.Index(e.Members, Member{Disk: pl.disks[src].ID, Mark: MarkUp})].Leaving = true
+	e.Members = append(e.Members, Member{Disk: pl.disks[k].ID})
+	pl.load[src]--
+	pl.load[k]++
+	return true
+}
+
+// movable returns the PG move would move from disk src to disk k, or -1.
+func (pl *placer) movable(src, k int) int {
 	id := pl.disks[src].ID
 	for i := range pl.entries {
 		e := &pl.entries[i]
 		j := slices.Index(e.Members, Member{Disk: id, Mark: MarkUp})
 		if j >= 0 && !e.Pinned && e.Recovered && e.leaving() < 0 && slices.Equal(e.Members, pl.base[i].Members) && pl.eligible(e, k, j) {
-			e.Members[j].Leaving = true
-			e.Members = append(e.Members, Member{Disk: pl.disks[k].ID})
-			pl.load[src]--
-			pl.load[k]++
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // Recovered reports whether every PG of p records a recovered report for its current interval, so none has a leaving member and balance may move any unpinned one.
