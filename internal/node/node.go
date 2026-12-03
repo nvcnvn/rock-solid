@@ -248,14 +248,12 @@ func (n *Node) Failed(device uint64) {
 	}
 }
 
-// Opened reports disk opened from then on and hands its device the newest session table the node
-// has; its replica counts in the report once a membership names its log.
-func (n *Node) Opened(d meta.OpenedDisk, out *Output) {
+// Opened reports disk opened from then on; its replica counts in the report once a membership names
+// its log. The node hands its store no session table: one opened again in this process has lost the
+// session floor of the copies it took, which the node's newest table may be below, so it asks for one.
+func (n *Node) Opened(d meta.OpenedDisk) {
 	n.opened = append(n.opened, d)
 	n.reps = append(n.reps, replica{device: d.Device, log: d.Log})
-	if n.table.Version != 0 || n.table.Next != 0 {
-		out.Hands = append(out.Hands, Hand{Device: d.Device, Table: n.table})
-	}
 }
 
 // Remove takes device's replica away, as a device opened again in the same process or a failed
@@ -589,7 +587,7 @@ func (n *Node) token() uint64 { return n.start | n.fetchSeq&0xffffffff }
 func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Output) {
 	switch {
 	case o.Opened != nil:
-		n.Opened(*o.Opened, out)
+		n.Opened(*o.Opened)
 	case o.Failed:
 		n.Failed(device)
 	}
@@ -625,7 +623,8 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 	nr := &n.report
 	// With no replica running this reports the version only received, safe while a store's fence
-	// table starts empty in memory: a replica that starts later is handed n.table before any write.
+	// table starts empty in memory: a replica that starts later parks every client write until the
+	// table it asks for arrives.
 	n.metaRep = n.metaRep[:0]
 	for _, h := range n.metas {
 		n.metaRep = append(n.metaRep, h.rep)

@@ -26,7 +26,7 @@ func newRun(t *testing.T, seed uint64, devices ...uint64) *run {
 	r := &run{t: t, n: New(Config{Node: 4, Release: 1, Ctls: []core.NodeID{ctl}, Group: group, Seed: seed}), ctx: core.Context{Now: 1, Pool: sim.NewPool(1<<20, 0)}}
 	var ds []meta.DiskAddr
 	for i, d := range devices {
-		r.n.Opened(meta.OpenedDisk{Device: d, Log: d << 8}, &r.out)
+		r.n.Opened(meta.OpenedDisk{Device: d, Log: d << 8})
 		ds = append(ds, meta.DiskAddr{Disk: uint32(i + 1), Log: d << 8})
 	}
 	if len(ds) != 0 {
@@ -130,11 +130,6 @@ func TestAPushedTableGoesToEveryReplicaUnasked(t *testing.T) {
 	}
 	if hs := r.table(0, chunkstore.SessionTable{Version: 2, Next: 6, Live: []uint64{3, 5}}); len(hs) != 2 {
 		t.Fatalf("a table with a later start handed %+v", hs)
-	}
-	r.out.Reset()
-	r.n.Opened(meta.OpenedDisk{Device: 12}, &r.out)
-	if len(r.out.Hands) != 1 || r.out.Hands[0].Table.Next != 6 || r.out.Hands[0].Answers != 0 {
-		t.Fatalf("a replica opened later got %+v", r.out.Hands)
 	}
 }
 
@@ -312,8 +307,8 @@ func TestTheStartReportsTheDevicesOpenedAndFailed(t *testing.T) {
 		t.Fatalf("a corrupt device: %v", s)
 	}
 	r.n.Failed(4)
-	r.n.Opened(meta.OpenedDisk{Device: 1, Log: 0x1a}, &r.out)
-	r.n.Opened(meta.OpenedDisk{Device: 2, Log: log}, &r.out)
+	r.n.Opened(meta.OpenedDisk{Device: 1, Log: 0x1a})
+	r.n.Opened(meta.OpenedDisk{Device: 2, Log: log})
 	r.out.Reset()
 	r.n.Start(&r.ctx, &r.out)
 	ms := r.sends(meta.KindNodeReport)
@@ -603,7 +598,7 @@ func TestARemovedReplicaGetsNoTableAndLeavesTheReport(t *testing.T) {
 		t.Fatalf("after the removal reported %+v", nr)
 	}
 	r.out.Reset()
-	r.n.Opened(meta.OpenedDisk{Device: 11, Log: 0x99}, &r.out)
+	r.n.Opened(meta.OpenedDisk{Device: 11, Log: 0x99})
 	if nr := r.report(); len(nr.Opened) != 2 || nr.Opened[1].Log != 0x99 || nr.Sessions != 2 {
 		t.Fatalf("the device opened again, its log not yet named, reported %+v", nr)
 	}

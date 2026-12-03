@@ -502,6 +502,16 @@ func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rot
 	r.orderRecovery(ctx, k, buf, out)
 }
 
+func (r *Replica) sessionWaits() int {
+	n := 0
+	for _, p := range r.parked {
+		if p.ask != 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // askSessions asks for a session table for a recovery read of the store's own, which waits until
 // the store holds one.
 func (r *Replica) askSessions(out *ReplicaOutput) {

@@ -300,8 +300,8 @@ func TestAnUnnamedDeviceDoesNotPinTheReport(t *testing.T) {
 	b.start(2)
 	b.settle()
 	r := newRun(t, 1)
-	r.n.Opened(meta.OpenedDisk{Device: 1, Log: a.opened.Log}, &r.out)
-	r.n.Opened(meta.OpenedDisk{Device: 2, Log: b.opened.Log}, &r.out)
+	r.n.Opened(meta.OpenedDisk{Device: 1, Log: a.opened.Log})
+	r.n.Opened(meta.OpenedDisk{Device: 2, Log: b.opened.Log})
 	ds := []meta.DiskAddr{{Disk: 1, Log: a.opened.Log}}
 	r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
 		return meta.EncodeDisks(pool, group, &meta.Membership{Disks: ds}, m)

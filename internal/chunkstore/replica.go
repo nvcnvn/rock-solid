@@ -669,7 +669,7 @@ func comparePG(a, b core.PGID) int {
 	return cmp.Or(cmp.Compare(a.Pool, b.Pool), cmp.Compare(a.Index, b.Index))
 }
 
-// adopt takes t as the replica's table. In the first table after a restart, this disk asks for a new interval of every PG it is a member of, so that a decision settles the versions its replay gated. A PG this disk leads in t keeps its term if no other primary led it in between, as the PG's listed past intervals show, and holds its client writes until it has peered in its new interval; a PG it no longer leads refuses the writes it held.
+// adopt takes t as the replica's table. In the first table after a restart, this disk asks for a new interval of every PG it is a member of, so that a decision settles the versions its replay gated. At its first table, a store holding no session table asks for one, since nothing else hands it one while its node's newest is not newer, and it may be older than the session floor of the copies the store took before it was opened again. A PG this disk leads in t keeps its term if no other primary led it in between, as the PG's listed past intervals show, and holds its client writes until it has peered in its new interval; a PG it no longer leads refuses the writes it held.
 func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	out.note(trace.OutAdopt, t.Epoch, 0, 0, 0, 0)
 	first := r.table.Epoch == 0
@@ -735,6 +735,9 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.dropWaiting(ctx, out)
 	r.demote(ctx, out)
 	r.leftDue = true
+	if first && r.st.Sessions().Next == 0 {
+		r.askSessions(out)
+	}
 	r.unpark(ctx, out)
 	r.drain(ctx, out)
 }
@@ -823,16 +826,6 @@ func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, k PoolChunk, v
 	}
 	r.wantSessions, out.FetchSessions = true, r.sessionAsk
 	return true
-}
-
-func (r *Replica) sessionWaits() int {
-	n := 0
-	for _, p := range r.parked {
-		if p.ask != 0 {
-			n++
-		}
-	}
-	return n
 }
 
 // pgImage is the image of PG pg that this process's last decision of it found: the chunks whose copy on this disk is the
