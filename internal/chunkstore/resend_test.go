@@ -791,7 +791,9 @@ func TestASessionFloorAFetchAnswersBelowIsDropped(t *testing.T) {
 // A disk reopened in a running node has lost the session floor it copied under, and the node's
 // newest table may be older than it, so the node hands it none (node.Opened) and it asks for one
 // as it opens: disk 2 copies A from disk 1, which holds the fence, then crashes and reopens while
-// its node has not had the fence's table yet. Its new holder serves the read once disk 3 grants it
+// its node has not had the fence's table yet. A push of the table from before the fence, sent
+// before it committed and delivered only now, is newer than its node's, so the node hands it on;
+// the store takes only the answer to its ask. Its new holder serves the read once disk 3 grants it
 // a lease.
 func TestAReopenedStoreFetchesTheTableItCopiedUnder(t *testing.T) {
 	t.Parallel()
@@ -827,6 +829,9 @@ func TestAReopenedStoreFetchesTheTableItCopiedUnder(t *testing.T) {
 	if c.sessionAsks[1] == 0 {
 		t.Fatal("the reopened disk asked for no session table")
 	}
+	c.call(1, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		r.SetSessions(ctx, SessionTable{Next: 2, Live: []uint64{1}}, 0, out)
+	})
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) }), true)
 	c.sendX(w, ch, ws, w)
 	c.settle()
