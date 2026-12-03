@@ -916,3 +916,32 @@ func TestRecoveryAllocatesNothing(t *testing.T) {
 		t.Fatalf("%d heap allocations over a warm round of recovery", c.mallocs)
 	}
 }
+
+// A control plane that never committed a fence holds session table version 0, which it pushes to
+// no node, so a store restarted since holds no table until it asks for one. Disk 2 misses chunk A
+// while disks 1 and 3 restart: the recovery read waits at its source for the table it asks for.
+func TestAWholeClusterRestartAtSessionVersionZeroStillRecovers(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown) }), true)
+	c.settle()
+	c.writeWhole(pg0, ch, 0, 1, 1)
+	c.sessions = SessionTable{}
+	for _, d := range []uint32{0, 2} {
+		c.s.CrashRandom(d)
+		c.s.Restart(d)
+		for !c.s.Node(d).Up() && c.step() {
+		}
+	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) }), true)
+	c.runFor(20 * RetryAfter)
+	if c.listed(1, ch).ListedIn == 0 || c.sessionAsks[0] == 0 && c.sessionAsks[2] == 0 {
+		t.Fatalf("before any session table: A listed in %d, asks %v", c.listed(1, ch).ListedIn, c.sessionAsks)
+	}
+	c.setSessions(SessionTable{Next: 1}, 0, 2)
+	c.runFor(20 * RetryAfter)
+	if x := c.listed(1, ch); x.ListedIn != 0 {
+		t.Fatalf("disk 2 still lists A after its source fetched a session table")
+	}
+}
