@@ -715,7 +715,12 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 func (d *daemon) reply(frame []byte) {
 	if u := binary.LittleEndian.Uint64(frame[8:]); u < setupUnique || u&fuseproto.UniqueResend != 0 {
 		// Setup's requests, which the kernel never sent, open files it may not hold.
-		if err := d.mount.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) {
+		switch err := d.mount.Write(frame); {
+		case errors.Is(err, sim.ErrWedged):
+			if d.r.wedgedErr == nil {
+				d.r.wedgedErr = fmt.Errorf("daemon %d at %d µs: %w", d.k, d.ctx.Now, err)
+			}
+		case err != nil && !errors.Is(err, sim.ErrNoInode):
 			panic(fmt.Sprintf("the mount refused a reply: %v", err))
 		}
 		if t, left := d.mount.Longest(), remaining(d.leaseEnd, d.ctx.Now); t > left && d.r.timeoutErr == nil {

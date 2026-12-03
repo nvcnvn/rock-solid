@@ -49,6 +49,11 @@ const (
 // with ENOENT (fuse_reverse_inval_inode, inode.c).
 var ErrNoInode = errors.New("sim: inval_inode of a node the kernel does not hold")
 
+// ErrWedged is a write of inval_inode dropping a page that a request the daemon has not answered
+// holds locked. invalidate_inode_pages2_range waits for the page's lock in the writer, so a daemon
+// that answers its requests from the loop that wrote it blocks for good.
+var ErrWedged = errors.New("sim: inval_inode waits on a page locked by a request only its writer can answer")
+
 var (
 	errUnique    = errors.New("sim: reply to no request the kernel is waiting on")
 	errUnhandled = errors.New("sim: frame the kernel model does not handle")
@@ -188,7 +193,7 @@ func (m *Mount) Write(frame []byte) error {
 
 // notify follows fuse_notify (dev.c) for resend (fuse_resend) and for inval_inode,
 // fuse_reverse_inval_inode (inode.c): the attributes go stale, and the pages from off, all of them
-// for a length of 0 or less, are dropped.
+// for a length of 0 or less, are dropped, the write waiting for each locked one (ErrWedged).
 func (m *Mount) notify(code int32, body []byte) error {
 	if code == fuseproto.NotifyResend {
 		m.resend()
@@ -205,14 +210,17 @@ func (m *Mount) notify(code int32, body []byte) error {
 	if in == nil {
 		return ErrNoInode
 	}
+	last := int64(-1)
+	if n > 0 {
+		last = (off + n - 1) / PageSize
+	}
+	if off >= 0 && in.locked(off/PageSize, last) {
+		return ErrWedged
+	}
 	m.attrVersion++
 	in.attrVersion = m.attrVersion
 	in.stale = true
 	if off >= 0 {
-		last := int64(-1)
-		if n > 0 {
-			last = (off + n - 1) / PageSize
-		}
 		in.invalidate(off/PageSize, last)
 	}
 	return nil
@@ -320,6 +328,16 @@ func (in *inode) invalidate(first, last int64) {
 			in.pages[i] = nil
 		}
 	}
+}
+
+// locked reports a locked page among first to last, to the end if last is negative.
+func (in *inode) locked(first, last int64) bool {
+	for i := first; i < int64(len(in.pages)) && (last < 0 || i <= last); i++ {
+		if pg := in.pages[i]; pg != nil && pg.locked {
+			return true
+		}
+	}
+	return false
 }
 
 func (in *inode) page(i int64) *page {

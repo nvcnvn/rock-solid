@@ -3,6 +3,7 @@ package sim_test
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -669,6 +670,27 @@ func TestASizeChangeDropsThePages(t *testing.T) {
 	f.data = words(2, 0, 16) // behind the kernel's back, the version unchanged
 	if got := c.do(p, func() { p.Read(0, 16) }); got != string(words(2, 0, 16)) {
 		t.Errorf("read %x, want %x", got, words(2, 0, 16))
+	}
+}
+
+// An inval_inode dropping a page a READ holds locked waits for the READ's reply, which its writer
+// would have to write; one dropping only the attributes, or written after the reply, does not wait.
+func TestAnInvalInodeOfAPageAReadHoldsWaitsOnItsWriter(t *testing.T) {
+	c := newMounts(t, 1, 1, tier1)
+	f := c.file("f", words(1, 0, 8))
+	p := c.proc(0)
+	c.do(p, func() { p.Open("f", oRDONLY) })
+	p.Read(0, 16)
+	d := c.d[0]
+	if err := d.m.Write(fuseproto.AppendInvalInode(nil, f.ino, 0, 0)); !errors.Is(err, sim.ErrWedged) {
+		t.Errorf("inval_inode of every page with a READ unanswered: %v, want ErrWedged", err)
+	}
+	if err := d.m.Write(fuseproto.AppendInvalInode(nil, f.ino, -1, 0)); err != nil {
+		t.Errorf("inval_inode of the attributes with a READ unanswered: %v", err)
+	}
+	c.pump()
+	if err := d.m.Write(fuseproto.AppendInvalInode(nil, f.ino, 0, 0)); err != nil {
+		t.Errorf("inval_inode of every page once the READ is answered: %v", err)
 	}
 }
 

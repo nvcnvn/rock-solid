@@ -41,6 +41,7 @@ const (
 	invTimeout      = "no entry or attribute timeout a reply gives reaches past its daemon's session lease"
 	invLapsedServe  = "no request the kernel queued is served while its daemon's session lease has lapsed"
 	invResumeTrust  = "after a resume the kernel trusts the attributes of no file its mount holds open"
+	invWedged       = "no notification a daemon writes waits on a request it has not answered"
 )
 
 const (
@@ -184,7 +185,7 @@ type fsRun struct {
 	ownerFences, lateTables int
 	lapsedErr, sessionErr   error
 	timeoutErr, servedErr   error
-	trustErr                error
+	trustErr, wedgedErr     error
 	// lapseFences counts the daemons fenced while their lease had lapsed that took a new session,
 	// and heldTaken the chunk writes held at a take.
 	lapseFences, heldTaken int
@@ -314,6 +315,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invTimeout, func() error { return r.timeoutErr })
 	r.inv.Register(invLapsedServe, func() error { return r.servedErr })
 	r.inv.Register(invResumeTrust, func() error { return r.trustErr })
+	r.inv.Register(invWedged, func() error { return r.wedgedErr })
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invAdopted, r.adoptedErr)
 	r.inv.Register(invCloseToOpen, func() error {
