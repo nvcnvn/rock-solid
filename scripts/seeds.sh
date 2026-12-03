@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs every seeded test in its list over its seeds, each split across JOBS processes (default: the
 # CPUs, at most 4) of GOMEMLIMIT (default 1GiB) and TIMEOUT (default 30m, 0 for none) each. SEEDS
-# replaces every test's count and SEEDS_FIRST its first seed; arguments keep only the tests named.
+# replaces every test's count and SEEDS_FIRST its first seed; SEEDS_RANGE=k runs seeds k*n to k*n+n-1
+# of each test, n its count, so two ranges never share a seed. Arguments keep only the tests named.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
 # A failing seed prints its replay command and, for an ops test, its reduced case.
@@ -128,11 +129,13 @@ while read -r pkg test count; do
 	bin="$tmp/${pkg//\//_}.test"
 	[ -x "$bin" ] || go test -c -o "$bin" "./$pkg"
 	n=${SEEDS:-$count}
+	first=${SEEDS_FIRST:-}
+	[ -z "${SEEDS_RANGE:-}" ] || first=$((SEEDS_RANGE * n))
 	began=$SECONDS
 	pids=()
 	for ((i = 0; i < jobs; i++)); do
 		(cd "$pkg" && exec "$bin" -test.run "^$test\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
-			${SEEDS_FIRST:+-seeds.first "$SEEDS_FIRST"} -seeds.shard "$((shard * jobs + i))/$((shards * jobs))" >"$tmp/out.$i" 2>&1) &
+			${first:+-seeds.first "$first"} -seeds.shard "$((shard * jobs + i))/$((shards * jobs))" >"$tmp/out.$i" 2>&1) &
 		pids+=($!)
 	done
 	failed=0

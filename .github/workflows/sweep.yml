@@ -1,0 +1,154 @@
+# The seed sweep: every hour, scripts/seeds.sh over the next fresh range of seeds at the head of main
+# (SEEDS_RANGE, the k-th range of each test's own count), split across at most 3 hosted jobs, recorded in
+# ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
+# command and facts dump. scripts/sweep-rate.sh reads the ledger. Its jobs share the cap of 9 hosted
+# jobs that agents' try runs keep under (tryrun.sh), so the gate keeps the rest of the account's 20.
+name: sweep
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sweep
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      range: ${{ steps.plan.outputs.range }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_JOBS: 3
+          TOTAL_CAP: 9
+        run: |
+          busy=0
+          for wf in try.yml sweep.yml; do
+            for id in $(gh run list --workflow $wf --limit 50 --json databaseId,status \
+              -q ".[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID) | .databaseId"); do
+              c=$(gh run view "$id" --json jobs -q '[.jobs[] | select(.status != "completed")] | length')
+              [ "$(gh run view "$id" --json jobs -q '.jobs | length')" != 0 ] || c=$MAX_JOBS
+              busy=$((busy + c))
+            done
+          done
+          jobs=$((TOTAL_CAP - busy < MAX_JOBS ? TOTAL_CAP - busy : MAX_JOBS))
+          if ((jobs < 1)); then
+            echo "$busy try and sweep jobs hold the cap of $TOTAL_CAP; no sweep this hour"
+            echo 'parts=[]' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch -q origin sweep-ledger && git show FETCH_HEAD:ledger.tsv >ledger.tsv || : >ledger.tsv
+          range=$(go run ./tools/sweep next ledger.tsv "$GITHUB_SHA")
+          echo "range $range at $GITHUB_SHA in $jobs jobs ($busy others busy)"
+          echo "range=$range" >>"$GITHUB_OUTPUT"
+          echo "parts=[$(seq -s, 0 $((jobs - 1)))]" >>"$GITHUB_OUTPUT"
+
+  seeds:
+    needs: plan
+    if: needs.plan.outputs.parts != '[]'
+    name: seeds (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The newest Go cache a gate saved, restored but never saved, as try.yml does.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-Linux-x64-ubuntu
+          restore-keys: setup-go-Linux-x64-ubuntu
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - env:
+          SEEDS_RANGE: ${{ needs.plan.outputs.range }}
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          mkdir -p out
+          status=0
+          scripts/seeds.sh >out/seeds.log 2>&1 || status=$?
+          echo "$SECONDS $(nproc) $status" >out/meta
+          tail -n 60 out/seeds.log
+          from=$(grep -o -m1 'rock-solid status --from [^ ]*' out/seeds.log | cut -d' ' -f4 || true)
+          if [ -n "$from" ]; then
+            { echo "\$ rock-solid status --from $from"; go run ./cmd/rock-solid status --from "$from" 2>&1 || true; } >out/status.txt
+            ring=$(dirname "$from")
+            tar -C "$(dirname "$ring")" -czf out/dump.tgz "$(basename "$ring")"
+          fi
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sweep-part-${{ matrix.part }}
+          path: out/
+          retention-days: 30
+
+  # The only job that writes: ledger.tsv on sweep-ledger, and issues.
+  record:
+    needs: [plan, seeds]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.parts != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RANGE: ${{ needs.plan.outputs.range }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+        run: |
+          jobs=$(jq length <<<"$PARTS")
+          mkdir parts
+          gh run download "$GITHUB_RUN_ID" -p 'sweep-part-*' -D parts || true
+          dirs=()
+          for i in $(seq 0 $((jobs - 1))); do dirs+=("parts/sweep-part-$i"); done
+          if git fetch -q origin sweep-ledger; then
+            git worktree add -q -B sweep-ledger ledger FETCH_HEAD
+          else
+            git worktree add -q --orphan -b sweep-ledger ledger
+          fi
+          status=0
+          go run ./tools/sweep record -ledger ledger/ledger.tsv -commit "$GITHUB_SHA" -range "$RANGE" -jobs "$jobs" \
+            -run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "${dirs[@]}" || status=$?
+          tail -n 1 ledger/ledger.tsv
+          cd ledger
+          git add ledger.tsv
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "sweep: range $RANGE at ${GITHUB_SHA:0:12}"
+          git push -q origin sweep-ledger
+          exit $status
