@@ -18,6 +18,7 @@ const (
 	invOneReply      = "every client write or punch gets one reply"
 	invMappedAnswers = "the primary maps exactly the writes and punches it answered OK and those peering kept, in version order, in every chunk it lists nothing of"
 	invRecovered     = "once recovery settles, every member lists nothing and maps the kept writes, but in an unfound chunk"
+	invFreed         = "once the run settles, no replica holds a buffer a message brought it"
 )
 
 // faultSpan is the bytes of each chunk the fault workload writes: 3 blocks.
@@ -873,6 +874,17 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		}
 		return c.heldWrites()
 	})
+	c.inv.Register(invFreed, func() error {
+		if !f.ended {
+			return nil
+		}
+		for n := range uint32(3) {
+			if k := c.s.Node(n).Received(); k > 0 {
+				return fmt.Errorf("node %d holds %d buffers messages brought it", n, k)
+			}
+		}
+		return nil
+	})
 	c.inv.Register(invAsks, func() error {
 		if !f.ended {
 			return nil
@@ -951,7 +963,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	return seen, c.found
 }
 
-// Clients pipeline sub-block writes and punches to two chunks while members are cut off and restarted, their disks and at times the primary's fail, the real control plane's failure detector marking them down and up, and they refuse, the primary's bases rot, the PG's interval changes and the primary crashes, rebuilds its index and moves, peering keeping some pending versions: every acknowledged version is whole on every member that acknowledged it, every write is answered once unless a crash of its primary lost it, the primary maps exactly the writes it answered OK in every chunk it lists nothing of, and once recovery settles every member lists nothing and maps them. One seed in 16 (seeds 2 and 18 of its own) runs on disks with chunk slots, its clients writing a whole chunk one write in 8, and the run fails if its slot seeds, more than one, wrote none, or, eight or more, held none across a replay.
+// Clients pipeline sub-block writes and punches to two chunks while members are cut off and restarted, their disks and at times the primary's fail, the real control plane's failure detector marking them down and up, and they refuse, the primary's bases rot, the PG's interval changes and the primary crashes, rebuilds its index and moves, peering keeping some pending versions: every acknowledged version is whole on every member that acknowledged it, every write is answered once unless a crash of its primary lost it, the primary maps exactly the writes it answered OK in every chunk it lists nothing of, once recovery settles every member lists nothing and maps them, and no replica then holds a buffer a message brought it. One seed in 16 (seeds 2 and 18 of its own) runs on disks with chunk slots, its clients writing a whole chunk one write in 8, and the run fails if its slot seeds, more than one, wrote none, or, eight or more, held none across a replay.
 func TestReplicatedWritesSurviveFaults(t *testing.T) {
 	t.Parallel()
 	var slots slotStats
@@ -968,5 +980,14 @@ func TestReplicatedWritesSurviveFaults(t *testing.T) {
 	// About one slot seed in four holds no slot write, so fewer than eight may all miss by chance.
 	if slots.seeds >= 8 && slots.replayed == 0 {
 		t.Fatalf("none of %d slot seeds held a slot write across a replay", slots.seeds)
+	}
+}
+
+// Regression (seed 0 of the fault run, issue #22): a member kept the buffer of every partial punch
+// its primary sent, so on the soak cluster a run of truncates filled its pool, and every link that
+// then needed a buffer broke and no PG could peer.
+func TestAMemberFreesThePunchEdgesItWasSent(t *testing.T) {
+	if _, err := runFaultsOn(t, 0, 2, 24, nil, slotSeed(0, 16), true); err != nil {
+		t.Fatal(err)
 	}
 }

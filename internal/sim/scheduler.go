@@ -191,6 +191,8 @@ type Node struct {
 	lossy    bool
 	gen      uint64
 	pool     *Pool
+	// received is the buffers messages brought this incarnation's pool, some freed since.
+	received []core.IOBuf
 	disks    []*Disk
 	loops    []loop
 	passes   []uint64
@@ -633,7 +635,7 @@ func (n *Node) start() {
 		n.clockAt, n.stepped, n.rebooted = s.now, false, false
 	}
 	n.up = true
-	n.pool = NewPool(s.set.PoolBytes, s.set.PoolLive)
+	n.pool, n.received = NewPool(s.set.PoolBytes, s.set.PoolLive), n.received[:0]
 	n.boot(n)
 }
 
@@ -692,6 +694,20 @@ func (n *Node) Paused() bool { return n.paused }
 
 // Pool is the buffer pool of the node's current incarnation.
 func (n *Node) Pool() *Pool { return n.pool }
+
+// Received counts the buffers messages brought the node's current incarnation that it still holds,
+// 0 while it is down.
+func (n *Node) Received() int {
+	if n.pool == nil {
+		return 0
+	}
+	n.prune()
+	return len(n.received)
+}
+
+func (n *Node) prune() {
+	n.received = slices.DeleteFunc(n.received, func(b core.IOBuf) bool { return !n.pool.Valid(b) })
+}
 
 // Clock is the model of the node's clocks, which a test may slew or step; a reboot replaces it.
 func (n *Node) Clock() *clock.Model { return n.clock }

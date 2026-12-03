@@ -286,6 +286,10 @@ func (s *Scheduler) deliver(it item) {
 		}
 		copy(to.pool.Bytes(rb), data)
 		ev.Msg.Buf = rb
+		if len(to.received) == cap(to.received) {
+			to.prune()
+		}
+		to.received = append(to.received, rb)
 	}
 	s.release(&it)
 	to.feed(it.loop, &ev)
