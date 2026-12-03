@@ -284,8 +284,9 @@ func (g *Mount) Settled() { g.unsettled = false }
 // a suspend, so it would trust them past the lease. It spares a file whose attribute request it
 // holds, read while the lease had lapsed or with no attributes of the file given since, as the
 // kernel found those it held expired; a drop would make it discard the request's answer and read
-// on with its old size. The caller reads the kernel's queue dry first, so that every request the
-// kernel sent before the drop is in hand.
+// on with its old size. A request the kernel resent spares nothing: the predecessor that read it
+// may have given the file's attributes since. The caller reads the kernel's queue dry first, so
+// that every request the kernel sent before the drop is in hand.
 func (g *Mount) Resumed(out *MountOutput) {
 	if g.m == nil || g.plant.keepOnResume {
 		return
@@ -297,10 +298,12 @@ func (g *Mount) Resumed(out *MountOutput) {
 	}
 }
 
-// attrRequest reports whether frame asks for ino's attributes: its header's opcode and node ID.
+// attrRequest reports whether frame asks for ino's attributes and was not resent: its header's
+// opcode, unique and node ID.
 func attrRequest(frame []byte, ino uint64) bool {
 	op := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:]))
-	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[16:]) == ino
+	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[8:])&fuseproto.UniqueResend == 0 &&
+		binary.LittleEndian.Uint64(frame[16:]) == ino
 }
 
 // Params are the INIT parameters the mount negotiated, false before the kernel's INIT: a

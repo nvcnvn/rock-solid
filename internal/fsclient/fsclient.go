@@ -425,11 +425,14 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 }
 
 // asksAttr reports an attribute request for ino in hand that the kernel sent with no attributes
-// of ino given with a timeout since: it found the ones it held expired, and holds no newer.
+// of ino given with a timeout since: it found the ones it held expired, and holds no newer. A
+// resent request does not count: the predecessor that read it may have given ino's attributes
+// since, which only it knew.
 func (m *Machine) asksAttr(ino uint64) bool {
 	n := m.nodes[ino]
 	return slices.ContainsFunc(m.ops, func(o *op) bool {
-		return (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.req.NodeID == ino && (n == nil || n.given < o.seq)
+		return (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.req.NodeID == ino &&
+			o.req.Unique&fuseproto.UniqueResend == 0 && (n == nil || n.given < o.seq)
 	})
 }
 

@@ -328,6 +328,21 @@ func TestAGetattrInHandAsksForAttributesUntilAReplyGivesThem(t *testing.T) {
 	}
 }
 
+// A GETATTR the kernel resent to a successor proves nothing of the attributes it holds: the
+// predecessor may have given them in another reply after reading it, so a resume drops the file.
+func TestAResentGetattrInHandAsksForNoAttributes(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.held = true
+	h.unique += 2
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, Unique: h.unique | fuseproto.UniqueResend}, &h.out)
+	h.serve()
+	h.held = false
+	if h.m.Pending() != 1 || h.m.asksAttr(ino) {
+		t.Fatalf("%d in hand: a resent GETATTR asks for the file's attributes", h.m.Pending())
+	}
+}
+
 // No entry or attribute timeout a reply gives reaches past the session lease once the kernel has
 // rounded it up to a jiffy and trusted it through that jiffy, two ticks at HZ=100, and one is
 // given while the lease has a cache time left.
@@ -413,6 +428,21 @@ func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context,
 		t.Fatal(err)
 	}
 	return ctx, g, out, drain
+}
+
+// A resumed mount holding a resent GETATTR until Settled drops its file on a resume all the same:
+// the predecessor may have given the file's attributes after reading it.
+func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
+	_, g, out, _ := resumedMount(t, plants{}, Handle{Fh: 3, Ino: 6})
+	frame := fuseproto.AppendRequest(nil, &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: 4 | fuseproto.UniqueResend, NodeID: 6})
+	if err := g.Request(&core.Context{Now: 1}, 0, frame, out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	g.Resumed(out)
+	if want := fuseproto.AppendInvalInode(nil, 6, 0, 0); len(g.waiting) != 2 || !bytes.Equal(out.Replies, want) {
+		t.Fatalf("%d held, replies %x, want %x", len(g.waiting), out.Replies, want)
+	}
 }
 
 // A mount that resumed its predecessor's session writes under its new incarnation, and until
