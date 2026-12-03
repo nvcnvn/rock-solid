@@ -16,7 +16,14 @@ git -C "$root" fetch -q origin main || echo "triage: fetch failed; using the loc
 git -C "$root" worktree add -q --detach "$tmp/at" "$commit"
 git -C "$root" worktree add -q --detach "$tmp/main" origin/main
 
-why() { grep -m1 -o -E '(invariant "[^"]*"|panic: .*|stopped .*)' "$1" | cut -c1-200 || echo "no message"; }
+# why names a failure by its invariant or panic, else by the failing test's first line; same compares
+# two names with their numbers masked, so that two seeds breaking one rule match.
+why() {
+	{ grep -m1 -o -E '(invariant "[^"]*"|panic: .*)' "$1" ||
+		grep -m1 -A1 -- '--- FAIL' "$1" | tail -1 | sed -E 's/^ *[a-z_]+\.go:[0-9]+: //'; } |
+		cut -c1-200 | grep . || echo "no message"
+}
+same() { [[ $(sed -E 's/[0-9]+/#/g' <<<"$1") == "$(sed -E 's/[0-9]+/#/g' <<<"$2")" ]]; }
 replay() { (cd "$1" && go test -count=1 "$pkg" -run "^$test\$" -seed "$seed" >"$2" 2>&1) && echo pass || echo fail; }
 
 r1=$(replay "$tmp/at" "$tmp/at1") r2=$(replay "$tmp/at" "$tmp/at2")
@@ -36,6 +43,6 @@ report="Triage of \`$test\` seed $seed at ${commit:0:8}:
 - at ${commit:0:8}, twice: $r1, $r2 ($( [[ $r1 == "$r2" ]] && echo deterministic || echo NOT deterministic)); $want
 - seed $seed at main $main: $rm$( [[ $rm == fail ]] && echo "; $(why "$tmp/m1")")
 - seed range $rng ($count seeds, $took s) at main $main: $range$( [[ $range == fail ]] && echo "; $got; \`${again#replay: }\`")
-- same invariant at main: $( [[ $range == fail && $got == "$want" ]] && echo "yes, in the range" || { [[ $rm == fail && $(why "$tmp/m1") == "$want" ]] && echo "yes, by seed $seed only" || echo "not seen"; })"
+- same invariant at main: $( [[ $range == fail ]] && same "$got" "$want" && echo "yes, in the range" || { [[ $rm == fail ]] && same "$(why "$tmp/m1")" "$want" && echo "yes, by seed $seed only" || echo "not seen"; })"
 echo "$report"
 [[ -z ${ISSUE:-} ]] || gh issue comment "$ISSUE" --body "$report" >/dev/null
