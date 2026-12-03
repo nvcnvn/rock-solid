@@ -277,6 +277,14 @@ func (l *Log) ReplayFloor() uint64 {
 	return l.live[0].replay
 }
 
+// NewestReplay is the replay floor once a segment header names the newest durable manifest, 0 before one is durable.
+func (l *Log) NewestReplay() uint64 {
+	if len(l.live) == 0 {
+		return 0
+	}
+	return l.live[len(l.live)-1].replay
+}
+
 // Free frees segment once the cleaner has moved everything live out of it: it must be cleanable,
 // count no live block and hold no piece. Its row turns free for the next checkpoint's edit, and
 // it may be opened again at once, by the rounds waiting for room that it starts; its header stays

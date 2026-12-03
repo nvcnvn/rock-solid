@@ -43,8 +43,8 @@ func (s *Store) mapUngated(it *item) {
 
 // floorDue reports whether room the store is short of waits for the replay floor to pass writes
 // replay holds, two segments of it or more, the slots it would free and the segments the cleaner
-// would take, and a checkpoint begun now would pass the oldest of them. A checkpoint that already
-// passes it has a segment header name the newest manifest instead. Log bytes pace checkpoints and
+// would take, and a checkpoint begun now would pass the oldest of them. When the newest durable manifest
+// already passes it, a segment header is to name that manifest instead. Log bytes pace checkpoints and
 // their naming, and a slot write adds almost none: whole-chunk overwrites could otherwise hold
 // every slot until the disk is full.
 func (s *Store) floorDue() bool {
@@ -66,7 +66,7 @@ func (s *Store) floorDue() bool {
 	switch {
 	case room < 2*uint64(s.sb.SegmentBlocks):
 		return false
-	case oldest <= s.replayLSN:
+	case oldest <= s.log.NewestReplay():
 		s.log.NameNewest()
 		return false
 	}
