@@ -256,7 +256,7 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	for _, f := range fs {
 		fmt.Fprintf(&b, "\n### %s, seed %s\n\n", f.part, f.seed)
 		if f.replay != "" {
-			fmt.Fprintf(&b, "Replay:\n\n```\n%s\n```\n", f.replay)
+			fmt.Fprintf(&b, "Replay, at the commit (a seed draws other events on other code):\n\n```\ngit worktree add --detach ../replay-%s %s && cd ../replay-%s\n%s\n```\n", commit, a.commit, commit, f.replay)
 		} else {
 			b.WriteString("The log names no replay command.\n")
 		}
