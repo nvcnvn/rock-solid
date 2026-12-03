@@ -39,7 +39,7 @@ const (
 	invWbLost     = "a read in a handle opened after a clean close sees the bytes that close covers"
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
-	invWbBudget   = "no write is buffered past the grant the leader's last answer taken gave node 4, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
+	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
 	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read fails EIO when a primary answers a read of one of its chunks from its missing list"
 	invWbKernel   = "the kernel takes every reply"
 )
@@ -86,9 +86,12 @@ type wbRun struct {
 	answer       meta.SessionAnswer
 	rd           chunkstore.Read
 	// grant is pool 1's grant from the last answer node 4 took, as GrantClient.Answer takes one
-	// (the newest request from an issuer not older), base the flush count its heartbeat reported,
-	// and charged node 4's flushed and buffered blocks at the last check of invWbBudget.
+	// (the newest request from an issuer not older, and none for a heartbeat older than the last
+	// MaxUnanswered reporting pool 1), base the flush count its heartbeat reported, charged node 4's
+	// flushed and buffered blocks at the last check of invWbBudget, and poolBeats the heartbeats
+	// reporting pool 1 sent in the session.
 	grant, base, charged, answeredReq, beatSession uint64
+	poolBeats                                      int
 	issuer                                         meta.Issuer
 	// cut is the reads that returned less than they asked, with no error, when a page past those
 	// bytes may have failed EIO (mayEIO): the kernel returns what it copied first.
@@ -104,11 +107,12 @@ type wbRun struct {
 	wbCounts
 }
 
-// wbBeat is a heartbeat of node 4: its session, and whether it reported pool 1 and that pool's
-// flush count.
+// wbBeat is a heartbeat of node 4: its session, and whether it reported pool 1, that pool's
+// flush count and which of the session's heartbeats reporting it it was.
 type wbBeat struct {
 	session, flushed uint64
 	pool             bool
+	nth              int
 }
 
 type missedRead struct {
@@ -245,12 +249,13 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		if a := &out.Actions[i]; a.Kind == core.ActNetSend && a.Msg.Group() {
 			if _, kind, _, ok := meta.Peek(&a.Msg); ok && kind == meta.KindSessionBeat && meta.DecodeSessionBeat(ctx.Pool, &a.Msg, &w.beat) == nil {
 				if w.beat.Session != w.beatSession {
-					w.beatSession, w.grant = w.beat.Session, 0
+					w.beatSession, w.grant, w.poolBeats = w.beat.Session, 0, 0
 					clear(w.sentBeats)
 				}
 				b := wbBeat{session: w.beat.Session}
 				if i := slices.IndexFunc(w.beat.Pools, func(p meta.PoolBeat) bool { return p.Pool == runPool }); i >= 0 {
-					b.flushed, b.pool = w.beat.Pools[i].Flushed, true
+					w.poolBeats++
+					b.flushed, b.pool, b.nth = w.beat.Pools[i].Flushed, true, w.poolBeats
 				}
 				w.sentBeats[w.beat.Request] = b
 				w.beats++
@@ -288,7 +293,8 @@ func (w *wbRun) answered(ctx *core.Context, ev *core.Event) {
 		return
 	}
 	w.answeredReq, w.issuer = a.Request, a.Issuer
-	if !ok || !b.pool {
+	if !ok || !b.pool || w.poolBeats-b.nth >= meta.MaxUnanswered {
+		w.grant = 0
 		return
 	}
 	if grant > 0 && grant < w.grant {

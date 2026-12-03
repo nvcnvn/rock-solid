@@ -49,9 +49,8 @@ type grantClientPlants struct {
 // clause. For the runs of other packages.
 func (g *GrantClient) PlantWholeLease() { g.plant.wholeLease = true }
 
-// maxUnanswered is the most heartbeats a pool keeps the flush count of while unanswered: an
-// answer to an older one, past a session lease, is taken for no grant.
-const maxUnanswered = 32
+// MaxUnanswered is the most heartbeats a pool keeps the flush count of unanswered; an answer to an older one is taken for no grant.
+const MaxUnanswered = 32
 
 // grantSecond is the window a daemon's write rate is counted over.
 const grantSecond = core.Tick(1_000_000)
@@ -124,7 +123,7 @@ func (g *GrantClient) Beat(b *SessionBeat) {
 		if g.plant.sinceBeat && len(c.sent) > 0 {
 			flushed -= c.sent[len(c.sent)-1].flushed
 		}
-		if len(c.sent) == maxUnanswered {
+		if len(c.sent) == MaxUnanswered {
 			c.sent = c.sent[:copy(c.sent, c.sent[1:])]
 		}
 		c.sent = append(c.sent, sentFlushed{b.Request, c.flushed})
@@ -135,7 +134,7 @@ func (g *GrantClient) Beat(b *SessionBeat) {
 
 // Answer takes the answer a to a heartbeat, if its request is newer than the last answer taken and
 // its issuer not older than the one held: each pool's grant, its reuse budget counted from the
-// heartbeat's send. A fence ends every grant. It reports whether it took a.
+// heartbeat's send, and none in a pool that no longer keeps that heartbeat. A fence ends every grant. It reports whether it took a.
 func (g *GrantClient) Answer(a *SessionAnswer) bool {
 	if a.Request <= g.answered || cmp.Or(cmp.Compare(a.Issuer.Term, g.from.Term), cmp.Compare(a.Issuer.Start, g.from.Start)) < 0 {
 		return false
@@ -143,6 +142,7 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 	g.answered, g.from = a.Request, a.Issuer
 	for i := range g.pools {
 		c := &g.pools[i]
+		c.grant, c.early = 0, false
 		j := slices.IndexFunc(c.sent, func(s sentFlushed) bool { return s.req == a.Request })
 		if j < 0 {
 			continue
@@ -152,7 +152,6 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 			c.since = c.flushed
 		}
 		c.sent = c.sent[:copy(c.sent, c.sent[j+1:])]
-		c.grant, c.early = 0, false
 		if a.Status == SessionFenced {
 			continue
 		}
