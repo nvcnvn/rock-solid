@@ -426,14 +426,17 @@ while :; do
 		n=${p##*/}
 		[ -e "$work/down/$n" ] || alive "$n" || { fail "daemon $n exited unasked: $work/$n.log"; exit 1; }
 	done
+	kill -0 "$nemesis" 2>/dev/null || stopped || { fail "the nemesis exited: $work/nemesis.log"; exit 1; }
+	# A passing fsx run's output is removed as the next begins, so a file gone counts as progress.
 	for o in "$(ls -t "$work"/fsx-10*.out | head -1)" "$(ls -t "$work"/fsx-11*.out | head -1)" "$work"/fsstress-1?.out "$work"/acked-1?; do
-		[ $(($(date +%s) - $(stat -c %Y "$o"))) -lt "$hang" ] || { fail "no progress in $o for $hang s"; exit 1; }
+		[ $(($(date +%s) - $(stat -c %Y "$o" 2>/dev/null || date +%s))) -lt "$hang" ] || { fail "no progress in $o for $hang s"; exit 1; }
 	done
 	if stopped; then
 		touch "$work/stop"
 		break
 	fi
 done
+touch "$work/stop"
 log "soak: nemesis over, stopping the workloads"
 kill "$nemesis" 2>/dev/null || true
 for p in "$work"/wl/fsx-*.pid "$work"/wl/fsstress-*.pid; do sudo kill "$(cat "$p")" 2>/dev/null || true; done
