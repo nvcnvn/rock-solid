@@ -278,7 +278,7 @@ fsstress_loop() {
 				return
 			fi
 		fi
-		sudo rm -rf "${work:?}/mnt-$m/$d"
+		sudo rm -rf "${work:?}/mnt-$m/$d" >>"$out" 2>&1
 		echo "   run $i done, the mounts agree: ${same:-no}" >>"$out"
 	done
 }
