@@ -235,7 +235,7 @@ fsx_loop() {
 		# Every operation is printed, as a signal such as a mapped read's SIGBUS ends fsx before its own log.
 		i=$((i + 1)) s=$((seed + m * 100000 + i)) t=$(date +%s) out=$work/fsx-$m-r$i.out
 		echo "== fsx run $i on mount $m, seed $s, at $(date -u '+%F %T')" >>"$work/fsx-$m.out"
-		if run_wl fsx-$m "$out" "$fsx" -y -e 1 -c 40 -N 20000 -S "$s" -P "$work/fsxlog-$m" "$mnt/fsx-$m/f$i"; then
+		if run_wl fsx-$m "$out" "$fsx" -d -y -e 1 -c 40 -N 20000 -S "$s" -P "$work/fsxlog-$m" "$mnt/fsx-$m/f$i"; then
 			sudo rm -f "$mnt/fsx-$m/f$i" "$out"
 			continue
 		fi
