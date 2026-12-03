@@ -386,7 +386,8 @@ nemesis_loop() {
 		stop-*)
 			sudo kill -STOP "$(pid $n)"
 			sleep "$d"
-			sudo kill -CONT "$(pid $n)"
+			# sudo stops itself when its child stops and is not woken by the child's SIGCONT.
+			sudo kill -CONT "$(pid $n)" "$(ps -o ppid= -p "$(pid $n)")"
 			;;
 		partition-*)
 			sudo ip -n $ns-hub link set "p${n#*-}" down
