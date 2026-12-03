@@ -169,7 +169,9 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 			dm.dl.Cfg.Blocks, d = disk.Blocks(), loopDriver{td, disk}
 		}
 	}
-	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: nl.pool, Trace: nl.rec.ring, Kept: nl.rec.kept}, nl.k, m, d)
+	pool := nl.pool
+	msgType := func(m *core.Msg) uint64 { return chunkstore.MsgType(pool, m) }
+	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: pool, Trace: nl.rec.ring, Kept: nl.rec.kept, MsgType: msgType}, nl.k, m, d)
 	td.L, nl.mail.in, nl.td = nl.l, nl.l.Inbox(), td
 	if dm == nil && p.nm.mnt != nil {
 		p.nm.mnt.drv.l = nl.l

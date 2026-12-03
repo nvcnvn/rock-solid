@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // WireVersion is the first byte of every message, its protocol byte.
@@ -320,6 +321,16 @@ func Frame(pool core.BufPool, m *core.Msg) (frame []byte, data int) {
 		return pool.Bytes(m.Buf), 0
 	}
 	return m.Inline(), len(pool.Bytes(m.Buf))
+}
+
+// MsgType is m's type in a daemon's trace: a Raft group's message, or a chunkstore message by its kind.
+func MsgType(pool core.BufPool, m *core.Msg) uint64 {
+	if m.Group() {
+		return uint64(trace.MsgGroup)
+	}
+	f, _ := Frame(pool, m)
+	k, _ := Peek(f)
+	return uint64(trace.MsgChunk) + uint64(k)
 }
 
 // Peek returns a frame's kind.

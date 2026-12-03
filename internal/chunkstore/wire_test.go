@@ -14,6 +14,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 var (
@@ -693,5 +694,39 @@ func BenchmarkWire(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// A daemon's trace names each message by its kind, a frame alone in a pool buffer included: the
+// pg-stall soak (#22) read peering requests and replies as write and write_reply.
+func TestTraceNamesMessages(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	text := func(m *core.Msg) string {
+		r := trace.Record{Name: trace.ActNetSend, Fields: [trace.MaxFields]uint64{trace.Peer(core.NodeID{Node: 3, Loop: 1}), MsgType(pool, m)}}
+		_, msg, _ := strings.Cut(string(r.Append(nil)), "msg=")
+		return msg
+	}
+	var m core.Msg
+	if err := Attach(pool, &m, AppendPeering(nil, &Peering{Kind: KindPeer, ID: 1, PG: wirePG, Disk: 7}), core.NoBuf); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(&m); got != "chunk_peer" {
+		t.Fatalf("a peering request is %q", got)
+	}
+	long := &Peering{Kind: KindPeerReply, ID: 1, PG: wirePG, Disk: 7, Chunks: make([]ChunkPeer, 200)}
+	if err := Attach(pool, &m, AppendPeering(nil, long), core.NoBuf); err != nil || m.Len != 0 {
+		t.Fatalf("a long reply attached inline %d bytes: %v", m.Len, err)
+	}
+	if got := text(&m); got != "chunk_peer_reply" {
+		t.Fatalf("a peering reply in a buffer is %q", got)
+	}
+	m = core.Msg{}
+	m.Len = uint16(copy(m.Body[:], appendHead(nil, kindEnd-1, 1)))
+	if got := text(&m); got != "chunk_recover_read" {
+		t.Fatalf("the last kind is %q: name every kind in trace's msgText", got)
+	}
+	m = core.Msg{Len: 1, Body: [core.MaxInlineMsg]byte{core.ProtoGroup}}
+	if got := text(&m); got != "group" {
+		t.Fatalf("a group message is %q", got)
 	}
 }

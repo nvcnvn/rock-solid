@@ -14,6 +14,7 @@ import (
 	"go.etcd.io/raft/v3/raftpb"
 	"golang.org/x/sys/unix"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
@@ -113,7 +114,8 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 		return tcp.DialTCP(ap)
 	}})
 	p.m = &ctlMachine{p: p, disk: disk, td: td}
-	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool, Trace: p.rec.ring, Kept: p.rec.kept}, p.k, p.m, loopDriver{td, disk})
+	msgType := func(m *core.Msg) uint64 { return chunkstore.MsgType(p.pool, m) }
+	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool, Trace: p.rec.ring, Kept: p.rec.kept, MsgType: msgType}, p.k, p.m, loopDriver{td, disk})
 	td.L, p.mail.in = p.l, p.l.Inbox()
 	if err := p.l.AttachDisk(p.ring); err != nil {
 		return nil, err

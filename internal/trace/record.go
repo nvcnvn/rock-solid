@@ -405,9 +405,17 @@ const (
 	MsgPeering
 	MsgPeeringReply
 	MsgCut
+	// MsgGroup is a daemon's Raft group message, and MsgChunk + k its chunkstore message of kind k,
+	// MsgChunk itself one whose kind is unknown.
+	MsgGroup
+	MsgChunk
 )
 
-var msgText = []string{"write", "write_reply", "read", "read_reply", "peering", "peering_reply", "cut"}
+var msgText = []string{"write", "write_reply", "read", "read_reply", "peering", "peering_reply", "cut", "group",
+	"chunk", "chunk_hello", "chunk_write", "chunk_replica_write", "chunk_punch", "chunk_replica_punch", "chunk_ack", "chunk_reply",
+	"chunk_read", "chunk_read_reply", "chunk_lease_request", "chunk_grant", "chunk_heartbeat", "chunk_report",
+	"chunk_member_timeout", "chunk_probe", "chunk_probe_reply", "chunk_peer", "chunk_peer_reply", "chunk_persist",
+	"chunk_persist_ack", "chunk_recover", "chunk_recover_read"}
 
 // Result is the outcome an err field holds; its first three values are core.DiskError's.
 type Result uint64
