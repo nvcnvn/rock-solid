@@ -10,7 +10,7 @@
 # daemon whose successor must adopt its mount, SIGSTOP of a daemon past its lease, or a node cut
 # off; each healed fault must leave `rock-solid status` healthy within RS_SOAK_HEAL seconds (300).
 # RS_SOAK_FAULTS lists the kinds drawn from (default all: kill-storage kill-client stop-storage
-# stop-other partition), to leave out one whose bug is open.
+# stop-client stop-ctl partition-storage partition-client), to leave out one whose bug is open.
 #
 # A workload failure, a daemon exiting unasked, a workload silent for RS_SOAK_HANG seconds (300) or a
 # failed check stops the run: it keeps the operator's views (status, facts, explain, a support
@@ -143,12 +143,12 @@ abort() {
 	awk -v w="$work/" 'index($5, w) == 1 {i = 7; while ($i != "-") i++; if ($(i + 1) ~ /^fuse/) {split($3, d, ":"); print d[2]}}' /proc/self/mountinfo |
 		while read -r c; do echo 1 | sudo tee "/sys/fs/fuse/connections/$c/abort" >/dev/null || true; done
 }
-nemesis= monitor=
+nemesis= wls=()
 cleanup() {
 	local rc=$?
 	trap '' INT TERM
 	touch "$work/stop"
-	[ -z "$nemesis" ] || kill "$nemesis" 2>/dev/null || true
+	for p in $nemesis "${wls[@]}"; do kill "$p" 2>/dev/null || true; done
 	for n in $nodes; do sudo ip -n $ns-hub link set p$n up 2>/dev/null || true; done
 	if [ "$rc" != 0 ] && [ -e "$rs" ]; then keep; fi
 	for p in "$work"/wl/*.pid; do [ -e "$p" ] && sudo kill -9 "$(cat "$p")" 2>/dev/null || true; done
@@ -349,7 +349,7 @@ wait_healthy() {
 nemesis_loop() {
 	RANDOM=$seed
 	local end=$((SECONDS + minutes * 60)) kind n d faults
-	read -ra faults <<<"${RS_SOAK_FAULTS:-kill-storage kill-client stop-storage stop-other partition}"
+	read -ra faults <<<"${RS_SOAK_FAULTS:-kill-storage kill-client stop-storage stop-client stop-ctl partition-storage partition-client}"
 	nlog() { echo "$(date -u '+%F %T') $(date +%s) $*" >>"$work/nemesis.log"; }
 	nlog "seed $seed"
 	while [ $SECONDS -lt $end ] && ! stopped; do
@@ -360,8 +360,10 @@ nemesis_loop() {
 		kill-storage) n=storage-$((2 + RANDOM % 3)) d=$((5 + RANDOM % 40)) ;;
 		kill-client) n=client-$((10 + RANDOM % 2)) d=$((RANDOM % 10)) ;;
 		stop-storage) n=storage-$((2 + RANDOM % 3)) d=$((15 + RANDOM % 30)) ;;
-		stop-other) n=$(echo ctl client-10 client-11 | cut -d' ' -f$((1 + RANDOM % 3))) d=$((15 + RANDOM % 30)) ;;
-		partition) n=$(echo storage-2 storage-3 storage-4 client-10 client-11 | cut -d' ' -f$((1 + RANDOM % 5))) d=$((10 + RANDOM % 50)) ;;
+		stop-client) n=client-$((10 + RANDOM % 2)) d=$((15 + RANDOM % 30)) ;;
+		stop-ctl) n=ctl d=$((15 + RANDOM % 30)) ;;
+		partition-storage) n=storage-$((2 + RANDOM % 3)) d=$((10 + RANDOM % 50)) ;;
+		partition-client) n=client-$((10 + RANDOM % 2)) d=$((10 + RANDOM % 50)) ;;
 		*) fail "RS_SOAK_FAULTS names no fault $kind" && return ;;
 		esac
 		nlog fault $kind $n for $d s
@@ -384,7 +386,7 @@ nemesis_loop() {
 			sleep "$d"
 			sudo kill -CONT "$(pid $n)"
 			;;
-		partition)
+		partition-*)
 			sudo ip -n $ns-hub link set "p${n#*-}" down
 			sleep "$d"
 			sudo ip -n $ns-hub link set "p${n#*-}" up
@@ -403,7 +405,6 @@ nemesis_loop() {
 	touch "$work/stop"
 }
 
-wls=()
 for m in 10 11; do
 	touch "$work/fsx-$m.out" "$work/fsstress-$m.out" "$work/acked-$m"
 	fsx_loop $m &
