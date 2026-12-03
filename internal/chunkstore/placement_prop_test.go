@@ -75,6 +75,9 @@ func TestPlacementKeepsItsRules(t *testing.T) {
 // Seed 207 stalled outside the margins before balance had its second kind of move: every PG on the disks above their targets had a member on the node of the disk below its margin.
 func TestPlacementSeed207(t *testing.T) { placementRun(t, 207, &placementStats{}) }
 
+// Seed 100195 stalled with disk 2 under rep2 0.48 members past its margin: every PG on it had its other member on node 1, and disk 0, the one other node's disk, sat at its margin's top until it gave a member to node 1.
+func TestPlacementSeed100195(t *testing.T) { placementRun(t, 100195, &placementStats{}) }
+
 func placementRun(t *testing.T, seed uint64, stats *placementStats) {
 	r := core.NewRand(seed)
 	l := randomLayout(r)
