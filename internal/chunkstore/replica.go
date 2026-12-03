@@ -137,7 +137,7 @@ type lead struct {
 	// todo is the chunks the decision left a member lacking, in chunk order, done before cursor, and
 	// scan where a pass of recoverWork goes on looking; listed counts, by place in the interval's
 	// members, the chunks each still lacks; reported is set once the interval was reported recovered;
-	// urgent holds the places in todo of the chunks client writes wait on, which recovery takes first.
+	// urgent holds the places in todo of the chunks clients wait on, which recovery takes first.
 	todo     []recoverChunk
 	cursor   int
 	scan     int
@@ -1291,7 +1291,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			break
 		}
 		if l.active && !l.asking {
-			l.urge(u.Chunk)
+			l.urge(u.Chunk, true)
 		}
 		l.held = append(l.held, heldMsg{peer: ev.Peer, msg: ev.Msg, hold: l.interval})
 		return
@@ -1900,9 +1900,8 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		r.answerDups(ctx, q.id, &resp, out)
 	case reqRead:
 		resp := Response{Kind: KindReadReply, Version: rp.Version}
+		r.urgeListed(q.pg, q.chunk, rp.Err)
 		switch {
-		case errors.Is(rp.Err, ErrMissing):
-			resp.Status, resp.Version = StatusMissing, 0
 		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum):
 			resp.Status, resp.Version = StatusUnfound, 0
 		case rp.Err != nil:

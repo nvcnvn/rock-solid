@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -29,11 +30,13 @@ type recoverChunk struct {
 	busy    bool
 	// wait is set once a read of the chunk failed, until the next retry; failed is the members,
 	// by place, a read failed at, which are tried last, and rotten those whose image failed its
-	// checksum, which are no source in this interval.
+	// checksum, which are no source in this interval. urgent is set once a client waits on the
+	// chunk, and write once a client write does.
 	wait   bool
 	failed uint8
 	rotten uint8
 	urgent bool
+	write  bool
 }
 
 // recovery is a chunk being recovered onto the members at places targets: its image read from disk
@@ -112,16 +115,17 @@ func (r *Replica) degraded(l *lead, e *PGEntry) int {
 }
 
 // next is the lead's first chunk to recover that no recovery has under way, or -1: one a client
-// write waits on (urgent), else the first from where the pass of recoverWork stands.
+// write or read waits on (urgent), one only a read waits on while the lead has room for it, else
+// the first from where the pass of recoverWork stands.
 func (l *lead) next() (j int, urgent bool) {
 	for k := 0; k < len(l.urgent); {
 		t := &l.todo[l.urgent[k]]
 		switch {
 		case t.targets == 0:
-			t.urgent = false
+			t.urgent, t.write = false, false
 			l.urgent = slices.Delete(l.urgent, k, k+1)
 			continue
-		case !t.busy && !t.wait:
+		case !t.busy && !t.wait && (t.write || !l.roomless && t.targets&^l.full != 0):
 			return l.urgent[k], true
 		}
 		k++
@@ -181,11 +185,26 @@ func (l *lead) listsOwn(e *PGEntry, disk uint32, c core.ChunkID) bool {
 	return s >= 0 && s < maxMembers && l.todo[j].targets&(1<<s) != 0
 }
 
-// urge has recovery take chunk c, which a client write waits on, before the lead's other chunks.
-func (l *lead) urge(c core.ChunkID) {
-	if j := l.pending(c); j >= 0 && !l.todo[j].urgent {
-		l.todo[j].urgent = true
+// urge has recovery take chunk c, which a client write or read waits on, before the lead's other
+// chunks. A chunk a write waits on is copied past the grants' room, since stopping it would hold the
+// write for good; one only reads wait on waits for room, as a read that waits loses nothing.
+func (l *lead) urge(c core.ChunkID, write bool) {
+	j := l.pending(c)
+	if j < 0 {
+		return
+	}
+	if t := &l.todo[j]; !t.urgent {
+		t.urgent = true
 		l.urgent = append(l.urgent, j)
+	}
+	l.todo[j].write = l.todo[j].write || write
+}
+
+// urgeListed urges the recovery of a chunk the disk lists, which a read found as err: the read is refused, and its client
+// retries until the copy lands rather than fail while other members hold the chunk.
+func (r *Replica) urgeListed(pg core.PGID, c core.ChunkID, err error) {
+	if i := r.lead(pg); i >= 0 && r.leads[i].active && errors.Is(err, ErrMissing) {
+		r.leads[i].urge(c, false)
 	}
 }
 
@@ -231,7 +250,7 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	_, e := r.table.entry(l.pg)
 	t := &l.todo[j]
 	copies := t.targets
-	if !t.urgent && !r.plant.copyPastGrants {
+	if !t.write && !r.plant.copyPastGrants {
 		if r.grantsAsOf < l.learned && !r.plant.copyBeforeGrants {
 			l.roomless = true
 			return

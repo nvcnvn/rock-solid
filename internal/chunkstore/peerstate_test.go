@@ -288,6 +288,27 @@ func TestAPrimaryRefusesAReadOfAListedChunkAndUrgesItsCopy(t *testing.T) {
 	}
 }
 
+// A chunk only a read waits on is taken first but, unlike one a write waits on, not past the
+// grants' room: a read that waits loses nothing, while a flush the copy refuses would.
+func TestAReadUrgesACopyOnlyWithinTheGrantsRoom(t *testing.T) {
+	ch := chunkIn(pg0, 4, 0)
+	l := lead{todo: []recoverChunk{{chunk: chunkIn(pg0, 4, 1), targets: 1}, {chunk: ch, targets: 1}}, roomless: true}
+	slices.SortFunc(l.todo, func(a, b recoverChunk) int { return compareChunk(a.chunk, b.chunk) })
+	l.urge(ch, false)
+	if j, _ := l.next(); j >= 0 {
+		t.Fatalf("a roomless lead copies chunk %d for a read", j)
+	}
+	l.roomless = false
+	if j, u := l.next(); j < 0 || l.todo[j].chunk != ch || !u {
+		t.Fatalf("a read's chunk is not first: %d %v", j, u)
+	}
+	l.roomless = true
+	l.urge(ch, true)
+	if j, _ := l.next(); j < 0 || l.todo[j].chunk != ch {
+		t.Fatalf("a roomless lead holds back the chunk a write waits on")
+	}
+}
+
 // Missing-list entries take effect only with the decision marker of their PG and interval, and the
 // end of a replay drops those no marker followed.
 func TestMissingEntriesWaitForTheirMarker(t *testing.T) {
