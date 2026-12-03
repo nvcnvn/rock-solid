@@ -58,7 +58,7 @@ jobs:
             exit 0
           fi
           git fetch -q origin sweep-ledger && git show FETCH_HEAD:ledger.tsv >ledger.tsv || : >ledger.tsv
-          range=$(go run ./tools/sweep next ledger.tsv "$GITHUB_SHA")
+          range=$(go run ./tools/sweep next ledger.tsv)
           echo "range $range at $GITHUB_SHA in $jobs jobs ($busy others busy)"
           echo "range=$range" >>"$GITHUB_OUTPUT"
           echo "parts=[$(seq 0 $((jobs - 1)) | paste -s -d, -)]" >>"$GITHUB_OUTPUT"

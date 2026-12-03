@@ -1,9 +1,8 @@
 // Command sweep keeps the seed sweep's ledger (.github/workflows/sweep.yml): a tab-separated file,
-// one line per range of seeds swept, on the branch sweep-ledger. Range k at a commit is seeds k*n to
-// k*n+n-1 of every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the
-// gate's.
+// one line per range of seeds swept, on the branch sweep-ledger. Range k is seeds k*n to k*n+n-1 of
+// every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the gate's.
 //
-//	sweep next ledger.tsv <commit>          the next range to sweep at commit
+//	sweep next ledger.tsv                   the next range to sweep, at any commit
 //	sweep record [-dry-run] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
 //	                                        appends the range's line, and opens an issue per failing
 //	                                        test or comments on the one open for it at that commit;
@@ -94,11 +93,12 @@ func readLedger(r io.Reader) ([]row, error) {
 	return rows, sc.Err()
 }
 
-// next is one past every range the ledger holds at commit, and never 0, the gate's.
-func next(rows []row, commit string) int {
+// next is one past every range the ledger holds, whatever its commit, and never 0, the gate's: a
+// seed replays the same run until its package or a dependency changes, so a range is never rerun.
+func next(rows []row) int {
 	k := 1
 	for _, r := range rows {
-		if r.commit == commit && r.rng >= k {
+		if r.rng >= k {
 			k = r.rng + 1
 		}
 	}
@@ -350,8 +350,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	switch args[0] {
 	case "next":
-		if len(args) != 3 {
-			return errors.New("usage: sweep next ledger.tsv <commit>")
+		if len(args) != 2 {
+			return errors.New("usage: sweep next ledger.tsv")
 		}
 		b, err := os.ReadFile(args[1])
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -361,7 +361,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(stdout, next(rows, args[2]))
+		fmt.Fprintln(stdout, next(rows))
 		return nil
 	case "record":
 		fl := flag.NewFlagSet("record", flag.ContinueOnError)

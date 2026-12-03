@@ -48,7 +48,7 @@ func TestSweepRangesDoNotOverlap(t *testing.T) {
 	commits := []string{"aaa", "bbb", "aaa", "aaa", "ccc", "bbb", "aaa"}
 	parts := [][]string{{pass}, {fail}, {fail}, {cancelled}, {pass}, {pass}, {pass, pass}}
 	for i, c := range commits {
-		k := strings.TrimSpace(sweep(t, "next", ledger, c))
+		k := strings.TrimSpace(sweep(t, "next", ledger))
 		sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", c, "-range", k, "-jobs", strconv.Itoa(len(parts[i])), "-run", "u"}, parts[i]...)...)
 	}
 	f, err := os.Open(ledger)
@@ -64,26 +64,23 @@ func TestSweepRangesDoNotOverlap(t *testing.T) {
 		t.Fatalf("the ledger holds %d ranges, not %d", len(rows), len(commits))
 	}
 	for _, n := range []int{4, 300, 20000} {
-		swept := map[string]map[int]int{}
+		swept := map[int]int{}
 		for i, r := range rows {
 			if r.rng < 1 {
 				t.Fatalf("range %d of %s is the gate's range 0", r.rng, r.commit)
 			}
-			if swept[r.commit] == nil {
-				swept[r.commit] = map[int]int{}
-			}
 			for s := r.rng * n; s < (r.rng+1)*n; s++ {
-				if j, ok := swept[r.commit][s]; ok {
-					t.Fatalf("sweeps %d and %d at %s both ran seed %d of a test of %d seeds", j, i, r.commit, s, n)
+				if j, ok := swept[s]; ok {
+					t.Fatalf("sweeps %d and %d both ran seed %d of a test of %d seeds", j, i, s, n)
 				}
-				swept[r.commit][s] = i
+				swept[s] = i
 			}
 		}
 	}
-	if got := sweep(t, "next", ledger, "aaa"); got != "5\n" {
-		t.Fatalf("next at aaa after four ranges is %q, not 5", got)
+	if got := sweep(t, "next", ledger); got != "8\n" {
+		t.Fatalf("next after seven ranges is %q, not 8", got)
 	}
-	if got := sweep(t, "next", filepath.Join(dir, "none.tsv"), "aaa"); got != "1\n" {
+	if got := sweep(t, "next", filepath.Join(dir, "none.tsv")); got != "1\n" {
 		t.Fatalf("next with no ledger is %q, not 1", got)
 	}
 }
