@@ -179,14 +179,14 @@ var auditPlants = []struct {
 	seed         uint64
 	set          func(r *nodesRun)
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 31, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 39, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
 			}
 		})
 	}},
-	{"NoFenceWhileLeased", "meta evictAtOnce", 1, func(r *nodesRun) {
+	{"NoFenceWhileLeased", "meta evictAtOnce", 2, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {
 				c.PlantEvictAtOnce()
