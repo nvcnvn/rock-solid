@@ -165,6 +165,7 @@ type Node struct {
 	// again, and beat and ans a heartbeat and an answer.
 	sess    *meta.SessionClient
 	grants  meta.GrantClient
+	held    []meta.HeldGrant
 	startAt core.Tick
 	sent    uint64
 	beat    meta.SessionBeat

@@ -37,7 +37,11 @@ func (n *Node) Facts(ctx *core.Context, f *ops.Facts) {
 	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions}
 	if n.sess != nil {
 		inc, left, age := n.sess.Held(lease.Now(ctx))
-		f.Session = ops.Session{ID: n.sess.Session(), Incarnation: inc, LeaseLeftUs: left, RenewalAgeUs: age}
+		f.Session = ops.Session{ID: n.sess.Session(), Incarnation: inc, LeaseLeftUs: left, RenewalAgeUs: age, Grants: f.Session.Grants[:0]}
+		n.held = n.grants.Held(n.held[:0])
+		for _, g := range n.held {
+			f.Session.Grants = append(f.Session.Grants, ops.Grant{Pool: uint32(g.Pool), Grant: g.Grant, Buffered: g.Buffered, Flushed: g.Flushed})
+		}
 	}
 }
 

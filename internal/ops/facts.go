@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
@@ -453,12 +454,36 @@ type Follower struct {
 	Learner bool   `json:"learner,omitempty"`
 }
 
-// Session is the client session the node holds, its renewal age on CLOCK_MONOTONIC_RAW and 0 before one.
+// Session is the client session the node holds, its renewal age on CLOCK_MONOTONIC_RAW and 0 before one,
+// and the space grants it holds in each pool it writes to.
 type Session struct {
 	ID           uint64    `json:"id"`
 	Incarnation  uint64    `json:"incarnation"`
 	LeaseLeftUs  core.Tick `json:"lease_left_us"`
 	RenewalAgeUs core.Tick `json:"renewal_age_us"`
+	Grants       []Grant   `json:"grants"`
+}
+
+// Grant is a pool's space grant as the node's daemon holds it, in blocks: the grant from the last
+// answer it took, what it holds buffered under it, and the blocks flushed since the heartbeat
+// that answer named, which with what is buffered stays within (1 + reuse budget) grants.
+type Grant struct {
+	Pool     uint32 `json:"pool"`
+	Grant    uint64 `json:"grant_blocks"`
+	Buffered uint64 `json:"buffered_blocks"`
+	Flushed  uint64 `json:"flushed_since_answer_blocks"`
+}
+
+// Over is how the grant's holder breaks it, "" while it does not: buffering past the grant, or
+// flushes since the answer and what is buffered past its reuse budget.
+func (g *Grant) Over() string {
+	switch budget := (1 + chunkstore.ReuseBudget) * g.Grant; {
+	case g.Buffered > g.Grant:
+		return fmt.Sprintf("buffers %d blocks, past its grant", g.Buffered)
+	case g.Grant > 0 && g.Flushed+g.Buffered > budget:
+		return fmt.Sprintf("flushed and buffered %d blocks since the answer, past its reuse budget of %d", g.Flushed+g.Buffered, budget)
+	}
+	return ""
 }
 
 // Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume

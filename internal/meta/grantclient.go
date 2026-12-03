@@ -171,3 +171,18 @@ func (g *GrantClient) Granted(p core.PoolID) (grant, buffered, flushed uint64) {
 	c := g.of(p)
 	return c.grant, c.buffered, c.flushed
 }
+
+// Held appends each pool's grant as the daemon holds it to dst: the grant, what is buffered under
+// it and the blocks flushed since the heartbeat whose answer gave it, which its reuse budget counts.
+func (g *GrantClient) Held(dst []HeldGrant) []HeldGrant {
+	for _, c := range g.pools {
+		dst = append(dst, HeldGrant{Pool: c.pool, Grant: c.grant, Buffered: c.buffered, Flushed: c.flushed - c.since})
+	}
+	return dst
+}
+
+// HeldGrant is one pool's grant as GrantClient.Held gives it, in blocks.
+type HeldGrant struct {
+	Pool                     core.PoolID
+	Grant, Buffered, Flushed uint64
+}

@@ -685,7 +685,7 @@ func (w *wbRun) stuck() error {
 	for _, pr := range w.procs {
 		if op := w.hist.Ops()[max(pr.op, 0)]; pr.p.Busy() && op.Invoke+wbQuiet/2 < w.s.Time() {
 			w.t.Logf("mount:\n%s", w.g.Dump(nil))
-			return fmt.Errorf("at %d client %d's call %+v, invoked at %d, has not returned", w.s.Time(), pr.client, op, op.Invoke)
+			return fmt.Errorf("at %d client %d's call %+v, invoked at %d, has not returned\n%s", w.s.Time(), pr.client, op, op.Invoke, w.ring.write(nil))
 		}
 	}
 	return nil

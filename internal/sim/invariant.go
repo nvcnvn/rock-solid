@@ -57,16 +57,25 @@ func (r *Invariants) Only(name string) {
 
 // Check runs every invariant not turned off, in the order registered, and returns the first broken one as a *Violation.
 func (r *Invariants) Check() error {
+	v := r.Broken()
+	if v == nil {
+		return nil
+	}
+	if r.dump != nil {
+		v.Dump = r.dump(nil)
+	}
+	return v
+}
+
+// Broken is Check without the state dump, nil when every invariant holds: a run looking for the
+// first sight of a broken invariant between its check points.
+func (r *Invariants) Broken() *Violation {
 	for _, inv := range r.list {
 		if inv.off {
 			continue
 		}
 		if err := inv.check(); err != nil {
-			v := &Violation{Name: inv.name, Err: err}
-			if r.dump != nil {
-				v.Dump = r.dump(nil)
-			}
-			return v
+			return &Violation{Name: inv.name, Err: err}
 		}
 	}
 	return nil

@@ -106,6 +106,7 @@ type nodesRun struct {
 	// pools is how many pools setup places on the disks, from runPool up.
 	pools int
 	disk  runDisk
+	ring  *factsRing
 }
 
 // runDisk is how a run sets up its storage disks: the write_limit of the pools it places, 0 for
@@ -134,6 +135,8 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	r.inv.Register(invZeroSend, func() error { return r.zeroErr })
 	r.inv.Register(invUsage, r.usage)
 	r.inv.Register(invRestored, r.restored)
+	r.ring = &factsRing{r: r, seed: seed}
+	r.inv.Dump(r.ring.write)
 	var ctls []core.NodeID
 	r.s.AddNode(runClock, nil, func(*sim.Node) {})
 	for i := range r.vs {
@@ -367,6 +370,7 @@ func (r *nodesRun) step() {
 	if r.planted != nil {
 		r.planted()
 	}
+	r.ring.step()
 	if r.audit != nil {
 		r.audit.step()
 	}

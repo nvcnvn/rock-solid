@@ -115,36 +115,13 @@ func (a *auditReads) audit() {
 	a.first, a.firstReads, a.earlier, a.now = nil, nil, append(a.held, a.now...), nil
 }
 
-// read is node id's answer now: a voter's or a storage node's facts, none from a node down or paused.
+// read is node id's answer now, counting the reads that report each lease.
 func (a *auditReads) read(id uint32) ops.Read {
-	at := a.r.s.Time()
-	r := ops.Read{Node: id, Sent: at, Got: at}
-	n := a.r.s.Node(id)
-	if !n.Up() || n.Paused() {
-		r.Err = "down"
+	r := a.r.read(id)
+	f := r.Facts
+	if f == nil {
 		return r
 	}
-	ctx := n.Context()
-	f := &ops.Facts{Schema: ops.FactsV1}
-	if id < firstStore {
-		var rep CtlReport
-		rep.Facts(&ctx, a.r.vs[id-firstVoter].h, id, 1, f)
-	} else {
-		sr := a.r.ns[id-firstStore]
-		if sr.nl.N != nil {
-			sr.nl.N.Facts(&ctx, f)
-		}
-		for _, dm := range sr.dms {
-			if dm.dl.D == nil {
-				f.Disks = append(f.Disks, ops.Disk{Loop: dm.dl.Cfg.Loop, State: "waiting"})
-				continue
-			}
-			var p ops.Facts
-			dm.dl.D.Facts(&ctx, &p)
-			f.Add(&p)
-		}
-	}
-	f.Node.ID, f.Node.Run = id, a.r.boots[id]
 	if slices.ContainsFunc(f.Members, func(m ops.Member) bool { return m.ReadLease > 0 }) {
 		a.leases++
 	}
@@ -154,7 +131,6 @@ func (a *auditReads) read(id uint32) ops.Read {
 	if slices.ContainsFunc(f.Pairs, func(p ops.Pair) bool { return p.HeldLeft > 0 && p.RTT > 0 && p.Margin > 0 }) {
 		a.pairs++
 	}
-	r.Facts = f
 	return r
 }
 
