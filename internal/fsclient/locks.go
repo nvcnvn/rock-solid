@@ -482,16 +482,20 @@ func (m *Machine) interrupt(unique uint64, out *Output) {
 // unlockOwner lets go of owner's locks of ino of kind, as a close does: every close of a process's
 // file its fcntl locks, the last close of an open file its flock.
 func (m *Machine) unlockOwner(ino, owner uint64, kind byte, out *Output) {
-	if fl := m.fileLocks(ino, kind, false); fl == nil || fl.owner(owner) < 0 {
+	fl := m.fileLocks(ino, kind, false)
+	if fl == nil || fl.owner(owner) < 0 {
 		return
 	}
+	// The close's own unlock may still be in flight when the open file's RELEASE comes, and the
+	// owner may lock again through another open file meanwhile: the RELEASE must not find it.
+	fl.owners[fl.owner(owner)].fh = 0
 	m.lockOp(ino, owner, kind, out)
 	m.changed = true
 }
 
 // unlockOpenFile lets go of the fcntl locks whose owner last locked through open file fh of ino, as
-// its last close does: an OFD lock's owner is the open file, which no FLUSH names, and a process's
-// fcntl locks taken through it went at its close's FLUSH.
+// its last close does: an OFD lock's owner is the open file, which no FLUSH names. A process's
+// owner cannot match, since its close's FLUSH cleared its open file before any RELEASE.
 func (m *Machine) unlockOpenFile(ino, fh uint64, out *Output) {
 	fl := m.fileLocks(ino, 0, false)
 	if fl == nil {
@@ -533,9 +537,8 @@ func (m *Machine) dropLocks() {
 }
 
 // Lock is a lock a successor adopting the mount takes: owner Owner's, last taken through open file
-// Fh, of process PID, on bytes
-// [Start, End] of file Ino in Mode, meta.LockFlock set for a flock; one of Owner 0 names a file
-// whose lock key of kind Mode (meta.LockFlock or 0) the session may hold.
+// Fh, of process PID, on bytes [Start, End] of file Ino in Mode, meta.LockFlock set for a flock; one
+// of Owner 0 names a file whose lock key of kind Mode (meta.LockFlock or 0) the session may hold.
 type Lock struct {
 	Ino, Owner, Fh, Start, End uint64
 	PID                        uint32
