@@ -250,25 +250,41 @@ func TestPeeringStateRefusals(t *testing.T) {
 	}
 }
 
-// A primary whose disk lists a chunk answers its reads as missing, and serves the PG's other chunks.
-func TestAPrimaryAnswersAListedChunkAsMissing(t *testing.T) {
+// A primary whose disk lists a chunk refuses its reads, as the epoch change model's ReadsAcked has
+// it, rather than answer missing, which its client would take as final though the other members
+// hold the chunk; the read urges the chunk's copy, and once it lands the read is served.
+func TestAPrimaryRefusesAReadOfAListedChunkAndUrgesItsCopy(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
-	listed, other := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
-	c.until(c.write(pg0, listed, 0, []byte("a")))
+	ch, other := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
 	c.until(c.write(pg0, other, 0, []byte("b")))
-	c.call(c.primary(pg0), func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
-		r.Store().Persist(ctx, 1<<40, testPool, pg0.Index, 4, 2, []ChunkVersion{{Chunk: listed, Version: MakeVersion(1, 1)}}, nil, &r.sout)
-		r.drain(ctx, out)
-	})
-	c.settle()
-	id := c.read(pg0, listed, 0, 1, c.primary(pg0))
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	c.until(c.write(pg0, ch, 0, []byte("a")))
+	c.reps[2].plant.noRecovery = true
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 3)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1}, {Disk: 2}}
+	}), true)
+	if x, _ := c.reps[2].Store().Index().Chunk(testPool, ch); x.ListedIn == 0 || c.primary(pg0) != 2 {
+		t.Fatalf("disk 3 holds %+v, primary node %d", x, c.primary(pg0))
+	}
+	id := c.read(pg0, ch, 0, 1, 2)
 	c.until(id)
-	if rp := c.reply(id); rp.Status != StatusMissing || rp.Version != 0 {
+	if rp := c.reply(id); rp.Status != StatusRefused {
 		t.Fatalf("read of the listed chunk answered %+v", rp)
+	}
+	l := &c.reps[2].leads[c.reps[2].lead(pg0)]
+	if j := l.pending(ch); j < 0 || !l.todo[j].urgent {
+		t.Fatalf("the refused read urged no copy of the chunk")
 	}
 	if got := c.readNow(pg0, other, 0, 1); string(got) != "b" {
 		t.Fatalf("read of an unlisted chunk %q", got)
+	}
+	c.reps[2].plant.noRecovery = false
+	c.settle()
+	if got := c.readNow(pg0, ch, 0, 1); string(got) != "a" {
+		t.Fatalf("read of the chunk once copied %q", got)
 	}
 }
 

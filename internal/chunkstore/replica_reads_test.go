@@ -17,6 +17,7 @@ const (
 	invOneReader   = "no PG serves reads from two primaries at once"
 	invIncarnation = "no write of an incarnation is acknowledged after a later incarnation's write to its chunk"
 	invReadVersion = "no read returns a version before it commits, or one later lost"
+	invReadMissing = "a read of a chunk some live member holds is never answered missing while min_live holds"
 	invFencedWrite = "no fenced session's write is applied"
 	invLockOrder   = "every write of a fenced lock holder that completes is ordered before every write of the next holder"
 	// The epoch change model's AppliedOnce and StaleOnlyHeard as a client sees them.
@@ -42,6 +43,8 @@ type readRun struct {
 	acked  map[chunkVersion]bool
 	verErr error
 	ended  bool
+	// missErr is the first read answered missing while min_live members are up and one of them holds the chunk unlisted.
+	missErr error
 	// returns has a node cut off lead its PGs once marked up again; cut is the nodes the fault cuts
 	// off, and back those whose cut healed that get no tables until then, or until backBy.
 	returns bool
@@ -177,7 +180,17 @@ func (r *readRun) pass(d int, acts []core.Action) {
 			data = len(c.s.Node(uint32(d)).Pool().Bytes(a.Msg.Buf))
 		}
 		var rp Response
-		if DecodeResponse(a.Msg.Inline(), data, &rp) != nil || rp.Status != StatusOK {
+		if DecodeResponse(a.Msg.Inline(), data, &rp) != nil {
+			continue
+		}
+		if rd, ok := r.reads[rp.ID]; ok && rp.Kind == KindReadReply && rp.Status == StatusMissing && r.missErr == nil && r.liveHolder(rd) >= 0 {
+			role := "a member"
+			if i := c.reps[d].lead(rd.pg); i >= 0 && c.reps[d].leads[i].serving {
+				role = "its serving primary"
+			}
+			r.missErr = fmt.Errorf("node %d, %s, answers read %d of %v missing while node %d holds it", d, role, rp.ID, rd.chunk, r.liveHolder(rd))
+		}
+		if rp.Status != StatusOK {
 			continue
 		}
 		if w, ok := r.writes[rp.ID]; ok && rp.Kind == KindReply {
@@ -196,6 +209,36 @@ func (r *readRun) pass(d int, acts []core.Action) {
 			r.verErr = fmt.Errorf("%s: node %d answers read %d of %v with %#x, neither acknowledged nor kept", invReadVersion, d, rp.ID, rd.chunk, rd.ver)
 		}
 	}
+}
+
+// liveHolder is a running node whose disk is an up member of rd's PG and holds its chunk unlisted, while the PG has min_live up members; -1 when none.
+func (r *readRun) liveHolder(rd readVersion) int {
+	c := r.d.rcluster
+	p, e := c.table.entry(rd.pg)
+	if e == nil {
+		return -1
+	}
+	up := func(n int) bool {
+		return slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == c.ids[n] && m.Mark == MarkUp })
+	}
+	live := 0
+	for n := range c.reps {
+		if up(n) {
+			live++
+		}
+	}
+	if live < int(p.MinLive) {
+		return -1
+	}
+	for n := range c.reps {
+		if nd := c.s.Node(uint32(n)); !nd.Up() || nd.Paused() || !up(n) {
+			continue
+		}
+		if ch, ok := c.reps[n].Store().ix.Chunk(testPool, rd.chunk); ok && ch.Version != 0 && ch.ListedIn == 0 {
+			return n
+		}
+	}
+	return -1
 }
 
 // keptLater reports whether the kept version of rd's chunk passes ok in some activated interval of rd's PG after its version's.
@@ -617,6 +660,7 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	c.inv.Register(invStaleOnlyHeard, func() error { return c.cl.stale })
 	r.epochs = watchEpochs(c, &d.a.rec)
 	c.inv.Register(invReadVersion, func() error { return r.verErr })
+	c.inv.Register(invReadMissing, func() error { return r.missErr })
 	order := invIncarnation
 	if fence {
 		order = invLockOrder
@@ -753,6 +797,17 @@ func TestNoPGServesReadsFromTwoPrimaries(t *testing.T) {
 func TestReadRunSeed313RecoveredCopyIsASource(t *testing.T) {
 	t.Parallel()
 	if err := runReads(t, 313, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 0 of TestNoPGServesReadsFromTwoPrimaries: node 1, rebooted at 24.6 s, leads PG 0 again
+// and answers a read of a chunk its missing list holds, at 32.9 s, missing, while node 2 holds the
+// chunk and min_live holds; earlier, node 2 answers a read sent under an old table missing as a
+// member listing the chunk. A client takes missing as final, so a mount fails the read with EIO.
+func TestReadRunSeed0RefusesAReadOfAListedChunk(t *testing.T) {
+	t.Parallel()
+	if err := runReads(t, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 }
