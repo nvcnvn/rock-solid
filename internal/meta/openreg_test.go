@@ -307,6 +307,26 @@ func TestAGracePeriodEndsOnlyOnceEveryLiveSessionReregistered(t *testing.T) {
 	}
 }
 
+// An owner stopped past its leader lease, as a SIGSTOP holds its process, asks no eviction as it
+// runs again: a newer owner may hold the session's re-registration by then. Once its lease runs
+// again it still asks.
+func TestAnOwnerPastItsLeaseAsksNoEviction(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.reg(RegOpen, 2)
+	o.failover(regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}})
+	o.reg(RegReclaimed, 1)
+	o.c.now += 2 * SessionLease
+	o.step(func(*core.Context, *Output) {})
+	if got := o.sv.Evictions(nil); len(got) != 0 {
+		t.Fatalf("an owner past its lease asked to evict sessions %v", got)
+	}
+	o.later(0)
+	if got := o.sv.Evictions(nil); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("under its lease again, the owner asked to evict sessions %v, want 2", got)
+	}
+}
+
 // A session that does not re-register within a lease is evicted, asked again each lease since an
 // ask may reach a voter that does not lead, and the grace period ends once its fence is
 // acknowledged, not at its commit.

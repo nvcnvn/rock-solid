@@ -15,10 +15,14 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-const invOrphanOpen = "an orphaned inode is never freed while a live session has it open"
+const (
+	invOrphanOpen = "an orphaned inode is never freed while a live session has it open"
+	invNotEvicted = "a session whose group kept a majority is never evicted"
+)
 
 const (
 	openClients = 3
@@ -40,7 +44,13 @@ const (
 	// openLease is how long a grace period waits on a session before evicting it.
 	openMoveCut = core.Tick(200_000)
 	openLease   = core.Tick(1_500_000)
-	openTick    = core.TimerID(0x6f70656e)
+	// openPause is how long a move that stops the leader's node holds it: past an election and a
+	// lease, and within core.PeerTimeout, as a stopped process's kernel keeps its connections.
+	openPause = core.Tick(5_000_000)
+	// openCutShadow is how long a client's cut may keep it from re-registering: a lease, and the
+	// two election timeouts its router holds a Read to a lost peer for at most.
+	openCutShadow = openLease + 2*raftshard.ElectionTick*raftshard.TickInterval
+	openTick      = core.TimerID(0x6f70656e)
 )
 
 // openRun runs a three-replica shard on nodes 0 to 2, each serving Txns, Reads and the open
@@ -52,7 +62,8 @@ const (
 // to every replica's server each time and whenever one asks. Faults: clients crashed up to
 // openCrashGap apart and cut off from the leader for openCut up to openCutGap apart, and the leader
 // moved up to openMoveGap apart, its node crashed or its leadership handed to another replica, whose
-// new owner has an empty registry and a client cut off from it openMoveCut later.
+// new owner has an empty registry and a client cut off from it openMoveCut later, or its node stopped
+// for openPause, past an election and a lease, as a SIGSTOP stops it, which keeps its connections.
 type openRun struct {
 	t     testing.TB
 	s     *sim.Scheduler
@@ -73,6 +84,14 @@ type openRun struct {
 	crashAt, cutAt, healAt, moveAt core.Tick
 	cut                            [2]uint32
 	err                            error
+	// healed is when each client's last cut from the leader ended; evicted the first eviction of a
+	// running client's session not cut off within openCutShadow; paused how many moves stopped the
+	// leader's node and regs how many re-registrations ended while one stood still, and untold
+	// whether a table change came meanwhile.
+	healed       [openClients]core.Tick
+	evicted      error
+	paused, regs int
+	untold       bool
 }
 
 type openHeld struct{ inode, session uint64 }
@@ -92,6 +111,7 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants) *openRun {
 	r.moveAt = openMoveAt + core.Tick(r.rng.Below(uint64(openMoveGap)))
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invOrphanOpen, r.check)
+	r.inv.Register(invNotEvicted, func() error { return r.evicted })
 	r.inv.Register(invCompareAgrees, func() error { return r.checks.watch(r.reps[0].s, r.reps[1].s, r.reps[2].s) })
 	for i := range 3 {
 		r.reps[i] = &openRep{r: r, i: i}
@@ -176,26 +196,37 @@ func (r *openRun) check() error {
 	return nil
 }
 
+// stopped reports whether a replica's node stands still.
+func (r *openRun) stopped() bool {
+	return slices.ContainsFunc(r.reps[:], func(m *openRep) bool { return r.s.Node(uint32(m.i)).Paused() })
+}
+
 func (r *openRun) leader() int {
 	for i, m := range r.reps {
-		if m.s != nil && r.s.Node(uint32(i)).Up() && m.s.Raft().Leader() == uint64(i)+1 {
+		if n := r.s.Node(uint32(i)); m.s != nil && n.Up() && !n.Paused() && m.s.Raft().Leader() == uint64(i)+1 {
 			return i
 		}
 	}
 	return -1
 }
 
-// move crashes the leader's node, or has it hand its leadership to another replica.
+// move crashes the leader's node, stops it for openPause, or has it hand its leadership to
+// another replica.
 func (r *openRun) move() {
 	l := r.leader()
-	if l < 0 {
+	if l < 0 || r.stopped() {
 		return
 	}
 	if r.healAt == 0 {
 		r.cutAt = r.s.Time() + openMoveCut
 	}
-	if r.rng.Chance(1, 2) {
+	switch r.rng.Below(3) {
+	case 0:
 		r.s.Reboot(uint32(l))
+		return
+	case 1:
+		r.paused++
+		r.s.Pause(uint32(l), clock.PauseCounted, openPause, false)
 		return
 	}
 	m, to := r.reps[l], (l+1+int(r.rng.Below(2)))%3
@@ -211,6 +242,7 @@ func (r *openRun) faults() {
 	now := r.s.Time()
 	if r.healAt != 0 && now >= r.healAt {
 		r.s.Heal(r.cut[0], r.cut[1])
+		r.healed[r.cut[1]-3] = now
 		r.healAt, r.cutAt = 0, now+core.Tick(r.rng.Below(uint64(openCutGap)))
 	}
 	if r.healAt == 0 && now >= r.cutAt {
@@ -228,7 +260,8 @@ func (r *openRun) faults() {
 		r.crashAt = now + core.Tick(r.rng.Below(uint64(openCrashGap)))
 		r.crash(r.cls[r.rng.Below(openClients)])
 	}
-	changed := false
+	changed := r.untold && !r.stopped()
+	r.untold = r.untold && !changed
 	for i := 0; i < len(r.fences); i++ {
 		f := &r.fences[i]
 		if now < f.at {
@@ -269,16 +302,21 @@ func (r *openRun) crash(c *openClient) {
 func (r *openRun) evict(id uint64) {
 	for _, c := range r.cls {
 		if c.session == id {
+			cut := r.healAt != 0 && r.cut[1] == uint32(3+c.i) || r.healed[c.i] != 0 && r.s.Time() < r.healed[c.i]+openCutShadow
+			if r.evicted == nil && !cut && r.s.Node(uint32(3+c.i)).Up() {
+				r.evicted = fmt.Errorf("at %d an owner evicted session %d of client %d", r.s.Time(), id, c.i)
+			}
 			r.crash(c)
 		}
 	}
 }
 
-// tell hands the session table to every replica's server.
+// tell hands the session table to every replica's server, a stopped one's once it runs again.
 func (r *openRun) tell() {
 	tab := r.tab.Storage()
 	for _, m := range r.reps {
-		if m.s == nil || !r.s.Node(uint32(m.i)).Up() {
+		if n := r.s.Node(uint32(m.i)); m.s == nil || !n.Up() || n.Paused() {
+			r.untold = r.untold || n.Paused()
 			continue
 		}
 		r.s.Node(uint32(m.i)).Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
@@ -453,7 +491,8 @@ func (c *openClient) onEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 		}
 		acts = append(acts, core.Action{Kind: core.ActSetTimer, Timer: openTick, At: ctx.Now + openGap})
 	} else if _, kind, _, _ := Peek(&ev.Msg); ev.Kind == core.EvNetRecv && kind == KindReclaim {
-		if _, session, term, err := DecodeReclaim(ctx.Pool, &ev.Msg); err == nil && session == c.session {
+		if group, session, term, err := DecodeReclaim(ctx.Pool, &ev.Msg); err == nil && session == c.session {
+			c.c.R.Led(group, term, ev.Peer.Node)
 			c.asked, c.term = true, max(c.term, term)
 			c.reclaim(ctx)
 		}
@@ -492,6 +531,9 @@ func (c *openClient) reclaimed(ctx *core.Context) {
 		return
 	}
 	err := c.out.Reads[i].Err
+	if err == nil && c.rrd.Reg == RegReclaimed && c.r.stopped() {
+		c.r.regs++
+	}
 	c.out.Reads = slices.Delete(c.out.Reads, i, i+1)
 	c.rtoken = 0
 	switch {
@@ -627,18 +669,27 @@ func (c *openClient) settle(ctx *core.Context) {
 
 // An orphaned inode is never freed while a session still in the table has it open, with clients
 // crashed, their sessions fenced and acknowledged late, clients cut off from the leader, and the
-// leader crashed or handing its leadership over.
+// leader crashed, handing its leadership over or stopped; and no owner evicts a running client's
+// session that was not cut off, as its group keeps a majority. Over the twenty seeds the leader
+// stops 27 times and clients end 28 re-registrations while it stands still; the floors
+// sit under the 18 and 21 the leanest of 25 runs of twenty seeds gave.
 func TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen(t *testing.T) {
+	var paused, regs int
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		if err := newOpenRun(t, seed, regPlants{}).run(); err != nil {
+		r := newOpenRun(t, seed, regPlants{})
+		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		paused, regs = paused+r.paused, regs+r.regs
 	})
+	if seeds.Default() && (paused < 15 || regs < 15) {
+		t.Fatalf("the leader stopped %d times, %d re-registrations ended while it stood still", paused, regs)
+	}
 }
 
 // An unlink that frees an open file at once (seed 1), a fenced session's opens closed when its
 // fence commits rather than once it is acknowledged (seed 2), a new owner that frees orphans in
-// its grace period (seed 3), and one whose grace period ends by time alone (seed 8) each free an
+// its grace period (seed 3), and one whose grace period ends by time alone (seed 1) each free an
 // orphan a live session has open.
 func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 	for _, c := range []struct {
@@ -648,7 +699,7 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		{regPlants{unlinkOpen: true}, 1},
 		{regPlants{releaseOnCommit: true}, 2},
 		{regPlants{orphanInGrace: true}, 3},
-		{regPlants{graceByTime: true}, 8},
+		{regPlants{graceByTime: true}, 1},
 	} {
 		var v *sim.Violation
 		if err := newOpenRun(t, c.seed, c.p).run(); !errors.As(err, &v) || v.Name != invOrphanOpen {
