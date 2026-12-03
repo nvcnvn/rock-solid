@@ -8,8 +8,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
-// The cleaner never copies a piece of a live run: it marks the run, and the run is merged alone,
-// in steps when the tree has them, into a run in its place written elsewhere. Once the manifest
+// The cleaner never copies a piece of a live run: it marks the run, held from then on as a running
+// merge's runs are, and the run is merged alone, in steps when the tree has them, into a run in its place written elsewhere. Once the manifest
 // naming the rewrite is durable every piece of the old run is reported dead, so the segment
 // holds no live piece, and every key reads the same throughout and after a restore. The runs as
 // the cleaner weighs them for a tree on another loop match, a run a restore bounds included.
@@ -35,6 +35,10 @@ func TestRewriteMarkedRun(t *testing.T) {
 			if n := tr.MarkRewrite(6); n != 1 || tr.MarkRewrite(6) != 0 {
 				t.Fatalf("marked %d runs, want the middle one once", n)
 			}
+			if pieces, held := tr.RunsIn(6, nil); len(pieces) != 0 || !held {
+				t.Fatalf("segment 6 holds run pieces %v, held %v, once marked; want none, held", pieces, held)
+			}
+			weighsAsRunsIn(t, tr)
 			f.segment = 9
 			var dead []disklog.BlobRef
 			steps, bounded := 0, false

@@ -173,6 +173,16 @@ func TestCleanerCrashSeed277FailsWritesWithNoVictim(t *testing.T) {
 	}
 }
 
+// Seed 762 of TestCleanerSurvivesCrashes: a pass on a metadata segment marks its runs for a
+// rewrite and ends, freeing nothing until the rewrite's pieces die; writes waiting for room then
+// fail with NoSpace, and the segment, already taken, is no victim the cleaner could run again.
+func TestCleanerCrashSeed762TakesAMetadataVictimOnce(t *testing.T) {
+	t.Parallel()
+	if _, err := cleanerCrash(t, 762, plants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Planted violation: a cleaner that counts as a victim only a pass it has just started fails
 // writes waiting for room while an older pass still copies, which seed 277's writes 620 to 625 wait
 // through, and invNoSpace names it.
