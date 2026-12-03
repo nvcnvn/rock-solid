@@ -672,3 +672,55 @@ func TestALoadedManifestNamesAShardsRunsWithTheirBounds(t *testing.T) {
 		t.Fatalf("after a load shard 6 is named with bounds %+v, want %+v", ix.Bounds, bounds)
 	}
 }
+
+// remoteFlush runs a due checkpoint in which owner's shard on the round driver names carried as
+// the runs its flush carries and writes one piece, root marking it a run's last; removed takes
+// the shard off the round driver before its flush ends.
+func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, removed bool) {
+	r.t.Helper()
+	durable := r.host.Log.DurableLSN()
+	if err := r.host.Log.BeginCheckpoint(r.host.RemoteIndexes(nil, durable)); err != nil {
+		r.t.Fatal(err)
+	}
+	r.host.BeginFlush(durable)
+	r.host.RemoteRuns(owner, durable, carried, nil)
+	r.host.RemotePiece(owner, durable, []byte("piece"), root)
+	if err := r.host.WritePieces(&r.ctx, &r.out); err != nil {
+		r.t.Fatal(err)
+	}
+	r.absorb()
+	r.run()
+	if removed {
+		r.host.RemoveRemote(owner, 0)
+	} else {
+		r.host.RemotePiece(owner, durable, nil, false)
+	}
+	if err := r.host.Log.EndCheckpoint(&r.ctx, &r.out); err != nil {
+		r.t.Fatal(err)
+	}
+	r.absorb()
+	r.run()
+	r.host.Checkpointed(durable)
+	r.host.Mail(nil)
+}
+
+// A shard taken off the round driver while its flush runs is named by the running checkpoint's
+// manifest with the runs its begin named: the runs the flush carried in their place, a merge
+// having replaced some, lack what its unwritten pieces held, and a restart before a manifest
+// leaving the shard out is named restores it.
+func TestARemoteShardRemovedMidFlushKeepsTheRunsItsCheckpointBegan(t *testing.T) {
+	r := newRig(t)
+	r.host.AddRemote(6, 1, 0, disklog.Replica{Group: 3, ID: 4})
+	r.remoteFlush(6, nil, true, false)
+	began := r.host.remote[r.host.remoteAt[6]].runs
+	if len(began) != 1 {
+		t.Fatalf("shard 6 holds runs %v after its first flush, want one", began)
+	}
+	r.remoteFlush(6, nil, false, true)
+	r.roll()
+	r.remote = []uint32{6}
+	r.crash()
+	if got := r.host.remote[0].runs; !reflect.DeepEqual(got, began) {
+		t.Fatalf("a restart names removed shard 6 with runs %v, want %v, those the checkpoint running at its removal began with", got, began)
+	}
+}
