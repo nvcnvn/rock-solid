@@ -33,7 +33,7 @@ import (
 // among them, and restarted, the leader or every voter paused past node_down_after, their clocks
 // as a stop of any kind leaves them (every voter as a stop of a cluster's only voter), a link
 // between a voter and another node cut, and a storage node crashed and restarted; but for the
-// pause of every voter, at most one voter is down or paused at once. Then every node comes back and every link heals, and once a leader leads every node and every device's replica runs, within settleWithin,
+// pause of every voter, at most one voter is down or paused at once. Then every link heals and every node comes back, a paused voter at its pause's end, and once a leader leads every node and every device's replica runs, within settleWithin,
 // every running replica must report to its node's voter, hold the placement epoch and session
 // version committed then within three heartbeats, and keep its disk up, which the run checks
 // again past node_down_after. Then one storage node restarts within node_down_after, with no
@@ -518,6 +518,11 @@ func (r *nodesRun) heal(viaFollower bool) error {
 	for i := range r.cuts {
 		r.cuts[i].healAt = 0
 	}
+	// A pause outlasts the faults, and a paused leader still holds its Control, so the run would
+	// take it for the leader and settle on nodes still talking to it.
+	r.until(4*chunkstore.NodeDownAfter, func() bool {
+		return !r.s.Node(firstVoter).Paused() && !r.s.Node(firstVoter+1).Paused() && !r.s.Node(firstVoter+2).Paused()
+	})
 	if err := r.settle(); err != nil {
 		return err
 	}
