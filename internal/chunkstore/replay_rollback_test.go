@@ -639,3 +639,27 @@ func TestAMembersWholeChunkOverwritesNeverFillTheDiskWithSlotsWaitingOnTheFloor(
 	h.holds()
 	h.checkSlots()
 }
+
+// A checkpoint that fails for NoSpace keeps the replay LSN it began with and its frozen memtable
+// (TestCheckpointFailedKeepsFrozenMemtable), though no manifest passes that LSN: the store still
+// checkpoints for the slots waiting on the floor, rather than take the failed one for done and
+// only ever ask a header to name the older manifest.
+func TestAFailedCheckpointDoesNotStopTheStoreCheckpointingForSlotsWaitingOnTheFloor(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	h.inv.Off(invReads)
+	h.sync(h.persist(0, 1, 2, nil))
+	for i := range 4 * int(slotGeometry.SegmentCount) {
+		if i == 16 {
+			tree := h.s.Index().Tree()
+			if _, err := tree.BeginFlush(); err != nil {
+				t.Fatal(err)
+			}
+			h.s.replayLSN = h.s.replayPoint()
+			h.s.piecesDead(tree.FlushFailed())
+		}
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(chunk(2), 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+	}
+	h.holds()
+	h.checkSlots()
+}
