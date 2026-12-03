@@ -188,6 +188,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			if old != nil {
 				r.resume(d, old)
 			}
+			r.leaseRuns(k)
 			d.leaseEnd, d.lastPass = d.ctx.Now+runLease, r.s.Time()
 			d.g.SetSession(d.ctx, d.session, runLease, &d.out)
 			d.g.m.plant, d.g.plant = r.plant, r.plant
@@ -568,9 +569,7 @@ func (d *daemon) renew(resumed bool) {
 		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: d.ctx.Now + 1})
 	case d.renewing:
 	case d.leaseEnd == 0:
-		if l := r.lapses[d.k]; len(l) > 0 && l[len(l)-1][1] == 0 {
-			l[len(l)-1][1] = now
-		}
+		r.leaseRuns(d.k)
 		fallthrough
 	default:
 		d.leaseEnd, d.withheld = d.ctx.Now+runLease, 0
@@ -585,6 +584,14 @@ func (d *daemon) renew(resumed bool) {
 		}
 		d.g.Resumed(&d.out)
 		d.resumed = d.g.m != nil
+	}
+}
+
+// leaseRuns ends client node k's lapse, if one is open, now that a daemon's lease runs again: at
+// a renewal, or at a daemon's start, whose successor adopting the mount holds a lease of its own.
+func (r *fsRun) leaseRuns(k int) {
+	if l := r.lapses[k]; len(l) > 0 && l[len(l)-1][1] == 0 {
+		l[len(l)-1][1] = r.s.Time()
 	}
 }
 
