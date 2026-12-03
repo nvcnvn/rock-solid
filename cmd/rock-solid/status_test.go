@@ -164,3 +164,14 @@ func TestExplainReadsADump(t *testing.T) {
 		t.Fatalf("facts --diff of two snapshots exits %d:\n%s", code, out.String())
 	}
 }
+
+// A --from naming no directory is the operator's mistake, not a cluster no node of which answered:
+// the command says the directory is missing and exits as for a command line it cannot use.
+func TestStatusFromAMissingDumpSaysSo(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "t000017.000050")
+	var out strings.Builder
+	code := runStatus([]string{"--from", missing}, &out, &out)
+	if code != ops.ExitUsage || !strings.Contains(out.String(), "no such file or directory") {
+		t.Fatalf("status --from %s exits %d:\n%s", missing, code, out.String())
+	}
+}
