@@ -17,3 +17,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-03T18:03:52Z	835c537a0b9a22bd7db851217dced1e568e2ad1f	1	164584	6	572.7	ok	-
 2026-12-03T18:38:49Z	835c537a0b9a22bd7db851217dced1e568e2ad1f	2	164584	6	517.5	ok	-
 2026-12-03T19:06:46Z	835c537a0b9a22bd7db851217dced1e568e2ad1f	3	163445	6	480.9	fail	TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen@6461
+2026-12-03T19:35:48Z	7017d760ed85dd0d8b5a4867a0961c9b8addaeb0	1	164584	6	575.1	ok	-
