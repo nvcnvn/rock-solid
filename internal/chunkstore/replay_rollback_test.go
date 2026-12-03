@@ -729,3 +729,20 @@ func TestRotLandsOnlyOnAPrimaryNoFaultWillRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Once the floor checkpoint takes the last segment free outside the reserve, the store still has a
+// segment header name its manifest, or the floor never passes the emptied slots, the cleaner never
+// finds a victim and every write fails NoSpace once the lanes' open segments fill.
+func TestWholeChunkOverwritesGoOnOnceNoSegmentIsFreeOutsideTheReserve(t *testing.T) {
+	cfg := testConfig()
+	cfg.CleanFree = 2
+	h := newHarnessOn(t, cfg, slotGeometry)
+	h.inv.Off(invReads)
+	h.sync(h.persist(0, 1, 2, nil))
+	for i := range 4 * int(slotGeometry.SegmentCount) {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(chunk(2), 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+	}
+	h.holds()
+	h.checkSlots()
+}
