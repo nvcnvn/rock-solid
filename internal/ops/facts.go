@@ -53,14 +53,19 @@ type Facts struct {
 // Loop is one of the node's event loops and its buffer pool: its bytes, the bytes and buffers
 // handed out, the longest free run one buffer can take, and the allocations it refused since the
 // loop started, each a request it could not meet: a batch buffer a send fell back from, a held
-// link's retry, a frame dropped or a write refused.
+// link's retry, a frame dropped or a write refused; and the oldest batch of records another loop
+// handed its disk that waits for room in the pool to be copied in, its loop, the bytes it needs
+// and how long it has waited, 0 for none.
 type Loop struct {
-	Loop        uint32 `json:"loop"`
-	PoolBytes   uint64 `json:"pool_bytes"`
-	Used        uint64 `json:"pool_used_bytes"`
-	Live        uint64 `json:"pool_live_buffers"`
-	LargestFree uint64 `json:"pool_largest_free_bytes"`
-	Refused     uint64 `json:"pool_refused"`
+	Loop        uint32    `json:"loop"`
+	PoolBytes   uint64    `json:"pool_bytes"`
+	Used        uint64    `json:"pool_used_bytes"`
+	Live        uint64    `json:"pool_live_buffers"`
+	LargestFree uint64    `json:"pool_largest_free_bytes"`
+	Refused     uint64    `json:"pool_refused"`
+	WaitFrom    uint32    `json:"pool_wait_from_loop"`
+	WaitBytes   uint64    `json:"pool_wait_bytes"`
+	WaitUs      core.Tick `json:"pool_wait_us"`
 }
 
 // AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
@@ -80,8 +85,12 @@ func (l *Loop) Full() bool { return l.PoolBytes > 0 && l.Used*10 > l.PoolBytes*9
 // Text is the pool's use as status and explain print it.
 func (l *Loop) Text() string {
 	mib := func(b uint64) float64 { return float64(b) / (1 << 20) }
-	return fmt.Sprintf("buffer pool %.1f of %.1f MiB used in %d buffers, largest free run %d KiB, %d allocations refused since it started",
+	t := fmt.Sprintf("buffer pool %.1f of %.1f MiB used in %d buffers, largest free run %d KiB, %d allocations refused since it started",
 		mib(l.Used), mib(l.PoolBytes), l.Live, l.LargestFree>>10, l.Refused)
+	if l.WaitUs > 0 {
+		t += fmt.Sprintf("; loop %d's batch of %d KiB has waited %s for room", l.WaitFrom, l.WaitBytes>>10, us(l.WaitUs))
+	}
+	return t
 }
 
 // Pair is one of the node's loops paired with a peer's loop: the lease the loop holds from the

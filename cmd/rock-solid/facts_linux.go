@@ -17,6 +17,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
+	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
@@ -35,6 +36,14 @@ func links(td *tcp.Driver, f *ops.Facts) {
 			}
 			f.Links = append(f.Links, k)
 		})
+	}
+}
+
+// poolWait adds to loop i's facts in f the oldest batch waiting for room in l's pool at now.
+func poolWait(l *loop.Loop, i uint32, now core.Tick, f *ops.Facts) {
+	w, ok := l.PoolWait(now)
+	if j := slices.IndexFunc(f.Loops, func(x ops.Loop) bool { return x.Loop == i }); ok && j >= 0 {
+		f.Loops[j].WaitFrom, f.Loops[j].WaitBytes, f.Loops[j].WaitUs = uint32(w.From), w.Bytes, max(w.Age, 1)
 	}
 }
 

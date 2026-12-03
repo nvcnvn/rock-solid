@@ -774,6 +774,18 @@
           "pool_used_bytes": {
             "minimum": 0,
             "type": "integer"
+          },
+          "pool_wait_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_wait_from_loop": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_wait_us": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"

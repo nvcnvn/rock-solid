@@ -541,6 +541,21 @@ func TestAFullPoolNamesItsLoop(t *testing.T) {
 	}
 }
 
+// A loop names the oldest batch another loop handed its disk that waits for room in its pool, in
+// explain node and in buffer_pool_full: #19's oversized batch and #32's stalled writes showed only
+// as a PoolWait record in the trace.
+func TestALoopNamesTheBatchWaitingForItsPool(t *testing.T) {
+	c := newCluster(1)
+	scenarios["buffer_pool_full"](c)
+	l := &c.node(1).Loops[0]
+	l.WaitFrom, l.WaitBytes, l.WaitUs = 0, 2<<20, 4_200_000
+	st := c.status()
+	const wait = "; loop 0's batch of 2048 KiB has waited 4.2s for room"
+	if s, err := st.Explain("node", "node-1"); err != nil || !strings.Contains(s, wait+"\n") || !strings.Contains(st.Text(), wait) {
+		t.Fatalf("explain node: %v\n%s\nstatus:\n%s", err, s, st.Text())
+	}
+}
+
 // A peering primary names the members it waits on and how often it asked them: in #22, node-2's
 // peering of PG 1.0 asked node-3 eight times, and only a support bundle's rings.trace showed it.
 func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {

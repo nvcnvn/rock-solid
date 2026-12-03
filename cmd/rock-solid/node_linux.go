@@ -97,6 +97,7 @@ func hostsOf(vs []voter, ctl bool) []ops.Host {
 // a device's on its own, which until its first membership starts it holds only its identity.
 func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	links(p.loops[i].td, f)
+	defer poolWait(p.loops[i].l, uint32(i), ctx.Now, f)
 	if i == 0 {
 		p.nm.nl.N.Facts(ctx, f)
 		if p.nm.mnt != nil {

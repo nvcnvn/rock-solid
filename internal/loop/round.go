@@ -190,6 +190,8 @@ type handoff struct {
 
 	recv, lsn                  uint64
 	notify, unnoticed, starved bool
+	// starvedAt is when the owner first found its pool short for the batch it waits to take.
+	starvedAt core.Tick
 
 	taken, durable atomic.Uint64
 	waiting        atomic.Bool
@@ -588,10 +590,37 @@ func (lg *Log) takeQueued() {
 	}
 	if n < len(lg.queued) && !lg.queued[n].starved {
 		h := lg.queued[n]
-		h.starved = true
+		h.starved, h.starvedAt = true, lg.owner.ctx.Now
 		lg.owner.record(trace.Record{Name: trace.EvPoolWait, Fields: [trace.MaxFields]uint64{uint64(h.from.cfg.ID), uint64(lg.disk), uint64(len(h.items)), h.recv + 1}})
 	}
 	lg.queued = lg.queued[:copy(lg.queued, lg.queued[n:])]
+}
+
+// PoolWait is the oldest batch from another loop that waits for room in its disk owner's pool:
+// its loop, the bytes its copy takes and how long it has waited.
+type PoolWait struct {
+	From  uint16
+	Bytes uint64
+	Age   core.Tick
+}
+
+// PoolWait is the oldest batch waiting for room in l's pool at now, false while none waits.
+func (l *Loop) PoolWait(now core.Tick) (w PoolWait, ok bool) {
+	for _, lg := range l.logs {
+		if len(lg.queued) == 0 || !lg.queued[0].starved {
+			continue
+		}
+		h := lg.queued[0]
+		if age := now - h.starvedAt; !ok || age > w.Age {
+			w, ok = PoolWait{From: h.from.cfg.ID, Age: age}, true
+			for i := range h.items {
+				if h.items[i].Buf != core.NoBuf {
+					w.Bytes += (itemBytes(&h.items[i].Entry) + core.BlockSize - 1) / core.BlockSize * core.BlockSize
+				}
+			}
+		}
+	}
+	return w, ok
 }
 
 // ErrBatchOverPool fails the records of a shard whose copy would take its disk owner's whole pool
