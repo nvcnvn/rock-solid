@@ -1056,16 +1056,15 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 			o.err = err
 			s.memberFailed(o)
 		}
-		s.freeBufs(ctx, oi)
 	case o.kind == opWrite:
 		if err := s.writeItems(ctx, o, first, last); err != nil {
 			o.err = err
-			s.freeBufs(ctx, oi)
 			s.memberFailed(o)
 		}
 	default:
 		s.punchItems(o, first, last)
 	}
+	s.freeBufs(ctx, oi)
 	if n := len(o.items); o.err == nil && n > 0 && !o.req.Recover {
 		o.items[n-1].entry.Last = true
 	}
