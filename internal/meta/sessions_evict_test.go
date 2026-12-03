@@ -3,11 +3,14 @@ package meta
 import (
 	"errors"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // An eviction, an owner's unanswered recall or an operator's, only stops renewals: the client's
 // heartbeats are answered without renewing it, and it is fenced once the lease of its last renewal
-// runs out, never at once.
+// runs out, never at once; until then the leader lists it as evicted with the lease's time left.
 func TestAnEvictionOnlyStopsRenewals(t *testing.T) {
 	r := newCtlRun(t)
 	c := r.startSessions(1)[0]
@@ -31,6 +34,11 @@ func TestAnEvictionOnlyStopsRenewals(t *testing.T) {
 		}
 		if r.fenced(c.id) != (want == SessionFenced) {
 			t.Fatalf("fenced %v %v after the last renewal", r.fenced(c.id), r.now-last)
+		}
+		listed, left := false, core.Tick(0)
+		r.ctl.Evicting(lease.Time{Boot: r.now, Raw: r.raw}, func(id uint64, l core.Tick) { listed, left = id == c.id, l })
+		if listed != (want != SessionFenced) || listed && left != last+SessionLease-r.now {
+			t.Fatalf("evicting %v with %v left, %v after the last renewal", listed, left, r.now-last)
 		}
 		if st := r.renew(c, r.now); st != want {
 			t.Fatalf("answer %d %v after the last renewal", st, r.now-last)
