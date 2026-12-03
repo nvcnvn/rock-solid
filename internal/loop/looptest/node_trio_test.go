@@ -141,7 +141,6 @@ func newMetaTrio(t *testing.T) *metaTrio {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(dr.Close)
 		m := &trioDevice{tr: tr, node: n.ID(), deviceOnLoop: deviceOnLoop{cfg: node.DeviceConfig{Device: 7, Blocks: sd.Blocks(), Loop: 1, Store: shardReplay(), Seed: uint64(i) + 1, Meta: metaTemplate()}}}
 		m.l = loop.New(loop.Config{Node: n.ID(), ID: 1, Pool: sd.Pool()}, k, m, trioDriver{diskDriver{dr}, m})
 		if err := m.l.AttachDisk(dr); err != nil {

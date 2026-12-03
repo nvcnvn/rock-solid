@@ -452,7 +452,6 @@ func TestRoundsOfARaftShardDieAsItCompacts(t *testing.T) {
 	for _, n := range []int{0, 1} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			r := newRoundRig(t, 1, n, 0, 0, 2000, 0)
-			defer r.close()
 			rr := newRaftRounds(r.loops[0], r.pools[0], r.lg, r.log, 10)
 			r.run(t)
 			if rr.err != nil || rr.flush != 10 || rr.rs.HasReady() {
@@ -484,7 +483,6 @@ func TestRoundsOfARemovedRaftShardAllDie(t *testing.T) {
 	for _, n := range []int{0, 1} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			r := newRoundRig(t, 1, n, 0, 0, 2000, 0)
-			defer r.close()
 			before := r.pools[0].(*sim.Pool).Available()
 			rr := newRaftRounds(r.loops[0], r.pools[0], r.lg, r.log, 5)
 			for rr.flush < 5 || rr.rs.HasReady() {
@@ -515,7 +513,6 @@ func TestRoundsOfARemovedRaftShardAllDie(t *testing.T) {
 // marked again, it and every round after it become durable.
 func TestRoundOfARaftShardWaitsOutAFullPool(t *testing.T) {
 	r := newRoundRig(t, 1, 1, 0, 0, 2000, 0)
-	defer r.close()
 	pool := r.pools[0].(*sim.Pool)
 	hog, err := pool.Alloc(pool.Available())
 	if err != nil {

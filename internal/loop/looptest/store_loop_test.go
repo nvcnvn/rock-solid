@@ -53,7 +53,6 @@ func (sl *storeLoop) start() {
 	if err != nil {
 		sl.t.Fatal(err)
 	}
-	sl.t.Cleanup(dr.Close)
 	l := loop.New(loop.Config{Node: node.ID(), Pool: pool}, k, storeMachine{sl}, diskDriver{dr})
 	if err := l.AttachDisk(dr); err != nil {
 		sl.t.Fatal(err)
@@ -243,7 +242,6 @@ func TestADeviceOnALoopReportsTheDiskItFormattedOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(dr.Close)
 	m := &deviceOnLoop{cfg: node.DeviceConfig{Device: 7, Blocks: blocks, Store: storetest.Config(), Seed: 1}}
 	l := loop.New(loop.Config{Node: n.ID(), Pool: pool}, k, m, diskDriver{dr})
 	if err := l.AttachDisk(dr); err != nil {

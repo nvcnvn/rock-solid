@@ -31,7 +31,6 @@ func roundRulesRun(t *testing.T, seed uint64) {
 	proposals, gap := 50+rnd.IntN(250), core.Tick(5+rnd.IntN(200))
 	maxRecord := []uint64{0, 64 << 10, 256 << 10}[rnd.IntN(3)]
 	r := newRoundRig(t, seed, n, perLoop, proposals, gap, maxRecord)
-	defer r.close()
 	before := make([]int, len(r.pools))
 	for i, p := range r.pools {
 		before[i] = p.(*sim.Pool).Available()

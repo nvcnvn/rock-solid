@@ -1,6 +1,8 @@
 package looptest
 
 import (
+	"sync"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -14,7 +16,6 @@ type Disk struct {
 	K    loop.Kernel
 	D    *sim.Disk
 	Pool core.BufPool
-	fds  [2]int
 	done []completion
 	last core.Tick
 }
@@ -24,20 +25,27 @@ type completion struct {
 	at core.Tick
 }
 
+// quiet is the read end of a pipe whose write end stays open and unwritten for the life of the
+// process, the descriptor of every ring: a ring needs no closing, so no test cleanup holds one, and
+// with it a stopped process's simulated disk, pool and scheduler, until the test ends.
+var quiet struct {
+	sync.Once
+	fd  int
+	err error
+}
+
 // NewDisk makes a ring over d whose clocks are k's; its descriptor never turns readable, since
 // Waiting reports what is due.
 func NewDisk(k loop.Kernel, d *sim.Disk, pool core.BufPool) (*Disk, error) {
-	r := &Disk{K: k, D: d, Pool: pool}
-	if err := unix.Pipe(r.fds[:]); err != nil {
-		return nil, err
+	quiet.Do(func() {
+		var fds [2]int
+		quiet.err = unix.Pipe(fds[:])
+		quiet.fd = fds[0]
+	})
+	if quiet.err != nil {
+		return nil, quiet.err
 	}
-	return r, nil
-}
-
-// Close closes the ring's descriptor.
-func (r *Disk) Close() {
-	_ = unix.Close(r.fds[0])
-	_ = unix.Close(r.fds[1])
+	return &Disk{K: k, D: d, Pool: pool}, nil
 }
 
 // Execute runs a disk action now; with no simulated disk it succeeds at once and stores nothing.
@@ -51,7 +59,7 @@ func (r *Disk) Execute(a *core.Action) {
 }
 
 // Fd is the ring's descriptor.
-func (r *Disk) Fd() int { return r.fds[0] }
+func (r *Disk) Fd() int { return quiet.fd }
 
 // Reap appends the completions due.
 func (r *Disk) Reap(evs []core.Event) []core.Event {

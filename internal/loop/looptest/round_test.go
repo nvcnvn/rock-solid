@@ -241,14 +241,6 @@ type roundRig struct {
 	inv    sim.Invariants
 	early  error
 	disk   *sim.Disk
-	// open is the disk ring until close, the cell a cleanup reads, so the test holds no more of
-	// the rig once a seed closes it.
-	open **Disk
-}
-
-func (r *roundRig) close() {
-	(*r.open).Close()
-	*r.open = nil
 }
 
 // flush is the stepped disk's flush latency in µs, the raft rounds spike's 0.95 ms.
@@ -297,13 +289,6 @@ func newRoundRig(t *testing.T, seed uint64, n, perLoop, proposals int, gap core.
 			if err != nil {
 				t.Fatal(err)
 			}
-			open := &dr
-			t.Cleanup(func() {
-				if *open != nil {
-					(*open).Close()
-				}
-			})
-			r.open = open
 			if err := l.AttachDisk(dr); err != nil {
 				t.Fatal(err)
 			}
@@ -515,7 +500,6 @@ func newInstantOn(tb testing.TB, m loop.Machine, cfg loop.Config) *instant {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	tb.Cleanup(dr.Close)
 	if err := l.AttachDisk(dr); err != nil {
 		tb.Fatal(err)
 	}
@@ -851,7 +835,6 @@ func TestRoundSeveralLogsOnOneLoop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(dr.Close)
 			if err := l.AttachDisk(dr); err != nil {
 				t.Fatal(err)
 			}
@@ -1022,7 +1005,6 @@ func TestRoundRemovedShardIsToldNothing(t *testing.T) {
 	for _, n := range []int{0, 1} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			r := newRoundRig(t, 1, n, 2, 0, 2000, 0)
-			defer r.close()
 			l := r.loops[0]
 			before := make([]int, len(r.pools))
 			for i, p := range r.pools {
@@ -1126,7 +1108,6 @@ func TestTheOwnersRecordsShareARoundWithItsShards(t *testing.T) {
 // the log, and is written once a log is served.
 func TestAProducersBatchWaitsAtTheOwnerWhileNoLogIsServed(t *testing.T) {
 	r := newRoundRig(t, 1, 1, 0, 0, 2000, 0)
-	defer r.close()
 	s := &stub{l: r.loops[0], pool: r.pools[0]}
 	s.id = r.loops[0].AddShard(s, r.lg)
 	r.lg.Serve(nil)

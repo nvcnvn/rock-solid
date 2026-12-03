@@ -234,7 +234,6 @@ func (nm *nodeMetas) boot(metas []meta.RoundConfig) {
 	if err != nil {
 		nm.t.Fatal(err)
 	}
-	nm.t.Cleanup(dr.Close)
 	cfg := shardReplay()
 	if nm.cr != nil {
 		cfg = nm.cr.cfg

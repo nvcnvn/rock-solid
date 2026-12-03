@@ -47,9 +47,6 @@ type storeShards struct {
 	bounded   bool
 	late      bool
 	seed      uint64
-	// fds is the descriptors of the newest ring, which the test's cleanup closes: a cleanup
-	// holding the ring would keep its pool live for the whole test, over every seed.
-	fds *[2]int
 }
 
 func newStoreShards(t *testing.T, cfg chunkstore.Config, rounds int) *storeShards {
@@ -100,15 +97,6 @@ func (sh *storeShards) start() {
 		if err != nil {
 			sh.t.Fatal(err)
 		}
-		if sh.ring != nil {
-			sh.ring.Close()
-		}
-		if sh.fds == nil {
-			fds := new([2]int)
-			sh.t.Cleanup(func() { (&Disk{fds: *fds}).Close() })
-			sh.fds = fds
-		}
-		*sh.fds = dr.fds
 		l := loop.New(loop.Config{Node: node.ID(), ID: 1, Pool: sh.pool}, k, storeShardsMachine{sh}, diskDriver{dr})
 		if err := l.AttachDisk(dr); err != nil {
 			sh.t.Fatal(err)
@@ -117,12 +105,6 @@ func (sh *storeShards) start() {
 		sh.lg = l.AttachLog(nil, sh.cfg.Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, 2)
 		AddWithDisk(node, k, l, dr)
 	}
-}
-
-// close closes the newest ring, which the test's cleanup then leaves alone.
-func (sh *storeShards) close() {
-	sh.ring.Close()
-	*sh.fds = [2]int{-1, -1}
 }
 
 // mailKinds is the loop's kind of each raftshard.MailKind.
@@ -875,7 +857,6 @@ func shardCrashRun(t *testing.T, seed uint64, ops int) (c crashCounts) {
 		c.steps, c.rewrites = c.steps+rr.steps, c.rewrites+rr.rewrites
 	}
 	sh.storages()
-	sh.close()
 	return c
 }
 
@@ -957,7 +938,6 @@ func shardBoundRun(t *testing.T, seed uint64, ops int) {
 	if !sh.r.S.Serving() {
 		t.Fatalf("the store stopped: %v", sh.r.S.Err())
 	}
-	sh.close()
 }
 
 // [property] Raft shards on the round driver, on the device loop and on another, retain at most

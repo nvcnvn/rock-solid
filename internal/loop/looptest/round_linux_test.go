@@ -142,7 +142,6 @@ func realRounds(t *testing.T, n, perLoop int, gap int64, batch int, run time.Dur
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(dr.Close)
 			efd, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
 			if err != nil {
 				t.Fatal(err)

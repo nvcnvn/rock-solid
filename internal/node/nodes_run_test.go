@@ -247,9 +247,6 @@ func (sr *storeRep) boot(n *sim.Node) {
 	sr.r.boots[n.ID()]++
 	sr.id = n.ID()
 	sr.nl = NodeLoop{Cfg: Config{Node: sr.id, Release: 1, Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}
-	for _, dm := range sr.dms {
-		dm.disk.Close()
-	}
 	sr.box, sr.dms = mailbox{}, nil
 	l0 := n.Start(sim.MachineFunc(sr.onNode), nil)
 	n.AddActor(l0, &sr.box)

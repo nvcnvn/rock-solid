@@ -151,7 +151,6 @@ func (sh *metaShards) start() {
 		if err != nil {
 			sh.t.Fatal(err)
 		}
-		sh.t.Cleanup(dr.Close)
 		l := loop.New(loop.Config{Node: node.ID(), ID: 1, Pool: sh.pool}, k, metaStoreMachine{metaMachine{sh, 1}}, metaDriver{diskDriver{dr}, sh, 1})
 		if err := l.AttachDisk(dr); err != nil {
 			sh.t.Fatal(err)
