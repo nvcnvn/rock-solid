@@ -454,19 +454,26 @@ func (l *Loop) Pending() Pending {
 	return p
 }
 
-// Pass is one turn of the loop: wait, read the clocks, deliver Resumed if the node stood still
-// since the last pass, fire the timers due, watch again the connections whose pause is over,
-// deliver disk completions, handle the inbox, then peer connections before clients, write each
-// connection once, stop or resume reading clients at the queue cap, submit disk I/O and arm the
-// timer. Now and Raw never go back: a reading below the last one leaves them where they were,
+// Pass is one turn of the loop: wait, read the clocks, note a stop in the context's Stood, deliver
+// Resumed if the node stood still since the last pass, fire the timers due, watch again the
+// connections whose pause is over, deliver disk completions, handle the inbox, then peer
+// connections before clients, write each connection once, stop or resume reading clients at the
+// queue cap, submit disk I/O and arm the timer. Now and Raw never go back: a reading below the last one leaves them where they were,
 // and delivers Resumed.
 func (l *Loop) Pass() {
-	block := l.cfg.PlantBlock || !l.Pending().Work
-	l.ready = l.k.Wait(l.ready[:0], block)
+	p := l.Pending()
+	l.ready = l.k.Wait(l.ready[:0], l.cfg.PlantBlock || !p.Work)
 	c := l.k.Clocks()
 	resumed := core.Resumed(l.clocks, c, core.ResumeThreshold)
+	due, bound := l.clocks.Boot, p.Work || p.Deadline != 0
+	if !p.Work {
+		due = max(due, p.Deadline)
+	}
 	l.clocks = c
 	l.ctx.Now, l.ctx.Raw = max(l.ctx.Now, c.Boot), max(l.ctx.Raw, c.Raw)
+	if bound && c.Boot >= due+core.StopAfter {
+		l.ctx.Stood = l.ctx.Now
+	}
 	l.pass++
 	l.hot = 0
 	l.syscall(trace.SysEpollWait, uint64(len(l.ready)), 0, 0)

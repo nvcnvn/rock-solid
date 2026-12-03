@@ -65,7 +65,7 @@ func (r *Replica) diskState(ctx *core.Context) DiskState {
 	// rest as other pools' data: their capacity and balanced figures come out low, as does their held data, so CannotReprotect
 	// may stay clear when it should be raised and Unbalanced be raised falsely. Carry more pools if a disk ever holds that many.
 	pools := r.poolLive[:min(len(r.poolLive), MaxDiskPools)]
-	return DiskState{Log: r.cfg.Log, Fill: fill, Oldest: r.st.Oldest(ctx.Now), Failed: r.st.Err() != nil, Pools: pools}
+	return DiskState{Log: r.cfg.Log, Fill: fill, Oldest: r.st.Oldest(ctx.Now, ctx.Stood), Failed: r.st.Err() != nil, Pools: pools}
 }
 
 // Fill is the disk's live blocks as admission or the last heartbeat summed them.

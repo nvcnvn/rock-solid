@@ -22,8 +22,11 @@ func (e *ErrorCount) add(now core.Tick) { e.N, e.Last = e.N+1, now }
 // Errors are the store's read errors and checksum failures.
 func (s *Store) Errors() (io, checksum ErrorCount) { return s.ioErrs, s.sumErrs }
 
-// Oldest is the age at now of the oldest disk read, write or flush the store or its log issued that has not completed, 0 if none; trims are left out.
-func (s *Store) Oldest(now core.Tick) core.Tick {
+// Oldest is the age at now of the oldest disk read, write or flush the store or its log issued that
+// has not completed, 0 if none; trims are left out. It counts from the issue or from stood, the end
+// of the loop's latest stop (core.Context.Stood), whichever is later: while the loop stood still it
+// could not see a completion, so the stop is no disk's to answer for.
+func (s *Store) Oldest(now, stood core.Tick) core.Tick {
 	var age core.Tick
 	if len(s.issued) > 0 {
 		age = now - min(s.issued[0].at, now)
@@ -31,7 +34,7 @@ func (s *Store) Oldest(now core.Tick) core.Tick {
 	if s.log != nil {
 		age = max(age, s.log.Oldest(now))
 	}
-	return age
+	return min(age, now-min(stood, now))
 }
 
 func (s *Store) completed(io core.IOID) {

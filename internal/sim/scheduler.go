@@ -199,6 +199,9 @@ type Node struct {
 	passes   []uint64
 	actors   []actor
 	msgType  func(m *core.Msg) uint64
+	// pausedAt is CLOCK_BOOTTIME as the node's latest pause began, stood as its latest pause of at
+	// least core.StopAfter on that clock ended, which its loops' contexts carry as Stood.
+	pausedAt, stood core.Tick
 }
 
 type loop struct {
@@ -661,7 +664,7 @@ func (s *Scheduler) Pause(id uint32, stop clock.Stop, d core.Tick, lost bool) {
 		n.passes[l]++
 		s.record(n, uint32(l), now, r)
 	}
-	n.paused, n.lossy, n.until = true, lost, s.now+d
+	n.paused, n.lossy, n.until, n.pausedAt = true, lost, s.now+d, now
 	n.clock.Stop(s.now, stop)
 	if lost {
 		s.breakConns(id)
@@ -675,6 +678,9 @@ func (s *Scheduler) resume(n *Node) {
 	n.clock.Resume(s.now)
 	n.paused, n.lossy = false, false
 	now := n.Context().Now
+	if now >= n.pausedAt+core.StopAfter {
+		n.stood = now
+	}
 	for l := range n.loops {
 		n.passes[l]++
 		s.record(n, uint32(l), now, trace.Record{Name: trace.EvResume})
@@ -726,7 +732,7 @@ func (n *Node) Disk(i int) *Disk { return n.disks[i] }
 // Context is the node's context now: its two clocks and its pool.
 func (n *Node) Context() core.Context {
 	c := n.clock.Read(n.s.now)
-	return core.Context{Now: c.Boot, Raw: c.Raw, Pool: n.pool}
+	return core.Context{Now: c.Boot, Raw: c.Raw, Pool: n.pool, Stood: n.stood}
 }
 
 // Start runs m on the node's next loop, its disk actions going to disk, and returns the loop's ID.

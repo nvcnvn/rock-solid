@@ -85,7 +85,7 @@ func (sl *storeLoop) Step(r *storetest.Rig) bool {
 	if sl.s.Step() {
 		return true
 	}
-	if age := r.S.Oldest(1 << 62); age != 0 {
+	if age := r.S.Oldest(1<<62, 0); age != 0 {
 		sl.t.Fatalf("a store with nothing in flight has an I/O of age %d", age)
 	}
 	return false

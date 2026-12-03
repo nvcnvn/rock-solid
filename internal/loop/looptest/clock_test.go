@@ -123,9 +123,32 @@ func TestSteppedPausesDeliverResumedAsTheVMPauseTableSays(t *testing.T) {
 				if now.Now-was.Now != c.gain || now.Raw-was.Raw != c.raw {
 					t.Fatalf("Now gained %d and Raw %d; want %d and %d", now.Now-was.Now, now.Raw-was.Raw, c.gain, c.raw)
 				}
+				if stood := now.Stood == now.Now; stood != (c.timersFire != nil) || was.Stood != 0 {
+					t.Fatalf("Stood %d before the stop and %d at Now %d after; want a stop %v", was.Stood, now.Stood, now.Now, c.timersFire != nil)
+				}
 				c.timersFire = nil
 			}
 		})
+	}
+}
+
+// A pass that begins on its deadline, or less than core.StopAfter past it, follows no stop; one
+// that begins StopAfter past it does, and its context's Stood is its Now.
+func TestAPassStopAfterPastItsDeadlineFollowsAStop(t *testing.T) {
+	m := &recorder{arm: []core.Action{timer(1, 500_000), timer(2, second)}}
+	s, _, l, _, _ := clocked(t, sim.DefaultClock, m, nil)
+	l.Inbox().Post(&core.Event{Kind: core.EvTimer})
+	l.Pass()
+	start := s.Time()
+	s.Advance(start + 500_000 + core.StopAfter - 1)
+	l.Pass()
+	if got := m.since(1); got != "Timer1 " || l.Context().Stood != 0 {
+		t.Fatalf("a pass just under StopAfter late handled %s, Stood %d", got, l.Context().Stood)
+	}
+	s.Advance(start + second + core.StopAfter)
+	l.Pass()
+	if got, ctx := m.since(2), l.Context(); got != "Timer2 " || ctx.Stood != ctx.Now {
+		t.Fatalf("a pass StopAfter late handled %s, Stood %d at %d", got, ctx.Stood, ctx.Now)
 	}
 }
 

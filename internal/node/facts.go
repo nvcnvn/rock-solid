@@ -62,7 +62,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if l := d.st.Log(); l != nil {
 			k.Reserve = l.ReserveBlocks()
 		}
-		k.OldestIOUs = d.st.Oldest(ctx.Now)
+		k.OldestIOUs = d.st.Oldest(ctx.Now, ctx.Stood)
 		if err := d.st.Err(); err != nil {
 			k.Error = err.Error()
 		}

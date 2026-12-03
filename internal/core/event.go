@@ -205,12 +205,21 @@ type Action struct {
 	At          Tick
 }
 
-// Context is what a state machine may read besides its event: the time on CLOCK_BOOTTIME and on CLOCK_MONOTONIC_RAW, and the pool.
+// Context is what a state machine may read besides its event: the time on CLOCK_BOOTTIME and on CLOCK_MONOTONIC_RAW, the pool, and when its loop last stood still.
 type Context struct {
 	Now  Tick
 	Raw  Tick
 	Pool BufPool
+	// Stood is Now at the end of the loop's latest stop, 0 for none: a pass that began StopAfter or
+	// more on CLOCK_BOOTTIME past the deadline it waited for, or past the pass before when it did
+	// not wait. SIGSTOP, a suspend or a starved process stops a loop; a stop that ends less than
+	// StopAfter past the deadline is not seen, so it may be undercounted by up to the wait.
+	Stood Tick
 }
+
+// StopAfter is how late a loop's pass must begin to count as a stop: far past a running loop's
+// timer slack and pass length, well under a disk's member_timeout.
+const StopAfter Tick = 200_000
 
 // Clocks is one reading of every clock a loop reads together: CLOCK_BOOTTIME, CLOCK_MONOTONIC_RAW, CLOCK_MONOTONIC and the VMClock disruption marker.
 type Clocks struct {
