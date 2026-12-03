@@ -51,6 +51,8 @@ epoch/ci-refills-two-second.cfg	168
 epoch/ci-refills-two.cfg	141
 epoch/ci-refills.cfg	524
 epoch/ci-resend-faults.cfg	480
+epoch/ci-resend-fence.cfg	830
+epoch/ci-resend-fence-trim.cfg	1630
 epoch/ci-resend-held.cfg	914
 epoch/ci-resend-recovered.cfg	1349
 epoch/ci-resend-trim.cfg	1246
@@ -141,6 +143,7 @@ epoch/neg-report-across-split.cfg	83
 epoch/neg-report-before-activate.cfg	438
 epoch/neg-resend-at-once.cfg	8
 epoch/neg-resend-dropped.cfg	9
+epoch/neg-resend-fence.cfg	520
 epoch/neg-resend-no-watermark.cfg	28
 epoch/neg-resend-recovery-ids.cfg	291
 epoch/neg-resend-recovery-live-only.cfg	245
