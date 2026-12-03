@@ -7,3 +7,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-03T10:45:27Z	c50cc84457d94dfb6fc36cbaeb5c9f4233ab8c28	1	160408	3	470.1	fail	TestShardsOnTheRoundDriverRetainAtMostTheirShare@732
 2026-12-03T11:31:09Z	59b759d1aaeda59a9c365e6e50f66277bf84b74f	1	160408	3	453.8	fail	TestShardsOnTheRoundDriverRetainAtMostTheirShare@732
 2026-12-03T12:32:17Z	47df0f31196e255d2c627ea528904eee789dc302	1	160408	3	486.1	fail	TestShardsOnTheRoundDriverRetainAtMostTheirShare@732
+2026-12-03T13:49:19Z	07165271579c24021f833747c82e9f0100bfd6b3	1	160408	3	506.9	fail	TestShardsOnTheRoundDriverRetainAtMostTheirShare@732
