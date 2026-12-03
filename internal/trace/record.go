@@ -800,7 +800,8 @@ func parseEnum(names []string, v []byte) (uint64, error) {
 	if i := lookup(names, v); i >= 0 {
 		return uint64(i), nil
 	}
-	if n, err := parseNumber(v, 64); err == nil && n >= uint64(len(names)) {
+	// A number below the names is still taken: a simulator writes its own message numbers here.
+	if n, err := parseNumber(v, 64); err == nil {
 		return n, nil
 	}
 	return 0, fmt.Errorf("%w: unknown value %q", ErrSyntax, v)
