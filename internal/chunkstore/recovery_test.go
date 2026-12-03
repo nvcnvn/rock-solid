@@ -41,6 +41,7 @@ func newRecoveryHarnessOn(t *testing.T, geo disklog.Geometry) *harness {
 	cfg.Log.MaxRecordBytes = 16 * core.BlockSize
 	cfg.Log.MaxReplayBytes = 96 * core.BlockSize
 	h := newHarnessOn(t, cfg, geo)
+	h.s.SetSessions(SessionTable{Next: 1})
 	h.merging = true
 	h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
 	return h

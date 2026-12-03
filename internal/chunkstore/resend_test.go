@@ -657,13 +657,27 @@ func BenchmarkResendAfterWrites(b *testing.B) {
 // Disk 2 is down while session 1 writes chunk A: W, whose answer is lost, then Z, answered, both
 // on disks 1 and 3. Disk 2 comes back (interval 3) and the client, already holding the table that
 // then marks disk 1 down and makes disk 2 primary (interval 4), sends W again to disk 2, which
-// parks it for that table. Session 1's lease ends and its fence reaches disk 1 alone, before disk 1
-// copies A to disk 2. Disk 2, unfenced, then leads interval 4 with disk 3 and takes W again: it
-// must answer W from its copy, since disk 3 accepts a version of W too and W would land twice
-// (W, Z, W), losing the acknowledged Z.
-func TestARecoveryFromAFencedSourceCarriesTheFencedSessionsEntries(t *testing.T) {
+// parks it for that table. Session 1's lease ends and its fence reaches disk 1 alone, which drops
+// the session's resend entries, before disk 1 copies A to disk 2. Disk 2 leads interval 4 with
+// disk 3 and takes W: the copy named disk 1's session table, which disk 2 lacks, so it refuses W
+// as fenced. Ordering it (fenceNotCarried, the epoch change model's FenceNotCarried), disk 2 finds
+// no entry of W, and disk 3, unfenced too, accepts the new version: W, Z, W, losing the
+// acknowledged Z.
+func TestAResendParkedAcrossACopyFromAFencedSourceLandsOnce(t *testing.T) {
 	t.Parallel()
+	if err := parkedAcrossFence(t, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := parkedAcrossFence(t, true); err == nil {
+		t.Fatal("with the source's fence not carried, W landed once")
+	}
+}
+
+func parkedAcrossFence(t *testing.T, notCarried bool) error {
 	c := newRCluster(t, rtable(4, 2))
+	for _, r := range c.reps {
+		r.st.plant.fenceNotCarried = notCarried
+	}
 	ch := chunkIn(pg0, 4, 0)
 	ws, zs := bytes.Repeat([]byte{'w'}, 100), bytes.Repeat([]byte{'z'}, 100)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown) }), true)
@@ -678,23 +692,23 @@ func TestARecoveryFromAFencedSourceCarriesTheFencedSessionsEntries(t *testing.T)
 	z := c.sendX(0, ch, zs, w)
 	c.settle()
 	if rp := c.reply(z); rp.Status != StatusOK {
-		t.Fatalf("Z answered %+v", rp)
+		return fmt.Errorf("Z answered %+v", rp)
 	}
-	back := c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) })
-	c.hand(back, 0, 1, 2)
+	c.hand(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) }), 0, 1, 2)
 	c.hand(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) }))
 	c.sendX(w, ch, ws, w)
 	c.setSessions(SessionTable{Version: 1, Next: 2}, 0)
 	c.settle()
 	if l := c.listed(1, ch); l.ListedIn != 0 {
-		t.Fatalf("disk 2 still lists A: %+v", l)
+		return fmt.Errorf("disk 2 still lists A: %+v", l)
 	}
 	c.publish(c.table, true)
 	c.settle()
 	if rp, ok := c.cl.replies[w]; ok && rp.Status == StatusOK && intervalOf(rp.Version) == 4 {
-		t.Errorf("W sent again was ordered again as %#x", rp.Version)
+		return fmt.Errorf("W sent again was ordered again as %#x", rp.Version)
 	}
 	if got := c.readNow(pg0, ch, 0, 100); !bytes.Equal(got, zs) {
-		t.Errorf("read %q after the acknowledged Z", got[:1])
+		return fmt.Errorf("read %q after the acknowledged Z", got[:1])
 	}
+	return nil
 }

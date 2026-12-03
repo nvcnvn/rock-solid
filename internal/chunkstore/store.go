@@ -303,6 +303,8 @@ type plants struct {
 	// the entries of the versions the chunk's live map reads (recoveryLiveOnly): the epoch change
 	// model's RecoveryForgetsIds and RecoveryLiveOnly.
 	recoveryForgetsIds, recoveryLiveOnly bool
+	// fenceNotCarried orders client writes below the store's floor: the model's FenceNotCarried.
+	fenceNotCarried bool
 	// clearListed has a persisted missing list clear, in the index alone, every listing of its PG
 	// from an earlier peering that it leaves out.
 	clearListed bool
@@ -454,6 +456,8 @@ type Store struct {
 	// sessions is the newest incarnation seen of each client session.
 	sessions map[uint64]uint64
 	fence    SessionTable
+	// floor is the newest session table version a recovery write's source held: the store orders no client write below it.
+	floor uint64
 	// acks is, for each volume fence lists as being deleted, the op sequence its round waits for,
 	// 0 once acknowledged: Acknowledges.
 	acks []uint64
@@ -755,7 +759,7 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 		if o.err == nil && o.kind == opWrite && !s.admitWrite(ctx, ci, o) {
 			return
 		}
-		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation)) {
+		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation) || o.req.Version == 0 && s.fence.Version < s.floor && !s.plant.fenceNotCarried) {
 			o.err = ErrFenced
 		}
 		cs.waiting = cs.waiting[:copy(cs.waiting, cs.waiting[1:])]
@@ -2158,17 +2162,6 @@ func (s *Store) gates(e *disklog.Entry) bool {
 	const finest = 1 << 31
 	d := s.ix.Decided(e.Pool, core.PGIndexOf(e.Chunk.Hash(), finest), finest)
 	return d != 0 && intervalOf(e.Version) >= d
-}
-
-// recoveredHeld marks the last held entry of recovery e's write as its version's last: a recovery
-// write's entries carry no such mark, its recovered entry, logged after them, saying it is whole.
-func (s *Store) recoveredHeld(e *disklog.Entry) {
-	for j := len(s.held) - 1; j >= 0; j-- {
-		if h := &s.held[j].entry; h.Pool == e.Pool && h.Chunk == e.Chunk && h.Version == e.Version {
-			h.Last = true
-			return
-		}
-	}
 }
 
 // settleHeld settles the held versions of decision marker d's PG as Settle does, by the version

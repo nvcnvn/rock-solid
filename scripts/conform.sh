@@ -206,7 +206,7 @@ coverage() {
 			# Untaken, with why: Persist, compressed into Peer; CounterOut, which needs a chunk at 1,000,000 versions;
 			# MemberFail, taken only on a refusal by a store not serving, and Stale, which no traced run reaches;
 			# AskNext, whose lines find the ask already made; GoneRefusesRecovery, whose refusals land after the
-			# interval ended; Refuse, which has no record; SetMinLive, Die, Isolate, Split and GiveUp, which no
+			# interval ended; Refuse, which has no record; SetMinLive, Die, ApplyFence, Isolate, Split and GiveUp, which no
 			# traced run does; Fortify to StepDown, as MaxTerm is 0. The lease traces have one grantor and fault
 			# only the holder, whose clocks run exact, on pairs whose messages arrive as sent: OpenGrant and
 			# OpenLapse need Clocks off, which the epoch traces have but record no lease of; Ask, Grant and
@@ -220,7 +220,7 @@ coverage() {
 			# after a partition the code asks a heartbeat after its last lost ask where the spec asks at once.
 			never = ""
 			n = split("Fold Renew Adopt Peer Activate CounterOut AskNext RestartAsk ReportRecovered Persist Recover Send Order Refuse Deliver PastRefuses OwnLogged Answer " \
-				"Fortify BootUp MarkDisk Replace Rotate Add Remove Drop Stay Refill Lost GiveUp SetMinLive Split Edit Die Isolate MemberFail GoneRefuses GoneRefusesRecovery OwnFail " \
+				"Fortify BootUp MarkDisk Replace Rotate Add Remove Drop Stay Refill Lost GiveUp SetMinLive Split Edit Die ApplyFence Isolate MemberFail GoneRefuses GoneRefusesRecovery OwnFail " \
 				"LoseAnswer Reanswer LoseReanswer Stale Trim OpenGrant OpenLapse Suspend Wake Freeze Thaw RateStep Restart Reboot Format NetFault Elect Transfer StepDown " \
 				"Ask Grant GrantRefused SendHb RecvGrant RecvHb RoundTrip Beat EndWait Tick", a)
 			for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]

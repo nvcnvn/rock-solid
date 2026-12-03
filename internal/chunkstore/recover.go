@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"encoding/binary"
+	"errors"
 	"math/bits"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -65,8 +66,9 @@ func (b *blockBits) runs(f func(first, n uint16)) {
 
 // blockMap opens a recovery buffer: the chunk's blocks the buffer carries, whose bytes follow its
 // head in block order, and those that are holes. A recovery write writes the one and punches the
-// other, leaving every block in neither alone. The head goes on with a u32 count of resend records
-// and the records, zero to the end of its last block; a zero record is one the primary left out.
+// other, leaving every block in neither alone. The head goes on with a u32 count of resend records,
+// the u64 session table version of the source, whose fences may have dropped records, and the
+// records, zero to the end of its last block; a zero record is one the primary left out.
 type blockMap struct {
 	data, holes blockBits
 }
@@ -115,8 +117,12 @@ func decodeBlockMap(buf []byte, m *blockMap) error {
 	return nil
 }
 
-// recordsAt is where a recovery buffer's resend records start, after their count.
-const recordsAt = 16*blockWords + 4
+// errNoSessions fails a recovery read at a store holding no session table yet.
+var errNoSessions = errors.New("chunkstore: no session table yet")
+
+// recordsAt is where a recovery buffer's resend records start, after their count and the session
+// table version they rest on.
+const recordsAt = 16*blockWords + 12
 
 // recoveryHead is the blocks a recovery buffer's map and its n resend records take.
 func recoveryHead(n int) int {
@@ -200,6 +206,7 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 				return ErrMalformed
 			}
 		}
+		s.floor = max(s.floor, binary.LittleEndian.Uint64(src[16*blockWords+4:]))
 	}
 	orig, head := m.data, 1
 	if src != nil {
@@ -273,9 +280,13 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 }
 
 // recoveryRead starts read op oi of the chunk's live image as a recovery buffer: the map of its
-// written blocks and holes, then the written blocks' bytes, fetched into place.
+// written blocks and holes, then the written blocks' bytes, fetched into place. A store holding no
+// session table yet reads none: it cannot name the fences its copy's records rest on.
 func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	o := &s.ops[oi]
+	if s.fence.Next == 0 {
+		return errNoSessions
+	}
 	s.rexts = s.ix.Extents(s.rexts[:0], o.req.Pool, o.req.Chunk, 0)
 	var m blockMap
 	for i := range m.holes {
@@ -299,6 +310,7 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	clear(b[:recoveryHead(n)*core.BlockSize])
 	m.putMaps(b)
 	binary.LittleEndian.PutUint32(b[16*blockWords:], uint32(n))
+	binary.LittleEndian.PutUint64(b[16*blockWords+4:], max(s.fence.Version, s.floor))
 	copy(b[recordsAt:], s.recs)
 	o.buf = buf
 	for _, e := range s.rexts {
@@ -319,4 +331,15 @@ func recoveryAt(buf []byte, b uint16) int {
 		m[w] = binary.LittleEndian.Uint64(buf[8*w:])
 	}
 	return (recoveryHead(recoveryRecords(buf)) + m.rank(b)) * core.BlockSize
+}
+
+// recoveredHeld marks the last held entry of recovery e's write as its version's last: a recovery
+// write's entries carry no such mark, its recovered entry, logged after them, saying it is whole.
+func (s *Store) recoveredHeld(e *disklog.Entry) {
+	for j := len(s.held) - 1; j >= 0; j-- {
+		if h := &s.held[j].entry; h.Pool == e.Pool && h.Chunk == e.Chunk && h.Version == e.Version {
+			h.Last = true
+			return
+		}
+	}
 }

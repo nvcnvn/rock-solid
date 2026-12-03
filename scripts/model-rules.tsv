@@ -186,6 +186,7 @@ epoch/neg-resend-at-once	chunkstore.resendAtOnce	TestAResendWaitsForItsPendingVe
 epoch/neg-resend-recovery-ids	chunkstore.recoveryForgetsIds	TestARecoveredMemberAnswersResendsFromItsCopy
 epoch/neg-resend-recovery-live-only	chunkstore.recoveryLiveOnly	TestARecoveredMemberAnswersResendsFromItsCopy
 epoch/neg-resend-recovery-whole-range	none	The rule is appendResendRecords' filter to the recovered chunk's entries (resend.go), and the code cannot break it as the model does: without the filter the target refuses the recovery write, whose records name another chunk (recoverItems), and the chunk stays listed, so no entry of another chunk is ever copied; nor would one copy a dropped version, since the source's decision marker removed that entry at once (Index.decide), where the model keeps it until that chunk is recovered
+epoch/neg-resend-fence	chunkstore.fenceNotCarried	TestAResendParkedAcrossACopyFromAFencedSourceLandsOnce
 epoch/neg-resend-no-watermark	chunkstore.noWatermark	TestATrimmedWriteSentAgainIsStale
 epoch/neg-resend-trim-on-answer	chunkstore.trimOnAnswer	TestAWriteIsStaleOnlyOnceItsClientHeard
 voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestPlantedListingBugsLeaveAChunk
