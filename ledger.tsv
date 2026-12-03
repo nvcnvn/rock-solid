@@ -2,3 +2,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-03T06:08:45Z	62579b6a49191083b76b4201fc4d33b287f1c288	1	147283	3	496.3	fail	TestCleanerSurvivesCrashes@762
 2026-12-03T06:59:33Z	62579b6a49191083b76b4201fc4d33b287f1c288	2	160579	3	492.7	fail	TestMetaReplicasOnADeviceCheckpointCompactAndRecover@226
 2026-12-03T07:46:25Z	62579b6a49191083b76b4201fc4d33b287f1c288	3	152957	3	463.0	fail	TestRoundsKeepTheirRules@1297,TestChunkClientsWriteAcrossPrimaryChangesAndAFence@1733
+2026-12-03T08:34:47Z	1a06ebc333e7bb35c776918392dbff5fd0c71ea1	1	160408	3	441.0	fail	TestShardsOnTheRoundDriverRetainAtMostTheirShare@732
