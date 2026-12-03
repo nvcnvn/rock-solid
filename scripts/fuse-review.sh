@@ -5,10 +5,11 @@
 # process and another uid, ls, df showing the volume's size, a write past it refused, fallocate
 # and a punched hole, SEEK_HOLE and a sparse cp, copy_file_range served by the daemon, unlink; then a
 # client node mounting the same volume, whose `flock -x` waits for node 2's to end and whose
-# `lockf` holds beside it, two processes' widened F_SETLKWs in a cycle answered EDEADLK, SQLite in
-# rollback-journal mode counting from processes on one node and then on both, no update lost, a
-# write under a lock read on the other node once unlocked, and a flock that holds across a kill
-# of node 3's daemon, whose successor adopts the mount from `rock-solid holder`.
+# `lockf` holds beside it, an OFD lock freed at its open file's last close, two processes'
+# widened F_SETLKWs in a cycle answered EDEADLK, SQLite in rollback-journal mode counting from
+# processes on one node and then on both, no update lost, a write under a lock read on the other
+# node once unlocked, and a flock that holds across a kill of node 3's daemon, whose successor
+# adopts the mount from `rock-solid holder`.
 # Everything lives in a fresh directory under
 # $RS_FUSE_BASE (default $HOME/fuse); every mount under it is unmounted and it is removed on exit.
 set -euo pipefail
@@ -128,6 +129,38 @@ sleep 1
 sudo python3 -c 'import fcntl, sys; fcntl.lockf(open(sys.argv[1], "r+"), fcntl.LOCK_EX | fcntl.LOCK_NB); print("node 3 took lockf beside node 2'"'"'s flock -x")' "$mnt2/lock"
 if sudo flock -n -x "$mnt2/lock" true; then echo "node 3 took a flock node 2 holds"; exit 1; fi
 wait "$holder"
+echo "== an OFD lock goes at its open file's last close, alone or beside a flock of the open file"
+cat > "$work/ofd.py" <<'PY'
+import fcntl, os, struct, sys, time
+F_OFD_SETLK = 37
+def lock(fd):
+    fcntl.fcntl(fd, F_OFD_SETLK, struct.pack("hhqqixxxx", fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0))
+if sys.argv[1] == "hold":
+    fd = os.open(sys.argv[2], os.O_RDWR)
+    lock(fd)
+    if sys.argv[3] == "flock":
+        fcntl.flock(fd, fcntl.LOCK_SH)
+    os.close(fd)
+    sys.exit()
+fd = os.open(sys.argv[2], os.O_RDWR)
+start = time.monotonic()
+while True:
+    try:
+        lock(fd)
+        break
+    except OSError:
+        if time.monotonic() - start > 10:
+            sys.exit(f"node 3's F_OFD_SETLK still refused 10 s after node 2 closed its OFD lock ({sys.argv[3]})")
+        time.sleep(0.1)
+print(f"node 3's F_OFD_SETLK granted {int((time.monotonic() - start) * 1000)} ms after node 2's OFD lock closed ({sys.argv[3]})")
+PY
+leaked=0
+for with in alone flock; do
+	sudo touch "$mnt/ofd-$with"
+	sudo python3 "$work/ofd.py" hold "$mnt/ofd-$with" "$with"
+	sudo python3 "$work/ofd.py" take "$mnt2/ofd-$with" "$with" || leaked=1
+done
+[ "$leaked" = 0 ]
 echo "== widened read locks of two processes, each asking to write its range, answer one EDEADLK"
 sudo python3 - "$mnt/lock" <<'PY'
 import errno, fcntl, os, sys, time
