@@ -165,6 +165,8 @@ cleanup() {
 		return
 	fi
 	local kept=$base/kept.${work##*/run.}
+	# The disks are kept for `rock-solid inspect`; their unwritten ranges need no space.
+	for d in "$work"/dev-* "$work/ctl-disk"; do fallocate -d "$d" 2>/dev/null || true; done
 	mv "$work" "$kept"
 	summary "$kept" "$rc"
 }
