@@ -16,12 +16,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// dumpKeep is how many snapshots of every node's facts a run keeps, one a simulated second, and
-// dumpCheck how often it looks for the first sight of a broken invariant between its check points.
-const (
-	dumpKeep  = 5
-	dumpCheck = 100_000
-)
+// dumpKeep is how many snapshots of every node's facts a run keeps, one a simulated second.
+const dumpKeep = 5
 
 // factsRing is what a failing run leaves to debug it from: every node's facts, as a collector
 // reads them, once a simulated second for the last dumpKeep seconds, those seconds and the facts
@@ -31,7 +27,7 @@ type factsRing struct {
 	r           *nodesRun
 	seed        uint64
 	snaps       []snapshot
-	next, check core.Tick
+	next        core.Tick
 	first       *sim.Violation
 	firstAt     core.Tick
 	beforeFirst []snapshot
@@ -44,9 +40,11 @@ type snapshot struct {
 	nodes []nodeFacts
 }
 
+// nodeFacts is a node's JSON answer, or for a node down or paused why it has none.
 type nodeFacts struct {
 	id   uint32
 	body []byte
+	down bool
 }
 
 // read is node id's answer now, as the collector reads it: a voter's or a storage node's facts,
@@ -55,8 +53,12 @@ func (r *nodesRun) read(id uint32) ops.Read {
 	at := r.s.Time()
 	rd := ops.Read{Node: id, Sent: at, Got: at}
 	n := r.s.Node(id)
-	if !n.Up() || n.Paused() {
+	switch {
+	case !n.Up():
 		rd.Err = "down"
+		return rd
+	case n.Paused():
+		rd.Err = "paused"
 		return rd
 	}
 	ctx := n.Context()
@@ -84,27 +86,31 @@ func (r *nodesRun) read(id uint32) ops.Read {
 	return rd
 }
 
-// take is every node's facts now; a node down or paused has none.
+// take is every node's facts now, or that it is down or paused.
 func (f *factsRing) take() snapshot {
 	s := snapshot{at: f.r.s.Time()}
 	for id := uint32(firstVoter); id < firstStore+uint32(len(devicesOn)); id++ {
-		if rd := f.r.read(id); rd.Facts != nil {
-			b, err := json.Marshal(rd.Facts)
-			if err != nil {
-				f.r.t.Fatal(err)
-			}
-			s.nodes = append(s.nodes, nodeFacts{id, b})
+		rd := f.r.read(id)
+		if rd.Facts == nil {
+			s.nodes = append(s.nodes, nodeFacts{id, []byte(rd.Err + " when the run saved its facts\n"), true})
+			continue
 		}
+		b, err := json.Marshal(rd.Facts)
+		if err != nil {
+			f.r.t.Fatal(err)
+		}
+		s.nodes = append(s.nodes, nodeFacts{id, b, false})
 	}
 	return s
 }
 
 // step keeps a snapshot once a simulated second, and looks for a broken invariant, a recorded one
-// at every step and any every dumpCheck, until it first finds one, keeping the snapshots before it
-// and one at it.
+// at every step and any at each snapshot, until it first finds one, keeping the snapshots up to
+// it and one at it: a recorded one is a field read, the others walk stores and histories.
 func (f *factsRing) step() {
 	now := f.r.s.Time()
-	if now >= f.next {
+	snap := now >= f.next
+	if snap {
 		if len(f.snaps) == dumpKeep {
 			f.snaps = f.snaps[:copy(f.snaps, f.snaps[1:])]
 		}
@@ -114,11 +120,14 @@ func (f *factsRing) step() {
 		return
 	}
 	v := f.r.inv.Recorded()
-	if v == nil && now >= f.check {
-		f.check, v = now+dumpCheck, f.r.inv.Broken()
+	if v == nil && snap {
+		v = f.r.inv.Broken()
 	}
 	if v != nil {
-		f.first, f.firstAt, f.beforeFirst = v, now, append(slices.Clone(f.snaps), f.take())
+		f.first, f.firstAt, f.beforeFirst = v, now, slices.Clone(f.snaps)
+		if !snap {
+			f.beforeFirst = append(f.beforeFirst, f.take())
+		}
 	}
 }
 
@@ -171,8 +180,9 @@ func (f *factsRing) write(b []byte) []byte {
 // snapName is a snapshot's directory, named by its simulated time in seconds.
 func snapName(at core.Tick) string { return fmt.Sprintf("t%06d.%06d", at/1_000_000, at%1_000_000) }
 
-// write writes each node's facts to dir/<snapName>/node-<id>.json, dated at its simulated time
-// from the Unix epoch, which the collector takes as the time it read them.
+// write writes each node's facts to dir/<snapName>/node-<id>.json, or why it has none to
+// node-<id>.down, dated at its simulated time from the Unix epoch, which the collector takes as
+// the time it read them.
 func (s *snapshot) write(dir string) (string, error) {
 	name := snapName(s.at)
 	d := filepath.Join(dir, name)
@@ -182,6 +192,9 @@ func (s *snapshot) write(dir string) (string, error) {
 	at := time.Unix(0, 0).Add(time.Duration(s.at) * time.Microsecond)
 	for _, n := range s.nodes {
 		p := filepath.Join(d, fmt.Sprintf("node-%d.json", n.id))
+		if n.down {
+			p = filepath.Join(d, fmt.Sprintf("node-%d.down", n.id))
+		}
 		if err := os.WriteFile(p, n.body, 0o644); err != nil {
 			return name, err
 		}
@@ -218,12 +231,17 @@ func TestAFailingRunWritesItsFacts(t *testing.T) {
 		if _, err := fmt.Sscanf(filepath.Base(s), "t%d.%d", &sec, &us); err != nil {
 			t.Fatal(err)
 		}
-		if at := core.Tick(sec*1_000_000 + us); at >= failAt && at < failAt+dumpCheck {
+		if at := core.Tick(sec*1_000_000 + us); at >= failAt && at < failAt+Interval {
 			first = s
 		}
 	}
 	if first == "" || len(snaps) < dumpKeep+2 || !strings.Contains(err.Error(), filepath.Base(first)+`  the first sight of "planted"`) {
-		t.Fatalf("snapshots %v hold none within %d of %d named as the first sight:\n%v", snaps, dumpCheck, failAt, err)
+		t.Fatalf("snapshots %v hold none within %d of %d named as the first sight:\n%v", snaps, Interval, failAt, err)
+	}
+	for _, s := range snaps {
+		if all, _ := filepath.Glob(filepath.Join(s, "node-*")); len(all) != firstStore+len(devicesOn)-firstVoter {
+			t.Fatalf("%s holds %v, not one file a node", s, all)
+		}
 	}
 	files, _ := filepath.Glob(filepath.Join(first, "node-*.json"))
 	if len(files) == 0 {
