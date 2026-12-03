@@ -159,7 +159,7 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 	}{
 		{plants{lossToOwnOnly: true}, 7, invLossReported},
 		{plants{lossToAll: true}, 1, invErrno},
-		{plants{lossKept: true}, 2, invErrno},
+		{plants{lossKept: true}, 0, invErrno},
 		{plants{flushDropped: true}, 1, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
