@@ -902,7 +902,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 2, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
 		{plants{entryCached: true}, 1, invCloseToOpen},
-		{plants{staleKept: true}, 96, invCloseToOpen},
+		{plants{staleKept: true}, 107, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
 		{plants{openUnheld: true}, 11, invOrphanOpen},

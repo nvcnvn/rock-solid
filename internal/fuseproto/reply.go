@@ -273,7 +273,8 @@ func AppendDirentPlus(dst []byte, e *Entry, off uint64, typ uint32, name []byte)
 }
 
 // AppendInvalInode appends a notification dropping the kernel's cached attributes of node ino and
-// its cached data from off for length bytes, to its end if length is negative.
+// its cached data from off for length bytes, to its end for a length of 0 or less, none for a
+// negative off. Dropping data waits for each page a request holds locked, in the writer.
 func AppendInvalInode(dst []byte, ino uint64, off, length int64) []byte {
 	dst = appendOutHeader(dst, 24, notifyInvalInode, 0)
 	dst = le.AppendUint64(dst, ino)

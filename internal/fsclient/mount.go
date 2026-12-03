@@ -279,8 +279,8 @@ func (g *Mount) Session() uint64 {
 // incarnations; the next SetSession serves what the mount held.
 func (g *Mount) Settled() { g.unsettled = false }
 
-// Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes and
-// pages of every file it has open, since the kernel counts its timeouts in jiffies, which stop in
+// Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes of
+// every file it has open, and so its pages once a read finds them changed, since the kernel counts its timeouts in jiffies, which stop in
 // a suspend, so it would trust them past the lease. It spares a file whose attribute request it
 // holds, read while the lease had lapsed or with no attributes of the file given since, as the
 // kernel found those it held expired; a drop would make it discard the request's answer and read
@@ -293,7 +293,7 @@ func (g *Mount) Resumed(out *MountOutput) {
 	}
 	for _, ino := range g.m.held {
 		if !g.m.asksAttr(ino) && !slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
-			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 		}
 	}
 }

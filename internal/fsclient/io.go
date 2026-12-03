@@ -439,7 +439,7 @@ func (m *Machine) drain(o *op, out *Output) {
 				n.written = min(n.written, n.attr.Size)
 			}
 			if shown(n).Size < was {
-				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
+				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 			}
 		}
 		n.draining = false

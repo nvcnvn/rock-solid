@@ -247,8 +247,9 @@ func (m *Machine) holders(o *op) []meta.Holder {
 // the session's key changes first through FS.Lock or FS.Unlock: another session's live key
 // answers EAGAIN after a random wait of PurgePoll to twice that, so that two nodes' processes
 // retrying on one schedule fall out of step, or holds a SETLKW, which reads the keys again,
-// waiting longer each time up to LockPollMax, until its holder releases or is fenced. Taking the key drops the kernel's pages and attributes of the file, which
-// another node may have written while the session held no key; weakening it first commits the
+// waiting longer each time up to LockPollMax, until its holder releases or is fenced. Taking the key drops the kernel's attributes of the file, which
+// another node may have written while the session held no key, so a read fetches them and drops
+// the pages they show changed; weakening it first commits the
 // file's writes, as NFS flushes data under a lock at its release, so the next holder reads them.
 func (m *Machine) setlk(o *op, out *Output) {
 	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), true)
@@ -353,7 +354,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		if fl.key == 0 {
-			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, 0, 0)
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
 		}
 		fl.key, fl.foreign = o.lmode, false
 		m.granted(o, fl, out)

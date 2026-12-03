@@ -24,7 +24,7 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, []byte("before")))
 	var out Output
 	h.m.SetSession(8, &out)
-	if want := fuseproto.AppendInvalInode(nil, ino, 0, 0); !bytes.Equal(out.Replies, want) {
+	if want := fuseproto.AppendInvalInode(nil, ino, -1, 0); !bytes.Equal(out.Replies, want) {
 		t.Fatalf("the fence wrote %x to the kernel, want inval_inode of %d", out.Replies, ino)
 	}
 	h.errno(h.write(ino, fh, 0, []byte("after the fence")), EIO)
@@ -440,7 +440,7 @@ func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
 	}
 	out.Reset()
 	g.Resumed(out)
-	if want := fuseproto.AppendInvalInode(nil, 6, 0, 0); len(g.waiting) != 2 || !bytes.Equal(out.Replies, want) {
+	if want := fuseproto.AppendInvalInode(nil, 6, -1, 0); len(g.waiting) != 2 || !bytes.Equal(out.Replies, want) {
 		t.Fatalf("%d held, replies %x, want %x", len(g.waiting), out.Replies, want)
 	}
 }

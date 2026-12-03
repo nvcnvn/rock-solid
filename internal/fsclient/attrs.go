@@ -201,7 +201,7 @@ func shown(n *node) meta.Attr {
 // node's close committed.
 func lower(n *node, ino, size uint64, out *Output) {
 	if n.written > max(n.attr.Size, size) {
-		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, 0, 0)
+		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 	}
 	n.written = min(n.written, size)
 }
