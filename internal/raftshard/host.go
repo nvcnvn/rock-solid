@@ -79,23 +79,6 @@ type remoteShard struct {
 	flush  *remoteFlush
 }
 
-// remoteFlush is a shard on the round driver's part of a due checkpoint: the piece it replied
-// that waits for the log, if any, root if that is a run's last, the pieces written and the roots
-// among them, done once it has written all it has, and named once it has named the runs its
-// flush carries, with their bounds.
-type remoteFlush struct {
-	next    []byte
-	root    bool
-	pieces  []disklog.BlobRef
-	roots   []disklog.BlobRef
-	done    bool
-	named   bool
-	carried []disklog.BlobRef
-	bounds  []disklog.MergeBound
-	// name says the shard asked that this manifest be named in a segment header (RemoteName).
-	name bool
-}
-
 type remotePiece struct {
 	ticket disklog.Ticket
 	owner  uint32
@@ -326,7 +309,8 @@ func (h *Host) RemoteReplay(owner uint32, lsn uint64) {
 // RemoveRemote forgets owner's shard on the round driver, taken off its loop with every blob of it
 // reported dead, the newest at lsn: owner goes to no new shard while that blob can replay or a
 // manifest a restart may load names it, and the pieces of its tree are dead once a checkpoint
-// begun after now ends (Gone), the running one's manifest still naming them.
+// begun after now ends (Gone), the running one's manifest still naming them, as its begin did
+// if the shard's flush has yet to end.
 func (h *Host) RemoveRemote(owner uint32, lsn uint64) {
 	r := h.remoteShard(owner)
 	if lsn > 0 {
@@ -336,6 +320,7 @@ func (h *Host) RemoveRemote(owner uint32, lsn uint64) {
 	h.gone = append(h.gone, h.remote[r].pieces...)
 	if f := h.remote[r].flush; f != nil {
 		h.gone = append(h.gone, f.pieces...)
+		h.remote[r].unflush(h.Log)
 	}
 	last := len(h.remote) - 1
 	h.remote[r] = h.remote[last]
@@ -381,15 +366,6 @@ func (h *Host) Checkpointed(base uint64) {
 		rs.keep(rs.flush)
 		h.mail = append(h.mail, Mail{Kind: MailCheckpointed, Loop: rs.loop, Shard: rs.id, Base: base})
 	}
-}
-
-// keep makes what f wrote, and the runs it named as carried, rs's runs, as a manifest naming them
-// does, and ends f.
-func (rs *remoteShard) keep(f *remoteFlush) {
-	if f.named {
-		rs.runs, rs.bounds = f.carried, f.bounds
-	}
-	rs.runs, rs.pieces, rs.flush = append(slices.Clip(rs.runs), f.roots...), append(rs.pieces, f.pieces...), nil
 }
 
 // RemoteRuns takes the runs, with bounds, that owner's shard on the round driver replied its flush

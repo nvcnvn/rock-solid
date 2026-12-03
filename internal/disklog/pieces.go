@@ -152,6 +152,29 @@ func (l *Log) AddLive(segment uint32, delta int) error {
 	return nil
 }
 
+// CheckpointUnflushed makes owner's index in the running checkpoint name runs, with bounds, again
+// in place of those CheckpointRuns named, and none of owner's pieces as a run's root: a tree on
+// another loop taken off it before its flush ends writes no more, and the runs that flush carried
+// lack what its unwritten pieces would have held.
+func (l *Log) CheckpointUnflushed(owner uint32, runs []BlobRef, bounds []MergeBound) error {
+	if l.cp == nil || l.cp.ended {
+		return ErrNoCheckpoint
+	}
+	i := l.cpIndex(owner)
+	if i < 0 {
+		return ErrUnknownOwner
+	}
+	if !l.cp.manifest.Indexes[i].carry(runs, bounds, l.cp.manifest.BaseLSN) {
+		return ErrMalformed
+	}
+	for k := range l.cp.pending {
+		if l.cp.pending[k].index == i {
+			l.cp.pending[k].root = false
+		}
+	}
+	return nil
+}
+
 // PiecesDead reports run pieces nothing names any more, as a checkpoint's end or failure leaves them: once a segment header names the newest durable manifest, which no longer needs them, their blocks no other live piece shares leave the usage table's live count, and their segments may be cleaned. ErrMalformed for a piece the log does not hold.
 func (l *Log) PiecesDead(refs []BlobRef) error {
 	for _, ref := range refs {
