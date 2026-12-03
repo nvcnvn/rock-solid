@@ -27,11 +27,14 @@ const (
 // handles and locks of the predecessor's last state, and the kernel resends each request left
 // unanswered, and its interrupt. Each of the dead daemon's Txns in flight applies before the
 // successor starts or, one that puts no key, at a later step; one that puts a key may never apply,
-// as a late Put can leak a key (an unticked item), but a late unlock must not free one.
+// as a late Put can leak a key (the checklist's "A dead daemon's late lock Put"), but a late
+// unlock must not free one. A daemon may also stop within a pass, before it writes its state, so
+// the pass's Txns and replies never leave.
 type lockRun struct {
 	t        *testing.T
 	rng      *rand.Rand
 	lrng     *rand.Rand
+	crng     *rand.Rand
 	inv      sim.Invariants
 	nodes    []*lockNode
 	owners   []*runOwner
@@ -46,7 +49,7 @@ type lockRun struct {
 	// late are dead daemons' Txns still in flight.
 	late []lateTxn
 
-	grants, blocked, fences, restarts, resent, interrupts int
+	grants, blocked, fences, restarts, resent, interrupts, crashes int
 }
 
 type lateTxn struct {
@@ -74,7 +77,7 @@ type runOwner struct {
 
 func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
 	h := newMount(t, Config{})
-	r := &lockRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x10c5)), lrng: rand.New(rand.NewPCG(seed, 0x1a7e)), plant: p, fencedAt: map[uint64]uint64{}}
+	r := &lockRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x10c5)), lrng: rand.New(rand.NewPCG(seed, 0x1a7e)), crng: rand.New(rand.NewPCG(seed, 0xc4a5)), plant: p, fencedAt: map[uint64]uint64{}}
 	var fh uint64
 	r.ino, fh = h.create(meta.RootInode, "db")
 	r.tab = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8, 9}}
@@ -178,9 +181,15 @@ func (r *lockRun) step() {
 	n := r.nodes[r.rng.IntN(len(r.nodes))]
 	switch x := r.rng.IntN(100); {
 	case x < 30:
-		r.ask(r.owners[r.rng.IntN(len(r.owners))])
+		o := r.owners[r.rng.IntN(len(r.owners))]
+		n = r.nodes[o.node]
+		before := tokens(n.h.sent)
+		r.ask(o)
+		r.mayCrash(n, before)
 	case x < 70:
+		before := tokens(n.h.sent)
 		r.deliver(n, false)
+		r.mayCrash(n, before)
 	case x < 78:
 		r.deliver(n, true)
 	case x < 82:
@@ -200,6 +209,28 @@ func (r *lockRun) step() {
 	case x < 99:
 		r.applyLate()
 	}
+}
+
+func tokens(sent []TxnSend) []uint64 {
+	var ts []uint64
+	for _, s := range sent {
+		ts = append(ts, s.Token)
+	}
+	return ts
+}
+
+// mayCrash stops n's daemon, now and then, in the pass that ran after it held the Txns of tokens
+// before: its state is not written, so the pass's Txns never left, as the daemon sends them only
+// after the state, and its replies are lost, so the kernel resends their requests.
+func (r *lockRun) mayCrash(n *lockNode, before []uint64) {
+	if r.crng.IntN(80) != 0 {
+		return
+	}
+	n.h.sent = slices.DeleteFunc(n.h.sent, func(s TxnSend) bool { return !slices.Contains(before, s.Token) })
+	n.h.replies = n.h.replies[:0]
+	r.crashes++
+	r.log("session %d stops before writing its state", n.h.m.cfg.Session)
+	r.restart(n)
 }
 
 // applyLate applies one of the dead daemons' Txns still in flight.
@@ -464,16 +495,16 @@ func (r *lockRun) heal() error {
 }
 
 func TestTheLockRunKeepsItsInvariants(t *testing.T) {
-	var grants, blocked, fences, restarts, resent, interrupts int
+	var grants, blocked, fences, restarts, resent, interrupts, crashes int
 	seeds.Run(t, 1, 20, func(seed uint64) {
 		r := newLockRun(t, seed, plants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		grants, blocked, fences, restarts, resent, interrupts = grants+r.grants, blocked+r.blocked, fences+r.fences, restarts+r.restarts, resent+r.resent, interrupts+r.interrupts
+		grants, blocked, fences, restarts, resent, interrupts, crashes = grants+r.grants, blocked+r.blocked, fences+r.fences, restarts+r.restarts, resent+r.resent, interrupts+r.interrupts, crashes+r.crashes
 	})
-	t.Logf("%d grants, %d of them blocking, %d fences, %d restarts resending %d requests, %d interrupts", grants, blocked, fences, restarts, resent, interrupts)
-	if seeds.Default() && (grants < 500 || blocked < 100 || fences < 20 || restarts < 20 || resent < 10 || interrupts < 20) {
+	t.Logf("%d grants, %d of them blocking, %d fences, %d restarts (%d before a state write) resending %d requests, %d interrupts", grants, blocked, fences, restarts, crashes, resent, interrupts)
+	if seeds.Default() && (grants < 500 || blocked < 100 || fences < 20 || restarts < 20 || crashes < 20 || resent < 10 || interrupts < 20) {
 		t.Fatal("the run's faults came too seldom")
 	}
 }

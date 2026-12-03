@@ -446,3 +446,37 @@ func TestAKeyNamingAnotherDaemonIsRewrittenAfterAFailedRewrite(t *testing.T) {
 		t.Fatalf("the session's key after a shared lock relied on it: %+v, %v", r.KVs, err)
 	}
 }
+
+// A daemon writes its state before its pass's Txns leave, so a lock Txn in flight when it stops
+// has its file listed: the successor frees the key the Txn took although the kernel's resend of
+// the request is interrupted while it waits behind that settling.
+func TestASuccessorSettlesTheKeyOfAnInterruptedResend(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.held = true
+	req := lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)
+	req.Unique = h.send(req)
+	rd := h.reads[0]
+	h.reads = h.reads[1:]
+	h.answerRead(rd)
+	h.serve()
+	if len(h.sent) != 1 {
+		t.Fatalf("the lock sent %d Txns, want its Lock", len(h.sent))
+	}
+	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
+	h.drainHeld()
+	if ks := lockKeys(h, ino); len(ks) != 1 {
+		t.Fatalf("the Lock Txn left keys %+v", ks)
+	}
+	h.successor(hs, ls)
+	u := h.resend(req)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: u})
+	h.errno(u, EINTR)
+	h.settle()
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the successor left keys %+v", ks)
+	}
+	b := otherNode(h)
+	b.held = false
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+}
