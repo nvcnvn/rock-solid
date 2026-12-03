@@ -2,7 +2,8 @@
 # Triages a failing seed: replays it twice at its commit (is it deterministic?), once at main (a seed
 # draws other events on other code, so a pass there proves nothing), then runs a fresh range of the
 # test's seeds at main and reports whether the same invariant still fires. With ISSUE=n it comments
-# the report on that GitHub issue. Heavy: the range run goes through the machine's resource ledger.
+# the report on that GitHub issue. Heavy: on a machine with the resource ledger the range run goes
+# through it.
 #   scripts/triage.sh <commit> <package> <Test> <seed> [range]
 # A bisect is not offered: one seed's events differ from commit to commit.
 set -euo pipefail
@@ -22,15 +23,19 @@ r1=$(replay "$tmp/at" "$tmp/at1") r2=$(replay "$tmp/at" "$tmp/at2")
 want=$(why "$tmp/at1")
 rm=$(replay "$tmp/main" "$tmp/m1")
 main=$(git -C "$tmp/main" rev-parse --short=8 HEAD)
-(cd "$tmp/main" && SEEDS_RANGE=$rng ~/.claude/bin/res run --cpu 4 --mem 6 --name "triage: $test" -- \
-	scripts/seeds.sh "$test" >"$tmp/range" 2>&1) && range=pass || range=fail
+ledger=()
+[[ -x ~/.claude/bin/res ]] && ledger=(~/.claude/bin/res run --cpu 4 --mem 6 --name "triage: $test" --)
+start=$SECONDS
+(cd "$tmp/main" && SEEDS_RANGE=$rng "${ledger[@]}" scripts/seeds.sh "$test" >"$tmp/range" 2>&1) && range=pass || range=fail
+took=$((SECONDS - start))
+count=$(grep -m1 -o -E '(of )?[0-9]+ seeds' "$tmp/range" | grep -o -E '[0-9]+' || echo "?")
 got=$(grep -q -- '--- FAIL' "$tmp/range" && why "$tmp/range" || echo -)
 again=$(grep -m1 -o 'replay: .*' "$tmp/range" || echo -)
 
 report="Triage of \`$test\` seed $seed at ${commit:0:8}:
 - at ${commit:0:8}, twice: $r1, $r2 ($( [[ $r1 == "$r2" ]] && echo deterministic || echo NOT deterministic)); $want
 - seed $seed at main $main: $rm$( [[ $rm == fail ]] && echo "; $(why "$tmp/m1")")
-- seed range $rng at main $main: $range$( [[ $range == fail ]] && echo "; $got; \`${again#replay: }\`")
-- same invariant at main: $( [[ $range == fail && $got == "$want" ]] && echo yes || { [[ $rm == fail && $(why "$tmp/m1") == "$want" ]] && echo yes || echo "not seen"; })"
+- seed range $rng ($count seeds, $took s) at main $main: $range$( [[ $range == fail ]] && echo "; $got; \`${again#replay: }\`")
+- same invariant at main: $( [[ $range == fail && $got == "$want" ]] && echo "yes, in the range" || { [[ $rm == fail && $(why "$tmp/m1") == "$want" ]] && echo "yes, by seed $seed only" || echo "not seen"; })"
 echo "$report"
 [[ -z ${ISSUE:-} ]] || gh issue comment "$ISSUE" --body "$report" >/dev/null

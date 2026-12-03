@@ -1,0 +1,83 @@
+# Once a day, scripts/triage.sh at the head of main for every open sweep issue ("sweep: <Test> fails at
+# <commit>"), one hosted job each, at most 3 at a time: it replays the issue's first seed at its commit
+# and at main, runs a fresh range of the test's seeds at main, and comments what it found. It closes
+# nothing: a seed that passes at main proves nothing, and a fix closes its issue with "Fixes #n".
+name: retriage
+
+on:
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      issues: ${{ steps.list.outputs.issues }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'sweep: in:title' --limit 50 \
+            --json number,title,body >issues.json
+          python3 - <<'PY' >>"$GITHUB_OUTPUT"
+          import json, re
+          out = []
+          for i in json.load(open("issues.json")):
+              if not i["title"].startswith("sweep: "):
+                  continue
+              r = re.search(r"go test (\S+) -run '\^(\w+)\$' -seed (\d+)", i["body"])
+              c = re.search(r"git worktree add --detach \S+ ([0-9a-f]{7,40})", i["body"]) or re.search(r"\b([0-9a-f]{40})\b", i["body"])
+              if r and c:
+                  out.append({"n": i["number"], "commit": c.group(1), "pkg": r.group(1), "test": r.group(2), "seed": r.group(3)})
+          print("issues=" + json.dumps(out))
+          PY
+
+  triage:
+    needs: plan
+    if: needs.plan.outputs.issues != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        issue: ${{ fromJSON(needs.plan.outputs.issues) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-Linux-x64-ubuntu
+          restore-keys: setup-go-Linux-x64-ubuntu
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ matrix.issue.n }}
+          COMMIT: ${{ matrix.issue.commit }}
+          PKG: ${{ matrix.issue.pkg }}
+          TEST: ${{ matrix.issue.test }}
+          SEED: ${{ matrix.issue.seed }}
+        run: scripts/triage.sh "$COMMIT" "$PKG" "$TEST" "$SEED"

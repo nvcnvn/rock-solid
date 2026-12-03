@@ -104,6 +104,13 @@ jobs:
             ring=$(dirname "$from")
             tar -C "$(dirname "$ring")" -czf out/dump.tgz "$(basename "$ring")"
           fi
+          # The replay line is the test binary's own, read from this job's log.
+          replay=$(grep -o -m1 'replay: go test .*' out/seeds.log | cut -d' ' -f2- || true)
+          if [ -n "$replay" ]; then
+            n=0
+            for _ in 1 2; do eval "$replay" >/dev/null 2>&1 || n=$((n + 1)); done
+            echo "$n" >out/replayed
+          fi
           exit $status
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

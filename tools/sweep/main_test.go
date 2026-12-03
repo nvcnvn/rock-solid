@@ -10,12 +10,15 @@ import (
 	"testing"
 )
 
-func writePart(t *testing.T, dir, log, meta, status string) string {
+func writePart(t *testing.T, dir, log, meta, status string, replayed ...string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]string{"seeds.log": log, "meta": meta, "status.txt": status}
+	if len(replayed) > 0 {
+		files["replayed"] = replayed[0]
+	}
 	for name, body := range files {
 		if body == "" {
 			continue
@@ -99,8 +102,8 @@ FAIL internal/node TestPlanted over part 1/3 of 300 seeds
 	}
 	parts := []string{
 		writePart(t, filepath.Join(dir, "sweep-part-0"), "ok internal/sim/toy TestToy: part 0/3 of 10000 seeds in 9 s\nok internal/node TestPlanted: part 0/3 of 300 seeds in 9 s\n", "600 4 0", ""),
-		writePart(t, filepath.Join(dir, "sweep-part-1"), failing(1234), "600 4 1", "$ rock-solid status --from /tmp/TestPlanted-1234/t000020.000000\nNOT ENOUGH READ\n"),
-		writePart(t, filepath.Join(dir, "sweep-part-2"), failing(1250), "600 4 1", ""),
+		writePart(t, filepath.Join(dir, "sweep-part-1"), failing(1234), "600 4 1", "$ rock-solid status --from /tmp/TestPlanted-1234/t000020.000000\nNOT ENOUGH READ\n", "2"),
+		writePart(t, filepath.Join(dir, "sweep-part-2"), failing(1250), "600 4 1", "", "1"),
 	}
 	out := sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", "0123456789abcdef", "-range", "3", "-jobs", "3", "-run", "https://example.invalid/run/1"}, parts...)...)
 	if n := strings.Count(out, "gh issue create"); n != 1 {
@@ -111,6 +114,8 @@ FAIL internal/node TestPlanted over part 1/3 of 300 seeds
 		replay,
 		"NOT ENOUGH READ",
 		"artifact sweep-part-1",
+		"failed both times",
+		"it failed 1 of 2 times",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the issue lacks %q:\n%s", want, out)

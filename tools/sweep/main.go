@@ -113,7 +113,7 @@ var (
 
 // failure is one test failing in one part of a range.
 type failure struct {
-	pkg, test, seed, replay, status, part, tail string
+	pkg, test, seed, replay, replayed, status, part, tail string
 }
 
 // part reads one job's directory: the seeds it finished, its CPU minutes and its failure, if any.
@@ -166,6 +166,9 @@ func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err e
 	}
 	if st, err := os.ReadFile(filepath.Join(dir, "status.txt")); err == nil {
 		f.status = string(st)
+	}
+	if r, err := os.ReadFile(filepath.Join(dir, "replayed")); err == nil {
+		f.replayed = strings.TrimSpace(string(r))
 	}
 	f.tail = strings.Join(lines[max(0, len(lines)-40):], "\n")
 	return seeds, cpuMin, f, true, nil
@@ -259,6 +262,13 @@ func issue(a recordArgs, test string, fs []*failure) error {
 			fmt.Fprintf(&b, "Replay, at the commit (a seed draws other events on other code):\n\n```\ngit worktree add --detach ../replay-%s %s && cd ../replay-%s\n%s\n```\n", commit, a.commit, commit, f.replay)
 		} else {
 			b.WriteString("The log names no replay command.\n")
+		}
+		switch f.replayed {
+		case "":
+		case "2":
+			b.WriteString("\nReplayed twice on the same runner: failed both times.\n")
+		default:
+			fmt.Fprintf(&b, "\n**Replayed twice on the same runner, it failed %s of 2 times: suspect non-determinism in the test or the simulator, not only this bug.**\n", f.replayed)
 		}
 		if f.status != "" {
 			fmt.Fprintf(&b, "\nThe facts dump is in the run's artifact %s (dump.tgz):\n\n```\n%s\n```\n", f.part, strings.TrimRight(f.status, "\n"))
