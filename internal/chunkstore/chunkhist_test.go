@@ -25,9 +25,11 @@ const (
 )
 
 // histOp is what an operation's words leave out: its PG, chunk, range and bytes, the version it
-// expects or reads at, the version a primary ordered a write or punch under, 0 for none, and, for
-// one with no completion, its fate: kept or dropped by a later peering, or neither while none decided
-// it.
+// expects or reads at, the versions primaries ordered a write or punch under, and, for one with no
+// completion, the version it is judged at, 0 for none, and its fate there: kept or dropped by a
+// later peering, or neither while none decided it. A write is ordered again under a new version
+// when a primary's resend table lacks its first, as after a recovery from a disk whose fence
+// dropped the session's entries; a member that holds the fence refuses the new one.
 type histOp struct {
 	kind      uint64
 	pg        core.PGID
@@ -38,6 +40,7 @@ type histOp struct {
 	hasExpect bool
 	at        uint64
 	hasAt     bool
+	versions  []uint64
 	version   uint64
 	kept      bool
 	dropped   bool
@@ -166,14 +169,14 @@ func (x *chunkHist) reply(a *core.Action, data []byte) (int, [sim.OpWords]uint64
 	return 0, [sim.OpWords]uint64{}, false
 }
 
-// ordered notes the version a primary ordered each of the client's writes and punches under, which
-// an operation with no completion takes if it took effect.
+// ordered notes each version a primary ordered the client's writes and punches under, one of
+// which an operation with no completion takes if it took effect.
 func (x *chunkHist) ordered(r *Replica) {
 	for i := range r.vers {
 		v := &r.vers[i]
 		if v.ordered && !v.recover && v.client == x.c.client {
-			if k, ok := x.byID[v.msgID]; ok {
-				x.ops[k].version = v.u.Version
+			if k, ok := x.byID[v.msgID]; ok && !slices.Contains(x.ops[k].versions, v.u.Version) {
+				x.ops[k].versions = append(x.ops[k].versions, v.u.Version)
 			}
 		}
 	}
@@ -188,8 +191,10 @@ func (x *chunkHist) ordered(r *Replica) {
 	}
 }
 
-// settle gives each operation with no completion the fate the first peering after its version's
-// interval gave the version, if one has.
+// settle judges each operation with no completion at one version it was ordered under, by the
+// fate the first peering after the version's interval gave it: a kept one, else one no peering
+// decided, else dropped. ponytail: two undecided versions are judged at the last only; check both
+// if a run ends with a write ordered twice and neither decided.
 func (x *chunkHist) settle(ops []sim.Op) {
 	top := uint32(0)
 	for k := range x.activated {
@@ -197,17 +202,36 @@ func (x *chunkHist) settle(ops []sim.Op) {
 	}
 	for i, o := range ops {
 		op := &x.ops[i]
-		if o.Done || op.kind == histRead || op.version == 0 {
+		if o.Done || op.kind == histRead || len(op.versions) == 0 {
 			continue
 		}
-		for k := uint32(op.version>>32) + 1; k <= top; k++ {
-			if x.activated[PGInterval{op.pg, k}] {
-				op.kept = op.version <= x.decided[chunkInterval{op.chunk, k}]
-				op.dropped = !op.kept
+		op.version, op.kept, op.dropped = 0, false, true
+		for _, v := range op.versions {
+			kept, dropped := x.fate(op, v, top)
+			if kept {
+				op.version, op.kept, op.dropped = v, true, false
 				break
 			}
+			if !dropped {
+				op.version, op.dropped = v, false
+			}
+		}
+		if op.version == 0 {
+			op.version = op.versions[len(op.versions)-1]
 		}
 	}
+}
+
+// fate is what the first peering after version v's interval decided for op's chunk: kept or
+// dropped, or neither while none has.
+func (x *chunkHist) fate(op *histOp, v uint64, top uint32) (kept, dropped bool) {
+	for k := uint32(v>>32) + 1; k <= top; k++ {
+		if x.activated[PGInterval{op.pg, k}] {
+			kept = v <= x.decided[chunkInterval{op.chunk, k}]
+			return kept, !kept
+		}
+	}
+	return false, false
 }
 
 // readBack reads the first n bytes of each chunk at its PG's primary, recorded, once the run has
