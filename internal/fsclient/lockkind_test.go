@@ -74,3 +74,23 @@ func TestAnOFDLockIsFreedAtItsOpenFilesRelease(t *testing.T) {
 		h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 10, 19, fuseproto.LockRead, false)), EAGAIN)
 	}
 }
+
+// A process's close names it in a FLUSH whose own unlock may still wait on its key when the
+// process locks again through another open file, and the closed file's RELEASE may come after
+// that: the RELEASE must not free the new lock, which the process holds through an open fd.
+func TestAReleaseLeavesALockTakenThroughAnotherOpenFileAfterTheFlush(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, a := h.create(meta.RootInode, "f")
+	b := h.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, a, 1, 0, 9, fuseproto.LockWrite, false)))
+	h.held = true
+	flush := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: a, LockOwner: 1})
+	relock := h.send(lk(fuseproto.OpSetlk, ino, b, 1, 0, 9, fuseproto.LockWrite, false))
+	release := h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: a})
+	h.settle()
+	h.held = false
+	h.ok(flush)
+	h.ok(relock)
+	h.ok(release)
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, b, 2, 0, 9, fuseproto.LockWrite, false)), EAGAIN)
+}
