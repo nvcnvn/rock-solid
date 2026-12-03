@@ -305,10 +305,23 @@ func (r *Router) route(group uint64) *route {
 
 // Led takes node as group's leader in term, as an owner's ask to re-register names it: a leader
 // that stopped answers no NotLeader to redirect the router, and an owner evicts a session that
-// does not re-register within a lease.
+// does not re-register within a lease. Unless term is older than the cache's, each of group's
+// Reads in flight to another node, or held for an election, goes again to node at once: a stopped
+// node keeps its connections and holds what it was sent, and the asker, a leader, may gain its
+// lease well before the election wait ends. A Read changes nothing, so its first answer settles it.
 func (r *Router) Led(ctx *core.Context, group, term uint64, node uint32, out *RouterOutput) {
-	if c := r.route(group); term > c.term || term == c.term && !c.known {
+	c := r.route(group)
+	if term < c.term {
+		return
+	}
+	if term > c.term || !c.known {
 		c.term, c.node, c.known = term, node, true
+	}
+	for i := range r.flights {
+		if f := &r.flights[i]; f.read != nil && f.group == group && (f.parked || f.node != c.node) {
+			f.parked = false
+			r.send(ctx, i, out)
+		}
 	}
 }
 

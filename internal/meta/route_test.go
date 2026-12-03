@@ -442,7 +442,8 @@ func TestARouterTakesAReclaimsAskerAsItsGroupsLeader(t *testing.T) {
 
 // A Read in flight to an owner that then stopped goes again to the node a newer owner's ask names,
 // once, and its first answer settles it: a stopped node keeps its connections and holds the Read
-// unanswered, and a client whose re-registration it holds is evicted.
+// unanswered, and a client whose re-registration it holds is evicted. One held for an election,
+// as a leader yet without its lease refuses it, goes again at the leader's next ask.
 func TestARouterSendsAReadInFlightAgainToANewerAsker(t *testing.T) {
 	m := oneShard(0)
 	r, err := NewRouter(&m, 1)
@@ -466,6 +467,12 @@ func TestARouterSendsAReadInFlightAgainToANewerAsker(t *testing.T) {
 	r.Led(&ctx, dataGroup, 4, 2, &out)
 	if len(out.Sends) != 1 || out.Sends[0].Node != 2 || out.Sends[0].Token != 1 || out.Sends[0].Read != &rd {
 		t.Fatalf("after node 2's ask in term 4 the router sent %+v", out.Sends)
+	}
+	out.Reset()
+	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1, Err: NotLeader{Group: dataGroup, Term: 4}}, &out)
+	r.Led(&ctx, dataGroup, 4, 2, &out)
+	if len(out.Sends) != 1 || out.Sends[0].Node != 2 || out.Sends[0].Token != 1 {
+		t.Fatalf("at node 2's next ask the router sent %+v", out.Sends)
 	}
 	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1}, &out)
 	r.ReadAnswer(&ctx, &ReadAnswer{Token: 1}, &out)
