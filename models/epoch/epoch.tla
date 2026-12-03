@@ -119,6 +119,7 @@ VARIABLES
     pin,      \* [Node -> SUBSET [w, hold, dup]]: client writes a primary holds unordered; dup:
               \* the version of the write pending at the primary when it arrived, 0 for none
     known,    \* [Node -> [PG -> Nat]]: newest incarnation of the session a primary has seen
+    sf,       \* SUBSET Node: the nodes holding the session table that fences write 1's session
     dec,      \* set of [p, k, n, r, kept, gone, img, torn, unf]: peering decisions; gone: per chunk
               \* the gated versions of the primary the decision drops; img: the chunks whose
               \* image on the primary is the kept version once it settled; unf: the chunks
@@ -147,7 +148,7 @@ VARIABLES
 
 ctlVars == <<tbl, ivs, reqIv, reports, recd, plan, step>>
 nodeVars == <<ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, ids, wm>>
-priVars == <<pr, pv, pin, known, dec, act>>
+priVars == <<pr, pv, pin, known, sf, dec, act>>
 dataVars == <<rm, vers, ackd, wst, sends, dmn, bad, pend, refd, ownw>>
 leaseVars == <<gr, hl, rw>>
 clockVars == <<now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
@@ -342,6 +343,7 @@ Init ==
     /\ pv = [n \in Node |-> [c \in Chunk |-> 0]]
     /\ pin = [n \in Node |-> {}]
     /\ known = [n \in Node |-> [p \in PG |-> 0]]
+    /\ sf = {}
     /\ dec = {[p |-> p, k |-> 1, n |-> InitMem[p][1], r |-> 1, kept |-> [c \in Chunk |-> 0],
                 gone |-> [c \in ChunksOf(p) |-> {}], img |-> ChunksOf(p), torn |-> {}, unf |-> {}] : p \in PG}
     /\ act = {[p |-> p, k |-> 1, r |-> 1] : p \in PG}
@@ -726,7 +728,7 @@ Adopt(n, e) ==
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
     /\ UNCHANGED <<wm, ctlVars, dnode, ddisk, dhost, fmts, stale, run, rsIv, persIv, mrecv,
-                   pv, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw, leaseVars, clockVars, raftVars>>
+                   pv, dec, act, sf, rm, vers, ackd, wst, sends, dmn, bad, ownw, leaseVars, clockVars, raftVars>>
 
 -----------------------------------------------------------------------------
 \* Peering
@@ -831,6 +833,9 @@ Held(d, c) == dlog[d][c] \ (DropsOf(d, c) \cup Uncopied(d, c))
 Known(d, c) ==
     {g.v : g \in {y \in ids[d] : y.c = c /\ (y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds"))}}
 AddIds(d, c, v, w) == IF w \in wm[d] THEN ids ELSE [ids EXCEPT ![d] = @ \cup {[c |-> c, v |-> v, w |-> w]}]
+\* Whether disk d takes the fence of write 1's session with a copy from s.
+CarryFence(s, d) ==
+    sf' = IF dnode[s] \in sf /\ ~Bug("FenceNotCarried") THEN sf \cup {dnode[d]} ELSE sf
 \* The versions of the write x names that n's resend table knows on its own disk.
 KnownOf(n, x) ==
     LET c == Writes[x.w].c
@@ -1114,7 +1119,7 @@ PeerOn(n, p, J, P, U) ==
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
        /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv,
-                      dlog, rcv, failed, pin, known, rm, vers, sends, dmn, rw, clockVars, raftVars>>
+                      dlog, rcv, failed, pin, known, sf, rm, vers, sends, dmn, rw, clockVars, raftVars>>
 
 Peer(n, p) ==
     /\ PeerOpen(n, p)
@@ -1138,7 +1143,7 @@ Activate(n, p) ==
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
        /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv,
-                      dlog, rcv, mrecv, failed, pv, pin, known, dec, rm, vers, sends, dmn, bad, leaseVars,
+                      dlog, rcv, mrecv, failed, pv, pin, known, sf, dec, rm, vers, sends, dmn, bad, leaseVars,
                       clockVars, raftVars>>
 
 \* With ActivateBeforeDurable, a member persists its list after activation,
@@ -1283,12 +1288,13 @@ RecoverFrom(n, p, c, d, m, rv) ==
                   IN /\ wm' = [wm EXCEPT ![d] = W]
                      /\ ids' = [ids EXCEPT ![d] = {g \in own \cup E : g.w \notin W}]
                /\ rcv' = [rcv EXCEPT ![d][c] = [v |-> rv, k |-> k, cut |-> IF s # d \/ \A v \in dlog'[d][c] : IvOfV(v) = k THEN k ELSE @.cut]]
+               /\ CarryFence(s, d)
        /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
        /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, persIv, imf, mrecv, gat, failed,
-                      priVars, dataVars, leaseVars, clockVars, raftVars>>
+                      pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 Recover(n, p, c, d) ==
     /\ Running(n)
@@ -1365,8 +1371,9 @@ RecoverOver(n, c, x, v, s) ==
        /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
+       /\ CarryFence(s, d)
        /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, miss, persIv, imf, mrecv, gat,
-                      failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
+                      failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* A primary that activated reports, on its next heartbeat, that every member
 \* of its interval but a leaving one is up and lists nothing. The model sends
@@ -1470,7 +1477,7 @@ Send(i) ==
           THEN /\ pin' = [pin EXCEPT ![n] = @ \cup {[w |-> i, hold |-> 0, dup |-> IF P = {} THEN 0 ELSE Max(P)]}]
                /\ known' = [known EXCEPT ![n][p] = Max({@, w.inc})]
           ELSE UNCHANGED <<pin, known>>
-       /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, dec, act, rm, vers, ackd, dmn, bad, pend, refd, ownw,
+       /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, dec, act, sf, rm, vers, ackd, dmn, bad, pend, refd, ownw,
                       leaseVars, clockVars, raftVars>>
 
 \* The first daemon dies; its successor starts.
@@ -1481,6 +1488,25 @@ Die ==
     /\ UNCHANGED <<ctlVars, nodeVars, priVars, rm, vers, ackd, wst, sends, bad, pend, refd, ownw,
                    leaseVars, clockVars, raftVars>>
 
+\* With "fence", the session table that fences write 1's session, committed
+\* once the client's lease ended, reaches each node at its own time; with
+\* "fence1", it reaches node 1 alone, which keeps a plan within its budget. Its
+\* primary then refuses the write and its members its versions, and its disk
+\* drops the session's resend entries and watermark, which only take room
+\* where the write is refused. A write sent before the lease ended may still
+\* reach a primary that has not applied the table, which orders it unless its
+\* resend table knows it; so a disk that copies from a source holding the
+\* fence, whose entries are gone, takes the table before it orders a client
+\* write (RecoverFrom, RecoverOver), and FenceNotCarried lets it order first.
+ApplyFence(n) ==
+    /\ "fence" \in plan.f \/ ("fence1" \in plan.f /\ n = 1)
+    /\ n \notin sf
+    /\ sf' = sf \cup {n}
+    /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : g.w # 1}]
+    /\ wm' = [wm EXCEPT ![ddisk[n]] = @ \ {1}]
+    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
+                   gat, failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
+
 \* Whether a held or fenced write must be refused when it is ordered. One on an
 \* unfound chunk is too: its primary lists the chunk, so the write would wait
 \* for ever for a recovery with no source.
@@ -1488,6 +1514,7 @@ Fenced(n, x) ==
     LET w == Writes[x.w]
         p == ChunkPG[w.c]
     IN \/ ~Bug("FenceOnArrivalOnly") /\ w.inc # 0 /\ w.inc < known[n][p]
+       \/ x.w = 1 /\ n \in sf
        \/ ~Bug("ReorderAfterOtherPrimary") /\ x.hold # 0 /\ ~KeptPrimary(n, p, x.hold, IvAt(n, p))
        \/ ~Bug("WriteOnUnfound") /\ w.c \in TheDec(n, p, IvAt(n, p)).unf
 
@@ -1565,7 +1592,7 @@ Order(n, x) ==
        /\ pend' = pend \cup {r}
        /\ ownw' = ownw \cup {r}
        /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
-                      pr, known, dec, act, ackd, wst, sends, dmn, bad, refd, leaseVars, clockVars, raftVars>>
+                      pr, known, sf, dec, act, ackd, wst, sends, dmn, bad, refd, leaseVars, clockVars, raftVars>>
 
 \* A write sent again that an earlier attempt took effect for is answered with
 \* that attempt's version, not ordered, when the primary would order it: after
@@ -1601,7 +1628,7 @@ ReanswerAs(n, x, heard) ==
        /\ pin' = [pin EXCEPT ![n] = @ \ {x}]
        /\ ackd' = ackd \cup {[c |-> c, v |-> Max(V)]}
        /\ wst' = IF heard THEN [wst EXCEPT ![x.w] = 2] ELSE wst
-       /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, known, dec, act, rm, vers, sends, dmn, bad, pend, refd, ownw,
+       /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, known, sf, dec, act, rm, vers, sends, dmn, bad, pend, refd, ownw,
                       leaseVars, clockVars, raftVars>>
 Reanswer(n, x) == ReanswerAs(n, x, TRUE)
 \* A lost answer to the last send allowed is left out: the client could do
@@ -1620,7 +1647,7 @@ Stale(n, x) ==
     /\ x.w \in wm[ddisk[n]]
     /\ pin' = [pin EXCEPT ![n] = @ \ {x}]
     /\ bad' = IF wst[x.w] = 2 THEN bad ELSE bad \cup {"stale"}
-    /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, known, dec, act, rm, vers, ackd, wst, sends, dmn, pend, refd, ownw,
+    /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, known, sf, dec, act, rm, vers, ackd, wst, sends, dmn, pend, refd, ownw,
                    leaseVars, clockVars, raftVars>>
 
 \* With "trim", an update of a write's session, which names the oldest request
@@ -1650,7 +1677,7 @@ Refuse(n, x) ==
     /\ pr[n][ChunkPG[Writes[x.w].c]].act
     /\ Fenced(n, x)
     /\ pin' = [pin EXCEPT ![n] = @ \ {x}]
-    /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, known, dec, act, dataVars,
+    /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, known, sf, dec, act, dataVars,
                    leaseVars, clockVars, raftVars>>
 
 \* A member accepts a write tagged with its PG's current interval.
@@ -1673,6 +1700,7 @@ Deliver(m) ==
        /\ m.v \notin dlog[d][m.c]
        /\ Accepts(d, m)
        /\ [c |-> m.c, v |-> m.v] \notin failed[d]
+       /\ r.w # 1 \/ dnode[d] \notin sf
        /\ \/ Bug("LogOutOfOrder")
           \/ \A m2 \in rm : (/\ m2.to = d /\ m2.c = m.c /\ m2.from = m.from /\ m2.r = m.r
                               /\ m2.v < m.v /\ Accepts(d, m2))
@@ -1707,7 +1735,7 @@ RefusalHeard(m) ==
        /\ pr' = IF r \in pend /\ pr[m.from][m.p].iv = m.iv
                 THEN [pr EXCEPT ![m.from][m.p].ask = TRUE] ELSE pr
        /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat,
-                      pv, pin, known, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
+                      pv, pin, known, sf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
@@ -1774,7 +1802,7 @@ GoneRefusesRecovery(n, c, d) ==
             IN /\ pend' = pend \ out
                /\ refd' = refd \cup out
        /\ pr' = [pr EXCEPT ![n][p].ask = TRUE]
-       /\ UNCHANGED <<ctlVars, nodeVars, pv, pin, known, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
+       /\ UNCHANGED <<ctlVars, nodeVars, pv, pin, known, sf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
                       leaseVars, clockVars, raftVars>>
 
 \* A version's record on the primary's own log fails before it is durable, by a
@@ -1811,7 +1839,7 @@ OwnFail(n, r) ==
        /\ ownw' = ownw \ {r}
        /\ pr' = IF Leads(n, p) THEN [pr EXCEPT ![n][p].ask = TRUE] ELSE pr
        /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, failed,
-                      pv, pin, known, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
+                      pv, pin, known, sf, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
@@ -2287,7 +2315,7 @@ Restart(n) ==
     /\ rstAt' = [rstAt EXCEPT ![n] = [r |-> raw[n], b |-> boot[n]]]
     /\ dirty' = Taint(n)
     /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, stale, dlog, rcv, miss, persIv, imf,
-                   pv, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
+                   pv, dec, act, sf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, raw, boot, rawR, bootR, slew, frz, suspAt, rq, gm, hbm,
                    lastAsk, lastHb, net, arrived, hs, rterm, xto, xt>>
 
@@ -2314,7 +2342,7 @@ Reboot(n) ==
     /\ frz' = [frz EXCEPT ![n] = "boot"]
     /\ suspAt' = [suspAt EXCEPT ![n] = now]
     /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, stale, dlog, rcv, miss, persIv, imf,
-                   pv, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
+                   pv, dec, act, sf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, slew, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    hs, rterm, xto, xt>>
 
@@ -2482,6 +2510,7 @@ Choices ==
     \/ LostPlanned
     \/ GiveUpPlanned
     \/ Die
+    \/ \E n \in Node : ApplyFence(n)
     \/ \E n \in Node : Isolate(n)
     \/ \E m \in rm : MemberFail(m) \/ GoneRefuses(m)
     \/ \E n \in Node, c \in Chunk, d \in Disk : GoneRefusesRecovery(n, c, d)
@@ -3157,6 +3186,11 @@ ResendPlans == {Plan(<<Rot(1)>>, Resend, {"lose"}), Plan(<<>>, Resend, {"lose", 
 ResendFailPlans == WithFlags({Plan(<<>>, Resend, {"lose", "mfail"})}, {"past", "late"})
 ResendHeldPlans == WithFlags({Plan(<<Mark(3, "down"), Mark(3, "up"), Mark(2, "down")>>, <<Resend[1]>>, {"lose"})}, {"past", "late"})
 ResendRecoveredPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "past", "late"})}
+\* ci-resend-fence: X sent with member 2 down, its answer lost; member 2 back
+\* and recovered, then member 1 down, so that 2 leads, X sent again, and X's
+\* session fenced on node 1: a copy from node 1 once it holds the fence
+\* carries no entry of X (neg-resend-fence).
+ResendFencePlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Mark(1, "down")>>, <<Resend[1]>>, {"lose", "fence1"})}
 ResendOverwrittenPlans == {Plan(<<Mark(2, "down"), Tab(1, <<2, 1, 3>>, <<"up", "up", "up">>, {})>>, Resend, {})}
 TrimPlans == WithFlags({Plan(<<>>, Resend, {"lose", "mfail", "trim"}),
                         Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "trim"})}, {"late"})
