@@ -485,6 +485,19 @@ func TestBreaksKeepTheNewest(t *testing.T) {
 	}
 }
 
+// A link's Broke is its newest break's age, over every loop of the peer node, for lossy_link to
+// tell a link that broke lately from one that has held since.
+func TestALinkGivesItsNewestBreaksAge(t *testing.T) {
+	r := newRig(t, 1, 1<<20)
+	r.step(1)
+	d := r.nodes[0].d
+	now := d.L.Context().Now
+	d.breaks = []linkBreak{{core.NodeID{Node: 8, Loop: 1}, now - 5_000_000}, {core.NodeID{Node: 8}, now - 2_000_000}}
+	if l := link(d, 8); l.Lost != 1 || l.Broke != 2_000_000 {
+		t.Fatalf("link %+v, want 1 break 2 s ago", l)
+	}
+}
+
 // An Established send to a peer whose connection is still connecting is dropped, not written once
 // the connect completes, so it can never reach a start of the peer that began after it was sent;
 // once the peer's hello is heard the next one goes. With sendUnestablished planted the first goes

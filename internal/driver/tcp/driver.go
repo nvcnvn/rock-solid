@@ -454,11 +454,12 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 
 // Link is a peer node's link as a loop's driver saw it: its breaks within the last hour, the most
 // any one of the node's loops had, since one fault breaks every loop's connection at once; and the
-// newest close the driver recorded within the hour of a connection to one of them, why, its errno
-// and its age, Why CloseNone for none.
+// age of the newest break, Broke; and the newest close the driver recorded within the hour of a
+// connection to one of them, why, its errno and its age, Why CloseNone for none.
 type Link struct {
 	Node  uint32
 	Lost  uint32
+	Broke core.Tick
 	Why   trace.Close
 	Errno unix.Errno
 	Age   core.Tick
@@ -487,10 +488,10 @@ func (d *Driver) Links(f func(Link)) {
 	}
 	counted := make(map[core.NodeID]uint32)
 	for _, b := range d.breaks {
-		if now-b.at <= breakWindow {
+		if age := now - b.at; age <= breakWindow {
 			counted[b.peer]++
 			l := at(b.peer.Node)
-			l.Lost = max(l.Lost, counted[b.peer])
+			l.Lost, l.Broke = max(l.Lost, counted[b.peer]), age
 		}
 	}
 	for _, c := range d.closes {

@@ -566,3 +566,25 @@ func TestALinkSaysWhyItLastClosed(t *testing.T) {
 		t.Fatalf("explain node: %v\n%s", err, s)
 	}
 }
+
+// lossy_link forgets one partition's breaks once the link has held linkHeld: in #29's soak a 10 s
+// partition kept it raised for the hour after the link healed. A link that breaks every second
+// stays raised.
+func TestALossyLinkClearsOnceTheLinkHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		link  Link
+		fires bool
+	}{
+		{"broke twice in a partition, held two minutes since", Link{Node: 2, LostHour: 2, LastBreakAgeUs: 120_000_000, LastClose: "timeout", LastCloseAgeUs: 120_000_000}, false},
+		{"held ten minutes, then closed for a limit of its own", Link{Node: 2, LostHour: 2, LastBreakAgeUs: 600_000_000, LastClose: "no_buffer", LastCloseAgeUs: 1_000_000}, false},
+		{"held ten minutes, its close evicted", Link{Node: 2, LostHour: 2, LastBreakAgeUs: 600_000_000}, false},
+		{"breaks every second", Link{Node: 2, LostHour: 60, LastBreakAgeUs: 1_000_000, LastClose: "peer_closed", LastCloseAgeUs: 1_000_000}, true},
+	} {
+		c := newCluster(1)
+		loopsSaw(c.node(1), tc.link)
+		if st := c.status(); st.Fires("lossy_link") != tc.fires {
+			t.Errorf("%s: lossy_link fires %v, want %v: %+v", tc.name, st.Fires("lossy_link"), tc.fires, st.Now)
+		}
+	}
+}

@@ -130,13 +130,15 @@ func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t l
 	return dst
 }
 
-// Link is the node's connection to a peer node: how many times it broke in the last hour, and why
-// and how long ago it last closed within the hour, "" for no close: an end or error of the socket
+// Link is the node's connection to a peer node: how many times it broke in the last hour and how
+// long ago it last broke, and why and how long ago it last closed within the hour, "" for no close:
+// an end or error of the socket
 // (peer_closed, reset, timeout, error with its errno) or a limit of the node's own driver
 // (no_buffer, too_big, queue_full, bad_frame, replaced).
 type Link struct {
 	Node           uint32    `json:"node"`
 	LostHour       uint32    `json:"lost_last_hour"`
+	LastBreakAgeUs core.Tick `json:"last_break_age_us"`
 	LastClose      string    `json:"last_close" name:"no"`
 	LastCloseAgeUs core.Tick `json:"last_close_age_us"`
 }
@@ -642,11 +644,14 @@ type Listed struct {
 
 // Add appends p's parts that one loop answers: its disks, members, replicas, loops and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
-// loop's link at once, and the newest close, and its table if newer.
+// loop's link at once, and the newest break and close, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
 			k := &f.Links[i]
+			if l.LostHour > 0 && (k.LostHour == 0 || l.LastBreakAgeUs < k.LastBreakAgeUs) {
+				k.LastBreakAgeUs = l.LastBreakAgeUs
+			}
 			k.LostHour = max(k.LostHour, l.LostHour)
 			if l.LastClose != "" && (k.LastClose == "" || l.LastCloseAgeUs < k.LastCloseAgeUs) {
 				k.LastClose, k.LastCloseAgeUs = l.LastClose, l.LastCloseAgeUs
