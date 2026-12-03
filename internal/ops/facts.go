@@ -412,10 +412,12 @@ type Voter struct {
 	Disk uint32 `json:"disk"`
 }
 
-// Leader is the control-plane leader's soft state: each disk's heartbeat age, mark and flaps, what
-// each primary's heartbeat last said of its PGs, and each pool's conditions and capacity.
+// Leader is the control-plane leader's soft state: each disk's heartbeat age, mark and flaps, the
+// age of each node's last report, what each primary's heartbeat last said of its PGs, and each
+// pool's conditions and capacity.
 type Leader struct {
 	Disks     []LeaderDisk `json:"disks"`
+	Nodes     []LeaderNode `json:"nodes"`
 	PGs       []LeadPG     `json:"pgs"`
 	Pools     []PoolState  `json:"pools"`
 	Evictions []Eviction   `json:"evictions"`
@@ -429,6 +431,13 @@ type Eviction struct {
 	Session   uint64    `json:"session"`
 	Node      uint32    `json:"node"`
 	FenceInUs core.Tick `json:"fence_in_us"`
+}
+
+// LeaderNode is a node the leader took a report from, which its first loop sends, and how long ago
+// it took the last; a disk's own heartbeat comes from the disk's loop.
+type LeaderNode struct {
+	Node       uint32    `json:"node"`
+	HeardAgeUs core.Tick `json:"heard_age_us"`
 }
 
 // LeaderDisk is a disk as the leader's failure detection holds it: its mark, the age of its last

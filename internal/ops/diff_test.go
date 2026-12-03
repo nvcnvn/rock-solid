@@ -630,3 +630,34 @@ func TestAnOldSessionTableNamesTheTablesDroppedAsMalformed(t *testing.T) {
 		t.Fatalf("row %+v", r)
 	}
 }
+
+// A disk down in the map that its node reports open names the heartbeat the leader misses: the
+// disk loop's alone while the node's report still reaches the leader, as in #26, where full disk
+// loop pools stopped their heartbeats and the old hint sent the agent to check the network.
+func TestADownDiskOpenNamesTheHeartbeatTheLeaderMisses(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		heard         []LeaderNode
+		meaning, does string
+	}{
+		{"the node's report heard", []LeaderNode{{Node: 2, HeardAgeUs: 400_000}},
+			"node-2's report reaches the leader (heard 400ms ago) but loop 3's heartbeat for disk 2 does not",
+			"check loop 3 on node-2, its buffer pool and its link to the control-plane leader node-10: rock-solid explain node node-2"},
+		{"the node's report stale", []LeaderNode{{Node: 2, HeardAgeUs: 30_000_000}},
+			"node-2 reaches this collector but neither its report nor loop 3's heartbeat for disk 2 reaches the leader",
+			"check the network between node-2 and the control-plane leader node-10: rock-solid explain node node-2"},
+		{"the node never heard", nil,
+			"node-2 reaches this collector but neither its report nor loop 3's heartbeat for disk 2 reaches the leader",
+			"check the network between node-2 and the control-plane leader node-10: rock-solid explain node node-2"},
+	} {
+		c := newCluster(3)
+		i := slices.IndexFunc(disagreements, func(d disagreement) bool { return d.kind == "down-disk-open" })
+		disagreements[i].make(c)
+		c.node(2).Disks[0].Loop = 3
+		c.node(10).Leader.Nodes = tc.heard
+		r := rowOf(c.diff(&Seen{}, at), "down-disk-open")
+		if r == nil || !strings.HasSuffix(r.Meaning, "; past that, "+tc.meaning) || r.Action != tc.does {
+			t.Errorf("%s: %+v", tc.name, r)
+		}
+	}
+}

@@ -332,12 +332,11 @@ func TestTheDumpNamesAHaltedReplica(t *testing.T) {
 	t.Logf("%s; status:\n%s", replica, text)
 }
 
-// A node run's trace names each message by its chunkstore kind, or as a group's, as a daemon's
-// does, not by its first byte.
-func TestANodeRunsTraceNamesItsMessages(t *testing.T) {
+// shortRun is a node run stopped at the time at.
+func shortRun(t *testing.T, at core.Tick) *nodesRun {
 	r := newNodesRun(t, 0, loopPlants{})
 	r.inv.Register("stop", func() error {
-		if r.s.Time() >= 5*Interval {
+		if r.s.Time() >= at {
 			return errors.New("stop")
 		}
 		return nil
@@ -345,10 +344,37 @@ func TestANodeRunsTraceNamesItsMessages(t *testing.T) {
 	if err := r.run(); err == nil {
 		t.Fatal("the run did not stop")
 	}
-	tr := string(r.s.Trace())
+	return r
+}
+
+// A node run's trace names each message by its chunkstore kind, or as a group's, as a daemon's
+// does, not by its first byte.
+func TestANodeRunsTraceNamesItsMessages(t *testing.T) {
+	tr := string(shortRun(t, 5*Interval).s.Trace())
 	for _, name := range []string{"NetSend peer=", "msg=group", "msg=chunk_heartbeat"} {
 		if !strings.Contains(tr, name) {
 			t.Fatalf("the run's trace has no %q", name)
 		}
 	}
+}
+
+// The control-plane leader's facts give each node's last report's age, which facts --diff sets
+// beside a disk's own heartbeat to tell a disk loop that stopped heartbeating from a node the
+// leader cannot hear (issue #26).
+func TestTheLeadersFactsGiveEachNodesReportAge(t *testing.T) {
+	r := shortRun(t, 5*Interval)
+	for id := uint32(firstVoter); id < firstStore; id++ {
+		f := r.read(id).Facts
+		if f == nil || f.Leader == nil {
+			continue
+		}
+		for s := range devicesOn {
+			node := firstStore + uint32(s)
+			if i := slices.IndexFunc(f.Leader.Nodes, func(n ops.LeaderNode) bool { return n.Node == node }); i < 0 || f.Leader.Nodes[i].HeardAgeUs > 2*Interval {
+				t.Fatalf("the leader's facts give nodes %+v, not node %d heard within %d", f.Leader.Nodes, node, 2*Interval)
+			}
+		}
+		return
+	}
+	t.Fatal("no voter's facts hold the leader's soft state")
 }

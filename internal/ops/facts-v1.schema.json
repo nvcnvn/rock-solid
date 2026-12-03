@@ -497,6 +497,22 @@
           },
           "type": "array"
         },
+        "nodes": {
+          "items": {
+            "properties": {
+              "heard_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "pgs": {
           "items": {
             "properties": {

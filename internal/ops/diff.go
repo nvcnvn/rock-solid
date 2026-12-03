@@ -504,13 +504,38 @@ func (d *differ) openDisks() {
 			if s.Flaps >= chunkstore.FlapCount {
 				settle, why = us(chunkstore.FlapWindow), "flap damping holds it down until it has stayed normal for flap_window"
 			}
+			past, act := d.unheard(f.Node.ID, k.Disk, k.Loop)
 			d.add(row{Row: Row{Kind: "down-disk-open", Class: Settling, Node: f.Node.ID, Subject: fmt.Sprintf("disk %d", k.Disk),
 				Text:    fmt.Sprintf("disk %d is down in the cluster map; %s reports it open", k.Disk, n),
-				Meaning: why + "; past that, " + n + " reaches this collector but not the leader",
-				Action:  fmt.Sprintf("check the network between %s and %s: %s", n, d.leaderName(), explainNode(f.Node.ID))},
+				Meaning: why + "; past that, " + past,
+				Action:  act + ": " + explainNode(f.Node.ID)},
 				age: min(us(s.DownAgeUs), us(f.Node.UptimeUs)), settle: settle, leader: true})
 		}
 	}
+}
+
+// unheard says which heartbeat of node the leader misses for disk, which loop owns, and what to
+// check: the disk's own, from its loop, while the node's report, from its first loop, reaches the
+// leader, as when the disk loop's pool is full (issue #26); or both, a network or leader matter.
+func (d *differ) unheard(node, disk, loop uint32) (past, act string) {
+	n := NodeName(node)
+	hb := fmt.Sprintf("loop %d's heartbeat for disk %d", loop, disk)
+	var l *LeaderNode
+	if d.v.leader != nil {
+		if i := slices.IndexFunc(d.v.leader.Nodes, func(x LeaderNode) bool { return x.Node == node }); i >= 0 {
+			l = &d.v.leader.Nodes[i]
+		}
+	}
+	switch {
+	case d.v.leader == nil:
+		return fmt.Sprintf("%s reaches this collector, but the leader does not hear %s; read the leader to tell whether it hears the node's report", n, hb),
+			fmt.Sprintf("check loop %d on %s and the network to %s", loop, n, d.leaderName())
+	case l != nil && l.HeardAgeUs < chunkstore.NodeDownAfter:
+		return fmt.Sprintf("%s's report reaches the leader (heard %s ago) but %s does not", n, us(l.HeardAgeUs), hb),
+			fmt.Sprintf("check loop %d on %s, its buffer pool and its link to %s", loop, n, d.leaderName())
+	}
+	return fmt.Sprintf("%s reaches this collector but neither its report nor %s reaches the leader", n, hb),
+		fmt.Sprintf("check the network between %s and %s", n, d.leaderName())
 }
 
 func (d *differ) softState() {

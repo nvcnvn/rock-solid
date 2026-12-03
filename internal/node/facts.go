@@ -319,6 +319,9 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 		}
 		l.Evictions = append(l.Evictions, e)
 	})
+	c.EachHeard(func(node uint32, heard core.Tick) {
+		l.Nodes = append(l.Nodes, ops.LeaderNode{Node: node, HeardAgeUs: now - min(heard, now)})
+	})
 	if det := c.Detector(); det != nil {
 		for _, d := range c.Disks() {
 			heard, flaps, ok := det.Heard(d.ID)

@@ -746,6 +746,13 @@ func (c *Control) Reported(node uint32) []ReplicaReport {
 	return nil
 }
 
+// EachHeard calls f with each node heard from and when the leader last took its report.
+func (c *Control) EachHeard(f func(node uint32, heard core.Tick)) {
+	for _, n := range c.nodes {
+		f(n.id, n.heard)
+	}
+}
+
 // FailedDevices is every device the nodes heard from report failed, or report opened under a log
 // the record refuses, by node.
 func (c *Control) FailedDevices() []FailedDevice {
