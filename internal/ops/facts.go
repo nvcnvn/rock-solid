@@ -482,8 +482,8 @@ type Session struct {
 }
 
 // Grant is a pool's space grant as the node's daemon holds it, in blocks: the grant from the last
-// answer it took, what it holds buffered under it, and the blocks flushed since the heartbeat
-// that answer named, which with what is buffered stays within (1 + reuse budget) grants.
+// answer it took, what it holds buffered, and the blocks flushed since the heartbeat that answer
+// named.
 type Grant struct {
 	Pool     uint32 `json:"pool"`
 	Grant    uint64 `json:"grant_blocks"`
@@ -491,17 +491,10 @@ type Grant struct {
 	Flushed  uint64 `json:"flushed_since_answer_blocks"`
 }
 
-// Over is how the grant's holder breaks it, "" while it does not: buffering past the grant, or
-// flushes since the answer and what is buffered past its reuse budget.
-func (g *Grant) Over() string {
-	switch budget := (1 + chunkstore.ReuseBudget) * g.Grant; {
-	case g.Buffered > g.Grant:
-		return fmt.Sprintf("buffers %d blocks, past its grant", g.Buffered)
-	case g.Grant > 0 && g.Flushed+g.Buffered > budget:
-		return fmt.Sprintf("flushed and buffered %d blocks since the answer, past its reuse budget of %d", g.Flushed+g.Buffered, budget)
-	}
-	return ""
-}
+// Budget is the blocks the grant's holder may flush and buffer since the answer: (1 + reuse
+// budget) grants. A state past it, or buffering past the grant, may follow an answer that shrank
+// the grant, so it is no verdict on the holder.
+func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant }
 
 // Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
 // record, mounted and attach failed; Error why it waits or failed; Locks "node-local until

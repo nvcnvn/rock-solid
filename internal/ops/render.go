@@ -337,11 +337,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				}
 			}
 			for _, g := range s.Grants {
-				b.WriteString(fmt.Sprintf("grant    pool %d: %d blocks, %d buffered, %d flushed since the heartbeat its answer named", g.Pool, g.Grant, g.Buffered, g.Flushed))
-				if over := g.Over(); over != "" {
-					b.WriteString("; " + over)
-				}
-				b.WriteString("\n")
+				b.WriteString(fmt.Sprintf("grant    pool %d: %d blocks, %d buffered, %d flushed since the heartbeat its answer named; budget %d blocks flushed and buffered\n", g.Pool, g.Grant, g.Buffered, g.Flushed, g.Budget()))
 			}
 		}
 		switch r := n.Recorder; {

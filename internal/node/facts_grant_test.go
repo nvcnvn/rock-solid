@@ -1,6 +1,8 @@
 package node
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -34,11 +36,14 @@ func TestAShrunkGrantIsNotReportedAsBroken(t *testing.T) {
 		if g.Buffer(runPool, 1, 0) {
 			t.Fatalf("%s: the daemon buffers past its shrunk grant", c.name)
 		}
+		f := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 4, Release: 1, Roles: []string{"mount"}}, Session: ops.Session{ID: 1, Incarnation: 1}}
 		for _, h := range g.Held(nil) {
-			f := ops.Grant{Pool: uint32(h.Pool), Grant: h.Grant, Buffered: h.Buffered, Flushed: h.Flushed}
-			if over := f.Over(); over != "" {
-				t.Errorf("%s: a daemon keeping its grant is reported as %q (%+v)", c.name, over, f)
-			}
+			f.Session.Grants = append(f.Session.Grants, ops.Grant{Pool: uint32(h.Pool), Grant: h.Grant, Buffered: h.Buffered, Flushed: h.Flushed})
+		}
+		text, err := ops.Assess(&ops.Input{Reads: []ops.Read{{Node: 4, Facts: &f}}}).Explain("node", "node-4")
+		want := fmt.Sprintf("grant    pool %d: %d blocks, %d buffered, %d flushed since the heartbeat its answer named; budget %d blocks", runPool, c.grant, f.Session.Grants[0].Buffered, f.Session.Grants[0].Flushed, (1+meta.ReuseBudget)*c.grant)
+		if err != nil || len(f.Session.Grants) != 1 || !strings.Contains(text, want) || strings.Contains(text, "past") {
+			t.Errorf("%s: explain node of a daemon keeping its grant prints no %q: %v\n%s", c.name, want, err, text)
 		}
 	}
 }

@@ -148,7 +148,7 @@ func TestExplainReadsADump(t *testing.T) {
 	first, last := save(16*time.Second, voter, client), save(17*time.Second, voter, client)
 	var out strings.Builder
 	if code := runExplain([]string{"node", "node-4", "--from", last}, &out, &out); code != 0 ||
-		!strings.Contains(out.String(), "grant    pool 1: 100 blocks, 90 buffered, 250 flushed") || !strings.Contains(out.String(), "past its reuse budget of 300") {
+		!strings.Contains(out.String(), "grant    pool 1: 100 blocks, 90 buffered, 250 flushed") || !strings.Contains(out.String(), "; budget 300 blocks flushed and buffered") {
 		t.Fatalf("explain node-4 exits %d:\n%s", code, out.String())
 	}
 	out.Reset()

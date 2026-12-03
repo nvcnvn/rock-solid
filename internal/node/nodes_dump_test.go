@@ -240,8 +240,9 @@ func TestAFailingRunWritesItsFacts(t *testing.T) {
 	}
 }
 
-// firstGrants is how node id's grants at the first sight of a broken invariant are past their
-// budget, from its facts in the snapshot taken then; "" for none.
+// firstGrants is node id's first grant, at the first sight of a broken invariant, buffered past
+// it or flushed and buffered past its budget, from its facts in the snapshot taken then; "" for
+// none.
 func (f *factsRing) firstGrants(id uint32) string {
 	if len(f.beforeFirst) == 0 {
 		return ""
@@ -255,8 +256,8 @@ func (f *factsRing) firstGrants(id uint32) string {
 			return ""
 		}
 		for _, g := range fs.Session.Grants {
-			if over := g.Over(); over != "" {
-				return over
+			if g.Buffered > g.Grant || g.Flushed+g.Buffered > g.Budget() {
+				return fmt.Sprintf("%+v", g)
 			}
 		}
 	}
