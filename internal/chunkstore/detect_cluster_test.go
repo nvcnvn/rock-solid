@@ -15,6 +15,8 @@ import (
 
 const invMarkedFaulty = "the detector marks down only a disk whose node was cut off, whose I/O stalled or slowed, or whose log failed"
 
+const invStopNotStall = "a disk is never marked stalled for a stop of its own process"
+
 // dcluster is a replica cluster whose stand-in authority runs the detector on a simulated node of its own: the replicas heartbeat it and report the members that keep them waiting over the simulated network, it probes their loops, and the authority publishes a table computed with Next whenever its marks change or a replica asks for an interval or reports an activation.
 // On the real control plane det is nil: its own detector marks the disks, and the run reads its marks
 // in the committed record, changes counting each mark that record changed.
@@ -29,6 +31,8 @@ type dcluster struct {
 	downAt map[uint32]core.Tick
 	// cut is the nodes cut off from the authority, which get no tables.
 	cut map[int]bool
+	// stopped is the disks whose node the run stopped, with no fault of their disk.
+	stopped map[uint32]bool
 }
 
 func newDCluster(t *testing.T, seed uint64, set sim.Settings) *dcluster {
@@ -53,7 +57,7 @@ func newDClusterOn(t *testing.T, seed uint64, set sim.Settings, real bool) *dclu
 		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
 	}
 	c := newRClusterOn(t, tbl, s)
-	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}}
+	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}, stopped: map[uint32]bool{}}
 	if real {
 		a.attach(c)
 	} else {
@@ -63,6 +67,18 @@ func newDClusterOn(t *testing.T, seed uint64, set sim.Settings, real bool) *dclu
 		for _, r := range a.rec.Disks() {
 			if m, since := d.mark(r.ID); m == MarkDown && !d.faulty[r.ID] {
 				return fmt.Errorf("disk %d marked down at %d", r.ID, since)
+			}
+		}
+		return nil
+	})
+	c.inv.Register(invStopNotStall, func() error {
+		if d.det == nil {
+			return nil
+		}
+		now := d.s.Node(uint32(len(d.reps) + 1)).Context().Now
+		for id := range d.stopped {
+			if stalled, _ := d.det.Marked(id, now); stalled {
+				return fmt.Errorf("disk %d marked stalled", id)
 			}
 		}
 		return nil
@@ -330,6 +346,9 @@ func TestAHungMemberIsMarkedDownOnItsPrimarysReport(t *testing.T) {
 	if !probed || d.downAt[member] == 0 || d.downAt[member]-from > 2*MemberTimeoutAfter+100_000 {
 		t.Fatalf("hung member %d: probed %v, marked down %d after the write", member, probed, d.downAt[member]-from)
 	}
+	if stalled, _ := d.det.Marked(member, d.s.Node(uint32(len(d.reps)+1)).Context().Now); !stalled {
+		t.Fatalf("hung member %d marked down but not as stalled", member)
+	}
 	d.run(sec)
 	if _, ok := d.cl.replies[id]; !ok {
 		t.Fatal("the write waiting on the hung member got no reply")
@@ -395,6 +414,28 @@ func TestADiskCutOffBrieflyRejoinsAfterTheHeal(t *testing.T) {
 		d.run(2 * sec)
 		if m, since := d.det.Mark(disk); m == MarkDown {
 			t.Fatalf("seed %d: disk %d cut off 2.5 s, still down 2 s after the heal, since %d", seed, disk, since)
+		}
+	})
+}
+
+// A storage node stopped past member_timeout, as SIGSTOP stops it, while writes wait on its disk,
+// is marked down as silent at most: its disk is never marked stalled, and it rejoins at its first
+// heartbeat after the stop. A disk that stalls while its node runs is still marked
+// (TestAHungMemberIsMarkedDownOnItsPrimarysReport).
+func TestAStoppedNodesDiskIsNotMarkedStalled(t *testing.T) {
+	t.Parallel()
+	seeds.Run(t, 0, 6, func(seed uint64) {
+		d := newDCluster(t, seed, sim.DefaultSettings())
+		cl := &dclient{c: d.rcluster, rng: core.NewRand(seed ^ 0xdec), pipe: 6, at: map[core.RequestID]core.Tick{}}
+		d.s.Node(d.client.Node).AddActor(d.client, cl)
+		d.run(3 * sec)
+		disk := uint32(1 + seed%3)
+		d.faulty[disk], d.stopped[disk] = true, true
+		stop := MemberTimeoutAfter + core.Tick(core.NewRand(seed^0x5709).Below(4_000_000))
+		d.s.Pause(uint32(d.node(disk)), clock.PauseCounted, stop, false)
+		d.run(stop + 3*sec)
+		if m, since := d.det.Mark(disk); m == MarkDown {
+			t.Fatalf("seed %d: disk %d stopped %d µs, still down 3 s after, since %d", seed, disk, stop, since)
 		}
 	})
 }
