@@ -755,3 +755,34 @@ func TestAResendAfterACopyItsIntervalCoveredLandsOnce(t *testing.T) {
 		t.Fatalf("read %q after the acknowledged Z", got[:1])
 	}
 }
+
+// A primary whose session floor is above its table, as a corrupt copy's head leaves it, refuses a
+// client write and asks for a session table. An answer to an ask from before the floor rose leaves
+// the floor; the answer to the ask since, still older, shows no such table was committed, and the
+// floor drops to it.
+func TestASessionFloorAFetchAnswersBelowIsDropped(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.reps[0].st.sessionFloor = fenceFloor{version: 9}
+	w := c.update(c.pgFields(pg0), ch, 0, []byte{1}, 0, nil)
+	c.settle()
+	if rp := c.reply(w); rp.Status == StatusOK || c.sessionAsks[0] == 0 {
+		t.Fatalf("a write below the session floor answered %+v, asks %d", rp, c.sessionAsks[0])
+	}
+	t1 := SessionTable{Version: 1, Next: 2, Live: []uint64{1}}
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		r.SetSessions(ctx, t1, c.sessionAsks[0]-1, out)
+	})
+	w = c.update(c.pgFields(pg0), ch, 0, []byte{2}, 0, nil)
+	c.settle()
+	if rp := c.reply(w); rp.Status == StatusOK {
+		t.Fatalf("after an answer to an ask from before the floor rose, a write answered %+v", rp)
+	}
+	c.setSessions(t1, 0)
+	w = c.update(c.pgFields(pg0), ch, 0, []byte{3}, 0, nil)
+	c.settle()
+	if rp := c.reply(w); rp.Status != StatusOK {
+		t.Fatalf("after the ask since the floor rose was answered, a write answered %+v", rp)
+	}
+}

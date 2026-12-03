@@ -120,6 +120,13 @@ func decodeBlockMap(buf []byte, m *blockMap) error {
 // errNoSessions fails a recovery read at a store holding no session table yet.
 var errNoSessions = errors.New("chunkstore: no session table yet")
 
+// fenceFloor is the newest session table version a recovery write's source held or copied under,
+// whose fences may have dropped resend entries the copy lacks, and ask, the session table fetch
+// asked since it last rose, 0 for none.
+type fenceFloor struct {
+	version, ask uint64
+}
+
 // recordsAt is where a recovery buffer's resend records start, after their count and the session
 // table version they rest on.
 const recordsAt = 16*blockWords + 12
@@ -207,7 +214,9 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 				return ErrMalformed
 			}
 		}
-		s.floor = max(s.floor, binary.LittleEndian.Uint64(src[16*blockWords+4:]))
+		if v := binary.LittleEndian.Uint64(src[16*blockWords+4:]); v > s.sessionFloor.version && !s.plant.fenceNotCarried {
+			s.sessionFloor = fenceFloor{version: v}
+		}
 	}
 	orig, head := m.data, 1
 	if src != nil {
@@ -311,7 +320,7 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	clear(b[:recoveryHead(n)*core.BlockSize])
 	m.putMaps(b)
 	binary.LittleEndian.PutUint32(b[16*blockWords:], uint32(n))
-	binary.LittleEndian.PutUint64(b[16*blockWords+4:], max(s.fence.Version, s.floor))
+	binary.LittleEndian.PutUint64(b[16*blockWords+4:], max(s.fence.Version, s.sessionFloor.version))
 	copy(b[recordsAt:], s.recs)
 	o.buf = buf
 	for _, e := range s.rexts {

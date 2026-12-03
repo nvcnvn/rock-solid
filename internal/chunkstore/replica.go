@@ -787,8 +787,7 @@ func (r *Replica) unpark(ctx *core.Context, out *ReplicaOutput) {
 // unasked: a write that waited since that ask or before is refused if its session is still newer than
 // the store's table, since it was never handed out.
 func (r *Replica) SetSessions(ctx *core.Context, t SessionTable, answers uint64, out *ReplicaOutput) {
-	r.st.SetSessions(t)
-	r.answered = max(r.answered, answers)
+	r.setSessions(t, answers)
 	r.wantSessions = false
 	r.unpark(ctx, out)
 	r.armRetry(ctx, out)
@@ -1271,6 +1270,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		r.reply(ctx, ev.Peer, u.ID, r.refusal(u.PG.PG), out)
 		return
 	}
+	r.askFloor(out)
 	if f := r.st.Sessions(); f.Newer(u.Session) && r.parkSessions(ctx, ev, PoolChunk{u.PG.PG.Pool, u.Chunk}, u.Version, out) {
 		return
 	} else if f.Newer(u.Session) || f.Fenced(u.Session) {

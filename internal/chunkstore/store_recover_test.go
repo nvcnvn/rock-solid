@@ -397,7 +397,9 @@ func TestAMemberRefusesARecoveryWriteCarryingAnotherChunksRecord(t *testing.T) {
 // A recovery read carries its store's session table version, and a store holding no table yet
 // reads none. A store whose table is older than a recovery write's source's refuses, as fenced,
 // every client write it would order until it holds that version: the source may have dropped a
-// fenced session's resend entries, and a resend it ordered again would land twice.
+// fenced session's resend entries, and a resend it ordered again would land twice; a session
+// table fetch asked before the version rose answers nothing about it. A copy from that store names
+// the source's version, not its own.
 func TestARecoveryCarriesItsSourcesSessionTableVersion(t *testing.T) {
 	read := func(h *harness) Reply {
 		id := h.id()
@@ -425,12 +427,21 @@ func TestARecoveryCarriesItsSourcesSessionTableVersion(t *testing.T) {
 	h.sync(h.memberWrite(chunkC, 0, 4, kept, 1))
 	buf := recoveryBuf(h, map[uint16]byte{1: 1})
 	binary.LittleEndian.PutUint64(h.pool.Bytes(buf)[16*blockWords+4:], 5)
+	h.s.sessionFloor.ask = 1
 	h.sync(h.recoverWrite(Request{Pool: testPool, Chunk: chunkC, HasVer: true, Ver: kept, Interval: 4, PGs: 1, Buf: buf}))
+	if h.s.sessionFloor != (fenceFloor{version: 5}) {
+		t.Fatalf("the copy left the session floor %+v: an answer to an ask from before it rose would drop it", h.s.sessionFloor)
+	}
 	w := Request{Session: 1, Incarnation: 1, PGs: 1, Request: 1, Oldest: 1}
 	id := h.writeReq(chunk(2), 0, []byte{1}, w)
 	h.settle()
 	if !errors.Is(h.replies[id].Err, ErrFenced) {
 		t.Fatalf("a client write below the source's table version answered %+v", h.replies[id])
+	}
+	if r := read(h); binary.LittleEndian.Uint64(h.pool.Bytes(r.Buf)[16*blockWords+4:]) != 5 {
+		t.Fatalf("a copy from a store whose table is older than its source's names %d", binary.LittleEndian.Uint64(h.pool.Bytes(r.Buf)[16*blockWords+4:]))
+	} else {
+		h.pool.Free(r.Buf)
 	}
 	h.s.SetSessions(SessionTable{Version: 5, Next: 2, Live: []uint64{1}})
 	w.Request, w.Oldest = 2, 2

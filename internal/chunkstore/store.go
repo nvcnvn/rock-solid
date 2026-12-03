@@ -303,7 +303,7 @@ type plants struct {
 	// the entries of the versions the chunk's live map reads (recoveryLiveOnly): the epoch change
 	// model's RecoveryForgetsIds and RecoveryLiveOnly.
 	recoveryForgetsIds, recoveryLiveOnly bool
-	// fenceNotCarried orders client writes below the store's floor: the model's FenceNotCarried.
+	// fenceNotCarried has a recovery write leave the session floor where it was: the model's FenceNotCarried.
 	fenceNotCarried bool
 	// clearListed has a persisted missing list clear, in the index alone, every listing of its PG
 	// from an earlier peering that it leaves out.
@@ -456,8 +456,8 @@ type Store struct {
 	// sessions is the newest incarnation seen of each client session.
 	sessions map[uint64]uint64
 	fence    SessionTable
-	// floor is the newest session table version a recovery write's source held: the store orders no client write below it.
-	floor uint64
+	// sessionFloor is the session table version below which the store orders no client write.
+	sessionFloor fenceFloor
 	// acks is, for each volume fence lists as being deleted, the op sequence its round waits for,
 	// 0 once acknowledged: Acknowledges.
 	acks []uint64
@@ -759,7 +759,7 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 		if o.err == nil && o.kind == opWrite && !s.admitWrite(ctx, ci, o) {
 			return
 		}
-		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation) || o.req.Version == 0 && s.fence.Version < s.floor && !s.plant.fenceNotCarried) {
+		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation) || o.req.Version == 0 && s.fence.Version < s.sessionFloor.version) {
 			o.err = ErrFenced
 		}
 		cs.waiting = cs.waiting[:copy(cs.waiting, cs.waiting[1:])]

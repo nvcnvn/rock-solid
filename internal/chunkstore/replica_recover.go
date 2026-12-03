@@ -511,6 +511,32 @@ func (r *Replica) askSessions(out *ReplicaOutput) {
 	r.wantSessions, out.FetchSessions = true, r.sessionAsk
 }
 
+// askFloor asks for a session table while the store's is older than its session floor, which
+// refuses every client write it would order, numbering anew the first ask since the floor rose.
+func (r *Replica) askFloor(out *ReplicaOutput) {
+	f := &r.st.sessionFloor
+	if r.st.fence.Version >= f.version {
+		return
+	}
+	if f.ask == 0 {
+		r.sessionAsk++
+		f.ask = r.sessionAsk
+	}
+	r.wantSessions, out.FetchSessions = true, r.sessionAsk
+}
+
+// setSessions hands the store session table t, read after FetchSessions answers, which it notes as
+// answered. One that answers an ask made since the session floor rose and is still older shows the
+// floor names a version the control plane never committed, as a corrupt copy's head can: the floor
+// drops to the store's table.
+func (r *Replica) setSessions(t SessionTable, answers uint64) {
+	r.st.SetSessions(t)
+	r.answered = max(r.answered, answers)
+	if f := &r.st.sessionFloor; f.ask != 0 && answers >= f.ask {
+		f.version, f.ask = min(f.version, r.st.fence.Version), 0
+	}
+}
+
 // retryReads lets the chunks whose reads failed, and the leads a target without room stopped, be tried again.
 func (r *Replica) retryReads() {
 	r.roomFreed()
