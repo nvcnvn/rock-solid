@@ -38,10 +38,16 @@ type collector struct {
 	start   time.Time
 	audited *ops.Audit
 	last    []ops.Read
-	// from are the directories of saved answers read in place of a cluster, the next read taking
-	// the next, fromAt the time the last read's answers were saved.
-	from   []string
+	// from are the directories of saved answers read in place of a cluster, oldest first, the
+	// next read taking the next, fromAt the time the last read's answers were saved.
+	from   []savedDir
 	fromAt time.Time
+}
+
+// savedDir is a directory of saved answers and the modification time of its newest file.
+type savedDir struct {
+	dir string
+	at  time.Time
 }
 
 func (c *collector) tick(t time.Time) core.Tick { return core.Tick(t.Sub(c.start) / time.Microsecond) }
@@ -89,33 +95,56 @@ func (c *collector) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
 	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes")
 	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
-	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time; each read takes the next directory, the last read again once they run out", func(s string) error {
-		c.from = strings.Split(s, ",")
+	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
+		c.from = nil
+		for _, dir := range strings.Split(s, ",") {
+			d := savedDir{dir: dir}
+			ents, err := os.ReadDir(dir)
+			if err != nil {
+				return err
+			}
+			for _, e := range ents {
+				if info, err := e.Info(); err == nil && !e.IsDir() && !info.ModTime().Before(d.at) {
+					d.at = info.ModTime()
+				}
+			}
+			if d.at.IsZero() {
+				return fmt.Errorf("%s holds no saved answer", dir)
+			}
+			c.from = append(c.from, d)
+		}
+		slices.SortStableFunc(c.from, func(a, b savedDir) int { return a.at.Compare(b.at) })
 		return nil
 	})
 }
 
-// saved is the next directory of saved answers as reads, and the time of its newest file.
+// saved is the next directory of saved answers as reads, and the time of its newest file. A file
+// that does not decode, or a node-<id>.down, is a read of node <id> with its error.
 func (c *collector) saved() []ops.Read {
-	dir := c.from[0]
+	d := c.from[0]
 	if len(c.from) > 1 {
 		c.from = c.from[1:]
 	}
-	ents, err := os.ReadDir(dir)
+	c.fromAt = d.at
+	ents, err := os.ReadDir(d.dir)
 	if err != nil {
-		return []ops.Read{{Addr: dir, Err: err.Error()}}
+		return []ops.Read{{Addr: d.dir, Err: err.Error()}}
 	}
 	var reads []ops.Read
-	c.fromAt = time.Time{}
 	for _, e := range ents {
 		if e.IsDir() {
 			continue
 		}
-		p := filepath.Join(dir, e.Name())
+		p := filepath.Join(d.dir, e.Name())
 		r := ops.Read{Addr: p}
+		fmt.Sscanf(e.Name(), "node-%d.", &r.Node)
 		b, err := os.ReadFile(p)
 		var f ops.Facts
-		if err == nil {
+		switch {
+		case err != nil:
+		case strings.HasSuffix(e.Name(), ".down"):
+			err = errors.New(strings.TrimSpace(string(b)))
+		default:
 			f, err = ops.DecodeFacts(b)
 		}
 		if err != nil {
@@ -125,9 +154,6 @@ func (c *collector) saved() []ops.Read {
 		}
 		r.Facts, r.Body, r.Node, r.LoopPort, r.AdminPort = &f, b, f.Node.ID, true, true
 		reads = append(reads, r)
-		if info, err := e.Info(); err == nil && info.ModTime().After(c.fromAt) {
-			c.fromAt = info.ModTime()
-		}
 	}
 	return reads
 }

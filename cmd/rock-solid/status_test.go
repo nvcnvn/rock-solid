@@ -163,6 +163,19 @@ func TestExplainReadsADump(t *testing.T) {
 	if code := runFacts([]string{"--diff", "-o", "json", "--from", first + "," + last}, &out, &out); code != 0 || !strings.Contains(out.String(), `"at": "1970-01-01 00:00:1`) {
 		t.Fatalf("facts --diff of two snapshots exits %d:\n%s", code, out.String())
 	}
+	var back strings.Builder
+	if runFacts([]string{"--diff", "-o", "json", "--from", last + "," + first}, &back, &back); back.String() != out.String() {
+		t.Fatalf("facts --diff of two snapshots given later first:\n%s\nnot\n%s", back.String(), out.String())
+	}
+	if err := errors.Join(os.WriteFile(filepath.Join(last, "node-5.down"), []byte("paused at the snapshot\n"), 0o644), os.WriteFile(filepath.Join(last, "node-6.json"), []byte("{"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	for node, want := range map[string]string{"node-5": "error    paused at the snapshot\n", "node-6": "error    ops: rock-solid.io/facts/v1: unexpected end of JSON input"} {
+		out.Reset()
+		if runExplain([]string{"node", node, "--from", last}, &out, &out); !strings.Contains(out.String(), want) {
+			t.Fatalf("explain %s of a dump without its answer prints no %q:\n%s", node, want, out.String())
+		}
+	}
 }
 
 // A --from naming no directory is the operator's mistake, not a cluster no node of which answered:
@@ -173,5 +186,13 @@ func TestStatusFromAMissingDumpSaysSo(t *testing.T) {
 	code := runStatus([]string{"--from", missing}, &out, &out)
 	if code != ops.ExitUsage || !strings.Contains(out.String(), "no such file or directory") {
 		t.Fatalf("status --from %s exits %d:\n%s", missing, code, out.String())
+	}
+}
+
+// A --from directory holding no saved answer is as much the operator's mistake as a missing one.
+func TestStatusFromAnEmptyDumpSaysSo(t *testing.T) {
+	var out strings.Builder
+	if code := runStatus([]string{"--from", t.TempDir()}, &out, &out); code != ops.ExitUsage || !strings.Contains(out.String(), "holds no saved answer") {
+		t.Fatalf("status --from an empty directory exits %d:\n%s", code, out.String())
 	}
 }
