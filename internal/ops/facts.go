@@ -132,15 +132,18 @@ func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t l
 
 // Link is the node's connection to a peer node: how many times it broke in the last hour and how
 // long ago it last broke, and why and how long ago it last closed within the hour, "" for no close:
-// an end or error of the socket
-// (peer_closed, reset, timeout, error with its errno) or a limit of the node's own driver
-// (no_buffer, too_big, queue_full, bad_frame, replaced).
+// an end or error of the socket (peer_closed, reset, timeout, error with its errno) or a limit of
+// the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced); and while one of its
+// loops' connections is held for a pool buffer, the longest such hold so far and the bytes the held
+// connections keep waiting on the Go heap.
 type Link struct {
 	Node           uint32    `json:"node"`
 	LostHour       uint32    `json:"lost_last_hour"`
 	LastBreakAgeUs core.Tick `json:"last_break_age_us"`
 	LastClose      string    `json:"last_close" name:"no"`
 	LastCloseAgeUs core.Tick `json:"last_close_age_us"`
+	HeldUs         core.Tick `json:"held_us"`
+	HeldBytes      uint64    `json:"held_bytes"`
 }
 
 // Closed is the link's last close as status and explain print it.
@@ -149,6 +152,14 @@ func (l *Link) Closed() string {
 		return ""
 	}
 	return fmt.Sprintf("last closed %s ago: %s", us(l.LastCloseAgeUs), l.LastClose)
+}
+
+// Held is the link's hold as explain prints it, "" while none of its connections is held.
+func (l *Link) Held() string {
+	if l.HeldUs == 0 {
+		return ""
+	}
+	return fmt.Sprintf("held %s for a buffer, %.1f MiB waiting", us(l.HeldUs), float64(l.HeldBytes)/(1<<20))
 }
 
 // Recorder is the flight recorder: its directory, "" while it is off, its last write's error, ""
@@ -644,7 +655,8 @@ type Listed struct {
 
 // Add appends p's parts that one loop answers: its disks, members, replicas, loops and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
-// loop's link at once, and the newest break and close, and its table if newer.
+// loop's link at once, the newest break and close, and the longest hold and every loop's held
+// bytes, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
@@ -656,6 +668,7 @@ func (f *Facts) Add(p *Facts) {
 			if l.LastClose != "" && (k.LastClose == "" || l.LastCloseAgeUs < k.LastCloseAgeUs) {
 				k.LastClose, k.LastCloseAgeUs = l.LastClose, l.LastCloseAgeUs
 			}
+			k.HeldUs, k.HeldBytes = max(k.HeldUs, l.HeldUs), k.HeldBytes+l.HeldBytes
 		} else {
 			f.Links = append(f.Links, l)
 		}

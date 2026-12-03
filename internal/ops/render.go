@@ -377,6 +377,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if l.LostHour > 0 {
 				text = append(text, fmt.Sprintf("broke %d times in the last hour", l.LostHour))
 			}
+			if c := l.Held(); c != "" {
+				text = append(text, c)
+			}
 			if c := l.Closed(); c != "" {
 				text = append(text, c)
 			}

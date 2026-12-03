@@ -455,14 +455,18 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 // Link is a peer node's link as a loop's driver saw it: its breaks within the last hour, the most
 // any one of the node's loops had, since one fault breaks every loop's connection at once; and the
 // age of the newest break, Broke; and the newest close the driver recorded within the hour of a
-// connection to one of them, why, its errno and its age, Why CloseNone for none.
+// connection to one of them, why, its errno and its age, Why CloseNone for none; and while a
+// connection to it is held for a buffer, how long it has been, Held, and the bytes it keeps on the
+// Go heap meanwhile, HeldBytes.
 type Link struct {
-	Node  uint32
-	Lost  uint32
-	Broke core.Tick
-	Why   trace.Close
-	Errno unix.Errno
-	Age   core.Tick
+	Node      uint32
+	Lost      uint32
+	Broke     core.Tick
+	Why       trace.Close
+	Errno     unix.Errno
+	Age       core.Tick
+	Held      core.Tick
+	HeldBytes int
 }
 
 // Reason is why the link's connection last closed, with its errno's name when it has one.
@@ -473,7 +477,8 @@ func (l *Link) Reason() string {
 	return l.Why.String()
 }
 
-// Links calls f with each peer node whose link broke or closed within the last hour. A break
+// Links calls f with each peer node whose link broke or closed within the last hour, or is held
+// now. A break
 // counts only once the peer loop answers again under the same incarnation, so a node that
 // stopped or restarted counts none.
 func (d *Driver) Links(f func(Link)) {
@@ -499,6 +504,12 @@ func (d *Driver) Links(f func(Link)) {
 			if l := at(c.peer.Node); l.Why == trace.CloseNone || age < l.Age {
 				l.Why, l.Errno, l.Age = c.why, c.errno, age
 			}
+		}
+	}
+	for i := range d.conns {
+		if c := &d.conns[i]; c.open && c.held && c.peer >= 0 {
+			l := at(d.peers[c.peer].id.Node)
+			l.Held, l.HeldBytes = max(l.Held, now-c.heldAt), l.HeldBytes+len(c.stash)+len(c.over)
 		}
 	}
 	for _, l := range links {

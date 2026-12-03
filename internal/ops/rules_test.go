@@ -576,6 +576,19 @@ func TestALinkSaysWhyItLastClosed(t *testing.T) {
 	}
 }
 
+// A link held for a pool buffer says so in explain node, with its longest hold across the node's
+// loops and the bytes they all keep waiting: in #28 a short pool closed node-3's link where a hold
+// would have kept it, and nothing but a debugger showed a link waiting on its pool.
+func TestALinkHeldForABufferSaysHowLongAndWhatWaits(t *testing.T) {
+	c := newCluster(1)
+	f := c.node(2)
+	f.Add(&Facts{Links: []Link{{Node: 3, HeldUs: 3_200_000, HeldBytes: 600 << 10}}})
+	f.Add(&Facts{Links: []Link{{Node: 3, HeldUs: 1_000_000, HeldBytes: 553 << 10}}})
+	if s, err := c.status().Explain("node", "node-2"); err != nil || !strings.Contains(s, "\nlink     to node-3: held 3.2s for a buffer, 1.1 MiB waiting\n") {
+		t.Fatalf("explain node: %v\n%s", err, s)
+	}
+}
+
 // lossy_link forgets one partition's breaks once the link has held linkHeld: in #29's soak a 10 s
 // partition kept it raised for the hour after the link healed. A link that breaks every second
 // stays raised.

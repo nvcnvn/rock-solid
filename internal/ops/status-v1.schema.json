@@ -355,6 +355,14 @@
           "links": {
             "items": {
               "properties": {
+                "held_bytes": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "held_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "last_break_age_us": {
                   "minimum": 0,
                   "type": "integer"

@@ -95,9 +95,15 @@ func TestAFullSendersPoolHoldsTheLinkAndLosesNothing(t *testing.T) {
 	if len(b.m.recvs) != 1 || a.links() != 1 {
 		t.Fatalf("a retry with a's pool still full: b got %d messages, a holds %d links", len(b.m.recvs), a.links())
 	}
+	if l := link(a.d, b.id.Node); l.Held < holdRetry || l.HeldBytes < 3*28<<10 {
+		t.Fatalf("a's link to b while held: %+v", l)
+	}
 	release(a.pool, held)
 	r.retry()
 	got(t, a, b, ps)
+	if l := link(a.d, b.id.Node); l.Held != 0 || l.HeldBytes != 0 {
+		t.Fatalf("a's link to b once sent: %+v", l)
+	}
 	if a.pool.Live() != 0 || a.d.heldBytes() != 0 {
 		t.Fatalf("a keeps %d buffers and %d held bytes", a.pool.Live(), a.d.heldBytes())
 	}
@@ -120,9 +126,15 @@ func TestAFullReceiversPoolHoldsTheLinkAndLosesNothing(t *testing.T) {
 	if len(b.m.recvs) != 1 || b.links() != 1 || b.d.heldBytes() == 0 {
 		t.Fatalf("with b's pool full b got %d messages, holds %d links and %d bytes", len(b.m.recvs), b.links(), b.d.heldBytes())
 	}
+	if l := link(b.d, a.id.Node); l.Held < holdRetry || l.HeldBytes == 0 {
+		t.Fatalf("b's link to a while held: %+v", l)
+	}
 	release(b.pool, held)
 	r.retry()
 	got(t, a, b, ps)
+	if l := link(b.d, a.id.Node); l.Held != 0 || l.HeldBytes != 0 {
+		t.Fatalf("b's link to a once read: %+v", l)
+	}
 	if b.pool.Live() != 0 || b.d.heldBytes() != 0 {
 		t.Fatalf("b keeps %d buffers and %d held bytes", b.pool.Live(), b.d.heldBytes())
 	}
