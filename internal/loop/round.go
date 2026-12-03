@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -215,7 +216,9 @@ type slot struct {
 	bufs   []core.IOBuf
 	raft   []bool
 	err    error
-	refs   []disklog.BlobRef
+	// over is how many of the last shards failed with ErrBatchOverPool, holding no records.
+	over int
+	refs []disklog.BlobRef
 }
 
 type batch struct {
@@ -591,14 +594,20 @@ func (lg *Log) takeQueued() {
 	lg.queued = lg.queued[:copy(lg.queued, lg.queued[n:])]
 }
 
+// ErrBatchOverPool fails the records of a shard whose copy would take its disk owner's whole pool
+// past its size, so its batch could never be taken.
+var ErrBatchOverPool = errors.New("loop: a shard's records from another loop need more than its disk owner's whole buffer pool")
+
 // take submits h's batch to the log, which holds its rounds until the end of the pass, and
-// reports false, having submitted nothing, when the owner's pool cannot hold its copy. A record
-// from another loop is copied into the owner's pool, since a buffer goes back only to the pool it
-// came from; that loop frees its own once the batch is durable.
+// reports false, having submitted nothing, when the owner's pool cannot hold its copy now. A
+// record from another loop is copied into the owner's pool, since a buffer goes back only to the
+// pool it came from; that loop frees its own once the batch is durable. A batch whose copy the
+// whole pool could not hold first fails the shards that take it past (failOverPool).
 func (lg *Log) take(h *handoff) bool {
 	l := lg.owner
 	ctx := &l.ctx
-	if !lg.copyIn(h) {
+	s := &h.slots[h.recv%uint64(len(h.slots))]
+	if !lg.copyIn(h) && (!lg.failOverPool(h, s) || !lg.copyIn(h)) {
 		return false
 	}
 	h.starved = false
@@ -606,7 +615,6 @@ func (lg *Log) take(h *handoff) bool {
 	b := batch{h: h, seq: h.recv, first: ^disklog.Ticket(0)}
 	h.recv++
 	l.record(trace.Record{Name: trace.EvTake, Fields: [trace.MaxFields]uint64{uint64(h.from.cfg.ID), uint64(lg.disk), uint64(len(h.items)), h.recv}})
-	s := &h.slots[b.seq%uint64(len(h.slots))]
 	s.refs = s.refs[:0]
 	c := 0
 	for i := range h.items {
@@ -656,6 +664,50 @@ func (lg *Log) copyIn(h *handoff) bool {
 		lg.copies = append(lg.copies, buf)
 	}
 	return true
+}
+
+// failOverPool takes out of h's batch, in order, each shard whose records' copy would take the
+// owner's pool past its whole size with the records kept before it, to fail with ErrBatchOverPool,
+// and reports whether it took any. They go last in s, so the rest keep their places.
+func (lg *Log) failOverPool(h *handoff, s *slot) bool {
+	p, ok := lg.owner.ctx.Pool.(interface {
+		Used() int
+		Available() int
+	})
+	if !ok {
+		return false
+	}
+	total := uint64(p.Used() + p.Available())
+	var failed []ShardID
+	var kept uint64
+	k, n, from := 0, 0, 0
+	for j, id := range s.shards {
+		end := s.ends[j]
+		var need uint64
+		for i := from; i < end; i++ {
+			if h.items[i].Buf != core.NoBuf {
+				need += (itemBytes(&h.items[i].Entry) + core.BlockSize - 1) / core.BlockSize * core.BlockSize
+			}
+		}
+		if kept+need > total {
+			failed = append(failed, id)
+		} else {
+			kept += need
+			copy(h.items[n:], h.items[from:end])
+			copy(s.raft[n:], s.raft[from:end])
+			n += end - from
+			s.shards[k], s.ends[k] = id, n
+			k++
+		}
+		from = end
+	}
+	h.items, s.raft = h.items[:n], s.raft[:n]
+	s.shards, s.ends = append(s.shards[:k], failed...), s.ends[:k]
+	for range failed {
+		s.ends = append(s.ends, n)
+	}
+	s.over += len(failed)
+	return len(failed) > 0
 }
 
 // onDisk hands the log a disk completion or its trim timer.
@@ -789,13 +841,17 @@ func (l *Loop) noticed(h *handoff) {
 				l.buryRemoved(id, refs, raft)
 				continue
 			}
-			l.out = l.shards[id].s.Durable(&l.ctx, s.err, refs, l.out[:0])
+			err := s.err
+			if k >= len(s.shards)-s.over {
+				err, refs = ErrBatchOverPool, nil
+			}
+			l.out = l.shards[id].s.Durable(&l.ctx, err, refs, l.out[:0])
 			l.execute()
 		}
 		for _, b := range s.bufs {
 			l.ctx.Pool.Free(b)
 		}
-		s.shards, s.ends, s.bufs, s.raft = s.shards[:0], s.ends[:0], s.bufs[:0], s.raft[:0]
+		s.shards, s.ends, s.bufs, s.raft, s.over = s.shards[:0], s.ends[:0], s.bufs[:0], s.raft[:0], 0
 	}
 	if len(h.gone) > 0 {
 		l.replyGone(h)
