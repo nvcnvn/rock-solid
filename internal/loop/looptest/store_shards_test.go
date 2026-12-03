@@ -904,7 +904,10 @@ func TestShardsOnTheRoundDriverCheckpointCompactAndRecover(t *testing.T) {
 // each proposed only while the shard is not full, beside chunk writes, ops times, with each round
 // told durable reaching its storage only when the test has the shard act, and checks at every
 // step that each retains at most its share of twice max_replay_bytes and a round: its storage's
-// entries and those of the rounds it proposed that its storage has not taken.
+// entries and those of the rounds it proposed that its storage has not taken. Due checkpoints
+// may keep a shard under its share through all its bursts, so the run ends with a burst on each
+// that outgrows the share however small its rounds: its storage takes none of them, and Full
+// must refuse it.
 func shardBoundRun(t *testing.T, seed uint64, ops int) {
 	cfg := storetest.Config()
 	cfg.Log.MaxReplayBytes = 256 << 10
@@ -934,6 +937,12 @@ func shardBoundRun(t *testing.T, seed uint64, ops int) {
 		for range rnd.Below(30) {
 			sh.r.Step()
 			bounded(op)
+		}
+	}
+	for i, rr := range sh.shards {
+		sh.act(i, int(share/64)+1)
+		for rr.left > 0 && sh.r.Step() {
+			bounded(ops)
 		}
 	}
 	sh.act(0, 0)
