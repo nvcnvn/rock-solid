@@ -331,3 +331,24 @@ func TestTheDumpNamesAHaltedReplica(t *testing.T) {
 	}
 	t.Logf("%s; status:\n%s", replica, text)
 }
+
+// A node run's trace names each message by its chunkstore kind, or as a group's, as a daemon's
+// does, not by its first byte.
+func TestANodeRunsTraceNamesItsMessages(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	r.inv.Register("stop", func() error {
+		if r.s.Time() >= 5*Interval {
+			return errors.New("stop")
+		}
+		return nil
+	})
+	if err := r.run(); err == nil {
+		t.Fatal("the run did not stop")
+	}
+	tr := string(r.s.Trace())
+	for _, name := range []string{"NetSend peer=", "msg=group", "msg=chunk_heartbeat"} {
+		if !strings.Contains(tr, name) {
+			t.Fatalf("the run's trace has no %q", name)
+		}
+	}
+}

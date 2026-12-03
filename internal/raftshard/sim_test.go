@@ -387,7 +387,7 @@ func TestALeaderRestartedInPlaceFailsOverOnTheLapse(t *testing.T) {
 	})
 }
 
-func simMsgType(m *core.Msg) uint64 {
+func simMsgType(_ core.BufPool, m *core.Msg) uint64 {
 	b := m.Inline()
 	switch {
 	case m.Buf != core.NoBuf:
@@ -544,10 +544,10 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 		}
 	}
 	for i := range r.out.Actions {
-		if a := &r.out.Actions[i]; c.crashed && c.campaignAt == 0 && r.id != c.crashedID && a.Kind == core.ActNetSend && simMsgType(&a.Msg) == uint64(raftpb.MsgPreVote) {
+		if a := &r.out.Actions[i]; c.crashed && c.campaignAt == 0 && r.id != c.crashedID && a.Kind == core.ActNetSend && simMsgType(nil, &a.Msg) == uint64(raftpb.MsgPreVote) {
 			c.campaignAt = c.s.Time()
 		}
-		if a := &r.out.Actions[i]; a.Kind == core.ActNetSend && simMsgType(&a.Msg) == uint64(raftpb.MsgTimeoutNow) {
+		if a := &r.out.Actions[i]; a.Kind == core.ActNetSend && simMsgType(nil, &a.Msg) == uint64(raftpb.MsgTimeoutNow) {
 			c.timeoutNows++
 		}
 	}

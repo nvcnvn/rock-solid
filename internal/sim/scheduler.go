@@ -100,7 +100,8 @@ type Settings struct {
 	// With ClockDen above 0 every node's raw clock also runs within ±4% of real time.
 	ClockNum uint64
 	ClockDen uint64
-	MsgType  func(m *core.Msg) uint64
+	// MsgType names a message in the trace, read from the pool its buffer is in; nil names it by its first byte.
+	MsgType func(pool core.BufPool, m *core.Msg) uint64
 	// RebootInstantly plants a reboot that takes no time, for a run that must catch it.
 	RebootInstantly bool
 	// ReadsFirst plants a loop that, in its first pass after a pause, handles the messages it marks before the others, for a run that must catch it.
@@ -197,6 +198,7 @@ type Node struct {
 	loops    []loop
 	passes   []uint64
 	actors   []actor
+	msgType  func(m *core.Msg) uint64
 }
 
 type loop struct {
@@ -233,6 +235,9 @@ func (s *Scheduler) AddNode(c Clock, disks []DiskSpec, boot Boot) *Node {
 	}
 	n := &Node{s: s, id: uint32(len(s.nodes)), rand: s.root.Fork(), boot: boot, clockAt: s.now}
 	n.clock = clock.New(s.now, core.Clocks{Boot: c.Now, Raw: c.Raw, Mono: c.Now}, rate)
+	if s.set.MsgType != nil {
+		n.msgType = func(m *core.Msg) uint64 { return s.set.MsgType(n.pool, m) }
+	}
 	s.nodes = append(s.nodes, n)
 	for _, d := range disks {
 		set := d.Settings
@@ -786,12 +791,12 @@ func (n *Node) pass(l uint32, ev *core.Event, f func(ctx *core.Context, out []co
 	cur := n.clock.Read(s.now)
 	if core.Resumed(lp.last, cur, core.ResumeThreshold) {
 		resumed := core.Event{Kind: core.EvResumed}
-		s.record(n, l, ctx.Now, trace.EventRecord(&resumed, s.set.MsgType))
+		s.record(n, l, ctx.Now, trace.EventRecord(&resumed, n.msgType))
 		n.take(l, &ctx, lp.m.OnEvent(&ctx, &resumed, s.out[:0]))
 	}
 	lp.last = cur
 	if ev != nil {
-		s.record(n, l, ctx.Now, trace.EventRecord(ev, s.set.MsgType))
+		s.record(n, l, ctx.Now, trace.EventRecord(ev, n.msgType))
 		n.take(l, &ctx, lp.m.OnEvent(&ctx, ev, s.out[:0]))
 	} else {
 		n.take(l, &ctx, f(&ctx, s.out[:0]))
@@ -804,7 +809,7 @@ func (n *Node) take(l uint32, ctx *core.Context, out []core.Action) {
 	s.out = out
 	rounder, _ := n.loops[l].m.(Rounder)
 	for i := range s.out {
-		r := trace.ActionRecord(&s.out[i], s.set.MsgType)
+		r := trace.ActionRecord(&s.out[i], n.msgType)
 		if rounder != nil && (r.Name == trace.ActDiskWrite || r.Name == trace.ActDiskFsync) {
 			r.Fields[0] = rounder.Round(&s.out[i])
 		}

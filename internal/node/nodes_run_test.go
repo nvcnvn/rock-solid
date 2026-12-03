@@ -125,6 +125,7 @@ func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun {
 	set := sim.DefaultSettings()
 	set.PoolBytes = 32 << 20
+	set.MsgType = chunkstore.MsgType
 	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, disk: d}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Record(invVoters, &r.voterErr)
