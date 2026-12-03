@@ -9,9 +9,10 @@ type Invariants struct {
 }
 
 type invariant struct {
-	name  string
-	check func() error
-	off   bool
+	name     string
+	check    func() error
+	recorded *error
+	off      bool
 }
 
 // Violation is an invariant a check found broken: its name, what its check reported and the run's
@@ -37,6 +38,24 @@ func (r *Invariants) Register(name string, check func() error) {
 		panic("sim: invariant " + name + " registered twice")
 	}
 	r.list = append(r.list, invariant{name: name, check: check})
+}
+
+// Record adds the invariant name, whose break the run records in *err as it sees it, so Recorded
+// finds it at the step it was recorded.
+func (r *Invariants) Record(name string, err *error) {
+	r.Register(name, func() error { return *err })
+	r.list[len(r.list)-1].recorded = err
+}
+
+// Recorded is the first invariant not turned off whose break the run recorded, nil for none: a
+// check cheap enough for every step.
+func (r *Invariants) Recorded() *Violation {
+	for _, inv := range r.list {
+		if !inv.off && inv.recorded != nil && *inv.recorded != nil {
+			return &Violation{Name: inv.name, Err: *inv.recorded}
+		}
+	}
+	return nil
 }
 
 // Dump has every Violation carry the run's state as f appends it, deterministic for a seed.

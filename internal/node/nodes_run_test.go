@@ -125,14 +125,14 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.PoolBytes = 32 << 20
 	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, disk: d}
 	r.inv.Register("driver contract", r.s.DriverContract)
-	r.inv.Register(invVoters, func() error { return r.voterErr })
+	r.inv.Record(invVoters, &r.voterErr)
 	r.inv.Register(invLoops, r.loopsRun)
-	r.inv.Register(invSettled, func() error { return r.settleErr })
-	r.inv.Register(invAuthority, func() error { return r.authErr })
-	r.inv.Register(invCurrent, func() error { return r.currentErr })
-	r.inv.Register(invUp, func() error { return r.upErr })
-	r.inv.Register(invStart, func() error { return r.startErr })
-	r.inv.Register(invZeroSend, func() error { return r.zeroErr })
+	r.inv.Record(invSettled, &r.settleErr)
+	r.inv.Record(invAuthority, &r.authErr)
+	r.inv.Record(invCurrent, &r.currentErr)
+	r.inv.Record(invUp, &r.upErr)
+	r.inv.Record(invStart, &r.startErr)
+	r.inv.Record(invZeroSend, &r.zeroErr)
 	r.inv.Register(invUsage, r.usage)
 	r.inv.Register(invRestored, r.restored)
 	r.ring = &factsRing{r: r, seed: seed}

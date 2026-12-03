@@ -38,6 +38,10 @@ type collector struct {
 	start   time.Time
 	audited *ops.Audit
 	last    []ops.Read
+	// from are the directories of saved answers read in place of a cluster, the next read taking
+	// the next, fromAt the time the last read's answers were saved.
+	from   []string
+	fromAt time.Time
 }
 
 func (c *collector) tick(t time.Time) core.Tick { return core.Tick(t.Sub(c.start) / time.Microsecond) }
@@ -68,6 +72,9 @@ func (c *collector) audit(at time.Time, reads []ops.Read) []ops.Violation {
 }
 
 func (c *collector) now() time.Time {
+	if c.clock == nil && len(c.from) > 0 {
+		return c.fromAt
+	}
 	if c.clock == nil {
 		return time.Now()
 	}
@@ -82,6 +89,47 @@ func (c *collector) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
 	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes")
 	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
+	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time; each read takes the next directory, the last read again once they run out", func(s string) error {
+		c.from = strings.Split(s, ",")
+		return nil
+	})
+}
+
+// saved is the next directory of saved answers as reads, and the time of its newest file.
+func (c *collector) saved() []ops.Read {
+	dir := c.from[0]
+	if len(c.from) > 1 {
+		c.from = c.from[1:]
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return []ops.Read{{Addr: dir, Err: err.Error()}}
+	}
+	var reads []ops.Read
+	c.fromAt = time.Time{}
+	for _, e := range ents {
+		if e.IsDir() {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		r := ops.Read{Addr: p}
+		b, err := os.ReadFile(p)
+		var f ops.Facts
+		if err == nil {
+			f, err = ops.DecodeFacts(b)
+		}
+		if err != nil {
+			r.Err = err.Error()
+			reads = append(reads, r)
+			continue
+		}
+		r.Facts, r.Body, r.Node, r.LoopPort, r.AdminPort = &f, b, f.Node.ID, true, true
+		reads = append(reads, r)
+		if info, err := e.Info(); err == nil && info.ModTime().After(c.fromAt) {
+			c.fromAt = info.ModTime()
+		}
+	}
+	return reads
 }
 
 func (c *collector) savedPath() string {
@@ -96,6 +144,9 @@ func (c *collector) savedPath() string {
 // kube is what kubectl gives, or nil and why: with --kubectl none, without kubectl or with the
 // API down.
 func (c *collector) kube() (*ops.Kube, string) {
+	if len(c.from) > 0 {
+		return nil, "read from saved answers, not a cluster"
+	}
 	if c.kubectl == "none" {
 		return nil, "not on Kubernetes"
 	}
@@ -196,6 +247,14 @@ func (c *collector) input(k *ops.Kube, why string) ops.Input {
 // discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the
 // list once it found them all.
 func (c *collector) discover(k *ops.Kube) []ops.Read {
+	if len(c.from) > 0 {
+		c.start = time.Unix(0, 0)
+		reads := c.saved()
+		for i := range reads {
+			reads[i].Sent, reads[i].Got = c.tick(c.fromAt), c.tick(c.fromAt)
+		}
+		return reads
+	}
 	if c.start.IsZero() {
 		c.start = c.now()
 	}
@@ -241,9 +300,11 @@ func (c *collector) collectOnce() *ops.Status {
 }
 
 func (c *collector) wait(d time.Duration) {
-	if c.sleep == nil {
+	switch {
+	case len(c.from) > 0:
+	case c.sleep == nil:
 		time.Sleep(d)
-	} else {
+	default:
 		c.sleep(d)
 	}
 }

@@ -170,6 +170,9 @@ type Disk struct {
 	MemberAckUs []Latency  `json:"member_ack_p99"`
 	Health      DiskHealth `json:"health"`
 
+	// Error is why the disk's store stopped, "" while it serves or opens.
+	Error string `json:"error,omitempty" name:"no"`
+
 	IndexRuns      uint32 `json:"index_runs"`
 	CleanerWaiting uint32 `json:"cleaner_passes_waiting"`
 	HeaderCache    uint32 `json:"header_cache_blocks"`
@@ -335,9 +338,20 @@ type Voter struct {
 // Leader is the control-plane leader's soft state: each disk's heartbeat age, mark and flaps, what
 // each primary's heartbeat last said of its PGs, and each pool's conditions and capacity.
 type Leader struct {
-	Disks []LeaderDisk `json:"disks"`
-	PGs   []LeadPG     `json:"pgs"`
-	Pools []PoolState  `json:"pools"`
+	Disks     []LeaderDisk `json:"disks"`
+	PGs       []LeadPG     `json:"pgs"`
+	Pools     []PoolState  `json:"pools"`
+	Evictions []Eviction   `json:"evictions"`
+}
+
+// Eviction is a live session the leader evicts, as a lock's owner asked of a holder that stopped
+// answering it: the leader renews it no more, and fences it once its wait since its last renewal
+// passes on both of the leader's clocks, FenceInUs from the answer at the earliest. The leader
+// alone counts it, and a new leader forgets it.
+type Eviction struct {
+	Session   uint64    `json:"session"`
+	Node      uint32    `json:"node"`
+	FenceInUs core.Tick `json:"fence_in_us"`
 }
 
 // LeaderDisk is a disk as the leader's failure detection holds it: its mark, the age of its last
@@ -416,17 +430,20 @@ type Blocked struct {
 // Replica is a metadata or control-plane replica's Raft state; a leader adds its followers' match
 // indexes and, while its configuration is joint, the voters of its incoming and outgoing halves.
 type Replica struct {
-	Group     uint64     `json:"group"`
-	ID        uint64     `json:"id"`
-	Loop      uint32     `json:"loop"`
-	Term      uint64     `json:"term"`
-	Leader    uint64     `json:"leader"`
-	Commit    uint64     `json:"commit"`
-	Applied   uint64     `json:"applied"`
-	Lease     bool       `json:"leader_lease"`
-	HaltIndex uint64     `json:"halt_index,omitempty"`
-	HaltCause string     `json:"halt_cause,omitempty" name:"no"`
-	HaltAgeUs core.Tick  `json:"halt_age_us,omitempty"`
+	Group     uint64    `json:"group"`
+	ID        uint64    `json:"id"`
+	Loop      uint32    `json:"loop"`
+	Term      uint64    `json:"term"`
+	Leader    uint64    `json:"leader"`
+	Commit    uint64    `json:"commit"`
+	Applied   uint64    `json:"applied"`
+	Lease     bool      `json:"leader_lease"`
+	HaltIndex uint64    `json:"halt_index,omitempty"`
+	HaltCause string    `json:"halt_cause,omitempty" name:"no"`
+	HaltAgeUs core.Tick `json:"halt_age_us,omitempty"`
+	// Error is why a replica stopped for good, its disk failing one of its rounds or its runs or
+	// blobs not restoring on replay; such a replica reports nothing else.
+	Error     string     `json:"error,omitempty" name:"no"`
 	Followers []Follower `json:"followers,omitempty"`
 	Incoming  []uint64   `json:"joint_incoming,omitempty"`
 	Outgoing  []uint64   `json:"joint_outgoing,omitempty"`

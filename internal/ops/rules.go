@@ -59,6 +59,7 @@ var Rules = []Rule{
 	{"node_unreached", Healthy, "which nodes this collector read, and their ports", "#the-collector", "check the node's admin port"},
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
 	{"recorder_not_writing", Healthy, "the flight recorder's last write", "#flight-recorder-and-support-bundle", "free the recorder's directory"},
+	{"session_evicting", Healthy, "the sessions the control-plane leader evicts and the time left before each is fenced", "#sessions-and-fencing", "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"},
 	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
 	{"purge_stalled", Degraded, "each led metadata group's purger: whether it runs and how long it has held entries without finishing one", "#freeing-space", "find why the purger's leader finishes none: a mount that does not answer its drain, a PG refusing punches, or no purger"},
 	{"wear", Healthy, "each disk's wear and what was written to it in the last day", "#volume-size-and-capacity", "plan the disk's replacement"},

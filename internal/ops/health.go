@@ -125,7 +125,9 @@ type NodeStatus struct {
 	Recorder Recorder `json:"recorder"`
 	// ReportsTo is the control-plane voter's node it sends its heartbeats to, 0 for none.
 	ReportsTo uint32 `json:"reports_to"`
-	mapRead   bool
+	// Session is the client session it holds, with its grants.
+	Session Session `json:"session"`
+	mapRead bool
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -145,8 +147,9 @@ type DiskStatus struct {
 	Damped      bool      `json:"damped"`
 	Normal      bool      `json:"normal"`
 	NormalAgeUs core.Tick `json:"normal_age_us"`
-	// Failing is why the disk is failing, "" while it is not.
+	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, from its node.
 	Failing string     `json:"failing" name:"no"`
+	Error   string     `json:"error" name:"no"`
 	Health  DiskHealth `json:"health"`
 }
 
@@ -388,7 +391,7 @@ func (v *view) nodes() []NodeStatus {
 		n := add(r.Node)
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
 		if f := r.Facts; f != nil {
-			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo
+			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {
 					n.Hosts = append(n.Hosts, h.Node)
@@ -503,11 +506,14 @@ func (v *view) disks() []DiskStatus {
 		if f := v.facts(d.Node); f != nil {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
-					s.Path, s.Health = k.Path, k.Health
+					s.Path, s.Health, s.Error = k.Path, k.Health, k.Error
 				}
 			}
 		}
 		s.Failing = Failing(&s.Health, ld)
+		if s.Error != "" {
+			s.Failing = "its store stopped: " + s.Error
+		}
 		ds = append(ds, s)
 	}
 	return ds
@@ -793,6 +799,12 @@ func (v *view) items(st *Status) {
 		if n > 0 {
 			at := v.in.At.Add(time.Duration(max(after-d.DownAgeUs, 0)) * time.Microsecond)
 			st.Coming = append(st.Coming, item("rebuild_pending", fmt.Sprintf("rebuild of %s on disk %d (%s) starts %s unless it returns", count(n, "PG"), d.Disk, NodeName(d.Node), Stamp(at)), explainDisk(d.Disk)))
+		}
+	}
+	if v.leader != nil {
+		for _, e := range v.leader.Evictions {
+			at := v.in.At.Add(us(e.FenceInUs))
+			st.Coming = append(st.Coming, item("session_evicting", fmt.Sprintf("session %d on %s is being evicted: the leader renews it no more and fences it at %s at the earliest", e.Session, NodeName(e.Node), Stamp(at)), explainNode(e.Node)))
 		}
 	}
 }

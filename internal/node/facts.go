@@ -1,6 +1,9 @@
 package node
 
 import (
+	"errors"
+	"slices"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
@@ -58,6 +61,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.Reserve = l.ReserveBlocks()
 		}
 		k.OldestIOUs = d.st.Oldest(ctx.Now)
+		if err := d.st.Err(); err != nil {
+			k.Error = err.Error()
+		}
 		k.CleanerWaiting = uint32(d.st.CleanWaiting())
 		k.HeaderCache = uint32(d.st.HeaderCache())
 		if x := d.st.Index(); x != nil {
@@ -84,7 +90,13 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 		f.Table = d.tableFacts
 	}
-	for i := range d.metas {
+	for i, a := range d.metas {
+		if a != nil && a.Err() != nil && !errors.Is(a.Err(), meta.ErrRemoved) {
+			var r *ops.Replica
+			f.Replicas, r = grow(f.Replicas)
+			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, Error: a.Err().Error(), Followers: r.Followers[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+			continue
+		}
 		if sh := d.running(i); sh != nil {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
 			if r := &f.Replicas[len(f.Replicas)-1]; r.Leader == r.ID {
@@ -251,7 +263,7 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	f.Map = ops.Map{Epoch: k.Table.Epoch, Sessions: k.Sessions.Version, ShardMap: k.MapV, Format: k.Format}
 	f.Ctl = k
 	if lead != nil {
-		f.Map.ReportsTo, f.Leader = node, soft(ctx.Now, lead)
+		f.Map.ReportsTo, f.Leader = node, soft(lease.Now(ctx), lead)
 	}
 }
 
@@ -292,9 +304,17 @@ func downCause(st chunkstore.DownState) string {
 	return "silent"
 }
 
-// soft is leader c's soft state at now.
-func soft(now core.Tick, c *meta.Control) *ops.Leader {
+// soft is leader c's soft state at t.
+func soft(t lease.Time, c *meta.Control) *ops.Leader {
+	now := t.Boot
 	l := &ops.Leader{}
+	c.Evicting(t, func(id uint64, left core.Tick) {
+		e := ops.Eviction{Session: id, FenceInUs: left}
+		if i := slices.IndexFunc(c.SessionTable().Sessions, func(s meta.SessionEntry) bool { return s.ID == id }); i >= 0 {
+			e.Node = c.SessionTable().Sessions[i].Node
+		}
+		l.Evictions = append(l.Evictions, e)
+	})
 	if det := c.Detector(); det != nil {
 		for _, d := range c.Disks() {
 			heard, flaps, ok := det.Heard(d.ID)

@@ -123,6 +123,10 @@
           "drain": {
             "type": "boolean"
           },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "failing": {
             "type": "string",
             "x-rock-solid-name": false
@@ -397,6 +401,51 @@
               "x-rock-solid-name": false
             },
             "type": "array"
+          },
+          "session": {
+            "properties": {
+              "grants": {
+                "items": {
+                  "properties": {
+                    "buffered_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "flushed_since_answer_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "grant_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "pool": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "incarnation": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lease_left_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "renewal_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
           "unanswered_loops": {
             "items": {

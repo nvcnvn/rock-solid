@@ -287,6 +287,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "fill_blocks": {
             "minimum": 0,
             "type": "integer"
@@ -467,6 +471,26 @@
               },
               "stalled_in_flap_window": {
                 "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "evictions": {
+          "items": {
+            "properties": {
+              "fence_in_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "session": {
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "type": "object"
@@ -903,6 +927,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "followers": {
             "items": {
               "properties": {
@@ -1008,6 +1036,30 @@
     },
     "session": {
       "properties": {
+        "grants": {
+          "items": {
+            "properties": {
+              "buffered_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "flushed_since_answer_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "grant_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "id": {
           "minimum": 0,
           "type": "integer"

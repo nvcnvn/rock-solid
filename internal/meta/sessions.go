@@ -313,18 +313,36 @@ type sessionPlants struct {
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.
 func (c *Control) due(tm *sessTimer, t lease.Time) bool {
-	w := tm.wait
+	w := c.waitOf(tm)
+	return t.Boot-min(tm.at.Boot, t.Boot) >= w && t.Raw-min(tm.at.Raw, t.Raw) >= w
+}
+
+// waitOf is the wait after the session's last renewal before it may be fenced.
+func (c *Control) waitOf(tm *sessTimer) core.Tick {
 	switch {
 	case c.plant.evictAtOnce && tm.evict:
-		return true
+		return 0
 	case c.plant.countOnOwnClock:
-		w = SessionLease
-	case w == 0 && c.plant.deadWaitLease:
-		w = SessionLease
-	case w == 0:
-		w = DeadWait
+		return SessionLease
+	case tm.wait == 0 && c.plant.deadWaitLease:
+		return SessionLease
+	case tm.wait == 0:
+		return DeadWait
 	}
-	return t.Boot-min(tm.at.Boot, t.Boot) >= w && t.Raw-min(tm.at.Raw, t.Raw) >= w
+	return tm.wait
+}
+
+// Evicting calls f with each live session this leader is evicting and the time left at t, on the
+// slower of its two clocks, before its wait passes and it is fenced.
+func (c *Control) Evicting(t lease.Time, f func(id uint64, left core.Tick)) {
+	for i := range c.timers {
+		tm := &c.timers[i]
+		if !tm.evict || !c.live(tm.id) {
+			continue
+		}
+		w := c.waitOf(tm)
+		f(tm.id, max(w-min(t.Boot-min(tm.at.Boot, t.Boot), w), w-min(t.Raw-min(tm.at.Raw, t.Raw), w)))
+	}
 }
 
 // acknowledged reports whether every node with a disk committed up holds session-table version

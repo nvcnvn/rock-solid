@@ -47,6 +47,11 @@ func haltWhy(causes []string, all bool) string {
 	case slices.Contains(causes, "comparison"):
 		why = append(why, "by a replica comparison, so check that their nodes run the release of the group's other voters; the replacement deletes their state, and a support bundle keeps no replica's state: rock-solid support-bundle")
 	}
+	for _, c := range causes {
+		if err, ok := strings.CutPrefix(c, "stopped: "); ok {
+			why = append(why, "by its own store, "+err+", which the control plane replaces after refill_after")
+		}
+	}
 	if len(why) == 0 {
 		return ""
 	}
@@ -72,7 +77,10 @@ func (v *view) groups() []GroupStatus {
 			for _, f := range v.read {
 				for _, r := range f.Replicas {
 					if r.Group == g.Group && r.ID == vt.ID {
-						if r.HaltIndex != 0 {
+						switch {
+						case r.Error != "":
+							halted, causes = true, append(causes, "stopped: "+r.Error)
+						case r.HaltIndex != 0:
 							halted, causes = true, append(causes, r.HaltCause)
 						}
 						s.Leader = max(s.Leader, r.Leader)

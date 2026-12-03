@@ -2,10 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -116,5 +120,47 @@ func TestExporterGoesAbsentWhenStale(t *testing.T) {
 	now = now.Add(time.Second)
 	if code := get(); code != http.StatusServiceUnavailable {
 		t.Fatalf("past three intervals: %d", code)
+	}
+}
+
+// status, explain and facts read the node answers a failing seeded run saved, as they read a
+// cluster's, at the time the files were saved; facts --diff reads each directory in turn.
+func TestExplainReadsADump(t *testing.T) {
+	save := func(at time.Duration, fs ...ops.Facts) string {
+		dir := t.TempDir()
+		for _, f := range fs {
+			b, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(dir, fmt.Sprintf("node-%d.json", f.Node.ID))
+			when := time.Unix(0, 0).Add(at)
+			if err := errors.Join(os.WriteFile(p, b, 0o644), os.Chtimes(p, when, when)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	voter := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 1, Release: 1, Roles: []string{"control-plane"}},
+		Replicas: []ops.Replica{{Group: 1, ID: 1, Leader: 1, Lease: true, Applied: 9}}, Ctl: &ops.Ctl{}, Leader: &ops.Leader{}}
+	client := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 4, Release: 1, Roles: []string{"storage", "mount"}},
+		Session: ops.Session{ID: 7, Incarnation: 1, LeaseLeftUs: 8_000_000, Grants: []ops.Grant{{Pool: 1, Grant: 100, Buffered: 90, Flushed: 250}}}}
+	first, last := save(16*time.Second, voter, client), save(17*time.Second, voter, client)
+	var out strings.Builder
+	if code := runExplain([]string{"node", "node-4", "--from", last}, &out, &out); code != 0 ||
+		!strings.Contains(out.String(), "grant    pool 1: 100 blocks, 90 buffered, 250 flushed") || !strings.Contains(out.String(), "past its reuse budget of 300") {
+		t.Fatalf("explain node-4 exits %d:\n%s", code, out.String())
+	}
+	out.Reset()
+	if runStatus([]string{"--from", last}, &out, &out); !strings.Contains(out.String(), "1970-01-01 00:00:17 UTC · read 2 of 2 nodes") {
+		t.Fatalf("status of the dump:\n%s", out.String())
+	}
+	out.Reset()
+	if code := runFacts([]string{"node-4", "--from", last}, &out, &out); code != 0 || !strings.Contains(out.String(), `"flushed_since_answer_blocks":250`) {
+		t.Fatalf("facts node-4 exits %d:\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := runFacts([]string{"--diff", "-o", "json", "--from", first + "," + last}, &out, &out); code != 0 || !strings.Contains(out.String(), `"at": "1970-01-01 00:00:1`) {
+		t.Fatalf("facts --diff of two snapshots exits %d:\n%s", code, out.String())
 	}
 }

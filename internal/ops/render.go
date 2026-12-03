@@ -329,6 +329,21 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if n.ReportsTo != 0 {
 			b.WriteString(fmt.Sprintf("reports  to the control-plane voter on %s\n", NodeName(n.ReportsTo)))
 		}
+		if s := n.Session; s.ID != 0 {
+			b.WriteString(fmt.Sprintf("session  %d, incarnation %d: lease %s left, last renewal answered %s ago\n", s.ID, s.Incarnation, us(s.LeaseLeftUs), us(s.RenewalAgeUs)))
+			for _, it := range st.Coming {
+				if it.Rule == "session_evicting" && it.Explain == explainNode(n.Node) {
+					b.WriteString("evicted  " + it.Text + "\n")
+				}
+			}
+			for _, g := range s.Grants {
+				b.WriteString(fmt.Sprintf("grant    pool %d: %d blocks, %d buffered, %d flushed since the heartbeat its answer named", g.Pool, g.Grant, g.Buffered, g.Flushed))
+				if over := g.Over(); over != "" {
+					b.WriteString("; " + over)
+				}
+				b.WriteString("\n")
+			}
+		}
 		switch r := n.Recorder; {
 		case !n.Read:
 		case r.Dir == "":
@@ -362,6 +377,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
+		}
+		if d.Error != "" && d.Health.IOErrors+d.Health.ChecksumErrors > 0 {
+			b.WriteString(fmt.Sprintf("errors   %d I/O errors, %d checksum failures since it opened\n", d.Health.IOErrors, d.Health.ChecksumErrors))
 		}
 		switch {
 		case d.Health.SMARTError != "" && d.Health.SMARTAgeUs != 0:

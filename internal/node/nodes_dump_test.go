@@ -99,8 +99,9 @@ func (f *factsRing) take() snapshot {
 	return s
 }
 
-// step keeps a snapshot once a simulated second, and looks for a broken invariant every dumpCheck
-// until it first finds one, keeping the snapshots before it and one at it.
+// step keeps a snapshot once a simulated second, and looks for a broken invariant, a recorded one
+// at every step and any every dumpCheck, until it first finds one, keeping the snapshots before it
+// and one at it.
 func (f *factsRing) step() {
 	now := f.r.s.Time()
 	if now >= f.next {
@@ -109,11 +110,15 @@ func (f *factsRing) step() {
 		}
 		f.snaps, f.next = append(f.snaps, f.take()), now+Interval
 	}
-	if f.first == nil && now >= f.check {
-		f.check = now + dumpCheck
-		if v := f.r.inv.Broken(); v != nil {
-			f.first, f.firstAt, f.beforeFirst = v, now, append(slices.Clone(f.snaps), f.take())
-		}
+	if f.first != nil {
+		return
+	}
+	v := f.r.inv.Recorded()
+	if v == nil && now >= f.check {
+		f.check, v = now+dumpCheck, f.r.inv.Broken()
+	}
+	if v != nil {
+		f.first, f.firstAt, f.beforeFirst = v, now, append(slices.Clone(f.snaps), f.take())
 	}
 }
 
@@ -233,4 +238,77 @@ func TestAFailingRunWritesItsFacts(t *testing.T) {
 			t.Fatalf("%s: node %d, %v", p, f.Node.ID, err)
 		}
 	}
+}
+
+// firstGrants is how node id's grants at the first sight of a broken invariant are past their
+// budget, from its facts in the snapshot taken then; "" for none.
+func (f *factsRing) firstGrants(id uint32) string {
+	if len(f.beforeFirst) == 0 {
+		return ""
+	}
+	for _, n := range f.beforeFirst[len(f.beforeFirst)-1].nodes {
+		if n.id != id {
+			continue
+		}
+		fs, err := ops.DecodeFacts(n.body)
+		if err != nil {
+			return ""
+		}
+		for _, g := range fs.Session.Grants {
+			if over := g.Over(); over != "" {
+				return over
+			}
+		}
+	}
+	return ""
+}
+
+// A storage node whose disks fail every write stops their stores and the MetaStore replicas on
+// them, and the facts a failing run leaves name each replica and disk with its error, which status
+// reads as a halted replica and a failing disk.
+func TestTheDumpNamesAHaltedReplica(t *testing.T) {
+	const failAt, failed = 20 * Interval, firstStore + 1
+	r := newNodesRun(t, 0, loopPlants{})
+	injected := false
+	r.planted = func() {
+		if !injected && r.s.Time() >= failAt {
+			injected = true
+			for i := range devicesOn[failed-firstStore] {
+				r.s.Node(failed).Disk(i).Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
+			}
+		}
+	}
+	if err := r.run(); err == nil || r.ring.dir == "" {
+		t.Fatalf("the run gave %v and wrote no facts", err)
+	}
+	snaps, _ := filepath.Glob(filepath.Join(r.ring.dir, "t*"))
+	in := ops.Input{Cluster: "sim"}
+	files, _ := filepath.Glob(filepath.Join(snaps[len(snaps)-1], "node-*.json"))
+	var replica, disk string
+	for _, p := range files {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := ops.DecodeFacts(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rp := range f.Replicas {
+			if rp.Error != "" {
+				replica = fmt.Sprintf("group %d replica %d: %s", rp.Group, rp.ID, rp.Error)
+			}
+		}
+		for _, k := range f.Disks {
+			if k.Error != "" {
+				disk = k.Error
+			}
+		}
+		in.Reads = append(in.Reads, ops.Read{Node: f.Node.ID, Facts: &f, Addr: p})
+	}
+	text := ops.Assess(&in).Text()
+	if replica == "" || disk == "" || !strings.Contains(text, "by its own store") || !strings.Contains(text, "its store stopped: "+disk) {
+		t.Fatalf("node %d's facts name replica %q and disk error %q; status:\n%s", failed, replica, disk, text)
+	}
+	t.Logf("%s; status:\n%s", replica, text)
 }

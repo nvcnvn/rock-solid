@@ -77,6 +77,9 @@ var scenarios = map[string]func(c *cluster){
 	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
 	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
 	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
+	"session_evicting": func(c *cluster) {
+		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
+	},
 	"purge_stalled": func(c *cluster) {
 		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 90_000_000}
 	},
@@ -491,5 +494,17 @@ func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T
 	scenarios["mount_attach_failed"](c)
 	if text := c.status().Text(); !strings.Contains(text, "failed to attach: mount /mnt/v3: no such device · mount_attach_failed") {
 		t.Errorf("status lacks the attach failure:\n%s", text)
+	}
+}
+
+// A disk whose store stopped names its store's error in status and explain disk.
+func TestADiskWhoseStoreStoppedShowsItsError(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Disks[0].Error = "chunkstore: no free segment"
+	st := c.status()
+	ex, err := st.Explain("disk", "1")
+	if err != nil || !strings.Contains(st.Text(), "disk 1 (node-1) is failing: its store stopped: chunkstore: no free segment") ||
+		!strings.Contains(ex, "failing  its store stopped: chunkstore: no free segment") {
+		t.Fatalf("%v; status:\n%s\nexplain disk 1:\n%s", err, st.Text(), ex)
 	}
 }

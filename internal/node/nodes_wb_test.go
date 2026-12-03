@@ -158,11 +158,11 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 		}
 		return nil
 	})
-	w.inv.Register(invWbGranted, func() error { return w.grantErr })
-	w.inv.Register(invWbAnswered, func() error { return w.answerErr })
-	w.inv.Register(invWbBudget, func() error { return w.budgetErr })
-	w.inv.Register(invWbErrno, func() error { return w.errnoErr })
-	w.inv.Register(invWbKernel, func() error { return w.kernErr })
+	w.inv.Record(invWbGranted, &w.grantErr)
+	w.inv.Record(invWbAnswered, &w.answerErr)
+	w.inv.Record(invWbBudget, &w.budgetErr)
+	w.inv.Record(invWbErrno, &w.errnoErr)
+	w.inv.Record(invWbKernel, &w.kernErr)
 	return w
 }
 
@@ -731,12 +731,16 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 }
 
 // A daemon whose Buffer drops its reuse budget, reusing its grant for the whole session lease,
-// buffers past the budget the leader's last answer gave, which fails a write-back run.
+// buffers past the budget the leader's last answer gave, which fails a write-back run, and the
+// node's facts at the first sight of it show the grant used past its budget.
 func TestAPlantedGrantClientBugFailsTheWriteBackRun(t *testing.T) {
 	for seed := range uint64(wbSeeds) {
 		w := newWbRun(t, wbFirstSeed+seed)
 		w.sr.nl.N.Grants().PlantWholeLease()
 		if _, err := w.run(); err != nil && strings.Contains(err.Error(), invWbBudget) {
+			if over := w.ring.firstGrants(w.sr.id); over == "" {
+				t.Errorf("seed %d: node %d's facts at the first sight of the break show no grant past its budget:\n%v", wbFirstSeed+seed, w.sr.id, err)
+			}
 			return
 		}
 	}

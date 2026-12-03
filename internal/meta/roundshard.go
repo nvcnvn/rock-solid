@@ -113,6 +113,9 @@ func NewRoundShard(l *loop.Loop, lg *loop.Log, cfg RoundConfig) *RoundShard {
 	return a
 }
 
+// Group is the replica's group.
+func (a *RoundShard) Group() uint64 { return a.cfg.Shard.Raft.Group }
+
 // ReplicaID is the replica's ID in its group.
 func (a *RoundShard) ReplicaID() uint64 { return a.cfg.Shard.Raft.ID }
 
