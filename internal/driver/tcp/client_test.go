@@ -136,23 +136,13 @@ func TestAPeerThatDialedInIsForgottenWhenASendToItFails(t *testing.T) {
 	}
 }
 
-// A dialed-in peer whose hello the loop cannot answer, its pool full, is refused and not kept.
+// A dialed-in peer whose hello the loop cannot answer for holdLimit, its pool full, is closed and
+// not kept. Its hello was read, so the machine may get one PeerLost for it, never more.
 func TestAPeerWhoseHelloCannotBeAnsweredIsNotKept(t *testing.T) {
 	r := newRigOn(t, 1, 1<<20, true)
 	a := r.nodes[0]
-	var held []core.IOBuf
-	for {
-		b, err := a.pool.Alloc(core.BlockSize)
-		if err != nil {
-			break
-		}
-		held = append(held, b)
-	}
-	defer func() {
-		for _, b := range held {
-			a.pool.Free(b)
-		}
-	}()
+	held := fill(a.pool)
+	defer release(a.pool, held)
 	c, err := Dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), core.NodeID{Node: 9}, a.pool, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -162,11 +152,10 @@ func TestAPeerWhoseHelloCannotBeAnsweredIsNotKept(t *testing.T) {
 		r.step(1)
 		time.Sleep(time.Millisecond)
 	}
-	for i := 0; i < 100 && a.links() != 0; i++ {
-		r.step(1)
-		time.Sleep(time.Millisecond)
+	for range holdLimit/holdRetry + 2 {
+		r.retry()
 	}
-	if a.links() != 0 || len(a.d.peers) != 0 || len(a.d.index) != 0 || len(a.m.lost) != 0 {
+	if a.links() != 0 || len(a.d.peers) != 0 || len(a.d.index) != 0 || len(a.m.lost) > 1 {
 		t.Fatalf("links %d, peers %+v, lost %v", a.links(), a.d.peers, a.m.lost)
 	}
 }

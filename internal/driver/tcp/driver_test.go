@@ -449,34 +449,18 @@ func TestABreakCountsOncePerPeerNodeAndNeverForAStopOrRestart(t *testing.T) {
 func TestALocalCloseIsNoBreak(t *testing.T) {
 	r := newRig(t, 2, 1<<20)
 	a, b := r.nodes[0], r.nodes[1]
-	reach := func() {
-		t.Helper()
-		a.send(b.id, "hi", nil, true)
-		a.fire()
-		r.step(20)
-		if a.links() != 1 {
-			t.Fatalf("a holds %d links, lost %v", a.links(), a.m.lost)
-		}
-	}
-	reach()
-	var held []core.IOBuf
-	for {
-		buf, err := a.pool.Alloc(firstBatch)
-		if err != nil {
-			break
-		}
-		held = append(held, buf)
-	}
+	r.reach(a, b)
+	held := fill(a.pool)
 	a.send(b.id, "hi", nil, true)
 	a.fire()
-	r.step(20)
+	for range holdLimit/holdRetry + 2 {
+		r.retry()
+	}
 	if len(a.m.lost) == 0 {
-		t.Fatalf("a send with no buffer left kept the connection")
+		t.Fatalf("a send with no buffer for %d kept the connection", holdLimit)
 	}
-	for _, buf := range held {
-		a.pool.Free(buf)
-	}
-	reach()
+	release(a.pool, held)
+	r.reach(a, b)
 	if got := breaks(a.d); len(got) != 0 {
 		t.Fatalf("breaks %v, want none", got)
 	}

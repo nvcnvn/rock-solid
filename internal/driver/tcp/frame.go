@@ -123,8 +123,9 @@ func (d *decoder) read(k int) int {
 
 // take completes a frame into f from what was read straight in and from the read-ahead in, whose
 // bytes it consumes, and returns true, or false when the frame needs more, with in empty. Its
-// inline bytes alias the decoder's until the next call. A bad frame is ErrFrame, ErrChecksum or
-// the pool's error, after which the decoder holds nothing and the stream is broken.
+// inline bytes alias the decoder's until the next call. A bad frame is ErrFrame or ErrChecksum,
+// after which the decoder holds nothing and the stream is broken. The pool's error leaves the
+// frame's header in the decoder and the bytes after it in in, so a later call retries.
 func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
 	if d.out {
 		d.n, d.want, d.dlen, d.got, d.out = 0, 0, 0, 0, false
@@ -138,8 +139,11 @@ func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
 			*in = b
 			return false, nil
 		}
-		if err := d.header(pool); err != nil {
+		if err := d.header(pool); err == ErrFrame {
 			d.reset(pool)
+			return false, err
+		} else if err != nil {
+			*in = b
 			return false, err
 		}
 	}

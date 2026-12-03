@@ -177,23 +177,27 @@ func (p *Pool) Live() int { return p.live }
 // allocations it could not satisfy since it was made.
 type PoolUse struct{ Bytes, Used, Live, LargestFree, Refused int }
 
-// Use is the pool's use now. It walks every block for the longest free run a buffer can take, so
-// it is for reports, never the data path.
+// Use is the pool's use now.
 func (p *Pool) Use() PoolUse {
-	u := PoolUse{Bytes: len(p.blocks) * BlockSize, Used: p.used, Live: p.live, Refused: p.refused}
-	free := 0
-	for i := 0; i < len(p.blocks); {
-		if i%p.perRegion == 0 {
-			free = 0
-		}
+	return PoolUse{Bytes: len(p.blocks) * BlockSize, Used: p.used, Live: p.live, LargestFree: p.LargestFree(), Refused: p.refused}
+}
+
+// LargestFree is the longest free run one buffer can take, in bytes. It walks the buffers and free
+// blocks above the lowest free block, so it is for reports and retries, never the data path.
+func (p *Pool) LargestFree() int {
+	best, free := 0, 0
+	for i := p.low; i < len(p.blocks); {
 		if run := int(p.blocks[i].run); run > 0 {
 			free = 0
 			i += run
 			continue
 		}
+		if i%p.perRegion == 0 {
+			free = 0
+		}
 		free++
-		u.LargestFree = max(u.LargestFree, free*BlockSize)
+		best = max(best, free)
 		i++
 	}
-	return u
+	return best * BlockSize
 }

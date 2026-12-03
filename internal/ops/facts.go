@@ -52,7 +52,8 @@ type Facts struct {
 
 // Loop is one of the node's event loops and its buffer pool: its bytes, the bytes and buffers
 // handed out, the longest free run one buffer can take, and the allocations it refused since the
-// loop started, each a link closed, a frame dropped or a write refused.
+// loop started, each a request it could not meet: a batch buffer a send fell back from, a held
+// link's retry, a frame dropped or a write refused.
 type Loop struct {
 	Loop        uint32 `json:"loop"`
 	PoolBytes   uint64 `json:"pool_bytes"`
@@ -72,8 +73,8 @@ func AppendLoop(dst []Loop, loop uint32, p core.BufPool) []Loop {
 	return append(dst, Loop{Loop: loop, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used), Live: uint64(u.Live), LargestFree: uint64(u.LargestFree), Refused: uint64(u.Refused)})
 }
 
-// Full reports a pool past nine tenths used, at which a 512 KiB batch buffer or a large frame
-// may already find no run to fit in.
+// Full reports a pool past nine tenths used, at which a large frame or batch buffer may already
+// find no run to fit in.
 func (l *Loop) Full() bool { return l.PoolBytes > 0 && l.Used*10 > l.PoolBytes*9 }
 
 // Text is the pool's use as status and explain print it.

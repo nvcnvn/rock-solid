@@ -55,6 +55,8 @@ type BufPool interface {
 	Bytes(b IOBuf) []byte
 	// Free returns a buffer; freeing twice or freeing a stale handle is a fatal error.
 	Free(b IOBuf)
+	// LargestFree is the most bytes one Alloc can take now, a walk of the pool, off the data path.
+	LargestFree() int
 }
 
 // PoolExhaustedError reports an allocation the pool cannot satisfy now.

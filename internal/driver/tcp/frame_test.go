@@ -17,9 +17,28 @@ func encode(kind byte, inline, data []byte) []byte {
 	return b
 }
 
+// flaky refuses an allocation where the next bit of refuse is set, never twice running, so the
+// driver's retry of a held connection always gets one.
+type flaky struct {
+	*core.Pool
+	refuse  uint64
+	calls   int
+	refused bool
+}
+
+func (p *flaky) Alloc(n int) (core.IOBuf, error) {
+	p.calls++
+	if p.refuse>>(p.calls%64)&1 == 1 && !p.refused {
+		p.refused = true
+		return core.NoBuf, &core.PoolExhaustedError{Requested: n}
+	}
+	p.refused = false
+	return p.Pool.Alloc(n)
+}
+
 // decodeAll reads stream into a decoder at most piece bytes a read and returns its frames'
-// inline bytes and data, and its error.
-func decodeAll(stream []byte, piece int, pool *core.Pool) ([][]byte, [][]byte, error) {
+// inline bytes and data, and its error. A flaky pool's refusal is retried, as a held connection is.
+func decodeAll(stream []byte, piece int, pool core.BufPool) ([][]byte, [][]byte, error) {
 	var d decoder
 	var f frame
 	var inl, data [][]byte
@@ -27,6 +46,9 @@ func decodeAll(stream []byte, piece int, pool *core.Pool) ([][]byte, [][]byte, e
 	var in []byte
 	for {
 		ok, err := d.take(pool, &in, &f)
+		if p, _ := pool.(*flaky); err != nil && p != nil && p.refused {
+			continue
+		}
 		if err != nil {
 			return inl, data, err
 		}
@@ -34,7 +56,7 @@ func decodeAll(stream []byte, piece int, pool *core.Pool) ([][]byte, [][]byte, e
 			inl = append(inl, bytes.Clone(f.inline))
 			var b []byte
 			if f.data != core.NoBuf {
-				b = bytes.Clone(pool.Bytes(f.data))
+				b = bytes.Clone(pool.Bytes(f.data)[:d.dlen])
 				pool.Free(f.data)
 			}
 			data = append(data, b)
@@ -113,13 +135,14 @@ func TestBadFramesAreRefused(t *testing.T) {
 }
 
 func FuzzDecoder(f *testing.F) {
-	f.Add(encode(kindMsg, []byte("x"), []byte("data")), uint8(3))
-	f.Add(encode(kindHello, make([]byte, helloLen), nil), uint8(1))
-	f.Add(encode(kindHello, make([]byte, 64), nil), uint8(7))
-	f.Fuzz(func(t *testing.T, stream []byte, piece uint8) {
+	f.Add(encode(kindMsg, []byte("x"), []byte("data")), uint8(3), uint64(0))
+	f.Add(encode(kindHello, make([]byte, helloLen), nil), uint8(1), uint64(0))
+	f.Add(encode(kindHello, make([]byte, 64), nil), uint8(7), uint64(0))
+	f.Add(append(encode(kindMsg, nil, []byte("data")), encode(kindMsg, []byte("y"), make([]byte, 5000))...), uint8(9), ^uint64(0))
+	f.Fuzz(func(t *testing.T, stream []byte, piece uint8, refuse uint64) {
 		pool := testPool(64 << 10)
 		whole, wdata, werr := decodeAll(stream, len(stream)+1, pool)
-		inl, data, err := decodeAll(stream, int(piece)+1, pool)
+		inl, data, err := decodeAll(stream, int(piece)+1, &flaky{Pool: pool, refuse: refuse})
 		if (err == nil) != (werr == nil) || len(inl) != len(whole) {
 			t.Fatalf("pieces of %d: %d frames, %v; whole: %d, %v", piece, len(inl), err, len(whole), werr)
 		}

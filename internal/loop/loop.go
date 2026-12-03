@@ -385,22 +385,23 @@ func (l *Loop) QueuedOn(c ConnID) int {
 	return 0
 }
 
-// Pause stops reporting listener c to Accept until the first pass at or after until, for an
-// accept error that lasts while the listener stays readable.
+// Pause stops reporting c until the first pass at or after until: a listener to Accept, for an
+// accept error that lasts while it stays readable; a peer connection to Read, for a driver that
+// holds it back, which that pass then reads whether or not bytes wait. A paused peer that hangs up
+// is closed and reported Closed. A connection paused already keeps its pause's end.
 func (l *Loop) Pause(c ConnID, until core.Tick) {
 	cn := l.conn(c)
-	if cn == nil || !cn.listen {
+	if cn == nil || !cn.listen && !cn.peer {
 		return
 	}
-	cn.until = until
 	if !cn.muted {
-		cn.muted = true
+		cn.muted, cn.until = true, until
 		l.interest(c)
 		l.paused = append(l.paused, c)
 	}
 }
 
-// resume watches again each paused listener whose pause is over.
+// resume watches again each paused connection whose pause is over, and reads a paused peer.
 func (l *Loop) resume() {
 	k := 0
 	for _, c := range l.paused {
@@ -413,6 +414,9 @@ func (l *Loop) resume() {
 		default:
 			cn.muted = false
 			l.interest(c)
+			if !cn.listen {
+				l.ready = append(l.ready, Ready{Token: uint64(c), In: true})
+			}
 		}
 	}
 	l.paused = l.paused[:k]
@@ -435,7 +439,7 @@ type Pending struct {
 	// queued since the last flush, a connection that filled its read budget in the last pass,
 	// events the driver deferred, or a failed write reported to it after its Flush.
 	Work bool
-	// Deadline is the earliest timer or end of a listener's pause, 0 when there is none.
+	// Deadline is the earliest timer or end of a pause, 0 when there is none.
 	Deadline core.Tick
 }
 
@@ -451,7 +455,7 @@ func (l *Loop) Pending() Pending {
 }
 
 // Pass is one turn of the loop: wait, read the clocks, deliver Resumed if the node stood still
-// since the last pass, fire the timers due, watch again the listeners whose pause is over,
+// since the last pass, fire the timers due, watch again the connections whose pause is over,
 // deliver disk completions, handle the inbox, then peer connections before clients, write each
 // connection once, stop or resume reading clients at the queue cap, submit disk I/O and arm the
 // timer. Now and Raw never go back: a reading below the last one leaves them where they were,
@@ -610,6 +614,12 @@ func (l *Loop) handle(peer bool) {
 			}
 		}
 		switch {
+		case r.Hup && cn.muted && peer:
+			if e, err := unix.GetsockoptInt(cn.fd, unix.SOL_SOCKET, unix.SO_ERROR); err == nil {
+				cn.err = unix.Errno(e)
+			}
+			l.Close(c)
+			l.d.Closed(c)
 		case (r.In || r.Hup) && (peer || l.queued < l.cfg.QueueCap):
 			l.read(c)
 		case r.Hup && cn.muted:
