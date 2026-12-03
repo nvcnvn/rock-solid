@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 const (
@@ -50,6 +51,8 @@ type Driver struct {
 	// breaks are when a connection this side dialed broke after its peer's hello, once the peer
 	// named the same incarnation again, the newest maxBreaks within breakWindow, oldest first.
 	breaks []linkBreak
+	// closes are each peer loop's connection's last close, why and when.
+	closes []linkClose
 	cfg    Config
 	rand   *core.Rand
 	inc    uint64
@@ -216,8 +219,11 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 		}
 		ok, err := cs.dec.take(pool, &in, &d.f)
 		switch {
+		case err == ErrFrame || err == ErrChecksum:
+			d.fail(c, trace.CloseBadFrame)
+			return
 		case err != nil:
-			d.fail(c)
+			d.fail(c, trace.CloseNoBuffer)
 			return
 		case ok:
 			d.onFrame(c)
@@ -228,7 +234,7 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 		v, size := cs.dec.space(pool, scratch)
 		n, ended := d.L.Readv(c, v)
 		if ended {
-			d.closed(c, true)
+			d.Closed(c)
 			return
 		}
 		in = scratch[:cs.dec.read(n)]
@@ -245,7 +251,7 @@ func (d *Driver) onFrame(c loop.ConnID) {
 		if d.f.data != core.NoBuf {
 			d.L.Context().Pool.Free(d.f.data)
 		}
-		d.fail(c)
+		d.fail(c, trace.CloseBadFrame)
 	default:
 		d.ev = core.Event{Kind: core.EvNetRecv, Peer: d.peers[cs.peer].id}
 		d.ev.Msg.Len = uint16(copy(d.ev.Msg.Body[:], d.f.inline))
@@ -265,7 +271,7 @@ func (d *Driver) named(c loop.ConnID) {
 	if cs.dialed {
 		p := &d.peers[cs.peer]
 		if p.id != id || p.known || p.conn != c {
-			d.fail(c)
+			d.fail(c, trace.CloseBadFrame)
 			return
 		}
 		d.rehello(p, inc)
@@ -273,14 +279,14 @@ func (d *Driver) named(c loop.ConnID) {
 		return
 	}
 	if cs.peer >= 0 {
-		d.fail(c)
+		d.fail(c, trace.CloseBadFrame)
 		return
 	}
 	i := d.peer(id)
 	p := &d.peers[i]
 	old, replace := p.conn, p.up
 	if replace && p.dialed && (!p.known || p.inc == inc) && less(d.cfg.Self, id) {
-		d.fail(c)
+		d.fail(c, trace.CloseReplaced)
 		return
 	}
 	cs.peer = i
@@ -292,6 +298,7 @@ func (d *Driver) named(c loop.ConnID) {
 	d.rehello(p, inc)
 	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt, p.from = c, true, false, true, inc, 0, 0, d.conns[c.Slot()].from
 	if replace {
+		d.closing(id, trace.CloseReplaced, 0)
 		d.L.Close(old)
 		d.conns[old.Slot()].dec.reset(d.L.Context().Pool)
 		d.conns[old.Slot()] = conn{peer: -1}
@@ -305,12 +312,24 @@ func less(a, b core.NodeID) bool {
 }
 
 // Closed reports c ended by the loop: an EOF, a reset or a failed write.
-func (d *Driver) Closed(c loop.ConnID) { d.closed(c, true) }
+func (d *Driver) Closed(c loop.ConnID) {
+	e := d.L.Ended(c)
+	why := trace.CloseError
+	switch e {
+	case 0:
+		why = trace.ClosePeer
+	case unix.ECONNRESET, unix.EPIPE:
+		why = trace.CloseReset
+	case unix.ETIMEDOUT:
+		why = trace.CloseTimeout
+	}
+	d.closed(c, true, why, e)
+}
 
 // fail closes c for a transport error the driver found.
-func (d *Driver) fail(c loop.ConnID) {
+func (d *Driver) fail(c loop.ConnID, why trace.Close) {
 	d.L.Close(c)
-	d.closed(c, true)
+	d.closed(c, true, why, 0)
 }
 
 // closed forgets c, discarding a partial frame, and, when c was its peer's connection, delivers
@@ -318,8 +337,10 @@ func (d *Driver) fail(c loop.ConnID) {
 // its peer's hello starts or lengthens the peer's backoff. A peer that dialed in, which this side
 // never dialed since, is forgotten with its PeerLost, now or by the next pass, so peers that
 // connect once under fresh IDs, as the operator's command line does, leave nothing behind. A
-// close with deliver false is a send's, for this side's own limits, so no break of the link.
-func (d *Driver) closed(c loop.ConnID, deliver bool) {
+// close with deliver false is a send's, for this side's own limits, so no break of the link. The
+// close of a peer's connection is recorded with why and its errno when this side dialed it or
+// closed it for a limit of its own; as for breaks, the dialing side records the others.
+func (d *Driver) closed(c loop.ConnID, deliver bool, why trace.Close, errno unix.Errno) {
 	cs := d.conn(c)
 	if cs == nil {
 		return
@@ -333,6 +354,9 @@ func (d *Driver) closed(c loop.ConnID, deliver bool) {
 	p := &d.peers[i]
 	if !p.up || p.conn != c {
 		return
+	}
+	if p.dialed || why.Own() {
+		d.closing(p.id, why, errno)
 	}
 	if p.dialed && p.known && deliver {
 		p.broken, p.brokeAt = true, d.L.Context().Now
@@ -348,6 +372,26 @@ func (d *Driver) closed(c loop.ConnID, deliver bool) {
 		return
 	}
 	d.lose(i)
+}
+
+// linkClose is a peer loop's connection's last close: why, its errno and when.
+type linkClose struct {
+	peer  core.NodeID
+	why   trace.Close
+	errno unix.Errno
+	at    core.Tick
+}
+
+// closing records the close of peer's connection, in the recorder too, keeping the newest
+// maxBreaks peers' within breakWindow.
+func (d *Driver) closing(peer core.NodeID, why trace.Close, errno unix.Errno) {
+	now := d.L.Context().Now
+	d.L.Note(trace.Record{Name: trace.EvLinkClosed, Fields: [trace.MaxFields]uint64{trace.Peer(peer), uint64(why), uint64(errno)}})
+	d.closes = slices.DeleteFunc(d.closes, func(c linkClose) bool { return c.peer == peer || now-c.at > breakWindow })
+	if len(d.closes) == maxBreaks {
+		d.closes = slices.Delete(d.closes, 0, 1)
+	}
+	d.closes = append(d.closes, linkClose{peer, why, errno, now})
 }
 
 // breakWindow is how far back Breaks counts.
@@ -380,32 +424,56 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 	}
 }
 
-// Breaks calls f with each peer node and its link's breaks within the last hour: the most any one
-// of its loops had, since one fault breaks every loop's connection at once. A break counts only
-// once the peer loop answers again under the same incarnation, so a node that stopped or
-// restarted counts none.
-func (d *Driver) Breaks(f func(node uint32, n uint32)) {
+// Link is a peer node's link as a loop's driver saw it: its breaks within the last hour, the most
+// any one of the node's loops had, since one fault breaks every loop's connection at once; and the
+// newest close the driver recorded within the hour of a connection to one of them, why, its errno
+// and its age, Why CloseNone for none.
+type Link struct {
+	Node  uint32
+	Lost  uint32
+	Why   trace.Close
+	Errno unix.Errno
+	Age   core.Tick
+}
+
+// Reason is why the link's connection last closed, with its errno's name when it has one.
+func (l *Link) Reason() string {
+	if l.Errno != 0 {
+		return l.Why.String() + " " + unix.ErrnoName(l.Errno)
+	}
+	return l.Why.String()
+}
+
+// Links calls f with each peer node whose link broke or closed within the last hour. A break
+// counts only once the peer loop answers again under the same incarnation, so a node that
+// stopped or restarted counts none.
+func (d *Driver) Links(f func(Link)) {
 	now := d.L.Context().Now
+	var links []Link
+	at := func(node uint32) *Link {
+		i := slices.IndexFunc(links, func(l Link) bool { return l.Node == node })
+		if i < 0 {
+			links, i = append(links, Link{Node: node}), len(links)
+		}
+		return &links[i]
+	}
 	counted := make(map[core.NodeID]uint32)
-	var order []core.NodeID
 	for _, b := range d.breaks {
 		if now-b.at <= breakWindow {
-			if counted[b.peer] == 0 {
-				order = append(order, b.peer)
-			}
 			counted[b.peer]++
+			l := at(b.peer.Node)
+			l.Lost = max(l.Lost, counted[b.peer])
 		}
 	}
-	most := make(map[uint32]uint32)
-	var nodes []uint32
-	for _, p := range order {
-		if _, ok := most[p.Node]; !ok {
-			nodes = append(nodes, p.Node)
+	for _, c := range d.closes {
+		if age := now - c.at; age <= breakWindow {
+			if l := at(c.peer.Node); l.Why == trace.CloseNone || age < l.Age {
+				l.Why, l.Errno, l.Age = c.why, c.errno, age
+			}
 		}
-		most[p.Node] = max(most[p.Node], counted[p])
 	}
-	for _, n := range nodes {
-		f(n, most[n])
+	for _, l := range links {
+		f(l)
 	}
 }
 
@@ -541,10 +609,11 @@ func (d *Driver) dial(i int) bool {
 func (d *Driver) send(c loop.ConnID, kind byte, inline, data []byte) bool {
 	pool := d.L.Context().Pool
 	n := frameLen(len(inline), len(data))
-	if len(data) > MaxData || d.L.QueuedOn(c) >= maxQueued {
-		d.L.Close(c)
-		d.closed(c, false)
-		return false
+	switch {
+	case len(data) > MaxData:
+		return d.refuse(c, trace.CloseTooBig)
+	case d.L.QueuedOn(c) >= maxQueued:
+		return d.refuse(c, trace.CloseQueueFull)
 	}
 	size := firstBatch
 	if b, used, ok := d.L.Tail(c); ok {
@@ -556,15 +625,21 @@ func (d *Driver) send(c loop.ConnID, kind byte, inline, data []byte) bool {
 		size = batchBytes
 	}
 	b, err := pool.Alloc(max(n, size))
-	if err == nil {
-		putFrame(pool.Bytes(b), kind, inline, data)
-		if d.L.Queue(c, b, n, true) {
-			return true
-		}
-		pool.Free(b)
+	if err != nil {
+		return d.refuse(c, trace.CloseNoBuffer)
 	}
+	putFrame(pool.Bytes(b), kind, inline, data)
+	if d.L.Queue(c, b, n, true) {
+		return true
+	}
+	pool.Free(b)
+	return d.refuse(c, trace.CloseQueueFull)
+}
+
+// refuse closes c for a limit of this side's, its PeerLost deferred, and reports false.
+func (d *Driver) refuse(c loop.ConnID, why trace.Close) bool {
 	d.L.Close(c)
-	d.closed(c, false)
+	d.closed(c, false, why, 0)
 	return false
 }
 

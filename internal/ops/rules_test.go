@@ -550,3 +550,19 @@ func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
 		t.Fatalf("explain pg with no wait:\n%s", s)
 	}
 }
+
+// A link's last close says why, in lossy_link and in explain node: in #22 node-2's link to node-3
+// broke every second with no syscall error, closed by node-3's driver for want of a buffer.
+func TestALinkSaysWhyItLastClosed(t *testing.T) {
+	c := newCluster(1)
+	c.node(2).Links = []Link{{Node: 3, LostHour: 30, LastClose: "peer_closed", LastCloseAgeUs: 2_000_000}}
+	c.node(3).Links = []Link{{Node: 2, LastClose: "no_buffer", LastCloseAgeUs: 2_000_000}}
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "lossy_link" })
+	if i < 0 || st.Now[i].Text != "the link from node-2 to node-3 broke 30 times in the last hour, last closed 2s ago: peer_closed" {
+		t.Fatalf("items %+v", st.Now)
+	}
+	if s, err := st.Explain("node", "node-3"); err != nil || !strings.Contains(s, "\nlink     to node-2: last closed 2s ago: no_buffer\n") {
+		t.Fatalf("explain node: %v\n%s", err, s)
+	}
+}

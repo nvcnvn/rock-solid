@@ -213,6 +213,8 @@ const (
 	OutLeaseFault
 	// OutLeaseHeld, the node's lease from grantor and grantor's grant to it, when either changed: grantor valid live.
 	OutLeaseHeld
+	// EvLinkClosed, a TCP driver ending its connection to a peer loop: peer why errno.
+	EvLinkClosed
 	numNames
 )
 
@@ -244,6 +246,7 @@ const (
 	typeResult
 	typeEntry
 	typeTimer
+	typeClose
 )
 
 type field struct {
@@ -359,12 +362,13 @@ var schemas = [numNames]schema{
 	OutLeaseBeat:      {"LeaseBeat", KindOutput, []field{{"peer", typeNum}, {"how", typeNum}, {"held", typeNum}}},
 	OutLeaseFault:     {"LeaseFault", KindOutput, []field{{"fault", typeNum}, {"cut", typeNum}}},
 	OutLeaseHeld:      {"LeaseHeld", KindOutput, []field{{"grantor", typeNum}, {"valid", typeBool}, {"live", typeBool}}},
+	EvLinkClosed:      {"LinkClosed", KindEvent, []field{fPeer, {"why", typeClose}, {"errno", typeNum}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
 // leadership rather than I/O.
 var persisted = [numNames]bool{EvPeerLost: true, EvResumed: true, OutAdopt: true, OutAsk: true, OutDecide: true, OutActivate: true,
-	OutReported: true, OutFormat: true, OutLost: true, OutRaftState: true, OutClock: true, OutGap: true}
+	OutReported: true, OutFormat: true, OutLost: true, OutRaftState: true, OutClock: true, OutGap: true, EvLinkClosed: true}
 
 // Persisted reports whether a daemon's recorder keeps records of the name on disk.
 func (n Name) Persisted() bool { return n < numNames && persisted[n] }
@@ -416,6 +420,41 @@ var msgText = []string{"write", "write_reply", "read", "read_reply", "peering", 
 	"chunk_read", "chunk_read_reply", "chunk_lease_request", "chunk_grant", "chunk_heartbeat", "chunk_report",
 	"chunk_member_timeout", "chunk_probe", "chunk_probe_reply", "chunk_peer", "chunk_peer_reply", "chunk_persist",
 	"chunk_persist_ack", "chunk_recover", "chunk_recover_read"}
+
+// Close is why a TCP driver ended a connection to a peer: the socket's end or error, or one of
+// the driver's own limits.
+type Close uint8
+
+// Close reasons.
+const (
+	CloseNone Close = iota
+	// ClosePeer is an end of stream: the peer closed it.
+	ClosePeer
+	// CloseReset is ECONNRESET or EPIPE.
+	CloseReset
+	// CloseTimeout is ETIMEDOUT: the socket's user timeout or keepalive gave up on the peer.
+	CloseTimeout
+	// CloseError is another socket error, its errno beside it.
+	CloseError
+	// CloseNoBuffer is the pool refusing a buffer for a batch to send or a frame read.
+	CloseNoBuffer
+	// CloseTooBig is a message over MaxData.
+	CloseTooBig
+	// CloseQueueFull is a send finding maxQueued bytes, or every iovec, queued on the connection.
+	CloseQueueFull
+	// CloseBadFrame is a frame that does not decode, or one out of turn on its connection.
+	CloseBadFrame
+	// CloseReplaced is the peer's newer connection taking its place.
+	CloseReplaced
+)
+
+var closeText = []string{"none", "peer_closed", "reset", "timeout", "error", "no_buffer", "too_big", "queue_full", "bad_frame", "replaced"}
+
+// Own reports a close for one of the driver's own limits or checks, not the socket's.
+func (c Close) Own() bool { return c >= CloseNoBuffer }
+
+// String is the reason as a trace line writes it.
+func (c Close) String() string { return string(appendEnum(nil, closeText, uint64(c))) }
 
 // Result is the outcome an err field holds; its first three values are core.DiskError's.
 type Result uint64
@@ -505,6 +544,8 @@ func appendValue(b []byte, t fieldType, v uint64) []byte {
 		return appendEnum(b, resultText, v)
 	case typeEntry:
 		return appendEnum(b, entryText, v)
+	case typeClose:
+		return appendEnum(b, closeText, v)
 	case typeTimer:
 		if name, index, ok := timerName(v); ok {
 			b = append(b, name[:]...)
@@ -713,6 +754,8 @@ func parseValue(t fieldType, v []byte) (uint64, error) {
 		return parseEnum(resultText, v)
 	case typeEntry:
 		return parseEnum(entryText, v)
+	case typeClose:
+		return parseEnum(closeText, v)
 	case typeTimer:
 		return parseTimer(v)
 	}

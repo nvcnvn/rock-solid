@@ -15,6 +15,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // goTimer is the timer whose event makes a recorder emit the sends the test queued.
@@ -330,14 +331,30 @@ func TestEverySendToAnUnreachableLoopEndsInPeerLost(t *testing.T) {
 	if a.dials != 2 || len(a.m.lost) != 4 {
 		t.Fatalf("after the backoff: dials %d, lost %v", a.dials, a.m.lost)
 	}
-	a.d.Breaks(func(node, n uint32) { t.Fatalf("dials that reached no peer count %d breaks to node %d", n, node) })
+	if got := breaks(a.d); len(got) != 0 {
+		t.Fatalf("dials that reached no peer count breaks %v", got)
+	}
 }
 
-// breaks is what d.Breaks reports, by node.
+// breaks is the breaks d.Links reports, by node.
 func breaks(d *Driver) map[uint32]uint32 {
 	m := map[uint32]uint32{}
-	d.Breaks(func(node, n uint32) { m[node] = n })
+	d.Links(func(l Link) {
+		if l.Lost > 0 {
+			m[l.Node] = l.Lost
+		}
+	})
 	return m
+}
+
+// link is d's link to node as Links reports it, zero for none.
+func link(d *Driver, node uint32) (got Link) {
+	d.Links(func(l Link) {
+		if l.Node == node {
+			got = l
+		}
+	})
+	return got
 }
 
 func TestADroppedConnectionIsOnePeerLostThenReconnects(t *testing.T) {
@@ -360,6 +377,9 @@ func TestADroppedConnectionIsOnePeerLostThenReconnects(t *testing.T) {
 	}
 	if ab, ba := breaks(a.d), breaks(b.d); len(ab) != 1 || ab[b.id.Node] != 1 || len(ba) != 0 {
 		t.Fatalf("breaks at a, which dialed, %v; at b %v", ab, ba)
+	}
+	if l := link(a.d, b.id.Node); l.Why != trace.ClosePeer || l.Reason() != "peer_closed" {
+		t.Fatalf("a's link to b closed for %q", l.Reason())
 	}
 }
 
@@ -459,6 +479,10 @@ func TestALocalCloseIsNoBreak(t *testing.T) {
 	reach()
 	if got := breaks(a.d); len(got) != 0 {
 		t.Fatalf("breaks %v, want none", got)
+	}
+	// #22's member closed its link this way with no trace of why.
+	if l := link(a.d, b.id.Node); l.Why != trace.CloseNoBuffer {
+		t.Fatalf("a's link to b closed for %q", l.Reason())
 	}
 }
 

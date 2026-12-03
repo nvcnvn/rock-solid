@@ -18,16 +18,23 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // partWait is how long a facts request waits for every loop's part: a loop is off the data path
 // between events, so one that has not answered by then is stuck.
 const partWait = 5 * time.Second
 
-// links adds the breaks of td's connections to f's links, on td's loop.
+// links adds the breaks and closes of td's connections to f's links, on td's loop.
 func links(td *tcp.Driver, f *ops.Facts) {
 	if td != nil {
-		td.Breaks(func(node, n uint32) { f.Links = append(f.Links, ops.Link{Node: node, LostHour: n}) })
+		td.Links(func(l tcp.Link) {
+			k := ops.Link{Node: l.Node, LostHour: l.Lost}
+			if l.Why != trace.CloseNone {
+				k.LastClose, k.LastCloseAgeUs = l.Reason(), l.Age
+			}
+			f.Links = append(f.Links, k)
+		})
 	}
 }
 

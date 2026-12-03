@@ -53,7 +53,7 @@ var Rules = []Rule{
 	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: stop every pod that mounts it on that node, or run rock-solid mount again"},
 	{"mixed_releases", Healthy, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"buffer_pool_full", Degraded, "each loop's buffer pool use", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them"},
-	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour", "#roadmap-and-open-questions", "check the network between the two nodes"},
+	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour, and why each last closed", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
 	{"no_control_plane_read", Degraded, "whether a control-plane voter answered", "#the-collector", "reach a control-plane voter"},
@@ -295,7 +295,11 @@ func (v *view) ruleItems(st *Status) {
 			// ponytail: lossy is two breaks in an hour, so a peer's one restart does not fire it; a
 			// measured loss rate replaces the count once links report one.
 			if l.LostHour >= 2 {
-				st.Now = append(st.Now, item("lossy_link", fmt.Sprintf("the link from %s to %s broke %d times in the last hour", NodeName(f.Node.ID), NodeName(l.Node), l.LostHour), explainNode(f.Node.ID)))
+				text := fmt.Sprintf("the link from %s to %s broke %d times in the last hour", NodeName(f.Node.ID), NodeName(l.Node), l.LostHour)
+				if c := l.Closed(); c != "" {
+					text += ", " + c
+				}
+				st.Now = append(st.Now, item("lossy_link", text, explainNode(f.Node.ID)))
 			}
 		}
 	}

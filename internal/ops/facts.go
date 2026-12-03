@@ -129,10 +129,23 @@ func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t l
 	return dst
 }
 
-// Link is the node's connection to a peer node and how many times it broke in the last hour.
+// Link is the node's connection to a peer node: how many times it broke in the last hour, and why
+// and how long ago it last closed within the hour, "" for no close: an end or error of the socket
+// (peer_closed, reset, timeout, error with its errno) or a limit of the node's own driver
+// (no_buffer, too_big, queue_full, bad_frame, replaced).
 type Link struct {
-	Node     uint32 `json:"node"`
-	LostHour uint32 `json:"lost_last_hour"`
+	Node           uint32    `json:"node"`
+	LostHour       uint32    `json:"lost_last_hour"`
+	LastClose      string    `json:"last_close" name:"no"`
+	LastCloseAgeUs core.Tick `json:"last_close_age_us"`
+}
+
+// Closed is the link's last close as status and explain print it.
+func (l *Link) Closed() string {
+	if l.LastClose == "" {
+		return ""
+	}
+	return fmt.Sprintf("last closed %s ago: %s", us(l.LastCloseAgeUs), l.LastClose)
 }
 
 // Recorder is the flight recorder: its directory, "" while it is off, its last write's error, ""
@@ -626,13 +639,17 @@ type Listed struct {
 	Kept  uint64 `json:"kept,string" name:"no"`
 }
 
-// Add appends p's parts that one loop answers: its disks, members, replicas and links, a link to
-// a node already named keeping the most breaks any loop saw, since one fault breaks every loop's
-// link at once, and its table if newer.
+// Add appends p's parts that one loop answers: its disks, members, replicas, loops and links, a
+// link to a node already named keeping the most breaks any loop saw, since one fault breaks every
+// loop's link at once, and the newest close, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
-			f.Links[i].LostHour = max(f.Links[i].LostHour, l.LostHour)
+			k := &f.Links[i]
+			k.LostHour = max(k.LostHour, l.LostHour)
+			if l.LastClose != "" && (k.LastClose == "" || l.LastCloseAgeUs < k.LastCloseAgeUs) {
+				k.LastClose, k.LastCloseAgeUs = l.LastClose, l.LastCloseAgeUs
+			}
 		} else {
 			f.Links = append(f.Links, l)
 		}

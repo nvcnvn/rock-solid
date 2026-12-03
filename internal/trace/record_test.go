@@ -94,6 +94,7 @@ var everyName = []string{
 	"20000 2.0 output pass=0 LeaseBeat peer=1 how=1 held=0",
 	"1000000 1.0 output pass=0 LeaseFault fault=2 cut=999990",
 	"1000000 1.0 output pass=0 LeaseHeld grantor=2 valid=1 live=1",
+	"1000000 1.0 event pass=0 LinkClosed peer=3.1 why=no_buffer errno=0",
 }
 
 const scenarioExample = `1000250 2 syscall pass=81 epoll_wait ready=3
@@ -312,6 +313,8 @@ func randomRecord(rng *core.Rand) Record {
 			r.Fields[i] = rng.Below(uint64(len(resultText)))
 		case typeEntry:
 			r.Fields[i] = rng.Below(uint64(len(entryText)))
+		case typeClose:
+			r.Fields[i] = rng.Below(uint64(len(closeText)))
 		}
 	}
 	return r

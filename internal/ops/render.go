@@ -372,6 +372,16 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		default:
 			b.WriteString(fmt.Sprintf("recorder writing to %s\n", r.Dir))
 		}
+		for _, l := range n.Links {
+			var text []string
+			if l.LostHour > 0 {
+				text = append(text, fmt.Sprintf("broke %d times in the last hour", l.LostHour))
+			}
+			if c := l.Closed(); c != "" {
+				text = append(text, c)
+			}
+			b.WriteString(fmt.Sprintf("link     to %s: %s\n", NodeName(l.Node), strings.Join(text, ", ")))
+		}
 		for _, l := range n.Loops {
 			b.WriteString(fmt.Sprintf("loop %-4d %s\n", l.Loop, l.Text()))
 		}

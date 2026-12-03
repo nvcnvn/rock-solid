@@ -152,12 +152,15 @@ type conn struct {
 	muted   bool
 	listen  bool
 	own     bool
-	left    int
-	queued  int
-	until   core.Tick
-	frames  [maxIOV]frame
-	head    int
-	n       int
+	// err is the errno a read or write failed with when the loop closed the connection, 0 for an
+	// end of stream or a close the driver asked for.
+	err    unix.Errno
+	left   int
+	queued int
+	until  core.Tick
+	frames [maxIOV]frame
+	head   int
+	n      int
 }
 
 type frame struct {
@@ -330,6 +333,7 @@ func (l *Loop) Readv(c ConnID, bufs [][]byte) (n int, ended bool) {
 	case err == unix.EAGAIN || err == unix.EINTR:
 		return 0, false
 	case err != 0 || n == 0:
+		cn.err = err
 		l.Close(c)
 		return 0, true
 	}
@@ -661,6 +665,15 @@ func (l *Loop) Close(c ConnID) {
 	_ = unix.Close(cn.fd)
 }
 
+// Ended is the errno c's read or write failed with when the loop closed it, 0 for an end of stream,
+// a close its driver asked for, or a slot a newer connection took since.
+func (l *Loop) Ended(c ConnID) unix.Errno {
+	if cn := &l.conns[c.Slot()]; cn.id == c {
+		return cn.err
+	}
+	return 0
+}
+
 // conn is c's state, nil once c is closed, whether or not its slot holds a newer connection.
 func (l *Loop) conn(c ConnID) *conn {
 	cn := &l.conns[c.Slot()]
@@ -737,6 +750,7 @@ func (l *Loop) write(c ConnID) {
 	case err == unix.EAGAIN || err == unix.EINTR:
 		n = 0
 	case err != 0:
+		cn.err = err
 		l.Close(c)
 		cn.held = true
 		l.closing = append(l.closing, c)

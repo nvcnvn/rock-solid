@@ -355,6 +355,14 @@
           "links": {
             "items": {
               "properties": {
+                "last_close": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "last_close_age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "lost_last_hour": {
                   "minimum": 0,
                   "type": "integer"
