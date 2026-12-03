@@ -268,6 +268,14 @@ func (m *Machine) read(o *op, out *Output) {
 		m.unlock(o, out)
 		o.step = 0
 	}
+	if m.fenced(&o.req) {
+		m.fail(o, EIO, out)
+		return
+	}
+	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 {
+		m.fail(o, h.lost, out)
+		return
+	}
 	switch n := m.node(ino); {
 	case o.step == writeReread && m.older(o, ino):
 		m.fetch(o, ino, false, out)

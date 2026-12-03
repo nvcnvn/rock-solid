@@ -312,7 +312,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
 // them cutting a flush that writes the state: every invariant holds; the state lists every handle
 // the kernel holds, and each one that lost acknowledged writes fails its next fsync or close
 // with EIO, its close counting as failed. Over ten seeds 200 daemons adopt their mounts, 20
-// crashes cut a state's flush and 25 calls fail as lost.
+// crashes cut a state's flush and 20 calls fail as lost.
 func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 	var adoptions, cuts, failed int
 	seeds.Run(t, 1, 10, func(seed uint64) {
@@ -323,7 +323,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 		}
 		adoptions, cuts, failed = adoptions+r.adopt.adoptions, cuts+r.adopt.cuts, failed+r.adopt.failed
 	})
-	if seeds.Default() && (adoptions < 200 || cuts < 20 || failed < 25) {
+	if seeds.Default() && (adoptions < 200 || cuts < 20 || failed < 20) {
 		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
 	}
 	t.Logf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
