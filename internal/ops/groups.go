@@ -47,8 +47,17 @@ func haltWhy(causes []string, all bool) string {
 	case slices.Contains(causes, "comparison"):
 		why = append(why, "by a replica comparison, so check that their nodes run the release of the group's other voters; the replacement deletes their state, and a support bundle keeps no replica's state: rock-solid support-bundle")
 	}
+	var stopped []string
 	for _, c := range causes {
 		if err, ok := strings.CutPrefix(c, "stopped: "); ok {
+			stopped = append(stopped, err)
+		}
+	}
+	switch {
+	case len(stopped) > 0 && all:
+		why = append(why, "by their own stores, "+strings.Join(stopped, "; ")+", which the control plane replaces none of, since no majority holds the plan, so the group stays down until their nodes restart and a majority of those stores open again: keep those disks")
+	default:
+		for _, err := range stopped {
 			why = append(why, "by its own store, "+err+", which the control plane replaces after refill_after")
 		}
 	}

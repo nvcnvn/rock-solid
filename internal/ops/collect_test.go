@@ -334,6 +334,20 @@ func TestAGroupAComparisonHaltedWholeSaysItStaysDown(t *testing.T) {
 	}
 }
 
+// A group whose every voter its own store stopped says none is replaced, so it stays down until
+// a majority of those stores open again.
+func TestAGroupWhoseStoresAllStoppedSaysItStaysDown(t *testing.T) {
+	c := newCluster(1)
+	for n := uint32(1); n <= 3; n++ {
+		c.node(n).Replicas[0].Error = "round 9: I/O error"
+	}
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group") })
+	if i < 0 || !strings.Contains(st.Now[i].Text, "replaces none") || strings.Contains(st.Now[i].Text, "after refill_after") {
+		t.Fatalf("items %+v", st.Now)
+	}
+}
+
 func TestHighestStateWins(t *testing.T) {
 	c := newCluster(1)
 	c.short(1, 2)
