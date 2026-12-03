@@ -174,6 +174,10 @@ type PGStatus struct {
 	Recovering bool       `json:"recovering"`
 	Health     State      `json:"health"`
 	Members    []PGMember `json:"members"`
+	// PeerWaits, PeerAsked and PeerPersist are its peering primary's wait, as Member has them.
+	PeerWaits   []uint32 `json:"peering_waits"`
+	PeerAsked   uint32   `json:"peering_asked"`
+	PeerPersist bool     `json:"peering_persist"`
 }
 
 // PGMember is a PG's member: its disk and node, its mark, and whether it leaves or lacks copies.
@@ -526,12 +530,8 @@ func (v *view) disks() []DiskStatus {
 
 // report is what the PG's primary says of it, else what its last heartbeat told the leader.
 func (v *view) report(pool, pg, interval uint32) (rep LeadPG, from string) {
-	for _, f := range v.read {
-		for _, m := range f.Members {
-			if m.Pool == pool && m.PG == pg && m.Role == "primary" && m.Interval == interval {
-				return LeadPG{Pool: pool, PG: pg, Interval: interval, Active: m.Active, Unfound: m.Unfound, Lacking: m.Lacking, Short: m.Short}, "primary"
-			}
-		}
+	if m := v.primary(pool, pg, interval); m != nil {
+		return LeadPG{Pool: pool, PG: pg, Interval: interval, Active: m.Active, Unfound: m.Unfound, Lacking: m.Lacking, Short: m.Short}, "primary"
 	}
 	if v.leader != nil {
 		for _, l := range v.leader.PGs {
@@ -541,6 +541,18 @@ func (v *view) report(pool, pg, interval uint32) (rep LeadPG, from string) {
 		}
 	}
 	return LeadPG{}, ""
+}
+
+// primary is PG pool.pg's primary in interval as its node reports it, nil when none read does.
+func (v *view) primary(pool, pg, interval uint32) *Member {
+	for _, f := range v.read {
+		for i := range f.Members {
+			if m := &f.Members[i]; m.Pool == pool && m.PG == pg && m.Role == "primary" && m.Interval == interval {
+				return m
+			}
+		}
+	}
+	return nil
 }
 
 func (v *view) pgs() []PGStatus {
@@ -558,6 +570,9 @@ func (v *view) pgs() []PGStatus {
 				s.State = "unknown"
 			case !rep.Active:
 				s.State = "peering"
+				if m := v.primary(p.Pool, uint32(i), e.Interval); m != nil {
+					s.PeerWaits, s.PeerAsked, s.PeerPersist = m.PeerWaits, m.PeerAsked, m.PeerPersist
+				}
 			case e.Recovered:
 				s.State = "recovered"
 			default:

@@ -14,9 +14,10 @@ const PeerTimer core.TimerID = 0x70656572
 // persistBit marks the store requests that persist a missing list, numbered apart from the others.
 const persistBit = 1 << 63
 
-// peering is a primary's peering of its lead's interval: the request ID its messages carry, the replies it reached, and once it decided, each chunk's kept version, in chunk order, and the up members that persisted their lists.
+// peering is a primary's peering of its lead's interval: the request ID its messages carry, the times it sent its requests, or once it decided its lists, the replies it reached, and once it decided, each chunk's kept version, in chunk order, and the up members that persisted their lists.
 type peering struct {
 	id      core.RequestID
+	asked   uint32
 	replies []peerReply
 	decided bool
 	kept    []keptChunk
@@ -92,6 +93,7 @@ func (r *Replica) peerWork(ctx *core.Context, out *ReplicaOutput) {
 // askPeers sends peering's request to every up member of the lead's interval and of the past intervals since its last activated one, its own disk asked locally; with again, only to those that have not answered.
 func (r *Replica) askPeers(i int, again bool, out *ReplicaOutput) {
 	l := &r.leads[i]
+	l.peer.asked++
 	_, e := r.table.entry(l.pg)
 	ask := func(disk uint32) {
 		if again && slices.ContainsFunc(l.peer.replies, func(p peerReply) bool { return p.disk == disk }) {
@@ -320,7 +322,7 @@ func (r *Replica) decide(ctx *core.Context, i int, out *ReplicaOutput) {
 	_, e := r.table.entry(l.pg)
 	pr.all, pr.kept = keep(e, pr.replies, pr.all, pr.kept[:0], r.plant)
 	r.findImage(l, pr)
-	pr.decided = true
+	pr.decided, pr.asked = true, 0
 	out.note(trace.OutDecide, pgField(l.pg), uint64(l.interval), 0, 0, 0)
 	for j := range pr.kept {
 		out.note(trace.OutKept, pr.kept[j].chunk.Hash(), pr.kept[j].kept, 0, 0, 0)
@@ -376,6 +378,7 @@ func (r *Replica) lacks(pool core.PoolID, k keptChunk) bool {
 func (r *Replica) persistLists(ctx *core.Context, i int, out *ReplicaOutput) {
 	l := &r.leads[i]
 	pr := l.peer
+	pr.asked++
 	p, e := r.table.entry(l.pg)
 	for _, rp := range pr.replies {
 		if !upIn(e, rp.disk, e.Interval) || slices.Contains(pr.acked, rp.disk) {
@@ -579,4 +582,31 @@ func (l *lead) decision(c core.ChunkID) (keptChunk, bool) {
 		return keptChunk{}, false
 	}
 	return l.kept[j], true
+}
+
+// PeeringWaits appends to dst the disks pg's peering in interval asked and has not heard from: for
+// its request, or once it decided, with persist, for their persisted lists; asked is how many
+// times it sent them in that step. It appends none for a PG not peering here.
+func (r *Replica) PeeringWaits(pg core.PGID, interval uint32, dst []uint32) (waits []uint32, asked uint32, persist bool) {
+	l := r.leadIn(pg, interval)
+	if l == nil || l.active || l.peer == nil {
+		return dst, 0, false
+	}
+	pr := l.peer
+	_, e := r.table.entry(pg)
+	if !pr.decided {
+		r.peerDisks = r.peerDisksOf(e, r.peerDisks[:0])
+		for _, d := range r.peerDisks {
+			if !slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == d }) {
+				dst = append(dst, d)
+			}
+		}
+		return dst, pr.asked, false
+	}
+	for _, rp := range pr.replies {
+		if upIn(e, rp.disk, e.Interval) && !slices.Contains(pr.acked, rp.disk) {
+			dst = append(dst, rp.disk)
+		}
+	}
+	return dst, pr.asked, true
 }

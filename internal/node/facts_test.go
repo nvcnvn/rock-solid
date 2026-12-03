@@ -1,6 +1,7 @@
 package node
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -90,7 +91,7 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	}
 	want := []ops.Member{{Disk: 5, Pool: 1, PG: 0, Interval: 1, Role: "primary", Active: true, State: "active", Decided: 1, Activated: 1},
 		{Disk: 5, Pool: 1, PG: 1, Interval: 1, Role: "member", Activated: 1}}
-	if !slices.Equal(f.Members, want) {
+	if !reflect.DeepEqual(f.Members, want) {
 		t.Fatalf("members %+v, before the replica's first heartbeat", f.Members)
 	}
 	if tb := f.Table; tb.Epoch != 2 || len(tb.Pools) != 1 || len(tb.Pools[0].PGs) != 2 || !slices.Equal(tb.Pools[0].PGs[1].Members, []ops.TableMember{{Disk: 6, Mark: "up"}, {Disk: 5, Mark: "up"}}) {

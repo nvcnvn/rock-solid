@@ -266,6 +266,12 @@ type Member struct {
 	State     string    `json:"state" name:"no"`
 	Short     uint8     `json:"short"`
 	ReadLease core.Tick `json:"read_lease_left_us"`
+	// PeerWaits are the disks a primary's peering asked and has not heard from: for its request,
+	// or once it decided, with PeerPersist, for their persisted missing lists; PeerAsked is how
+	// many times it asked them in that step.
+	PeerWaits   []uint32 `json:"peering_waits,omitempty"`
+	PeerAsked   uint32   `json:"peering_asked"`
+	PeerPersist bool     `json:"peering_persist"`
 }
 
 // Recovering reports a primary's recovery under way: it is active and its members still lack copies.

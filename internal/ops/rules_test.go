@@ -531,3 +531,22 @@ func TestAFullPoolNamesItsLoop(t *testing.T) {
 		t.Fatalf("explain node: %v\n%s", err, s)
 	}
 }
+
+// A peering primary names the members it waits on and how often it asked them: in #22, node-2's
+// peering of PG 1.0 asked node-3 eight times, and only a support bundle's rings.trace showed it.
+func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerWaits, m.PeerAsked = false, "peering", []uint32{3}, 8
+	if s, err := c.status().Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\npeering  waits on node-3 (disk 3) to answer (asked 8 times)\n") {
+		t.Fatalf("explain pg: %v\n%s", err, s)
+	}
+	m.PeerWaits, m.PeerAsked, m.PeerPersist = []uint32{2, 3}, 1, true
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  waits on node-2 (disk 2), node-3 (disk 3) to persist its missing list (asked 1 times)\n") {
+		t.Fatalf("explain pg once decided:\n%s", s)
+	}
+	m.PeerWaits = nil
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  every member asked has answered") {
+		t.Fatalf("explain pg with no wait:\n%s", s)
+	}
+}

@@ -167,6 +167,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				mf.ReadLease = r.ReadLease(ctx, pg)
 				if l, ok := r.Lead(pg, e.Interval); ok {
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
+					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, nil)
 					switch {
 					case l.Active && e.Recovered:
 						mf.State = "recovered"

@@ -327,3 +327,29 @@ func TestPeeringSkipsGivenUpIntervals(t *testing.T) {
 		t.Fatal("skipPastGiveUp reaches interval 4")
 	}
 }
+
+// A peering primary names the members it has not heard from and how often it asked them, as its
+// node's facts report: disk 3, crashed, never answers interval 2's request, which disk 1 sends
+// again every RetryAfter, until it restarts and peering ends.
+func TestPeeringWaitsNameTheMembersNotHeardFrom(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	c.s.CrashRandom(2)
+	next := c.next(func(t *Table) { setInterval(t, pg0, 2) })
+	c.noteTable(&next)
+	c.table = next
+	for d := range 2 {
+		c.call(d, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, next, out) })
+	}
+	c.runFor(3*RetryAfter + 100_000)
+	if waits, asked, persist := c.reps[0].PeeringWaits(pg0, 2, nil); !slices.Equal(waits, []uint32{3}) || asked < 3 || persist {
+		t.Fatalf("peering waits on %v, asked %d times, persisting %v", waits, asked, persist)
+	}
+	if !c.s.Node(2).Up() {
+		c.s.Restart(2)
+	}
+	c.untilActive()
+	if waits, asked, _ := c.reps[0].PeeringWaits(pg0, 2, nil); len(waits) != 0 || asked != 0 {
+		t.Fatalf("active, peering waits on %v, asked %d times", waits, asked)
+	}
+}

@@ -197,6 +197,26 @@ func (st *Status) Text() string {
 
 // peersLine names the nodes of members that node, which holds a PG's primary copy, has no address
 // for in its -peers, so it cannot reach their copies; "" when it has them all or was not read.
+// peeringLine is what PG p's peering primary waits on.
+func (st *Status) peeringLine(p *PGStatus) string {
+	if len(p.PeerWaits) == 0 {
+		return "peering  every member asked has answered; activation waits on the primary itself\n"
+	}
+	step := "to answer"
+	if p.PeerPersist {
+		step = "to persist its missing list"
+	}
+	var on []string
+	for _, d := range p.PeerWaits {
+		node := "node unknown"
+		if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == d }); i >= 0 {
+			node = NodeName(st.Disks[i].Node)
+		}
+		on = append(on, fmt.Sprintf("%s (disk %d)", node, d))
+	}
+	return fmt.Sprintf("peering  waits on %s %s (asked %d times)\n", strings.Join(on, ", "), step, p.PeerAsked)
+}
+
 func (st *Status) peersLine(node uint32, members []PGMember) string {
 	i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == node })
 	if i < 0 || !st.Nodes[i].Read {
@@ -302,6 +322,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				data = "-"
 			}
 			b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data))
+		}
+		if p.State == "peering" && p.From == "primary" {
+			b.WriteString(st.peeringLine(&p))
 		}
 		if p.Health != Healthy && primary >= 0 {
 			b.WriteString(st.peersLine(p.Members[primary].Node, p.Members))

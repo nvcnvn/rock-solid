@@ -587,6 +587,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "peering_asked": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "peering_persist": {
+            "type": "boolean"
+          },
+          "peering_waits": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "pg": {
             "minimum": 0,
             "type": "integer"
