@@ -1,0 +1,436 @@
+#!/bin/bash
+# soak.sh [--forever]: the soak cluster, on Linux as root through sudo. One `rock-solid ctl` and three
+# storage nodes over file-backed disks, and two client nodes each mounting volume 1 through FUSE
+# with a descriptor holder of its own, every daemon in a network namespace of its own joined by a
+# bridge in a hub namespace, so a partition touches no host interface. On both mounts at once: fsx
+# on a file of its own, fsstress in a directory of its own whose tree must then read the same from
+# the other mount, and an appender adding lines to one shared file under a lock, every line it saw
+# acknowledged checked to be there once. A nemesis seeded by RS_SOAK_SEED (default the time, logged)
+# picks one fault at a time: `kill -9` of a storage node then a restart, `kill -9` of a client
+# daemon whose successor must adopt its mount, SIGSTOP of a daemon past its lease, or a node cut
+# off; each healed fault must leave `rock-solid status` healthy within RS_SOAK_HEAL seconds (300).
+#
+# A workload failure, a daemon exiting unasked, a workload silent for RS_SOAK_HANG seconds (300) or a
+# failed check stops the run: it keeps the operator's views (status, facts, explain, a support
+# bundle), the daemons' goroutines and logs with the whole run directory as $base/kept.<time>,
+# prints a summary and exits 1. Otherwise the nemesis runs RS_SOAK_MINUTES (60), the workloads
+# stop, the checks run once more and the run directory is removed.
+#
+# The build is `go build` of RS_SOAK_TREE (default this checkout). --forever fetches origin's main
+# every RS_SOAK_HOURS (6) into $base/src and soaks it that long, skipping a commit that failed
+# once. `touch $base/stop` ends a run at its next check, as a passing one ends, and ends --forever.
+# fsx and fsstress come from xfstests in $RS_POSIX_SRC, built by `scripts/posix.sh fsx`.
+# Everything lives under RS_SOAK_BASE (default $HOME/soak).
+set -euo pipefail
+self=$(realpath "$0")
+cd "$(dirname "$self")/.."
+base=${RS_SOAK_BASE:-$HOME/soak}
+src=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}
+mkdir -p "$base"
+
+if [ "${1:-}" = --forever ]; then
+	exec 8>"$base/forever.lock"
+	flock -n 8 || { echo "soak.sh: another --forever runs in $base" >&2; exit 1; }
+	while [ ! -e "$base/stop" ]; do
+		git fetch -q origin main
+		sha=$(git rev-parse FETCH_HEAD)
+		if [ -e "$base/failed-$sha" ]; then
+			sleep 600
+			continue
+		fi
+		rm -rf "$base/src" && mkdir "$base/src"
+		git archive "$sha" | tar -x -C "$base/src"
+		echo "soak.sh: soaking $sha for ${RS_SOAK_HOURS:-6} h"
+		RS_SOAK_TREE=$base/src RS_SOAK_MINUTES=$((${RS_SOAK_HOURS:-6} * 60)) "$self" || touch "$base/failed-$sha"
+	done
+	exit 0
+fi
+
+exec 9>"$base/run.lock"
+flock -n 9 || { echo "soak.sh: another run uses $base" >&2; exit 1; }
+tree=${RS_SOAK_TREE:-$PWD}
+minutes=${RS_SOAK_MINUTES:-60}
+seed=${RS_SOAK_SEED:-$(date +%s)}
+heal=${RS_SOAK_HEAL:-300}
+hang=${RS_SOAK_HANG:-300}
+fsx=$src/xfstests/ltp/fsx
+fsstress=$src/xfstests/ltp/fsstress
+[ -x "$fsx" ] && [ -x "$fsstress" ] || { echo "soak.sh: no fsx or fsstress in $src: run scripts/posix.sh fsx first" >&2; exit 2; }
+
+work=$base/run.$(date +%Y%m%d-%H%M%S)
+mkdir -p "$work"/{pids,cmd,down,wl}
+chmod 755 "$work"
+ns=rs-soak
+# Every address is inside the namespaces, so the port only has to be the same on every run.
+port=$((20000 + $(printf soak | cksum | cut -d' ' -f1) % 20000))
+addr() { echo "10.77.0.$1"; }
+ctl="1=$(addr 1):$port"
+storage="2=$(addr 2):$port,3=$(addr 3):$port,4=$(addr 4):$port"
+nodes="1 2 3 4 10 11"
+admins=$(for n in $nodes; do printf '%s:%d,' "$(addr "$n")" $((port + 100)); done)
+admins=${admins%,}
+rs=$work/rock-solid
+log() { echo "$(date -u '+%F %T') $*" | tee -a "$work/soak.log"; }
+hub() { sudo nsenter --net=/run/netns/$ns-hub "$@"; }
+fail() { echo "$(date -u '+%F %T') $*" >>"$work/failed"; }
+
+netns() {
+	sudo ip netns add $ns-hub
+	sudo ip -n $ns-hub link set lo up
+	sudo ip -n $ns-hub link add br0 type bridge
+	sudo ip -n $ns-hub addr add 10.77.0.254/24 dev br0
+	sudo ip -n $ns-hub link set br0 up
+	for n in $nodes; do
+		sudo ip netns add $ns-$n
+		sudo ip -n $ns-$n link set lo up
+		sudo ip -n $ns-hub link add p$n type veth peer name eth0 netns $ns-$n
+		sudo ip -n $ns-hub link set p$n master br0 up
+		sudo ip -n $ns-$n addr add "$(addr "$n")/24" dev eth0
+		sudo ip -n $ns-$n link set eth0 up
+	done
+}
+
+# start runs daemon $1 in node $2's namespace (none: the host's), as root, its command saved for restarts.
+start() {
+	local name=$1 n=$2
+	shift 2
+	printf '%q ' "$@" >"$work/cmd/$name"
+	echo "$n" >"$work/cmd/$name.ns"
+	restart "$name"
+}
+restart() {
+	local name=$1 n enter=()
+	n=$(cat "$work/cmd/$name.ns")
+	[ "$n" = none ] || enter=(nsenter --net=/run/netns/$ns-$n)
+	echo "== soak.sh: started at $(date -u '+%F %T')" >>"$work/$name.log"
+	# shellcheck disable=SC2046 # the saved command is quoted by printf %q
+	eval "set -- $(cat "$work/cmd/$name")"
+	sudo setsid bash -c 'echo $$ >"$0" && exec "$@"' "$work/pids/$name" "${enter[@]}" "$@" >>"$work/$name.log" 2>&1 </dev/null &
+	for _ in $(seq 50); do [ -s "$work/pids/$name" ] && return; sleep 0.1; done
+}
+pid() { cat "$work/pids/$1"; }
+alive() { sudo kill -0 "$(pid "$1")" 2>/dev/null; }
+signal() { for p in "$work"/pids/*; do sudo kill -"$1" "$(cat "$p")" 2>/dev/null || true; done; }
+status() { hub "$rs" status -nodes "$admins" -kubectl none "$@"; }
+
+# keep saves what explains a failure: the operator's views, a support bundle, every daemon's
+# goroutines (SIGQUIT prints them to its log as it ends) and the logs.
+keep() {
+	local k=$work/kept-views n
+	mkdir -p "$k"
+	status >"$k/status.txt" 2>&1 || true
+	status -o json >"$k/status.json" 2>&1 || true
+	hub "$rs" facts --diff -nodes "$admins" -kubectl none >"$k/facts-diff.txt" 2>&1 || true
+	for n in $nodes; do
+		hub "$rs" facts "$(addr "$n"):$((port + 100))" >"$k/facts-$n.json" 2>&1 || true
+		hub "$rs" explain node "$n" -nodes "$admins" -kubectl none >"$k/explain-node-$n.txt" 2>&1 || true
+	done
+	hub "$rs" explain volume 1 -nodes "$admins" -kubectl none >"$k/explain-volume-1.txt" 2>&1 || true
+	hub "$rs" explain mount 1 -nodes "$admins" -kubectl none >"$k/explain-mount-1.txt" 2>&1 || true
+	sudo dmesg -T | tail -n 200 >"$k/dmesg.txt" 2>&1 || true
+	for p in 0 1 2 3 4 5 6 7; do
+		hub "$rs" explain pg "1.$p" -nodes "$admins" -kubectl none >"$k/explain-pg-1.$p.txt" 2>&1 || true
+	done
+	hub "$rs" support-bundle -nodes "$admins" -kubectl none -no-redact -since 2h -o "$k/bundle.tar.gz" >"$k/bundle.txt" 2>&1 || true
+	signal CONT
+	signal QUIT
+	sleep 3
+}
+# abort ends the FUSE connection of every mount under $work, so no call waits on a dead daemon.
+abort() {
+	awk -v w="$work/" 'index($5, w) == 1 {i = 7; while ($i != "-") i++; if ($(i + 1) ~ /^fuse/) {split($3, d, ":"); print d[2]}}' /proc/self/mountinfo |
+		while read -r c; do echo 1 | sudo tee "/sys/fs/fuse/connections/$c/abort" >/dev/null || true; done
+}
+nemesis= monitor=
+cleanup() {
+	local rc=$?
+	trap '' INT TERM
+	touch "$work/stop"
+	[ -z "$nemesis" ] || kill "$nemesis" 2>/dev/null || true
+	for n in $nodes; do sudo ip -n $ns-hub link set p$n up 2>/dev/null || true; done
+	if [ "$rc" != 0 ] && [ -e "$rs" ]; then keep; fi
+	for p in "$work"/wl/*.pid; do [ -e "$p" ] && sudo kill -9 "$(cat "$p")" 2>/dev/null || true; done
+	abort
+	signal CONT
+	signal TERM
+	sleep 2
+	signal KILL
+	awk -v w="$work/" 'index($5, w) == 1 {print $5}' /proc/self/mountinfo | sort -r | while read -r m; do sudo umount -l "$m" || true; done
+	for n in $nodes hub; do sudo ip netns del $ns-$n 2>/dev/null || true; done
+	sudo chown -R "$(id -u):$(id -g)" "$work" 2>/dev/null || true
+	if [ "$rc" = 0 ]; then
+		rm -rf "$work"
+		return
+	fi
+	local kept=$base/kept.${work##*/run.}
+	mv "$work" "$kept"
+	summary "$kept" "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+summary() {
+	local k=$1
+	echo "==== soak.sh: FAILED (exit $2), seed $seed, build $(cat "$k/build" 2>/dev/null), $((SECONDS / 60)) min in"
+	cat "$k/failed" 2>/dev/null || echo "(no failure recorded: the script itself stopped)"
+	echo "faults: $(grep -c ' fault ' "$k/nemesis.log" 2>/dev/null || true), the last ones:"
+	grep ' fault \| healed\| healthy' "$k/nemesis.log" 2>/dev/null | tail -6 | sed 's/^/  /'
+	echo "expected EIO after a fault on the mount: $(wc -l <"$k/expected.log" 2>/dev/null || echo 0)"
+	echo "status at the failure:"
+	head -20 "$k/kept-views/status.txt" 2>/dev/null | sed 's/^/  /'
+	echo "kept in $k (logs, kept-views/, disks)"
+}
+
+(cd "$tree" && git rev-parse --short HEAD 2>/dev/null || echo "${tree##*/}") >"$work/build"
+(cd "$tree" && go build -o "$rs" ./cmd/rock-solid)
+log "soak: build $(cat "$work/build"), seed $seed, $minutes min of nemesis, in $work"
+netns
+truncate -s 0 "$work/expected.log"
+fallocate -l "${RS_SOAK_DISK_GB:-4}G" "$work/dev-2"
+fallocate -l "${RS_SOAK_DISK_GB:-4}G" "$work/dev-3"
+fallocate -l "${RS_SOAK_DISK_GB:-4}G" "$work/dev-4"
+start ctl 1 "$rs" ctl -node 1 -admin "$(addr 1):$((port + 100))" -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1"
+# A restarted voter must not format again.
+sed -i 's/ -format / /' "$work/cmd/ctl"
+for n in 2 3 4; do
+	start storage-$n $n "$rs" node -node $n -admin "$(addr $n):$((port + 100))" -ctl "$ctl" -listen "$(addr $n):$port" -peers "$storage" -device "$work/dev-$n" -recorder "$work/recorder-$n"
+done
+until hub "$rs" pool 1 -ctl "$ctl" -replicas 3 -min-live 2 -failure-domain disk -pg-count 8 -timeout 5s >>"$work/setup.log" 2>&1; do
+	[ $SECONDS -lt 300 ] || { fail "the pool was never made"; exit 1; }
+	sleep 1
+done
+hub "$rs" volume create -pool 1 -size $((64 << 30)) -ctl "$ctl" -peers "$storage" -timeout 90s >>"$work/setup.log" 2>&1
+for n in 10 11; do
+	mkdir "$work/mnt-$n"
+	start holder-$n none "$rs" holder -socket "$work/holder-$n.sock"
+	start client-$n $n "$rs" node -node $n -admin "$(addr $n):$((port + 100))" -role client -ctl "$ctl" -listen "$(addr $n):$port" -peers "$storage" \
+		-mount "1:$work/mnt-$n" -holder "$work/holder-$n.sock" -recorder "$work/recorder-$n"
+done
+for n in 10 11; do
+	for _ in $(seq 90); do mountpoint -q "$work/mnt-$n" && break; sleep 1; done
+	mountpoint -q "$work/mnt-$n" || { fail "mount $n never came up"; exit 1; }
+done
+for _ in $(seq 60); do status >/dev/null 2>&1 && break; sleep 2; done
+status >"$work/status-start.txt" 2>&1 || { fail "the new cluster is not healthy"; exit 1; }
+log "soak: cluster up, mounts at $work/mnt-10 and $work/mnt-11"
+
+stopped() { [ -e "$work/stop" ] || [ -e "$base/stop" ]; }
+# faulted $1 $2: a fault that may lose node $1's buffered writes began after time $2 (s since epoch),
+# less the longest a fault lasts:
+# one on the client itself, or the control plane's voter stopped, which may fence its session.
+faulted() { awk -v n="client-$1" -v t=$(($2 - 120)) '$4 == "fault" && $3 >= t && ($6 == n || $6 == "ctl") {f = 1} END {exit !f}' "$work/nemesis.log"; }
+# run_wl runs workload $1's command as root, its PID saved so a stop can end it, output to $2.
+run_wl() {
+	local name=$1 out=$2
+	shift 2
+	sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/wl/$name.pid" "$@" >>"$out" 2>&1
+}
+
+fsx_loop() {
+	local m=$1 mnt=$work/mnt-$1 i=0 s t out
+	sudo mkdir -p "$mnt/fsx-$m" "$work/fsxlog-$m"
+	while ! stopped; do
+		# Every operation is printed, as a signal such as a mapped read's SIGBUS ends fsx before its own log.
+		i=$((i + 1)) s=$((seed + m * 100000 + i)) t=$(date +%s) out=$work/fsx-$m-r$i.out
+		echo "== fsx run $i on mount $m, seed $s, at $(date -u '+%F %T')" >>"$work/fsx-$m.out"
+		if run_wl fsx-$m "$out" "$fsx" -y -e 1 -c 40 -N 20000 -S "$s" -P "$work/fsxlog-$m" "$mnt/fsx-$m/f$i"; then
+			sudo rm -f "$mnt/fsx-$m/f$i" "$out"
+			continue
+		fi
+		stopped && return
+		if grep -q 'Input/output error' "$out" && faulted "$m" "$t"; then
+			echo "$(date -u '+%F %T') fsx run $i on mount $m (seed $s): EIO after a fault on its client" >>"$work/expected.log"
+			continue
+		fi
+		fail "fsx run $i on mount $m failed: seed $s, file $mnt/fsx-$m/f$i, output $out, logs $work/fsxlog-$m"
+		return
+	done
+}
+
+# tree prints a walk of directory $1 that two mounts of one volume must agree on.
+tree() { sudo bash -c 'cd "$0" && find . -printf "%p %y %s %m %n %l\n" | sort && find . -type f -print0 | sort -z | xargs -0r md5sum' "$1"; }
+fsstress_loop() {
+	local m=$1 o=$((21 - $1)) i=0 s t d out=$work/fsstress-$1.out
+	while ! stopped; do
+		i=$((i + 1)) s=$((seed + m * 100000 + i)) t=$(date +%s) d=fsstress-$m/r$i
+		echo "== fsstress run $i on mount $m, seed $s, at $(date -u '+%F %T')" >>"$out"
+		sudo mkdir -p "$work/mnt-$m/$d"
+		if ! run_wl fsstress-$m "$out" "$fsstress" -d "$work/mnt-$m/$d" -n 500 -p 4 -s "$s" -f sync=0; then
+			stopped && return
+			fail "fsstress run $i on mount $m failed: seed $s, output $out"
+			return
+		fi
+		local same=
+		for _ in 1 2 3 4 5; do
+			tree "$work/mnt-$m/$d" >"$work/tree-$m-on-$m" 2>&1 || true
+			tree "$work/mnt-$o/$d" >"$work/tree-$m-on-$o" 2>&1 || true
+			cmp -s "$work/tree-$m-on-$m" "$work/tree-$m-on-$o" && same=1 && break
+			sleep 3
+		done
+		if [ -z "$same" ]; then
+			cp "$work/tree-$m-on-$m" "$work/fsstress-$m-r$i.tree-$m" && cp "$work/tree-$m-on-$o" "$work/fsstress-$m-r$i.tree-$o"
+			if faulted "$m" "$t"; then
+				echo "$(date -u '+%F %T') fsstress run $i on mount $m (seed $s): mounts differ after a fault on its client: fsstress-$m-r$i.tree-*" >>"$work/expected.log"
+			else
+				fail "fsstress run $i on mount $m: the tree reads differently on mount $o: $work/fsstress-$m-r$i.tree-{$m,$o}"
+				return
+			fi
+		fi
+		sudo rm -rf "${work:?}/mnt-$m/$d"
+		echo "   run $i done, the mounts agree: ${same:-no}" >>"$out"
+	done
+}
+
+cat >"$work/append.py" <<'PY'
+import fcntl, os, sys, time
+data, lock, me, acked, stop = sys.argv[1:6]
+log, i, last = open(acked, "a", buffering=1), 0, time.monotonic()
+while not os.path.exists(stop):
+    i += 1
+    line = f"{me} {i}\n".encode()
+    try:
+        # The lock is taken before the open, so the open follows the last appender's close.
+        with open(lock, "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            fd = os.open(data, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            try:
+                os.write(fd, line)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        log.write(line.decode())
+        last = time.monotonic()
+    except OSError as e:
+        print(time.strftime("%F %T"), f"line {i}:", e, flush=True)
+        if time.monotonic() - last > 300:
+            sys.exit(f"no line acknowledged for 300 s")
+        time.sleep(1)
+    time.sleep(0.02)
+PY
+cat >"$work/check.py" <<'PY'
+import collections, sys
+data, logs = sys.argv[1], sys.argv[2:]
+lines = open(data, "rb").read().split(b"\n")
+if lines[-1] != b"":
+    sys.exit(f"the shared file ends in a torn line {lines[-1][:80]!r}")
+seen = collections.Counter(lines[:-1])
+bad = [l for l in seen if len(l.split()) != 2]
+twice = [l for l, c in seen.items() if c > 1]
+missing = [l for f in logs for l in open(f, "rb").read().split(b"\n")[:-1] if l not in seen]
+print(f"{len(lines) - 1} lines, {sum(1 for f in logs for _ in open(f))} acknowledged, {len(missing)} missing, {len(twice)} twice, {len(bad)} malformed")
+if missing or twice or bad:
+    sys.exit(f"missing {missing[:5]}, twice {twice[:5]}, malformed {bad[:5]}")
+PY
+append_loop() {
+	local m=$1
+	run_wl append-$m "$work/append-$m.out" python3 "$work/append.py" "$work/mnt-$m/shared" "$work/mnt-$m/shared.lock" "$m" "$work/acked-$m" "$work/stop" ||
+		{ stopped || fail "the appender on mount $m stopped: $work/append-$m.out"; }
+}
+# check_appends reads the shared file under its lock, after copying what each appender saw acknowledged.
+check_appends() {
+	cp "$work/acked-10" "$work/acked-10.c" && cp "$work/acked-11" "$work/acked-11.c"
+	sudo python3 -c 'import fcntl, shutil, sys
+with open(sys.argv[1], "a") as lk:
+    fcntl.flock(lk, fcntl.LOCK_EX)
+    shutil.copyfile(sys.argv[2], sys.argv[3])' "$work/mnt-$1/shared.lock" "$work/mnt-$1/shared" "$work/shared.copy"
+	python3 "$work/check.py" "$work/shared.copy" "$work/acked-10.c" "$work/acked-11.c"
+}
+
+# wait_healthy waits for status to say healthy, up to $heal seconds.
+wait_healthy() {
+	local end=$((SECONDS + heal))
+	until status >"$work/status-last.txt" 2>&1; do
+		[ $SECONDS -lt $end ] || return 1
+		sleep 5
+	done
+}
+nemesis_loop() {
+	RANDOM=$seed
+	local end=$((SECONDS + minutes * 60)) kind n d all=(ctl storage-2 storage-3 storage-4 client-10 client-11)
+	nlog() { echo "$(date -u '+%F %T') $(date +%s) $*" >>"$work/nemesis.log"; }
+	nlog "seed $seed"
+	while [ $SECONDS -lt $end ] && ! stopped; do
+		sleep $((20 + RANDOM % 40))
+		stopped && return
+		case $((RANDOM % 4)) in
+		0) n=storage-$((2 + RANDOM % 3)) d=$((5 + RANDOM % 40)) kind=kill-storage ;;
+		1) n=client-$((10 + RANDOM % 2)) d=$((RANDOM % 10)) kind=kill-client ;;
+		2) n=${all[RANDOM % 6]} d=$((15 + RANDOM % 30)) kind=stop ;;
+		3) n=${all[1 + RANDOM % 5]} d=$((10 + RANDOM % 50)) kind=partition ;;
+		esac
+		nlog fault $kind $n for $d s
+		case $kind in
+		kill-*)
+			touch "$work/down/$n"
+			sudo kill -9 "$(pid $n)"
+			sleep "$d"
+			local adopted
+			adopted=$(grep -c 'adopted at' "$work/$n.log" || true)
+			restart $n
+			rm "$work/down/$n"
+			if [ $kind = kill-client ]; then
+				for _ in $(seq 90); do [ "$(grep -c 'adopted at' "$work/$n.log" || true)" -gt "$adopted" ] && break; sleep 1; done
+				[ "$(grep -c 'adopted at' "$work/$n.log" || true)" -gt "$adopted" ] || { fail "$n's successor never adopted its mount"; return; }
+			fi
+			;;
+		stop)
+			sudo kill -STOP "$(pid $n)"
+			sleep "$d"
+			sudo kill -CONT "$(pid $n)"
+			;;
+		partition)
+			sudo ip -n $ns-hub link set "p${n#*-}" down
+			sleep "$d"
+			sudo ip -n $ns-hub link set "p${n#*-}" up
+			;;
+		esac
+		nlog healed $kind $n
+		if wait_healthy; then
+			nlog healthy after $kind $n
+		else
+			cp "$work/status-last.txt" "$work/status-unhealed.txt"
+			fail "not healthy $heal s after healing $kind $n: $work/status-unhealed.txt"
+			return
+		fi
+	done
+	nlog end
+	touch "$work/stop"
+}
+
+wls=()
+for m in 10 11; do
+	touch "$work/fsx-$m.out" "$work/fsstress-$m.out" "$work/acked-$m"
+	fsx_loop $m &
+	wls+=($!)
+	fsstress_loop $m &
+	wls+=($!)
+	append_loop $m &
+	wls+=($!)
+done
+nemesis_loop &
+nemesis=$!
+# The monitor: a failure, a daemon gone unasked, or a workload silent too long ends the run.
+while :; do
+	sleep 5
+	[ ! -e "$work/failed" ] || exit 1
+	for p in "$work"/pids/*; do
+		n=${p##*/}
+		[ -e "$work/down/$n" ] || alive "$n" || { fail "daemon $n exited unasked: $work/$n.log"; exit 1; }
+	done
+	for o in "$(ls -t "$work"/fsx-10*.out | head -1)" "$(ls -t "$work"/fsx-11*.out | head -1)" "$work"/fsstress-1?.out "$work"/acked-1?; do
+		[ $(($(date +%s) - $(stat -c %Y "$o"))) -lt "$hang" ] || { fail "no progress in $o for $hang s"; exit 1; }
+	done
+	if stopped; then
+		touch "$work/stop"
+		break
+	fi
+done
+log "soak: nemesis over, stopping the workloads"
+kill "$nemesis" 2>/dev/null || true
+for p in "$work"/wl/fsx-*.pid "$work"/wl/fsstress-*.pid; do sudo kill "$(cat "$p")" 2>/dev/null || true; done
+wait "${wls[@]}" || true
+[ ! -e "$work/failed" ] || exit 1
+check_appends 10 >"$work/check-10.txt" 2>&1 || { fail "appends read from mount 10: $(tail -1 "$work/check-10.txt")"; exit 1; }
+check_appends 11 >"$work/check-11.txt" 2>&1 || { fail "appends read from mount 11: $(tail -1 "$work/check-11.txt")"; exit 1; }
+wait_healthy || { fail "not healthy at the end"; exit 1; }
+log "soak: passed: $(grep -c ' fault ' "$work/nemesis.log") faults, $(wc -l <"$work/expected.log") EIO after a fault on the mount, appends $(head -1 "$work/check-10.txt")"
