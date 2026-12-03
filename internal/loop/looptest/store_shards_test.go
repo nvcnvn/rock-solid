@@ -957,3 +957,9 @@ func shardBoundRun(t *testing.T, seed uint64, ops int) {
 func TestShardsOnTheRoundDriverRetainAtMostTheirShare(t *testing.T) {
 	seeds.Run(t, 0, 4, func(seed uint64) { shardBoundRun(t, seed, 600) })
 }
+
+// Regression (seed 732 of the bound run): shard 1's due checkpoints kept it under its share
+// through all its bursts, 240 bytes short at its fullest proposal, so it was never refused.
+func TestAShardTheCheckpointsKeepUnderItsShareIsStillRefusedOnceFull(t *testing.T) {
+	shardBoundRun(t, 732, 600)
+}
