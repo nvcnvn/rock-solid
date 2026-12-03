@@ -158,7 +158,7 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{lossToOwnOnly: true}, 7, invLossReported},
-		{plants{lossToAll: true}, 0, invErrno},
+		{plants{lossToAll: true}, 1, invErrno},
 		{plants{lossKept: true}, 2, invErrno},
 		{plants{flushDropped: true}, 1, invErrno},
 	} {

@@ -687,10 +687,11 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 	_, kind, _, _ := meta.Peek(&ev.Msg)
 	h, sent := d.g.reads[tok]
 	if sent && h.group != 0 {
-		if h.rd.Reg == meta.RegReopen {
+		reopen := h.rd.Reg == meta.RegReopen
+		d.g.OnEvent(d.ctx, ev, &d.out)
+		if _, still := d.g.reads[tok]; reopen && !still {
 			r.reopens++
 		}
-		d.g.OnEvent(d.ctx, ev, &d.out)
 		return
 	}
 	if ev.Kind != core.EvNetRecv || kind != meta.KindReadAnswer || !sent || meta.DecodeReadAnswer(d.ctx.Pool, &ev.Msg, &d.ans) != nil || d.ans.Err == nil {
