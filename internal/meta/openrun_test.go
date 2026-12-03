@@ -104,8 +104,16 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants) *openRun {
 	return r
 }
 
+// openCalm is the most the run goes on past openFor with no new fault while no orphan was freed:
+// a crashed leader's failover, a grace period that waits openLease on a session, and that
+// session's fence and its acknowledgment.
+const openCalm = core.Tick(10_000_000)
+
 func (r *openRun) run() error {
-	for steps := 0; r.s.Time() < openFor; steps++ {
+	for steps := 0; r.s.Time() < openFor || r.freed == 0 && r.s.Time() < openFor+openCalm; steps++ {
+		if r.s.Time() >= openFor {
+			r.calm()
+		}
 		r.faults()
 		if !r.s.Step() {
 			break
@@ -123,6 +131,15 @@ func (r *openRun) run() error {
 		return errors.New("no orphan was freed")
 	}
 	return r.checks.ran()
+}
+
+// calm stops the faults: no client crash or leader move is due again, nor a cut once the one in
+// place heals.
+func (r *openRun) calm() {
+	r.crashAt, r.moveAt = openFor+openCalm, openFor+openCalm
+	if r.healAt == 0 {
+		r.cutAt = openFor + openCalm
+	}
 }
 
 // check fails once a replica holds a purge entry, made only by freeing an orphan, for an inode
