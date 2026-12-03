@@ -738,22 +738,26 @@ func (r *fsRun) tend() {
 	for i, dv := range r.devs {
 		ds[i] = meta.DiskAddr{Disk: uint32(i) + 1, Log: dv.log, At: devAt(i), Blocks: runBlocks, Reserve: dv.reserve}
 	}
-	t := r.sessions()
 	for i, dv := range r.devs {
 		n := r.s.Node(devAt(i).Node)
 		if !n.Up() || !dv.opened || dv.table == r.key() {
 			continue
 		}
 		dv.table = r.key()
-		o := nodepkg.Output{Member: true, Disks: ds, Table: &tbl,
-			Hands: []nodepkg.Hand{{Device: uint64(i) + 1, Table: chunkstore.SessionTable{Version: t.Version, Next: t.Next, Live: t.Live, Incs: t.Incs}}}}
+		o := nodepkg.Output{Member: true, Disks: ds, Table: &tbl, Hands: []nodepkg.Hand{r.hand(i, 0)}}
 		n.Call(dv.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 			dv.out.Reset()
 			dv.d.Take(ctx, &o, &dv.out)
-			return dv.finish(acts)
+			return dv.finish(ctx, acts)
 		})
 	}
 	r.ack()
+}
+
+// hand is device i's session table, as the node hands it, answering its ask answers, 0 for a push.
+func (r *fsRun) hand(i int, answers uint64) nodepkg.Hand {
+	t := r.sessions()
+	return nodepkg.Hand{Device: uint64(i) + 1, Table: chunkstore.SessionTable{Version: t.Version, Next: t.Next, Live: t.Live, Incs: t.Incs}, Answers: answers}
 }
 
 // sessions is the session table: each daemon's session live, on its node, from when the daemon

@@ -214,7 +214,7 @@ func (dv *devRep) boot(n *sim.Node) {
 		dv.out.Reset()
 		dv.d = nodepkg.NewDevice(ctx, nodepkg.DeviceConfig{Device: uint64(dv.i) + 1, Blocks: runBlocks, Class: "ssd", Loop: 0, Store: cfg,
 			Seed: rng.Uint64(), Group: 1, Ctl: core.NodeID{Node: devAt(dv.i).Node, Loop: 1}}, &dv.out)
-		return dv.finish(acts)
+		return dv.finish(ctx, acts)
 	})
 }
 
@@ -224,10 +224,16 @@ func (dv *devRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 	}
 	dv.out.Reset()
 	dv.d.OnEvent(ctx, ev, &dv.out)
-	return dv.finish(acts)
+	return dv.finish(ctx, acts)
 }
 
-func (dv *devRep) finish(acts []core.Action) []core.Action {
+// finish answers the device's ask for a session table with the table it was handed, as the
+// node's fetch does, since a store that holds none takes no push.
+func (dv *devRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
+	if ask := dv.out.Ask; ask != 0 && dv.table == dv.r.key() {
+		h := dv.r.hand(dv.i, ask)
+		dv.d.Hand(ctx, &h, &dv.out)
+	}
 	if o := dv.out.Opened; o != nil {
 		dv.log, dv.reserve, dv.opened = o.Log, o.Reserve, true
 	}
