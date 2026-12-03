@@ -23,7 +23,8 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
 // by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
 // that failed as lost, and unclaimed those listed Lost that no process held, by node until its
-// daemon's next start, handed out again to an OPEN the crash left in flight. adoptions, cuts and
+// daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
+// the adoptions that resumed their session, by node, faults kept apart from faultAt. adoptions, cuts and
 // failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 type adoptRun struct {
 	adopting bool
@@ -32,6 +33,7 @@ type adoptRun struct {
 		lostOpens               map[lostOpen]bool
 		failedAt                map[int]bool
 		unclaimed               [clientNodes]map[uint64]bool
+		resumed                 [clientNodes][]core.Tick
 		err                     error
 		adoptions, cuts, failed int
 	}
@@ -127,11 +129,12 @@ func (r *fsRun) adopted(d, old *daemon) {
 		pr.d = d
 	}
 	now := r.s.Time()
-	r.faultAt[d.k] = append(r.faultAt[d.k], now)
 	if old.live != old.stSession {
+		r.faultAt[d.k] = append(r.faultAt[d.k], now)
 		r.takes[d.k] = append(r.takes[d.k], now)
 		return
 	}
+	r.adopt.resumed[d.k] = append(r.adopt.resumed[d.k], now)
 	d.session, d.live, d.raised = old.stSession, old.stSession, r.key()
 }
 

@@ -146,7 +146,8 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 
 // excused reports a call that failed with errno under a fault the run injected: EIO under a fault
 // on the process's node or on a handle its daemon's new session fenced, or from a read or copy
-// after one since the handle's open or last report, as a loss the handle holds fails those; EIO or ENOENT on a file
+// after one since the handle's open or last report, as a loss the handle holds fails those, an
+// adoption that resumed its session counting for a read only if it listed the handle Lost; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; and, for daemon 1, which runs no
 // setup, ENOENT from an open overlapping a gap of the name it opened; and ENOSPC from any call but
@@ -158,7 +159,11 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 		since = max(since, pr.reported)
 	}
 	reads := kind == sim.FileRead || kind == sim.FileMapRead || kind == sim.FileCopy
-	if errno == int32(EIO) && (r.faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && r.faulted(k, since, op.Complete)) {
+	faulted := r.faulted
+	if reads && !r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] {
+		faulted = r.readFaulted
+	}
+	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete)) {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
@@ -289,6 +294,12 @@ func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 // faulted reports whether a fault that may fail a system call was injected on client node k from
 // invoke to complete.
 func (r *fsRun) faulted(k int, invoke, complete core.Tick) bool {
+	return within(r.faultAt[k], invoke, complete) || within(r.adopt.resumed[k], invoke, complete)
+}
+
+// readFaulted is faulted less the adoptions that resumed their session: a read through a handle
+// none listed Lost has nothing to fail for, and under a mapping its EIO is a SIGBUS.
+func (r *fsRun) readFaulted(k int, invoke, complete core.Tick) bool {
 	return within(r.faultAt[k], invoke, complete)
 }
 
