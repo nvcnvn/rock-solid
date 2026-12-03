@@ -141,7 +141,7 @@ if child == 0:
         fcntl.lockf(f, fcntl.LOCK_EX, 10, 10)
         os._exit(1)
     except OSError as e:
-        print("the second process's F_SETLKW:", errno.errorcode[e.errno])
+        print("the second process's F_SETLKW:", errno.errorcode[e.errno], flush=True)
         os._exit(0 if e.errno == errno.EDEADLK else 1)
 time.sleep(0.5)
 fcntl.lockf(f, fcntl.LOCK_EX, 10, 0)
