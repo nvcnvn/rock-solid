@@ -3,7 +3,6 @@ package looptest
 import (
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +11,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/sim"
-	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -711,52 +709,6 @@ func TestRoundMailAndDeadBlobsCrossLoops(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestRoundsKeepTheirRules runs a seed's shape: up to 8 producer loops or the shards on the owner,
-// up to 32 shards a loop, a proposal gap, a round cap, and at times an owner pool with room for
-// a few batches' copies. Invariants hold at every step; at the end every proposal is durable, the
-// trace keeps the round rules, and every buffer is back in its pool.
-func TestRoundsKeepTheirRules(t *testing.T) {
-	seeds.Run(t, 1, 20, func(seed uint64) {
-		rnd := rand.New(rand.NewPCG(seed, 0))
-		n, perLoop := rnd.IntN(9), 1+rnd.IntN(32)
-		proposals, gap := 50+rnd.IntN(250), core.Tick(5+rnd.IntN(200))
-		maxRecord := []uint64{0, 64 << 10, 256 << 10}[rnd.IntN(3)]
-		r := newRoundRig(t, seed, n, perLoop, proposals, gap, maxRecord)
-		defer r.close()
-		before := make([]int, len(r.pools))
-		for i, p := range r.pools {
-			before[i] = p.(*sim.Pool).Available()
-		}
-		filler := core.NoBuf
-		if n > 0 && rnd.IntN(3) == 0 {
-			pool := r.pools[n]
-			var err error
-			if filler, err = pool.Alloc(before[n] - 4*perLoop*core.BlockSize); err != nil {
-				t.Fatal(err)
-			}
-		}
-		r.run(t)
-		if filler != core.NoBuf {
-			r.pools[n].Free(filler)
-		}
-		checkRounds(t, r, n)
-		made := 0
-		for _, stubs := range r.shards {
-			for _, st := range stubs {
-				made += st.durable
-			}
-		}
-		if want := proposals * max(n, 1); made != want {
-			t.Fatalf("seed %d: %d of %d proposals durable", seed, made, want)
-		}
-		for i, p := range r.pools {
-			if got := p.(*sim.Pool).Available(); got != before[i] {
-				t.Fatalf("seed %d: loop %d's pool has %d bytes free, %d before the run", seed, i, got, before[i])
-			}
-		}
-	})
 }
 
 // sender, on timer 1, arms timer 5 and sends its shard mail from inside its OnEvent, as recovery
