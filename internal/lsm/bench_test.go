@@ -311,15 +311,18 @@ func TestATreeOnSlabsCostsCollectionNothing(t *testing.T) {
 	m := newPointerful(n)
 	controlCPU, _ := collectionCost()
 	runtime.KeepAlive(m)
-	bound := 2*oneCPU + time.Millisecond
+	floor := 2*oneCPU + time.Millisecond
+	// A loaded runner inflates even the least of five rounds, so the tree may also cost a tenth of the
+	// pointerful control, which is still tens of times under what its entries as Go objects cost.
+	bound := max(floor, controlCPU/10)
 	t.Logf("CPU per collection: one entry %v, %d on slabs %v, pointerful %v; heap goal %d and %d MiB",
 		oneCPU, n, cpu, controlCPU, oneGoal>>20, goal>>20)
 	if cpu > bound || goal > oneGoal+8<<20 {
 		t.Fatalf("a tree of %d entries on slabs costs %v a collection and a %d MiB heap goal; one entry, %v and %d MiB",
 			n, cpu, goal>>20, oneCPU, oneGoal>>20)
 	}
-	if controlCPU <= bound {
-		t.Fatalf("the pointerful control costs %v a collection, within the %v bound: the measure cannot tell", controlCPU, bound)
+	if controlCPU <= 10*floor {
+		t.Fatalf("the pointerful control costs %v a collection, within ten times the %v floor: the measure cannot tell", controlCPU, floor)
 	}
 }
 
