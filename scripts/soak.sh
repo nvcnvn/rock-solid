@@ -248,19 +248,23 @@ run_wl() {
 }
 
 fsx_loop() {
-	local m=$1 mnt=$work/mnt-$1 i=0 s t out
+	local m=$1 mnt=$work/mnt-$1 i=0 s t out rc
 	sudo mkdir -p "$mnt/fsx-$m" "$work/fsxlog-$m"
 	while ! stopped; do
 		# Every operation is printed, as a signal such as a mapped read's SIGBUS ends fsx before its own log.
 		i=$((i + 1)) s=$((seed + m * 100000 + i)) t=$(date +%s) out=$work/fsx-$m-r$i.out
 		echo "== fsx run $i on mount $m, seed $s, at $(date -u '+%F %T')" >>"$work/fsx-$m.out"
-		if run_wl fsx-$m "$out" "$fsx" -d -y -e 1 -c 40 -N 20000 -S "$s" -P "$work/fsxlog-$m" "$mnt/fsx-$m/f$i"; then
+		rc=0
+		run_wl fsx-$m "$out" "$fsx" -d -y -e 1 -c 40 -N 20000 -S "$s" -P "$work/fsxlog-$m" "$mnt/fsx-$m/f$i" || rc=$?
+		if [ $rc = 0 ]; then
 			sudo rm -f "$mnt/fsx-$m/f$i" "$out"
 			continue
 		fi
 		stopped && return
-		if grep -q 'Input/output error' "$out" && faulted "$m" "$t"; then
-			echo "$(date -u '+%F %T') fsx run $i on mount $m (seed $s): EIO after a fault on its client" >>"$work/expected.log"
+		# A READ failed under a mapping is a SIGBUS (exit 128 + 7): the EIO a fence or a crash's loss
+		# owes every read through the handle.
+		if { grep -q 'Input/output error' "$out" || [ $rc = 135 ]; } && faulted "$m" "$t"; then
+			echo "$(date -u '+%F %T') fsx run $i on mount $m (seed $s): EIO after a fault on its client$([ $rc = 135 ] && echo ', as SIGBUS')" >>"$work/expected.log"
 			continue
 		fi
 		fail "fsx run $i on mount $m failed: seed $s, file $mnt/fsx-$m/f$i, output $out, logs $work/fsxlog-$m"
