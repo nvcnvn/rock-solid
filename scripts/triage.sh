@@ -30,6 +30,7 @@ r1=$(replay "$tmp/at" "$tmp/at1") r2=$(replay "$tmp/at" "$tmp/at2")
 want=$(why "$tmp/at1")
 rm=$(replay "$tmp/main" "$tmp/m1")
 main=$(git -C "$tmp/main" rev-parse --short=8 HEAD)
+echo "triage: at ${commit:0:8} $r1, $r2; at main $main $rm; running a range at main" >&2
 ledger=()
 [[ -x ~/.claude/bin/res ]] && ledger=(~/.claude/bin/res run --cpu 4 --mem 6 --name "triage: $test" --)
 start=$SECONDS
