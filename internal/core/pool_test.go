@@ -9,7 +9,8 @@ import (
 
 // TestPoolIsFirstFit checks the pool's slots against a plain first-fit scan over the same
 // allocations and frees, with buffers that never cross a region and quarantined buffers whose
-// blocks stay taken once freed.
+// blocks stay taken once freed; and its use, the longest free run a buffer can take included, as
+// facts report it.
 func TestPoolIsFirstFit(t *testing.T) {
 	seeds.Run(t, 1, 50, func(seed uint64) {
 		r := NewRand(seed)
@@ -22,7 +23,21 @@ func TestPoolIsFirstFit(t *testing.T) {
 		p := NewPool(mem, 0)
 		taken := make([]bool, len(p.blocks))
 		var live []IOBuf
+		refused := 0
 		for step := range 400 {
+			largest, run, used := 0, 0, 0
+			for s, x := range taken {
+				if s%perRegion == 0 {
+					run = 0
+				}
+				if run++; x {
+					used, run = used+1, 0
+				}
+				largest = max(largest, run)
+			}
+			if u := p.Use(); u.Live != len(live) || u.LargestFree != largest*BlockSize || u.Refused != refused || u.Used != used*BlockSize || u.Bytes != len(taken)*BlockSize {
+				t.Fatalf("step %d: use %+v; %d live, largest free run %d blocks, %d refused, %d blocks used", step, u, len(live), largest, refused, used)
+			}
 			if len(live) > 0 && r.Chance(1, 2) {
 				i := int(r.Below(uint64(len(live))))
 				b := live[i]
@@ -56,6 +71,7 @@ func TestPoolIsFirstFit(t *testing.T) {
 				if err == nil {
 					t.Fatalf("step %d: allocated slot %d where first fit finds no run of %d", step, b.Slot, want)
 				}
+				refused++
 				continue
 			}
 			if err != nil || int(b.Slot) != expect {

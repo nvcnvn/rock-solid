@@ -728,6 +728,38 @@
       },
       "type": "array"
     },
+    "loops": {
+      "items": {
+        "properties": {
+          "loop": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_largest_free_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_live_buffers": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_refused": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_used_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "members": {
       "items": {
         "properties": {

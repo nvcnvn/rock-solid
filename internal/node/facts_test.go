@@ -72,8 +72,17 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	if !d.write(1) {
 		t.Fatal("the write was not acknowledged")
 	}
+	held, err := d.ctx.Pool.Alloc(5 * core.BlockSize)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var f ops.Facts
 	d.d.Facts(&d.ctx, &f)
+	d.ctx.Pool.Free(held)
+	if u := d.ctx.Pool.(*sim.Pool).Use(); len(f.Loops) != 1 || f.Loops[0] != (ops.Loop{Loop: 3, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used + 5*core.BlockSize),
+		Live: uint64(u.Live + 1), LargestFree: f.Loops[0].LargestFree}) || f.Loops[0].LargestFree == 0 {
+		t.Fatalf("loops %+v; the pool, its buffer freed, %+v", f.Loops, u)
+	}
 	k := f.Disks[0]
 	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Disk != 5 || k.Log != d.opened.Log || k.Blocks != devBlocks ||
 		k.Reserve != d.d.st.Log().ReserveBlocks() || k.Room != d.d.st.Room() || k.Room == 0 || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {

@@ -52,6 +52,7 @@ var Rules = []Rule{
 	{"mount_attach_failed", Degraded, "each mount's attach error in its node's facts", "#file-frontend-rwx-filesystem", "see why, fix it on the node, then run rock-solid mount again"},
 	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: stop every pod that mounts it on that node, or run rock-solid mount again"},
 	{"mixed_releases", Healthy, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
+	{"buffer_pool_full", Degraded, "each loop's buffer pool use", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
@@ -295,6 +296,15 @@ func (v *view) ruleItems(st *Status) {
 			// measured loss rate replaces the count once links report one.
 			if l.LostHour >= 2 {
 				st.Now = append(st.Now, item("lossy_link", fmt.Sprintf("the link from %s to %s broke %d times in the last hour", NodeName(f.Node.ID), NodeName(l.Node), l.LostHour), explainNode(f.Node.ID)))
+			}
+		}
+	}
+	for _, f := range v.read {
+		for _, l := range f.Loops {
+			// ponytail: one read past nine tenths fires it, so a burst can; a duration once a loop
+			// tracks how long its pool has been that full.
+			if l.Full() {
+				st.Now = append(st.Now, item("buffer_pool_full", fmt.Sprintf("loop %d on %s: %s", l.Loop, NodeName(f.Node.ID), l.Text()), explainNode(f.Node.ID)))
 			}
 		}
 	}

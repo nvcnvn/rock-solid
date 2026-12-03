@@ -38,6 +38,7 @@ func (n *Node) Facts(ctx *core.Context, f *ops.Facts) {
 		f.Node.Roles = append(f.Node.Roles, "mount")
 	}
 	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions}
+	f.Loops = ops.AppendLoop(f.Loops, 0, ctx.Pool)
 	if n.sess != nil {
 		inc, left, age := n.sess.Held(lease.Now(ctx))
 		f.Session = ops.Session{ID: n.sess.Session(), Incarnation: inc, LeaseLeftUs: left, RenewalAgeUs: age, Grants: f.Session.Grants[:0]}
@@ -56,6 +57,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	f.Disks, k = grow(f.Disks)
 	*k = ops.Disk{Loop: d.cfg.Loop, Device: d.cfg.Device, State: phases[d.phase], Log: d.opened.Log, Blocks: d.opened.Blocks,
 		Room: d.opened.Blocks - d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
+	f.Loops = ops.AppendLoop(f.Loops, d.cfg.Loop, ctx.Pool)
 	if d.st != nil {
 		if l := d.st.Log(); l != nil {
 			k.Reserve = l.ReserveBlocks()
@@ -235,6 +237,7 @@ type CtlReport struct {
 func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint32, f *ops.Facts) {
 	f.Node.ID, f.Node.Release, f.Node.BootUs, f.Node.RawUs = node, release, ctx.Now, ctx.Raw
 	f.Node.Roles = append(f.Node.Roles, "control-plane")
+	f.Loops = ops.AppendLoop(f.Loops, 0, ctx.Pool)
 	if h == nil {
 		return
 	}

@@ -127,6 +127,10 @@ type NodeStatus struct {
 	ReportsTo uint32 `json:"reports_to"`
 	// Session is the client session it holds, with its grants.
 	Session Session `json:"session"`
+	// Loops are its event loops and their buffer pools, and Links its connections to its peers
+	// that broke or closed in the last hour.
+	Loops   []Loop `json:"loops"`
+	Links   []Link `json:"links"`
 	mapRead bool
 }
 
@@ -392,6 +396,7 @@ func (v *view) nodes() []NodeStatus {
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
 		if f := r.Facts; f != nil {
 			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
+			n.Loops, n.Links = f.Loops, f.Links
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {
 					n.Hosts = append(n.Hosts, h.Node)

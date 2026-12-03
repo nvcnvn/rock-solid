@@ -65,9 +65,12 @@ var scenarios = map[string]func(c *cluster){
 		m := &c.node(1).Mounts[0]
 		m.State, m.Error = "attach failed", "mount /mnt/v3: no such device"
 	},
-	"mount_locks_local":     func(c *cluster) { c.node(1).Mounts[0].Locks = "node-local until remount" },
-	"mixed_releases":        func(c *cluster) { c.node(1).Node.Release = 8 },
-	"lossy_link":            func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
+	"mount_locks_local": func(c *cluster) { c.node(1).Mounts[0].Locks = "node-local until remount" },
+	"mixed_releases":    func(c *cluster) { c.node(1).Node.Release = 8 },
+	"lossy_link":        func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
+	"buffer_pool_full": func(c *cluster) {
+		c.node(1).Loops = []Loop{{Loop: 2, PoolBytes: 64 << 20, Used: 63 << 20, Live: 10512, LargestFree: 8 << 10, Refused: 312}}
+	},
 	"no_control_plane_read": func(c *cluster) { c.unread = append(c.unread, 10) },
 	"electing":              func(c *cluster) { c.node(10).Replicas[0].Lease = false },
 	"no_leader":             func(c *cluster) { c.node(10).Replicas[0].Lease = false; c.noLead = Failover + time.Second },
@@ -96,6 +99,9 @@ var quiet = map[string]struct {
 	healthy bool
 }{
 	"one fault breaking both loops' links to a peer": {func(c *cluster) { loopsSaw(c.node(1), Link{Node: 2, LostHour: 1}) }, []string{"lossy_link"}, true},
+	"a loop's pool busy below nine tenths": {func(c *cluster) {
+		c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 64 << 20, Used: 57 << 20, Live: 900, LargestFree: 7 << 20}}
+	}, []string{"buffer_pool_full"}, true},
 	"a rolling upgrade, each node restarted once, one on the new release": {func(c *cluster) {
 		for n := uint32(1); n <= 3; n++ {
 			loopsSaw(c.node(n), Link{Node: n%3 + 1, LostHour: 1}, Link{Node: (n+1)%3 + 1, LostHour: 1})
@@ -506,5 +512,22 @@ func TestADiskWhoseStoreStoppedShowsItsError(t *testing.T) {
 	if err != nil || !strings.Contains(st.Text(), "disk 1 (node-1) is failing: its store stopped: chunkstore: no free segment") ||
 		!strings.Contains(ex, "failing  its store stopped: chunkstore: no free segment") {
 		t.Fatalf("%v; status:\n%s\nexplain disk 1:\n%s", err, st.Text(), ex)
+	}
+}
+
+// A loop's full pool names the loop, its use and the largest buffer it can still hand out, in the
+// status item and in explain node: #22's stall took four soak runs and an instrumented build to
+// find a member's pool full.
+func TestAFullPoolNamesItsLoop(t *testing.T) {
+	c := newCluster(1)
+	scenarios["buffer_pool_full"](c)
+	st := c.status()
+	const use = "buffer pool 63.0 of 64.0 MiB used in 10512 buffers, largest free run 8 KiB, 312 allocations refused since it started"
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "buffer_pool_full" })
+	if i < 0 || st.Now[i].Text != "loop 2 on node-1: "+use || st.Now[i].Explain != "rock-solid explain node node-1" {
+		t.Fatalf("items %+v", st.Now)
+	}
+	if s, err := st.Explain("node", "node-1"); err != nil || !strings.Contains(s, "\nloop 2    "+use+"\n") {
+		t.Fatalf("explain node: %v\n%s", err, s)
 	}
 }

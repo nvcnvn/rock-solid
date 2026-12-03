@@ -114,6 +114,7 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 		state = "failed"
 	}
 	f.Disks = append(f.Disks, ops.Disk{Loop: uint32(i), Device: dl.Cfg.Device, State: state})
+	f.Loops = ops.AppendLoop(f.Loops, uint32(i), ctx.Pool)
 }
 
 // pgFacts copies loop i's part of a PG's facts into pf, on loop i, and reports whether its table holds the PG.

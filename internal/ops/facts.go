@@ -46,6 +46,41 @@ type Facts struct {
 	Links []Link `json:"links"`
 	// Pairs are the lease pairs of the node's loops with their peers' loops.
 	Pairs []Pair `json:"loop_pairs"`
+	// Loops are the node's event loops and their buffer pools.
+	Loops []Loop `json:"loops"`
+}
+
+// Loop is one of the node's event loops and its buffer pool: its bytes, the bytes and buffers
+// handed out, the longest free run one buffer can take, and the allocations it refused since the
+// loop started, each a link closed, a frame dropped or a write refused.
+type Loop struct {
+	Loop        uint32 `json:"loop"`
+	PoolBytes   uint64 `json:"pool_bytes"`
+	Used        uint64 `json:"pool_used_bytes"`
+	Live        uint64 `json:"pool_live_buffers"`
+	LargestFree uint64 `json:"pool_largest_free_bytes"`
+	Refused     uint64 `json:"pool_refused"`
+}
+
+// AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
+func AppendLoop(dst []Loop, loop uint32, p core.BufPool) []Loop {
+	r, ok := p.(interface{ Use() core.PoolUse })
+	if !ok {
+		return dst
+	}
+	u := r.Use()
+	return append(dst, Loop{Loop: loop, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used), Live: uint64(u.Live), LargestFree: uint64(u.LargestFree), Refused: uint64(u.Refused)})
+}
+
+// Full reports a pool past nine tenths used, at which a 512 KiB batch buffer or a large frame
+// may already find no run to fit in.
+func (l *Loop) Full() bool { return l.PoolBytes > 0 && l.Used*10 > l.PoolBytes*9 }
+
+// Text is the pool's use as status and explain print it.
+func (l *Loop) Text() string {
+	mib := func(b uint64) float64 { return float64(b) / (1 << 20) }
+	return fmt.Sprintf("buffer pool %.1f of %.1f MiB used in %d buffers, largest free run %d KiB, %d allocations refused since it started",
+		mib(l.Used), mib(l.PoolBytes), l.Live, l.LargestFree>>10, l.Refused)
 }
 
 // Pair is one of the node's loops paired with a peer's loop: the lease the loop holds from the
@@ -600,6 +635,7 @@ func (f *Facts) Add(p *Facts) {
 	f.Members = append(f.Members, p.Members...)
 	f.Replicas = append(f.Replicas, p.Replicas...)
 	f.Pairs = append(f.Pairs, p.Pairs...)
+	f.Loops = append(f.Loops, p.Loops...)
 	if p.Table.Epoch > f.Table.Epoch {
 		f.Table = p.Table
 	}
@@ -609,7 +645,7 @@ func (f *Facts) Add(p *Facts) {
 // hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Pairs: f.Pairs[:0]}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Pairs: f.Pairs[:0], Loops: f.Loops[:0]}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

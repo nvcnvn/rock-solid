@@ -15,6 +15,7 @@ type Pool struct {
 	maxLive   int
 	used      int
 	live      int
+	refused   int
 	held      []IOBuf
 }
 
@@ -52,11 +53,13 @@ func (p *Pool) Alloc(n int) (IOBuf, error) {
 		panic(fmt.Sprintf("pool: allocating %d bytes", n))
 	}
 	if p.maxLive > 0 && p.live >= p.maxLive {
+		p.refused++
 		return NoBuf, &PoolExhaustedError{Requested: n, Available: 0}
 	}
 	want := (n + BlockSize - 1) / BlockSize
 	start, ok := p.findRun(want)
 	if !ok {
+		p.refused++
 		return NoBuf, &PoolExhaustedError{Requested: n, Available: p.Available()}
 	}
 	s := &p.blocks[start]
@@ -169,3 +172,28 @@ func (p *Pool) Available() int { return len(p.blocks)*BlockSize - p.used }
 
 // Live is the buffers outstanding.
 func (p *Pool) Live() int { return p.live }
+
+// PoolUse is a pool's size and use, in bytes but for Live, the buffers out, and Refused, the
+// allocations it could not satisfy since it was made.
+type PoolUse struct{ Bytes, Used, Live, LargestFree, Refused int }
+
+// Use is the pool's use now. It walks every block for the longest free run a buffer can take, so
+// it is for reports, never the data path.
+func (p *Pool) Use() PoolUse {
+	u := PoolUse{Bytes: len(p.blocks) * BlockSize, Used: p.used, Live: p.live, Refused: p.refused}
+	free := 0
+	for i := 0; i < len(p.blocks); {
+		if i%p.perRegion == 0 {
+			free = 0
+		}
+		if run := int(p.blocks[i].run); run > 0 {
+			free = 0
+			i += run
+			continue
+		}
+		free++
+		u.LargestFree = max(u.LargestFree, free*BlockSize)
+		i++
+	}
+	return u
+}
