@@ -55,3 +55,22 @@ func TestWidenedBlockingLocksInACycleAnswerEDEADLK(t *testing.T) {
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 10, 19, fuseproto.LockUnlock, false)))
 	h.ok(first)
 }
+
+// An OFD lock's owner is its open file, which no FLUSH names: the open file's RELEASE frees it,
+// before and after a restart, as Linux frees OFD locks at the description's last close, while a
+// process's fcntl lock taken through another open file of the file stays.
+func TestAnOFDLockIsFreedAtItsOpenFilesRelease(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "disk.img")
+	for _, restart := range []bool{false, true} {
+		ofd := h.open(ino).Fh
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockRead, false)))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, ofd, 9, 10, 19, fuseproto.LockRead, false)))
+		if restart {
+			h.successor(h.m.Handles(nil), h.m.Locks(nil))
+		}
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: ofd}))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockWrite, false)))
+		h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 10, 19, fuseproto.LockRead, false)), EAGAIN)
+	}
+}
