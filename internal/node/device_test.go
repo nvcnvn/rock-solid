@@ -277,6 +277,10 @@ func TestTheReplicaStartsAsTheDiskTheMembershipNames(t *testing.T) {
 	}
 	member := core.NodeID{Node: 6, Loop: 2}
 	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 4, Log: r.opened.Log + 1, At: member}, {Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}, 0, nil, &r.out)
+	if r.out.Held != 0 {
+		t.Fatalf("the replica took the push from before it ran, sessions %d", r.out.Held)
+	}
+	r.answer(chunkstore.SessionTable{Version: 3, Next: 4})
 	if r.d.Replica() == nil || r.out.Held != 3 || r.out.Epoch != 2 {
 		t.Fatalf("the replica started holding sessions %d, epoch %d", r.out.Held, r.out.Epoch)
 	}
@@ -314,8 +318,10 @@ func TestAnUnnamedDeviceDoesNotPinTheReport(t *testing.T) {
 			run = b
 		}
 		run.out.Reset()
-		run.d.Hand(&run.ctx, &h, &run.out)
+		run.d.Table(&run.ctx, &chunkstore.Table{Epoch: 1}, &run.out)
 		run.d.Disks(&run.ctx, named, 0, nil, &run.out)
+		h.Answers = run.d.asks
+		run.d.Hand(&run.ctx, &h, &run.out)
 		if run.d.Replica() != nil {
 			r.n.Held(dev, run.out.Held)
 			r.n.HeldEpoch(dev, run.out.Epoch)
@@ -373,11 +379,12 @@ func TestTheNodesOutputFeedsADevice(t *testing.T) {
 	o := Output{
 		Moved: true, Ctl: ctl, Member: true,
 		Disks: []meta.DiskAddr{{Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}},
-		Hands: []Hand{{Device: 8, Table: chunkstore.SessionTable{Version: 6, Next: 7}}, {Device: 7, Table: chunkstore.SessionTable{Version: 3, Next: 4}}},
 		Table: &chunkstore.Table{Epoch: 2, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1, PGs: []chunkstore.PGEntry{pg}}}},
 	}
 	r.out.Reset()
 	r.d.Take(&r.ctx, &o, &r.out)
+	r.d.Take(&r.ctx, &Output{Hands: []Hand{{Device: 8, Table: chunkstore.SessionTable{Version: 6, Next: 7}, Answers: r.d.asks},
+		{Device: 7, Table: chunkstore.SessionTable{Version: 3, Next: 4}, Answers: r.d.asks}}}, &r.out)
 	if r.d.Replica() == nil || r.out.Held != 3 || r.out.Epoch != 2 {
 		t.Fatalf("the replica holds sessions %d, epoch %d", r.out.Held, r.out.Epoch)
 	}
@@ -402,6 +409,12 @@ func TestTheNodesOutputFeedsADevice(t *testing.T) {
 }
 
 var client = core.NodeID{Node: 3}
+
+// answer hands the device t as the control plane's answer to its newest session table ask, the
+// only table a store holding none takes.
+func (r *devRun) answer(t chunkstore.SessionTable) {
+	r.d.Hand(&r.ctx, &Hand{Device: 7, Table: t, Answers: r.d.asks}, &r.out)
+}
 
 // toDevice hands the device the node's last output, cloned as the process mails it between loops,
 // and runs the disk actions that follow.
@@ -550,8 +563,8 @@ func TestAReplicaStartedBehindADroppedDeltaFetchesTheTable(t *testing.T) {
 }
 
 // A node whose start's table fetch gets lost fetches again on its next heartbeat: the replica,
-// holding no table, refuses a write, and once the retry's answer lands the same write is
-// acknowledged.
+// holding no table, parks a write and asks for a session table, refuses it once the node's fetch
+// answers, and once the retry's placement table lands the same write is acknowledged.
 func TestALostTableFetchIsMadeUpBeforeAWriteIsAcknowledged(t *testing.T) {
 	d := newDevRun(t, sim.NewDisk(devBlocks))
 	d.start(1)
@@ -568,8 +581,6 @@ func TestALostTableFetchIsMadeUpBeforeAWriteIsAcknowledged(t *testing.T) {
 	n.from(ctl, func(pool core.BufPool, m *core.Msg) error {
 		return meta.EncodeDisks(pool, group, &meta.Membership{Disks: ds}, m)
 	})
-	toDevice(n, d)
-	n.table(0, chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
 	toDevice(n, d)
 
 	write := func(id core.RequestID) []chunkstore.Response {
@@ -592,7 +603,12 @@ func TestALostTableFetchIsMadeUpBeforeAWriteIsAcknowledged(t *testing.T) {
 		d.settle()
 		return d.replies()
 	}
-	if rps := write(1); len(rps) != 1 || rps[0].Status == chunkstore.StatusOK {
+	if rps := write(1); len(rps) != 0 {
+		t.Fatalf("a write with no session table answered %+v", rps)
+	}
+	n.table(n.n.token(), chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
+	toDevice(n, d)
+	if rps := d.replies(); len(rps) != 1 || rps[0].Status == chunkstore.StatusOK {
 		t.Fatalf("a write with no table answered %+v", rps)
 	}
 
@@ -629,12 +645,11 @@ func TestTheMembershipGivesAdmissionTheDisksAndGrants(t *testing.T) {
 		{Disk: 6, Log: 0x66, At: core.NodeID{Node: 5}, Blocks: 1000, Live: 300, Filled: true}}, Grants: []meta.PoolGrant{{Pool: 1, Grant: 300}}}
 	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeDisks(pool, group, &m, msg) })
 	toDevice(n, d)
-	n.table(0, chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
-	toDevice(n, d)
 	tbl := chunkstore.Table{Epoch: 2, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 2, MinLive: 1,
 		PGs: []chunkstore.PGEntry{{Members: []chunkstore.Member{{Disk: 5}, {Disk: 6, Mark: chunkstore.MarkDown}}, Interval: 1, Activated: 1}}}}}
 	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeTable(pool, group, &tbl, msg) })
 	toDevice(n, d)
+	d.answer(chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
 
 	u := chunkstore.Update{Kind: chunkstore.KindWrite, ID: 1, PG: chunkstore.PGFields{Epoch: 2, PG: core.PGID{Pool: 1}, Interval: 1},
 		Session: 5, Incarnation: 1, Chunk: core.ChunkID{Volume: 1, Inode: 7}, Len: core.BlockSize}
@@ -668,12 +683,11 @@ func TestThePoolsWriteLimitReachesTheReplica(t *testing.T) {
 		{Disk: 6, Log: 0x66, At: core.NodeID{Node: 5}, Blocks: 1000, Live: 300, Filled: true}}, Grants: []meta.PoolGrant{{Pool: 1}}}
 	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeDisks(pool, group, &m, msg) })
 	toDevice(n, d)
-	n.table(0, chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
-	toDevice(n, d)
 	tbl := chunkstore.Table{Epoch: 2, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 2, MinLive: 1,
 		PGs: []chunkstore.PGEntry{{Members: []chunkstore.Member{{Disk: 5}, {Disk: 6, Mark: chunkstore.MarkDown}}, Interval: 1, Activated: 1}}}}}
 	n.from(ctl, func(pool core.BufPool, msg *core.Msg) error { return meta.EncodeTable(pool, group, &tbl, msg) })
 	toDevice(n, d)
+	d.answer(chunkstore.SessionTable{Version: 1, Next: 6, Live: []uint64{5}})
 	d.ctx.Now, d.ctx.Raw = d.ctx.Now+60_000_000, d.ctx.Raw+60_000_000
 	d.out.Reset()
 	d.d.OnEvent(&d.ctx, &core.Event{Kind: core.EvTimer, Timer: chunkstore.PeerTimer}, &d.out)
