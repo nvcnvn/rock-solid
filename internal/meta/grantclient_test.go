@@ -125,3 +125,23 @@ func TestAHeartbeatReportsItsFlushesCumulatively(t *testing.T) {
 		}
 	}
 }
+
+// An answer to a heartbeat older than the last MaxUnanswered sent, whose flush count the pool no
+// longer keeps, is taken for no grant: the daemon does not go on with the grant before it, which
+// the issuer no longer counts it holding.
+func TestAnAnswerPastTheUnansweredWindowIsTakenForNoGrant(t *testing.T) {
+	var g GrantClient
+	g.Buffer(1, 0, 0)
+	from := Issuer{Term: 3, Start: 10}
+	beatAnswer(&g, 1, from, 100)
+	for req := uint64(2); req <= 2+MaxUnanswered; req++ {
+		b := SessionBeat{Request: req}
+		g.Beat(&b)
+	}
+	if !g.Answer(&SessionAnswer{Request: 2, Status: SessionRenewed, Issuer: from, Grants: []PoolGrant{{Pool: 1, Grant: 50}}}) {
+		t.Fatal("the answer was not taken")
+	}
+	if grant, _, _ := g.Granted(1); grant != 0 {
+		t.Errorf("grant %d after an answer past the window, want 0", grant)
+	}
+}
