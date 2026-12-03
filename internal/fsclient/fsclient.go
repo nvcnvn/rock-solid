@@ -614,8 +614,11 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		return
 	}
 	o.lost = m.lost(r)
-	if r.Opcode == fuseproto.OpFlush || r.Opcode == fuseproto.OpRelease && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 {
-		m.unlockOwner(r.NodeID, r.LockOwner, out)
+	if r.Opcode == fuseproto.OpFlush {
+		m.unlockOwner(r.NodeID, r.LockOwner, 0, out)
+	}
+	if r.Opcode == fuseproto.OpRelease && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 {
+		m.unlockOwner(r.NodeID, r.LockOwner, meta.LockFlock, out)
 	}
 	if r.Opcode == fuseproto.OpWrite {
 		m.write(o, r.Data, out)

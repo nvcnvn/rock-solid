@@ -64,11 +64,15 @@ const (
 // PieceBit set on a value's tag is the tag of its pieces.
 const PieceBit byte = 0x80
 
-// The lock modes of an l/{mode}/{session} key.
+// The lock modes of an l/{mode}/{session} key, LockFlock set in a flock's.
 const (
 	LockShared byte = iota + 1
 	LockExclusive
 )
+
+// LockFlock is set in the mode of a flock's key and clear in an fcntl lock's: the two kinds are
+// apart, as on a local file system, so each is a range of keys of its own.
+const LockFlock byte = 0x10
 
 // An inode ID is a slot of SlotBits and a sequence of SeqBits.
 const (
@@ -235,7 +239,7 @@ func DecodeKey(b []byte, k *Key) error {
 	case id:
 		k.ID = be.Uint64(b)
 	case lock:
-		if b[0] != LockShared && b[0] != LockExclusive {
+		if m := b[0] &^ LockFlock; m != LockShared && m != LockExclusive {
 			return ErrBadKey
 		}
 		k.Mode, k.Session = b[0], be.Uint64(b[1:])

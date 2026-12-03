@@ -13,8 +13,9 @@ import (
 
 // The errnos of locks.
 const (
-	EINTR  fuseproto.Errno = 4
-	EAGAIN fuseproto.Errno = 11
+	EINTR   fuseproto.Errno = 4
+	EAGAIN  fuseproto.Errno = 11
+	EDEADLK fuseproto.Errno = 35
 )
 
 // lockScan is the most lock keys of a file a lock request reads: one per session holding it.
@@ -38,13 +39,15 @@ type lockOwner struct {
 	ranges []lockRange
 }
 
-// fileLocks is what the mount's lock owners hold of one file. key is the mode of the session's
+// fileLocks is what the mount's lock owners hold of one file in one kind, meta.LockFlock or 0 for
+// fcntl locks, which never conflict with the other kind's. key is the mode of the session's
 // lock key, the strongest any owner holds, and foreign set while its value names another daemon,
 // which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
 // this mount holds out.
 type fileLocks struct {
 	ino     uint64
+	kind    byte
 	owners  []lockOwner
 	key     byte
 	foreign bool
@@ -58,6 +61,14 @@ func lockMode(typ uint32) byte {
 		return meta.LockShared
 	case fuseproto.LockWrite:
 		return meta.LockExclusive
+	}
+	return 0
+}
+
+// lockKind is r's kind of lock: meta.LockFlock for a flock, 0 for an fcntl lock.
+func lockKind(r *fuseproto.Request) byte {
+	if r.OpFlags&fuseproto.LockFlock != 0 {
+		return meta.LockFlock
 	}
 	return 0
 }
@@ -102,13 +113,47 @@ func (fl *fileLocks) owner(id uint64) int {
 	return slices.IndexFunc(fl.owners, func(w lockOwner) bool { return w.id == id })
 }
 
+func conflicts(held, want byte) bool {
+	return held != 0 && want != 0 && (held == meta.LockExclusive || want == meta.LockExclusive)
+}
+
 // conflict is the index of an owner other than id whose locks conflict with mode on the whole
 // file, or -1.
 func (fl *fileLocks) conflict(id uint64, mode byte) int {
-	return slices.IndexFunc(fl.owners, func(w lockOwner) bool {
-		m := w.mode()
-		return w.id != id && m != 0 && (mode == meta.LockExclusive || m == meta.LockExclusive)
-	})
+	return slices.IndexFunc(fl.owners, func(w lockOwner) bool { return w.id != id && conflicts(w.mode(), mode) })
+}
+
+// deadlock reports whether owner id waiting for mode closes a cycle: an owner it would wait for
+// waits in a SETLKW, directly or through others, for one id holds. Widening makes such cycles of
+// disjoint ranges, and Linux answers a cycle of fcntl locks EDEADLK.
+func (fl *fileLocks) deadlock(id uint64, mode byte) bool {
+	type want struct {
+		id   uint64
+		mode byte
+	}
+	todo, seen := []want{{id, mode}}, []uint64{id}
+	for len(todo) > 0 {
+		w := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		for _, o := range fl.owners {
+			if o.id == w.id || !conflicts(o.mode(), w.mode) {
+				continue
+			}
+			if o.id == id {
+				return true
+			}
+			if slices.Contains(seen, o.id) {
+				continue
+			}
+			seen = append(seen, o.id)
+			for _, p := range fl.waiting {
+				if p.req.Opcode == fuseproto.OpSetlkw && p.req.LockOwner == o.id {
+					todo = append(todo, want{o.id, lockMode(p.req.Lock.Type)})
+				}
+			}
+		}
+	}
+	return false
 }
 
 // after is owner id's ranges once r's lock applies, and need the key's mode then.
@@ -158,25 +203,27 @@ func (m *Machine) holding(id uint64) bool {
 	return live || s.Acked < s.Version && !m.plant.lockUnacked
 }
 
-func (m *Machine) fileLocks(ino uint64, add bool) *fileLocks {
-	if i := slices.IndexFunc(m.locks, func(fl *fileLocks) bool { return fl.ino == ino }); i >= 0 {
+func (m *Machine) fileLocks(ino uint64, kind byte, add bool) *fileLocks {
+	if i := slices.IndexFunc(m.locks, func(fl *fileLocks) bool { return fl.ino == ino && fl.kind == kind }); i >= 0 {
 		return m.locks[i]
 	}
 	if !add {
 		return nil
 	}
 	// ponytail: a linear search of the files locked; index them if a mount locks many at once.
-	fl := &fileLocks{ino: ino}
+	fl := &fileLocks{ino: ino, kind: kind}
 	m.locks = append(m.locks, fl)
 	return fl
 }
 
-// scanLocks reads the file's lock keys into o.scan, after PurgePoll or o.lpoll when poll.
+// scanLocks reads the file's lock keys of o's kind into o.scan, after PurgePoll or o.lpoll when
+// poll.
 func (m *Machine) scanLocks(o *op, poll bool, out *Output) {
+	kind := lockKind(&o.req)
 	start := len(o.vbuf)
-	o.vbuf = m.bound(o.vbuf, o.req.NodeID, meta.InodeLock)
+	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), kind|meta.LockShared)
 	mid := len(o.vbuf)
-	o.vbuf = m.bound(o.vbuf, o.req.NodeID, meta.InodeLock+1)
+	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), (kind|meta.LockExclusive)+1)
 	out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll, After: o.lpoll})
 }
 
@@ -202,7 +249,7 @@ func (m *Machine) holders(o *op) []meta.Holder {
 // another node may have written while the session held no key; weakening it first commits the
 // file's writes, as NFS flushes data under a lock at its release, so the next holder reads them.
 func (m *Machine) setlk(o *op, out *Output) {
-	fl := m.fileLocks(o.req.NodeID, true)
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), true)
 	switch o.step {
 	case 0:
 		if o.intr {
@@ -216,6 +263,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if mode := lockMode(o.req.Lock.Type); mode != 0 && fl.conflict(o.req.LockOwner, mode) >= 0 && !m.plant.lockLocal {
 			if o.req.Opcode != fuseproto.OpSetlkw {
 				m.fail(o, EAGAIN, out)
+				return
+			}
+			if fl.deadlock(o.req.LockOwner, mode) {
+				m.fail(o, EDEADLK, out)
 				return
 			}
 			if fl.busy == o {
@@ -241,7 +292,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
 		if o.lmode == 0 && !settle && !o.again {
-			_ = o.fs.Unlock(o.req.NodeID, fl.key, o.lsess, m.writer())
+			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer())
 			o.step = 2
 			m.sendTxn(o, out)
 			return
@@ -258,7 +309,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		var val []byte
 		fl.key = 0
 		if own >= 0 {
-			fl.key, val = hs[own].Mode, hs[own].Value
+			fl.key, val = hs[own].Mode&^meta.LockFlock, hs[own].Value
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
 		var err error
@@ -267,9 +318,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.granted(o, fl, out)
 			return
 		case o.lmode == 0:
-			err = o.fs.Unlock(o.req.NodeID, fl.key, o.lsess, val)
+			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val)
 		default:
-			err = o.fs.Lock(o.req.NodeID, o.lmode, o.lsess, hs, m.writer())
+			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer())
 		}
 		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 {
 			m.locksRefused++
@@ -347,7 +398,7 @@ func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
 func (m *Machine) getlk(o *op, out *Output) {
 	if o.step == 0 {
 		mode := lockMode(o.req.Lock.Type)
-		if fl := m.fileLocks(o.req.NodeID, false); fl != nil {
+		if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); fl != nil {
 			for _, w := range fl.owners {
 				for _, r := range w.ranges {
 					if w.id != o.req.LockOwner && r.start <= o.req.Lock.End && r.end >= o.req.Lock.Start && (mode == meta.LockExclusive || r.mode == meta.LockExclusive) {
@@ -364,8 +415,8 @@ func (m *Machine) getlk(o *op, out *Output) {
 	lk := o.req.Lock
 	lk.Type = fuseproto.LockUnlock
 	for _, h := range m.holders(o) {
-		if h.Live && h.Session != m.cfg.Session && h.Mode == meta.LockExclusive {
-			lk = fuseproto.Lock{End: 1<<63 - 1, Type: lockType(h.Mode)}
+		if h.Live && h.Session != m.cfg.Session && h.Mode&^meta.LockFlock == meta.LockExclusive {
+			lk = fuseproto.Lock{End: 1<<63 - 1, Type: fuseproto.LockWrite}
 			break
 		}
 	}
@@ -380,7 +431,7 @@ func (m *Machine) lockReply(o *op, lk fuseproto.Lock, out *Output) {
 // lockEnded hands the file's lock requests on once o, a lock request, ends: the next waits
 // behind no busy one, and each SETLKW held out by an owner looks again.
 func (m *Machine) lockEnded(o *op, out *Output) {
-	fl := m.fileLocks(o.req.NodeID, false)
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
 	if fl == nil {
 		return
 	}
@@ -389,7 +440,7 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 	}
 	fl.waiting = slices.DeleteFunc(fl.waiting, func(p *op) bool { return p == o })
 	m.wake(fl, out)
-	if len(fl.owners) == 0 && fl.key == 0 && fl.busy == nil && len(fl.waiting) == 0 && !slices.ContainsFunc(m.ops, func(p *op) bool { return p != o && locking(p) && p.req.NodeID == fl.ino }) {
+	if len(fl.owners) == 0 && fl.key == 0 && fl.busy == nil && len(fl.waiting) == 0 && !slices.ContainsFunc(m.ops, func(p *op) bool { return p != o && locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
 		m.locks = slices.DeleteFunc(m.locks, func(f *fileLocks) bool { return f == fl })
 	}
 }
@@ -421,25 +472,29 @@ func (m *Machine) interrupt(unique uint64, out *Output) {
 	}
 	o := m.ops[i]
 	o.intr = true
-	if fl := m.fileLocks(o.req.NodeID, false); o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) {
+	if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) {
 		m.fail(o, EINTR, out)
 	}
 }
 
-// unlockOwner lets go of owner's locks of ino, as a close does: every close of a process's file its
-// fcntl locks, the last close of an open file its flock.
-func (m *Machine) unlockOwner(ino, owner uint64, out *Output) {
-	if fl := m.fileLocks(ino, false); fl == nil || fl.owner(owner) < 0 {
+// unlockOwner lets go of owner's locks of ino of kind, as a close does: every close of a process's
+// file its fcntl locks, the last close of an open file its flock.
+func (m *Machine) unlockOwner(ino, owner uint64, kind byte, out *Output) {
+	if fl := m.fileLocks(ino, kind, false); fl == nil || fl.owner(owner) < 0 {
 		return
 	}
-	m.lockOp(ino, owner, out)
+	m.lockOp(ino, owner, kind, out)
 	m.changed = true
 }
 
-// lockOp starts the mount's own unlock of owner's locks of ino; with owner 0, which no kernel
-// owner is, it settles the file's key, read back.
-func (m *Machine) lockOp(ino, owner uint64, out *Output) {
-	m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpSetlk, NodeID: ino, LockOwner: owner, Lock: fuseproto.Lock{End: 1<<64 - 1, Type: fuseproto.LockUnlock}}, 0, out)
+// lockOp starts the mount's own unlock of owner's locks of ino of kind; with owner 0, which no
+// kernel owner is, it settles the file's key of kind, read back.
+func (m *Machine) lockOp(ino, owner uint64, kind byte, out *Output) {
+	r := fuseproto.Request{Opcode: fuseproto.OpSetlk, NodeID: ino, LockOwner: owner, Lock: fuseproto.Lock{End: 1<<64 - 1, Type: fuseproto.LockUnlock}}
+	if kind != 0 {
+		r.OpFlags = fuseproto.LockFlock
+	}
+	m.ownRequest(r, 0, out)
 }
 
 // ownRequest runs r, a request of the mount's own read at now under unique 0, which takes no
@@ -460,7 +515,8 @@ func (m *Machine) dropLocks() {
 }
 
 // Lock is a lock a successor adopting the mount takes: owner Owner's, of process PID, on bytes
-// [Start, End] of file Ino in Mode; one of Owner 0 names a file whose lock key the session may hold.
+// [Start, End] of file Ino in Mode, meta.LockFlock set for a flock; one of Owner 0 names a file
+// whose lock key of kind Mode (meta.LockFlock or 0) the session may hold.
 type Lock struct {
 	Ino, Owner, Start, End uint64
 	PID                    uint32
@@ -474,23 +530,23 @@ func (m *Machine) Locks(dst []Lock) []Lock {
 	for _, fl := range m.locks {
 		n := len(dst)
 		for _, w := range fl.owners {
-			if slices.ContainsFunc(m.ops, func(o *op) bool { return releasing(o, fl.ino, w.id) }) {
+			if slices.ContainsFunc(m.ops, func(o *op) bool { return releasing(o, fl, w.id) }) {
 				continue
 			}
 			for _, r := range w.ranges {
-				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, PID: w.pid, Start: r.start, End: r.end, Mode: r.mode})
+				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, PID: w.pid, Start: r.start, End: r.end, Mode: fl.kind | r.mode})
 			}
 		}
 		if len(dst) == n {
-			dst = append(dst, Lock{Ino: fl.ino})
+			dst = append(dst, Lock{Ino: fl.ino, Mode: fl.kind})
 		}
 	}
 	return dst
 }
 
-// releasing reports o, the mount's own release of owner's locks of ino.
-func releasing(o *op, ino, owner uint64) bool {
-	return o.req.Opcode == fuseproto.OpSetlk && o.req.Unique == 0 && o.req.NodeID == ino && o.req.LockOwner == owner
+// releasing reports o, the mount's own release of owner's locks in fl.
+func releasing(o *op, fl *fileLocks, owner uint64) bool {
+	return o.req.Opcode == fuseproto.OpSetlk && o.req.Unique == 0 && o.req.NodeID == fl.ino && lockKind(&o.req) == fl.kind && o.req.LockOwner == owner
 }
 
 // adoptLocks takes the locks a predecessor listed (Locks), then settles each file's key: the
@@ -501,7 +557,7 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 		return
 	}
 	for _, l := range locks {
-		fl := m.fileLocks(l.Ino, true)
+		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
 		if l.Owner == 0 {
 			continue
 		}
@@ -510,10 +566,10 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 			i = len(fl.owners)
 			fl.owners = append(fl.owners, lockOwner{id: l.Owner, pid: l.PID})
 		}
-		fl.owners[i].ranges = append(fl.owners[i].ranges, lockRange{l.Start, l.End, l.Mode})
+		fl.owners[i].ranges = append(fl.owners[i].ranges, lockRange{l.Start, l.End, l.Mode &^ meta.LockFlock})
 	}
 	for _, fl := range slices.Clone(m.locks) {
-		m.lockOp(fl.ino, 0, out)
+		m.lockOp(fl.ino, 0, fl.kind, out)
 	}
 }
 

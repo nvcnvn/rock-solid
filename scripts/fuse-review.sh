@@ -4,7 +4,8 @@
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
 # process and another uid, ls, df showing the volume's size, a write past it refused, fallocate
 # and a punched hole, SEEK_HOLE and a sparse cp, copy_file_range served by the daemon, unlink; then a
-# client node mounting the same volume, whose `flock -x` waits for node 2's to end, SQLite in
+# client node mounting the same volume, whose `flock -x` waits for node 2's to end and whose
+# `lockf` holds beside it, two processes' widened F_SETLKWs in a cycle answered EDEADLK, SQLite in
 # rollback-journal mode counting from processes on one node and then on both, no update lost, a
 # write under a lock read on the other node once unlocked, and a flock that holds across a kill
 # of node 3's daemon, whose successor adopts the mount from `rock-solid holder`.
@@ -120,6 +121,34 @@ waited=$((($(date +%s%N) - start) / 1000000))
 wait "$holder"
 echo "node 3's flock -x waited ${waited} ms for node 2's to end"
 [ "$waited" -ge 1000 ]
+echo "== a flock and an fcntl lock of one file are apart, as on a local file system"
+sudo flock -x "$mnt/lock" sleep 3 &
+holder=$!
+sleep 1
+sudo python3 -c 'import fcntl, sys; fcntl.lockf(open(sys.argv[1], "r+"), fcntl.LOCK_EX | fcntl.LOCK_NB); print("node 3 took lockf beside node 2'"'"'s flock -x")' "$mnt2/lock"
+if sudo flock -n -x "$mnt2/lock" true; then echo "node 3 took a flock node 2 holds"; exit 1; fi
+wait "$holder"
+echo "== widened read locks of two processes, each asking to write its range, answer one EDEADLK"
+sudo python3 - "$mnt/lock" <<'PY'
+import errno, fcntl, os, sys, time
+f = open(sys.argv[1], "r+")
+fcntl.lockf(f, fcntl.LOCK_SH, 10, 0)
+child = os.fork()
+if child == 0:
+    fcntl.lockf(f, fcntl.LOCK_SH, 10, 10)
+    time.sleep(1)
+    try:
+        fcntl.lockf(f, fcntl.LOCK_EX, 10, 10)
+        os._exit(1)
+    except OSError as e:
+        print("the second process's F_SETLKW:", errno.errorcode[e.errno])
+        os._exit(0 if e.errno == errno.EDEADLK else 1)
+time.sleep(0.5)
+fcntl.lockf(f, fcntl.LOCK_EX, 10, 0)
+_, status = os.waitpid(child, 0)
+print("the first process's F_SETLKW granted once the second exited")
+assert status == 0, status
+PY
 cat > "$work/count.py" <<'PY'
 import sqlite3, sys, time
 c = sqlite3.connect(sys.argv[1], timeout=120, isolation_level=None)

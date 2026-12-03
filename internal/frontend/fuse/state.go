@@ -120,7 +120,7 @@ func DecodeState(b []byte) (State, error) {
 	for l := b[min(locks, end):end]; len(l) > 0; l = l[stateLock:] {
 		lk := fsclient.Lock{Ino: binary.LittleEndian.Uint64(l), Owner: binary.LittleEndian.Uint64(l[8:]), Start: binary.LittleEndian.Uint64(l[16:]),
 			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36]}
-		if lk.Owner == 0 && lk.Mode != 0 || lk.Owner != 0 && lk.Mode != meta.LockShared && lk.Mode != meta.LockExclusive {
+		if m := lk.Mode &^ meta.LockFlock; lk.Owner == 0 && m != 0 || lk.Owner != 0 && m != meta.LockShared && m != meta.LockExclusive {
 			return State{}, ErrState
 		}
 		st.Locks = append(st.Locks, lk)

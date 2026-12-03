@@ -1,0 +1,57 @@
+package fsclient
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// As on a local file system, a flock and an fcntl lock of one file never conflict: one process
+// holds both, each kind under a key of its own, while each still excludes its own kind.
+func TestFlockAndFcntlLocksOfOneFileAreApart(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "mbox")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, true)))
+	if ks := lockKeys(h, ino); len(ks) != 2 || ks[0].Mode != meta.LockExclusive || ks[1].Mode != meta.LockFlock|meta.LockExclusive {
+		t.Fatalf("an fcntl lock and a flock left keys %+v", ks)
+	}
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, wholeFile, fuseproto.LockRead, true)), EAGAIN)
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, wholeFile, fuseproto.LockRead, false)), EAGAIN)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, LockOwner: 2, OpFlags: fuseproto.ReleaseFlockUnlock}))
+	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockExclusive {
+		t.Fatalf("the flock's close left keys %+v", ks)
+	}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, wholeFile, fuseproto.LockRead, true)))
+}
+
+// A flock on one node and an fcntl lock on another, both exclusive, hold together, and each node
+// is refused the kind the other holds.
+func TestFlockAndFcntlLocksFromTwoNodesAreApart(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+	b.errno(b.send(lk(fuseproto.OpSetlk, ino, bfh, 4, 0, wholeFile, fuseproto.LockRead, true)), EAGAIN)
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockRead, false)), EAGAIN)
+	if ks := lockKeys(h, ino); len(ks) != 2 || ks[0].Session != 8 || ks[1].Session != 7 {
+		t.Fatalf("the two nodes' locks left keys %+v", ks)
+	}
+}
+
+// Widened, read locks of disjoint ranges each asking for a write lock of their own range wait on
+// each other: the second SETLKW, closing the cycle, answers EDEADLK, and the first is granted once
+// the second's owner lets go.
+func TestWidenedBlockingLocksInACycleAnswerEDEADLK(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockRead, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 10, 19, fuseproto.LockRead, false)))
+	first := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, 9, fuseproto.LockWrite, false))
+	h.errno(h.send(lk(fuseproto.OpSetlkw, ino, fh, 2, 10, 19, fuseproto.LockWrite, false)), EDEADLK)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 10, 19, fuseproto.LockUnlock, false)))
+	h.ok(first)
+}

@@ -20,8 +20,9 @@ const (
 	invLockOrder  = "a lock reaches its next holder only once every node holds its old holder's fence"
 )
 
-// lockRun is three nodes' machines over one store, whose processes lock one file whole, as flock
-// and SQLite do. Every read and Txn is answered in random order, polls among them, the run's
+// lockRun is three nodes' machines over one store, whose processes take fcntl locks of one file
+// whole, as SQLite's are once widened, and a close lets go of them (a flock differs only in its
+// key's kind). Every read and Txn is answered in random order, polls among them, the run's
 // session table fences a node's session, acknowledges the fence late and reaches each node late,
 // a fenced node takes a new session, and a node's daemon restarts: its successor adopts the
 // handles and locks of the predecessor's last state, and the kernel resends each request left
@@ -156,7 +157,7 @@ func (r *lockRun) apply(n *lockNode, t *meta.Txn) meta.Result {
 			continue
 		}
 		for _, b := range before {
-			if b.Session == k.Session || b.Mode != meta.LockExclusive && k.Mode != meta.LockExclusive {
+			if b.Session == k.Session || b.Mode&^meta.LockFlock != meta.LockExclusive && k.Mode&^meta.LockFlock != meta.LockExclusive {
 				continue
 			}
 			if at := r.fencedAt[b.Session]; at == 0 || r.tab.Acked < at {
@@ -254,7 +255,7 @@ func (r *lockRun) ask(o *runOwner) {
 	var req fuseproto.Request
 	switch x := r.rng.IntN(10); {
 	case x < 4 && o.mode != 0:
-		req = lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, true)
+		req = lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
 	case x < 5 && o.mode != 0:
 		req = fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: r.ino, Fh: n.fh, LockOwner: o.id}
 	default:
@@ -266,7 +267,7 @@ func (r *lockRun) ask(o *runOwner) {
 		if r.rng.IntN(2) == 0 {
 			op = fuseproto.OpSetlkw
 		}
-		req = lk(op, r.ino, n.fh, o.id, 0, wholeFile, typ, true)
+		req = lk(op, r.ino, n.fh, o.id, 0, wholeFile, typ, false)
 	}
 	if req.Opcode == fuseproto.OpFlush {
 		o.mode = 0
@@ -427,7 +428,7 @@ func (r *lockRun) settle() error {
 						r.blocked++
 					}
 				}
-			case errno == 0, errno == EAGAIN, errno == EINTR, errno == EIO:
+			case errno == 0, errno == EAGAIN, errno == EINTR, errno == EIO, errno == EDEADLK:
 			default:
 				return fmt.Errorf("owner %d's request %+v failed with errno %d", o.id, o.pending, errno)
 			}
@@ -459,7 +460,7 @@ func (r *lockRun) heal() error {
 			switch {
 			case o.pending.Unique == 0 && o.mode != 0:
 				n := r.nodes[o.node]
-				o.mode, o.pending = 0, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, true)
+				o.mode, o.pending = 0, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
 				o.pending.Unique = n.h.send(o.pending)
 			case o.pending.Opcode == fuseproto.OpSetlkw && !o.intr:
 				r.interrupt(o)

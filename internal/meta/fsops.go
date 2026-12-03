@@ -705,18 +705,20 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut bool) error
 	return f.end()
 }
 
-// Lock takes a flock of mode on inode for session, its key holding value, given the holders a scan
-// of the inode's l/ found, in key order; a shared lock needs only l/x/. The keys of dead sessions
-// and session's own go in the same Txn, each checked on the value scanned, and one a live session
-// holds in a conflicting mode is ErrLocked.
+// Lock takes a lock of mode on inode for session, its key holding value, given the holders a scan
+// of the inode's l/ keys of mode's kind (LockFlock) found, in key order; a shared lock needs only
+// the kind's exclusive keys. The keys of dead sessions and session's own go in the same Txn, each
+// checked on the value scanned, and one a live session holds in a conflicting mode is ErrLocked.
+// Keys of the other kind are neither read nor checked.
 func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value []byte) error {
 	f.begin(slotOf(inode))
-	from := f.bound(inode, InodeLock)
-	if mode == LockShared {
-		from = f.bound(inode, InodeLock, LockExclusive)
+	kind := mode & LockFlock
+	from := f.bound(inode, InodeLock, kind|LockShared)
+	if mode == kind|LockShared {
+		from = f.bound(inode, InodeLock, kind|LockExclusive)
 	}
 	for _, h := range held {
-		if mode == LockShared && h.Mode != LockExclusive {
+		if h.Mode&LockFlock != kind || mode == kind|LockShared && h.Mode != kind|LockExclusive {
 			continue
 		}
 		if h.Live && h.Session != session {
@@ -735,7 +737,7 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value 
 		f.buf = append(append(f.buf, k...), 0)
 		from = f.val(start)
 	}
-	f.op(CheckEmpty(from, f.bound(inode, InodeLock+1), false))
+	f.op(CheckEmpty(from, f.bound(inode, InodeLock, (kind|LockExclusive)+1), false))
 	start := len(f.buf)
 	f.buf = append(f.buf, value...)
 	v := f.val(start)

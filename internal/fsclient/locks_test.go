@@ -100,7 +100,7 @@ func TestSharedAndExclusiveLocksFromTwoNodes(t *testing.T) {
 		b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, flock)))
 		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, flock)))
 		b.errno(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, flock)), EAGAIN)
-		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockExclusive || ks[0].Session != 7 {
+		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode&^meta.LockFlock != meta.LockExclusive || ks[0].Session != 7 {
 			t.Fatalf("flock %v: lock keys %+v, want session 7's exclusive alone", flock, ks)
 		}
 		if h.m.LocksRefused() != 1 || b.m.LocksRefused() != 2 {
@@ -123,7 +123,7 @@ func TestAModeConversionIsOneTxn(t *testing.T) {
 		if len(h.txns) != 1 {
 			t.Fatalf("a conversion to %d sent %d Txns", typ, len(h.txns))
 		}
-		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != lockMode(typ) {
+		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode&^meta.LockFlock != lockMode(typ) {
 			t.Fatalf("after a conversion to %d the keys are %+v", typ, ks)
 		}
 	}
@@ -147,12 +147,12 @@ func TestTwoOwnersOnOneNodeConflictWithoutATxn(t *testing.T) {
 	}
 	// Dropping the RESERVED byte leaves owner 1 its SHARED range: the file shared, readers in.
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+1, 1<<30+1, fuseproto.LockUnlock, false)))
-	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockShared {
+	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode&^meta.LockFlock != meta.LockShared {
 		t.Fatalf("owner 1 holding only a read range leaves keys %+v", ks)
 	}
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)))
-	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode != meta.LockShared {
+	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode&^meta.LockFlock != meta.LockShared {
 		t.Fatalf("owner 2 still reading leaves keys %+v", ks)
 	}
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
@@ -200,7 +200,7 @@ func TestABlockingLockIsGrantedOnceItsHolderReleasesOrIsFenced(t *testing.T) {
 			t.Fatalf("fence %v: the SETLKW stopped polling before its grant", fence)
 		}
 		b.ok(u)
-		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Session != 8 || ks[0].Mode != meta.LockExclusive {
+		if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Session != 8 || ks[0].Mode&^meta.LockFlock != meta.LockExclusive {
 			t.Fatalf("fence %v: the waiter's grant left keys %+v", fence, ks)
 		}
 	}
