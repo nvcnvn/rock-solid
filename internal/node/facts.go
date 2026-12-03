@@ -361,6 +361,7 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 				ps.NotReadyUs = now - min(since, now)
 			}
 		}
+		ps.Stalls = c.Stalls(p.ID, now)
 		l.Pools = append(l.Pools, ps)
 	}
 	return l

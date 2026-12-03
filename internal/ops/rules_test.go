@@ -556,6 +556,24 @@ func TestALoopNamesTheBatchWaitingForItsPool(t *testing.T) {
 	}
 }
 
+// An unbalanced pool's item leads to explain pool, which lists each disk the leader's placement
+// leaves outside its fill margin and why each other disk takes no move: #9's agent found which
+// moves balance refused only by stepping through placement in a debugger.
+func TestExplainPoolSaysWhyBalanceStalls(t *testing.T) {
+	c := newCluster(1)
+	scenarios["unbalanced"](c)
+	const stall = "disk 3 holds 0 members, target 4.0 ± 1.0; from disks 1, 2: failure domain full for 8 PGs"
+	c.node(10).Leader.Pools[0].Stalls = []string{stall}
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "unbalanced" })
+	if i < 0 || st.Now[i].Explain != "rock-solid explain pool 1" {
+		t.Fatalf("items %+v", st.Now)
+	}
+	if s, err := st.Explain("pool", "1"); err != nil || s != "pool 1  unbalanced\nstalled  "+stall+"\n" {
+		t.Fatalf("explain pool: %v\n%s", err, s)
+	}
+}
+
 // A peering primary names the members it waits on and how often it asked them: in #22, node-2's
 // peering of PG 1.0 asked node-3 eight times, and only a support bundle's rings.trace showed it.
 func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {

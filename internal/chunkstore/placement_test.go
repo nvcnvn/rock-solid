@@ -128,12 +128,16 @@ func (l *layout) placer() *placer {
 	return pl
 }
 
-// converged reports whether every disk is within its margin, listing each disk's load and target.
+// converged reports whether every disk is within its margin, listing each disk's load and target
+// and, for those outside, why balance moves nothing (Stalls).
 func (l *layout) converged() (bool, string) {
 	pl := l.placer()
 	out := ""
 	for k, d := range pl.disks {
 		out += fmt.Sprintf(" %d:%d/%.1f", d.ID, pl.load[k], pl.target[k])
+	}
+	for _, s := range Stalls(l.pools(), &PoolInputs{ID: 1, Pool: l.pool, Disks: l.disks}, l.now) {
+		out += "\n" + s
 	}
 	return pl.converged(), out
 }

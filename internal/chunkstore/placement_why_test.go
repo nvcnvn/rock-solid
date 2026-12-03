@@ -1,0 +1,42 @@
+package chunkstore
+
+import (
+	"slices"
+	"testing"
+)
+
+// Stalls names each disk outside its margin and why each other disk takes no move with it: in
+// #9 the placement property stalled outside the margins, and its message gave only each disk's
+// load and target, so finding the refused moves took a debugger.
+func TestStallsSayWhyEachMoveIsRefused(t *testing.T) {
+	in := &PoolInputs{ID: 1, Pool: rep(3, 8)}
+	for i, node := range []uint32{0, 1, 2, 2} {
+		in.Disks = append(in.Disks, Disk{ID: uint32(i), Node: node, Blocks: tb(1)})
+	}
+	pt := &PoolTable{ID: 1, Replicas: 3, MinLive: 1}
+	for range 8 {
+		pt.PGs = append(pt.PGs, PGEntry{Members: []Member{{Disk: 0}, {Disk: 1}, {Disk: 2}}, Interval: 1, Activated: 1, Recovered: true})
+	}
+	want := []string{
+		"disk 2 holds 8 members, target 4.0 ± 1.0; to disks 0, 1: already on the destination for 8 PGs; to disk 3: movable for 8 PGs",
+		"disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1: failure domain full for 8 PGs; from disk 2: movable for 8 PGs",
+	}
+	if got := Stalls(pt, in, 0); !slices.Equal(got, want) {
+		t.Fatalf("stalls\n%q\nwant\n%q", got, want)
+	}
+	for i := range pt.PGs {
+		pt.PGs[i].Pinned = i < 6
+	}
+	in.Disks[3].Mark = MarkDown
+	want = []string{
+		"disk 2 holds 8 members, target 4.0 ± 1.0; to disks 0, 1: pinned for 6 PGs, already on the destination for 2 PGs; to disk 3: destination down",
+		"disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1, 2: destination down",
+	}
+	if got := Stalls(pt, in, 0); !slices.Equal(got, want) {
+		t.Fatalf("with disk 3 down, stalls\n%q\nwant\n%q", got, want)
+	}
+	in.Disks[3].Mark = MarkUp
+	if got := Stalls(pt, in, 0); len(got) != 2 || got[1] != "disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1: pinned for 6 PGs, failure domain full for 2 PGs; from disk 2: pinned for 6 PGs, movable for 2 PGs" {
+		t.Fatalf("with six PGs pinned, stalls\n%q", got)
+	}
+}

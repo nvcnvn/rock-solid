@@ -495,6 +495,9 @@ type PoolState struct {
 	Unbalanced      bool       `json:"unbalanced"`
 	CannotReprotect bool       `json:"cannot_reprotect"`
 	Disks           []PoolDisk `json:"disks"`
+	// Stalls says, per disk outside its fill margin, why balance moves no member to or from it
+	// (chunkstore.Stalls).
+	Stalls []string `json:"placement_stalls" name:"no"`
 }
 
 // PoolDisk is the pool's data on one of its disks and the disk's members of the pool.

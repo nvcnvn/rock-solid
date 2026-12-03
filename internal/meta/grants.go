@@ -134,6 +134,17 @@ func (c *Control) Capacity(id core.PoolID) (*chunkstore.Figures, *chunkstore.Con
 	return &pg.figures, &pg.cond, true
 }
 
+// Stalls is chunkstore.Stalls of pool id in the committed table, from the inputs the leader last
+// placed the pool with, nil before it placed one.
+func (c *Control) Stalls(id core.PoolID, now core.Tick) []string {
+	i := slices.IndexFunc(c.pin, func(p chunkstore.PoolInputs) bool { return p.ID == id })
+	j := slices.IndexFunc(c.table.Pools, func(p chunkstore.PoolTable) bool { return p.ID == id })
+	if i < 0 || j < 0 {
+		return nil
+	}
+	return chunkstore.Stalls(&c.table.Pools[j], &c.pin[i], now)
+}
+
 // Unready reports since when pool id's figures have been ready or not, and the disks they cover
 // whose size this leader has not learned; ok is false before its first step under this leader.
 func (c *Control) Unready(id core.PoolID) (since core.Tick, unsized []uint32, ok bool) {

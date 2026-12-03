@@ -321,7 +321,7 @@ func (v *view) ruleItems(st *Status) {
 	for _, p := range st.Pools {
 		cond := func(on bool, id, what string) {
 			if on {
-				st.Now = append(st.Now, item(id, fmt.Sprintf("pool %d %s", p.Pool, what), ""))
+				st.Now = append(st.Now, item(id, fmt.Sprintf("pool %d %s", p.Pool, what), fmt.Sprintf("rock-solid explain pool %d", p.Pool)))
 			}
 		}
 		cond(p.NearFull, "near_full", "is near full: writes that add data stop 10 points above")

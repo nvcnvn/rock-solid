@@ -743,6 +743,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "placement_stalls": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": false
+            },
+            "type": "array"
+          },
           "pool": {
             "minimum": 0,
             "type": "integer"

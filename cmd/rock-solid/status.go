@@ -442,7 +442,7 @@ func changes(was, now *ops.Status) []string {
 	return out
 }
 
-// runExplain is `rock-solid explain pg|mount|node|disk|group|volume <name> [flags]`.
+// runExplain is `rock-solid explain pg|pool|mount|node|disk|group|volume <name> [flags]`.
 func runExplain(args []string, stdout, stderr io.Writer) int {
 	var c collector
 	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
@@ -451,7 +451,7 @@ func runExplain(args []string, stdout, stderr io.Writer) int {
 	pos, err := parseAnyOrder(fs, args)
 	if err != nil || len(pos) != 2 {
 		if err == nil {
-			fmt.Fprintln(stderr, "usage: rock-solid explain pg|mount|node|disk|group|volume <name> [flags]")
+			fmt.Fprintln(stderr, "usage: rock-solid explain pg|pool|mount|node|disk|group|volume <name> [flags]")
 		}
 		return ops.ExitUsage
 	}
@@ -459,7 +459,7 @@ func runExplain(args []string, stdout, stderr io.Writer) int {
 	s, err := c.collectOnce().Explain(kind, name)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		if errors.Is(err, ops.ErrExplain) && !slices.Contains([]string{"pg", "mount", "node", "disk", "group", "volume"}, kind) {
+		if errors.Is(err, ops.ErrExplain) && !slices.Contains([]string{"pg", "pool", "mount", "node", "disk", "group", "volume"}, kind) {
 			return ops.ExitUsage
 		}
 		return 1

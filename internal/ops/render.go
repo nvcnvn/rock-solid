@@ -269,7 +269,7 @@ func (st *Status) MountsText() string {
 // ErrExplain is an explain of a kind or a name the status does not hold.
 var ErrExplain = errors.New("ops: nothing to explain")
 
-// Explain is `rock-solid explain <kind> <name>` of st: kind pg, mount, node, disk, group or volume.
+// Explain is `rock-solid explain <kind> <name>` of st: kind pg, pool, mount, node, disk, group or volume.
 func (st *Status) Explain(kind, name string) (string, error) {
 	var b strings.Builder
 	at, _ := time.Parse("2006-01-02 15:04:05 UTC", st.At)
@@ -434,6 +434,28 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 		}
 		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(strings.Join(pgs, " "), "none")))
+	case "pool":
+		i := slices.IndexFunc(st.Pools, func(p PoolState) bool { return strconv.Itoa(int(p.Pool)) == name })
+		if i < 0 {
+			return "", fmt.Errorf("%w: no pool %s in the leader's facts", ErrExplain, name)
+		}
+		p := st.Pools[i]
+		var conds []string
+		for _, c := range []struct {
+			on   bool
+			name string
+		}{{p.Full, "full"}, {p.NearFull, "near_full"}, {len(p.Stuck) > 0, "stuck"}, {p.CannotReprotect, "cannot_reprotect"}, {p.Unbalanced, "unbalanced"}, {p.Stranded, "stranded"}} {
+			if c.on {
+				conds = append(conds, c.name)
+			}
+		}
+		b.WriteString(fmt.Sprintf("pool %d  %s\n", p.Pool, cmp.Or(strings.Join(conds, ", "), "no condition")))
+		for _, s := range p.Stalls {
+			b.WriteString(fmt.Sprintf("stalled  %s\n", s))
+		}
+		if len(p.Stalls) == 0 {
+			b.WriteString("balance  every disk within its fill margin\n")
+		}
 	case "group":
 		i := slices.IndexFunc(st.Groups, func(g GroupStatus) bool {
 			return g.Control && name == "control-plane" || !g.Control && strconv.FormatUint(g.Group, 10) == name
@@ -482,7 +504,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			return "", fmt.Errorf("%w: no %s %s", ErrExplain, kind, name)
 		}
 	default:
-		return "", fmt.Errorf("%w: explain pg|mount|node|disk|group|volume, not %q", ErrExplain, kind)
+		return "", fmt.Errorf("%w: explain pg|pool|mount|node|disk|group|volume, not %q", ErrExplain, kind)
 	}
 	return b.String(), nil
 }
