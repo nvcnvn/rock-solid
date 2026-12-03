@@ -11,7 +11,7 @@ import (
 
 // TestRoundsKeepTheirRules runs a seed's shape: up to 8 producer loops or the shards on the owner,
 // up to 32 shards a loop, a proposal gap, a round cap, and at times an owner pool with room for
-// a few batches' copies. Invariants hold at every step; at the end every proposal is durable, the
+// one batch's copy. Invariants hold at every step; at the end every proposal is durable, the
 // trace keeps the round rules, and every buffer is back in its pool.
 func TestRoundsKeepTheirRules(t *testing.T) {
 	seeds.Run(t, 1, 20, func(seed uint64) { roundRulesRun(t, seed) })
@@ -39,8 +39,12 @@ func roundRulesRun(t *testing.T, seed uint64) {
 	filler := core.NoBuf
 	if n > 0 && rnd.IntN(3) == 0 {
 		pool := r.pools[n]
+		// The room left is a loop's largest batch: every proposal it makes, in one round, each
+		// shard's record rounded up to a block. A batch waits until all of it fits, so one larger
+		// than the room would wait forever.
+		room := proposals*proposal/core.BlockSize + perLoop
 		var err error
-		if filler, err = pool.Alloc(before[n] - 4*perLoop*core.BlockSize); err != nil {
+		if filler, err = pool.Alloc(before[n] - room*core.BlockSize); err != nil {
 			t.Fatal(err)
 		}
 	}
