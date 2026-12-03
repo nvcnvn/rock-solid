@@ -356,14 +356,14 @@ func (t *Tree) pairMerges() {
 }
 
 // RunsIn appends to pieces the live pieces of the runs holding one in segment, which a rewrite
-// of each would write again, and reports whether a running merge holds such a run or wrote a step
-// there, which that merge's end makes dead or names.
+// of each would write again, and reports whether a running merge or a marked rewrite holds such a
+// run, or a merge wrote a step there, which that merge's end makes dead or names.
 func (t *Tree) RunsIn(segment uint32, pieces []disklog.BlobRef) (_ []disklog.BlobRef, held bool) {
 	for _, r := range t.runs {
 		if !r.inSegment(segment) {
 			continue
 		}
-		if r.held {
+		if t.taken(r) {
 			held = true
 			continue
 		}
@@ -407,7 +407,7 @@ func (t *Tree) Pieces(dst []disklog.BlobRef) []disklog.BlobRef {
 // counts them for each run.
 func (t *Tree) RewriteSteps(segment uint32) (steps int, extra uint64) {
 	for _, r := range t.runs {
-		if r.held || !r.inSegment(segment) {
+		if t.taken(r) || !r.inSegment(segment) {
 			continue
 		}
 		n, x := t.runSteps(r)
@@ -444,7 +444,7 @@ func (t *Tree) runSteps(r *run) (steps int, extra uint64) {
 }
 
 // RunCosts appends to dst the tree's runs as the cleaner weighs them for a tree on another loop:
-// each run with a piece, its live pieces and, unless a merge holds it, the steps and extra bytes
+// each run with a piece, its live pieces and, unless taken, the steps and extra bytes
 // rewriting it takes, and the pieces each running merge has written, held. disklog.RewriteIn
 // reads a segment's cost from them as RunsIn and RewriteSteps give it.
 func (t *Tree) RunCosts(dst []disklog.RunCost) []disklog.RunCost {
@@ -452,8 +452,8 @@ func (t *Tree) RunCosts(dst []disklog.RunCost) []disklog.RunCost {
 		if len(r.pieces) == 0 {
 			continue
 		}
-		c := disklog.RunCost{Pieces: slices.Clone(r.pieces[r.base:]), Held: r.held}
-		if !r.held {
+		c := disklog.RunCost{Pieces: slices.Clone(r.pieces[r.base:]), Held: t.taken(r)}
+		if !c.Held {
 			c.Steps, c.Extra = t.runSteps(r)
 		}
 		dst = append(dst, c)
@@ -471,13 +471,17 @@ func (t *Tree) RunCosts(dst []disklog.RunCost) []disklog.RunCost {
 func (t *Tree) MarkRewrite(segment uint32) int {
 	n := 0
 	for _, r := range t.runs {
-		if !r.held && r.inSegment(segment) && !slices.Contains(t.rewrite, r.root()) {
+		if !t.taken(r) && r.inSegment(segment) {
 			t.rewrite = append(t.rewrite, r.root())
 			n++
 		}
 	}
 	return n
 }
+
+// taken reports whether a merge holds r or the cleaner has marked it for a rewrite, so that the
+// cleaner weighs no segment of it as a victim: marking it again would free nothing.
+func (t *Tree) taken(r *run) bool { return r.held || slices.Contains(t.rewrite, r.root()) }
 
 // runLimit is the most runs the tree keeps before merging the newest whatever their sizes.
 func (t *Tree) runLimit() int {
