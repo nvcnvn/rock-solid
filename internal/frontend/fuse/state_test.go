@@ -20,7 +20,7 @@ import (
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
 	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}},
-		Locks: []fsclient.Lock{{Ino: 9, Owner: 1 << 60, Start: 5, End: 1<<64 - 1, PID: 77, Mode: meta.LockExclusive}, {Ino: 10}, {Ino: 10, Owner: 3, PID: 77, Mode: meta.LockFlock | meta.LockShared}, {Ino: 11, Mode: meta.LockFlock}}}
+		Locks: []fsclient.Lock{{Ino: 9, Owner: 1 << 60, Fh: 3, Start: 5, End: 1<<64 - 1, PID: 77, Mode: meta.LockExclusive}, {Ino: 10}, {Ino: 10, Owner: 3, Fh: 1 << 40, PID: 77, Mode: meta.LockFlock | meta.LockShared}, {Ino: 11, Mode: meta.LockFlock}}}
 	b := AppendState(nil, &st)
 	got, err := DecodeState(append(b, "an older, longer state's tail"...))
 	if err != nil || got.Seq != st.Seq || got.Session != st.Session || got.Params != st.Params || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) {
@@ -35,15 +35,21 @@ func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
 	}
 }
 
-// A state of the previous release, which lists no locks, reads back with its handles: a daemon
-// upgraded in place adopts its predecessor's mounts.
+// A state of the previous release, whose locks name no open file, reads back with its handles and
+// locks: a daemon upgraded in place adopts its predecessor's mounts.
 func TestAPreviousReleasesStateReadsBack(t *testing.T) {
-	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}}}
-	v3 := AppendState(nil, &st)
-	v2 := append(binary.LittleEndian.AppendUint32(nil, statePrev), v3[4:len(v3)-8]...)
-	v2 = binary.LittleEndian.AppendUint32(v2, core.CRC32C(v2))
-	got, err := DecodeState(append(v2, "an older, longer state's tail"...))
-	if err != nil || got.Seq != st.Seq || got.Session != st.Session || !slices.Equal(got.Handles, st.Handles) || len(got.Locks) != 0 {
+	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}},
+		Locks: []fsclient.Lock{{Ino: 9, Owner: 5, Start: 5, End: 9, PID: 77, Mode: meta.LockExclusive}, {Ino: 10, Mode: meta.LockFlock}}}
+	v4 := AppendState(nil, &st)
+	v3 := binary.LittleEndian.AppendUint32(nil, statePrev)
+	locks := len(v4) - 4 - len(st.Locks)*stateLock
+	v3 = append(v3, v4[4:locks]...)
+	for l := v4[locks : len(v4)-4]; len(l) > 0; l = l[stateLock:] {
+		v3 = append(v3, l[:prevLock]...)
+	}
+	v3 = binary.LittleEndian.AppendUint32(v3, core.CRC32C(v3))
+	got, err := DecodeState(append(v3, "an older, longer state's tail"...))
+	if err != nil || got.Seq != st.Seq || got.Session != st.Session || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) {
 		t.Fatalf("a version %d state read back %+v, %v", statePrev, got, err)
 	}
 }

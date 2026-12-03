@@ -617,6 +617,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	if r.Opcode == fuseproto.OpFlush {
 		m.unlockOwner(r.NodeID, r.LockOwner, 0, out)
 	}
+	if r.Opcode == fuseproto.OpRelease {
+		m.unlockOpenFile(r.NodeID, r.Fh, out)
+	}
 	if r.Opcode == fuseproto.OpRelease && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 {
 		m.unlockOwner(r.NodeID, r.LockOwner, meta.LockFlock, out)
 	}

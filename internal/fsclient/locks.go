@@ -32,9 +32,11 @@ type lockRange struct {
 	mode       byte
 }
 
-// lockOwner is one lock owner's ranges of a file: a process's fcntl locks, or an open file's flock.
+// lockOwner is one lock owner's ranges of a file: a process's fcntl locks, an open file's OFD
+// locks, or an open file's flock; fh the open file it last locked through.
 type lockOwner struct {
 	id     uint64
+	fh     uint64
 	pid    uint32
 	ranges []lockRange
 }
@@ -158,7 +160,7 @@ func (fl *fileLocks) deadlock(id uint64, mode byte) bool {
 
 // after is owner id's ranges once r's lock applies, and need the key's mode then.
 func (fl *fileLocks) after(id uint64, r *fuseproto.Request) (w lockOwner, need byte) {
-	w = lockOwner{id: id, pid: r.Lock.PID}
+	w = lockOwner{id: id, fh: r.Fh, pid: r.Lock.PID}
 	if i := fl.owner(id); i >= 0 {
 		w.ranges = slices.Clone(fl.owners[i].ranges)
 	}
@@ -487,6 +489,22 @@ func (m *Machine) unlockOwner(ino, owner uint64, kind byte, out *Output) {
 	m.changed = true
 }
 
+// unlockOpenFile lets go of the fcntl locks whose owner last locked through open file fh of ino, as
+// its last close does: an OFD lock's owner is the open file, which no FLUSH names, and a process's
+// fcntl locks taken through it went at its close's FLUSH.
+func (m *Machine) unlockOpenFile(ino, fh uint64, out *Output) {
+	fl := m.fileLocks(ino, 0, false)
+	if fl == nil {
+		return
+	}
+	for _, w := range slices.Clone(fl.owners) {
+		if w.fh == fh {
+			m.lockOp(ino, w.id, 0, out)
+			m.changed = true
+		}
+	}
+}
+
 // lockOp starts the mount's own unlock of owner's locks of ino of kind; with owner 0, which no
 // kernel owner is, it settles the file's key of kind, read back.
 func (m *Machine) lockOp(ino, owner uint64, kind byte, out *Output) {
@@ -514,13 +532,14 @@ func (m *Machine) dropLocks() {
 	}
 }
 
-// Lock is a lock a successor adopting the mount takes: owner Owner's, of process PID, on bytes
+// Lock is a lock a successor adopting the mount takes: owner Owner's, last taken through open file
+// Fh, of process PID, on bytes
 // [Start, End] of file Ino in Mode, meta.LockFlock set for a flock; one of Owner 0 names a file
 // whose lock key of kind Mode (meta.LockFlock or 0) the session may hold.
 type Lock struct {
-	Ino, Owner, Start, End uint64
-	PID                    uint32
-	Mode                   byte
+	Ino, Owner, Fh, Start, End uint64
+	PID                        uint32
+	Mode                       byte
 }
 
 // Locks appends to dst the locks a successor adopting the mount takes: each owner's ranges, but an
@@ -534,7 +553,7 @@ func (m *Machine) Locks(dst []Lock) []Lock {
 				continue
 			}
 			for _, r := range w.ranges {
-				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, PID: w.pid, Start: r.start, End: r.end, Mode: fl.kind | r.mode})
+				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, Start: r.start, End: r.end, Mode: fl.kind | r.mode})
 			}
 		}
 		if len(dst) == n {
@@ -564,7 +583,7 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 		i := fl.owner(l.Owner)
 		if i < 0 {
 			i = len(fl.owners)
-			fl.owners = append(fl.owners, lockOwner{id: l.Owner, pid: l.PID})
+			fl.owners = append(fl.owners, lockOwner{id: l.Owner, fh: l.Fh, pid: l.PID})
 		}
 		fl.owners[i].ranges = append(fl.owners[i].ranges, lockRange{l.Start, l.End, l.Mode &^ meta.LockFlock})
 	}

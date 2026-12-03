@@ -26,16 +26,18 @@ type State struct {
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout.
-// statePrev, the previous release's, lists no locks: an upgrade adopts its mounts with none.
+// statePrev, the previous release's, lists no lock's open file: an upgrade adopts its locks with
+// none, so an OFD lock among them stays until its session ends.
 const (
-	stateVersion = 3
-	statePrev    = 2
+	stateVersion = 4
+	statePrev    = 3
 )
 
 const (
 	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
 	stateHandle = 8 + 8 + 8 + 8 + 1
-	stateLock   = 8 + 8 + 8 + 8 + 4 + 1
+	stateLock   = 8 + 8 + 8 + 8 + 4 + 1 + 8
+	prevLock    = stateLock - 8
 	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
 	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
 	// sparse, so the gap costs no memory.
@@ -48,7 +50,7 @@ var ErrState = errors.New("fuse: not a whole mount state")
 // AppendState appends st: its version, Seq, session, INIT parameters, the count of handles, each
 // handle's number, inode, its open's request, the request that took its EIO and its mark (Lost,
 // Fenced, Wrote or Unheld), the count of locks, each lock's inode, owner, first and last byte,
-// process and mode, then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// process, mode and open file, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
 // what follows it is not part of it.
 func AppendState(b []byte, st *State) []byte {
@@ -84,6 +86,7 @@ func AppendState(b []byte, st *State) []byte {
 		b = binary.LittleEndian.AppendUint64(b, l.End)
 		b = binary.LittleEndian.AppendUint32(b, l.PID)
 		b = append(b, l.Mode)
+		b = binary.LittleEndian.AppendUint64(b, l.Fh)
 	}
 	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
 }
@@ -102,9 +105,7 @@ func DecodeState(b []byte) (State, error) {
 		return State{}, ErrState
 	}
 	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
-	if v == statePrev {
-		locks = end + 4
-	}
+	size := lockSize(v)
 	p, err := fuseproto.DecodeParams(b[20 : stateHead-4])
 	if err != nil {
 		return State{}, err
@@ -117,9 +118,12 @@ func DecodeState(b []byte) (State, error) {
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
 			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: h[32] == 1, Fenced: h[32] == 2, Wrote: h[32] == 3, Unheld: h[32] == 4})
 	}
-	for l := b[min(locks, end):end]; len(l) > 0; l = l[stateLock:] {
+	for l := b[min(locks, end):end]; len(l) > 0; l = l[size:] {
 		lk := fsclient.Lock{Ino: binary.LittleEndian.Uint64(l), Owner: binary.LittleEndian.Uint64(l[8:]), Start: binary.LittleEndian.Uint64(l[16:]),
 			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36]}
+		if size == stateLock {
+			lk.Fh = binary.LittleEndian.Uint64(l[prevLock:])
+		}
 		if m := lk.Mode &^ meta.LockFlock; lk.Owner == 0 && m != 0 || lk.Owner != 0 && m != meta.LockShared && m != meta.LockExclusive {
 			return State{}, ErrState
 		}
@@ -132,13 +136,17 @@ func DecodeState(b []byte) (State, error) {
 // when b is cut short of them.
 func stateEnd(b []byte) uint64 {
 	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
-	if binary.LittleEndian.Uint32(b) == statePrev {
-		return locks - 4
-	}
 	if uint64(len(b)) < locks {
 		return locks
 	}
-	return locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*stateLock
+	return locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*lockSize(binary.LittleEndian.Uint32(b))
+}
+
+func lockSize(version uint32) uint64 {
+	if version == statePrev {
+		return prevLock
+	}
+	return stateLock
 }
 
 // ReadState is the newest whole state of the two slots of the memfd fd: a crash that cut its last

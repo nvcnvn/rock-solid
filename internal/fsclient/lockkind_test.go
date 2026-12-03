@@ -12,7 +12,7 @@ import (
 func TestFlockAndFcntlLocksOfOneFileAreApart(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "mbox")
-	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, h.open(ino).Fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, true)))
 	if ks := lockKeys(h, ino); len(ks) != 2 || ks[0].Mode != meta.LockExclusive || ks[1].Mode != meta.LockFlock|meta.LockExclusive {
 		t.Fatalf("an fcntl lock and a flock left keys %+v", ks)
