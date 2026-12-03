@@ -663,3 +663,27 @@ func TestAFailedCheckpointDoesNotStopTheStoreCheckpointingForSlotsWaitingOnTheFl
 	h.holds()
 	h.checkSlots()
 }
+
+// A floor checkpoint that takes the last free segment leaves none for the ordinary round that
+// would name it: the store must not have the lanes open a segment then, or writes that still fit
+// their lanes' open segments fail NoSpace.
+func TestNamingTheNewestManifestWithNoFreeSegmentLeavesWritesAppending(t *testing.T) {
+	cfg := testConfig()
+	cfg.CleanFree = 2
+	h := newHarnessOn(t, cfg, slotGeometry)
+	h.inv.Off(invReads)
+	h.sync(h.persist(0, 1, 2, nil))
+	i := 0
+	for ; h.s.Log().NewestReplay() == 0; i++ {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(chunk(2), 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+	}
+	if free := h.s.Log().FreeOutsideReserve(); free != 0 {
+		t.Fatalf("the floor checkpoint left %d segments free", free)
+	}
+	for range 2 {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(chunk(2), 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+		i++
+	}
+}
