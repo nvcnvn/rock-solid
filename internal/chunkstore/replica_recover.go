@@ -280,6 +280,11 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		t.wait, r.waits = true, true
 		return
 	}
+	if e.Members[src].Disk == r.cfg.Disk && r.st.Sessions().Next == 0 {
+		t.wait, r.waits = true, true
+		r.askSessions(out)
+		return
+	}
 	t.busy, rc.src, rc.from = true, src, e.Members[src].Disk
 	if r.plant.coverAtRead {
 		r.st.freezeCover(PoolChunk{l.pg.Pool, t.chunk})
@@ -497,6 +502,15 @@ func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rot
 	r.orderRecovery(ctx, k, buf, out)
 }
 
+// askSessions asks for a session table for a recovery read of the store's own, which waits until
+// the store holds one.
+func (r *Replica) askSessions(out *ReplicaOutput) {
+	if !r.wantSessions {
+		r.sessionAsk++
+	}
+	r.wantSessions, out.FetchSessions = true, r.sessionAsk
+}
+
 // retryReads lets the chunks whose reads failed, and the leads a target without room stopped, be tried again.
 func (r *Replica) retryReads() {
 	r.roomFreed()
@@ -531,6 +545,9 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 		rp.Kind = KindReadReply
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
+	}
+	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
+		return true
 	}
 	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}

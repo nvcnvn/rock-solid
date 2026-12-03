@@ -795,20 +795,19 @@ func (r *Replica) SetSessions(ctx *core.Context, t SessionTable, answers uint64,
 	r.drain(ctx, out)
 }
 
-// parkSessions keeps a write from a session newer than the store's session table until the replica
-// holds a table that knows it, a member's resent write replacing its copy. It reports false, for the
-// caller to refuse the write, once a table read since the write first waited has answered, or when
-// maxSessionWaits writes already wait.
-func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) bool {
+// parkSessions keeps ev, a write to chunk k at version from a session newer than the store's session
+// table or a recovery read at a store holding none, until the replica holds a table that knows it, a
+// member's resent write replacing its copy. It reports false, for the caller to refuse ev, once a
+// table read since it first waited has answered, or when maxSessionWaits messages already wait.
+func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, k PoolChunk, version uint64, out *ReplicaOutput) bool {
 	if r.unparked != 0 && r.unparked <= r.answered {
 		return false
 	}
 	i := -1
-	if u.Version != 0 {
-		k := PoolChunk{u.PG.PG.Pool, u.Chunk}
-		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool { return p.ask != 0 && p.chunk == k && p.version == u.Version })
+	if version != 0 {
+		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool { return p.ask != 0 && p.chunk == k && p.version == version })
 	}
-	p := parkedMsg{ask: r.unparked, chunk: PoolChunk{u.PG.PG.Pool, u.Chunk}, version: u.Version, peer: ev.Peer, msg: ev.Msg}
+	p := parkedMsg{ask: r.unparked, chunk: k, version: version, peer: ev.Peer, msg: ev.Msg}
 	switch {
 	case i >= 0:
 		p.ask = r.parked[i].ask
@@ -1272,7 +1271,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		r.reply(ctx, ev.Peer, u.ID, r.refusal(u.PG.PG), out)
 		return
 	}
-	if f := r.st.Sessions(); f.Newer(u.Session) && r.parkSessions(ctx, ev, u, out) {
+	if f := r.st.Sessions(); f.Newer(u.Session) && r.parkSessions(ctx, ev, PoolChunk{u.PG.PG.Pool, u.Chunk}, u.Version, out) {
 		return
 	} else if f.Newer(u.Session) || f.Fenced(u.Session) {
 		freeBuf(ctx, ev.Msg.Buf)
@@ -1384,7 +1383,7 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		return
 	}
 	newer := r.st.Sessions().Newer(u.Session)
-	if newer && r.parkSessions(ctx, ev, u, out) {
+	if newer && r.parkSessions(ctx, ev, PoolChunk{u.PG.PG.Pool, u.Chunk}, u.Version, out) {
 		return
 	}
 	recover := u.Kind == KindRecover
