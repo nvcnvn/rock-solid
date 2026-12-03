@@ -279,8 +279,11 @@ func issue(a recordArgs, test string, fs []*failure) error {
 		fmt.Fprintf(a.out, "gh issue create --title %q\n%s\n", title, b.String())
 		return nil
 	}
-	out, err := exec.Command("gh", "issue", "list", "--state", "all", "--search", fmt.Sprintf("%q in:title", title),
-		"--json", "number,title", "-q", fmt.Sprintf(`.[] | select(.title == %q) | .number`, title)).Output()
+	// The issue of this test at this commit, or else an open one of this test at another commit: an
+	// unfixed bug comments where it is tracked instead of opening an issue per commit main moves to.
+	prefix := fmt.Sprintf("sweep: %s fails at ", test)
+	out, err := exec.Command("gh", "issue", "list", "--state", "all", "--search", fmt.Sprintf("%q in:title", prefix),
+		"--json", "number,title,state", "-q", fmt.Sprintf(`[.[] | select(.title == %q)] + [.[] | select(.state == "OPEN" and (.title | startswith(%q)))] | .[].number`, title, prefix)).Output()
 	if err != nil {
 		return fmt.Errorf("gh issue list: %v", err)
 	}
