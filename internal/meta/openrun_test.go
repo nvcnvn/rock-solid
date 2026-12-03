@@ -639,3 +639,11 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		}
 	}
 }
+
+// Seed 6461's leader fails again soon after each election, so its run frees no orphan while the
+// faults go on.
+func TestAnOrphanIsFreedAfterARunWhoseLeaderKeptFailing(t *testing.T) {
+	if err := newOpenRun(t, 6461, regPlants{}).run(); err != nil {
+		t.Fatal(err)
+	}
+}
