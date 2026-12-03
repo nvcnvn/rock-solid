@@ -300,6 +300,19 @@ func TestChunkClientsWriteAcrossPrimaryChangesAndAFence(t *testing.T) {
 	})
 }
 
+// Seed 1733 of TestChunkClientsWriteAcrossPrimaryChangesAndAFence (issue #11): a first-session
+// write ordered as 2.46 is held unanswered at disk 2 when disk 1, its primary, is cut off. Disk 3,
+// fenced, drops the session's resend table; disk 2, not yet fenced, peers interval 5, keeps 2.46,
+// recovers it from disk 3 with no entry for the write, and orders the held copy again as 5.1,
+// which disk 3 refuses as fenced, so interval 6 drops it. A read then returns 2.46: the write took
+// effect at its first version, not its last.
+func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testing.T) {
+	t.Parallel()
+	if err := runReadRun(t, 1733, true, true, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Planted in the clients of the run, a write sent again under a new request ID (1 of the first 30
 // seeds) and a write naming its own ID as the oldest outstanding (26 of 30) each have a primary
 // answer a write stale before its client heard a final answer to it: the client has named as final
