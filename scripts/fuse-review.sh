@@ -169,7 +169,7 @@ fcntl.lockf(f, fcntl.LOCK_SH, 10, 0)
 child = os.fork()
 if child == 0:
     fcntl.lockf(f, fcntl.LOCK_SH, 10, 10)
-    time.sleep(1)
+    time.sleep(2)
     try:
         fcntl.lockf(f, fcntl.LOCK_EX, 10, 10)
         os._exit(1)
@@ -177,7 +177,11 @@ if child == 0:
         print("the second process's F_SETLKW:", errno.errorcode[e.errno], flush=True)
         os._exit(0 if e.errno == errno.EDEADLK else 1)
 time.sleep(0.5)
-fcntl.lockf(f, fcntl.LOCK_EX, 10, 0)
+try:
+    fcntl.lockf(f, fcntl.LOCK_EX, 10, 0)
+except OSError as e:
+    os.kill(child, 9)
+    sys.exit(f"the first process's F_SETLKW got {errno.errorcode[e.errno]}: it reached the daemon after the second's, 1.5 s later, so the order swapped")
 _, status = os.waitpid(child, 0)
 print("the first process's F_SETLKW granted once the second exited")
 assert status == 0, status
