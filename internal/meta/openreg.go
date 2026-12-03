@@ -256,7 +256,8 @@ func (o *ownership) list(t *chunkstore.SessionTable) {
 // progress runs o's grace period on s: it ends once every session o waits on has re-registered or
 // left the table, when the scan of the orphan list starts; until then o asks each to re-register every
 // ReclaimGap, and asks the control plane to evict those still waited on after lease, again each
-// lease, as an ask that reached a voter not leading is dropped.
+// lease, as an ask that reached a voter not leading is dropped. It asks only under its leader lease:
+// an owner stopped past it may have a successor that holds those sessions' re-registrations.
 func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease core.Tick, acts []core.Action) []core.Action {
 	if !o.grace || o.ask != 0 {
 		return acts
@@ -268,7 +269,7 @@ func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease cor
 		o.grace, o.scanning, o.from = false, true, o.from[:0]
 		return acts
 	}
-	if ctx.Now-max(o.since, o.evicted) >= lease {
+	if ctx.Now-max(o.since, o.evicted) >= lease && s.raft.LeaseRead(ctx) {
 		o.evicted = ctx.Now
 		for _, w := range o.wait {
 			g.evicts = append(g.evicts, w.id)
