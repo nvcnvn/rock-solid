@@ -712,3 +712,46 @@ func parkedAcrossFence(t *testing.T, notCarried bool) error {
 	}
 	return nil
 }
+
+// Disk 2 is down while session 1's W, whose answer is lost, lands on disks 1 and 3. Disk 2 comes
+// back (interval 3) listing chunk A, and Z, naming W as the session's oldest outstanding request,
+// punches the whole chunk before the recovery copies it: the gated copy disk 1 sends disk 2 carries
+// no block and no hole. Disk 1 is marked down (interval 4) and W sent again reaches disk 2, primary
+// with disk 3: it must not be ordered again, losing the acknowledged Z.
+func TestAResendAfterACopyItsIntervalCoveredLandsOnce(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	ws := bytes.Repeat([]byte{'w'}, 100)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown) }), true)
+	c.settle()
+	w := c.sendX(0, ch, ws, 0)
+	c.drop = func(_ int, a *core.Action) bool {
+		var rp Response
+		return a.Reply && DecodeResponse(a.Msg.Inline(), 0, &rp) == nil && rp.Kind == KindReply && rp.ID == w
+	}
+	c.settle()
+	c.drop = nil
+	c.reps[0].plant.noRecovery = true
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) }), true)
+	z := c.update(c.pgFields(pg0), ch, 0, nil, core.ChunkSize, func(u *Update) { u.Oldest = uint64(w) })
+	c.until(z)
+	c.reps[0].plant.noRecovery = false
+	c.runFor(RetryAfter / 2)
+	c.settle()
+	if rp := c.reply(z); rp.Status != StatusOK || intervalOf(rp.Version) != 3 {
+		t.Fatalf("Z answered %+v", rp)
+	}
+	if l := c.listed(1, ch); l.ListedIn != 0 {
+		t.Fatalf("disk 2 still lists A: %+v", l)
+	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) }), true)
+	c.sendX(w, ch, ws, w)
+	c.settle()
+	if rp, ok := c.cl.replies[w]; ok && rp.Status == StatusOK && intervalOf(rp.Version) == 4 {
+		t.Fatalf("W sent again was ordered again as %#x", rp.Version)
+	}
+	if got := c.readNow(pg0, ch, 0, 100); !bytes.Equal(got, make([]byte, 100)) {
+		t.Fatalf("read %q after the acknowledged Z", got[:1])
+	}
+}
