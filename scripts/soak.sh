@@ -43,7 +43,7 @@ if [ "${1:-}" = --forever ]; then
 		rm -rf "$base/src" && mkdir "$base/src"
 		git archive "$sha" | tar -x -C "$base/src"
 		echo "soak.sh: soaking $sha for ${RS_SOAK_HOURS:-6} h"
-		RS_SOAK_TREE=$base/src RS_SOAK_MINUTES=$((${RS_SOAK_HOURS:-6} * 60)) "$self" || touch "$base/failed-$sha"
+		RS_SOAK_TREE=$base/src RS_SOAK_BUILD=${sha:0:8} RS_SOAK_MINUTES=$((${RS_SOAK_HOURS:-6} * 60)) "$self" || touch "$base/failed-$sha"
 	done
 	exit 0
 fi
@@ -185,7 +185,7 @@ summary() {
 	echo "kept in $k (logs, kept-views/, disks)"
 }
 
-(cd "$tree" && git rev-parse --short HEAD 2>/dev/null || echo "${tree##*/}") >"$work/build"
+echo "${RS_SOAK_BUILD:-$(cd "$tree" && git rev-parse --short HEAD)}" >"$work/build"
 (cd "$tree" && go build -o "$rs" ./cmd/rock-solid)
 log "soak: build $(cat "$work/build"), seed $seed, $minutes min of nemesis, in $work"
 netns
@@ -439,7 +439,7 @@ done
 touch "$work/stop"
 log "soak: nemesis over, stopping the workloads"
 kill "$nemesis" 2>/dev/null || true
-for p in "$work"/wl/fsx-*.pid "$work"/wl/fsstress-*.pid; do sudo kill "$(cat "$p")" 2>/dev/null || true; done
+for p in "$work"/wl/fsx-*.pid "$work"/wl/fsstress-*.pid; do [ ! -e "$p" ] || sudo kill "$(cat "$p")" 2>/dev/null || true; done
 wait "${wls[@]}" || true
 [ ! -e "$work/failed" ] || exit 1
 check_appends 10 >"$work/check-10.txt" 2>&1 || { fail "appends read from mount 10: $(tail -1 "$work/check-10.txt")"; exit 1; }
