@@ -210,6 +210,18 @@ func TestSweepRunSeed281ReadSentAgainIsReadAgain(t *testing.T) {
 	}
 }
 
+// Seed 3571 of TestNoChunkOfADeletedVolumeOutlivesItsSweep: a writer's read reaches its primary,
+// which takes it under its lease at 1.89 and stands still, restored with frozen clocks, for 6 s.
+// The writer sends the read again meanwhile, and the next interval acknowledges a write at 2.1; the
+// primary answers 1.89 once it resumes. The answer may be to any send, so the read is one
+// operation from its first.
+func TestSweepRunSeed3571ReadAnsweredAfterAPauseIsReadAtItsFirstSend(t *testing.T) {
+	t.Parallel()
+	if err := runSweepRun(t, 3571, sweepPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Model voldel's neg-done-on-send: a disk reported swept at the end of a pass that sent its
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
