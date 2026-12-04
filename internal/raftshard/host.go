@@ -472,14 +472,20 @@ func (h *Host) BeginFlush(cp uint64) {
 }
 
 // RemotePiece takes the next piece owner's shard on the round driver replied for checkpoint cp,
-// data, root marking a run's last, or with no data the end of its flush. A piece for a checkpoint
-// no longer running, or from a shard no longer known, is stale and dropped.
+// data, root marking a run's last, or with no data the end of its flush, cut with root: the
+// manifest then names the shard with the runs its begin named, and its pieces go to Gone. A piece
+// for a checkpoint no longer running, or from a shard no longer known, is stale and dropped.
 func (h *Host) RemotePiece(owner uint32, cp uint64, data []byte, root bool) {
 	r, ok := h.remoteAt[owner]
 	if !ok || cp != h.cp || h.remote[r].flush == nil {
 		return
 	}
 	f := h.remote[r].flush
+	if len(data) == 0 && root {
+		h.remote[r].unflush(h.Log)
+		h.gone, f.pieces = append(h.gone, f.pieces...), nil
+		return
+	}
 	if len(data) == 0 {
 		f.done = true
 		return

@@ -94,7 +94,8 @@ const (
 	// checkpoint compacted, or its tree installed a merge step no manifest names.
 	ReplyFull
 	// ReplyPiece is the next piece of the shard's flush for checkpoint LSN, Data, Root marking a
-	// run's last; with no Data the flush has written all it has.
+	// run's last; with no Data the flush has written all it has, and with Root too it was cut, so
+	// what it wrote is no whole tree.
 	ReplyPiece
 	// ReplyRuns names the runs, Refs, with merge Bounds, that the shard's flush for checkpoint LSN
 	// carries, before its first ReplyPiece: the manifest names them and the roots its pieces write.
@@ -903,7 +904,7 @@ func (l *Loop) noticed(h *handoff) {
 }
 
 // deliver hands m to its shard. A removed shard's checkpoint waits on none of its pieces: mail
-// asking it for one gets the reply that its flush has written all it has.
+// asking it for one gets the reply that its flush was cut.
 func (l *Loop) deliver(m *Mail) {
 	sh := &l.shards[m.Shard]
 	switch {
@@ -911,7 +912,7 @@ func (l *Loop) deliver(m *Mail) {
 		l.out = sh.s.Mail(&l.ctx, m, l.out[:0])
 		l.execute()
 	case m.Kind == MailFlush || m.Kind == MailPiece:
-		l.reply(sh.h, Reply{Kind: ReplyPiece, Owner: m.Owner, LSN: m.Base})
+		l.reply(sh.h, Reply{Kind: ReplyPiece, Owner: m.Owner, LSN: m.Base, Root: true})
 	}
 }
 

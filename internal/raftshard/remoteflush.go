@@ -33,14 +33,16 @@ func (rs *remoteShard) keep(f *remoteFlush) {
 	rs.runs, rs.pieces, rs.flush = append(slices.Clip(rs.runs), f.roots...), append(rs.pieces, f.pieces...), nil
 }
 
-// unflush has the running checkpoint's manifest name rs with the runs its begin named, unless
-// rs's flush ended: rs is off its loop, and a restart before a manifest leaving it out is named
-// restores it from them, as what its flush carried lacks the pieces it has yet to write.
+// unflush ends rs's flush, unless it ended, with the running checkpoint's manifest naming rs with
+// the runs its begin named: rs writes no more of it, and a restart that restores rs from that
+// manifest would load a tree lacking what the pieces it did not write would have held.
 func (rs *remoteShard) unflush(log *disklog.Log) {
-	if rs.flush.done {
+	f := rs.flush
+	if f.done {
 		return
 	}
 	if err := log.CheckpointUnflushed(rs.owner, rs.runs, rs.bounds); err != nil {
-		panic(fmt.Sprintf("raftshard: shard %d removed mid-flush, its runs %v, bounds %v: %v", rs.owner, rs.runs, rs.bounds, err))
+		panic(fmt.Sprintf("raftshard: shard %d's flush cut, its runs %v, bounds %v: %v", rs.owner, rs.runs, rs.bounds, err))
 	}
+	f.done, f.named, f.roots = true, false, nil
 }

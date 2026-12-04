@@ -674,9 +674,10 @@ func TestALoadedManifestNamesAShardsRunsWithTheirBounds(t *testing.T) {
 }
 
 // remoteFlush runs a due checkpoint in which owner's shard on the round driver names carried as
-// the runs its flush carries and writes one piece, root marking it a run's last; removed takes
-// the shard off the round driver before its flush ends.
-func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, removed bool) {
+// the runs its flush carries and writes one piece, root marking it a run's last; cut replies its
+// flush cut, as its loop does for a removed shard, and removed takes the shard off the round
+// driver, both before its flush ends.
+func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, cut, removed bool) {
 	r.t.Helper()
 	durable := r.host.Log.DurableLSN()
 	if err := r.host.Log.BeginCheckpoint(r.host.RemoteIndexes(nil, durable)); err != nil {
@@ -690,9 +691,12 @@ func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, removed
 	}
 	r.absorb()
 	r.run()
+	if cut {
+		r.host.RemotePiece(owner, durable, nil, true)
+	}
 	if removed {
 		r.host.RemoveRemote(owner, 0)
-	} else {
+	} else if !cut {
 		r.host.RemotePiece(owner, durable, nil, false)
 	}
 	if err := r.host.Log.EndCheckpoint(&r.ctx, &r.out); err != nil {
@@ -704,23 +708,25 @@ func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, removed
 	r.host.Mail(nil)
 }
 
-// A shard taken off the round driver while its flush runs is named by the running checkpoint's
-// manifest with the runs its begin named: the runs the flush carried in their place, a merge
-// having replaced some, lack what its unwritten pieces held, and a restart before a manifest
-// leaving the shard out is named restores it.
-func TestARemoteShardRemovedMidFlushKeepsTheRunsItsCheckpointBegan(t *testing.T) {
-	r := newRig(t)
-	r.host.AddRemote(6, 1, 0, disklog.Replica{Group: 3, ID: 4})
-	r.remoteFlush(6, nil, true, false)
-	began := r.host.remote[r.host.remoteAt[6]].runs
-	if len(began) != 1 {
-		t.Fatalf("shard 6 holds runs %v after its first flush, want one", began)
-	}
-	r.remoteFlush(6, nil, false, true)
-	r.roll()
-	r.remote = []uint32{6}
-	r.crash()
-	if got := r.host.remote[0].runs; !reflect.DeepEqual(got, began) {
-		t.Fatalf("a restart names removed shard 6 with runs %v, want %v, those the checkpoint running at its removal began with", got, began)
+// A shard whose flush is cut, taken off the round driver or answered cut by its loop or by
+// itself, is named by the running checkpoint's manifest with the runs its begin named: the runs
+// the flush carried in their place, a merge having replaced some, lack what its unwritten pieces
+// held, and a restart before a manifest leaving the shard out is named restores it.
+func TestARemoteShardWhoseFlushIsCutKeepsTheRunsItsCheckpointBegan(t *testing.T) {
+	for _, c := range []struct{ cut, removed bool }{{false, true}, {true, true}, {true, false}} {
+		r := newRig(t)
+		r.host.AddRemote(6, 1, 0, disklog.Replica{Group: 3, ID: 4})
+		r.remoteFlush(6, nil, true, false, false)
+		began := r.host.remote[r.host.remoteAt[6]].runs
+		if len(began) != 1 {
+			t.Fatalf("shard 6 holds runs %v after its first flush, want one", began)
+		}
+		r.remoteFlush(6, nil, false, c.cut, c.removed)
+		r.roll()
+		r.remote = []uint32{6}
+		r.crash()
+		if got := r.host.remote[0].runs; !reflect.DeepEqual(got, began) {
+			t.Fatalf("cut %v, removed %v: a restart names shard 6 with runs %v, want %v, those the checkpoint running at the cut began with", c.cut, c.removed, got, began)
+		}
 	}
 }

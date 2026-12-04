@@ -504,7 +504,7 @@ func (a *RoundShard) beginFlush(cp uint64) {
 }
 
 // piece replies the flush's next piece for the running checkpoint, or none once it has written
-// all, or cannot.
+// all, or cannot, then marked cut.
 func (a *RoundShard) piece() {
 	r := loop.Reply{Kind: loop.ReplyPiece, Owner: a.cfg.Owner, LSN: a.cp}
 	if a.flushing && a.err == nil {
@@ -514,6 +514,9 @@ func (a *RoundShard) piece() {
 		if n > 0 && err == nil {
 			r.Data, r.Root = buf[:n], root
 		}
+	}
+	if a.flushing && a.err != nil {
+		r.Root = true
 	}
 	a.l.Reply(a.id, r)
 }
