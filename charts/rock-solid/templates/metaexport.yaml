@@ -1,0 +1,49 @@
+{{- if .Values.metaExport.schedule }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-meta-exports
+  labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: {{ .Release.Name }}}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.metaExport.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ .Values.metaExport.size }}}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-meta-export
+  labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  schedule: {{ .Values.metaExport.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: {{ .Release.Name }}}
+        spec:
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534}
+          containers:
+            - name: export
+              image: {{ include "rock-solid.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args:
+                - meta
+                - export
+                - -to=/exports
+                - -daily={{ .Values.metaExport.daily }}
+                - -weekly={{ .Values.metaExport.weekly }}
+                {{- include "rock-solid.cluster" . | nindent 16 }}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
+              volumeMounts:
+                - {name: exports, mountPath: /exports}
+          volumes:
+            - name: exports
+              persistentVolumeClaim: {claimName: {{ .Release.Name }}-meta-exports}
+{{- end }}

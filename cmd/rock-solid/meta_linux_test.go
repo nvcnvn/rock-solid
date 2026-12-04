@@ -72,6 +72,7 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 	if ok, err := exportMeta(cfg, day, &said); err != nil || !ok {
 		t.Fatalf("export: verified %v, %v:\n%s", ok, err, said.String())
 	}
+	t.Logf("the first export said:\n%s", said.String())
 	for _, want := range []string{fmt.Sprintf("group %d (control plane): ", ctlGroup), fmt.Sprintf("group %d: ", m.Plans[1].ID), "export 20261201T030000Z.rsx: ", " of 2 groups, verified"} {
 		if !strings.Contains(said.String(), want) {
 			t.Fatalf("the export said %q, without %q", said.String(), want)
@@ -99,6 +100,7 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 	if ok, err := exportMeta(cfg, day.Add(24*time.Hour), &said); err != nil || ok {
 		t.Fatalf("export of planted metadata: verified %v, %v:\n%s", ok, err, said.String())
 	}
+	t.Logf("the export of planted metadata said:\n%s", said.String())
 	if !strings.Contains(said.String(), "failed verification") || !strings.Contains(said.String(), "fs/1/1:9 is named by 1 entries and does not exist") {
 		t.Fatalf("the export said:\n%s", said.String())
 	}

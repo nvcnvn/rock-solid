@@ -24,6 +24,16 @@ monitoring:
   # absentFor is how long the exporter's series may be missing before the absence alert fires.
   absentFor: 5m
 
+metaExport:
+  # schedule is when a CronJob runs rock-solid meta export (cron syntax), daily by default; ""
+  # installs none. Exports go to a PersistentVolumeClaim of size in storageClass ("" for the
+  # default class), which an uninstall keeps; daily and weekly are the generations retention keeps.
+  schedule: "17 3 * * *"
+  daily: 7
+  weekly: 4
+  size: 10Gi
+  storageClass: ""
+
 # mode is where the storage cluster runs: external, a cluster you run, which cluster names; or
 # incluster, which the chart runs on the Kubernetes nodes voters and storage.nodes name, creating
 # pool below once both are up.
