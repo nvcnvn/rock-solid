@@ -500,7 +500,7 @@ func (r *lockRun) heal() error {
 		if quiet {
 			for _, n := range r.nodes {
 				if len(n.h.m.leftLocks) > 0 {
-					return fmt.Errorf("session %d keeps left locks %+v that no process relies on", n.h.m.cfg.Session, n.h.m.leftLocks)
+					return fmt.Errorf("session %d keeps left locks %+v that no process relies on\n%s", n.h.m.cfg.Session, n.h.m.leftLocks, strings.Join(r.trace, "\n"))
 				}
 			}
 			for _, k := range lockKeys(r.nodes[0].h, r.ino) {

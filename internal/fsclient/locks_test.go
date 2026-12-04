@@ -480,3 +480,26 @@ func TestASuccessorSettlesTheKeyOfAnInterruptedResend(t *testing.T) {
 	b.held = false
 	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
 }
+
+// An unlock lets go of its owner's lock though the session lost its key, as when the fence freed
+// it for another node before the mount learnt of it, the close's own unlock included: a mount that
+// kept the lock would, once it learns of the fence, keep it as left with no process relying on it.
+func TestAnUnlockLetsGoThoughTheSessionLostItsKey(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	for owner := range uint64(2) {
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, owner+1, 0, wholeFile, fuseproto.LockRead, false)))
+	}
+	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
+	b := otherNode(h)
+	b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 9, Live: []uint64{8}})
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.successor(hs, ls)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 2}))
+	h.m.SetSession(9, &h.out)
+	h.serve()
+	if len(h.m.leftLocks) != 0 {
+		t.Fatalf("left locks %+v", h.m.leftLocks)
+	}
+}
