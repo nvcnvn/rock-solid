@@ -487,24 +487,30 @@ type PoolState struct {
 	Unsized    []uint32  `json:"unsized_disks"`
 	NotReadyUs core.Tick `json:"not_ready_age_us"`
 	// The figures of "What a pool reports" in design.md, and the write limit, a percentage of each disk's size.
-	Raw             uint64     `json:"raw_blocks"`
-	Balanced        uint64     `json:"balanced_blocks"`
-	Reprotectable   uint64     `json:"reprotectable_blocks"`
-	WriteLimit      uint8      `json:"write_limit_percent"`
-	Stranded        bool       `json:"stranded"`
-	Unbalanced      bool       `json:"unbalanced"`
-	CannotReprotect bool       `json:"cannot_reprotect"`
-	Disks           []PoolDisk `json:"disks"`
+	Raw             uint64 `json:"raw_blocks"`
+	Balanced        uint64 `json:"balanced_blocks"`
+	Reprotectable   uint64 `json:"reprotectable_blocks"`
+	WriteLimit      uint8  `json:"write_limit_percent"`
+	Stranded        bool   `json:"stranded"`
+	Unbalanced      bool   `json:"unbalanced"`
+	CannotReprotect bool   `json:"cannot_reprotect"`
+	// GrantLimit is the most the leader lets the pool's space grants total, 0 while it grants nothing.
+	GrantLimit uint64     `json:"grant_limit_blocks"`
+	Disks      []PoolDisk `json:"disks"`
 	// Stalls says, per disk outside its fill margin, why balance moves no member to or from it
 	// (chunkstore.Stalls).
 	Stalls []string `json:"placement_stalls" name:"no"`
 }
 
-// PoolDisk is the pool's data on one of its disks and the disk's members of the pool.
+// PoolDisk is the pool's data on one of its disks, the disk's members of the pool and, for an up
+// disk, its grant gap (g_d of the disk cap in file-frontend.md) and the log reserve its node reported,
+// as the leader counts them.
 type PoolDisk struct {
 	Disk    uint32 `json:"disk"`
 	Data    uint64 `json:"data_blocks"`
 	Members uint32 `json:"members"`
+	Gap     uint64 `json:"grant_gap_blocks"`
+	Reserve uint64 `json:"reserve_blocks"`
 }
 
 // Blocked is a PG of the pool's Blocked condition: its unfound chunks, unknown while Stopped (no

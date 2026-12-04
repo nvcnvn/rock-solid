@@ -160,6 +160,25 @@ func (c *Control) Unready(id core.PoolID) (since core.Tick, unsized []uint32, ok
 	return pg.since, unsized, true
 }
 
+// DiskGap is an up disk's g_d in a pool's grant cap and the log reserve its node reported, in blocks.
+type DiskGap struct {
+	Disk         uint32
+	Gap, Reserve uint64
+}
+
+// Gaps appends to dst each DiskGap of pool id as of the last Step, by disk, and returns the most
+// its grants may total now.
+func (c *Control) Gaps(id core.PoolID, dst []DiskGap) ([]DiskGap, uint64) {
+	pg := c.poolGrant(id)
+	if pg == nil {
+		return dst, 0
+	}
+	for _, g := range pg.gaps {
+		dst = append(dst, DiskGap{Disk: g.disk, Gap: g.gap, Reserve: c.diskFill(g.disk).reserve})
+	}
+	return dst, c.limit(pg)
+}
+
 func (c *Control) poolGrant(id core.PoolID) *poolGrants {
 	i, ok := slices.BinarySearchFunc(c.pgrants, id, func(p poolGrants, id core.PoolID) int { return cmp.Compare(p.id, id) })
 	if !ok {

@@ -354,6 +354,13 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 		ps := ops.PoolState{Pool: uint32(p.ID)}
 		if fig, cond, ok := c.Capacity(p.ID); ok {
 			ps = ops.PoolFigures(uint32(p.ID), fig, cond)
+			var gaps []meta.DiskGap
+			gaps, ps.GrantLimit = c.Gaps(p.ID, nil)
+			for _, g := range gaps {
+				if i := slices.IndexFunc(ps.Disks, func(d ops.PoolDisk) bool { return d.Disk == g.Disk }); i >= 0 {
+					ps.Disks[i].Gap, ps.Disks[i].Reserve = g.Gap, g.Reserve
+				}
+			}
 		}
 		if since, unsized, ok := c.Unready(p.ID); ok {
 			ps.Unsized = unsized

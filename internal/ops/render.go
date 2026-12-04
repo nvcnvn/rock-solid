@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 func (n *NodeStatus) name() string {
@@ -456,6 +457,21 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if len(p.Stalls) == 0 {
 			b.WriteString("balance  every disk within its fill margin\n")
 		}
+		if p.Ready {
+			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit)))
+		}
+		for _, d := range p.Disks {
+			b.WriteString(fmt.Sprintf("disk %-4d", d.Disk))
+			if j := slices.IndexFunc(st.Disks, func(s DiskStatus) bool { return s.Disk == d.Disk }); j >= 0 && st.Disks[j].Mark != "up" {
+				b.WriteString(fmt.Sprintf("%s, outside the grant cap, %d members\n", st.Disks[j].Mark, d.Members))
+				continue
+			}
+			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members", mib(d.Gap), mib(d.Reserve), d.Members))
+			if d.Gap == 0 {
+				b.WriteString(": the pool grants nothing while it stays 0")
+			}
+			b.WriteString("\n")
+		}
 	case "group":
 		i := slices.IndexFunc(st.Groups, func(g GroupStatus) bool {
 			return g.Control && name == "control-plane" || !g.Control && strconv.FormatUint(g.Group, 10) == name
@@ -513,6 +529,10 @@ func (st *Status) Explain(kind, name string) (string, error) {
 // detector holds it down, and what its return waits on. The wait is the longer of flap_window
 // when flap damping holds it and slow_disk_window when it was stalled, failed or slow, counted
 // from the first of the heartbeats that have been normal since; a silent disk waits for the next.
+func mib(blocks uint64) string {
+	return fmt.Sprintf("%.1f MiB", float64(blocks*core.BlockSize)/(1<<20))
+}
+
 func (d *DiskStatus) rejoinText() string {
 	var cause string
 	switch d.Cause {

@@ -603,7 +603,15 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "grant_gap_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "members": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reserve_blocks": {
                       "minimum": 0,
                       "type": "integer"
                     }
@@ -614,6 +622,10 @@
               },
               "full": {
                 "type": "boolean"
+              },
+              "grant_limit_blocks": {
+                "minimum": 0,
+                "type": "integer"
               },
               "held_blocks": {
                 "minimum": 0,

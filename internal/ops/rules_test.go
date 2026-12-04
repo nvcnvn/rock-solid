@@ -569,8 +569,26 @@ func TestExplainPoolSaysWhyBalanceStalls(t *testing.T) {
 	if i < 0 || st.Now[i].Explain != "rock-solid explain pool 1" {
 		t.Fatalf("items %+v", st.Now)
 	}
-	if s, err := st.Explain("pool", "1"); err != nil || s != "pool 1  unbalanced\nstalled  "+stall+"\n" {
+	if s, err := st.Explain("pool", "1"); err != nil || s != "pool 1  unbalanced\nstalled  "+stall+"\ngrants   at most 0.0 MiB in all\n" {
 		t.Fatalf("explain pool: %v\n%s", err, s)
+	}
+}
+
+// explain pool gives each disk's grant gap and log reserve as the leader counts them, so a pool
+// that grants nothing names the disk whose gap is 0; a down disk is outside the cap.
+func TestExplainPoolGivesEachDisksGrantGapAndReserve(t *testing.T) {
+	c := newCluster(1)
+	p := &c.node(10).Leader.Pools[0]
+	p.Disks = []PoolDisk{{Disk: 1, Members: 6, Gap: 2560, Reserve: 512}, {Disk: 2, Members: 6, Gap: 0, Reserve: 512}, {Disk: 3, Members: 6}}
+	c.down(3, 5_000_000)
+	s, err := c.status().Explain("pool", "1")
+	for _, want := range []string{"\ngrants   at most 0.0 MiB in all\n",
+		"\ndisk 1   grant gap 10.0 MiB, log reserve 2.0 MiB, 6 members\n",
+		"\ndisk 2   grant gap 0.0 MiB, log reserve 2.0 MiB, 6 members: the pool grants nothing while it stays 0\n",
+		"\ndisk 3   down, outside the grant cap, 6 members\n"} {
+		if err != nil || !strings.Contains(s, want) {
+			t.Fatalf("explain pool lacks %q: %v\n%s", want, err, s)
+		}
 	}
 }
 
