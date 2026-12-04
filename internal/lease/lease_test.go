@@ -406,14 +406,18 @@ func TestUntilSetsAnotherTimerForTheRemainder(t *testing.T) {
 	}
 }
 
-// pairMsg is a grant or heartbeat in flight to the holder, arriving at real time at.
+// pairMsg is a grant or heartbeat in flight to the holder, sent at real time sent and arriving at at.
 type pairMsg struct {
+	sent core.Tick
 	at   core.Tick
 	beat bool
 	gr   Grant
 	run  uint64
 	raw  core.Tick
 }
+
+// bySend orders messages as the transport delivers a peer's: in the order sent, a message waiting behind those sent before it.
+func bySend(a, b pairMsg) int { return cmp.Compare(a.sent, b.sent) }
 
 // firstLease is the most real time a pair no fault touches, on 1 ms round trips, takes to hold a lease after the first request its grantor grants: rate_gap on a holder raw clock up to 4% slow, two round trips, and three steps of the run.
 var firstLease = cfg.RateGap*100/96 + 2*2_000 + 3*10_000
@@ -426,7 +430,8 @@ var firstLease = cfg.RateGap*100/96 + 2*2_000 + 3*10_000
 // it), and the holder's VM stopped in place for over a heartbeat while its grant has two
 // heartbeats to run, nothing lost
 // from then until a lease after it ends (the design leaves out a stop no queued grantor message
-// shows, and lost heartbeats after one). It returns the first time the holder holds a lease while
+// shows, and lost heartbeats after one); the fourth delivers the grantor's messages in the order
+// sent, as a peer's arrive, and the others in the order they arrive. It returns the first time the holder holds a lease while
 // its grantor neither keeps the grant nor, having rebooted while it ran, waits; or, in a quiet
 // seed with raw rates within 4%, a step check that tripped.
 func runPair(seed uint64, pl plants, c Config) error {
@@ -512,7 +517,10 @@ func runPair(seed uint64, pl plants, c Config) error {
 		if gUp && gt.Boot >= beatAt {
 			beatAt = gt.Boot + cfg.Heartbeat
 			if g.Live(holder, gt) && !lost() {
-				msgs = append(msgs, pairMsg{at: real + delay(), beat: true, run: g.Run(), raw: gt.Raw})
+				msgs = append(msgs, pairMsg{sent: real, at: real + delay(), beat: true, run: g.Run(), raw: gt.Raw})
+				if quiet {
+					slices.SortStableFunc(msgs, bySend)
+				}
 			}
 		}
 		if hUp && hDownUntil != 0 {
@@ -563,8 +571,12 @@ func runPair(seed uint64, pl plants, c Config) error {
 					if firstAsk == 0 {
 						firstAsk = real
 					}
-					msgs = append(msgs, pairMsg{at: real + d1 + d2, gr: Grant{ID: id, Run: g.Run(), Raw: gc.at(real + d1).Raw, Support: sup}})
-					slices.SortStableFunc(msgs, func(a, b pairMsg) int { return cmp.Compare(a.at, b.at) })
+					msgs = append(msgs, pairMsg{sent: real + d1, at: real + d1 + d2, gr: Grant{ID: id, Run: g.Run(), Raw: gc.at(real + d1).Raw, Support: sup}})
+					if quiet {
+						slices.SortStableFunc(msgs, bySend)
+					} else {
+						slices.SortStableFunc(msgs, func(a, b pairMsg) int { return cmp.Compare(a.at, b.at) })
+					}
 				}
 			}
 		}
