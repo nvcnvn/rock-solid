@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,14 +18,19 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // adminConfig is where an operator's command goes: the control-plane group's voters, the group,
 // and how long to keep trying.
+// For disk failed, Out is its output, text or json, and Nodes and AdminPort where it reads the
+// nodes' facts from beside the voters' hosts.
 type adminConfig struct {
-	Ctls    []voter
-	Group   uint64
-	Timeout time.Duration
+	Ctls             []voter
+	Group            uint64
+	Timeout          time.Duration
+	Out              string
+	Nodes, AdminPort string
 }
 
 // attemptWait is how long the command line waits on one voter before it sends the command again,
@@ -35,7 +42,8 @@ const adminUsage = `usage:
   rock-solid disk drain <disk> -ctl node=host:port,...     move every PG member off a disk
   rock-solid disk undrain <disk> -ctl node=host:port,...   end a disk's drain
   rock-solid disk remove <disk> -ctl node=host:port,...    remove a drained disk
-  rock-solid disk failed -ctl node=host:port,...           list the devices nodes left failed at start
+  rock-solid disk failed -ctl node=host:port,... [-o text|json] [-nodes admin addrs] [-admin-port port]
+                                                           list the devices nodes left failed at start, with each one's path and reason
   rock-solid pool <pool> -ctl node=host:port,... [settings] create or change a pool
   rock-solid pg give-up <pool> <pg> -ctl node=host:port,...  give up what a PG's lost disks alone held
   rock-solid pg edit <pool> <pg> <disk,...> -ctl node=host:port,...    reorder a PG's members, primary first, unpinned
@@ -73,8 +81,36 @@ func runAdmin(args []string, stdout, stderr io.Writer) int {
 		printFailure(stderr, refusal(an.Refused))
 		return 1
 	}
+	if a.Op == meta.AdminFailed {
+		printFailed(stdout, cfg, an.Failed)
+		return 0
+	}
 	printDone(stdout, &a, &an)
 	return 0
+}
+
+// printFailed prints the failed devices the leader lists, each with the path and reason its node's
+// facts give, read from -nodes, ROCK_SOLID_NODES or the saved node list, and the voters' hosts.
+func printFailed(stdout io.Writer, cfg adminConfig, failed []meta.FailedDevice) {
+	var d ops.DiskFailed
+	for _, f := range failed {
+		d.Devices = append(d.Devices, ops.FailedDevice{Node: f.Node, Device: f.Device})
+	}
+	var reads []ops.Read
+	if len(failed) > 0 {
+		c := collector{cluster: "default", nodes: cfg.Nodes, port: cfg.AdminPort, kubectl: "none", timeout: 3 * time.Second}
+		for _, v := range cfg.Ctls {
+			c.seeds = append(c.seeds, net.JoinHostPort(v.Addr.Addr().String(), cfg.AdminPort))
+		}
+		reads = c.discover(nil)
+	}
+	d.Describe(reads)
+	if cfg.Out == "json" {
+		b, _ := json.MarshalIndent(&d, "", "  ")
+		_, _ = fmt.Fprintf(stdout, "%s\n", b)
+		return
+	}
+	_, _ = fmt.Fprint(stdout, d.Text())
 }
 
 // startingError is a failure that clears by itself while the cluster starts.
@@ -145,13 +181,6 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 		if n := len(g.Chunks); !g.All && int(an.Unfound) > n {
 			_, _ = fmt.Fprintf(stdout, "%d more chunks stay unfound: give up again\n", int(an.Unfound)-n)
 		}
-	case meta.AdminFailed:
-		if len(an.Failed) == 0 {
-			_, _ = fmt.Fprintln(stdout, "no failed devices")
-		}
-		for _, f := range an.Failed {
-			_, _ = fmt.Fprintf(stdout, "node %d device %#x failed\n", f.Node, f.Device)
-		}
 	}
 }
 
@@ -165,6 +194,9 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying the voters")
+	fs.StringVar(&cfg.Out, "o", "text", "disk failed's output: text or json")
+	fs.StringVar(&cfg.Nodes, "nodes", "", "disk failed: comma-separated admin addresses to read the nodes' facts from, in place of ROCK_SOLID_NODES and the saved list")
+	fs.StringVar(&cfg.AdminPort, "admin-port", "9400", "disk failed: the admin port of the voters' hosts and of a -nodes address given without one")
 	pool := poolFlags(fs)
 	pos, err := parseMixed(fs, args)
 	if err != nil {
@@ -173,8 +205,14 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 		return a, cfg, err
 	}
-	pooled := false
-	fs.Visit(func(f *flag.Flag) { pooled = pooled || pool.names[f.Name] })
+	pooled, listed := false, false
+	fs.Visit(func(f *flag.Flag) {
+		pooled = pooled || pool.names[f.Name]
+		listed = listed || f.Name == "o" || f.Name == "nodes" || f.Name == "admin-port"
+	})
+	if cfg.Out != "text" && cfg.Out != "json" {
+		return a, cfg, fmt.Errorf("-o %q is neither text nor json", cfg.Out)
+	}
 	number := func(s string) (uint32, error) {
 		n, err := strconv.ParseUint(s, 10, 32)
 		if err != nil || n == 0 {
@@ -220,6 +258,9 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 		}
 	default:
 		err = errors.New("no such command")
+	}
+	if err == nil && listed && a.Op != meta.AdminFailed {
+		err = errors.New("-o, -nodes and -admin-port are for disk failed only")
 	}
 	return a, cfg, err
 }
@@ -277,7 +318,9 @@ func poolFlags(fs *flag.FlagSet) *poolSettings {
 		class:         fs.String("disk-class", "", "disk_class"),
 	}
 	p.names = map[string]bool{}
-	fs.VisitAll(func(f *flag.Flag) { p.names[f.Name] = !slices.Contains([]string{"ctl", "group", "timeout"}, f.Name) })
+	fs.VisitAll(func(f *flag.Flag) {
+		p.names[f.Name] = !slices.Contains([]string{"ctl", "group", "timeout", "o", "nodes", "admin-port"}, f.Name)
+	})
 	return p
 }
 

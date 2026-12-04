@@ -129,9 +129,21 @@ type NodeStatus struct {
 	Session Session `json:"session"`
 	// Loops are its event loops and their buffer pools, and Links its connections to its peers
 	// that broke or closed in the last hour.
-	Loops   []Loop `json:"loops"`
-	Links   []Link `json:"links"`
+	Loops []Loop `json:"loops"`
+	Links []Link `json:"links"`
+	// Devices are its devices as it reports them.
+	Devices []DeviceStatus `json:"devices"`
 	mapRead bool
+}
+
+// DeviceStatus is a device of a storage node: its path and stable identity, its disk once its store
+// opened, its state (waiting, recovering, formatting, open or failed), and why it failed or its store stopped.
+type DeviceStatus struct {
+	Path   string `json:"path" name:"yes"`
+	Device uint64 `json:"device,string" name:"yes"`
+	Disk   uint32 `json:"disk"`
+	State  string `json:"state" name:"no"`
+	Error  string `json:"error" name:"no"`
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -401,6 +413,9 @@ func (v *view) nodes() []NodeStatus {
 		if f := r.Facts; f != nil {
 			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
 			n.Loops, n.Links = f.Loops, f.Links
+			for _, k := range f.Disks {
+				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error})
+			}
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {
 					n.Hosts = append(n.Hosts, h.Node)

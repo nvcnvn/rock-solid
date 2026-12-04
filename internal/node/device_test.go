@@ -6,6 +6,7 @@ import (
 	"errors"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -14,6 +15,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -193,7 +195,8 @@ func TestTwoStartsOverAFormatCutShortDrawDifferentLogIDs(t *testing.T) {
 	}
 }
 
-// A device with no valid superblock that is not blank is reported failed and left as it was.
+// A device with no valid superblock that is not blank is reported failed, with why in its facts,
+// and left as it was.
 func TestADeviceWithNoValidSuperblockFailsUntouched(t *testing.T) {
 	disk := sim.NewDisk(devBlocks)
 	g, err := disklog.GeometryFor(devBlocks * core.BlockSize)
@@ -212,6 +215,11 @@ func TestADeviceWithNoValidSuperblockFailsUntouched(t *testing.T) {
 	r.pagesBack()
 	if !bytes.Equal(disk.Read(0, 1), junk) || !bytes.Equal(disk.Read(g.SuperblockCopyLBA(), 1), junk) {
 		t.Fatal("a failed device was written")
+	}
+	var f ops.Facts
+	r.d.Facts(&r.ctx, &f)
+	if k := f.Disks[0]; k.State != "failed" || !strings.Contains(k.Error, disklog.ErrUnrecognized.Error()) {
+		t.Fatalf("a failed device's facts: %+v", k)
 	}
 	r.out.Reset()
 	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 1, Log: 0}}, 0, nil, &r.out)

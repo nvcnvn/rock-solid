@@ -353,6 +353,16 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if n.ReportsTo != 0 {
 			b.WriteString(fmt.Sprintf("reports  to the control-plane voter on %s\n", NodeName(n.ReportsTo)))
 		}
+		for _, d := range n.Devices {
+			b.WriteString(fmt.Sprintf("device   %s %s", d.name(), d.State))
+			if d.Disk != 0 {
+				b.WriteString(fmt.Sprintf(", disk %d", d.Disk))
+			}
+			if d.Error != "" {
+				b.WriteString(": " + d.Error)
+			}
+			b.WriteString("\n")
+		}
 		if s := n.Session; s.ID != 0 {
 			b.WriteString(fmt.Sprintf("session  %d, incarnation %d: lease %s left, last renewal answered %s ago\n", s.ID, s.Incarnation, us(s.LeaseLeftUs), us(s.RenewalAgeUs)))
 			for _, it := range st.Coming {
@@ -529,6 +539,14 @@ func (st *Status) Explain(kind, name string) (string, error) {
 // detector holds it down, and what its return waits on. The wait is the longer of flap_window
 // when flap damping holds it and slow_disk_window when it was stalled, failed or slow, counted
 // from the first of the heartbeats that have been normal since; a silent disk waits for the next.
+// name is the device's path, else its identity.
+func (d *DeviceStatus) name() string {
+	if d.Path != "" {
+		return d.Path
+	}
+	return fmt.Sprintf("%#x", d.Device)
+}
+
 func mib(blocks uint64) string {
 	return fmt.Sprintf("%.1f MiB", float64(blocks*core.BlockSize)/(1<<20))
 }

@@ -380,3 +380,64 @@ func joinPort(host, port string) string {
 	}
 	return host + ":" + port
 }
+
+// DiskFailedV1 is the schema of `rock-solid disk failed -o json`.
+const DiskFailedV1 = "rock-solid.io/disk-failed/v1"
+
+// DiskFailed is the devices the control-plane leader lists failed, each with what its node's facts say of it.
+type DiskFailed struct {
+	Schema  string         `json:"schema" name:"no"`
+	Devices []FailedDevice `json:"devices"`
+}
+
+// FailedDevice is a device a node reported failed at start, or opened under a log the leader's
+// record refuses, by its node and stable identity; Read is whether its node's facts were read,
+// which give its path, its state there and why it failed.
+type FailedDevice struct {
+	Node   uint32 `json:"node"`
+	Device uint64 `json:"device,string" name:"yes"`
+	Read   bool   `json:"read"`
+	Path   string `json:"path" name:"yes"`
+	State  string `json:"state" name:"no"`
+	Error  string `json:"error" name:"no"`
+}
+
+// Describe fills each of d's devices from reads, its nodes' facts.
+func (d *DiskFailed) Describe(reads []Read) {
+	d.Schema = DiskFailedV1
+	for i := range d.Devices {
+		f := &d.Devices[i]
+		for _, r := range reads {
+			if r.Node != f.Node || r.Facts == nil {
+				continue
+			}
+			f.Read = true
+			for _, k := range r.Facts.Disks {
+				if k.Device == f.Device {
+					f.Path, f.State, f.Error = k.Path, k.State, k.Error
+				}
+			}
+		}
+	}
+}
+
+// Text is a line per device: its node, path and why it failed.
+func (d *DiskFailed) Text() string {
+	if len(d.Devices) == 0 {
+		return "no failed devices\n"
+	}
+	var b strings.Builder
+	for _, f := range d.Devices {
+		s := DeviceStatus{Path: f.Path, Device: f.Device}
+		b.WriteString(fmt.Sprintf("%s: device %s failed: ", NodeName(f.Node), s.name()))
+		switch {
+		case !f.Read:
+			b.WriteString("its node's facts, which give its path and why, were not read: give its admin address in -nodes\n")
+		case f.State == "open":
+			b.WriteString("its node opened it, and the control-plane leader refused its log\n")
+		default:
+			b.WriteString(cmp.Or(f.Error, "its node reports no reason") + "\n")
+		}
+	}
+	return b.String()
+}

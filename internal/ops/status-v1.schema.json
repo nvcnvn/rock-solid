@@ -337,6 +337,35 @@
           "admin_port": {
             "type": "boolean"
           },
+          "devices": {
+            "items": {
+              "properties": {
+                "device": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": true
+                },
+                "disk": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "path": {
+                  "type": "string",
+                  "x-rock-solid-name": true
+                },
+                "state": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "error": {
             "type": "string",
             "x-rock-solid-name": true
@@ -720,7 +749,15 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "grant_gap_blocks": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "members": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reserve_blocks": {
                   "minimum": 0,
                   "type": "integer"
                 }
@@ -731,6 +768,10 @@
           },
           "full": {
             "type": "boolean"
+          },
+          "grant_limit_blocks": {
+            "minimum": 0,
+            "type": "integer"
           },
           "held_blocks": {
             "minimum": 0,

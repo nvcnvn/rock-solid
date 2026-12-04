@@ -26,6 +26,8 @@ import (
 type collector struct {
 	cluster, nodes, port, kubectl string
 	timeout                       time.Duration
+	// seeds are admin addresses read beside the saved list and Kubernetes', such as an admin command's voters.
+	seeds []string
 	// noLeader is when this collector first read the control plane without a leader, zero while it has one.
 	noLeader time.Time
 	// clock and sleep stand in for time.Now and time.Sleep, nil for those; clockMu serializes the
@@ -290,9 +292,9 @@ func (c *collector) discover(k *ops.Kube) []ops.Read {
 			saved = s.Nodes
 		}
 	}
-	var hosts []string
+	hosts := slices.Clone(c.seeds)
 	if k != nil {
-		hosts = k.Hosts()
+		hosts = append(hosts, k.Hosts()...)
 	}
 	d := ops.NewDiscovery(ops.Seeds(c.nodes, os.Getenv("ROCK_SOLID_NODES"), saved, hosts), c.port)
 	for next := d.Next(); len(next) > 0; next = d.Next() {

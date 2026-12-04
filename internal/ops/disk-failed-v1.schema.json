@@ -1,0 +1,43 @@
+{
+  "$id": "rock-solid.io/disk-failed/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "devices": {
+      "items": {
+        "properties": {
+          "device": {
+            "pattern": "^[0-9]+$",
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "x-rock-solid-name": false
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    }
+  },
+  "type": "object"
+}

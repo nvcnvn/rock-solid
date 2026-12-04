@@ -49,7 +49,7 @@ func members(c *meta.Control) []chunkstore.Member {
 // metadata, and the control-plane group's entry keeps its own voter; a pool created from it places its PGs on the disks the nodes reported; a PG pinned from it is pinned in the table and unpinned again; a disk holding
 // members, drained, is refused removal until balance has moved them off, then removed; a
 // declaration for an up disk prints the leader's refusal; the device with no valid superblock is
-// printed failed; and once node 3 is killed and its disks' PGs refill, keeping them as leaving
+// printed failed, with its path and reason from its node's facts; and once node 3 is killed and its disks' PGs refill, keeping them as leaving
 // members, its disks declared lost end every one of those members.
 func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 	t.Parallel()
@@ -61,10 +61,10 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 		device(t, path, false)
 	}
 	device(t, bad, true)
-	base := freeBase(t, 8)
+	base := freeBase(t, 9)
 	ctlFlag := fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", p.Port, ctlGroup)
 	var out2, out3 output
-	startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -peers 3=127.0.0.1:%d -device %s -device %s -device %s -device %s", ctlFlag, base, base+5, a, b, bad, e), &out2)
+	startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -admin 127.0.0.1:%d -peers 3=127.0.0.1:%d -device %s -device %s -device %s -device %s", ctlFlag, base, base+8, base+5, a, b, bad, e), &out2)
 	node3 := startNode(t, fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -device %s -device %s", ctlFlag, base+5, base, c3, d3), &out3)
 	if !within(60*time.Second, func() bool {
 		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
@@ -148,8 +148,14 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 	if code, said := admin(p, "disk", "lost", fmt.Sprint(upA)); code != 1 || !strings.Contains(said, "refused") || !strings.Contains(said, chunkstore.ErrLostRefused.Error()) {
 		t.Fatalf("a declaration for up disk %d exited %d: %s", upA, code, said)
 	}
-	if code, said := admin(p, "disk", "failed"); code != 0 || !strings.Contains(said, fmt.Sprintf("node 2 device %#x failed", deviceID(bad))) {
+	nodes := fmt.Sprintf("127.0.0.1:%d", base+8)
+	if code, said := admin(p, "disk", "failed", "-nodes", nodes); code != 0 || !strings.Contains(said, "node-2: device "+bad+" failed: ") || strings.Contains(said, "not read") {
 		t.Fatalf("the failed devices command exited %d: %s", code, said)
+	}
+	if code, said := admin(p, "disk", "failed", "-nodes", nodes, "-o", "json"); code != 0 || !strings.Contains(said, fmt.Sprintf(`"path": %q`, bad)) || !strings.Contains(said, `"state": "failed"`) {
+		t.Fatalf("the failed devices command's JSON exited %d: %s", code, said)
+	} else {
+		t.Logf("disk failed -o json:\n%s", said)
 	}
 
 	dead := onCtl(t, p, func(_ *core.Context, c *meta.Control) []uint32 { return []uint32{diskOf(c, c3), diskOf(c, d3)} })

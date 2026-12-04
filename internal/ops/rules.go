@@ -39,6 +39,7 @@ var Rules = []Rule{
 	{"electing", Degraded, "the control-plane voters that answered, none a leader under its lease, for less than a failover", "#health-states", "wait for the election, then reach a voter if it lasts"},
 	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "end the maintenance once the node is back"},
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
+	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if the drive is meant for the cluster, zero its first 64 MiB and restart the node; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
@@ -240,6 +241,13 @@ func (v *view) health(d uint32) DiskHealth {
 // ruleItems adds the items of the rules that read disks, nodes' releases and links, and pools'
 // conditions: the rest are added by items.
 func (v *view) ruleItems(st *Status) {
+	for _, n := range st.Nodes {
+		for _, d := range n.Devices {
+			if d.State == "failed" {
+				st.Now = append(st.Now, item("failed_device", fmt.Sprintf("%s: device %s failed: %s", NodeName(n.Node), d.name(), cmp.Or(d.Error, "no reason reported")), explainNode(n.Node)))
+			}
+		}
+	}
 	failing := map[uint32]bool{}
 	for _, d := range st.Disks {
 		if d.Failing == "" {

@@ -301,6 +301,10 @@ func (s *facts) facts() ([]byte, error) {
 	for i := range f.Disks {
 		if k := &f.Disks[i]; int(k.Loop) < len(s.paths) {
 			k.Path = s.paths[k.Loop]
+			if k.Path != "" {
+				// The error is not marked a name, and an open's error holds the path.
+				k.Error = strings.ReplaceAll(k.Error, k.Path, "the device")
+			}
 			s.smart.fill(k.Path, time.Now(), &k.Health)
 		}
 	}

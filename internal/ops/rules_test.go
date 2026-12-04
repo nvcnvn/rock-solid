@@ -46,6 +46,7 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"halted_replica":   func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
 	"failing_disk":     func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"failed_device":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
 	"near_full":        func(c *cluster) { c.node(10).Leader.Pools[0].NearFull = true },
 	"stuck":            func(c *cluster) { c.node(10).Leader.Pools[0].Stuck = []uint32{2} },
 	"cannot_reprotect": func(c *cluster) { c.node(10).Leader.Pools[0].CannotReprotect = true },
@@ -521,6 +522,66 @@ func TestADiskWhoseStoreStoppedShowsItsError(t *testing.T) {
 	if err != nil || !strings.Contains(st.Text(), "disk 1 (node-1) is failing: its store stopped: chunkstore: no free segment") ||
 		!strings.Contains(ex, "failing  its store stopped: chunkstore: no free segment") {
 		t.Fatalf("%v; status:\n%s\nexplain disk 1:\n%s", err, st.Text(), ex)
+	}
+}
+
+// usedDrive is a device its node refused at start, as one holding a filesystem is.
+var usedDrive = Disk{Loop: 2, Path: "/dev/disk/by-id/nvme-used", Device: 9, State: "failed", Error: "disk holds no valid superblock but is not blank"}
+
+// A device its node failed at start is a "now" item naming its node, path and reason, so an
+// install that names a used drive says which and why from status alone.
+func TestStatusFailedDeviceIsNow(t *testing.T) {
+	c := newCluster(1)
+	scenarios["failed_device"](c)
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "failed_device" })
+	if i < 0 || st.Now[i].Text != "node-1: device /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank" ||
+		st.Now[i].Explain != "rock-solid explain node node-1" || !strings.Contains(st.Text(), st.Now[i].Text) {
+		t.Fatalf("items %+v\n%s", st.Now, st.Text())
+	}
+}
+
+// disk failed gives each device the leader lists failed its path and reason from its node's facts,
+// in text and JSON; a device its node opened is one the leader refused, and one whose node was not
+// read says so.
+func TestDiskFailedNamesPathAndReason(t *testing.T) {
+	c := newCluster(1)
+	scenarios["failed_device"](c)
+	var reads []Read
+	for _, f := range c.facts {
+		reads = append(reads, Read{Node: f.Node.ID, Facts: f})
+	}
+	d := DiskFailed{Devices: []FailedDevice{{Node: 1, Device: 9}, {Node: 2, Device: 2}, {Node: 5, Device: 7}}}
+	c.node(2).Disks[0].Device = 2
+	d.Describe(reads)
+	const want = "node-1: device /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank\n" +
+		"node-2: device /dev/disk/by-id/nvme-2 failed: its node opened it, and the control-plane leader refused its log\n" +
+		"node-5: device 0x7 failed: its node's facts, which give its path and why, were not read: give its admin address in -nodes\n"
+	if got := d.Text(); got != want {
+		t.Fatalf("disk failed:\n%s", got)
+	}
+	b, err := json.Marshal(&d)
+	if err != nil || !strings.Contains(string(b), `{"node":1,"device":"9","read":true,"path":"/dev/disk/by-id/nvme-used","state":"failed","error":"disk holds no valid superblock but is not blank"}`) ||
+		!strings.Contains(string(b), `"schema":"`+DiskFailedV1+`"`) {
+		t.Fatalf("%v: %s", err, b)
+	}
+	if got := (&DiskFailed{}).Text(); got != "no failed devices\n" {
+		t.Fatalf("none failed: %q", got)
+	}
+}
+
+// explain node lists every device of the node with its state, its disk once open and why one failed.
+func TestExplainNodeDevices(t *testing.T) {
+	c := newCluster(1)
+	scenarios["failed_device"](c)
+	c.node(1).Disks = append(c.node(1).Disks, Disk{Loop: 3, Path: "/dev/disk/by-id/nvme-new", Device: 10, State: "formatting"})
+	s, err := c.status().Explain("node", "node-1")
+	for _, want := range []string{"\ndevice   /dev/disk/by-id/nvme-1 open, disk 1\n",
+		"\ndevice   /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank\n",
+		"\ndevice   /dev/disk/by-id/nvme-new formatting\n"} {
+		if err != nil || !strings.Contains(s, want) {
+			t.Fatalf("explain node lacks %q: %v\n%s", want, err, s)
+		}
 	}
 }
 

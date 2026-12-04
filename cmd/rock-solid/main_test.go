@@ -100,12 +100,13 @@ func TestTheRecorderIsOnByDefault(t *testing.T) {
 
 func TestParseAdminTakesEachCommand(t *testing.T) {
 	for args, want := range map[string]meta.Admin{
-		"disk lost 5 -ctl 1=127.0.0.1:7000":                      {Op: meta.AdminLost, Disk: 5},
-		"-ctl 1=127.0.0.1:7000 disk remove 6":                    {Op: meta.AdminRemove, Disk: 6},
-		"disk drain 7 -ctl 1=127.0.0.1:7000":                     {Op: meta.AdminDrain, Disk: 7},
-		"-ctl 1=127.0.0.1:7000 disk undrain 8":                   {Op: meta.AdminUndrain, Disk: 8},
-		"disk failed -ctl 1=127.0.0.1:7000,2=127.0.0.1:7001":     {Op: meta.AdminFailed},
-		"pool 2 -ctl 1=127.0.0.1:7000 -preset rep2 -pg-count 64": {Op: meta.AdminPool, Pool: 2, Spec: chunkstore.PoolSpec{Replicas: new(2), MinLive: new(2), PGCount: new(uint32(64))}},
+		"disk lost 5 -ctl 1=127.0.0.1:7000":                         {Op: meta.AdminLost, Disk: 5},
+		"-ctl 1=127.0.0.1:7000 disk remove 6":                       {Op: meta.AdminRemove, Disk: 6},
+		"disk drain 7 -ctl 1=127.0.0.1:7000":                        {Op: meta.AdminDrain, Disk: 7},
+		"-ctl 1=127.0.0.1:7000 disk undrain 8":                      {Op: meta.AdminUndrain, Disk: 8},
+		"disk failed -ctl 1=127.0.0.1:7000,2=127.0.0.1:7001":        {Op: meta.AdminFailed},
+		"disk failed -o json -nodes 10.0.0.1 -ctl 1=127.0.0.1:7000": {Op: meta.AdminFailed},
+		"pool 2 -ctl 1=127.0.0.1:7000 -preset rep2 -pg-count 64":    {Op: meta.AdminPool, Pool: 2, Spec: chunkstore.PoolSpec{Replicas: new(2), MinLive: new(2), PGCount: new(uint32(64))}},
 		"pool 3 -ctl 1=127.0.0.1:7000 -overcommit=false -failure-domain disk": {Op: meta.AdminPool, Pool: 3,
 			Spec: chunkstore.PoolSpec{Overcommit: new(false), FailureDomain: "disk"}},
 		"pg give-up 2 0 -ctl 1=127.0.0.1:7000":    {Op: meta.AdminGiveUp, Pool: 2},
@@ -125,6 +126,8 @@ func TestParseAdminTakesEachCommand(t *testing.T) {
 		"disk lost 0 -ctl 1=127.0.0.1:7000",
 		"disk lost 5",
 		"disk lost 5 -ctl 1=127.0.0.1:7000 -replicas 2",
+		"disk lost 5 -ctl 1=127.0.0.1:7000 -o json",
+		"disk failed -ctl 1=127.0.0.1:7000 -o yaml",
 		"disk drop 5 -ctl 1=127.0.0.1:7000",
 		"disk drain 0 -ctl 1=127.0.0.1:7000",
 		"disk undrain 5 -ctl 1=127.0.0.1:7000 -replicas 2",

@@ -110,11 +110,11 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 		dl.D.Facts(ctx, f)
 		return
 	}
-	state := "waiting"
+	k := ops.Disk{Loop: uint32(i), Device: dl.Cfg.Device, State: "waiting"}
 	if dl.Cfg.Err != nil {
-		state = "failed"
+		k.State, k.Error = "failed", dl.Cfg.Err.Error()
 	}
-	f.Disks = append(f.Disks, ops.Disk{Loop: uint32(i), Device: dl.Cfg.Device, State: state})
+	f.Disks = append(f.Disks, k)
 	f.Loops = ops.AppendLoop(f.Loops, uint32(i), ctx.Pool)
 }
 

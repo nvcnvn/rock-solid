@@ -58,6 +58,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	*k = ops.Disk{Loop: d.cfg.Loop, Device: d.cfg.Device, State: phases[d.phase], Log: d.opened.Log, Blocks: d.opened.Blocks,
 		Room: d.opened.Blocks - d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
 	f.Loops = ops.AppendLoop(f.Loops, d.cfg.Loop, ctx.Pool)
+	if d.startErr != nil {
+		k.Error = d.startErr.Error()
+	}
 	if d.st != nil {
 		if l := d.st.Log(); l != nil {
 			k.Reserve = l.ReserveBlocks()

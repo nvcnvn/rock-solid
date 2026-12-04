@@ -123,9 +123,11 @@ type Device struct {
 	// purges holds the purger facts Facts hands out, one per metadata group, so a call allocates none.
 	purges []ops.PurgeFacts
 	phase  devicePhase
-	st     *chunkstore.Store
-	rep    *chunkstore.Replica
-	log    uint64
+	// startErr is why its start failed, nil while it has not.
+	startErr error
+	st       *chunkstore.Store
+	rep      *chunkstore.Replica
+	log      uint64
 	// restarted is set when the store was opened rather than formatted.
 	restarted bool
 	// held and epoch are the session version and placement epoch last output, unacked the deleting
@@ -503,7 +505,7 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 			d.st, gerr = chunkstore.Format(ctx, d.cfg.Store, disklog.Superblock{LogID: log, Geometry: g}, &d.sout)
 		}
 		if gerr != nil {
-			d.fail(out)
+			d.fail(gerr, out)
 		}
 	case (d.phase == recovering || d.phase == formatting) && act == chunkstore.StartOpened:
 		d.log = d.st.Log().Superblock().LogID
@@ -514,12 +516,13 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 		d.restarted = d.phase == recovering
 		d.phase = opened
 	case d.phase == recovering || d.phase == formatting:
-		d.fail(out)
+		d.fail(err, out)
 	}
 	d.flush(out)
 }
 
-func (d *Device) fail(out *DeviceOutput) {
+func (d *Device) fail(err error, out *DeviceOutput) {
+	d.startErr = err
 	d.dropMetas()
 	d.closeStore()
 	d.phase, out.Failed = failed, true
