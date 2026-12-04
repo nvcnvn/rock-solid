@@ -332,9 +332,16 @@ func (r *soleRun) giveUp() error {
 }
 
 // onlyLost reports, as g commits on e, a disk neither declared lost nor removed that holds an acknowledged version of a
-// chunk of the PG, one no earlier give-up covers, and is no up member of e, or can serve such a chunk g drops, as the
-// model's property 23. A disk holds a version its index has, current or whole, and any as new as the newest acknowledged.
+// chunk of the PG, one no earlier give-up covers, and is named by e, a member of its current or a past interval, but no
+// up member, or can serve such a chunk g drops, as the model's property 23. A disk holds a version its index has,
+// current or whole, and any as new as the newest acknowledged.
 func (r *soleRun) onlyLost(e *PGEntry, g PGGiveUp) error {
+	in := func(ms []Member, d uint32) bool {
+		return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == d })
+	}
+	named := func(d uint32) bool {
+		return in(e.Members, d) || slices.ContainsFunc(e.Past, func(p PastInterval) bool { return in(p.Members, d) })
+	}
 	for ch, vs := range r.ackedOf(e) {
 		newest := slices.Max(vs)
 		drops := g.Drop && (g.All || slices.Contains(g.Chunks, ch))
@@ -345,7 +352,7 @@ func (r *soleRun) onlyLost(e *PGEntry, g PGGiveUp) error {
 			}
 			x, _ := idx.Chunk(testPool, ch)
 			holds := x.Version >= newest || slices.Contains(vs, x.Version) || slices.Contains(vs, x.Whole)
-			if holds && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d && m.Mark == MarkUp }) {
+			if holds && named(d) && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d && m.Mark == MarkUp }) {
 				return fmt.Errorf("giving up %d: %#x of %v is on disk %d, no up member of %v", g.Interval, x.Version, ch, d, e.Members)
 			}
 			if drops && x.ListedIn == 0 && (x.Whole >= newest || slices.Contains(vs, x.Whole)) {

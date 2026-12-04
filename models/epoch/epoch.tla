@@ -2874,12 +2874,16 @@ HeldForCopies(n, x) ==
 HeldWritesOrdered == <>[](\A n \in Node : \A x \in pin[n] : ~HeldForCopies(n, x))
 
 \* 23. A give-up loses only what no disk left holds: when one commits, no disk
-\* that is not gone nor Removed, but an up member of the PG's current
-\* interval, holds any acknowledged version of a chunk of the PG, and no such
-\* disk can serve a chunk the give-up drops. Removed is excepted for 18's reason.
+\* that is not gone nor Removed, the table names (Named) and is no up member of
+\* the PG's current interval holds any acknowledged version of a chunk of the
+\* PG, and no such disk, named or not, can serve a chunk the give-up drops.
+\* Removed is excepted for 18's reason. A give-up changes only which of the
+\* named intervals peering reaches: a disk the table no longer names, removed
+\* while a member after it lives, keeps its log, which peering would not read
+\* give-up or not.
 GiveUpOnlyLost == [][\A p \in PG : (GU(p))' > GU(p) =>
     \A c \in ChunksOf(p), d \in Disk : ~Removed(p, d) =>
-       /\ dnode[d] # 0 /\ AckedV(c) \cap dlog[d][c] # {} => d \in UpIn(p, Cur(p))
+       /\ dnode[d] # 0 /\ Named(Len(tbl), p, d) /\ AckedV(c) \cap dlog[d][c] # {} => d \in UpIn(p, Cur(p))
        /\ AckedV(c) # {} /\ CanServe(d, c) => c \notin GiveUpDrops(p)]_vars
 
 \* 24. A client write takes effect once, however often it is sent: no two

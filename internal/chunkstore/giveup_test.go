@@ -268,7 +268,7 @@ func TestGiveUpRunSeed6031ARemovedDisksCopyIsNotLost(t *testing.T) {
 
 // Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
 // seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
-// (2 of 40).
+// (1 of 40).
 func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
 	defer func() { plantGiveUp = placementPlants{} }()
 	for _, tc := range []struct {
