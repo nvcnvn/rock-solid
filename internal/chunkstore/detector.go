@@ -98,6 +98,13 @@ func (d *Detector) Mark(id uint32) (Mark, core.Tick) {
 	return MarkUp, 0
 }
 
+// SetDownSince counts disk id, held down, as down since since, the count placement reads.
+func (d *Detector) SetDownSince(id uint32, since core.Tick) {
+	if w := d.watch(id); w != nil && w.down {
+		w.since = since
+	}
+}
+
 // Heard is when disk id was last heard from and its marks within its last FlapCount, false for a disk the detector does not watch.
 func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 	if w := d.watch(id); w != nil {

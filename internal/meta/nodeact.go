@@ -1,0 +1,200 @@
+package meta
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// The node actions are docs/design/operator-tools.md's Actions; the maintenance mark's expiry is
+// models/epoch/epoch.tla's MarkDisk from maint to down.
+
+var (
+	// ErrUnknownNode reports a node action on a node with no disk the record holds.
+	ErrUnknownNode = errors.New("meta: the record holds no disk of the node")
+	// ErrNodeNotUp reports a maintenance mark on a node with a disk down.
+	ErrNodeNotUp = errors.New("meta: the node is not up")
+	// ErrNodeNotDown reports a refill or a hold of a node with a disk up.
+	ErrNodeNotDown = errors.New("meta: the node is not down")
+	// ErrLastCleanCopy reports a maintenance mark on a node that may hold a chunk's last clean copy.
+	ErrLastCleanCopy = errors.New("meta: the node may hold a chunk's last clean copy")
+	// ErrGroupMajority reports a maintenance mark that would leave a metadata group without a majority of up voters.
+	ErrGroupMajority = errors.New("meta: a metadata group would be left without a majority of up voters")
+	// ErrNoRefillDisk reports a refill of a node some of whose members no eligible disk can take.
+	ErrNoRefillDisk = errors.New("meta: no eligible disk can take some member of the node")
+)
+
+// diskMark is an operator's maintenance mark on a disk, or with hold a hold of its refills, until a time on the leader's clock.
+type diskMark struct {
+	disk  uint32
+	hold  bool
+	until core.Tick
+}
+
+// marked is when disk id's maintenance mark, or with hold its hold, ends, false for none.
+func (c *Control) marked(id uint32, hold bool) (core.Tick, bool) {
+	for _, m := range c.marks {
+		if m.disk == id && m.hold == hold {
+			return m.until, true
+		}
+	}
+	return 0, false
+}
+
+// unmark ends disk id's maintenance mark, or with hold its hold, at now, and reports whether there was one.
+func (c *Control) unmark(id uint32, hold bool, now core.Tick) bool {
+	n := len(c.marks)
+	c.marks = slices.DeleteFunc(c.marks, func(m diskMark) bool { return m.disk == id && m.hold == hold })
+	if len(c.marks) < n && !hold {
+		c.det.SetDownSince(id, now)
+	}
+	return len(c.marks) < n
+}
+
+// expire takes the marks from the committed record once, each ending its time left after now, then
+// ends each mark due at now: a maintenance mark on a disk the detector holds down leaves it down
+// from the mark's end, from which refill_after counts.
+func (c *Control) expire(now core.Tick) {
+	if !c.marksRead {
+		c.marksRead = true
+		for _, e := range c.disks {
+			if e.Maint {
+				c.marks = append(c.marks, diskMark{disk: e.ID, until: now + e.MaintLeft})
+			}
+			if e.Hold {
+				c.marks = append(c.marks, diskMark{disk: e.ID, hold: true, until: now + e.HoldLeft})
+			}
+		}
+	}
+	for _, m := range slices.Clone(c.marks) {
+		if m.until <= now {
+			c.unmark(m.disk, m.hold, m.until)
+		}
+	}
+}
+
+// nodeDisks is each disk of node the record holds and whose log is not gone.
+func (c *Control) nodeDisks(node uint32) []uint32 {
+	var ids []uint32
+	for _, d := range c.rec.Disks() {
+		if d.Node == node && !d.Gone {
+			ids = append(ids, d.ID)
+		}
+	}
+	return ids
+}
+
+// Maintenance takes an operator's maintenance mark at now on every disk of node for d, or with end
+// ends it, which the next Step commits: the node's members are marked in maintenance whatever the
+// detector says until the mark ends, then up if the detector has them up and down from the end
+// otherwise. ErrUnknownNode for a node with no disk; ErrNodeNotUp while a disk of it not in
+// maintenance is down; ErrGroupMajority when a metadata group with a voter on it would keep no
+// majority of up voters without it; ErrLastCleanCopy, unless force, when a PG may hold a chunk's
+// last clean copy on it. An end of no mark passes, so an operator may repeat it.
+func (c *Control) Maintenance(now core.Tick, node uint32, d core.Tick, end, force bool) error {
+	c.begin(now)
+	ids := c.nodeDisks(node)
+	if len(ids) == 0 {
+		return ErrUnknownNode
+	}
+	if end {
+		for _, id := range ids {
+			c.unmark(id, false, now)
+		}
+		return nil
+	}
+	for _, id := range ids {
+		if m, _ := c.det.Mark(id); m != chunkstore.MarkUp {
+			if _, ok := c.marked(id, false); !ok {
+				return ErrNodeNotUp
+			}
+		}
+	}
+	if err := c.majorityLost(node); err != nil {
+		return err
+	}
+	if pgs := c.lastCopies(node); len(pgs) > 0 && !force {
+		return fmt.Errorf("%w: %d PGs, PG %s first", ErrLastCleanCopy, len(pgs), pgName(pgs[0]))
+	}
+	for _, id := range ids {
+		c.unmark(id, false, now)
+		c.marks = append(c.marks, diskMark{disk: id, until: now + d})
+	}
+	return nil
+}
+
+// lastCopies is each PG with a member up on node that the committed table does not show holding
+// a clean copy elsewhere: one whose current interval is recorded recovered and that has a member
+// up off node that is not leaving. Whatever the leader cannot tell counts as a last copy.
+func (c *Control) lastCopies(node uint32) []core.PGID {
+	ds := c.rec.Disks()
+	on := func(m chunkstore.Member) bool {
+		return m.Mark == chunkstore.MarkUp && m.Disk >= 1 && int(m.Disk) <= len(ds) && ds[m.Disk-1].Node == node
+	}
+	var pgs []core.PGID
+	for _, pt := range c.table.Pools {
+		for i, e := range pt.PGs {
+			if !slices.ContainsFunc(e.Members, on) {
+				continue
+			}
+			if e.Recovered && slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Mark == chunkstore.MarkUp && !m.Leaving && !on(m) }) {
+				continue
+			}
+			pgs = append(pgs, core.PGID{Pool: pt.ID, Index: uint32(i)})
+		}
+	}
+	return pgs
+}
+
+// majorityLost is ErrGroupMajority for the first metadata group, the control-plane group included,
+// with a voter on node whose other voters up are no majority. A group's voters are those of the
+// newest configuration any of its replicas reports, so a replacement under way counts the voters
+// the shard map does not list yet; a voter is up while the node that reports it, a control-plane
+// voter's being its host, has been heard within node_down_after.
+func (c *Control) majorityLost(node uint32) error {
+	type conf struct {
+		group, index uint64
+		voters       []uint64
+	}
+	type host struct {
+		group, id uint64
+		node      uint32
+	}
+	var confs []conf
+	var hosts []host
+	for _, ns := range [...][]nodeState{c.nodes, c.voters} {
+		for _, n := range ns {
+			for _, r := range n.reps {
+				if r.Removed {
+					continue
+				}
+				hosts = append(hosts, host{r.Group, r.ID, n.id})
+				switch i := slices.IndexFunc(confs, func(x conf) bool { return x.group == r.Group }); {
+				case i < 0:
+					confs = append(confs, conf{r.Group, r.ConfIndex, r.Voters})
+				case r.ConfIndex > confs[i].index:
+					confs[i] = conf{r.Group, r.ConfIndex, r.Voters}
+				}
+			}
+		}
+	}
+	for _, g := range confs {
+		on, up := false, 0
+		for _, v := range g.voters {
+			at := func(h host) bool { return h.group == g.group && h.id == v }
+			switch {
+			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.node == node }):
+				on = true
+			case slices.ContainsFunc(hosts, at):
+				up++
+			}
+		}
+		if on && up <= len(g.voters)/2 {
+			return fmt.Errorf("%w: group %d keeps %d of %d voters up", ErrGroupMajority, g.group, up, len(g.voters))
+		}
+	}
+	return nil
+}

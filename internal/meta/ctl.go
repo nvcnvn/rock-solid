@@ -114,6 +114,11 @@ type Control struct {
 	probes uint64
 	starts []SessionStart
 	raises []SessionEntry
+	// now is the time begin last took; marks are the operators' maintenance marks and holds, read
+	// from the record once marksRead.
+	now       core.Tick
+	marks     []diskMark
+	marksRead bool
 	// lists is the volumes whose deleting records shard leaders named and the table does not list.
 	lists  []chunkstore.DeletingVolume
 	timers []sessTimer

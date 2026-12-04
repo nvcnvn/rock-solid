@@ -149,6 +149,8 @@ type placementPlants struct {
 	// parkUnpaired has it park one with no disk eligible to replace it.
 	swapFull     bool
 	parkUnpaired bool
+	// expiryKeepsInterval rewrites a member's mark from maintenance to down in place, starting no interval.
+	expiryKeepsInterval bool
 	// giveUpFound has a give-up take an activated interval with no chunk unfound and drop every chunk of the PG;
 	// giveUpWithCandidate ignores a member down whose disk may return; giveUpNotStopped takes an interval that never
 	// activated though its peering still reaches every interval it needs.
@@ -359,7 +361,7 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 		if gaveUp[i] != nil && (settings || e.Activated != b.Activated || !slices.Equal(e.Members, b.Members)) {
 			e.GiveUps, gaveUp[i] = b.GiveUps, nil
 		}
-		if b.Interval > 0 && (slices.Equal(e.Members, b.Members) || all.plant.editKeepsInterval && sameDisks(e.Members, b.Members)) && !settings && !split && !asked[i] && gaveUp[i] == nil {
+		if b.Interval > 0 && (slices.Equal(e.Members, b.Members) || all.plant.editKeepsInterval && sameDisks(e.Members, b.Members) || all.plant.expiryKeepsInterval && expiredOnly(e.Members, b.Members)) && !settings && !split && !asked[i] && gaveUp[i] == nil {
 			continue
 		}
 		if b.Interval > 0 {
@@ -368,6 +370,12 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 		e.Interval, e.Recovered = b.Interval+1, false
 	}
 	return PoolTable{ID: in.ID, Replicas: uint8(p.Replicas), MinLive: uint8(p.MinLive), PGs: pl.entries}, moves
+}
+
+func expiredOnly(a, b []Member) bool {
+	return slices.EqualFunc(a, b, func(x, y Member) bool {
+		return x == y || x.Disk == y.Disk && x.Leaving == y.Leaving && y.Mark == MarkMaint && x.Mark == MarkDown
+	})
 }
 
 func sameDisks(a, b []Member) bool {

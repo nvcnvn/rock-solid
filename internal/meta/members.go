@@ -144,11 +144,14 @@ type nodeState struct {
 	reps     []ReplicaReport
 }
 
-// DiskEntry is a disk as the record commits it: Up and Gone as the record has them, DownSince unset, its age while down and not gone in whole AgeSteps, and its drain.
+// DiskEntry is a disk as the record commits it: Up and Gone as the record has them, DownSince unset, its age while down and not gone in whole AgeSteps, its drain,
+// and whether an operator marked it in maintenance or held its refills, each with the time left in whole AgeSteps.
 type DiskEntry struct {
 	chunkstore.RecordedDisk
-	Age   core.Tick
-	Drain bool
+	Age                 core.Tick
+	Drain               bool
+	Maint, Hold         bool
+	MaintLeft, HoldLeft core.Tick
 }
 
 // Heartbeat takes a node's report at now: a node whose release is below the format level counts
@@ -398,11 +401,17 @@ func (c *Control) eachReport(f func(r *ReplicaReport)) {
 // or a reload, starts the failure detector over the committed record at now, the start of this
 // leader's lease: each down disk down since its committed age before now.
 func (c *Control) begin(now core.Tick) {
+	c.now = now
 	silent := func(n nodeState) bool { return now-min(n.heard, now) >= chunkstore.NodeDownAfter }
 	c.nodes, c.voters = slices.DeleteFunc(c.nodes, silent), slices.DeleteFunc(c.voters, silent)
-	if c.det != nil {
-		return
+	if c.det == nil {
+		c.detect(now)
 	}
+	c.expire(now)
+}
+
+// detect starts the failure detector over the committed record at now.
+func (c *Control) detect(now core.Tick) {
 	ds := make([]chunkstore.RecordedDisk, len(c.disks))
 	for i, e := range c.disks {
 		ds[i] = e.RecordedDisk
@@ -704,6 +713,12 @@ func (c *Control) diskView(live []chunkstore.RecordedDisk, now core.Tick) []Disk
 		if !d.Up && !d.Gone {
 			v[i].Age = (now - min(d.DownSince, now)) / AgeStep * AgeStep
 		}
+		if m, ok := c.marked(d.ID, false); ok && !d.Gone {
+			v[i].Maint, v[i].MaintLeft = true, (m-min(m, now))/AgeStep*AgeStep
+		}
+		if m, ok := c.marked(d.ID, true); ok && !d.Gone {
+			v[i].Hold, v[i].HoldLeft = true, (m-min(m, now))/AgeStep*AgeStep
+		}
 		v[i].DownSince = 0
 	}
 	return v
@@ -722,6 +737,12 @@ func (c *Control) poolDisks(in []chunkstore.Disk) []chunkstore.Disk {
 		only := slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.id == ds[d.ID-1].Node && n.only })
 		d.Node, d.Class, d.Drain = ds[d.ID-1].Node, ds[d.ID-1].Class, only || slices.Contains(c.drains, d.ID)
 		d.Mark, d.DownSince = c.det.Mark(d.ID)
+		if _, ok := c.marked(d.ID, false); ok {
+			d.Mark, d.DownSince = chunkstore.MarkMaint, 0
+		} else if _, ok := c.marked(d.ID, true); ok && d.Mark == chunkstore.MarkDown {
+			// A held disk counts as down for less than refill_after, so degraded_refill_after still refills its PGs below min_live.
+			d.DownSince = max(d.DownSince, c.now-min(c.now, chunkstore.RefillAfter-1))
+		}
 		out = append(out, d)
 	}
 	return out
@@ -811,23 +832,33 @@ const (
 	diskUp = 1 << iota
 	diskGone
 	diskDrain
+	diskMaint
+	diskHold
 )
 
 // A disk's entry: its log ID and device, 8 bytes each, its node as a uvarint, a flags byte of up,
-// gone and drain, its age while down in ticks as a uvarint, and its class as length and bytes.
+// gone, drain, maintenance and hold, its age while down in ticks as a uvarint, its class as length
+// and bytes, then the maintenance and the hold's time left in ticks as uvarints, each if set.
 func appendDisk(dst []byte, e *DiskEntry) []byte {
 	dst = bigEndian.AppendUint64(bigEndian.AppendUint64(dst, e.Log), e.Device)
 	dst = binary.AppendUvarint(dst, uint64(e.Node))
 	f := byte(0)
-	for i, b := range [...]bool{e.Up, e.Gone, e.Drain} {
+	for i, b := range [...]bool{e.Up, e.Gone, e.Drain, e.Maint, e.Hold} {
 		if b {
 			f |= 1 << i
 		}
 	}
-	return appendBytes(binary.AppendUvarint(append(dst, f), uint64(e.Age)), []byte(e.Class))
+	dst = appendBytes(binary.AppendUvarint(append(dst, f), uint64(e.Age)), []byte(e.Class))
+	if e.Maint {
+		dst = binary.AppendUvarint(dst, uint64(e.MaintLeft))
+	}
+	if e.Hold {
+		dst = binary.AppendUvarint(dst, uint64(e.HoldLeft))
+	}
+	return dst
 }
 
-// decodeDisk decodes disk id's entry; ErrMalformed for a disk up and gone, drained once gone, an
+// decodeDisk decodes disk id's entry; ErrMalformed for a disk up and gone, drained, in maintenance or held once gone, an
 // age while up, or anything appendDisk would not write.
 func decodeDisk(id uint32, b []byte) (DiskEntry, error) {
 	if len(b) < 16 {
@@ -836,9 +867,16 @@ func decodeDisk(id uint32, b []byte) (DiskEntry, error) {
 	d := decoder{b: b[16:]}
 	node := d.uvarint()
 	f := d.byte()
-	e := DiskEntry{RecordedDisk: chunkstore.RecordedDisk{ID: id, Log: bigEndian.Uint64(b), Device: bigEndian.Uint64(b[8:]), Node: uint32(node), Up: f&diskUp != 0, Gone: f&diskGone != 0}, Drain: f&diskDrain != 0}
+	e := DiskEntry{RecordedDisk: chunkstore.RecordedDisk{ID: id, Log: bigEndian.Uint64(b), Device: bigEndian.Uint64(b[8:]), Node: uint32(node), Up: f&diskUp != 0, Gone: f&diskGone != 0},
+		Drain: f&diskDrain != 0, Maint: f&diskMaint != 0, Hold: f&diskHold != 0}
 	e.Age, e.Class = core.Tick(d.uvarint()), string(d.bytes())
-	if d.bad || len(d.b) != 0 || node > 1<<32-1 || f >= 1<<3 || e.Up && (e.Gone || e.Age != 0) || e.Gone && e.Drain || !bytes.Equal(appendDisk(nil, &e), b) {
+	if e.Maint {
+		e.MaintLeft = core.Tick(d.uvarint())
+	}
+	if e.Hold {
+		e.HoldLeft = core.Tick(d.uvarint())
+	}
+	if d.bad || len(d.b) != 0 || node > 1<<32-1 || f >= 1<<5 || e.Up && (e.Gone || e.Age != 0) || e.Gone && (e.Drain || e.Maint || e.Hold) || !bytes.Equal(appendDisk(nil, &e), b) {
 		return DiskEntry{}, ErrMalformed
 	}
 	return e, nil
