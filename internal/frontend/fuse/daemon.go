@@ -145,6 +145,9 @@ func (d *Daemon) NodeLocalLocks() bool {
 // LocksRefused counts the times another session's lock key refused a lock request.
 func (d *Daemon) LocksRefused() uint64 { return d.g.LocksRefused() }
 
+// Dump appends the mount's state as text lines (fsclient.Mount.Dump).
+func (d *Daemon) Dump(b []byte) []byte { return d.g.Dump(b) }
+
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }
 

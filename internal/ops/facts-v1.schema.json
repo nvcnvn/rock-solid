@@ -899,6 +899,13 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "in_hand": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": false
+            },
+            "type": "array"
+          },
           "locks": {
             "type": "string",
             "x-rock-solid-name": false

@@ -6,6 +6,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -214,6 +215,12 @@ func (m *mount) fact() ops.Mount {
 		f.State, f.Error = "attach failed", m.err.Error()
 	case m.mounted:
 		f.State = "mounted"
+		for l := range strings.Lines(string(m.d.Dump(nil))) {
+			if len(f.InHand) == ops.MaxInHand {
+				break
+			}
+			f.InHand = append(f.InHand, strings.TrimSpace(l))
+		}
 		if m.d.NodeLocalLocks() {
 			f.Locks = "node-local until remount"
 		}

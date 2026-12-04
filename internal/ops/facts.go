@@ -587,16 +587,22 @@ func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant 
 
 // Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
 // record, mounted and attach failed; Error why it waits or failed; Locks "node-local until
-// remount" for a mount whose INIT left locks to its node's kernel; and LocksRefused the times
-// another session's lock refused one of its lock requests since the daemon started.
+// remount" for a mount whose INIT left locks to its node's kernel; LocksRefused the times
+// another session's lock refused one of its lock requests since the daemon started; and InHand,
+// while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
+// waits on, and each request in hand with the step it is at, the first MaxInHand lines.
 type Mount struct {
-	Volume       uint32 `json:"volume"`
-	Path         string `json:"path" name:"yes"`
-	State        string `json:"state,omitempty" name:"no"`
-	Error        string `json:"error,omitempty" name:"no"`
-	Locks        string `json:"locks,omitempty" name:"no"`
-	LocksRefused uint64 `json:"locks_refused,omitempty" name:"no"`
+	Volume       uint32   `json:"volume"`
+	Path         string   `json:"path" name:"yes"`
+	State        string   `json:"state,omitempty" name:"no"`
+	Error        string   `json:"error,omitempty" name:"no"`
+	Locks        string   `json:"locks,omitempty" name:"no"`
+	LocksRefused uint64   `json:"locks_refused,omitempty" name:"no"`
+	InHand       []string `json:"in_hand,omitempty" name:"no"`
 }
+
+// MaxInHand is the most lines of a mount's state its facts show.
+const MaxInHand = 200
 
 // PGFacts is the node's answer on /facts/pg/<pool>.<pg>: its members of the PG and, as primary, up to chunkstore.MaxReportUnfound unfound chunks.
 type PGFacts struct {
