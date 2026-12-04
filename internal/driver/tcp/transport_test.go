@@ -370,14 +370,14 @@ func TestAnAcceptErrorThatLastsPausesTheListener(t *testing.T) {
 		calls++
 		return -1, nil, unix.EMFILE
 	}
-	defer func() { accept = unix.Accept }()
+	defer func() { accept = cloexecAccept }()
 	b.send(a.id, "hi", nil, false)
 	b.fire()
 	r.step(10)
 	if calls != 1 || a.l.Pending().Deadline == 0 {
 		t.Fatalf("%d accepts in 10 passes, pending %+v", calls, a.l.Pending())
 	}
-	accept = unix.Accept
+	accept = cloexecAccept
 	r.s.Advance(a.l.Pending().Deadline)
 	r.step(5)
 	if len(a.m.recvs) != 1 || a.m.recvs[0].Peer != b.id {

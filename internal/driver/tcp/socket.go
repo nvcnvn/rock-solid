@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"net/netip"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -17,11 +18,10 @@ func sockaddr(ap netip.AddrPort) (int, unix.Sockaddr) {
 // keepalives and a user timeout, and returns it and its port.
 func ListenTCP(ap netip.AddrPort) (int, int, error) {
 	family, sa := sockaddr(ap)
-	fd, err := unix.Socket(family, unix.SOCK_STREAM, 0)
+	fd, err := socket(family)
 	if err != nil {
 		return -1, 0, err
 	}
-	unix.CloseOnExec(fd)
 	err = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
 	if err == nil {
 		err = liveness(fd)
@@ -56,11 +56,10 @@ func ListenTCP(ap netip.AddrPort) (int, int, error) {
 // connect shows as an error on the connection's first read or write.
 func DialTCP(ap netip.AddrPort) (int, error) {
 	family, sa := sockaddr(ap)
-	fd, err := unix.Socket(family, unix.SOCK_STREAM, 0)
+	fd, err := socket(family)
 	if err != nil {
 		return -1, err
 	}
-	unix.CloseOnExec(fd)
 	err = unix.SetNonblock(fd, true)
 	if err == nil {
 		err = unix.SetsockoptInt(fd, unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
@@ -78,4 +77,27 @@ func DialTCP(ap netip.AddrPort) (int, error) {
 		return -1, err
 	}
 	return fd, nil
+}
+
+// socket opens a stream socket, close-on-exec, under syscall.ForkLock as the net package does where
+// there is no SOCK_CLOEXEC: a process started between its creation and its flag would hold it.
+func socket(family int) (int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	fd, err := unix.Socket(family, unix.SOCK_STREAM, 0)
+	if err == nil {
+		unix.CloseOnExec(fd)
+	}
+	return fd, err
+}
+
+// cloexecAccept is unix.Accept, its connection close-on-exec as socket's.
+func cloexecAccept(lfd int) (int, unix.Sockaddr, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	fd, sa, err := unix.Accept(lfd)
+	if err == nil {
+		unix.CloseOnExec(fd)
+	}
+	return fd, sa, err
 }

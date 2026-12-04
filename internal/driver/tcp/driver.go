@@ -165,8 +165,8 @@ func (d *Driver) peer(id core.NodeID) int {
 	return i
 }
 
-// accept is unix.Accept, which tests replace to fail it.
-var accept = unix.Accept
+// accept is cloexecAccept, which tests replace to fail it.
+var accept = cloexecAccept
 
 // Accept takes the connections waiting on listener c, each nameless until its hello. An error
 // that lasts while connections wait, such as running out of descriptors, pauses the listener
@@ -186,7 +186,6 @@ func (d *Driver) Accept(c loop.ConnID) {
 		default:
 			return
 		}
-		unix.CloseOnExec(fd)
 		// A unix socket, as stepped tests accept, has no Nagle to turn off.
 		_ = unix.SetsockoptInt(fd, unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
 		if unix.SetNonblock(fd, true) != nil {
