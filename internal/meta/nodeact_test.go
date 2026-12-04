@@ -301,6 +301,10 @@ func TestDeadlinesSurviveFailover(t *testing.T) {
 	r.run(AgeStep+2*sec, 0, 1)
 	r.settle(in)
 	allMarked(t, r.ctl.Table(), 1, chunkstore.MarkDown)
+	r.run(AgeStep, 0, 1)
+	r.settle(in)
+	r.failover()
+	r.hearAll()
 	r.run(hold-AgeStep-sec-r.now, 0, 1)
 	r.settle(in)
 	if members(r.ctl.Table(), 2) == 0 {
