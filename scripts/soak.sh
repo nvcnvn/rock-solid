@@ -461,7 +461,8 @@ while :; do
 done
 touch "$work/stop"
 log "soak: nemesis over, stopping the workloads"
-kill "$nemesis" 2>/dev/null || true
+# The nemesis stops after healing the fault in hand; killed, it would leave a daemon stopped or down.
+wait "$nemesis" || true
 for p in "$work"/wl/fsx-*.pid "$work"/wl/fsstress-*.pid; do [ ! -e "$p" ] || sudo kill "$(cat "$p")" 2>/dev/null || true; done
 wait "${wls[@]}" || true
 [ ! -e "$work/failed" ] || exit 1
