@@ -731,9 +731,10 @@ func TestMetaReplicasOnADeviceCheckpointCompactAndRecover(t *testing.T) {
 
 // Seeds that found bugs: 226, a replica removed while its flush ran under a due checkpoint whose
 // manifest then named the runs its flush carried, without the merge output its unwritten pieces
-// held, so the restart that restored it lost Txns it had applied.
+// held, so the restart that restored it lost Txns it had applied; 3574, the same once its loop
+// had answered the flush's next piece for it, as a flush that wrote all it has.
 func TestMetaReplicasOnADeviceRegressionSeeds(t *testing.T) {
-	for _, seed := range []uint64{226} {
+	for _, seed := range []uint64{226, 3574} {
 		metaCrashRun(t, seed, 400)
 	}
 }
