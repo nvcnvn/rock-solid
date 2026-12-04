@@ -362,13 +362,14 @@ with open(sys.argv[1], "a") as lk:
 }
 
 # wait_healthy waits for status to say healthy, up to $heal seconds, and once flap_window (600 s)
-# more while flap damping holds a node down: a node marked down flap_count times within flap_window
-# rejoins only after a whole flap_window of normal heartbeats.
+# more while a mark within flap_window keeps it degraded: a node marked down flap_count times rejoins
+# only after a whole flap_window of normal heartbeats, and a disk marked stalled or slow stays failing
+# for flap_window after the mark.
 wait_healthy() {
 	local end=$((SECONDS + heal)) damped=
 	until status >"$work/status-last.txt" 2>&1; do
 		if [ $SECONDS -ge $end ]; then
-			[ -z "$damped" ] && grep -q 'flap damping holds' "$work/status-last.txt" || return 1
+			[ -z "$damped" ] && grep -q -E 'flap damping holds|within flap_window' "$work/status-last.txt" || return 1
 			damped=1 end=$((end + 600))
 		fi
 		sleep 5
