@@ -328,7 +328,8 @@ func (g *Mount) Fenced() uint64 {
 
 // take starts the machine on the first session and a chunk client for each new one: a fence
 // starts a new session, whose incarnation is 1, and a resumed one runs under its new incarnation.
-// The old session's chunk writes held while its lease lapsed fail with EIO first, and its held Txns once the machine took the new session, so none is
+// The old session's chunk writes held while its lease lapsed fail with EIO first, with any a
+// failure makes the machine send in turn, and its held Txns once the machine took the new session, so none is
 // sent under the new one and a reservation one ends asks again under it; its chunk I/O in flight
 // fails with EIO too, and the new client numbers its requests above the old one's, whose late
 // answers arrive on the same connections. The first numbers them from the start's inc, below the
@@ -339,11 +340,14 @@ func (g *Mount) Fenced() uint64 {
 // the new session can write, so it serves unsettled. It adopts the predecessor's locks only under
 // the resumed session: a fence freed the old one's keys.
 func (g *Mount) take(ctx *core.Context, session uint64) {
-	for i := 0; i < len(g.writes); i++ {
-		g.failed(ctx, &g.writes[i].c)
-	}
-	for i := 0; i < len(g.refused); i++ {
-		g.failed(ctx, &g.refused[i])
+	for i, j := 0, 0; i < len(g.writes) || j < len(g.refused); {
+		if i < len(g.writes) {
+			g.failed(ctx, &g.writes[i].c)
+			i++
+		} else {
+			g.failed(ctx, &g.refused[j])
+			j++
+		}
 	}
 	g.writes, g.refused = g.writes[:0], g.refused[:0]
 	g.session, g.reclaims = session, g.reclaims[:0]
