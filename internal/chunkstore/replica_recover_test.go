@@ -749,6 +749,43 @@ func TestHeldPartialWritesAreBounded(t *testing.T) {
 	}
 }
 
+// A client's write sent again while a primary lacking its chunk holds it is held once: each held
+// copy keeps a pool buffer, and copies of a client's resends filled a restarted primary's pool
+// until the recovery the writes waited on could not receive its chunk (write-back run seed 237).
+func TestAWriteSentAgainWhileHeldIsHeldOnce(t *testing.T) {
+	t.Parallel()
+	tbl := rtable(4, 2)
+	_, e := tbl.entry(pg0)
+	e.Members[2].Mark = MarkDown
+	c := newRCluster(t, tbl)
+	ch := chunkIn(pg0, 4, 0)
+	c.until(c.write(pg0, ch, 0, []byte{1}))
+	c.reps[2].plant.noRecovery = true
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1, Mark: MarkDown}, {Disk: 2}}
+	}), true)
+	id := c.write(pg0, ch, 0, []byte{2})
+	c.settle()
+	for range 3 {
+		c.resend(id, pg0, ch, 0, []byte{2})
+		c.settle()
+	}
+	held := 0
+	for _, l := range c.reps[2].leads {
+		held += len(l.held)
+	}
+	if held != 1 {
+		t.Fatalf("a write sent four times is held %d times", held)
+	}
+	c.reps[2].plant.noRecovery = false
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("the held write answered %+v", rp)
+	}
+}
+
 // Disk 3, the new primary, lacks the chunk and asks disk 2 for its image; its index rebuilds while
 // the read is out, ending its leads and the covers its store kept. The reply then arrives and is
 // dropped: the recovery ended with the rebuild, rather than ordering a write of a chunk the store

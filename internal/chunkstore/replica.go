@@ -154,6 +154,7 @@ type lead struct {
 
 type heldMsg struct {
 	peer core.NodeID
+	id   core.RequestID
 	msg  core.Msg
 	hold uint32
 }
@@ -1244,7 +1245,7 @@ func (r *Replica) park(ctx *core.Context, ev *core.Event, epoch uint64, out *Rep
 	r.fetch(epoch, false, out)
 }
 
-// clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
+// clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. A write sent again while held is dropped, as its held copy is answered under the same request ID: each copy keeps a pool buffer the recovery may need. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
 func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) {
 	if r.plant.fenceOnArrival && !r.replaying && u.Session != 0 && u.Incarnation < r.st.sessions[u.Session] {
 		freeBuf(ctx, ev.Msg.Buf)
@@ -1287,13 +1288,17 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusUnfound}, out)
 			return
 		}
+		if slices.ContainsFunc(l.held, func(h heldMsg) bool { return h.peer == ev.Peer && h.id == u.ID }) {
+			freeBuf(ctx, ev.Msg.Buf)
+			return
+		}
 		if l.active && !l.asking && len(l.held) >= maxHeld {
 			break
 		}
 		if l.active && !l.asking {
 			l.urge(u.Chunk, true)
 		}
-		l.held = append(l.held, heldMsg{peer: ev.Peer, msg: ev.Msg, hold: l.interval})
+		l.held = append(l.held, heldMsg{peer: ev.Peer, id: u.ID, msg: ev.Msg, hold: l.interval})
 		return
 	default:
 		if !r.resent(ctx, ev, u, uint32(len(p.PGs)), out) {
@@ -1936,7 +1941,7 @@ func (r *Replica) counterSpent(ctx *core.Context, i int, buf core.IOBuf, out *Re
 		r.reply(ctx, v.client, v.msgID, r.refusal(v.u.PG.PG), out)
 		return
 	}
-	h := heldMsg{peer: v.client, hold: r.leads[l].interval}
+	h := heldMsg{peer: v.client, id: v.msgID, hold: r.leads[l].interval}
 	h.msg.Len, h.msg.Buf = uint16(copy(h.msg.Body[:], AppendUpdate(r.frame[:0], &v.u))), buf
 	ld := &r.leads[l]
 	ld.held = slices.Insert(ld.held, ld.spent, h)
