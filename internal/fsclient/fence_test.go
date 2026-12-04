@@ -669,3 +669,30 @@ func TestAResumedMountsHandlesAreAboveItsPredecessors(t *testing.T) {
 		t.Fatalf("the resumed mount's first handle is %d", fh)
 	}
 }
+
+// A process holding a lock of a session the mount has left still relies on it, though the
+// fence freed its key for another node: until it lets go, the mount changes nothing, as the
+// process may write through a file it opened under the next session (issue #73, an appender's
+// line landed over another node's acknowledged one).
+func TestAMountChangesNothingWhileALockOfItsLeftSessionIsHeld(t *testing.T) {
+	for _, flock := range []bool{true, false} {
+		h := newMount(t, Config{})
+		lock, lfh := h.create(meta.RootInode, "lock")
+		data, dfh := h.create(meta.RootInode, "data")
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: data, Fh: dfh}))
+		h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 0, wholeFile, fuseproto.LockWrite, flock)))
+		h.m.SetSession(8, &h.out)
+		h.serve()
+		fh := h.open(data).Fh
+		h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
+		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: meta.RootInode, Name: []byte("d"), Mode: 0o755}), EIO)
+		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: lock, Fh: lfh, LockOwner: 2}), EIO)
+		h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
+		if flock {
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: lock, Fh: lfh, LockOwner: 1, OpFlags: fuseproto.ReleaseFlockUnlock}))
+		} else {
+			h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: lock, Fh: lfh, LockOwner: 1})
+		}
+		h.ok(h.write(data, fh, 0, []byte("10 42103\n")))
+	}
+}
