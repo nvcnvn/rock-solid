@@ -68,3 +68,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-04T17:20:55Z	2b0c8aa819e1bf55b77950933ee8a5a232765d30	30	158090	6	503.3	fail	TestGiveUpsUnderFaultsLoseOnlyWhatIsLost@6031,TestPeeringKeepsAcknowledgedWritesAcrossPrimaries@15439
 2026-12-04T17:52:16Z	fd0d671b79abc7f16c1fab29a3775dbee8db78fc	31	154704	6	534.1	fail	TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains@156274,TestTheTruncateRunKeepsItsInvariants@4715
 2026-12-04T18:19:45Z	ee51b85b3f03d5a054ad0c36414b3320dbb4a35c	32	167184	6	546.3	ok	-
+2026-12-04T18:23:19Z	050f12d8991a7358fbf28aefabfeb0f433fd8dcf	1048584	0	1	0.0	incomplete	-
