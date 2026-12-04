@@ -183,6 +183,16 @@ func TestCleanerCrashSeed762TakesAMetadataVictimOnce(t *testing.T) {
 	}
 }
 
+// Seed 8485 of TestCleanerSurvivesCrashes: the cleaner finds no victim at a durable LSN, then a
+// checkpoint opens a segment from the reserve and closes the metadata segment it filled, which is
+// a victim at that same LSN; writes waiting for room must not fail with NoSpace while it waits.
+func TestCleanerCrashSeed8485TakesASegmentItsLaneClosed(t *testing.T) {
+	t.Parallel()
+	if _, err := cleanerCrash(t, 8485, plants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Planted violation: a cleaner that counts as a victim only a pass it has just started fails
 // writes waiting for room while an older pass still copies, which seed 277's writes 620 to 625 wait
 // through, and invNoSpace names it.
