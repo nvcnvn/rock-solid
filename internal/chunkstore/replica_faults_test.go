@@ -563,7 +563,7 @@ func (f *faultRun) inject() {
 	case 4:
 		ch := f.chunks[f.rng.Below(2)]
 		b := uint16(f.rng.Below(2 * faultSpan / core.BlockSize))
-		if !c.s.Node(uint32(p)).Up() || c.reps[p].Store().Index() == nil {
+		if !c.s.Node(uint32(p)).Up() || !c.reps[p].Store().Serving() || f.failing[p] {
 			return
 		}
 		if e, ok := c.reps[p].Store().Index().Lookup(testPool, ch, b); ok && e.LBA != 0 {
