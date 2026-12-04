@@ -60,21 +60,27 @@ names), and optionally a ServiceMonitor and alert rules. Then pick one:
   namespace `pod-security.kubernetes.io/enforce=privileged` if Pod Security is enforced), kubelet's
   directory at `/var/lib/kubelet` (else set `csi.kubeletDir`), and Helm 3.8 or later.
 
-## 1. Pick a build and get the binary
+## 1. Pick a release and get the binary
 
-Builds of `main` are published as the image `ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart
-`oci://ghcr.io/nvcnvn/charts/rock-solid` version `0.0.0-main-<commit>`, `<commit>` being the first 8
-characters of the commit; a `v*` tag publishes both under its version. The `rock-solid` command,
-and an external cluster's hosts, run the same commit's binary:
+Each [release](https://github.com/nvcnvn/rock-solid/releases) `v<version>` publishes the image
+`ghcr.io/nvcnvn/rock-solid:<version>`, the chart `oci://ghcr.io/nvcnvn/charts/rock-solid` version
+`<version>`, and the static `rock-solid` binary for linux amd64 and arm64 that the image holds. The
+`rock-solid` command, and an external cluster's hosts, run the release's binary, checked against its
+`SHA256SUMS`:
 
 ```sh
-git clone https://github.com/nvcnvn/rock-solid && cd rock-solid   # then check out the commit you want
-C=$(git rev-parse HEAD | cut -c1-8)
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o rock-solid ./cmd/rock-solid   # or GOARCH=arm64
+V=<the release, such as v0.1.0> A=amd64   # or arm64
+U=https://github.com/nvcnvn/rock-solid/releases/download/$V
+curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS && install -m 755 rock-solid-linux-$A /usr/local/bin/rock-solid
 ```
 
-`go` fetches the toolchain `go.mod` names. Copy the static binary to `/usr/local/bin` where you run
-it; on hosts, the commands below run as root.
+On hosts, the commands below run as root. Each build of `main` also publishes the image
+`ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart version `0.0.0-main-<commit>`, `<commit>` being
+the first 8 characters of the commit, but no binary: build it from a clone at that commit with
+`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o rock-solid ./cmd/rock-solid` (`go install`
+cannot, as `go.mod` replaces etcd-raft with `third_party/raft`), and install the chart with
+`--version 0.0.0-main-<commit>` in step 2.
 
 ## 2. Let the chart form the cluster
 
@@ -107,8 +113,8 @@ csi:
 ```
 
 ```sh
-C=<the commit from step 1, 8 characters>
-helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version 0.0.0-main-$C \
+V=<the release from step 1>
+helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version ${V#v} \
   --namespace rock-solid --create-namespace -f rock-solid.yaml --wait
 ```
 

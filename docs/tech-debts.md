@@ -21,7 +21,7 @@
 - **Remove when:** an etcd-raft release keeps messages and entries without per-field allocations, at most 3 allocations per message in `TestCostPerGroup`, which a tag update of the fork below runs with `go test ./...`. Moving to it is that tag update.
 
 ## Workaround: etcd-raft fork in `third_party/raft`
-- **Where:** `third_party/raft`, a copy of etcd-raft v3.6.0 (commit `f35a0221`) that `replace go.etcd.io/raft/v3 => ./third_party/raft` in `go.mod` builds in its place; `scripts/raft-tests.sh`
+- **Where:** `third_party/raft`, a copy of etcd-raft v3.6.0 (commit `f35a0221`) that `replace go.etcd.io/raft/v3 => ./third_party/raft` in `go.mod` builds in its place; `scripts/raft-tests.sh`. `go install` refuses a module with a `replace`, so each release carries the `rock-solid` binaries `release.yml` builds, which the [install guide](install.md) downloads
 - **Why:** upstream draws election timeouts from `crypto/rand` behind a process-wide mutex (`globalRand` in `raft.go`), so the simulator could not replay a Raft shard from its seed ([Raft shard](design/metastore-raft.md#metastore-storage-and-raft)), and v3.6.0 lacks v3.7.0's ReadIndex retry fix. The copy's first commit is the pristine tag, and each patch is a commit of its own on top:
   - `Config.Rand`, a `math/rand/v2` source a replica draws its election timeouts from; nil keeps `globalRand`. Tested in `seeded_rand_test.go`.
   - etcd-io/raft#397, upstream commits `9b9d6ee` (its test, `TestReadOnlyDuplicateRequest`) and `63903dd` (the fix).
