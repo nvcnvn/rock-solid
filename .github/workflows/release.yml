@@ -4,6 +4,10 @@
 #   tag v1.2.3        image 1.2.3, chart 1.2.3
 #   workflow_dispatch image <branch>-<short>, chart 0.0.0-<branch>-<short>:
 #                     gh workflow run release --ref <branch>
+# A tag's release carries static linux/amd64 and linux/arm64 binaries and their SHA256SUMS, built as
+# the Dockerfile builds the image's. workflow_dispatch on a tag rehearses that alone, into a draft
+# release, and publishes no image or chart: push a v0.0.0-test.<n> tag, which starts no run, then
+#   gh workflow run release --ref v0.0.0-test.<n>
 # The short commit joins its prerelease with a hyphen: as a dot-separated identifier, one of all
 # digits with a leading zero is not semver, and helm refuses it. Gate and try branches never publish.
 name: release
@@ -11,7 +15,7 @@ name: release
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', '!v0.0.0-test.*']
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +31,7 @@ defaults:
 
 jobs:
   publish:
-    if: ${{ !startsWith(github.ref, 'refs/heads/gate/') && !startsWith(github.ref, 'refs/heads/try/') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/gate/') && !startsWith(github.ref, 'refs/heads/try/') && !(github.ref_type == 'tag' && github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -64,3 +68,35 @@ jobs:
           helm package charts/rock-solid --version "$CHART" --app-version "$APP" -d "$RUNNER_TEMP"
           helm push "$RUNNER_TEMP/rock-solid-$CHART.tgz" "$CHARTS"
           echo "published $IMAGE:{${TAGS// /,}} and $CHARTS/rock-solid --version $CHART" >> "$GITHUB_STEP_SUMMARY"
+
+  binaries:
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build
+        run: |
+          for a in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -o "dist/rock-solid-linux-$a" ./cmd/rock-solid
+          done
+          cd dist && sha256sum rock-solid-linux-* > SHA256SUMS && cat SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flags=()
+          [ "$GITHUB_EVENT_NAME" = push ] || flags+=(--draft)
+          [[ $GITHUB_REF_NAME != *-* ]] || flags+=(--prerelease)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload --clobber "$GITHUB_REF_NAME" dist/*
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" dist/*
+          fi
+          gh release view "$GITHUB_REF_NAME" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}' >> "$GITHUB_STEP_SUMMARY"
