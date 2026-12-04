@@ -256,6 +256,16 @@ func TestGiveUpRunSeed1136AStaleCopyIsNotStranded(t *testing.T) {
 	}
 }
 
+// Seed 6031 of TestGiveUpsUnderFaultsLoseOnlyWhatIsLost: disk 3, removed from the PG at interval 7, keeps version
+// 0x100000001 of chunk 0 when interval 16 is given up for chunk 2, unfound; up members 1 and 2 hold that version too,
+// so the give-up loses nothing of it.
+func TestGiveUpRunSeed6031ARemovedDisksCopyIsNotLost(t *testing.T) {
+	t.Parallel()
+	if _, err := giveUpRun(t, 6031); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
 // seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
 // (2 of 40).
