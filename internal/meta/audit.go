@@ -26,15 +26,15 @@ type auditWait struct {
 func auditKey(seq uint64) []byte { return ctlKey(CtlAudit, bigEndian.AppendUint64(nil, seq)) }
 
 // An audit entry: the time the command line read as a uvarint, then the command, its arguments,
-// the operator and the leader's note, each as length and bytes, the arguments cut so the entry
-// fits MaxValue.
+// the operator and the leader's note, each as length and bytes, the command and the operator cut
+// to 128 bytes and the arguments so the entry fits MaxValue.
 func appendAudit(dst []byte, au *AuditInfo, note string) []byte {
 	dst = binary.AppendUvarint(dst, au.At)
-	args := au.Args
-	if over := len(dst) + 4*binary.MaxVarintLen16 + len(au.Command) + len(args) + len(au.Operator) + len(note) - MaxValue; over > 0 {
+	cmd, op, args := au.Command[:min(128, len(au.Command))], au.Operator[:min(128, len(au.Operator))], au.Args
+	if over := len(dst) + 4*binary.MaxVarintLen16 + len(cmd) + len(args) + len(op) + len(note) - MaxValue; over > 0 {
 		args = args[:max(0, len(args)-over)]
 	}
-	for _, s := range [...]string{au.Command, args, au.Operator, note} {
+	for _, s := range [...]string{cmd, args, op, note} {
 		dst = appendBytes(dst, []byte(s))
 	}
 	return dst
