@@ -11,7 +11,8 @@ import (
 // StuckAfter is stuck_after: how long a PG with past or missing members may copy nothing before its pool is Stuck.
 const StuckAfter = core.Tick(60_000_000)
 
-// Disk is one disk of a pool, at its last reported fill, with its live mark and whether it drains; sizes and fills are in blocks.
+// Disk is one disk of a pool, at its last reported fill, with its live mark, whether it drains, and whether an operator
+// asked its members refilled at once while it is down; sizes and fills are in blocks.
 type Disk struct {
 	ID        uint32
 	Node      uint32
@@ -24,6 +25,7 @@ type Disk struct {
 	Mark      Mark
 	DownSince core.Tick
 	Drain     bool
+	Refill    bool
 }
 
 // DiskFigures is what the CLI lists for one disk; Used counts the pool's grants at the disk's share, Own is the pool's data on it, and Target is placement's.

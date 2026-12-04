@@ -119,6 +119,8 @@ type Control struct {
 	now       core.Tick
 	marks     []diskMark
 	marksRead bool
+	// refills are the down disks an operator asked refilled at once, or committed down for refill_after.
+	refills []uint32
 	// lists is the volumes whose deleting records shard leaders named and the table does not list.
 	lists  []chunkstore.DeletingVolume
 	timers []sessTimer

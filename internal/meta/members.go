@@ -417,6 +417,10 @@ func (c *Control) detect(now core.Tick) {
 		ds[i] = e.RecordedDisk
 		if !e.Up {
 			ds[i].DownSince = now - min(e.Age, now)
+			if e.Age >= chunkstore.RefillAfter && !e.Gone && !slices.Contains(c.refills, e.ID) {
+				// A clock that reads less than the age could not count it; the disk refills at once.
+				c.refills = append(c.refills, e.ID)
+			}
 		} else if markedDown(&c.table, e.ID) && names(&c.table, e.ID, false) {
 			// A step over several tables holds the record up until the last PG's mark.
 			ds[i].Up, ds[i].DownSince = false, now
@@ -712,6 +716,9 @@ func (c *Control) diskView(live []chunkstore.RecordedDisk, now core.Tick) []Disk
 		v[i] = DiskEntry{RecordedDisk: d, Drain: !d.Gone && slices.Contains(c.drains, d.ID)}
 		if !d.Up && !d.Gone {
 			v[i].Age = (now - min(d.DownSince, now)) / AgeStep * AgeStep
+			if slices.Contains(c.refills, d.ID) {
+				v[i].Age = max(v[i].Age, chunkstore.RefillAfter)
+			}
 		}
 		if m, ok := c.marked(d.ID, false); ok && !d.Gone {
 			v[i].Maint, v[i].MaintLeft = true, (m-min(m, now))/AgeStep*AgeStep
@@ -739,6 +746,8 @@ func (c *Control) poolDisks(in []chunkstore.Disk) []chunkstore.Disk {
 		d.Mark, d.DownSince = c.det.Mark(d.ID)
 		if _, ok := c.marked(d.ID, false); ok {
 			d.Mark, d.DownSince = chunkstore.MarkMaint, 0
+		} else if slices.Contains(c.refills, d.ID) {
+			d.Refill = d.Mark == chunkstore.MarkDown
 		} else if _, ok := c.marked(d.ID, true); ok && d.Mark == chunkstore.MarkDown {
 			// A held disk counts as down for less than refill_after, so degraded_refill_after still refills its PGs below min_live.
 			d.DownSince = max(d.DownSince, c.now-min(c.now, chunkstore.RefillAfter-1))

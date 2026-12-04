@@ -499,9 +499,9 @@ func (p Pool) targets(disks []Disk, now core.Tick) []float64 {
 	return target
 }
 
-// sheds reports whether d gives up its members at now: it drains, or its members are refilled for having been down for refill_after.
+// sheds reports whether d gives up its members at now: it drains, or its members are refilled for having been down for refill_after or at an operator's ask.
 func (d *Disk) sheds(now core.Tick) bool {
-	return d.Drain || d.Mark == MarkDown && d.downFor(now) >= RefillAfter
+	return d.Drain || d.Mark == MarkDown && (d.Refill || d.downFor(now) >= RefillAfter)
 }
 
 func (d *Disk) downFor(now core.Tick) core.Tick { return now - min(d.DownSince, now) }
@@ -600,7 +600,7 @@ func (pl *placer) gone(e, base *PGEntry, j int) bool {
 	return pl.find(e.Members[j].Disk) < 0 || pl.plant.refillSoleHolder && pl.missing(e, base, j)
 }
 
-// missing reports whether e's member j is refilled: its disk left the pool, or it has been down for refill_after, or for degraded_refill_after with e below min_live, and peering does not wait for it anyway.
+// missing reports whether e's member j is refilled: its disk left the pool, or it has been down for refill_after, or for degraded_refill_after with e below min_live, or an operator asked it refilled, and peering does not wait for it anyway.
 func (pl *placer) missing(e, base *PGEntry, j int) bool {
 	m := e.Members[j]
 	k := pl.find(m.Disk)
@@ -611,7 +611,7 @@ func (pl *placer) missing(e, base *PGEntry, j int) bool {
 		return false
 	}
 	down := pl.disks[k].downFor(pl.now)
-	if down < RefillAfter && (down < DegradedRefillAfter || live(e.Members) >= pl.pool.MinLive) {
+	if !pl.disks[k].Refill && down < RefillAfter && (down < DegradedRefillAfter || live(e.Members) >= pl.pool.MinLive) {
 		return false
 	}
 	return !pl.waits(m.Disk, e, base)

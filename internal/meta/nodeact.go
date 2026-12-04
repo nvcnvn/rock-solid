@@ -74,6 +74,7 @@ func (c *Control) expire(now core.Tick) {
 			c.unmark(m.disk, m.hold, m.until)
 		}
 	}
+	c.refills = slices.DeleteFunc(c.refills, func(id uint32) bool { m, _ := c.det.Mark(id); return m != chunkstore.MarkDown })
 }
 
 // nodeDisks is each disk of node the record holds and whose log is not gone.
@@ -197,4 +198,85 @@ func (c *Control) majorityLost(node uint32) error {
 		}
 	}
 	return nil
+}
+
+// downNode reports whether every disk of ids is down and none in maintenance.
+func (c *Control) downNode(ids []uint32) bool {
+	for _, id := range ids {
+		_, maint := c.marked(id, false)
+		if m, _ := c.det.Mark(id); m != chunkstore.MarkDown || maint {
+			return false
+		}
+	}
+	return true
+}
+
+// Hold holds the refills of node's down disks past refill_after until now+d, or with end ends the
+// hold, which the next Step commits; a member of a PG below min_live still refills after
+// degraded_refill_after. ErrUnknownNode for a node with no disk; ErrNodeNotDown unless every disk
+// of it is down. An end of no hold passes.
+func (c *Control) Hold(now core.Tick, node uint32, d core.Tick, end bool) error {
+	c.begin(now)
+	ids := c.nodeDisks(node)
+	if len(ids) == 0 {
+		return ErrUnknownNode
+	}
+	if !end && !c.downNode(ids) {
+		return ErrNodeNotDown
+	}
+	for _, id := range ids {
+		c.unmark(id, true, now)
+		if !end {
+			c.refills = slices.DeleteFunc(c.refills, func(x uint32) bool { return x == id })
+			c.marks = append(c.marks, diskMark{disk: id, hold: true, until: now + d})
+		}
+	}
+	return nil
+}
+
+// Refill has the next Step refill the members of each disk of node at once, as if down for
+// refill_after, ending any hold: each stays a leaving member until its replacement recovers, and
+// the record commits the disk's age as at least refill_after, which a new leader takes as the ask. disks are the disks Step places over. ErrUnknownNode for a node with no
+// disk; ErrNodeNotDown unless every disk of it is down; ErrNoRefillDisk when the table that would
+// follow keeps a member of it that is not leaving, as one no eligible disk can take.
+func (c *Control) Refill(now core.Tick, node uint32, disks []chunkstore.Disk) error {
+	c.begin(now)
+	ids := c.nodeDisks(node)
+	if len(ids) == 0 {
+		return ErrUnknownNode
+	}
+	if !c.downNode(ids) {
+		return ErrNodeNotDown
+	}
+	ds := c.poolDisks(disks)
+	for i := range ds {
+		ds[i].Refill = ds[i].Refill || slices.Contains(ids, ds[i].ID)
+	}
+	next := c.place(now, ds)
+	for _, pt := range next.Pools {
+		for i, e := range pt.PGs {
+			if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return !m.Leaving && slices.Contains(ids, m.Disk) }) {
+				return fmt.Errorf("%w: PG %s", ErrNoRefillDisk, pgName(core.PGID{Pool: pt.ID, Index: uint32(i)}))
+			}
+		}
+	}
+	for _, id := range ids {
+		c.unmark(id, true, now)
+		if !slices.Contains(c.refills, id) {
+			c.refills = append(c.refills, id)
+		}
+	}
+	return nil
+}
+
+// place is the table Next computes from the committed one over ds, with the staged pools.
+func (c *Control) place(now core.Tick, ds []chunkstore.Disk) chunkstore.Table {
+	pools := c.nextPools()
+	pin := make([]chunkstore.PoolInputs, len(pools))
+	for i, cp := range pools {
+		pin[i] = poolInputs(cp, ds)
+		pin[i].Stuck = c.stuckPGs(cp.ID)
+	}
+	t, _, _ := chunkstore.Next(&c.table, &chunkstore.Inputs{Now: now, Pools: pin})
+	return t
 }

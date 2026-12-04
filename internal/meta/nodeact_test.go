@@ -156,3 +156,157 @@ func TestMaintenanceExpiry(t *testing.T) {
 		t.Fatalf("%d PGs keep disk 1 refill_after past the expiry", n)
 	}
 }
+
+// leavingOn reports whether every PG of pool 1 naming disk id names it leaving.
+func leavingOn(t *chunkstore.Table, id uint32) bool {
+	return !slices.ContainsFunc(t.Pools[0].PGs, func(e chunkstore.PGEntry) bool {
+		return slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == id && !m.Leaving })
+	})
+}
+
+// A hold is refused on a node it does not know, one up and one in maintenance; it keeps a down
+// node's members past refill_after until it ends, but not a PG's below min_live past
+// degraded_refill_after.
+func TestHoldRefusals(t *testing.T) {
+	r, in := poolRun(t)
+	r.recoverAll(in)
+	if err := r.ctl.Hold(r.now, 9, AgeStep, false); !errors.Is(err, ErrUnknownNode) {
+		t.Fatalf("an unknown node: %v", err)
+	}
+	if err := r.ctl.Hold(r.now, 0, AgeStep, false); !errors.Is(err, ErrNodeNotDown) {
+		t.Fatalf("a node up: %v", err)
+	}
+	if err := r.ctl.Maintenance(r.now, 0, 3*AgeStep, false, false); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	r.run(chunkstore.NodeDownAfter+sec, 0)
+	if err := r.ctl.Hold(r.now, 0, AgeStep, false); !errors.Is(err, ErrNodeNotDown) {
+		t.Fatalf("a node in maintenance: %v", err)
+	}
+	if err := r.ctl.Maintenance(r.now, 0, 0, true, false); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	if err := r.ctl.Hold(r.now, 0, 20*AgeStep, false); err != nil {
+		t.Fatalf("a node down: %v", err)
+	}
+	r.settle(in)
+	if d := r.disk(1); !d.Hold || d.HoldLeft != 20*AgeStep {
+		t.Fatalf("disk 1 committed as %+v", d)
+	}
+	r.run(chunkstore.RefillAfter+AgeStep, 0)
+	r.settle(in)
+	if members(r.ctl.Table(), 1) == 0 {
+		t.Fatal("a held disk was refilled after refill_after")
+	}
+	r.fail(2)
+	if err := r.ctl.Hold(r.now, 1, 20*AgeStep, false); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	r.run(chunkstore.DegradedRefillAfter+sec, 0, 1)
+	r.settle(in)
+	for i, e := range r.ctl.Table().Pools[0].PGs {
+		both := 0
+		for _, m := range e.Members {
+			if (m.Disk == 1 || m.Disk == 2) && !m.Leaving {
+				both++
+			}
+		}
+		if both == 2 {
+			t.Fatalf("PG %d below min_live keeps both held disks past degraded_refill_after: %+v", i, e.Members)
+		}
+	}
+	if err := r.ctl.Hold(r.now, 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	if !leavingOn(r.ctl.Table(), 1) || r.disk(1).Hold {
+		t.Fatalf("the hold's end refilled nothing: disk 1 %+v", r.disk(1))
+	}
+}
+
+// A refill is refused on a node it does not know, one up, and one no eligible disk can take.
+func TestRefillRefusals(t *testing.T) {
+	r := newCtlRun(t)
+	in := &ControlInputs{Disks: disks(0, 1, 2)}
+	if err := r.ctl.SetPool(1, spec(3, 8), in.Disks); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	if err := r.ctl.Refill(r.now, 9, in.Disks); !errors.Is(err, ErrUnknownNode) {
+		t.Fatalf("an unknown node: %v", err)
+	}
+	if err := r.ctl.Refill(r.now, 0, in.Disks); !errors.Is(err, ErrNodeNotDown) {
+		t.Fatalf("a node up: %v", err)
+	}
+	r.fail(1)
+	r.settle(in)
+	if err := r.ctl.Refill(r.now, 0, in.Disks); !errors.Is(err, ErrNoRefillDisk) {
+		t.Fatalf("three disks for rep3: %v", err)
+	}
+	in.Disks = disks(0, 1, 2, 3)
+	if err := r.ctl.Refill(r.now, 0, in.Disks); err != nil {
+		t.Fatalf("a fourth disk: %v", err)
+	}
+}
+
+// Refill now refills a down node's members in the leader's next table, committing the age
+// refill_after, and keeps each old member as a leaving member until its replacement recovers.
+func TestRefillNowKeepsSources(t *testing.T) {
+	r, in := poolRun(t)
+	r.recoverAll(in)
+	r.fail(1)
+	r.settle(in)
+	n := members(r.ctl.Table(), 1)
+	if err := r.ctl.Refill(r.now, 0, in.Disks); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	if !leavingOn(r.ctl.Table(), 1) || len(marksOf(r.ctl.Table(), 1)) != n || r.disk(1).Age != chunkstore.RefillAfter {
+		t.Fatalf("after the refill disk 1 is %+v, in %d PGs of %d, leaving %v", r.disk(1), len(marksOf(r.ctl.Table(), 1)), n, leavingOn(r.ctl.Table(), 1))
+	}
+	r.recoverAll(in)
+	if left := len(marksOf(r.ctl.Table(), 1)); left != 0 {
+		t.Fatalf("%d PGs keep disk 1 once their replacements recovered", left)
+	}
+}
+
+// A maintenance deadline and a hold survive a control-plane failover within an AgeStep, the time
+// left being committed rounded down: the new leader ends each no earlier than an AgeStep before
+// its deadline, and no later than the deadline plus the failover.
+func TestDeadlinesSurviveFailover(t *testing.T) {
+	r, in := poolRun(t)
+	r.recoverAll(in)
+	r.fail(2)
+	r.settle(in)
+	maint, hold := r.now+10*AgeStep, r.now+20*AgeStep
+	if err := r.ctl.Maintenance(r.now, 0, maint-r.now, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ctl.Hold(r.now, 1, hold-r.now, false); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	r.run(5*AgeStep/2, 0, 1)
+	r.settle(in)
+	r.failover()
+	r.hearAll()
+	r.run(maint-AgeStep-sec-r.now, 0, 1)
+	r.settle(in)
+	allMarked(t, r.ctl.Table(), 1, chunkstore.MarkMaint)
+	r.run(AgeStep+2*sec, 0, 1)
+	r.settle(in)
+	allMarked(t, r.ctl.Table(), 1, chunkstore.MarkDown)
+	r.run(hold-AgeStep-sec-r.now, 0, 1)
+	r.settle(in)
+	if members(r.ctl.Table(), 2) == 0 {
+		t.Fatal("the hold ended more than an AgeStep early")
+	}
+	r.run(AgeStep+2*sec, 0, 1)
+	r.settle(in)
+	if !leavingOn(r.ctl.Table(), 2) {
+		t.Fatal("the hold outlived its deadline")
+	}
+}
