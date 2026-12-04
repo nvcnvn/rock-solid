@@ -117,13 +117,15 @@ signal() { for p in "$work"/pids/*; do sudo kill -"$1" "$(cat "$p")" 2>/dev/null
 status() { hub "$rs" status -nodes "$admins" -kubectl none "$@"; }
 
 # fuse_waits prints each FUSE connection's requests the daemon has yet to answer, and every process
-# waiting on one: its command, system call (number and arguments), open files under the run and
-# kernel stack, which name the request and the file of a call that hangs.
+# waiting on one or naming the run in its command: its command, state and wait channel, system call
+# (number and arguments, or "running"), open files under the run and kernel stack, which name the
+# request and the file of a call that hangs, or show a workload that hangs outside FUSE.
 fuse_waits() {
 	sudo sh -c 'for c in /sys/fs/fuse/connections/*; do echo "connection ${c##*/}: $(cat $c/waiting) waiting"; done
 		for p in /proc/[0-9]*; do
-			grep -q fuse $p/stack 2>/dev/null || continue
+			grep -q fuse $p/stack 2>/dev/null || tr "\0" " " <$p/cmdline 2>/dev/null | grep -q "$0" || continue
 			echo "== ${p#/proc/} $(tr "\0" " " <$p/cmdline)"
+			echo "state $(cut -d" " -f3 $p/stat) wchan $(cat $p/wchan) ppid $(cut -d" " -f4 $p/stat)"
 			cat $p/syscall
 			ls -l $p/fd 2>/dev/null | grep "$0"
 			cat $p/stack
