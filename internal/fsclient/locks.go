@@ -534,14 +534,21 @@ func (m *Machine) ownRequest(r fuseproto.Request, now int64, out *Output) {
 }
 
 // dropLocks forgets every lock of a session the mount left: its keys are free once its fence is
-// acknowledged, and a request in flight under it fails. It keeps each owner's lock as left, but
-// one with an unlock of the whole file in flight, the kernel's or the mount's own, whose letting
-// go came first.
+// acknowledged, and a request in flight under it fails. It keeps each owner's ranges as left, but
+// those an unlock in flight lets go of, the kernel's or the mount's own, as its letting go came
+// first.
 func (m *Machine) dropLocks() {
 	for _, fl := range m.locks {
 		for _, w := range fl.owners {
-			if mode := w.mode(); mode != 0 && !m.plant.leftForgotten && !slices.ContainsFunc(m.ops, func(o *op) bool { return unlocking(o, fl, w.id) && whole(&o.req.Lock) }) {
-				m.leftLocks = append(m.leftLocks, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, End: 1<<64 - 1, Mode: fl.kind | mode, Left: true})
+			for _, o := range m.ops {
+				if unlocking(o, fl, w.id) {
+					w.set(o.req.Lock.Start, lockEnd(o.req.Lock.End), 0)
+				}
+			}
+			for _, r := range w.ranges {
+				if !m.plant.leftForgotten {
+					m.leftLocks = append(m.leftLocks, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, Start: r.start, End: r.end, Mode: fl.kind | r.mode, Left: true})
+				}
 			}
 		}
 		fl.owners, fl.key, fl.foreign = nil, 0, false
@@ -561,27 +568,52 @@ func (m *Machine) leave(locks []Lock) {
 
 // letGo forgets the left locks r lets go of, as Linux frees them: a process's fcntl locks of a
 // file at any close of it (FLUSH names the process), an open file's flock and OFD locks at its
-// last close (RELEASE), and an owner's lock of the whole file at its unlock. The kernel answers
-// an unlock of a lock it never held, so a process that saw its writes fail can always let go.
+// last close (RELEASE), and an owner's bytes at their unlock. The kernel answers an unlock of a
+// lock it never held, so a process that saw its writes fail can always let go.
 func (m *Machine) letGo(r *fuseproto.Request) {
-	n := len(m.leftLocks)
-	m.leftLocks = slices.DeleteFunc(m.leftLocks, func(l Lock) bool {
-		flock := l.Mode&meta.LockFlock != 0
+	changed := false
+	for i := range len(m.leftLocks) {
+		l := &m.leftLocks[i]
+		flock, gone := l.Mode&meta.LockFlock != 0, false
 		switch r.Opcode {
 		case fuseproto.OpFlush:
-			return !flock && l.Ino == r.NodeID && l.Owner == r.LockOwner
+			gone = !flock && l.Ino == r.NodeID && l.Owner == r.LockOwner
 		case fuseproto.OpRelease:
-			return l.Ino == r.NodeID && (l.Fh == r.Fh || flock && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 && l.Owner == r.LockOwner)
+			gone = l.Ino == r.NodeID && (l.Fh == r.Fh || flock && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 && l.Owner == r.LockOwner)
 		case fuseproto.OpSetlk, fuseproto.OpSetlkw:
-			return r.Lock.Type == fuseproto.LockUnlock && whole(&r.Lock) && l.Ino == r.NodeID && l.Owner == r.LockOwner && flock == (lockKind(r) != 0)
+			start, end := r.Lock.Start, lockEnd(r.Lock.End)
+			if r.Lock.Type != fuseproto.LockUnlock || l.Ino != r.NodeID || l.Owner != r.LockOwner || flock != (lockKind(r) != 0) ||
+				start > lockEnd(l.End) || end < l.Start {
+				continue
+			}
+			if end < lockEnd(l.End) {
+				rest := *l
+				rest.Start = end + 1
+				m.leftLocks = append(m.leftLocks, rest)
+				l = &m.leftLocks[i]
+			}
+			if gone = l.Start >= start; !gone {
+				l.End = start - 1
+			}
+			changed = true
 		}
-		return false
-	})
-	m.changed = m.changed || len(m.leftLocks) != n
+		if gone {
+			l.Ino, changed = 0, true
+		}
+	}
+	if changed {
+		m.leftLocks = slices.DeleteFunc(m.leftLocks, func(l Lock) bool { return l.Ino == 0 })
+		m.changed = true
+	}
 }
 
-// whole reports whether l spans the whole file, as the kernel's OFFSET_MAX end does.
-func whole(l *fuseproto.Lock) bool { return l.Start == 0 && l.End >= 1<<63-1 }
+// lockEnd is a lock's last byte, the kernel's OFFSET_MAX for the end of the file as any later.
+func lockEnd(end uint64) uint64 {
+	if end >= 1<<63-1 {
+		return 1<<64 - 1
+	}
+	return end
+}
 
 // changes reports whether r changes the file system.
 func changes(r *fuseproto.Request) bool {
