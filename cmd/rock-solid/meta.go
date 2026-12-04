@@ -1,0 +1,425 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+const metaUsage = `usage:
+  rock-solid meta export -to <directory> -ctl node=host:port,... -peers node=host:port,...
+      write the control-plane group and every metadata group, each at one applied index, to a new
+      export in the directory, verify it with the auditor's metadata checks, and keep the newest
+      verified export of each of the last -daily days and -weekly weeks; exit 4 when it fails them`
+
+// exportNameLayout names an export by its time, UTC, so names sort by time.
+const exportNameLayout = "20060102T150405Z"
+
+// metaConfig is a meta command's settings.
+type metaConfig struct {
+	volumeConfig
+	To            string
+	Daily, Weekly int
+}
+
+// runMeta runs `rock-solid meta`, args after the program's name, and returns its exit code.
+func runMeta(args []string, stdout, stderr io.Writer) int {
+	cfg, err := parseMeta(args)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, metaUsage)
+		return 2
+	}
+	verified, err := exportMeta(cfg, time.Now().UTC(), stdout)
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+		return 1
+	case !verified:
+		return 4
+	}
+	return 0
+}
+
+func parseMeta(args []string) (metaConfig, error) {
+	var cfg metaConfig
+	fs := flag.NewFlagSet("rock-solid", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
+	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")
+	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
+	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying each group")
+	fs.StringVar(&cfg.To, "to", "", "the directory exports go to")
+	fs.IntVar(&cfg.Daily, "daily", meta.ExportDailies, "how many days to keep a verified export of")
+	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
+	pos, err := parseMixed(fs, args)
+	switch {
+	case err != nil:
+		return cfg, err
+	case !slices.Equal(pos, []string{"meta", "export"}):
+		return cfg, errors.New("no such command")
+	case cfg.To == "":
+		return cfg, errors.New("-to names no directory")
+	case cfg.Daily < 1 || cfg.Weekly < 0:
+		return cfg, errors.New("-daily must be at least 1 and -weekly at least 0")
+	}
+	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
+		return cfg, err
+	}
+	cfg.Peers, err = parseAddrs("-peers", *peers)
+	return cfg, err
+}
+
+// exportMeta writes an export named for now into cfg.To, verifies it and applies the retention,
+// printing each group read, the verdict and what retention removed; it reports whether the
+// export verified.
+func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
+	var m meta.Membership
+	if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
+		return false, err
+	}
+	name := now.Format(exportNameLayout) + ".rsx"
+	path := filepath.Join(cfg.To, name)
+	f, err := os.Create(path + ".tmp")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.Remove(path + ".tmp"); _ = f.Close() }()
+	if _, err := f.WriteString(meta.ExportMagic); err != nil {
+		return false, err
+	}
+	x := metaExporter{f: f, pool: core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0),
+		self: core.NodeID{Node: 1<<31 | rand.Uint32()>>1}}
+	groups := []meta.Group{{ID: cfg.Group}}
+	for _, g := range m.Plans {
+		if g.ID != cfg.Group {
+			groups = append(groups, g)
+		}
+	}
+	for i := range groups {
+		g := &groups[i]
+		var n, index uint64
+		var err error
+		end := time.Now().Add(cfg.Timeout)
+		if g.ID == cfg.Group {
+			n, index, err = x.group(g.ID, true, end, func(try exportTry) error { return x.ctlLeader(cfg.Ctls, try, end) })
+		} else {
+			n, index, err = x.group(g.ID, false, end, func(try exportTry) error {
+				return toLeader(cfg.Peers, &m, g, end, func(_ core.BufPool, addr netip.AddrPort, _ core.NodeID, _ uint64, deadline time.Time) (bool, error, error) {
+					return try(addr, deadline)
+				})
+			})
+		}
+		if err != nil {
+			return false, fmt.Errorf("group %d: %w", g.ID, err)
+		}
+		what := ""
+		if g.ID == cfg.Group {
+			what = " (control plane)"
+		}
+		_, _ = fmt.Fprintf(stdout, "group %d%s: %d keys at index %d\n", g.ID, what, n, index)
+	}
+	if err := x.block(&meta.ExportBlock{Kind: meta.ExportEnd, Count: uint64(len(groups)), At: now.UnixNano()}); err != nil {
+		return false, err
+	}
+	if err := f.Sync(); err != nil {
+		return false, err
+	}
+	if err := f.Close(); err != nil {
+		return false, err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return false, err
+	}
+	if err := syncDir(cfg.To); err != nil {
+		return false, err
+	}
+	keys, findings, err := verifyExport(path)
+	verdict, mark := "verified", ".verified"
+	if err != nil || len(findings) > 0 {
+		verdict, mark = "failed verification", ".failed"
+		if err != nil {
+			findings = append([]string{err.Error()}, findings...)
+		}
+	}
+	if err := os.WriteFile(path+mark, []byte(strings.Join(append(findings, ""), "\n")), 0o644); err != nil {
+		return false, err
+	}
+	_, _ = fmt.Fprintf(stdout, "export %s: %d keys of %d groups, %s\n", name, keys, len(groups), verdict)
+	for _, l := range findings {
+		_, _ = fmt.Fprintf(stdout, "  %s\n", l)
+	}
+	removed, err := pruneExports(cfg.To, cfg.Daily, cfg.Weekly)
+	if len(removed) > 0 {
+		_, _ = fmt.Fprintf(stdout, "removed by retention: %s\n", strings.Join(removed, ", "))
+	}
+	return mark == ".verified", err
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}
+
+// metaExporter writes an export's frames to f, reading groups over pool's connections as self.
+type metaExporter struct {
+	f    *os.File
+	pool core.BufPool
+	self core.NodeID
+	buf  []byte
+}
+
+// exportTry sends one step to the replica at addr and reports whether it sent, the answer's error
+// and its own, as toLeader's try does.
+type exportTry func(addr netip.AddrPort, deadline time.Time) (bool, error, error)
+
+func (x *metaExporter) block(b *meta.ExportBlock) error {
+	var err error
+	if x.buf, err = meta.AppendExportBlock(x.buf[:0], b); err != nil {
+		return err
+	}
+	_, err = x.f.Write(x.buf)
+	return err
+}
+
+// group writes group's blocks and returns its key count and index. lead has the group's leader
+// answer the first step, which opens the view; the rest go to the replica that opened it. A view
+// that closed, or a replica lost, starts the group again from its start in the file, until end.
+func (x *metaExporter) group(group uint64, ctl bool, end time.Time, lead func(exportTry) error) (uint64, uint64, error) {
+	at, err := x.f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, 0, err
+	}
+	for time.Now().Before(end) {
+		if err := x.f.Truncate(at); err != nil {
+			return 0, 0, err
+		}
+		if _, err := x.f.Seek(at, io.SeekStart); err != nil {
+			return 0, 0, err
+		}
+		r := meta.ExportRead{View: rand.Uint64()}
+		var a meta.ExportAnswer
+		var held netip.AddrPort
+		step := func(addr netip.AddrPort, deadline time.Time) (bool, error, error) {
+			var err error
+			a, err = x.step(addr, group, &r, deadline)
+			held = addr
+			return true, a.Err, err
+		}
+		if err := lead(step); err != nil {
+			return 0, 0, err
+		}
+		if err := x.block(&meta.ExportBlock{Kind: meta.ExportGroup, Group: group, Index: a.Index, Ctl: ctl}); err != nil {
+			return 0, 0, err
+		}
+		var n uint64
+		for {
+			if len(a.KVs) > 0 {
+				if err := x.kvs(a.KVs); err != nil {
+					return 0, 0, err
+				}
+				n += uint64(len(a.KVs))
+				r.Start = append(slices.Clone(a.KVs[len(a.KVs)-1].Key), 0)
+			}
+			if !a.More {
+				return n, a.Index, x.block(&meta.ExportBlock{Kind: meta.ExportGroupEnd, Count: n})
+			}
+			index := a.Index
+			var err error
+			if a, err = x.step(held, group, &r, time.Now().Add(attemptWait)); err != nil || a.Err != nil || a.Gone || a.Index != index {
+				break
+			}
+		}
+	}
+	return 0, 0, fmt.Errorf("no export of the group finished within its timeout")
+}
+
+// kvs writes pairs as blocks of at most MaxExportBlock.
+func (x *metaExporter) kvs(kvs []meta.KV) error {
+	for len(kvs) > 0 {
+		n, size := 0, 0
+		for n < len(kvs) && (n == 0 || size+len(kvs[n].Key)+len(kvs[n].Value)+20 <= meta.MaxExportBlock) {
+			size += len(kvs[n].Key) + len(kvs[n].Value) + 20
+			n++
+		}
+		if err := x.block(&meta.ExportBlock{Kind: meta.ExportKVs, KVs: kvs[:n]}); err != nil {
+			return err
+		}
+		kvs = kvs[n:]
+	}
+	return nil
+}
+
+// step sends r to the replica at addr and returns its answer, copied out of the pool.
+func (x *metaExporter) step(addr netip.AddrPort, group uint64, r *meta.ExportRead, deadline time.Time) (meta.ExportAnswer, error) {
+	c, err := tcp.Dial(addr, x.self, x.pool, time.Until(deadline))
+	if err != nil {
+		return meta.ExportAnswer{}, err
+	}
+	defer func() { _ = c.Close() }()
+	token := rand.Uint64()
+	var msg core.Msg
+	if err := meta.EncodeExportRead(x.pool, group, token, r, &msg); err != nil {
+		return meta.ExportAnswer{}, err
+	}
+	if err := c.Send(&msg); err != nil {
+		return meta.ExportAnswer{}, err
+	}
+	for {
+		if err := c.Recv(deadline, &msg); err != nil {
+			return meta.ExportAnswer{}, err
+		}
+		g, kind, tok, ok := meta.Peek(&msg)
+		if ok && g == group && kind == meta.KindExportAnswer && tok == token {
+			var a meta.ExportAnswer
+			err := meta.DecodeExportAnswer(x.pool, &msg, &a)
+			for i := range a.KVs {
+				a.KVs[i] = meta.KV{Key: slices.Clone(a.KVs[i].Key), Value: slices.Clone(a.KVs[i].Value)}
+			}
+			freeMsg(x.pool, &msg)
+			return a, err
+		}
+		freeMsg(x.pool, &msg)
+	}
+}
+
+// ctlLeader has try reach the control-plane voters in turn, going to the leader a NotLeader names,
+// until one answers without an error or end.
+func (x *metaExporter) ctlLeader(ctls []voter, try exportTry, end time.Time) error {
+	last := errors.New("no voter tried")
+	for at := 0; time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		v := ctls[at%len(ctls)]
+		at++
+		deadline := time.Now().Add(attemptWait)
+		if deadline.After(end) {
+			deadline = end
+		}
+		_, aErr, err := try(v.Addr, deadline)
+		var nl meta.NotLeader
+		switch {
+		case err != nil:
+			last = fmt.Errorf("voter %d at %v: %w", v.Node, v.Addr, err)
+		case errors.As(aErr, &nl):
+			last = aErr
+			if i := slices.IndexFunc(ctls, func(c voter) bool { return c.Node == nl.Node }); nl.Leader != 0 && i >= 0 {
+				at = i
+			}
+		case aErr != nil:
+			last = aErr
+		default:
+			return nil
+		}
+	}
+	return fmt.Errorf("no answer from the control-plane leader: %w", last)
+}
+
+// readExport reads the export at path, checking its frames and their order, and hands each block
+// to fn, whose KVs alias a buffer the next block reuses.
+func readExport(path string, fn func(b *meta.ExportBlock) error) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	r := bufio.NewReaderSize(f, 1<<20)
+	magic := make([]byte, len(meta.ExportMagic))
+	if _, err := io.ReadFull(r, magic); err != nil || string(magic) != meta.ExportMagic {
+		return fmt.Errorf("%s is no export of this release: %w", path, meta.ErrBadExport)
+	}
+	var o meta.ExportOrder
+	var b meta.ExportBlock
+	frame := make([]byte, 0, meta.MaxExportBlock+8)
+	for {
+		head, err := r.Peek(4)
+		if errors.Is(err, io.EOF) && len(head) == 0 {
+			break
+		}
+		n, err := meta.ExportFrameLen(head)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		frame = frame[:n]
+		if _, err := io.ReadFull(r, frame); err != nil {
+			return fmt.Errorf("%s cut short: %w", path, meta.ErrBadExport)
+		}
+		if _, err := meta.DecodeExportBlock(frame, &b); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if err := o.Feed(&b); err != nil {
+			return fmt.Errorf("%s: block %c out of place: %w", path, b.Kind, err)
+		}
+		if err := fn(&b); err != nil {
+			return err
+		}
+	}
+	if !o.Ended() {
+		return fmt.Errorf("%s has no end block: %w", path, meta.ErrBadExport)
+	}
+	return nil
+}
+
+// verifyExport reads the export at path whole and runs the metadata checks over it, returning its
+// key count and their findings.
+func verifyExport(path string) (uint64, []string, error) {
+	var c meta.ExportCheck
+	var keys uint64
+	err := readExport(path, func(b *meta.ExportBlock) error {
+		for _, kv := range b.KVs {
+			c.Feed(kv.Key, kv.Value)
+		}
+		keys += uint64(len(b.KVs))
+		return nil
+	})
+	if err != nil {
+		return keys, nil, err
+	}
+	return keys, c.Findings(), nil
+}
+
+// pruneExports removes the exports in dir, with their verdicts, that retention does not keep, and
+// returns their names.
+func pruneExports(dir string, daily, weekly int) ([]string, error) {
+	names, err := filepath.Glob(filepath.Join(dir, "*.rsx"))
+	if err != nil {
+		return nil, err
+	}
+	var runs []meta.ExportRun
+	var kept []string
+	for _, p := range names {
+		at, err := time.Parse(exportNameLayout, strings.TrimSuffix(filepath.Base(p), ".rsx"))
+		if err != nil {
+			continue
+		}
+		_, verr := os.Stat(p + ".verified")
+		runs, kept = append(runs, meta.ExportRun{At: at.UnixNano(), Verified: verr == nil}), append(kept, p)
+	}
+	var removed []string
+	for i, keep := range meta.ExportKeep(runs, daily, weekly) {
+		if keep {
+			continue
+		}
+		for _, suffix := range []string{"", ".verified", ".failed"} {
+			if err := os.Remove(kept[i] + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return removed, err
+			}
+		}
+		removed = append(removed, filepath.Base(kept[i]))
+	}
+	return removed, nil
+}
