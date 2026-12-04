@@ -137,6 +137,7 @@ type cleaner struct {
 	sent      []cleanSent
 	sentHead  int
 	triedAt   uint64
+	triedSeq  uint64
 	tried     bool
 	ents      []disklog.Entry
 	candidate []victimScore
@@ -179,8 +180,8 @@ func (s *Store) cleanWorkers() int {
 
 // clean starts passes while free segments outside the reserve are short of clean_free, or while
 // items wait for room, and drives the running ones, starting more as passes finish. After a pass
-// that frees nothing, as after finding no victim, it starts none until the durable LSN moves. It
-// reports whether the cleaner has a victim: whether a pass is still running.
+// that frees nothing, as after finding no victim, it starts none until the durable LSN moves or a
+// lane opens a segment. It reports whether the cleaner has a victim: whether a pass is still running.
 func (s *Store) clean(ctx *core.Context) bool {
 	before := s.cl.stats.Passes
 	for s.cleanRound(ctx) {
@@ -203,7 +204,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 			s.log.RequestSnapshot()
 		}
 		if len(victims) == 0 {
-			s.cl.tried, s.cl.triedAt = true, s.log.DurableLSN()
+			s.rest()
 			break
 		}
 		s.cl.tried = false
@@ -217,7 +218,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 		s.advancePass(ctx, p)
 		if p.cur == len(p.victims) {
 			if p.freed == 0 {
-				s.cl.tried, s.cl.triedAt = true, s.log.DurableLSN()
+				s.rest()
 			}
 			s.cl.passes = slices.Delete(s.cl.passes, i, i+1)
 			finished = true
@@ -228,9 +229,17 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 	return finished
 }
 
-// cleanerIdle reports whether the cleaner starts no pass until the durable LSN moves, having found
-// no victim, or freed nothing, at this one.
-func (s *Store) cleanerIdle() bool { return s.cl.tried && s.cl.triedAt == s.log.DurableLSN() }
+// rest makes the cleaner start no pass until the durable LSN moves or a lane opens a segment, which
+// closes the one it filled: either can make a segment a victim.
+func (s *Store) rest() {
+	s.cl.tried, s.cl.triedAt, s.cl.triedSeq = true, s.log.DurableLSN(), s.log.NextOpenSeq()
+}
+
+// cleanerIdle reports whether the cleaner starts no pass yet, having found no victim, or freed
+// nothing, since the durable LSN last moved and a lane last opened a segment.
+func (s *Store) cleanerIdle() bool {
+	return s.cl.tried && s.cl.triedAt == s.log.DurableLSN() && s.cl.triedSeq == s.log.NextOpenSeq()
+}
 
 func (s *Store) isVictim(seg uint32) bool {
 	for _, p := range s.cl.passes {

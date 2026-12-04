@@ -893,7 +893,7 @@ func TestAShardOnTheRoundDriversDeadPiecesAndRunsReachAnIdleStore(t *testing.T) 
 			t.Fatalf("the log still holds piece %v reported dead", p)
 		}
 	}
-	r.s.cl.tried, r.s.cl.triedAt = true, r.s.log.DurableLSN()
+	r.s.rest()
 	r.s.RemoteCosts(9, []disklog.RunCost{{Pieces: kept, Steps: 1, Extra: 100}})
 	if r.s.cleanerIdle() {
 		t.Fatal("the cleaner waits for the durable LSN to move after the shard replied its runs")

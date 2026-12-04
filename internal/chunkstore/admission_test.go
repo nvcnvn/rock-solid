@@ -203,7 +203,7 @@ func TestAHeldWriteWaitsOnlyWhileTheCleanerCanFree(t *testing.T) {
 	if h.s.Admitting() {
 		t.Fatal("the write went out uncharged as the cleaner's only pass ended")
 	}
-	h.s.cl.tried, h.s.cl.triedAt = true, h.s.Log().DurableLSN()
+	h.s.rest()
 	h.advance(second)
 	h.ok(a)
 }
