@@ -746,11 +746,12 @@ func (c *Control) poolDisks(in []chunkstore.Disk) []chunkstore.Disk {
 		d.Mark, d.DownSince = c.det.Mark(d.ID)
 		if _, ok := c.marked(d.ID, false); ok {
 			d.Mark, d.DownSince = chunkstore.MarkMaint, 0
-		} else if slices.Contains(c.refills, d.ID) {
-			d.Refill = d.Mark == chunkstore.MarkDown
 		} else if _, ok := c.marked(d.ID, true); ok && d.Mark == chunkstore.MarkDown {
 			// A held disk counts as down for less than refill_after, so degraded_refill_after still refills its PGs below min_live.
+			// A refill flag beside a hold is a new leader's, from the record's age, since an operator's refill ends the hold.
 			d.DownSince = max(d.DownSince, c.now-min(c.now, chunkstore.RefillAfter-1))
+		} else if slices.Contains(c.refills, d.ID) {
+			d.Refill = d.Mark == chunkstore.MarkDown
 		}
 		out = append(out, d)
 	}
