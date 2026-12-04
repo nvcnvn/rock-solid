@@ -47,6 +47,10 @@ const (
 	// openPause is how long a move that stops the leader's node holds it: past an election and a
 	// lease, and within core.PeerTimeout, as a stopped process's kernel keeps its connections.
 	openPause = core.Tick(5_000_000)
+	// openAlone is how long a move that cuts the leader's node off from every other node, in a run
+	// that cuts rather than stops, holds it: past core.PeerTimeout, so its connections fail, as the
+	// soak's partition of a storage node for 19 s did (#50).
+	openAlone = core.PeerTimeout + 2_000_000
 	// openCutShadow is how long a client's cut may keep it from re-registering: a lease, and the
 	// two election timeouts its router holds a Read to a lost peer for at most.
 	openCutShadow = openLease + 2*raftshard.ElectionTick*raftshard.TickInterval
@@ -63,7 +67,8 @@ const (
 // openCrashGap apart and cut off from the leader for openCut up to openCutGap apart, and the leader
 // moved up to openMoveGap apart, its node crashed or its leadership handed to another replica, whose
 // new owner has an empty registry and a client cut off from it openMoveCut later, or its node stopped
-// for openPause, past an election and a lease, as a SIGSTOP stops it, which keeps its connections.
+// for openPause, past an election and a lease, as a SIGSTOP stops it, which keeps its connections,
+// or, in a run that isolates, cut off from every other node for openAlone.
 type openRun struct {
 	t     testing.TB
 	s     *sim.Scheduler
@@ -85,13 +90,18 @@ type openRun struct {
 	cut                            [2]uint32
 	err                            error
 	// healed is when each client's last cut from the leader ended; evicted the first eviction of a
-	// running client's session not cut off within openCutShadow; paused how many moves stopped the
-	// leader's node and regs how many re-registrations ended while one stood still, and untold
+	// running client's session not cut off within openCutShadow; paused how many moves stopped or
+	// cut off the leader's node and regs how many re-registrations ended while one stood still, and untold
 	// whether a table change came meanwhile.
 	healed       [openClients]core.Tick
 	evicted      error
 	paused, regs int
 	untold       bool
+	// isolate has a move that would stop the leader's node cut it off instead, alone naming the
+	// node (plus 1) until rejoinAt.
+	isolate  bool
+	alone    uint32
+	rejoinAt core.Tick
 }
 
 type openHeld struct{ inode, session uint64 }
@@ -196,22 +206,24 @@ func (r *openRun) check() error {
 	return nil
 }
 
-// stopped reports whether a replica's node stands still.
+// stopped reports whether a replica's node stands still or is cut off from every other node.
 func (r *openRun) stopped() bool {
-	return slices.ContainsFunc(r.reps[:], func(m *openRep) bool { return r.s.Node(uint32(m.i)).Paused() })
+	return slices.ContainsFunc(r.reps[:], func(m *openRep) bool { return r.still(m.i) })
 }
+
+func (r *openRun) still(i int) bool { return r.s.Node(uint32(i)).Paused() || r.alone == uint32(i)+1 }
 
 func (r *openRun) leader() int {
 	for i, m := range r.reps {
-		if n := r.s.Node(uint32(i)); m.s != nil && n.Up() && !n.Paused() && m.s.Raft().Leader() == uint64(i)+1 {
+		if n := r.s.Node(uint32(i)); m.s != nil && n.Up() && !r.still(i) && m.s.Raft().Leader() == uint64(i)+1 {
 			return i
 		}
 	}
 	return -1
 }
 
-// move crashes the leader's node, stops it for openPause, or has it hand its leadership to
-// another replica.
+// move crashes the leader's node, stops it for openPause or cuts it off for openAlone, or has it
+// hand its leadership to another replica.
 func (r *openRun) move() {
 	l := r.leader()
 	if l < 0 || r.stopped() {
@@ -226,6 +238,11 @@ func (r *openRun) move() {
 		return
 	case 1:
 		r.paused++
+		if r.isolate {
+			r.alone, r.rejoinAt = uint32(l)+1, r.s.Time()+openAlone
+			r.partition(uint32(l), func(a, b uint32) { r.s.Partition(a, b, false) })
+			return
+		}
 		r.s.Pause(uint32(l), clock.PauseCounted, openPause, false)
 		return
 	}
@@ -238,10 +255,25 @@ func (r *openRun) move() {
 	})
 }
 
+// partition calls f with node a and each other node of the run.
+func (r *openRun) partition(a uint32, f func(a, b uint32)) {
+	for b := range uint32(3 + openClients) {
+		if b != a {
+			f(a, b)
+		}
+	}
+}
+
 func (r *openRun) faults() {
 	now := r.s.Time()
+	if r.alone != 0 && now >= r.rejoinAt {
+		r.partition(r.alone-1, r.s.Heal)
+		r.alone = 0
+	}
 	if r.healAt != 0 && now >= r.healAt {
-		r.s.Heal(r.cut[0], r.cut[1])
+		if r.alone != r.cut[0]+1 {
+			r.s.Heal(r.cut[0], r.cut[1])
+		}
 		r.healed[r.cut[1]-3] = now
 		r.healAt, r.cutAt = 0, now+core.Tick(r.rng.Below(uint64(openCutGap)))
 	}
@@ -315,8 +347,8 @@ func (r *openRun) evict(id uint64) {
 func (r *openRun) tell() {
 	tab := r.tab.Storage()
 	for _, m := range r.reps {
-		if n := r.s.Node(uint32(m.i)); m.s == nil || !n.Up() || n.Paused() {
-			r.untold = r.untold || n.Paused()
+		if n := r.s.Node(uint32(m.i)); m.s == nil || !n.Up() || r.still(m.i) {
+			r.untold = r.untold || r.still(m.i)
 			continue
 		}
 		r.s.Node(uint32(m.i)).Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
@@ -402,17 +434,20 @@ func (m *openRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 
 // finish replies the answers, which may leave orphans to free, answers the server's ask for a
 // session table, then proposes the frees, whose answers a later call replies, and takes its asks
-// to evict.
+// to evict; a node cut off from every other one reaches no control plane.
 func (m *openRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 	acts = m.sv.Reply(ctx, m.out.Answers, acts)
 	m.out.Answers = m.out.Answers[:0]
-	if ask := m.sv.FetchSessions(); ask != 0 {
+	alone := m.r.alone == uint32(m.i)+1
+	if ask := m.sv.FetchSessions(); ask != 0 && !alone {
 		tab := m.r.tab.Storage()
 		m.sv.SetSessions(&tab, ask)
 	}
 	acts = m.sv.Free(ctx, m.s, &m.out, acts)
 	for _, id := range m.sv.Evictions(nil) {
-		m.r.evict(id)
+		if !alone {
+			m.r.evict(id)
+		}
 	}
 	acts = m.sv.Reply(ctx, m.out.Answers, acts)
 	acts = append(acts, m.out.Raft.Actions...)
@@ -715,6 +750,41 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		var v *sim.Violation
 		if err := newOpenRun(t, c.seed, c.p).run(); !errors.As(err, &v) || v.Name != invOrphanOpen {
 			t.Errorf("plant %+v, seed %d: %v", c.p, c.seed, err)
+		}
+	}
+}
+
+// No owner evicts a running client's session while the old owner's node is cut off from every
+// other node past core.PeerTimeout, as the soak's partition of storage node 4 for 19 s cut off
+// the filesystem group's leader: the client's re-registration step in flight to it went
+// unanswered until its connection failed, the new owner evicted the session meanwhile, and the
+// mount, under a new session, failed a copy_file_range EIO on a handle of the old one (#50). The
+// leader is cut off 23 times over the twenty seeds; the floor sits under the 17 the leanest of 25
+// runs of twenty seeds gave.
+func TestNoOwnerEvictsARunningClientWhileTheOldOwnerIsCutOff(t *testing.T) {
+	var alone int
+	seeds.Run(t, 1, 20, func(seed uint64) {
+		r := newOpenRun(t, seed, regPlants{})
+		r.isolate = true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		alone += r.paused
+	})
+	if seeds.Default() && alone < 14 {
+		t.Fatalf("the leader was cut off %d times", alone)
+	}
+}
+
+// A client whose router kept the cut-off owner as its group's leader re-registered only once its
+// connection there failed, past the newer owner's lease, and was evicted (seeds 31, 57 and 109,
+// without Router.Led).
+func TestOpenRunsThatOnceEvictedAClientWhileTheOldOwnerWasCutOff(t *testing.T) {
+	for _, seed := range []uint64{31, 57, 109} {
+		r := newOpenRun(t, seed, regPlants{})
+		r.isolate = true
+		if err := r.run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
 		}
 	}
 }
