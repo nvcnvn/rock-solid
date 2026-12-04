@@ -1239,7 +1239,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			}
 		}
 		if faults && now >= stallTo && rng.IntN(3000) == 0 {
-			stallTo = now + 250*step + ticks(250)
+			stallTo, owed = now+250*step+ticks(250), map[uint64]core.Tick{}
 		}
 		if faults && deaths < 2 && rng.IntN(4000) == 0 {
 			if c := clients[rng.IntN(len(clients))]; !c.dead {
@@ -1371,13 +1371,13 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			commit(&ControlInputs{Raw: r.raw, Leased: now >= leaseFrom})
 		}
 
-		// A fenced session leaves the table within a heartbeat interval of the moment every node
-		// with a disk up holds its fence, not counting time in which the leader lacks its lease, a
-		// node it hears from lags the table (the model's Urgent takes no time for that), or a cut-off
-		// node's disk is not yet due its down mark: node_down_after on the leader's boot clock from
-		// the last of the cut's start, the lease start or a stall's end, plus 3 s: two of the run's
-		// once-a-second detector events (a new leader's first, then the check that marks the disk
-		// down) on a boot clock up to 35% fast.
+		// A fenced session leaves the table within a heartbeat interval of the moment every node with a
+		// disk up holds its fence, counted from a stall's end, as the run drops the rounds a stall spans,
+		// and not counting time in which the leader lacks its lease, a node it hears from lags the table
+		// (the model's Urgent takes no time for that), or a cut-off node's disk is not yet due its down
+		// mark: node_down_after on the leader's boot clock from the last of the cut's start, the lease
+		// start or a stall's end, plus 3 s: two of the run's once-a-second detector events (a new leader's
+		// first, then the check that marks the disk down) on a boot clock up to 35% fast.
 		// A dead client's session is fenced within dead_wait, the longest wait, on the leader's
 		// clocks from its death, its start, the leader's lease start or a stall's end, whichever is
 		// last.
