@@ -568,9 +568,10 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 // node then left, and took its old session's key for the new one's, so the next lock was granted
 // with no key. 89: a daemon died with a Lock Txn in flight for a file its state did not list, as
 // the state was written again only once a lock was granted, so its successor never settled the
-// key the Txn put.
+// key the Txn put. 1308, 1737: a successor of a session fenced unknown to it answered an unlock
+// EAGAIN, as the key its other owners needed was taken, and kept the lock as left once it learnt.
 func TestTheLockRunsFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{474, 89} {
+	for _, seed := range []uint64{474, 89, 1308, 1737} {
 		if err := newLockRun(t, seed, plants{}).run(); err != nil {
 			t.Errorf("seed %d: %v", seed, err)
 		}

@@ -329,6 +329,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.locksRefused++
 		}
 		switch {
+		case errors.Is(err, meta.ErrLocked) && lockMode(o.req.Lock.Type) == 0:
+			// Another session took the key the owners' other locks need: this one's was freed
+			// by its fence, which loses those locks, but an unlock always lets go.
+			m.granted(o, fl, out)
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
 		case errors.Is(err, meta.ErrLocked) && o.req.Opcode != fuseproto.OpSetlkw:
