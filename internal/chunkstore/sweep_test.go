@@ -222,7 +222,18 @@ func TestSweepRunSeed3571ReadAnsweredAfterAPauseIsReadAtItsFirstSend(t *testing.
 	}
 }
 
-// Model voldel's neg-done-on-send: a disk reported swept at the end of a pass that sent its
+// Seed 13246 of TestNoChunkOfADeletedVolumeOutlivesItsSweep: disk 2, marked down five times within
+// FlapWindow, is held down by flap damping until a FlapWindow of normal heartbeats has passed, its
+// replayed versions of volume 1 gated meanwhile, so its store acknowledges the listing and its
+// sweep reports only after it rejoins; the run waits for it.
+func TestSweepRunSeed13246DampedDiskSweepsOnItsReturn(t *testing.T) {
+	t.Parallel()
+	if err := runSweepRun(t, 13246, sweepPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Model voldel's neg-done-on-send:a disk reported swept at the end of a pass that sent its
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
