@@ -75,6 +75,19 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.IndexRuns = uint32(x.Tree().Runs())
 		}
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
+		fl := d.st.ReplayFloor()
+		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
+			Segments: uint32(fl.Segments), Slots: uint32(fl.Slots), CleanerShort: fl.Short, WindowBytes: fl.WindowBytes}
+		if fl.Held {
+			k.Floor.AgeUs = ctx.Now - min(fl.At, ctx.Now)
+			if d.rep != nil {
+				for _, p := range d.rep.Table().Pools {
+					if p.ID == fl.Pool && len(p.PGs) > 0 {
+						k.Floor.PG = core.PGIndexOf(fl.Chunk.Hash(), uint32(len(p.PGs)))
+					}
+				}
+			}
+		}
 		io, sum := d.st.Errors()
 		k.Health.IOErrors, k.Health.ChecksumErrors = io.N, sum.N
 		if io.N > 0 {

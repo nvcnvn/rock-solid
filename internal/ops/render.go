@@ -424,6 +424,19 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
 		}
+		if f := d.Floor; f.Held && (f.WindowBytes != 0 && f.LagBytes >= f.WindowBytes || f.CleanerShort) {
+			what := "an unmapped write"
+			if f.Gated {
+				what = "an undecided gated write"
+			}
+			b.WriteString(fmt.Sprintf("floor    replay floor held by %s of PG %d.%d, durable %s ago,", what, f.Pool, f.PG, us(f.AgeUs)))
+			b.WriteString(fmt.Sprintf(" %s of log past it against a %s replay window; %d segments and %d chunk slots wait on it",
+				mib(f.LagBytes), mib(f.WindowBytes), f.Segments, f.Slots))
+			if f.CleanerShort {
+				b.WriteString(", and the cleaner is short of clean_free")
+			}
+			b.WriteString("\n")
+		}
 		if d.Error != "" && d.Health.IOErrors+d.Health.ChecksumErrors > 0 {
 			b.WriteString(fmt.Sprintf("errors   %d I/O errors, %d checksum failures since it opened\n", d.Health.IOErrors, d.Health.ChecksumErrors))
 		}
@@ -468,7 +481,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString("balance  every disk within its fill margin\n")
 		}
 		if p.Ready {
-			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit)))
+			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit*core.BlockSize)))
 		}
 		for _, d := range p.Disks {
 			b.WriteString(fmt.Sprintf("disk %-4d", d.Disk))
@@ -476,7 +489,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString(fmt.Sprintf("%s, outside the grant cap, %d members\n", st.Disks[j].Mark, d.Members))
 				continue
 			}
-			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members", mib(d.Gap), mib(d.Reserve), d.Members))
+			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members", mib(d.Gap*core.BlockSize), mib(d.Reserve*core.BlockSize), d.Members))
 			if d.Gap == 0 {
 				b.WriteString(": the pool grants nothing while it stays 0")
 			}
@@ -547,9 +560,7 @@ func (d *DeviceStatus) name() string {
 	return fmt.Sprintf("%#x", d.Device)
 }
 
-func mib(blocks uint64) string {
-	return fmt.Sprintf("%.1f MiB", float64(blocks*core.BlockSize)/(1<<20))
-}
+func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }
 
 func (d *DiskStatus) rejoinText() string {
 	var cause string

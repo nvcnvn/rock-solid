@@ -585,6 +585,26 @@ func TestExplainNodeDevices(t *testing.T) {
 	}
 }
 
+// explain disk names the write holding the disk's replay floor once the log past it passes the
+// replay window or what waits on the floor keeps the cleaner short of clean_free, and not before.
+func TestExplainDiskNamesTheWriteHoldingTheReplayFloor(t *testing.T) {
+	c := newCluster(1)
+	f := &c.node(1).Disks[0].Floor
+	*f = ReplayFloor{Held: true, Gated: true, Pool: 1, PG: 3, AgeUs: 4_200_000, LagBytes: 32 << 20, Segments: 3, Slots: 12, WindowBytes: 64 << 20}
+	if s, err := c.status().Explain("disk", "1"); err != nil || strings.Contains(s, "floor") {
+		t.Fatalf("a floor within its window: %v\n%s", err, s)
+	}
+	f.LagBytes = 96 << 20
+	const held = "\nfloor    replay floor held by an undecided gated write of PG 1.3, durable 4.2s ago, 96.0 MiB of log past it against a 64.0 MiB replay window; 3 segments and 12 chunk slots wait on it\n"
+	if s, err := c.status().Explain("disk", "1"); err != nil || !strings.Contains(s, held) {
+		t.Fatalf("a floor past its window: %v\n%s", err, s)
+	}
+	f.LagBytes, f.CleanerShort = 1<<20, true
+	if s, _ := c.status().Explain("disk", "1"); !strings.Contains(s, "1.0 MiB of log past it against a 64.0 MiB replay window; 3 segments and 12 chunk slots wait on it, and the cleaner is short of clean_free\n") {
+		t.Fatalf("a floor keeping the cleaner short:\n%s", s)
+	}
+}
+
 // A loop's full pool names the loop, its use and the largest buffer it can still hand out, in the
 // status item and in explain node: #22's stall took four soak runs and an instrumented build to
 // find a member's pool full.

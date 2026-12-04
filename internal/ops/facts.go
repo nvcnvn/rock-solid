@@ -244,9 +244,29 @@ type Disk struct {
 	// Error is why the disk's store stopped, "" while it serves or opens.
 	Error string `json:"error,omitempty" name:"no"`
 
-	IndexRuns      uint32 `json:"index_runs"`
-	CleanerWaiting uint32 `json:"cleaner_passes_waiting"`
-	HeaderCache    uint32 `json:"header_cache_blocks"`
+	IndexRuns      uint32      `json:"index_runs"`
+	CleanerWaiting uint32      `json:"cleaner_passes_waiting"`
+	HeaderCache    uint32      `json:"header_cache_blocks"`
+	Floor          ReplayFloor `json:"replay_floor"`
+}
+
+// ReplayFloor is what holds a disk's replay floor and what waits on it: the oldest write durable
+// but not mapped, as a gated write its PG has not decided is, past which no checkpoint moves the
+// floor (Held, whether gated, its PG and age), the log bytes made durable since it, which a restart
+// replays (since the store opened, for a write replay held), the segments and chunk slots the
+// cleaner keeps for the floor, whether the store is short of clean_free while they wait, and the
+// disk's replay window, max_replay_bytes.
+type ReplayFloor struct {
+	Held         bool      `json:"held"`
+	Gated        bool      `json:"gated"`
+	Pool         uint32    `json:"pool"`
+	PG           uint32    `json:"pg"`
+	AgeUs        core.Tick `json:"age_us"`
+	LagBytes     uint64    `json:"lag_bytes"`
+	Segments     uint32    `json:"waiting_segments"`
+	Slots        uint32    `json:"waiting_slots"`
+	CleanerShort bool      `json:"cleaner_short"`
+	WindowBytes  uint64    `json:"window_bytes"`
 }
 
 // DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical

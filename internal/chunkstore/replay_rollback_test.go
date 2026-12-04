@@ -589,6 +589,39 @@ func TestASlotAGatedWriteEmptiedWaitsUntilTheFloorPassesIt(t *testing.T) {
 	h.checkSlots()
 }
 
+// A gated write its PG has not decided holds the replay floor: the store names it as the floor's
+// holder, gated, with when it became durable and the log bytes made durable since, and counts the
+// chunk slot another gated write emptied past the floor as waiting on it. Once the write is decided,
+// nothing holds the floor.
+func TestDiskFactsGiveTheReplayFloorAndWhatWaitsOnIt(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	h.inv.Off(invMove)
+	h.inv.Off(invReads)
+	a, b := chunk(2), chunk(3)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.sync(h.write(chunk(4), 0, pattern(4, core.ChunkSize), 0))
+	h.sync(h.write(b, 0, pattern(1, core.ChunkSize), 0))
+	if f := h.s.ReplayFloor(); f.Held || f.Slots != 0 || f.WindowBytes != h.s.cfg.Log.MaxReplayBytes {
+		t.Fatalf("with no gated write: %+v", f)
+	}
+	before := h.ctx.Now
+	h.gated(a, 0, fill(4*core.BlockSize, 0x22), 2)
+	h.settle()
+	h.gated(b, 0, pattern(2, core.ChunkSize), 2)
+	h.settle()
+	h.commit(b, h.s.Newest(testPool, b))
+	h.settle()
+	f := h.s.ReplayFloor()
+	if !f.Held || !f.Gated || f.Pool != testPool || f.Chunk != a || f.At < before || f.At > h.ctx.Now || f.LagBytes < core.ChunkSize || f.Slots != 1 {
+		t.Fatalf("an undecided gated write under a slot emptied past it: %+v", f)
+	}
+	h.commit(a, h.s.Newest(testPool, a))
+	h.settle()
+	if f := h.s.ReplayFloor(); f.Held {
+		t.Fatalf("a decided write still holds the floor: %+v", f)
+	}
+}
+
 // A member's write is not gated, so it is mapped once durable, but replay holds it all the same when its interval is at
 // or past the PG's newest persisted decision: the cleaner keeps the segment holding what it overwrote until the replay
 // floor passes it too. Freed, that segment was reused for metadata, and the restarted store's settle of the write took

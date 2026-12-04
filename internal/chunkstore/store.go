@@ -174,25 +174,6 @@ const (
 	opPersist
 )
 
-type itemState uint8
-
-const (
-	itemQueued itemState = iota
-	itemDurable
-	itemFailed
-)
-
-type item struct {
-	entry        disklog.Entry
-	buf          core.IOBuf
-	ticket       disklog.Ticket
-	state        itemState
-	lba          core.LBA
-	headerBlocks uint32
-	payload      uint64
-	lsn          uint64
-}
-
 type op struct {
 	kind      opKind
 	req       Request
@@ -2104,7 +2085,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			s.raft.Recovered(log)
 			out.Mail = s.raft.Mail(out.Mail)
 		}
-		s.gateHeld()
+		s.gateHeld(ctx.Now)
 		s.freeSlots(true)
 	case disklog.RecoveryFailed:
 		s.recoveryFailed(ctx, ev.Err)
@@ -2214,10 +2195,11 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 }
 
 // gateHeld hands the versions replay still holds to the store as gated writes and punches,
-// whose records are durable and whose clients are gone, for the next decision to settle.
-func (s *Store) gateHeld() {
+// whose records are durable and whose clients are gone, for the next decision to settle, as durable at now.
+func (s *Store) gateHeld(now core.Tick) {
 	for k := range s.held {
 		it := &s.held[k]
+		it.at = now
 		ci := s.chunkSlot(it.entry.Pool, it.entry.Chunk)
 		cs := &s.chunks[ci]
 		if n := len(cs.pending); n == 0 || s.ops[cs.pending[n-1]].version != it.entry.Version {
@@ -2294,7 +2276,7 @@ func (s *Store) durable(ctx *core.Context, ev *disklog.Event, out *Output) {
 			continue
 		}
 		it := &s.ops[si.op].items[si.item]
-		it.entry, it.state, it.lba, it.headerBlocks, it.payload, it.lsn = ev.Entries[i], itemDurable, ev.LBA, ev.HeaderBlocks, ev.Payloads[i], ev.LSN
+		it.entry, it.state, it.lba, it.headerBlocks, it.payload, it.lsn, it.at, it.pos = ev.Entries[i], itemDurable, ev.LBA, ev.HeaderBlocks, ev.Payloads[i], ev.LSN, ctx.Now, s.log.DurableBytes()
 		if s.ops[si.op].kind == opPersist {
 			s.persisted(ctx, si.op, nil, out)
 			continue

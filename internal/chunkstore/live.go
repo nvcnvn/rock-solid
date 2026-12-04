@@ -9,6 +9,79 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
+type itemState uint8
+
+const (
+	itemQueued itemState = iota
+	itemDurable
+	itemFailed
+)
+
+// item is one entry of an op's record; once durable, at is when it became so and pos the log's
+// DurableBytes then, a replayed one's at taken when replay ended and its pos 0.
+type item struct {
+	entry        disklog.Entry
+	buf          core.IOBuf
+	ticket       disklog.Ticket
+	state        itemState
+	lba          core.LBA
+	headerBlocks uint32
+	payload      uint64
+	lsn          uint64
+	at           core.Tick
+	pos          uint64
+}
+
+// ReplayFloor is what holds a store's replay floor and what waits on it: the oldest item durable but
+// not yet mapped, as a gated write its PG has not decided is, past which no checkpoint's replay point
+// moves; whether it is gated, its chunk, when it became durable and the log bytes made durable since,
+// all of which a restart replays (since the store opened, for one replay held); the segments the
+// cleaner last found cleanable but for the floor and the chunk slots emptied past it; whether the
+// store is short of clean_free while they wait; and max_replay_bytes, the window replay is paced by.
+type ReplayFloor struct {
+	Held, Gated     bool
+	Pool            core.PoolID
+	Chunk           core.ChunkID
+	At              core.Tick
+	LagBytes        uint64
+	Segments, Slots int
+	Short           bool
+	WindowBytes     uint64
+}
+
+// ReplayFloor reports what holds the store's replay floor and what waits on it.
+func (s *Store) ReplayFloor() ReplayFloor {
+	f := ReplayFloor{WindowBytes: s.cfg.Log.MaxReplayBytes}
+	if s.log == nil {
+		return f
+	}
+	lsn := uint64(0)
+	for i := range s.ops {
+		o := &s.ops[i]
+		if o.kind == opRead || o.kind == 0 {
+			continue
+		}
+		for j := range o.items {
+			if it := &o.items[j]; it.state == itemDurable && (!f.Held || it.lsn < lsn) {
+				lsn, f.Held, f.Gated, f.Pool, f.Chunk, f.At = it.lsn, true, o.req.Gated, o.req.Pool, o.req.Chunk, it.at
+				f.LagBytes = s.log.DurableBytes() - min(it.pos, s.log.DurableBytes())
+			}
+		}
+	}
+	for _, seg := range s.cl.floorSegs {
+		if s.replayRemaps(seg) {
+			f.Segments++
+		}
+	}
+	for _, lba := range s.freed {
+		if s.replayRemaps(uint32(uint64(lba) / uint64(s.sb.SegmentBlocks))) {
+			f.Slots++
+		}
+	}
+	f.Short = f.Segments+f.Slots > 0 && s.roomShort()
+	return f
+}
+
 // mapGated maps a gated item, counting its blocks live again, as mapHeld does.
 func (s *Store) mapGated(it *item) {
 	s.unmappedLive(it, 1)

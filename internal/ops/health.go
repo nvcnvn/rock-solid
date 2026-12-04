@@ -163,10 +163,12 @@ type DiskStatus struct {
 	Damped      bool      `json:"damped"`
 	Normal      bool      `json:"normal"`
 	NormalAgeUs core.Tick `json:"normal_age_us"`
-	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, from its node.
-	Failing string     `json:"failing" name:"no"`
-	Error   string     `json:"error" name:"no"`
-	Health  DiskHealth `json:"health"`
+	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, and Floor
+	// what holds its replay floor, from its node.
+	Failing string      `json:"failing" name:"no"`
+	Error   string      `json:"error" name:"no"`
+	Health  DiskHealth  `json:"health"`
+	Floor   ReplayFloor `json:"replay_floor"`
 }
 
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
@@ -530,7 +532,7 @@ func (v *view) disks() []DiskStatus {
 		if f := v.facts(d.Node); f != nil {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
-					s.Path, s.Health, s.Error = k.Path, k.Health, k.Error
+					s.Path, s.Health, s.Error, s.Floor = k.Path, k.Health, k.Error, k.Floor
 				}
 			}
 		}
