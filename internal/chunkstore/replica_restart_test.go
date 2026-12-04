@@ -119,3 +119,13 @@ func TestAReplicasRequestBaseLeavesRoomBelowTheSendCount(t *testing.T) {
 		}
 	}
 }
+
+// Regression (seed 29984 of the fault run, issue #72): a member crashed 37 ms before the run's end
+// replayed its current interval's acknowledged versions gated, and the run ended while its ask for
+// the interval that settles them was still unsent, so it checked a member that mapped an older version.
+func TestTheFaultRunWaitsForARestartedMembersAsk(t *testing.T) {
+	t.Parallel()
+	if _, err := runFaultsOn(t, 29984, 2, 24, nil, slotSeed(29984, 16), true); err != nil {
+		t.Fatal(err)
+	}
+}
