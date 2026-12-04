@@ -64,3 +64,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-04T15:46:34Z	1351be4170ebd06847748faefc33c51d1aa8f16c	27	164884	6	609.1	ok	-
 2026-12-04T16:17:23Z	61a1c47aab91b98c9070df0c36eec7fffac49270	1048583	0	1	0.0	incomplete	-
 2026-12-04T16:17:50Z	050f12d8991a7358fbf28aefabfeb0f433fd8dcf	28	164544	6	643.7	fail	TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts@8679
+2026-12-04T16:49:44Z	050f12d8991a7358fbf28aefabfeb0f433fd8dcf	29	159988	6	523.9	fail	TestTheMountsLapseRunKeepsItsInvariants@4455,TestReplicatedWritesSurviveFaults@29984
