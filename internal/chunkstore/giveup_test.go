@@ -245,6 +245,16 @@ func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
 	}
 }
 
+// Seed 1136 of TestGiveUpsUnderFaultsLoseOnlyWhatIsLost: disks 4 and 5 hold the chunk's newest acknowledged version
+// when they are declared lost, and members 1 and 2 list it, so it is unfound; disk 3, out of the PG, still holds a
+// version written before it, which serves no acknowledged write the newest superseded.
+func TestGiveUpRunSeed1136AStaleCopyIsNotStranded(t *testing.T) {
+	t.Parallel()
+	if _, err := giveUpRun(t, 1136); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
 // seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
 // (2 of 40).
