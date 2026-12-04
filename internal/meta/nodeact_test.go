@@ -640,3 +640,34 @@ func TestAuditEntriesFitATableOverItsBudget(t *testing.T) {
 		t.Fatalf("%d audit entries", r.ctl.auditHi)
 	}
 }
+
+// A new deadline for a node already in maintenance or held is a change: it is answered once the
+// record commits it, with its audit entry.
+func TestANewDeadlineCommitsWithItsEntry(t *testing.T) {
+	r, in := poolRun(t)
+	r.recoverAll(in)
+	if err := r.ctl.Maintenance(r.now, 0, 3*AgeStep, false, false); err != nil {
+		t.Fatal(err)
+	}
+	for r.settle(in) {
+	}
+	a := Admin{Op: AdminMaintenance, Node: 0, For: 30 * AgeStep, Audit: AuditInfo{At: 1}}
+	if err := r.ctl.Maintenance(r.now, 0, a.For, false, false); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.Audit(&a, chunkstore.Pool{}, "")
+	if done, _ := r.ctl.nodeSettled(&a); done {
+		t.Fatal("a new deadline settled before it committed")
+	}
+	for r.settle(in) {
+	}
+	if d := r.disk(1); d.MaintLeft < 29*AgeStep {
+		t.Fatalf("disk 1 committed as %+v", d)
+	}
+	if seqs, _ := r.audits(); len(seqs) != 1 {
+		t.Fatalf("entries %v", seqs)
+	}
+	if done, _ := r.ctl.nodeSettled(&a); !done {
+		t.Fatal("the new deadline committed and did not settle")
+	}
+}
