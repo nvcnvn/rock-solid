@@ -26,7 +26,7 @@ epoch/neg-edit-keeps-interval	chunkstore.editKeepsInterval	TestPlantedPeeringBug
 # neg-expiry-keeps-interval trips because the expiry rewrites the marks its interval's acknowledgments were counted
 # against; the plant breaks the code's rule that the expiry starts a new interval, so a node on the old table refuses
 # or re-reads it (TestMaintenanceExpiryStartsInterval).
-epoch/neg-expiry-keeps-interval	open	Node actions and the audit log
+epoch/neg-expiry-keeps-interval	chunkstore.expiryKeepsInterval	TestMaintenanceExpiryStartsInterval
 epoch/neg-fence-on-arrival	chunkstore.fenceOnArrival,listerOrders	TestPlantedReadBugsBreakTheReadRun
 epoch/neg-fresh-grant-no-table-check	chunkstore.freshGrantNoCheck	TestPlantedBugsBreakTheirTraces
 epoch/neg-gone-while-up	chunkstore.goneWhileUp	TestPlantedPeeringBugsBreakTheOracle
@@ -98,9 +98,9 @@ sessions/neg-no-drift	meta.noDrift	TestPlantedClientSessionBugs
 sessions/neg-ignore-resumed	meta.ignoreResumed	TestPlantedClientSessionBugs
 sessions/neg-fixed-step-check	meta.fixedStepCheck	TestPlantedClientSessionBugs
 sessions/neg-window-per-run	meta.windowPerNode	TestPlantedClientSessionBugs
-sessions/neg-start-out-of-service	open	Node actions and the audit log
-sessions/neg-start-no-fact-check	open	Node actions and the audit log
-sessions/neg-fact-no-head-check	open	Node actions and the audit log
+sessions/neg-start-out-of-service	meta.acceptOutStart	TestOutOfServiceRefusesStarts
+sessions/neg-start-no-fact-check	meta.startNoFactCheck	TestOutOfServiceRefusesStarts
+sessions/neg-fact-no-head-check	meta.factNoHeadCheck	TestOutOfServiceFailsOnRacingStart
 purge/neg-daemon-punch	fsclient.daemonPunch	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan

@@ -521,8 +521,9 @@ func (h *CtlHost) startSession(ctx *core.Context, at core.NodeID, request uint64
 	if slices.Contains(h.starting, s) || !h.ctl.Serves(lease.Now(ctx), h.leased(ctx)) {
 		return
 	}
-	h.starting = append(h.starting, s)
-	h.ctl.StartSession(at.Node, request)
+	if h.ctl.StartSession(at.Node, request) {
+		h.starting = append(h.starting, s)
+	}
 }
 
 // renew answers a client's session heartbeat from the Control, which leaves unanswered one it

@@ -75,6 +75,8 @@ type ctlState struct {
 	diskV  uint64
 	format uint32
 	sess   SessionTable
+	// out is the nodes out of service, in order.
+	out []uint32
 }
 
 // Control is the control-plane leader's machine beside its group: it commits pools, placement
@@ -119,6 +121,8 @@ type Control struct {
 	now       core.Tick
 	marks     []diskMark
 	marksRead bool
+	// outs are the out-of-service facts staged.
+	outs []outFact
 	// refills are the down disks an operator asked refilled at once, or committed down for refill_after.
 	refills []uint32
 	// lists is the volumes whose deleting records shard leaders named and the table does not list.
@@ -165,6 +169,7 @@ type commit struct {
 	kept                  []chunkstore.Edit
 	push, session         bool
 	started               []SessionStart
+	facts                 []outFact
 }
 
 // NewControl reads the control plane's state from st, the control-plane group's applied state, for
@@ -611,6 +616,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 		out.Push, out.Delta = true, p.delta
 	}
 	c.starts = c.starts[len(p.started):]
+	c.outs = slices.DeleteFunc(c.outs, func(o outFact) bool { return slices.Contains(p.facts, o) })
 	for _, s := range p.started {
 		c.hear(s.ID)
 	}
@@ -862,6 +868,9 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			f := d.uvarint()
 			bad = len(name) != 0 || d.bad || len(d.b) != 0 || f == 0 || f > math.MaxUint32 || !bytes.Equal(binary.AppendUvarint(nil, f), v)
 			s.format = uint32(f)
+		case CtlNode:
+			bad = len(name) != 4 || len(v) != 1 || v[0] != 1
+			s.out = append(s.out, bigEndian.Uint32(name))
 		case CtlDeleting:
 			e, err := decodeDeleting(name, v)
 			bad = err != nil || e.Round > s.sess.Version || e.Next > s.sess.Next ||
@@ -945,60 +954,4 @@ func decodePool(b []byte) (chunkstore.Pool, error) {
 		return chunkstore.Pool{}, ErrMalformed
 	}
 	return p, nil
-}
-
-// A group's shard map entry: its range start as length and bytes, its last replica ID, its boot
-// voters, its voter count, then each voter's replica ID, node and disk, all as uvarints.
-func appendGroup(dst []byte, g *Group) []byte {
-	dst = binary.AppendUvarint(binary.AppendUvarint(appendBytes(dst, g.Start), g.LastID), g.Boot)
-	dst = binary.AppendUvarint(dst, uint64(len(g.Voters)))
-	for _, v := range g.Voters {
-		dst = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(dst, v.ID), uint64(v.Node)), uint64(v.Disk))
-	}
-	return dst
-}
-
-// freshAfter reports whether g's voters are distinct, none above g's last ID, nor its Boot, and,
-// when g follows old (ok), its last ID is no lower and each voter old's plan lacks is above old's
-// last ID, and a plan that differs from old's names one: a plan of voters some earlier configuration
-// had would let a stale report of that configuration complete it. Its Boot is old's once old handed
-// out an ID, since a replica takes its boot state from it.
-func (g *Group) freshAfter(old *Group, ok bool) bool {
-	if g.Boot > g.LastID || ok && old.LastID != 0 && g.Boot != old.Boot {
-		return false
-	}
-	fresh := false
-	for i, v := range g.Voters {
-		if v.ID == 0 || v.ID > g.LastID || slices.ContainsFunc(g.Voters[:i], func(o Replica) bool { return o.ID == v.ID }) {
-			return false
-		}
-		if !ok || slices.ContainsFunc(old.Voters, func(o Replica) bool { return o.ID == v.ID }) {
-			continue
-		}
-		if v.ID <= old.LastID {
-			return false
-		}
-		fresh = true
-	}
-	return !ok || g.LastID >= old.LastID && (fresh || len(g.Voters) == len(old.Voters))
-}
-
-// decodeGroup decodes group id's entry; ErrMalformed for a start over MaxKey, a Boot or voter ID
-// above the last one handed out, a voter ID repeated, or anything appendGroup would not write.
-func decodeGroup(id uint64, b []byte) (Group, error) {
-	d := decoder{b: b}
-	g := Group{ID: id, Start: slices.Clone(d.bytes()), LastID: d.uvarint(), Boot: d.uvarint()}
-	d.bad = d.bad || g.Boot > g.LastID
-	n := d.uvarint()
-	for i := uint64(0); i < n && !d.bad; i++ {
-		v := Replica{ID: d.uvarint(), Node: uint32(d.uvarint()), Disk: uint32(d.uvarint())}
-		if v.ID == 0 || v.ID > g.LastID || slices.ContainsFunc(g.Voters, func(o Replica) bool { return o.ID == v.ID }) {
-			d.bad = true
-		}
-		g.Voters = append(g.Voters, v)
-	}
-	if d.bad || len(d.b) != 0 || len(g.Start) > MaxKey || !bytes.Equal(appendGroup(nil, &g), b) {
-		return Group{}, ErrMalformed
-	}
-	return g, nil
 }

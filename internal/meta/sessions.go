@@ -130,12 +130,17 @@ type sessTimer struct {
 func (c *Control) SessionTable() *SessionTable { return &c.sess }
 
 // StartSession stages a session for a daemon on node's start request, which the next Step commits
-// with a new ID, or answers with the session that request already started.
-func (c *Control) StartSession(node uint32, request uint64) {
+// with a new ID, or answers with the session that request already started; it refuses, reporting
+// false, a start from a node out of service or whose fact is staged.
+func (c *Control) StartSession(node uint32, request uint64) bool {
+	if c.outOf(node) && !c.plant.acceptOutStart {
+		return false
+	}
 	s := SessionStart{Node: node, Request: request}
 	if !slices.Contains(c.starts, s) {
 		c.starts = append(c.starts, s)
 	}
+	return true
 }
 
 // FetchAnswer is the session table at t as storage nodes hold it, for a node's fetch, or false
@@ -309,6 +314,11 @@ type sessionPlants struct {
 	lostNoReset bool
 	// noHeadCheck is not the model's: a session Txn without its check of the table's head.
 	noHeadCheck bool
+	// acceptOutStart, startNoFactCheck and factNoHeadCheck are the sessions model's
+	// neg-start-out-of-service, neg-start-no-fact-check and neg-fact-no-head-check: the leader takes
+	// a start from a node out of service, a start's Txn does not check the node's fact, and a
+	// fact's Txn does not check the session table's head.
+	acceptOutStart, startNoFactCheck, factNoHeadCheck bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.
@@ -492,6 +502,9 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		}
 		return left
 	})
+	if !c.plant.acceptOutStart {
+		c.starts = slices.DeleteFunc(c.starts, func(s SessionStart) bool { return c.outOf(s.Node) })
+	}
 	for _, s := range c.starts {
 		if len(ops) >= maxSessionOps {
 			break
@@ -502,7 +515,11 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		n.Sessions = append(n.Sessions, e)
 		p.started = append(p.started, s)
 		ops = append(ops, Put(sessionKey(s.ID), appendSession(nil, &e)))
+		if !c.plant.startNoFactCheck {
+			ops = append(ops, guard(nodeKey(s.Node), slices.Contains(c.out, s.Node), []byte{1}))
+		}
 	}
+	ops = c.factOps(ops, p)
 	if len(ops) == 0 && n.Acked == c.sess.Acked && (c.current || !head) {
 		return false, nil
 	}
@@ -513,7 +530,7 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 	if n.Next != 0 {
 		tx.Ops = slices.Insert(tx.Ops, 2, Put(sessionKey(0), appendSessionHead(nil, n)))
 	}
-	if c.plant.noHeadCheck {
+	if c.plant.noHeadCheck || c.plant.factNoHeadCheck && len(p.facts) > 0 {
 		tx.Ops = tx.Ops[1:]
 	}
 	if _, err := tx.Check(); err != nil {

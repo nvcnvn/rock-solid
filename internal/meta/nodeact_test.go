@@ -328,3 +328,134 @@ func TestDrainRefusedWithoutDestination(t *testing.T) {
 		t.Fatalf("a fourth disk: %v", err)
 	}
 }
+
+// drive steps the leader holding its lease up to n times, answering each proposal whether it
+// commits or fails its checks.
+func (r *ctlRun) drive(n int) {
+	r.t.Helper()
+	for range n {
+		if !r.propose(&ControlInputs{Now: r.now, Raw: r.raw, Leased: true}) {
+			continue
+		}
+		r.answer()
+		r.c.agree()
+	}
+}
+
+// outRun is a ctlRun whose node 3 started a session that was then fenced and acknowledged, so it
+// left the table, and whose disk 4, node 3's, is down.
+func outRun(t *testing.T) *ctlRun {
+	r := newCtlRun(t)
+	r.ctl.StartSession(3, 7)
+	first := r.sessStep().Started[0].ID
+	r.fail(4)
+	if err := r.ctl.OutOfService(r.now, 3, false); !errors.Is(err, ErrSessionsLive) {
+		t.Fatalf("a live session: %v", err)
+	}
+	for !r.fenced(first) {
+		r.tick(sec)
+		r.sessStep()
+	}
+	if err := r.ctl.OutOfService(r.now, 3, false); !errors.Is(err, ErrSessionsLive) {
+		t.Fatalf("a fence not acknowledged: %v", err)
+	}
+	for _, n := range []uint32{0, 1, 2, 4} {
+		nr := r.reports[n]
+		nr.Sessions = r.ctl.SessionTable().Version
+		r.heartbeat(&nr)
+	}
+	r.drive(4)
+	if !fencedAll(r.ctl.SessionTable(), 3) {
+		t.Fatalf("the fence was not acknowledged: %+v", *r.ctl.SessionTable())
+	}
+	return r
+}
+
+// The leader refuses a node's out-of-service fact while a disk of it is up, a session of it live,
+// or fenced with its fence not yet acknowledged, and commits it once the fence is acknowledged.
+func TestOutOfServiceNeedsAcknowledgedFence(t *testing.T) {
+	r := outRun(t)
+	if err := r.ctl.OutOfService(r.now, 2, false); !errors.Is(err, ErrNodeNotDown) {
+		t.Fatalf("a node with its disk up: %v", err)
+	}
+	if err := r.ctl.OutOfService(r.now, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	r.drive(2)
+	if got := r.ctl.OutOfServiceNodes(); !slices.Equal(got, []uint32{3}) || r.ctl.OutOfServiceStaged(3, true) {
+		t.Fatalf("out of service: %v", got)
+	}
+	if err := r.ctl.OutOfService(r.now, 3, true); err != nil {
+		t.Fatal(err)
+	}
+	r.drive(2)
+	if got := r.ctl.OutOfServiceNodes(); len(got) != 0 {
+		t.Fatalf("out of service after the end: %v", got)
+	}
+}
+
+// A node out of service gets no new session: the leader refuses its start, and a start a leader
+// that has not seen the fact staged fails its Txn's check of the node's fact; planted without
+// that check, it starts, and planted to take the start, the leader starts one.
+func TestOutOfServiceRefusesStarts(t *testing.T) {
+	r := outRun(t)
+	r.ctl.plant.acceptOutStart = true
+	if err := r.ctl.OutOfService(r.now, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	r.drive(2)
+	if !r.ctl.StartSession(3, 8) {
+		t.Fatal("planted, the leader refused the start")
+	}
+	r.drive(2)
+	if fencedAll(r.ctl.SessionTable(), 3) {
+		t.Fatal("planted, the leader started no session")
+	}
+	for _, planted := range []bool{false, true} {
+		r := outRun(t)
+		stale := r.load(r.l)
+		stale.plant.startNoFactCheck = planted
+		if err := r.ctl.OutOfService(r.now, 3, false); err != nil {
+			t.Fatal(err)
+		}
+		r.drive(2)
+		if r.ctl.StartSession(3, 8) {
+			t.Fatal("the leader took a start from a node out of service")
+		}
+		if !stale.StartSession(3, 9) {
+			t.Fatal("a stale leader refused the start")
+		}
+		r.ctl = stale
+		r.drive(4)
+		live := !fencedAll(r.ctl.SessionTable(), 3)
+		if live != planted {
+			t.Fatalf("planted %v: a session of node 3 live %v, table %+v", planted, live, *r.ctl.SessionTable())
+		}
+	}
+}
+
+// A start that commits between the leader's check of the node's sessions and its fact's commit
+// fails the fact's check of the session table's head, and the fact, checked again, is refused;
+// planted without that check, the fact commits beside the live session.
+func TestOutOfServiceFailsOnRacingStart(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		r := outRun(t)
+		mine, other := r.ctl, r.load(r.l)
+		mine.plant.factNoHeadCheck = planted
+		if err := mine.OutOfService(r.now, 3, false); err != nil {
+			t.Fatal(err)
+		}
+		other.StartSession(3, 9)
+		r.ctl = other
+		r.drive(2)
+		r.ctl = mine
+		r.drive(4)
+		if fencedAll(other.SessionTable(), 3) {
+			t.Fatal("the racing start did not commit")
+		}
+		out := slices.Contains(r.ctl.OutOfServiceNodes(), 3)
+		if out != planted || !planted && (fencedAll(r.ctl.SessionTable(), 3) || r.ctl.OutOfServiceStaged(3, true)) {
+			t.Fatalf("planted %v: out of service %v beside node 3's sessions %+v", planted, out, *r.ctl.SessionTable())
+		}
+	}
+}

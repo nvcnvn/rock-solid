@@ -10,7 +10,8 @@ import (
 )
 
 // The node actions are docs/design/operator-tools.md's Actions; the maintenance mark's expiry is
-// models/epoch/epoch.tla's MarkDisk from maint to down.
+// models/epoch/epoch.tla's MarkDisk from maint to down, the out-of-service fact
+// models/sessions/sessions.tla's StageStart, CommitStart, StageFact and CommitFact.
 
 var (
 	// ErrUnknownNode reports a node action on a node with no disk the record holds.
@@ -25,6 +26,8 @@ var (
 	ErrGroupMajority = errors.New("meta: a metadata group would be left without a majority of up voters")
 	// ErrNoDestination reports a drain of a disk some of whose members no other disk can take.
 	ErrNoDestination = errors.New("meta: no disk can take some member of the disk")
+	// ErrSessionsLive reports an out-of-service fact for a node with a session not fenced with its fence acknowledged.
+	ErrSessionsLive = errors.New("meta: a session of the node is not fenced with its fence acknowledged")
 	// ErrNoRefillDisk reports a refill of a node some of whose members no eligible disk can take.
 	ErrNoRefillDisk = errors.New("meta: no eligible disk can take some member of the node")
 )
@@ -302,4 +305,73 @@ func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 		}
 	}
 	return nil
+}
+
+// outFact is an out-of-service fact staged for node, or with !on its end.
+type outFact struct {
+	node uint32
+	on   bool
+}
+
+func nodeKey(node uint32) []byte { return ctlKey(CtlNode, bigEndian.AppendUint32(nil, node)) }
+
+// OutOfService stages node's out-of-service fact, or with end its end, which the next session
+// Txn commits, checking the session table's head. From then on the leader refuses every session
+// start from the node, and a start's Txn checks the node has no fact. ErrNodeNotDown while a disk
+// of the node is up or in maintenance; ErrSessionsLive while a session of it is not fenced with
+// its fence acknowledged, checked again when the Txn is made.
+func (c *Control) OutOfService(now core.Tick, node uint32, end bool) error {
+	c.begin(now)
+	if !end {
+		if !c.downNode(c.nodeDisks(node)) {
+			return ErrNodeNotDown
+		}
+		if !fencedAll(&c.sess, node) {
+			return ErrSessionsLive
+		}
+	}
+	c.outs = slices.DeleteFunc(c.outs, func(o outFact) bool { return o.node == node })
+	if slices.Contains(c.out, node) == end {
+		c.outs = append(c.outs, outFact{node, !end})
+	}
+	return nil
+}
+
+// OutOfServiceNodes is the nodes whose out-of-service fact committed, in order.
+func (c *Control) OutOfServiceNodes() []uint32 { return slices.Clone(c.out) }
+
+// OutOfServiceStaged reports whether node's fact, or with !on its end, is staged.
+func (c *Control) OutOfServiceStaged(node uint32, on bool) bool {
+	return slices.Contains(c.outs, outFact{node, on})
+}
+
+// outOf reports whether node is out of service, or its fact is staged.
+func (c *Control) outOf(node uint32) bool {
+	return slices.Contains(c.out, node) || slices.Contains(c.outs, outFact{node, true})
+}
+
+// fencedAll reports whether every session of node in t is fenced at a version t acknowledged.
+func fencedAll(t *SessionTable, node uint32) bool {
+	return !slices.ContainsFunc(t.Sessions, func(e SessionEntry) bool { return e.Node == node && (e.Fenced == 0 || e.Fenced > t.Acked) })
+}
+
+// factOps appends the writes of the staged facts to a session Txn p makes, dropping a fact whose
+// node has a session not fenced with its fence acknowledged.
+func (c *Control) factOps(ops []Op, p *commit) []Op {
+	c.outs = slices.DeleteFunc(c.outs, func(o outFact) bool { return o.on && !fencedAll(&c.sess, o.node) })
+	for _, o := range c.outs {
+		if len(ops) >= maxSessionOps {
+			break
+		}
+		i, ok := slices.BinarySearch(p.next.out, o.node)
+		if o.on && !ok {
+			p.next.out = slices.Insert(slices.Clone(p.next.out), i, o.node)
+			ops = append(ops, Put(nodeKey(o.node), []byte{1}))
+		} else if !o.on && ok {
+			p.next.out = slices.Delete(slices.Clone(p.next.out), i, i+1)
+			ops = append(ops, Delete(nodeKey(o.node)))
+		}
+		p.facts = append(p.facts, o)
+	}
+	return ops
 }
