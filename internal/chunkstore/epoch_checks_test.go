@@ -109,11 +109,16 @@ func (c *rcluster) inactive() error {
 	return nil
 }
 
-// askOpen reports whether a running primary asked for the interval after one its table still has.
+// askOpen reports whether a running primary asked for the interval after one its table still has, or a restarted member asks for it.
 func (c *rcluster) askOpen() bool {
 	for n, r := range c.reps {
 		if !c.s.Node(uint32(n)).Up() {
 			continue
+		}
+		for _, a := range r.asks {
+			if _, e := c.table.entry(a.PG); e != nil && e.Interval == a.Interval {
+				return true
+			}
 		}
 		for _, l := range r.leads {
 			if _, e := c.table.entry(l.pg); l.asking && l.asked && e != nil && e.Interval == l.interval {
