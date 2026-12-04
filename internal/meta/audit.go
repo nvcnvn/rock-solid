@@ -12,6 +12,9 @@ import (
 // the Txn that adds one past it.
 const MaxAudit = 1000
 
+// maxAuditsPerTxn is the most staged entries one Txn writes, one bit each of commit.audits.
+const maxAuditsPerTxn = 64
+
 // auditWait is an audit entry staged for an operator's command, written in the Txn that gives the
 // state the command asked for.
 type auditWait struct {
@@ -52,7 +55,7 @@ func (c *Control) Audit(a *Admin, want chunkstore.Pool, note string) {
 func (c *Control) auditOps(ops []Op, p *commit) []Op {
 	n := &p.next
 	p.audits = 0
-	for i, w := range c.audits[:min(64, len(c.audits))] {
+	for i, w := range c.audits[:min(maxAuditsPerTxn, len(c.audits))] {
 		if !took(n, &w.a, w.want) || took(&c.ctlState, &w.a, w.want) {
 			continue
 		}
@@ -65,6 +68,16 @@ func (c *Control) auditOps(ops []Op, p *commit) []Op {
 		}
 	}
 	return ops
+}
+
+// auditRoom bounds the bytes auditOps adds to a Txn: each entry it may write, its key and the
+// delete of the oldest.
+func (c *Control) auditRoom() int {
+	n := 0
+	for _, w := range c.audits[:min(maxAuditsPerTxn, len(c.audits))] {
+		n += len(w.entry) + 64
+	}
+	return n
 }
 
 // unaudit drops the staged entry of command a, refused before it committed.
@@ -84,7 +97,7 @@ func pgID(a *Admin) core.PGID { return core.PGID{Pool: a.Pool, Index: a.PG} }
 func (c *Control) settleAudits(p *commit) {
 	i := 0
 	c.audits = slices.DeleteFunc(c.audits, func(w auditWait) bool {
-		wrote := i < 64 && p.audits&(1<<i) != 0
+		wrote := i < maxAuditsPerTxn && p.audits&(1<<i) != 0
 		i++
 		return wrote
 	})

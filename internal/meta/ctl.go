@@ -445,7 +445,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	used, _ := (&Txn{Ops: slices.Concat(c.guards(n.pools), ops, staged)}).Check()
 	var left *core.PGID
 	n.table, _, left = chunkstore.Next(&c.table, &chunkstore.Inputs{Now: in.Now, Pools: pin, Asks: c.asks, Activations: c.table.Reported(nil, c.acts), Recovered: c.table.Reported(nil, c.rcv), Edits: edits, GiveUps: giveUps, Moves: in.Moves,
-		Budget: MaxCtlTxnBytes - used - headOps*(len(pin)+len(c.table.Pools)+1), Cost: entryCost, From: c.from})
+		Budget: MaxCtlTxnBytes - used - headOps*(len(pin)+len(c.table.Pools)+1) - c.auditRoom(), Cost: entryCost, From: c.from})
 	if left != nil {
 		c.from, p.asks, p.acts, p.rc = *left, 0, 0, 0
 	}
