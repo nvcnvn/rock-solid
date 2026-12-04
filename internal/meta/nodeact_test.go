@@ -580,6 +580,10 @@ func TestAuditEntryFitsMaxValue(t *testing.T) {
 	if len(e) > MaxValue || !bytes.Contains(e, []byte("ops@host")) || !bytes.Contains(e, []byte("forced past")) {
 		t.Fatalf("an entry of %d bytes: %q", len(e), e)
 	}
+	big := strings.Repeat("y", 2*MaxValue)
+	if e := appendAudit(nil, &AuditInfo{Command: big, Args: "2", Operator: big}, ""); len(e) > MaxValue {
+		t.Fatalf("an entry of %d bytes with a long command and operator", len(e))
+	}
 	short := AuditInfo{Command: "node hold", Args: "2 --for 1h", Operator: "ops"}
 	if e := appendAudit(nil, &short, ""); !bytes.Contains(e, []byte("2 --for 1h")) {
 		t.Fatalf("short arguments cut: %q", e)
