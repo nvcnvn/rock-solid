@@ -267,7 +267,9 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	}
 	m.nl.Begin(ctx)
 	m.p.loops[0].mail.run(ctx)
-	if m.mnt != nil {
+	// A resume's pass hands the mount no lease before the node ends it: the clocks that count it
+	// may have stood still, so what they show left may have run out.
+	if m.mnt != nil && ev.Kind != core.EvResumed {
 		acts = m.mnt.session(ctx, m.nl.N, acts)
 	}
 	switch {

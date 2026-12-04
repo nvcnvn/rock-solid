@@ -535,8 +535,8 @@ func (d *daemon) left() core.Tick {
 
 func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
 
-// renew hands the mount its session and the lease's time left, counts the daemon's session lease as
-// its node's session client would, hands the mount the session and the lease's time left again,
+// renew hands the mount its session and the lease's time left, but on a resume, whose clocks may
+// have stood still, counts the daemon's session lease as its node's session client would, hands the mount the session and the lease's time left again,
 // then a Resumed, reading the kernel's queue dry first, as a node's loop does: the lease runs
 // runLease from the daemon's last pass, renewed at each of its passes but while it is cut off from
 // the control plane, and ends on a Resumed, renewed no sooner than the next pass, as a renewal is
@@ -544,7 +544,9 @@ func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
 // leaseTimer for a cut's end or a resume's next pass, at which it renews.
 func (d *daemon) renew(resumed bool) {
 	r, now := d.r, d.r.s.Time()
-	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+	if !resumed {
+		d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+	}
 	before := d.g.until > d.ctx.Now
 	if d.leaseEnd != 0 && (resumed || d.ctx.Now >= d.leaseEnd) {
 		at := now
