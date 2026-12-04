@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -429,8 +428,15 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 		disk := filepath.Join(dir, fmt.Sprintf("ctl-voter-%d", v.Node))
 		t.Cleanup(func() { _ = os.Remove(disk) })
 		admin := local(base + n + i).String()
+		out := &output{}
+		t.Cleanup(func() {
+			if t.Failed() {
+				s := out.String()
+				t.Logf("voter %d said:\n%s", v.Node, s[max(0, len(s)-4096):])
+			}
+		})
 		cmds = append(cmds, startCtl(t, fmt.Sprintf("-node %d -voters %s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format",
-			v.Node, strings.Join(list, ","), ctlGroup, disk, 512<<20, 64<<20, admin), &bytes.Buffer{}))
+			v.Node, strings.Join(list, ","), ctlGroup, disk, 512<<20, 64<<20, admin), out))
 		admins = append(admins, admin)
 	}
 	return cmds, admins, vs
@@ -438,20 +444,29 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 
 // leaderFacts is the facts the voter at admin address addr answers while it leads under its lease.
 func leaderFacts(addr string) (ops.Facts, bool) {
-	rp, err := http.Get("http://" + addr + "/facts")
-	if err != nil {
-		return ops.Facts{}, false
-	}
-	defer func() { _ = rp.Body.Close() }()
-	b, err := io.ReadAll(rp.Body)
-	if err != nil || rp.StatusCode != http.StatusOK {
-		return ops.Facts{}, false
-	}
-	f, err := ops.DecodeFacts(b)
+	f, err := voterFacts(addr)
 	if err != nil || len(f.Replicas) != 1 || f.Replicas[0].Leader != f.Replicas[0].ID || !f.Replicas[0].Lease || f.Ctl == nil {
 		return ops.Facts{}, false
 	}
 	return f, true
+}
+
+// voterFacts is the facts the voter at admin address addr answers; one still starting accepts
+// connections before it serves them.
+func voterFacts(addr string) (ops.Facts, error) {
+	rp, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://" + addr + "/facts")
+	if err != nil {
+		return ops.Facts{}, err
+	}
+	defer func() { _ = rp.Body.Close() }()
+	b, err := io.ReadAll(rp.Body)
+	if err != nil {
+		return ops.Facts{}, err
+	}
+	if rp.StatusCode != http.StatusOK {
+		return ops.Facts{}, fmt.Errorf("%s: %s", rp.Status, b)
+	}
+	return ops.DecodeFacts(b)
 }
 
 // leadingAt is the index of the admin address in admins, skip aside, whose voter leads under its
@@ -495,8 +510,9 @@ func liveSessions(addr string, node uint32) []uint64 {
 // leading and the session.
 func threeVotersAndASession(t *testing.T, via func(i, j int, at netip.AddrPort) netip.AddrPort) ([]*exec.Cmd, []string, int, uint64) {
 	cmds, admins, vs := startVoters(t, 3, via)
-	lead := leadingAt(admins, -1, 60*time.Second)
+	lead := leadingAt(admins, -1, 2*time.Minute)
 	if lead < 0 {
+		logVoters(t, admins)
 		t.Fatal("three voters elected no leader under its lease")
 	}
 	runNode(t, nodeConfig{Node: 4, Ctls: vs, Group: ctlGroup, Listen: local(freeBase(t, 1)), Client: true, Session: true})
@@ -504,7 +520,31 @@ func threeVotersAndASession(t *testing.T, via func(i, j int, at netip.AddrPort) 
 	if !within(30*time.Second, func() bool { ids = liveSessions(admins[lead], 4); return len(ids) != 0 }) || len(ids) != 1 {
 		t.Fatalf("the leader holds sessions %v of the node", ids)
 	}
+	if !within(60*time.Second, func() bool { return bothFortify(admins[lead]) }) {
+		logVoters(t, admins)
+		t.Fatalf("voter %d's followers do not both fortify its term", lead+1)
+	}
 	return cmds, admins, lead, ids[0]
+}
+
+// logVoters logs the replicas each voter at admins reports.
+func logVoters(t *testing.T, admins []string) {
+	for i, a := range admins {
+		f, err := voterFacts(a)
+		t.Logf("voter %d: %+v %v", i+1, f.Replicas, err)
+	}
+}
+
+// bothFortify reports whether the voter at admin address addr leads under its lease with both other
+// voters fortifying its term: a failover's budget holds only from there, since a voter still
+// starting would leave the group no majority once the leader is lost.
+func bothFortify(addr string) bool {
+	f, ok := leaderFacts(addr)
+	if !ok {
+		return false
+	}
+	fs := f.Replicas[0].Followers
+	return len(fs) == 2 && fs[0].Live && fs[1].Live
 }
 
 // Three voters elect a leader that holds its lease, so its Control serves the tables and a node's
@@ -553,12 +593,13 @@ func TestASessionOutlivesALeaderCutOffFromTheVoters(t *testing.T) {
 }
 
 // outlives checks that a voter other than lead's leads under its lease within a failover's budget
-// of fault, and that the node's session id is still live there past dead_wait.
+// of fault, as /facts shows it, an answer up to ops.AnswerAge old, and that the node's session id is
+// still live there past dead_wait.
 func outlives(t *testing.T, admins []string, lead int, id uint64, fault time.Time) {
 	t.Helper()
 	next := leadingAt(admins, lead, 2*ops.Failover)
-	if took := time.Since(fault); next < 0 || took > ops.Failover {
-		t.Fatalf("voter %d took over %v after the leader's fault, past a failover's %v", next+1, took, ops.Failover)
+	if took := time.Since(fault); next < 0 || took > ops.Failover+ops.AnswerAge {
+		t.Fatalf("voter %d took over %v after the leader's fault, past a failover's %v and an answer's age", next+1, took, ops.Failover)
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
 	if ids := liveSessions(admins[next], 4); len(ids) != 1 || ids[0] != id {

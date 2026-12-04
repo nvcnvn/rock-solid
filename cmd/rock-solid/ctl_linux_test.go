@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -171,7 +172,7 @@ func TestCtlProcess(t *testing.T) {
 
 // startCtl starts the ctl process with args, its output going to out, with no recorder files
 // unless args name a -recorder.
-func startCtl(t *testing.T, args string, out *bytes.Buffer) *exec.Cmd {
+func startCtl(t *testing.T, args string, out io.Writer) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCtlProcess$", "-test.v")
 	cmd.Env = append(os.Environ(), "RS_CTL_ARGS=-recorder= "+args)
