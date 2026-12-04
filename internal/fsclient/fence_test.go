@@ -736,3 +736,24 @@ func TestAPartialUnlockInFlightAtAFenceLeavesTheRestLeft(t *testing.T) {
 	fh := h.open(data).Fh
 	h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
 }
+
+// A process that locked bytes of a file lets go of a left lock by unlocking those bytes, as it
+// would its lock: a mount kept refusing changes until it closed the file would stay refusing
+// under a process that keeps its files open.
+func TestALeftLockIsLetGoOfByUnlockingItsBytes(t *testing.T) {
+	h := newMount(t, Config{})
+	lock, lfh := h.create(meta.RootInode, "lock")
+	data, dfh := h.create(meta.RootInode, "data")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: data, Fh: dfh}))
+	h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 10, 19, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 30, 39, fuseproto.LockRead, false)))
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	fh := h.open(data).Fh
+	for _, b := range [][2]uint64{{10, 14}, {30, 39}, {0, 9}} {
+		h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, b[0], b[1], fuseproto.LockUnlock, false))
+		h.errno(h.write(data, fh, 0, []byte("x")), EIO)
+	}
+	h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 15, 19, fuseproto.LockUnlock, false))
+	h.ok(h.write(data, fh, 0, []byte("x")))
+}
