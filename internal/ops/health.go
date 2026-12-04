@@ -741,7 +741,12 @@ func (v *view) items(st *Status) {
 	for _, n := range st.Nodes {
 		switch {
 		case n.Mark == "down":
-			st.Now = append(st.Now, item("member_down", NodeName(n.Node)+" is down in the cluster map", explainNode(n.Node)))
+			text, target := NodeName(n.Node)+" is down in the cluster map", explainNode(n.Node)
+			if i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Node == n.Node && d.Damped }); i >= 0 {
+				text += fmt.Sprintf("; flap damping holds disk %d down until its heartbeats have been normal for flap_window", st.Disks[i].Disk)
+				target = fmt.Sprintf("rock-solid explain disk %d", st.Disks[i].Disk)
+			}
+			st.Now = append(st.Now, item("member_down", text, target))
 		case !n.Read && n.Node != 0:
 			text := n.CantReach()
 			if n.Mark == "" {

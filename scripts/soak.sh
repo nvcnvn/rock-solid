@@ -8,7 +8,8 @@
 # acknowledged checked to be there once. A nemesis seeded by RS_SOAK_SEED (default the time, logged)
 # picks one fault at a time: `kill -9` of a storage node then a restart, `kill -9` of a client
 # daemon whose successor must adopt its mount, SIGSTOP of a daemon past its lease, or a node cut
-# off; each healed fault must leave `rock-solid status` healthy within RS_SOAK_HEAL seconds (300).
+# off; each healed fault must leave `rock-solid status` healthy within RS_SOAK_HEAL seconds (300),
+# 600 more while flap damping holds a node down.
 # RS_SOAK_FAULTS lists the kinds drawn from (default all: kill-storage kill-client stop-storage
 # stop-client stop-ctl partition-storage partition-client), to leave out one whose bug is open.
 #
@@ -340,11 +341,16 @@ with open(sys.argv[1], "a") as lk:
 	python3 "$work/check.py" "$work/shared.copy" "$work/acked-10.c" "$work/acked-11.c"
 }
 
-# wait_healthy waits for status to say healthy, up to $heal seconds.
+# wait_healthy waits for status to say healthy, up to $heal seconds, and once flap_window (600 s)
+# more while flap damping holds a node down: a node marked down flap_count times within flap_window
+# rejoins only after a whole flap_window of normal heartbeats.
 wait_healthy() {
-	local end=$((SECONDS + heal))
+	local end=$((SECONDS + heal)) damped=
 	until status >"$work/status-last.txt" 2>&1; do
-		[ $SECONDS -lt $end ] || return 1
+		if [ $SECONDS -ge $end ]; then
+			[ -z "$damped" ] && grep -q 'flap damping holds' "$work/status-last.txt" || return 1
+			damped=1 end=$((end + 600))
+		fi
 		sleep 5
 	done
 }
