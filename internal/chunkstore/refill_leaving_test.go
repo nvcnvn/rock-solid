@@ -335,22 +335,7 @@ func (r *soleRun) giveUp() error {
 // chunk of the PG, one no earlier give-up covers, and is no up member of e, or can serve such a chunk g drops, as the
 // model's property 23. A disk holds a version its index has, current or whole, and any as new as the newest acknowledged.
 func (r *soleRun) onlyLost(e *PGEntry, g PGGiveUp) error {
-	acked := map[core.ChunkID][]uint64{}
-	for ch, v := range r.acked {
-		acked[ch] = append(acked[ch], v)
-	}
-	for id, rp := range r.c.cl.replies {
-		if ch, ok := r.c.updated[id]; ok && rp.Status == StatusOK && rp.Version != 0 {
-			acked[ch] = append(acked[ch], rp.Version)
-		}
-	}
-	for ch, vs := range acked {
-		vs = slices.DeleteFunc(vs, func(v uint64) bool {
-			return slices.ContainsFunc(e.GiveUps, func(x GiveUp) bool { return x.Interval >= intervalOf(v) && (x.All || slices.Contains(x.Chunks, ch)) })
-		})
-		if len(vs) == 0 {
-			continue
-		}
+	for ch, vs := range r.ackedOf(e) {
 		newest := slices.Max(vs)
 		drops := g.Drop && (g.All || slices.Contains(g.Chunks, ch))
 		for n := range r.c.reps {
@@ -369,6 +354,30 @@ func (r *soleRun) onlyLost(e *PGEntry, g PGGiveUp) error {
 		}
 	}
 	return nil
+}
+
+// ackedOf is each chunk's acknowledged versions no give-up of e covers, as the model's AckedV.
+func (r *soleRun) ackedOf(e *PGEntry) map[core.ChunkID][]uint64 {
+	acked := map[core.ChunkID][]uint64{}
+	for ch, v := range r.acked {
+		acked[ch] = append(acked[ch], v)
+	}
+	for id, rp := range r.c.cl.replies {
+		if ch, ok := r.c.updated[id]; ok && rp.Status == StatusOK && rp.Version != 0 {
+			acked[ch] = append(acked[ch], rp.Version)
+		}
+	}
+	for ch, vs := range acked {
+		vs = slices.DeleteFunc(vs, func(v uint64) bool {
+			return slices.ContainsFunc(e.GiveUps, func(x GiveUp) bool { return x.Interval >= intervalOf(v) && (x.All || slices.Contains(x.Chunks, ch)) })
+		})
+		if len(vs) == 0 {
+			delete(acked, ch)
+		} else {
+			acked[ch] = vs
+		}
+	}
+	return acked
 }
 
 // repaired fails unless the PG ended on width members none leaving, each holding version v of ch, and the leaving disks went.

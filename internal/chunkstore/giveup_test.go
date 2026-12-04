@@ -210,6 +210,7 @@ func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
 		}
 	}
 	clear(r.acked)
+	clear(r.c.updated)
 	r.a.edits = []Edit{{PG: pg0, Disks: spare}}
 	k := r.c.table.Entry(pg0).Interval
 	r.a.giveUps = []PGGiveUp{{PG: pg0, GiveUp: GiveUp{Interval: k, Drop: true, Chunks: []core.ChunkID{x}}}}

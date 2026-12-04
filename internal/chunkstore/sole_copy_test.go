@@ -77,8 +77,8 @@ func newSoleRunOn(t *testing.T, replicas, minLive, disks int, real bool) *soleRu
 	r.noteIntervals()
 	c.inv.Register(invStranded, func() error {
 		_, e := c.table.entry(pg0)
-		for ch, v := range r.acked {
-			if err := c.stranded(e, ch, v, r.removed); err != nil {
+		for ch, vs := range r.ackedOf(e) {
+			if err := c.stranded(e, ch, slices.Max(vs), r.removed); err != nil {
 				return err
 			}
 		}
