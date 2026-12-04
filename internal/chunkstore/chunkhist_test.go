@@ -48,8 +48,9 @@ type histOp struct {
 
 // chunkHist records the client writes, punches and reads of a cluster's run in the scheduler's
 // history: an operation's input is {kind, chunk key, off<<32 | n, its index in ops}, a write's or
-// punch's output {version, status} and a read's {version, status, FNV-1a of the bytes}. A write sent
-// again keeps its request ID and is one operation, which the resend table applies once.
+// punch's output {version, status} and a read's {version, status, FNV-1a of the bytes}. An operation
+// sent again keeps its request ID and is one operation from its first send: the resend table applies
+// a write once, and a read's answer may be to any send, one taken before its node stood still too.
 type chunkHist struct {
 	c       *rcluster
 	h       *sim.History
@@ -139,7 +140,7 @@ func (x *chunkHist) invoke(ctx *core.Context, client uint32, a *core.Action) {
 	default:
 		return
 	}
-	if _, again := x.byID[id]; again && op.kind != histRead {
+	if _, again := x.byID[id]; again {
 		return
 	}
 	x.byID[id] = x.h.Invoke(client, [sim.OpWords]uint64{op.kind, x.key(op.chunk), uint64(op.off)<<32 | uint64(op.n), uint64(len(x.ops))})
@@ -149,7 +150,7 @@ func (x *chunkHist) invoke(ctx *core.Context, client uint32, a *core.Action) {
 // reply completes an operation from a replica's reply to the client: a write, punch or read
 // answered OK. Any other answer leaves the result unknown, so the operation stays without a
 // completion; a refusal for an expected version among them, since the version it was compared with
-// may be pending and later dropped. A write sent again under its request ID completes at its first.
+// may be pending and later dropped. An operation sent again completes at its first answer OK.
 func (x *chunkHist) reply(a *core.Action, data []byte) (int, [sim.OpWords]uint64, bool) {
 	var rp Response
 	if a.Peer != x.c.client || a.Msg.Len < headSize || DecodeResponse(a.Msg.Inline(), len(data), &rp) != nil {
