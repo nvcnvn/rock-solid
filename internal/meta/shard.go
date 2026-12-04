@@ -147,6 +147,7 @@ func (s *Shard) Start(ctx *core.Context, out *Output) {
 // OnEvent hands the replica an event, as raftshard.Shard.OnEvent.
 func (s *Shard) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	s.out = out
+	s.state.expireViews(ctx.Now)
 	s.raft.OnEvent(ctx, ev, &out.Raft)
 	s.after(ctx)
 }

@@ -65,6 +65,8 @@ func (m *DeviceLoop) OnEvent(ctx *core.Context, ev *core.Event) {
 		m.Out.Actions = m.sv.ServeRound(ctx, ev, nil, m.Out.Actions)
 	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindRead:
 		m.Out.Actions = m.sv.ServeRead(ctx, ev, nil, m.Out.Actions)
+	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindExport:
+		m.Out.Actions = m.sv.ServeExport(ctx, ev, nil, m.Out.Actions)
 	default:
 		free(ctx, &ev.Msg)
 	}

@@ -407,6 +407,12 @@ func (d *Device) recvGroup(ctx *core.Context, ev *core.Event, acts []core.Action
 			s = a.Shard()
 		}
 		return d.sv.ServeRead(ctx, ev, s, acts)
+	case len(in) > 9 && in[9] == meta.KindExport:
+		var s *meta.Shard
+		if a != nil && a.Err() == nil {
+			s = a.Shard()
+		}
+		return d.sv.ServeExport(ctx, ev, s, acts)
 	case asked && d.phase == opened && (a == nil || a.ReplicaID() != id):
 		if d.leftOut(group, id) && raftshard.Gone(&ev.Msg, ev.Peer, &gone) {
 			acts = append(acts, gone)

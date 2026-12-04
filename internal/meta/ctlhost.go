@@ -322,6 +322,9 @@ func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutpu
 	case kind == KindTxn:
 		out.Actions = h.sv.Serve(ctx, ev, h.shard, &h.sout, out.Actions)
 		return
+	case kind == KindExport:
+		out.Actions = h.sv.ServeExport(ctx, ev, h.shard, out.Actions)
+		return
 	case kind == KindNodeReport:
 		h.report(ctx, ev, out)
 	case kind == KindDelete:

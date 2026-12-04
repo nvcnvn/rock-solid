@@ -26,6 +26,9 @@ type State struct {
 	hk      [len(haltedPrefix) + 8]byte
 	chk     stateCheck
 	plant   statePlants
+	// views are the exports' open views, and xbuf the bytes of a step's answer.
+	views []exportView
+	xbuf  []byte
 }
 
 // statePlants are bugs a test plants: a replay record ignored, a failed check that is not final
@@ -99,6 +102,7 @@ func (s *State) Tree() *lsm.Tree { return s.tree }
 
 // Close gives the tree's page slabs back; the state may not be used after.
 func (s *State) Close() {
+	s.closeViews()
 	s.endCheck()
 	s.tree.Close()
 }
