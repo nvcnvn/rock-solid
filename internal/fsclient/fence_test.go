@@ -696,3 +696,43 @@ func TestAMountChangesNothingWhileALockOfItsLeftSessionIsHeld(t *testing.T) {
 		h.ok(h.write(data, fh, 0, []byte("10 42103\n")))
 	}
 }
+
+// An OPEN with O_TRUNC truncates the file it opens, so a mount whose process relies on a lock of a
+// session it left refuses it too.
+func TestAMountTruncatesNothingWhileALockOfItsLeftSessionIsHeld(t *testing.T) {
+	h := newMount(t, Config{})
+	lock, lfh := h.create(meta.RootInode, "lock")
+	data, dfh := h.create(meta.RootInode, "data")
+	h.ok(h.write(data, dfh, 0, []byte("11 48714\n")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: data, Fh: dfh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: data, Fh: dfh}))
+	h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: data, Flags: 1 | oTrunc}), EIO)
+	if got := h.read(data, h.open(data).Fh, 0, 64); string(got) != "11 48714\n" {
+		t.Fatalf("read %q", got)
+	}
+}
+
+// A process unlocking part of its lock still relies on the rest: a fence while that unlock is in
+// flight keeps the lock as left.
+func TestAPartialUnlockInFlightAtAFenceLeavesTheRestLeft(t *testing.T) {
+	h := newMount(t, Config{})
+	lock, lfh := h.create(meta.RootInode, "lock")
+	data, dfh := h.create(meta.RootInode, "data")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: data, Fh: dfh}))
+	h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 0, 9, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 10, wholeFile, fuseproto.LockRead, false)))
+	h.held = true
+	h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 0, 9, fuseproto.LockUnlock, false))
+	h.held = false
+	if len(h.reads)+len(h.sent) == 0 {
+		t.Fatal("the unlock is not in flight")
+	}
+	h.reads, h.sent = nil, nil
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	fh := h.open(data).Fh
+	h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
+}
