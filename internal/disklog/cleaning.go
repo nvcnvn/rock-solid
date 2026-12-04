@@ -277,6 +277,9 @@ func (l *Log) ReplayFloor() uint64 {
 	return l.live[0].replay
 }
 
+// DurableBytes is the size of the records made durable since the log opened, replay's left out.
+func (l *Log) DurableBytes() uint64 { return l.durableBytes }
+
 // NewestReplay is the newest durable manifest's oldest replay LSN, 0 before one is durable.
 func (l *Log) NewestReplay() uint64 {
 	if len(l.live) == 0 {

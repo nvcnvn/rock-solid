@@ -592,17 +592,15 @@ type Log struct {
 	count  int
 	stale  []staleFlush
 
-	err         error
-	manifest    ManifestPos
-	replayBytes uint64
-	heldBytes   uint64
-	// durableBytes is the size of the records made durable since the log opened.
-	durableBytes uint64
-	cp           *checkpoint
-	chain        []chainEntry
-	state        []ManifestIndex
-	live         []liveChain
-	wantSnap     bool
+	err                       error
+	manifest                  ManifestPos
+	replayBytes, durableBytes uint64
+	heldBytes                 uint64
+	cp                        *checkpoint
+	chain                     []chainEntry
+	state                     []ManifestIndex
+	live                      []liveChain
+	wantSnap                  bool
 
 	crcs     []uint32
 	checkImg []byte
@@ -824,9 +822,6 @@ func (l *Log) FreeSegments() uint32 { return l.freeCount() }
 
 // ReplayBytes is the size of the records written after the newest manifest's base, which a restart replays.
 func (l *Log) ReplayBytes() uint64 { return l.replayBytes }
-
-// DurableBytes is the size of the records made durable since the log opened, replay's left out.
-func (l *Log) DurableBytes() uint64 { return l.durableBytes }
 
 // InFlight is the number of rounds written but not yet durable.
 func (l *Log) InFlight() int { return l.count }
@@ -1511,8 +1506,7 @@ func (l *Log) retire(out *Output) {
 	r := l.round(0)
 	l.durableLSN = r.lsn
 	r.keepBufs = r.keepBufs[:0]
-	l.replayBytes += r.bytes
-	l.durableBytes += r.bytes
+	l.replayBytes, l.durableBytes = l.replayBytes+r.bytes, l.durableBytes+r.bytes
 	l.heldBytes += r.ordinary
 	l.changed[r.segment/64] |= 1 << (r.segment % 64)
 	u := &l.usage[r.segment]
