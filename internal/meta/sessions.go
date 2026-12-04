@@ -519,7 +519,7 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 			ops = append(ops, guard(nodeKey(s.Node), slices.Contains(c.out, s.Node), []byte{1}))
 		}
 	}
-	ops = c.factOps(ops, p)
+	ops = c.auditOps(c.factOps(ops, p), p)
 	if len(ops) == 0 && n.Acked == c.sess.Acked && (c.current || !head) {
 		return false, nil
 	}

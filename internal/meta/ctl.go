@@ -75,8 +75,9 @@ type ctlState struct {
 	diskV  uint64
 	format uint32
 	sess   SessionTable
-	// out is the nodes out of service, in order.
-	out []uint32
+	// out is the nodes out of service, in order; the audit entries run from auditLo to auditHi.
+	out              []uint32
+	auditLo, auditHi uint64
 }
 
 // Control is the control-plane leader's machine beside its group: it commits pools, placement
@@ -121,8 +122,9 @@ type Control struct {
 	now       core.Tick
 	marks     []diskMark
 	marksRead bool
-	// outs are the out-of-service facts staged.
-	outs []outFact
+	// outs are the out-of-service facts staged, audits the audit entries.
+	outs   []outFact
+	audits []auditWait
 	// refills are the down disks an operator asked refilled at once, or committed down for refill_after.
 	refills []uint32
 	// lists is the volumes whose deleting records shard leaders named and the table does not list.
@@ -170,6 +172,7 @@ type commit struct {
 	push, session         bool
 	started               []SessionStart
 	facts                 []outFact
+	audits                uint64
 }
 
 // NewControl reads the control plane's state from st, the control-plane group's applied state, for
@@ -413,6 +416,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	}
 	n.smapV = c.smapV
 	n.disks, n.diskV, n.format, n.sess = c.diskView(live, in.Now), c.diskV, max(c.format, c.stagedFormat), c.sess
+	n.out, n.auditLo, n.auditHi = c.out, c.auditLo, c.auditHi
 	var ops []Op
 	for _, g := range n.smap.Groups {
 		if old, ok := c.group(g.ID); !ok || !bytes.Equal(appendGroup(nil, old), appendGroup(nil, &g)) {
@@ -480,6 +484,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	if ops, err = c.tableOps(ops, p); err != nil {
 		return err
 	}
+	ops = c.auditOps(ops, p)
 	t := Txn{Ops: slices.Concat(c.guards(n.pools), ops, staged)}
 	if _, err := t.Check(); err != nil {
 		if errors.Is(err, ErrTooLarge) && len(c.staged) > 0 {
@@ -617,6 +622,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 	}
 	c.starts = c.starts[len(p.started):]
 	c.outs = slices.DeleteFunc(c.outs, func(o outFact) bool { return slices.Contains(p.facts, o) })
+	c.settleAudits(p)
 	for _, s := range p.started {
 		c.hear(s.ID)
 	}
@@ -868,6 +874,13 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			f := d.uvarint()
 			bad = len(name) != 0 || d.bad || len(d.b) != 0 || f == 0 || f > math.MaxUint32 || !bytes.Equal(binary.AppendUvarint(nil, f), v)
 			s.format = uint32(f)
+		case CtlAudit:
+			bad = len(name) != 8
+			if seq := bigEndian.Uint64(name); !bad && s.auditHi == 0 {
+				s.auditLo, s.auditHi = seq, seq+1
+			} else if !bad {
+				s.auditHi = seq + 1
+			}
 		case CtlNode:
 			bad = len(name) != 4 || len(v) != 1 || v[0] != 1
 			s.out = append(s.out, bigEndian.Uint32(name))

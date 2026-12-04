@@ -592,12 +592,31 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	case w.a.Op == AdminEdit:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
 		err = wrap(c.Edit(chunkstore.Edit{PG: pg, Disks: w.a.Disks, Pinned: w.a.Pin}), "PG %s", pgName(pg))
+	case w.a.Op == AdminMaintenance:
+		note := ""
+		if w.a.Force && !w.a.End {
+			if pgs := c.lastCopies(w.a.Node); len(pgs) > 0 {
+				note = fmt.Sprintf("forced past: %v: %d PGs, PG %s first", ErrLastCleanCopy, len(pgs), pgName(pgs[0]))
+			}
+		}
+		if err = wrap(c.Maintenance(ctx.Now, w.a.Node, w.a.For, w.a.End, w.a.Force), "node %d", w.a.Node); err == nil {
+			c.Audit(&w.a, w.want, note)
+		}
+	case w.a.Op == AdminHold:
+		err = wrap(c.Hold(ctx.Now, w.a.Node, w.a.For, w.a.End), "node %d", w.a.Node)
+	case w.a.Op == AdminRefill:
+		err = wrap(c.Refill(ctx.Now, w.a.Node, c.AppendDisks(h.disks[:0])), "node %d", w.a.Node)
+	case w.a.Op == AdminOutOfService:
+		err = wrap(c.OutOfService(ctx.Now, w.a.Node, w.a.End), "node %d", w.a.Node)
 	default:
 		err = wrap(c.Remove(ctx.Now, w.a.Disk), "disk %d", w.a.Disk)
 	}
 	if err != nil {
 		h.answerAdmin(ctx, &w, &AdminAnswer{Refused: err.Error()}, out)
 		return
+	}
+	if w.a.Op != AdminMaintenance {
+		c.Audit(&w.a, w.want, "")
 	}
 	h.admins = append(h.admins, w)
 }
@@ -620,7 +639,14 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 	h.admins = slices.DeleteFunc(h.admins, func(w adminWait) bool {
 		var refused string
 		var gave chunkstore.GiveUp
-		if w.a.Op == AdminGiveUp {
+		if nodeAction(w.a.Op) {
+			switch done, waits := c.nodeSettled(&w.a); {
+			case waits:
+				return false
+			case !done:
+				refused = fmt.Sprintf("node %d: the committed state refused it before it committed", w.a.Node)
+			}
+		} else if w.a.Op == AdminGiveUp {
 			x := chunkstore.PGInterval{PG: core.PGID{Pool: w.a.Pool, Index: w.a.PG}, Interval: w.a.Interval}
 			if slices.Contains(c.giveUps, x) {
 				return false
@@ -670,6 +696,9 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			if !c.disks[w.a.Disk-1].Gone {
 				refused = fmt.Sprintf("disk %d: the committed state refused it before it committed", w.a.Disk)
 			}
+		}
+		if refused != "" {
+			c.unaudit(&w.a)
 		}
 		h.answerAdmin(ctx, &w, &AdminAnswer{Refused: refused, GiveUp: gave}, out)
 		return true

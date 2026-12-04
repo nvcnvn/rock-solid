@@ -375,3 +375,23 @@ func (c *Control) factOps(ops []Op, p *commit) []Op {
 	}
 	return ops
 }
+
+func nodeAction(op AdminOp) bool {
+	return op == AdminMaintenance || op == AdminRefill || op == AdminHold || op == AdminOutOfService
+}
+
+// nodeSettled reports whether node action a has committed, and else whether the leader still
+// stages it: a maintenance mark or a hold as asked, a refill, or the out-of-service fact.
+func (c *Control) nodeSettled(a *Admin) (done, waits bool) {
+	if took(&c.ctlState, a, chunkstore.Pool{}) {
+		return true, false
+	}
+	ids := c.nodeDisks(a.Node)
+	switch a.Op {
+	case AdminMaintenance, AdminHold:
+		return false, !slices.ContainsFunc(ids, func(id uint32) bool { _, ok := c.marked(id, a.Op == AdminHold); return ok == a.End })
+	case AdminRefill:
+		return false, !slices.ContainsFunc(ids, func(id uint32) bool { return !slices.Contains(c.refills, id) })
+	}
+	return false, c.OutOfServiceStaged(a.Node, !a.End)
+}

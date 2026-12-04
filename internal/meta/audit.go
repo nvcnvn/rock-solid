@@ -1,0 +1,137 @@
+package meta
+
+import (
+	"encoding/binary"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// MaxAudit is how many audit entries the leader keeps under ctl/audit/, deleting the oldest in
+// the Txn that adds one past it.
+const MaxAudit = 1000
+
+// auditWait is an audit entry staged for an operator's command, written in the Txn that gives the
+// state the command asked for.
+type auditWait struct {
+	a     Admin
+	want  chunkstore.Pool
+	entry []byte
+}
+
+func auditKey(seq uint64) []byte { return ctlKey(CtlAudit, bigEndian.AppendUint64(nil, seq)) }
+
+// An audit entry: the time the command line read as a uvarint, then the command, its arguments,
+// the operator and the leader's note, each as length and bytes, the arguments cut so the entry
+// fits MaxValue.
+func appendAudit(dst []byte, au *AuditInfo, note string) []byte {
+	dst = binary.AppendUvarint(dst, au.At)
+	args := au.Args
+	if over := len(dst) + 4*binary.MaxVarintLen16 + len(au.Command) + len(args) + len(au.Operator) + len(note) - MaxValue; over > 0 {
+		args = args[:max(0, len(args)-over)]
+	}
+	for _, s := range [...]string{au.Command, args, au.Operator, note} {
+		dst = appendBytes(dst, []byte(s))
+	}
+	return dst
+}
+
+// Audit stages the audit entry of command a, which the leader took, with note, such as the
+// refusals a forced command overrode, for the Txn that gives the state a asks, want being the
+// pool an AdminPool asks; a command whose state already holds changes nothing and gets no entry.
+func (c *Control) Audit(a *Admin, want chunkstore.Pool, note string) {
+	if took(&c.ctlState, a, want) {
+		return
+	}
+	c.audits = append(c.audits, auditWait{a: *a, want: want, entry: appendAudit(nil, &a.Audit, note)})
+}
+
+// auditOps appends to a Txn giving p's state the entry of each staged command that state takes,
+// and the deletes that keep MaxAudit entries; the entries leave the stage once it commits.
+func (c *Control) auditOps(ops []Op, p *commit) []Op {
+	n := &p.next
+	p.audits = 0
+	for i, w := range c.audits[:min(64, len(c.audits))] {
+		if !took(n, &w.a, w.want) || took(&c.ctlState, &w.a, w.want) {
+			continue
+		}
+		p.audits |= 1 << i
+		ops = append(ops, Put(auditKey(n.auditHi), w.entry))
+		n.auditHi++
+		if n.auditHi-n.auditLo > MaxAudit {
+			ops = append(ops, Delete(auditKey(n.auditLo)))
+			n.auditLo++
+		}
+	}
+	return ops
+}
+
+// unaudit drops the staged entry of command a, refused before it committed.
+func (c *Control) unaudit(a *Admin) {
+	if i := slices.IndexFunc(c.audits, func(w auditWait) bool { return sameAdmin(&w.a, a) }); i >= 0 {
+		c.audits = slices.Delete(c.audits, i, i+1)
+	}
+}
+
+func sameAdmin(a, b *Admin) bool {
+	return a.Op == b.Op && a.Disk == b.Disk && a.Pool == b.Pool && a.PG == b.PG && a.Interval == b.Interval && a.Node == b.Node && a.End == b.End && slices.Equal(a.Disks, b.Disks) && a.Audit == b.Audit
+}
+
+func pgID(a *Admin) core.PGID { return core.PGID{Pool: a.Pool, Index: a.PG} }
+
+// settleAudits drops the staged entries a committed p wrote.
+func (c *Control) settleAudits(p *commit) {
+	i := 0
+	c.audits = slices.DeleteFunc(c.audits, func(w auditWait) bool {
+		wrote := i < 64 && p.audits&(1<<i) != 0
+		i++
+		return wrote
+	})
+}
+
+// took reports whether s holds what command a asks, want being the pool an AdminPool asks: a drain
+// or its end, a disk gone, the pool, a give-up of the interval, the PG's pin and members, every disk
+// of the node in maintenance or held as asked, refilled, and the node's fact as asked.
+func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
+	disk := func(id uint32) *DiskEntry {
+		if id == 0 || int(id) > len(s.disks) {
+			return nil
+		}
+		return &s.disks[id-1]
+	}
+	node := func(f func(d *DiskEntry) bool) bool {
+		return !slices.ContainsFunc(s.disks, func(d DiskEntry) bool { return d.Node == a.Node && !d.Gone && !f(&d) })
+	}
+	switch a.Op {
+	case AdminDrain, AdminUndrain:
+		d := disk(a.Disk)
+		return d != nil && !d.Gone && d.Drain == (a.Op == AdminDrain)
+	case AdminLost, AdminRemove:
+		d := disk(a.Disk)
+		return d != nil && d.Gone
+	case AdminPool:
+		i, ok := slices.BinarySearchFunc(s.pools, a.Pool, cmpPool)
+		return ok && s.pools[i].Pool == want
+	case AdminGiveUp, AdminEdit:
+		pg := pgID(a)
+		e := s.table.Entry(pg)
+		if e == nil {
+			return false
+		}
+		if a.Op == AdminGiveUp {
+			return slices.ContainsFunc(e.GiveUps, func(g chunkstore.GiveUp) bool { return g.Interval >= a.Interval })
+		}
+		ms, err := editMembers(e)
+		return err == nil && e.Pinned == a.Pin && (len(a.Disks) == 0 || slices.Equal(ms, a.Disks))
+	case AdminMaintenance:
+		return node(func(d *DiskEntry) bool { return d.Maint != a.End })
+	case AdminHold:
+		return node(func(d *DiskEntry) bool { return d.Hold != a.End })
+	case AdminRefill:
+		return node(func(d *DiskEntry) bool { return d.Age >= chunkstore.RefillAfter })
+	case AdminOutOfService:
+		return slices.Contains(s.out, a.Node) != a.End
+	}
+	return false
+}

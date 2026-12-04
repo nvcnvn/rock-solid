@@ -1,8 +1,10 @@
 package meta
 
 import (
+	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -382,8 +384,12 @@ func TestOutOfServiceNeedsAcknowledgedFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.drive(2)
-	if got := r.ctl.OutOfServiceNodes(); !slices.Equal(got, []uint32{3}) || r.ctl.OutOfServiceStaged(3, true) {
-		t.Fatalf("out of service: %v", got)
+	if err := r.ctl.Drain(1, true); err != nil {
+		t.Fatal(err)
+	}
+	r.drive(2)
+	if got := r.ctl.OutOfServiceNodes(); !slices.Equal(got, []uint32{3}) || r.ctl.OutOfServiceStaged(3, true) || !r.disk(1).Drain {
+		t.Fatalf("out of service after a table commit: %v", got)
 	}
 	if err := r.ctl.OutOfService(r.now, 3, true); err != nil {
 		t.Fatal(err)
@@ -457,5 +463,137 @@ func TestOutOfServiceFailsOnRacingStart(t *testing.T) {
 		if out != planted || !planted && (fencedAll(r.ctl.SessionTable(), 3) || r.ctl.OutOfServiceStaged(3, true)) {
 			t.Fatalf("planted %v: out of service %v beside node 3's sessions %+v", planted, out, *r.ctl.SessionTable())
 		}
+	}
+}
+
+// audits is every audit entry the leader's replica holds, oldest first, with its sequence numbers.
+func (r *ctlRun) audits() ([]uint64, [][]byte) {
+	r.t.Helper()
+	var seqs []uint64
+	var vs [][]byte
+	k := ctlKey(CtlAudit, nil)
+	for start := k; ; {
+		var res ScanResult
+		if err := r.c.n[r.l].s.State().Scan(start, PrefixEnd(k), 1<<16, &res); err != nil {
+			r.t.Fatal(err)
+		}
+		for _, kv := range res.KVs {
+			seqs, vs = append(seqs, bigEndian.Uint64(kv.Key[2:])), append(vs, slices.Clone(kv.Value))
+		}
+		if !res.More {
+			return seqs, vs
+		}
+		start = append(slices.Clone(res.KVs[len(res.KVs)-1].Key), 0)
+	}
+}
+
+// An audit entry exists exactly when its command's change committed: none for a staged change
+// whose commit failed, one once it commits, none for a command whose state already held; past
+// MaxAudit the oldest goes in the Txn that adds one.
+func TestAuditEntryWithCommit(t *testing.T) {
+	r, in := failedDeclarationAudited(t)
+	if seqs, _ := r.audits(); len(seqs) != 0 {
+		t.Fatalf("entries %v after a failed commit", seqs)
+	}
+	r.settle(in)
+	seqs, vs := r.audits()
+	want := appendAudit(nil, &AuditInfo{At: 7, Command: "disk lost", Args: "1", Operator: "ops"}, "")
+	if len(seqs) != 1 || !bytes.Equal(vs[0], want) {
+		t.Fatalf("entries %v %q after the commit", seqs, vs)
+	}
+	undrain := Admin{Op: AdminUndrain, Disk: 4}
+	r.ctl.Audit(&undrain, chunkstore.Pool{}, "")
+	r.settle(in)
+	if seqs, _ := r.audits(); len(seqs) != 1 {
+		t.Fatalf("an undrain of a disk not drained wrote entries %v", seqs)
+	}
+	for i := range MaxAudit + 1 {
+		a := Admin{Op: AdminDrain, Disk: 4, Audit: AuditInfo{At: uint64(i)}}
+		if i%2 == 1 {
+			a.Op = AdminUndrain
+		}
+		if err := r.ctl.Drain(4, a.Op == AdminDrain); err != nil {
+			t.Fatal(err)
+		}
+		r.ctl.Audit(&a, chunkstore.Pool{}, "")
+		for r.settle(in) {
+		}
+	}
+	if seqs, _ := r.audits(); len(seqs) != MaxAudit || seqs[0] != 2 || seqs[len(seqs)-1] != MaxAudit+1 {
+		t.Fatalf("%d entries from %d to %d", len(seqs), seqs[0], seqs[len(seqs)-1])
+	}
+	r.failover()
+	a := Admin{Op: AdminUndrain, Disk: 4, Audit: AuditInfo{At: 9}}
+	if err := r.ctl.Drain(4, false); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.Audit(&a, chunkstore.Pool{}, "")
+	r.settle(in)
+	if seqs, _ := r.audits(); len(seqs) != MaxAudit || seqs[0] != 3 || seqs[len(seqs)-1] != MaxAudit+2 {
+		t.Fatalf("after a failover %d entries from %d to %d", len(seqs), seqs[0], seqs[len(seqs)-1])
+	}
+}
+
+// failedDeclarationAudited is failedDeclaration with the declaration's audit entry staged.
+func failedDeclarationAudited(t *testing.T) (*ctlRun, *ControlInputs) {
+	r, in := poolRun(t)
+	delete(r.reports, 0)
+	r.run(chunkstore.NodeDownAfter, 0)
+	r.settle(in)
+	mine, other := r.ctl, r.load(r.l)
+	if err := mine.Lost(r.now, 1); err != nil {
+		t.Fatal(err)
+	}
+	mine.Audit(&Admin{Op: AdminLost, Disk: 1, Audit: AuditInfo{At: 7, Command: "disk lost", Args: "1", Operator: "ops"}}, chunkstore.Pool{}, "")
+	if err := other.Drain(3, true); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl = other
+	r.settle(in)
+	r.ctl = mine
+	if !r.propose(in) {
+		t.Fatal("nothing proposed")
+	}
+	if a := r.answer(); a.Result.FailedCheck < 0 {
+		t.Fatalf("a raced commit answered %+v", a)
+	}
+	return r, in
+}
+
+// An audit entry fits MaxValue whatever its arguments, which it cuts.
+func TestAuditEntryFitsMaxValue(t *testing.T) {
+	long := AuditInfo{At: 1 << 40, Command: "node maintenance", Args: strings.Repeat("x", 3*MaxValue), Operator: "ops@host"}
+	e := appendAudit(nil, &long, "forced past: the node may hold a chunk's last clean copy")
+	if len(e) > MaxValue || !bytes.Contains(e, []byte("ops@host")) || !bytes.Contains(e, []byte("forced past")) {
+		t.Fatalf("an entry of %d bytes: %q", len(e), e)
+	}
+	short := AuditInfo{Command: "node hold", Args: "2 --for 1h", Operator: "ops"}
+	if e := appendAudit(nil, &short, ""); !bytes.Contains(e, []byte("2 --for 1h")) {
+		t.Fatalf("short arguments cut: %q", e)
+	}
+}
+
+// A node action over the wire is answered once it commits, with its audit entry in the same Txn;
+// a refused one is answered at once and writes none.
+func TestANodeActionOverTheWireIsAnsweredOnceItCommits(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	r.run(StepInterval * 3)
+	r.answers()
+	r.admin(1, Admin{Op: AdminHold, Node: 9, For: AgeStep})
+	if got := r.answers(); len(got[1]) != 1 || !strings.Contains(got[1][0].Refused, ErrUnknownNode.Error()) {
+		t.Fatalf("a hold of an unknown node answered %+v", got)
+	}
+	r.admin(2, Admin{Op: AdminOutOfService, Node: 9, Audit: AuditInfo{At: 3, Command: "node out-of-service", Args: "9", Operator: "ops"}})
+	if got := r.answers(); len(got) != 0 {
+		t.Fatalf("answered before the fact committed: %+v", got)
+	}
+	r.run(StepInterval * 5)
+	if got := r.answers(); len(got[2]) != 1 || got[2][0].Refused != "" {
+		t.Fatalf("answered %+v", got)
+	}
+	v, ok := r.h.Shard().State().Tree().Get(auditKey(0))
+	if !slices.Equal(r.h.Control().OutOfServiceNodes(), []uint32{9}) || !ok || !bytes.Contains(v, []byte("node out-of-service")) {
+		t.Fatalf("out of service %v, audit entry %q", r.h.Control().OutOfServiceNodes(), v)
 	}
 }

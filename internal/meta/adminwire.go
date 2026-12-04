@@ -12,7 +12,9 @@ import (
 // messages, its token the request number the command line chose, and its body an op byte and the
 // op's arguments: a disk ID for a declaration, a removal, a drain or an undrain, a pool ID and the pool's spec for a
 // pool, nothing for the failed devices, a pool ID, a PG number and the interval for a give-up, a pool ID and a PG number
-// for a PG's state, and a pool ID, a PG number, a pin byte, a count and each disk ID for an edit. A spec is a uvarint whose bit i is set when the i-th of its
+// for a PG's state, a pool ID, a PG number, a pin byte, a count and each disk ID for an edit, and a node, a
+// duration in ticks and a byte whose bit 0 says end and bit 1 force for a node action; then for every
+// op the audit's time, command, arguments and operator, the strings as length and bytes. A spec is a uvarint whose bit i is set when the i-th of its
 // optional settings is (replicas, min_live, data, parity, encode_on_write, max_per_domain,
 // overcommit, write_limit, pg_count), each set one as a uvarint in that order, then sealed,
 // failure domain, locality and disk class as strings. The answer carries the command's request as
@@ -45,20 +47,37 @@ const (
 	AdminEdit
 	AdminMembership
 	AdminRestore
+	AdminMaintenance
+	AdminRefill
+	AdminHold
+	AdminOutOfService
 )
 
 // Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, Pool and Spec for AdminPool,
 // Pool, PG and the PG's current Interval for AdminGiveUp, Pool and PG for AdminPG, and for AdminEdit Pool, PG, the
-// member Disks in order, none to keep the PG's members, and whether to Pin it.
+// member Disks in order, none to keep the PG's members, and whether to Pin it, and for a node action its Node, For how
+// long, whether it Ends the mark and whether to Force it; Audit is what its audit entry records.
 type Admin struct {
-	Op       AdminOp
-	Disk     uint32
-	Pool     core.PoolID
-	PG       uint32
-	Interval uint32
-	Spec     chunkstore.PoolSpec
-	Disks    []uint32
-	Pin      bool
+	Op         AdminOp
+	Disk       uint32
+	Pool       core.PoolID
+	PG         uint32
+	Interval   uint32
+	Spec       chunkstore.PoolSpec
+	Disks      []uint32
+	Pin        bool
+	Node       uint32
+	For        core.Tick
+	End, Force bool
+	Audit      AuditInfo
+}
+
+// AuditInfo is what an operator's command tells its audit entry: when the command line read the
+// cluster, in Unix seconds, the command and its arguments as typed, and the operator's
+// self-declared name.
+type AuditInfo struct {
+	At                      uint64
+	Command, Args, Operator string
 }
 
 // AdminAnswer is the answer to an operator's command: why the leader refused it, empty once it
@@ -93,6 +112,19 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 		for _, d := range a.Disks {
 			body = binary.AppendUvarint(body, uint64(d))
 		}
+	case AdminMaintenance, AdminRefill, AdminHold, AdminOutOfService:
+		var f byte
+		if a.End {
+			f |= 1
+		}
+		if a.Force {
+			f |= 2
+		}
+		body = append(binary.AppendUvarint(binary.AppendUvarint(body, uint64(a.Node)), uint64(a.For)), f)
+	}
+	body = binary.AppendUvarint(body, a.Audit.At)
+	for _, s := range [...]string{a.Audit.Command, a.Audit.Args, a.Audit.Operator} {
+		body = appendBytes(body, []byte(s))
 	}
 	return encodeBody(pool, group, KindAdmin, request, body, msg)
 }
@@ -135,10 +167,17 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 				a.Disks = append(a.Disks, uint32(disk))
 			}
 		}
+	case AdminMaintenance, AdminRefill, AdminHold, AdminOutOfService:
+		n, dur := d.uvarint(), d.uvarint()
+		f := d.byte()
+		d.bad = d.bad || n > math.MaxUint32 || f > 3
+		a.Node, a.For, a.End, a.Force = uint32(n), core.Tick(dur), f&1 != 0, f&2 != 0
 	case AdminFailed, AdminMembership, AdminRestore:
 	default:
 		d.bad = true
 	}
+	a.Audit.At = d.uvarint()
+	a.Audit.Command, a.Audit.Args, a.Audit.Operator = string(d.bytes()), string(d.bytes()), string(d.bytes())
 	if d.bad || len(d.b) != 0 {
 		return Admin{}, ErrMalformed
 	}
