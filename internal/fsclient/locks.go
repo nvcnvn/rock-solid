@@ -531,11 +531,12 @@ func (m *Machine) ownRequest(r fuseproto.Request, now int64, out *Output) {
 
 // dropLocks forgets every lock of a session the mount left: its keys are free once its fence is
 // acknowledged, and a request in flight under it fails. It keeps each owner's lock as left, but
-// one with an unlock in flight, the kernel's or the mount's own, whose letting go came first.
+// one with an unlock of the whole file in flight, the kernel's or the mount's own, whose letting
+// go came first.
 func (m *Machine) dropLocks() {
 	for _, fl := range m.locks {
 		for _, w := range fl.owners {
-			if mode := w.mode(); mode != 0 && !m.plant.leftForgotten && !slices.ContainsFunc(m.ops, func(o *op) bool { return unlocking(o, fl, w.id) }) {
+			if mode := w.mode(); mode != 0 && !m.plant.leftForgotten && !slices.ContainsFunc(m.ops, func(o *op) bool { return unlocking(o, fl, w.id) && whole(&o.req.Lock) }) {
 				m.leftLocks = append(m.leftLocks, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, End: 1<<64 - 1, Mode: fl.kind | mode, Left: true})
 			}
 		}
@@ -568,13 +569,15 @@ func (m *Machine) letGo(r *fuseproto.Request) {
 		case fuseproto.OpRelease:
 			return l.Ino == r.NodeID && (l.Fh == r.Fh || flock && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 && l.Owner == r.LockOwner)
 		case fuseproto.OpSetlk, fuseproto.OpSetlkw:
-			return r.Lock.Type == fuseproto.LockUnlock && r.Lock.Start == 0 && r.Lock.End >= 1<<63-1 &&
-				l.Ino == r.NodeID && l.Owner == r.LockOwner && flock == (lockKind(r) != 0)
+			return r.Lock.Type == fuseproto.LockUnlock && whole(&r.Lock) && l.Ino == r.NodeID && l.Owner == r.LockOwner && flock == (lockKind(r) != 0)
 		}
 		return false
 	})
 	m.changed = m.changed || len(m.leftLocks) != n
 }
+
+// whole reports whether l spans the whole file, as the kernel's OFFSET_MAX end does.
+func whole(l *fuseproto.Lock) bool { return l.Start == 0 && l.End >= 1<<63-1 }
 
 // changes reports whether r changes the file system.
 func changes(r *fuseproto.Request) bool {
