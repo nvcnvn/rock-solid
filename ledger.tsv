@@ -49,3 +49,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-04T09:48:50Z	622581ce313108aa2329f55e6e34457865f9cf4f	15	142744	6	479.3	fail	TestNoLeaseOutlastsItsGrant@152401
 2026-12-04T10:16:40Z	622581ce313108aa2329f55e6e34457865f9cf4f	16	156162	6	508.3	fail	TestCleanerSurvivesCrashes@8485
 2026-12-04T10:24:40Z	60358c7ffd7b2dc4388efe1d996a39a9c36e2639	1048580	0	1	0.0	incomplete	-
+2026-12-04T10:46:56Z	41c0b7ac006101333e8c38be1289327b74f01326	17	155478	6	528.1	fail	TestTheMountsAdoptionRunKeepsItsInvariantsCopying@2622,TestCleanerSurvivesCrashes@8836
