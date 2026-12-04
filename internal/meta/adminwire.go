@@ -30,8 +30,9 @@ type AdminOp byte
 
 // The operator's commands: declare a disk lost, remove a drained disk, create or change a pool,
 // list the devices nodes left failed, give up a PG's current interval, read a PG's state,
-// drain a disk or end its drain, edit, pin or unpin a PG, and read the membership a node's
-// report gets, the shard map with the loop of each disk.
+// drain a disk or end its drain, edit, pin or unpin a PG, read the membership a node's
+// report gets, the shard map with the loop of each disk, and replace every data group with a new,
+// empty one for a metadata restore.
 const (
 	AdminLost AdminOp = 1 + iota
 	AdminRemove
@@ -43,6 +44,7 @@ const (
 	AdminUndrain
 	AdminEdit
 	AdminMembership
+	AdminRestore
 )
 
 // Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, Pool and Spec for AdminPool,
@@ -133,7 +135,7 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 				a.Disks = append(a.Disks, uint32(disk))
 			}
 		}
-	case AdminFailed, AdminMembership:
+	case AdminFailed, AdminMembership, AdminRestore:
 	default:
 		d.bad = true
 	}

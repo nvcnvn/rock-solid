@@ -152,6 +152,8 @@ type adminWait struct {
 	starter
 	a    Admin
 	want chunkstore.Pool
+	// top is the highest group ID the map held before an AdminRestore.
+	top uint64
 }
 
 // FormatCtlHost starts a host on a new disk, which it formats with sb. Its first round is the
@@ -577,6 +579,9 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	case w.a.Op == AdminGiveUp:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
 		err = wrap(c.GiveUp(ctx.Now, pg, w.a.Interval), "PG %s", pgName(pg))
+	case w.a.Op == AdminRestore:
+		c.begin(ctx.Now)
+		w.top, err = c.RestoreGroups()
 	case w.a.Op == AdminEdit:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
 		err = wrap(c.Edit(chunkstore.Edit{PG: pg, Disks: w.a.Disks, Pinned: w.a.Pin}), "PG %s", pgName(pg))
@@ -633,6 +638,13 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			e := c.table.Entry(pg)
 			if ms, err := editMembers(e); err != nil || e.Pinned != w.a.Pin || len(w.a.Disks) > 0 && !slices.Equal(ms, w.a.Disks) {
 				refused = fmt.Sprintf("PG %s: the placement rules ignored the edit or another overtook it before it committed", pgName(pg))
+			}
+		} else if w.a.Op == AdminRestore {
+			if c.stagedMap != nil {
+				return false
+			}
+			if !c.restored(w.top) {
+				refused = "the new shard map was dropped before it committed"
 			}
 		} else if on := w.a.Op == AdminDrain; on || w.a.Op == AdminUndrain {
 			switch d := c.disks[w.a.Disk-1]; {
