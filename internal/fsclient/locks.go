@@ -576,9 +576,11 @@ func (m *Machine) letGo(r *fuseproto.Request) {
 	m.changed = m.changed || len(m.leftLocks) != n
 }
 
-// changes reports whether a request of opcode op changes the file system.
-func changes(op fuseproto.Opcode) bool {
-	switch op {
+// changes reports whether r changes the file system.
+func changes(r *fuseproto.Request) bool {
+	switch r.Opcode {
+	case fuseproto.OpOpen:
+		return r.Flags&oTrunc != 0
 	case fuseproto.OpWrite, fuseproto.OpSetattr, fuseproto.OpCreate, fuseproto.OpMknod, fuseproto.OpMkdir, fuseproto.OpSymlink,
 		fuseproto.OpLink, fuseproto.OpUnlink, fuseproto.OpRmdir, fuseproto.OpRename, fuseproto.OpRename2, fuseproto.OpSetxattr,
 		fuseproto.OpRemovexattr, fuseproto.OpFallocate, fuseproto.OpCopyFileRange, fuseproto.OpTmpfile:

@@ -621,7 +621,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
-	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r.Opcode) {
+	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {
 		m.fail(o, EIO, out)
 		return
 	}
