@@ -610,3 +610,29 @@ func TestANodeActionOverTheWireIsAnsweredOnceItCommits(t *testing.T) {
 		t.Fatalf("out of service %v, audit entry %q", r.h.Control().OutOfServiceNodes(), v)
 	}
 }
+
+// A table over one Txn's budget leaves room for the audit entries the Txn carries, so a command
+// staged beside a disk's down marks in 16,384 PGs commits within max_ctl_txn_bytes.
+func TestAuditEntriesFitATableOverItsBudget(t *testing.T) {
+	r := newCtlRun(t)
+	in := &ControlInputs{Disks: disks(0, 1, 2, 3)}
+	for id := range core.PoolID(3) {
+		if err := r.ctl.SetPool(id+1, spec(3, 1<<13), in.Disks); err != nil {
+			t.Fatal(err)
+		}
+		r.step(in)
+	}
+	if err := r.ctl.Drain(3, true); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.Audit(&Admin{Op: AdminDrain, Disk: 3, Audit: AuditInfo{Command: "disk drain", Args: strings.Repeat("x", MaxValue), Operator: "ops"}}, chunkstore.Pool{}, "")
+	r.fail(1)
+	for txns := 0; r.settle(in); txns++ {
+		if n, err := r.txn.Check(); err != nil || n > MaxCtlTxnBytes {
+			t.Fatalf("Txn %d of %d bytes: %v", txns, n, err)
+		}
+	}
+	if r.ctl.auditHi != 1 {
+		t.Fatalf("%d audit entries", r.ctl.auditHi)
+	}
+}
