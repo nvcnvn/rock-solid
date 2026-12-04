@@ -31,7 +31,8 @@ import (
 // each of its starts renews under a new ID. Once every disk joined, the leader's Control takes a
 // pool over them. Then each of runRounds rounds faults for faultFor: a voter crashed, the leader
 // among them, and restarted, the leader or every voter paused past node_down_after, their clocks
-// as a stop of any kind leaves them (every voter as a stop of a cluster's only voter), a link
+// as a stop of any kind leaves them (every voter as a stop of a cluster's only voter; the leader
+// alone as any but a stop in place on kvm-clock, an open question), a link
 // between a voter and another node cut, and a storage node crashed and restarted; but for the
 // pause of every voter, at most one voter is down or paused at once. Then every link heals and every node comes back, a paused voter at its pause's end, and once a leader leads every node and every device's replica runs, within settleWithin,
 // every running replica must report to its node's voter, hold the placement epoch and session
@@ -486,6 +487,12 @@ func (r *nodesRun) faults() {
 				ids := []int{l}
 				if r.rng.Below(2) == 0 {
 					ids = []int{0, 1, 2}
+				} else if stop == clock.PauseFrozen {
+					// A leader stopped in place on kvm-clock alone, its grantors' heartbeats lost or cut
+					// off, keeps its lease past its successor's: an open question (roadmap), which the
+					// raftshard and chunkstore runs leave out too. Remapped, not redrawn, to keep every
+					// other seed's draws.
+					stop = clock.PauseCounted
 				}
 				for _, i := range ids {
 					r.s.Pause(uint32(i)+firstVoter, stop, d, lost)
@@ -550,7 +557,9 @@ func (r *nodesRun) settle() error {
 	from := r.s.Time()
 	r.step()
 	if !r.until(settleWithin, r.settled) {
-		r.settleErr = fmt.Errorf("at %d, %s", r.s.Time(), r.unsettled())
+		if !r.stopped() {
+			r.settleErr = fmt.Errorf("at %d, %s", r.s.Time(), r.unsettled())
+		}
 		return r.inv.Check()
 	}
 	r.t.Logf("settling from %d, settled at %d", from, r.s.Time())

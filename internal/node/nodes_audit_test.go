@@ -39,11 +39,14 @@ type auditReads struct {
 	err       error
 }
 
+const invAudited = "the auditor confirms no violation"
+
 // newAuditRun is the nodes run at seed with plants p, the auditor reading it and the leader
 // evicting node 4's session once a round.
 func newAuditRun(t testing.TB, seed uint64, p loopPlants) (*nodesRun, *auditReads) {
 	r := newNodesRun(t, seed, p)
 	r.audit = &auditReads{r: r, rng: core.NewRand(seed ^ 0xa0d17), results: map[string]map[string]int{}}
+	r.inv.Register(invAudited, func() error { return r.audit.err })
 	r.evicts, r.erng = true, core.NewRand(seed^0xe71c7)
 	return r, r.audit
 }
