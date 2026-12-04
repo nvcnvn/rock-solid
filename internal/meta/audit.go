@@ -103,9 +103,13 @@ func (c *Control) settleAudits(p *commit) {
 	})
 }
 
+// leftFor reports whether a record's time left is a deadline d from now, rounded down to an
+// AgeStep in a Txn made within an AgeStep after.
+func leftFor(left, d core.Tick) bool { return left <= d && left+2*AgeStep >= d }
+
 // took reports whether s holds what command a asks, want being the pool an AdminPool asks: a drain
 // or its end, a disk gone, the pool, a give-up of the interval, the PG's pin and members, every disk
-// of the node in maintenance or held as asked, refilled, and the node's fact as asked.
+// of the node in maintenance or held as asked, to about the deadline asked, refilled, and the node's fact as asked.
 func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 	disk := func(id uint32) *DiskEntry {
 		if id == 0 || int(id) > len(s.disks) {
@@ -138,9 +142,9 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 		ms, err := editMembers(e)
 		return err == nil && e.Pinned == a.Pin && (len(a.Disks) == 0 || slices.Equal(ms, a.Disks))
 	case AdminMaintenance:
-		return node(func(d *DiskEntry) bool { return d.Maint != a.End })
+		return node(func(d *DiskEntry) bool { return d.Maint != a.End && (a.End || leftFor(d.MaintLeft, a.For)) })
 	case AdminHold:
-		return node(func(d *DiskEntry) bool { return d.Hold != a.End })
+		return node(func(d *DiskEntry) bool { return d.Hold != a.End && (a.End || leftFor(d.HoldLeft, a.For)) })
 	case AdminRefill:
 		return node(func(d *DiskEntry) bool { return d.Age >= chunkstore.RefillAfter })
 	case AdminOutOfService:
