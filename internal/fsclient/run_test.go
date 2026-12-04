@@ -377,6 +377,12 @@ func (r *fsRun) run() error {
 				break
 			}
 		} else {
+			// A flush cut in the last step before runFor makes its crash due after faults ends.
+			for _, d := range r.ds {
+				if d.cutDone && d.n.Up() {
+					r.crash(d)
+				}
+			}
 			for a := range uint32(firstClient + 1) {
 				for b := range uint32(firstClient + 1) {
 					r.s.Heal(a, b)
@@ -472,6 +478,18 @@ func (r *fsRun) settled() error {
 	return nil
 }
 
+// crash crashes daemon d's node, leaving its mount to its successor in the adoption run.
+func (r *fsRun) crash(d *daemon) {
+	r.crashed()
+	r.keep(d)
+	// A setup request the crash left in flight may still apply, after the next start's: the
+	// file goes on under a new name, which only the next start touches.
+	if d.waiting {
+		r.rename(d.steps[d.step-1].Name)
+	}
+	r.s.CrashRandom(d.n.ID())
+}
+
 // faults crashes each daemon at its crashAt, but while a move is calm unless crashCalm, checking
 // the chunks written first, fences its session at its fenceAt while it injects faults, and before rebootsEnd reboots a replica's node
 // at rebootAt and pauses a replica's or a daemon's node at pauseAt, each drawn again up to
@@ -487,14 +505,7 @@ func (r *fsRun) faults() {
 			d.crashAt = now + core.Tick(r.rng.Below(uint64(faultGap)))
 		}
 		if d.n.Up() && now >= d.crashAt && (!r.calm || r.crashCalm || d.cutDone) && !r.cut(d) {
-			r.crashed()
-			r.keep(d)
-			// A setup request the crash left in flight may still apply, after the next start's: the
-			// file goes on under a new name, which only the next start touches.
-			if d.waiting {
-				r.rename(d.steps[d.step-1].Name)
-			}
-			r.s.CrashRandom(d.n.ID())
+			r.crash(d)
 		}
 		if d.n.Up() && d.injects() && now >= d.fenceAt && !r.calm && now >= d.cutUntil && !r.lapsing {
 			d.fenceAt = now + core.Tick(r.rng.Below(uint64(fenceGap)))
