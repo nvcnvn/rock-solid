@@ -40,7 +40,7 @@ const (
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
 	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
-	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read fails EIO when a primary answers a read of one of its chunks from its missing list"
+	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
 	invWbKernel   = "the kernel takes every reply"
 )
 
@@ -71,12 +71,10 @@ type wbRun struct {
 	mounted, started, quiet bool
 	upd                     chunkstore.Update
 	rp                      chunkstore.Response
-	// granted is the inode of each granted chunk write sent and not yet answered, by ID, and reads
-	// the chunk of each read sent; failedAt when each inode's flushes failed; taken node 4's session
+	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt when each inode's flushes failed; taken node 4's session
 	// and takenAt when it took each; sentBeats each heartbeat node 4 sent in its session, by
 	// request, and grantedUnder the sessions an answer to one of their heartbeats granted space.
 	granted      map[core.RequestID]uint64
-	reads        map[core.RequestID]core.ChunkID
 	failedAt     map[uint64][]core.Tick
 	taken        uint64
 	takenAt      []core.Tick
@@ -84,7 +82,6 @@ type wbRun struct {
 	grantedUnder map[uint64]bool
 	beat         meta.SessionBeat
 	answer       meta.SessionAnswer
-	rd           chunkstore.Read
 	// grant is pool 1's grant from the last answer node 4 took, as GrantClient.Answer takes one
 	// (the newest request from an issuer not older, and none for a heartbeat older than the last
 	// MaxUnanswered reporting pool 1), base the flush count its heartbeat reported, charged node 4's
@@ -96,10 +93,7 @@ type wbRun struct {
 	// cut is the reads that returned less than they asked, with no error, when a page past those
 	// bytes may have failed EIO (mayEIO): the kernel returns what it copied first.
 	cut []int
-	// missing is each read a primary answered from its own missing list, which fails the read
-	// (roadmap.md's open question on such reads), and noSpaceAt when a device refused a write
-	// sent through for space.
-	missing   []missedRead
+	// noSpaceAt is when a device refused a write sent through for space.
 	noSpaceAt []core.Tick
 	// wasDue is whether a heartbeat was due early after node 4's last pass.
 	wasDue                                            bool
@@ -113,11 +107,6 @@ type wbBeat struct {
 	session, flushed uint64
 	pool             bool
 	nth              int
-}
-
-type missedRead struct {
-	chunk core.ChunkID
-	at    core.Tick
 }
 
 // wbCounts is what a write-back run saw: flushes sent granted, writes sent through and of them
@@ -134,7 +123,7 @@ func (c *wbCounts) add(o wbCounts) {
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
-	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, reads: map[core.RequestID]core.ChunkID{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
+	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]
 	w.sr.wb = w
 	w.hist = sim.NewHistory(w.s, 1<<14)
@@ -388,9 +377,6 @@ func (w *wbRun) sent(c *core.Context, a *core.Action) {
 	}
 	frame, data := chunkstore.Frame(c.Pool, &a.Msg)
 	k, err := chunkstore.Peek(frame)
-	if err == nil && k == chunkstore.KindRead && chunkstore.DecodeRead(frame, data, &w.rd) == nil {
-		w.reads[w.rd.ID] = w.rd.Chunk
-	}
 	if err != nil || k != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &w.upd) != nil {
 		return
 	}
@@ -417,12 +403,6 @@ func (w *wbRun) replied(c *core.Context, ev *core.Event) {
 	frame, data := chunkstore.Frame(c.Pool, &ev.Msg)
 	if chunkstore.DecodeResponse(frame, data, &w.rp) != nil {
 		return
-	}
-	if chunk, ok := w.reads[w.rp.ID]; ok && w.rp.Kind == chunkstore.KindReadReply {
-		delete(w.reads, w.rp.ID)
-		if w.rp.Status == chunkstore.StatusMissing {
-			w.missing = append(w.missing, missedRead{chunk, w.s.Time()})
-		}
 	}
 	if w.rp.Kind != chunkstore.KindReply {
 		return
@@ -556,7 +536,7 @@ func (pr *wbProc) took(op sim.Op) bool {
 		if p.Errno != 0 && pr.written >= w.sizes[pr.file] {
 			pr.size = pr.written
 		}
-	case kind == sim.FileRead && p.Errno == 0 && op.Output[1] < op.Input[2] && pr.mayEIO(op, kind):
+	case kind == sim.FileRead && p.Errno == 0 && op.Output[1] < op.Input[2] && pr.mayEIO(op):
 		w.cut = append(w.cut, pr.op)
 	case kind == sim.FileFsync && p.Errno != 0:
 		pr.reported = w.s.Time()
@@ -573,15 +553,14 @@ func (pr *wbProc) took(op sim.Op) bool {
 }
 
 // excused reports whether op of kind may fail as it did: a write ENOSPC while a device refused a
-// write through for space, any call EIO once the node took a new session since the handle opened, a
-// read EIO a primary's missing chunk answered, and an fsync or close once a flush of its file failed
-// since the handle opened or last failed.
+// write through for space, any call EIO once the node took a new session since the handle opened,
+// and an fsync or close once a flush of its file failed since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) && slices.ContainsFunc(w.noSpaceAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete }) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && pr.mayEIO(op, kind) {
+	if e == int32(fsclient.EIO) && pr.mayEIO(op) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)
@@ -589,16 +568,9 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 		slices.ContainsFunc(w.failedAt[pr.ino], func(t core.Tick) bool { return t > since && t <= op.Complete })
 }
 
-// mayEIO reports whether op of kind may fail EIO: once node 4 took a new session since the
-// handle opened, or for a read, once a primary answered a read of a chunk op covers from its
-// missing list while op ran.
-func (pr *wbProc) mayEIO(op sim.Op, kind uint64) bool {
-	w := pr.w
-	first, last := op.Input[1]/core.ChunkSize, (op.Input[1]+max(op.Input[2], 1)-1)/core.ChunkSize
-	return slices.ContainsFunc(w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete }) ||
-		kind == sim.FileRead && slices.ContainsFunc(w.missing, func(m missedRead) bool {
-			return uint64(m.chunk.Inode) == pr.ino && uint64(m.chunk.Index) >= first && uint64(m.chunk.Index) <= last && m.at >= op.Invoke && m.at <= op.Complete
-		})
+// mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened.
+func (pr *wbProc) mayEIO(op sim.Op) bool {
+	return slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
 }
 
 // wbGrow is the most a writer grows its file past the size it found.
@@ -752,6 +724,15 @@ func TestAPlantedGrantClientBugFailsTheWriteBackRun(t *testing.T) {
 // and the decision's mapping of the write panicked on the usage table.
 func TestTheWriteBackRunSurvivesSeed28sReplayHeldOverwrite(t *testing.T) {
 	if _, err := newWbRun(t, 28).run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 151 crashes a storage node that then leads its PGs again, and a read of a chunk written
+// while it was down reached it before recovery copied the chunk: it answered from its own missing
+// list, and the mount failed the read EIO though the other member held the chunk.
+func TestTheWriteBackRunSurvivesSeed151sReadAtARejoinedPrimary(t *testing.T) {
+	if _, err := newWbRun(t, 151).run(); err != nil {
 		t.Fatal(err)
 	}
 }
