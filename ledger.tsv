@@ -37,3 +37,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-04T05:54:36Z	74b9cbd1507479e0cc76a44e2b4590db5c564105	7	161301	6	572.0	fail	TestNoChunkOfADeletedVolumeOutlivesItsSweep@3571
 2026-12-04T06:22:55Z	c173d37c34cf20c697c95daab3e75fbf6abc895f	8	164822	6	533.4	fail	TestAuditorQuietOnPassingSeeds@2576
 2026-12-04T06:53:47Z	339ed1b5d63bba6c113d03e1e30a87d78ba8cdc3	9	164884	6	568.9	ok	-
+2026-12-04T07:01:40Z	339ed1b5d63bba6c113d03e1e30a87d78ba8cdc3	1048576	0	1	0.0	incomplete	-
