@@ -264,8 +264,9 @@ fsx_loop() {
 		fi
 		stopped && return
 		# A READ failed under a mapping is a SIGBUS (exit 128 + 7): the EIO a fence or a crash's loss
-		# owes every read through the handle.
-		if { grep -q 'Input/output error' "$out" || [ $rc = 135 ]; } && faulted "$m" "$t"; then
+		# owes every read through the handle. fsx prints a failed lseek(SEEK_END), whose GETATTR
+		# through the handle failed the same way, as a size error at seek -1, without its errno.
+		if { grep -q 'Input/output error\|^Size error: .* seek 0xffffffffffffffff$' "$out" || [ $rc = 135 ]; } && faulted "$m" "$t"; then
 			echo "$(date -u '+%F %T') fsx run $i on mount $m (seed $s): EIO after a fault on its client$([ $rc = 135 ] && echo ', as SIGBUS')" >>"$work/expected.log"
 			continue
 		fi
