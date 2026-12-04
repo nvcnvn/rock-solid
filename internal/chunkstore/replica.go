@@ -152,13 +152,6 @@ type lead struct {
 	full     uint8
 }
 
-type heldMsg struct {
-	peer core.NodeID
-	id   core.RequestID
-	msg  core.Msg
-	hold uint32
-}
-
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
 // id the request's, or ask the FetchSessions it first waited on for a session table; chunk and
 // version name a member's write, whose resend replaces its copy.

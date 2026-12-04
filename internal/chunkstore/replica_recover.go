@@ -757,6 +757,15 @@ func (r *Replica) endRecovery(k int, ok bool) {
 	}
 }
 
+// heldMsg is a client write a lead holds: its sender, request ID and message, and the interval it
+// was held in.
+type heldMsg struct {
+	peer core.NodeID
+	id   core.RequestID
+	msg  core.Msg
+	hold uint32
+}
+
 // releaseHeld orders again the client writes lead i holds on chunk c, which waited for the
 // primary to hold its kept version.
 func (r *Replica) releaseHeld(ctx *core.Context, i int, c core.ChunkID, out *ReplicaOutput) {
