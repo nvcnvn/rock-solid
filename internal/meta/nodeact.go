@@ -159,7 +159,7 @@ func (c *Control) lastCopies(node uint32) []core.PGID {
 // with a voter on node whose other voters up are no majority. A group's voters are those of the
 // newest configuration any of its replicas reports, so a replacement under way counts the voters
 // the shard map does not list yet; a voter is up while the node that reports it, a control-plane
-// voter's being its host, has been heard within node_down_after.
+// voter's being its host, has been heard within node_down_after and is not in maintenance.
 func (c *Control) majorityLost(node uint32) error {
 	type conf struct {
 		group, index uint64
@@ -194,7 +194,7 @@ func (c *Control) majorityLost(node uint32) error {
 			switch {
 			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.node == node }):
 				on = true
-			case slices.ContainsFunc(hosts, at):
+			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && !c.maintained(h.node) }):
 				up++
 			}
 		}
@@ -203,6 +203,11 @@ func (c *Control) majorityLost(node uint32) error {
 		}
 	}
 	return nil
+}
+
+// maintained reports whether a disk of node is in maintenance.
+func (c *Control) maintained(node uint32) bool {
+	return slices.ContainsFunc(c.nodeDisks(node), func(id uint32) bool { _, ok := c.marked(id, false); return ok })
 }
 
 // downNode reports whether every disk of ids is down and none in maintenance.
