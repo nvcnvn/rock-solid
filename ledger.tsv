@@ -30,3 +30,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-04T00:20:11Z	a37c4c095da58c96865062c7955eb1e3bde3855f	1	164245	6	551.9	fail	TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts@531
 2026-12-04T01:34:50Z	d6e6a59b4d14e98f5ac5233b2479e96c215e4641	1	164245	6	525.9	fail	TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts@531
 2026-12-04T02:22:35Z	57a8f287f19ac4388eddc815bdb6238354b171ac	1	164245	6	517.2	fail	TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts@531
+2026-12-04T03:23:09Z	57a8f287f19ac4388eddc815bdb6238354b171ac	2	163609	6	572.1	fail	TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts@606,TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts@840
