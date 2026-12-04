@@ -736,3 +736,21 @@ func TestTheWriteBackRunSurvivesSeed151sReadAtARejoinedPrimary(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Seed 17: a fence takes session 2 while a WRITE's flush waits refused for want of pool; the take
+// fails the flush, the WRITE sends its own chunk write, held as the lease lapsed, and the take then
+// dropped it with the held writes it had failed, so the WRITE waited for ever.
+func TestTheWriteBackRunSurvivesSeed17sWriteSentWhileATakeFailsItsFlush(t *testing.T) {
+	if _, err := newWbRun(t, 17).run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 237: a restarted primary lacking chunks held each resend of a client's 4 MiB writes as a
+// further copy, until its buffer pool was full and the recovery its holds waited on could not
+// receive the chunk, so the writes waited for ever.
+func TestTheWriteBackRunSurvivesSeed237sResentWritesHeldAtARecoveringPrimary(t *testing.T) {
+	if _, err := newWbRun(t, 237).run(); err != nil {
+		t.Fatal(err)
+	}
+}
