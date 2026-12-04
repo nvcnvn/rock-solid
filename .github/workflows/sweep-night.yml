@@ -1,13 +1,14 @@
 # The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges (tools/sweep next
-# -night) on a lent self-hosted runner labelled `night`, which is online only at night and may be
-# switched off at any time. Nothing waits on it: a run queued while it is off is replaced by the next,
+# -night) on a lent self-hosted runner labelled `night`, online at night or whenever its owner starts
+# it, and switched off at any time. A run is queued every half hour around the clock, so the runner
+# finds work whenever it comes online. Nothing waits on it: a run queued while it is off is replaced by the next,
 # and a range a run did not finish is never recorded, so it is swept again. Its rows join the hosted
 # sweep's in ledger.tsv; JOBS is sized from the runner's free memory when the run starts.
 name: sweep-night
 
 on:
   schedule:
-    - cron: "17,47 15-23 * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 concurrency:

@@ -4,8 +4,9 @@
 # from 22:00 to 07:00 local time, capped below the machine's memory and CPUs. Run once, as root, with
 # a registration token from the repository's Settings → Actions → Runners → New self-hosted runner:
 #   sudo scripts/night-runner.sh <token> [memory-max, default 11G]
-# Stop it any time with `sudo systemctl stop rs-night-runner`; a run it held is not recorded and its
-# range is swept again. Remove: stop it, `sudo -u rsnight ~rsnight/runner/config.sh remove --token <t>`,
+# Start it by day too with `sudo systemctl start rs-night-runner`: it takes the queued run within
+# a minute and runs until 07:00. Stop it any time with `sudo systemctl stop rs-night-runner`; a run
+# it held is not recorded and its range is swept again. Remove: stop it, `sudo -u rsnight ~rsnight/runner/config.sh remove --token <t>`,
 # then `sudo systemctl disable --now rs-night-start.timer rs-night-stop.timer` and `sudo userdel -r rsnight`.
 set -euo pipefail
 token=${1:?usage: night-runner.sh <registration-token> [memory-max]}
