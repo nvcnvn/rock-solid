@@ -582,6 +582,15 @@ func TestNoLeaseOutlastsItsGrant(t *testing.T) {
 	})
 }
 
+// The pair run's found seeds: 152401 delivers a heartbeat behind the grant sent after it, whose lower raw reading ends the pair's first lease (issue #51).
+func TestNoLeaseOutlastsItsGrantOnItsFoundSeeds(t *testing.T) {
+	for _, seed := range []uint64{152401} {
+		if err := runPair(seed, plants{}, cfg); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
+
 // Each planted bug, the epoch change model's counterexample of the same name, breaks the pair run
 // at a seed of the first 500 (of 5,000 for the exact margin, which needs a rate rise after the
 // bound and a partition after a grant). A lease outlasts its grant with no margin for a suspend too
