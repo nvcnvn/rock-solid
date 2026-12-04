@@ -165,7 +165,7 @@ func (sv *Server) ServeExport(ctx *core.Context, ev *core.Event, s *Shard, acts 
 	case s.halted != 0:
 		err = ErrHalted
 	default:
-		if err = s.state.exportStep(ctx, &r, &a, func() bool { return sv.serves(ctx, s) }); err == errNoLease {
+		if err = s.state.exportStep(ctx, &r, &a, &sv.scan, func() bool { return sv.serves(ctx, s) }); err == errNoLease {
 			err = s.notLeader()
 		}
 	}
@@ -184,10 +184,10 @@ func (sv *Server) ServeExport(ctx *core.Context, ev *core.Event, s *Shard, acts 
 	return acts
 }
 
-// exportStep answers step r into a from the view it names, opening it at the applied index when
-// r starts the export and leads says the replica may; a step for no open view past the start is
-// Gone, and an open the replica may not answer errNoLease.
-func (s *State) exportStep(ctx *core.Context, r *ExportRead, a *ExportAnswer, leads func() bool) error {
+// exportStep answers step r into a, its pairs held in out, from the view it names, opening it at
+// the applied index when r starts the export and leads says the replica may; a step for no open
+// view past the start is Gone, and an open the replica may not answer errNoLease.
+func (s *State) exportStep(ctx *core.Context, r *ExportRead, a *ExportAnswer, out *ScanResult, leads func() bool) error {
 	i := -1
 	for j := range s.views {
 		if s.views[j].id == r.View {
@@ -213,20 +213,21 @@ func (s *State) exportStep(ctx *core.Context, r *ExportRead, a *ExportAnswer, le
 	if bytes.Compare(start, userStart) < 0 {
 		start = userStart
 	}
-	s.xbuf = s.xbuf[:0]
+	out.KVs, out.buf = out.KVs[:0], out.buf[:0]
 	v.view.Iter(&s.it)
 	s.it.SetUpperBound(nil)
 	for ok := s.it.SeekGE(start); ok; ok = s.it.Next() {
 		k, val := s.it.Key(), s.it.Value()
-		if len(s.xbuf)+len(k)+len(val) > MaxScanBytes {
+		if len(out.buf)+len(k)+len(val) > MaxScanBytes {
 			a.More = true
 			break
 		}
-		off := len(s.xbuf)
-		s.xbuf = append(append(s.xbuf, k...), val...)
-		kl, n := off+len(k), len(s.xbuf)
-		a.KVs = append(a.KVs, KV{Key: s.xbuf[off:kl:kl], Value: s.xbuf[kl:n:n]})
+		off := len(out.buf)
+		out.buf = append(append(out.buf, k...), val...)
+		kl, n := off+len(k), len(out.buf)
+		out.KVs = append(out.KVs, KV{Key: out.buf[off:kl:kl], Value: out.buf[kl:n:n]})
 	}
+	a.KVs = out.KVs
 	if !a.More {
 		s.closeView(i)
 	}

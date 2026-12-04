@@ -26,9 +26,8 @@ type State struct {
 	hk      [len(haltedPrefix) + 8]byte
 	chk     stateCheck
 	plant   statePlants
-	// views are the exports' open views, and xbuf the bytes of a step's answer.
+	// views are the exports' open views.
 	views []exportView
-	xbuf  []byte
 }
 
 // statePlants are bugs a test plants: a replay record ignored, a failed check that is not final
