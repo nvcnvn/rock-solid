@@ -115,6 +115,15 @@ func TestMaintenanceRefusedOnGroupMajority(t *testing.T) {
 	if err := r.ctl.Maintenance(r.now, 0, 0, true, false); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.ctl.Maintenance(r.now, 1, AgeStep, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ctl.Maintenance(r.now, 0, AgeStep, false, true); !errors.Is(err, ErrGroupMajority) {
+		t.Fatalf("group 7 with node 1 heard but in maintenance: %v", err)
+	}
+	if err := r.ctl.Maintenance(r.now, 1, 0, true, false); err != nil {
+		t.Fatal(err)
+	}
 	ctl := []ReplicaReport{{Group: 1, ID: 1, ConfIndex: 2, Voters: []uint64{1, 2, 3}}}
 	r.ctl.VoterReport(r.now, 0, ctl)
 	ctl[0].ID = 2
