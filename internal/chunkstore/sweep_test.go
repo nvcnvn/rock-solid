@@ -226,9 +226,9 @@ func TestSweepRunSeed3571ReadAnsweredAfterAPauseIsReadAtItsFirstSend(t *testing.
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
-	err := runSweepRun(t, 26, sweepPlants{sweptOnSend: true})
+	err := runSweepRun(t, 5, sweepPlants{sweptOnSend: true})
 	if err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
-		t.Fatalf("the planted sweep at seed 26: %v", err)
+		t.Fatalf("the planted sweep at seed 5: %v", err)
 	}
 }
 
