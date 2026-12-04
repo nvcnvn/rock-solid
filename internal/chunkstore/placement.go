@@ -680,6 +680,24 @@ func refills(in *PoolInputs, minLive uint8, e *PGEntry, j int, now core.Tick) (w
 	return false, len(e.Members) < maxMembers && pl.pick(e, j) >= 0
 }
 
+// NoDestination reports the first PG of pt with a member on disk, not leaving, that no disk of in is
+// eligible to take at now, as placement picks a destination, false for none.
+func NoDestination(pt *PoolTable, in *PoolInputs, disk uint32, now core.Tick) (uint32, bool) {
+	pl := &placer{pool: in.Pool, now: now, disks: slices.Clone(in.Disks)}
+	slices.SortFunc(pl.disks, func(a, b Disk) int { return cmp.Compare(a.ID, b.ID) })
+	pl.target = in.Pool.targets(pl.disks, now)
+	pl.load = make([]int, len(pl.disks))
+	for i := range pt.PGs {
+		e := &pt.PGs[i]
+		for j, m := range e.Members {
+			if m.Disk == disk && !m.Leaving && pl.pick(e, j) < 0 {
+				return uint32(i), true
+			}
+		}
+	}
+	return 0, false
+}
+
 // eligible reports whether disk k may take a member of e in place of member out: it is up with a target, not at its log reserve, not in e, and its domain holds fewer than perDomain of e's other members but the leaving ones.
 func (pl *placer) eligible(e *PGEntry, k, out int) bool {
 	d := &pl.disks[k]

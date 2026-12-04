@@ -23,6 +23,8 @@ var (
 	ErrLastCleanCopy = errors.New("meta: the node may hold a chunk's last clean copy")
 	// ErrGroupMajority reports a maintenance mark that would leave a metadata group without a majority of up voters.
 	ErrGroupMajority = errors.New("meta: a metadata group would be left without a majority of up voters")
+	// ErrNoDestination reports a drain of a disk some of whose members no other disk can take.
+	ErrNoDestination = errors.New("meta: no disk can take some member of the disk")
 	// ErrNoRefillDisk reports a refill of a node some of whose members no eligible disk can take.
 	ErrNoRefillDisk = errors.New("meta: no eligible disk can take some member of the node")
 )
@@ -279,4 +281,25 @@ func (c *Control) place(now core.Tick, ds []chunkstore.Disk) chunkstore.Table {
 	}
 	t, _, _ := chunkstore.Next(&c.table, &chunkstore.Inputs{Now: now, Pools: pin})
 	return t
+}
+
+// Drainable checks a drain of disk id over disks, the disks Step places over: ErrNoDestination
+// while a PG of the committed table has a member on it that placement finds no other disk for, as
+// on three nodes under rep3, since a drain that cannot finish would only stop refills onto it.
+func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
+	ds := c.poolDisks(disks)
+	for i := range ds {
+		ds[i].Drain = ds[i].Drain || ds[i].ID == id
+	}
+	for _, cp := range c.nextPools() {
+		j, ok := c.tablePool(cp.ID)
+		if !ok {
+			continue
+		}
+		pin := poolInputs(cp, ds)
+		if pg, none := chunkstore.NoDestination(&c.table.Pools[j], &pin, id, c.now); none {
+			return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(core.PGID{Pool: cp.ID, Index: pg}))
+		}
+	}
+	return nil
 }

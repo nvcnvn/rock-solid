@@ -563,8 +563,14 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		err = wrap(err, "pool %d", w.a.Pool)
 	case w.a.Op == AdminLost:
 		err = wrap(c.Lost(ctx.Now, w.a.Disk), "disk %d", w.a.Disk)
-	case w.a.Op == AdminDrain || w.a.Op == AdminUndrain:
-		err = wrap(c.Drain(w.a.Disk, w.a.Op == AdminDrain), "disk %d", w.a.Disk)
+	case w.a.Op == AdminDrain:
+		c.begin(ctx.Now)
+		if err = c.Drainable(w.a.Disk, c.AppendDisks(h.disks[:0])); err == nil {
+			err = c.Drain(w.a.Disk, true)
+		}
+		err = wrap(err, "disk %d", w.a.Disk)
+	case w.a.Op == AdminUndrain:
+		err = wrap(c.Drain(w.a.Disk, false), "disk %d", w.a.Disk)
 	case w.a.Op == AdminPG:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
 		an := AdminAnswer{Refused: wrap(ErrUnknownPG, "PG %s", pgName(pg)).Error()}

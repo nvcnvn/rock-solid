@@ -310,3 +310,21 @@ func TestDeadlinesSurviveFailover(t *testing.T) {
 		t.Fatal("the hold outlived its deadline")
 	}
 }
+
+// A drain is refused while placement finds no destination for some member of the disk, as on
+// three nodes under rep3, and taken once a fourth disk can take them.
+func TestDrainRefusedWithoutDestination(t *testing.T) {
+	r := newCtlRun(t)
+	in := &ControlInputs{Disks: disks(0, 1, 2)}
+	if err := r.ctl.SetPool(1, spec(3, 8), in.Disks); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	if err := r.ctl.Drainable(1, in.Disks); !errors.Is(err, ErrNoDestination) {
+		t.Fatalf("three disks for rep3: %v", err)
+	}
+	in.Disks = disks(0, 1, 2, 3)
+	if err := r.ctl.Drainable(1, in.Disks); err != nil {
+		t.Fatalf("a fourth disk: %v", err)
+	}
+}
