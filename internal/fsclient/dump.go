@@ -68,6 +68,24 @@ func appendRead(b []byte, s *sentRead) []byte {
 	return append(b, '\n')
 }
 
+// Refusing says why the mount refuses changes, "" while it does not: the process of a lock of a
+// session it left, which still relies on it.
+func (m *Machine) Refusing() string {
+	if len(m.leftLocks) == 0 {
+		return ""
+	}
+	l := m.leftLocks[0]
+	b := strconv.AppendUint([]byte("pid "), uint64(l.PID), 10)
+	b = strconv.AppendUint(append(b, " relies on a lock of inode "...), l.Ino, 10)
+	b = append(b, " that its session's fence lost; changes fail until it unlocks or closes the file"...)
+	if len(m.leftLocks) > 1 {
+		b = strconv.AppendInt(append(b, " ("...), int64(len(m.leftLocks)), 10)
+		b = append(b, " locks in all)"...)
+	}
+	s := string(b)
+	return s
+}
+
 // Dump appends the machine's state as text lines: its session, each request in hand with the step
 // it is at, each file handle as a successor would adopt it (Handles) with its session, and each
 // lock of a session it left that a process may still rely on.

@@ -235,8 +235,8 @@ type GroupStatus struct {
 }
 
 // MountStatus is a mount: its node, volume and the pod from its publish path, its session, and
-// whether it works, is cut off (its session fenced), waits for its volume record or failed to
-// attach, with Why from its node, or is on a node this collector cannot reach; Locks is its
+// whether it works, is cut off (its session fenced), waits for its volume record, refuses changes
+// while a process relies on a lock its fence lost, or failed to attach, with Why from its node, or is on a node this collector cannot reach; Locks is its
 // node's "node-local until remount" for a mount whose locks exclude nothing beyond its node.
 type MountStatus struct {
 	Node    uint32 `json:"node"`
@@ -663,7 +663,7 @@ func (v *view) mounts() []MountStatus {
 			switch {
 			case v.fenced(f.Session.ID):
 				s.State = "cut off"
-			case m.State == "waiting for volume record" || m.State == "attach failed":
+			case m.State == "waiting for volume record" || m.State == "attach failed" || m.State == "refusing changes":
 				s.State, s.Why = m.State, m.Error
 			}
 			if k := v.in.Kube; k != nil {
@@ -841,6 +841,8 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item("mount_cut_off", fmt.Sprintf("%s on %s is cut off", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
 		case "waiting for volume record":
 			st.Now = append(st.Now, item("mount_waiting", fmt.Sprintf("%s on %s waits for its volume record: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
+		case "refusing changes":
+			st.Now = append(st.Now, item("mount_refusing_changes", fmt.Sprintf("%s on %s refuses changes: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
 		case "attach failed":
 			st.Now = append(st.Now, item("mount_attach_failed", fmt.Sprintf("%s on %s failed to attach: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
 		}

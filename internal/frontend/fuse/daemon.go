@@ -142,6 +142,9 @@ func (d *Daemon) NodeLocalLocks() bool {
 	return ok && p.Daemon.Flags&both != both
 }
 
+// Refusing says why the mount refuses changes, "" while it does not (fsclient.Mount.Refusing).
+func (d *Daemon) Refusing() string { return d.g.Refusing() }
+
 // LocksRefused counts the times another session's lock key refused a lock request.
 func (d *Daemon) LocksRefused() uint64 { return d.g.LocksRefused() }
 

@@ -314,6 +314,14 @@ func attrRequest(frame []byte, ino uint64) bool {
 // successor adopting the mount checks them (Adopt).
 func (g *Mount) Params() (fuseproto.Params, bool) { return g.params, g.inited }
 
+// Refusing says why the mount refuses changes, "" while it does not (Machine.Refusing).
+func (g *Mount) Refusing() string {
+	if g.m == nil {
+		return ""
+	}
+	return g.m.Refusing()
+}
+
 // LocksRefused counts the times another session's lock key refused a lock request.
 func (g *Mount) LocksRefused() uint64 {
 	if g.m == nil {

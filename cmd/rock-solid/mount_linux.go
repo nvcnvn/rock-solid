@@ -168,6 +168,9 @@ func (m *mount) fact() ops.Mount {
 			}
 			f.InHand = append(f.InHand, strings.TrimSpace(l))
 		}
+		if why := m.Refusing(); why != "" {
+			f.State, f.Error = "refusing changes", why
+		}
 		if m.NodeLocalLocks() {
 			f.Locks = "node-local until remount"
 		}

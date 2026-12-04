@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -685,6 +686,9 @@ func TestAMountChangesNothingWhileALockOfItsLeftSessionIsHeld(t *testing.T) {
 		h.serve()
 		fh := h.open(data).Fh
 		h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
+		if why := h.m.Refusing(); !strings.HasPrefix(why, "pid 1 relies on a lock of inode ") {
+			t.Fatalf("refusing %q", why)
+		}
 		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: meta.RootInode, Name: []byte("d"), Mode: 0o755}), EIO)
 		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: lock, Fh: lfh, LockOwner: 2}), EIO)
 		h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
@@ -694,6 +698,9 @@ func TestAMountChangesNothingWhileALockOfItsLeftSessionIsHeld(t *testing.T) {
 			h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: lock, Fh: lfh, LockOwner: 1})
 		}
 		h.ok(h.write(data, fh, 0, []byte("10 42103\n")))
+		if why := h.m.Refusing(); why != "" {
+			t.Fatalf("refusing %q once let go", why)
+		}
 	}
 }
 
