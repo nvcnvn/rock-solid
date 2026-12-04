@@ -20,8 +20,8 @@
 # stop, the checks run once more and the run directory is removed.
 #
 # The build is `go build` of RS_SOAK_TREE (default this checkout). --forever fetches origin's main
-# every RS_SOAK_HOURS (6) into $base/src and soaks it that long, skipping a commit that failed
-# once. `touch $base/stop` ends a run at its next check, as a passing one ends, and ends --forever.
+# every RS_SOAK_HOURS (6) into $base/src and soaks it that long with that commit's own soak.sh,
+# skipping a commit that failed once. `touch $base/stop` ends a run at its next check, as a passing one ends, and ends --forever.
 # fsx and fsstress come from xfstests in $RS_POSIX_SRC, built by `scripts/posix.sh fsx`.
 # Everything lives under RS_SOAK_BASE (default $HOME/soak).
 set -euo pipefail
@@ -44,7 +44,7 @@ if [ "${1:-}" = --forever ]; then
 		rm -rf "$base/src" && mkdir "$base/src"
 		git archive "$sha" | tar -x -C "$base/src"
 		echo "soak.sh: soaking $sha for ${RS_SOAK_HOURS:-6} h"
-		RS_SOAK_TREE=$base/src RS_SOAK_BUILD=${sha:0:8} RS_SOAK_MINUTES=$((${RS_SOAK_HOURS:-6} * 60)) "$self" || touch "$base/failed-$sha"
+		RS_SOAK_TREE=$base/src RS_SOAK_BUILD=${sha:0:8} RS_SOAK_MINUTES=$((${RS_SOAK_HOURS:-6} * 60)) "$base/src/scripts/soak.sh" || touch "$base/failed-$sha"
 	done
 	exit 0
 fi
