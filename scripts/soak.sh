@@ -116,11 +116,25 @@ alive() { sudo kill -0 "$(pid "$1")" 2>/dev/null; }
 signal() { for p in "$work"/pids/*; do sudo kill -"$1" "$(cat "$p")" 2>/dev/null || true; done; }
 status() { hub "$rs" status -nodes "$admins" -kubectl none "$@"; }
 
+# fuse_waits prints each FUSE connection's requests the daemon has yet to answer, and every process
+# waiting on one: its command, system call (number and arguments), open files under the run and
+# kernel stack, which name the request and the file of a call that hangs.
+fuse_waits() {
+	sudo sh -c 'for c in /sys/fs/fuse/connections/*; do echo "connection ${c##*/}: $(cat $c/waiting) waiting"; done
+		for p in /proc/[0-9]*; do
+			grep -q fuse $p/stack 2>/dev/null || continue
+			echo "== ${p#/proc/} $(tr "\0" " " <$p/cmdline)"
+			cat $p/syscall
+			ls -l $p/fd 2>/dev/null | grep "$0"
+			cat $p/stack
+		done' "$work"
+}
 # keep saves what explains a failure: the operator's views, a support bundle, every daemon's
 # goroutines (SIGQUIT prints them to its log as it ends) and the logs.
 keep() {
 	local k=$work/kept-views n
 	mkdir -p "$k"
+	fuse_waits >"$k/fuse-waits.txt" 2>&1 || true
 	status >"$k/status.txt" 2>&1 || true
 	status -o json >"$k/status.json" 2>&1 || true
 	hub "$rs" facts --diff -nodes "$admins" -kubectl none >"$k/facts-diff.txt" 2>&1 || true
@@ -150,7 +164,9 @@ cleanup() {
 	trap '' INT TERM
 	touch "$work/stop"
 	for p in $nemesis "${wls[@]}"; do kill "$p" 2>/dev/null || true; done
+	# Heal what the nemesis left mid-fault, so the views show the failure, not a stopped daemon.
 	for n in $nodes; do sudo ip -n $ns-hub link set p$n up 2>/dev/null || true; done
+	signal CONT
 	if [ "$rc" != 0 ] && [ -e "$rs" ]; then keep; fi
 	for p in "$work"/wl/*.pid; do [ -e "$p" ] && sudo kill -9 "$(cat "$p")" 2>/dev/null || true; done
 	abort
