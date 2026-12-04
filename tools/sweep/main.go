@@ -2,7 +2,7 @@
 // one line per range of seeds swept, on the branch sweep-ledger. Range k is seeds k*n to k*n+n-1 of
 // every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the gate's.
 //
-//	sweep next ledger.tsv                   the next range to sweep, at any commit
+//	sweep next [-night] ledger.tsv          the next range to sweep, at any commit, in the hosted or night lane
 //	sweep record [-dry-run] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
 //	                                        appends the range's line, and opens an issue per failing
 //	                                        test or comments on the one open for it at that commit;
@@ -93,12 +93,19 @@ func readLedger(r io.Reader) ([]row, error) {
 	return rows, sc.Err()
 }
 
-// next is one past every range the ledger holds, whatever its commit, and never 0, the gate's: a
-// seed replays the same run until its package or a dependency changes, so a range is never rerun.
-func next(rows []row) int {
+// nightBase is the first range of the night lane, swept on a self-hosted runner beside the hosted
+// sweep: the two lanes pick ranges from the same ledger at the same time, so each counts only its own.
+const nightBase = 1 << 20
+
+// next is one past every range the ledger holds in the lane, whatever its commit, and never 0, the
+// gate's: a seed replays the same run until its package or a dependency changes, so a range is never rerun.
+func next(rows []row, night bool) int {
 	k := 1
+	if night {
+		k = nightBase
+	}
 	for _, r := range rows {
-		if r.rng >= k {
+		if (r.rng >= nightBase) == night && r.rng >= k {
 			k = r.rng + 1
 		}
 	}
@@ -350,10 +357,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	switch args[0] {
 	case "next":
-		if len(args) != 2 {
-			return errors.New("usage: sweep next ledger.tsv")
+		night := len(args) == 3 && args[1] == "-night"
+		if len(args) != 2 && !night {
+			return errors.New("usage: sweep next [-night] ledger.tsv")
 		}
-		b, err := os.ReadFile(args[1])
+		b, err := os.ReadFile(args[len(args)-1])
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -361,7 +369,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(stdout, next(rows))
+		fmt.Fprintln(stdout, next(rows, night))
 		return nil
 	case "record":
 		fl := flag.NewFlagSet("record", flag.ContinueOnError)

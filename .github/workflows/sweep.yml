@@ -92,26 +92,7 @@ jobs:
           SEEDS_RANGE: ${{ needs.plan.outputs.range }}
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
-        run: |
-          mkdir -p out
-          status=0
-          scripts/seeds.sh >out/seeds.log 2>&1 || status=$?
-          echo "$SECONDS $(nproc) $status" >out/meta
-          tail -n 60 out/seeds.log
-          from=$(grep -o -m1 'rock-solid status --from [^ ]*' out/seeds.log | cut -d' ' -f4 || true)
-          if [ -n "$from" ]; then
-            { echo "\$ rock-solid status --from $from"; go run ./cmd/rock-solid status --from "$from" 2>&1 || true; } >out/status.txt
-            ring=$(dirname "$from")
-            tar -C "$(dirname "$ring")" -czf out/dump.tgz "$(basename "$ring")"
-          fi
-          # The replay line is the test binary's own, read from this job's log.
-          replay=$(grep -o -m1 'replay: go test .*' out/seeds.log | cut -d' ' -f2- || true)
-          if [ -n "$replay" ]; then
-            n=0
-            for _ in 1 2; do eval "$replay" >/dev/null 2>&1 || n=$((n + 1)); done
-            echo "$n" >out/replayed
-          fi
-          exit $status
+        run: scripts/sweep-part.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -147,18 +128,4 @@ jobs:
           jobs=$(jq length <<<"$PARTS")
           dirs=()
           for i in $(seq 0 $((jobs - 1))); do dirs+=("parts/sweep-part-$i"); done
-          if git fetch -q origin sweep-ledger; then
-            git worktree add -q -B sweep-ledger ledger FETCH_HEAD
-          else
-            git worktree add -q --orphan -b sweep-ledger ledger
-          fi
-          status=0
-          go run ./tools/sweep record -ledger ledger/ledger.tsv -commit "$GITHUB_SHA" -range "$RANGE" -jobs "$jobs" \
-            -run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "${dirs[@]}" || status=$?
-          tail -n 1 ledger/ledger.tsv
-          cd ledger
-          git add ledger.tsv
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -q -m "sweep: range $RANGE at ${GITHUB_SHA:0:12}"
-          git push -q origin sweep-ledger
-          exit $status
+          scripts/sweep-record.sh "$RANGE" "$jobs" "${dirs[@]}"

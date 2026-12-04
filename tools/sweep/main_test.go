@@ -48,7 +48,11 @@ func TestSweepRangesDoNotOverlap(t *testing.T) {
 	commits := []string{"aaa", "bbb", "aaa", "aaa", "ccc", "bbb", "aaa"}
 	parts := [][]string{{pass}, {fail}, {fail}, {cancelled}, {pass}, {pass}, {pass, pass}}
 	for i, c := range commits {
-		k := strings.TrimSpace(sweep(t, "next", ledger))
+		lane := []string{"next", ledger}
+		if i%2 == 1 {
+			lane = []string{"next", "-night", ledger}
+		}
+		k := strings.TrimSpace(sweep(t, lane...))
 		sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", c, "-range", k, "-jobs", strconv.Itoa(len(parts[i])), "-run", "u"}, parts[i]...)...)
 	}
 	f, err := os.Open(ledger)
@@ -77,8 +81,11 @@ func TestSweepRangesDoNotOverlap(t *testing.T) {
 			}
 		}
 	}
-	if got := sweep(t, "next", ledger); got != "8\n" {
-		t.Fatalf("next after seven ranges is %q, not 8", got)
+	if got := sweep(t, "next", ledger); got != "5\n" {
+		t.Fatalf("next after four hosted ranges and three night ones is %q, not 5", got)
+	}
+	if got, want := sweep(t, "next", "-night", ledger), fmt.Sprintf("%d\n", nightBase+3); got != want {
+		t.Fatalf("next -night after three night ranges is %q, not %q", got, want)
 	}
 	if got := sweep(t, "next", filepath.Join(dir, "none.tsv")); got != "1\n" {
 		t.Fatalf("next with no ledger is %q, not 1", got)

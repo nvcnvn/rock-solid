@@ -1,0 +1,80 @@
+# The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges (tools/sweep next
+# -night) on a lent self-hosted runner labelled `night`, which is online only at night and may be
+# switched off at any time. Nothing waits on it: a run queued while it is off is replaced by the next,
+# and a range a run did not finish is never recorded, so it is swept again. Its rows join the hosted
+# sweep's in ledger.tsv; JOBS is sized from the runner's free memory when the run starts.
+name: sweep-night
+
+on:
+  schedule:
+    - cron: "17,47 15-23 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sweep-night
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  seeds:
+    # Self-hosted: never on pull_request.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, night]
+    timeout-minutes: 420
+    outputs:
+      range: ${{ steps.plan.outputs.range }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: plan
+        run: |
+          git fetch -q origin sweep-ledger && git show FETCH_HEAD:ledger.tsv >ledger.tsv || : >ledger.tsv
+          echo "range=$(go run ./tools/sweep next -night ledger.tsv)" >>"$GITHUB_OUTPUT"
+      - env:
+          SEEDS_RANGE: ${{ steps.plan.outputs.range }}
+        run: |
+          free=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
+          JOBS=$(( (free - 2) * 2 / 3 ))
+          (( JOBS > $(nproc) - 2 )) && JOBS=$(( $(nproc) - 2 ))
+          (( JOBS < 1 )) && JOBS=1
+          export JOBS
+          echo "range $SEEDS_RANGE in $JOBS processes, $free GiB free"
+          scripts/sweep-part.sh
+      - if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sweep-part-0
+          path: out/
+          retention-days: 30
+
+  # On a hosted runner: the only job that writes, and it runs only for a range the night runner finished.
+  record:
+    needs: seeds
+    if: always() && (needs.seeds.result == 'success' || needs.seeds.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sweep-part-*
+          path: parts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RANGE: ${{ needs.seeds.outputs.range }}
+        run: scripts/sweep-record.sh "$RANGE" 1 parts/sweep-part-0
