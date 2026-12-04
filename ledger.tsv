@@ -74,3 +74,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-04T19:47:02Z	ee51b85b3f03d5a054ad0c36414b3320dbb4a35c	35	159744	6	509.4	fail	TestMetaReplicasOnADeviceCheckpointCompactAndRecover@3574,TestPlacementKeepsItsRules@35988
 2026-12-04T20:16:22Z	ee51b85b3f03d5a054ad0c36414b3320dbb4a35c	1048585	0	1	0.0	incomplete	-
 2026-12-04T20:19:07Z	ee51b85b3f03d5a054ad0c36414b3320dbb4a35c	36	167184	6	591.9	ok	-
+2026-12-04T20:48:04Z	ee51b85b3f03d5a054ad0c36414b3320dbb4a35c	37	167184	6	568.8	ok	-
