@@ -54,7 +54,10 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 // inspect reads the disk at path, whose daemon is stopped, by running its store's own recovery on
 // a disk whose writes go to memory, so nothing it does reaches the device, and restoring each
 // MetaStore replica from the runs and Raft records that recovery mails it.
-func inspect(path string, pool uint32) (ops.Inspect, error) {
+func inspect(path string, pool uint32) (ops.Inspect, error) { return inspectWith(path, pool, nil) }
+
+// inspectWith is inspect, handing the recovered store to each, when not nil, before it reads it.
+func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.Inspect, error) {
 	f, err := openExclusive(path)
 	if err != nil {
 		return ops.Inspect{}, err
@@ -89,6 +92,9 @@ func inspect(path string, pool uint32) (ops.Inspect, error) {
 				return ops.Inspect{}, err
 			}
 		}
+	}
+	if each != nil {
+		each(st)
 	}
 	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()),
 		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: st.Fill()},

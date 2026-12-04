@@ -1,0 +1,251 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// restoreRun is a control plane and storage node 2, mounting volume 1 through the kernel, that a
+// test exports and restores.
+type restoreRun struct {
+	t        *testing.T
+	pc       *ctl
+	base     int
+	dir, dev string
+	mnt      string
+	node     *exec.Cmd
+	out      *output
+	cfg      metaConfig
+}
+
+func newRestoreRun(t *testing.T) *restoreRun {
+	root := os.Getenv("RS_FUSE_DIR")
+	switch {
+	case root == "":
+		t.Skip("RS_FUSE_DIR names no directory to mount under")
+	case os.Geteuid() != 0:
+		t.Skip("mounting with allow_other needs root")
+	}
+	r := &restoreRun{t: t, dir: testDir(t), base: freeBase(t, 3), out: &output{}}
+	var err error
+	if r.mnt, err = os.MkdirTemp(root, "mnt"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if mounted(r.mnt) {
+			_ = unix.Unmount(r.mnt, unix.MNT_DETACH)
+		}
+		_ = os.Remove(r.mnt)
+	})
+	r.pc, _ = runCtlOn(t, r.dir, r.base, true)
+	r.dev = filepath.Join(r.dir, "restore-dev")
+	device(t, r.dev, false)
+	r.node = startNode(t, r.nodeArgs()+" -mount 1:"+r.mnt, r.out)
+	if !within(60*time.Second, func() bool {
+		return onCtl(t, r.pc, func(_ *core.Context, c *meta.Control) bool { return hosts(c, 2, 1, 1) })
+	}) {
+		t.Fatalf("the node never hosted the first data group's voter; it said:\n%s", r.out.String())
+	}
+	if code, said := admin(r.pc, "pool", "1", "-replicas", "1", "-min-live", "1", "-failure-domain", "disk", "-pg-count", "8"); code != 0 {
+		t.Fatalf("the pool command exited %d: %s", code, said)
+	}
+	if code, said := volume(r.base, r.base+1, "-pool", "1", "-size", "1073741824"); code != 0 {
+		t.Fatalf("the create exited %d: %s", code, said)
+	}
+	if !within(60*time.Second, func() bool { return mounted(r.mnt) }) {
+		t.Fatalf("the node never mounted %s; it said:\n%s", r.mnt, r.out.String())
+	}
+	if r.cfg, err = parseMeta([]string{"meta", "restore", "-to", filepath.Join(r.dir, "exports"), "-ctl", fmt.Sprintf("1=127.0.0.1:%d", r.base),
+		"-group", fmt.Sprint(ctlGroup), "-peers", fmt.Sprintf("2=127.0.0.1:%d", r.base+1), "-from", "x", "-timeout", "3m"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(r.cfg.To, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r *restoreRun) nodeArgs() string {
+	return fmt.Sprintf("-node 2 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -device %s", r.base, ctlGroup, r.base+1, r.dev)
+}
+
+// write writes each file, its directory made first, and fsyncs it.
+func (r *restoreRun) write(files map[string][]byte) {
+	r.t.Helper()
+	for name, data := range files {
+		p := filepath.Join(r.mnt, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err == nil {
+			_, err = f.Write(data)
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		if err == nil {
+			err = f.Close()
+		}
+		if err != nil {
+			r.t.Fatalf("write %s: %v; the node said:\n%s", name, err, r.out.String())
+		}
+	}
+}
+
+// export takes an export and returns its path.
+func (r *restoreRun) export() string {
+	r.t.Helper()
+	var said bytes.Buffer
+	at := time.Now().UTC()
+	if ok, err := exportMeta(r.cfg, at, &said); err != nil || !ok {
+		r.t.Fatalf("export: verified %v, %v:\n%s", ok, err, said.String())
+	}
+	return filepath.Join(r.cfg.To, at.Format(exportNameLayout)+".rsx")
+}
+
+// restore kills the node, restores from the export at path listing the node's disk, starts the
+// node again once the map holds new groups, and returns what the restore said.
+func (r *restoreRun) restore(path string) string {
+	r.t.Helper()
+	_ = r.node.Process.Kill()
+	_ = r.node.Wait()
+	if err := unix.Unmount(r.mnt, unix.MNT_DETACH); err != nil {
+		r.t.Fatal(err)
+	}
+	if !within(10*time.Second, func() bool {
+		f, err := openExclusive(r.dev)
+		if err == nil {
+			_ = f.Close()
+		}
+		return err == nil
+	}) {
+		r.t.Fatal("the killed node's disk stayed held")
+	}
+	cfg := r.cfg
+	cfg.From, cfg.Disks = path, []string{r.dev}
+	var said bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- restoreMeta(cfg, &said) }()
+	var failed error
+	if !within(2*time.Minute, func() bool {
+		select {
+		case failed = <-done:
+			return true
+		default:
+		}
+		return onCtl(r.t, r.pc, func(_ *core.Context, c *meta.Control) bool { return c != nil && c.ShardMap().Groups[1].ID != dataGroup })
+	}) {
+		r.t.Fatalf("the map never took new groups; the restore said:\n%s", said.String())
+	}
+	if failed != nil {
+		r.t.Fatalf("restore: %v; it said:\n%s", failed, said.String())
+	}
+	out := &output{}
+	r.node = startNode(r.t, r.nodeArgs(), out)
+	if err := <-done; err != nil {
+		r.t.Fatalf("restore: %v; it said:\n%s\nthe node said:\n%s", err, said.String(), out.String())
+	}
+	r.t.Logf("the restore said:\n%s", said.String())
+	r.out = out
+	return said.String()
+}
+
+// mountClient mounts volume 1 again from client node 3.
+func (r *restoreRun) mountClient() {
+	r.t.Helper()
+	var out output
+	startNode(r.t, fmt.Sprintf("-node 3 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s",
+		r.base, ctlGroup, freeBase(r.t, 1), r.base+1, r.mnt), &out)
+	if !within(60*time.Second, func() bool { return mounted(r.mnt) }) {
+		r.t.Fatalf("the client never mounted %s; it said:\n%s", r.mnt, out.String())
+	}
+}
+
+// expect checks that each file reads back as its bytes.
+func (r *restoreRun) expect(files map[string][]byte) {
+	r.t.Helper()
+	for name, data := range files {
+		if got, err := os.ReadFile(filepath.Join(r.mnt, name)); err != nil || !bytes.Equal(got, data) {
+			r.t.Fatalf("%s read %d bytes, want %d, equal %v: %v", name, len(got), len(data), bytes.Equal(got, data), err)
+		}
+	}
+}
+
+func filesOf(sizes map[string]int) map[string][]byte {
+	files := map[string][]byte{}
+	for name, n := range sizes {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(i*7 + len(name))
+		}
+		files[name] = b
+	}
+	return files
+}
+
+// Through the kernel: files in the root and a directory, empty, small and over three chunks,
+// exported, then the node killed and the cluster restored from the export onto its disk: a client
+// mounting the volume again reads every file byte for byte, and the restore named no chunk.
+func TestARestoredClusterServesEveryFileWrittenBeforeItsExport(t *testing.T) {
+	r := newRestoreRun(t)
+	files := filesOf(map[string]int{"empty": 0, "small": 5000, "d/big": 3*core.ChunkSize + 12345, "d/e/one": core.ChunkSize})
+	r.write(files)
+	said := r.restore(r.export())
+	if !strings.Contains(said, ", 0 of them named by no inode of the export") {
+		t.Fatalf("a restore with no write after its export listed chunks:\n%s", said)
+	}
+	r.mountClient()
+	r.expect(files)
+}
+
+// A file created after the export and one grown past a chunk: the restore lists exactly their
+// newer chunks, and the restored volume holds the grown file at its size at the export and not the
+// new one.
+func TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames(t *testing.T) {
+	r := newRestoreRun(t)
+	files := filesOf(map[string]int{"grown": 5000, "d/kept": 2 * core.ChunkSize})
+	r.write(files)
+	path := r.export()
+	r.write(map[string][]byte{"grown": append(bytes.Clone(files["grown"]), make([]byte, core.ChunkSize)...)})
+	r.write(filesOf(map[string]int{"d/new": core.ChunkSize + 1}))
+	var want []string
+	for name, chunks := range map[string][]int{"grown": {1}, "d/new": {0, 1}} {
+		st, err := os.Stat(filepath.Join(r.mnt, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ino := core.InodeID(st.Sys().(*syscall.Stat_t).Ino)
+		for _, c := range chunks {
+			want = append(want, fmt.Sprintf("unnamed chunk: volume 1 inode %d:%d chunk %d\n", ino.Slot(), ino.Seq(), c))
+		}
+	}
+	said := r.restore(path)
+	if !strings.Contains(said, ", 3 of them named by no inode of the export") {
+		t.Fatalf("the restore did not list 3 chunks:\n%s", said)
+	}
+	for _, w := range want {
+		if !strings.Contains(said, w) {
+			t.Fatalf("the restore did not list %q:\n%s", w, said)
+		}
+	}
+	r.mountClient()
+	r.expect(files)
+	if _, err := os.Stat(filepath.Join(r.mnt, "d/new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a file made after the export: %v", err)
+	}
+}

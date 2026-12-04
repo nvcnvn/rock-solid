@@ -23,7 +23,13 @@ const metaUsage = `usage:
   rock-solid meta export -to <directory> -ctl node=host:port,... -peers node=host:port,...
       write the control-plane group and every metadata group, each at one applied index, to a new
       export in the directory, verify it with the auditor's metadata checks, and keep the newest
-      verified export of each of the last -daily days and -weekly weeks; exit 4 when it fails them`
+      verified export of each of the last -daily days and -weekly weeks; exit 4 when it fails them
+  rock-solid meta restore -from <export> -ctl node=host:port,... -peers node=host:port,... [-disks <path>,...]
+      with every storage node and client stopped: list the chunks on the stopped disks named that
+      no inode of the export names, replace every metadata group with an empty one, wait (up to
+      -timeout, 10m by default) for the nodes to be started again, and load the groups from the
+      export, which must have verified; with -disks and no -ctl, only list the chunks, as on every
+      other host of the cluster`
 
 // exportNameLayout names an export by its time, UTC, so names sort by time.
 const exportNameLayout = "20060102T150405Z"
@@ -33,6 +39,11 @@ type metaConfig struct {
 	volumeConfig
 	To            string
 	Daily, Weekly int
+	// From, Disks and Restore are restore's: the export, the stopped disks to list chunks of, and
+	// that the command is restore.
+	From    string
+	Disks   []string
+	Restore bool
 }
 
 // runMeta runs `rock-solid meta`, args after the program's name, and returns its exit code.
@@ -41,6 +52,13 @@ func runMeta(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, metaUsage)
 		return 2
+	}
+	if cfg.Restore {
+		if err := restoreMeta(cfg, stdout); err != nil {
+			_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	verified, err := exportMeta(cfg, time.Now().UTC(), stdout)
 	switch {
@@ -64,16 +82,33 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.StringVar(&cfg.To, "to", "", "the directory exports go to")
 	fs.IntVar(&cfg.Daily, "daily", meta.ExportDailies, "how many days to keep a verified export of")
 	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
+	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
+	disks := fs.String("disks", "", "the stopped disks a restore lists unnamed chunks of, comma-separated")
 	pos, err := parseMixed(fs, args)
+	cfg.Restore = slices.Equal(pos, []string{"meta", "restore"})
+	if cfg.Restore && *disks != "" {
+		cfg.Disks = strings.Split(*disks, ",")
+	}
+	timed := false
+	fs.Visit(func(f *flag.Flag) { timed = timed || f.Name == "timeout" })
 	switch {
 	case err != nil:
 		return cfg, err
+	case cfg.Restore && cfg.From == "":
+		return cfg, errors.New("-from names no export")
+	case cfg.Restore:
+		if !timed {
+			cfg.Timeout = 10 * time.Minute
+		}
 	case !slices.Equal(pos, []string{"meta", "export"}):
 		return cfg, errors.New("no such command")
 	case cfg.To == "":
 		return cfg, errors.New("-to names no directory")
 	case cfg.Daily < 1 || cfg.Weekly < 0:
 		return cfg, errors.New("-daily must be at least 1 and -weekly at least 0")
+	}
+	if cfg.Restore && *ctls == "" && len(cfg.Disks) > 0 {
+		return cfg, nil
 	}
 	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 		return cfg, err

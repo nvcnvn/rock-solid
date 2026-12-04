@@ -1,0 +1,198 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// restoreMeta restores cfg.From: it refuses an export that does not verify, lists the chunks on
+// cfg.Disks no inode of the export names, and, given the control plane, replaces every metadata
+// group with an empty one, waits for the nodes to place them, and loads them with the export's pairs.
+func restoreMeta(cfg metaConfig, stdout io.Writer) error {
+	keys, findings, err := verifyExport(cfg.From)
+	switch {
+	case err != nil:
+		return err
+	case len(findings) > 0:
+		return fmt.Errorf("%s fails verification, so restore refuses it:\n  %s", cfg.From, strings.Join(findings, "\n  "))
+	}
+	_, _ = fmt.Fprintf(stdout, "export %s: %d keys, verified\n", cfg.From, keys)
+	if len(cfg.Disks) > 0 {
+		if err := listUnnamed(cfg.From, cfg.Disks, stdout); err != nil {
+			return err
+		}
+	}
+	if len(cfg.Ctls) == 0 {
+		return nil
+	}
+	end := time.Now().Add(cfg.Timeout)
+	for {
+		an, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminRestore}, nil)
+		if err != nil {
+			return err
+		}
+		if an.Refused == "" {
+			break
+		}
+		if !strings.Contains(an.Refused, meta.ErrNodesReport.Error()) || time.Now().After(end) {
+			return fmt.Errorf("the control plane refused the restore: %s", an.Refused)
+		}
+		time.Sleep(time.Second)
+	}
+	var m meta.Membership
+	_, _ = fmt.Fprintln(stdout, "every metadata group is replaced by an empty one: start the storage nodes")
+	for {
+		if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(m.Plans[1:], func(g meta.Group) bool { return len(g.Voters) == 0 }) {
+			break
+		}
+		if time.Now().After(end) {
+			return errors.New("no node took the new groups' voters within -timeout")
+		}
+		time.Sleep(time.Second)
+	}
+	return loadExport(cfg, &m, end, stdout)
+}
+
+// loadExport puts every pair of the export's metadata groups into the groups of m that route it,
+// in Txns of one group each, up to their size limit, printing each group's count.
+func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Writer) error {
+	sm := meta.ShardMap{Groups: m.Plans}
+	counts := map[uint64]uint64{}
+	var t meta.Txn
+	at := uint64(0)
+	flush := func() error {
+		if len(t.Ops) == 0 {
+			return nil
+		}
+		g := &m.Plans[slices.IndexFunc(m.Plans, func(g meta.Group) bool { return g.ID == at })]
+		if r, err := sendTxn(cfg.Peers, m, g, &t, end); err != nil || r.FailedCheck != -1 {
+			return fmt.Errorf("group %d: a load Txn answered %+v, %v", at, r, err)
+		}
+		counts[at] += uint64(len(t.Ops))
+		t.Ops = t.Ops[:0]
+		return nil
+	}
+	ctl := false
+	err := readExport(cfg.From, func(b *meta.ExportBlock) error {
+		if b.Kind == meta.ExportGroup {
+			ctl = b.Ctl
+		}
+		if ctl {
+			return nil
+		}
+		for _, kv := range b.KVs {
+			op := meta.Put(slices.Clone(kv.Key), slices.Clone(kv.Value))
+			one := meta.Txn{Ops: []meta.Op{op}}
+			g, err := sm.Route(&one)
+			if err != nil {
+				return fmt.Errorf("pair %x: %w", kv.Key, err)
+			}
+			if g == at {
+				t.Ops = append(t.Ops, op)
+				if _, err := t.Check(); err == nil {
+					continue
+				}
+				t.Ops = t.Ops[:len(t.Ops)-1]
+			}
+			if err := flush(); err != nil {
+				return err
+			}
+			at, t.Ops = g, append(t.Ops, op)
+		}
+		return nil
+	})
+	if err == nil {
+		err = flush()
+	}
+	if err != nil {
+		return err
+	}
+	for _, g := range m.Plans[1:] {
+		_, _ = fmt.Fprintf(stdout, "group %d: loaded %d keys\n", g.ID, counts[g.ID])
+	}
+	return nil
+}
+
+// fileChunks is what an export says of a file's chunks: those below its allocation end, and those a
+// purge entry still names, from its first to its end.
+type fileChunks struct {
+	alloc        uint64
+	purge, until uint64
+}
+
+// listUnnamed prints each chunk on the stopped disks no inode or purge entry of the export at path
+// names, in each pool a volume of the export is in.
+func listUnnamed(path string, disks []string, stdout io.Writer) error {
+	files := map[core.ChunkID]*fileChunks{}
+	file := func(vol uint32, inode uint64) *fileChunks {
+		id := core.ChunkID{Volume: core.VolumeID(vol), Inode: core.InodeID(inode)}
+		if files[id] == nil {
+			files[id] = &fileChunks{}
+		}
+		return files[id]
+	}
+	var pools []core.PoolID
+	err := readExport(path, func(b *meta.ExportBlock) error {
+		for _, kv := range b.KVs {
+			var k meta.Key
+			if meta.DecodeKey(kv.Key, &k) != nil {
+				continue
+			}
+			switch {
+			case k.Space == meta.SpaceVolume && k.Tag == meta.VolumeRecord && k.Volume != 0:
+				if v, err := meta.DecodeVolume(kv.Value); err == nil && !slices.Contains(pools, v.Pool) {
+					pools = append(pools, v.Pool)
+				}
+			case k.Space == meta.SpaceFS && k.Tag == meta.InodeAttr:
+				var a meta.Attr
+				if meta.DecodeAttr(kv.Value, &a) == nil {
+					file(k.Volume, k.Inode).alloc = max(a.AllocEnd, meta.Chunks(a.Size))
+				}
+			case k.Space == meta.SpaceFS && k.Tag == meta.SlotPurge:
+				if p, err := meta.DecodePurge(kv.Value); err == nil {
+					f := file(k.Volume, k.ID)
+					f.purge, f.until = p.Start/core.ChunkSize, p.End
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, d := range disks {
+		var unnamed []core.ChunkID
+		var held int
+		_, err := inspectWith(d, 1, func(st *chunkstore.Store) {
+			for _, pool := range pools {
+				for _, c := range st.HeldChunks(nil, pool) {
+					held++
+					f := files[core.ChunkID{Volume: c.Volume, Inode: c.Inode}]
+					i := uint64(c.Index)
+					if f == nil || i >= f.alloc && (i < f.purge || i >= f.until) {
+						unnamed = append(unnamed, c)
+					}
+				}
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("disk %s: %w", d, err)
+		}
+		_, _ = fmt.Fprintf(stdout, "disk %s: %d chunks, %d of them named by no inode of the export\n", d, held, len(unnamed))
+		for _, c := range unnamed {
+			_, _ = fmt.Fprintf(stdout, "  unnamed chunk: volume %d inode %d:%d chunk %d\n", c.Volume, c.Inode.Slot(), c.Inode.Seq(), c.Index)
+		}
+	}
+	return nil
+}
