@@ -376,6 +376,8 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	}
 	if g.adoptedLocks != nil && session == g.resumed {
 		g.feed(ctx, func(o *Output) { g.m.adoptLocks(g.adoptedLocks, o) })
+	} else if g.adoptedLocks != nil {
+		g.m.leave(g.adoptedLocks)
 	}
 	g.adoptedLocks = nil
 	n := len(g.held)

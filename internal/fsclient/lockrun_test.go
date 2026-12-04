@@ -18,13 +18,15 @@ import (
 const (
 	invLockHolder = "at most one lock holder"
 	invLockOrder  = "a lock reaches its next holder only once every node holds its old holder's fence"
+	invLeftLock   = "a mount changes nothing while a process relies on a lock of a session it left"
 )
 
 // lockRun is three nodes' machines over one store, whose processes take fcntl locks of one file
 // whole, as SQLite's are once widened, and a close lets go of them (a flock differs only in its
 // key's kind). Every read and Txn is answered in random order, polls among them, the run's
 // session table fences a node's session, acknowledges the fence late and reaches each node late,
-// a fenced node takes a new session, and a node's daemon restarts: its successor adopts the
+// a fenced node takes a new session, its processes relying on their locks until they unlock or
+// close, and a node's daemon restarts: its successor adopts the
 // handles and locks of the predecessor's last state, and the kernel resends each request left
 // unanswered, and its interrupt. Each of the dead daemon's Txns in flight applies before the
 // successor starts or, one that puts no key, at a later step; one that puts a key may never apply,
@@ -67,11 +69,13 @@ type lockNode struct {
 }
 
 // runOwner is a process's lock owner: the mode it relies on, from its lock's answer until it asks
-// to weaken it, and the request it waits on, Unique 0 for none, interrupted once intr.
+// to weaken it, whether it relies on a lock its node's session left, until it unlocks or closes,
+// and the request it waits on, Unique 0 for none, interrupted once intr.
 type runOwner struct {
 	node    int
 	id      uint64
 	mode    byte
+	left    bool
 	pending fuseproto.Request
 	intr    bool
 }
@@ -106,6 +110,7 @@ func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
 	r.inv.Dump(func(b []byte) []byte { return append(b, strings.Join(r.trace, "\n")...) })
 	r.inv.Register(invLockHolder, r.oneHolder)
 	r.inv.Register(invLockOrder, func() error { return r.orderErr })
+	r.inv.Register(invLeftLock, r.leftKept)
 	return r
 }
 
@@ -136,6 +141,17 @@ func (r *lockRun) oneHolder() error {
 	}
 	if len(excl) > 1 || len(excl) == 1 && len(shared) > 0 {
 		return fmt.Errorf("owners %v hold exclusive locks beside shared ones of %v", excl, shared)
+	}
+	return nil
+}
+
+// leftKept checks that a node whose process relies on a lock of a session the node left holds it
+// as left, so its mount changes nothing.
+func (r *lockRun) leftKept() error {
+	for _, o := range r.owners {
+		if o.left && !slices.ContainsFunc(r.nodes[o.node].h.m.leftLocks, func(l Lock) bool { return l.Owner == o.id }) {
+			return fmt.Errorf("owner %d relies on a lock of a session its node left, which the mount does not keep", o.id)
+		}
 	}
 	return nil
 }
@@ -254,9 +270,11 @@ func (r *lockRun) ask(o *runOwner) {
 	n := r.nodes[o.node]
 	var req fuseproto.Request
 	switch x := r.rng.IntN(10); {
-	case x < 4 && o.mode != 0:
+	case x < 4 && (o.mode != 0 || o.left):
 		req = lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
-	case x < 5 && o.mode != 0:
+		o.left = false
+	case x < 5 && (o.mode != 0 || o.left):
+		o.left = false
 		req = fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: r.ino, Fh: n.fh, LockOwner: o.id}
 	default:
 		typ := uint32(fuseproto.LockRead)
@@ -336,8 +354,8 @@ func (r *lockRun) fence(n *lockNode) {
 	}
 }
 
-// newSession has n, fenced, take a new session: its processes' locks are gone, and they open the
-// file again, as the old handle fails.
+// newSession has n, fenced, take a new session: its processes' locks are gone, though each relies
+// on its own until it unlocks or closes, and they open the file again, as the old handle fails.
 func (r *lockRun) newSession(n *lockNode) {
 	id := r.tab.Next
 	r.tab.Next++
@@ -345,7 +363,7 @@ func (r *lockRun) newSession(n *lockNode) {
 	r.tab.Version++
 	for _, o := range r.owners {
 		if r.nodes[o.node] == n {
-			o.mode = 0
+			o.left, o.mode = o.left || o.mode != 0, 0
 		}
 	}
 	r.log("session %d takes new session %d", n.h.m.cfg.Session, id)
@@ -458,9 +476,9 @@ func (r *lockRun) heal() error {
 	for range 200 {
 		for _, o := range r.owners {
 			switch {
-			case o.pending.Unique == 0 && o.mode != 0:
+			case o.pending.Unique == 0 && (o.mode != 0 || o.left):
 				n := r.nodes[o.node]
-				o.mode, o.pending = 0, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
+				o.mode, o.left, o.pending = 0, false, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
 				o.pending.Unique = n.h.send(o.pending)
 			case o.pending.Opcode == fuseproto.OpSetlkw && !o.intr:
 				r.interrupt(o)
@@ -475,11 +493,16 @@ func (r *lockRun) heal() error {
 		if err := r.settle(); err != nil {
 			return err
 		}
-		quiet := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.mode != 0 })
+		quiet := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.mode != 0 || o.left })
 		for _, n := range r.nodes {
 			quiet = quiet && n.h.m.Pending() == 0
 		}
 		if quiet {
+			for _, n := range r.nodes {
+				if len(n.h.m.leftLocks) > 0 {
+					return fmt.Errorf("session %d keeps left locks %+v that no process relies on", n.h.m.cfg.Session, n.h.m.leftLocks)
+				}
+			}
 			for _, k := range lockKeys(r.nodes[0].h, r.ino) {
 				if slices.ContainsFunc(r.nodes, func(n *lockNode) bool { return n.h.m.cfg.Session == k.Session }) {
 					return fmt.Errorf("session %d's key of mode %d is left with no process holding a lock\n%s", k.Session, k.Mode, strings.Join(r.trace, "\n"))
@@ -512,7 +535,8 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 
 // Each planted bug breaks its invariant within the first 50 seeds: a key taken from a fenced
 // session before its fence is acknowledged, a lock granted over a conflicting owner of the node,
-// and a successor that adopts no lock; and within the first 3000, keys that name no daemon, so a
+// a successor that adopts no lock, and a mount that keeps no lock of a session it left; and within
+// the first 3000, keys that name no daemon, so a
 // dead one's late unlock frees its successor's (seeds 343, 617 and 1215 among the first, so a
 // change to the run's draws still finds one).
 func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
@@ -525,6 +549,7 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 		{plants{lockLocal: true}, invLockHolder, 50},
 		{plants{locksDropped: true}, invLockHolder, 50},
 		{plants{lockNoWriter: true}, invLockHolder, 3000},
+		{plants{leftForgotten: true}, invLeftLock, 50},
 	} {
 		found := false
 		for seed := uint64(1); seed <= c.seeds && !found; seed++ {

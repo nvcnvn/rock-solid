@@ -530,20 +530,72 @@ func (m *Machine) ownRequest(r fuseproto.Request, now int64, out *Output) {
 }
 
 // dropLocks forgets every lock of a session the mount left: its keys are free once its fence is
-// acknowledged, and a request in flight under it fails.
+// acknowledged, and a request in flight under it fails. It keeps each owner's lock as left, but
+// one with an unlock in flight, the kernel's or the mount's own, whose letting go came first.
 func (m *Machine) dropLocks() {
 	for _, fl := range m.locks {
+		for _, w := range fl.owners {
+			if mode := w.mode(); mode != 0 && !m.plant.leftForgotten && !slices.ContainsFunc(m.ops, func(o *op) bool { return unlocking(o, fl, w.id) }) {
+				m.leftLocks = append(m.leftLocks, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, End: 1<<64 - 1, Mode: fl.kind | mode, Left: true})
+			}
+		}
 		fl.owners, fl.key, fl.foreign = nil, 0, false
 	}
+}
+
+// leave keeps locks, a predecessor's taken under a session the mount does not serve, as left.
+func (m *Machine) leave(locks []Lock) {
+	for _, l := range locks {
+		if l.Owner != 0 && !m.plant.leftForgotten {
+			l.Left = true
+			m.leftLocks = append(m.leftLocks, l)
+		}
+	}
+	m.changed = true
+}
+
+// letGo forgets the left locks r lets go of, as Linux frees them: a process's fcntl locks of a
+// file at any close of it (FLUSH names the process), an open file's flock and OFD locks at its
+// last close (RELEASE), and an owner's lock of the whole file at its unlock. The kernel answers
+// an unlock of a lock it never held, so a process that saw its writes fail can always let go.
+func (m *Machine) letGo(r *fuseproto.Request) {
+	n := len(m.leftLocks)
+	m.leftLocks = slices.DeleteFunc(m.leftLocks, func(l Lock) bool {
+		flock := l.Mode&meta.LockFlock != 0
+		switch r.Opcode {
+		case fuseproto.OpFlush:
+			return !flock && l.Ino == r.NodeID && l.Owner == r.LockOwner
+		case fuseproto.OpRelease:
+			return l.Ino == r.NodeID && (l.Fh == r.Fh || flock && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 && l.Owner == r.LockOwner)
+		case fuseproto.OpSetlk, fuseproto.OpSetlkw:
+			return r.Lock.Type == fuseproto.LockUnlock && r.Lock.Start == 0 && r.Lock.End >= 1<<63-1 &&
+				l.Ino == r.NodeID && l.Owner == r.LockOwner && flock == (lockKind(r) != 0)
+		}
+		return false
+	})
+	m.changed = m.changed || len(m.leftLocks) != n
+}
+
+// changes reports whether a request of opcode op changes the file system.
+func changes(op fuseproto.Opcode) bool {
+	switch op {
+	case fuseproto.OpWrite, fuseproto.OpSetattr, fuseproto.OpCreate, fuseproto.OpMknod, fuseproto.OpMkdir, fuseproto.OpSymlink,
+		fuseproto.OpLink, fuseproto.OpUnlink, fuseproto.OpRmdir, fuseproto.OpRename, fuseproto.OpRename2, fuseproto.OpSetxattr,
+		fuseproto.OpRemovexattr, fuseproto.OpFallocate, fuseproto.OpCopyFileRange, fuseproto.OpTmpfile:
+		return true
+	}
+	return false
 }
 
 // Lock is a lock a successor adopting the mount takes: owner Owner's, last taken through open file
 // Fh, of process PID, on bytes [Start, End] of file Ino in Mode, meta.LockFlock set for a flock; one
 // of Owner 0 names a file whose lock key of kind Mode (meta.LockFlock or 0) the session may hold.
+// Left marks one taken under a session the mount has left, which its owner may still rely on.
 type Lock struct {
 	Ino, Owner, Fh, Start, End uint64
 	PID                        uint32
 	Mode                       byte
+	Left                       bool
 }
 
 // Locks appends to dst the locks a successor adopting the mount takes: each owner's ranges, but an
@@ -564,12 +616,18 @@ func (m *Machine) Locks(dst []Lock) []Lock {
 			dst = append(dst, Lock{Ino: fl.ino, Mode: fl.kind})
 		}
 	}
+	dst = append(dst, m.leftLocks...)
 	return dst
 }
 
 // releasing reports o, the mount's own release of owner's locks in fl.
 func releasing(o *op, fl *fileLocks, owner uint64) bool {
-	return o.req.Opcode == fuseproto.OpSetlk && o.req.Unique == 0 && o.req.NodeID == fl.ino && lockKind(&o.req) == fl.kind && o.req.LockOwner == owner
+	return o.req.Unique == 0 && unlocking(o, fl, owner)
+}
+
+// unlocking reports whether o unlocks owner's locks of fl's file.
+func unlocking(o *op, fl *fileLocks, owner uint64) bool {
+	return o.req.Opcode == fuseproto.OpSetlk && o.req.Lock.Type == fuseproto.LockUnlock && o.req.NodeID == fl.ino && lockKind(&o.req) == fl.kind && o.req.LockOwner == owner
 }
 
 // adoptLocks takes the locks a predecessor listed (Locks), then settles each file's key: the
@@ -580,6 +638,10 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 		return
 	}
 	for _, l := range locks {
+		if l.Left {
+			m.leave([]Lock{l})
+			continue
+		}
 		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
 		if l.Owner == 0 {
 			continue

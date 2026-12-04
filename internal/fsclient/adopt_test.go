@@ -209,6 +209,21 @@ func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	}
 }
 
+// A successor whose resumed session was fenced keeps its predecessor's locks as left, those left
+// already included, and lists them for its own successor: their processes still rely on them.
+func TestAFencedResumedSessionsLocksAreKeptLeft(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	flock := Lock{Ino: 6, Owner: 1, Fh: 3, End: wholeFile, PID: 5, Mode: meta.LockFlock | meta.LockExclusive}
+	left := Lock{Ino: 7, Owner: 2, Fh: 4, End: wholeFile, PID: 5, Mode: meta.LockShared, Left: true}
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6}, {Fh: 4, Ino: 7}}, []Lock{flock, {Ino: 6, Mode: meta.LockFlock}, left})
+	g.SetSession(ctx, 8, meta.SessionLease, &MountOutput{})
+	flock.Left = true
+	if got := g.Locks(nil); !slices.Equal(got, []Lock{flock, left}) {
+		t.Fatalf("locks %+v", got)
+	}
+}
+
 // A RELEASE in hand when the mount leaves its session is listed Fenced: a successor resuming the
 // new session that counted it as an open would hand out an OPEN of the unlinked file, which the
 // owner, no longer counting the old session's open, frees under that handle.

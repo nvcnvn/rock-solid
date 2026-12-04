@@ -33,6 +33,9 @@ const (
 	statePrev    = 3
 )
 
+// lockLeft marks the mode of a lock of a session the mount left (fsclient.Lock.Left).
+const lockLeft = 0x80
+
 const (
 	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
 	stateHandle = 8 + 8 + 8 + 8 + 1
@@ -85,7 +88,11 @@ func AppendState(b []byte, st *State) []byte {
 		b = binary.LittleEndian.AppendUint64(b, l.Start)
 		b = binary.LittleEndian.AppendUint64(b, l.End)
 		b = binary.LittleEndian.AppendUint32(b, l.PID)
-		b = append(b, l.Mode)
+		if l.Left {
+			b = append(b, l.Mode|lockLeft)
+		} else {
+			b = append(b, l.Mode)
+		}
 		b = binary.LittleEndian.AppendUint64(b, l.Fh)
 	}
 	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
@@ -120,11 +127,11 @@ func DecodeState(b []byte) (State, error) {
 	}
 	for l := b[min(locks, end):end]; len(l) > 0; l = l[size:] {
 		lk := fsclient.Lock{Ino: binary.LittleEndian.Uint64(l), Owner: binary.LittleEndian.Uint64(l[8:]), Start: binary.LittleEndian.Uint64(l[16:]),
-			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36]}
+			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36] &^ lockLeft, Left: l[36]&lockLeft != 0}
 		if size == stateLock {
 			lk.Fh = binary.LittleEndian.Uint64(l[prevLock:])
 		}
-		if m := lk.Mode &^ meta.LockFlock; lk.Owner == 0 && m != 0 || lk.Owner != 0 && m != meta.LockShared && m != meta.LockExclusive {
+		if m := lk.Mode &^ meta.LockFlock; lk.Owner == 0 && (m != 0 || lk.Left) || lk.Owner != 0 && m != meta.LockShared && m != meta.LockExclusive {
 			return State{}, ErrState
 		}
 		st.Locks = append(st.Locks, lk)

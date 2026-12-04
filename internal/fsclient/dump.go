@@ -69,7 +69,8 @@ func appendRead(b []byte, s *sentRead) []byte {
 }
 
 // Dump appends the machine's state as text lines: its session, each request in hand with the step
-// it is at, and each file handle as a successor would adopt it (Handles) with its session.
+// it is at, each file handle as a successor would adopt it (Handles) with its session, and each
+// lock of a session it left that a process may still rely on.
 func (m *Machine) Dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, "  machine session "...), m.cfg.Session, 10)
 	b = strconv.AppendInt(append(b, " lease-left "...), int64(m.left), 10)
@@ -90,6 +91,13 @@ func (m *Machine) Dump(b []byte) []byte {
 	for _, h := range m.Handles(nil) {
 		b = appendHandle(append(b, "  handle "...), &h)
 		b = strconv.AppendUint(append(b, " session "...), m.handleSession(h.Fh), 10)
+		b = append(b, '\n')
+	}
+	for _, l := range m.leftLocks {
+		b = strconv.AppendUint(append(b, "  left lock, changes refused until it is let go: node "...), l.Ino, 10)
+		b = strconv.AppendUint(append(b, " owner "...), l.Owner, 10)
+		b = strconv.AppendUint(append(b, " fh "...), l.Fh, 10)
+		b = strconv.AppendUint(append(b, " pid "...), uint64(l.PID), 10)
 		b = append(b, '\n')
 	}
 	return b

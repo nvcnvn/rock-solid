@@ -86,6 +86,7 @@ sessions/neg-two-holders	meta.evictAtOnce	TestPlantedLockBugsBreakTheLockInvaria
 sessions/neg-release-on-commit	meta.releaseOnCommit	TestPlantedLockBugsBreakTheLockInvariants
 sessions/neg-answer-on-commit	meta.answerOnCommit	TestPlantedAnswerOnCommitNamesAnUnacknowledgedIncarnation
 sessions/neg-late-unlock	fsclient.lockNoWriter	TestPlantedLockBugsFailTheLockRun
+sessions/neg-stale-lock-write	fsclient.leftForgotten	TestPlantedLockBugsFailTheLockRun
 sessions/neg-check-on-arrival	chunkstore.fenceOnArrival	TestPlantedReadBugsBreakTheReadRun
 sessions/neg-replica-no-check	chunkstore.memberNoFence	TestPlantedReadBugsBreakTheReadRun
 sessions/neg-up-with-old-table	meta.upWithOldTable	TestPlantedLockBugsBreakTheLockInvariants

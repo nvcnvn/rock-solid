@@ -188,8 +188,9 @@ type plants struct {
 	lossToOwnOnly, lossToAll, lossKept, flushDropped bool
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
-	// lockNoWriter writes lock keys that name no daemon.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter bool
+	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
+	// session the mount left.
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
@@ -245,6 +246,10 @@ type Machine struct {
 	lockVal      []byte
 	lockRng      *core.Rand
 	locksRefused uint64
+	// leftLocks are the locks owners took under a session the mount has left: the fence freed
+	// their keys, but each owner's process relies on its lock until it lets go, and may write
+	// meanwhile through a file it opens under the next session, so the mount changes nothing.
+	leftLocks []Lock
 }
 
 // node is what the machine knows of an inode.
@@ -601,6 +606,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.interrupt(r.Interrupted, out)
 		return
 	}
+	m.letGo(r)
 	m.seq++
 	m.resending = r.Unique&fuseproto.UniqueResend != 0
 	o := m.newOp()
@@ -615,7 +621,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
-	if m.fenced(r) {
+	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r.Opcode) {
 		m.fail(o, EIO, out)
 		return
 	}

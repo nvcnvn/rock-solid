@@ -8,7 +8,9 @@
 \* its members, a lock an inode owner grants, and a fenced client starting a new session,
 \* which the leader refuses from a node an operator marked out of service. A crashed client
 \* daemon's successor resumes its session under a new incarnation, which the leader commits in
-\* a table version that storage nodes apply as they do a fence.
+\* a table version that storage nodes apply as they do a fence. A fenced session's
+\* applications go on relying on its lock until they let go of it, writing meanwhile through
+\* the node's next session.
 \*
 \* Time advances in ticks. Each node's raw clock runs at a whole number of units per tick
 \* (its rate), fixed per boot except for one rise within the lease margin's headroom; the
@@ -62,8 +64,10 @@ CONSTANTS
     FactChecksHead,         \* the out-of-service fact's Txn checks the session table's head
     IncAfterAck,            \* the leader names a raised incarnation only once its version is
                             \* acknowledged (FALSE: once it commits)
-    UnlockChecksInc         \* an unlock deletes the lock key only if the key names the
+    UnlockChecksInc,        \* an unlock deletes the lock key only if the key names the
                             \* incarnation that sent it
+    RefuseWhileStale        \* a node's sessions write nothing while an application relies
+                            \* on a lock of a session the node left
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -148,7 +152,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -238,7 +242,8 @@ RenewNow(c) ==
             /\ meas' = [meas EXCEPT ![c] = rate[Leader]]
             /\ cl' = [cl EXCEPT ![c].on = TRUE, ![c].age = 0,
                                 ![c].len = LeaseLen(<<rate[Leader], ClientRate>>)]
-       ELSE /\ cl' = [cl EXCEPT ![c].told = TRUE, ![c].on = FALSE, ![c].holds = 0]
+       ELSE /\ cl' = [cl EXCEPT ![c].told = TRUE, ![c].on = FALSE, ![c].holds = 0,
+                                   ![c].stale = cl[c].holds]
             /\ UNCHANGED <<timer, meas>>
     /\ UNCHANGED <<rate, run, rose, term, lnode, holding, stalled, evicting, req, rep,
                    tableVars, storageVars, writes, lockHolder, lockGen, budget, hist>>
@@ -268,7 +273,8 @@ Answer(c, m) ==
     /\ IF m.seq # cl[c].seq \/ cl[c].out < 0
        THEN UNCHANGED <<cl, hist>>
        ELSE IF m.fenced
-       THEN cl' = [cl EXCEPT ![c].told = TRUE, ![c].on = FALSE, ![c].holds = 0]
+       THEN cl' = [cl EXCEPT ![c].told = TRUE, ![c].on = FALSE, ![c].holds = 0,
+                                   ![c].stale = cl[c].holds]
             /\ UNCHANGED hist
        ELSE IF ~m.ok
        THEN cl' = [cl EXCEPT ![c].out = -1] /\ UNCHANGED hist
@@ -576,16 +582,26 @@ Activate ==
 -----------------------------------------------------------------------------
 \* Writes and the lock.
 
-\* A client holding the lock, under its lease, writes through the primary of the PG's
-\* current interval, tagged with that interval, and late if its node is out of service.
+SameNode(c, d) == c \in OnNode <=> d \in OnNode
+
+\* The lock generations an application of c's node relies on after the session that held
+\* the lock learned of its fence; it writes under one through c until it lets go.
+Stale(c) == {cl[d].stale : d \in {d \in Clients : SameNode(c, d)}} \ {0}
+
+\* A client holding the lock, or the node's application still relying on a fenced session's
+\* lock, under the client's lease writes through the primary of the PG's current interval,
+\* tagged with that interval, and late if its node is out of service. While such an
+\* application relies on one the client writes nothing.
 Write(c) ==
-    /\ Acting(c) /\ Leased(c) /\ cl[c].holds # 0 /\ cl[c].inflight < MaxInFlight
+    /\ Acting(c) /\ Leased(c) /\ cl[c].inflight < MaxInFlight
     /\ budget.w > 0 /\ Primary(intv) # 0
-    /\ budget' = [budget EXCEPT !.w = @ - 1]
-    /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> cl[c].holds, tag |-> intv,
-                               at |-> Primary(intv), st |-> "net", v |-> <<0, 0>>, acks |-> {}, base |-> {},
-                               inc |-> cl[c].inc,
-                               late |-> ops.fact /\ c \in OnNode]}
+    /\ ~(RefuseWhileStale /\ Stale(c) # {})
+    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0} :
+       /\ budget' = [budget EXCEPT !.w = @ - 1]
+       /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> g, tag |-> intv,
+                                  at |-> Primary(intv), st |-> "net", v |-> <<0, 0>>, acks |-> {},
+                                  base |-> {}, inc |-> cl[c].inc,
+                                  late |-> ops.fact /\ c \in OnNode]}
     /\ cl' = [cl EXCEPT ![c].inflight = @ + 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, hist>>
 
@@ -656,6 +672,14 @@ Replicate(w, s) ==
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
                    intv, liveAt, activated, actd, ctr, lockHolder, lockGen, budget>>
 
+\* An application relying on the lock of a session that learned of its fence lets go of it,
+\* as its close or unlock does.
+LetGo(c) ==
+    /\ cl[c].stale # 0
+    /\ cl' = [cl EXCEPT ![c].stale = 0]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
+                   budget, hist>>
+
 \* The answer to a completed or refused write returns to its client.
 Answered(w) ==
     /\ w \in writes /\ w.st = "ended"
@@ -679,7 +703,6 @@ Grant(c) ==
 -----------------------------------------------------------------------------
 \* New sessions and the out-of-service fact.
 
-SameNode(c, d) == c \in OnNode <=> d \in OnNode
 \* The session table's head, which every session Txn checks: the next ID, here the sessions
 \* started, the version and the acknowledged version.
 Head == <<ops.fresh, tver, acked>>
@@ -732,7 +755,7 @@ Next ==
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
                           \/ Evict(c) \/ Write(c) \/ Grant(c) \/ StageStart(c)
                           \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ RaiseInc(c)
-                          \/ LateUnlock(c)
+                          \/ LateUnlock(c) \/ LetGo(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
     \/ \E t \in 1 .. MaxTerms, m \in req : Renew(t, m)
     \/ FenceDue \/ AckCommit \/ LoseLease \/ Stall \/ Wake \/ Lose \/ Activate
