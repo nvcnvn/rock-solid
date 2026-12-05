@@ -96,6 +96,8 @@ type procRun struct {
 	pool   *core.Pool
 	err    error
 	shapes map[string]int
+	// failedAt is when the start's last hold failed, 0 for none.
+	failedAt core.Tick
 }
 
 const (
@@ -124,6 +126,9 @@ func (r *procRun) land(p *Process, live bool) {
 			r.h.held, r.h.session, r.h.ended = true, h.session, *h.ended
 		}
 		if live {
+			if err != nil {
+				r.failedAt = r.now
+			}
 			ctx := r.ctx()
 			p.HoldDone(ctx, err)
 		}
@@ -139,6 +144,7 @@ func (r *procRun) start() {
 	p := newProc(m, true)
 	p.plants = r.plants
 	ended := false
+	r.failedAt = 0
 	session := r.rng.Uint64N(1<<32) + 1
 	ctx := r.ctx()
 	adopted, attached, initAt := false, false, r.now
@@ -200,6 +206,9 @@ func (r *procRun) start() {
 			case StepHold:
 				if !m.initialized || ended {
 					r.fail("held a mount before its INIT or after its end")
+				}
+				if r.failedAt != 0 && r.now < r.failedAt+HoldRetry {
+					r.fail("held again %d after a failed hold, before HoldRetry", r.now-r.failedAt)
 				}
 				r.h.holdsInFlight = append(r.h.holdsInFlight, procHold{at: r.now + core.Tick(r.rng.Int64N(int64(procLatency))), session: session, ended: &ended})
 			case StepRelease:
