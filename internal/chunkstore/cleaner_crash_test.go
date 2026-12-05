@@ -215,11 +215,11 @@ func TestCleanerCrashSeed23362KeepsALaterWritesVersion(t *testing.T) {
 }
 
 // Planted violation: a cleaner that counts as a victim only a pass it has just started fails
-// writes waiting for room while an older pass still copies, which seed 38's request 525 waits
+// writes waiting for room while an older pass still copies, which seed 12's request 529 waits
 // through, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 	t.Parallel()
-	_, err := cleanerCrash(t, 38, plants{newPassOnly: true})
+	_, err := cleanerCrash(t, 12, plants{newPassOnly: true})
 	if violationOf(err) != invNoSpace {
 		t.Fatalf("broke %v", err)
 	}
