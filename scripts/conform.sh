@@ -128,6 +128,7 @@ check() {
 	else
 		{
 			echo "no verdict after ${secs}s"
+			grep -m1 -E 'Exception|Error' "$dir/out" || true
 			tail -20 "$dir/out"
 		} >"$dir/verdict"
 		rm -f "$dir/key"
