@@ -360,7 +360,9 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 // as before it; 8506, a truncate's Txn held by its router for an election that ended just past
 // runFor + Lease, its node's drain waiting for the router's retry; 4715, a truncate in flight at
 // its node's crash, applied and purged while no process held the file and setup, its create's
-// answer lost, still named the name's old inode, so no cut was seen.
+// answer lost, still named the name's old inode, so no cut was seen; 4960, an extension through
+// a fenced session's handle failed EIO at its purge poll and then marked its freed request as
+// polling, which the next request took, a LOOKUP that never answered.
 func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
@@ -374,6 +376,7 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 		{plants{}, 5623},
 		{plants{}, 8506},
 		{plants{}, 4715},
+		{plants{}, 4960},
 	} {
 		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)

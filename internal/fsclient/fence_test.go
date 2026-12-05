@@ -183,7 +183,8 @@ func TestAWriteWhoseSessionEndsDuringItsRaiseFails(t *testing.T) {
 }
 
 // A FLUSH or a SETATTR through a handle, polling the purge entry of a file freed once the mount
-// left the handle's session, fails EIO rather than wait for the purge.
+// left the handle's session, fails EIO rather than wait for the purge, and the request after it
+// is served.
 func TestAFlushOrSetattrWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -218,6 +219,8 @@ func TestAFlushOrSetattrWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
 				h.serve()
 			}
 			h.errno(u, EIO)
+			h.held = false
+			h.ok(h.lookup(meta.RootInode, "f"))
 		})
 	}
 }
