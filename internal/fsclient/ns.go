@@ -382,8 +382,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if resize && s.Size > a.Size && (!m.purged(o, n) || m.unpurged(n)) {
 			m.unlock(o, out)
-			m.purge(o, ino, pending != nil, out)
 			o.step = writePurge
+			m.purge(o, ino, pending != nil, out)
 			return
 		}
 		b, f := a, o.fields[:0]
