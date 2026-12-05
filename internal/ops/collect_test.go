@@ -25,12 +25,14 @@ var at = time.Date(2026, 11, 28, 14, 6, 30, 0, time.UTC)
 // nodes 1 to 3, each with disk n, holding pool 1's 6 PGs on three copies, min_live 2, PG j's
 // primary on disk j%3+1, and metadata group 2 with a voter on each.
 type cluster struct {
-	ctls    int
-	facts   []*Facts
-	unread  []uint32
-	kube    *Kube
-	noLead  time.Duration
-	violate []Violation
+	ctls   int
+	facts  []*Facts
+	unread []uint32
+	kube   *Kube
+	noLead time.Duration
+	// leaderless is how long each metadata group has been read without a leader.
+	leaderless []Leaderless
+	violate    []Violation
 }
 
 func admin(node uint32) string { return fmt.Sprintf("10.0.0.%d:9400", node) }
@@ -173,7 +175,7 @@ func (c *cluster) discover(seeds ...string) *Discovery {
 
 func (c *cluster) status() *Status {
 	d := c.discover(admin(1), admin(2), admin(3), admin(10))
-	return Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Kube: c.kube, NoLeaderFor: c.noLead, Violations: c.violate})
+	return Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Kube: c.kube, NoLeaderFor: c.noLead, Leaderless: c.leaderless, Violations: c.violate})
 }
 
 func TestDiscoveryFromOneNode(t *testing.T) {
@@ -550,6 +552,26 @@ func TestNoLeaderIsUnavailable(t *testing.T) {
 	c.noLead = Failover + time.Second
 	if st := c.status(); st.State != Unavailable || st.Map.From != "voter" || st.Groups[0].Leader != 0 {
 		t.Errorf("a leader whose lease lapsed is read as the leader: %s from %+v, %s", st.Name, st.Map, st.Groups[0].Text)
+	}
+}
+
+// A metadata group whose voters, a majority up, name no leader is electing within a failover's
+// budget and Unavailable past it.
+func TestAMetadataGroupWithNoLeaderPastAFailoverIsUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		for_ time.Duration
+		want State
+		rule string
+	}{{2 * time.Second, Degraded, "electing"}, {Failover + time.Second, Unavailable, "no_leader"}} {
+		c := newCluster(1)
+		for n := uint32(1); n <= 3; n++ {
+			c.node(n).Replicas[0].Term, c.node(n).Replicas[0].Leader = 3, 0
+		}
+		c.leaderless = []Leaderless{{Group: 2, For: tc.for_}}
+		st := c.status()
+		if st.State != tc.want || !slices.ContainsFunc(st.Now, func(it Item) bool { return it.Rule == tc.rule }) || !st.Groups[1].Leaderless() {
+			t.Errorf("no leader for %v: %s, items %+v", tc.for_, st.Name, st.Now)
+		}
 	}
 }
 

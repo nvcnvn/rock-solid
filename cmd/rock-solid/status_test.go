@@ -75,6 +75,39 @@ func TestStatusRereadsAfterFailover(t *testing.T) {
 	}
 }
 
+// A one-shot status that reads a metadata group with no leader, a majority of its voters up, reads
+// it again after a failover's budget and then counts it Unavailable.
+func TestStatusRereadsALeaderlessMetadataGroupAfterFailover(t *testing.T) {
+	ctl := &ops.Ctl{Groups: []ops.Group{{Group: 1}, {Group: 2, Voters: []ops.Voter{{ID: 1, Node: 1, Disk: 1}}}},
+		Disks: []ops.RecordedDisk{{Disk: 1, Node: 1, Up: true}}}
+	var addrs []string
+	var reads atomic.Int32
+	for _, f := range []ops.Facts{
+		{Schema: ops.FactsV1, Node: ops.Node{ID: 10, Release: 7, Roles: []string{"control-plane"}}, Leader: &ops.Leader{},
+			Replicas: []ops.Replica{{Group: 1, ID: 1, Leader: 1, Lease: true, Applied: 9}}, Ctl: ctl},
+		{Schema: ops.FactsV1, Node: ops.Node{ID: 1, Release: 7, Roles: []string{"storage"}}, Replicas: []ops.Replica{{Group: 2, ID: 1, Term: 3, Commit: 5}}},
+	} {
+		b, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			reads.Add(1)
+			_, _ = w.Write(b)
+		}))
+		defer srv.Close()
+		addrs = append(addrs, srv.Listener.Addr().String())
+	}
+	at, slept := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC), time.Duration(0)
+	c := collector{cluster: "test", nodes: strings.Join(addrs, ","), kubectl: "/nonexistent", timeout: time.Second, config: t.TempDir(),
+		clock: func() time.Time { at = at.Add(time.Millisecond); return at },
+		sleep: func(d time.Duration) { slept += d; at = at.Add(d) }}
+	st := c.collectOnce()
+	if reads.Load() != 4 || slept != ops.Failover || len(st.Groups) < 2 || st.Groups[1].Health != ops.Unavailable {
+		t.Fatalf("%d reads %v apart give %s: %+v", reads.Load(), slept, st.Name, st.Groups)
+	}
+}
+
 // A collector that read every node saves their list under its config directory, so tests that
 // collect run in parallel, each with its own.
 func TestStatusSavesTheNodesInItsConfigDirectory(t *testing.T) {

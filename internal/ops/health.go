@@ -52,7 +52,24 @@ type Input struct {
 	// KubeErr is why Kube is nil.
 	KubeErr     string
 	NoLeaderFor time.Duration
-	Violations  []Violation
+	// Leaderless is how long this collector has read each metadata group with no leader and a
+	// majority of its voters up.
+	Leaderless []Leaderless
+	Violations []Violation
+}
+
+// Leaderless is a metadata group this collector has read with no leader for For.
+type Leaderless struct {
+	Group uint64
+	For   time.Duration
+}
+
+// leaderless is how long this collector has read group without a leader, 0 for not before.
+func (in *Input) leaderless(group uint64) time.Duration {
+	if i := slices.IndexFunc(in.Leaderless, func(l Leaderless) bool { return l.Group == group }); i >= 0 {
+		return in.Leaderless[i].For
+	}
+	return 0
 }
 
 // Violation is a fact the protocol forbids, named after the property it breaks.
@@ -233,7 +250,15 @@ type GroupStatus struct {
 	Purge string `json:"purge" name:"no"`
 	// purgeBad is whether Purge says the purger is missing or stalled.
 	purgeBad bool
+	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
+	// and electing whether that alone keeps it from Healthy, within a failover's budget.
+	leaderless, electing bool
 }
+
+// Leaderless reports whether a metadata group's voters read name no leader while a majority of
+// them is up: a collector reads it again after a failover to tell an election from a group that
+// never elects.
+func (g GroupStatus) Leaderless() bool { return g.leaderless }
 
 // GroupReplica is a replica of a metadata group as its node reported it: its term, commit index and
 // the leader it supports, 0 for none.
@@ -758,7 +783,7 @@ func (v *view) items(st *Status) {
 		switch {
 		case g.Health == Healthy:
 			continue
-		case g.Control && g.Leader == 0 && g.Health > Degraded:
+		case (g.Control && g.Leader == 0 || g.leaderless) && g.Health > Degraded:
 			id = "no_leader"
 		case g.Health > Degraded:
 			id = "group_no_majority"
@@ -768,7 +793,7 @@ func (v *view) items(st *Status) {
 				continue
 			}
 			id = "no_control_plane_read"
-		case g.Control && g.Leader == 0:
+		case g.Control && g.Leader == 0 || g.electing:
 			id = "electing"
 		case g.Halted > 0:
 			id = "halted_replica"

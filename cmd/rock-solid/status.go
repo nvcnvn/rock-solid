@@ -30,8 +30,10 @@ type collector struct {
 	timeout time.Duration
 	// seeds are admin addresses read beside the saved list and Kubernetes', such as an admin command's voters.
 	seeds []string
-	// noLeader is when this collector first read the control plane without a leader, zero while it has one.
-	noLeader time.Time
+	// noLeader is when this collector first read the control plane without a leader, zero while it has one;
+	// leaderless when it first read each metadata group without one while a majority of its voters was up.
+	noLeader   time.Time
+	leaderless map[uint64]time.Time
 	// clock and sleep stand in for time.Now and time.Sleep, nil for those; clockMu serializes the
 	// clock's calls from the reads at once.
 	clock   func() time.Time
@@ -261,12 +263,27 @@ func (c *collector) collect() *ops.Status {
 	st := ops.Assess(&in)
 	if g := st.Groups[0]; g.Leader != 0 || g.Up == 0 {
 		c.noLeader = time.Time{}
-		return st
-	}
-	if c.noLeader.IsZero() {
+	} else if c.noLeader.IsZero() {
 		c.noLeader = in.At
 	}
-	in.NoLeaderFor = in.At.Sub(c.noLeader)
+	since := c.leaderless
+	c.leaderless = map[uint64]time.Time{}
+	for _, g := range st.Groups {
+		if g.Leaderless() {
+			t, ok := since[g.Group]
+			if !ok {
+				t = in.At
+			}
+			c.leaderless[g.Group] = t
+			in.Leaderless = append(in.Leaderless, ops.Leaderless{Group: g.Group, For: in.At.Sub(t)})
+		}
+	}
+	if c.noLeader.IsZero() && len(in.Leaderless) == 0 {
+		return st
+	}
+	if !c.noLeader.IsZero() {
+		in.NoLeaderFor = in.At.Sub(c.noLeader)
+	}
 	return ops.Assess(&in)
 }
 
@@ -321,11 +338,11 @@ func (c *collector) discover(k *ops.Kube) []ops.Read {
 	return d.Reads()
 }
 
-// collectOnce is a one-shot read: a control plane read without a leader is read again after a
-// failover, since no node reports how long its group has had none.
+// collectOnce is a one-shot read: a control plane, or a metadata group with a majority up, read
+// without a leader is read again after a failover, since no node reports how long its group has had none.
 func (c *collector) collectOnce() *ops.Status {
 	st := c.collect()
-	if !c.noLeader.IsZero() {
+	if !c.noLeader.IsZero() || len(c.leaderless) > 0 {
 		c.wait(ops.Failover)
 		st = c.collect()
 	}

@@ -77,7 +77,7 @@ func (v *view) groups() []GroupStatus {
 		if g.Group == cg.Group {
 			continue
 		}
-		s := GroupStatus{Group: g.Group, Voters: g.Voters}
+		s := GroupStatus{Group: g.Group, Voters: g.Voters, Replicas: []GroupReplica{}}
 		for _, f := range v.read {
 			for _, r := range f.Replicas {
 				if r.Group == g.Group {
@@ -85,7 +85,7 @@ func (v *view) groups() []GroupStatus {
 				}
 			}
 		}
-		var live, empty uint32
+		var live, empty, read uint32
 		var causes []string
 		for _, vt := range g.Voters {
 			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
@@ -101,11 +101,11 @@ func (v *view) groups() []GroupStatus {
 						case r.Term == 0 && r.Commit == 0:
 							blank = true
 						}
-						s.Leader = max(s.Leader, r.Leader)
+						s.Leader, read = max(s.Leader, r.Leader), read+1
 					}
 				}
 			}
-			if up {
+			if up && !blank {
 				s.Up++
 			}
 			if halted {
@@ -126,16 +126,30 @@ func (v *view) groups() []GroupStatus {
 		if empty > 0 {
 			s.Text += fmt.Sprintf("; %d up but empty, at term 0 with nothing committed", empty)
 		}
-		if len(s.Replicas) > 0 && !slices.ContainsFunc(s.Replicas, func(r GroupReplica) bool { return r.Leader != 0 }) {
-			if s.Health == Healthy {
-				s.Health, s.Text = Degraded, "no leader known: its voters are electing one"
-			} else {
-				s.Text += "; no leader"
-			}
+		if read > 0 && s.Leader == 0 {
+			s.noLeader(v.in.leaderless(g.Group))
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// noLeader rates a metadata group whose voters read name no leader, read so for since: with a
+// majority up, an election until a failover's budget runs out, then a group that commits nothing.
+func (s *GroupStatus) noLeader(since time.Duration) {
+	switch {
+	case s.Health == Unavailable:
+		s.Text += "; no leader"
+	case since > Failover:
+		s.leaderless = true
+		s.Health, s.Text = Unavailable, fmt.Sprintf("no leader for %s, longer than a failover takes, with a majority of its voters up: it commits nothing", since.Round(time.Second))
+	case s.Health == Healthy:
+		s.leaderless, s.electing = true, true
+		s.Health, s.Text = Degraded, "electing a leader"
+	default:
+		s.leaderless = true
+		s.Text += "; electing a leader"
+	}
 }
 
 // controlGroup is the control-plane group as its voters answered: a leader under its lease and the
@@ -143,7 +157,7 @@ func (v *view) groups() []GroupStatus {
 // configuration rated by its own majority. Up is the voters live under the leader, without one those
 // that answered.
 func (v *view) controlGroup() GroupStatus {
-	s := GroupStatus{Control: true}
+	s := GroupStatus{Control: true, Replicas: []GroupReplica{}}
 	var lead *Replica
 	var halted []uint64
 	var causes []string
