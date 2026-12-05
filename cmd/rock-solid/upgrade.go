@@ -116,9 +116,21 @@ func nodeNames(ids []uint32) string {
 	return strings.Join(names, ", ")
 }
 
-// run walks the nodes, or with dry prints the plan. A refusal restarts nothing.
+// run walks the nodes, or with dry prints the plan. It saves itself as walking before its first
+// read, so status on this host counts it as the upgrade in progress, as a start over after a walk
+// that stopped with its nodes on two builds needs. A refusal restarts nothing and puts the state
+// back as it found it.
 func (w *walk) run() error {
 	s := w.state()
+	found := s
+	refuse := func(why string) error {
+		if !w.dry {
+			if err := w.save(found); err != nil {
+				return err
+			}
+		}
+		return walkRefusal(why)
+	}
 	switch {
 	case s.Paused && !w.resume:
 		return walkRefusal(fmt.Sprintf("the walk is paused after %s; rock-solid upgrade --resume continues it", nodeNames(s.Done)))
@@ -128,7 +140,7 @@ func (w *walk) run() error {
 	case len(s.Done) > 0:
 		fmt.Fprintf(w.out, "continuing the walk that restarted %s\n", nodeNames(s.Done))
 	}
-	s.Paused = false
+	s.Paused, s.Walking = false, true
 	if !w.dry {
 		if err := w.save(s); err != nil {
 			return err
@@ -136,28 +148,27 @@ func (w *walk) run() error {
 	}
 	st, _ := w.read()
 	if st.State != ops.Healthy {
-		return walkRefusal(fmt.Sprintf("status reads %s (%s): an upgrade starts only from Healthy", st.Name, st.Summary))
+		return refuse(fmt.Sprintf("status reads %s (%s): an upgrade starts only from Healthy", st.Name, st.Summary))
 	}
 	for _, id := range w.skip {
 		if !slices.ContainsFunc(st.Nodes, func(n ops.NodeStatus) bool { return n.Node == id }) {
-			return walkRefusal(fmt.Sprintf("--skip names %s, which status does not list", ops.NodeName(id)))
+			return refuse(fmt.Sprintf("--skip names %s, which status does not list", ops.NodeName(id)))
 		}
 	}
 	plan := w.plan(st, s.Done)
 	for i, n := range plan {
 		fmt.Fprintf(w.out, "%d. %s %s\n", i+1, ops.NodeName(n.Node), n.Name)
 	}
-	if w.dry || len(plan) == 0 {
+	if w.dry {
 		return nil
+	}
+	if len(plan) == 0 {
+		return w.save(upgradeState{})
 	}
 	if len(s.Done) == 0 {
 		if err := w.export(); err != nil {
-			return walkRefusal(fmt.Sprintf("the metadata export before the first node: %v", err))
+			return refuse(fmt.Sprintf("the metadata export before the first node: %v", err))
 		}
-	}
-	s.Walking = true
-	if err := w.save(s); err != nil {
-		return err
 	}
 	for _, n := range plan {
 		if w.state().Paused {
