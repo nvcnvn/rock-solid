@@ -26,12 +26,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -310,6 +312,7 @@ type runner struct {
 	workers, part, parts          int
 	limit                         time.Duration
 	files                         map[string]string
+	stop                          context.Context
 }
 
 func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
@@ -342,7 +345,7 @@ func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
 	// TLC runs started together sometimes fail to look up a standard module; such a run is
 	// repeated, as the same spec parses on its own.
 	for range 3 {
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		ctx, cancel := context.WithTimeout(r.stop, limit)
 		cmd := exec.CommandContext(ctx, "java", "-Xmx"+r.heap, "-XX:+UseParallelGC", "-cp", r.jar, "tlc2.TLC",
 			"-workers", strconv.Itoa(r.workers), "-metadir", filepath.Join(tmp, "meta"), "-config", cfg, r.module+".tla")
 		cmd.Dir = tmp
@@ -351,6 +354,9 @@ func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
 		res = Classify(string(out), ctx.Err() != nil)
 		res.Secs = time.Since(start).Seconds()
 		cancel()
+		if r.stop.Err() != nil {
+			return res, errInterrupted
+		}
 		if !strings.Contains(res.Why, "Parsing or semantic analysis failed") {
 			break
 		}
@@ -373,6 +379,9 @@ func cached(entry string, limit time.Duration) (Result, bool) {
 	res := Result{Verdict: f[0], Secs: secs, Why: strings.TrimSpace(f[2])}
 	return res, res.Verdict != "TIMEOUT" || secs >= limit.Seconds()-1
 }
+
+// errInterrupted ends a run stopped by a signal, whose cut-short TLC runs are not cached.
+var errInterrupted = errors.New("interrupted")
 
 func (r *runner) mutantLimit(base float64) time.Duration {
 	return min(r.limit, max(60*time.Second, time.Duration(3*base*float64(time.Second))))
@@ -397,7 +406,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "specmut: -part must be k/n with 1 <= k <= n")
 		os.Exit(2)
 	}
-	r := &runner{part: k - 1, parts: n, jar: *jar, heap: *heap, cache: *cacheDir, workers: *workers, limit: time.Duration(*limit) * time.Second, files: map[string]string{}}
+	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	r := &runner{stop: stop, part: k - 1, parts: n, jar: *jar, heap: *heap, cache: *cacheDir, workers: *workers, limit: time.Duration(*limit) * time.Second, files: map[string]string{}}
 	if err := run(r, flag.Arg(0), flag.Args()[1:], *jobs, *list); err != nil {
 		fmt.Fprintln(os.Stderr, "specmut:", err)
 		os.Exit(1)
@@ -485,6 +496,9 @@ func run(r *runner, dir string, cfgs []string, jobs int, list bool) error {
 		rw := row{res: Result{Verdict: "SURVIVED"}}
 		for _, cfg := range cfgs {
 			res, err := r.run(text, cfg, r.mutantLimit(base[cfg]))
+			if errors.Is(err, errInterrupted) {
+				return
+			}
 			if err != nil {
 				res = Result{Verdict: "ERROR", Why: "no verdict"}
 				fmt.Fprintln(os.Stderr, err)
@@ -501,6 +515,9 @@ func run(r *runner, dir string, cfgs []string, jobs int, list bool) error {
 		mu.Unlock()
 	})
 
+	if r.stop.Err() != nil {
+		return errInterrupted
+	}
 	counts := map[string]int{}
 	fmt.Printf("## %s: %d mutants on %s\n\n", module, len(muts), strings.Join(cfgs, " "))
 	fmt.Println("| Action | Guard | Mutant | Verdict | By | Configuration | s |")
