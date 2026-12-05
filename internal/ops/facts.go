@@ -179,7 +179,9 @@ type Recorder struct {
 	LinesLost uint64 `json:"lines_lost"`
 }
 
-// Node is the process: its identity, clocks at the answer, flags and the hosts it knows.
+// Node is the process: its identity, clocks at the answer, flags and the hosts it knows. BootUs
+// and RawUs are loop 0's clocks as it filled its part; BuiltUs is CLOCK_BOOTTIME when the answer
+// was built, which a daemon serves for up to a second, so a reader on its host sees the answer's age.
 type Node struct {
 	ID       uint32    `json:"id"`
 	Release  uint32    `json:"release"`
@@ -188,6 +190,7 @@ type Node struct {
 	UptimeUs core.Tick `json:"uptime_us"`
 	BootUs   core.Tick `json:"boottime_us"`
 	RawUs    core.Tick `json:"monotonic_raw_us"`
+	BuiltUs  core.Tick `json:"answer_built_us"`
 	Wall     string    `json:"wall" name:"no"`
 	Flags    []Flag    `json:"flags"`
 	Hosts    []Host    `json:"hosts"`

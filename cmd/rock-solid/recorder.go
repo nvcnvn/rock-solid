@@ -143,7 +143,7 @@ func steady(doc []byte) []byte {
 	if json.Unmarshal(doc, &f) != nil {
 		return doc
 	}
-	f.Node.UptimeUs, f.Node.BootUs, f.Node.RawUs, f.Node.Wall = 0, 0, 0, ""
+	f.Node.UptimeUs, f.Node.BootUs, f.Node.RawUs, f.Node.BuiltUs, f.Node.Wall = 0, 0, 0, 0, ""
 	for i := range f.Disks {
 		d := &f.Disks[i]
 		d.Fill, d.OldestIOUs = sixteenths(d.Fill, d.Blocks), core.Tick(band(uint64(d.OldestIOUs)>>12))

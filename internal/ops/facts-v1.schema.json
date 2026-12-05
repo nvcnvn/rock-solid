@@ -1034,6 +1034,10 @@
     },
     "node": {
       "properties": {
+        "answer_built_us": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "boottime_us": {
           "minimum": 0,
           "type": "integer"

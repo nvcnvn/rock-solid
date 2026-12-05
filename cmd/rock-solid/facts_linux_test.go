@@ -151,12 +151,13 @@ func TestFactsAnsweredByEachLoop(t *testing.T) {
 }
 
 // Requests within a second, at once or one after another, build one answer per path: each loop
-// is called once. A PG no loop's table holds is refused, and its refusal is not kept.
+// is called once, and the answer carries the CLOCK_BOOTTIME it was built at, so a reader sees its
+// age. A PG no loop's table holds is refused, and its refusal is not kept.
 func TestFactsServerBuildsOncePerSecond(t *testing.T) {
 	base := freeBase(t, 2)
 	p := runNode(t, nodeConfig{Node: 3, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Client: true})
 	calls := countFills(&p.facts)
-	start := time.Now()
+	start, before := time.Now(), boottime()
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -166,8 +167,9 @@ func TestFactsServerBuildsOncePerSecond(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if _, err := get(&p.facts, "/facts"); err != nil {
-		t.Fatal(err)
+	first := getFacts(t, &p.facts)
+	if built := first.Node.BuiltUs; built < before || built > boottime() {
+		t.Fatalf("an answer built after %d says it was built at %d", before, built)
 	}
 	if n := calls(); n[0] != 1 && time.Since(start) < time.Second {
 		t.Fatalf("nine requests within a second called loop 0 %d times", n[0])
@@ -181,8 +183,8 @@ func TestFactsServerBuildsOncePerSecond(t *testing.T) {
 		t.Fatalf("/facts and two refused requests for one PG within a second called loop 0 %d times, not once per path", n[0])
 	}
 	time.Sleep(time.Second)
-	if _, err := get(&p.facts, "/facts"); err != nil {
-		t.Fatal(err)
+	if f := getFacts(t, &p.facts); f.Node.BuiltUs < first.Node.BuiltUs+core.Tick(time.Second/time.Microsecond) {
+		t.Fatalf("an answer a second later was built at %d, the first at %d", f.Node.BuiltUs, first.Node.BuiltUs)
 	}
 	if n := calls(); n[0] != 3 {
 		t.Fatalf("a request a second later called loop 0 %d times in all, not 3", n[0])

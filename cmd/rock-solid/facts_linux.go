@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/loop"
@@ -171,6 +173,13 @@ func (s *facts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}
+}
+
+// boottime is CLOCK_BOOTTIME, the clock a daemon's answers are dated on.
+func boottime() core.Tick {
+	var ts unix.Timespec
+	_ = unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts)
+	return core.Tick(ts.Nano() / int64(time.Microsecond))
 }
 
 func (s *facts) now() core.Tick { return core.TickFromDuration(time.Since(s.start)) }
