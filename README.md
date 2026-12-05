@@ -2,6 +2,8 @@
 
 Distributed storage in Go for homelab and small (3 to 10 node) Kubernetes clusters, ReadWriteMany (RWX) shared filesystems first. Pods on many nodes mount one volume through a FUSE client on their own node, which talks straight to the storage nodes: there is no NFS server or gateway in the path. One static binary runs the control plane, the storage nodes and the clients, and a Helm chart installs it with its CSI driver. Apache 2.0.
 
+The documentation, with search: **https://nvcnvn.github.io/rock-solid/**
+
 ## Status
 
 Early, for test clusters with data you can lose. What runs today: RWX filesystem volumes on Kubernetes through the CSI driver, with copies on 1 to 3 storage nodes, failover when a node is lost, PVC sizes as quotas, `flock` and `fcntl` locks across nodes, mounts that survive a restart of their daemon, and the `rock-solid status` operator view. Not safe yet: no upgrades between builds, metadata restore is still being built, a control-plane voter whose disk is lost is never replaced, and no port authenticates, so the network must be trusted. The [install guide](docs/install.md) lists every limit, and the [build checklist](docs/checklist/README.md) what is still to come. Block volumes, per-file cache modes, erasure coding, snapshots and S3 are later phases of the [roadmap](docs/design/roadmap.md#roadmap-and-open-questions).
