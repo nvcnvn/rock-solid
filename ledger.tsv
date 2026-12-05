@@ -91,3 +91,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-05T04:18:36Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	49	167184	6	537.3	ok	-
 2026-12-05T05:25:50Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	50	149054	3	355.5	fail	TestTheDetectorMarksAFailedDiskDown@25065,TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther@7579,TestPlacementKeepsItsRules@50722
 2026-12-05T06:09:31Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	51	167184	6	546.7	ok	-
+2026-12-05T06:45:28Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	52	167184	6	544.7	ok	-
