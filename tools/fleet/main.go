@@ -252,7 +252,7 @@ func (f *fleet) yieldAll(ctx context.Context) map[string]probed {
 }
 
 func killScript(out string) string {
-	return fmt.Sprintf(`for f in %[1]s/pid %[1]s/outer; do kill -TERM -- -$(cat $f) 2>/dev/null; done; true`, out)
+	return fmt.Sprintf(`for f in %[1]s/pid %[1]s/outer; do kill -TERM -$(cat $f) 2>/dev/null; done; true`, out)
 }
 
 func (f *fleet) step(ctx context.Context, h host, st *hostState, r probed) error {
@@ -596,7 +596,7 @@ func (f *fleet) giveBack() {
 	for _, h := range f.hosts {
 		if c := f.state[h.name].Chunk; c != nil {
 			logf("%s: ending chunk %s: the fleet stops", h.name, c.ID)
-			h.sh(ctx, time.Minute, fmt.Sprintf(`for f in %[1]s/pid %[1]s/outer; do kill -TERM -- -$(cat $f) 2>/dev/null; done; rm -rf %[1]s`, c.Out), nil)
+			h.sh(ctx, time.Minute, fmt.Sprintf(`for f in %[1]s/pid %[1]s/outer; do kill -TERM -$(cat $f) 2>/dev/null; done; rm -rf %[1]s`, c.Out), nil)
 			f.logChunk(h.name, c, "stopped", int(time.Since(c.Started).Seconds()))
 			f.mu.Lock()
 			f.state[h.name].Chunk = nil
