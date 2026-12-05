@@ -1,15 +1,19 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math/rand/v2"
+	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"go.etcd.io/raft/v3/raftpb"
 	"golang.org/x/sys/unix"
@@ -69,7 +73,13 @@ type ctlMachine struct {
 
 func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	if cfg.Format {
-		if err := createDisk(cfg.Disk, cfg.DiskBytes); err != nil {
+		stop, err := serveFormat(cfg)
+		if err != nil {
+			return nil, err
+		}
+		err = createDisk(cfg.Disk, cfg.DiskBytes)
+		stop()
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -140,9 +150,38 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	return p, nil
 }
 
-// serveFormat answers GET /facts on -admin while the voter formats its disk file; the function
-// it returns stops it.
-func serveFormat(cfg ctlConfig) (func(), error) { return func() {}, nil }
+// serveFormat answers GET /facts on -admin while the voter formats its disk file, with the bytes
+// written so far, the file's size, so status tells a formatting voter from a dead one; the function
+// it returns stops it, freeing the port for the facts server.
+func serveFormat(cfg ctlConfig) (func(), error) {
+	if cfg.Admin == "" {
+		return func() {}, nil
+	}
+	ln, err := net.Listen("tcp", cfg.Admin)
+	if err != nil {
+		return nil, fmt.Errorf("-admin: %w", err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/facts" {
+			http.Error(w, "formatting its disk file", http.StatusServiceUnavailable)
+			return
+		}
+		f := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: cfg.Node, BuiltUs: boottime(), Wall: time.Now().UTC().Format(time.RFC3339Nano), Flags: cfg.Flags,
+			Hosts: hostsOf(cfg.Voters, true)}, Formatting: &ops.Formatting{Path: cfg.Disk, Of: uint64(cfg.DiskBytes)}}
+		if st, err := os.Stat(cfg.Disk); err == nil {
+			f.Formatting.Bytes = uint64(st.Size())
+		}
+		b, err := json.Marshal(&f)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(b)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	return func() { _ = srv.Close() }, nil
+}
 
 // createDisk makes the file -format formats, of size bytes. A file already there is made again
 // only if both its superblock blocks read as zeros, as a format cut short leaves them and as a
