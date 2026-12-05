@@ -630,6 +630,7 @@ func outlives(t *testing.T, admins []string, lead int, id uint64, fault core.Tic
 		return false
 	})
 	if next < 0 {
+		logVoters(t, admins)
 		t.Fatalf("no voter led within %v of the leader's fault", 2*ops.Failover)
 	}
 	since := func(at core.Tick) time.Duration { return time.Duration(int64(at)-int64(fault)) * time.Microsecond }
