@@ -193,6 +193,18 @@ func TestCleanerCrashSeed8485TakesASegmentItsLaneClosed(t *testing.T) {
 	}
 }
 
+// Seed 23362 of TestCleanerSurvivesCrashes: a whole-chunk write with no slot free, cut into
+// records, fails for want of room while its freeze is in a round; a write submitted meanwhile
+// takes the next version, and the failed write, once its freeze resolves, must not give its
+// number back below it.
+func TestCleanerCrashSeed23362KeepsALaterWritesVersion(t *testing.T) {
+	t.Parallel()
+	var slot bool
+	if _, _, err := cleanerCrashLog(t, 23362, plants{}, disklog.Plants{}, &slot); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Planted violation: a cleaner that counts as a victim only a pass it has just started fails
 // writes waiting for room while an older pass still copies, which seed 277's writes 620 to 625 wait
 // through, and invNoSpace names it.
