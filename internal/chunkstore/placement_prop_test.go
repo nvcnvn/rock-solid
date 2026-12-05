@@ -78,6 +78,13 @@ func TestPlacementSeed207(t *testing.T) { placementRun(t, 207, &placementStats{}
 // Seed 100195 stalled with disk 2 under rep2 0.48 members past its margin: every PG on it had its other member on node 1, and disk 0, the one other node's disk, sat at its margin's top until it gave a member to node 1.
 func TestPlacementSeed100195(t *testing.T) { placementRun(t, 100195, &placementStats{}) }
 
+// Seeds 26932, 35988 and 39756 converged with a disk one member over a target of 16, which set available at exactly balanced ÷ (1 + 1/16); available, a whole number of blocks, fell under it by the fraction its floor dropped.
+func TestPlacementSeed26932(t *testing.T) {
+	for _, seed := range []uint64{26932, 35988, 39756} {
+		placementRun(t, seed, &placementStats{})
+	}
+}
+
 func placementRun(t *testing.T, seed uint64, stats *placementStats) {
 	r := core.NewRand(seed)
 	l := randomLayout(r)
