@@ -111,6 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MAC_RUNNERS: ${{ github.event_name == 'push' && vars.MAC_RUNNERS || '' }}
         run: |
           gh cache list --key models-ci- --limit 10000 --json key,ref \
             -q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key' >passed
@@ -127,7 +128,9 @@ jobs:
           echo "$(wc -l <todo) configurations to check, $(grep -c '^skip' "$GITHUB_STEP_SUMMARY" || true) skipped" | tee -a "$GITHUB_STEP_SUMMARY"
           # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
           # scripts/model-times.tsv, an unlisted one counted as 600 s: the jobs queue behind every
-          # other job for the account's 20 runners, so a long one started last would end last.
+          # other job for the account's 20 runners, so a long one started last would end last. While
+          # the Mac's runners are up (MAC_RUNNERS, set by their launcher), two jobs in five go to them:
+          # two M4 Pro runners, each about 3 times a hosted one, against the 8 slots sweeps and tries leave.
           jq -Rnc '[inputs | split("\t") | {config: .[0], key: .[1], secs: (.[2] // "" | if . == "" then 600 else tonumber end)}]
             | sort_by(-.secs)
             | reduce .[] as $c ([];
@@ -135,7 +138,9 @@ jobs:
                 | if $i == null then . + [{secs: $c.secs, configs: [$c.config], keys: [$c.key]}]
                   else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
             | map({name: (.configs[0] + (if (.configs | length) > 1 then " and \(.configs | length - 1) more" else "" end)),
-                configs: (.configs | join(" ")), keys: (.keys | tojson)})' <todo >jobs
+                configs: (.configs | join(" ")), keys: (.keys | tojson)})
+            | to_entries | map(.value + {runner: (if $mac > 0 and .key % 5 < 2 then "mac" else "hosted" end)})' \
+            --argjson mac "${MAC_RUNNERS:-0}" <todo >jobs
           echo "models=$(cat jobs)" >>"$GITHUB_OUTPUT"
       # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
       - id: conform
@@ -157,13 +162,14 @@ jobs:
   # configuration takes at most 600 s on the M4 Pro and the runner checks about 3 times slower.
   models:
     needs: plan
-    if: needs.plan.outputs.models != '[]'
+    # Self-hosted (rs-mac) only on push: the plan assigns the Mac nothing on a pull request.
+    if: needs.plan.outputs.models != '[]' && (github.event_name == 'push' || !contains(needs.plan.outputs.models, '"mac"'))
     name: models (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.models) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner == 'mac' && github.event_name == 'push' && fromJSON('["self-hosted", "rs-mac"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,7 +179,8 @@ jobs:
           java-version: "17"
       - run: |
           status=0
-          scripts/models.sh ci $CONFIGS | tee models.log || status=$?
+          # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+          ${RS_WRAP:-} scripts/models.sh ci $CONFIGS | tee models.log || status=$?
           grep -E '^(ok|FAIL) ' models.log >>"$GITHUB_STEP_SUMMARY" || true
           i=0
           for c in $CONFIGS; do

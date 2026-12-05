@@ -43,7 +43,8 @@ jobs:
           TOTAL_CAP: 12
         run: |
           busy=0
-          for wf in try.yml sweep.yml; do
+          # A running gate counts too: the sweep yields the account's runners to work waiting to land.
+          for wf in try.yml sweep.yml gate.yml; do
             for id in $(gh run list --workflow $wf --limit 50 --json databaseId,status \
               -q ".[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID) | .databaseId"); do
               c=$(gh run view "$id" --json jobs -q '[.jobs[] | select(.status != "completed")] | length')
