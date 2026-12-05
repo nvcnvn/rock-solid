@@ -97,8 +97,10 @@ type procRun struct {
 	pool   *core.Pool
 	err    error
 	shapes map[string]int
-	// failedAt is when the start's last hold failed, 0 for none.
+	// failedAt is when the start's last hold failed, 0 for none, and open whether a hold of the
+	// start landed on the holder that is up, whose restart closes the hold's connection.
 	failedAt core.Tick
+	open     bool
 }
 
 const (
@@ -130,6 +132,7 @@ func (r *procRun) land(p *Process, live bool) {
 			if err != nil {
 				r.failedAt = r.now
 			}
+			r.open = r.open || err == nil
 			ctx := r.ctx()
 			p.HoldDone(ctx, err)
 		}
@@ -156,6 +159,18 @@ func (r *procRun) unhold(p *Process) {
 	}
 }
 
+// restartHolder restarts the holder within a start: it holds nothing and is back within
+// 4*HoldRetry, and the connection a landed hold left open closes.
+func (r *procRun) restartHolder(p *Process) {
+	r.h.held, r.h.ended = false, false
+	r.h.upAt = r.now + core.Tick(r.rng.Int64N(int64(4*HoldRetry)))
+	if r.open {
+		r.open = false
+		r.shapes["holder restarted while held"]++
+		p.HolderLost(r.ctx())
+	}
+}
+
 func (r *procRun) ctx() *core.Context { return &core.Context{Now: r.now, Pool: r.pool} }
 
 // start runs one start of the process until it is killed or stops.
@@ -164,7 +179,7 @@ func (r *procRun) start() {
 	p := newProc(m, true)
 	p.plants = r.plants
 	ended := false
-	r.failedAt = 0
+	r.failedAt, r.open = 0, false
 	session := r.rng.Uint64N(1<<32) + 1
 	ctx := r.ctx()
 	adopted, attached, initAt := false, false, r.now
@@ -203,6 +218,10 @@ func (r *procRun) start() {
 	if r.rng.IntN(4) == 0 {
 		unholdAt = r.now + core.Tick(r.rng.Int64N(int64(procLife)))
 	}
+	restartAt := core.Tick(0)
+	if r.rng.IntN(3) == 0 && (!heldAtStart || readable) {
+		restartAt = r.now + core.Tick(r.rng.Int64N(int64(procLife)))
+	}
 	stopped := false
 	for r.now < killAt && !stopped && r.err == nil {
 		r.now += core.Tick(r.rng.Int64N(int64(HoldRetry/4))) + 1
@@ -222,6 +241,10 @@ func (r *procRun) start() {
 		if unholdAt != 0 && r.now >= unholdAt && !unheld && !ended && (attached || adopted) {
 			unheld = true
 			r.unhold(p)
+		}
+		if restartAt != 0 && r.now >= restartAt {
+			r.restartHolder(p)
+			restartAt = 0
 		}
 		p.Begin(ctx)
 		p.OnEvent(ctx, ev, nil)
@@ -295,15 +318,16 @@ func runProc(seed uint64, plants procPlants) (map[string]int, error) {
 
 // A restart adopts the mount its holder holds, resuming its session under an incarnation above
 // every earlier one, mounts anew when nothing is held, and leaves a held mount whose state does
-// not read to the holder; a holder that starts late gets the mount HoldRetry after it starts, and
-// a mount that ended is released only after the hold in flight lands.
+// not read to the holder; a holder that starts late, or restarts while the process lives, gets the
+// mount within HoldRetry and a hold's latency of its start, and a mount that ended is released
+// only after the hold in flight lands.
 func TestARestartedProcessAdoptsOrMountsAnew(t *testing.T) {
 	seeds.Run(t, 1, 50, func(seed uint64) {
 		shapes, err := runProc(seed, procPlants{})
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		for _, s := range []string{"adopts", "anew", "unreadable", "late holder", "killed", "gone with a hold in flight", "unheld"} {
+		for _, s := range []string{"adopts", "anew", "unreadable", "late holder", "killed", "gone with a hold in flight", "unheld", "holder restarted while held"} {
 			if shapes[s] == 0 {
 				t.Fatalf("seed %d: no start %s: %v", seed, s, shapes)
 			}
@@ -320,5 +344,17 @@ func TestARestartedProcessAdoptsOrMountsAnew(t *testing.T) {
 			}
 		}
 		t.Fatal("a release ahead of the hold in flight fails no seed")
+	})
+	t.Run("RestartedHolderIgnored", func(t *testing.T) {
+		for seed := uint64(1); seed <= 50; seed++ {
+			if shapes, err := runProc(seed, procPlants{keepHeld: true}); err != nil {
+				if !strings.Contains(err.Error(), "is not held") {
+					t.Fatalf("seed %d: %v", seed, err)
+				}
+				t.Logf("seed %d: %v (%v)", seed, err, shapes)
+				return
+			}
+		}
+		t.Fatal("a restarted holder's close ignored fails no seed")
 	})
 }

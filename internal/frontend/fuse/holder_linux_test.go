@@ -317,6 +317,53 @@ func TestTheHolderRefusesACutHoldAndDropsAReleasedKey(t *testing.T) {
 	}
 }
 
+// A hold's open connection reads nothing while its holder lives and ends once the holder exits,
+// which is how a daemon learns that a restarted holder holds its mount no more.
+func TestAHoldsConnectionEndsWhenItsHolderExits(t *testing.T) {
+	if unix.Geteuid() != 0 {
+		t.Skip("the holder answers root peers only")
+	}
+	sock := filepath.Join(t.TempDir(), "holder.sock")
+	l, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	exit := make(chan struct{})
+	go func() {
+		c, err := l.AcceptUnix()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		b, oob := make([]byte, 64), make([]byte, unix.CmsgSpace(4*maxHeld))
+		_, oobn, _, _, _ := c.ReadMsgUnix(b, oob)
+		fds, _ := rights(oob[:oobn])
+		closeAll(fds)
+		_, _ = c.Write([]byte{holderVersion, answerOK})
+		<-exit
+	}()
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeAll(p[:]) })
+	c, err := HoldOpen(sock, "/mnt/a", p[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if n, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a live holder's connection read %d, %v", n, err)
+	}
+	close(exit)
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := c.Read(make([]byte, 1)); n != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("an exited holder's connection read %d, %v", n, err)
+	}
+}
+
 // A control message rights cannot parse fails it, and every descriptor the kernel installed for
 // the others, before or after it, is closed.
 func TestRightsClosesEveryDescriptorWhenAMessageFails(t *testing.T) {

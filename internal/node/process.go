@@ -60,9 +60,9 @@ const (
 // on a resume, whose clocks may have stood still, then the event to the mount or the node, a
 // resume to the mount once the node ended its lease, then the mount's fence, session, table and
 // membership. The process mounts once the mount is ready unless it adopted one, hands the mount to
-// the holder once the kernel's INIT is answered, again HoldRetry after a hold failed, and has the
-// holder release a mount that ended, never ahead of a hold in flight. Steps are what the driver
-// does, in order; it empties them.
+// the holder once the kernel's INIT is answered, again HoldRetry after a hold failed or the holder
+// restarted, and has the holder release a mount that ended, never ahead of a hold in flight. Steps
+// are what the driver does, in order; it empties them.
 type Process struct {
 	NodeLoop
 	Mount     Mount
@@ -79,9 +79,10 @@ type Process struct {
 }
 
 type procPlants struct {
-	// resumeSession hands the mount the node's session first in a resume's pass too (#43), and
-	// releaseFirst releases a mount that ended ahead of the hold in flight (a0bae76f).
-	resumeSession, releaseFirst bool
+	// resumeSession hands the mount the node's session first in a resume's pass too (#43),
+	// releaseFirst releases a mount that ended ahead of the hold in flight (a0bae76f), and
+	// keepHeld ignores a restarted holder's close.
+	resumeSession, releaseFirst, keepHeld bool
 }
 
 // Taking reports, once, before the first Begin, whether the driver takes the mount back from the
@@ -213,6 +214,14 @@ func (p *Process) HoldDone(ctx *core.Context, err error) {
 	if p.releasing {
 		p.releasing = false
 		p.Steps = append(p.Steps, StepRelease)
+	}
+}
+
+// HolderLost takes the close of the connection a landed hold left open: the holder restarted and
+// holds the mount no more, so the process holds it again HoldRetry later.
+func (p *Process) HolderLost(ctx *core.Context) {
+	if !p.holding && !p.plants.keepHeld {
+		p.held, p.holdAt = false, ctx.Now+HoldRetry
 	}
 }
 

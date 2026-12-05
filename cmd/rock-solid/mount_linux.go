@@ -94,7 +94,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 }
 
 // hold hands the device and the daemon's state memfd to the holder off the loop, and mails the
-// hold's end to the process.
+// hold's end to the process, and the close of a landed hold's connection, as the holder restarts.
 func (m *mount) hold(ctx *core.Context, p *node.Process) {
 	state, err := m.State()
 	if err != nil {
@@ -104,14 +104,21 @@ func (m *mount) hold(ctx *core.Context, p *node.Process) {
 	}
 	m.holding = make(chan struct{})
 	go func(holder string, dev int, done chan struct{}) {
-		defer close(done)
-		err := fuse.Hold(holder, m.path, []int{dev, state})
+		c, err := fuse.HoldOpen(holder, m.path, []int{dev, state})
+		close(done)
 		if err != nil {
 			log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
 		} else {
 			log.Printf("mount %s: held by %s", m.path, holder)
 		}
 		m.mail.post(func(ctx *core.Context) { p.HoldDone(ctx, err) })
+		if err != nil {
+			return
+		}
+		_, _ = c.Read(make([]byte, 1))
+		c.Close()
+		log.Printf("mount %s: the holder %s closed its connection; holding it again", m.path, holder)
+		m.mail.post(p.HolderLost)
 	}(m.holder, m.Fd(), m.holding)
 }
 

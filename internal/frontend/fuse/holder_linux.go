@@ -121,11 +121,28 @@ func (h *Holder) serve(c *net.UnixConn) {
 // Hold hands fds to the holder at sock under key, replacing what it held there. The caller keeps
 // its own copies.
 func Hold(sock, key string, fds []int) error {
-	if len(fds) == 0 || len(fds) > maxHeld {
-		return fmt.Errorf("fuse: %d descriptors to hold", len(fds))
+	c, err := HoldOpen(sock, key, fds)
+	if err == nil {
+		c.Close()
 	}
-	_, _, err := ask(sock, opHold, key, fds)
 	return err
+}
+
+// HoldOpen holds fds as Hold does and leaves the hold's connection open: a read of it ends once
+// the holder closes it, as on a restart, after which it holds them no more.
+func HoldOpen(sock, key string, fds []int) (*net.UnixConn, error) {
+	if len(fds) == 0 || len(fds) > maxHeld {
+		return nil, fmt.Errorf("fuse: %d descriptors to hold", len(fds))
+	}
+	c, err := dial(sock)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := exchange(c, opHold, key, fds); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, c.SetDeadline(time.Time{})
 }
 
 // Take is a copy of each descriptor the holder at sock holds under key, none if it holds none.
@@ -155,17 +172,32 @@ func List(sock string) ([]string, error) {
 }
 
 func ask(sock string, op byte, key string, fds []int) ([]int, []byte, error) {
-	c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: sock, Net: "unixpacket"})
+	c, err := dial(sock)
 	if err != nil {
-		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
+		return nil, nil, err
 	}
 	defer c.Close()
+	return exchange(c, op, key, fds)
+}
+
+// dial connects to the holder at sock, a root peer, with holderWait to answer.
+func dial(sock string) (*net.UnixConn, error) {
+	c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: sock, Net: "unixpacket"})
+	if err != nil {
+		return nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
+	}
 	if err := c.SetDeadline(time.Now().Add(holderWait)); err != nil {
-		return nil, nil, err
+		c.Close()
+		return nil, err
 	}
 	if err := rootPeer(c); err != nil {
-		return nil, nil, err
+		c.Close()
+		return nil, err
 	}
+	return c, nil
+}
+
+func exchange(c *net.UnixConn, op byte, key string, fds []int) ([]int, []byte, error) {
 	if _, _, err := c.WriteMsgUnix(append([]byte{holderVersion, op}, key...), rightsOf(fds), nil); err != nil {
 		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
