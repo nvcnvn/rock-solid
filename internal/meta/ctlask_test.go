@@ -308,3 +308,53 @@ func TestCtlVoterRecordsOutliveTheLogsCompaction(t *testing.T) {
 		t.Fatalf("a voter heard before the compaction, on a new log: %v", err)
 	}
 }
+
+// TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter: of five voters, X and L talk
+// only to each other while M, D and E lead. X loses its log and asks; M answers, having heard
+// neither. Only then does M hear L, and L loses its log and answers X with none, while X's later
+// asks to M are lost. The model's Start, one step, sees M holding a log and recording L, which
+// holds none, so X waits; X must not start on M's answer from before M heard L.
+func TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter(t *testing.T) {
+	r := newHostGroup(t, 5)
+	m, x, l := 0, 4, 3
+	var links [5][5]bool
+	link := func(a, b int, on bool) { links[a][b], links[b][a] = on, on }
+	for a := range 5 {
+		for b := range 5 {
+			links[a][b] = a < l == (b < l)
+		}
+	}
+	r.pass = func(w *hostWork) bool { return links[w.from][w.at] }
+	if r.leading() < 0 {
+		t.Fatal("M, D and E elected no leader")
+	}
+	r.run(40 * raftshard.TickInterval)
+	r.lose(x, 81)
+	link(x, l, false)
+	for i := range l {
+		link(x, i, true)
+	}
+	r.ask0(x)
+	if w := r.asks[x].Waiting(nil); !slices.Equal(w, []uint32{voterNode(uint64(l) + 1).Node}) {
+		t.Fatalf("X waits on %v, not on L alone", w)
+	}
+	link(x, m, false)
+	link(l, m, true)
+	r.run(100 * raftshard.TickInterval)
+	heardL := func() bool {
+		return slices.ContainsFunc(r.hs[m].recs.peers, func(p peerLog) bool {
+			return p.node == voterNode(uint64(l)+1).Node && p.heard && p.durableIn(&r.hs[m].recs)
+		})
+	}
+	if !heardL() {
+		t.Fatal("M never heard L")
+	}
+	r.lose(l, 82)
+	link(l, m, false)
+	link(x, l, true)
+	r.ask0(l)
+	r.run(3 * AskInterval)
+	if r.hs[x] != nil && heardL() && r.hs[l] == nil {
+		t.Fatal("X started while M, holding a log, recorded L, which holds none: M's answer predates its record of L")
+	}
+}
