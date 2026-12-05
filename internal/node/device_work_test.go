@@ -10,8 +10,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// workBlocks is a device of 128 MiB, 4,096 segments of 32 KiB.
-const workBlocks = 1 << 15
+// workBlocks is a device of 256 MiB, 4,096 segments of 64 KiB, the smallest a node takes.
+const workBlocks = 1 << 16
 
 // A device written one and a half times over in 4 KiB overwrites of eight chunks, as the daemon
 // runs it, keeps acknowledging every write: its cleaner copies the live blocks of its victims, and

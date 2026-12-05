@@ -207,9 +207,9 @@ func TestTheDefaultWriteLimitSitsUnderTheRoom(t *testing.T) {
 			if err != nil || g.SegmentBytes() != seg {
 				continue
 			}
-			room, ok := disklog.Room(disklog.DefaultConfig().ScaledTo(size), g, movedEntryBytes)
-			if limit := uint64(DefaultWriteLimit(size)); !ok || (limit+2)*g.DiskBlocks() > room*100 {
-				t.Errorf("a disk of %d MiB on %d KiB segments: default write_limit %d%%, room %.1f%% (%v)", size>>20, seg>>10, limit, float64(room)*100/float64(g.DiskBlocks()), ok)
+			room := DefaultRoom(size)
+			if limit := uint64(DefaultWriteLimit(size)); room == 0 || (limit+2)*g.DiskBlocks() > room*100 {
+				t.Errorf("a disk of %d MiB on %d KiB segments: default write_limit %d%%, room %.1f%%", size>>20, seg>>10, limit, float64(room)*100/float64(g.DiskBlocks()))
 			}
 		}
 	}

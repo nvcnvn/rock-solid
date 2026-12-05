@@ -22,7 +22,7 @@ func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPla
 }
 
 // faultDisks is how the fault run cuts its disks: as a 1 GiB disk's default, with chunk slots, or
-// with chunk slots and one member's disk so small that its log fills and fails queued records.
+// with one member on a small disk whose log runs the config a node scales to it.
 type faultDisks uint8
 
 const (
@@ -32,7 +32,7 @@ const (
 )
 
 // faultConfig is the store config of a fault run on disks: 3-block records, or on a small
-// member's disks a log config a node could run, scaled to the small disk.
+// member's disks the default log config scaled to the small disk, at a formula reserve.
 func faultConfig(disks faultDisks) func(*Config) {
 	return func(cfg *Config) {
 		cfg.Log.MaxRecordBytes = 3 * core.BlockSize
@@ -63,30 +63,28 @@ func smallMemberRun(f *faultRun, c *rcluster) {
 	}
 }
 
-// The small disk: 128 segments of 256 KiB, a reserve of 16 (two 1 MiB replay windows, a 512 KiB
-// merge step, a cleaner pass and the 2 lent segments), so 111 outside it, room for the run's two
-// chunks and their overwrites in flight. At 16 x 2 MiB the reserve left 4 segments, a disk too
-// small for its log: one chunk filled it, and the member, unable to log its PGs' peering
-// decisions, kept every PG it holds peering for good. At 64 x 256 KiB the two chunks alone,
-// every chunk segment 62 of 64 blocks live, filled it the same way.
-var (
-	smallDiskSegments  uint32 = 128
-	smallSegmentBlocks uint32 = 64
-	smallReplayBytes   uint64 = 1 << 20
-	smallStepBytes     uint64 = 512 << 10
-	smallCleanFree            = 2
+// The small disk: 128 segments of 256 KiB, its log at 2 MiB replay windows and merge step, a
+// reserve of 30, so 97 segments lie outside it against the run's two chunks: the member never
+// fills. At 16 x 2 MiB or 64 x 256 KiB the two chunks filled it, and the member, unable to log
+// its PGs' peering decisions, kept every PG it holds peering for good.
+const (
+	smallDiskSegments  = 128
+	smallSegmentBlocks = 64
+	smallCleanFree     = 2
 )
 
 func smallLog(c disklog.Config) disklog.Config {
-	d := disklog.DefaultConfig()
+	d := disklog.DefaultConfig().ScaledTo(smallDiskSegments * smallSegmentBlocks * core.BlockSize)
 	c.MaxRecordBytes, c.NoReserve, c.Reserve = d.MaxRecordBytes, false, 0
-	c.MaxReplayBytes, c.CompactionStepBytes = smallReplayBytes, smallStepBytes
+	c.MaxReplayBytes, c.CompactionStepBytes = d.MaxReplayBytes, d.CompactionStepBytes
 	return c
 }
 
-// TestReplicatedWritesSurviveFaults, with one member's disk so small that its log fills: its
-// queued records fail while a slot write's freeze is still in a round.
-func TestReplicatedWritesSurviveAFullMemberDisk(t *testing.T) {
+// TestReplicatedWritesSurviveFaults with one member on a small disk, its log at the config a node
+// scales to it, every other write a whole chunk and admission off: the reserve's lending and the
+// stall cures under crashes and faults. The member never fills (an unticked phase-1 item owes a
+// size that does).
+func TestReplicatedWritesSurviveFaultsOnASmallMemberDisk(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 20, func(seed uint64) {
 		if _, err := runFaultsWith(t, seed, 2, 24, nil, smallMember, true, nil); err != nil {

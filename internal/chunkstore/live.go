@@ -258,7 +258,7 @@ func logFits(cfg Config, g disklog.Geometry) bool {
 	}
 	room, need := logRoom(cfg, g)
 	data, ok := disklog.Room(cfg.Log, g, movedEntryBytes)
-	return ok && room > need && roomLimit(data, g.DiskBlocks()) > 10
+	return ok && room > need && data*100 >= 13*g.DiskBlocks()
 }
 
 // logRoom is the segments outside the reserve cfg's log sizes on g, and the most of them it fills
