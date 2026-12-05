@@ -488,10 +488,11 @@ type Eviction struct {
 	FenceInUs core.Tick `json:"fence_in_us"`
 }
 
-// LeaderNode is a node the leader took a report from, which its first loop sends, and how long ago
-// it took the last; a disk's own heartbeat comes from the disk's loop.
+// LeaderNode is a node the leader took a report from, which its first loop sends, the release that
+// report gave and how long ago it took the last; a disk's own heartbeat comes from the disk's loop.
 type LeaderNode struct {
 	Node       uint32    `json:"node"`
+	Release    uint32    `json:"release,omitempty"`
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 }
 

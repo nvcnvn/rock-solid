@@ -344,6 +344,17 @@ func newView(in *Input) *view {
 }
 
 // diskNode is the node of disk id: the disk record's, or the read node reporting it.
+// leaderRelease is the release of node's last report to the leader read, 0 for none.
+func (v *view) leaderRelease(node uint32) uint32 {
+	if v.leader == nil {
+		return 0
+	}
+	if i := slices.IndexFunc(v.leader.Nodes, func(n LeaderNode) bool { return n.Node == node }); i >= 0 {
+		return v.leader.Nodes[i].Release
+	}
+	return 0
+}
+
 func (v *view) diskNode(id uint32) uint32 {
 	if v.ctl != nil {
 		for _, d := range v.ctl.Disks {
@@ -833,6 +844,9 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item("member_down", text, target))
 		case !n.Read && n.Node != 0:
 			text := n.CantReach()
+			if r := v.leaderRelease(n.Node); r != 0 && r < st.Format {
+				text += fmt.Sprintf("; its last report ran release %d, below the cluster's format level %d, so it stops at its first answer until it runs release %d or later", r, st.Format, st.Format)
+			}
 			if n.Mark == "" {
 				if mounts := countMounts(st.Mounts, n.Node); mounts > 0 {
 					text += "; the session table lists " + count(mounts, "mount") + " on it"

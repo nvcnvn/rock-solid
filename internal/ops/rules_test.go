@@ -151,6 +151,19 @@ func TestMixedBuildsAreDegradedOutsideAnUpgrade(t *testing.T) {
 	}
 }
 
+// A node the collector cannot reach whose last report to the leader ran a release below the format
+// level is named as stopping for it.
+func TestAnUnreachedNodeBelowTheFormatLevelIsNamed(t *testing.T) {
+	c := newCluster(1)
+	c.unread = append(c.unread, 2)
+	c.node(10).Leader.Nodes = append(c.node(10).Leader.Nodes, LeaderNode{Node: 2, Release: 6})
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "node_unreached" })
+	if i < 0 || !strings.Contains(st.Now[i].Text, "release 6, below the cluster's format level 7") {
+		t.Fatalf("now %+v", st.Now)
+	}
+}
+
 func TestRoutineEventsStayQuiet(t *testing.T) {
 	for name, q := range quiet {
 		c := newCluster(1)

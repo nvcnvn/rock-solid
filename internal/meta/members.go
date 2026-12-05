@@ -791,10 +791,11 @@ func (c *Control) Reported(node uint32) []ReplicaReport {
 	return nil
 }
 
-// EachHeard calls f with each node heard from and when the leader last took its report.
-func (c *Control) EachHeard(f func(node uint32, heard core.Tick)) {
+// EachHeard calls f with each node heard from, the release of its last report and when the leader
+// took it.
+func (c *Control) EachHeard(f func(node, release uint32, heard core.Tick)) {
 	for _, n := range c.nodes {
-		f(n.id, n.heard)
+		f(n.id, n.release, n.heard)
 	}
 }
 
