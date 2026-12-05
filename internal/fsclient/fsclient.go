@@ -477,6 +477,9 @@ func (m *Machine) newOp() *op {
 	var o *op
 	if k := len(m.free); k > 0 {
 		o, m.free = m.free[k-1], m.free[:k-1]
+		if o.step != 0 || o.pending != 0 || o.req.Unique != 0 {
+			panic("fsclient: a request was changed after it ended")
+		}
 	} else {
 		o = &op{buf: core.NoBuf, src: core.NoBuf}
 	}
