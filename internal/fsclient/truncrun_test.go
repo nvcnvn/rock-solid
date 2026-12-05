@@ -28,6 +28,9 @@ type truncGhost struct {
 	cuts    map[uint64][]cut
 	writes  map[uint64]*ghostWrite
 	byIno   map[uint64][]*ghostWrite
+	// inos are the inodes a process or a name ever held: a call of a crashed node's may still cut
+	// one that none holds now.
+	inos []uint64
 	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
 	slow error
 	// truncates counts the cuts seen, and words the words of reads checked against them.
@@ -66,7 +69,14 @@ func (r *fsRun) look(s *meta.Shard, ino uint64) (a meta.Attr, p meta.Purge, pend
 	return a, p, false, true
 }
 
-// observe notes, for each file a process or a name holds, each cut the current state took: a
+// watch adds ino, if not 0, to the inodes observe looks at.
+func (g *truncGhost) watch(ino uint64) {
+	if ino != 0 && !slices.Contains(g.inos, ino) {
+		g.inos = append(g.inos, ino)
+	}
+}
+
+// observe notes, for each file a process or a name ever held, each cut the current state took: a
 // purge entry that appeared, or whose start moved down, as a truncate's does, whether or not the
 // size went down, since a truncate also cuts the bytes its node wrote but had not committed; and
 // the end of its purge. It checks each larger size: after a cut, only a write or truncate that
@@ -77,20 +87,15 @@ func (r *fsRun) observe() {
 		return
 	}
 	g, now := &r.tg, r.s.Time()
-	var inos [2 + 4*clientNodes]uint64
-	n := 0
 	for _, f := range r.files {
-		inos[n], n = f.ino, n+1
+		g.watch(f.ino)
 	}
 	for _, d := range r.ds {
 		for _, pr := range d.procs {
-			inos[n], n = pr.ino, n+1
+			g.watch(pr.ino)
 		}
 	}
-	for i, ino := range inos[:n] {
-		if ino == 0 || slices.Contains(inos[:i], ino) {
-			continue
-		}
+	for _, ino := range g.inos {
 		a, p, pending, ok := r.look(s, ino)
 		if !ok {
 			continue
