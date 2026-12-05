@@ -109,9 +109,56 @@ func TestRecorderRecordsAStall(t *testing.T) {
 	}
 }
 
+// A device loop that runs no call for 6 s, while a facts read the writer's own waits on is waiting
+// for it, leaves no stall: only loop 0's stalls are timed.
+func TestRecorderTimesNoOtherLoopsStall(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "other-dev-a")
+	device(t, a, false)
+	rec := filepath.Join(t.TempDir(), "recorder")
+	p, err := newNode(nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Admin: "127.0.0.1:0", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.loops[1].mail.post(func(*core.Context) { time.Sleep(6 * time.Second) })
+	go func() { _, _, _ = p.facts.answer(nil, factsKey{}, p.facts.facts) }()
+	if !within(10*time.Second, func() bool { p.facts.mu.Lock(); defer p.facts.mu.Unlock(); return p.facts.flight != nil }) {
+		t.Fatal("the facts read never started")
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.Run() }()
+	t.Cleanup(func() {
+		p.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	read := func() []byte {
+		var text []byte
+		fs, _ := filepath.Glob(filepath.Join(rec, "*"+traceSuffix))
+		for _, f := range fs {
+			b, _ := os.ReadFile(f)
+			text = append(text, b...)
+		}
+		return text
+	}
+	if !within(30*time.Second, func() bool { return bytes.Contains(read(), []byte(" Clock boot=")) && !p.facts.late[1].Load() }) {
+		t.Fatal("no clock line, or loop 1 never ran its call")
+	}
+	time.Sleep(2 * time.Second)
+	var sc trace.Scenario
+	if err := sc.Add(2, read()); err != nil || len(sc.Faults) != 0 {
+		t.Fatalf("faults %+v, %v:\n%s", sc.Faults, err, read())
+	}
+}
+
 // A node process stopped for 5 s runs none of its loops, its recorder's writer among them, and
 // leaves a clock line that debug replay reads as a stall of at least 2.5 s: the writer's own wait
-// counts it, since loop 0 holds no call of the writer's while the whole process is stopped.
+// counts it, since loop 0 holds no call of the writer's while the whole process is stopped. The
+// stop comes as the first clock line shows, so it lands in the writer's own pass, writing that
+// line and the first facts.
 func TestRecorderRecordsAStoppedProcess(t *testing.T) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
@@ -129,8 +176,10 @@ func TestRecorderRecordsAStoppedProcess(t *testing.T) {
 		}
 		return text
 	}
-	if !within(60*time.Second, func() bool { return bytes.Contains(read(), []byte(" Clock boot=")) }) {
-		t.Fatalf("the recorder never wrote a clock line; the node said:\n%s", out.String())
+	for end := time.Now().Add(60 * time.Second); !bytes.Contains(read(), []byte(" Clock boot=")); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the recorder never wrote a clock line; the node said:\n%s", out.String())
+		}
 	}
 	if err := node.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
