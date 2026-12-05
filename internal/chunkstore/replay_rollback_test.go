@@ -736,6 +736,7 @@ func TestRotLandsOnlyOnAPrimaryNoFaultWillRestart(t *testing.T) {
 func TestWholeChunkOverwritesGoOnOnceNoSegmentIsFreeOutsideTheReserve(t *testing.T) {
 	cfg := testConfig()
 	cfg.CleanFree = 2
+	cfg.Log.NoReserve, cfg.Log.Reserve = false, 8
 	h := newHarnessOn(t, cfg, slotGeometry)
 	h.inv.Off(invReads)
 	h.sync(h.persist(0, 1, 2, nil))

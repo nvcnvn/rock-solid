@@ -17,9 +17,9 @@ func TestReserveSegments(t *testing.T) {
 		want         uint32
 	}{
 		{64 * mib, 1, 8},
-		{64 * mib, 2, 8},
-		{32 * mib, 1, 10},
-		{256 << 10, 1, 772},
+		{64 * mib, 2, 9},
+		{32 * mib, 1, 11},
+		{256 << 10, 1, 773},
 	} {
 		if got := disklog.ReserveSegments(64*mib, 64*mib, c.workers, uint32(c.segmentBytes/core.BlockSize)); got != c.want {
 			t.Errorf("%d-byte segments, %d merge workers: reserve %d, want %d", c.segmentBytes, c.workers, got, c.want)
@@ -29,8 +29,8 @@ func TestReserveSegments(t *testing.T) {
 
 func TestReserveFromSettings(t *testing.T) {
 	h := formatted(t, gib, disklog.DefaultConfig())
-	if got := h.log.Reserve(); got != 772 {
-		t.Fatalf("1 GiB disk of 256 KiB segments at the default settings: reserve %d, want 772", got)
+	if got := h.log.Reserve(); got != 773 {
+		t.Fatalf("1 GiB disk of 256 KiB segments at the default settings: reserve %d, want 773", got)
 	}
 	h.close()
 	cfg := disklog.DefaultConfig()
@@ -48,9 +48,9 @@ func TestReserveFromSettings(t *testing.T) {
 
 	cfg = disklog.DefaultConfig()
 	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 8*core.BlockSize, core.BlockSize
-	h = formatted(t, 64*core.BlockSize, cfg)
-	if got := h.log.Reserve(); got != 9 {
-		t.Fatalf("15 usable 4-block segments, max_replay_bytes 8 blocks, a 1-block step: reserve %d, want 9", got)
+	h = formatted(t, 68*core.BlockSize, cfg)
+	if got := h.log.Reserve(); got != 10 {
+		t.Fatalf("16 usable 4-block segments, max_replay_bytes 8 blocks, a 1-block step: reserve %d, want 10", got)
 	}
 	for i := range 6 {
 		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
@@ -77,8 +77,8 @@ func TestReserveFromSettings(t *testing.T) {
 	h.victim = false
 	h.close()
 	h.reopen()
-	if got := h.log.Reserve(); got != 9 {
-		t.Fatalf("reserve %d after open, want 9", got)
+	if got := h.log.Reserve(); got != 10 {
+		t.Fatalf("reserve %d after open, want 10", got)
 	}
 	h.victim = true
 	h.trace = nil
@@ -396,6 +396,37 @@ func TestColdItemsGoBesideTheCheckpointInTheReserve(t *testing.T) {
 		if tk, seg := got(i); tk != want.tk || seg != want.seg {
 			t.Fatalf("round %d is ticket %d in segment %d, want %d in %d: %+v", i, tk, seg, want.tk, want.seg, d)
 		}
+	}
+	h.close()
+}
+
+// With no segment free outside the reserve, the round naming the newest manifest opens one
+// segment of the reserve, so the floor can pass, and the next round appends to it.
+func TestNamingWithOnlyTheReserveFreeTakesOneReserveSegment(t *testing.T) {
+	cfg := disklog.DefaultConfig()
+	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 8*core.BlockSize, core.BlockSize
+	h := formatted(t, 68*core.BlockSize, cfg)
+	for i := range 6 {
+		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
+	}
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: 6}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.run()
+	done := h.eventsOf(disklog.CheckpointDone)
+	free := h.log.FreeOutsideReserve()
+	if len(done) != 1 || free > 0 || h.log.NamedLSN() == done[0].Manifest.LSN {
+		t.Fatalf("manifest %+v, %d free outside the reserve, named %d", done, h.log.FreeOutsideReserve(), h.log.NamedLSN())
+	}
+	h.log.NameNewest()
+	h.put(disklog.Hot, h.write(6, 1, 6))
+	h.put(disklog.Hot, h.write(7, 1, 7))
+	if h.log.Stalled() || h.log.NamedLSN() != done[0].Manifest.LSN || h.log.FreeOutsideReserve() != free-1 {
+		t.Fatalf("stalled %v, named %d of manifest %d, %d free outside the reserve", h.log.Stalled(), h.log.NamedLSN(), done[0].Manifest.LSN, h.log.FreeOutsideReserve())
 	}
 	h.close()
 }
