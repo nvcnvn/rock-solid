@@ -91,7 +91,8 @@ var scenarios = map[string]func(c *cluster){
 	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
 	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
 	"disk_formatting":       formatting,
-	"voter_asking":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}}) },
+	"voter_asking":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}}) },
+	"voter_waits_replace":   func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}}) },
 	"voter_fenced":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Fenced: true}) },
 	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
 	"session_evicting": func(c *cluster) {

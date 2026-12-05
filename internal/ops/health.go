@@ -813,7 +813,11 @@ func (v *view) items(st *Status) {
 			if v := n.CtlVoter.NoLog; len(v) > 0 {
 				text += fmt.Sprintf("; nodes %v answered with no log while a voter holding one recorded them, so their lost logs may have voted: it waits until they start or are replaced", v)
 			}
-			st.Now = append(st.Now, item("voter_asking", text, explainNode(n.Node)))
+			rule := "voter_asking"
+			if len(n.CtlVoter.NoLog) > 0 {
+				rule = "voter_waits_replace"
+			}
+			st.Now = append(st.Now, item(rule, text, explainNode(n.Node)))
 		case len(n.Unanswered) > 0:
 			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
 		}
