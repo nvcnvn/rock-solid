@@ -43,7 +43,7 @@ const Failover = 7500 * time.Millisecond
 
 // Input is what a status is computed from: the reads, the Kubernetes objects (nil while the API
 // does not answer), how long this collector has seen the control plane without a leader, and the
-// violations the auditor found.
+// violations the auditor found; Saved marks reads that are saved answers, with no port probed.
 type Input struct {
 	Cluster string
 	At      time.Time
@@ -58,8 +58,7 @@ type Input struct {
 	Violations []Violation
 	// Upgrading reports a walk of rock-solid upgrade unfinished on the collector's host.
 	Upgrading bool
-	// Saved reports that Reads are saved answers, so no node's ports were probed.
-	Saved bool
+	Saved     bool
 }
 
 // Leaderless is a metadata group this collector has read with no leader for For.
