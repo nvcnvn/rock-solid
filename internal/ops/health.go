@@ -776,7 +776,11 @@ func (v *view) items(st *Status) {
 		case n.Mark == "down":
 			text, target := NodeName(n.Node)+" is down in the cluster map", explainNode(n.Node)
 			if i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Node == n.Node && d.Damped }); i >= 0 {
-				text += fmt.Sprintf("; flap damping holds disk %d down until its heartbeats have been normal for flap_window", st.Disks[i].Disk)
+				if d := st.Disks[i]; d.Needed && !d.Refilled {
+					text += fmt.Sprintf("; flap damping holds disk %d, which a PG cannot serve without and placement cannot refill, so it rejoins at the leader's next pass once its heartbeats are normal", d.Disk)
+				} else {
+					text += fmt.Sprintf("; flap damping holds disk %d down until its heartbeats have been normal for flap_window", d.Disk)
+				}
 				target = fmt.Sprintf("rock-solid explain disk %d", st.Disks[i].Disk)
 			}
 			st.Now = append(st.Now, item("member_down", text, target))

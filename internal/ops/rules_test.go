@@ -479,6 +479,11 @@ func TestStatusSaysFlapDampingHoldsADownNode(t *testing.T) {
 	if got := cl.status().Text(); !strings.Contains(got, want) {
 		t.Errorf("status says\n%s\nwant it to hold\n%s", got, want)
 	}
+	cl.node(10).Leader.Disks[2].Needed = true
+	want = "■ node-3 is down in the cluster map; flap damping holds disk 3, which a PG cannot serve without and placement cannot refill, so it rejoins at the leader's next pass once its heartbeats are normal · member_down"
+	if got := cl.status().Text(); !strings.Contains(got, want) {
+		t.Errorf("with a PG needing the disk status says\n%s\nwant it to hold\n%s", got, want)
+	}
 }
 
 func TestStatusFlagsAPurgerThatIsMissingOrHoldsEntriesTooLong(t *testing.T) {
