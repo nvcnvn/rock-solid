@@ -64,3 +64,16 @@ func TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther(t *testi
 		t.Fatalf("%d directories moved across directories in the run's seeds", moves)
 	}
 }
+
+// The directory-moving run's found seeds, kept as regression runs: 7579 read a file its node's
+// kernel still trusted, within its lease, after a pause had moved the node's clocks past the lease's
+// end before the daemon noticed it lapsed.
+func TestTheMountsRunMovingDirectoriesKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
+	for _, seed := range []uint64{7579} {
+		r := newFSRun(t, seed, plants{})
+		r.dirs = true
+		if err := r.run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
