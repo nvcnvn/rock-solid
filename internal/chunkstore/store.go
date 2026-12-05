@@ -2217,6 +2217,7 @@ func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Outp
 	if o.err == nil {
 		o.err = err
 	}
+	s.memberFailed(o)
 	return s.itemDone(oi, out)
 }
 
@@ -2235,7 +2236,6 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	}
 	cs := &s.chunks[o.chunk]
 	if o.err != nil {
-		s.memberFailed(o)
 		// The log fails with it the writes queued after it, which may hold its bytes; one submitted
 		// while a slot write's freeze is still in a round, after its records failed, may stand.
 		if !o.holdsVersion() && !o.req.Gated {
@@ -2249,7 +2249,7 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	return true
 }
 
-// memberFailed notes that op o failed if it is a member's, so the chunk's later versions of its interval waiting behind it are refused.
+// memberFailed notes that op o failed if it is a member's, so the chunk's later versions of its interval are refused from then on.
 func (s *Store) memberFailed(o *op) {
 	if cs := &s.chunks[o.chunk]; o.req.Version != 0 && (cs.failed == 0 || o.req.Version < cs.failed) {
 		cs.failed = o.req.Version
