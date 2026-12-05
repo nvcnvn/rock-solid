@@ -192,8 +192,8 @@ const (
 	OutPastRefused
 	// OutClock, a daemon's recorder pairing its clocks: boot raw wall run stalled; boot is
 	// CLOCK_BOOTTIME and raw CLOCK_MONOTONIC_RAW in ticks, wall the wall clock in µs since 1970, run
-	// the process's run ID, and stalled, in ticks, how long before it the process or its loop 0 ran
-	// nothing, 0 for no stall.
+	// the process's run ID, and stalled, in ticks, how long the process or its loop 0 ran nothing, ending at
+	// most a recorder pass before it; 0 for no stall.
 	OutClock
 	// OutGap, a recorder finding records of the loop overwritten before it read them: lost.
 	OutGap

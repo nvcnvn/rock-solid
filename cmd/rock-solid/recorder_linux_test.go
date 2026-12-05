@@ -109,8 +109,8 @@ func TestRecorderRecordsAStall(t *testing.T) {
 	}
 }
 
-// A device loop that runs no call for 6 s, while a facts read the writer's own waits on is waiting
-// for it, leaves no stall: only loop 0's stalls are timed.
+// A device loop that runs no call for 6 s leaves no stall: of the loops' own stalls only loop 0's
+// are timed.
 func TestRecorderTimesNoOtherLoopsStall(t *testing.T) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
@@ -155,10 +155,9 @@ func TestRecorderTimesNoOtherLoopsStall(t *testing.T) {
 }
 
 // A node process stopped for 5 s runs none of its loops, its recorder's writer among them, and
-// leaves a clock line that debug replay reads as a stall of at least 2.5 s: the writer's own wait
-// counts it, since loop 0 holds no call of the writer's while the whole process is stopped. The
-// stop comes as the first clock line shows, so it lands in the writer's own pass, writing that
-// line and the first facts.
+// leaves a clock line that debug replay reads as a stall of at least 2.5 s, timed by the recorder's
+// heartbeat. The stop comes as the first clock line shows, while the writer writes that line and the
+// first facts.
 func TestRecorderRecordsAStoppedProcess(t *testing.T) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
