@@ -284,7 +284,9 @@ func (r *hostRun) run(d core.Tick) {
 				if r.down[i] || r.paused[i] && timer == 1 || timer == chunkstore.LeaseTimer && !r.renewing {
 					continue
 				}
-				r.do(i, func(ctx *core.Context, out *CtlHostOutput) { r.onEvent(i, ctx, &core.Event{Kind: core.EvTimer, Timer: timer}, out) })
+				r.do(i, func(ctx *core.Context, out *CtlHostOutput) {
+					r.onEvent(i, ctx, &core.Event{Kind: core.EvTimer, Timer: timer}, out)
+				})
 				r.drain()
 			}
 		}

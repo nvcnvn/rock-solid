@@ -18,7 +18,7 @@ internal/disklog/groupcommit.go 2040
 internal/disklog/recovery.go 1508
 internal/meta/sessions_test.go 1466
 internal/loop/looptest/node_metas_test.go 1339
-internal/meta/ctlhost_test.go 1309
+internal/meta/ctlhost_test.go 1311
 internal/chunkstore/index.go 1251
 internal/raftshard/host.go 1248
 internal/loop/looptest/round_test.go 1149

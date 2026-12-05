@@ -51,7 +51,9 @@ func (r *hostRun) lose(i int, log uint64) {
 
 // ask0 fires host i's ask timer and runs what follows.
 func (r *hostRun) ask0(i int) {
-	r.do(i, func(ctx *core.Context, out *CtlHostOutput) { r.onEvent(i, ctx, &core.Event{Kind: core.EvTimer, Timer: AskTimer}, out) })
+	r.do(i, func(ctx *core.Context, out *CtlHostOutput) {
+		r.onEvent(i, ctx, &core.Event{Kind: core.EvTimer, Timer: AskTimer}, out)
+	})
 	r.drain()
 }
 
@@ -225,6 +227,7 @@ func TestCtlVoterDropsAMessageOfAnotherLog(t *testing.T) {
 		t.Fatalf("a frame of the recorded log left the term at %d", got)
 	}
 }
+
 // A replica that stops leading drops its Control: a heartbeat of a later term deposes the lone
 // voter, and a fetch then gets the leader it knows instead of an answer.
 func TestADeposedLeaderDropsItsControl(t *testing.T) {
@@ -250,7 +253,6 @@ func TestADeposedLeaderDropsItsControl(t *testing.T) {
 		t.Fatalf("a fetch at a deposed leader got no leader: %v", err)
 	}
 }
-
 
 // TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders plants neg-lost-log-rejoins: a leads a
 // term on a and b, loses its log and starts at once on a new one, as -format did; c, which slept
