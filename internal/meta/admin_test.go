@@ -601,14 +601,15 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 	full := chunkstore.PoolSpec{Replicas: new(3), MinLive: new(2), Data: new(4), Parity: new(2), EncodeOnWrite: new(true), MaxPerDomain: new(1),
 		Overcommit: new(false), WriteLimit: new(uint8(90)), PGCount: new(uint32(1 << 31)), Sealed: "ec", FailureDomain: "disk", Locality: "node", DiskClass: "nvme"}
 	for _, a := range []Admin{{Op: AdminLost, Disk: 1 << 31}, {Op: AdminRemove, Disk: 1}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminRestore}, {Op: AdminPool, Pool: 7}, {Op: AdminPool, Pool: 1, Spec: full}, {Op: AdminGiveUp, Pool: 1 << 31, PG: 1<<32 - 1, Interval: 1<<32 - 1}, {Op: AdminPG, Pool: 2, PG: 5}, {Op: AdminDrain, Disk: 1<<32 - 1}, {Op: AdminUndrain, Disk: 4},
-		{Op: AdminEdit, Pool: 1 << 31, PG: 1<<32 - 1, Pin: true}, {Op: AdminEdit, Pool: 3, PG: 2, Disks: []uint32{1<<32 - 1, 1, 7}}} {
+		{Op: AdminEdit, Pool: 1 << 31, PG: 1<<32 - 1, Pin: true}, {Op: AdminEdit, Pool: 3, PG: 2, Disks: []uint32{1<<32 - 1, 1, 7}},
+		{Op: AdminMaintenance, Node: 3, For: 1 << 40, Force: true, DryRun: true}, {Op: AdminRefill, Node: 1<<32 - 1, End: true}} {
 		var m core.Msg
 		if err := EncodeAdmin(pool, 1, 5, &a, &m); err != nil {
 			t.Fatal(err)
 		}
 		got, err := DecodeAdmin(pool, &m)
 		if _, _, tok, _ := Peek(&m); err != nil || tok != 5 || string(appendSpec(nil, &got.Spec)) != string(appendSpec(nil, &a.Spec)) || got.Op != a.Op || got.Disk != a.Disk || got.Pool != a.Pool || got.PG != a.PG || got.Interval != a.Interval ||
-			got.Pin != a.Pin || !slices.Equal(got.Disks, a.Disks) {
+			got.Pin != a.Pin || !slices.Equal(got.Disks, a.Disks) || got.Node != a.Node || got.For != a.For || got.End != a.End || got.Force != a.Force || got.DryRun != a.DryRun {
 			t.Fatalf("sent %+v, decoded %+v, %v", a, got, err)
 		}
 	}
@@ -618,13 +619,15 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 	}
 	lost := []core.ChunkID{{Volume: 1 << 31, Inode: 1 << 63, Index: 1<<32 - 1}, {Volume: 1, Index: 2}}
 	for _, a := range []AdminAnswer{{}, {Refused: strings.Repeat("x", 300)}, {Failed: fs},
-		{Failed: fs[:1], GiveUp: chunkstore.GiveUp{Interval: 1<<32 - 1, All: true}}, {GiveUp: chunkstore.GiveUp{Interval: 4, Drop: true, Chunks: lost}}, {GiveUp: chunkstore.GiveUp{Interval: 9}, Unfound: 1<<32 - 1}} {
+		{Failed: fs[:1], GiveUp: chunkstore.GiveUp{Interval: 1<<32 - 1, All: true}}, {GiveUp: chunkstore.GiveUp{Interval: 4, Drop: true, Chunks: lost}}, {GiveUp: chunkstore.GiveUp{Interval: 9}, Unfound: 1<<32 - 1},
+		{Preview: &chunkstore.Delta{}}, {GiveUp: chunkstore.GiveUp{Interval: 2}, Preview: &chunkstore.Delta{Epoch: 3, CRC: 7, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 3, MinLive: 2, PGCount: 4}},
+			Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 3}, Entry: chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 2, Mark: chunkstore.MarkMaint}, {Disk: 5, Leaving: true}}, Interval: 4}}}}}} {
 		var m core.Msg
 		if err := EncodeAdminAnswer(pool, 1, 5, &a, &m); err != nil {
 			t.Fatal(err)
 		}
 		got, err := DecodeAdminAnswer(pool, &m)
-		if err != nil || got.Refused != a.Refused || !slices.Equal(got.Failed, a.Failed) || !reflect.DeepEqual(got.GiveUp, a.GiveUp) || got.Unfound != a.Unfound {
+		if err != nil || got.Refused != a.Refused || !slices.Equal(got.Failed, a.Failed) || !reflect.DeepEqual(got.GiveUp, a.GiveUp) || got.Unfound != a.Unfound || !reflect.DeepEqual(got.Preview, a.Preview) {
 			t.Fatalf("sent %+v, decoded %+v, %v", a, got, err)
 		}
 		free(&core.Context{Pool: pool}, &m)
@@ -654,7 +657,8 @@ func FuzzDecodeAdmin(f *testing.F) {
 
 func FuzzDecodeAdminAnswer(f *testing.F) {
 	for _, a := range []AdminAnswer{{}, {Refused: "disk 2: chunkstore: disk not down"}, {Failed: []FailedDevice{{Node: 2, Device: 9}, {Node: 3, Device: 1 << 40}}},
-		{GiveUp: chunkstore.GiveUp{Interval: 3, All: true}}, {GiveUp: chunkstore.GiveUp{Interval: 9, Drop: true, Chunks: []core.ChunkID{{Volume: 1, Inode: 2, Index: 3}}}, Unfound: 70}} {
+		{GiveUp: chunkstore.GiveUp{Interval: 3, All: true}}, {GiveUp: chunkstore.GiveUp{Interval: 9, Drop: true, Chunks: []core.ChunkID{{Volume: 1, Inode: 2, Index: 3}}}, Unfound: 70},
+		{Preview: &chunkstore.Delta{Epoch: 2, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 2, MinLive: 1, PGCount: 2}}, Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 1}, Entry: chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 1}}, Interval: 1}}}}}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdminAnswer(pool, 1, 4, &a, m) })
 	}
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {

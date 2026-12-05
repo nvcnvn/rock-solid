@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -282,6 +283,40 @@ func TestRefillNowKeepsSources(t *testing.T) {
 	if left := len(marksOf(r.ctl.Table(), 1)); left != 0 {
 		t.Fatalf("%d PGs keep disk 1 once their replacements recovered", left)
 	}
+}
+
+// A node action's preview is the PG changes of the table the leader then commits for it, and
+// changes nothing itself: a maintenance mark's members marked maint, its end's marked up, and a
+// refill's replacements beside the members leaving.
+func TestPreviewIsNextTable(t *testing.T) {
+	r, in := poolRun(t)
+	r.recoverAll(in)
+	next := func(a *Admin) {
+		t.Helper()
+		prev := *r.ctl.Table()
+		p, err := r.ctl.Preview(r.now, a, in.Disks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for r.settle(in) {
+		}
+		if r.ctl.Table().Epoch != prev.Epoch {
+			t.Fatalf("the preview of %+v committed a table", a)
+		}
+		if err := r.ctl.act(r.now, a, in.Disks); err != nil {
+			t.Fatal(err)
+		}
+		for r.ctl.Table().Epoch == prev.Epoch && r.settle(in) {
+		}
+		if got := chunkstore.MakeDelta(&prev, r.ctl.Table()); len(p.Entries) == 0 || !reflect.DeepEqual(got, p) {
+			t.Fatalf("%+v previewed %+v, committed %+v", a, p, got)
+		}
+	}
+	next(&Admin{Op: AdminMaintenance, Node: 0, For: 10 * AgeStep})
+	next(&Admin{Op: AdminMaintenance, Node: 0, End: true})
+	r.fail(1)
+	r.settle(in)
+	next(&Admin{Op: AdminRefill, Node: 0})
 }
 
 // A maintenance deadline and a hold survive a control-plane failover within an AgeStep, the time

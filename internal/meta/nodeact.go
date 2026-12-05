@@ -279,6 +279,43 @@ func (c *Control) Refill(now core.Tick, node uint32, disks []chunkstore.Disk) er
 	return nil
 }
 
+// act takes node action a at now, disks being the disks Step places over.
+func (c *Control) act(now core.Tick, a *Admin, disks []chunkstore.Disk) error {
+	switch a.Op {
+	case AdminMaintenance:
+		return c.Maintenance(now, a.Node, a.For, a.End, a.Force)
+	case AdminHold:
+		return c.Hold(now, a.Node, a.For, a.End)
+	case AdminRefill:
+		return c.Refill(now, a.Node, disks)
+	default:
+		return c.OutOfService(now, a.Node, a.End)
+	}
+}
+
+// Preview is the change to the committed table that placement over disks, the disks Step places
+// over, makes once node action a takes effect, or the action's refusal; it stages nothing.
+func (c *Control) Preview(now core.Tick, a *Admin, disks []chunkstore.Disk) (chunkstore.Delta, error) {
+	c.begin(now)
+	marks, refills, outs := slices.Clone(c.marks), slices.Clone(c.refills), slices.Clone(c.outs)
+	ids := c.nodeDisks(a.Node)
+	since := make([]core.Tick, len(ids))
+	for i, id := range ids {
+		_, since[i] = c.det.Mark(id)
+	}
+	defer func() {
+		c.marks, c.refills, c.outs = marks, refills, outs
+		for i, id := range ids {
+			c.det.SetDownSince(id, since[i])
+		}
+	}()
+	if err := c.act(now, a, disks); err != nil {
+		return chunkstore.Delta{}, err
+	}
+	t := c.place(now, c.poolDisks(disks))
+	return chunkstore.MakeDelta(&c.table, &t), nil
+}
+
 // place is the table Next computes from the committed one over ds, with the staged pools.
 func (c *Control) place(now core.Tick, ds []chunkstore.Disk) chunkstore.Table {
 	pools := c.nextPools()

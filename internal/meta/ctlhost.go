@@ -592,22 +592,23 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	case w.a.Op == AdminEdit:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
 		err = wrap(c.Edit(chunkstore.Edit{PG: pg, Disks: w.a.Disks, Pinned: w.a.Pin}), "PG %s", pgName(pg))
-	case w.a.Op == AdminMaintenance:
+	case nodeAction(w.a.Op) && w.a.DryRun:
+		an := AdminAnswer{Preview: new(chunkstore.Delta)}
+		if *an.Preview, err = c.Preview(ctx.Now, &w.a, c.AppendDisks(h.disks[:0])); err != nil {
+			an = AdminAnswer{Refused: wrap(err, "node %d", w.a.Node).Error()}
+		}
+		h.answerAdmin(ctx, &w, &an, out)
+		return
+	case nodeAction(w.a.Op):
 		note := ""
-		if w.a.Force && !w.a.End {
+		if w.a.Op == AdminMaintenance && w.a.Force && !w.a.End {
 			if pgs := c.lastCopies(w.a.Node); len(pgs) > 0 {
 				note = fmt.Sprintf("forced past: %v: %d PGs, PG %s first", ErrLastCleanCopy, len(pgs), pgName(pgs[0]))
 			}
 		}
-		if err = wrap(c.Maintenance(ctx.Now, w.a.Node, w.a.For, w.a.End, w.a.Force), "node %d", w.a.Node); err == nil {
+		if err = wrap(c.act(ctx.Now, &w.a, c.AppendDisks(h.disks[:0])), "node %d", w.a.Node); err == nil {
 			c.Audit(&w.a, w.want, note)
 		}
-	case w.a.Op == AdminHold:
-		err = wrap(c.Hold(ctx.Now, w.a.Node, w.a.For, w.a.End), "node %d", w.a.Node)
-	case w.a.Op == AdminRefill:
-		err = wrap(c.Refill(ctx.Now, w.a.Node, c.AppendDisks(h.disks[:0])), "node %d", w.a.Node)
-	case w.a.Op == AdminOutOfService:
-		err = wrap(c.OutOfService(ctx.Now, w.a.Node, w.a.End), "node %d", w.a.Node)
 	default:
 		err = wrap(c.Remove(ctx.Now, w.a.Disk), "disk %d", w.a.Disk)
 	}
@@ -615,7 +616,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		h.answerAdmin(ctx, &w, &AdminAnswer{Refused: err.Error()}, out)
 		return
 	}
-	if w.a.Op != AdminMaintenance {
+	if !nodeAction(w.a.Op) {
 		c.Audit(&w.a, w.want, "")
 	}
 	h.admins = append(h.admins, w)
