@@ -197,7 +197,7 @@ func keepRecorder(t *testing.T, dir string, node uint32) (string, string) {
 			t.Logf("voter %d's recorder in %s, its newest lines:\n%s", node, rec, recorderTail(rec, 300))
 		}
 	})
-	return "", rec
+	return fmt.Sprintf("-recorder %s -recorder-bytes %d", rec, 4<<20), rec
 }
 
 // recorderTail is the last n trace lines of the recorder files in dir.
