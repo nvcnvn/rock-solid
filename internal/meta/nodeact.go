@@ -294,7 +294,8 @@ func (c *Control) act(now core.Tick, a *Admin, disks []chunkstore.Disk) error {
 }
 
 // Preview is the change to the committed table that placement over disks, the disks Step places
-// over, makes once node action a takes effect, or the action's refusal; it stages nothing.
+// over, makes once node action a takes effect, or the action's refusal. It stages nothing: it puts
+// back the marks, refills, staged out-of-service facts and down counts of the node's disks the action changed.
 func (c *Control) Preview(now core.Tick, a *Admin, disks []chunkstore.Disk) (chunkstore.Delta, error) {
 	c.begin(now)
 	marks, refills, outs := slices.Clone(c.marks), slices.Clone(c.refills), slices.Clone(c.outs)

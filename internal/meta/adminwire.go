@@ -85,7 +85,8 @@ type AuditInfo struct {
 // AdminAnswer is the answer to an operator's command: why the leader refused it, empty once it
 // took effect, the failed devices AdminFailed asked for, the give-up AdminGiveUp committed or, for
 // AdminPG, the PG's current interval alone, its Interval 0 for none, for AdminPG the chunks the
-// PG's primary last reported unfound in that interval, and for a node action's dry run its Preview.
+// PG's primary last reported unfound in that interval, and for a node action's dry run its Preview,
+// which an answer with a give-up does not carry.
 type AdminAnswer struct {
 	Refused string
 	Failed  []FailedDevice
@@ -278,14 +279,6 @@ func EncodeAdminAnswer(pool core.BufPool, group, request uint64, a *AdminAnswer,
 	for _, f := range a.Failed {
 		body = binary.AppendUvarint(binary.AppendUvarint(body, uint64(f.Node)), f.Device)
 	}
-	var parts byte
-	if a.GiveUp.Interval != 0 {
-		parts |= 1
-	}
-	if a.Preview != nil {
-		parts |= 2
-	}
-	body = append(body, parts)
 	if g := &a.GiveUp; g.Interval != 0 {
 		var flags byte
 		if g.All {
@@ -299,9 +292,9 @@ func EncodeAdminAnswer(pool core.BufPool, group, request uint64, a *AdminAnswer,
 			body = c.AppendTo(body)
 		}
 		body = binary.AppendUvarint(body, uint64(a.Unfound))
-	}
-	if a.Preview != nil {
-		body = appendBytes(body, chunkstore.AppendDelta(nil, a.Preview))
+	} else if a.Preview != nil {
+		// Interval 0 marks a preview where a give-up would start, so every other answer decodes as before previews.
+		body = appendBytes(binary.AppendUvarint(body, 0), chunkstore.AppendDelta(nil, a.Preview))
 	}
 	return encodeBody(pool, group, KindAdminAnswer, request, body, msg)
 }
@@ -320,13 +313,20 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 		d.bad = d.bad || node > math.MaxUint32
 		a.Failed = append(a.Failed, FailedDevice{Node: uint32(node), Device: d.uvarint()})
 	}
-	parts := d.byte()
-	d.bad = d.bad || parts > 3
-	if parts&1 != 0 && !d.bad {
+	k := uint64(0)
+	if len(d.b) != 0 && !d.bad {
+		k = d.uvarint()
+		d.bad = d.bad || k > math.MaxUint32
+		if k == 0 && !d.bad {
+			p, err := chunkstore.DecodeDelta(d.bytes())
+			d.bad = d.bad || err != nil
+			a.Preview = &p
+		}
+	}
+	if k != 0 && !d.bad {
 		g := &a.GiveUp
-		k := d.uvarint()
 		flags := d.byte()
-		d.bad = d.bad || k == 0 || k > math.MaxUint32 || flags > 3
+		d.bad = d.bad || flags > 3
 		g.Interval, g.All, g.Drop = uint32(k), flags&1 != 0, flags&2 != 0
 		for n := d.count(); n > 0 && !d.bad; n-- {
 			if len(d.b) < core.ChunkIDSize {
@@ -339,11 +339,6 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 		n := d.uvarint()
 		d.bad = d.bad || n > math.MaxUint32
 		a.Unfound = uint32(n)
-	}
-	if parts&2 != 0 && !d.bad {
-		p, err := chunkstore.DecodeDelta(d.bytes())
-		d.bad = d.bad || err != nil
-		a.Preview = &p
 	}
 	if d.bad || len(d.b) != 0 {
 		return AdminAnswer{}, ErrMalformed

@@ -137,6 +137,12 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return fail(err)
 	case an.Refused != "":
 		return fail(refusal(an.Refused))
+	case an.Preview != nil && len(an.Preview.Entries) == 0:
+		none := "preview: no PG changes"
+		if kube {
+			none += map[bool]string{false: "; the node is tainted after the commit", true: "; the taint is removed after the commit"}[a.End]
+		}
+		_, _ = fmt.Fprintln(stdout, none)
 	case an.Preview != nil:
 		printPreview(stdout, an.Preview)
 	}
