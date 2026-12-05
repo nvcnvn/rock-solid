@@ -152,9 +152,9 @@ func (s *Store) floorDue() bool {
 }
 
 // stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
-// floor pass segments it holds back that the cleaner would gain from: it begins a due one while no
-// segment of the reserve is spent, or once the newest durable manifest passes them has a segment
-// header name it, if that gets the log going. A stall whose checkpoint did not pass them, held by
+// floor pass segments it holds back that the cleaner would gain from: it begins a due one while
+// more segments are free than a cleaner pass takes, or once the newest durable manifest passes
+// them has a segment header name it, if that gets the log going. A stall whose checkpoint did not pass them, held by
 // an unmapped write or another owner, is not cured that way again.
 func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
@@ -180,7 +180,7 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 			s.log.Release(ctx, &s.lout)
 		}
 		return !s.log.Stalled()
-	case s.stallFor == oldest || s.log.FreeOutsideReserve() < 0:
+	case s.stallFor == oldest || s.log.FreeOutsideReserve()+int(s.log.Reserve()) <= disklog.VictimsPerPass:
 		return false
 	}
 	s.stallFor = oldest

@@ -79,9 +79,10 @@ const (
 	victimsPerPass = 4
 	// lentSegments is the reserve segments ordinary lanes may open while none is free outside it:
 	// one to name the newest manifest, as the replay floor passes only once a header names it, and
-	// one for a PG's decision, which lets the floor pass the gated writes replay held.
-	lentSegments = 2
-	minReserve   = 8
+	// lentDecisions for a PG's decision, which lets the floor pass the gated writes replay held.
+	lentSegments  = 2
+	lentDecisions = 1
+	minReserve    = 8
 )
 
 const (
@@ -584,7 +585,7 @@ type Log struct {
 	namedLSN   uint64
 	// naming is the manifest NameNewest wants a segment header to name.
 	naming uint64
-	// lent is the reserve segments ordinary lanes opened since a segment was last free outside it.
+	// lent is the reserve segments ordinary lanes opened for a decision since a segment was last free outside it.
 	lent      uint32
 	pinnedLSN uint64
 	slots     slotTable
@@ -1683,7 +1684,8 @@ func (l *Log) target() (target, bool) {
 // at most the one record written with it, the record recovery checks at block 1. Ordinary
 // items wait while twice MaxReplayBytes follow the newest manifest, and never open a segment of
 // the reserve but the lent ones: when none is free outside it, a lane rolling to name the newest
-// manifest, while the other lanes wait for that header, or a PG's decision; the checkpoint's and
+// manifest, once per manifest while the other lanes wait for that header, or a PG's decision, one
+// until a segment is free outside it again; the checkpoint's and
 // the merges' items may, and an ordinary lane never shares their segments.
 func (l *Log) place(i int) (target, placement) {
 	ln := &l.lanes[i]
@@ -1707,7 +1709,7 @@ func (l *Log) place(i int) (target, placement) {
 	if naming && l.freeCount() <= l.reserve && l.namingRolled() {
 		return target{}, placeWait
 	}
-	fromReserve := (naming || ordinary && isDecisionKind(&ln.q.at(0).entry)) && l.lent < lentSegments
+	fromReserve := naming || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions
 	if c.segment != 0 && uint64(l.sb.SegmentBlocks-c.next) >= lay.Blocks() && !naming {
 		if ln.opened > l.durableLSN && !l.appendAnywhere {
 			return target{}, placeWait
@@ -1799,7 +1801,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 		lead = 1
 	}
 	if t.roll {
-		if ordinaryLane(t.lane) && l.freeCount() <= l.reserve {
+		if ordinaryLane(t.lane) && l.freeCount() <= l.reserve && l.naming <= l.namedLSN {
 			l.lent++
 		}
 		l.free[t.segment/64] &^= 1 << (t.segment % 64)
