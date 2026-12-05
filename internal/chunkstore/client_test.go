@@ -312,6 +312,18 @@ func TestAWriteAnsweredInThePassThatSentItAgainKeepsItsBufferForThatSend(t *test
 	}
 }
 
+// A write sent once and answered at the Now of its send frees its buffer at the answer: the answer
+// shows its only send went out, so no send left to make names the buffer.
+func TestAWriteSentOnceFreesItsBufferAtItsAnswer(t *testing.T) {
+	h := newTClient(t, rtable(1, 2))
+	h.write(1, 0, []byte("a"))
+	_, as := h.updates()
+	h.answer(as[0], Response{Kind: KindReply, Status: StatusOK})
+	if h.ctx.Pool.(*sim.Pool).Valid(as[0].Msg.Buf) {
+		t.Fatal("the answered write's buffer is kept")
+	}
+}
+
 // A client abandoned in the pass after a write was sent again and answered frees the buffer it
 // kept, though Now has not moved: the client is dropped, and the pass's send went out before.
 func TestAnAbandonedClientFreesTheBufferItKeptForAnAnsweredWrite(t *testing.T) {
