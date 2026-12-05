@@ -188,3 +188,21 @@ func TestRunWritesALateCopyToNothingAfterTheDecisionThatReadTheReplyBeforeIt(t *
 		t.Errorf("late copy at %d, the decision of interval 3 at %d: lines %q", late, peer, g.lines)
 	}
 }
+
+func TestRunKeepsALogItsDisksReplyCountedBeforeAPeerLineMovedBeforeAFormat(t *testing.T) {
+	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
+	reply := func(d uint64) []trace.Record {
+		return []trace.Record{rec(0, trace.OutReply, pg, iv, d, 1), rec(0, trace.OutReplyChunk, 1, c, v, v, 0)}
+	}
+	recs := []trace.Record{rec(0, trace.OutSend, 1, c, pg, 4096, 1)}
+	recs = append(recs, reply(1)...)
+	recs = append(recs, reply(2)...)
+	recs = append(recs, rec(1, trace.OutFormat, 40), rec(0, trace.OutLogged, c, v), rec(0, trace.OutDecide, pg, iv))
+	g := runOf(pg, recs...)
+	logged := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"logged", n |-> 1`) })
+	peer := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"peer"`) })
+	format := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"format"`) })
+	if logged < 0 || !(logged < peer && peer < format) {
+		t.Errorf("logged at %d, peer at %d, format at %d: lines %q", logged, peer, format, g.lines)
+	}
+}

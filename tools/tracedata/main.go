@@ -869,6 +869,7 @@ func (g *gen) decide(n int, r *trace.Record, kept, listed []string) {
 	}
 	g.lineAt(at, `k |-> "peer", n |-> %d, p |-> %d, iv |-> %d, j |-> {%s}, kept |-> <<%s>>, listed |-> {%s}, rep |-> {%s}`,
 		n, g.pg(r.Fields[0]), r.Fields[1], strings.Join(j, ", "), strings.Join(kept, ", "), strings.Join(listed, ", "), strings.Join(rep, ", "))
+	at = g.countedBefore(at, got)
 	for _, d := range ds {
 		for _, l := range got[d].late {
 			if i := slices.Index(g.lines, l); i >= 0 && i < at {

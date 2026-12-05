@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -173,6 +174,30 @@ func (g *gen) recoveredAt(f, c, iv uint64, n int, s, rv uint64) int {
 	for _, l := range landed {
 		g.lineAt(at, "%s", strings.TrimSuffix(strings.TrimPrefix(l, "["), "]"))
 		at++
+	}
+	return at
+}
+
+var loggedLine = regexp.MustCompile(`^\[k \|-> "(?:own)?logged", n \|-> (\d+), c \|-> (\d+), v \|-> (\d+)\]$`)
+
+// countedBefore moves the log lines after the peer line at that a reply in got counts to before it, and returns where the
+// peer line ends up: the peer line went back before a replying disk's format, past logs that came before their disk's reply.
+func (g *gen) countedBefore(at int, got map[uint64]*reply) int {
+	for i := at + 1; i < len(g.lines); i++ {
+		m := loggedLine.FindStringSubmatch(g.lines[i])
+		if m == nil {
+			continue
+		}
+		n, _ := strconv.Atoi(m[1])
+		c, _ := strconv.Atoi(m[2])
+		v, _ := strconv.ParseUint(m[3], 10, 64)
+		for d, x := range got {
+			if cv, ok := x.chunks[g.chunks[c-1]]; ok && g.disk(d) == g.specDisk(n) && cv[1] != 0 && v <= (cv[1]>>32)*verBase+cv[1]&(1<<32-1) {
+				g.moveBack(i, at)
+				at++
+				break
+			}
+		}
 	}
 	return at
 }
