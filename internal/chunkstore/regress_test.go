@@ -117,6 +117,33 @@ func TestFailedWriteWithOnlyItsFreezeDurable(t *testing.T) {
 	}
 }
 
+// Two queued writes of a chunk that fail together, in submit order, as FailStalled fails them, give
+// the chunk back the version before the first: the second gives back the first's number, which no
+// write holds either.
+func TestTwoFailedWritesGiveBackBothVersions(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	v := h.sync(h.write(chunkC, 0, []byte{1}, 0))
+	ci := h.s.chunkSlot(testPool, chunkC)
+	cs := &h.s.chunks[ci]
+	var ops [2]int32
+	for k := range ops {
+		oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC})
+		o := &h.s.ops[oi]
+		o.chunk, o.prevVer, o.version, o.left = ci, v+uint64(k), v+uint64(k)+1, 1
+		o.items = append(o.items, item{entry: disklog.WriteEntry(testPool, chunkC, o.version, 0, 1)})
+		cs.pending = append(cs.pending, oi)
+		ops[k] = oi
+	}
+	cs.version = v + 2
+	for _, oi := range ops {
+		h.s.itemFailed(&h.ctx, oi, 0, disklog.ErrNoSpace, &h.out)
+	}
+	if cs.version != v {
+		t.Fatalf("chunk at %#x after both writes failed, want %#x", cs.version, v)
+	}
+}
+
 // A checkpoint that finds the pool momentarily full waits for a buffer instead of stopping the store.
 func TestCheckpointWaitsForAPieceBuffer(t *testing.T) {
 	t.Parallel()
