@@ -105,6 +105,7 @@ internal/node TestMountsWriteBackUnderTheLeadersGrants 40
 internal/node TestAResumedProcessEndsItsLeaseBeforeItsMountsSession 30
 internal/node TestAStoppedStorageProcessResumesEveryLoop 30
 internal/node TestARestartedProcessAdoptsOrMountsAnew 10000
+cmd/rock-solid TestUpgradeTakesTheNextNodeOnlyWhenHealthy 2000
 "
 
 cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
