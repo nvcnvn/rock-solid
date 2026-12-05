@@ -594,6 +594,36 @@ func TestAnOpenStraddlingAFenceSeesTheSizeAnotherNodeCommitted(t *testing.T) {
 	}
 }
 
+// A write() the kernel sends as two WRITEs, its first ending a page it does not hold, returns the
+// first's bytes when a fence fails the second, and the close after it fails EIO (issue #84).
+func TestAWriteSplitByAFenceReturnsShortAndItsCloseFails(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	var now core.Tick
+	hist := sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16)
+	k := sim.NewMount(func() core.Tick { return now }, hist)
+	pump := func(frames int) { h.kernel(k, frames) }
+	h.m.left = meta.SessionLease
+	pump(-1)
+	p := k.Process(0)
+	p.Open("f", 2)
+	pump(-1)
+	const head = 0x34d
+	p.Write(sim.PageSize-head, make([]byte, head+sim.PageSize))
+	pump(1)
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.deliver(k)
+	pump(-1)
+	p.Close()
+	pump(-1)
+	ops := hist.Ops()
+	w, c := ops[len(ops)-2], ops[len(ops)-1]
+	if w.Output[0] != 0 || w.Output[1] != head || c.Output[0] != uint64(EIO) {
+		t.Fatalf("the write returned errno %d after %#x bytes and the close errno %d, want %#x bytes and EIO", w.Output[0], w.Output[1], c.Output[0], head)
+	}
+}
+
 // kernel serves the requests k sends, at most frames of them unless frames is negative, and
 // writes the machine's replies to k.
 func (h *mount) kernel(k *sim.Mount, frames int) {
