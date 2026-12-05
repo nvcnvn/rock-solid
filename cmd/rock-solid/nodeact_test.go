@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,7 +70,8 @@ esac
 	}
 	dir := savedVoter(t, true)
 	var sent []meta.Admin
-	refused := ""
+	refused, refusedSend := "", ""
+	var sendErr error
 	n := nodeAct{send: func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
 		f, err := os.OpenFile(calls, os.O_APPEND|os.O_WRONLY, 0)
 		if err == nil {
@@ -80,7 +82,7 @@ esac
 			return meta.AdminAnswer{Refused: refused, Preview: &chunkstore.Delta{}}, nil
 		}
 		sent = append(sent, *a)
-		return meta.AdminAnswer{Refused: refused}, nil
+		return meta.AdminAnswer{Refused: refused + refusedSend}, sendErr
 	}}
 	run := func(ready string, extra ...string) (int, []string) {
 		t.Helper()
@@ -113,7 +115,15 @@ esac
 	if code, steps := run("False"); code != 1 || len(steps) != 2 || steps[1] != "preview" {
 		t.Fatalf("refused: exit %d after %q", code, steps)
 	}
-	refused = ""
+	refused, refusedSend = "", "node 3: the committed state refused it before it committed"
+	if code, steps := run("False"); code != 1 || strings.Join(steps[1:], "|") != "preview|send" {
+		t.Fatalf("a send refused after its dry run passed: exit %d after %q", code, steps)
+	}
+	refusedSend, sendErr = "", errors.New("no answer from the control-plane leader within 30s")
+	if code, steps := run("False"); code != 1 || strings.Join(steps[1:], "|") != "preview|send" {
+		t.Fatalf("a send not answered: exit %d after %q", code, steps)
+	}
+	sendErr = nil
 	if code, steps := run("True", "-end"); code != 0 || len(steps) != 4 || steps[2] != "send" || steps[3] != "kubectl taint nodes worker-3 node.kubernetes.io/out-of-service-" {
 		t.Fatalf("--end: exit %d after %q", code, steps)
 	}
