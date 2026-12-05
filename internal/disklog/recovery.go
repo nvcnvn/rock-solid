@@ -1381,7 +1381,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.resume = make([]cursor, len(r.lanes))
 	for s := range r.lanes {
 		st := &r.lanes[s]
-		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state == segSlot })
+		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state == segSlot || r.segs[seg].state == segFree })
 		if len(st.segs) == 0 {
 			continue
 		}
