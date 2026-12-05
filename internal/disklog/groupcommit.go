@@ -1642,8 +1642,9 @@ func (l *Log) target() (target, bool) {
 // items wait while twice MaxReplayBytes follow the newest manifest, and never open a segment of
 // the reserve but the lent ones: when none is free outside it, a lane rolling to name the newest
 // manifest, once per manifest while the other lanes wait for that header, or a PG's decision, one
-// until a segment is free outside it again; the checkpoint's and
-// the merges' items may, and an ordinary lane never shares their segments.
+// until a segment is free outside it again; together never more than the lentSegments the
+// reserve counts for them. The checkpoint's and the merges' items may, and an ordinary lane never
+// shares their segments.
 func (l *Log) place(i int) (target, placement) {
 	ln := &l.lanes[i]
 	ordinary := ordinaryLane(i)
@@ -1666,7 +1667,7 @@ func (l *Log) place(i int) (target, placement) {
 	if naming && l.freeCount() <= l.reserve && l.namingRolled() {
 		return target{}, placeWait
 	}
-	fromReserve := naming || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions
+	fromReserve := (naming || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions) && l.freeCount()+lentSegments > l.reserve
 	if c.segment != 0 && uint64(l.sb.SegmentBlocks-c.next) >= lay.Blocks() && !naming {
 		if ln.opened > l.durableLSN && !l.appendAnywhere {
 			return target{}, placeWait
