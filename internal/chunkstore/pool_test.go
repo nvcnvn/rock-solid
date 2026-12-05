@@ -196,19 +196,18 @@ func TestPresets(t *testing.T) {
 	}
 }
 
-// Each segment size's default write_limit sits at least two points under the room of its smallest
-// and largest disks at the default log settings, so a pool at its limit still grants and refills.
-// Under 128 KiB segments the default settings leave a disk less room than the 10% a write_limit
-// must pass, so those test disks keep 45%.
+// Each segment size's default write_limit, from the 64 KiB segments of the smallest disk a node
+// takes, sits at least two points under the room of its smallest and largest disks at the default
+// log settings scaled to them, so a pool at its limit still grants and refills.
 func TestTheDefaultWriteLimitSitsUnderTheRoom(t *testing.T) {
-	for seg := uint64(128 << 10); seg <= disklog.MaxSegmentBytes; seg *= 2 {
+	for seg := uint64(64 << 10); seg <= disklog.MaxSegmentBytes; seg *= 2 {
 		for _, n := range []uint64{4096, 8191, 1 << 20} {
 			size := seg * n
 			g, err := disklog.GeometryFor(size)
 			if err != nil || g.SegmentBytes() != seg {
 				continue
 			}
-			room, ok := disklog.Room(disklog.DefaultConfig(), g, movedEntryBytes)
+			room, ok := disklog.Room(disklog.DefaultConfig().ScaledTo(size), g, movedEntryBytes)
 			if limit := uint64(DefaultWriteLimit(size)); !ok || (limit+2)*g.DiskBlocks() > room*100 {
 				t.Errorf("a disk of %d MiB on %d KiB segments: default write_limit %d%%, room %.1f%% (%v)", size>>20, seg>>10, limit, float64(room)*100/float64(g.DiskBlocks()), ok)
 			}

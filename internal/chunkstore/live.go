@@ -2,12 +2,20 @@ package chunkstore
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
+
+// ErrDiskTooSmall is a disk whose room outside the reserve its log sized by the formula holds no
+// more than two replay windows, the ordinary lanes' open segments and clean_free: its log would
+// stall with nothing it holds cleanable, and its grant gap would be 0.
+var ErrDiskTooSmall = errors.New("chunkstore: disk too small for its log's reserve")
 
 type itemState uint8
 
@@ -223,6 +231,83 @@ func (s *Store) CheckUsage() error {
 		case u.State == disklog.SegmentUsed && u.Live < want[seg]:
 			return fmt.Errorf("chunkstore: segment %d counts %d live blocks, the index's records in it %d", seg, u.Live, want[seg])
 		}
+	}
+	return nil
+}
+
+// roomForReserve refuses a disk of geometry g that its log, at a reserve sized by the formula,
+// leaves too little room: outside the reserve no more segments than two replay windows, the
+// ordinary lanes' open segments and clean_free, which the log may fill with nothing cleanable and
+// stall, or room for data too small for a write_limit above 10% two points under it, as the disk
+// would get no grants. It names the smallest disk the log scaled to it fits. A reserve set
+// directly, as tests set it, is taken as it is.
+func roomForReserve(cfg Config, g disklog.Geometry) error {
+	if logFits(cfg, g) {
+		return nil
+	}
+	room, need := logRoom(cfg, g)
+	data, _ := disklog.Room(cfg.Log, g, movedEntryBytes)
+	return fmt.Errorf("%w: its log leaves %d segments of %d KiB outside the reserve, of which it may fill %d with nothing cleanable, and data %d%% of the disk, under the 13%% a write_limit above 10%% needs; a disk of %d MiB or more fits its log scaled to it",
+		ErrDiskTooSmall, room, g.SegmentBytes()>>10, need, data*100/g.DiskBlocks(), minDiskMiB(cfg))
+}
+
+// logFits reports whether cfg's log leaves a disk of geometry g the room roomForReserve asks for.
+func logFits(cfg Config, g disklog.Geometry) bool {
+	if cfg.Log.NoReserve || cfg.Log.Reserve != 0 {
+		return true
+	}
+	room, need := logRoom(cfg, g)
+	data, ok := disklog.Room(cfg.Log, g, movedEntryBytes)
+	return ok && room > need && roomLimit(data, g.DiskBlocks()) > 10
+}
+
+// logRoom is the segments outside the reserve cfg's log sizes on g, and the most of them it fills
+// with nothing cleanable.
+func logRoom(cfg Config, g disklog.Geometry) (room, need uint64) {
+	workers, _ := disklog.MergeWorkers(cfg.Log.MergeWorkers)
+	usable := uint64(g.SegmentCount) - 1
+	reserve := min(uint64(disklog.ReserveSegments(cfg.Log.MaxReplayBytes, cfg.Log.CompactionStepBytes, workers, g.SegmentBlocks)), usable)
+	return usable - reserve, disklog.RoomSegments(cfg.Log.MaxReplayBytes, g.SegmentBlocks) + uint64(cfg.cleanFree())
+}
+
+// minDiskMiB is the smallest disk, in MiB, that cfg's log scaled to it fits.
+func minDiskMiB(cfg Config) uint64 {
+	lo, hi := uint64(1), uint64(1)<<20
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		c := cfg
+		c.Log = cfg.Log.ScaledTo(mid << 20)
+		if g, err := disklog.GeometryFor(mid << 20); err == nil && logFits(c, g) {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return lo
+}
+
+// CheckSlots verifies that the chunk slots the log holds in use are exactly those the index's maps refer to and those
+// waiting for the replay floor to pass the gated write that emptied them.
+func (s *Store) CheckSlots() error {
+	var referred []core.LBA
+	for _, lba := range s.freed {
+		if s.replayRemaps(uint32(uint64(lba) / uint64(s.sb.SegmentBlocks))) {
+			referred = append(referred, lba)
+		}
+	}
+	var it lsm.Iter
+	s.ix.Tree().Iter(&it)
+	for ok := it.SeekGE(nil); ok; ok = it.Next() {
+		if e, ok := decodeExtent(it.Key(), it.Value()); ok {
+			if slot, ok := s.ix.slotOf(e); ok {
+				referred = append(referred, slot)
+			}
+		}
+	}
+	slices.Sort(referred)
+	referred = slices.Compact(referred)
+	if inUse := s.log.SlotsInUse(nil); !slices.Equal(inUse, referred) {
+		return fmt.Errorf("chunkstore: chunk slots in use at %v, the maps refer to %v", inUse, referred)
 	}
 	return nil
 }

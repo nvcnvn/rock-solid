@@ -153,26 +153,26 @@ type victimScore struct {
 	score   float64
 }
 
-func (s *Store) cleanFree() int {
+func (c *Config) cleanFree() int {
 	switch {
-	case s.cfg.CleanFree < 0:
+	case c.CleanFree < 0:
 		return 0
-	case s.cfg.CleanFree == 0:
+	case c.CleanFree == 0:
 		return DefaultCleanFree
 	}
-	return s.cfg.CleanFree
+	return c.CleanFree
 }
 
 // roomShort reports whether free segments outside the reserve are short of clean_free or items
 // wait for room.
 func (s *Store) roomShort() bool {
-	return s.log.FreeOutsideReserve() < s.cleanFree() || s.log.Stalled()
+	return s.log.FreeOutsideReserve() < s.cfg.cleanFree() || s.log.Stalled()
 }
 
 // cleanWorkers is how many passes run at once: one, and a second once the free segments
 // outside the reserve fall two below clean_free, 14 of the default 16.
 func (s *Store) cleanWorkers() int {
-	if s.log.FreeOutsideReserve() <= s.cleanFree()-2 {
+	if s.log.FreeOutsideReserve() <= s.cfg.cleanFree()-2 {
 		return 2
 	}
 	return 1

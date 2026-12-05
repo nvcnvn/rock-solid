@@ -414,7 +414,7 @@ func TestCleanerWriteAmplification(t *testing.T) {
 
 // At the default write_limit of each band of segment sizes below 8 MiB, a disk of 1,024 of the
 // band's smallest segments, in records of max_group_commit_bytes' default, 1 MiB, runs a measured
-// capacity of uniform overwrites without NoSpace: 45% on 64 KiB segments, 20% on 128 KiB, 40% on
+// capacity of uniform overwrites without NoSpace: 23% on 64 KiB segments, 20% on 128 KiB, 40% on
 // 512 KiB and 65% on 4 MiB. Run alone: the 4 MiB subtest takes 2 minutes and 0.6 GB.
 func TestDefaultWriteLimitBySegmentSize(t *testing.T) {
 	if os.Getenv(longSimEnv) == "" {
@@ -424,7 +424,7 @@ func TestDefaultWriteLimitBySegmentSize(t *testing.T) {
 	for _, c := range []struct {
 		segmentBlocks uint32
 		limit         uint8
-	}{{16, 45}, {32, 20}, {128, 40}, {1024, 65}} {
+	}{{16, 23}, {32, 20}, {128, 40}, {1024, 65}} {
 		t.Run(fmt.Sprintf("%d KiB", c.segmentBlocks*4), func(t *testing.T) {
 			if got := DefaultWriteLimit(4096 * uint64(c.segmentBlocks) * core.BlockSize); got != c.limit {
 				t.Fatalf("the default write_limit on %d KiB segments is %d%%, want %d%%", c.segmentBlocks*4, got, c.limit)

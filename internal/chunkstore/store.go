@@ -3,7 +3,6 @@ package chunkstore
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -473,6 +472,9 @@ func newStore(cfg Config) *Store {
 
 // Format starts a store on an empty disk.
 func Format(ctx *core.Context, cfg Config, sb disklog.Superblock, out *Output) (*Store, error) {
+	if err := roomForReserve(cfg, sb.Geometry); err != nil {
+		return nil, err
+	}
 	s := newStore(cfg)
 	log, err := disklog.Format(ctx, cfg.Log, sb, s.logIO(), &s.lout)
 	if err != nil {
@@ -533,6 +535,9 @@ func (s *Store) recover(ctx *core.Context, diskBlocks uint64, mode disklog.Mode)
 // change to them from then on.
 func (s *Store) resume(log *disklog.Log) error {
 	s.log, s.rec, s.sb, s.maxWrite = log, nil, log.Superblock(), log.MaxWriteBlocks()
+	if err := roomForReserve(s.cfg, s.sb.Geometry); err != nil {
+		return err
+	}
 	if s.ix == nil {
 		if err := s.newIndex(log.MaxBlobBytes(), s.sb.Geometry); err != nil {
 			return err
@@ -2384,32 +2389,6 @@ func (s *Store) readsFrom(seg uint32) bool {
 		}
 	}
 	return false
-}
-
-// CheckSlots verifies that the chunk slots the log holds in use are exactly those the index's maps refer to and those
-// waiting for the replay floor to pass the gated write that emptied them.
-func (s *Store) CheckSlots() error {
-	var referred []core.LBA
-	for _, lba := range s.freed {
-		if s.replayRemaps(uint32(uint64(lba) / uint64(s.sb.SegmentBlocks))) {
-			referred = append(referred, lba)
-		}
-	}
-	var it lsm.Iter
-	s.ix.Tree().Iter(&it)
-	for ok := it.SeekGE(nil); ok; ok = it.Next() {
-		if e, ok := decodeExtent(it.Key(), it.Value()); ok {
-			if slot, ok := s.ix.slotOf(e); ok {
-				referred = append(referred, slot)
-			}
-		}
-	}
-	slices.Sort(referred)
-	referred = slices.Compact(referred)
-	if inUse := s.log.SlotsInUse(nil); !slices.Equal(inUse, referred) {
-		return fmt.Errorf("chunkstore: chunk slots in use at %v, the maps refer to %v", inUse, referred)
-	}
-	return nil
 }
 
 func (s *Store) mapItem(it *item) {

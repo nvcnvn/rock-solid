@@ -185,7 +185,7 @@ type removedMeta struct {
 func NewDevice(ctx *core.Context, cfg DeviceConfig, out *DeviceOutput) *Device {
 	d := &Device{cfg: cfg, rng: core.NewRand(cfg.Seed), start: lease.Now(ctx), auth: cfg.Ctl, hasAuth: cfg.Ctl != core.NodeID{},
 		groups: map[uint64]int{}, sv: meta.NewServer()}
-	d.cfg.Store.Replicas = d.restore
+	d.cfg.Store.Replicas, d.cfg.Store.Log = d.restore, cfg.Store.Log.ScaledTo(cfg.Blocks*core.BlockSize)
 	err := cfg.Err
 	if err == nil {
 		d.st, err = chunkstore.Open(ctx, d.cfg.Store, cfg.Blocks, &d.sout)

@@ -149,7 +149,7 @@ func (r admitRun) run(t *testing.T, seed uint64) admitResult {
 			if free <= 0 {
 				res.zero += h.ctx.Now - sampled
 			}
-			if free <= h.s.cleanFree()/2 {
+			if free <= h.s.cfg.cleanFree()/2 {
 				res.slowed += h.ctx.Now - sampled
 			}
 			res.total += h.ctx.Now - sampled

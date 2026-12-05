@@ -226,30 +226,52 @@ func (p Pool) domainOf(d *Disk) uint32 {
 	return d.Node
 }
 
-// DefaultWriteLimit is the write_limit, in percent, a pool that leaves it unset gives a disk of diskBytes, by its segment size.
+// DefaultWriteLimit is the write_limit, in percent, a pool that leaves it unset gives a disk of
+// diskBytes, by its segment size and under the room its log leaves at the default log config
+// scaled to it (DefaultRoom).
 func DefaultWriteLimit(diskBytes uint64) uint8 {
 	g, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		return 45
 	}
+	limit := uint64(45)
 	switch seg := g.SegmentBytes(); {
 	case seg >= 32<<20:
-		return 90
+		limit = 90
 	case seg >= 16<<20:
-		return 85
+		limit = 85
 	case seg >= 8<<20:
-		return 80
+		limit = 80
 	case seg >= 4<<20:
-		return 65
+		limit = 65
 	case seg >= 512<<10:
-		return 40
+		limit = 40
 	case seg >= 256<<10:
-		return 30
+		limit = 30
 	case seg >= 128<<10:
-		return 20
+		limit = 20
 	}
-	return 45
+	if room := DefaultRoom(diskBytes); room > 0 {
+		limit = min(limit, roomLimit(room, g.DiskBlocks()))
+	}
+	return uint8(limit)
 }
+
+// DefaultRoom is the blocks of chunk data a disk of diskBytes holds outside its log's reserve at
+// the default log config scaled to it, which Store.Room reports once a node opens it.
+func DefaultRoom(diskBytes uint64) uint64 {
+	g, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		return 0
+	}
+	room, _ := disklog.Room(disklog.DefaultConfig().ScaledTo(diskBytes), g, movedEntryBytes)
+	return room
+}
+
+// roomLimit is the highest write_limit, in percent, two points under room blocks of a disk of
+// blocks, so a pool at its limit still grants and refills: one at or past the room leaves the disk
+// no grant gap.
+func roomLimit(room, blocks uint64) uint64 { return max(room*100/blocks, 2) - 2 }
 
 func (p Pool) limitPercent(blocks uint64) uint8 {
 	if p.WriteLimit != 0 {

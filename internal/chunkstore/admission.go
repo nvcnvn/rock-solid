@@ -129,12 +129,12 @@ func (s *Store) dropHeld() {
 // until NoSpace fails them.
 func (s *Store) charging(now core.Tick) (float64, bool) {
 	free := s.log.FreeOutsideReserve()
-	scale, slowed := admitScale(free, s.cleanFree())
+	scale, slowed := admitScale(free, s.cfg.cleanFree())
 	spent := s.log.BackgroundBlocks()
 	if s.plant.copiesOnly {
 		spent = s.cl.stats.Copied
 	}
-	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cleanFree())
+	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
 	return scale, slowed && s.adm.measured && (len(s.cl.passes) > 0 || !s.cleanerIdle())
 }
 

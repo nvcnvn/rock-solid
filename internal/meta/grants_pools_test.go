@@ -108,3 +108,15 @@ func TestAPoolDividesWhatTheSharedDiskCapLeavesIt(t *testing.T) {
 		t.Fatalf("pool 2's sessions hold %v MiB of what pool 1's %v leave", inMiB(gs[n/2:]), inMiB(gs[:n/2]))
 	}
 }
+
+// A disk of the smallest size a node takes, 256 MiB, reports the reserve its log at the default
+// config scaled to it leaves (its blocks less DefaultRoom), and the leader grants on it under the
+// default write_limit.
+func TestADiskJustOverTheReserveBoundGetsGrants(t *testing.T) {
+	const size = 256 << 20
+	blocks := uint64(size / core.BlockSize)
+	r := newGrantRun(t, blocks, blocks-chunkstore.DefaultRoom(size), chunkstore.DefaultWriteLimit(size), 1, 0)
+	if gs := r.rounds(3, []uint64{mib(4)}, []uint64{0}); gs[0] == 0 {
+		t.Fatalf("no grant on a %d MiB disk at write_limit %d%%, room %d of %d blocks", size>>20, chunkstore.DefaultWriteLimit(size), chunkstore.DefaultRoom(size), blocks)
+	}
+}

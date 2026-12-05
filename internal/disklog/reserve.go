@@ -31,6 +31,26 @@ func ReserveSegments(maxReplayBytes, stepBytes uint64, mergeWorkers int, segment
 	return uint32(min(max(held/seg+victimsPerPass+lentSegments, minReserve), math.MaxUint32))
 }
 
+// RoomSegments is the segments outside the reserve a log with segments of segmentBlocks may fill
+// with nothing a cleaner can free: two replay windows, which ordinary items fill past the newest
+// manifest before they wait, and each ordinary lane's open segment.
+func RoomSegments(maxReplayBytes uint64, segmentBlocks uint32) uint64 {
+	seg := uint64(segmentBlocks) * core.BlockSize
+	return (2*min(maxReplayBytes, math.MaxUint64/4)+seg-1)/seg + laneCold + 1
+}
+
+// ScaledTo is c with its replay window and merge step cut to a sixteenth of a disk of diskBytes,
+// as the defaults are of a 1 GiB disk, so a small disk keeps room outside its reserve; neither
+// grows past c's own, nor shrinks under a record.
+func (c Config) ScaledTo(diskBytes uint64) Config {
+	limit := max(diskBytes/16&^(core.BlockSize-1), c.MaxRecordBytes)
+	c.MaxReplayBytes = min(c.MaxReplayBytes, limit)
+	if c.CompactionStepBytes != 0 {
+		c.CompactionStepBytes = min(c.CompactionStepBytes, limit)
+	}
+	return c
+}
+
 // reserve is the free segments only checkpoints may open on a disk of sb's geometry, sized for a
 // checkpoint, the merge steps and a cleaner pass, which must leave a segment for everything else.
 func (c *Config) reserve(sb *Superblock) (uint32, error) {
