@@ -1,14 +1,16 @@
 {{- if .Values.metaExport.schedule }}
 {{- /* A hook, which --wait does not wait on: a WaitForFirstConsumer class binds the claim only at
-the first export. Hooks are left by an uninstall, and the claim is made only while absent, so
-before-hook-creation never deletes one holding exports. */}}
+the first export. Hooks are left by an uninstall. Without a delete policy Helm and Argo CD both
+delete a hook before making it again, and Argo CD renders without lookup, so the policy is
+hook-failed, which neither applies to a claim that exists: Helm never fails a claim hook, and Argo
+CD fails one only once it is Lost. */}}
 {{- if not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "%s-meta-exports" .Release.Name)) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-meta-exports
   labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: {{ .Release.Name }}}
-  annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/resource-policy: keep}
+  annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-delete-policy: hook-failed, helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]
   {{- with .Values.metaExport.storageClass }}

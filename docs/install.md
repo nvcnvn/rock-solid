@@ -159,7 +159,7 @@ rock-solid node -node 11 -ctl $CTL -peers $PEERS -listen 10.0.0.1:7100 -device $
 
 The voter's first start formats its log, and a later start with `-format` opens it; `-format`
 refuses a file holding anything else. Run both under a supervisor that restarts them, such as
-`systemd-run --unit rs-ctl -p Restart=always -p RestartSec=2 <the command>` or a `.service` file.
+`systemd-run --unit rs-ctl -p Restart=always -p RestartSec=5 <the command>` or a `.service` file.
 Add `-device` once per drive, and `-memory <MiB>` to bound a daemon's memory.
 
 Once the storage nodes are up, create pool 1 with three copies, each on another node (`-preset rep2`
