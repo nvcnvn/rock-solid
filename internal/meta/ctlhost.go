@@ -783,14 +783,15 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				h.disk.Recovered(log)
 				h.rec = nil
 				st := h.cfg.Raft.Storage
-				if err = h.recs.load(); err != nil {
-				} else if st.Deleted() {
+				switch err = h.recs.load(); {
+				case err != nil:
+				case st.Deleted():
 					err = ErrDeleted
-				} else if !h.replayed {
+				case !h.replayed:
 					if err = st.ApplySnapshot(raftpb.Snapshot{Metadata: h.boot}); err == nil {
 						err = h.writeBoot(ctx, h.boot)
 					}
-				} else {
+				default:
 					err = h.start(ctx, out)
 				}
 			}

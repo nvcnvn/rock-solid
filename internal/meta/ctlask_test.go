@@ -92,8 +92,8 @@ func TestCtlNewClusterVotersAllStart(t *testing.T) {
 }
 
 // TestCtlVoterOnANewLogAfterItVotedRefuses is #93: a voter that voted, whose log is then lost,
-// asks under a new log; its peers heard it, so it refuses to start, even across their restarts,
-// and keeps refusing on a later ask.
+// asks under a new log; its peers heard it, and replay their records once restarted, so it refuses
+// to start, and keeps refusing on a later ask.
 func TestCtlVoterOnANewLogAfterItVotedRefuses(t *testing.T) {
 	r := newHostGroup(t, 3)
 	l := r.leading()
@@ -101,6 +101,7 @@ func TestCtlVoterOnANewLogAfterItVotedRefuses(t *testing.T) {
 		t.Fatalf("the leader answered %+v", a)
 	}
 	v := (l + 1) % 3
+	r.restart(l)
 	r.restart((l + 2) % 3)
 	for log := range uint64(2) {
 		r.lose(v, 21+log)
@@ -276,4 +277,32 @@ func TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders(t *testing.T) {
 		}
 	}
 	t.Fatal("c never led")
+}
+
+// TestCtlVoterRecordsOutliveTheLogsCompaction: a voter's records of its peers are written again
+// as its log compacts, so its replay floor moves past them, and a voter it heard is refused after
+// it restarts.
+func TestCtlVoterRecordsOutliveTheLogsCompaction(t *testing.T) {
+	lc := ctlLogConfig()
+	lc.MaxReplayBytes = 64 << 10
+	r := newHostGroupOnDisks(t, 3, lc, smallDisk, 0, nil)
+	l := r.leading()
+	cut := r.hs[l].disk.Log.DurableLSN()
+	val := make([]byte, 1000)
+	for k := uint64(1); r.hs[l].disk.Log.ReplayFloor() <= cut; k++ {
+		if k == 2000 {
+			t.Fatalf("the replay floor stayed at %d, behind the records at %d", r.hs[l].disk.Log.ReplayFloor(), cut)
+		}
+		r.ask(l, k, &Txn{Ops: []Op{Put(attr(1, 2, k), val)}})
+	}
+	v := (l + 1) % 3
+	r.restart(l)
+	if !slices.ContainsFunc(r.hs[l].recs.peers, func(p peerLog) bool { return p.node == voterNode(uint64(v)+1).Node && p.heard }) {
+		t.Fatalf("the restarted leader's records lost voter %d: %+v", v, r.hs[l].recs.peers)
+	}
+	r.lose(v, 71)
+	r.ask0(v)
+	if _, err := r.asks[v].Done(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("a voter heard before the compaction, on a new log: %v", err)
+	}
 }
