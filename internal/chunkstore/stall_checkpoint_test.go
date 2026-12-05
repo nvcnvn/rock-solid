@@ -33,8 +33,8 @@ func TestAStallWithEverySegmentPastTheReplayFloorCheckpointsAndGoesOn(t *testing
 	}
 }
 
-// Writes of new blocks fill the disk: the stall's checkpoint lets the floor pass every segment,
-// none of which the cleaner can take, so the next stall fails writes with NoSpace.
+// Writes of new blocks fill the disk with segments the cleaner would gain nothing from, past the
+// replay floor or not, so the stall begins no checkpoint and fails writes with NoSpace.
 func TestAStallACheckpointCannotCureStopsTheStore(t *testing.T) {
 	t.Parallel()
 	h := newHarnessOn(t, stallConfig(), cleanGeo)
@@ -50,7 +50,7 @@ func TestAStallACheckpointCannotCureStopsTheStore(t *testing.T) {
 			t.Fatalf("write %d: %v", i, err)
 		}
 	}
-	if floor := h.s.Log().ReplayFloor(); floor == 0 {
-		t.Fatal("NoSpace before a checkpoint moved the replay floor")
+	if h.s.stallFor != 0 || h.s.checkpointing {
+		t.Fatalf("a stall no checkpoint could cure began one for LSN %d", h.s.stallFor)
 	}
 }

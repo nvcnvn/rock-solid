@@ -98,7 +98,7 @@ func smallDisk(t *testing.T, cfg Config) *harness {
 	pages := &looptest.Pages{}
 	cfg.Pages = pages
 	h := &harness{pages: pages, t: t, pool: sim.NewPool(16<<20, 0), disk: sim.NewDisk(4096), cfg: cfg,
-		replies: map[uint64]Reply{}, seqOf: map[uint32]uint64{}, crashAt: -1, found: map[string]error{}, recSeq: map[core.LBA]uint64{}, cleanSeg: map[uint32]bool{}, recAt: map[uint64]int{}, newestIn: map[uint32]uint64{}, filled: map[uint32]float64{}}
+		replies: map[uint64]Reply{}, seqOf: map[uint32]uint64{}, laneOf: map[uint32]uint8{}, steps: map[*lsm.Compaction]int{}, stepHeld: map[uint8]uint64{}, crashAt: -1, found: map[string]error{}, recSeq: map[core.LBA]uint64{}, cleanSeg: map[uint32]bool{}, recAt: map[uint64]int{}, newestIn: map[uint32]uint64{}, filled: map[uint32]float64{}}
 	h.ctx = core.Context{Now: 1, Raw: 2, Pool: h.pool}
 	geo, err := disklog.GeometryFor(16 << 20)
 	if err != nil {
@@ -112,7 +112,7 @@ func smallDisk(t *testing.T, cfg Config) *harness {
 	return h
 }
 
-// With only the reserve free and no cleaner to free a segment, the writes waiting for room fail
+// With only the reserve free and no segment the cleaner could free, the writes waiting for room fail
 // with NoSpace to their callers in submit order, and later writes of their chunks may not carry
 // their bytes.
 func TestNoSpaceFailsInSubmitOrder(t *testing.T) {
@@ -121,7 +121,7 @@ func TestNoSpaceFailsInSubmitOrder(t *testing.T) {
 	h := smallDisk(t, cfg)
 	var ids []uint64
 	for i := range 60 {
-		ids = append(ids, h.write(chunkC, uint32(i%8)*core.BlockSize+1, []byte{byte(i)}, 0))
+		ids = append(ids, h.write(chunkC, uint32(i)*core.BlockSize+1, []byte{byte(i)}, 0))
 	}
 	h.settle()
 	failedFrom := -1

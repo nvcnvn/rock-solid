@@ -152,16 +152,19 @@ func (s *Store) floorDue() bool {
 }
 
 // stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
-// floor pass segments it holds back, which the cleaner may then take: it begins a due one, or once
-// the newest durable manifest passes them has a segment header name it. A stall whose checkpoint
-// did not pass them, held by an unmapped write or another owner, is not cured that way again.
+// floor pass segments it holds back that the cleaner would gain from: it begins a due one while no
+// segment of the reserve is spent, or once the newest durable manifest passes them has a segment
+// header name it, if that gets the log going. A stall whose checkpoint did not pass them, held by
+// an unmapped write or another owner, is not cured that way again.
 func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
 		return false
 	}
 	floor, rp, oldest := s.log.ReplayFloor(), s.replayPoint(), uint64(0)
 	for seg := uint32(1); seg < s.sb.SegmentCount; seg++ {
-		if u, _ := s.log.Usage(seg); u.State == disklog.SegmentUsed && u.Newest > floor && u.Newest <= rp {
+		u, _ := s.log.Usage(seg)
+		live := uint64(u.Live)
+		if u.State == disklog.SegmentUsed && u.Newest > floor && u.Newest <= rp && s.log.CopyCost(live)+moveCost(live)+1 < uint64(s.sb.SegmentBlocks) {
 			oldest = cmp.Or(min(oldest, u.Newest), u.Newest)
 		}
 	}
@@ -171,16 +174,13 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	case s.checkpointing:
 		return true
 	case oldest <= s.log.NewestReplay():
-		if s.log.FreeOutsideReserve()+int(s.log.Reserve()) <= 0 {
-			return false
-		}
 		s.log.NameNewest()
 		if !s.log.Hold() {
 			// Starts the round that opens the naming segment, which no event would start.
 			s.log.Release(ctx, &s.lout)
 		}
-		return true
-	case s.stallFor == oldest:
+		return !s.log.Stalled()
+	case s.stallFor == oldest || s.log.FreeOutsideReserve() < 0:
 		return false
 	}
 	s.stallFor = oldest
