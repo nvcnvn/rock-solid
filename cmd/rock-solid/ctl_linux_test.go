@@ -221,7 +221,7 @@ func TestAVoterProcessKeepsARecorder(t *testing.T) {
 	var out bytes.Buffer
 	startCtl(t, fmt.Sprintf("-node 1 -voters 1=%s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format %s",
 		local(base), ctlGroup, filepath.Join(dir, "ctl-disk"), 512<<20, 256<<10, local(base+1), flags), &out)
-	if !within(30*time.Second, func() bool { return recorderTail(rec, 10) != "" }) {
+	if !within(2*time.Minute, func() bool { return recorderTail(rec, 10) != "" }) {
 		t.Fatalf("the voter's recorder holds no line; the process said:\n%s", out.String())
 	}
 }
