@@ -59,7 +59,7 @@ const (
 // Pool, PG and the PG's current Interval for AdminGiveUp, Pool and PG for AdminPG, and for AdminEdit Pool, PG, the
 // member Disks in order, none to keep the PG's members, and whether to Pin it, and for a node action its Node, For how
 // long, whether it Ends the mark, whether to Force it and whether it is a DryRun, answered with its
-// preview, and for AdminExported the Export's time and verdict; Audit is what its audit entry records.
+// preview, and for AdminExported the Export's time, Every and verdict; Audit is what its audit entry records.
 type Admin struct {
 	Op         AdminOp
 	Disk       uint32
@@ -132,7 +132,7 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 		}
 		body = append(binary.AppendUvarint(binary.AppendUvarint(body, uint64(a.Node)), uint64(a.For)), f)
 	case AdminExported:
-		body = appendExport(body, &ExportRecord{At: a.Export.At, Verified: a.Export.Verified})
+		body = appendExport(body, &ExportRecord{At: a.Export.At, Every: a.Export.Every, Verified: a.Export.Verified})
 	}
 	body = binary.AppendUvarint(body, a.Audit.At)
 	for _, s := range [...]string{a.Audit.Command, a.Audit.Args, a.Audit.Operator} {
@@ -185,9 +185,9 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 		d.bad = d.bad || n > math.MaxUint32 || f > 7
 		a.Node, a.For, a.End, a.Force, a.DryRun = uint32(n), core.Tick(dur), f&1 != 0, f&2 != 0, f&4 != 0
 	case AdminExported:
-		at, last, f := d.uvarint(), d.uvarint(), d.byte()
-		d.bad = d.bad || at == 0 || last != 0 || f > 1
-		a.Export = ExportRecord{At: at, Verified: f == 1}
+		at, last, every, f := d.uvarint(), d.uvarint(), d.uvarint(), d.byte()
+		d.bad = d.bad || at == 0 || last != 0 || every == 0 || f > 1
+		a.Export = ExportRecord{At: at, Every: every, Verified: f == 1}
 	case AdminFailed, AdminMembership, AdminRestore:
 	default:
 		d.bad = true

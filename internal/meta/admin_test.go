@@ -604,7 +604,7 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 	for _, a := range []Admin{{Op: AdminLost, Disk: 1 << 31}, {Op: AdminRemove, Disk: 1}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminRestore}, {Op: AdminPool, Pool: 7}, {Op: AdminPool, Pool: 1, Spec: full}, {Op: AdminGiveUp, Pool: 1 << 31, PG: 1<<32 - 1, Interval: 1<<32 - 1}, {Op: AdminPG, Pool: 2, PG: 5}, {Op: AdminDrain, Disk: 1<<32 - 1}, {Op: AdminUndrain, Disk: 4},
 		{Op: AdminEdit, Pool: 1 << 31, PG: 1<<32 - 1, Pin: true}, {Op: AdminEdit, Pool: 3, PG: 2, Disks: []uint32{1<<32 - 1, 1, 7}},
 		{Op: AdminMaintenance, Node: 3, For: 1 << 40, Force: true, DryRun: true}, {Op: AdminRefill, Node: 1<<32 - 1, End: true},
-		{Op: AdminExported, Export: ExportRecord{At: 1 << 62, Verified: true}}, {Op: AdminExported, Export: ExportRecord{At: 1}}} {
+		{Op: AdminExported, Export: ExportRecord{At: 1 << 62, Every: 1 << 40, Verified: true}}, {Op: AdminExported, Export: ExportRecord{At: 1, Every: 1}}} {
 		var m core.Msg
 		if err := EncodeAdmin(pool, 1, 5, &a, &m); err != nil {
 			t.Fatal(err)
@@ -652,7 +652,7 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 
 func FuzzDecodeAdmin(f *testing.F) {
 	for _, a := range []Admin{{Op: AdminLost, Disk: 2}, {Op: AdminRemove, Disk: 3}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminGiveUp, Pool: 1, PG: 7, Interval: 3}, {Op: AdminPG, Pool: 1, PG: 7}, {Op: AdminDrain, Disk: 4}, {Op: AdminUndrain, Disk: 5},
-		{Op: AdminEdit, Pool: 1, PG: 7, Pin: true}, {Op: AdminEdit, Pool: 1, PG: 7, Disks: []uint32{3, 1, 2}}, {Op: AdminExported, Export: ExportRecord{At: 9, Verified: true}}} {
+		{Op: AdminEdit, Pool: 1, PG: 7, Pin: true}, {Op: AdminEdit, Pool: 1, PG: 7, Disks: []uint32{3, 1, 2}}, {Op: AdminExported, Export: ExportRecord{At: 9, Every: 86400, Verified: true}}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdmin(pool, 1, 4, &a, m) })
 	}
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
