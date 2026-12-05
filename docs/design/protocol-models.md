@@ -55,7 +55,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `OrphanNotFreedWhileOpen` | `meta`'s and `fsclient`'s `invOrphanOpen` |
 | | `PurgeSettles` | `fsclient`'s `invSettled`, which bounds it once faults heal |
 | Replica comparison | `VerdictsJust`, `Settled` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
-| Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown` | None yet: no seeded run changes releases; **Format level in the simulator** registers them |
+| Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded` | None yet: no seeded run changes releases; **Format level in the simulator** registers them |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
 | | `StaysGone` | None yet: **Volume writers refused** stops the volume's writers before the sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |

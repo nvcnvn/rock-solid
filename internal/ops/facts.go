@@ -654,8 +654,8 @@ type Grant struct {
 func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant }
 
 // Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
-// record, mounted and attach failed; Error why it waits or failed; Locks "node-local until
-// remount" for a mount whose INIT left locks to its node's kernel; LocksRefused the times
+// record, mounted, refusing changes, attach failed and stopped (its release below the format
+// level); Error why it waits, refuses, failed or stopped; Locks "node-local until remount" for a mount whose INIT left locks to its node's kernel; LocksRefused the times
 // another session's lock refused one of its lock requests since the daemon started; and InHand,
 // while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
 // waits on, and each request in hand with the step it is at, the first MaxInHand lines.

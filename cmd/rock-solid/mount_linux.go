@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/frontend/fuse"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
@@ -165,6 +166,8 @@ func (m *mount) logMissing() {
 func (m *mount) fact() ops.Mount {
 	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "starting", LocksRefused: m.LocksRefused()}
 	switch {
+	case errors.Is(m.pr.Err, meta.ErrOldRelease):
+		f.State, f.Error = "stopped", m.pr.Err.Error()
 	case m.pr.Err != nil:
 		f.State, f.Error = "attach failed", m.pr.Err.Error()
 	case m.pr.Mounted():
