@@ -9,9 +9,10 @@ import (
 
 const (
 	victimsPerPass = 4
-	// lentSegments is the reserve segments ordinary lanes may open while none is free outside it:
-	// one to name the newest manifest, as the replay floor passes only once a header names it, and
-	// lentDecisions for a PG's decision, which lets the floor pass the gated writes replay held.
+	// lentSegments is the reserve segments ordinary lanes may open while none is free outside it,
+	// to name the newest manifest, as the replay floor passes only once a header names it, or, the
+	// first lentDecisions of them, for a PG's decision, which lets the floor pass the gated writes
+	// replay held.
 	lentSegments  = 2
 	lentDecisions = 1
 	minReserve    = 8
