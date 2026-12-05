@@ -26,7 +26,7 @@ trap 'git -C "$root" worktree remove --force "$work/at" 2>/dev/null; rm -rf "$wo
 ledger() {
 	local cpu=$1 mem=$2 what=$3
 	shift 3
-	if [ -x ~/.claude/bin/res ]; then ~/.claude/bin/res run --cpu "$cpu" --mem "$mem" --name "triage: $what" -- "$@"; else "$@"; fi
+	if [ -x ~/.claude/bin/res ]; then ~/.claude/bin/res run --cpu "$cpu" --mem "$mem" --name "rock-solid triage: $what" -- "$@"; else "$@"; fi
 }
 
 # owed names the checklist item that owes a trace of package $1's protocol.
@@ -102,9 +102,12 @@ Steps:
 - the trace, $replay
 - its check: \`KEEP=\$keep scripts/conform.sh \$dir/$base.trace\` (verdict in \`\$keep/check/$base/verdict\`)"
 if [ $class = protocol-suspect ]; then
-	KEEP=$work/conform ledger "${WORKERS:-4}" 6 "near $base" scripts/near.sh -issue "${n//[^0-9]/}" -out "$work/near" "$trace" >"$work/near.log" 2>&1 || true
+	id=${n//[^0-9]/}
+	where="\`models/$m/near-$id.cfg\`"
+	[ -n "$id" ] || where="\`near-${base//-/_}.cfg\` in its work directory"
+	KEEP=$work/conform ledger "${WORKERS:-4}" 6 "near $base" scripts/near.sh -issue "$id" -out "$work/near" "$trace" >"$work/near.log" 2>&1 || true
 	report="$report
-- the search around it: \`KEEP=\$keep scripts/near.sh -issue $n \$dir/$base.trace\`, which leaves \`models/$m/near-$n.cfg\`: it fails until the model's fix holds, then is its regression check
+- the search around it: \`KEEP=\$keep scripts/near.sh ${id:+-issue $id }\$dir/$base.trace\`, which leaves $where: it fails until the model's fix holds, then is its regression check
 
 \`\`\`
 $(cut -c1-300 "$work/near.log" | head -40)
