@@ -72,3 +72,33 @@ func TestFinalizeRaisesTheLevelToTheReleaseAsking(t *testing.T) {
 		t.Fatalf("finalize to 3 answered %+v, level %d", got[3], r.hs[0].Control().Format())
 	}
 }
+
+// Finalize is refused while a voter of the control-plane group runs a release below the level
+// asked: committing it would stop that voter, and two such voters of three stop the group.
+func TestFinalizeWaitsForEveryVoter(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
+	for _, h := range r.hs {
+		h.release = 1
+	}
+	l := r.leader()
+	r.run(reportInterval * 2)
+	c := r.hs[l].Control()
+	if c == nil || c.Format() != 1 {
+		t.Fatalf("the first leader committed no level 1")
+	}
+	r.hs[l].release = 2
+	if err := c.Finalize(2, 2); errors.Is(err, ErrFormatLevel) {
+		return
+	}
+	r.failing = true
+	r.run(reportInterval * 3)
+	stopped := 0
+	for _, h := range r.hs {
+		if errors.Is(h.Err(), ErrOldRelease) {
+			stopped++
+		}
+	}
+	if stopped != 0 || r.hs[l].Control() == nil || r.hs[l].Control().Format() != 1 {
+		t.Fatalf("finalize to 2 was taken with two voters on release 1: %d voters stopped", stopped)
+	}
+}
