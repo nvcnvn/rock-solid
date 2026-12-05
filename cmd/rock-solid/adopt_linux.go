@@ -18,10 +18,7 @@ import (
 // mount starts as a new one. The daemon keeps the predecessor's state memfd as its own. A state
 // neither of whose slots reads whole, or parameters other than its own, stop the node and leave the
 // mount to the holder.
-func (m *mount) adopt(ctx *core.Context, cfg *node.Config) {
-	if m.holder == "" {
-		return
-	}
+func (m *mount) adopt(ctx *core.Context, p *node.Process) {
 	fds, err := fuse.Take(m.holder, m.path)
 	if err != nil {
 		log.Printf("mount %s: nothing taken from the holder, so a new mount: %v", m.path, err)
@@ -30,19 +27,17 @@ func (m *mount) adopt(ctx *core.Context, cfg *node.Config) {
 	if len(fds) == 0 {
 		return
 	}
-	m.mounted = true
-	if err := m.adoptFds(ctx, cfg, fds); err != nil {
-		m.err = fmt.Errorf("mount %s: not adopted, left to the holder: %w", m.path, err)
-		m.stop()
+	if err := m.adoptFds(ctx, p, fds); err != nil {
+		p.Stop(fmt.Errorf("mount %s: not adopted, left to the holder: %w", m.path, err))
 		return
 	}
-	log.Printf("volume %d adopted at %s, session %d incarnation %d", m.d.Volume(), m.path, cfg.Resume, cfg.Incarnation)
-	if m.d.NodeLocalLocks() {
+	log.Printf("volume %d adopted at %s, session %d incarnation %d", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation)
+	if m.NodeLocalLocks() {
 		log.Printf("mount %s: negotiated without cluster locks, so its locks exclude nothing beyond this node until it is mounted again", m.path)
 	}
 }
 
-func (m *mount) adoptFds(ctx *core.Context, cfg *node.Config, fds []int) error {
+func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
 	if len(fds) != 2 {
 		closeFds(fds)
 		return fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
@@ -51,15 +46,13 @@ func (m *mount) adoptFds(ctx *core.Context, cfg *node.Config, fds []int) error {
 	if err == nil {
 		err = unix.SetNonblock(fds[0], true)
 	}
-	inc := uint64(ctx.Now)
 	if err == nil {
-		err = m.d.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, fds[1], inc)
+		err = m.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, fds[1], p.Adopt(ctx, st.Session))
 	}
 	if err != nil {
 		closeFds(fds)
 		return err
 	}
-	cfg.Resume, cfg.Incarnation = st.Session, inc
 	c, err := m.drv.l.AddConn(fds[0], true)
 	if err != nil {
 		return err

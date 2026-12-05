@@ -54,7 +54,7 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 	for _, v := range append(cfg.Ctls, cfg.Peers...) {
 		p.addrs[v.Node] = v.Addr
 	}
-	p.nm = &nodeMachine{p: p, nl: node.NodeLoop{Cfg: cfg.machine()}}
+	p.nm = &nodeMachine{p: p, nl: node.Process{NodeLoop: node.NodeLoop{Cfg: cfg.machine()}, Holder: cfg.Holder != "", WriteBack: mountWriteBack}}
 	if err := p.add(nil, ""); err != nil {
 		return nil, err
 	}
@@ -149,8 +149,8 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 	var m loop.Machine = p.nm
 	var d loop.Driver = td
 	if dm == nil && p.cfg.Mount != 0 {
-		p.nm.mnt = newMount(p.cfg, td)
-		p.nm.mnt.stop = p.Stop
+		p.nm.mnt = newMount(p.cfg, td, &p.nm.nl)
+		p.nm.mnt.stop, p.nm.nl.Mount = p.Stop, p.nm.mnt
 		d = p.nm.mnt.drv
 	}
 	if dm != nil {
@@ -176,7 +176,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 	nl.l = loop.New(loop.Config{Node: p.cfg.Node, ID: uint16(id), Pool: pool, Trace: nl.rec.ring, Kept: nl.rec.kept, MsgType: msgType}, nl.k, m, d)
 	td.L, nl.mail.in, nl.td = nl.l, nl.l.Inbox(), td
 	if dm == nil && p.nm.mnt != nil {
-		p.nm.mnt.drv.l = nl.l
+		p.nm.mnt.drv.l, p.nm.mnt.mail = nl.l, &nl.mail
 	}
 	if nl.ring != nil {
 		if err := nl.l.AttachDisk(nl.ring); err != nil {
@@ -220,10 +220,7 @@ func (p *storageNode) Run() error {
 	p.jobs.Wait()
 	close(stop)
 	p.close()
-	if p.nm.mnt != nil {
-		return p.nm.mnt.err
-	}
-	return nil
+	return p.nm.nl.Err
 }
 
 // Stop ends Run.
@@ -257,33 +254,23 @@ func (p *storageNode) close() {
 // nodeMachine runs the node.Node on loop 0 and mails each device's loop what it outputs for it.
 type nodeMachine struct {
 	p   *storageNode
-	nl  node.NodeLoop
+	nl  node.Process
 	mnt *mount
 }
 
 func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
-	if m.mnt != nil && m.nl.N == nil {
-		m.mnt.adopt(ctx, &m.nl.Cfg)
+	if m.nl.Taking() {
+		m.mnt.adopt(ctx, &m.nl)
 	}
 	m.nl.Begin(ctx)
 	m.p.loops[0].mail.run(ctx)
-	// A resume's pass hands the mount no lease before the node ends it: the clocks that count it
-	// may have stood still, so what they show left may have run out.
-	if m.mnt != nil && ev.Kind != core.EvResumed {
-		acts = m.mnt.session(ctx, m.nl.N, acts)
+	e := ev
+	if wake(ev) {
+		e = nil
 	}
-	switch {
-	case wake(ev):
-	case m.mnt != nil && m.mnt.takes(m.nl.Cfg.Ctls, ev):
-		acts = m.mnt.onEvent(ctx, ev, acts)
-	default:
-		m.nl.N.OnEvent(ctx, ev, &m.nl.Out)
-	}
-	if m.mnt != nil && ev.Kind == core.EvResumed {
-		acts = m.mnt.d.Resumed(ctx, acts)
-	}
+	acts = m.nl.OnEvent(ctx, e, acts)
 	if m.mnt != nil {
-		acts = m.mnt.take(ctx, m.nl.N, &m.nl.Out, acts)
+		m.mnt.do(ctx, &m.nl)
 	}
 	for _, nl := range m.p.loops[1:] {
 		if o, ok := m.nl.Out.Clone(); ok {

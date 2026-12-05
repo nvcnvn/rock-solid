@@ -18,6 +18,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/node"
 )
 
 // mounted reports whether dir is a mount point in this process's namespace.
@@ -179,24 +180,10 @@ func TestAMountNobodyServesLeavesNothingMounted(t *testing.T) {
 		{"the loop refuses the device", refuseWatch{k}, core.NewPool([][]byte{make([]byte, 4<<20)}, 0), func(err error) bool { return errors.Is(err, unix.ENOSPC) }},
 		{"the pool has no buffer", k, core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0), func(err error) bool { return errors.As(err, &short) }},
 	} {
-		m := newMount(nodeConfig{Mount: 1, MountPath: mnt}, tcp.New(tcp.Config{Self: core.NodeID{Node: 2}, Seed: 1}))
+		m := newMount(nodeConfig{Mount: 1, MountPath: mnt}, tcp.New(tcp.Config{Self: core.NodeID{Node: 2}, Seed: 1}), &node.Process{})
 		m.drv.l = loop.New(loop.Config{Node: 2}, c.k, nil, m.drv)
 		if err := m.attach(&core.Context{Pool: c.pool}); !c.is(err) || mounted(mnt) {
 			t.Fatalf("%s: attach: %v; %s mounted: %v", c.name, err, mnt, mounted(mnt))
 		}
-	}
-}
-
-// A new owner's ask to re-register comes from a storage node's replica to loop 0 of the session's
-// node, where the mount runs beside the node's machine, and goes to the mount, not the machine.
-func TestANewOwnersAskToReregisterGoesToTheMount(t *testing.T) {
-	m := newMount(nodeConfig{Mount: 1}, tcp.New(tcp.Config{Self: core.NodeID{Node: 2}, Seed: 1}))
-	pool := core.NewPool([][]byte{make([]byte, 1<<16)}, 0)
-	ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: 3, Loop: 1}}
-	if err := meta.EncodeReclaim(pool, 5, 7, 2, &ev.Msg); err != nil {
-		t.Fatal(err)
-	}
-	if !m.takes([]core.NodeID{{Node: 1}}, &ev) {
-		t.Fatal("the node's machine takes a new owner's ask to re-register")
 	}
 }

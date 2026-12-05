@@ -1,0 +1,239 @@
+package node
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// Mount is a FUSE mount a process serves on its first loop beside its node (fuse.Daemon): each
+// call that takes acts appends the actions it made to them.
+type Mount interface {
+	SetGrants(g *meta.GrantClient, writeBack int)
+	SetSessions(t *chunkstore.SessionTable)
+	Settled()
+	SetSession(ctx *core.Context, session uint64, left core.Tick, acts []core.Action) []core.Action
+	// Resumed takes the node's resume from a stop, after the node ended its session's lease.
+	Resumed(ctx *core.Context, acts []core.Action) []core.Action
+	Fenced() uint64
+	SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunkstore.Delta, acts []core.Action) []core.Action
+	SetMembership(ctx *core.Context, plans []meta.Group, disks []meta.DiskAddr, acts []core.Action) []core.Action
+	SetPools(pools []meta.PoolGrant)
+	WantsTable() bool
+	// Ready reports whether the mount can serve: it holds a session and a shard map placing every voter.
+	Ready() bool
+	// Initialized reports whether the kernel's INIT was answered.
+	Initialized() bool
+	// Owns reports whether timer t is the mount's.
+	Owns(t core.TimerID) bool
+	// OnEvent hands the mount one of its events. An error ends the mount: ErrMountGone once the
+	// kernel ended its connection.
+	OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) ([]core.Action, error)
+}
+
+// ErrMountGone is a mount whose connection the kernel ended.
+var ErrMountGone = errors.New("node: the mount's connection is gone")
+
+// HoldRetry is how long after a failed hold a process tries again: a second.
+const HoldRetry core.Tick = 1_000_000
+
+// Step is what a process's driver does for it after a call, off the machine.
+type Step uint8
+
+const (
+	// StepAttach mounts the volume and serves its device; a failure is Stop.
+	StepAttach Step = iota + 1
+	// StepHold hands the mount's device and state to the holder, off the loop, then HoldDone.
+	StepHold
+	// StepRelease has the holder drop the mount, off the loop.
+	StepRelease
+	// StepStop stops the process: Err says why.
+	StepStop
+)
+
+// Process is a node process's wiring on its first loop: its NodeLoop and the Mount served beside
+// it, if any. A start with a descriptor holder takes back the mount a predecessor left with it
+// before the node starts (Taking, Adopt); each pass hands the mount the node's session first but
+// on a resume, whose clocks may have stood still, then the event to the mount or the node, a
+// resume to the mount once the node ended its lease, then the mount's fence, session, table and
+// membership. The process mounts once the mount is ready unless it adopted one, hands the mount to
+// the holder once the kernel's INIT is answered, again HoldRetry after a hold failed, and has the
+// holder release a mount that ended, never ahead of a hold in flight. Steps are what the driver
+// does, in order; it empties them.
+type Process struct {
+	NodeLoop
+	Mount     Mount
+	WriteBack int
+	Holder    bool
+	Steps     []Step
+	// Err is why the process stopped.
+	Err error
+
+	taken, mounted, ended    bool
+	held, holding, releasing bool
+	holdAt                   core.Tick
+	plants                   procPlants
+}
+
+type procPlants struct {
+	// resumeSession hands the mount the node's session first in a resume's pass too (#43), and
+	// releaseFirst releases a mount that ended ahead of the hold in flight (a0bae76f).
+	resumeSession, releaseFirst bool
+}
+
+// Taking reports, once, before the first Begin, whether the driver takes the mount back from the
+// holder: on finding one held it calls Adopt, and Stop if it cannot adopt it.
+func (p *Process) Taking() bool {
+	if p.taken || p.N != nil {
+		return false
+	}
+	p.taken = true
+	return p.Mount != nil && p.Holder
+}
+
+// Adopt resumes session, the adopted mount's, under the incarnation it returns: this start's time
+// on CLOCK_BOOTTIME, above every earlier start's. The process does not mount again.
+func (p *Process) Adopt(ctx *core.Context, session uint64) uint64 {
+	inc := uint64(ctx.Now)
+	p.Cfg.Resume, p.Cfg.Incarnation, p.mounted = session, inc, true
+	return inc
+}
+
+// Stop stops the process for err, mounting nothing more.
+func (p *Process) Stop(err error) {
+	if p.Err == nil {
+		p.Err = err
+	}
+	p.mounted = true
+	p.Steps = append(p.Steps, StepStop)
+}
+
+// Mounted reports whether the process mounted or adopted its mount.
+func (p *Process) Mounted() bool { return p.mounted && p.Err == nil }
+
+// OnEvent makes a pass of ev, nil for a pass that only takes what Take handed the node; the
+// driver called Begin first. It leaves the node's actions in Out.
+func (p *Process) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	m := p.Mount
+	resumed := ev != nil && ev.Kind == core.EvResumed
+	if m != nil && (!resumed || p.plants.resumeSession) {
+		acts = p.session(ctx, acts)
+	}
+	switch {
+	case ev == nil:
+	case m != nil && p.mounts(ev):
+		var err error
+		if acts, err = m.OnEvent(ctx, ev, acts); err != nil && !p.ended {
+			p.end(errors.Is(err, ErrMountGone))
+		}
+	default:
+		p.N.OnEvent(ctx, ev, &p.Out)
+	}
+	if m == nil {
+		return acts
+	}
+	if resumed {
+		acts = m.Resumed(ctx, acts)
+	}
+	return p.take(ctx, acts)
+}
+
+// mounts reports whether ev is the mount's: a message or lost connection of a peer other than a
+// control-plane voter, or one of its timers.
+func (p *Process) mounts(ev *core.Event) bool {
+	switch ev.Kind {
+	case core.EvNetRecv, core.EvPeerLost:
+		return !slices.Contains(p.Cfg.Ctls, ev.Peer)
+	case core.EvTimer:
+		return p.Mount.Owns(ev.Timer)
+	}
+	return false
+}
+
+// session hands the mount the node's grants, session table and session with its lease's time left.
+// It goes first in a pass, since a new session fails what the old one's chunk client holds and
+// frees its buffers, which a send of the pass may still name.
+func (p *Process) session(ctx *core.Context, acts []core.Action) []core.Action {
+	n, m := p.N, p.Mount
+	m.SetGrants(n.Grants(), p.WriteBack)
+	m.SetSessions(n.Sessions())
+	id, left := n.Session(ctx)
+	if n.Settled() {
+		m.Settled()
+	}
+	return m.SetSession(ctx, id, left, acts)
+}
+
+// take hands the mount what the node output, starting a new session once an owner refused the
+// mount's as fenced and asking for the placement table while the mount waits for one, then
+// mounts or holds.
+func (p *Process) take(ctx *core.Context, acts []core.Action) []core.Action {
+	n, out, m := p.N, &p.Out, p.Mount
+	if s := m.Fenced(); s != 0 {
+		n.Fenced(ctx, s, out)
+	}
+	acts = p.session(ctx, acts)
+	acts = m.SetTable(ctx, out.Table, out.Delta, acts)
+	if out.Member {
+		acts = m.SetMembership(ctx, out.Plans, out.Disks, acts)
+		m.SetPools(out.Grants)
+	}
+	if m.WantsTable() {
+		n.FetchTable(ctx, out)
+	}
+	n.GrantsDue(ctx, out)
+	if !p.mounted && m.Ready() {
+		p.mounted = true
+		p.Steps = append(p.Steps, StepAttach)
+	}
+	p.hold(ctx)
+	return acts
+}
+
+// hold hands the mount to the holder once the kernel's INIT is answered, and not before holdAt.
+func (p *Process) hold(ctx *core.Context) {
+	if !p.Holder || p.held || p.ended || !p.mounted || p.Err != nil || ctx.Now < p.holdAt || !p.Mount.Initialized() {
+		return
+	}
+	p.held, p.holding = true, true
+	p.Steps = append(p.Steps, StepHold)
+}
+
+// HoldDone takes the end of the hold in flight: a failed one is tried again HoldRetry later.
+func (p *Process) HoldDone(ctx *core.Context, err error) {
+	p.holding = false
+	if err != nil {
+		p.held, p.holdAt = false, ctx.Now+HoldRetry
+	}
+	if p.releasing {
+		p.releasing = false
+		p.Steps = append(p.Steps, StepRelease)
+	}
+	p.hold(ctx)
+}
+
+// end ends the mount; one the kernel ended, gone, the holder drops, after the hold in flight,
+// which would otherwise reach it after the release and leave it holding an ended connection.
+func (p *Process) end(gone bool) {
+	p.ended = true
+	if !gone || !p.Holder {
+		return
+	}
+	if p.holding && !p.plants.releaseFirst {
+		p.releasing = true
+		return
+	}
+	p.Steps = append(p.Steps, StepRelease)
+}
+
+// Unhold reports whether the holder must drop the mount now that a write of its state failed:
+// a successor would adopt an older list of its handles. It holds the mount no more; the driver
+// releases it after the hold in flight, before any reply that state would have covered.
+func (p *Process) Unhold() bool {
+	h := p.Holder
+	p.Holder, p.releasing = false, false
+	return h
+}

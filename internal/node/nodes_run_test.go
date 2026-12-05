@@ -229,7 +229,7 @@ type storeRep struct {
 	id      uint32
 	ctls    []core.NodeID
 	session bool
-	nl      NodeLoop
+	nl      Process
 	box     mailbox
 	dms     []*devMachine
 	// wb is the write-back run's mount, which node 4 serves on its loop 0 beside the node.
@@ -252,7 +252,10 @@ func (b *mailbox) Next(ctx *core.Context, acts []core.Action) []core.Action {
 func (sr *storeRep) boot(n *sim.Node) {
 	sr.r.boots[n.ID()]++
 	sr.id = n.ID()
-	sr.nl = NodeLoop{Cfg: Config{Node: sr.id, Release: 1, Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}
+	sr.nl = Process{NodeLoop: NodeLoop{Cfg: Config{Node: sr.id, Release: 1, Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}}
+	if sr.wb != nil {
+		sr.nl.Mount, sr.nl.WriteBack = sr.wb, wbWriteBack
+	}
 	sr.box, sr.dms = mailbox{}, nil
 	l0 := n.Start(sim.MachineFunc(sr.onNode), nil)
 	n.AddActor(l0, &sr.box)
@@ -261,28 +264,22 @@ func (sr *storeRep) boot(n *sim.Node) {
 	}
 	n.Call(l0, func(ctx *core.Context, acts []core.Action) []core.Action {
 		sr.nl.Begin(ctx)
-		return sr.nodeDone(ctx, acts)
+		return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, nil, acts))
 	})
 }
 
 func (sr *storeRep) onNode(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	sr.nl.Begin(ctx)
 	if sr.wb != nil {
-		acts = sr.wb.session(ctx, acts)
-		if sr.wb.takes(sr.ctls, ev) {
-			return sr.nodeDone(ctx, sr.wb.onEvent(ctx, ev, acts))
-		}
 		sr.wb.answered(ctx, ev)
 	}
-	sr.nl.N.OnEvent(ctx, ev, &sr.nl.Out)
-	return sr.nodeDone(ctx, acts)
+	return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, ev, acts))
 }
 
-// nodeDone hands the mount, if any, what the node output, then mails each device what the node
-// output for it.
+// nodeDone does the process's steps, then mails each device what the node output for it.
 func (sr *storeRep) nodeDone(ctx *core.Context, acts []core.Action) []core.Action {
 	if sr.wb != nil {
-		acts = sr.wb.take(ctx, acts)
+		sr.wb.done(ctx)
 	}
 	for _, dm := range sr.dms {
 		if o, ok := sr.nl.Out.Clone(); ok {
@@ -305,7 +302,7 @@ func (sr *storeRep) toNode(device uint64, o DeviceOutput) {
 	sr.box.fs = append(sr.box.fs, func(ctx *core.Context, acts []core.Action) []core.Action {
 		sr.nl.Begin(ctx)
 		sr.nl.Take(ctx, device, &o)
-		return sr.nodeDone(ctx, acts)
+		return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, nil, acts))
 	})
 }
 

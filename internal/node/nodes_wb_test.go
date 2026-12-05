@@ -126,6 +126,7 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]
 	w.sr.wb = w
+	w.sr.nl.Mount, w.sr.nl.WriteBack = w, wbWriteBack
 	w.hist = sim.NewHistory(w.s, 1<<14)
 	n := w.s.Node(w.sr.id)
 	w.g = fsclient.NewMount(fsclient.Config{Volume: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
@@ -174,54 +175,66 @@ func (w *wbRun) ctx(ctx *core.Context) *core.Context {
 	return &c
 }
 
-// takes reports whether ev is the mount's rather than the node's, as mount.takes does.
-func (w *wbRun) takes(ctls []core.NodeID, ev *core.Event) bool {
-	switch ev.Kind {
-	case core.EvNetRecv, core.EvPeerLost:
-		return !slices.Contains(ctls, ev.Peer)
-	case core.EvTimer:
-		return ev.Timer == fsclient.MountTimer || ev.Timer == fsclient.PollTimer || ev.Timer == chunkstore.ClientTimer
-	}
-	return false
+func (w *wbRun) SetGrants(g *meta.GrantClient, writeBack int) { w.g.SetGrants(g, writeBack) }
+func (w *wbRun) SetSessions(t *chunkstore.SessionTable)       { w.g.SetSessions(t) }
+func (w *wbRun) Settled()                                     { w.g.Settled() }
+func (w *wbRun) Fenced() uint64                               { return w.g.Fenced() }
+func (w *wbRun) SetPools(pools []meta.PoolGrant)              { w.g.SetPools(pools) }
+func (w *wbRun) WantsTable() bool                             { return w.g.WantsTable() }
+func (w *wbRun) Ready() bool                                  { return w.g.Ready() }
+
+func (w *wbRun) Initialized() bool {
+	_, ok := w.g.Params()
+	return ok
 }
 
-// session hands the mount node 4's grants, session table and session, as mount.session does.
-func (w *wbRun) session(ctx *core.Context, acts []core.Action) []core.Action {
-	n, c := w.sr.nl.N, w.ctx(ctx)
-	w.g.SetGrants(n.Grants(), wbWriteBack)
-	w.g.SetSessions(n.Sessions())
-	id, left := n.Session(ctx)
-	if n.Settled() {
-		w.g.Settled()
-	}
+func (w *wbRun) Owns(t core.TimerID) bool {
+	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == chunkstore.ClientTimer || t == wbReadyTimer
+}
+
+func (w *wbRun) SetSession(ctx *core.Context, id uint64, left core.Tick, acts []core.Action) []core.Action {
+	c := w.ctx(ctx)
 	w.out.Reset()
 	w.g.SetSession(c, id, left, &w.out)
 	return w.flush(c, acts)
 }
 
-// take hands the mount what node 4 output, as mount.take does, and notes its grants and
-// heartbeats.
-func (w *wbRun) take(ctx *core.Context, acts []core.Action) []core.Action {
-	n, out, c := w.sr.nl.N, &w.sr.nl.Out, w.ctx(ctx)
-	if s := w.g.Fenced(); s != 0 {
-		n.Fenced(ctx, s, out)
-	}
-	acts = w.session(ctx, acts)
+// Resumed ends the mount's lease, serves every request the kernel queued and hands the mount the
+// resume, as fuse.Daemon.Resumed does.
+func (w *wbRun) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
+	acts = w.SetSession(ctx, 0, 0, acts)
+	c := w.ctx(ctx)
+	acts = w.serve(c, acts, -1)
 	w.out.Reset()
-	w.g.SetTable(c, out.Table, out.Delta, &w.out)
-	if out.Member {
-		w.g.SetMembership(c, out.Plans, out.Disks, &w.out)
-		w.g.SetPools(out.Grants)
+	w.g.Resumed(&w.out)
+	return w.flush(c, acts)
+}
+
+func (w *wbRun) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunkstore.Delta, acts []core.Action) []core.Action {
+	c := w.ctx(ctx)
+	w.out.Reset()
+	w.g.SetTable(c, t, delta, &w.out)
+	return w.flush(c, acts)
+}
+
+func (w *wbRun) SetMembership(ctx *core.Context, plans []meta.Group, disks []meta.DiskAddr, acts []core.Action) []core.Action {
+	c := w.ctx(ctx)
+	w.out.Reset()
+	w.g.SetMembership(c, plans, disks, &w.out)
+	return w.flush(c, acts)
+}
+
+// done does node 4's steps, attaching the mount, and notes its grants and heartbeats.
+func (w *wbRun) done(ctx *core.Context) {
+	p := &w.sr.nl
+	for _, s := range p.Steps {
+		if s == StepAttach {
+			w.mounted = true
+		}
 	}
-	acts = w.flush(c, acts)
-	if w.g.WantsTable() {
-		n.FetchTable(ctx, out)
-	}
-	n.GrantsDue(ctx, out)
-	w.mounted = w.mounted || w.g.Ready()
-	w.observe(ctx, out)
+	p.Steps = p.Steps[:0]
+	w.observe(ctx, &p.Out)
 	w.drain()
-	return acts
 }
 
 // observe notes node 4's session and the heartbeats it sends: one in a new session holds no grant.
@@ -313,10 +326,13 @@ func (w *wbRun) budget() {
 	w.charged = c
 }
 
-// onEvent hands the mount ev, serving every request the kernel queued first if ev is a meta
-// answer, as fuse.Daemon.OnEvent does, and notes the devices' answers to its granted flushes.
-func (w *wbRun) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+// OnEvent hands the mount ev: for wbReadyTimer one request the kernel queued, else ev, serving
+// every request the kernel queued first if ev is a meta answer, as fuse.Daemon.OnEvent does, and notes the devices' answers to its granted flushes.
+func (w *wbRun) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) ([]core.Action, error) {
 	c := w.ctx(ctx)
+	if ev.Kind == core.EvTimer && ev.Timer == wbReadyTimer {
+		return w.serve(c, acts, 1), nil
+	}
 	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
 		acts = w.serve(c, acts, -1)
 	}
@@ -325,7 +341,7 @@ func (w *wbRun) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) [
 	w.g.OnEvent(c, ev, &w.out)
 	acts = w.flush(c, acts)
 	w.drain()
-	return acts
+	return acts, nil
 }
 
 // serve hands the mount up to limit requests the kernel queued, all of them for a limit below 0.
@@ -427,15 +443,19 @@ func (w *wbRun) replied(c *core.Context, ev *core.Event) {
 	}
 }
 
-// wbServer serves the requests the kernel queued, one a step, as the frontend's ReadyTimer does.
+// wbServer makes a pass of node 4's process for each request the kernel queued, with
+// wbReadyTimer, as the loop's driver delivers fuse.ReadyTimer while the device holds requests.
 type wbServer wbRun
+
+// wbReadyTimer has the mount serve one request the kernel queued.
+const wbReadyTimer core.TimerID = 0x77627264
 
 func (s *wbServer) Ready() bool { return len(s.frames) > 0 }
 
 func (s *wbServer) Next(ctx *core.Context, acts []core.Action) []core.Action {
-	w := (*wbRun)(s)
-	acts = w.session(ctx, acts)
-	return w.serve(w.ctx(ctx), acts, 1)
+	sr := s.sr
+	sr.nl.Begin(ctx)
+	return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: wbReadyTimer}, acts))
 }
 
 // wbProc is a process of the mount: it opens a file and either, as the file's one writer, writes
