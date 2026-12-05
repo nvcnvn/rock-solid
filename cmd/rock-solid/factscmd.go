@@ -90,12 +90,8 @@ func runFacts(args []string, stdout, stderr io.Writer) int {
 		return err
 	})
 	var node string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		node, args = args[0], args[1:]
-	}
-	err := fs.Parse(args)
-	rest := fs.Args()
-	if node == "" && len(rest) == 1 {
+	rest, err := parseAnyOrder(fs, args)
+	if len(rest) == 1 {
 		node, rest = rest[0], nil
 	}
 	if err != nil || len(rest) != 0 || *out != "text" && *out != "json" || (node != "") == (*diff || len(added) > 0) || *watch && node != "" {
@@ -182,13 +178,17 @@ func (c *collector) raw(node string, stdout, stderr io.Writer) int {
 		if r.Addr != node && (r.Node == 0 || ops.NodeName(r.Node) != node && fmt.Sprint(r.Node) != node) {
 			continue
 		}
-		if r.Facts == nil {
+		if r.Facts == nil && !r.Answered {
 			fmt.Fprintf(stderr, "can't reach %s at %s: %s\n", node, r.Addr, r.Err)
 			return 1
 		}
 		_, _ = stdout.Write(r.Body)
 		if !bytes.HasSuffix(r.Body, []byte("\n")) {
 			fmt.Fprintln(stdout)
+		}
+		if r.Facts == nil {
+			fmt.Fprintf(stderr, "can't read %s's answer at %s: %s\n", node, r.Addr, r.Err)
+			return 1
 		}
 		return 0
 	}

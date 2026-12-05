@@ -224,6 +224,30 @@ func TestExplainReadsADump(t *testing.T) {
 			t.Fatalf("explain %s of a dump without its answer prints no %q:\n%s", node, want, out.String())
 		}
 	}
+	out.Reset()
+	if runStatus([]string{"--from", last}, &out, &out); !strings.Contains(out.String(), "can't read node-6's answer: ops: rock-solid.io/facts/v1: unexpected end of JSON input") ||
+		strings.Contains(out.String(), "can't reach node-6") {
+		t.Fatalf("status of a dump with an answer that does not decode:\n%s", out.String())
+	}
+}
+
+// status, explain and facts read an unpacked support bundle's nodes/<id>/facts.json, redacted, as
+// they read a directory of saved answers. The bundle is #92's, its devices given number tokens.
+func TestStatusReadsASupportBundle(t *testing.T) {
+	const bundle = "testdata/bundle-group2"
+	var out strings.Builder
+	if runStatus([]string{"--from", bundle}, &out, &out); !strings.Contains(out.String(), "read 3 of 4 nodes") ||
+		!strings.Contains(out.String(), "metadata group 2: short a voter: 2 of 3 up") {
+		t.Fatalf("status of the bundle:\n%s", out.String())
+	}
+	out.Reset()
+	if code := runExplain([]string{"group", "2", "--from", bundle}, &out, &out); code != 0 || !strings.Contains(out.String(), "voter    node-12 replica 1 on disk 1") {
+		t.Fatalf("explain group 2 of the bundle exits %d:\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := runFacts([]string{"--from", bundle, "node-11", "--timeout", "1s"}, &out, &out); code != 0 || !strings.Contains(out.String(), `"schema":"rock-solid.io/facts/v1"`) {
+		t.Fatalf("facts node-11 of the bundle exits %d:\n%.300s", code, out.String())
+	}
 }
 
 // A --from naming no directory is the operator's mistake, not a cluster no node of which answered:

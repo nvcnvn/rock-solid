@@ -23,6 +23,8 @@ type Read struct {
 	AdminPort bool
 	// Sent and Got are when the collector sent the read and got its answer, in microseconds on its own clock.
 	Sent, Got core.Tick
+	// Answered is set when the node answered with what is not a report: Err says why, and Body holds it.
+	Answered bool
 }
 
 // Discovery finds every node from seeds: each answer names the hosts its node knows, and the admin

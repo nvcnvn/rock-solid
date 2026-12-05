@@ -148,6 +148,8 @@ type NodeStatus struct {
 	Unanswered   []uint32 `json:"unanswered_loops"`
 	// AnswerAgeUs is how long before it was served its answer was built.
 	AnswerAgeUs core.Tick `json:"answer_age_us"`
+	// Answered reports that the node answered, but not with a report this collector reads: Error says why.
+	Answered bool `json:"answered"`
 	// Formatting is its disk file's format while it runs, before the node serves; Of is 0 otherwise.
 	Formatting Formatting `json:"formatting"`
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
@@ -477,11 +479,12 @@ func (v *view) nodes() []NodeStatus {
 	}
 	for _, r := range v.in.Reads {
 		if r.Node == 0 && r.Facts == nil {
-			ns = append(ns, NodeStatus{Addr: r.Addr, Kube: "unknown", LoopPort: r.LoopPort, AdminPort: r.AdminPort, Error: r.Err})
+			ns = append(ns, NodeStatus{Addr: r.Addr, Kube: "unknown", LoopPort: r.LoopPort, AdminPort: r.AdminPort, Answered: r.Answered, Error: r.Err})
 			continue
 		}
 		n := add(r.Node)
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
+		n.Answered = r.Answered
 		if f := r.Facts; f != nil {
 			n.Release, n.Build, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Build, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
 			n.Loops, n.Links, n.AnswerAgeUs = f.Loops, f.Links, f.AgeUs

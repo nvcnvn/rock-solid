@@ -101,7 +101,7 @@ func (c *collector) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
 	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes")
 	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
-	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
+	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
 		c.from = nil
 		for _, dir := range strings.Split(s, ",") {
 			d := savedDir{dir: dir}
@@ -125,13 +125,18 @@ func (c *collector) flags(fs *flag.FlagSet) {
 }
 
 // saved is the next directory of saved answers as reads, and the time of its newest file. A file
-// that does not decode, or a node-<id>.down, is a read of node <id> with its error.
+// that does not decode, or a node-<id>.down, is a read of node <id> with its error. A support
+// bundle's directory, one holding manifest.json, gives each node's nodes/<id>/facts.json, and a
+// node the bundle's collector could not read the error it got.
 func (c *collector) saved() []ops.Read {
 	d := c.from[0]
 	if len(c.from) > 1 {
 		c.from = c.from[1:]
 	}
 	c.fromAt = d.at
+	if b, err := os.ReadFile(filepath.Join(d.dir, "manifest.json")); err == nil {
+		return bundleReads(d.dir, b)
+	}
 	ents, err := os.ReadDir(d.dir)
 	if err != nil {
 		return []ops.Read{{Addr: d.dir, Err: err.Error()}}
@@ -141,27 +146,49 @@ func (c *collector) saved() []ops.Read {
 		if e.IsDir() {
 			continue
 		}
+		var node uint32
+		fmt.Sscanf(e.Name(), "node-%d.", &node)
 		p := filepath.Join(d.dir, e.Name())
-		r := ops.Read{Addr: p}
-		fmt.Sscanf(e.Name(), "node-%d.", &r.Node)
 		b, err := os.ReadFile(p)
-		var f ops.Facts
-		switch {
-		case err != nil:
-		case strings.HasSuffix(e.Name(), ".down"):
-			err = errors.New(strings.TrimSpace(string(b)))
-		default:
-			f, err = ops.DecodeFacts(b)
+		if err == nil && strings.HasSuffix(e.Name(), ".down") {
+			b, err = nil, errors.New(strings.TrimSpace(string(b)))
 		}
-		if err != nil {
-			r.Err = err.Error()
-			reads = append(reads, r)
-			continue
-		}
-		r.Facts, r.Body, r.Node, r.LoopPort, r.AdminPort = &f, b, f.Node.ID, true, true
-		reads = append(reads, r)
+		reads = append(reads, savedRead(p, node, b, err))
 	}
 	return reads
+}
+
+func bundleReads(dir string, manifest []byte) []ops.Read {
+	var man ops.BundleManifest
+	if err := json.Unmarshal(manifest, &man); err != nil {
+		return []ops.Read{{Addr: filepath.Join(dir, "manifest.json"), Err: err.Error()}}
+	}
+	var reads []ops.Read
+	for _, n := range man.Nodes {
+		if n.Dir == "" {
+			reads = append(reads, ops.Read{Addr: n.Addr, Node: n.Node, Err: n.Error})
+			continue
+		}
+		p := filepath.Join(dir, n.Dir, "facts.json")
+		b, err := os.ReadFile(p)
+		reads = append(reads, savedRead(p, n.Node, b, err))
+	}
+	return reads
+}
+
+// savedRead is the read of node's saved answer b at p, or of err, its reading's error.
+func savedRead(p string, node uint32, b []byte, err error) ops.Read {
+	r := ops.Read{Addr: p, Node: node}
+	var f ops.Facts
+	if err == nil {
+		f, err = ops.DecodeFacts(b)
+	}
+	if err != nil {
+		r.Err, r.Answered, r.Body = err.Error(), b != nil, b
+		return r
+	}
+	r.Facts, r.Body, r.Node, r.LoopPort, r.AdminPort = &f, b, f.Node.ID, true, true
+	return r
 }
 
 func (c *collector) savedPath() string {
@@ -240,6 +267,7 @@ func (c *collector) read(addr, loop string) ops.Read {
 				r.Facts, r.Body, r.LoopPort, r.AdminPort = &f, b, true, true
 				return r
 			}
+			r.Answered, r.Body = true, b
 		}
 	}
 	r.Err = err.Error()

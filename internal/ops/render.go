@@ -45,9 +45,13 @@ func (n *NodeStatus) markText() string {
 	return s
 }
 
-// CantReach is why this collector holds no report of n, in the words every screen uses: the
-// cluster map's mark kept apart, its Kubernetes node and which of its ports accept a connection.
+// CantReach is why this collector holds no report of n, in the words every screen uses: why its
+// answer is not one, or the cluster map's mark kept apart, its Kubernetes node and which of its
+// ports accept a connection.
 func (n *NodeStatus) CantReach() string {
+	if n.Answered {
+		return "can't read " + n.name() + "'s answer: " + n.Error
+	}
 	if n.Node == 0 {
 		return "no answer at " + n.Addr + ", an address no node names"
 	}
@@ -80,6 +84,8 @@ func (st *Status) Text() string {
 		switch {
 		case n.Node == 0:
 			addrs = append(addrs, n.Addr)
+		case n.Answered:
+			rel = append(rel, n.name()+" (answer unreadable)")
 		case !n.Read:
 			rel = append(rel, n.name()+" (can't reach)")
 		case n.Release == 0:

@@ -68,7 +68,7 @@ The files in reading order, each with its sections:
 - [Operator tools](operator-tools.md)
   - [The auditor](operator-tools.md#the-auditor)
   - [Offline inspect](operator-tools.md#offline-inspect)
-  - [Flight recorder and support bundle](operator-tools.md#flight-recorder-and-support-bundle): What a node keeps · The support bundle · For developers
+  - [Flight recorder and support bundle](operator-tools.md#flight-recorder-and-support-bundle): What a node keeps · The support bundle · Reading a bundle, and for developers
   - [Actions](operator-tools.md#actions): Audit log
   - [The web UI and Learn](operator-tools.md#the-web-ui-and-learn): Only the operator's browser · Learn
 - [Modularity: sans-IO core, pluggable drivers](modularity.md)
