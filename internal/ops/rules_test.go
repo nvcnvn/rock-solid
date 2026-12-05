@@ -429,8 +429,21 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 			"at the leader's next pass: its heartbeats have been normal for 1m30s, past slow_disk_window (1m0s); sooner while a PG it belongs to cannot serve without it"},
 		{"inherited", func(l *LeaderDisk) { l.Cause = "inherited" }, "not known: it was down before this leader took over, which holds it as if it had failed",
 			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
-		{"damped", func(l *LeaderDisk) { l.Cause, l.Damped, l.Normal, l.NormalAgeUs = "failed", true, true, 180_000_000 }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too",
-			"after flap_window (10m0s) of normal heartbeats: normal for 3m0s, so in 7m0s; sooner while a PG it belongs to cannot serve without it"},
+		{"damped", func(l *LeaderDisk) {
+			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps = "failed", true, true, 180_000_000, 5
+		}, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
+			"after flap_window (10m0s) of normal heartbeats: normal for 3m0s, so in 7m0s; sooner while a PG it belongs to cannot serve without it and placement cannot refill its member there"},
+		{"damped, needed but refilled", func(l *LeaderDisk) {
+			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps, l.Needed, l.Refilled = "failed", true, true, 180_000_000, 5, true, true
+		}, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
+			"after flap_window (10m0s) of normal heartbeats: normal for 3m0s, so in 7m0s; not lifted early though a PG it belongs to cannot serve without it: placement can refill its member there"},
+		{"damped and needed", func(l *LeaderDisk) {
+			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps, l.Needed = "failed", true, true, 180_000_000, 5, true
+		},
+			"stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
+			"at the leader's next pass: a PG it belongs to cannot serve without it, and placement cannot refill its member there"},
+		{"failed and needed, not normal yet", func(l *LeaderDisk) { l.Cause, l.Needed = "failed", true }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+			"at its next normal heartbeat: a PG it belongs to cannot serve without it"},
 	} {
 		cl := degraded()
 		c.set(&cl.node(10).Leader.Disks[2])

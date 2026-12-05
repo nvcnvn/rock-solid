@@ -542,12 +542,18 @@
                 "type": "string",
                 "x-rock-solid-name": false
               },
+              "needed_by_pg": {
+                "type": "boolean"
+              },
               "normal": {
                 "type": "boolean"
               },
               "normal_age_us": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "refilled_elsewhere": {
+                "type": "boolean"
               },
               "slow_in_flap_window": {
                 "type": "boolean"

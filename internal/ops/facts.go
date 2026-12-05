@@ -497,6 +497,11 @@ type LeaderDisk struct {
 	Damped      bool      `json:"damped,omitempty"`
 	Normal      bool      `json:"normal,omitempty"`
 	NormalAgeUs core.Tick `json:"normal_age_us,omitempty"`
+	// Needed is set while a PG the down disk belongs to cannot serve without it, which lifts its
+	// rejoin's wait, and Refilled while placement would refill its member in each such PG, which
+	// keeps flap damping from lifting all the same.
+	Needed   bool `json:"needed_by_pg,omitempty"`
+	Refilled bool `json:"refilled_elsewhere,omitempty"`
 }
 
 // LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.

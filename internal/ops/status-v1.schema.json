@@ -218,6 +218,9 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "needed_by_pg": {
+            "type": "boolean"
+          },
           "node": {
             "minimum": 0,
             "type": "integer"
@@ -232,6 +235,9 @@
           "path": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "refilled_elsewhere": {
+            "type": "boolean"
           },
           "replay_floor": {
             "properties": {

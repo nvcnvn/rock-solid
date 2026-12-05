@@ -599,7 +599,7 @@ func (d *DiskStatus) rejoinText() string {
 		return "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)\n"
 	}
 	if d.Damped {
-		cause += "; flap damping holds it down too"
+		cause += fmt.Sprintf("; flap damping holds it down too, after %d marks within flap_window", d.Flaps)
 	}
 	wait, window := time.Duration(0), ""
 	switch {
@@ -609,6 +609,16 @@ func (d *DiskStatus) rejoinText() string {
 		wait, window = time.Duration(chunkstore.SlowDiskWindow)*time.Microsecond, "slow_disk_window"
 	}
 	rejoin := "at its next normal heartbeat"
+	if window != "" && d.Needed && !(d.Damped && d.Refilled) {
+		if d.Normal {
+			rejoin = "at the leader's next pass"
+		}
+		rejoin += ": a PG it belongs to cannot serve without it"
+		if d.Damped {
+			rejoin += ", and placement cannot refill its member there"
+		}
+		return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, rejoin)
+	}
 	switch normal := time.Duration(d.NormalAgeUs) * time.Microsecond; {
 	case window == "" && d.Normal:
 		rejoin = "at the leader's next pass: its heartbeats are normal"
@@ -620,7 +630,12 @@ func (d *DiskStatus) rejoinText() string {
 	default:
 		rejoin = fmt.Sprintf("after %s (%s) of normal heartbeats: normal for %s, so in %s", window, wait, normal.Round(time.Second), (wait - normal).Round(time.Second))
 	}
-	if window != "" {
+	switch {
+	case d.Damped && d.Refilled:
+		rejoin += "; not lifted early though a PG it belongs to cannot serve without it: placement can refill its member there"
+	case d.Damped:
+		rejoin += "; sooner while a PG it belongs to cannot serve without it and placement cannot refill its member there"
+	case window != "":
 		rejoin += "; sooner while a PG it belongs to cannot serve without it"
 	}
 	return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, rejoin)

@@ -357,6 +357,8 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 					if st.Normal {
 						ld.NormalAgeUs = now - min(st.NormalFrom, now)
 					}
+					stopped, unrefilled := det.Held(d.ID, now)
+					ld.Needed, ld.Refilled = stopped, stopped && !unrefilled
 				}
 			}
 			ld.Stalled, ld.Slow = det.Marked(d.ID, now)

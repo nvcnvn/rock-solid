@@ -356,7 +356,7 @@ func (d *Detector) rejoin(id uint32, w *watched, now core.Tick) {
 	if !w.down || !w.normal || d.Lags != nil && d.Lags(d.rec.Disks()[id-1].Node) {
 		return
 	}
-	stopped, unrefilled := d.held(id, now)
+	stopped, unrefilled := d.Held(id, now)
 	if w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
 		return
 	}
@@ -444,8 +444,8 @@ func (d *Detector) live(e *PGEntry) int {
 	return n
 }
 
-// held reports whether a PG disk id belongs to cannot serve while the disk is down, being below min_live by the table's and the detector's marks or waiting in peering for it, and whether placement would not refill the disk's member in such a PG either.
-func (d *Detector) held(id uint32, now core.Tick) (stopped, unrefilled bool) {
+// Held reports whether a PG disk id belongs to cannot serve while the disk is down, being below min_live by the table's and the detector's marks or waiting in peering for it, and whether placement would not refill the disk's member in such a PG either.
+func (d *Detector) Held(id uint32, now core.Tick) (stopped, unrefilled bool) {
 	if d.table == nil {
 		return false, false
 	}
