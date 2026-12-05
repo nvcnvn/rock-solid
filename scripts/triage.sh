@@ -33,7 +33,7 @@ ledger() {
 	shift 3
 	if [ -x ~/.claude/bin/res ]; then ~/.claude/bin/res run --cpu "$cpu" --mem "$mem" --name "rock-solid triage: $what" -- "$@"; else "$@"; fi
 }
-timed() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+timed=(perl -e 'alarm shift; exec @ARGV')
 
 # owed names the checklist item that owes a trace of package $1's protocol.
 owed() {
@@ -54,10 +54,10 @@ post() {
 		return
 	fi
 	# A triage cut short between its comment and its label comments once when it runs again.
-	last=$(timed 120 gh issue view "$n" --json comments -q '(.comments[-1].body // "") | split("\n")[0]')
-	case $last in "Triage: **$class**"*) ;; *) timed 120 gh issue comment "$n" --body "$report" >/dev/null ;; esac
-	timed 120 gh label create "$class" --force >/dev/null 2>&1 || true
-	timed 120 gh issue edit "$n" --remove-label needs-triage --add-label "$class" >/dev/null
+	last=$("${timed[@]}" 120 gh issue view "$n" --json comments -q '(.comments[-1].body // "") | split("\n")[0]')
+	case $last in "Triage: **$class**"*) ;; *) "${timed[@]}" 120 gh issue comment "$n" --body "$report" >/dev/null ;; esac
+	"${timed[@]}" 120 gh label create "$class" --force >/dev/null 2>&1 || true
+	"${timed[@]}" 120 gh issue edit "$n" --remove-label needs-triage --add-label "$class" >/dev/null
 }
 
 # failed labels the issue triage-failed, saying why, and ends the triage.
@@ -76,7 +76,7 @@ else
 		n=$(basename "$src") body=$(cat "$src")
 	else
 		[[ $src =~ ^[0-9]+$ ]] || { echo "triage: $src is no issue number or file" >&2; exit 2; }
-		n=$src body=$(timed 120 gh issue view "$n" --json body -q .body)
+		n=$src body=$("${timed[@]}" 120 gh issue view "$n" --json body -q .body)
 	fi
 	# Only the first line is the Mac's (tools/sweep); the rest quotes hosts' logs. The commit, test and
 	# package come from that line, and the seed from the replay under the worktree line of that commit.
@@ -86,7 +86,7 @@ else
 		sed -nE "2s#^go test (\./)?$pkg -run '\^$test\\\$' -seed ([0-9]+)( .*)?\$#\2#p")
 	[ -n "$seed" ] || failed "The issue names no replay of \`$test\` at ${commit:0:12}, so there is no seed to replay."
 	if ! git -C "$root" merge-base --is-ancestor "$commit" origin/main 2>/dev/null; then
-		timed 300 git -C "$root" fetch -q origin main
+		"${timed[@]}" 300 git -C "$root" fetch -q origin main
 		git -C "$root" merge-base --is-ancestor "$commit" origin/main 2>/dev/null ||
 			failed "Commit \`$commit\` is not on origin/main, and triage replays only main's commits."
 	fi
@@ -94,7 +94,7 @@ else
 	mkdir -p "$work/traces"
 	replay="CONFORM_DIR=\$dir go test -count=1 ./$pkg -run '^$test\$' -seed $seed"
 	rc=0
-	(cd "$work/at" && ledger 2 4 "$test seed $seed" timed 2400 env CONFORM_DIR="$work/traces" GOMEMLIMIT=3GiB go test -count=1 -timeout 30m "./$pkg" \
+	(cd "$work/at" && ledger 2 4 "$test seed $seed" "${timed[@]}" 2400 env CONFORM_DIR="$work/traces" GOMEMLIMIT=3GiB go test -count=1 -timeout 30m "./$pkg" \
 		-run "^$test\$" -seed "$seed") >"$work/replay.log" 2>&1 || rc=$?
 	if [ $rc = 0 ]; then
 		class=not-reproduced
