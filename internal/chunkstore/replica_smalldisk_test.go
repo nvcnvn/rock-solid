@@ -63,11 +63,17 @@ func smallMemberRun(f *faultRun, c *rcluster) {
 	}
 }
 
+// The small disk: 128 segments of 256 KiB, a reserve of 16 (two 1 MiB replay windows, a 512 KiB
+// merge step, a cleaner pass and the 2 lent segments), so 111 outside it, room for the run's two
+// chunks and their overwrites in flight. At 16 x 2 MiB the reserve left 4 segments, a disk too
+// small for its log: one chunk filled it, and the member, unable to log its PGs' peering
+// decisions, kept every PG it holds peering for good. At 64 x 256 KiB the two chunks alone,
+// every chunk segment 62 of 64 blocks live, filled it the same way.
 var (
-	smallDiskSegments  uint32 = 16
-	smallSegmentBlocks uint32 = 512
-	smallReplayBytes   uint64 = 4 << 20
-	smallStepBytes     uint64 = 2 << 20
+	smallDiskSegments  uint32 = 128
+	smallSegmentBlocks uint32 = 64
+	smallReplayBytes   uint64 = 1 << 20
+	smallStepBytes     uint64 = 512 << 10
 	smallCleanFree            = 2
 )
 
