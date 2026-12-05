@@ -2236,8 +2236,8 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	}
 	cs := &s.chunks[o.chunk]
 	if o.err != nil {
-		// The log fails with it the writes queued after it, which may hold its bytes; one submitted
-		// while a slot write's freeze is still in a round, after its records failed, may stand.
+		// The log fails with it the writes queued after it, which may hold its bytes; one submitted while
+		// a slot write's freeze is still in a round may stand, unless a member's same interval refused it.
 		if !o.holdsVersion() && !o.req.Gated {
 			s.giveBack(cs, o)
 		}
