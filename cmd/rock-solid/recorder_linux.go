@@ -79,22 +79,43 @@ func (c recorderConfig) writer() *recWriter {
 	return &recWriter{dir: c.Dir, keep: c.Keep, bytes: c.Bytes}
 }
 
-// startRecorder starts the recorder's writer if c names a directory; closing the channel returned stops it.
+// beatPeriod is how often the recorder's heartbeat ticks.
+const beatPeriod = 100 * time.Millisecond
+
+// startRecorder starts the recorder's writer and heartbeat if c names a directory; closing the
+// channel returned stops them.
 func (s *facts) startRecorder(c recorderConfig) chan struct{} {
 	stop := make(chan struct{})
 	if c.Dir != "" {
+		go s.beat(stop)
 		go s.record(c.writer(), stop)
 	}
 	return stop
 }
 
+// beat keeps in s.paused the longest time between its ticks past beatPeriod until stop closes. It
+// waits on nothing else, so only a process standing still lengthens it.
+func (s *facts) beat(stop <-chan struct{}) {
+	t := time.NewTicker(beatPeriod)
+	defer t.Stop()
+	last := time.Now()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		now := time.Now()
+		raise(&s.paused, int64(now.Sub(last)-beatPeriod))
+		last = now
+	}
+}
+
 // record writes the recorder's files until stop closes: each second every loop's new kept records,
 // and each minute, at the head of each file and after a stall a clock line, read on loop 0, and
 // the facts, read each minute, at the head of each file and whenever their steady state changed.
-// A stall is the longer of the writer's own time from one pass's reading of the loops to the next
-// past its second, which a stopped process lengthens, and the longest loop 0 held a call, which a
-// stuck pass does: a lower bound. A facts read that names an unanswered loop waited on that loop,
-// so its time is left out, as only loop 0's stalls are timed.
+// A stall is the longer of the heartbeat's longest pause, which a stopped process makes, and the
+// longest loop 0 held a call, which a stuck pass does.
 // Nothing is written until a clock line has been read.
 func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	defer rec.close()
@@ -102,8 +123,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	defer t.Stop()
 	var lines, clock, factsWritten []byte
 	var factsStem string
-	var minute, read time.Time
-	var waited time.Duration
+	var minute time.Time
 	var at core.Tick
 	var failed error
 	for {
@@ -114,10 +134,6 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		}
 		var boot, raw core.Tick
 		var wall time.Time
-		var idle time.Duration
-		if !read.IsZero() {
-			idle = time.Since(read) - time.Second - waited
-		}
 		late := s.gather(func(i int, ctx *core.Context) {
 			s.rings[i].drain(ctx, uint16(i))
 			if i == 0 {
@@ -125,10 +141,9 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 			}
 		})
 		now := time.Now()
-		read, waited = now, 0
 		var stalled time.Duration
 		if !slices.Contains(late, 0) {
-			if stalled = max(idle, time.Duration(s.waited0.Swap(0))); stalled <= stallLine {
+			if stalled = time.Duration(max(s.paused.Swap(0), s.waited0.Swap(0))); stalled <= stallLine {
 				stalled = 0
 			}
 			clock, at = clockLine(clock[:0], boot, raw, wall, s.run, stalled), boot
@@ -153,11 +168,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		err := rec.write(now, at, lines)
 		if err == nil && facts {
 			var doc []byte
-			asked := time.Now()
 			if doc, _, err = s.answer(stop, factsKey{}, s.facts); err == nil {
-				if unanswered(doc) {
-					waited = time.Since(asked)
-				}
 				if k := steady(doc); rec.stem != factsStem || !bytes.Equal(k, factsWritten) {
 					if err = rec.writeFacts(doc); err == nil {
 						factsWritten, factsStem = k, rec.stem
@@ -175,14 +186,6 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		}
 		s.health.Store(&h)
 	}
-}
-
-// unanswered reports whether the facts doc names a loop that did not answer.
-func unanswered(doc []byte) bool {
-	var f struct {
-		Unanswered []uint32 `json:"unanswered_loops"`
-	}
-	return json.Unmarshal(doc, &f) == nil && len(f.Unanswered) > 0
 }
 
 // serveRings answers GET /rings: every loop's ring, dumped on its loop, oldest first; the loops

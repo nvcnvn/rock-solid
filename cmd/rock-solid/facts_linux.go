@@ -85,6 +85,8 @@ type facts struct {
 	// waited0 is the longest, in ns, loop 0 held a call before running it since the recorder last
 	// read it.
 	waited0 atomic.Int64
+	// paused is the recorder's heartbeat's longest pause, in ns, since the recorder last read it.
+	paused atomic.Int64
 
 	mu sync.Mutex
 	// flight is closed when the answer being built is done, nil while none is.
@@ -259,8 +261,7 @@ func (s *facts) gather(f func(i int, ctx *core.Context)) []uint32 {
 		posted++
 		m.post(func(ctx *core.Context) {
 			if i == 0 {
-				for w, d := s.waited0.Load(), int64(time.Since(at)); d > w && !s.waited0.CompareAndSwap(w, d); w = s.waited0.Load() {
-				}
+				raise(&s.waited0, int64(time.Since(at)))
 			}
 			f(i, ctx)
 			s.late[i].Store(false)
@@ -346,4 +347,10 @@ func (s *facts) pgFacts(pool, pg uint32) ([]byte, error) {
 		return nil, errNoPG
 	}
 	return json.Marshal(&p)
+}
+
+// raise sets a to d if d is greater.
+func raise(a *atomic.Int64, d int64) {
+	for w := a.Load(); d > w && !a.CompareAndSwap(w, d); w = a.Load() {
+	}
 }
