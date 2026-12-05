@@ -1335,9 +1335,10 @@ OwnCopy(n, c, x) ==
 \* A copy to version 0, of a chunk x kept nothing of, landing after the primary
 \* took its disk's reply for a later interval still punches the chunk: the disk
 \* keeps only the versions of x.k and later, the copy's own writes and those
-\* over it, and its listing stays, the later decision having read the reply.
-\* Unlike Recover to a kept 0, it sets no rcv: every version it leaves is of
-\* x.k or later, which the decisions after rcv's cut drop as they would.
+\* over it. Like any recovery it clears a listing no later than x.k: one a
+\* later decision persisted on the disk stays. Unlike Recover to a kept 0, it
+\* sets no rcv: every version it leaves is of x.k or later, which the
+\* decisions after rcv's cut drop as they would.
 RecoverLate(n, c, x) ==
     LET d == ddisk[n]
     IN /\ OwnCopy(n, c, x)
@@ -1345,7 +1346,8 @@ RecoverLate(n, c, x) ==
        /\ IvAt(n, x.p) > x.k
        /\ dlog' = [dlog EXCEPT ![d][c] = {v \in @ : IvOfV(v) >= x.k}]
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c # c \/ g.v \in dlog'[d][c]}]
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, miss, persIv, drp, rdrp,
+       /\ miss' = IF persIv[d][x.p] <= x.k THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
+       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, persIv, drp, rdrp,
                       ldrp, imf, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether the primary's next activated decision of its run after x keeps
