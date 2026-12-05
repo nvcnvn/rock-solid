@@ -272,6 +272,7 @@ func (sr *storeRep) onNode(ctx *core.Context, ev *core.Event, acts []core.Action
 	sr.nl.Begin(ctx)
 	if sr.wb != nil {
 		sr.wb.answered(ctx, ev)
+		sr.wb.resumed(ev)
 	}
 	return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, ev, acts))
 }

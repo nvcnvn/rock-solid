@@ -19,7 +19,7 @@ import (
 
 // The write-back run: the purge run's cluster, its filesystem group holding volume 1 in pool 1
 // with wbFiles empty files, and a FUSE mount of the volume that node 4 serves on its loop 0
-// beside its node, as a node started with a mount does (cmd/rock-solid/mount_linux.go): the
+// beside its node, its process's wiring node.Process as a node started with a mount runs it: the
 // mount buffers its processes' writes under node 4's space grants, which the node's session
 // heartbeats ask the control-plane leader for, and the devices refuse what is written through
 // past write_limit. wbProcs processes write the files whole, each writer growing its file until
@@ -99,6 +99,7 @@ type wbRun struct {
 	wasDue                                            bool
 	grantErr, answerErr, budgetErr, errnoErr, kernErr error
 	wbCounts
+	wbResume
 }
 
 // wbBeat is a heartbeat of node 4: its session, and whether it reported pool 1, that pool's
@@ -193,6 +194,7 @@ func (w *wbRun) Owns(t core.TimerID) bool {
 }
 
 func (w *wbRun) SetSession(ctx *core.Context, id uint64, left core.Tick, acts []core.Action) []core.Action {
+	w.handed(left)
 	c := w.ctx(ctx)
 	w.out.Reset()
 	w.g.SetSession(c, id, left, &w.out)
@@ -260,6 +262,7 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 					b.flushed, b.pool, b.nth = w.beat.Pools[i].Flushed, true, w.poolBeats
 				}
 				w.sentBeats[w.beat.Request] = b
+				w.lastBeat = max(w.lastBeat, w.beat.Request)
 				w.beats++
 				if w.wasDue {
 					w.early++
@@ -291,6 +294,7 @@ func (w *wbRun) answered(ctx *core.Context, ev *core.Event) {
 	if a.Status == meta.SessionRenewed && grant > 0 {
 		w.grantedUnder[b.session] = true
 	}
+	w.renewed(a)
 	if a.Request <= w.answeredReq || cmp.Or(cmp.Compare(a.Issuer.Term, w.issuer.Term), cmp.Compare(a.Issuer.Start, w.issuer.Start)) < 0 {
 		return
 	}
@@ -618,7 +622,11 @@ func (w *wbRun) faults(d core.Tick) {
 				down++
 			}
 		}
-		switch w.rng.Below(5) {
+		kinds := uint64(5)
+		if w.pauses {
+			kinds++
+		}
+		switch w.rng.Below(kinds) {
 		case 0:
 			if l := w.nodesRun.leader(); l >= 0 && down == 0 {
 				w.crash(uint32(l)+firstVoter, 300_000+core.Tick(w.rng.Below(uint64(5*Interval))), end)
@@ -632,9 +640,15 @@ func (w *wbRun) faults(d core.Tick) {
 			w.s.Partition(a, b, false)
 			w.cuts = append(w.cuts, cut{a, b, w.s.Time() + 500_000 + core.Tick(w.rng.Below(uint64(8*Interval)))})
 		case 3:
+			if w.pauseStores {
+				w.pauseStore()
+				break
+			}
 			w.crash(firstStore+1+uint32(w.rng.Below(2)), 100_000+core.Tick(w.rng.Below(uint64(12*Interval))), end)
 		case 4:
 			w.evict()
+		case 5:
+			w.pause()
 		}
 	}
 }
