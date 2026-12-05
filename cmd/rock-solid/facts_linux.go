@@ -284,6 +284,7 @@ wait:
 }
 
 func (s *facts) facts() ([]byte, error) {
+	built := boottime()
 	late := s.gather(func(i int, ctx *core.Context) {
 		s.parts[i].Reset()
 		s.fill(i, ctx, &s.parts[i])
@@ -296,7 +297,7 @@ func (s *facts) facts() ([]byte, error) {
 			f.Mounts = slices.Clone(p.Mounts)
 		}
 	}
-	f.Node.Run, f.Node.UptimeUs, f.Node.Wall = s.run, s.now(), time.Now().UTC().Format(time.RFC3339Nano)
+	f.Node.Run, f.Node.UptimeUs, f.Node.BuiltUs, f.Node.Wall = s.run, s.now(), built, time.Now().UTC().Format(time.RFC3339Nano)
 	f.Node.Flags, f.Node.Hosts = s.flags, append(slices.Clip(s.hosts), f.Node.Hosts...)
 	f.Recorder.Dir = s.recDir
 	if h := s.health.Load(); h != nil {
