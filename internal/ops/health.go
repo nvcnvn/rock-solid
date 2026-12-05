@@ -108,18 +108,20 @@ type Item struct {
 // NodeStatus is a node: whether this collector read it, the cluster map's mark of it, its
 // Kubernetes node's readiness and, unread, which of its ports accepted a connection.
 type NodeStatus struct {
-	Node       uint32   `json:"node"`
-	Addr       string   `json:"addr" name:"yes"`
-	Name       string   `json:"name" name:"yes"`
-	Release    uint32   `json:"release"`
-	Roles      []string `json:"roles" name:"no"`
-	Read       bool     `json:"read"`
-	Mark       string   `json:"mark" name:"no"`
-	Kube       string   `json:"kubernetes" name:"no"`
-	LoopPort   bool     `json:"loop_port"`
-	AdminPort  bool     `json:"admin_port"`
-	Error      string   `json:"error" name:"yes"`
-	Unanswered []uint32 `json:"unanswered_loops"`
+	Node    uint32   `json:"node"`
+	Addr    string   `json:"addr" name:"yes"`
+	Name    string   `json:"name" name:"yes"`
+	Release uint32   `json:"release"`
+	Roles   []string `json:"roles" name:"no"`
+	Read    bool     `json:"read"`
+	Mark    string   `json:"mark" name:"no"`
+	Kube    string   `json:"kubernetes" name:"no"`
+	// OutOfService reports that the node's out-of-service fact committed: the leader refuses its session starts.
+	OutOfService bool     `json:"out_of_service"`
+	LoopPort     bool     `json:"loop_port"`
+	AdminPort    bool     `json:"admin_port"`
+	Error        string   `json:"error" name:"yes"`
+	Unanswered   []uint32 `json:"unanswered_loops"`
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
 	Hosts    []uint32 `json:"hosts"`
 	Recorder Recorder `json:"recorder"`
@@ -163,6 +165,11 @@ type DiskStatus struct {
 	Damped      bool      `json:"damped"`
 	Normal      bool      `json:"normal"`
 	NormalAgeUs core.Tick `json:"normal_age_us"`
+	// Maintenance and Hold are an operator's mark and hold the disk record holds, each with its time left.
+	Maintenance       bool      `json:"maintenance"`
+	MaintenanceLeftUs core.Tick `json:"maintenance_left_us"`
+	Hold              bool      `json:"hold"`
+	HoldLeftUs        core.Tick `json:"hold_left_us"`
 	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, and Floor
 	// what holds its replay floor, from its node.
 	Failing string      `json:"failing" name:"no"`
@@ -444,6 +451,7 @@ func (v *view) nodes() []NodeStatus {
 	for i := range ns {
 		n := &ns[i]
 		n.Mark, n.mapRead = v.nodeMark(n.Node), v.ctl != nil
+		n.OutOfService = v.ctl != nil && slices.Contains(v.ctl.OutOfService, n.Node)
 		if v.in.Kube != nil {
 			n.Kube = "no such node"
 			host, _, _ := splitPort(n.Addr)
@@ -512,7 +520,8 @@ func (v *view) disks() []DiskStatus {
 		if d.Gone {
 			continue
 		}
-		s := DiskStatus{Disk: d.Disk, Node: d.Node, Mark: "up", DownAgeUs: d.DownAgeUs, Drain: d.Drain}
+		s := DiskStatus{Disk: d.Disk, Node: d.Node, Mark: "up", DownAgeUs: d.DownAgeUs, Drain: d.Drain,
+			Maintenance: d.Maintenance, MaintenanceLeftUs: d.MaintenanceLeftUs, Hold: d.Hold, HoldLeftUs: d.HoldLeftUs}
 		if !d.Up {
 			s.Mark = "down"
 		}

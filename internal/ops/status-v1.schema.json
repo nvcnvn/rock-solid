@@ -200,6 +200,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "hold": {
+            "type": "boolean"
+          },
+          "hold_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maintenance": {
+            "type": "boolean"
+          },
+          "maintenance_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "mark": {
             "type": "string",
             "x-rock-solid-name": false
@@ -517,6 +531,9 @@
           "node": {
             "minimum": 0,
             "type": "integer"
+          },
+          "out_of_service": {
+            "type": "boolean"
           },
           "read": {
             "type": "boolean"

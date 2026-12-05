@@ -29,13 +29,17 @@ func (n *NodeStatus) release() string {
 }
 
 func (n *NodeStatus) markText() string {
+	s := "cluster map not read"
 	switch {
 	case n.Mark != "":
-		return n.Mark
+		s = n.Mark
 	case n.mapRead:
-		return "no mark in the cluster map"
+		s = "no mark in the cluster map"
 	}
-	return "cluster map not read"
+	if n.OutOfService {
+		s += ", out of service"
+	}
+	return s
 }
 
 // CantReach is why this collector holds no report of n, in the words every screen uses: the
@@ -122,6 +126,8 @@ func (st *Status) Text() string {
 	up := 0
 	for _, n := range st.Nodes {
 		switch {
+		case n.OutOfService:
+			marks = append(marks, n.name()+" "+n.Mark+" and out of service")
 		case n.Mark == "up":
 			up++
 		case n.Mark != "":
@@ -401,7 +407,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		for _, d := range st.Disks {
 			if d.Node == n.Node {
-				b.WriteString(fmt.Sprintf("%s\n", strings.TrimSpace(fmt.Sprintf("disk %-4d %s %s", d.Disk, d.Mark, d.Path))))
+				b.WriteString(fmt.Sprintf("%s%s\n", strings.TrimSpace(fmt.Sprintf("disk %-4d %s %s", d.Disk, d.Mark, d.Path)), d.marksText(ago)))
 			}
 		}
 	case "disk":
@@ -420,6 +426,12 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if d.Drain {
 			b.WriteString("drain    under way\n")
+		}
+		if d.Maintenance {
+			b.WriteString(fmt.Sprintf("maint    until %s, or node maintenance -end\n", ago(-int64(d.MaintenanceLeftUs))))
+		}
+		if d.Hold {
+			b.WriteString(fmt.Sprintf("hold     refills held until %s, or node hold -end\n", ago(-int64(d.HoldLeftUs))))
 		}
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
@@ -561,6 +573,18 @@ func (d *DeviceStatus) name() string {
 }
 
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }
+
+// marksText is the disk's maintenance mark and hold with their deadlines, as a disk line ends.
+func (d *DiskStatus) marksText(ago func(int64) string) string {
+	var s string
+	if d.Maintenance {
+		s += ", maintenance until " + ago(-int64(d.MaintenanceLeftUs))
+	}
+	if d.Hold {
+		s += ", hold until " + ago(-int64(d.HoldLeftUs))
+	}
+	return s
+}
 
 func (d *DiskStatus) rejoinText() string {
 	var cause string

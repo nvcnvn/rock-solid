@@ -375,6 +375,8 @@ type Ctl struct {
 	Sessions SessionTable   `json:"session_table"`
 	MapV     uint64         `json:"shard_map_version"`
 	Groups   []Group        `json:"shard_map"`
+	// OutOfService is the nodes whose out-of-service fact committed, whose session starts the leader refuses.
+	OutOfService []uint32 `json:"out_of_service"`
 }
 
 // Pool is a pool's settings.
@@ -390,7 +392,8 @@ type Pool struct {
 }
 
 // RecordedDisk is a disk in the disk record: its node and device, up, gone, its class, its age
-// while down, and its drain.
+// while down, its drain, and an operator's maintenance mark and hold with each one's time left,
+// rounded down to a minute.
 type RecordedDisk struct {
 	Disk      uint32    `json:"disk"`
 	Log       uint64    `json:"log,string" name:"no"`
@@ -401,6 +404,11 @@ type RecordedDisk struct {
 	Class     string    `json:"class" name:"no"`
 	DownAgeUs core.Tick `json:"down_age_us"`
 	Drain     bool      `json:"drain"`
+
+	Maintenance       bool      `json:"maintenance"`
+	MaintenanceLeftUs core.Tick `json:"maintenance_left_us"`
+	Hold              bool      `json:"hold"`
+	HoldLeftUs        core.Tick `json:"hold_left_us"`
 }
 
 // SessionTable is the committed session table; a session's Fenced is the version that fenced it, 0 while live.

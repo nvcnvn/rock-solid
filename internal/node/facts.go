@@ -296,8 +296,10 @@ func committed(c *meta.Control, k *ops.Ctl) {
 	}
 	copyTable(&k.Table, c.Table())
 	for _, d := range c.Disks() {
-		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: d.Log, Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain})
+		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: d.Log, Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain,
+			Maintenance: d.Maint, MaintenanceLeftUs: d.MaintLeft, Hold: d.Hold, HoldLeftUs: d.HoldLeft})
 	}
+	k.OutOfService = append(k.OutOfService[:0], c.OutOfServiceNodes()...)
 	st := c.SessionTable()
 	k.Sessions = ops.SessionTable{Version: st.Version, Acked: st.Acked, Next: st.Next, Sessions: k.Sessions.Sessions[:0]}
 	for _, e := range st.Sessions {

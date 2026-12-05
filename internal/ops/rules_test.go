@@ -742,3 +742,31 @@ func TestALossyLinkClearsOnceTheLinkHolds(t *testing.T) {
 		}
 	}
 }
+
+// The disk record's maintenance and hold deadlines show on the disk lines of explain node and
+// explain disk, and a node out of service says so on its status and explain node lines.
+func TestNodeActionsShowOnNodeAndDiskLines(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Disks[1].Maintenance, k.Disks[1].MaintenanceLeftUs = true, 30*60_000_000
+	c.down(3, 600_000_000)
+	k.Disks[2].Hold, k.Disks[2].HoldLeftUs = true, 2*3600_000_000
+	k.OutOfService = []uint32{3}
+	st := c.status()
+	until := func(us int64) string { return Stamp(at.Add(time.Duration(us) * time.Microsecond)) }
+	node2, _ := st.Explain("node", "node-2")
+	disk2, _ := st.Explain("disk", "2")
+	node3, _ := st.Explain("node", "node-3")
+	disk3, _ := st.Explain("disk", "3")
+	for _, c := range []struct{ text, want string }{
+		{st.Text(), "node-3 down and out of service"},
+		{node2, ", maintenance until " + until(30*60_000_000)},
+		{disk2, "maint    until " + until(30*60_000_000) + ", or node maintenance -end"},
+		{node3, "node-3  down, out of service"},
+		{disk3, "hold     refills held until " + until(2*3600_000_000) + ", or node hold -end"},
+	} {
+		if !strings.Contains(c.text, c.want) {
+			t.Errorf("want %q in:\n%s", c.want, c.text)
+		}
+	}
+}

@@ -59,10 +59,24 @@
               "gone": {
                 "type": "boolean"
               },
+              "hold": {
+                "type": "boolean"
+              },
+              "hold_left_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "log": {
                 "pattern": "^[0-9]+$",
                 "type": "string",
                 "x-rock-solid-name": false
+              },
+              "maintenance": {
+                "type": "boolean"
+              },
+              "maintenance_left_us": {
+                "minimum": 0,
+                "type": "integer"
               },
               "node": {
                 "minimum": 0,
@@ -79,6 +93,13 @@
         "format_level": {
           "minimum": 0,
           "type": "integer"
+        },
+        "out_of_service": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         },
         "pools": {
           "items": {
