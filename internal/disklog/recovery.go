@@ -1381,7 +1381,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.resume = make([]cursor, len(r.lanes))
 	for s := range r.lanes {
 		st := &r.lanes[s]
-		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state == segSlot || r.segs[seg].state == segFree })
+		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state != segUsed })
 		if len(st.segs) == 0 {
 			continue
 		}
@@ -1441,7 +1441,7 @@ func (r *Recovery) finish(out *Output) {
 	out.Events = append(out.Events, Event{Kind: Recovered, LSN: r.durable})
 }
 
-// Log returns recovery's buffers and resumes group commit after the durable log, each lane appending to its newest segment; a lane past the configured merge workers takes no more records.
+// Log returns recovery's buffers and resumes group commit after the durable log, each lane appending to its newest segment recovery keeps; a lane past the configured merge workers takes no more records.
 func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 	if r.phase != recDone {
 		return nil, r.stepErr()
