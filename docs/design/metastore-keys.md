@@ -19,6 +19,7 @@ Continues [Metadata layer: MetaStore](metastore.md#metadata-layer-metastore).
 | `ctl/shardmap/{group}` | The group's range start, the last replica ID handed out in it, and its voters |
 | `ctl/node/{node}` | Present while the node is [out of service](operator-tools.md#actions) |
 | `ctl/audit/{seq}` | One operator command that committed: the time the command line read, the command, its arguments and the operator's self-declared name ([Audit log](operator-tools.md#actions)) |
+| `ctl/export/` | The newest [metadata export](operating.md#metadata-exports)'s time, the newest verified one's and whether it verified |
 
 Every PG entry and group is stored as a head, as [large values](#metastore-keys-and-transactions) are. The leader commits what one step decides as one `Txn` (or several tables, below), one in flight at a time: the pool changes it staged, the table's head with the pool headers and PG entries that changed, the changed groups with a new shard-map version, the changed disks with a new disk-record version, and a raised format level. A step that changes nothing commits nothing, so the table epoch rises only with a change. The `Txn` opens with a `Check` that the table head, the shard-map and disk-record versions, the format level and every pool the table is computed from still hold what this leader last committed, so a deposed leader's commit fails and it reads `ctl/` back, as a new leader does; its staged pool changes are checked again there and dropped with their error if the rules refuse them. Nothing is handed out before its `Txn` commits, since a plan handed out first could be lost in a failover and its replica ID reused on another node. So a commit whose answer was lost is never handed out by the commit itself: after a failover, or an answer that is an error, the leader hands every group's committed entry to its leader once more, and the whole table once to each node whose heartbeat shows an older epoch.
 
@@ -35,7 +36,7 @@ Keys are written below as paths. On disk, each `word/` is a one-byte tag, and in
 | Level | Tags |
 | --- | --- |
 | First byte | `0x00` reserved for a state's own mark ([The control-plane host's checkpoint](metastore-sharding.md#metastore-sharding-and-hosts)), `0x01` ctl, `0x02` volume, `0x03` fs, `0x04` s3 |
-| `ctl/` | `0x01` pool, `0x02` placement table, `0x03` membership, `0x04` session, `0x05` format level, `0x06` shard map, `0x07` node, `0x08` audit |
+| `ctl/` | `0x01` pool, `0x02` placement table, `0x03` membership, `0x04` session, `0x05` format level, `0x06` shard map, `0x07` deleting, `0x08` node, `0x09` audit, `0x0a` export |
 | `volume/{id}/` | `0x01` attach, `0x02` snap, `0x03` record, `0x04` name, `0x05` client |
 | An inode's keys (sequence ≥ 1) | `0x01` a, `0x02` x, `0x03` t (symlink target), `0x04` l, `0x05` d, `0x06` c, `0x07` P (a directory's parent) |
 | A slot's keys (sequence 0) | `0x10` n, `0x11` u (bytes of the slot's regular files; a symlink's target counts nothing), `0x12` o, `0x13` p, `0x14` r, `0x15` f (next free slot, at the shard's lowest slot only) |
