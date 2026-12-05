@@ -47,6 +47,7 @@ owed() {
 
 # post comments $report on issue $n and swaps its needs-triage label for $class.
 post() {
+	report=${report//"$work"/\$work}
 	if [ -n "$dry" ]; then
 		echo "gh issue edit $n --remove-label needs-triage --add-label $class"
 		echo "gh issue comment $n"
@@ -78,6 +79,7 @@ else
 		[[ $src =~ ^[0-9]+$ ]] || { echo "triage: $src is no issue number or file" >&2; exit 2; }
 		n=$src body=$("${timed[@]}" 120 gh issue view "$n" --json body -q .body)
 	fi
+	body=${body//$'\r'/}
 	# Only the first line is the Mac's (tools/sweep); the rest quotes hosts' logs. The commit, test and
 	# package come from that line, and the seed from the replay under the worktree line of that commit.
 	read -r commit test pkg < <(sed -nE '1s/^The seed sweep'\''s range [0-9]+ at ([0-9a-f]{7,40}) failed `(Test[A-Za-z0-9_]+)` in `((internal|cmd|tools)\/[a-z0-9_/]+)` .*/\1 \2 \3/p' <<<"$body") || true

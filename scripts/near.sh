@@ -1,8 +1,9 @@
 #!/bin/bash
 # Near-trace search ("Triage of a failing seed" in docs/design/protocol-models.md): the state the spec
-# took a trace to, STEPS steps before the line that broke one of the model's invariants, becomes TLC's
-# Init, and TLC explores the model's whole Next from it to DEPTH steps with the model's invariants that
-# the trace spec checks, going on past each violation. Prints each counterexample found once, by its
+# took a trace to, STEPS steps before the first state that broke one of the model's invariants (bisected
+# for one the trace spec checks only at its end), becomes TLC's Init, and TLC explores the model's
+# whole Next from it to DEPTH steps with the model's invariants that the trace spec checks, going on
+# past each violation. Prints each counterexample found once, by its
 # invariant and its actions, and leaves the search as near_<name>.tla and near-<name>.cfg in OUT. They
 # are a search aid, not a regression check of the model's fix: NearInit is a state of the unfixed
 # model, which the fix may leave unreachable (the search then still fails) or ill-typed.
@@ -43,24 +44,23 @@ mkdir -p "$out"
 [ "$out" -ef "models/$m" ] || cp "models/$m/$m.tla" "$out/"
 mod=near_$name cfg=near-$name.cfg
 
-# The behavior TLC printed for the check: state k's conjuncts of the model's variables, the trace spec's own dropped.
+jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar
+# The behavior TLC printed for the check: each state's conjuncts of the model's variables, the trace
+# spec's own dropped, as $work/near-states/<k>.
 tvars=" $(sed -n 's/^VARIABLES* //p' "models/$m/trace_$t.tla" | tr ',' ' ') "
-awk -v back="$steps" -v tvars="$tvars" '
+rm -rf "$work/near-states"
+mkdir -p "$work/near-states"
+awk -v d="$work/near-states" -v tvars="$tvars" '
 	/^State [0-9]+:/ { n++; on = 1; next }
 	on && NF == 0 { on = 0; next }
-	on { s[n] = s[n] $0 "\n" }
-	END {
-		k = n - back > 1 ? n - back : 1
-		printf "%d %d\n", k, n
-		m = split(s[k], l, "\n")
-		for (i = 1; i <= m; i++) {
-			split(l[i], w, " ")
-			if (w[1] == "/\\") keep = index(tvars, " " w[2] " ") == 0
-			if (keep && l[i] != "") print "    " l[i]
-		}
+	on {
+		split($0, w, " ")
+		if (w[1] == "/\\") keep = index(tvars, " " w[2] " ") == 0
+		if (keep) print "    " $0 >(d "/" n)
 	}
-' "$dir/out" >"$work/near-state"
-read -r from total <"$work/near-state"
+	END { print n }
+' "$dir/out" >"$work/near-total"
+total=$(cat "$work/near-total")
 # The model's invariants the trace spec checks, directly or through an AtEnd wrapper; a state that breaks
 # one is reported and not explored past, so each counterexample is a first violation.
 invs=$(awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print $1 }' "$dir/trace_$t.cfg" |
@@ -68,32 +68,61 @@ invs=$(awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print
 		i=$(sed -nE "s#^$i == line <= Len\(Trace\) \\\\/ ([A-Za-z0-9_]+)\$#\1#p" "models/$m/trace_$t.tla" | grep . || echo "$i")
 		if grep -q "^$i ==" "models/$m/$m.tla"; then echo "$i"; fi
 	done)
-{
-	echo "---- MODULE $mod ----"
-	echo "\\* scripts/near.sh: trace $base's state $from of $total, $steps steps before $inv broke."
-	echo "EXTENDS $m, Integers, TLC"
-	sed -n '3,/^Trace == <</p' "$dir/trace_data.tla" | sed '$d'
-	awk '/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 1 } /^[^ \t]/ && !/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 0 } on' "models/$m/trace_$t.tla"
-	echo "NearInit =="
-	sed 1d "$work/near-state"
-	echo "NearDepth =="
-	echo "    /\\ TLCGet(\"level\") <= $depth"
-	printf '    /\\ %s\n' $invs
-	echo "===="
-} >"$out/$mod.tla"
-{
-	echo "\\* module: $mod"
-	echo "\\* scripts/near.sh $base, $steps steps back, depth $depth, from the unfixed model's state: a search aid, not the fix's regression check."
-	echo "INIT NearInit"
-	echo "NEXT Next"
-	awk '/^CONSTANTS?/ { on = 1 } /^[A-Z]/ && !/^CONSTANTS?/ { on = 0 } on' "$dir/trace_$t.cfg"
-	echo "CONSTRAINT NearDepth"
-	echo "CHECK_DEADLOCK FALSE"
-	echo "INVARIANTS"
-	printf '    %s\n' $invs
-} >"$out/$cfg"
 
-jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar
+# search writes module $1 in directory $2, from state $3 to depth $4, checking the invariants $5.
+search() {
+	local mod=$1 at=$2 from=$3 depth=$4 checks=$5
+	{
+		echo "---- MODULE $mod ----"
+		echo "\\* scripts/near.sh: trace $base's state $from of $total, $steps steps before $inv broke."
+		echo "EXTENDS $m, Integers, TLC"
+		sed -n '3,/^Trace == <</p' "$dir/trace_data.tla" | sed '$d'
+		awk '/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 1 } /^[^ \t]/ && !/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 0 } on' "models/$m/trace_$t.tla"
+		echo "NearInit =="
+		cat "$work/near-states/$from"
+		echo "NearDepth =="
+		echo "    /\\ TLCGet(\"level\") <= $depth"
+		printf '    /\\ %s\n' $checks
+		echo "===="
+	} >"$at/$mod.tla"
+	{
+		echo "\\* module: $mod"
+		echo "\\* scripts/near.sh $base, $steps steps back, depth $depth, from the unfixed model's state: a search aid, not the fix's regression check."
+		echo "INIT NearInit"
+		echo "NEXT Next"
+		awk '/^CONSTANTS?/ { on = 1 } /^[A-Z]/ && !/^CONSTANTS?/ { on = 0 } on' "$dir/trace_$t.cfg"
+		echo "CONSTRAINT NearDepth"
+		echo "CHECK_DEADLOCK FALSE"
+		echo "INVARIANTS"
+		printf '    %s\n' $checks
+	} >"$at/${mod/near_/near-}.cfg"
+}
+
+# A trace spec checks an invariant it wraps in AtEnd only at the last line, and its break stays: the
+# search starts before the first state that breaks it, found by bisecting the behavior, a state per TLC
+# run with no step taken (depth -1).
+first=$total
+if ! awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on { print $1 }' "$dir/trace_$t.cfg" | grep -qx "$inv"; then
+	mkdir -p "$work/near-probe"
+	cp "models/$m/$m.tla" "$work/near-probe/"
+	lo=1 hi=$total
+	while [ $((hi - lo)) -gt 1 ]; do
+		mid=$(((lo + hi) / 2))
+		search near_probe "$work/near-probe" "$mid" -1 "$inv"
+		(cd "$work/near-probe" && java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
+			-metadir "$work/near-meta" -config near-probe.cfg near_probe.tla) >"$work/near-probe.out" 2>&1 || true
+		rm -rf "$work/near-meta"
+		if grep -q "^Error: Invariant $inv is violated" "$work/near-probe.out"; then hi=$mid; elif grep -q '^Finished' "$work/near-probe.out"; then lo=$mid; else
+			echo "near: TLC failed on the probe of state $mid:"
+			grep -m5 -E 'Error|error|Exception' "$work/near-probe.out"
+			exit 1
+		fi
+	done
+	first=$hi
+fi
+from=$((first - steps > 1 ? first - steps : 1))
+search "$mod" "$out" "$from" "$depth" "$invs"
+
 start=$SECONDS
 rc=0
 (cd "$out" && perl -e 'alarm shift; exec @ARGV' "${NEAR_SECONDS:-600}" java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" \
@@ -117,5 +146,5 @@ awk '
 	function row() { c[inv ": " (acts == "" ? "the start state already" : acts)]++; inv = "" }
 	END { for (k in c) printf "%5d  %s\n", c[k], k }
 ' "$work/near.out" | sort -rn >"$work/near-found"
-echo "near: from state $from of $total of $base ($steps steps before $inv broke), $how: $(wc -l <"$work/near-found" | tr -d ' ') distinct counterexamples; $out/$cfg"
+echo "near: from state $from of $total of $base ($steps steps before state $first broke $inv), $how: $(wc -l <"$work/near-found" | tr -d ' ') distinct counterexamples; $out/$cfg"
 cat "$work/near-found"

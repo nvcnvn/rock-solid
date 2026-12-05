@@ -21,3 +21,7 @@ docs/refs/
 .claude/worktrees/
 /rock-solid
 /cmd/rock-solid/rock-solid
+
+# Tools built at the repo root by go build ./tools/...
+/fleet
+/sweep

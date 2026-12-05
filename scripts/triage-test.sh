@@ -44,8 +44,8 @@ expect "a run with no trace failed again" "(failed again)" "$tmp/none"
 
 # A seed that passes on its replay has a trace too, of a passing run: no class read from it may stand
 # for the failure (suspect-review blocker 2). Seed 0 of the primary-change run passes, and its trace
-# conforms.
-issue TestPeeringKeepsAcknowledgedWritesAcrossPrimaries internal/chunkstore 0 >"$tmp/pass.md"
+# conforms. The body has CRLF line ends, as GitHub's web editor leaves them.
+issue TestPeeringKeepsAcknowledgedWritesAcrossPrimaries internal/chunkstore 0 | perl -pe 's/\n/\r\n/' >"$tmp/pass.md"
 scripts/triage.sh -dry-run "$tmp/pass.md" >"$tmp/pass" 2>&1 || true
 expect "a seed that passes on its replay" "add-label not-reproduced" "$tmp/pass"
 if grep -q "TLC" "$tmp/pass"; then
@@ -54,8 +54,8 @@ if grep -q "TLC" "$tmp/pass"; then
 	failed=1
 else echo "ok   a seed that passes on its replay is not classed by its trace"; fi
 
-# Host text below the first line cannot name the replay: here the first part has none, and a log's
-# tail names one at another commit.
+# A host's text below the first line can name a replay only at the first line's commit: here the
+# first part has none, and a log's tail names one at another commit.
 {
 	issue TestPeeringKeepsAcknowledgedWritesAcrossPrimaries internal/chunkstore 0 | sed '/^Replay/,$d'
 	echo "The log names no replay command."
@@ -96,7 +96,12 @@ CONFORM_DIR=$tmp/merge CONFORM_PLANTS=mergeOnDropped GOMEMLIMIT=3GiB go test -co
 SPEC_SET='Bugs = {"ListerOrders", "MergeOnDropped"}' WORKERS=2 HEAP=3g NEAR_SECONDS=300 \
 	scripts/triage.sh -dry-run -trace "$tmp/merge/mergeOnDropped-1.trace" >"$tmp/atend" 2>&1 || true
 expect "an invariant checked at the trace's end" "add-label protocol-suspect" "$tmp/atend"
-expect "its near search" "MergesOnKept: " "$tmp/atend"
+expect "its near search, from before the first state breaking it" "MergesOnKept: [A-Z]" "$tmp/atend"
+if grep -qE '(/var/folders|/tmp)/' "$tmp/atend"; then
+	echo "FAIL the comment names a path of this machine:"
+	cat "$tmp/atend"
+	failed=1
+else echo "ok   the comment names no path of this machine"; fi
 
 SPEC_SET="CatchUpFirst = FALSE" WORKERS=2 HEAP=3g NEAR_SECONDS=300 scripts/triage.sh -dry-run -trace "$trace" >"$tmp/suspect" 2>&1 || true
 expect "the rule's spec variant" "add-label protocol-suspect" "$tmp/suspect"
