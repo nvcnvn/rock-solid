@@ -56,11 +56,14 @@
 \* down ones included, and starts only if no peer holding a log recorded it, and no peer
 \* holding a log recorded any peer that answers with no log: a peer whose log was lost forgot
 \* whom it recorded, so its answer stands only if it never acted. Otherwise the replica waits,
-\* down for good under its ID, until a replica of a new ID the plan names replaces it. Each
-\* answer fences the asker's lost log: the peer drops any message of it still in flight, which
-\* here, where messages are not modelled, the ask taken as one step covers. It is safe while
-\* fewer than a quorum of the group's logs are lost: a replica acted only in a term whose
-\* leader recorded it and was recorded by a quorum, of which a peer still holds its log.
+\* down for good under its ID, and so does every later start, a replacement of a new ID too:
+\* its peers keep their records of it, and a replica that never runs is never deleted, so no
+\* replica with no log starts until a step this spec lacks removes it (the item "Replace a
+\* control-plane voter"). Each answer fences the asker's lost log: the peer drops any message
+\* of it still in flight, which here, where messages are not modelled, the ask taken as one
+\* step covers. It is safe while fewer than a quorum of the group's logs are lost: a replica
+\* acted only in a term whose leader recorded it and was recorded by a quorum, of which a peer
+\* still holds its log.
 \*
 \* A replica learns its removal by applying it or from a notice. It never applies it to its
 \* configuration, but stays a voter of the joint one, campaigning, voting, leading, taking
