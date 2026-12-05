@@ -62,6 +62,8 @@
 \* control-plane voter"). Each answer fences the asker's lost log: the peer drops any message
 \* of it still in flight. Messages are not modelled but one: a vote the lost log sent before the
 \* loss may reach its candidate after, and count, until that candidate answered the ask (Late).
+\* Only votes come late: a late append answer has the same shape, as its leader records the lost
+\* log before it counts the answer and is fenced once it answers the ask.
 \* The code takes the answers one at a time, in rounds (Ask = "rounds"); Ask = "once" takes them
 \* all in the step that starts, which costs far fewer states. It is safe while fewer than a
 \* quorum of the group's logs are lost: a replica acted only in a term whose leader recorded it
