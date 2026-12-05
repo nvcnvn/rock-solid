@@ -65,8 +65,10 @@ type ctlMachine struct {
 	// ask is the voter, with no log, asking its peers before it makes one.
 	ask     *meta.CtlAsk
 	waiting []uint32
-	out     meta.CtlHostOutput
-	td      *tcp.Driver
+	// later are the calls posted while the host was not yet made.
+	later []func(*core.Context, *meta.CtlHost)
+	out   meta.CtlHostOutput
+	td    *tcp.Driver
 	// report is the voter's facts, kept between answers.
 	report node.CtlReport
 	// fits is set once the served log's formatted size passed replayFits: a file grown since its
@@ -270,7 +272,13 @@ func (p *ctl) Stop() { p.l.Stop() }
 
 // call runs f on the voter's loop at its next event, once its host has started.
 func (p *ctl) call(f func(ctx *core.Context, h *meta.CtlHost)) {
-	p.mail.post(func(ctx *core.Context) { f(ctx, p.m.h) })
+	p.mail.post(func(ctx *core.Context) {
+		if p.m.h == nil {
+			p.m.later = append(p.m.later, f)
+			return
+		}
+		f(ctx, p.m.h)
+	})
 }
 
 func (p *ctl) fail(err error) {
@@ -319,6 +327,10 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 	if m.h == nil {
 		return append(acts, m.out.Actions...)
 	}
+	for _, f := range m.later {
+		f(ctx, m.h)
+	}
+	m.later = nil
 	if !asked && !wake(ev) {
 		m.h.OnEvent(ctx, ev, &m.out)
 	}
