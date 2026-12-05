@@ -155,8 +155,8 @@ func (m *Machine) raised(o *op, out *Output) {
 		}
 		if extends(o, n) && m.unpurged(n) {
 			m.unlock(o, out)
-			m.purge(o, ino, false, out)
 			o.step = writePurge
+			m.purge(o, ino, false, out)
 			return
 		}
 		if !past(o, n) {
@@ -515,8 +515,8 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if n.written > a.Size && m.unpurged(n) {
 			m.unlock(o, out)
-			m.purge(o, ino, false, out)
 			o.step = writePurge
+			m.purge(o, ino, false, out)
 			return
 		}
 		b := a

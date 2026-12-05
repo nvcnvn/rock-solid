@@ -28,8 +28,8 @@ type truncGhost struct {
 	cuts    map[uint64][]cut
 	writes  map[uint64]*ghostWrite
 	byIno   map[uint64][]*ghostWrite
-	// inos are the inodes a process or a name ever held: a call of a crashed node's may still cut
-	// one that none holds now.
+	// inos are the inodes a process or a name held that the current state still has: a call of a
+	// crashed node's may still cut one that none holds now.
 	inos []uint64
 	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
 	slow error
@@ -76,7 +76,7 @@ func (g *truncGhost) watch(ino uint64) {
 	}
 }
 
-// observe notes, for each file a process or a name ever held, each cut the current state took: a
+// observe notes, for each file a process or a name held that still exists, each cut the current state took: a
 // purge entry that appeared, or whose start moved down, as a truncate's does, whether or not the
 // size went down, since a truncate also cuts the bytes its node wrote but had not committed; and
 // the end of its purge. It checks each larger size: after a cut, only a write or truncate that
@@ -95,11 +95,13 @@ func (r *fsRun) observe() {
 			g.watch(pr.ino)
 		}
 	}
+	live := g.inos[:0]
 	for _, ino := range g.inos {
 		a, p, pending, ok := r.look(s, ino)
 		if !ok {
 			continue
 		}
+		live = append(live, ino)
 		was, seen := g.size[ino]
 		start, had := g.start[ino], g.pending[ino]
 		g.size[ino], g.pending[ino], g.start[ino] = a.Size, pending, p.Start
@@ -124,6 +126,7 @@ func (r *fsRun) observe() {
 			g.slow = fmt.Errorf("inode %x's purge from %d, cut at %d, ended at %d", ino, cs[n-1].size, cs[n-1].at, now)
 		}
 	}
+	g.inos = live
 }
 
 // grown is the most a file may hold after cut c: its size, or the end of a write or the size of a

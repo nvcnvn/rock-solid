@@ -357,11 +357,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if resize && !m.fits(o, n, s.Size, nil, out) || !m.lock(o, n) || resize && !m.flush(o, n, out) {
 			return
 		}
+		o.step = 1
 		m.fetch(o, ino, o.again || n.attr.Mode&meta.ModeType == meta.ModeDir, out)
 		if resize {
 			m.purge(o, ino, false, out)
 		}
-		o.step = 1
 	case 1:
 		if _, ok := m.took(o, ino); !ok {
 			m.fail(o, ENOENT, out)
