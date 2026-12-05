@@ -194,10 +194,12 @@ func main() {
 		os.Exit(runCSI(os.Args[2:], os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "meta":
 		os.Exit(runMeta(os.Args[1:], os.Stdout, os.Stderr))
+	case len(os.Args) >= 2 && os.Args[1] == "upgrade":
+		os.Exit(runUpgrade(os.Args[2:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "holder":
 		os.Exit(runHolder(os.Args[2:], os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|holder|disk|pool|pg|volume|meta|inspect|status|explain|audit|exporter|facts|support-bundle|debug|csi [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|holder|upgrade|disk|pool|pg|volume|meta|inspect|status|explain|audit|exporter|facts|support-bundle|debug|csi [flags]")
 		os.Exit(2)
 	}
 	if err != nil {

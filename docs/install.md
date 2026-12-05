@@ -6,8 +6,8 @@ assumes you know Kubernetes, Helm and CSI.
 
 **It is early.** Run it only on a test cluster, with data you can lose:
 
-- No upgrades: no `rock-solid upgrade` yet, and daemons of different builds cannot talk to each other,
-  so a new build means stopping the workloads and every daemon.
+- No upgrades across builds: daemons of different builds cannot talk to each other, so a new build
+  means stopping the workloads and every daemon. `rock-solid upgrade` only restarts nodes one at a time.
 - Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
   the metadata, and `rock-solid meta restore -from <export>` loads it into new metadata groups with
   every storage node and client stopped and the control plane running, losing every change since the
