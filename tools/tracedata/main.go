@@ -238,163 +238,12 @@ func decidedNext(rest []trace.Record, f uint64) uint64 {
 	return 0
 }
 
-func (g *gen) line(format string, args ...any) {
-	g.lines = append(g.lines, "["+fmt.Sprintf(format, args...)+"]")
-}
-
-// lineAt writes a line at position at, before the lines already there, and keeps the marked positions on the lines they name.
-func (g *gen) lineAt(at int, format string, args ...any) {
-	if at == len(g.lines) {
-		g.line(format, args...)
-		return
-	}
-	g.lines = slices.Insert(g.lines, at, "["+fmt.Sprintf(format, args...)+"]")
-	for k, p := range g.left {
-		if p >= at {
-			g.left[k] = p + 1
-		}
-	}
-	for k, p := range g.formatAt {
-		if p >= at {
-			g.formatAt[k] = p + 1
-		}
-	}
-	for k, p := range g.orderAt {
-		if p >= at {
-			g.orderAt[k] = p + 1
-		}
-	}
-	for k, p := range g.landAt {
-		if p > at {
-			g.landAt[k] = p + 1
-		}
-	}
-	for _, m := range []map[int]int{g.mergedAt, g.takenAt} {
-		for k, p := range m {
-			if p >= at {
-				m[k] = p + 1
-			}
-		}
-	}
-}
-
-// moveBack moves line from to just before line to, an earlier one, and keeps the marked positions on the lines they name.
-func (g *gen) moveBack(from, to int) {
-	l := g.lines[from]
-	g.lines = slices.Delete(g.lines, from, from+1)
-	type mark struct {
-		m map[int]int
-		k int
-	}
-	var named []mark
-	for _, m := range []map[int]int{g.mergedAt, g.takenAt} {
-		for k, p := range m {
-			if p == from {
-				named = append(named, mark{m, k})
-			} else if p > from {
-				m[k] = p - 1
-			}
-		}
-	}
-	for _, m := range []map[[2]uint64]int{g.left, g.orderAt} {
-		for k, p := range m {
-			if p > from {
-				m[k] = p - 1
-			}
-		}
-	}
-	for k, p := range g.formatAt {
-		if p > from {
-			g.formatAt[k] = p - 1
-		}
-	}
-	for k, p := range g.landAt {
-		if p > from+1 {
-			g.landAt[k] = p - 1
-		}
-	}
-	g.lineAt(to, "%s", l[1:len(l)-1])
-	for _, x := range named {
-		x.m[x.k] = to
-	}
-}
-
-// takeMerged moves the newest send of write w the spec's pin merged with an attempt already taken to just after that
-// take, as an order or reanswer with no send since it takes another attempt the primary held beside that one.
-func (g *gen) takeMerged(w int) {
-	if m, ok := g.mergedAt[w]; ok && g.unanswered[w] == 0 && m < g.takenAt[w] {
-		g.moveLine(m, g.takenAt[w])
-		delete(g.mergedAt, w)
-	}
-}
-
-// moveLine moves line from to just after line to, a later one, and keeps the marked positions on the lines they name.
-func (g *gen) moveLine(from, to int) {
-	l := g.lines[from]
-	copy(g.lines[from:to], g.lines[from+1:to+1])
-	g.lines[to] = l
-	for _, m := range []map[int]int{g.mergedAt, g.takenAt} {
-		for k, p := range m {
-			if p > from && p <= to {
-				m[k] = p - 1
-			}
-		}
-	}
-	for _, m := range []map[[2]uint64]int{g.left, g.orderAt} {
-		for k, p := range m {
-			if p > from && p <= to {
-				m[k] = p - 1
-			}
-		}
-	}
-	for k, p := range g.formatAt {
-		if p > from && p <= to {
-			g.formatAt[k] = p - 1
-		}
-	}
-	for k, p := range g.landAt {
-		if p > from+1 && p <= to+1 {
-			g.landAt[k] = p - 1
-		}
-	}
-}
-
 // leave marks that node n leaves PG f's activated interval at the next line.
 func (g *gen) leave(n int, f uint64) {
 	k := [2]uint64{uint64(n), f}
 	if _, ok := g.left[k]; !ok {
 		g.left[k] = len(g.lines)
 	}
-}
-
-// recoveredAt is where a recovery write of chunk c in interval iv of PG f to node n read from spec disk s, logged under version rv, lands: the spec takes its read and its write as one step while its primary leads, so a record from after the primary, the target or the source left the interval goes before the first of those steps, across lines that keep what Recover reads. The store took the write in time, as maydeliver lets an open version land, but only one the primary ordered before that step moves; any other stays where the check refuses it. The target's store logged the versions of iv up to rv before the recovery, so their lines after that step are copied before it, and the originals stutter.
-func (g *gen) recoveredAt(f, c, iv uint64, n int, s, rv uint64) int {
-	at := len(g.lines)
-	for _, x := range []int{g.primary[f], n} {
-		if p, ok := g.left[[2]uint64{uint64(x), f}]; ok {
-			at = min(at, p)
-		}
-	}
-	if p, ok := g.formatAt[s]; ok {
-		at = min(at, p)
-	}
-	if p, ok := g.orderAt[[2]uint64{c, iv}]; !ok || p >= at {
-		return len(g.lines)
-	}
-	var landed []string
-	for _, l := range g.lines[at:] {
-		for _, kind := range []string{"logged", "maydeliver"} {
-			v, ok := strings.CutPrefix(l, fmt.Sprintf(`[k |-> "%s", n |-> %d, c |-> %d, v |-> `, kind, n, g.chunk(c)))
-			if x, err := strconv.ParseUint(strings.TrimSuffix(v, "]"), 10, 64); ok && err == nil && !slices.Contains(landed, l) && x/verBase == iv && x <= (rv>>32)*verBase+rv&(1<<32-1) {
-				landed = append(landed, l)
-			}
-		}
-	}
-	for _, l := range landed {
-		g.lineAt(at, "%s", strings.TrimSuffix(strings.TrimPrefix(l, "["), "]"))
-		at++
-	}
-	return at
 }
 
 func marks(m uint64) string { return [...]string{"up", "down", "maint"}[m] }
@@ -974,25 +823,6 @@ func (g *gen) specDisk(n int) uint64 {
 		return d
 	}
 	return uint64(n)
-}
-
-// sentBefore moves the sends of write w after its newest answer line, which its client just heard, to before that line, which
-// answers them: the client sent them before it heard, and the spec's client hears in the step that answers, then sends no more.
-func (g *gen) sentBefore(w int) {
-	at := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, g.answer[w]) })
-	send := fmt.Sprintf(`[k |-> "send", w |-> %d]`, w)
-	for i := at + 1; i < len(g.lines); i++ {
-		if g.lines[i] == send {
-			g.moveBack(i, at)
-			at, g.unanswered[w] = at+1, g.unanswered[w]-1
-		}
-	}
-}
-
-// answered is the heard field of an answer line of write w: a token its client hearing it marks TRUE, FALSE once written.
-func (g *gen) answered(w int) string {
-	g.answer[w] = fmt.Sprintf("@heard%d@", len(g.lines))
-	return g.answer[w]
 }
 
 // decide writes the peer line of decision r. Peer reads each reply from the state of the disk that sent it, and Format

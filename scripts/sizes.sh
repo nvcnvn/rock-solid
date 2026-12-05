@@ -23,7 +23,6 @@ internal/chunkstore/index.go 1251
 internal/raftshard/host.go 1248
 internal/loop/looptest/round_test.go 1149
 internal/raftshard/shard.go 1047
-tools/tracedata/main.go 1142
 internal/meta/members_test.go 1038
 '
 
