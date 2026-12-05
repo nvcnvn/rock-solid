@@ -353,7 +353,9 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 // The run's own: 4561, a write matched to a process by the mount run's per-process ID, which
 // every writer of the truncate run shares; 5623, a cut in the very tick a write was called, taken
 // as before it; 8506, a truncate's Txn held by its router for an election that ended just past
-// runFor + Lease, its node's drain waiting for the router's retry.
+// runFor + Lease, its node's drain waiting for the router's retry; 4715, a truncate in flight at
+// its node's crash, applied and purged while no process held the file and setup, its create's
+// answer lost, still named the name's old inode, so no cut was seen.
 func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
@@ -366,6 +368,7 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 		{plants{}, 4561},
 		{plants{}, 5623},
 		{plants{}, 8506},
+		{plants{}, 4715},
 	} {
 		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)
