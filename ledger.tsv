@@ -93,3 +93,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-05T06:09:31Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	51	167184	6	546.7	ok	-
 2026-12-05T06:45:28Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	52	167184	6	544.7	ok	-
 2026-12-05T07:28:17Z	c2ab304bfbae8fb3f6525850165ee365cc65fe94	53	166312	5	576.4	fail	TestAuditorQuietOnAHaltedReplica@7952,TestTheTruncateRunKeepsItsInvariants@8081
+2026-12-05T12:39:03Z	7d73dd8a9dd4732a221f00767482b6f9de71c9e7	54	0	1	0.0	incomplete	-
