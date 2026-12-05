@@ -102,3 +102,29 @@ func TestFinalizeWaitsForEveryVoter(t *testing.T) {
 		t.Fatalf("finalize to 2 was taken with two voters on release 1: %d voters stopped", stopped)
 	}
 }
+
+// A control-plane voter restarted on a release below the committed format level stops for good,
+// and the group goes on under the others.
+func TestAVoterRestartedBelowTheFormatLevelStops(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
+	for _, h := range r.hs {
+		h.release = 2
+	}
+	l := r.leader()
+	r.run(reportInterval * 2)
+	if c := r.hs[l].Control(); c == nil || c.Format() != 2 {
+		t.Fatalf("the first leader committed no level 2: %v", c)
+	}
+	old := (l + 1) % 3
+	cfg := r.config(old)
+	cfg.Release = 1
+	r.restartWith(old, cfg)
+	r.failing = true
+	r.run(reportInterval * 3)
+	if !errors.Is(r.hs[old].Err(), ErrOldRelease) {
+		t.Fatalf("voter %d on release 1 under level 2: err %v", old, r.hs[old].Err())
+	}
+	if l := r.leader(); l == old || r.hs[l].Err() != nil {
+		t.Fatalf("voter %d leads after stopping", l)
+	}
+}
