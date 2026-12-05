@@ -2247,9 +2247,9 @@ func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Outp
 
 // itemDone counts an item of the op resolved and reports whether all are; a failed op gives back
 // the chunk's epoch when its freeze did not become durable, and its version when none of its items
-// did, unless it is gated: a primary may have sent a gated version to members, so it is not given
-// back here. Its number can still return once releaseChunk forgets the chunk; the replica ends the
-// interval, and the next numbers from a later one.
+// did and no op has taken a number since, unless it is gated: a primary may have sent a gated
+// version to members, so it is not given back here. Its number can still return once releaseChunk
+// forgets the chunk; the replica ends the interval, and the next numbers from a later one.
 func (s *Store) itemDone(oi int32, out *Output) bool {
 	o := &s.ops[oi]
 	if o.left--; o.left > 0 {
@@ -2261,10 +2261,10 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	cs := &s.chunks[o.chunk]
 	if o.err != nil {
 		s.memberFailed(o)
-		// The writes ordered after a failed one may hold its bytes; the log fails them too, since
-		// it fails a stalled lane's queued items together in submit order, both hot lanes' at once.
-		if !o.holdsVersion() && !o.req.Gated {
-			cs.version = min(cs.version, o.prevVer)
+		// The log fails with it the writes queued after it, which may hold its bytes; one submitted
+		// after the failure, while an item of this op was still in a round, may stand on a later number.
+		if !o.holdsVersion() && !o.req.Gated && cs.version == o.version {
+			cs.version = o.prevVer
 		}
 		if len(o.items) > 0 && o.items[0].entry.Kind == disklog.EntryFreeze && o.items[0].state != itemDurable {
 			cs.epoch = min(cs.epoch, o.prevEpoch)
