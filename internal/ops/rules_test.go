@@ -123,6 +123,11 @@ var quiet = map[string]struct {
 	"a stopped node": {func(c *cluster) { c.down(2, 0) }, []string{"lossy_link", "failing_needed"}, false},
 	"the detector marking a voter's disk down": {func(c *cluster) { c.down(3, 0); c.node(10).Leader.Disks[2].Stalled = true }, []string{"failing_needed"}, false},
 	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority", "no_leader"}, false},
+	"a metadata group's election": {func(c *cluster) {
+		for n := uint32(1); n <= 3; n++ {
+			c.node(n).Replicas[0].Term, c.node(n).Replicas[0].Leader = 3, 0
+		}
+	}, []string{"group_short", "group_no_majority", "no_leader"}, false},
 }
 
 // loopsSaw has two loops of node f each report links, as f's answer adds them up.
