@@ -306,7 +306,8 @@ func TestAWriteAnsweredInThePassThatSentItAgainKeepsItsBufferForThatSend(t *test
 	if !pool.Valid(again[0].Msg.Buf) {
 		t.Fatal("the answer freed the buffer its pass's send names")
 	}
-	h.at(h.ctx.Now + 1)
+	h.ctx.Now++
+	h.c.Release(&h.ctx)
 	if pool.Valid(again[0].Msg.Buf) {
 		t.Fatal("a call at a later Now kept the answered write's buffer")
 	}

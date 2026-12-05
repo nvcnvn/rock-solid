@@ -74,7 +74,7 @@ type ClientOutput struct {
 func (o *ClientOutput) Reset() { o.Actions, o.Done, o.Fetch = o.Actions[:0], o.Done[:0], 0 }
 
 // clientOp is one chunk's part of a request: id 0 until a write is given one; sent once it went to
-// peer, last at the pass of its latest send, due again at at, or once the client holds table epoch
+// peer, again once it went twice, last at the pass of its latest send, due again at at, or once the client holds table epoch
 // wait; retry its last wait after a refusal.
 type clientOp struct {
 	token   uint64
@@ -87,6 +87,7 @@ type clientOp struct {
 	buf     core.IOBuf
 	granted bool
 	sent    bool
+	again   bool
 	peer    core.NodeID
 	last    core.Tick
 	at      core.Tick
@@ -111,9 +112,9 @@ type clientPlants struct {
 // ID is taken more than RequestWindow past it, so a write waits for an ID rather than run ahead.
 // A refused request goes again once the client holds the table the refusal names, or after
 // ClientRetryAfter, and one unanswered after ClientResendAfter, or after its connection is lost.
-// A write answered at the ctx.Now of its latest send keeps its buffer until a call at a later Now:
-// every call of a pass shares one Now, and the caller makes a pass's actions before any call at a
-// later Now.
+// A write sent again and answered at the ctx.Now of its latest send keeps its buffer until a call
+// at a later Now (Release): every call of a pass shares one Now, and the caller makes a pass's
+// actions before any call at a later Now.
 type Client struct {
 	cfg     ClientConfig
 	table   Table
@@ -349,15 +350,21 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	freeBuf(ctx, ev.Msg.Buf)
 }
 
-// release frees answered op's buffer, or keeps it as spent while a send of this pass names it.
+// release frees answered op's buffer, or keeps it as spent while a send of this pass names it: one
+// that went again at this Now, as the answer may be to an earlier send. An answer to a write's only
+// send shows that send went out.
 func (c *Client) release(ctx *core.Context, op *clientOp) {
 	c.reap(ctx, false)
-	if op.buf != core.NoBuf && op.sent && op.last == ctx.Now {
+	if op.buf != core.NoBuf && op.again && op.last == ctx.Now {
 		c.spent, c.spentAt = append(c.spent, op.buf), ctx.Now
 		return
 	}
 	freeBuf(ctx, op.buf)
 }
+
+// Release frees the buffers kept for answered writes once Now moved past their pass. The owner
+// calls it each pass, so a client idle after a pass that kept some holds them no longer.
+func (c *Client) Release(ctx *core.Context) { c.reap(ctx, false) }
 
 // reap frees the spent buffers once a later pass began, or with all, at once.
 func (c *Client) reap(ctx *core.Context, all bool) {
@@ -454,6 +461,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 		c.frame = AppendUpdate(c.frame[:0], &u)
 	}
 	c.emit(to, op.buf, out)
+	op.again = op.sent
 	op.sent, op.peer, op.last, op.at = true, to, ctx.Now, ctx.Now+ClientResendAfter
 	return true
 }

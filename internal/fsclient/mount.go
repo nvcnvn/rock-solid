@@ -185,7 +185,8 @@ func (g *Mount) Ready() bool { return g.m != nil && g.mapped && g.cfg.Pool != 0 
 func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.table.Epoch }
 
 // SetSession takes the node's session, 0 keeping the one it holds, and its lease's time left, 0
-// while none runs. It comes first in a pass, before anything that could make the old client send.
+// while none runs. It comes first in a pass, before anything that could make the old client send,
+// and frees the chunk client's buffers kept for writes answered in an earlier pass.
 // The mount serves no request, sends no chunk write or Txn and answers no READ with what its
 // chunks read while the lease has lapsed, holding them until it runs again: the session's fence
 // comes once the lease ran out, after which its owner may end a drain the mount did not answer
@@ -199,6 +200,9 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.take(ctx, session)
 	}
 	g.until = ctx.Now
+	if g.cl != nil {
+		g.cl.Release(ctx)
+	}
 	g.askVolume(ctx)
 	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence || g.resumed != 0 && !g.mapped {
 		return
