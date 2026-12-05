@@ -225,7 +225,7 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	dst, r = grow(dst)
 	group, id := sh.Name()
 	st := sh.Raft().Status()
-	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: st.Applied,
+	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
 		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
 	for _, h := range halts {
 		if h.Group == group && h.ID == id && h.Index == r.HaltIndex {

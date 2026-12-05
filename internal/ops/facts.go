@@ -542,8 +542,9 @@ type Blocked struct {
 	Candidates []uint32 `json:"candidates"`
 }
 
-// Replica is a metadata or control-plane replica's Raft state; a leader adds its followers' match
-// indexes and, while its configuration is joint, the voters of its incoming and outgoing halves.
+// Replica is a metadata or control-plane replica's Raft state and its state machine's applied
+// index, which stops at a halt; a leader adds its followers' match indexes and, while its
+// configuration is joint, the voters of its incoming and outgoing halves.
 type Replica struct {
 	Group     uint64    `json:"group"`
 	ID        uint64    `json:"id"`
