@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const tiny = `---- MODULE tiny ----
@@ -90,5 +91,23 @@ func TestClassifyReadsTLC(t *testing.T) {
 	}
 	if got := Classify("", true); got.Verdict != "TIMEOUT" {
 		t.Errorf("timed out: %+v", got)
+	}
+}
+
+func TestCachedTimeoutOnlyUnderItsOwnLimit(t *testing.T) {
+	for _, c := range []struct {
+		entry string
+		limit time.Duration
+		ok    bool
+	}{
+		{"KILLED\t12.0\tInv\n", time.Hour, true},
+		{"pass\t700.0\t\n", time.Minute, true},
+		{"TIMEOUT\t600.2\ttime limit\n", 600 * time.Second, true},
+		{"TIMEOUT\t600.2\ttime limit\n", 1800 * time.Second, false},
+		{"garbage", time.Minute, false},
+	} {
+		if _, ok := cached(c.entry, c.limit); ok != c.ok {
+			t.Errorf("cached(%q, %v) = %v, want %v", c.entry, c.limit, ok, c.ok)
+		}
 	}
 }

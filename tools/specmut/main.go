@@ -11,7 +11,8 @@
 // mutant is KILLED when TLC reports a violation, ERROR when TLC stops on an evaluation error (the
 // guard keeps the spec defined), TIMEOUT past three times the configuration's own time (at least
 // 60 s, at most -limit), and SURVIVED when every configuration passes. Results are cached under
-// the hash of the mutant, the configuration and the limit.
+// the hash of the mutant and the configuration, so a run with another limit or on another machine
+// reuses them; a TIMEOUT is reused only under a limit no longer than its own.
 package main
 
 import (
@@ -312,17 +313,15 @@ type runner struct {
 }
 
 func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
-	key := text + "\x00" + r.files[cfg] + "\x00" + limit.String() + "\x00" + filepath.Base(r.jar)
+	key := text + "\x00" + r.files[cfg] + "\x00" + filepath.Base(r.jar)
 	if r.workers != 1 {
 		key += fmt.Sprintf("\x00%d", r.workers)
 	}
 	h := sha256.Sum256([]byte(key))
 	file := filepath.Join(r.cache, hex.EncodeToString(h[:]))
 	if b, err := os.ReadFile(file); err == nil {
-		f := strings.SplitN(string(b), "\t", 3)
-		if len(f) == 3 {
-			secs, _ := strconv.ParseFloat(f[1], 64)
-			return Result{Verdict: f[0], Secs: secs, Why: strings.TrimSpace(f[2])}, nil
+		if res, ok := cached(string(b), limit); ok {
+			return res, nil
 		}
 	}
 	tmp, err := os.MkdirTemp("", "specmut")
@@ -361,6 +360,18 @@ func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
 	}
 	_ = os.WriteFile(file, fmt.Appendf(nil, "%s\t%.1f\t%s\n", res.Verdict, res.Secs, res.Why), 0o644)
 	return res, nil
+}
+
+// cached reads a cached result. Only a TIMEOUT depends on the limit: one cut short of limit is run
+// again.
+func cached(entry string, limit time.Duration) (Result, bool) {
+	f := strings.SplitN(entry, "\t", 3)
+	if len(f) != 3 {
+		return Result{}, false
+	}
+	secs, _ := strconv.ParseFloat(f[1], 64)
+	res := Result{Verdict: f[0], Secs: secs, Why: strings.TrimSpace(f[2])}
+	return res, res.Verdict != "TIMEOUT" || secs >= limit.Seconds()-1
 }
 
 func (r *runner) mutantLimit(base float64) time.Duration {
