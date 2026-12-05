@@ -139,6 +139,9 @@ type nodeConfig struct {
 // release is the format level this build's nodes report.
 const release = 1
 
+// binaryBuild names this binary in its facts.
+var binaryBuild = build()
+
 // build names the binary: its module version, else its VCS revision, with "+dirty" for a tree
 // built with changes, or "" when the binary carries neither.
 func build() string {
@@ -166,7 +169,7 @@ func build() string {
 
 // machine is the configuration of cfg's node machine.
 func (cfg nodeConfig) machine() node.Config {
-	nc := node.Config{Node: cfg.Node, Release: release, Build: build(), Group: cfg.Group, Seed: rand.Uint64(), MetaOnly: cfg.MetaOnly, Client: cfg.Client, Session: cfg.Mount != 0 || cfg.Session}
+	nc := node.Config{Node: cfg.Node, Release: release, Build: binaryBuild, Group: cfg.Group, Seed: rand.Uint64(), MetaOnly: cfg.MetaOnly, Client: cfg.Client, Session: cfg.Mount != 0 || cfg.Session}
 	for _, v := range cfg.Ctls {
 		nc.Ctls = append(nc.Ctls, core.NodeID{Node: v.Node})
 	}

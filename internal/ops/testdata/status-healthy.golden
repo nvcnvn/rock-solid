@@ -1,5 +1,5 @@
 homelab · 2026-11-28 14:06:30 UTC · read 4 of 4 nodes
-releases  node-1 7, node-2 7, node-3 7, node-10 7
+releases  node-1 7, node-2 7, node-3 7, node-10 7 · format level 7
 HEALTHY
 Every PG has all its copies and every group all its voters.
 now

@@ -20,10 +20,13 @@ func (n *NodeStatus) name() string {
 	return NodeName(n.Node)
 }
 
-// release is the node's release, unknown while its loop 0 did not answer.
+// release is the node's release and build, unknown while its loop 0 did not answer.
 func (n *NodeStatus) release() string {
 	if n.Release == 0 {
 		return "unknown"
+	}
+	if n.Build != "" {
+		return strconv.FormatUint(uint64(n.Release), 10) + " (" + n.Build + ")"
 	}
 	return strconv.FormatUint(uint64(n.Release), 10)
 }
@@ -96,7 +99,14 @@ func (st *Status) Text() string {
 		b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes\n", st.Cluster, st.At, read, known))
 	}
 	if len(rel) > 0 {
-		b.WriteString(fmt.Sprintf("releases  %s\n", strings.Join(rel, ", ")))
+		b.WriteString(fmt.Sprintf("releases  %s", strings.Join(rel, ", ")))
+		if st.Format != 0 {
+			b.WriteString(fmt.Sprintf(" · format level %d", st.Format))
+		}
+		if st.UpgradeInProgress {
+			b.WriteString(" · upgrade in progress")
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString(fmt.Sprintf("%s\n%s\n", strings.ToUpper(st.Name), st.Summary))
 	if st.Action != "" {
