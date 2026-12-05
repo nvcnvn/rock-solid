@@ -1,4 +1,4 @@
-# Once a day, scripts/triage.sh at the head of main for every open sweep issue ("sweep: <Test> fails at
+# Once a day, scripts/retriage.sh at the head of main for every open sweep issue ("sweep: <Test> fails at
 # <commit>"), one hosted job each, at most 3 at a time: it replays the issue's first seed at its commit
 # and at main, runs a fresh range of the test's seeds at main, and comments what it found. It closes
 # nothing: a seed that passes at main proves nothing, and a fix closes its issue with "Fixes #n".
@@ -80,4 +80,4 @@ jobs:
           PKG: ${{ matrix.issue.pkg }}
           TEST: ${{ matrix.issue.test }}
           SEED: ${{ matrix.issue.seed }}
-        run: scripts/triage.sh "$COMMIT" "$PKG" "$TEST" "$SEED"
+        run: scripts/retriage.sh "$COMMIT" "$PKG" "$TEST" "$SEED"

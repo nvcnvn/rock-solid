@@ -4,6 +4,7 @@
 // a part of a sweep range (tools/sweep next -fleet) run by scripts/fleet-chunk.sh in a worktree of
 // the commit swept. A finished chunk is fetched and recorded from the Mac (scripts/sweep-record.sh),
 // so hosts hold no GitHub token; a chunk killed early is not recorded, and its units are swept again.
+// The loop also triages each new sweep issue on the Mac (scripts/triage.sh), one at a time.
 //
 //	fleet run [-dir d] [-repo r] [-ref origin/main] [-minutes 15] [-dry-run] [-once]
 //	fleet status [-dir d]
@@ -104,6 +105,7 @@ func run(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer stop()
 		if !*once {
+			go f.triageLoop(ctx)
 			go func() {
 				for {
 					select {
@@ -571,6 +573,59 @@ func (f *fleet) record(ctx context.Context, c *chunk, dir string) error {
 }
 
 const chunkLogHeader = "end\thost\tcommit\trange\tunits\tjobs\tseconds\tresult"
+
+// triageLoop runs scripts/triage.sh on each open issue labelled needs-triage, one at a time, at
+// start and every 10 minutes, from a worktree of its own at the ref swept; the script reserves its
+// replay and TLC runs through res. An issue whose triage failed waits for the loop's restart.
+func (f *fleet) triageLoop(ctx context.Context) {
+	tried := map[string]bool{}
+	wt := filepath.Join(f.dir, "triage")
+	for {
+		cmd := bound(exec.CommandContext(ctx, "gh", "issue", "list", "--label", "needs-triage", "--state", "open",
+			"--json", "number", "-q", ".[].number"))
+		cmd.Dir = f.repo
+		out, err := cmd.Output()
+		if err != nil {
+			logf("triage: gh issue list: %v", err)
+		}
+		for _, n := range strings.Fields(string(out)) {
+			if tried[n] || ctx.Err() != nil {
+				continue
+			}
+			tried[n] = true
+			if _, err := os.Stat(wt); err != nil {
+				_, err = f.git(ctx, f.repo, nil, "worktree", "add", "-q", "--detach", wt, f.ref)
+			} else {
+				_, err = f.git(ctx, wt, nil, "checkout", "-q", "--detach", f.ref)
+			}
+			if err != nil {
+				logf("triage #%s: %v", n, err)
+				continue
+			}
+			args := []string{n}
+			if f.dryRun {
+				args = []string{"-dry-run", n}
+			}
+			tctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+			cmd := bound(exec.CommandContext(tctx, "scripts/triage.sh", args...))
+			cmd.Dir = wt
+			cmd.Env = append(os.Environ(), f.gitEnv()...)
+			b, err := cmd.CombinedOutput()
+			cancel()
+			for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+				logf("triage #%s: %s", n, l)
+			}
+			if err != nil {
+				logf("triage #%s: %v", n, err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Minute):
+		}
+	}
+}
 
 // logChunk logs a chunk that ended: its seconds are its seeds' run, not a wait in res before it, once
 // it finished.

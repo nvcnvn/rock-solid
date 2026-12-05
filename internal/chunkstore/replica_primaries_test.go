@@ -717,6 +717,21 @@ func runPrimaryRunAt(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	return runPrimaryRunOn(t, seed, plant, crashLeaving, minLive, false, false)
 }
 
+// primaryTraceName names an unplanted primary-change run's trace for scripts/conform.sh.
+func primaryTraceName(seed uint64, crashLeaving, real, resend bool) string {
+	name := "primaries"
+	if crashLeaving {
+		name = "leftdown"
+	}
+	if real {
+		name = "real-" + name
+	}
+	if resend {
+		name = "resend"
+	}
+	return fmt.Sprintf("%s-%d", name, seed)
+}
+
 // runPrimaryRunOn is runPrimaryRunAt, on the real control plane if real.
 func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend bool) (*primaryRun, error) {
 	s := sim.New(seed, sim.DefaultSettings())
@@ -745,6 +760,10 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		a.attach(c)
 	}
 	c.conformBegin()
+	if plant == nil {
+		// A failing run keeps its trace too: scripts/triage.sh checks it against the model.
+		defer conformWrite(t, primaryTraceName(seed, crashLeaving, real, resend), c)
+	}
 	r := &primaryRun{c: c, a: a, rng: core.NewRand(seed ^ 0x9e3), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)}, ops: map[core.RequestID]faultOp{},
 		version: map[core.RequestID][]uint64{}, kept: map[uint32][]keptChunk{}, tainted: map[uint32]bool{},
 		sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
@@ -844,19 +863,8 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	r.check()
 	r.readEach(x)
 	r.ended = true
-	if plant == nil {
-		name := "primaries"
-		if crashLeaving {
-			name = "leftdown"
-		}
-		if real {
-			name = "real-" + name
-		}
-		if resend {
-			name = "resend"
-			c.noteResends()
-		}
-		conformWrite(t, fmt.Sprintf("%s-%d", name, seed), c)
+	if plant == nil && resend {
+		c.noteResends()
 	}
 	if err := c.inv.Check(); err != nil {
 		return r, err

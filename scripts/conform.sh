@@ -24,6 +24,8 @@
 # DEADLINE=seconds ends the run that long after it starts: a trace still unchecked then gives no verdict,
 # so every line prints before a job's timeout, and the run fails.
 # KEEP=dir keeps the traces and data, and skips a check whose spec and data have not changed.
+# SPEC_SET="Name = value; ..." sets constants of the trace's configuration: a spec variant, as a
+# negative configuration's, for scripts/triage-test.sh.
 # A run ends with what its passing traces covered: "cover" rows of each action taken and the actions no
 # trace took, and each trace's rows stay in its directory's cover file.
 set -euo pipefail
@@ -77,7 +79,7 @@ check() {
 	m=$(model "$1")
 	t=$(spec "$1")
 	set -- "models/$m/$m.tla" "models/$m/trace_$t.tla" "models/$m/trace_$t.cfg"
-	key=$(cat "$@" "$dir/data.new" | cksum)
+	key=$({ cat "$@" "$dir/data.new"; echo "${SPEC_SET:-}"; } | cksum)
 	if [ -f "$dir/verdict" ] && [ "$(cat "$dir/key" 2>/dev/null)" = "$key" ]; then
 		grep -q '^ok' "$dir/verdict"
 		return
@@ -85,6 +87,7 @@ check() {
 	rm -f "$dir/verdict"
 	mv "$dir/data.new" "$dir/trace_data.tla"
 	cp "$@" "$dir"
+	perl -pi -e 'for my $a (split /;\s*/, $ENV{SPEC_SET} // "") { my ($n) = $a =~ /^(\w+)/; s/^(\s*)$n = .*/$1$a/ }' "$dir/trace_$t.cfg"
 	total=$(steps "$dir/trace_data.tla" | wc -l | tr -d ' ')
 	start=$SECONDS
 	limit=${TLC_SECONDS:-400}

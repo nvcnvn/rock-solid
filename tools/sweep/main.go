@@ -9,7 +9,8 @@
 //	sweep record [-dry-run] [-units u] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
 //	                                        appends the range's line (a fleet chunk's with its units in
 //	                                        the jobs column), and opens an issue per failing
-//	                                        test or comments on the one open for it at that commit;
+//	                                        test, labelled needs-triage, or comments on the one open
+//	                                        for it at that commit;
 //	                                        -dry-run prints the gh commands and bodies instead
 //	sweep rate < ledger.tsv                 seed-hours and new failing tests per ISO week
 //
@@ -395,6 +396,9 @@ func appendLine(path, line string) error {
 	return f.Close()
 }
 
+// triageLabel marks a new issue for scripts/triage.sh, which the fleet loop runs on the Mac.
+const triageLabel = "needs-triage"
+
 func issue(a recordArgs, test string, fs []*failure) error {
 	commit := a.commit[:min(12, len(a.commit))]
 	title := fmt.Sprintf("sweep: %s fails at %s", test, commit)
@@ -424,7 +428,7 @@ func issue(a recordArgs, test string, fs []*failure) error {
 		fmt.Fprintf(&b, "\n<details><summary>The log's last lines</summary>\n\n```\n%s\n```\n</details>\n", f.tail)
 	}
 	if a.dryRun {
-		fmt.Fprintf(a.out, "gh issue create --title %q\n%s\n", title, b.String())
+		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", title, triageLabel, b.String())
 		return nil
 	}
 	// The issue of this test at this commit, or else an open one of this test at another commit: an
@@ -435,9 +439,11 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	if err != nil {
 		return fmt.Errorf("gh issue list: %v", err)
 	}
-	cmd := exec.Command("gh", "issue", "create", "--title", title, "--body-file", "-")
+	cmd := exec.Command("gh", "issue", "create", "--title", title, "--label", triageLabel, "--body-file", "-")
 	if n := strings.Fields(string(out)); len(n) > 0 {
 		cmd = exec.Command("gh", "issue", "comment", n[0], "--body-file", "-")
+	} else if err := exec.Command("gh", "label", "create", triageLabel, "--force").Run(); err != nil {
+		return fmt.Errorf("gh label create: %v", err)
 	}
 	cmd.Stdin = strings.NewReader(b.String())
 	cmd.Stdout, cmd.Stderr = a.out, os.Stderr

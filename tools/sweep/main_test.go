@@ -114,7 +114,7 @@ FAIL internal/node TestPlanted over part 1/3 of 300 seeds
 		t.Fatalf("one failing test opened %d issues:\n%s", n, out)
 	}
 	for _, want := range []string{
-		`--title "sweep: TestPlanted fails at 0123456789ab"`,
+		`--title "sweep: TestPlanted fails at 0123456789ab" --label needs-triage`,
 		replay,
 		"NOT ENOUGH READ",
 		"artifact sweep-part-1",

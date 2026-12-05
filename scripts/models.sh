@@ -14,7 +14,8 @@
 # among them, each with a fresh seed, printed for replay. fetch only downloads TLC. sim skips
 # FairSpec configurations: TLC 1.7.4's -simulate reports a liveness violation wherever a trace
 # reaches a terminal state. A model/config.cfg argument, with or without a leading models/, runs that
-# configuration alone. TLC uses
+# configuration alone; a near-*.cfg (scripts/near.sh) runs only so, and must pass. A configuration whose
+# line "\* module: <name>" names a module of its own is checked against that module. TLC uses
 # WORKERS (default 4) workers and a heap of HEAP (default 4g).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -49,10 +50,11 @@ failed=0
 tlc() {
 	local model=$1 cfg=$2
 	shift 2
-	local start=$SECONDS
+	local start=$SECONDS module
+	module=$(sed -n 's/^\\\* module: *//p' "models/$model/$cfg" | head -1)
 	(cd "models/$model" && perl -e 'alarm shift; exec @ARGV' "$limit" \
 		java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
-		-workers "${WORKERS:-4}" -metadir "$tmp/meta" -config "$cfg" "$@" "$model.tla") \
+		-workers "${WORKERS:-4}" -metadir "$tmp/meta" -config "$cfg" "$@" "${module:-$model}.tla") \
 		>"$tmp/out" 2>&1 && status=0 || status=$?
 	secs=$((SECONDS - start))
 	rm -rf "$tmp/meta"
@@ -88,6 +90,7 @@ for arg in $models; do
 	negs=$(cd "models/$model" && ls neg-*.cfg 2>/dev/null || true)
 	if [ "$arg" != "$model" ]; then
 		cfgs=$(grep -Fx "${arg#*/}" <<<"$cfgs" || true)
+		case ${arg#*/} in near-*.cfg) [ ! -f "models/$arg" ] || cfgs=${arg#*/} ;; esac
 		negs=$(grep -Fx "${arg#*/}" <<<"$negs" || true)
 		[ "$mode" = ci ] || negs=
 		[ -n "$cfgs$negs" ] || { echo "FAIL $arg: not a $mode configuration"; failed=1; continue; }

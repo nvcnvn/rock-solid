@@ -1,49 +1,115 @@
 #!/bin/bash
-# Triages a failing seed: replays it twice at its commit (is it deterministic?), once at main (a seed
-# draws other events on other code, so a pass there proves nothing), then runs a fresh range of the
-# test's seeds at main and reports whether the same invariant still fires. With ISSUE=n it comments
-# the report on that GitHub issue. Heavy: on a machine with the resource ledger the range run goes
-# through it.
-#   scripts/triage.sh <commit> <package> <Test> <seed> [range]
-# A bisect is not offered: one seed's events differ from commit to commit.
+# Classes a sweep issue's failing seed by its model ("Triage of a failing seed" in
+# docs/design/protocol-models.md): replays the seed at the issue's commit with CONFORM_DIR set, has
+# TLC check the protocol trace the run leaves (scripts/conform.sh, TRIAGE_SECONDS, default 600), and
+# labels the issue with the class, replacing needs-triage:
+#   code-drift        the spec rejects the trace: the code left a checked protocol; fix the code
+#   protocol-suspect  the spec takes the trace and one of the model's invariants breaks; scripts/near.sh
+#                     searches around it and the model is fixed first
+#   outside-model     the spec takes the trace with its invariants intact: the failure is in what the
+#                     model leaves out
+#   triage-timeout    TLC gave no verdict in time
+#   no-model-trace    the run leaves no trace a mapping tool reads; the comment names the item owing one
+# The comment gives the class, TLC's verdict and the command for each step.
+#   scripts/triage.sh [-dry-run] <issue number | file holding an issue's body>
+#   scripts/triage.sh [-dry-run] -trace file.trace      classes one trace, the issue's steps skipped
+# -dry-run prints the comment and labels instead of posting them. Each heavy step reserves through the
+# resource ledger when the machine has one. The commit's code runs; the models, tools and scripts are
+# this checkout's.
 set -euo pipefail
-commit=${1:?usage: $0 <commit> <package> <Test> <seed> [range]} pkg=${2:?} test=${3:?} seed=${4:?} rng=${5:-9}
-pkg=./${pkg#./}
-root=$(git rev-parse --show-toplevel)
-tmp=$(mktemp -d)
-trap 'git -C "$root" worktree remove --force "$tmp/at" 2>/dev/null; git -C "$root" worktree remove --force "$tmp/main" 2>/dev/null; rm -rf "$tmp"' EXIT
-git -C "$root" fetch -q origin main || echo "triage: fetch failed; using the local origin/main" >&2
-git -C "$root" worktree add -q --detach "$tmp/at" "$commit"
-git -C "$root" worktree add -q --detach "$tmp/main" origin/main
-
-# why names a failure by its invariant or panic, else by the failing test's first line; same compares
-# two names with their numbers masked, so that two seeds breaking one rule match.
-why() {
-	{ grep -m1 -o -E '(invariant "[^"]*"|panic: .*)' "$1" ||
-		grep -m1 -A1 -- '--- FAIL' "$1" | tail -1 | sed -E 's/^ *[a-z_]+\.go:[0-9]+: //'; } |
-		cut -c1-200 | grep . || echo "no message"
+cd "$(dirname "$0")/.."
+root=$(pwd)
+dry=
+[ "${1:-}" != -dry-run ] || { dry=1; shift; }
+work=$(mktemp -d)
+trap 'git -C "$root" worktree remove --force "$work/at" 2>/dev/null; rm -rf "$work"' EXIT
+ledger() {
+	local cpu=$1 mem=$2 what=$3
+	shift 3
+	if [ -x ~/.claude/bin/res ]; then ~/.claude/bin/res run --cpu "$cpu" --mem "$mem" --name "triage: $what" -- "$@"; else "$@"; fi
 }
-same() { [[ $(sed -E 's/[0-9]+/#/g' <<<"$1") == "$(sed -E 's/[0-9]+/#/g' <<<"$2")" ]]; }
-replay() { (cd "$1" && go test -count=1 "$pkg" -run "^$test\$" -seed "$seed" >"$2" 2>&1) && echo pass || echo fail; }
 
-r1=$(replay "$tmp/at" "$tmp/at1") r2=$(replay "$tmp/at" "$tmp/at2")
-want=$(why "$tmp/at1")
-rm=$(replay "$tmp/main" "$tmp/m1")
-main=$(git -C "$tmp/main" rev-parse --short=8 HEAD)
-echo "triage: at ${commit:0:8} $r1, $r2; at main $main $rm; running a range at main" >&2
-ledger=()
-[[ -x ~/.claude/bin/res ]] && ledger=(~/.claude/bin/res run --cpu 4 --mem 6 --name "triage: $test" --)
-start=$SECONDS
-(cd "$tmp/main" && SEEDS_RANGE=$rng "${ledger[@]}" scripts/seeds.sh "$test" >"$tmp/range" 2>&1) && range=pass || range=fail
-took=$((SECONDS - start))
-count=$(grep -m1 -o -E '(of )?[0-9]+ seeds' "$tmp/range" | grep -o -E '[0-9]+' || echo "?")
-got=$(grep -q -- '--- FAIL' "$tmp/range" && why "$tmp/range" || echo -)
-again=$(grep -m1 -o 'replay: .*' "$tmp/range" || echo -)
+# owed names the checklist item that owes a trace of package $1's protocol.
+owed() {
+	case $1 in
+	internal/chunkstore | internal/lease | internal/raftshard) echo "**Spec conformance of the untraced protocols** (docs/checklist/phase-4.md)" ;;
+	internal/meta | internal/node) echo "**Purge and session conformance** (docs/checklist/phase-6.md)" ;;
+	internal/fsclient) echo "**Recall conformance** (docs/checklist/phase-7.md)" ;;
+	*) echo "none: no model covers \`$1\`" ;;
+	esac
+}
 
-report="Triage of \`$test\` seed $seed at ${commit:0:8}:
-- at ${commit:0:8}, twice: $r1, $r2 ($( [[ $r1 == "$r2" ]] && echo deterministic || echo NOT deterministic)); $want
-- seed $seed at main $main: $rm$( [[ $rm == fail ]] && echo "; $(why "$tmp/m1")")
-- seed range $rng ($count seeds, $took s) at main $main: $range$( [[ $range == fail ]] && echo "; $got; \`${again#replay: }\`")
-- same invariant at main: $( [[ $range == fail ]] && same "$got" "$want" && echo "yes, in the range" || { [[ $rm == fail ]] && same "$(why "$tmp/m1")" "$want" && echo "yes, by seed $seed only" || echo "not seen"; })"
-echo "$report"
-[[ -z ${ISSUE:-} ]] || gh issue comment "$ISSUE" --body "$report" >/dev/null
+# post comments $report on issue $n and swaps its needs-triage label for $class.
+post() {
+	if [ -n "$dry" ]; then
+		echo "gh issue edit $n --remove-label needs-triage --add-label $class"
+		echo "gh issue comment $n"
+		echo "$report"
+		return
+	fi
+	gh issue comment "$n" --body "$report" >/dev/null
+	gh label create "$class" --force >/dev/null 2>&1 || true
+	gh issue edit "$n" --remove-label needs-triage --add-label "$class" >/dev/null
+}
+
+if [ "${1:-}" = -trace ]; then
+	n= trace=${2:?usage: $0 [-dry-run] -trace file.trace} replay="(a trace given)"
+else
+	src=${1:?usage: $0 [-dry-run] <issue | body file> | -trace file.trace}
+	if [ -f "$src" ]; then n=$(basename "$src") body=$(cat "$src"); else n=$src body=$(gh issue view "$n" --json body -q .body); fi
+	# The body comes from a host's log (tools/sweep): take only what these patterns allow.
+	read -r pkg test seed < <(sed -nE "s/.*go test (\.\/)?((internal|cmd|tools)\/[a-z0-9_\/]+) -run '\^(Test[A-Za-z0-9_]+)\\$' -seed ([0-9]+).*/\2 \4 \5/p" <<<"$body" | head -1) || true
+	commit=$(sed -nE 's/.*git worktree add --detach [^ ]+ ([0-9a-f]{7,40}).*/\1/p' <<<"$body" | head -1)
+	if [ -z "${seed:-}" ] || [ -z "$commit" ]; then
+		echo "triage: issue $n names no replay command and commit" >&2
+		exit 2
+	fi
+	git -C "$root" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$root" fetch -q origin
+	git -C "$root" worktree add -q --detach "$work/at" "$commit"
+	mkdir -p "$work/traces"
+	replay="CONFORM_DIR=\$dir go test -count=1 ./$pkg -run '^$test\$' -seed $seed"
+	rc=0
+	(cd "$work/at" && ledger 2 4 "$test seed $seed" env CONFORM_DIR="$work/traces" GOMEMLIMIT=3GiB go test -count=1 -timeout 30m "./$pkg" \
+		-run "^$test\$" -seed "$seed") >"$work/replay.log" 2>&1 || rc=$?
+	ran=$([ $rc = 0 ] && echo "passed on this replay" || echo "failed again")
+	trace=$(ls "$work/traces"/*.trace 2>/dev/null | head -1 || true)
+	if [ -z "$trace" ]; then
+		class=no-model-trace
+		report="Triage: **$class**. \`$test\` seed $seed at ${commit:0:12} ($ran) leaves no protocol trace a mapping tool reads (\`tools/tracedata\`, \`tools/leasedata\`, \`tools/votersdata\`), so no model checks this run. Owed by: $(owed "$pkg").
+
+Replay, at the commit: \`$replay\`; a run that leaves a trace writes \`\$dir/*.trace\`."
+		post
+		exit 0
+	fi
+	replay="at ${commit:0:12}: \`$replay\` ($ran)"
+fi
+
+base=$(basename "$trace" .trace)
+case $base in voters-*) m=voters ;; *) m=epoch ;; esac
+rc=0
+KEEP=$work/conform TLC_SECONDS=${TRIAGE_SECONDS:-600} ledger 1 3 "conform $base" scripts/conform.sh "$trace" >"$work/conform.log" 2>&1 || rc=$?
+verdict=$(head -1 "$work/conform/check/$base/verdict" 2>/dev/null || grep -m1 "FAIL\|ok " "$work/conform.log" || echo "no verdict: conform.sh exited $rc")
+inv=$(sed -n 's/^invariant \([A-Za-z0-9_]*\) broken by line .*/\1/p' <<<"$verdict")
+case $verdict in
+ok*) class=outside-model ;;
+"no verdict"*) class=triage-timeout ;;
+*) if [ -n "$inv" ] && grep -q "^$inv ==" "models/$m/$m.tla"; then class=protocol-suspect; else class=code-drift; fi ;;
+esac
+grep -q "no data" "$work/conform.log" && class=code-drift verdict="$(grep -m1 "no data" "$work/conform.log"): the mapping tool stopped on a record no spec action takes"
+report="Triage: **$class**. TLC on the run's trace \`$base\` against \`models/$m\`: $verdict
+
+Steps:
+- the trace, $replay
+- its check: \`KEEP=\$keep scripts/conform.sh \$dir/$base.trace\` (verdict in \`\$keep/check/$base/verdict\`)"
+if [ $class = protocol-suspect ]; then
+	KEEP=$work/conform ledger 4 6 "near $base" scripts/near.sh -issue "${n//[^0-9]/}" -out "$work/near" "$trace" >"$work/near.log" 2>&1 || true
+	report="$report
+- the search around it: \`KEEP=\$keep scripts/near.sh -issue $n \$dir/$base.trace\`, which leaves \`models/$m/near-$n.cfg\`: it fails until the model's fix holds, then is its regression check
+
+\`\`\`
+$(cut -c1-300 "$work/near.log" | head -40)
+\`\`\`
+
+A protocol suspect is fixed in the model first (its near configuration fails before and passes after), then in the code, whose commits name the model's commit."
+fi
+post
