@@ -112,6 +112,8 @@ check() {
 		echo "ok $total lines, ${secs}s" >"$dir/verdict"
 	elif [ -n "$broken" ]; then
 		at=$(($(sed -n 's/^\/\\ line = \([0-9]*\)$/\1/p' "$dir/out" | tail -1) - 1))
+		# A trace spec checks some model invariants only once the trace is taken, as AtEnd<X> == line <= Len(Trace) \/ <the invariant>.
+		broken=$(sed -nE "s#^$broken == line <= Len\(Trace\) \\\\/ ([A-Za-z0-9_]+)\$#\1#p" "$dir/trace_$t.tla" | grep . || echo "$broken")
 		{
 			echo "invariant $broken broken by line $at of $total, ${secs}s"
 			steps "$dir/trace_data.tla" | sed -n "${at}p"
@@ -130,7 +132,7 @@ check() {
 		} >"$dir/verdict"
 	else
 		{
-			echo "no verdict after ${secs}s"
+			if [ "$rc" = 142 ]; then echo "no verdict after ${secs}s"; else echo "no verdict: TLC exited $rc after ${secs}s"; fi
 			grep -m1 -E 'Exception|Error' "$dir/out" || true
 			tail -20 "$dir/out"
 		} >"$dir/verdict"

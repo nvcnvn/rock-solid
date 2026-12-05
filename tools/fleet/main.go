@@ -576,15 +576,18 @@ const chunkLogHeader = "end\thost\tcommit\trange\tunits\tjobs\tseconds\tresult"
 
 // triageLoop runs scripts/triage.sh on each open issue labelled needs-triage, one at a time, at
 // start and every 10 minutes, from a worktree of its own at the ref swept; the script reserves its
-// replay and TLC runs through res. An issue whose triage failed waits for the loop's restart.
+// replay and TLC runs through res and limits each once res grants it, so a wait there counts against no
+// limit. An issue whose triage failed waits for the loop's restart.
 func (f *fleet) triageLoop(ctx context.Context) {
 	tried := map[string]bool{}
 	wt := filepath.Join(f.dir, "triage")
 	for {
-		cmd := bound(exec.CommandContext(ctx, "gh", "issue", "list", "--label", "needs-triage", "--state", "open",
+		lctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		cmd := bound(exec.CommandContext(lctx, "gh", "issue", "list", "--label", "needs-triage", "--state", "open",
 			"--json", "number", "-q", ".[].number"))
 		cmd.Dir = f.repo
 		out, err := cmd.Output()
+		cancel()
 		if err != nil {
 			logf("triage: gh issue list: %v", err)
 		}
@@ -606,12 +609,13 @@ func (f *fleet) triageLoop(ctx context.Context) {
 			if f.dryRun {
 				args = []string{"-dry-run", n}
 			}
-			tctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
-			cmd := bound(exec.CommandContext(tctx, "scripts/triage.sh", args...))
+			cmd := bound(exec.CommandContext(ctx, "scripts/triage.sh", args...))
+			// The script's trap removes its worktree and work directory on a TERM, not on bound's KILL.
+			cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+			cmd.WaitDelay = time.Minute
 			cmd.Dir = wt
 			cmd.Env = append(os.Environ(), f.gitEnv()...)
 			b, err := cmd.CombinedOutput()
-			cancel()
 			for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 				logf("triage #%s: %s", n, l)
 			}

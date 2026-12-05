@@ -114,10 +114,14 @@ Mac's files is read as missing.
 
 **Triage.** The loop also runs `scripts/triage.sh` on each open issue labelled `needs-triage`, one at a
 time, at start and every 10 minutes, from its own worktree at the ref it sweeps (`triage/` in its
-directory), within 2 hours each; the script reserves its replay and TLC through `res`, so they wait for
-agents like any run, and takes the package, test, seed and commit from the issue only as its patterns
-allow ([Triage of a failing seed](protocol-models.md#protocol-models)). An issue whose triage failed is
-tried again when the loop restarts; `-dry-run` prints the comment and labels.
+directory); the script reserves its replay and TLC through `res`, so they wait for agents like any
+run, and limits each step from when `res` grants it rather than the whole, whose wait has no bound. It
+takes the commit, test and package from the issue's first line, which the Mac writes, the seed from
+the replay under it, and replays only a commit of `origin/main` ([Triage of a failing seed](protocol-models.md#protocol-models)).
+The loop's end stops it with a TERM, on which it removes its worktree and work directory. An issue with
+no such replay is labelled `triage-failed`; one whose triage stopped is tried again when the loop
+restarts, commenting again only when its last comment is not that class's; `-dry-run` prints the
+comment and labels.
 
 The fleet file, a line per host: name, the most cores and GB of memory the fleet takes there, the cores
 always left to its owner, its policy (`always`, `idle-only` or a window), and how to reach it (`local`

@@ -443,7 +443,8 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	if n := strings.Fields(string(out)); len(n) > 0 {
 		cmd = exec.Command("gh", "issue", "comment", n[0], "--body-file", "-")
 	} else if err := exec.Command("gh", "label", "create", triageLabel, "--force").Run(); err != nil {
-		return fmt.Errorf("gh label create: %v", err)
+		// The ledger row is written already: the issue goes on, and fails on its own if the label is missing.
+		fmt.Fprintf(os.Stderr, "sweep: gh label create %s: %v\n", triageLabel, err)
 	}
 	cmd.Stdin = strings.NewReader(b.String())
 	cmd.Stdout, cmd.Stderr = a.out, os.Stderr

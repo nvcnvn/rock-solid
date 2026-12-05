@@ -3,8 +3,9 @@
 # took a trace to, STEPS steps before the line that broke one of the model's invariants, becomes TLC's
 # Init, and TLC explores the model's whole Next from it to DEPTH steps with the model's invariants that
 # the trace spec checks, going on past each violation. Prints each counterexample found once, by its
-# invariant and its actions, and leaves the search as near_<name>.tla and near-<name>.cfg in OUT, the
-# model's fix's regression check: it fails now and must pass once the fix holds.
+# invariant and its actions, and leaves the search as near_<name>.tla and near-<name>.cfg in OUT. They
+# are a search aid, not a regression check of the model's fix: NearInit is a state of the unfixed
+# model, which the fix may leave unreachable (the search then still fails) or ill-typed.
 #   scripts/near.sh [-steps 5] [-depth 15] [-issue n] [-out dir] file.trace
 # -issue names the files near-<n> and puts them in models/<model>/ (OUT overrides), else they are named
 # after the trace and go to the work directory. The trace's check comes from scripts/conform.sh, reused
@@ -60,10 +61,13 @@ awk -v back="$steps" -v tvars="$tvars" '
 	}
 ' "$dir/out" >"$work/near-state"
 read -r from total <"$work/near-state"
-# The model's invariants the trace spec checks; a state that breaks one is reported and not explored
-# past, so each counterexample is a first violation.
+# The model's invariants the trace spec checks, directly or through an AtEnd wrapper; a state that breaks
+# one is reported and not explored past, so each counterexample is a first violation.
 invs=$(awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print $1 }' "$dir/trace_$t.cfg" |
-	while read -r i; do if grep -q "^$i ==" "models/$m/$m.tla"; then echo "$i"; fi; done)
+	while read -r i; do
+		i=$(sed -nE "s#^$i == line <= Len\(Trace\) \\\\/ ([A-Za-z0-9_]+)\$#\1#p" "models/$m/trace_$t.tla" | grep . || echo "$i")
+		if grep -q "^$i ==" "models/$m/$m.tla"; then echo "$i"; fi
+	done)
 {
 	echo "---- MODULE $mod ----"
 	echo "\\* scripts/near.sh: trace $base's state $from of $total, $steps steps before $inv broke."
@@ -79,7 +83,7 @@ invs=$(awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print
 } >"$out/$mod.tla"
 {
 	echo "\\* module: $mod"
-	echo "\\* scripts/near.sh $base, $steps steps back, depth $depth: fails while $inv breaks near the trace, passes once the model's fix holds."
+	echo "\\* scripts/near.sh $base, $steps steps back, depth $depth, from the unfixed model's state: a search aid, not the fix's regression check."
 	echo "INIT NearInit"
 	echo "NEXT Next"
 	awk '/^CONSTANTS?/ { on = 1 } /^[A-Z]/ && !/^CONSTANTS?/ { on = 0 } on' "$dir/trace_$t.cfg"
