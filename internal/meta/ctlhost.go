@@ -556,6 +556,10 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	case w.a.Op == AdminMembership:
 		h.sendDisks(ctx, ev.Peer, out)
 		return
+	case w.a.Op == AdminExported:
+		c.Exported(w.a.Export.At, w.a.Export.Verified)
+		h.admins = append(h.admins, w)
+		return
 	case w.a.Op == AdminPool:
 		c.begin(ctx.Now)
 		if err = c.SetPool(w.a.Pool, w.a.Spec, c.poolDisks(c.AppendDisks(h.disks[:0]))); err == nil {
@@ -622,15 +626,6 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	h.admins = append(h.admins, w)
 }
 
-func pgName(pg core.PGID) string { return fmt.Sprintf("%d.%d", pg.Pool, pg.Index) }
-
-func wrap(err error, format string, arg any) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf(format+": %w", arg, err)
-}
-
 // settle answers each operator's command the Control no longer stages: one that took effect, a
 // pool committed with its settings, a disk gone or its drain committed as asked, a PG pinned as asked, with no leaving
 // member and the members the edit named in its order, with no refusal; one the Control dropped, as a change the committed state refused after a
@@ -672,6 +667,10 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			e := c.table.Entry(pg)
 			if ms, err := editMembers(e); err != nil || e.Pinned != w.a.Pin || len(w.a.Disks) > 0 && !slices.Equal(ms, w.a.Disks) {
 				refused = fmt.Sprintf("PG %s: the placement rules ignored the edit or another overtook it before it committed", pgName(pg))
+			}
+		} else if w.a.Op == AdminExported {
+			if c.stagedExport != nil {
+				return false
 			}
 		} else if w.a.Op == AdminRestore {
 			if c.stagedMap != nil {

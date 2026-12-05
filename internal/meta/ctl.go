@@ -78,6 +78,7 @@ type ctlState struct {
 	// out is the nodes out of service, in order; the audit entries run from auditLo to auditHi.
 	out              []uint32
 	auditLo, auditHi uint64
+	export           ExportRecord
 }
 
 // Control is the control-plane leader's machine beside its group: it commits pools, placement
@@ -91,6 +92,7 @@ type Control struct {
 	staged       []PoolRecord
 	stagedMap    *ShardMap
 	stagedFormat uint32
+	stagedExport *ExportRecord
 	asks         []chunkstore.PGInterval
 	acts, rcv    []chunkstore.PGReport
 	pending      *commit
@@ -416,7 +418,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	}
 	n.smapV = c.smapV
 	n.disks, n.diskV, n.format, n.sess = c.diskView(live, in.Now), c.diskV, max(c.format, c.stagedFormat), c.sess
-	n.out, n.auditLo, n.auditHi = c.out, c.auditLo, c.auditHi
+	n.out, n.auditLo, n.auditHi, n.export = c.out, c.auditLo, c.auditHi, c.export
 	var ops []Op
 	for _, g := range n.smap.Groups {
 		if old, ok := c.group(g.ID); !ok || !bytes.Equal(appendGroup(nil, old), appendGroup(nil, &g)) {
@@ -436,6 +438,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		n.smapV++
 		ops = append(ops, Put(ctlKey(CtlShardMap, nil), bigEndian.AppendUint64(nil, n.smapV)))
 	}
+	ops = c.exportOps(ops, n)
 	pre, diskV := len(ops), n.diskV
 	ops = c.memberOps(ops, n)
 	var staged []Op
@@ -616,6 +619,9 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 	}
 	if c.stagedFormat <= c.format {
 		c.stagedFormat = 0
+	}
+	if c.stagedExport != nil && *c.stagedExport == c.export {
+		c.stagedExport = nil
 	}
 	if p.table {
 		out.Push, out.Delta = true, p.delta
@@ -881,6 +887,10 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			} else if !bad {
 				s.auditHi = seq + 1
 			}
+		case CtlExport:
+			var err error
+			s.export, err = decodeExport(v)
+			bad = len(name) != 0 || err != nil
 		case CtlNode:
 			bad = len(name) != 4 || len(v) != 1 || v[0] != 1
 			s.out = append(s.out, bigEndian.Uint32(name))

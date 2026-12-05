@@ -2,6 +2,7 @@ package meta
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -13,7 +14,7 @@ import (
 // op's arguments: a disk ID for a declaration, a removal, a drain or an undrain, a pool ID and the pool's spec for a
 // pool, nothing for the failed devices, a pool ID, a PG number and the interval for a give-up, a pool ID and a PG number
 // for a PG's state, a pool ID, a PG number, a pin byte, a count and each disk ID for an edit, and a node, a
-// duration in ticks and a byte whose bit 0 says end and bit 1 force for a node action; then for every
+// duration in ticks and a byte whose bit 0 says end and bit 1 force for a node action, and an export record (exported.go) with no last verified time for an export's verdict; then for every
 // op the audit's time, command, arguments and operator, the strings as length and bytes. A spec is a uvarint whose bit i is set when the i-th of its
 // optional settings is (replicas, min_live, data, parity, encode_on_write, max_per_domain,
 // overcommit, write_limit, pg_count), each set one as a uvarint in that order, then sealed,
@@ -33,8 +34,8 @@ type AdminOp byte
 // The operator's commands: declare a disk lost, remove a drained disk, create or change a pool,
 // list the devices nodes left failed, give up a PG's current interval, read a PG's state,
 // drain a disk or end its drain, edit, pin or unpin a PG, read the membership a node's
-// report gets, the shard map with the loop of each disk, and replace every data group with a new,
-// empty one for a metadata restore.
+// report gets, the shard map with the loop of each disk, replace every data group with a new,
+// empty one for a metadata restore, and record a metadata export's verdict.
 const (
 	AdminLost AdminOp = 1 + iota
 	AdminRemove
@@ -51,13 +52,14 @@ const (
 	AdminRefill
 	AdminHold
 	AdminOutOfService
+	AdminExported
 )
 
 // Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, Pool and Spec for AdminPool,
 // Pool, PG and the PG's current Interval for AdminGiveUp, Pool and PG for AdminPG, and for AdminEdit Pool, PG, the
 // member Disks in order, none to keep the PG's members, and whether to Pin it, and for a node action its Node, For how
 // long, whether it Ends the mark, whether to Force it and whether it is a DryRun, answered with its
-// preview; Audit is what its audit entry records.
+// preview, and for AdminExported the Export's time and verdict; Audit is what its audit entry records.
 type Admin struct {
 	Op         AdminOp
 	Disk       uint32
@@ -71,6 +73,7 @@ type Admin struct {
 	For        core.Tick
 	End, Force bool
 	DryRun     bool
+	Export     ExportRecord
 	Audit      AuditInfo
 }
 
@@ -128,6 +131,8 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 			f |= 4
 		}
 		body = append(binary.AppendUvarint(binary.AppendUvarint(body, uint64(a.Node)), uint64(a.For)), f)
+	case AdminExported:
+		body = appendExport(body, &ExportRecord{At: a.Export.At, Verified: a.Export.Verified})
 	}
 	body = binary.AppendUvarint(body, a.Audit.At)
 	for _, s := range [...]string{a.Audit.Command, a.Audit.Args, a.Audit.Operator} {
@@ -179,6 +184,10 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 		f := d.byte()
 		d.bad = d.bad || n > math.MaxUint32 || f > 7
 		a.Node, a.For, a.End, a.Force, a.DryRun = uint32(n), core.Tick(dur), f&1 != 0, f&2 != 0, f&4 != 0
+	case AdminExported:
+		at, last, f := d.uvarint(), d.uvarint(), d.byte()
+		d.bad = d.bad || at == 0 || last != 0 || f > 1
+		a.Export = ExportRecord{At: at, Verified: f == 1}
 	case AdminFailed, AdminMembership, AdminRestore:
 	default:
 		d.bad = true
@@ -344,4 +353,13 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 		return AdminAnswer{}, ErrMalformed
 	}
 	return a, nil
+}
+
+func pgName(pg core.PGID) string { return fmt.Sprintf("%d.%d", pg.Pool, pg.Index) }
+
+func wrap(err error, format string, arg any) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf(format+": %w", arg, err)
 }
