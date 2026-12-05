@@ -118,8 +118,9 @@ func parseMeta(args []string) (metaConfig, error) {
 }
 
 // exportMeta writes an export named for now into cfg.To, verifies it and applies the retention,
-// printing each group read, the verdict and what retention removed; it reports whether the
-// export verified.
+// printing each group read, the verdict and what retention removed; it records the verdict in the
+// control plane, whose status raises At risk while the newest export failed, and reports whether
+// the export verified.
 func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 	var m meta.Membership
 	if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
@@ -196,11 +197,19 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 	for _, l := range findings {
 		_, _ = fmt.Fprintf(stdout, "  %s\n", l)
 	}
+	verified := mark == ".verified"
+	an, rerr := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminExported, Export: meta.ExportRecord{At: uint64(now.Unix()), Verified: verified}}, nil)
+	if rerr == nil && an.Refused != "" {
+		rerr = errors.New(an.Refused)
+	}
+	if rerr != nil {
+		rerr = fmt.Errorf("the control plane did not record the verdict: %w", rerr)
+	}
 	removed, err := pruneExports(cfg.To, cfg.Daily, cfg.Weekly)
 	if len(removed) > 0 {
 		_, _ = fmt.Fprintf(stdout, "removed by retention: %s\n", strings.Join(removed, ", "))
 	}
-	return mark == ".verified", err
+	return verified, errors.Join(rerr, err)
 }
 
 func syncDir(dir string) error {

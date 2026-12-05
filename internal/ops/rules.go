@@ -30,6 +30,7 @@ var Rules = []Rule{
 	{"no_leader", Unavailable, "the control-plane voters that answered, none a leader under its lease, for longer than a failover", "#health-states", "bring a voter's node back, or check the voters' clocks and network if a majority is up"},
 	{"pool_full", Unavailable, "the pool's Full condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"one_clean_copy", AtRisk, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "bring the down members back before anything else fails"},
+	{"export_failed", AtRisk, "the newest metadata export's verdict, which the control plane records", "#metadata-exports", "read the findings in the export's .failed file and repair what they name while a verified export is still kept"},
 	{"failing_needed", AtRisk, "the failing predicate over the disks of degraded PGs' up members and degraded groups' voters", "#alerts-and-capacity", "bring the down members back, then drain the failing disk"},
 	{"member_down", Degraded, "the disk record's down marks", "#epoch-changes-and-failure-detection", "bring the node back before its refill starts"},
 	{"pg_short", Degraded, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "wait for recovery"},
@@ -241,6 +242,13 @@ func (v *view) health(d uint32) DiskHealth {
 // ruleItems adds the items of the rules that read disks, nodes' releases and links, and pools'
 // conditions: the rest are added by items.
 func (v *view) ruleItems(st *Status) {
+	if e := v.ctl; e != nil && e.Export.At != 0 && !e.Export.Verified {
+		last := "no export has verified"
+		if e.Export.LastVerified != 0 {
+			last = "the newest verified one was taken " + unixTime(e.Export.LastVerified)
+		}
+		st.Now = append(st.Now, item("export_failed", fmt.Sprintf("the newest metadata export, taken %s, failed verification; %s", unixTime(e.Export.At), last), ""))
+	}
 	for _, n := range st.Nodes {
 		for _, d := range n.Devices {
 			if d.State == "failed" {
@@ -362,3 +370,5 @@ func groupArg(g GroupStatus) string {
 	}
 	return strconv.FormatUint(g.Group, 10)
 }
+
+func unixTime(s uint64) string { return time.Unix(int64(s), 0).UTC().Format(time.RFC3339) }

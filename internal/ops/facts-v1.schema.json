@@ -94,6 +94,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "metadata_export": {
+          "properties": {
+            "at": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_verified_at": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verified": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "out_of_service": {
           "items": {
             "minimum": 0,

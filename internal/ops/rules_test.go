@@ -47,6 +47,7 @@ var scenarios = map[string]func(c *cluster){
 	"halted_replica":   func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
 	"failing_disk":     func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
 	"failed_device":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
+	"export_failed":    func(c *cluster) { c.node(10).Ctl.Export = Export{At: 1764979200, LastVerified: 1764892800} },
 	"near_full":        func(c *cluster) { c.node(10).Leader.Pools[0].NearFull = true },
 	"stuck":            func(c *cluster) { c.node(10).Leader.Pools[0].Stuck = []uint32{2} },
 	"cannot_reprotect": func(c *cluster) { c.node(10).Leader.Pools[0].CannotReprotect = true },
@@ -768,5 +769,21 @@ func TestNodeActionsShowOnNodeAndDiskLines(t *testing.T) {
 		if !strings.Contains(c.text, c.want) {
 			t.Errorf("want %q in:\n%s", c.want, c.text)
 		}
+	}
+}
+
+// The newest export failing verification is At risk, naming when it and the newest verified one
+// were taken; a verified export after it clears it.
+func TestAFailedExportIsAtRisk(t *testing.T) {
+	c := newCluster(1)
+	scenarios["export_failed"](c)
+	st := c.status()
+	want := "the newest metadata export, taken 2025-12-06T00:00:00Z, failed verification; the newest verified one was taken 2025-12-05T00:00:00Z · export_failed"
+	if st.State != AtRisk || !strings.Contains(st.Text(), want) {
+		t.Fatalf("state %s, status says\n%s\nwant it to hold\n%s", StateName(st.State), st.Text(), want)
+	}
+	c.node(10).Ctl.Export = Export{At: 1764979300, Verified: true, LastVerified: 1764979300}
+	if st := c.status(); st.Fires("export_failed") || st.State != Healthy {
+		t.Fatalf("a verified export after it leaves %s: %+v", StateName(st.State), st.Now)
 	}
 }

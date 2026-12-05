@@ -15,8 +15,8 @@ import (
 
 // An export over TCP of a control plane and one storage node holding a volume with a directory and
 // a file: it names both groups, verifies, and holds the file's keys; an entry planted to a missing
-// inode makes the next export fail verification, exit 4 and name it, and retention keeps the
-// verified export before it.
+// inode makes the next export fail verification, exit 4 and name it, the control plane records it
+// failed after the verified one, and retention keeps the verified export before it.
 func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 	t.Parallel()
 	dir := testDir(t)
@@ -103,6 +103,10 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 	t.Logf("the export of planted metadata said:\n%s", said.String())
 	if !strings.Contains(said.String(), "failed verification") || !strings.Contains(said.String(), "fs/1/1:9 is named by 1 entries and does not exist") {
 		t.Fatalf("the export said:\n%s", said.String())
+	}
+	want := meta.ExportRecord{At: uint64(day.Add(24 * time.Hour).Unix()), LastVerified: uint64(day.Unix())}
+	if got := onCtl(t, pc, func(_ *core.Context, c *meta.Control) meta.ExportRecord { return c.Export() }); got != want {
+		t.Fatalf("the control plane records %+v, want %+v", got, want)
 	}
 	for _, name := range []string{"20261201T030000Z.rsx", "20261201T030000Z.rsx.verified", "20261202T030000Z.rsx", "20261202T030000Z.rsx.failed"} {
 		if _, err := os.Stat(filepath.Join(to, name)); err != nil {
