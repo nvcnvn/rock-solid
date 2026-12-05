@@ -498,3 +498,36 @@ func TestDecisionsAfterAReopenTakeNoMoreOfTheReserve(t *testing.T) {
 	}
 	h.close()
 }
+
+// Once the two lent segments are taken and none is free outside the reserve, a newer manifest has
+// no segment to be named in, so naming it must leave items appending to their open segments: the
+// last record, a decision, fits the open segment and is logged when the manifest is not named.
+func TestNamingPastTheLentSegmentsLeavesWritesAppending(t *testing.T) {
+	cfg := disklog.DefaultConfig()
+	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 8*core.BlockSize, core.BlockSize
+	h := formatted(t, 72*core.BlockSize, cfg)
+	for i := range 6 {
+		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
+	}
+	for n := range 3 {
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.absorb()
+		h.run()
+		h.log.NameNewest()
+		durable := h.log.DurableLSN()
+		it := h.write(uint32(6+n), 1, uint64(6+n))
+		if n == 2 {
+			it = disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)}
+		}
+		h.put(disklog.Hot, it)
+		if h.log.DurableLSN() == durable {
+			t.Fatalf("manifest %d of 3, %d free outside the reserve: a record its open segment had room for failed", n+1, h.log.FreeOutsideReserve())
+		}
+	}
+	h.close()
+}
