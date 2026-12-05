@@ -442,7 +442,10 @@ func (h *history) settle(t *testing.T, l *layout) int {
 		}
 	}
 	reach := float64(f.Available + f.Held)
-	if reach > float64(f.Balanced) || reach < float64(f.Balanced)/(1+largest) {
+	// The bound holds in real numbers and can hold with equality; the figures floor to whole
+	// blocks once for available, once for held, and once per disk for the share of held the layout puts on it.
+	floors := float64(2 + len(f.Disks))
+	if reach > float64(f.Balanced) || reach+floors < float64(f.Balanced)/(1+largest) {
 		t.Fatalf("available + held %v against balanced %d, largest margin %.3f", reach, f.Balanced, largest)
 	}
 	h.stats.worstReach = max(h.stats.worstReach, 1-reach/float64(f.Balanced))
