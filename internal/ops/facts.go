@@ -42,6 +42,8 @@ type Facts struct {
 	Leader *Leader `json:"leader,omitempty"`
 	// Formatting is set while a control-plane voter started with -format writes its disk file, before it serves.
 	Formatting *Formatting `json:"formatting,omitempty"`
+	// CtlVoter is a control-plane voter's state outside its replica.
+	CtlVoter *CtlVoter `json:"ctl_voter,omitempty"`
 	// Recorder is the flight recorder's state.
 	Recorder Recorder `json:"recorder"`
 	// Unanswered are the loops that did not answer within the node's wait: their disks, members
@@ -182,6 +184,20 @@ type Recorder struct {
 	Dir       string `json:"dir" name:"yes"`
 	Error     string `json:"error" name:"yes"`
 	LinesLost uint64 `json:"lines_lost"`
+}
+
+// CtlVoter is a control-plane voter's state outside its replica. Asking is set while it has no log and
+// asks every voter before it makes one: it waits on the voters whose answer it lacks (Silent), and
+// on those that answered with no log while a voter holding one recorded them (NoLog), whose lost log
+// may have voted. Fenced is set once a voter holding a log recorded its own lost log: it never
+// starts under its node ID again. Foreign counts the frames it dropped for naming a log of their
+// sender other than the one it recorded, or none.
+type CtlVoter struct {
+	Asking  bool     `json:"asking"`
+	Silent  []uint32 `json:"silent"`
+	NoLog   []uint32 `json:"named_no_log"`
+	Fenced  bool     `json:"fenced"`
+	Foreign uint64   `json:"foreign_frames"`
 }
 
 // Formatting is the disk file a voter's -format writes and how far it got.

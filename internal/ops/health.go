@@ -153,6 +153,8 @@ type NodeStatus struct {
 	Answered bool `json:"answered"`
 	// Formatting is its disk file's format while it runs, before the node serves; Of is 0 otherwise.
 	Formatting Formatting `json:"formatting"`
+	// CtlVoter is a control-plane voter's ask while it has no log, and whether it is fenced.
+	CtlVoter CtlVoter `json:"ctl_voter"`
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
 	Hosts    []uint32 `json:"hosts"`
 	Recorder Recorder `json:"recorder"`
@@ -476,6 +478,9 @@ func (v *view) nodes() []NodeStatus {
 			if f.Formatting != nil {
 				n.Formatting = *f.Formatting
 			}
+			if f.CtlVoter != nil {
+				n.CtlVoter = *f.CtlVoter
+			}
 			for _, k := range f.Disks {
 				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error})
 			}
@@ -798,6 +803,17 @@ func (v *view) items(st *Status) {
 		case n.Formatting.Of != 0:
 			f := n.Formatting
 			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))
+		case n.CtlVoter.Fenced:
+			st.Now = append(st.Now, item("voter_fenced", fmt.Sprintf("%s lost its control-plane log, which a voter holding one recorded: the lost log may have voted, so it never starts under its node ID", NodeName(n.Node)), explainNode(n.Node)))
+		case n.CtlVoter.Asking:
+			text := NodeName(n.Node) + " has no control-plane log and asks every voter before it makes one"
+			if v := n.CtlVoter.Silent; len(v) > 0 {
+				text += fmt.Sprintf("; nodes %v have not answered", v)
+			}
+			if v := n.CtlVoter.NoLog; len(v) > 0 {
+				text += fmt.Sprintf("; nodes %v answered with no log while a voter holding one recorded them, so their lost logs may have voted: it waits until they start or are replaced", v)
+			}
+			st.Now = append(st.Now, item("voter_asking", text, explainNode(n.Node)))
 		case len(n.Unanswered) > 0:
 			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
 		}

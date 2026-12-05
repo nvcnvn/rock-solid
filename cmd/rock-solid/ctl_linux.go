@@ -65,6 +65,8 @@ type ctlMachine struct {
 	// ask is the voter, with no log, asking its peers before it makes one.
 	ask     *meta.CtlAsk
 	waiting []uint32
+	fenced  bool
+	voter   ops.CtlVoter
 	// later are the calls posted while the host was not yet made.
 	later []func(*core.Context, *meta.CtlHost)
 	out   meta.CtlHostOutput
@@ -354,6 +356,15 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts) {
 	m.report.Facts(ctx, m.h, node, release, f)
 	f.Node.Build = binaryBuild
+	v := &m.voter
+	switch {
+	case m.h != nil:
+		*v = ops.CtlVoter{Foreign: m.h.Foreign()}
+	case m.ask != nil:
+		v.Asking, v.Fenced = true, m.fenced
+		v.Silent, v.NoLog = m.ask.Silent(v.Silent[:0]), m.ask.Named(v.NoLog[:0])
+	}
+	f.CtlVoter = v
 	m.td.Peers(func(id core.NodeID, from netip.Addr) {
 		f.Node.Hosts = append(f.Node.Hosts, ops.Host{Node: id.Node, Addr: netip.AddrPortFrom(from, 0).String()})
 	})
@@ -374,11 +385,15 @@ func (m *ctlMachine) boot(ctx *core.Context, ev *core.Event) (*meta.CtlHost, err
 		}
 		m.ask.OnEvent(ctx, ev, &m.out)
 		if ok, err := m.ask.Done(); !ok {
-			if w := m.ask.Waiting(nil); err == nil && !slices.Equal(w, m.waiting) {
+			switch w := m.ask.Waiting(nil); {
+			case err != nil && !m.fenced:
+				m.fenced = true
+				log.Printf("ctl: %v; it stays up, fenced, to serve its facts", err)
+			case err == nil && !slices.Equal(w, m.waiting):
 				m.waiting = w
 				log.Printf("ctl: no log: waiting on voters %v to answer with their logs before making one", w)
 			}
-			return nil, err
+			return nil, nil
 		}
 	}
 	cs := raftpb.ConfState{}

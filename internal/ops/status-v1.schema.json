@@ -442,6 +442,35 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "ctl_voter": {
+            "properties": {
+              "asking": {
+                "type": "boolean"
+              },
+              "fenced": {
+                "type": "boolean"
+              },
+              "foreign_frames": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "named_no_log": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "silent": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
           "devices": {
             "items": {
               "properties": {

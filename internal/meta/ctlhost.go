@@ -238,6 +238,10 @@ func (h *CtlHost) Close() {
 // Err is why the host stopped for good, or nil.
 func (h *CtlHost) Err() error { return h.err }
 
+// Foreign counts the frames the host dropped for naming a log of their sender other than the one
+// it recorded, or none.
+func (h *CtlHost) Foreign() uint64 { return h.recs.Foreign }
+
 // Shard is the host's replica of the control-plane group, nil while a restart replays its log.
 func (h *CtlHost) Shard() *Shard { return h.shard }
 
