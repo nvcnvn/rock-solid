@@ -43,6 +43,7 @@ spec:
                 - -to=/exports
                 - -daily={{ .Values.metaExport.daily }}
                 - -weekly={{ .Values.metaExport.weekly }}
+                - -every={{ .Values.metaExport.every }}
                 {{- include "rock-solid.cluster" . | nindent 16 }}
               securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
               volumeMounts:

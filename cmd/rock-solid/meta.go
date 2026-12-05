@@ -23,7 +23,10 @@ const metaUsage = `usage:
   rock-solid meta export -to <directory> -ctl node=host:port,... -peers node=host:port,...
       write the control-plane group and every metadata group, each at one applied index, to a new
       export in the directory, verify it with the auditor's metadata checks, and keep the newest
-      verified export of each of the last -daily days and -weekly weeks; exit 4 when it fails them
+      verified export of each of the last -daily days and -weekly weeks; record its verdict in the
+      control plane, whose status raises At risk once none is recorded for twice -every (24h by
+      default, how often the export runs); exit 4 when it fails the checks, 1 on any other error,
+      a verdict the control plane did not record included, even after failed checks
   rock-solid meta restore -from <export> -ctl node=host:port,... -peers node=host:port,... [-disks <path>,...]
       with every storage node and client stopped: list the chunks on the stopped disks named that
       no inode of the export names, replace every metadata group with an empty one, wait (up to
@@ -39,6 +42,7 @@ type metaConfig struct {
 	volumeConfig
 	To            string
 	Daily, Weekly int
+	Every         time.Duration
 	// From, Disks and Restore are restore's: the export, the stopped disks to list chunks of, and
 	// that the command is restore.
 	From    string
@@ -82,6 +86,7 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.StringVar(&cfg.To, "to", "", "the directory exports go to")
 	fs.IntVar(&cfg.Daily, "daily", meta.ExportDailies, "how many days to keep a verified export of")
 	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
+	fs.DurationVar(&cfg.Every, "every", 24*time.Hour, "how often the export runs")
 	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
 	disks := fs.String("disks", "", "the stopped disks a restore lists unnamed chunks of, comma-separated")
 	pos, err := parseMixed(fs, args)
@@ -106,6 +111,8 @@ func parseMeta(args []string) (metaConfig, error) {
 		return cfg, errors.New("-to names no directory")
 	case cfg.Daily < 1 || cfg.Weekly < 0:
 		return cfg, errors.New("-daily must be at least 1 and -weekly at least 0")
+	case cfg.Every < time.Minute:
+		return cfg, errors.New("-every must be at least a minute")
 	}
 	if cfg.Restore && *ctls == "" && len(cfg.Disks) > 0 {
 		return cfg, nil
@@ -198,7 +205,7 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 		_, _ = fmt.Fprintf(stdout, "  %s\n", l)
 	}
 	verified := mark == ".verified"
-	an, rerr := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminExported, Export: meta.ExportRecord{At: uint64(now.Unix()), Verified: verified}}, nil)
+	an, rerr := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminExported, Export: meta.ExportRecord{At: uint64(now.Unix()), Every: uint64(cfg.Every / time.Second), Verified: verified}}, nil)
 	if rerr == nil && an.Refused != "" {
 		rerr = errors.New(an.Refused)
 	}

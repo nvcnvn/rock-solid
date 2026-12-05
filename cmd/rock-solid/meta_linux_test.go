@@ -104,7 +104,7 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 	if !strings.Contains(said.String(), "failed verification") || !strings.Contains(said.String(), "fs/1/1:9 is named by 1 entries and does not exist") {
 		t.Fatalf("the export said:\n%s", said.String())
 	}
-	want := meta.ExportRecord{At: uint64(day.Add(24 * time.Hour).Unix()), LastVerified: uint64(day.Unix())}
+	want := meta.ExportRecord{At: uint64(day.Add(24 * time.Hour).Unix()), LastVerified: uint64(day.Unix()), Every: 86400}
 	if got := onCtl(t, pc, func(_ *core.Context, c *meta.Control) meta.ExportRecord { return c.Export() }); got != want {
 		t.Fatalf("the control plane records %+v, want %+v", got, want)
 	}

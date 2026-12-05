@@ -8,8 +8,10 @@ assumes you know Kubernetes, Helm and CSI.
 
 - No upgrades: no `rock-solid upgrade` yet, and daemons of different builds cannot talk to each other,
   so a new build means stopping the workloads and every daemon.
-- No metadata restore yet: `rock-solid meta export` (daily from the chart) writes a verified copy of
-  the metadata, but nothing reads it back into a cluster. A control-plane voter whose disk is lost is
+- Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
+  the metadata, and `rock-solid meta restore -from <export>` loads it into new metadata groups with
+  every storage node and client stopped and the control plane running, losing every change since the
+  export. The control plane itself is not restored, and a control-plane voter whose disk is lost is
   never replaced: losing most voters' disks loses the cluster, and with one voter, losing its disk does.
 - A deleted PVC's space returns once every disk of the cluster is up or declared lost and a lost
   disk's PGs have refilled on the others; a pool with no disk to refill them on keeps it.

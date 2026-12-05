@@ -381,11 +381,13 @@ type Ctl struct {
 }
 
 // Export is the newest metadata export the control plane recorded: when it was taken and when the
-// newest verified one was, in Unix seconds, 0 for none, and whether it verified.
+// newest verified one was, in Unix seconds, 0 for none, whether it verified, and the seconds within
+// which its exporter runs the next.
 type Export struct {
 	At           uint64 `json:"at"`
 	Verified     bool   `json:"verified"`
 	LastVerified uint64 `json:"last_verified_at"`
+	Every        uint64 `json:"every_s"`
 }
 
 // Pool is a pool's settings.

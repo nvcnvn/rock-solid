@@ -301,7 +301,7 @@ func committed(c *meta.Control, k *ops.Ctl) {
 	}
 	k.OutOfService = append(k.OutOfService[:0], c.OutOfServiceNodes()...)
 	e := c.Export()
-	k.Export = ops.Export{At: e.At, Verified: e.Verified, LastVerified: e.LastVerified}
+	k.Export = ops.Export{At: e.At, Verified: e.Verified, LastVerified: e.LastVerified, Every: e.Every}
 	st := c.SessionTable()
 	k.Sessions = ops.SessionTable{Version: st.Version, Acked: st.Acked, Next: st.Next, Sessions: k.Sessions.Sessions[:0]}
 	for _, e := range st.Sessions {

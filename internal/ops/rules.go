@@ -30,7 +30,8 @@ var Rules = []Rule{
 	{"no_leader", Unavailable, "the control-plane voters that answered, none a leader under its lease, for longer than a failover", "#health-states", "bring a voter's node back, or check the voters' clocks and network if a majority is up"},
 	{"pool_full", Unavailable, "the pool's Full condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"one_clean_copy", AtRisk, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "bring the down members back before anything else fails"},
-	{"export_failed", AtRisk, "the newest metadata export's verdict, which the control plane records", "#metadata-exports", "read the findings in the export's .failed file and repair what they name while a verified export is still kept"},
+	{"export_failed", AtRisk, "the newest metadata export's verdict, which the control plane records", "#metadata-exports", "read the findings in the export's .failed file; if they name damage, rock-solid meta restore -from the newest verified export, losing every change since it; a later verified export clears this"},
+	{"export_overdue", AtRisk, "the newest metadata export's time and how often its exporter runs, which the control plane records", "#metadata-exports", "see why the export job fails: its last Job's log, or run rock-solid meta export by hand"},
 	{"failing_needed", AtRisk, "the failing predicate over the disks of degraded PGs' up members and degraded groups' voters", "#alerts-and-capacity", "bring the down members back, then drain the failing disk"},
 	{"member_down", Degraded, "the disk record's down marks", "#epoch-changes-and-failure-detection", "bring the node back before its refill starts"},
 	{"pg_short", Degraded, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "wait for recovery"},
@@ -248,6 +249,11 @@ func (v *view) ruleItems(st *Status) {
 			last = "the newest verified one was taken " + unixTime(e.Export.LastVerified)
 		}
 		st.Now = append(st.Now, item("export_failed", fmt.Sprintf("the newest metadata export, taken %s, failed verification; %s", unixTime(e.Export.At), last), ""))
+	}
+	if e := v.ctl; e != nil && e.Export.Every != 0 {
+		if now := uint64(max(v.in.At.Unix(), 0)); now > e.Export.At && (now-e.Export.At)/2 > e.Export.Every {
+			st.Now = append(st.Now, item("export_overdue", fmt.Sprintf("no metadata export recorded since %s, though one is due every %s", unixTime(e.Export.At), time.Duration(e.Export.Every)*time.Second), ""))
+		}
 	}
 	for _, n := range st.Nodes {
 		for _, d := range n.Devices {

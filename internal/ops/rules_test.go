@@ -44,10 +44,15 @@ var scenarios = map[string]func(c *cluster){
 			}
 		}
 	},
-	"halted_replica":   func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
-	"failing_disk":     func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
-	"failed_device":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
-	"export_failed":    func(c *cluster) { c.node(10).Ctl.Export = Export{At: 1764979200, LastVerified: 1764892800} },
+	"halted_replica": func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
+	"failing_disk":   func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"failed_device":  func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
+	"export_failed": func(c *cluster) {
+		c.node(10).Ctl.Export = Export{At: 1795835820, LastVerified: 1795749420, Every: 86400}
+	},
+	"export_overdue": func(c *cluster) {
+		c.node(10).Ctl.Export = Export{At: 1795576620, Verified: true, LastVerified: 1795576620, Every: 86400}
+	},
 	"near_full":        func(c *cluster) { c.node(10).Leader.Pools[0].NearFull = true },
 	"stuck":            func(c *cluster) { c.node(10).Leader.Pools[0].Stuck = []uint32{2} },
 	"cannot_reprotect": func(c *cluster) { c.node(10).Leader.Pools[0].CannotReprotect = true },
@@ -778,12 +783,31 @@ func TestAFailedExportIsAtRisk(t *testing.T) {
 	c := newCluster(1)
 	scenarios["export_failed"](c)
 	st := c.status()
-	want := "the newest metadata export, taken 2025-12-06T00:00:00Z, failed verification; the newest verified one was taken 2025-12-05T00:00:00Z · export_failed"
+	want := "the newest metadata export, taken 2026-11-28T03:17:00Z, failed verification; the newest verified one was taken 2026-11-27T03:17:00Z · export_failed"
 	if st.State != AtRisk || !strings.Contains(st.Text(), want) {
 		t.Fatalf("state %s, status says\n%s\nwant it to hold\n%s", StateName(st.State), st.Text(), want)
 	}
-	c.node(10).Ctl.Export = Export{At: 1764979300, Verified: true, LastVerified: 1764979300}
+	c.node(10).Ctl.Export = Export{At: 1795835900, Verified: true, LastVerified: 1795835900, Every: 86400}
 	if st := c.status(); st.Fires("export_failed") || st.State != Healthy {
 		t.Fatalf("a verified export after it leaves %s: %+v", StateName(st.State), st.Now)
+	}
+}
+
+// No export recorded for twice the time within which its exporter runs the next is At risk, as an
+// export that fails before its verdict records nothing; within that time, or with no export ever
+// recorded, it is not.
+func TestAnOverdueExportIsAtRisk(t *testing.T) {
+	c := newCluster(1)
+	scenarios["export_overdue"](c)
+	st := c.status()
+	want := "no metadata export recorded since 2026-11-25T03:17:00Z, though one is due every 24h0m0s · export_overdue"
+	if st.State != AtRisk || !strings.Contains(st.Text(), want) {
+		t.Fatalf("state %s, status says\n%s\nwant it to hold\n%s", StateName(st.State), st.Text(), want)
+	}
+	for _, e := range []Export{{At: 1795705590, Verified: true, LastVerified: 1795705590, Every: 86400}, {}} {
+		c.node(10).Ctl.Export = e
+		if st := c.status(); st.Fires("export_overdue") || st.State != Healthy {
+			t.Fatalf("export %+v leaves %s: %+v", e, StateName(st.State), st.Now)
+		}
 	}
 }
