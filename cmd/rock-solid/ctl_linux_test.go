@@ -247,6 +247,24 @@ func TestAFormattingVoterSaysHowFarItGot(t *testing.T) {
 	}
 }
 
+// A voter process started with -format answers status as formatting while it writes its disk file,
+// before its loop serves anything.
+func TestAVoterProcessAnswersWhileItFormats(t *testing.T) {
+	t.Parallel()
+	dir := testDir(t)
+	disk := filepath.Join(dir, "ctl-disk")
+	t.Cleanup(func() { _ = os.Remove(disk) })
+	base := freeBase(t, 2)
+	admin := local(base + 1).String()
+	var out bytes.Buffer
+	startCtl(t, fmt.Sprintf("-node 1 -voters 1=%s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format",
+		local(base), ctlGroup, disk, 2<<30, 256<<10, admin), &out)
+	c := collector{cluster: "test", nodes: admin, kubectl: "none", timeout: time.Second, config: t.TempDir()}
+	if !within(60*time.Second, func() bool { return strings.Contains(c.collect().Text(), "node-1 is formatting its disk file "+disk) }) {
+		t.Fatalf("status never said the voter was formatting; the process said:\n%s", out.String())
+	}
+}
+
 // A single-voter control plane of group 257, a process over TCP, elects itself, leases, commits a
 // session table of its own and answers a node's fetch under its token, so a group-257 frame is
 // never taken for a chunkstore one. 2000 Txns, one after another, write rounds of a block or more
