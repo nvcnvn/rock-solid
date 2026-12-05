@@ -3,8 +3,8 @@
 # leaves no protocol trace, or one with no protocol step, is no-model-trace; a seed that passes is
 # not-reproduced; an issue with no replay at a commit of origin/main is triage-failed; a voter plant's
 # trace, which the spec rejects, is code-drift, and triage-error when TLC cannot start; the same trace
-# on the spec variant of neg-eager.cfg is protocol-suspect, and the near-trace search from it finds
-# VotersCaughtUp broken within its depth. Not part of lint: it runs a seed of
+# on the spec variant of neg-eager.cfg is protocol-suspect, as is a merge plant's trace whose break an
+# AtEnd wrapper checks, and the near-trace search from each finds its invariant broken within its depth. Not part of lint: it runs a seed of
 # a Go test and TLC, each reserved through the resource ledger.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -86,6 +86,17 @@ expect "a planted rule" "add-label code-drift" "$tmp/drift"
 # TLC that stops before its time, here on a heap too small to start, is a triage error.
 HEAP=1m scripts/triage.sh -dry-run -trace "$trace" >"$tmp/crash" 2>&1 || true
 expect "TLC that crashes" "add-label triage-error" "$tmp/crash"
+
+# An invariant the epoch trace spec checks once the trace is taken, through an AtEnd wrapper, is the
+# model's (suspect-review blocker 1): on its spec variant, the mergeOnDropped plant's seed 1 breaks
+# MergesOnKept at its last line.
+mkdir "$tmp/merge"
+CONFORM_DIR=$tmp/merge CONFORM_PLANTS=mergeOnDropped GOMEMLIMIT=3GiB go test -count=1 -parallel 2 ./internal/chunkstore -run '^TestPlantsKeepTraces$' \
+	-seeds.first 1 -seeds 1 >"$tmp/go" 2>&1 || { cat "$tmp/go"; exit 1; }
+SPEC_SET='Bugs = {"ListerOrders", "MergeOnDropped"}' WORKERS=2 HEAP=3g NEAR_SECONDS=300 \
+	scripts/triage.sh -dry-run -trace "$tmp/merge/mergeOnDropped-1.trace" >"$tmp/atend" 2>&1 || true
+expect "an invariant checked at the trace's end" "add-label protocol-suspect" "$tmp/atend"
+expect "its near search" "MergesOnKept: " "$tmp/atend"
 
 SPEC_SET="CatchUpFirst = FALSE" WORKERS=2 HEAP=3g NEAR_SECONDS=300 scripts/triage.sh -dry-run -trace "$trace" >"$tmp/suspect" 2>&1 || true
 expect "the rule's spec variant" "add-label protocol-suspect" "$tmp/suspect"

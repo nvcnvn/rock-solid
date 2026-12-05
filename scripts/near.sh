@@ -114,7 +114,7 @@ awk '
 	inv != "" && /^(Error: The behavior|$|\/\\|  )/ { next }
 	inv != "" { row() }
 	END { if (inv != "") row() }
-	function row() { c[inv ": " acts]++; inv = "" }
+	function row() { c[inv ": " (acts == "" ? "the start state already" : acts)]++; inv = "" }
 	END { for (k in c) printf "%5d  %s\n", c[k], k }
 ' "$work/near.out" | sort -rn >"$work/near-found"
 echo "near: from state $from of $total of $base ($steps steps before $inv broke), $how: $(wc -l <"$work/near-found" | tr -d ' ') distinct counterexamples; $out/$cfg"
