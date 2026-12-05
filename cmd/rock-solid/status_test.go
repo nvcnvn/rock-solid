@@ -65,9 +65,8 @@ func TestStatusRereadsAfterFailover(t *testing.T) {
 		_, _ = w.Write(b)
 	}))
 	defer srv.Close()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	at, slept := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC), time.Duration(0)
-	c := collector{cluster: "test", nodes: srv.Listener.Addr().String(), kubectl: "/nonexistent", timeout: time.Second,
+	c := collector{cluster: "test", nodes: srv.Listener.Addr().String(), kubectl: "/nonexistent", timeout: time.Second, config: t.TempDir(),
 		clock: func() time.Time { at = at.Add(time.Millisecond); return at },
 		sleep: func(d time.Duration) { slept += d; at = at.Add(d) }}
 	st := c.collectOnce()
@@ -76,10 +75,26 @@ func TestStatusRereadsAfterFailover(t *testing.T) {
 	}
 }
 
+// A collector that read every node saves their list under its config directory, so tests that
+// collect run in parallel, each with its own.
+func TestStatusSavesTheNodesInItsConfigDirectory(t *testing.T) {
+	t.Parallel()
+	var reads atomic.Int32
+	addr := serve(t, ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 1, Roles: []string{"control-plane"}},
+		Replicas: []ops.Replica{{Group: 7, ID: 1, Term: 3, Leader: 1, Commit: 9, Applied: 9, Lease: true}},
+		Ctl:      &ops.Ctl{Disks: []ops.RecordedDisk{{Disk: 1, Node: 1}}}, Leader: &ops.Leader{}}, &reads)
+	config := t.TempDir()
+	c := collector{cluster: "test", nodes: addr, kubectl: "none", timeout: time.Second, config: config}
+	c.collect()
+	if b, err := os.ReadFile(filepath.Join(config, "rock-solid", "test.json")); err != nil || !strings.Contains(string(b), addr) {
+		t.Fatalf("the nodes read are saved in the config directory as %q, %v", b, err)
+	}
+}
+
 // A failed audit check raises a safety check failed only once the next read, of status --watch or
 // the exporter, shows it again from the same runs; a one-shot status confirms none.
 func TestStatusConfirmsAnAuditOnTheNextRead(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
 	var addrs []string
 	for id := uint32(1); id <= 2; id++ {
 		var reads atomic.Int32
@@ -87,7 +102,7 @@ func TestStatusConfirmsAnAuditOnTheNextRead(t *testing.T) {
 			Replicas: []ops.Replica{{Group: 7, ID: uint64(id), Term: 3, Leader: uint64(id), Commit: 9, Applied: 9, Lease: true}}, Ctl: &ops.Ctl{}, Leader: &ops.Leader{}}, &reads))
 	}
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	c := collector{cluster: "test", nodes: strings.Join(addrs, ","), kubectl: "none", timeout: time.Second,
+	c := collector{cluster: "test", nodes: strings.Join(addrs, ","), kubectl: "none", timeout: time.Second, config: t.TempDir(),
 		clock: func() time.Time { at = at.Add(time.Millisecond); return at }}
 	if st := c.collect(); st.State == ops.SafetyFailed || len(st.Violations) != 0 {
 		t.Fatalf("one read: %s %v", st.Name, st.Violations)

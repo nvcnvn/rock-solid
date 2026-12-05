@@ -25,7 +25,9 @@ import (
 // seeds, and Kubernetes through kubectl, and hands what it read to ops.
 type collector struct {
 	cluster, nodes, port, kubectl string
-	timeout                       time.Duration
+	// config is the directory the saved node list lives under, "" for $XDG_CONFIG_HOME or ~/.config.
+	config  string
+	timeout time.Duration
 	// seeds are admin addresses read beside the saved list and Kubernetes', such as an admin command's voters.
 	seeds []string
 	// noLeader is when this collector first read the control plane without a leader, zero while it has one.
@@ -161,7 +163,10 @@ func (c *collector) saved() []ops.Read {
 }
 
 func (c *collector) savedPath() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
+	dir := c.config
+	if dir == "" {
+		dir = os.Getenv("XDG_CONFIG_HOME")
+	}
 	if dir == "" {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, ".config")

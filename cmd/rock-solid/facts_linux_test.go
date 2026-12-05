@@ -320,8 +320,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		}) {
 			t.Fatalf("the node never led the pool's PGs: %+v", f)
 		}
-		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-		col := collector{cluster: "test", nodes: c.facts.ln.Addr().String() + "," + p.facts.ln.Addr().String(), kubectl: "/nonexistent", timeout: 3 * time.Second}
+		col := collector{cluster: "test", nodes: c.facts.ln.Addr().String() + "," + p.facts.ln.Addr().String(), kubectl: "/nonexistent", timeout: 3 * time.Second, config: t.TempDir()}
 		var st *ops.Status
 		if !within(30*time.Second, func() bool {
 			st = col.collect()
