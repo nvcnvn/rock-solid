@@ -308,7 +308,22 @@ func TestAWriteAnsweredInThePassThatSentItAgainKeepsItsBufferForThatSend(t *test
 	}
 	h.at(h.ctx.Now + 1)
 	if pool.Valid(again[0].Msg.Buf) {
-		t.Fatal("a later pass kept the answered write's buffer")
+		t.Fatal("a call at a later Now kept the answered write's buffer")
+	}
+}
+
+// A client abandoned in the pass after a write was sent again and answered frees the buffer it
+// kept, though Now has not moved: the client is dropped, and the pass's send went out before.
+func TestAnAbandonedClientFreesTheBufferItKeptForAnAnsweredWrite(t *testing.T) {
+	h := newTClient(t, rtable(1, 2))
+	h.write(1, 0, []byte("a"))
+	_, first := h.updates()
+	h.at(h.ctx.Now + ClientResendAfter)
+	_, again := h.updates()
+	h.answer(first[0], Response{Kind: KindReply, Status: StatusOK})
+	h.c.Abandon(&h.ctx, &h.out)
+	if h.ctx.Pool.(*sim.Pool).Valid(again[0].Msg.Buf) {
+		t.Fatal("the abandoned client kept the answered write's buffer")
 	}
 }
 
@@ -670,6 +685,7 @@ func TestPlantedClientBugsBreakItsRequestIDRules(t *testing.T) {
 // oneClientOp sends one write, or with read one read, and answers it OK, the way a client on a
 // node's loop does: its output reused, and the answer decoded from an event the loop reuses.
 func oneClientOp(h *tclient, read bool, data []byte, ev *core.Event) {
+	h.ctx.Now++
 	h.out.Reset()
 	var err error
 	if read {

@@ -111,8 +111,9 @@ type clientPlants struct {
 // ID is taken more than RequestWindow past it, so a write waits for an ID rather than run ahead.
 // A refused request goes again once the client holds the table the refusal names, or after
 // ClientRetryAfter, and one unanswered after ClientResendAfter, or after its connection is lost.
-// A write answered in a pass that sent it keeps its buffer until a later pass: the caller makes
-// a pass's actions once it ends, after every call of the pass.
+// A write answered at the ctx.Now of its latest send keeps its buffer until a call at a later Now:
+// every call of a pass shares one Now, and the caller makes a pass's actions before any call at a
+// later Now.
 type Client struct {
 	cfg     ClientConfig
 	table   Table
@@ -125,7 +126,7 @@ type Client struct {
 	writes, queued []clientOp
 	reads          []clientOp
 	armed          core.Tick
-	// spent holds the buffers of writes answered at spentAt, the pass that last sent them.
+	// spent holds the buffers of writes answered at spentAt, the Now of their latest send.
 	spent   []core.IOBuf
 	spentAt core.Tick
 	frame   []byte
@@ -163,8 +164,8 @@ func (c *Client) LastID() core.RequestID {
 }
 
 // Abandon completes every part with no final answer StatusMissing, frees its buffer and forgets
-// it, as for a fenced session, whose writes can no longer land. The parts' sends must have been
-// executed, as the actions of an earlier output are.
+// it, as for a fenced session, whose writes can no longer land, and frees the buffers kept for
+// answered writes. Every send must have been executed, as the actions of an earlier output are.
 func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 	for _, ops := range [][]clientOp{c.writes, c.queued, c.reads} {
 		for _, op := range ops {
