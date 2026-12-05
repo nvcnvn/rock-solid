@@ -415,9 +415,10 @@ func planned(plan []Peer) []uint64 {
 // has since changed and no longer reaches it), and only a leader's applies count against it; 8218, a leader whose configuration change of an
 // earlier term was lost, and which then proposed none again; 1005, a leader the plan dropped
 // that waited for a follower to reach its own durable index, which steady writes never allowed;
-// 391702, a halted replica the run crashed, which came back unhalted and voted.
+// 391702, a halted replica the run crashed, which came back unhalted and voted; 47154, a removed
+// replica that still voted, whose answers a replica that applied the leave could not address.
 func TestVoterReplacementRegressionSeeds(t *testing.T) {
-	for _, seed := range []uint64{6389, 8218, 1005, 391702} {
+	for _, seed := range []uint64{6389, 8218, 1005, 391702, 47154} {
 		if c := newReplaceCluster(seed, plants{}, faults(), true, false).run(t, seed); !c.done {
 			t.Fatalf("seed %d: swapped at %d, removed %v, the new replica caught up %v", seed, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
 		}
