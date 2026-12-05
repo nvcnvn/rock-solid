@@ -463,3 +463,38 @@ func TestADecisionWithOnlyTheReserveFreeTakesAReserveSegment(t *testing.T) {
 	}
 	h.close()
 }
+
+// Decisions logged with only the reserve free take the one segment of it lent to them, and a reopen
+// does not lend them another: what ordinary lanes took from the reserve is on disk, not in the
+// process that lent it.
+func TestDecisionsAfterAReopenTakeNoMoreOfTheReserve(t *testing.T) {
+	cfg := disklog.DefaultConfig()
+	cfg.MaxReplayBytes, cfg.CompactionStepBytes, cfg.Reserve = 64*core.BlockSize, core.BlockSize, 11
+	h := formatted(t, 88*core.BlockSize, cfg)
+	free := h.log.FreeOutsideReserve()
+	decide := func() {
+		for i := 0; ; i++ {
+			if i == 64 {
+				t.Fatal("decisions never failed for room")
+			}
+			durable := h.log.DurableLSN()
+			h.put(disklog.Hot, disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)})
+			if h.log.DurableLSN() == durable {
+				return
+			}
+		}
+	}
+	decide()
+	if got := h.log.FreeOutsideReserve(); got != -1 {
+		t.Fatalf("decisions left %d segments free outside the reserve of %d free, want -1", got, free)
+	}
+	for range 3 {
+		h.close()
+		h.reopen()
+		decide()
+	}
+	if got := h.log.FreeOutsideReserve(); got < -1 {
+		t.Fatalf("decisions took %d segments of the reserve over three reopens, one lent to them", -got)
+	}
+	h.close()
+}
