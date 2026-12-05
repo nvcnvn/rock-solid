@@ -642,7 +642,7 @@ func (r *nodesRun) restored() error {
 
 // checkReplicas records the first running replica on an up node that reports to a voter other
 // than its node's, holds an epoch or session version older than those committed when the run
-// settled, or whose disk, up then, is not up at the leader.
+// settled, or whose disk is not up at the leader, unless flap damping holds it down there.
 func (r *nodesRun) checkReplicas() {
 	l := r.leader()
 	if l < 0 {
@@ -651,7 +651,7 @@ func (r *nodesRun) checkReplicas() {
 		}
 		return
 	}
-	disks := r.vs[l].h.Control().Disks()
+	disks, det := r.vs[l].h.Control().Disks(), r.vs[l].h.Control().Detector()
 	now := r.s.Time()
 	for _, sr := range r.ns {
 		if !r.s.Node(sr.id).Up() {
@@ -671,11 +671,17 @@ func (r *nodesRun) checkReplicas() {
 				r.currentErr = fmt.Errorf("at %d device %#x holds epoch %d and session version %d, below the %d and %d committed", now, dl.Cfg.Device, e, v, r.epoch, r.sessions)
 			}
 			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
-			if (i < 0 || !disks[i].Up) && r.upErr == nil {
+			if (i < 0 || !disks[i].Up && !damped(det, disks[i].ID)) && r.upErr == nil {
 				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, whose replica runs, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
 			}
 		}
 	}
+}
+
+// damped reports whether det's flap damping holds disk id down.
+func damped(det *chunkstore.Detector, id uint32) bool {
+	st, down := det.Down(id)
+	return down && st.Damped
 }
 
 // runNodes runs the nodes run at seed with plants p.
