@@ -331,8 +331,8 @@ func TestCtlVoterRecordsOutliveTheLogsCompaction(t *testing.T) {
 // TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter: of five voters, X and L talk
 // only to each other while M, D and E lead. X loses its log and asks; M answers, having heard
 // neither. Only then does M hear L, and L loses its log and answers X with none, while X's later
-// asks to M are lost. The model's Start, one step, sees M holding a log and recording L, which
-// holds none, so X waits; X must not start on M's answer from before M heard L.
+// asks to M are lost. X must not start on M's answer from before M heard L: it waits for a round
+// whose logged answers all came after L's answer with none (ci-ask-rounds-5).
 func TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter(t *testing.T) {
 	if answerBeforeANoLogVoter(t, false) {
 		t.Fatal("X started while M, holding a log, recorded L, which holds none: M's answer predates its record of L")
