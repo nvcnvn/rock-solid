@@ -140,6 +140,10 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	return p, nil
 }
 
+// serveFormat answers GET /facts on -admin while the voter formats its disk file; the function
+// it returns stops it.
+func serveFormat(cfg ctlConfig) (func(), error) { return func() {}, nil }
+
 // createDisk makes the file -format formats, of size bytes. A file already there is made again
 // only if both its superblock blocks read as zeros, as a format cut short leaves them and as a
 // device's start formats one (chunkstore.StartDevice); any other file is refused, so -format

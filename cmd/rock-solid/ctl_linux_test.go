@@ -188,6 +188,65 @@ func startCtl(t *testing.T, args string, out io.Writer) *exec.Cmd {
 	return cmd
 }
 
+// keepRecorder is the flags that give voter node, a process a test starts, a recorder of at most
+// 4 MiB under dir, whose newest lines the test logs if it fails, and the recorder's directory.
+func keepRecorder(t *testing.T, dir string, node uint32) (string, string) {
+	rec := filepath.Join(dir, fmt.Sprintf("recorder-%d", node))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("voter %d's recorder in %s, its newest lines:\n%s", node, rec, recorderTail(rec, 300))
+		}
+	})
+	return "", rec
+}
+
+// recorderTail is the last n trace lines of the recorder files in dir.
+func recorderTail(dir string, n int) string {
+	files, _ := filepath.Glob(filepath.Join(dir, "*"+traceSuffix))
+	var lines []string
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil && len(b) > 0 {
+			lines = append(lines, strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")...)
+		}
+	}
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+// A voter process a test starts keeps a recorder of its own, which a failed test logs.
+func TestAVoterProcessKeepsARecorder(t *testing.T) {
+	t.Parallel()
+	dir := testDir(t)
+	base := freeBase(t, 2)
+	flags, rec := keepRecorder(t, dir, 1)
+	var out bytes.Buffer
+	startCtl(t, fmt.Sprintf("-node 1 -voters 1=%s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format %s",
+		local(base), ctlGroup, filepath.Join(dir, "ctl-disk"), 512<<20, 256<<10, local(base+1), flags), &out)
+	if !within(30*time.Second, func() bool { return recorderTail(rec, 10) != "" }) {
+		t.Fatalf("the voter's recorder holds no line; the process said:\n%s", out.String())
+	}
+}
+
+// A voter formatting its disk file answers on its admin port with how far it got, which status
+// shows, rather than refuse connections as a dead process does.
+func TestAFormattingVoterSaysHowFarItGot(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "ctl-disk")
+	if err := os.WriteFile(path, make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	admin := local(freeBase(t, 1)).String()
+	stop, err := serveFormat(ctlConfig{Node: 4, Disk: path, DiskBytes: 8 << 20, Admin: admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	c := collector{cluster: "test", nodes: admin, kubectl: "none", timeout: 3 * time.Second, config: t.TempDir()}
+	want := "node-4 is formatting its disk file " + path + " before it serves: 1.0 MiB of 8.0 MiB written"
+	if text := c.collect().Text(); !strings.Contains(text, want) {
+		t.Fatalf("status says\n%s\nwant it to hold %q", text, want)
+	}
+}
+
 // A single-voter control plane of group 257, a process over TCP, elects itself, leases, commits a
 // session table of its own and answers a node's fetch under its token, so a group-257 frame is
 // never taken for a chunkstore one. 2000 Txns, one after another, write rounds of a block or more

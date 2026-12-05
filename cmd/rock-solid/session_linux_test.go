@@ -429,6 +429,7 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 		disk := filepath.Join(dir, fmt.Sprintf("ctl-voter-%d", v.Node))
 		t.Cleanup(func() { _ = os.Remove(disk) })
 		admin := local(base + n + i).String()
+		rec, _ := keepRecorder(t, dir, v.Node)
 		out := &output{}
 		t.Cleanup(func() {
 			if t.Failed() {
@@ -436,8 +437,8 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 				t.Logf("voter %d said:\n%s", v.Node, s[max(0, len(s)-4096):])
 			}
 		})
-		cmds = append(cmds, startCtl(t, fmt.Sprintf("-node %d -voters %s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format",
-			v.Node, strings.Join(list, ","), ctlGroup, disk, 512<<20, 64<<20, admin), out))
+		cmds = append(cmds, startCtl(t, fmt.Sprintf("-node %d -voters %s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format %s",
+			v.Node, strings.Join(list, ","), ctlGroup, disk, 512<<20, 64<<20, admin, rec), out))
 		admins = append(admins, admin)
 	}
 	return cmds, admins, vs
