@@ -385,7 +385,7 @@ func TestANodeStartsItsDevicesAndTakesItsDisksAndTablesOverTCP(t *testing.T) {
 // and its disk stays up past node_down_after.
 func TestADiskJoinedThroughAFollowerStaysUp(t *testing.T) {
 	_, admins, vs := startVoters(t, 3, nil)
-	lead := leadingAt(admins, -1, 60*time.Second)
+	lead := leadingAt(admins, 60*time.Second)
 	if lead < 0 {
 		t.Fatal("three voters elected no leader under its lease")
 	}

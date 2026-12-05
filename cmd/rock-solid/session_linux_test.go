@@ -21,6 +21,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"golang.org/x/sys/unix"
 )
 
 const clientTimer core.TimerID = 2
@@ -445,10 +446,24 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 // leaderFacts is the facts the voter at admin address addr answers while it leads under its lease.
 func leaderFacts(addr string) (ops.Facts, bool) {
 	f, err := voterFacts(addr)
-	if err != nil || len(f.Replicas) != 1 || f.Replicas[0].Leader != f.Replicas[0].ID || !f.Replicas[0].Lease || f.Ctl == nil {
+	if err != nil || !leads(f) {
 		return ops.Facts{}, false
 	}
 	return f, true
+}
+
+// leads reports whether f is the answer of a voter leading under its lease.
+func leads(f ops.Facts) bool {
+	return len(f.Replicas) == 1 && f.Replicas[0].Leader == f.Replicas[0].ID && f.Replicas[0].Lease && f.Ctl != nil
+}
+
+// bootNow is the time on CLOCK_BOOTTIME, the clock a voter's answer is dated on.
+func bootNow(t *testing.T) core.Tick {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
+		t.Fatal(err)
+	}
+	return core.Tick(ts.Nano() / 1000)
 }
 
 // voterFacts is the facts the voter at admin address addr answers; one still starting accepts
@@ -469,15 +484,12 @@ func voterFacts(addr string) (ops.Facts, error) {
 	return ops.DecodeFacts(b)
 }
 
-// leadingAt is the index of the admin address in admins, skip aside, whose voter leads under its
-// lease, waiting up to d for one, or -1.
-func leadingAt(admins []string, skip int, d time.Duration) int {
+// leadingAt is the index of the admin address in admins whose voter leads under its lease, waiting
+// up to d for one, or -1.
+func leadingAt(admins []string, d time.Duration) int {
 	at := -1
 	within(d, func() bool {
 		for i, a := range admins {
-			if i == skip {
-				continue
-			}
 			if _, ok := leaderFacts(a); ok {
 				at = i
 				return true
@@ -510,7 +522,7 @@ func liveSessions(addr string, node uint32) []uint64 {
 // leading and the session.
 func threeVotersAndASession(t *testing.T, via func(i, j int, at netip.AddrPort) netip.AddrPort) ([]*exec.Cmd, []string, int, uint64) {
 	cmds, admins, vs := startVoters(t, 3, via)
-	lead := leadingAt(admins, -1, 2*time.Minute)
+	lead := leadingAt(admins, 2*time.Minute)
 	if lead < 0 {
 		logVoters(t, admins)
 		t.Fatal("three voters elected no leader under its lease")
@@ -562,7 +574,7 @@ func TestThreeVotersSurviveALeaderKill(t *testing.T) {
 	if err := cmds[lead].Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	killed := time.Now()
+	killed := bootNow(t)
 	_ = cmds[lead].Wait()
 	outlives(t, admins, lead, id, killed)
 }
@@ -575,7 +587,7 @@ func TestASessionOutlivesAStoppedCtl(t *testing.T) {
 	if err := cmds[lead].Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
-	outlives(t, admins, lead, id, time.Now())
+	outlives(t, admins, lead, id, bootNow(t))
 }
 
 // A leader cut off from the other voters but not from the node keeps leading, as it hears of no
@@ -589,17 +601,40 @@ func TestASessionOutlivesALeaderCutOffFromTheVoters(t *testing.T) {
 		cuts[lead][k].cutOff()
 		cuts[k][lead].cutOff()
 	}
-	outlives(t, admins, lead, id, time.Now())
+	outlives(t, admins, lead, id, bootNow(t))
 }
 
 // outlives checks that a voter other than lead's leads under its lease within a failover's budget
-// of fault, as /facts shows it, an answer up to ops.AnswerAge old, and that the node's session id is
-// still live there past dead_wait.
-func outlives(t *testing.T, admins []string, lead int, id uint64, fault time.Time) {
+// of fault, a CLOCK_BOOTTIME reading, and that the node's session id is still live there past
+// dead_wait. An answer is dated when the voter built it, so the takeover came after the new
+// leader's last answer that it did not lead and by its first that it led, however long the test
+// took to read them; only the former past the budget is an overrun.
+func outlives(t *testing.T, admins []string, lead int, id uint64, fault core.Tick) {
 	t.Helper()
-	next := leadingAt(admins, lead, 2*ops.Failover)
-	if took := time.Since(fault); next < 0 || took > ops.Failover+ops.AnswerAge {
-		t.Fatalf("voter %d took over %v after the leader's fault, past a failover's %v and an answer's age", next+1, took, ops.Failover)
+	next, led, notYet := -1, core.Tick(0), make([]core.Tick, len(admins))
+	within(2*ops.Failover, func() bool {
+		for i, a := range admins {
+			if i == lead {
+				continue
+			}
+			f, err := voterFacts(a)
+			switch {
+			case err != nil:
+			case leads(f):
+				next, led = i, f.Node.BootUs
+				return true
+			default:
+				notYet[i] = f.Node.BootUs
+			}
+		}
+		return false
+	})
+	if next < 0 {
+		t.Fatalf("no voter led within %v of the leader's fault", 2*ops.Failover)
+	}
+	since := func(at core.Tick) time.Duration { return time.Duration(int64(at)-int64(fault)) * time.Microsecond }
+	if since(notYet[next]) > ops.Failover {
+		t.Fatalf("voter %d did not lead yet %v after the leader's fault and led by %v, past a failover's %v", next+1, since(notYet[next]), since(led), ops.Failover)
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
 	if ids := liveSessions(admins[next], 4); len(ids) != 1 || ids[0] != id {
