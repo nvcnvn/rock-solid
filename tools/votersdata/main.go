@@ -440,6 +440,9 @@ func (g *gen) state(id int, pass uint64, f [trace.MaxFields]uint64) {
 		g.replicate(id, lead, appTerm, lg, g.index(r, commit))
 	case term != prev[0] && handOffFails(prev[4], f) && g.failed[term]:
 		g.line(id, `[k |-> "handofffails", l |-> %d, t |-> %d]`, id, g.term(term))
+	case !leads && lead != 0 && term != prev[0]:
+		// The leader's append or ask for support moved the follower's term, holding nothing new.
+		g.replicate(id, lead, appTerm, lg, g.index(r, commit))
 	case term != prev[0]:
 		g.stutter(`[k |-> "term", r |-> %d]`, id)
 	}

@@ -238,3 +238,12 @@ func TestAHaltTakesTheApplyPastAnAppendThatRepeatsTheLastOne(t *testing.T) {
 		t.Fatalf("the halt is missing or kept its place at the end:\n%s", strings.Join(ls, "\n"))
 	}
 }
+
+// A follower whose term moves to one whose leader it knows, holding nothing new, took that
+// leader's append: Replicate moves the spec's term, which the leader's Fortify reads.
+func TestATermMovedByALeaderIsItsAppend(t *testing.T) {
+	ls := data(t, append(slices.Clone(handOff), "0 2.0 output pass=17 RaftState term=2 lead=2 commit=2 applied=1 flags=0")...)
+	if !slices.Contains(ls, `[k |-> "replicate", i |-> 2, j |-> 3, lg |-> <<1>>, c |-> 1]`) {
+		t.Fatalf("replica 3 took no append of leader 2:\n%s", strings.Join(ls, "\n"))
+	}
+}
