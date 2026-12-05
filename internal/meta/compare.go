@@ -55,9 +55,10 @@ type tally struct {
 // halts no replica apart from the majority (HaltMinority), one that halts no replica when no
 // majority can form (HaltGroup), one that halts each replica whose hash differs from its own
 // (MajorityNotOwn), and a replica that installs a snapshot past the verdict naming it and runs
-// on (HaltOnInstall).
+// on (HaltOnInstall); and one halted, by a verdict or an entry it cannot decode, that goes on
+// taking entries and applying them (Apply's Live guard), which facts show to the auditor.
 type comparePlants struct {
-	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash, runOnInstall bool
+	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash, runOnInstall, applyPastHalt bool
 }
 
 // stateCheck is the state's hash of itself as of a marker, a step at a time.
@@ -180,8 +181,17 @@ func (s *Shard) haltIfNamed() {
 func (s *Shard) haltCompare(at uint64) {
 	s.stopCheck()
 	s.halted, s.haltedBy = at, HaltCompare
-	s.raft.Halt()
+	s.haltRaft()
 }
+
+func (s *Shard) haltRaft() {
+	if !s.cmp.plant.applyPastHalt {
+		s.raft.Halt()
+	}
+}
+
+// PlantApplyPastHalt plants a halt that leaves the Raft replica running and goes on applying, for the runs of other packages that read a replica's facts.
+func (s *Shard) PlantApplyPastHalt() { s.cmp.plant.applyPastHalt = true }
 
 func (s *Shard) stopCheck() {
 	s.cmp.hashing = false

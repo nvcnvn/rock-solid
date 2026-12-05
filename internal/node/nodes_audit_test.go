@@ -186,8 +186,9 @@ func plantEvery(r *nodesRun, plant func(h *meta.CtlHost)) {
 var compareOften = runDisk{checkEvery: 2_000_000}
 
 // haltVoter changes a key in the state of the voter off places after the leader once a voter
-// leads, which the next comparison of a compareOften run halts it for.
-func haltVoter(r *nodesRun, off int) {
+// leads, which the next comparison of a compareOften run halts it for; with plant, every voter's
+// replica goes on applying past its halt.
+func haltVoter(r *nodesRun, off int, plant bool) {
 	changed := false
 	r.planted = func() {
 		if l := r.leader(); !changed && l >= 0 {
@@ -197,6 +198,11 @@ func haltVoter(r *nodesRun, off int) {
 					r.t.Fatal(err)
 				}
 				changed = true
+			}
+		}
+		for _, v := range r.vs {
+			if s := v.h; plant && s != nil && s.Shard() != nil {
+				s.Shard().PlantApplyPastHalt()
 			}
 		}
 	}
@@ -224,6 +230,7 @@ var auditPlants = []struct {
 			}
 		})
 	}},
+	{"NamedHalted", "meta applyPastHalt", 0, compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }},
 }
 
 // A leader or a follower halted by a comparison reports its state machine's applied index, short
@@ -233,7 +240,7 @@ func TestAuditorQuietOnAHaltedReplica(t *testing.T) {
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		for off, who := range []string{"leader", "follower"} {
 			r, a := newAuditRun(t, seed, loopPlants{}, compareOften)
-			haltVoter(r, off)
+			haltVoter(r, off, false)
 			if err := r.run(); err != nil {
 				t.Fatalf("seed %d, halted %s: the run failed: %v", seed, who, err)
 			}
@@ -261,6 +268,8 @@ func TestAuditorCatchesPlants(t *testing.T) {
 		if !slices.Contains(a.confirmed, p.check) {
 			t.Errorf("%s at seed %d: the auditor confirmed %v; the run: %v", p.plant, p.seed, a.confirmed, err)
 		}
-		t.Logf("%s at seed %d: %v", p.plant, p.seed, err)
+		if err != nil {
+			t.Logf("%s at seed %d: the planted run ended with %v, as a plant may", p.plant, p.seed, err)
+		}
 	}
 }

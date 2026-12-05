@@ -350,7 +350,7 @@ func (s *Shard) takeBuf() []byte {
 
 // apply restores a snapshot and applies committed entries as the Raft replica hands them over; a halted replica takes neither.
 func (s *Shard) apply(snap raftpb.Snapshot, ents []raftpb.Entry) {
-	if s.halted != 0 {
+	if s.halted != 0 && !s.cmp.plant.applyPastHalt {
 		return
 	}
 	if !raft.IsEmptySnap(snap) {
@@ -370,7 +370,7 @@ func (s *Shard) apply(snap raftpb.Snapshot, ents []raftpb.Entry) {
 		}
 	}
 	for i := range ents {
-		if s.applyEntry(&ents[i]); s.halted != 0 {
+		if s.applyEntry(&ents[i]); s.halted != 0 && !s.cmp.plant.applyPastHalt {
 			return
 		}
 	}
@@ -393,7 +393,7 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 	if !s.decodes(e.Data) {
 		s.stopCheck()
 		s.halted, s.haltedBy = e.Index, HaltDecode
-		s.raft.Halt()
+		s.haltRaft()
 		return
 	}
 	switch e.Data[0] {
