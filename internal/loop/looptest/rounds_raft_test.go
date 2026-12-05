@@ -24,7 +24,8 @@ import (
 // machine, a tree putting each entry's head under its index mod raftKeys, applies it. With
 // selfCompact every third round compacts to the commit of the round before, as a checkpoint
 // would. With reply it tells the disk's owner its replay LSN as it moves, asks for a checkpoint
-// when full, and flushes its tree under each due checkpoint, marked with its storage's base; once
+// when full, and flushes its tree under each due checkpoint, marked with the index it applied as
+// its base, as a later manifest may name the same runs with the replay LSN past that base; once
 // the checkpoint's manifest is durable it compacts to the index it applied at the mark and
 // rewrites what holds the replay floor back; its tree then merges its runs in steps, asking for
 // a due checkpoint to write each, rewrites the runs a MailRewrite names, and replies its runs as
@@ -397,6 +398,11 @@ func (rr *raftRounds) Mail(_ *core.Context, m *loop.Mail, out []core.Action) []c
 		rr.flushes++
 		rr.cp, rr.mark = m.Base, rr.applied
 		b := rr.st.Base()
+		if rr.applied > b.Index {
+			term, err := rr.st.Term(rr.applied)
+			rr.fail(err)
+			b.Index, b.Term = rr.applied, term
+		}
 		v := binary.BigEndian.AppendUint64(nil, rr.applied)
 		v = binary.BigEndian.AppendUint64(v, b.Index)
 		v = binary.BigEndian.AppendUint64(v, b.Term)
