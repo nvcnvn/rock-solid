@@ -102,6 +102,10 @@ var checks = []check{
 		"within one run of a node and of the disk under a replica, no replica's term or commit index goes down between two reads",
 		"for a node read once, or whose run ID changed between reads",
 		"none: within a run a replica's term and commit live in etcd-raft's memory and only grow; the plants that lose them, raftshard's oldHardState and restartCommitAtBase, do so across a restart, a new run ID where the check reads unknown, and raftshard's TestRoundsThatLeaveTheCommitOfASwapBehindElectTwoLeaders and TestARestartAtItsBasesCommitElectsTwoLeaders catch them", (*auditor).reportsHold},
+	{"NamedHalted", "models/compare/compare.tla NamedHalted, with Apply taken only by a running replica",
+		"within one run of a node and of the disk under a replica, a halted replica's state machine applies nothing more: its applied index stays put between two reads",
+		"for a node read once, or whose run ID changed between reads",
+		"meta's applyPastHalt, a halt that leaves the Raft replica running and applying (TestAuditorCatchesPlants)", (*auditor).namedHalted},
 }
 
 // auditor holds the reads a check runs over: now's, each node read at its own time with the leader
@@ -673,19 +677,36 @@ func (a *auditor) tablesForward(c *finding) {
 }
 
 func (a *auditor) reportsHold(c *finding) {
+	a.replicaPairs(c, func(x, y *Read, w, n *Replica) {
+		if n.Term < w.Term || n.Commit < w.Commit {
+			c.fire(fmt.Sprintf("group %d replica %d on %s went from term %d commit %d to term %d commit %d within run %d",
+				n.Group, n.ID, NodeName(y.Facts.Node.ID), w.Term, w.Commit, n.Term, n.Commit, y.Facts.Node.Run), x, y)
+		}
+	})
+}
+
+func (a *auditor) namedHalted(c *finding) {
+	a.replicaPairs(c, func(x, y *Read, w, n *Replica) {
+		if w.HaltIndex != 0 && n.Applied != w.Applied {
+			c.fire(fmt.Sprintf("group %d replica %d on %s, halted at %d, went from applied index %d to %d within run %d",
+				n.Group, n.ID, NodeName(y.Facts.Node.ID), w.HaltIndex, w.Applied, n.Applied, y.Facts.Node.Run), x, y)
+		}
+	})
+}
+
+// replicaPairs calls f with each replica as two reads within one run of its node and of the disk
+// under it report it, the earlier first.
+func (a *auditor) replicaPairs(c *finding, f func(x, y *Read, w, n *Replica)) {
 	a.pairs(c, func(x, y *Read) {
-		for _, n := range y.Facts.Replicas {
+		for i := range y.Facts.Replicas {
+			n := &y.Facts.Replicas[i]
 			loop := func(e *Disk) bool { return e.Loop == n.Loop }
 			if diskRun(y.Facts, loop) != diskRun(x.Facts, loop) {
 				continue
 			}
-			for _, w := range x.Facts.Replicas {
-				if w.Group != n.Group || w.ID != n.ID || w.Loop != n.Loop {
-					continue
-				}
-				if n.Term < w.Term || n.Commit < w.Commit {
-					c.fire(fmt.Sprintf("group %d replica %d on %s went from term %d commit %d to term %d commit %d within run %d",
-						n.Group, n.ID, NodeName(y.Facts.Node.ID), w.Term, w.Commit, n.Term, n.Commit, y.Facts.Node.Run), x, y)
+			for j := range x.Facts.Replicas {
+				if w := &x.Facts.Replicas[j]; w.Group == n.Group && w.ID == n.ID && w.Loop == n.Loop {
+					f(x, y, w, n)
 				}
 			}
 		}

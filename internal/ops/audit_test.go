@@ -69,7 +69,7 @@ func TestAuditorPassesAHealthyCluster(t *testing.T) {
 			t.Errorf("%s: %s %s %v", c.Check, c.Result, c.Why, c.Violations)
 		}
 	}
-	if au.State() != Healthy || !strings.Contains(au.Text(), "leader node-1 in term 3: 8 passed, 0 unknown, 0 failed"+oneRead) {
+	if au.State() != Healthy || !strings.Contains(au.Text(), "leader node-1 in term 3: 9 passed, 0 unknown, 0 failed"+oneRead) {
 		t.Fatalf("state %d:\n%s", au.State(), au.Text())
 	}
 }
@@ -114,6 +114,12 @@ func TestAuditChecksFireOnTheirViolations(t *testing.T) {
 		{"ReportsHold", "a commit index going down", func(c *auditCluster, _ *[]Read) {
 			c.lead.Replicas[0].Commit, c.lead.Replicas[0].Applied = 60, 60
 		}},
+		{"NamedHalted", "a halted replica applying on", func(c *auditCluster, _ *[]Read) {
+			h := Replica{Group: 9, ID: 1, Term: 2, Commit: 30, Applied: 20, HaltIndex: 21, HaltCause: "comparison"}
+			c.lead.Replicas = append(c.lead.Replicas, h)
+			h.Applied = 25
+			c.lead2.Replicas = append(c.lead2.Replicas, h)
+		}},
 	} {
 		c := newAuditCluster()
 		var earlier []Read
@@ -153,7 +159,7 @@ func TestAuditorUnknownOnSkew(t *testing.T) {
 				rs[0].Facts.Replicas[0].Applied, rs[3].Facts.Replicas[0].Applied = 49, 49
 				return nil, rs
 			}},
-		{"reads too close to order", []string{"NothingAheadOfCommit", "NoFencedWriteApplied", "NoFenceWhileLeased", "TablesForward", "ReportsHold"},
+		{"reads too close to order", []string{"NothingAheadOfCommit", "NoFencedWriteApplied", "NoFenceWhileLeased", "TablesForward", "ReportsHold", "NamedHalted"},
 			func(c *auditCluster, rs []Read) ([]Read, []Read) {
 				for i := range rs {
 					rs[i].Sent, rs[i].Got = 0, 7000
@@ -161,7 +167,7 @@ func TestAuditorUnknownOnSkew(t *testing.T) {
 				rs[2].Facts.Map.Sessions = 8
 				return nil, rs
 			}},
-		{"a node restarted between reads", []string{"TablesForward", "ReportsHold"},
+		{"a node restarted between reads", []string{"TablesForward", "ReportsHold", "NamedHalted"},
 			func(c *auditCluster, rs []Read) ([]Read, []Read) {
 				was := c.n4
 				was.Node.Run, was.Map.Epoch = 43, 6

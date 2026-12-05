@@ -38,7 +38,7 @@ func TestAuditReadsTheLeaderAroundTheNodes(t *testing.T) {
 		code              int
 		leaderReads       int32
 		says, explainSays string
-	}{{9, 0, 3, "8 passed, 0 unknown, 0 failed", "NoFencedWriteApplied: passed"},
+	}{{9, 0, 3, "9 passed, 0 unknown, 0 failed", "NoFencedWriteApplied: passed"},
 		{8, 4, 5, "holds session-table version 8", "NoFencedWriteApplied: failed"}} {
 		node := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 5, Run: 55, Roles: []string{"storage"}}, Map: ops.Map{Sessions: c.held}}
 		var lr, nr atomic.Int32
