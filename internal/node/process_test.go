@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -136,6 +137,25 @@ func (r *procRun) land(p *Process, live bool) {
 	r.h.holdsInFlight = left
 }
 
+// unhold fails a write of the mount's state: the driver has the holder drop the mount after the
+// holds in flight land.
+func (r *procRun) unhold(p *Process) {
+	if !p.Unhold() {
+		return
+	}
+	r.shapes["unheld"]++
+	if !r.h.held || r.now < r.h.upAt {
+		r.shapes["unheld before held"]++
+	}
+	for i := range r.h.holdsInFlight {
+		r.h.holdsInFlight[i].at = r.now
+	}
+	r.land(p, true)
+	if r.now >= r.h.upAt {
+		r.h.held = false
+	}
+}
+
 func (r *procRun) ctx() *core.Context { return &core.Context{Now: r.now, Pool: r.pool} }
 
 // start runs one start of the process until it is killed or stops.
@@ -155,7 +175,8 @@ func (r *procRun) start() {
 			p.Stop(errors.New("the state does not read"))
 			r.shapes["unreadable"]++
 		} else {
-			inc := p.Adopt(ctx, r.h.session)
+			inc := Incarnation(ctx)
+			p.Adopt(r.h.session, inc)
 			if inc <= r.incs {
 				r.fail("incarnation %d is not above %d", inc, r.incs)
 			}
@@ -178,6 +199,10 @@ func (r *procRun) start() {
 		goneAt = readyAt + core.Tick(r.rng.Int64N(int64(procLatency)))
 	}
 	killAt := r.now + core.Tick(r.rng.Int64N(int64(2*procLife)))
+	unholdAt, unheld := core.Tick(0), false
+	if r.rng.IntN(4) == 0 {
+		unholdAt = r.now + core.Tick(r.rng.Int64N(int64(procLife)))
+	}
 	stopped := false
 	for r.now < killAt && !stopped && r.err == nil {
 		r.now += core.Tick(r.rng.Int64N(int64(HoldRetry/4))) + 1
@@ -194,6 +219,10 @@ func (r *procRun) start() {
 				r.shapes["gone with a hold in flight"]++
 			}
 		}
+		if unholdAt != 0 && r.now >= unholdAt && !unheld && !ended && (attached || adopted) {
+			unheld = true
+			r.unhold(p)
+		}
 		p.Begin(ctx)
 		p.OnEvent(ctx, ev, nil)
 		for i := 0; i < len(p.Steps); i++ {
@@ -206,6 +235,9 @@ func (r *procRun) start() {
 			case StepHold:
 				if !m.initialized || ended {
 					r.fail("held a mount before its INIT or after its end")
+				}
+				if unheld {
+					r.fail("held a mount again after a write of its state failed")
 				}
 				if r.failedAt != 0 && r.now < r.failedAt+HoldRetry {
 					r.fail("held again %d after a failed hold, before HoldRetry", r.now-r.failedAt)
@@ -230,7 +262,7 @@ func (r *procRun) start() {
 			r.h.held = false // an operator has the holder drop it
 			return
 		}
-		if !ended && m.initialized && r.now >= max(r.h.upAt, initAt)+2*HoldRetry+procLatency && len(r.h.holdsInFlight) == 0 && (!r.h.held || r.h.session != session) {
+		if !ended && !unheld && m.initialized && r.now >= max(r.h.upAt, initAt)+2*HoldRetry+procLatency && len(r.h.holdsInFlight) == 0 && (!r.h.held || r.h.session != session) {
 			r.fail("a live mount is not held %d past its holder's start", r.now-r.h.upAt)
 		}
 		if ended && len(r.h.holdsInFlight) == 0 && r.h.held && r.h.session == session && r.now >= r.h.upAt {
@@ -271,7 +303,7 @@ func TestARestartedProcessAdoptsOrMountsAnew(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		for _, s := range []string{"adopts", "anew", "unreadable", "late holder", "killed", "gone with a hold in flight"} {
+		for _, s := range []string{"adopts", "anew", "unreadable", "late holder", "killed", "gone with a hold in flight", "unheld"} {
 			if shapes[s] == 0 {
 				t.Fatalf("seed %d: no start %s: %v", seed, s, shapes)
 			}
@@ -280,6 +312,9 @@ func TestARestartedProcessAdoptsOrMountsAnew(t *testing.T) {
 	t.Run("ReleaseAheadOfTheHold", func(t *testing.T) {
 		for seed := uint64(1); seed <= 50; seed++ {
 			if shapes, err := runProc(seed, procPlants{releaseFirst: true}); err != nil {
+				if !strings.Contains(err.Error(), "holds the ended mount") {
+					t.Fatalf("seed %d: %v", seed, err)
+				}
 				t.Logf("seed %d: %v (%v)", seed, err, shapes)
 				return
 			}

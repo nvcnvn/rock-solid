@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -81,5 +82,39 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 		if _, err := m.Serve(&ctx, nil); (err == nil) != reachable {
 			t.Fatalf("with the holder reachable %v the mount serves on with %v", reachable, err)
 		}
+	}
+}
+
+// A mount the holder gave back that the daemon cannot adopt leaves the node to start a session of
+// its own: it resumes the predecessor's session under a new incarnation only once adopted.
+func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(fds[0]) }()
+	state, err := os.CreateTemp(t.TempDir(), "state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
+	o, _ := fsclient.Negotiate(&in)
+	o.MaxWrite++
+	if _, err := state.Write(fuse.AppendState(nil, &fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}})); err != nil {
+		t.Fatal(err)
+	}
+	sfd, err := unix.Dup(int(state.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := &node.Process{Holder: true}
+	m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/a"}, nil, pr)
+	ctx := core.Context{Now: 5, Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
+	if err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
+		t.Fatalf("adopted another daemon's parameters: %v", err)
+	}
+	if pr.Cfg.Resume != 0 || pr.Cfg.Incarnation != 0 || pr.Mounted() {
+		t.Fatalf("a failed adoption resumes session %d under incarnation %d", pr.Cfg.Resume, pr.Cfg.Incarnation)
 	}
 }

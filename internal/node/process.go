@@ -94,12 +94,14 @@ func (p *Process) Taking() bool {
 	return p.Mount != nil && p.Holder
 }
 
-// Adopt resumes session, the adopted mount's, under the incarnation it returns: this start's time
-// on CLOCK_BOOTTIME, above every earlier start's. The process does not mount again.
-func (p *Process) Adopt(ctx *core.Context, session uint64) uint64 {
-	inc := uint64(ctx.Now)
+// Incarnation is the incarnation a start adopting a mount resumes under: its time on
+// CLOCK_BOOTTIME, above every earlier start's.
+func Incarnation(ctx *core.Context) uint64 { return uint64(ctx.Now) }
+
+// Adopt resumes session, the adopted mount's, under inc, once the mount adopted it: the process
+// does not mount again.
+func (p *Process) Adopt(session, inc uint64) {
 	p.Cfg.Resume, p.Cfg.Incarnation, p.mounted = session, inc, true
-	return inc
 }
 
 // Stop stops the process for err, mounting nothing more.
@@ -212,7 +214,6 @@ func (p *Process) HoldDone(ctx *core.Context, err error) {
 		p.releasing = false
 		p.Steps = append(p.Steps, StepRelease)
 	}
-	p.hold(ctx)
 }
 
 // end ends the mount; one the kernel ended, gone, the holder drops, after the hold in flight,

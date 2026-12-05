@@ -42,17 +42,19 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
 		closeFds(fds)
 		return fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
 	}
+	inc := node.Incarnation(ctx)
 	st, err := fuse.ReadState(fds[1])
 	if err == nil {
 		err = unix.SetNonblock(fds[0], true)
 	}
 	if err == nil {
-		err = m.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, fds[1], p.Adopt(ctx, st.Session))
+		err = m.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, fds[1], inc)
 	}
 	if err != nil {
 		closeFds(fds)
 		return err
 	}
+	p.Adopt(st.Session, inc)
 	c, err := m.drv.l.AddConn(fds[0], true)
 	if err != nil {
 		return err
