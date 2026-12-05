@@ -77,7 +77,8 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 		if err != nil {
 			return nil, err
 		}
-		err = createDisk(cfg.Disk, cfg.DiskBytes)
+		held, err := createDisk(cfg.Disk, cfg.DiskBytes)
+		cfg.Format = !held
 		stop()
 		if err != nil {
 			return nil, err
@@ -183,55 +184,63 @@ func serveFormat(cfg ctlConfig) (func(), error) {
 	return func() { _ = srv.Close() }, nil
 }
 
-// createDisk makes the file -format formats, of size bytes. A file already there is made again
-// only if both its superblock blocks read as zeros, as a format cut short leaves them and as a
-// device's start formats one (chunkstore.StartDevice); any other file is refused, so -format
-// never overwrites a log.
-func createDisk(path string, size int64) error {
+// createDisk makes the file -format formats, of size bytes, and reports whether the file holds a
+// log already, which the voter opens as if -format were absent, since its supervisor passes
+// -format on every start. A file already there is made again only if both its superblock blocks
+// read as zeros, as a format cut short leaves them and as a device's start formats one
+// (chunkstore.StartDevice); a file whose superblock blocks hold neither zeros nor a superblock is
+// refused, so -format never overwrites data.
+func createDisk(path string, size int64) (bool, error) {
 	err := uring.CreateFile(path, size)
 	if !errors.Is(err, unix.EEXIST) {
-		return err
+		return false, err
 	}
-	blank, berr := neverWritten(path)
+	blank, held, berr := superblocks(path)
 	switch {
 	case berr != nil:
-		return berr
+		return false, berr
+	case held:
+		return true, nil
 	case !blank:
-		return fmt.Errorf("ctl: -format: %s holds a superblock or other data, so it is never formatted over: %w", path, err)
+		return false, fmt.Errorf("ctl: -format: %s holds data other than a log, so it is never formatted over: %w", path, err)
 	}
 	if err := os.Remove(path); err != nil {
-		return err
+		return false, err
 	}
-	return uring.CreateFile(path, size)
+	return false, uring.CreateFile(path, size)
 }
 
-// neverWritten reports whether block 0 of the file and the superblock copy its size places read
-// as zeros, or lie past its end.
-func neverWritten(path string) (bool, error) {
+// superblocks reports whether block 0 of the file and the superblock copy its size places both
+// read as zeros or lie past its end, and whether either holds a superblock.
+func superblocks(path string) (blank, held bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	at := []int64{0}
 	if g, err := disklog.GeometryFor(uint64(st.Size())); err == nil {
 		at = append(at, int64(g.SuperblockCopyLBA())*core.BlockSize)
 	}
+	blank = true
 	b := make([]byte, core.BlockSize)
 	for _, off := range at {
 		n, err := f.ReadAt(b, off)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return false, err
+			return false, false, err
+		}
+		if _, err := disklog.DecodeSuperblock(b[:n]); err == nil {
+			held = true
 		}
 		if slices.ContainsFunc(b[:n], func(c byte) bool { return c != 0 }) {
-			return false, nil
+			blank = false
 		}
 	}
-	return true, nil
+	return blank, held, nil
 }
 
 // Run runs the loop until Stop or the host stops for good, which it returns.

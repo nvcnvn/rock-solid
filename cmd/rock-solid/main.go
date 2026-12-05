@@ -83,7 +83,7 @@ type ctlConfig struct {
 	Group  uint64
 	// Listen is the address this voter takes connections on.
 	Listen netip.AddrPort
-	// Disk is the file the group's log lives in; Format makes it, of DiskBytes bytes, and formats it.
+	// Disk is the file the group's log lives in; Format makes it, of DiskBytes bytes, and formats it unless it holds a log.
 	Disk      string
 	Format    bool
 	DiskBytes int64
@@ -236,7 +236,7 @@ func parseCtl(args []string) (ctlConfig, error) {
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	listen := fs.String("listen", "", "the address to take connections on (default: this voter's address in -voters)")
 	fs.StringVar(&cfg.Disk, "disk", "", "the file the group's log lives in")
-	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already there is made again only if its superblocks were never written")
+	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused")
 	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")

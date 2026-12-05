@@ -307,27 +307,39 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 }
 
 // -format makes a file that is not there, and makes again one whose superblock blocks both read
-// as zeros, as a format cut short leaves it; a file with a byte in either block is refused and
-// left as it was.
-func TestFormatMakesAFileNeverWrittenAndRefusesAnyOther(t *testing.T) {
+// as zeros, as a format cut short leaves it; a file holding a superblock in either block is
+// opened as it is, and one with any other byte in either block is refused and left as it was.
+func TestCtlFormatRefusesOtherData(t *testing.T) {
 	dir := testDir(t)
 	const size = 8 << 20
 	g, err := disklog.GeometryFor(size)
 	if err != nil {
 		t.Fatal(err)
 	}
+	sb, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: 7, Geometry: g})
+	if err != nil {
+		t.Fatal(err)
+	}
 	copyAt := int64(g.SuperblockCopyLBA()) * core.BlockSize
+	const (
+		format = iota
+		open
+		refuse
+	)
 	for _, c := range []struct {
 		name  string
 		bytes int64
 		at    int64
-		ok    bool
+		data  []byte
+		want  int
 	}{
-		{"absent", -1, 0, true},
-		{"zeros", size, -1, true},
-		{"short zeros", size / 4, -1, true},
-		{"superblock", size, 0, false},
-		{"copy", size, copyAt, false},
+		{"absent", -1, 0, nil, format},
+		{"zeros", size, 0, nil, format},
+		{"short zeros", size / 4, 0, nil, format},
+		{"log", size, 0, sb, open},
+		{"log copy", size, copyAt, sb, open},
+		{"data", size, 7, []byte{1}, refuse},
+		{"data at the copy", size, copyAt + 7, []byte{1}, refuse},
 	} {
 		path := filepath.Join(dir, "ctl-format-"+strings.ReplaceAll(c.name, " ", "-"))
 		t.Cleanup(func() { _ = os.Remove(path) })
@@ -338,34 +350,34 @@ func TestFormatMakesAFileNeverWrittenAndRefusesAnyOther(t *testing.T) {
 			if err := os.Truncate(path, c.bytes); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if c.at >= 0 && c.bytes >= 0 {
 			f, err := os.OpenFile(path, os.O_WRONLY, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.WriteAt([]byte{1}, c.at+7); err != nil {
+			if _, err := f.WriteAt(c.data, c.at); err != nil {
 				t.Fatal(err)
 			}
 			_ = f.Close()
 		}
-		err := createDisk(path, size)
+		held, err := createDisk(path, size)
 		st, serr := os.Stat(path)
 		switch {
 		case serr != nil:
 			t.Fatalf("%s: %v", c.name, serr)
-		case c.ok && (err != nil || st.Size() != size):
-			t.Fatalf("%s: -format gave %v and a file of %d bytes", c.name, err, st.Size())
-		case !c.ok && (err == nil || st.Size() != c.bytes):
-			t.Fatalf("%s: -format gave %v and left a file of %d bytes", c.name, err, st.Size())
+		case c.want == format && (err != nil || held || st.Size() != size):
+			t.Fatalf("%s: -format gave %v, held %v and a file of %d bytes", c.name, err, held, st.Size())
+		case c.want == open && (err != nil || !held):
+			t.Fatalf("%s: -format gave %v and held %v", c.name, err, held)
+		case c.want == refuse && (err == nil || held || st.Size() != c.bytes):
+			t.Fatalf("%s: -format gave %v, held %v and left a file of %d bytes", c.name, err, held, st.Size())
 		}
-		if !c.ok {
-			b := make([]byte, 1)
+		if c.want != format {
+			b := make([]byte, len(c.data))
 			f, _ := os.Open(path)
-			_, _ = f.ReadAt(b, c.at+7)
+			_, _ = f.ReadAt(b, c.at)
 			_ = f.Close()
-			if b[0] != 1 {
-				t.Fatalf("%s: a refused -format changed the file", c.name)
+			if !bytes.Equal(b, c.data) {
+				t.Fatalf("%s: -format changed the file", c.name)
 			}
 		}
 	}
@@ -380,45 +392,82 @@ func TestTheMaxReplayBytesFitTheLogAFileWasFormattedWith(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(disk) })
 	local := netip.MustParseAddrPort("127.0.0.1:0")
 	cfg := ctlConfig{Node: 1, Voters: []voter{{1, local}}, Group: ctlGroup, Listen: local, Disk: disk, Format: true, DiskBytes: 512 << 20, MaxReplayBytes: 4 << 20}
-	run := func(cfg ctlConfig, until func(p *ctl) bool) error {
-		p, err := newCtl(cfg)
-		if err != nil {
-			return err
-		}
-		done := make(chan error, 1)
-		go func() { done <- p.Run() }()
-		if !within(30*time.Second, func() bool {
-			select {
-			case err := <-done:
-				done <- err
-				return true
-			default:
-				return until(p)
-			}
-		}) {
-			t.Fatal("the voter neither led nor stopped")
-		}
-		p.Stop()
-		return <-done
-	}
-	leads := func(p *ctl) bool {
-		ch := make(chan bool, 1)
-		p.call(func(_ *core.Context, h *meta.CtlHost) { ch <- h.Control() != nil })
-		select {
-		case led := <-ch:
-			return led
-		case <-time.After(time.Second):
-			return false
-		}
-	}
-	if err := run(cfg, leads); err != nil {
+	if err := runCtlUntil(t, cfg, ctlLeads); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Truncate(disk, 2<<30); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Format, cfg.MaxReplayBytes = false, 160<<20
-	if err := run(cfg, leads); err == nil || !strings.Contains(err.Error(), "above a quarter") {
+	if err := runCtlUntil(t, cfg, ctlLeads); err == nil || !strings.Contains(err.Error(), "above a quarter") {
 		t.Fatalf("a restart whose bound fits the grown file but not its log gave %v", err)
+	}
+}
+
+// runCtlUntil runs a voter on cfg until until(p) holds or it stops, then stops it and returns its error.
+func runCtlUntil(t *testing.T, cfg ctlConfig, until func(p *ctl) bool) error {
+	p, err := newCtl(cfg)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.Run() }()
+	if !within(30*time.Second, func() bool {
+		select {
+		case err := <-done:
+			done <- err
+			return true
+		default:
+			return until(p)
+		}
+	}) {
+		t.Fatal("the voter neither led nor stopped")
+	}
+	p.Stop()
+	return <-done
+}
+
+func ctlLeads(p *ctl) bool { return ctlLeaderLog(p) != 0 }
+
+// ctlLeaderLog returns the log ID of the voter's log once it leads, else 0.
+func ctlLeaderLog(p *ctl) uint64 {
+	ch := make(chan uint64, 1)
+	p.call(func(_ *core.Context, h *meta.CtlHost) {
+		if h.Control() == nil {
+			ch <- 0
+			return
+		}
+		ch <- h.Log().Superblock().LogID
+	})
+	select {
+	case id := <-ch:
+		return id
+	case <-time.After(time.Second):
+		return 0
+	}
+}
+
+// A voter's supervisor passes -format on every start, so a second start with it opens the log the
+// first formatted, under the same log ID, and leads again.
+func TestCtlFormatTwiceOpensItsLog(t *testing.T) {
+	t.Parallel()
+	disk := filepath.Join(testDir(t), "ctl-format-twice")
+	t.Cleanup(func() { _ = os.Remove(disk) })
+	local := netip.MustParseAddrPort("127.0.0.1:0")
+	cfg := ctlConfig{Node: 1, Voters: []voter{{1, local}}, Group: ctlGroup, Listen: local, Disk: disk, Format: true, DiskBytes: 512 << 20, MaxReplayBytes: 4 << 20}
+	var logs []uint64
+	for range 2 {
+		if err := runCtlUntil(t, cfg, func(p *ctl) bool {
+			id := ctlLeaderLog(p)
+			if id != 0 {
+				logs = append(logs, id)
+			}
+			return id != 0
+		}); err != nil {
+			t.Fatalf("start %d with -format: %v", len(logs)+1, err)
+		}
+	}
+	if len(logs) != 2 || logs[0] != logs[1] {
+		t.Fatalf("the two starts with -format led on logs %x", logs)
 	}
 }
