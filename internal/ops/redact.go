@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -23,14 +25,28 @@ func (r *Redactor) Token(name string) string {
 	if r == nil || name == "" {
 		return name
 	}
+	return "name-" + hex.EncodeToString(r.sum(name)[:12])
+}
+
+// NumberToken is the token that replaces name in a field of unsigned integer type t, an integer
+// of t's width, so the redacted document still decodes; name itself on a nil Redactor.
+func (r *Redactor) NumberToken(name string, t reflect.Type) string {
+	if r == nil {
+		return name
+	}
+	return strconv.FormatUint(binary.BigEndian.Uint64(r.sum(name))>>(64-t.Bits()), 10)
+}
+
+func (r *Redactor) sum(name string) []byte {
 	m := hmac.New(sha256.New, r.key)
 	m.Write([]byte(name))
-	return "name-" + hex.EncodeToString(m.Sum(nil)[:12])
+	return m.Sum(nil)
 }
 
 // RedactJSON is doc, a JSON document of type t, cut to t: an object keeps only the keys of its
 // type's fields, a value of another shape than its field's type becomes null, and every string of a
-// field t's name tags mark as a name is replaced by its token. dropped counts the keys and values
+// field t's name tags mark as a name is replaced by its token, a number's in a number field
+// encoded as a string, such as a device. dropped counts the keys and values
 // cut, which a newer daemon's fields this build lacks become, since they may hold names.
 func (r *Redactor) RedactJSON(doc []byte, t reflect.Type) (out []byte, dropped uint64, err error) {
 	if r == nil {
@@ -64,6 +80,9 @@ func (r *Redactor) byType(v any, t reflect.Type, tag reflect.StructTag, dropped 
 		return nil
 	case string:
 		if stringy && tag.Get("name") == "yes" {
+			if t.Kind() >= reflect.Uint && t.Kind() <= reflect.Uint64 {
+				return r.NumberToken(x, t)
+			}
 			return r.Token(x)
 		}
 		if stringy {

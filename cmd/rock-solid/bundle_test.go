@@ -102,6 +102,10 @@ func TestBundleRedaction(t *testing.T) {
 		!bytes.Equal(got["nodes/2/rings.trace"], trace) || bytes.Count(got["nodes/2/recorder/x.facts"], []byte("\n")) != 3 {
 		t.Fatalf("the facts and trace lines were not kept apart from their names:\n%s\n%s", got["nodes/2/facts.json"], got["nodes/2/recorder/x.facts"])
 	}
+	dev := red.NumberToken(fmt.Sprint(f.Disks[0].Device), reflect.TypeFor[uint64]())
+	if back, err := ops.DecodeFacts(got["nodes/2/facts.json"]); err != nil || fmt.Sprint(back.Disks[0].Device) != dev {
+		t.Fatalf("redacted facts decode to %v with disks %+v, not the device's token %s", err, back.Disks, dev)
+	}
 	var pod []map[string]any
 	if err := json.Unmarshal(got["kube/Pod.json"], &pod); err != nil || len(pod) != 1 || pod[0]["status"].(map[string]any)["phase"] != "Running" {
 		t.Fatalf("the pod: %v %s", err, got["kube/Pod.json"])
@@ -125,7 +129,7 @@ func TestBundleCollectionRedacts(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
 	facts, _ := json.Marshal(ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 2, Roles: []string{"storage"}, Flags: []ops.Flag{{Name: "recorder", Value: "/SECRET-DIR"}}},
-		Disks: []ops.Disk{{Path: "/dev/SECRET-DISK"}}})
+		Disks: []ops.Disk{{Path: "/dev/SECRET-DISK", Device: 66306}}})
 	stem := time.Now().UTC().Add(-time.Minute).Format(stemLayout)
 	files := map[string]string{
 		"/facts":                          string(facts),
@@ -204,6 +208,11 @@ func TestBundleCollectionRedacts(t *testing.T) {
 		if code := runBundle([]string{"token", "--key", out + ".key", "/dev/SECRET-DISK"}, &stdout, &stderr); code != 0 ||
 			!bytes.Contains(got["nodes/2/facts.json"], []byte(`"`+strings.TrimSpace(stdout.String())+`"`)) {
 			t.Fatalf("token exit %d gave %q, not the disk path's token in %s", code, stdout.String(), got["nodes/2/facts.json"])
+		}
+		stdout.Reset()
+		if code := runBundle([]string{"token", "--key", out + ".key", "66306"}, &stdout, &stderr); code != 0 ||
+			!bytes.Contains(got["nodes/2/facts.json"], []byte(`"device":"`+strings.Fields(stdout.String())[1]+`"`)) {
+			t.Fatalf("token exit %d gave %q, not the device's token in %s", code, stdout.String(), got["nodes/2/facts.json"])
 		}
 	}
 }
