@@ -244,10 +244,11 @@ func (b shardState) after(rd *raftshard.Round) shardState {
 }
 
 // sameAs reports how a, a recovered shard's state, differs from b, its state before: its hard
-// state, its entries up to the same last index from the first b held, or from an older base its
-// runs recorded, and its state at the same applied index.
+// state, its entries up to the same last index from the first b held, or from the base its runs
+// recorded, older or past it up to the index a applied, and its state at the same applied index.
 func (a shardState) sameAs(b shardState) error {
-	if a.hs != b.hs || a.first > b.first || a.last != b.last || !slices.EqualFunc(a.ents[b.first-a.first:], b.ents, func(x, y raftpb.Entry) bool { return reflect.DeepEqual(x, y) }) {
+	from := max(a.first, b.first)
+	if a.hs != b.hs || a.first > max(b.first, a.applied+1) || a.last != b.last || !slices.EqualFunc(a.ents[from-a.first:], b.ents[from-b.first:], func(x, y raftpb.Entry) bool { return reflect.DeepEqual(x, y) }) {
 		return fmt.Errorf("recovered %+v and entries %d to %d, held %+v and %d to %d", a.hs, a.first, a.last, b.hs, b.first, b.last)
 	}
 	if a.applied != b.applied || !reflect.DeepEqual(a.state, b.state) {
