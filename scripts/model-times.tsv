@@ -54,7 +54,8 @@ epoch/ci-resend-faults.cfg	480
 epoch/ci-resend-fence.cfg	830
 epoch/ci-resend-fence-trim.cfg	1630
 epoch/ci-resend-held.cfg	914
-epoch/ci-resend-recovered.cfg	1349
+epoch/ci-resend-recovered.cfg	860
+epoch/ci-resend-recovered-late.cfg	610
 epoch/ci-resend-trim.cfg	1246
 epoch/ci-resend.cfg	1125
 epoch/ci-restarts-moved.cfg	394

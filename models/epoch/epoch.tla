@@ -3193,8 +3193,10 @@ ListerPrimaryPlans == {Plan(<<Mark(3, "down"), Mark(3, "up"), Rot(1)>>, Partial,
 \* under a primary that stays, with a third send, so a lost reanswer is sent
 \* again. ci-resend-held: the chunk left one clean copy, as in HeldPlans.
 \* ci-resend-recovered: a member down for the writes, back, recovered and made
-\* primary; marked down, it may refuse a write sent before ("past"). The last
-\* two send X alone: with Y as well, neg-resend-recovery-ids passed 4 million
+\* primary; marked down, it may refuse a write sent before ("past").
+\* ci-resend-recovered-late: the same with late copies in place of "past", apart
+\* so each fits the ci budget (ci-resend-held takes both). The recovered plans
+\* send X alone: with Y as well, neg-resend-recovery-ids passed 4 million
 \* states in 10 minutes unbroken. ci-resend-trim: the refusal and the recovered
 \* plans with trimming. neg-resend-recovery-live-only needs Y
 \* to overwrite X, so its member comes back as primary in one table.
@@ -3203,7 +3205,8 @@ Resend == <<[c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 
 ResendPlans == {Plan(<<Rot(1)>>, Resend, {"lose"}), Plan(<<>>, Resend, {"lose", "restart"})}
 ResendFailPlans == WithFlags({Plan(<<>>, Resend, {"lose", "mfail"})}, {"past", "late"})
 ResendHeldPlans == WithFlags({Plan(<<Mark(3, "down"), Mark(3, "up"), Mark(2, "down")>>, <<Resend[1]>>, {"lose"})}, {"past", "late"})
-ResendRecoveredPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "past", "late"})}
+ResendRecoveredPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "past"})}
+ResendRecoveredLatePlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "late"})}
 \* ci-resend-fence: X sent with member 2 down, its answer lost; member 2 back
 \* and recovered, then member 1 down, so that 2 leads, X sent again, and X's
 \* session fenced on node 1: a copy from node 1 once it holds the fence
