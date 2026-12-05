@@ -86,6 +86,7 @@ var scenarios = map[string]func(c *cluster){
 	"node_unreached":        func(c *cluster) { c.unread = append(c.unread, 2) },
 	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
 	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
+	"disk_formatting":       formatting,
 	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
 	"session_evicting": func(c *cluster) {
 		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
@@ -409,6 +410,20 @@ func TestAClientNodeTheClusterListsThatDoesNotAnswerIsNamedAsSuch(t *testing.T) 
 	want := "can't reach node-20, which holds no disk in the cluster map (loop port open, admin port closed); the session table lists 1 mount on it"
 	if !strings.Contains(st.Text(), "■ "+want+" · node_unreached") {
 		t.Fatalf("status does not say the client node did not answer:\n%s", st.Text())
+	}
+}
+
+// formatting adds voter 11, which answers while it formats its disk file.
+func formatting(c *cluster) {
+	c.node(10).Node.Hosts = append(c.node(10).Node.Hosts, Host{Node: 11, Addr: "10.0.0.11:7100", Ctl: true})
+	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 11}, Formatting: &Formatting{Path: "/var/lib/ctl", Bytes: 120 << 20, Of: 512 << 20}})
+}
+
+func TestStatusSaysAVoterIsFormatting(t *testing.T) {
+	c := newCluster(1)
+	formatting(c)
+	if text, want := c.status().Text(), "node-11 is formatting its disk file /var/lib/ctl before it serves: 120.0 MiB of 512.0 MiB written"; !strings.Contains(text, want) {
+		t.Fatalf("status says\n%s\nwant it to hold %q", text, want)
 	}
 }
 

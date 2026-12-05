@@ -510,6 +510,23 @@
       },
       "type": "array"
     },
+    "formatting": {
+      "properties": {
+        "bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytes_written": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string",
+          "x-rock-solid-name": true
+        }
+      },
+      "type": "object"
+    },
     "leader": {
       "properties": {
         "disks": {

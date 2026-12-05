@@ -122,6 +122,8 @@ type NodeStatus struct {
 	AdminPort    bool     `json:"admin_port"`
 	Error        string   `json:"error" name:"yes"`
 	Unanswered   []uint32 `json:"unanswered_loops"`
+	// Formatting is its disk file's format while it runs, before the node serves; Of is 0 otherwise.
+	Formatting Formatting `json:"formatting"`
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
 	Hosts    []uint32 `json:"hosts"`
 	Recorder Recorder `json:"recorder"`
@@ -424,6 +426,9 @@ func (v *view) nodes() []NodeStatus {
 		if f := r.Facts; f != nil {
 			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
 			n.Loops, n.Links = f.Loops, f.Links
+			if f.Formatting != nil {
+				n.Formatting = *f.Formatting
+			}
 			for _, k := range f.Disks {
 				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error})
 			}
@@ -783,6 +788,9 @@ func (v *view) items(st *Status) {
 				}
 			}
 			st.Now = append(st.Now, item("node_unreached", text, explainNode(n.Node)))
+		case n.Formatting.Of != 0:
+			f := n.Formatting
+			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))
 		case len(n.Unanswered) > 0:
 			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
 		}

@@ -61,6 +61,7 @@ var Rules = []Rule{
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
 	{"no_control_plane_read", Degraded, "whether a control-plane voter answered", "#the-collector", "reach a control-plane voter"},
 	{"node_unreached", Healthy, "which nodes this collector read, and their ports", "#the-collector", "check the node's admin port"},
+	{"disk_formatting", Healthy, "a control-plane voter's answer while -format writes its disk file", "#node-facts", "wait for the format to finish"},
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
 	{"recorder_not_writing", Healthy, "the flight recorder's last write", "#flight-recorder-and-support-bundle", "free the recorder's directory"},
 	{"session_evicting", Healthy, "the sessions the control-plane leader evicts and the time left before each is fenced", "#sessions-and-fencing", "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"},

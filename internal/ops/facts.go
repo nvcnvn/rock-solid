@@ -37,6 +37,8 @@ type Facts struct {
 	// Ctl is a control-plane voter's committed ctl/ state, and Leader the soft state it holds while it leads.
 	Ctl    *Ctl    `json:"ctl,omitempty"`
 	Leader *Leader `json:"leader,omitempty"`
+	// Formatting is set while a control-plane voter started with -format writes its disk file, before it serves.
+	Formatting *Formatting `json:"formatting,omitempty"`
 	// Recorder is the flight recorder's state.
 	Recorder Recorder `json:"recorder"`
 	// Unanswered are the loops that did not answer within the node's wait: their disks, members
@@ -177,6 +179,13 @@ type Recorder struct {
 	Dir       string `json:"dir" name:"yes"`
 	Error     string `json:"error" name:"yes"`
 	LinesLost uint64 `json:"lines_lost"`
+}
+
+// Formatting is the disk file a voter's -format writes and how far it got.
+type Formatting struct {
+	Path  string `json:"path" name:"yes"`
+	Bytes uint64 `json:"bytes_written"`
+	Of    uint64 `json:"bytes"`
 }
 
 // Node is the process: its identity, clocks at the answer, flags and the hosts it knows. BootUs
