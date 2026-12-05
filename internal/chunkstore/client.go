@@ -74,8 +74,8 @@ type ClientOutput struct {
 func (o *ClientOutput) Reset() { o.Actions, o.Done, o.Fetch = o.Actions[:0], o.Done[:0], 0 }
 
 // clientOp is one chunk's part of a request: id 0 until a write is given one; sent once it went to
-// peer, due again at at, or once the client holds table epoch wait; retry its last wait after a
-// refusal.
+// peer, last at the pass of its latest send, due again at at, or once the client holds table epoch
+// wait; retry its last wait after a refusal.
 type clientOp struct {
 	token   uint64
 	id      core.RequestID
@@ -88,6 +88,7 @@ type clientOp struct {
 	granted bool
 	sent    bool
 	peer    core.NodeID
+	last    core.Tick
 	at      core.Tick
 	retry   core.Tick
 	wait    uint64
@@ -110,6 +111,8 @@ type clientPlants struct {
 // ID is taken more than RequestWindow past it, so a write waits for an ID rather than run ahead.
 // A refused request goes again once the client holds the table the refusal names, or after
 // ClientRetryAfter, and one unanswered after ClientResendAfter, or after its connection is lost.
+// A write answered in a pass that sent it keeps its buffer until a later pass: the caller makes
+// a pass's actions once it ends, after every call of the pass.
 type Client struct {
 	cfg     ClientConfig
 	table   Table
@@ -122,8 +125,11 @@ type Client struct {
 	writes, queued []clientOp
 	reads          []clientOp
 	armed          core.Tick
-	frame          []byte
-	plant          clientPlants
+	// spent holds the buffers of writes answered at spentAt, the pass that last sent them.
+	spent   []core.IOBuf
+	spentAt core.Tick
+	frame   []byte
+	plant   clientPlants
 }
 
 // NewClient makes a client of cfg's session incarnation.
@@ -167,6 +173,7 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 		}
 	}
 	c.writes, c.queued, c.reads = c.writes[:0], c.queued[:0], c.reads[:0]
+	c.reap(ctx, true)
 }
 
 // SetTable adopts t if it is newer than the client's table, sending at once what waited for it, what
@@ -335,10 +342,31 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		if !c.plant.refusedOK || op.token != 0 {
 			out.Done = append(out.Done, cp)
 		}
-		freeBuf(ctx, op.buf)
+		c.release(ctx, op)
 		*ops = slices.Delete(*ops, i, i+1)
 	}
 	freeBuf(ctx, ev.Msg.Buf)
+}
+
+// release frees answered op's buffer, or keeps it as spent while a send of this pass names it.
+func (c *Client) release(ctx *core.Context, op *clientOp) {
+	c.reap(ctx, false)
+	if op.buf != core.NoBuf && op.sent && op.last == ctx.Now {
+		c.spent, c.spentAt = append(c.spent, op.buf), ctx.Now
+		return
+	}
+	freeBuf(ctx, op.buf)
+}
+
+// reap frees the spent buffers once a later pass began, or with all, at once.
+func (c *Client) reap(ctx *core.Context, all bool) {
+	if len(c.spent) == 0 || !all && ctx.Now <= c.spentAt {
+		return
+	}
+	for _, b := range c.spent {
+		ctx.Pool.Free(b)
+	}
+	c.spent = c.spent[:0]
 }
 
 // pump gives queued writes their IDs while the window allows, sends every request due, and arms
@@ -347,6 +375,7 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 // ponytail: a walk of every request per event, and a queue drained from its front, fine at a few
 // dozen requests in flight; a heap by due time and a ring for the queue if a client keeps thousands.
 func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
+	c.reap(ctx, false)
 	for len(c.queued) > 0 && (c.plant.pastWindow || len(c.writes) == 0 || c.next+1-uint64(c.writes[0].id-c.cfg.IDBase) <= RequestWindow) {
 		c.next++
 		op := c.queued[0]
@@ -424,7 +453,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 		c.frame = AppendUpdate(c.frame[:0], &u)
 	}
 	c.emit(to, op.buf, out)
-	op.sent, op.peer, op.at = true, to, ctx.Now+ClientResendAfter
+	op.sent, op.peer, op.last, op.at = true, to, ctx.Now, ctx.Now+ClientResendAfter
 	return true
 }
 
