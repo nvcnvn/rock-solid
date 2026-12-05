@@ -976,15 +976,15 @@ func (g *gen) specDisk(n int) uint64 {
 	return uint64(n)
 }
 
-// sentBefore moves the sends of write w after its newest answer line, which its client just heard, to before that line: the
-// client sent them before it heard, and the spec's client hears an answer in the step that gives it, after which it sends no more.
+// sentBefore moves the sends of write w after its newest answer line, which its client just heard, to before that line, which
+// answers them: the client sent them before it heard, and the spec's client hears in the step that answers, then sends no more.
 func (g *gen) sentBefore(w int) {
 	at := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, g.answer[w]) })
 	send := fmt.Sprintf(`[k |-> "send", w |-> %d]`, w)
 	for i := at + 1; i < len(g.lines); i++ {
 		if g.lines[i] == send {
 			g.moveBack(i, at)
-			at++
+			at, g.unanswered[w] = at+1, g.unanswered[w]-1
 		}
 	}
 }

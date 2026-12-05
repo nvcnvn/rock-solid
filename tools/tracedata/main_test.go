@@ -160,3 +160,13 @@ func TestRunCountsADecisionsListingInRepliedLater(t *testing.T) {
 		}
 	}
 }
+
+func TestRunWritesAReanswerOfASendItsClientHeardBeforeAsReanswered(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	send := rec(0, trace.OutSend, 1, c, pg, 4096, 1)
+	reanswer := rec(0, trace.OutReanswer, c, v, 1)
+	g := runOf(pg, send, rec(0, trace.OutOrder, 1, c, v, 1), send, reanswer, send, rec(9, trace.OutHeard, 1, v), reanswer)
+	if l := g.lines[len(g.lines)-1]; !strings.Contains(l, `"reanswered"`) {
+		t.Errorf("last line %q, want a reanswered line: lines %q", l, g.lines)
+	}
+}
