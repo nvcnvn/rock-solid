@@ -107,10 +107,11 @@ func (a *CtlAsk) Silent(dst []uint32) []uint32 {
 // log named them.
 func (a *CtlAsk) Named(dst []uint32) []uint32 { return append(dst, a.named...) }
 
-// OnEvent takes an answer, a peer's ask or a timer; once decided it drops every message.
+// OnEvent takes an answer, a peer's ask or a timer; started it drops every message, fenced every
+// one but an ask, which it answers with no log as before.
 func (a *CtlAsk) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	if ev.Kind == core.EvNetRecv {
-		if !a.ok && a.err == nil {
+		if !a.ok {
 			a.recv(ctx, ev, out)
 		}
 		free(ctx, &ev.Msg)
@@ -145,7 +146,7 @@ func (a *CtlAsk) recv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 		if encodeVoterAnswer(ctx.Pool, a.group, &voterAnswer{round: round}, &act.Msg) == nil {
 			out.Actions = append(out.Actions, act)
 		}
-	case kind == KindVoterAnswer:
+	case kind == KindVoterAnswer && a.err == nil:
 		var ans voterAnswer
 		if decodeVoterAnswer(ctx.Pool, &ev.Msg, &ans) != nil || ans.round != a.round && !a.plant.newestAnswers || !slices.Contains(a.voters, ev.Peer.Node) {
 			return

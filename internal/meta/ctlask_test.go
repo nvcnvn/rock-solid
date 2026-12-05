@@ -157,7 +157,8 @@ func TestCtlVoterThatNeverRanStartsOnANewLog(t *testing.T) {
 
 // TestCtlVoterRecordedOnlyByALostLogStaysDown: of five voters, X's messages reached only L; both
 // lose their logs and ask together. No peer holding a log heard X, but one heard L, which answers
-// with no log, so X waits: L's lost records may have held X's vote.
+// with no log, so X waits: L's lost records may have held X's vote. Fenced, L still answers asks
+// with no log, so X names it rather than counting it silent.
 func TestCtlVoterRecordedOnlyByALostLogStaysDown(t *testing.T) {
 	r := newHostGroup(t, 5)
 	x, lost := 4, 3
@@ -184,6 +185,9 @@ func TestCtlVoterRecordedOnlyByALostLogStaysDown(t *testing.T) {
 	}
 	if w := r.asks[x].Waiting(nil); !slices.Equal(w, []uint32{voterNode(uint64(lost) + 1).Node}) {
 		t.Fatalf("X waits on %v, not L", w)
+	}
+	if s, n := r.asks[x].Silent(nil), r.asks[x].Named(nil); len(s) != 0 || len(n) != 1 {
+		t.Fatalf("X counts L silent (%v) or not named (%v): a fenced voter answers with no log", s, n)
 	}
 }
 
