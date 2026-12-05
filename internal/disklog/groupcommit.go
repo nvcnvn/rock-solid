@@ -1712,8 +1712,8 @@ func (l *Log) firstFree() (uint32, bool) {
 // ordinary round started after the call is durable only once a durable segment header names that
 // manifest, the one a restart then loads; a waiting idle log stays idle. With no segment free
 // outside the reserve, one lane opens a lent segment of the reserve and the others wait for it; with
-// none left to lend, ordinary rounds fail NoSpace until a header names it. The cleaner's, the
-// checkpoint's and the merges' lanes still append, which the reserve counts on.
+// none left to lend, ordinary rounds stall for room as on a full disk until a header names it. The
+// cleaner's, the checkpoint's and the merges' lanes still append, which the reserve counts on.
 func (l *Log) NameNewest() { l.naming, l.mustName = l.manifest.LSN, l.manifest.LSN }
 
 // NameNewestIfRoom is NameNewest for a manifest only the replay floor waits on: with no segment
