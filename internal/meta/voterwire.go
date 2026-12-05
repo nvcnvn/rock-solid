@@ -7,39 +7,41 @@ import (
 )
 
 // A control-plane voter with no log asks every peer before it makes one (KindVoterAsk, the new
-// log's ID), and each answers (KindVoterAnswer) whether it holds a log, the voters it recorded
-// acting on a message of, and the members of the newest configuration it applied.
+// log's ID and the round of asking), and each answers (KindVoterAnswer) whether it holds a log,
+// the voters it recorded acting on a message of, the members of the newest configuration it
+// applied, and the round it answers.
 const (
 	KindVoterAsk    byte = 0x59
 	KindVoterAnswer byte = 0x5a
 )
 
-// voterAnswer is a voter's answer to an ask: whether it holds a log, the nodes it heard (acted on
-// a message of), and the nodes of the newest configuration it applied, at index.
+// voterAnswer is a voter's answer to an ask of round: whether it holds a log, the nodes it heard
+// (acted on a message of), and the nodes of the newest configuration it applied, at index.
 type voterAnswer struct {
 	logged  bool
 	heard   []uint32
 	index   uint64
 	members []uint32
+	round   uint64
 }
 
-func encodeVoterAsk(pool core.BufPool, group, log uint64, msg *core.Msg) error {
-	return encodeBody(pool, group, KindVoterAsk, 0, binary.AppendUvarint(nil, log), msg)
+func encodeVoterAsk(pool core.BufPool, group, log, round uint64, msg *core.Msg) error {
+	return encodeBody(pool, group, KindVoterAsk, 0, binary.AppendUvarint(binary.AppendUvarint(nil, log), round), msg)
 }
 
-// decodeVoterAsk is the log ID an ask names; one that does not decode, or names log 0, is
-// ErrMalformed.
-func decodeVoterAsk(pool core.BufPool, msg *core.Msg) (uint64, error) {
+// decodeVoterAsk is the log ID and round an ask names; one that does not decode, or names log 0,
+// is ErrMalformed.
+func decodeVoterAsk(pool core.BufPool, msg *core.Msg) (log, round uint64, err error) {
 	b, err := untokened(pool, KindVoterAsk, msg)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	d := decoder{b: b}
-	log := d.uvarint()
+	log, round = d.uvarint(), d.uvarint()
 	if d.bad || len(d.b) != 0 || log == 0 {
-		return 0, ErrMalformed
+		return 0, 0, ErrMalformed
 	}
-	return log, nil
+	return log, round, nil
 }
 
 func encodeVoterAnswer(pool core.BufPool, group uint64, a *voterAnswer, msg *core.Msg) error {
@@ -48,7 +50,7 @@ func encodeVoterAnswer(pool core.BufPool, group uint64, a *voterAnswer, msg *cor
 		body[0] = 1
 	}
 	body = binary.AppendUvarint(appendNodes(body, a.heard), a.index)
-	return encodeBody(pool, group, KindVoterAnswer, 0, appendNodes(body, a.members), msg)
+	return encodeBody(pool, group, KindVoterAnswer, 0, binary.AppendUvarint(appendNodes(body, a.members), a.round), msg)
 }
 
 func appendNodes(b []byte, nodes []uint32) []byte {
@@ -72,6 +74,7 @@ func decodeVoterAnswer(pool core.BufPool, msg *core.Msg, a *voterAnswer) error {
 	a.heard = d.nodes(a.heard[:0])
 	a.index = d.uvarint()
 	a.members = d.nodes(a.members[:0])
+	a.round = d.uvarint()
 	if d.bad || len(d.b) != 0 || logged > 1 {
 		return ErrMalformed
 	}

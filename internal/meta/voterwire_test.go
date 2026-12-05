@@ -1,22 +1,26 @@
 package meta
 
 import (
+	"bytes"
 	"testing"
 
+	"go.etcd.io/raft/v3/raftpb"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
 func FuzzDecodeVoterAsk(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		_ = encodeVoterAsk(pool, 1, 77, m)
+		_ = encodeVoterAsk(pool, 1, 77, 3, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
 		g, _, _, _ := Peek(m)
-		log, err := decodeVoterAsk(pool, m)
+		log, round, err := decodeVoterAsk(pool, m)
 		if err != nil {
 			return again, false
 		}
-		if err := encodeVoterAsk(pool, g, log, &again); err != nil {
+		if err := encodeVoterAsk(pool, g, log, round, &again); err != nil {
 			panic(err)
 		}
 		return again, true
@@ -25,7 +29,7 @@ func FuzzDecodeVoterAsk(f *testing.F) {
 
 func FuzzDecodeVoterAnswer(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		_ = encodeVoterAnswer(pool, 1, &voterAnswer{logged: true, heard: []uint32{2, 3}, index: 9, members: []uint32{1, 2, 3}}, m)
+		_ = encodeVoterAnswer(pool, 1, &voterAnswer{logged: true, heard: []uint32{2, 3}, index: 9, members: []uint32{1, 2, 3}, round: 4}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
 		var a voterAnswer
@@ -37,5 +41,32 @@ func FuzzDecodeVoterAnswer(f *testing.F) {
 			panic(err)
 		}
 		return again, true
+	})
+}
+
+// FuzzRecordsLoad: a records entry loads only as peers sorted by node, which encode back to it.
+func FuzzRecordsLoad(f *testing.F) {
+	f.Add([]byte{1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r := records{st: raftshard.NewStorage()}
+		r.st.Append([]raftpb.Entry{{Index: 1, Term: 1, Data: b}})
+		if r.load() != nil {
+			return
+		}
+		var again []byte
+		for i, p := range r.peers {
+			if i > 0 && r.peers[i-1].node >= p.node {
+				t.Fatalf("peers out of order: %+v", r.peers)
+			}
+			again = le.AppendUint64(le.AppendUint32(again, p.node), p.log)
+			if p.heard {
+				again = append(again, 1)
+			} else {
+				again = append(again, 0)
+			}
+		}
+		if !bytes.Equal(again, b) {
+			t.Fatalf("%x loaded as %+v", b, r.peers)
+		}
 	})
 }

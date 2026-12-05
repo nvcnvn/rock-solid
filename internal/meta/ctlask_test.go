@@ -49,12 +49,13 @@ func (r *hostRun) lose(i int, log uint64) {
 	r.asks[i] = NewCtlAsk(hostGroup, voterNode(uint64(i)+1).Node, log, voters)
 }
 
-// ask0 fires host i's ask timer and runs what follows.
+// ask0 fires host i's ask timer and runs what follows, and the next round an interval later.
 func (r *hostRun) ask0(i int) {
 	r.do(i, func(ctx *core.Context, out *CtlHostOutput) {
 		r.onEvent(i, ctx, &core.Event{Kind: core.EvTimer, Timer: AskTimer}, out)
 	})
 	r.drain()
+	r.run(AskInterval)
 }
 
 // leading runs the group until a host leads, and returns it, or -1.
@@ -70,8 +71,9 @@ func (r *hostRun) leading() int {
 	return -1
 }
 
-// TestCtlNewClusterVotersAllStart: three voters with no log, as a new cluster's, all answer each
-// other that they hold none, so all start, and elect a leader.
+// TestCtlNewClusterVotersAllStart: three voters with no log, as a new cluster's, answer each
+// other, and each starts once two rounds in a row agree on which hold none; all start, and elect a
+// leader.
 func TestCtlNewClusterVotersAllStart(t *testing.T) {
 	r := newHostGroup(t, 3)
 	for i := range 3 {
@@ -80,6 +82,7 @@ func TestCtlNewClusterVotersAllStart(t *testing.T) {
 	for i := range 3 {
 		r.ask0(i)
 	}
+	r.run(3 * AskInterval)
 	if slices.Contains(r.hs, nil) {
 		t.Fatalf("a new cluster's voters did not all start: %v", r.hs)
 	}
@@ -228,6 +231,22 @@ func TestCtlVoterDropsAMessageOfAnotherLog(t *testing.T) {
 	}
 }
 
+// TestCtlVoterRecordsNoFrameUntagged: a frame from a voter it holds no record of, carrying the
+// group's ID where the sender's log ID would be, as a voter on a binary that tags no frames sends,
+// is dropped and counted, not recorded as that voter's log.
+func TestCtlVoterRecordsNoFrameUntagged(t *testing.T) {
+	r := newHostGroup(t, 4)
+	r.down[3] = true
+	l := r.leading()
+	term := r.hs[l].Shard().Raft().Term()
+	m := groupMsg(t, hostGroup, raftpb.Message{Type: raftpb.MsgHeartbeat, From: 4, To: uint64(l) + 1, Term: term + 5})
+	r.recvAt(l, voterNode(4), m)
+	recorded := slices.ContainsFunc(r.hs[l].recs.peers, func(p peerLog) bool { return p.node == voterNode(4).Node && p.heard })
+	if recorded || r.hs[l].recs.Foreign != 1 {
+		t.Fatalf("an untagged frame was recorded (%v), counted %d", recorded, r.hs[l].recs.Foreign)
+	}
+}
+
 // A replica that stops leading drops its Control: a heartbeat of a later term deposes the lone
 // voter, and a fetch then gets the leader it knows instead of an answer.
 func TestADeposedLeaderDropsItsControl(t *testing.T) {
@@ -315,6 +334,22 @@ func TestCtlVoterRecordsOutliveTheLogsCompaction(t *testing.T) {
 // asks to M are lost. The model's Start, one step, sees M holding a log and recording L, which
 // holds none, so X waits; X must not start on M's answer from before M heard L.
 func TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter(t *testing.T) {
+	if answerBeforeANoLogVoter(t, false) {
+		t.Fatal("X started while M, holding a log, recorded L, which holds none: M's answer predates its record of L")
+	}
+}
+
+// TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter is neg-ask-newest's
+// plant: a voter that keeps each voter's newest answer starts on M's answer from before it heard L.
+func TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter(t *testing.T) {
+	if !answerBeforeANoLogVoter(t, true) {
+		t.Fatal("a voter keeping its newest answers did not start on M's stale answer")
+	}
+}
+
+// answerBeforeANoLogVoter runs the five voters of the B1 case, X keeping its newest answers if
+// newest, and reports whether X started while M, holding a log, recorded L, which holds none.
+func answerBeforeANoLogVoter(t *testing.T, newest bool) bool {
 	r := newHostGroup(t, 5)
 	m, x, l := 0, 4, 3
 	var links [5][5]bool
@@ -330,6 +365,7 @@ func TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter(t *testing.
 	}
 	r.run(40 * raftshard.TickInterval)
 	r.lose(x, 81)
+	r.asks[x].plant.newestAnswers = newest
 	link(x, l, false)
 	for i := range l {
 		link(x, i, true)
@@ -354,7 +390,5 @@ func TestCtlVoterStartsNotOnAnAnswerTakenBeforeAPeerHeardANoLogVoter(t *testing.
 	link(x, l, true)
 	r.ask0(l)
 	r.run(3 * AskInterval)
-	if r.hs[x] != nil && heardL() && r.hs[l] == nil {
-		t.Fatal("X started while M, holding a log, recorded L, which holds none: M's answer predates its record of L")
-	}
+	return r.hs[x] != nil && heardL() && r.hs[l] == nil
 }

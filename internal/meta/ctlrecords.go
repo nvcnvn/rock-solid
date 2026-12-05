@@ -38,9 +38,15 @@ type records struct {
 	flight  bool
 	ent     [1]raftpb.Entry
 	round   raftshard.Round
-	asks    []core.NodeID
-	// Foreign counts the messages dropped for naming a log other than the one recorded.
+	asks    []voterAsk
+	// Foreign counts the messages dropped for naming a log other than the one recorded, or no log.
 	Foreign uint64
+}
+
+// voterAsk is a peer's ask waiting for its answer: the round to answer.
+type voterAsk struct {
+	at    core.NodeID
+	round uint64
 }
 
 func (r *records) peer(node uint32) *peerLog {
@@ -68,7 +74,12 @@ func (r *records) load() error {
 		return raftshard.ErrBadRound
 	}
 	for ; len(b) > 0; b = b[peerRecordBytes:] {
-		r.peers = append(r.peers, peerLog{node: le.Uint32(b), log: le.Uint64(b[4:]), heard: b[12] == 1, ver: last})
+		p := peerLog{node: le.Uint32(b), log: le.Uint64(b[4:]), heard: b[12] == 1, ver: last}
+		if b[12] > 1 || len(r.peers) > 0 && r.peers[len(r.peers)-1].node >= p.node {
+			r.peers = r.peers[:0]
+			return raftshard.ErrBadRound
+		}
+		r.peers = append(r.peers, p)
 	}
 	r.durable = last
 	return nil
@@ -112,14 +123,18 @@ func (h *CtlHost) recordsDurable(ctx *core.Context, ver uint64, out *CtlHostOutp
 // heard reports whether the host may act on a frame of its group from a voter, which carries the
 // sender's log ID where the group's ID would be, put back here. A frame under the recorded log is
 // taken once that record is durable; the first under a log the host holds no record against, or
-// only a fence of, is recorded heard and dropped, Raft sending again; one under another log is
-// dropped and counted.
+// only a fence of, is recorded heard and dropped, Raft sending again; one under another log, or
+// under none (0, or the group's ID, as a sender that tags no frames sends), is dropped and counted.
 func (h *CtlHost) heard(ctx *core.Context, ev *core.Event, out *CtlHostOutput) bool {
 	if ev.Msg.Len < kindAt {
 		return false
 	}
 	log := le.Uint64(ev.Msg.Body[1:])
 	le.PutUint64(ev.Msg.Body[1:], h.group)
+	if log == 0 || log == h.group {
+		h.recs.Foreign++
+		return false
+	}
 	p := h.recs.peer(ev.Peer.Node)
 	switch {
 	case p.log == 0 && !p.heard || p.log == log && !p.heard:
@@ -152,7 +167,7 @@ func (h *CtlHost) tag(acts []core.Action) {
 // Its record is fenced to that log, or to none if the host heard the peer, whose lost log may
 // have voted, and the answer goes once that is durable.
 func (h *CtlHost) voterAsked(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
-	log, err := decodeVoterAsk(ctx.Pool, &ev.Msg)
+	log, round, err := decodeVoterAsk(ctx.Pool, &ev.Msg)
 	if err != nil {
 		return
 	}
@@ -164,8 +179,10 @@ func (h *CtlHost) voterAsked(ctx *core.Context, ev *core.Event, out *CtlHostOutp
 		p.log, p.ver = log, 0
 		h.fail(h.writeRecords(ctx), out)
 	}
-	if !slices.Contains(h.recs.asks, ev.Peer) {
-		h.recs.asks = append(h.recs.asks, ev.Peer)
+	if i := slices.IndexFunc(h.recs.asks, func(a voterAsk) bool { return a.at == ev.Peer }); i >= 0 {
+		h.recs.asks[i].round = round
+	} else {
+		h.recs.asks = append(h.recs.asks, voterAsk{at: ev.Peer, round: round})
 	}
 	h.answerAsks(ctx, out)
 }
@@ -191,11 +208,12 @@ func (h *CtlHost) answerAsks(ctx *core.Context, out *CtlHostOutput) {
 			}
 		}
 	}
-	h.recs.asks = slices.DeleteFunc(h.recs.asks, func(at core.NodeID) bool {
-		if !h.recs.peer(at.Node).durableIn(&h.recs) {
+	h.recs.asks = slices.DeleteFunc(h.recs.asks, func(ask voterAsk) bool {
+		if !h.recs.peer(ask.at.Node).durableIn(&h.recs) {
 			return false
 		}
-		act := core.Action{Kind: core.ActNetSend, Peer: at, Reply: true}
+		a.round = ask.round
+		act := core.Action{Kind: core.ActNetSend, Peer: ask.at, Reply: true}
 		if encodeVoterAnswer(ctx.Pool, h.group, &a, &act.Msg) == nil {
 			out.Actions = append(out.Actions, act)
 		}

@@ -866,17 +866,17 @@ func (c *group) tellRemoved(i, from int) {
 }
 
 // TestAReplicaItIsNotIsAnsweredGone hands the control-plane host of replica 1 of group 5 asks,
-// raftshard's kind 5, from a voter it recorded under log 5, about a replica its node does not hold,
+// raftshard's kind 5, from a voter it recorded under log 7, about a replica its node does not hold,
 // which raftshard.Gone answers, kind 6, from the replica asked about to the asker; and about
 // itself, live, which nothing answers.
 func TestAReplicaItIsNotIsAnsweredGone(t *testing.T) {
 	c := newGroup(t, 3, false)
-	h := &CtlHost{shard: c.n[0].s, sv: NewServer(), id: 1, group: 5, recs: records{peers: []peerLog{{node: 1, log: 5, heard: true, ver: 1}}, durable: 1}}
+	h := &CtlHost{shard: c.n[0].s, sv: NewServer(), id: 1, group: 5, recs: records{peers: []peerLog{{node: 1, log: 7, heard: true, ver: 1}}, durable: 1}}
 	for _, k := range []struct {
-		group, about uint64
-		gone         bool
-	}{{5, 9, true}, {5, 1, false}} {
-		body := binary.LittleEndian.AppendUint64([]byte{core.ProtoGroup}, k.group)
+		about uint64
+		gone  bool
+	}{{9, true}, {1, false}} {
+		body := binary.LittleEndian.AppendUint64([]byte{core.ProtoGroup}, 7)
 		body = append(body, 5)
 		for _, v := range []uint64{2, k.about, 0, 0, 0} {
 			body = binary.LittleEndian.AppendUint64(body, v)
@@ -902,12 +902,12 @@ func TestAReplicaItIsNotIsAnsweredGone(t *testing.T) {
 			want = 1
 		}
 		if len(answers) != want {
-			t.Fatalf("an ask about replica %d of group %d was answered %d times", k.about, k.group, len(answers))
+			t.Fatalf("an ask about replica %d was answered %d times", k.about, len(answers))
 		}
 		if want == 1 {
 			a := answers[0]
-			if len(a) != len(body) || binary.LittleEndian.Uint64(a[1:]) != k.group || a[9] != 6 || binary.LittleEndian.Uint64(a[10:]) != k.about || binary.LittleEndian.Uint64(a[18:]) != 2 {
-				t.Fatalf("an ask about replica %d of group %d was answered %v", k.about, k.group, a)
+			if len(a) != len(body) || binary.LittleEndian.Uint64(a[1:]) != h.group || a[9] != 6 || binary.LittleEndian.Uint64(a[10:]) != k.about || binary.LittleEndian.Uint64(a[18:]) != 2 {
+				t.Fatalf("an ask about replica %d was answered %v", k.about, a)
 			}
 		}
 	}
