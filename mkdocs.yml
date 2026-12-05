@@ -1,0 +1,121 @@
+site_name: rock-solid
+site_description: Distributed storage in Go for homelab Kubernetes, ReadWriteMany filesystems first
+site_url: https://nvcnvn.github.io/rock-solid/
+repo_url: https://github.com/nvcnvn/rock-solid
+edit_uri: edit/main/
+# The hook builds from README.md, docs/ and blogs/ at the repo root; docs_dir is only a placeholder.
+docs_dir: docs
+hooks:
+  - scripts/mkdocs_hooks.py
+
+theme:
+  name: material
+  features:
+    - navigation.indexes
+    - navigation.sections
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-4, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-7, name: Light mode}
+
+plugins:
+  - search
+
+validation:
+  anchors: warn
+
+markdown_extensions:
+  - tables
+  - admonition
+  - attr_list
+  - footnotes
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}}
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - mdx_truly_sane_lists:
+      nested_indent: 2
+
+nav:
+  - Home: README.md
+  - Install: docs/install.md
+  - Design:
+      - docs/design/README.md
+      - docs/design/overview.md
+      - docs/design/chunkstore.md
+      - docs/design/epochs.md
+      - docs/design/wire-messages.md
+      - docs/design/on-disk-format.md
+      - docs/design/lsm-tree.md
+      - docs/design/log-cleaning.md
+      - docs/design/pools.md
+      - docs/design/capacity.md
+      - docs/design/freeing-space.md
+      - docs/design/metastore.md
+      - docs/design/metastore-sharding.md
+      - docs/design/metastore-keys.md
+      - docs/design/metastore-raft.md
+      - docs/design/file-frontend.md
+      - docs/design/cache-coherence.md
+      - docs/design/sessions.md
+      - docs/design/file-frontend-ops.md
+      - docs/design/block-and-snapshots.md
+      - docs/design/operating.md
+      - docs/design/operator-tools.md
+      - docs/design/modularity.md
+      - docs/design/testing.md
+      - docs/design/protocol-models.md
+      - docs/design/testing-clusters.md
+      - docs/design/alternatives.md
+      - docs/design/alternatives-runtime.md
+      - docs/design/alternatives-storage.md
+      - docs/design/roadmap.md
+      - docs/design/learning-project.md
+      - docs/design/spikes.md
+  - Glossary: docs/glossary.md
+  - Blog:
+      - blogs/README.md
+      - blogs/01-the-big-picture.md
+      - blogs/02-chunks-and-placement.md
+      - blogs/03-epochs-leases-and-failures.md
+      - blogs/03b-leases-failure-detection-and-fencing.md
+      - blogs/04-one-log-per-disk.md
+      - blogs/05-the-cleaner-and-free-space.md
+      - blogs/06-the-lsm-tree.md
+      - blogs/07-pools-and-redundancy.md
+      - blogs/08-the-metastore.md
+      - blogs/09-rwx-filesystem-and-cache-coherence.md
+      - blogs/10-block-snapshots-and-clones.md
+      - blogs/11-runtime-in-go.md
+      - blogs/12-testing-for-trust.md
+      - blogs/13-caught-before-it-shipped.md
+  - Checklist:
+      - docs/checklist/README.md
+      - docs/checklist/phase-1.md
+      - docs/checklist/phase-1-simulator.md
+      - docs/checklist/phase-2.md
+      - docs/checklist/phase-3.md
+      - docs/checklist/phase-4.md
+      - docs/checklist/phase-4-control-plane.md
+      - docs/checklist/phase-5.md
+      - docs/checklist/phase-6.md
+      - docs/checklist/phase-6-restarts.md
+      - docs/checklist/phase-6-volumes.md
+      - docs/checklist/phase-6-locks.md
+      - docs/checklist/phase-6-operating.md
+      - docs/checklist/phase-6-testing.md
+      - docs/checklist/phase-7.md
