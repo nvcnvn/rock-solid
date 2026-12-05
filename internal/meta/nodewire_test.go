@@ -373,11 +373,11 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 		free(&core.Context{Pool: pool}, &m)
 	}
 	golden := Membership{Disks: []DiskAddr{{Disk: 1, Log: 2, At: core.NodeID{Node: 3, Loop: 4}, Blocks: 300, Reserve: 6, Live: 7, Filled: true}, {Disk: 2, Log: 8}},
-		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}, Acked: 3}
+		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}, Acked: 3, Format: 5}
 	if err := EncodeDisks(pool, 1, &golden, &m); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b000003" {
+	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b00000305" {
 		t.Errorf("membership body %x", b)
 	}
 	free(&core.Context{Pool: pool}, &m)
