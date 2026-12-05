@@ -112,11 +112,13 @@ type nodesRun struct {
 	ring  *factsRing
 }
 
-// runDisk is how a run sets up its storage disks: the write_limit of the pools it places, 0 for
-// the default, and each log's replay window and merge step, 0 for disklog's.
+// runDisk is how a run sets up its disks: the write_limit of the pools it places, 0 for the
+// default, each storage log's replay window and merge step, 0 for disklog's, and the
+// consistency_interval of the voters' replicas, 0 for the default.
 type runDisk struct {
 	writeLimit uint8
 	replay     uint64
+	checkEvery core.Tick
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
@@ -196,7 +198,7 @@ func (v *voterRep) boot(n *sim.Node) {
 		lc := ctlLog()
 		cfg := meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(n.ID()), Peers: peers, Storage: st, Seed: rng.Uint64(), Timer: 1,
 			Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))},
-			Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: &v.pages}}
+			Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery}
 		var err error
 		if v.formatted {
 			v.h, err = meta.OpenCtlHost(ctx, cfg, lc, ctlGeometry.DiskBlocks(), &v.out)

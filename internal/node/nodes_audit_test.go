@@ -30,10 +30,11 @@ type auditReads struct {
 	held       []ops.Read
 	passes     int
 	fired      int
-	// leases, sessions and pairs count the reads that report a member's read lease, a running
-	// session lease and a loop pair's lease with its round trip.
-	leases, sessions, pairs int
-	results                 map[string]map[string]int
+	// leases, sessions, pairs and halts count the reads that report a member's read lease, a
+	// running session lease, a loop pair's lease with its round trip and a halted replica, and
+	// appliedHalt those that report a halted replica applied through the entry it halted at.
+	leases, sessions, pairs, halts, appliedHalt int
+	results                                     map[string]map[string]int
 	// confirmed is the checks whose failure a second read confirmed, which ends the run with err.
 	confirmed []string
 	err       error
@@ -41,10 +42,10 @@ type auditReads struct {
 
 const invAudited = "the auditor confirms no violation"
 
-// newAuditRun is the nodes run at seed with plants p, the auditor reading it and the leader
-// evicting node 4's session once a round.
-func newAuditRun(t testing.TB, seed uint64, p loopPlants) (*nodesRun, *auditReads) {
-	r := newNodesRun(t, seed, p)
+// newAuditRun is the nodes run at seed with plants p and disks d, the auditor reading it and the
+// leader evicting node 4's session once a round.
+func newAuditRun(t testing.TB, seed uint64, p loopPlants, d runDisk) (*nodesRun, *auditReads) {
+	r := newNodesRunOf(t, seed, p, d)
 	r.audit = &auditReads{r: r, rng: core.NewRand(seed ^ 0xa0d17), results: map[string]map[string]int{}}
 	r.inv.Register(invAudited, func() error { return r.audit.err })
 	r.evicts, r.erng = true, core.NewRand(seed^0xe71c7)
@@ -131,6 +132,12 @@ func (a *auditReads) read(id uint32) ops.Read {
 	if f.Session.LeaseLeftUs > 0 {
 		a.sessions++
 	}
+	if slices.ContainsFunc(f.Replicas, func(p ops.Replica) bool { return p.HaltIndex != 0 }) {
+		a.halts++
+	}
+	if slices.ContainsFunc(f.Replicas, func(p ops.Replica) bool { return p.HaltIndex != 0 && p.Applied >= p.HaltIndex }) {
+		a.appliedHalt++
+	}
 	if slices.ContainsFunc(f.Pairs, func(p ops.Pair) bool { return p.HeldLeft > 0 && p.RTT > 0 && p.Margin > 0 }) {
 		a.pairs++
 	}
@@ -141,7 +148,7 @@ func (a *auditReads) read(id uint32) ops.Read {
 // a real cluster, and every check passes at least once, so none is quiet only by reading unknown.
 func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 	seeds.Run(t, 0, 4, func(seed uint64) {
-		r, a := newAuditRun(t, seed, loopPlants{})
+		r, a := newAuditRun(t, seed, loopPlants{}, runDisk{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: the run failed: %v", seed, err)
 		}
@@ -149,7 +156,7 @@ func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, a.err)
 		}
 		var counts []string
-		for _, k := range []string{"AtMostOneLeader", "DiskIsItsLog", "NothingAheadOfCommit", "OneReader", "NoFencedWriteApplied", "NoFenceWhileLeased", "TablesForward", "ReportsHold"} {
+		for _, k := range []string{"AtMostOneLeader", "DiskIsItsLog", "NothingAheadOfCommit", "OneReader", "NoFencedWriteApplied", "NoFenceWhileLeased", "TablesForward", "ReportsHold", "NamedHalted"} {
 			res := a.results[k]
 			counts = append(counts, fmt.Sprintf("%s %d/%d/%d", k, res[ops.Passed], res[ops.Unknown], res[ops.Failed]))
 			if res[ops.Passed] == 0 {
@@ -175,21 +182,42 @@ func plantEvery(r *nodesRun, plant func(h *meta.CtlHost)) {
 	}
 }
 
+// compareOften has the voters compare their states every 2 s.
+var compareOften = runDisk{checkEvery: 2_000_000}
+
+// haltVoter changes a key in the state of the voter off places after the leader once a voter
+// leads, which the next comparison of a compareOften run halts it for.
+func haltVoter(r *nodesRun, off int) {
+	changed := false
+	r.planted = func() {
+		if l := r.leader(); !changed && l >= 0 {
+			f := (l + off) % len(r.vs)
+			if v := r.vs[f]; r.s.Node(uint32(f)+firstVoter).Up() && v.h != nil && v.h.Shard() != nil {
+				if err := v.h.Shard().State().Tree().Put([]byte{0xfe}, []byte("changed")); err != nil {
+					r.t.Fatal(err)
+				}
+				changed = true
+			}
+		}
+	}
+}
+
 // auditPlants are each check's planted bug, each set through its package's setter, and the seed
 // whose run the auditor confirms it on.
 var auditPlants = []struct {
 	check, plant string
 	seed         uint64
+	disk         runDisk
 	set          func(r *nodesRun)
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 39, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 39, runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
 			}
 		})
 	}},
-	{"NoFenceWhileLeased", "meta evictAtOnce", 2, func(r *nodesRun) {
+	{"NoFenceWhileLeased", "meta evictAtOnce", 2, runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {
 				c.PlantEvictAtOnce()
@@ -198,15 +226,41 @@ var auditPlants = []struct {
 	}},
 }
 
+// A leader or a follower halted by a comparison reports its state machine's applied index, short
+// of the verdict's entry its Raft replica handed over, and keeps it while the run goes on around
+// it; the auditor, which compares it across reads, confirms nothing.
+func TestAuditorQuietOnAHaltedReplica(t *testing.T) {
+	seeds.Run(t, 0, 4, func(seed uint64) {
+		for off, who := range []string{"leader", "follower"} {
+			r, a := newAuditRun(t, seed, loopPlants{}, compareOften)
+			haltVoter(r, off)
+			if err := r.run(); err != nil {
+				t.Fatalf("seed %d, halted %s: the run failed: %v", seed, who, err)
+			}
+			halted := 0
+			for _, v := range r.vs {
+				if v.h != nil && v.h.Shard() != nil && v.h.Shard().Halted() != 0 {
+					halted++
+				}
+			}
+			if halted != 1 || a.halts < 2 || a.appliedHalt != 0 || a.results["NamedHalted"][ops.Passed] == 0 {
+				t.Fatalf("seed %d, halted %s: %d voters halted, %d reads report a halt, %d one applied through its halt; NamedHalted passed/unknown/failed %v",
+					seed, who, halted, a.halts, a.appliedHalt, a.results["NamedHalted"])
+			}
+		}
+	})
+}
+
 // Each check whose planted bug the nodes run reaches fires on it, confirmed by a second read; the
 // others say in --explain why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
 	for _, p := range auditPlants {
-		r, a := newAuditRun(t, p.seed, loopPlants{})
+		r, a := newAuditRun(t, p.seed, loopPlants{}, p.disk)
 		p.set(r)
 		err := r.run()
 		if !slices.Contains(a.confirmed, p.check) {
 			t.Errorf("%s at seed %d: the auditor confirmed %v; the run: %v", p.plant, p.seed, a.confirmed, err)
 		}
+		t.Logf("%s at seed %d: %v", p.plant, p.seed, err)
 	}
 }
