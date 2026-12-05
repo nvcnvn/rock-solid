@@ -156,7 +156,8 @@ func (s *Store) floorDue() bool {
 
 // stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
 // floor pass segments it holds back that the cleaner would gain from: it begins a due one while
-// more segments are free than a cleaner pass takes, or once the newest durable manifest passes
+// more segments are free than a cleaner pass takes and the reserve holds a checkpoint at its
+// largest, which one set under the formula may not, or once the newest durable manifest passes
 // them has a segment header name it, if that gets the log going. A stall whose checkpoint did not
 // pass them, held by an unmapped write or another owner, is not cured that way again.
 func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
@@ -183,7 +184,7 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 			s.log.Release(ctx, &s.lout)
 		}
 		return !s.log.Stalled()
-	case s.stallFor == oldest || s.log.FreeSegments() <= disklog.VictimsPerPass:
+	case s.stallFor == oldest || s.log.FreeSegments() <= disklog.VictimsPerPass || s.log.Reserve() < s.cfg.formulaReserve(s.sb.SegmentBlocks):
 		return false
 	}
 	s.stallFor = oldest
@@ -264,10 +265,15 @@ func logFits(cfg Config, g disklog.Geometry) bool {
 // logRoom is the segments outside the reserve cfg's log sizes on g, and the most of them it fills
 // with nothing cleanable.
 func logRoom(cfg Config, g disklog.Geometry) (room, need uint64) {
-	workers, _ := disklog.MergeWorkers(cfg.Log.MergeWorkers)
 	usable := uint64(g.SegmentCount) - 1
-	reserve := min(uint64(disklog.ReserveSegments(cfg.Log.MaxReplayBytes, cfg.Log.CompactionStepBytes, workers, g.SegmentBlocks)), usable)
+	reserve := min(uint64(cfg.formulaReserve(g.SegmentBlocks)), usable)
 	return usable - reserve, disklog.RoomSegments(cfg.Log.MaxReplayBytes, g.SegmentBlocks) + uint64(cfg.cleanFree())
+}
+
+// formulaReserve is the reserve c's log settings size for segments of segmentBlocks blocks.
+func (c *Config) formulaReserve(segmentBlocks uint32) uint32 {
+	workers, _ := disklog.MergeWorkers(c.Log.MergeWorkers)
+	return disklog.ReserveSegments(c.Log.MaxReplayBytes, c.Log.CompactionStepBytes, workers, segmentBlocks)
 }
 
 // minDiskMiB is the smallest disk, in MiB, that cfg's log scaled to it fits.

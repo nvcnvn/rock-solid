@@ -193,6 +193,15 @@ func TestCleanerCrashSeed8485TakesASegmentItsLaneClosed(t *testing.T) {
 	}
 }
 
+// Seed 7146 of TestCleanerSurvivesCrashes: at the reserve of 8, under the formula's 11, a stall
+// checkpoint took every free segment and kept a piece in flight, and the store stalled for good.
+func TestCleanerCrashSeed7146BeginsNoStallCheckpointUnderTheFormulaReserve(t *testing.T) {
+	t.Parallel()
+	if _, err := cleanerCrash(t, 7146, plants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Seed 23362 of TestCleanerSurvivesCrashes: a whole-chunk write with no slot free, cut into
 // records, fails for want of room while its freeze is in a round; a write submitted meanwhile
 // takes the next version, and the failed write, once its freeze resolves, must not give its

@@ -10,10 +10,17 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// stallConfig never makes a checkpoint due on its own, so only a stall can begin one.
+// stallGeo is a disk of 192 segments of 16 blocks, the room outside stallConfig's reserve a
+// little under its replay window.
+var stallGeo = disklog.Geometry{SegmentBlocks: 16, SegmentCount: 192}
+
+// stallConfig runs stallGeo at the formula reserve with a replay window wider than the room
+// outside it, so no checkpoint is due on its own and only a stall can begin one.
 func stallConfig() Config {
 	cfg := testConfig()
-	cfg.Log.NoReserve, cfg.Log.Reserve = false, 8
+	cfg.Log.MaxReplayBytes = uint64(stallGeo.SegmentCount/3*stallGeo.SegmentBlocks) * core.BlockSize
+	cfg.Log.CompactionStepBytes = core.BlockSize
+	cfg.Log.NoReserve, cfg.Log.Reserve = false, cfg.formulaReserve(stallGeo.SegmentBlocks)
 	cfg.CleanFree = 4
 	return cfg
 }
@@ -22,9 +29,9 @@ func stallConfig() Config {
 // store checkpoints on the stall, names the manifest, and the cleaner frees them.
 func TestAStallWithEverySegmentPastTheReplayFloorCheckpointsAndGoesOn(t *testing.T) {
 	t.Parallel()
-	h := newHarnessOn(t, stallConfig(), cleanGeo)
+	h := newHarnessOn(t, stallConfig(), stallGeo)
 	r := core.NewRand(7)
-	for i := range 4 * int(cleanGeo.SegmentCount*cleanGeo.SegmentBlocks) {
+	for i := range int(stallGeo.SegmentCount * stallGeo.SegmentBlocks) {
 		data := make([]byte, core.BlockSize)
 		r.Fill(data)
 		id := h.write(chunk(1+uint32(r.Below(2))), uint32(r.Below(16))*core.BlockSize, data, 0)
@@ -39,9 +46,9 @@ func TestAStallWithEverySegmentPastTheReplayFloorCheckpointsAndGoesOn(t *testing
 // replay floor or not, so the stall begins no checkpoint and fails writes with NoSpace.
 func TestAStallACheckpointCannotCureStopsTheStore(t *testing.T) {
 	t.Parallel()
-	h := newHarnessOn(t, stallConfig(), cleanGeo)
+	h := newHarnessOn(t, stallConfig(), stallGeo)
 	for i := 0; ; i++ {
-		if i == int(cleanGeo.SegmentCount*cleanGeo.SegmentBlocks) {
+		if i == int(stallGeo.SegmentCount*stallGeo.SegmentBlocks) {
 			t.Fatal("writes of new blocks never failed")
 		}
 		id := h.write(chunk(uint32(10+i/64)), uint32(i%64)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)
