@@ -280,8 +280,8 @@ type GroupReplica struct {
 // MountStatus is a mount: its node, volume and the pod from its publish path, its session, and
 // whether it works, is cut off (its session fenced), waits for its volume record, refuses changes
 // while a process relies on a lock its fence lost, failed to attach or stopped, with Why from its
-// node, or is on a node this collector cannot reach; Locks is its
-// node's "node-local until remount" for a mount whose locks exclude nothing beyond its node.
+// node, or is on a node this collector cannot reach; Locks is its node's "node-local until
+// remount" for a mount whose locks exclude nothing beyond its node.
 type MountStatus struct {
 	Node    uint32 `json:"node"`
 	Volume  uint32 `json:"volume"`
