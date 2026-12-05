@@ -56,6 +56,15 @@ func isDecisionKind(e *Entry) bool {
 	return e.Kind == EntryMissing || e.Kind == EntryImage || e.Kind == EntryDecision || e.Kind == EntryDropped
 }
 
+// relend charges what the reserve is short of at open to the segments lent to ordinary lanes:
+// the process that lent them kept the count in memory only, and at open no checkpoint is in flight
+// to have taken them.
+func (l *Log) relend() {
+	if f := l.freeCount(); f < l.reserve {
+		l.lent = min(lentSegments, l.reserve-f)
+	}
+}
+
 // namingRolled reports an ordinary lane whose open segment's header names the manifest NameNewest wants named.
 func (l *Log) namingRolled() bool {
 	for i := laneHot; i <= laneCold; i++ {

@@ -1453,8 +1453,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 		return nil, err
 	}
 	l.phase = formatDone
-	l.nextLSN = r.durable + 1
-	l.durableLSN = r.durable
+	l.nextLSN, l.durableLSN = r.durable+1, r.durable
 	l.nextSeq, l.recoveredSeq = max(r.maxSeq+1, r.nextSeq), r.nextSeq
 	l.durableSeq = l.nextSeq
 	l.manifest = r.manifestPos
@@ -1504,5 +1503,6 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 		}
 	}
 	l.checkSlots()
+	l.relend()
 	return l, nil
 }

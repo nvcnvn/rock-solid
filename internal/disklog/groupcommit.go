@@ -540,8 +540,8 @@ type Log struct {
 	held       bool
 	dying      []dyingPiece
 	namedLSN   uint64
-	// naming is the manifest NameNewest wants a segment header to name.
-	naming uint64
+	// naming is the manifest NameNewest or NameNewestIfRoom wants a segment header to name, mustName the one NameNewest does.
+	naming, mustName uint64
 	// lent is the reserve segments ordinary lanes opened since a segment was last free outside it.
 	lent      uint32
 	pinnedLSN uint64
@@ -1660,14 +1660,16 @@ func (l *Log) place(i int) (target, placement) {
 	}
 	lay, _ := acc.layout()
 	c := ln.asm
-	naming := ordinary && ln.names < l.naming && l.namedLSN < l.naming
-	if l.freeCount() > l.reserve {
+	outside := l.freeCount() > l.reserve
+	if outside {
 		l.lent = 0
 	}
-	if naming && l.freeCount() <= l.reserve && l.namingRolled() {
+	mayRoll := outside || l.lent < lentSegments && l.freeCount() > 0
+	naming := ordinary && ln.names < l.naming && l.namedLSN < l.naming && (mayRoll || ln.names < l.mustName && l.namedLSN < l.mustName)
+	if naming && !outside && l.namingRolled() {
 		return target{}, placeWait
 	}
-	fromReserve := naming && l.lent < lentSegments || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions
+	fromReserve := naming && mayRoll || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions
 	if c.segment != 0 && uint64(l.sb.SegmentBlocks-c.next) >= lay.Blocks() && !naming {
 		if ln.opened > l.durableLSN && !l.appendAnywhere {
 			return target{}, placeWait
@@ -1709,9 +1711,14 @@ func (l *Log) firstFree() (uint32, bool) {
 // open segment's header and every durable one name a manifest older than the newest now, so an
 // ordinary round started after the call is durable only once a durable segment header names that
 // manifest, the one a restart then loads; a waiting idle log stays idle. With no segment free
-// outside the reserve, one lane opens a lent segment of the reserve and the others wait for it. The
-// cleaner's, the checkpoint's and the merges' lanes still append, which the reserve counts on.
-func (l *Log) NameNewest() { l.naming = l.manifest.LSN }
+// outside the reserve, one lane opens a lent segment of the reserve and the others wait for it; with
+// none left to lend, ordinary rounds fail NoSpace until a header names it. The cleaner's, the
+// checkpoint's and the merges' lanes still append, which the reserve counts on.
+func (l *Log) NameNewest() { l.naming, l.mustName = l.manifest.LSN, l.manifest.LSN }
+
+// NameNewestIfRoom is NameNewest for a manifest only the replay floor waits on: with no segment
+// left to lend, ordinary rounds append unnamed rather than fail.
+func (l *Log) NameNewestIfRoom() { l.naming = l.manifest.LSN }
 
 // Hold keeps the log from starting rounds until Release, so that the items an owner submits
 // within a pass share one round, and reports whether the log was already held.

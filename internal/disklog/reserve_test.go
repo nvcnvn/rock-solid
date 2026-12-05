@@ -518,11 +518,11 @@ func TestNamingPastTheLentSegmentsLeavesWritesAppending(t *testing.T) {
 		}
 		h.absorb()
 		h.run()
-		h.log.NameNewest()
+		h.log.NameNewestIfRoom()
 		durable := h.log.DurableLSN()
-		it := h.write(uint32(6+n), 1, uint64(6+n))
-		if n == 2 {
-			it = disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)}
+		it := disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)}
+		if n < 2 {
+			it = h.write(uint32(6+n), 1, uint64(6+n))
 		}
 		h.put(disklog.Hot, it)
 		if h.log.DurableLSN() == durable {

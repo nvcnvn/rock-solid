@@ -117,12 +117,9 @@ func (s *Store) mapUngated(it *item) {
 // floorDue reports whether room the store is short of waits for the replay floor to pass writes
 // replay holds, two segments of it or more, the slots it would free and the segments the cleaner
 // would take, and a checkpoint begun now would pass the oldest of them. When the newest durable
-// manifest already passes it, a segment header is to name that manifest instead, from a segment
-// of the reserve when none is free outside it, while any is free: with none, the ordinary lanes
-// could not open one, and writes that still fit their open segments would fail NoSpace. Log bytes
-// pace checkpoints and their naming,
-// and a slot write adds almost none: whole-chunk overwrites could otherwise hold every slot until
-// the disk is full.
+// manifest already passes it, a segment header is to name that manifest instead, while the log
+// has a segment to open for it. Log bytes pace checkpoints and their naming, and a slot write adds
+// almost none: whole-chunk overwrites could otherwise hold every slot until the disk is full.
 func (s *Store) floorDue() bool {
 	if !s.roomShort() {
 		return false
@@ -143,9 +140,7 @@ func (s *Store) floorDue() bool {
 	case room < 2*uint64(s.sb.SegmentBlocks):
 		return false
 	case oldest <= s.log.NewestReplay():
-		if s.log.FreeOutsideReserve()+int(s.log.Reserve()) > 0 {
-			s.log.NameNewest()
-		}
+		s.log.NameNewestIfRoom()
 		return false
 	}
 	return s.replayPoint() >= oldest
@@ -154,8 +149,8 @@ func (s *Store) floorDue() bool {
 // stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
 // floor pass segments it holds back that the cleaner would gain from: it begins a due one while
 // more segments are free than a cleaner pass takes, or once the newest durable manifest passes
-// them has a segment header name it, if that gets the log going. A stall whose checkpoint did not pass them, held by
-// an unmapped write or another owner, is not cured that way again.
+// them has a segment header name it, if that gets the log going. A stall whose checkpoint did not
+// pass them, held by an unmapped write or another owner, is not cured that way again.
 func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
 		return false
@@ -174,13 +169,13 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	case s.checkpointing:
 		return true
 	case oldest <= s.log.NewestReplay():
-		s.log.NameNewest()
+		s.log.NameNewestIfRoom()
 		if !s.log.Hold() {
 			// Starts the round that opens the naming segment, which no event would start.
 			s.log.Release(ctx, &s.lout)
 		}
 		return !s.log.Stalled()
-	case s.stallFor == oldest || s.log.FreeOutsideReserve()+int(s.log.Reserve()) <= disklog.VictimsPerPass:
+	case s.stallFor == oldest || s.log.FreeSegments() <= disklog.VictimsPerPass:
 		return false
 	}
 	s.stallFor = oldest
