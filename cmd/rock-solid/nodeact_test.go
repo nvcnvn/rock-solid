@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
@@ -71,8 +73,11 @@ esac
 	n := nodeAct{send: func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
 		f, err := os.OpenFile(calls, os.O_APPEND|os.O_WRONLY, 0)
 		if err == nil {
-			_, _ = f.WriteString("send\n")
+			_, _ = f.WriteString(map[bool]string{false: "send\n", true: "preview\n"}[a.DryRun])
 			_ = f.Close()
+		}
+		if a.DryRun {
+			return meta.AdminAnswer{Refused: refused, Preview: &chunkstore.Delta{}}, nil
 		}
 		sent = append(sent, *a)
 		return meta.AdminAnswer{Refused: refused}, nil
@@ -89,13 +94,13 @@ esac
 		b, _ := os.ReadFile(calls)
 		var steps []string
 		for l := range strings.Lines(string(b)) {
-			if f := strings.Fields(l); f[0] == "send" || f[1] == "taint" || f[1] == "get" {
+			if f := strings.Fields(l); f[0] == "send" || f[0] == "preview" || f[1] == "taint" || f[1] == "get" {
 				steps = append(steps, strings.TrimSpace(l))
 			}
 		}
 		return code, steps
 	}
-	if code, steps := run("False"); code != 0 || strings.Join(steps, "|") != `kubectl get node worker-3 -o jsonpath={.status.conditions[?(@.type=="Ready")].status}|send|kubectl taint nodes worker-3 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute --overwrite` {
+	if code, steps := run("False"); code != 0 || strings.Join(steps, "|") != `kubectl get node worker-3 -o jsonpath={.status.conditions[?(@.type=="Ready")].status}|preview|send|kubectl taint nodes worker-3 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute --overwrite` {
 		t.Fatalf("NotReady: exit %d after %q", code, steps)
 	}
 	if a := sent[0]; a.Op != meta.AdminOutOfService || a.Node != 3 || a.End || a.Audit.Command != "node out-of-service" || a.Audit.Operator != "ops-user" || !strings.HasPrefix(a.Audit.Args, "3 -yes") {
@@ -105,14 +110,34 @@ esac
 		t.Fatalf("Ready: exit %d after %q", code, steps)
 	}
 	refused = "node 3: meta: a session of the node is not fenced with its fence acknowledged"
-	if code, steps := run("False"); code != 1 || len(steps) != 2 || steps[1] != "send" {
+	if code, steps := run("False"); code != 1 || len(steps) != 2 || steps[1] != "preview" {
 		t.Fatalf("refused: exit %d after %q", code, steps)
 	}
 	refused = ""
-	if code, steps := run("True", "-end"); code != 0 || len(steps) != 3 || steps[1] != "send" || steps[2] != "kubectl taint nodes worker-3 node.kubernetes.io/out-of-service-" {
+	if code, steps := run("True", "-end"); code != 0 || len(steps) != 4 || steps[2] != "send" || steps[3] != "kubectl taint nodes worker-3 node.kubernetes.io/out-of-service-" {
 		t.Fatalf("--end: exit %d after %q", code, steps)
 	}
 	if !sent[len(sent)-1].End {
 		t.Fatal("--end sent no end")
+	}
+}
+
+// -dry-run sends the action as a dry run alone and prints the leader's preview, the PGs left
+// writing to the fewest up members first.
+func TestDryRunSendsThePreviewAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := savedVoter(t, true)
+	maint := chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 1, Mark: chunkstore.MarkMaint}, {Disk: 2}, {Disk: 3, Mark: chunkstore.MarkDown}}}
+	pair := chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 1, Mark: chunkstore.MarkMaint}, {Disk: 4}, {Disk: 5}, {Disk: 6, Leaving: true}}}
+	var sent []meta.Admin
+	n := nodeAct{send: func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
+		sent = append(sent, *a)
+		return meta.AdminAnswer{Preview: &chunkstore.Delta{Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 2}, Entry: pair}, {PG: core.PGID{Pool: 1, Index: 7}, Entry: maint}}}}, nil
+	}}
+	var out, errs strings.Builder
+	code := n.run([]string{"maintenance", "1", "-for", "1h", "-dry-run", "-ctl", "1=127.0.0.1:1", "-from", dir, "-kubectl", "none"}, strings.NewReader(""), &out, &errs)
+	want := "preview: 2 PGs change\n  PG 1.7, 1 up: disk 1 maintenance, disk 2 up, disk 3 down\n  PG 1.2, 2 up: disk 1 maintenance, disk 4 up, disk 5 up, disk 6 up leaving\n"
+	if code != 0 || len(sent) != 1 || !sent[0].DryRun || sent[0].Op != meta.AdminMaintenance || !strings.Contains(out.String(), want) {
+		t.Fatalf("exit %d, sent %+v, printed %s%s", code, sent, out.String(), errs.String())
 	}
 }

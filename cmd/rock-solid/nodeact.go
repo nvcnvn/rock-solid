@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -31,7 +32,7 @@ const nodeUsage = `usage:
   rock-solid node refill <node> -ctl node=host:port,...                     refill a down node's members now
   rock-solid node hold <node> -for <duration>|-end -ctl node=host:port,...  hold a down node's refills
   rock-solid node out-of-service <node> [-end] -ctl node=host:port,...      let Kubernetes move a down node's pods
-each with -dry-run to print the preview alone, -yes to skip the confirm, -kube-node <name> where status
+each with -dry-run to print the leader's preview alone, -yes to skip the confirm, -kube-node <name> where status
 shows no Kubernetes node for it, and status's flags (-nodes, -cluster, -kubectl ...) for the read`
 
 // nodeAct runs a node action; send stands in for sendAdmin in tests.
@@ -82,9 +83,7 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			return meta.Admin{}, adminConfig{}, errors.New("-force goes with maintenance -for alone, -end with no refill, -for above 0")
 		}
 		cfg := adminConfig{Group: *group, Timeout: 30 * time.Second}
-		if !*dry {
-			cfg.Ctls, err = parseAddrs("-ctl", *ctls)
-		}
+		cfg.Ctls, err = parseAddrs("-ctl", *ctls)
 		return meta.Admin{Op: op, Node: uint32(node), For: core.Tick(*dur / time.Microsecond), End: *end, Force: *force}, cfg, err
 	}()
 	if err != nil {
@@ -131,6 +130,16 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		s := &st.Nodes[i]
 		_, _ = fmt.Fprintf(stdout, "node %d %s: mark %s, Kubernetes %s\n", a.Node, s.Name, orDash(s.Mark), orDash(s.Kube))
 	}
+	dryRun := a
+	dryRun.DryRun = true
+	switch an, err := n.send(cfg, &dryRun); {
+	case err != nil:
+		return fail(err)
+	case an.Refused != "":
+		return fail(refusal(an.Refused))
+	case an.Preview != nil:
+		printPreview(stdout, an.Preview)
+	}
 	_, _ = fmt.Fprintf(stdout, "command: %s\n", line)
 	if *dry {
 		return 0
@@ -163,6 +172,30 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		_, _ = fmt.Fprintf(stdout, "Kubernetes node %s %s\n", name, map[bool]string{false: "tainted " + outOfServiceTaint, true: "untainted"}[a.End])
 	}
 	return 0
+}
+
+var markNames = [...]string{chunkstore.MarkUp: "up", chunkstore.MarkDown: "down", chunkstore.MarkMaint: "maintenance"}
+
+// printPreview lists the PGs the leader's next table changes, those left writing to the fewest up
+// members first, each with its members as that table gives them.
+func printPreview(w io.Writer, d *chunkstore.Delta) {
+	up := func(e chunkstore.DeltaEntry) int {
+		return len(slices.DeleteFunc(slices.Clone(e.Entry.Members), func(m chunkstore.Member) bool { return m.Mark != chunkstore.MarkUp || m.Leaving }))
+	}
+	es := slices.Clone(d.Entries)
+	slices.SortStableFunc(es, func(x, y chunkstore.DeltaEntry) int { return up(x) - up(y) })
+	_, _ = fmt.Fprintf(w, "preview: %d PGs change\n", len(es))
+	for _, e := range es {
+		var ms []string
+		for _, m := range e.Entry.Members {
+			s := fmt.Sprintf("disk %d %s", m.Disk, markNames[m.Mark])
+			if m.Leaving {
+				s += " leaving"
+			}
+			ms = append(ms, s)
+		}
+		_, _ = fmt.Fprintf(w, "  PG %d.%d, %d up: %s\n", e.PG.Pool, e.PG.Index, up(e), strings.Join(ms, ", "))
+	}
 }
 
 func orDash(s string) string {

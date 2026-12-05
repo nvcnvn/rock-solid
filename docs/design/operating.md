@@ -26,7 +26,7 @@ flowchart LR
 
 *Each node answers for itself; the collector does every comparison, off the cluster.*
 
-Where it lives: the facts types, their decoder, the comparison, the health rules, the auditor, redaction and action previews are one sans-IO package, `internal/ops`, a pure function of the facts read and the time given. Everything that does I/O is in `cmd/rock-solid`: the daemon's `net/http` server and the recorder's file writer, since `internal/node` is sans-IO ([Modularity](modularity.md#modularity-sans-io-core-pluggable-drivers)), and the collector's HTTP calls, `kubectl` and files. Each loop's part of a node's facts is answered by its machine in `internal/node`.
+Where it lives: the facts types, their decoder, the comparison, the health rules, the auditor and redaction are one sans-IO package, `internal/ops`, a pure function of the facts read and the time given; an action's preview is the control-plane leader's answer to a dry run ([Actions](operator-tools.md#actions)). Everything that does I/O is in `cmd/rock-solid`: the daemon's `net/http` server and the recorder's file writer, since `internal/node` is sans-IO ([Modularity](modularity.md#modularity-sans-io-core-pluggable-drivers)), and the collector's HTTP calls, `kubectl` and files. Each loop's part of a node's facts is answered by its machine in `internal/node`.
 
 **One word per thing.** The screens and the command line use these words and no others for the same state, because operators read "unreachable", "away" and "silent" as three different problems:
 
