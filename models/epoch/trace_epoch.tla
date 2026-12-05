@@ -50,6 +50,13 @@ KeptBelowTorn(r) ==
         i == Max(at)
     IN at # {} /\ Trace[i + 1].k = "mayfail" /\ Trace[i + 1].n = Trace[i].n => i + 1 \in stayed
 
+\* A crash may keep part of a recovery write the disk took (a mayrecover line)
+\* and lose its end: the chunk stays listed at its whole version, the copy's
+\* records logged above it.
+RecoveryTorn(r) ==
+    \E i \in 1..line - 1 : /\ Trace[i].k = "mayrecover" /\ Trace[i].n = dnode[r.d]
+                          /\ Trace[i].c = r.c /\ Trace[i].v = r.logged
+
 \* On a chunk the disk lists, the store's replay may drop fewer of the versions
 \* it logged than Held does: ReplayDrops gates every version past the disk's
 \* persisted decision, where the store holds back only those past its replay
@@ -68,6 +75,9 @@ ReplyMatches(l) ==
            \/ /\ r.logged > r.whole
               /\ \E x \in vers : x.c = r.c /\ x.v = r.logged
               /\ KeptBelowTorn(r)
+           \/ /\ r.logged > r.whole
+              /\ r.list # NoMiss
+              /\ RecoveryTorn(r)
         /\ Reply(r.d, r.c).list = r.list
         /\ Decided1(Reply(r.d, r.c).decided) = Decided1(r.decided)
 
