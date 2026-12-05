@@ -262,7 +262,9 @@ says "has no address for node-<id>"). Do it with no I/O stuck on the node's moun
 restarted while requests wait can leave them hung, until the mount's connection is aborted (`echo 1
 > /sys/fs/fuse/connections/<n>/abort` on the node) and its pods restarted. A node that is gone for
 good: `rock-solid node refill <node> -ctl $CTL` rebuilds its members now rather than after
-`refill_after`. Externally, add the node to `-peers` in every command line and `cluster.peers`, then
+`refill_after`. With fewer than three storage nodes, a metadata group has a voter on each, so it needs both
+logs: replace a node by starting the new ID on the old node's drives as they are, never zeroed, or
+the groups with a voter there are lost and only `meta restore` from an export brings them back. Externally, add the node to `-peers` in every command line and `cluster.peers`, then
 restart each daemon the same way.
 
 ### A new build
