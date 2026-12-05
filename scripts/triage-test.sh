@@ -35,7 +35,7 @@ trace=$(ls "$tmp"/traces/voters-plant-eager-*.trace)
 scripts/triage.sh -dry-run -trace "$trace" >"$tmp/drift" 2>&1 || true
 expect "a planted rule" "add-label code-drift" "$tmp/drift"
 
-SPEC_SET="CatchUpFirst = FALSE" scripts/triage.sh -dry-run -trace "$trace" >"$tmp/suspect" 2>&1 || true
+SPEC_SET="CatchUpFirst = FALSE" WORKERS=2 HEAP=3g NEAR_SECONDS=300 scripts/triage.sh -dry-run -trace "$trace" >"$tmp/suspect" 2>&1 || true
 expect "the rule's spec variant" "add-label protocol-suspect" "$tmp/suspect"
 expect "the near-trace search" "VotersCaughtUp: " "$tmp/suspect"
 exit $failed

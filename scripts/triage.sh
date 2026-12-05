@@ -102,7 +102,7 @@ Steps:
 - the trace, $replay
 - its check: \`KEEP=\$keep scripts/conform.sh \$dir/$base.trace\` (verdict in \`\$keep/check/$base/verdict\`)"
 if [ $class = protocol-suspect ]; then
-	KEEP=$work/conform ledger 4 6 "near $base" scripts/near.sh -issue "${n//[^0-9]/}" -out "$work/near" "$trace" >"$work/near.log" 2>&1 || true
+	KEEP=$work/conform ledger "${WORKERS:-4}" 6 "near $base" scripts/near.sh -issue "${n//[^0-9]/}" -out "$work/near" "$trace" >"$work/near.log" 2>&1 || true
 	report="$report
 - the search around it: \`KEEP=\$keep scripts/near.sh -issue $n \$dir/$base.trace\`, which leaves \`models/$m/near-$n.cfg\`: it fails until the model's fix holds, then is its regression check
 
