@@ -7,7 +7,13 @@ assumes you know Kubernetes, Helm and CSI.
 **It is early.** Run it only on a test cluster, with data you can lose:
 
 - No upgrades across builds: daemons of different builds cannot talk to each other, so a new build
-  means stopping the workloads and every daemon. `rock-solid upgrade` only restarts nodes one at a time.
+  means stopping the workloads and every daemon ([Changing the cluster](#changing-the-cluster)).
+  `rock-solid upgrade` only restarts nodes one at a time.
+- A voter started with `-format` does not start again once its log is formatted: in-cluster, a voter
+  pod that restarts, on a reboot or an upgrade, crash-loops until you remove `-format` from its
+  DaemonSet ([a new build](#a-new-build)); on hosts, run it with `-format` once and supervise it without.
+- Every daemon learns the storage nodes from its command line, so adding or replacing a storage node
+  means restarting every other daemon ([Changing the cluster](#changing-the-cluster)).
 - Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
   the metadata, and `rock-solid meta restore -from <export>` loads it into new metadata groups with
   every storage node and client stopped and the control plane running, losing every change since the
@@ -55,7 +61,9 @@ names), and optionally a ServiceMonitor and alert rules. Then pick one:
 - **Hosts** (Kubernetes nodes, in-cluster): three, each running a voter and one storage node: a pool's
   copies go to different storage nodes, so one per host puts them on different hosts. One or two
   hosts work for a trial, with no failover; `status` then reads DEGRADED, as the first metadata group
-  needs three storage nodes. With two hosts: one voter, a storage node on each, preset `rep2`.
+  needs three storage nodes. With two hosts: one voter, a storage node on each, preset `rep2`; writes
+  then stop while either storage node is down, and `node maintenance` is refused, since the first
+  metadata group keeps no majority on one node.
 - **Ports,** open between all hosts and every Kubernetes node: a voter's port (7000 below) and admin
   port (9401); a storage node's first port and one more per drive (7100 and 7101 for one drive) and its
   admin port (9400). Client daemons on the nodes only dial out.
@@ -118,13 +126,17 @@ csi:
 ```sh
 V=<the release from step 1>
 helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version ${V#v} \
-  --namespace rock-solid --create-namespace -f rock-solid.yaml --wait
+  --namespace rock-solid --create-namespace -f rock-solid.yaml
 ```
 
 The install ends once pool 1 exists: a Job creates it, retried until the voters have a leader and
-the drives have joined. A voter keeps its log in `/var/lib/rock-solid` on its node, and a storage
-node's admin port is 9400, a voter's 9401. Helm prints notes only for a value still missing, so a
-complete install prints none. Add `tolerations` to run voters and storage nodes on tainted nodes.
+the drives have joined. Leave out `--wait`: it also waits for the daily export's
+PersistentVolumeClaim, which a `WaitForFirstConsumer` default class (k3s's `local-path`, most cloud
+classes) binds only at the first export, so the install times out with `context deadline exceeded`,
+every pod Running and no pool created. The same holds for every `helm upgrade` below. A voter keeps
+its log in `/var/lib/rock-solid` on its node, and a storage node's admin port is 9400, a voter's
+9401. Helm prints notes only for a value still missing, so a complete install prints none. Add
+`tolerations` to run voters and storage nodes on tainted nodes.
 
 If the install fails in its post-install hook, `kubectl -n rock-solid logs job/rs-pool-1` says why,
 and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 5) lists a drive a node would not format.
@@ -149,10 +161,11 @@ rock-solid ctl -node 1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -format -
 rock-solid node -node 11 -ctl $CTL -peers $PEERS -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400
 ```
 
-Run both under a supervisor that restarts them, such as `systemd-run --unit rs-ctl -p Restart=always
-rock-solid ctl ...` (or a `.service` file); `-format` only formats a file that was never formatted,
-so it stays in the command line. Add `-device` once per drive, and `-memory <MiB>` to bound a
-daemon's memory.
+The voter's first start formats its log; a voter given `-format` again refuses the formatted file
+and exits. So once it serves, stop it and run both under a supervisor that restarts them, the voter
+without `-format`: `systemd-run --unit rs-ctl -p Restart=always -p RestartSec=2 rock-solid ctl -node
+1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -admin 10.0.0.1:9401` (or a `.service` file). Add
+`-device` once per drive, and `-memory <MiB>` to bound a daemon's memory.
 
 Once the storage nodes are up, create pool 1 with three copies, each on another node (`-preset rep2`
 for two, `-preset none` for one host). It fails until the voters have a leader and the drives have
@@ -232,6 +245,46 @@ session <n>`, while its PGs read healthy; `explain volume` finds nothing to expl
 names the Kubernetes node behind each of those IDs. [Operating the cluster](design/operating.md) says
 what each state means.
 
+## Changing the cluster
+
+Nothing below is automatic yet ([Automation and overrides](design/automation.md)). The chart's
+DaemonSets restart a pod only when you delete it, so a `helm upgrade` that changes a node's drives,
+the storage nodes or the image changes nothing until you do, and `status` does not yet say which pods
+are behind. Before stopping a node, `rock-solid node maintenance <node> -for 30m -ctl $CTL` keeps its
+members from being refilled while it is away; its preview names what the stop leaves short, and it
+refuses a stop that leaves a metadata group without a majority. A storage node's PGs stop taking
+writes while it is down if that leaves them below `min_live` (2 in `rep2` and `rep3`).
+
+**Add a drive** to a storage node: zero its first 64 MiB, add it to the node's `devices`, `helm
+upgrade` with the same file, then `kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`.
+Placement moves PGs onto it over the next minutes. Externally, add `-device` and restart the node.
+
+**Add or replace a storage node:** add its entry with a new node ID and zeroed drives, `helm
+upgrade`, then delete each other storage node's pod, the CSI controller's and each mounter's, one at
+a time, each once `status` reads as before: every daemon reaches only the storage nodes its `-peers`
+named at its start, and until it restarts the PGs with a member on the new node stop (`explain pg`
+says "has no address for node-<id>"). Do it with no I/O stuck on the node's mounts: a mounter
+restarted while requests wait can leave them hung, until the mount's connection is aborted (`echo 1
+> /sys/fs/fuse/connections/<n>/abort` on the node) and its pods restarted. A node that is gone for
+good: `rock-solid node refill <node> -ctl $CTL` rebuilds its members now rather than after
+`refill_after`. Externally, add the node to `-peers` in every command line and `cluster.peers`, then
+restart each daemon the same way.
+
+### A new build
+
+1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`), and wait until
+   `kubectl get volumeattachment` lists none of the driver's.
+2. `helm upgrade rs oci://ghcr.io/nvcnvn/charts/rock-solid --version <new> -n rock-solid -f rock-solid.yaml`.
+   The CSI controller and the exporter restart on the new image at once; nothing else does.
+3. Remove `-format` from each voter's DaemonSet (`kubectl -n rock-solid edit ds rs-voter-<id>`), then
+   delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node` and the
+   `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` and start each on the new
+   binary.
+4. Once `rock-solid status` reads as before, start the workloads again.
+
+`helm upgrade` puts `-format` back in the voters' DaemonSets, so repeat step 3's edit after every
+upgrade until the voter accepts it again.
+
 ## Uninstall and wipe the disks
 
 Delete the workloads and their PVCs first, while the provisioner still runs to delete their PVs:
@@ -242,6 +295,13 @@ kubectl get pv -o jsonpath='{range .items[?(@.spec.csi.driver=="csi.rock-solid.i
 helm uninstall rs --namespace rock-solid
 kubectl delete namespace rock-solid
 ```
+
+The uninstall keeps the metadata exports' PersistentVolumeClaim, `rs-meta-exports`, but deleting the
+namespace deletes it: copy the exports out first if you want them. On a cluster that no longer serves
+its metadata (`status` names a metadata group with no leader), the PVs stay `Released` and their
+VolumeAttachments are never detached: remove their finalizers (`kubectl patch volumeattachment <name>
+--type=merge -p '{"metadata":{"finalizers":null}}'`, the same for each PV), delete the PVs, then
+uninstall.
 
 Then, for an external cluster, stop `rock-solid node` and `rock-solid ctl` on each host. On each host
 and Kubernetes node, zero each drive's first 64 MiB as in step 2, and remove `/var/lib/rock-solid`

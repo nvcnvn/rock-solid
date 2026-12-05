@@ -64,6 +64,7 @@ The files in reading order, each with its sections:
   - [Alerts and capacity](operating.md#alerts-and-capacity): One rule set · No automatic drain · Capacity in usable terms · Rebuilds
   - [Metadata exports](operating.md#metadata-exports): One index per group, read in steps · Its own format · An export counts only once verified · Restore finds the data again
   - [Safe operations](operating.md#safe-operations): Rolling upgrade · Planned maintenance · Safe to stop
+- [Automation and overrides](automation.md)
 - [Operator tools](operator-tools.md)
   - [The auditor](operator-tools.md#the-auditor)
   - [Offline inspect](operator-tools.md#offline-inspect)
