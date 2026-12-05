@@ -119,6 +119,7 @@ type CtlHost struct {
 	members  []uint64
 	// deletion is the round recording the replica's deletion, Deleted once it is written.
 	deletion raftshard.Round
+	recs     records
 }
 
 // deletionRound is the flush of the deletion's round, which no round of the replica reaches.
@@ -202,6 +203,8 @@ func OpenCtlHost(ctx *core.Context, cfg Config, lc disklog.Config, diskBlocks ui
 func newCtlHost(cfg Config) *CtlHost {
 	h := &CtlHost{cfg: cfg, disk: raftshard.NewHost(nil), sv: NewServer(), id: cfg.Raft.ID, group: cfg.Raft.Group, release: cfg.Release}
 	h.disk.Add(ctlOwner, cfg.Raft.Storage)
+	h.recs.st = raftshard.NewStorage()
+	h.disk.Add(recordsOwner, h.recs.st)
 	return h
 }
 
@@ -304,7 +307,11 @@ func (h *CtlHost) arm(ctx *core.Context, out *CtlHostOutput) {
 
 func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	if in := ev.Msg.Inline(); len(in) <= kindAt || in[kindAt] < KindTxn {
-		if group, id, ok := raftshard.Asked(&ev.Msg); ok && (group != h.group || id != h.id) {
+		if !h.heard(ctx, ev, out) {
+			free(ctx, &ev.Msg)
+			return
+		}
+		if _, id, ok := raftshard.Asked(&ev.Msg); ok && id != h.id {
 			var a core.Action
 			if raftshard.Gone(&ev.Msg, ev.Peer, &a) {
 				out.Actions = append(out.Actions, a)
@@ -325,6 +332,8 @@ func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutpu
 		return
 	case kind == KindNodeReport:
 		h.report(ctx, ev, out)
+	case kind == KindVoterAsk:
+		h.voterAsked(ctx, ev, out)
 	case kind == KindDelete:
 		var err error
 		if h.dels, err = DecodeDelete(ctx.Pool, &ev.Msg, h.dels[:0]); err == nil {
@@ -720,6 +729,7 @@ func (h *CtlHost) after(ctx *core.Context, out *CtlHostOutput) {
 		h.settle(ctx, out)
 	}
 	out.Actions = append(out.Actions, h.sout.Raft.Actions...)
+	h.tag(out.Actions)
 	out.Actions = append(out.Actions, h.lout.Actions...)
 	h.sout.Reset()
 	h.lout.Reset()
@@ -745,6 +755,8 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			h.dones, err = h.disk.Durable(ctx, &ev, &h.lout, h.dones[:0])
 			for _, d := range h.dones {
 				switch {
+				case d.Owner == recordsOwner:
+					err = h.recordsDurable(ctx, d.Round, out)
 				case d.Round == deletionRound:
 					err = ErrDeleted
 				case h.deletion.Deleted:
@@ -771,7 +783,8 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				h.disk.Recovered(log)
 				h.rec = nil
 				st := h.cfg.Raft.Storage
-				if st.Deleted() {
+				if err = h.recs.load(); err != nil {
+				} else if st.Deleted() {
 					err = ErrDeleted
 				} else if !h.replayed {
 					if err = st.ApplySnapshot(raftpb.Snapshot{Metadata: h.boot}); err == nil {

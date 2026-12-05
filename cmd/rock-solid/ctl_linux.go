@@ -62,8 +62,11 @@ type ctlMachine struct {
 	p    *ctl
 	disk *uring.Disk
 	h    *meta.CtlHost
-	out  meta.CtlHostOutput
-	td   *tcp.Driver
+	// ask is the voter, with no log, asking its peers before it makes one.
+	ask     *meta.CtlAsk
+	waiting []uint32
+	out     meta.CtlHostOutput
+	td      *tcp.Driver
 	// report is the voter's facts, kept between answers.
 	report node.CtlReport
 	// fits is set once the served log's formatted size passed replayFits: a file grown since its
@@ -303,16 +306,20 @@ func (p *ctl) close() {
 
 func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	m.out.Reset()
+	asked := false
 	if m.h == nil {
-		h, err := m.boot(ctx)
+		h, err := m.boot(ctx, ev)
 		if err != nil {
 			m.p.fail(err)
 			return acts
 		}
-		m.h = h
+		m.h, asked = h, m.p.cfg.Format
 	}
 	m.p.mail.run(ctx)
-	if !wake(ev) {
+	if m.h == nil {
+		return append(acts, m.out.Actions...)
+	}
+	if !asked && !wake(ev) {
 		m.h.OnEvent(ctx, ev, &m.out)
 	}
 	for _, err := range m.out.Errs {
@@ -340,10 +347,28 @@ func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts
 	})
 }
 
-// boot formats the disk or recovers it, the replica's boot state the configuration of the voters,
-// each under its node ID as its Raft ID.
-func (m *ctlMachine) boot(ctx *core.Context) (*meta.CtlHost, error) {
+// boot recovers the disk, or, with -format, asks the voters whether it may make a log, ev going to
+// the ask, and formats the disk once it may; the replica's boot state is the configuration of the
+// voters, each under its node ID as its Raft ID. It returns no host while the ask waits.
+func (m *ctlMachine) boot(ctx *core.Context, ev *core.Event) (*meta.CtlHost, error) {
 	cfg := m.p.cfg
+	if cfg.Format {
+		if m.ask == nil {
+			var voters []uint32
+			for _, v := range cfg.Voters {
+				voters = append(voters, v.Node)
+			}
+			m.ask = meta.NewCtlAsk(cfg.Group, cfg.Node, rand.Uint64()|1, voters)
+		}
+		m.ask.OnEvent(ctx, ev, &m.out)
+		if ok, err := m.ask.Done(); !ok {
+			if w := m.ask.Waiting(nil); err == nil && !slices.Equal(w, m.waiting) {
+				m.waiting = w
+				log.Printf("ctl: no log: waiting on voters %v to answer with their logs before making one", w)
+			}
+			return nil, err
+		}
+	}
 	cs := raftpb.ConfState{}
 	var peers []raftshard.Peer
 	for _, v := range cfg.Voters {
@@ -366,5 +391,5 @@ func (m *ctlMachine) boot(ctx *core.Context) (*meta.CtlHost, error) {
 	if err != nil {
 		return nil, err
 	}
-	return meta.FormatCtlHost(ctx, mc, lc, disklog.Superblock{LogID: rand.Uint64() | 1, Geometry: g}, &m.out)
+	return m.ask.Format(ctx, mc, lc, g, &m.out)
 }

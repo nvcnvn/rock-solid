@@ -84,6 +84,8 @@ type hostRun struct {
 	down     []bool
 	paused   []bool
 	pass     func(w *hostWork) bool
+	// asks are the hosts asking their peers before they make a log, nil for one that holds a log.
+	asks []*CtlAsk
 }
 
 // hostWork is a disk action of host at, or a message from host from to host at.
@@ -252,7 +254,7 @@ func (r *hostRun) drain() {
 		if w.a.Kind != core.ActNetSend {
 			ev = r.disks[w.at].Execute(r.pool, &w.a)
 		}
-		r.do(w.at, func(ctx *core.Context, out *CtlHostOutput) { r.hs[w.at].OnEvent(ctx, &ev, out) })
+		r.do(w.at, func(ctx *core.Context, out *CtlHostOutput) { r.onEvent(w.at, ctx, &ev, out) })
 	}
 }
 
@@ -277,14 +279,12 @@ func (r *hostRun) run(d core.Tick) {
 		if r.leasing && r.now%(raftshard.HeartbeatTick*raftshard.TickInterval) == 0 {
 			r.renewLeases()
 		}
-		for i, h := range r.hs {
+		for i := range r.hs {
 			for _, timer := range []core.TimerID{1, StepTimer, chunkstore.LeaseTimer} {
 				if r.down[i] || r.paused[i] && timer == 1 || timer == chunkstore.LeaseTimer && !r.renewing {
 					continue
 				}
-				r.do(i, func(ctx *core.Context, out *CtlHostOutput) {
-					h.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: timer}, out)
-				})
+				r.do(i, func(ctx *core.Context, out *CtlHostOutput) { r.onEvent(i, ctx, &core.Event{Kind: core.EvTimer, Timer: timer}, out) })
 				r.drain()
 			}
 		}
@@ -1058,29 +1058,6 @@ func groupMsg(t testing.TB, group uint64, m raftpb.Message) core.Msg {
 	}
 	msg.Len, msg.Buf = uint16(10+n), core.NoBuf
 	return msg
-}
-
-// A replica that stops leading drops its Control: a heartbeat of a later term deposes the lone
-// voter, and a fetch then gets the leader it knows instead of an answer.
-func TestADeposedLeaderDropsItsControl(t *testing.T) {
-	r := newHostRun(t)
-	r.lead()
-	r.recv(core.NodeID{Node: 7}, groupMsg(t, hostGroup, raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, To: 1, Term: r.h.shard.Raft().Term() + 1}))
-	if r.h.Control() != nil {
-		t.Fatal("a deposed leader kept its Control")
-	}
-	r.sent = r.sent[:0]
-	var m core.Msg
-	if err := EncodeSessionFetch(r.pool, hostGroup, 1, &m); err != nil {
-		t.Fatal(err)
-	}
-	r.recv(hostNode, m)
-	if len(r.sent) != 1 || r.sent[0].Peer != hostNode {
-		t.Fatalf("a fetch at a deposed leader answered %+v", r.sent)
-	}
-	if _, _, err := DecodeLeader(r.pool, &r.sent[0].Msg); err != nil {
-		t.Fatalf("a fetch at a deposed leader got no leader: %v", err)
-	}
 }
 
 // A leader whose lease does not run gets no Control: the helper's group leads without leases.

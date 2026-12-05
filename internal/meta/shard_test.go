@@ -866,16 +866,16 @@ func (c *group) tellRemoved(i, from int) {
 }
 
 // TestAReplicaItIsNotIsAnsweredGone hands the control-plane host of replica 1 of group 5 asks,
-// raftshard's kind 5, about replicas its node does not hold, another of its group and one of its
-// ID in another group, which raftshard.Gone answers, kind 6, from the replica asked about to the
-// asker; and about itself, live, which nothing answers.
+// raftshard's kind 5, from a voter it recorded under log 5, about a replica its node does not hold,
+// which raftshard.Gone answers, kind 6, from the replica asked about to the asker; and about
+// itself, live, which nothing answers.
 func TestAReplicaItIsNotIsAnsweredGone(t *testing.T) {
 	c := newGroup(t, 3, false)
-	h := &CtlHost{shard: c.n[0].s, sv: NewServer(), id: 1, group: 5}
+	h := &CtlHost{shard: c.n[0].s, sv: NewServer(), id: 1, group: 5, recs: records{peers: []peerLog{{node: 1, log: 5, heard: true, ver: 1}}, durable: 1}}
 	for _, k := range []struct {
 		group, about uint64
 		gone         bool
-	}{{5, 9, true}, {7, 1, true}, {5, 1, false}} {
+	}{{5, 9, true}, {5, 1, false}} {
 		body := binary.LittleEndian.AppendUint64([]byte{core.ProtoGroup}, k.group)
 		body = append(body, 5)
 		for _, v := range []uint64{2, k.about, 0, 0, 0} {

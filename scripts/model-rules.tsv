@@ -183,7 +183,7 @@ voters/neg-conf-commit-not-durable	raftshard.noConfRound	TestAConfigurationChang
 voters/neg-hard-state-old	raftshard.oldHardState	TestRoundsThatLeaveTheCommitOfASwapBehindElectTwoLeaders
 voters/neg-stale-plan	raftshard.stalePlan	TestALeaderActingOnAStalePlanAddsBackARemovedReplica
 voters/neg-joint-report-counts	meta.jointCounts	TestCountingJointReportsDeletesWhileAVoterAppliedOnlyTheJointConfiguration
-voters/neg-lost-log-rejoins	open	A voter whose log is gone rejoins without its vote
+voters/neg-lost-log-rejoins	meta.lostLogRejoins	TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders
 epoch/neg-give-up-found	chunkstore.giveUpFound	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-give-up-candidate	chunkstore.giveUpWithCandidate	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-skip-past-give-up	chunkstore.skipPastGiveUp	TestPeeringPastAGiveUpKeepsLaterWrites

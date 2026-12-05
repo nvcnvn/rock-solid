@@ -1,0 +1,95 @@
+package meta
+
+import (
+	"encoding/binary"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// A control-plane voter with no log asks every peer before it makes one (KindVoterAsk, the new
+// log's ID), and each answers (KindVoterAnswer) whether it holds a log, the voters it recorded
+// acting on a message of, and the members of the newest configuration it applied.
+const (
+	KindVoterAsk    byte = 0x59
+	KindVoterAnswer byte = 0x5a
+)
+
+// voterAnswer is a voter's answer to an ask: whether it holds a log, the nodes it heard (acted on
+// a message of), and the nodes of the newest configuration it applied, at index.
+type voterAnswer struct {
+	logged  bool
+	heard   []uint32
+	index   uint64
+	members []uint32
+}
+
+func encodeVoterAsk(pool core.BufPool, group, log uint64, msg *core.Msg) error {
+	return encodeBody(pool, group, KindVoterAsk, 0, binary.AppendUvarint(nil, log), msg)
+}
+
+// decodeVoterAsk is the log ID an ask names; one that does not decode, or names log 0, is
+// ErrMalformed.
+func decodeVoterAsk(pool core.BufPool, msg *core.Msg) (uint64, error) {
+	b, err := untokened(pool, KindVoterAsk, msg)
+	if err != nil {
+		return 0, err
+	}
+	d := decoder{b: b}
+	log := d.uvarint()
+	if d.bad || len(d.b) != 0 || log == 0 {
+		return 0, ErrMalformed
+	}
+	return log, nil
+}
+
+func encodeVoterAnswer(pool core.BufPool, group uint64, a *voterAnswer, msg *core.Msg) error {
+	body := []byte{0}
+	if a.logged {
+		body[0] = 1
+	}
+	body = binary.AppendUvarint(appendNodes(body, a.heard), a.index)
+	return encodeBody(pool, group, KindVoterAnswer, 0, appendNodes(body, a.members), msg)
+}
+
+func appendNodes(b []byte, nodes []uint32) []byte {
+	b = binary.AppendUvarint(b, uint64(len(nodes)))
+	for _, n := range nodes {
+		b = binary.AppendUvarint(b, uint64(n))
+	}
+	return b
+}
+
+// decodeVoterAnswer decodes an answer into a, reusing its slices; one that does not decode is
+// ErrMalformed.
+func decodeVoterAnswer(pool core.BufPool, msg *core.Msg, a *voterAnswer) error {
+	b, err := untokened(pool, KindVoterAnswer, msg)
+	if err != nil {
+		return err
+	}
+	d := decoder{b: b}
+	logged := d.byte()
+	a.logged = logged == 1
+	a.heard = d.nodes(a.heard[:0])
+	a.index = d.uvarint()
+	a.members = d.nodes(a.members[:0])
+	if d.bad || len(d.b) != 0 || logged > 1 {
+		return ErrMalformed
+	}
+	return nil
+}
+
+func (d *decoder) nodes(dst []uint32) []uint32 {
+	n := d.uvarint()
+	if n > uint64(len(d.b)) {
+		d.bad = true
+		return dst
+	}
+	for range n {
+		v := d.uvarint()
+		if v > 0xffffffff {
+			d.bad = true
+		}
+		dst = append(dst, uint32(v))
+	}
+	return dst
+}
