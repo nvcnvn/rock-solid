@@ -100,3 +100,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-05T15:29:55Z	dd4f07280c25b4921b3d8c6c1f35908255ba72cf	56	165686	6	551.9	fail	TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains@283285
 2026-12-05T15:31:46Z	dd4f07280c25b4921b3d8c6c1f35908255ba72cf	1073741836	11235	4	32.6	ok	-
 2026-12-05T16:00:02Z	dd4f07280c25b4921b3d8c6c1f35908255ba72cf	57	172345	6	536.4	fail	TestPlacementKeepsItsRules@57118
+2026-12-05T16:33:16Z	dd4f07280c25b4921b3d8c6c1f35908255ba72cf	58	177388	6	697.7	fail	TestAStoppedStorageProcessResumesEveryLoop@1769
