@@ -1,8 +1,8 @@
 #!/bin/bash
 # Lands gate/<name> on main: the only way a change reaches main. It waits for every workflow run on
 # the branch's exact commit, and lands only when the gate workflow and each workflow whose push
-# paths the change touches (posix, maelstrom) passed on that commit. A run that is missing because a
-# re-push touched none of its paths still counts as missing: re-run or dispatch it. Then it
+# paths the change touches (posix, maelstrom) passed on that commit. A required run that is missing,
+# as when the push's new commits touched none of its paths, is dispatched on the branch once. Then it
 # fast-forwards main, which must be an ancestor, and pushes it.
 #   scripts/land.sh [--check] <name>
 # --check waits and reports, and lands nothing.
@@ -57,8 +57,27 @@ runs() {
 	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion \
 		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion] | @tsv'
 }
-while runs | awk -F'\t' '$2 != "completed" {found=1} END {exit !found}'; do sleep 60; done
-table=$(runs)
+# GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
+# commits were pushed before under another name starts no path-filtered workflow.
+dispatched=0
+while :; do
+	table=$(runs)
+	if awk -F'\t' 'NF && $2 != "completed" {found=1} END {exit !found}' <<<"$table"; then sleep 60; continue; fi
+	missing=
+	for w in "${required[@]}"; do
+		awk -F'\t' -v w="$w" '$1 == w {found=1} END {exit !found}' <<<"$table" || missing="$missing $w"
+	done
+	# The push's own runs start together; with no gate run there is no push to compare with yet.
+	[[ -n $missing && $missing != *" gate"* && $dispatched -lt 10 ]] || break
+	if ((dispatched == 0)); then
+		for w in $missing; do
+			echo "land.sh: $w has no run on ${sha:0:8}: dispatching it on gate/$name"
+			gh workflow run "$w" --ref "gate/$name"
+		done
+	fi
+	dispatched=$((dispatched + 1))
+	sleep 60
+done
 echo "$table"
 fail=
 for w in "${required[@]}"; do

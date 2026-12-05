@@ -7,6 +7,7 @@ scripts/model-gate.sh
 scripts/model-gate-test.sh
 scripts/sizes.sh
 scripts/sizes-test.sh
+scripts/land-test.sh
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 export GOTOOLCHAIN
