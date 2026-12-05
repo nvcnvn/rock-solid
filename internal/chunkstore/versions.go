@@ -1,0 +1,53 @@
+package chunkstore
+
+import (
+	"math"
+
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// intervalVersion is the version after newest in a PG's interval: interval.1 above an earlier interval's version, else newest plus one, unless the counter is spent or newest is from a later interval.
+func intervalVersion(newest uint64, interval uint32) (uint64, bool) {
+	switch k := uint32(newest >> 32); {
+	case k < interval:
+		return MakeVersion(interval, 1), true
+	case k > interval || uint32(newest) == math.MaxUint32:
+		return 0, false
+	}
+	return newest + 1, true
+}
+
+func (s *Store) nextVersion(newest uint64) uint64 {
+	interval, counter := uint32(newest>>32), uint32(newest)
+	if interval < s.interval {
+		return MakeVersion(s.interval, 1)
+	}
+	if counter == math.MaxUint32 {
+		s.interval = interval + 1
+		return MakeVersion(s.interval, 1)
+	}
+	s.interval = interval
+	return newest + 1
+}
+
+func (o *op) holdsVersion() bool {
+	for j := range o.items {
+		if it := &o.items[j]; it.state == itemDurable && it.entry.Kind != disklog.EntryFreeze && it.entry.Kind != disklog.EntryWriter && it.entry.Kind != disklog.EntryResend {
+			return true
+		}
+	}
+	return false
+}
+
+// giveBack returns failed op o's unheld number: to the chunk when it is still the newest, else to
+// the op after it, which then skips it, so a number a later op holds is never taken again.
+func (s *Store) giveBack(cs *chunkState, o *op) {
+	if cs.version == o.version {
+		cs.version = o.prevVer
+	}
+	for _, pi := range cs.pending {
+		if p := &s.ops[pi]; p.prevVer == o.version {
+			p.prevVer = o.prevVer
+		}
+	}
+}

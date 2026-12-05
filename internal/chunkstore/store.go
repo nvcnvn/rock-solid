@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -1174,30 +1173,6 @@ func (s *Store) mergedCopy(ctx *core.Context, o *op) (core.IOBuf, error) {
 	return buf, nil
 }
 
-// intervalVersion is the version after newest in a PG's interval: interval.1 above an earlier interval's version, else newest plus one, unless the counter is spent or newest is from a later interval.
-func intervalVersion(newest uint64, interval uint32) (uint64, bool) {
-	switch k := uint32(newest >> 32); {
-	case k < interval:
-		return MakeVersion(interval, 1), true
-	case k > interval || uint32(newest) == math.MaxUint32:
-		return 0, false
-	}
-	return newest + 1, true
-}
-
-func (s *Store) nextVersion(newest uint64) uint64 {
-	interval, counter := uint32(newest>>32), uint32(newest)
-	if interval < s.interval {
-		return MakeVersion(s.interval, 1)
-	}
-	if counter == math.MaxUint32 {
-		s.interval = interval + 1
-		return MakeVersion(s.interval, 1)
-	}
-	s.interval = interval
-	return newest + 1
-}
-
 // Read reads r.Len bytes at r.Off of the chunk's committed version, or of version r.Ver when r.HasVer; it never waits for a writer.
 func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 	r.Buf = core.NoBuf
@@ -2246,10 +2221,10 @@ func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Outp
 }
 
 // itemDone counts an item of the op resolved and reports whether all are; a failed op gives back
-// the chunk's epoch when its freeze did not become durable, and its version when none of its items
-// did and no op has taken a number since, unless it is gated: a primary may have sent a gated
-// version to members, so it is not given back here. Its number can still return once releaseChunk
-// forgets the chunk; the replica ends the interval, and the next numbers from a later one.
+// the chunk's epoch when its freeze did not become durable, and its version, as giveBack does, when
+// none of its items did, unless it is gated: a primary may have sent a gated version to members, so
+// it is not given back here. Its number can still return once releaseChunk forgets the chunk; the
+// replica ends the interval, and the next numbers from a later one.
 func (s *Store) itemDone(oi int32, out *Output) bool {
 	o := &s.ops[oi]
 	if o.left--; o.left > 0 {
@@ -2262,9 +2237,9 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	if o.err != nil {
 		s.memberFailed(o)
 		// The log fails with it the writes queued after it, which may hold its bytes; one submitted
-		// after the failure, while an item of this op was still in a round, may stand on a later number.
-		if !o.holdsVersion() && !o.req.Gated && cs.version == o.version {
-			cs.version = o.prevVer
+		// while a slot write's freeze is still in a round, after its records failed, may stand.
+		if !o.holdsVersion() && !o.req.Gated {
+			s.giveBack(cs, o)
 		}
 		if len(o.items) > 0 && o.items[0].entry.Kind == disklog.EntryFreeze && o.items[0].state != itemDurable {
 			cs.epoch = min(cs.epoch, o.prevEpoch)
@@ -2279,15 +2254,6 @@ func (s *Store) memberFailed(o *op) {
 	if cs := &s.chunks[o.chunk]; o.req.Version != 0 && (cs.failed == 0 || o.req.Version < cs.failed) {
 		cs.failed = o.req.Version
 	}
-}
-
-func (o *op) holdsVersion() bool {
-	for j := range o.items {
-		if it := &o.items[j]; it.state == itemDurable && it.entry.Kind != disklog.EntryFreeze && it.entry.Kind != disklog.EntryWriter && it.entry.Kind != disklog.EntryResend {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
