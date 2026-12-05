@@ -689,11 +689,12 @@ func TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains(t *testing.T) {
 }
 
 // A leader that moved just after an unlink committed (seed 316) had the next owner scan its
-// orphans before it applied the unlink, leaving the file's chunks for good; and the run, starting
+// orphans before it applied the unlink, leaving the file's chunks for good; the run, starting
 // an operation on a file whose last one's outcome it did not know (seed 54294), forgot a truncate
-// that committed later and expected the bytes it cut.
-func TestPurgeRunsThatOnceLeftAChunk(t *testing.T) {
-	for _, seed := range []uint64{316, 54294} {
+// that committed later and expected the bytes it cut; and once every linked file waited on an
+// operation whose outcome it did not know (seed 156274), the run drew nothing more.
+func TestPurgeRunsThatOnceFailed(t *testing.T) {
+	for _, seed := range []uint64{316, 54294, 156274} {
 		if err := newPurgeRun(t, seed, purgePlants{}, false).run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
