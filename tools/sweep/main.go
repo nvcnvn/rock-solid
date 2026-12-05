@@ -3,8 +3,12 @@
 // every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the gate's.
 //
 //	sweep next [-night] ledger.tsv          the next range to sweep, at any commit, in the hosted or night lane
-//	sweep record [-dry-run] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
-//	                                        appends the range's line, and opens an issue per failing
+//	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
+//	                                        the fleet lane's next chunk for n cores and about m minutes:
+//	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
+//	sweep record [-dry-run] [-units u] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
+//	                                        appends the range's line (a fleet chunk's with its units in
+//	                                        the jobs column), and opens an issue per failing
 //	                                        test or comments on the one open for it at that commit;
 //	                                        -dry-run prints the gh commands and bodies instead
 //	sweep rate < ledger.tsv                 seed-hours and new failing tests per ISO week
@@ -97,6 +101,24 @@ func readLedger(r io.Reader) ([]row, error) {
 // sweep: the two lanes pick ranges from the same ledger at the same time, so each counts only its own.
 const nightBase = 1 << 20
 
+// fleetBase is the first range of the fleet lane (tools/fleet), which sweeps in chunks sized to a
+// host's idle cores. Its unit u is part u%fleetUnits of fleetUnits of seeds range fleetBase+u/fleetUnits;
+// a fleet row's range is fleetBase+u, u its first unit, and its jobs column the units it covers.
+const (
+	fleetBase  = 1 << 30
+	fleetUnits = 64
+)
+
+func lane(rng int) int {
+	switch {
+	case rng >= fleetBase:
+		return 2
+	case rng >= nightBase:
+		return 1
+	}
+	return 0
+}
+
 // next is one past every range the ledger holds in the lane, whatever its commit, and never 0, the
 // gate's: a seed replays the same run until its package or a dependency changes, so a range is never rerun.
 func next(rows []row, night bool) int {
@@ -105,11 +127,76 @@ func next(rows []row, night bool) int {
 		k = nightBase
 	}
 	for _, r := range rows {
-		if (r.rng >= nightBase) == night && r.rng >= k {
+		if lane(r.rng) == lane(k) && r.rng >= k {
 			k = r.rng + 1
 		}
 	}
 	return k
+}
+
+// fleetUnitMin is the CPU minutes of a fleet unit, from the median of the last ten hosted ranges that
+// passed.
+func fleetUnitMin(rows []row) float64 {
+	var mins []float64
+	for i := len(rows) - 1; i >= 0 && len(mins) < 10; i-- {
+		if lane(rows[i].rng) == 0 && rows[i].result == "ok" {
+			mins = append(mins, rows[i].cpuMin)
+		}
+	}
+	if len(mins) == 0 {
+		return 10
+	}
+	slices.Sort(mins)
+	return mins[len(mins)/2] / fleetUnits
+}
+
+// fleetWidth is the most units, a power of two, that cores run in about minutes.
+func fleetWidth(unitMin float64, cores int, minutes float64) int {
+	w := 1
+	for w < fleetUnits && float64(2*w)*unitMin <= minutes*float64(cores) {
+		w *= 2
+	}
+	return w
+}
+
+// fleetNext is the fleet lane's first aligned block of w units that no row and no running chunk (busy,
+// as range and units) holds, so the next chunk as wide refills a chunk killed early, and narrower ones
+// fill the units wider ones left between them. An aligned block of a power of two is one part of
+// seeds.sh's SHARDS.
+func fleetNext(rows []row, busy [][2]int, w int) int {
+	taken := map[int]bool{}
+	mark := func(rng, n int) {
+		for u := rng - fleetBase; u < rng-fleetBase+n; u++ {
+			taken[u] = true
+		}
+	}
+	for _, r := range rows {
+		if lane(r.rng) == 2 {
+			mark(r.rng, r.jobs)
+		}
+	}
+	for _, b := range busy {
+		mark(b[0], b[1])
+	}
+	free := func(u, n int) bool {
+		for i := u; i < u+n; i++ {
+			if taken[i] {
+				return false
+			}
+		}
+		return true
+	}
+	for u := 0; ; u += w {
+		if free(u, w) {
+			return fleetBase + u
+		}
+	}
+}
+
+// fleetSeeds is the seeds.sh run of a fleet chunk: SEEDS_RANGE, SHARD and SHARDS.
+func fleetSeeds(rng, units int) (seedsRange, shard, shards int) {
+	u := rng - fleetBase
+	return fleetBase + u/fleetUnits, u % fleetUnits / units, fleetUnits / units
 }
 
 var (
@@ -123,10 +210,23 @@ type failure struct {
 	pkg, test, seed, replay, replayed, status, part, tail string
 }
 
+// readRegular reads a regular file and takes anything else for missing: a part may come from a host
+// the Mac does not trust (tools/fleet), and a link there would post a file of the Mac's in an issue.
+func readRegular(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file: %w", path, os.ErrNotExist)
+	}
+	return os.ReadFile(path)
+}
+
 // part reads one job's directory: the seeds it finished, its CPU minutes and its failure, if any.
 // A job that left no meta did not finish.
 func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err error) {
-	meta, err := os.ReadFile(filepath.Join(dir, "meta"))
+	meta, err := readRegular(filepath.Join(dir, "meta"))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil, false, nil
 	}
@@ -138,7 +238,7 @@ func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err e
 		return 0, 0, nil, false, fmt.Errorf("%s/meta: %v", dir, err)
 	}
 	cpuMin = float64(secs*cpus) / 60
-	log, err := os.ReadFile(filepath.Join(dir, "seeds.log"))
+	log, err := readRegular(filepath.Join(dir, "seeds.log"))
 	if err != nil {
 		return 0, 0, nil, false, err
 	}
@@ -171,10 +271,10 @@ func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err e
 	if f.seed == "" {
 		f.seed = "?"
 	}
-	if st, err := os.ReadFile(filepath.Join(dir, "status.txt")); err == nil {
+	if st, err := readRegular(filepath.Join(dir, "status.txt")); err == nil {
 		f.status = string(st)
 	}
-	if r, err := os.ReadFile(filepath.Join(dir, "replayed")); err == nil {
+	if r, err := readRegular(filepath.Join(dir, "replayed")); err == nil {
 		f.replayed = strings.TrimSpace(string(r))
 	}
 	f.tail = strings.Join(lines[max(0, len(lines)-40):], "\n")
@@ -183,7 +283,7 @@ func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err e
 
 type recordArgs struct {
 	ledger, commit, run string
-	rng, jobs           int
+	rng, jobs, units    int
 	parts               []string
 	dryRun              bool
 	now                 time.Time
@@ -193,7 +293,16 @@ type recordArgs struct {
 // record appends the range's line to the ledger before it touches an issue, so a range is never
 // swept twice whatever gh does.
 func record(a recordArgs) error {
+	if held, err := recorded(a.ledger, a.rng, max(a.units, 1)); err != nil || held {
+		if held {
+			fmt.Fprintf(a.out, "the ledger already holds range %d\n", a.rng)
+		}
+		return err
+	}
 	r := row{date: a.now, commit: a.commit, rng: a.rng, jobs: a.jobs, result: "ok"}
+	if a.units > 0 {
+		r.jobs = a.units
+	}
 	var fails []*failure
 	finished := 0
 	for _, d := range a.parts {
@@ -239,6 +348,34 @@ func record(a recordArgs) error {
 	return nil
 }
 
+// recorded reports whether a row of the ledger already holds range rng, or for the fleet lane any of
+// the units rng to rng+units-1, so a retried record neither counts its seed-hours twice nor comments
+// its issues again.
+func recorded(ledger string, rng, units int) (bool, error) {
+	f, err := os.Open(ledger)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	rows, err := readLedger(f)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range rows {
+		n := 1
+		if lane(r.rng) == 2 {
+			n = r.jobs
+		}
+		if r.rng < rng+units && rng < r.rng+n {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func appendLine(path, line string) error {
 	fi, err := os.Stat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -262,7 +399,11 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	commit := a.commit[:min(12, len(a.commit))]
 	title := fmt.Sprintf("sweep: %s fails at %s", test, commit)
 	var b strings.Builder
-	fmt.Fprintf(&b, "The seed sweep's range %d at %s failed `%s` in `%s` ([run](%s)).\n", a.rng, a.commit, test, fs[0].pkg, a.run)
+	run := a.run
+	if strings.HasPrefix(run, "http") {
+		run = "[run](" + run + ")"
+	}
+	fmt.Fprintf(&b, "The seed sweep's range %d at %s failed `%s` in `%s` (%s).\n", a.rng, a.commit, test, fs[0].pkg, run)
 	for _, f := range fs {
 		fmt.Fprintf(&b, "\n### %s, seed %s\n\n", f.part, f.seed)
 		if f.replay != "" {
@@ -357,11 +498,19 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	switch args[0] {
 	case "next":
-		night := len(args) == 3 && args[1] == "-night"
-		if len(args) != 2 && !night {
-			return errors.New("usage: sweep next [-night] ledger.tsv")
+		fl := flag.NewFlagSet("next", flag.ContinueOnError)
+		night := fl.Bool("night", false, "the night lane")
+		fleet := fl.Bool("fleet", false, "the fleet lane")
+		cores := fl.Int("cores", 0, "the fleet chunk's cores")
+		minutes := fl.Float64("minutes", 15, "the fleet chunk's minutes")
+		busyArg := fl.String("busy", "", "the fleet's running chunks, range:units,...")
+		if err := fl.Parse(args[1:]); err != nil {
+			return err
 		}
-		b, err := os.ReadFile(args[len(args)-1])
+		if fl.NArg() != 1 || *night && *fleet || *fleet && *cores < 1 {
+			return errors.New("usage: sweep next [-night | -fleet -cores n [-minutes m] [-busy range:units,...]] ledger.tsv")
+		}
+		b, err := os.ReadFile(fl.Arg(0))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -369,7 +518,22 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(stdout, next(rows, night))
+		if !*fleet {
+			fmt.Fprintln(stdout, next(rows, *night))
+			return nil
+		}
+		var busy [][2]int
+		for _, s := range strings.FieldsFunc(*busyArg, func(r rune) bool { return r == ',' }) {
+			var b [2]int
+			if _, err := fmt.Sscanf(s, "%d:%d", &b[0], &b[1]); err != nil {
+				return fmt.Errorf("-busy %q: %v", s, err)
+			}
+			busy = append(busy, b)
+		}
+		units := fleetWidth(fleetUnitMin(rows), *cores, *minutes)
+		rng := fleetNext(rows, busy, units)
+		k, shard, shards := fleetSeeds(rng, units)
+		fmt.Fprintln(stdout, rng, units, k, shard, shards)
 		return nil
 	case "record":
 		fl := flag.NewFlagSet("record", flag.ContinueOnError)
@@ -380,6 +544,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		fl.IntVar(&a.rng, "range", 0, "the range swept")
 		fl.IntVar(&a.jobs, "jobs", 0, "the jobs the range was split across")
 		fl.BoolVar(&a.dryRun, "dry-run", false, "print the issues instead of calling gh")
+		fl.IntVar(&a.units, "units", 0, "a fleet chunk's units, written in place of -jobs")
 		if err := fl.Parse(args[1:]); err != nil {
 			return err
 		}

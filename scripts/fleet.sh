@@ -1,0 +1,36 @@
+#!/bin/bash
+# Starts, stops or shows the fleet (tools/fleet), which keeps the idle cores of every host in its
+# fleet file sweeping seeds (docs/design/testing-fleet.md).
+#   fleet.sh start [run flags]   builds tools/fleet from this checkout and runs its loop in the background
+#   fleet.sh stop                ends the loop, which first ends every chunk it runs and records none
+#   fleet.sh status              per host: cores, idle now, what runs since when, seed-hours today and this week
+#   fleet.sh log                 the loop's last lines
+# FLEET_DIR (default ~/.cache/rock-solid/fleet) holds the fleet file, hosts; FLEET_SSH_KEY (default
+# ~/.ssh/claude_m4 when it exists) reaches GitHub.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir=${FLEET_DIR:-$HOME/.cache/rock-solid/fleet}
+[ -n "${FLEET_SSH_KEY:-}" ] || [ ! -f ~/.ssh/claude_m4 ] || export FLEET_SSH_KEY=~/.ssh/claude_m4
+mkdir -p "$dir"
+running() { [ -s "$dir/pid" ] && kill -0 "$(cat "$dir/pid")" 2>/dev/null; }
+case ${1:-status} in
+start)
+	shift
+	running && { echo "fleet: already running, pid $(cat "$dir/pid")" >&2; exit 1; }
+	go build -o "$dir/fleet" ./tools/fleet
+	nohup "$dir/fleet" run -dir "$dir" -repo "$PWD" "$@" >>"$dir/log" 2>&1 </dev/null &
+	echo $! >"$dir/pid"
+	echo "fleet: started, pid $!, log $dir/log"
+	;;
+stop)
+	running || { echo "fleet: not running" >&2; exit 1; }
+	pid=$(cat "$dir/pid")
+	kill "$pid"
+	while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+	rm -f "$dir/pid"
+	echo "fleet: stopped"
+	;;
+status) go run ./tools/fleet status -dir "$dir" ;;
+log) tail -n 30 "$dir/log" ;;
+*) sed -n '2,10p' "$0" >&2; exit 2 ;;
+esac

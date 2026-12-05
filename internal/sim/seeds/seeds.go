@@ -50,6 +50,9 @@ func Run(t *testing.T, first uint64, n int, f func(seed uint64)) {
 			t.Fatalf("-seed %d runs one seed, which -seeds.shard cannot split", *one)
 		}
 		lo, hi = part(lo, hi, i, k)
+		if lo == hi {
+			t.Skipf("-seeds.shard %s holds none of the test's %d seeds", *shard, n)
+		}
 	}
 	for seed := lo; seed < hi && !t.Failed(); seed++ {
 		func() {

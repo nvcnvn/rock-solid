@@ -66,3 +66,22 @@ func TestReplayNamesThePackageTestAndSeed(t *testing.T) {
 		}
 	})
 }
+
+// A shard finer than a test's seeds holds none, and a check across the seeds it ran would fail on
+// none: the test skips instead.
+func TestAShardWithNoSeedSkipsTheTest(t *testing.T) {
+	if os.Getenv("SEEDS_TEST_EMPTY") != "" {
+		ran := 0
+		Run(t, 0, 4, func(uint64) { ran++ })
+		if ran == 0 {
+			t.Fatal("the check across seeds saw none")
+		}
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestAShardWithNoSeedSkipsTheTest$", "-test.v", "-seeds.shard", "0/8")
+	cmd.Env = append(os.Environ(), "SEEDS_TEST_EMPTY=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- SKIP") {
+		t.Fatalf("exit %v, output:\n%s", err, out)
+	}
+}

@@ -81,6 +81,8 @@ The files in reading order, each with its sections:
 - [Consistency checks, real clusters and CI](testing-clusters.md)
   - 3. Consistency checking · 4. Real cluster · 5. Test matrix · 7. Performance · Continuous integration · Starting hardware
   - [Testing the design decisions](testing-clusters.md#testing-the-design-decisions): Traces, not logs
+- [The testing fleet](testing-fleet.md)
+  - How it works · Operating it · Next: the gate on the fleet
 - [Alternatives considered](alternatives.md)
 - [Alternatives considered: runtime, disks and leases](alternatives-runtime.md)
 - [Alternatives considered: keys, log and operations](alternatives-storage.md)

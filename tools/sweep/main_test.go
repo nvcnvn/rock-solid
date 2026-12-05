@@ -156,3 +156,139 @@ func TestRateCountsATestsFirstFailureOnce(t *testing.T) {
 		t.Fatalf("rate printed\n%s\nwant\n%s", out.String(), strings.Join(want, "\n"))
 	}
 }
+
+func TestFleetChunksFillGapsAndShareNoSeed(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	hosted := writePart(t, filepath.Join(dir, "hosted"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "6400 6 0", "")
+	for _, lane := range [][]string{{"next", ledger}, {"next", "-night", ledger}} {
+		k := strings.TrimSpace(sweep(t, lane...))
+		sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", k, "-jobs", "1", "-run", "u", hosted)
+	}
+	// A hosted range of 640 CPU minutes makes a unit 10: 8 cores run 8 units in 10 minutes, 16 in 20.
+	type chunk struct{ rng, units int }
+	pick := func(cores int, busy ...chunk) chunk {
+		args := []string{"next", "-fleet", "-cores", strconv.Itoa(cores)}
+		var b []string
+		for _, c := range busy {
+			b = append(b, fmt.Sprintf("%d:%d", c.rng, c.units))
+		}
+		if len(b) > 0 {
+			args = append(args, "-busy", strings.Join(b, ","))
+		}
+		var c chunk
+		var k, shard, shards int
+		if _, err := fmt.Sscan(sweep(t, append(args, ledger)...), &c.rng, &c.units, &k, &shard, &shards); err != nil {
+			t.Fatal(err)
+		}
+		if wk, ws, wss := fleetSeeds(c.rng, c.units); k != wk || shard != ws || shards != wss {
+			t.Fatalf("chunk %v prints seeds range %d part %d/%d, not %d %d/%d", c, k, shard, shards, wk, ws, wss)
+		}
+		return c
+	}
+	record := func(c chunk) {
+		sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "bbb", "-range", strconv.Itoa(c.rng), "-jobs", "1",
+			"-units", strconv.Itoa(c.units), "-run", "fleet", hosted)
+	}
+	a := pick(8)
+	if a != (chunk{fleetBase, 8}) {
+		t.Fatalf("the first chunk for 8 cores is %v, not 8 units from the lane's base", a)
+	}
+	b := pick(1, a)
+	killed := pick(8, a, b)
+	if b != (chunk{fleetBase + 8, 1}) || killed != (chunk{fleetBase + 16, 8}) {
+		t.Fatalf("chunks beside a running one are %v and %v", b, killed)
+	}
+	record(a)
+	record(b)
+	if c := pick(8); c != killed {
+		t.Fatalf("after the chunk at unit 16 was killed the next for 8 cores is %v, not %v", c, killed)
+	}
+	if c := pick(1); c != (chunk{fleetBase + 9, 1}) {
+		t.Fatalf("the next for 1 core is %v, not unit 9 between the chunks of 8", c)
+	}
+	var chunks []chunk
+	for _, cores := range []int{8, 8, 2, 16, 32, 1, 100, 3} {
+		c := pick(cores)
+		record(c)
+		chunks = append(chunks, c)
+	}
+	if c := chunks[6]; c.units != fleetUnits || (c.rng-fleetBase)%fleetUnits != 0 {
+		t.Fatalf("100 cores got %v, not a whole seeds range", c)
+	}
+	f, err := os.Open(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, err := readLedger(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sweep(t, "next", ledger); got != "2\n" {
+		t.Fatalf("fleet rows moved the hosted lane's next to %q", got)
+	}
+	if got, want := sweep(t, "next", "-night", ledger), fmt.Sprintf("%d\n", nightBase+1); got != want {
+		t.Fatalf("fleet rows moved the night lane's next to %q, not %q", got, want)
+	}
+	for _, n := range []int{4, 300, 20000} {
+		swept := map[int]int{}
+		for i, r := range rows {
+			lo, hi := r.rng*n, (r.rng+1)*n
+			if lane(r.rng) == 2 {
+				k, shard, shards := fleetSeeds(r.rng, r.jobs)
+				lo, hi = k*n+n*shard/shards, k*n+n*(shard+1)/shards
+			}
+			for s := lo; s < hi; s++ {
+				if j, ok := swept[s]; ok {
+					t.Fatalf("rows %d and %d both ran seed %d of a test of %d seeds", j, i, s, n)
+				}
+				swept[s] = i
+			}
+		}
+	}
+}
+
+// A fleet chunk's part comes back from a host the Mac does not control: a link in it to a file on the
+// Mac must not carry that file into a public issue.
+func TestRecordPostsNoFileAPartLinksTo(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secret, []byte("A-FILE-ONLY-THE-MAC-HOLDS\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	part := writePart(t, filepath.Join(dir, "chunk"), "    x_test.go:1: replay: go test ./internal/x -run ^TestB$ -seed 5\nFAIL internal/x TestB over part 0/64 of 64 seeds\n", "60 2 1", "")
+	if err := os.Symlink(secret, filepath.Join(part, "status.txt")); err != nil {
+		t.Fatal(err)
+	}
+	out := sweep(t, "record", "-dry-run", "-ledger", filepath.Join(dir, "ledger.tsv"), "-commit", "aaa", "-range", strconv.Itoa(fleetBase),
+		"-jobs", "1", "-units", "1", "-run", "the fleet's chunk", part)
+	if strings.Contains(out, "A-FILE-ONLY-THE-MAC-HOLDS") {
+		t.Fatalf("the issue carries the file the part's status.txt links to:\n%s", out)
+	}
+}
+
+// `fleet record <chunk>` retries a chunk whose record failed, and sweep-record.sh pushes its row even
+// when an issue then fails: a second record of units the ledger holds must add no row.
+func TestRecordingAFleetChunkTwiceAddsOneRow(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	part := writePart(t, filepath.Join(dir, "chunk"), "ok internal/x TestX: part 0/64 of 64 seeds in 1 s\n", "60 2 0", "")
+	for range 2 {
+		var out bytes.Buffer
+		run([]string{"record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", strconv.Itoa(fleetBase), "-jobs", "1",
+			"-units", "1", "-run", "the fleet's chunk", part}, nil, &out)
+	}
+	f, err := os.Open(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, err := readLedger(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("recording one chunk twice left %d rows for its units", len(rows))
+	}
+}
