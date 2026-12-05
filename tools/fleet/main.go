@@ -593,7 +593,7 @@ func (f *fleet) triageLoop(ctx context.Context) {
 				continue
 			}
 			tried[n] = true
-			if _, err := os.Stat(wt); err != nil {
+			if _, err = os.Stat(wt); err != nil {
 				_, err = f.git(ctx, f.repo, nil, "worktree", "add", "-q", "--detach", wt, f.ref)
 			} else {
 				_, err = f.git(ctx, wt, nil, "checkout", "-q", "--detach", f.ref)
