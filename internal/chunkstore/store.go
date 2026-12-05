@@ -53,6 +53,8 @@ type Config struct {
 	Log disklog.Config
 	// Check makes the index's tree verify every piece and merge it builds.
 	Check bool
+	// NoSizeCheck opens a disk too small for its log rather than refuse it with ErrDiskTooSmall, so inspect reads a disk a node refused.
+	NoSizeCheck bool
 	// CleanFree is clean_free, the free segments outside the reserve the cleaner keeps; 0 is DefaultCleanFree, and below 0 the cleaner runs only for items waiting for room.
 	CleanFree int
 	// MergeCache is how many recently merged blocks the store keeps to merge on without a read; 0 keeps none.
@@ -535,7 +537,7 @@ func (s *Store) recover(ctx *core.Context, diskBlocks uint64, mode disklog.Mode)
 // change to them from then on.
 func (s *Store) resume(log *disklog.Log) error {
 	s.log, s.rec, s.sb, s.maxWrite = log, nil, log.Superblock(), log.MaxWriteBlocks()
-	if err := roomForReserve(s.cfg, s.sb.Geometry); err != nil {
+	if err := roomForReserve(s.cfg, s.sb.Geometry); err != nil && !s.cfg.NoSizeCheck {
 		return err
 	}
 	if s.ix == nil {

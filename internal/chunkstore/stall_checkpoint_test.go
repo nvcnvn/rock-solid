@@ -80,7 +80,7 @@ func TestADiskTooSmallForItsLogReserveIsRefused(t *testing.T) {
 		return err
 	}
 	def := disklog.DefaultConfig()
-	if err := format(def.ScaledTo(255<<20), 255<<20); !errors.Is(err, ErrDiskTooSmall) || !strings.Contains(err.Error(), "data 10% of the disk") || !strings.Contains(err.Error(), "a disk of 256 MiB or more") {
+	if err := format(def.ScaledTo(255<<20), 255<<20); !errors.Is(err, ErrDiskTooSmall) || !strings.Contains(err.Error(), "data 10% of the disk") || strings.Contains(err.Error(), "nothing cleanable") || !strings.Contains(err.Error(), "a disk of 256 MiB or more") {
 		t.Fatalf("format of 255 MiB: %v", err)
 	}
 	for _, size := range []uint64{256 << 20, 300 << 20, 512 << 20, 1 << 30, 4 << 30} {

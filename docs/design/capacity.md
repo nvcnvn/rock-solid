@@ -61,8 +61,7 @@ No system read warns about stranded space or predicts whether losing a domain le
   | 8 MiB (32 to 63 GiB) | 82.8 to 83.2% | 80% |
   | 4 MiB (16 to 31 GiB) | 70.5 to 71.0% | 65% |
   | 512 KiB to 2 MiB (2 to 15 GiB) | 42.4 to 47.6% | 40% |
-  | 256 KiB (1 to 2 GiB) | 36.7 to 41.0% | 30% |
-  | 128 KiB (512 MiB to 1 GiB) | 32.9% | 20% |
+  | 128 to 256 KiB (512 MiB to 2 GiB) | 32.9 to 41.0% | 30% |
   | 64 KiB (256 to 511 MiB) | 25.3% | 20% |
 
   The limit sits under the room because the grants' disk cap and recovery's check count against the room: at a limit past it a pool grants nothing, and a disk at its limit takes no refill copy, so a lost disk's PGs go `Stuck` instead of refilling. Rejected: the highest fill at which a simulated disk ran a disk capacity of uniform 4 KiB overwrites with no `NoSpace` (`TestDefaultWriteLimitBySegmentSize`, which still passes at these defaults), the defaults' earlier source, which sat 2 to 13 points above the room on disks under 64 GiB; the room is a bound on any write pattern, the simulation one pattern's average. Rejected for now: a per-disk effective limit, the lower of `write_limit` and the room less some headroom, wherever `Full` is judged, which would also cover log settings that lower the room (more merge workers, a larger replay bound and so a larger reserve) without the pool knowing; it is worth its code once those settings are supported in production. A node refuses disks under 256 MiB, whose room is under what a `write_limit` above 10% needs; the test disks under it keep 45%. A cheaper guard would let through victims that cost as much as they free; smaller records would raise the cap but cost group commit a third of its throughput at 256 KiB ([raft rounds spike](spikes.md#appendix-raft-rounds-spike)).

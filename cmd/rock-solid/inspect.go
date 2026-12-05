@@ -73,7 +73,7 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 	}
 	defer func() { _ = bufs.Close() }()
 	d := &memWrites{f: f, blocks: uint64(size) / core.BlockSize, pool: bufs, written: map[core.LBA][]byte{}}
-	cfg := chunkstore.Config{Log: disklog.DefaultConfig().ScaledTo(uint64(size)), MergeCache: chunkstore.DefaultMergeCache}
+	cfg := chunkstore.Config{Log: disklog.DefaultConfig().ScaledTo(uint64(size)), MergeCache: chunkstore.DefaultMergeCache, NoSizeCheck: true}
 	cfg.Replicas = func(owner uint32, rep disklog.Replica, maxBlob uint64) error {
 		d.st.AddRemote(owner, 0, uint32(len(d.replicas)), rep)
 		d.replicas = append(d.replicas, &restoring{rep: rep, owner: owner, maxBlob: maxBlob, tree: metaTree(cfg), st: raftshard.NewStorage()})

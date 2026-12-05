@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
@@ -247,9 +248,15 @@ func roomForReserve(cfg Config, g disklog.Geometry) error {
 		return nil
 	}
 	room, need := logRoom(cfg, g)
-	data, _ := disklog.Room(cfg.Log, g, movedEntryBytes)
-	return fmt.Errorf("%w: its log leaves %d segments of %d KiB outside the reserve, of which it may fill %d with nothing cleanable, and data %d%% of the disk, under the 13%% a write_limit above 10%% needs; a disk of %d MiB or more fits its log scaled to it",
-		ErrDiskTooSmall, room, g.SegmentBytes()>>10, need, data*100/g.DiskBlocks(), minDiskMiB(cfg))
+	data, ok := disklog.Room(cfg.Log, g, movedEntryBytes)
+	var why []string
+	if room <= need {
+		why = append(why, fmt.Sprintf("its log leaves %d segments of %d KiB outside the reserve, of which it may fill %d with nothing cleanable", room, g.SegmentBytes()>>10, need))
+	}
+	if !ok || data*100 < 13*g.DiskBlocks() {
+		why = append(why, fmt.Sprintf("its log leaves data %d%% of the disk, under the 13%% a write_limit above 10%% needs", data*100/g.DiskBlocks()))
+	}
+	return fmt.Errorf("%w: %s; a disk of %d MiB or more fits its log scaled to it", ErrDiskTooSmall, strings.Join(why, ", and "), minDiskMiB(cfg))
 }
 
 // logFits reports whether cfg's log leaves a disk of geometry g the room roomForReserve asks for.

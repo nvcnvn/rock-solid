@@ -197,20 +197,29 @@ func TestPresets(t *testing.T) {
 }
 
 // Each segment size's default write_limit, from the 64 KiB segments of the smallest disk a node
-// takes, sits at least two points under the room of its smallest and largest disks at the default
-// log settings scaled to them, so a pool at its limit still grants and refills.
+// takes, is the highest 5-point step at least two points under the room of its smallest and
+// largest disks at the default log settings scaled to them, so a pool at its limit still grants
+// and refills.
 func TestTheDefaultWriteLimitSitsUnderTheRoom(t *testing.T) {
 	for seg := uint64(64 << 10); seg <= disklog.MaxSegmentBytes; seg *= 2 {
+		var tested uint64
+		highest := false
 		for _, n := range []uint64{4096, 8191, 1 << 20} {
 			size := seg * n
 			g, err := disklog.GeometryFor(size)
 			if err != nil || g.SegmentBytes() != seg {
 				continue
 			}
-			room := DefaultRoom(size)
-			if limit := uint64(DefaultWriteLimit(size)); room == 0 || (limit+2)*g.DiskBlocks() > room*100 {
+			room, limit := DefaultRoom(size), uint64(DefaultWriteLimit(size))
+			if room == 0 || (limit+2)*g.DiskBlocks() > room*100 {
 				t.Errorf("a disk of %d MiB on %d KiB segments: default write_limit %d%%, room %.1f%%", size>>20, seg>>10, limit, float64(room)*100/float64(g.DiskBlocks()))
+			} else if (limit+5+2)*g.DiskBlocks() > room*100 {
+				highest = true
 			}
+			tested = limit
+		}
+		if tested != 0 && !highest {
+			t.Errorf("%d KiB segments: default write_limit %d%% is not the highest 5-point step 2 points under every disk's room", seg>>10, tested)
 		}
 	}
 }

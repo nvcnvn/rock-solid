@@ -243,7 +243,7 @@ func DefaultWriteLimit(diskBytes uint64) uint8 {
 		return 65
 	case seg >= 512<<10:
 		return 40
-	case seg >= 256<<10:
+	case seg >= 128<<10:
 		return 30
 	case seg >= 64<<10:
 		return 20

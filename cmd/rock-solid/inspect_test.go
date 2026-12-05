@@ -87,3 +87,15 @@ func TestInspectNeverWrites(t *testing.T) {
 		}
 	}
 }
+
+// An inspect reads a disk too small for its log at the scaled default config, which a node refuses
+// to open, so an operator can read the disk a node turned away.
+func TestInspectReadsADiskTooSmallForItsLog(t *testing.T) {
+	t.Parallel()
+	d := storetest.NewSimDiskOf(1, 128<<20)
+	r := storetest.NewRig(t, d, storetest.Config())
+	r.OK(r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 1), 0))
+	if _, err := inspect(image(t, d), 1); err != nil {
+		t.Fatal(err)
+	}
+}
