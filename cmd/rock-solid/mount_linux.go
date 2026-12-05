@@ -98,7 +98,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 func (m *mount) hold(ctx *core.Context, p *node.Process) {
 	state, err := m.State()
 	if err != nil {
-		log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
+		log.Printf("mount %s: not held, trying again in a second: %v", m.path, err)
 		p.HoldDone(ctx, err)
 		return
 	}
@@ -107,7 +107,7 @@ func (m *mount) hold(ctx *core.Context, p *node.Process) {
 		c, err := fuse.HoldOpen(holder, m.path, []int{dev, state})
 		close(done)
 		if err != nil {
-			log.Printf("mount %s: not held, so it ends with this process: %v", m.path, err)
+			log.Printf("mount %s: not held, trying again in a second: %v", m.path, err)
 		} else {
 			log.Printf("mount %s: held by %s", m.path, holder)
 		}

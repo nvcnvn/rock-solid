@@ -142,7 +142,11 @@ func HoldOpen(sock, key string, fds []int) (*net.UnixConn, error) {
 		c.Close()
 		return nil, err
 	}
-	return c, c.SetDeadline(time.Time{})
+	if err := c.SetDeadline(time.Time{}); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
 }
 
 // Take is a copy of each descriptor the holder at sock holds under key, none if it holds none.

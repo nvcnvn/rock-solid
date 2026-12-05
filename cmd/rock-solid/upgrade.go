@@ -15,17 +15,30 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
-const upgradeUsage = `usage: rock-solid upgrade --restart 'command {node}' [--skip id,...] [--dry-run] [--wait 30m]
-          [--export-to dir -ctl node=host:port,... -peers node=host:port,...] [status flags]
-       rock-solid upgrade --pause | --resume ...
+const upgradeUsage = `usage: rock-solid upgrade --restart 'command {node} {id}' [--skip id,...] [--dry-run] [--wait 30m] [--resume]
+          [--export-to dir -ctl node=host:port,... -peers node=host:port,...]
+          [--cluster name] [--nodes addr,...] [--admin-port port] [--kubectl path|none] [--timeout 3s]
+       rock-solid upgrade --pause [--cluster name]
   Restarts the nodes one at a time, the control-plane leader last, starting only from Healthy and
   taking the next node only once the last answers under a new run and status reads Healthy again.
   --restart is run once per node through sh, {node} replaced by its name (else its host) and {id}
-  by its ID, and returns once the new binary runs. A verified metadata export is taken before the
-  first node. --pause stops a running walk before its next node; --resume continues it.`
+  by its ID; it must restart only node {id}'s process, not every node on its host, and return once
+  the new binary runs. A verified metadata export is taken before the first node. --pause stops the
+  running walk before its next node; --resume continues a paused or stopped walk, which a plain run
+  starts over instead.
+  Exit codes: 0 every node restarted (or a dry run, or a pause recorded), 1 the walk stopped at a node,
+  3 paused, 4 refused before restarting anything, 64 a command line it cannot parse.`
+
+// The exit codes of rock-solid upgrade beside 0, 1 and ops.ExitUsage.
+const (
+	exitUpgradePaused  = 3
+	exitUpgradeRefused = 4
+)
 
 // upgradeState is a walk's progress, kept beside the cluster's saved node list so that a paused or
 // stopped walk continues where it left off.
@@ -37,6 +50,11 @@ type upgradeState struct {
 // errPaused is a walk that stopped before its next node for --pause.
 var errPaused = errors.New("paused")
 
+// walkRefusal is a walk that refused to start, restarting nothing.
+type walkRefusal string
+
+func (r walkRefusal) Error() string { return string(r) }
+
 // walk is `rock-solid upgrade`'s order and waits; its reads, restarts and export are the command's.
 type walk struct {
 	// read is the cluster's status and the run of each node it read.
@@ -44,24 +62,25 @@ type walk struct {
 	restart func(n ops.NodeStatus) error
 	export  func() error
 	// state loads the walk's progress and save stores it.
-	state func() upgradeState
-	save  func(upgradeState) error
-	sleep func(time.Duration)
-	now   func() time.Time
-	out   io.Writer
-	skip  []uint32
-	dry   bool
+	state  func() upgradeState
+	save   func(upgradeState) error
+	sleep  func(time.Duration)
+	now    func() time.Time
+	out    io.Writer
+	skip   []uint32
+	dry    bool
+	resume bool
 	// poll is how often a wait reads status, limit how long it waits for a node.
 	poll, limit time.Duration
 }
 
 // plan is the nodes the walk restarts, in order: by ID, the control-plane leader last, so the
-// group fails over once; skipped and done nodes left out.
+// group fails over once; skipped and done nodes left out, and an address that answered as no node.
 func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	leader := uint32(st.Groups[0].Leader)
 	var ns []ops.NodeStatus
 	for _, n := range st.Nodes {
-		if !slices.Contains(w.skip, n.Node) && !slices.Contains(done, n.Node) {
+		if n.Node != 0 && !slices.Contains(w.skip, n.Node) && !slices.Contains(done, n.Node) {
 			ns = append(ns, n)
 		}
 	}
@@ -77,15 +96,40 @@ func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	return ns
 }
 
-// run walks the nodes, or with dry prints the plan.
+func nodeNames(ids []uint32) string {
+	names := make([]string, len(ids))
+	for i, id := range ids {
+		names[i] = ops.NodeName(id)
+	}
+	return strings.Join(names, ", ")
+}
+
+// run walks the nodes, or with dry prints the plan. A refusal restarts nothing.
 func (w *walk) run() error {
 	s := w.state()
-	if s.Paused {
-		return fmt.Errorf("the walk is paused after %d nodes; rock-solid upgrade --resume continues it", len(s.Done))
+	switch {
+	case s.Paused && !w.resume:
+		return walkRefusal(fmt.Sprintf("the walk is paused after %s; rock-solid upgrade --resume continues it", nodeNames(s.Done)))
+	case len(s.Done) > 0 && !w.resume:
+		fmt.Fprintf(w.out, "an earlier walk restarted %s and stopped; this walk starts over (--resume continues it instead)\n", nodeNames(s.Done))
+		s = upgradeState{}
+	case len(s.Done) > 0:
+		fmt.Fprintf(w.out, "continuing the walk that restarted %s\n", nodeNames(s.Done))
 	}
-	st, runs := w.read()
+	s.Paused = false
+	if !w.dry {
+		if err := w.save(s); err != nil {
+			return err
+		}
+	}
+	st, _ := w.read()
 	if st.State != ops.Healthy {
-		return fmt.Errorf("status reads %s (%s): an upgrade starts only from Healthy", st.Name, st.Summary)
+		return walkRefusal(fmt.Sprintf("status reads %s (%s): an upgrade starts only from Healthy", st.Name, st.Summary))
+	}
+	for _, id := range w.skip {
+		if !slices.ContainsFunc(st.Nodes, func(n ops.NodeStatus) bool { return n.Node == id }) {
+			return walkRefusal(fmt.Sprintf("--skip names %s, which status does not list", ops.NodeName(id)))
+		}
 	}
 	plan := w.plan(st, s.Done)
 	for i, n := range plan {
@@ -96,19 +140,26 @@ func (w *walk) run() error {
 	}
 	if len(s.Done) == 0 {
 		if err := w.export(); err != nil {
-			return fmt.Errorf("the metadata export before the first node: %w", err)
+			return walkRefusal(fmt.Sprintf("the metadata export before the first node: %v", err))
 		}
 	}
 	for _, n := range plan {
 		if w.state().Paused {
 			return errPaused
 		}
+		st, runs := w.read()
+		was, ok := runs[n.Node]
+		switch {
+		case st.State != ops.Healthy:
+			return fmt.Errorf("status reads %s (%s) before %s", st.Name, st.Summary, ops.NodeName(n.Node))
+		case !ok:
+			return fmt.Errorf("%s did not answer the read before its restart, so the walk could not tell its new run", ops.NodeName(n.Node))
+		}
 		fmt.Fprintf(w.out, "restarting %s\n", ops.NodeName(n.Node))
 		if err := w.restart(n); err != nil {
 			return fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
 		}
-		var err error
-		if runs, err = w.settle(n.Node, runs[n.Node]); err != nil {
+		if err := w.settle(n.Node, was); err != nil {
 			return err
 		}
 		s = w.state()
@@ -117,30 +168,81 @@ func (w *walk) run() error {
 			return err
 		}
 	}
+	if w.state().Paused {
+		fmt.Fprintln(w.out, "the pause came during the last node, so nothing was left to pause")
+	}
 	fmt.Fprintln(w.out, "every node restarted")
 	return w.save(upgradeState{})
 }
 
-// settle waits until node answers under a run other than was and status reads Healthy, and returns
-// the runs of that read.
-func (w *walk) settle(node uint32, was uint64) (map[uint32]uint64, error) {
+// settle waits until node answers under a run other than was and status reads Healthy.
+func (w *walk) settle(node uint32, was uint64) error {
 	end := w.now().Add(w.limit)
 	for {
 		st, runs := w.read()
 		run, ok := runs[node]
 		if ok && run != was && st.State == ops.Healthy {
 			fmt.Fprintf(w.out, "%s is back and status reads Healthy\n", ops.NodeName(node))
-			return runs, nil
+			return nil
 		}
 		if !w.now().Before(end) {
 			why := "it has not answered under a new run"
 			if ok && run != was {
 				why = fmt.Sprintf("status reads %s (%s)", st.Name, st.Summary)
 			}
-			return nil, fmt.Errorf("%s after %v: %s; the walk stops here, and rock-solid upgrade continues it", ops.NodeName(node), w.limit, why)
+			return fmt.Errorf("%s after %v: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(node), w.limit, why)
 		}
 		w.sleep(w.poll)
 	}
+}
+
+// upgradeFiles is the walk's state file and the lock a running walk holds for its life.
+type upgradeFiles struct{ path string }
+
+func (f upgradeFiles) state() upgradeState {
+	var s upgradeState
+	if b, err := os.ReadFile(f.path); err == nil {
+		_ = json.Unmarshal(b, &s)
+	}
+	return s
+}
+
+// save writes s whole by a rename, so a crash leaves the old state or the new; an empty state
+// removes the file.
+func (f upgradeFiles) save(s upgradeState) error {
+	if len(s.Done) == 0 && !s.Paused {
+		if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, _ := json.Marshal(s)
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(f.path+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(f.path+".tmp", f.path)
+}
+
+// lock takes the running walk's lock, nil and no error when another walk holds it.
+func (f upgradeFiles) lock() (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+		return nil, err
+	}
+	l, err := os.OpenFile(f.path+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(l.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		l.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return l, nil
 }
 
 // runUpgrade is `rock-solid upgrade`.
@@ -153,13 +255,13 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	skip := fs.String("skip", "", "comma-separated node IDs the walk leaves alone")
 	dry := fs.Bool("dry-run", false, "print the plan and change nothing")
 	pause := fs.Bool("pause", false, "stop the running walk before its next node")
-	resume := fs.Bool("resume", false, "continue a paused walk")
+	resume := fs.Bool("resume", false, "continue a paused or stopped walk")
 	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for a node to come back and status to read Healthy")
 	exportTo := fs.String("export-to", "", "the directory the export before the first node goes to")
 	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export")
 	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, for the export")
 	err := fs.Parse(args)
-	w := walk{out: stdout, dry: *dry, sleep: time.Sleep, now: time.Now, poll: 2 * time.Second, limit: *wait}
+	w := walk{out: stdout, dry: *dry, resume: *resume, sleep: time.Sleep, now: time.Now, poll: 2 * time.Second, limit: *wait}
 	if err == nil && *skip != "" {
 		for _, s := range strings.Split(*skip, ",") {
 			id, perr := strconv.ParseUint(s, 10, 32)
@@ -167,57 +269,50 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 			w.skip = append(w.skip, uint32(id))
 		}
 	}
-	path := strings.TrimSuffix(c.savedPath(), ".json") + ".upgrade.json"
-	w.state = func() upgradeState {
-		var s upgradeState
-		if b, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(b, &s)
-		}
-		return s
-	}
-	w.save = func(s upgradeState) error {
-		if len(s.Done) == 0 && !s.Paused {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			return nil
-		}
-		b, _ := json.Marshal(s)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(path, b, 0o644)
-	}
 	switch {
-	case err != nil || fs.NArg() != 0 || *pause && *resume:
+	case err != nil || fs.NArg() != 0 || *pause && (*resume || *dry):
 		fmt.Fprintln(stderr, upgradeUsage)
 		return ops.ExitUsage
-	case *pause:
-		s := w.state()
-		s.Paused = true
-		if err := w.save(s); err != nil {
-			fmt.Fprintln(stderr, "rock-solid upgrade:", err)
-			return 1
-		}
-		fmt.Fprintln(stdout, "the walk stops before its next node")
-		return 0
-	case *resume:
-		s := w.state()
-		s.Paused = false
-		if err := w.save(s); err != nil {
-			fmt.Fprintln(stderr, "rock-solid upgrade:", err)
-			return 1
-		}
-	}
-	if *restart == "" && !*dry {
+	case len(c.from) > 0:
+		fmt.Fprintln(stderr, "rock-solid upgrade: --from reads saved answers, which cannot tell whether a node came back\n"+upgradeUsage)
+		return ops.ExitUsage
+	case *restart == "" && !*dry && !*pause:
 		fmt.Fprintln(stderr, "rock-solid upgrade: --restart names no command\n"+upgradeUsage)
 		return ops.ExitUsage
 	}
+	files := upgradeFiles{path: strings.TrimSuffix(c.savedPath(), ".json") + ".upgrade.json"}
+	w.state, w.save = files.state, files.save
+	fail := func(code int, err error) int {
+		fmt.Fprintln(stderr, "rock-solid upgrade:", err)
+		return code
+	}
+	lock, err := files.lock()
+	if err != nil {
+		return fail(1, err)
+	}
+	if *pause {
+		s := files.state()
+		s.Paused = true
+		if err := files.save(s); err != nil {
+			return fail(1, err)
+		}
+		if lock == nil {
+			fmt.Fprintln(stdout, "the running walk stops before its next node")
+		} else {
+			lock.Close()
+			fmt.Fprintln(stdout, "no walk is running; the next one is refused until --resume")
+		}
+		return 0
+	}
+	if lock == nil {
+		return fail(exitUpgradeRefused, errors.New("another walk is running; rock-solid upgrade --pause stops it before its next node"))
+	}
+	defer lock.Close()
 	w.read = func() (*ops.Status, map[uint32]uint64) {
 		st := c.collectOnce()
 		runs := map[uint32]uint64{}
 		for _, r := range c.last {
-			if r.Facts != nil {
+			if r.Facts != nil && r.Node != 0 {
 				runs[r.Node] = r.Facts.Node.Run
 			}
 		}
@@ -238,12 +333,15 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		}
 		return err
 	}
+	var r walkRefusal
 	switch err := w.run(); {
 	case errors.Is(err, errPaused):
 		fmt.Fprintln(stdout, "paused; rock-solid upgrade --resume continues")
+		return exitUpgradePaused
+	case errors.As(err, &r):
+		return fail(exitUpgradeRefused, err)
 	case err != nil:
-		fmt.Fprintln(stderr, "rock-solid upgrade:", err)
-		return 1
+		return fail(1, err)
 	}
 	return 0
 }

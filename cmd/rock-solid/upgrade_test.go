@@ -130,7 +130,7 @@ func TestUpgradeTakesTheNextNodeOnlyWhenHealthy(t *testing.T) {
 		if err := w.run(); err == nil || !strings.Contains(err.Error(), "--resume") {
 			t.Fatalf("a run of a paused walk: %v", err)
 		}
-		c.state.Paused, c.pauseAt = false, 0
+		c.pauseAt, w.resume = 0, true
 		if err := w.run(); err != nil || !slices.Equal(c.restarted, []uint32{2, 4, 1}) || len(c.exports) != 1 {
 			t.Fatalf("resumed: %v, restarted %v, exports %v", err, c.restarted, c.exports)
 		}
@@ -210,5 +210,34 @@ func TestUpgradeSaysItContinuesAnEarlierWalk(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "node-2") {
 		t.Fatalf("a walk leaving node-2 alone for an earlier walk does not say so:\n%s", out.String())
+	}
+}
+
+// A second walk beside a running one is refused, and --pause says a walk runs; a paused walk is
+// refused without --resume; each exits with its own code.
+func TestUpgradeHoldsItsLockAndExitsByOutcome(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	args := []string{"--kubectl", "none", "--nodes", "127.0.0.1:1", "--timeout", "10ms", "--restart", "true"}
+	var c collector
+	c.cluster = "default"
+	files := upgradeFiles{path: strings.TrimSuffix(c.savedPath(), ".json") + ".upgrade.json"}
+	lock, err := files.lock()
+	if err != nil || lock == nil {
+		t.Fatalf("lock %v, %v", lock, err)
+	}
+	var out, errs strings.Builder
+	if code := runUpgrade(args, &out, &errs); code != exitUpgradeRefused || !strings.Contains(errs.String(), "another walk is running") {
+		t.Fatalf("a walk beside a running one exits %d: %s", code, errs.String())
+	}
+	if code := runUpgrade([]string{"--pause"}, &out, &errs); code != 0 || !strings.Contains(out.String(), "the running walk stops") {
+		t.Fatalf("--pause beside a running walk exits %d: %s", code, out.String())
+	}
+	lock.Close()
+	errs.Reset()
+	if code := runUpgrade(args, &out, &errs); code != exitUpgradeRefused || !strings.Contains(errs.String(), "--resume") {
+		t.Fatalf("a paused walk run without --resume exits %d: %s", code, errs.String())
+	}
+	if code := runUpgrade(append(args, "--from", t.TempDir()), &out, &errs); code != ops.ExitUsage {
+		t.Fatalf("--from exits %d", code)
 	}
 }
