@@ -182,6 +182,8 @@ var loggedLine = regexp.MustCompile(`^\[k \|-> "(?:own)?logged", n \|-> (\d+), c
 
 // countedBefore moves the log lines after the peer line at that a reply in got counts to before it, and returns where the
 // peer line ends up: the peer line went back before a replying disk's format, past logs that came before their disk's reply.
+// It scans to the end of the lines, bounded only by the reply's version: a reply counts only durable records, so a log on
+// that disk at or below its version came before it.
 func (g *gen) countedBefore(at int, got map[uint64]*reply) int {
 	for i := at + 1; i < len(g.lines); i++ {
 		m := loggedLine.FindStringSubmatch(g.lines[i])

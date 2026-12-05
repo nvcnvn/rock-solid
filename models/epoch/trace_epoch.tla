@@ -50,9 +50,9 @@ KeptBelowTorn(r) ==
         i == Max(at)
     IN at # {} /\ Trace[i + 1].k = "mayfail" /\ Trace[i + 1].n = Trace[i].n => i + 1 \in stayed
 
-\* A crash may keep part of a recovery write the disk took (a mayrecover line)
-\* and lose its end: the chunk stays listed at its whole version, the copy's
-\* records logged above it.
+\* A recovery write the disk took in part (a mayrecover line), in flight or cut
+\* by a crash, leaves the chunk listed at its whole version, the copy's records
+\* logged above it.
 RecoveryTorn(r) ==
     \E i \in 1..line - 1 : /\ Trace[i].k = "mayrecover" /\ Trace[i].n = dnode[r.d]
                           /\ Trace[i].c = r.c /\ Trace[i].v = r.logged
