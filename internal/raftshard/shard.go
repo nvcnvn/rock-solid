@@ -111,6 +111,8 @@ type Shard struct {
 	timeoutFrom uint64
 	// fort is, per peer, the term, run and support epoch it fortified this replica under as leader.
 	fort []fortified
+	// strangers is the node each replica outside the applied configuration last sent a Raft message from, since the configuration applied.
+	strangers []Peer
 	// fortifyAt is when a leader next asks its unfortified peers; transferred the last term in which MsgTimeoutNow left; committed the newest term of an entry handed over to apply.
 	fortifyAt   core.Tick
 	transferred uint64
@@ -572,19 +574,37 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	}
 }
 
-// sender learns the node of a member of the applied configuration that sent a Raft message, and
-// tells one outside it that it was removed, as it answers a membership question: a partitioned old
-// leader asks none, since it still leads its old term.
+// sender learns the node of a replica that sent a Raft message, and tells one outside the applied
+// configuration that it was removed, as it answers a membership question: a partitioned old leader
+// asks none, since it still leads its old term. A removed replica stays a voter and may hold the
+// newest entry, so a replica that applied the leave, and pruned its node, still answers it.
 func (s *Shard) sender(id uint64, node core.NodeID, out *Output) {
-	switch {
-	case member(&s.conf, id):
+	if member(&s.conf, id) {
 		if s.peer(id) < 0 {
 			s.cfg.Peers = append(s.cfg.Peers, Peer{ID: id, Node: node})
 			s.fort = append(s.fort, fortified{})
 		}
-	case member(&s.conf, s.cfg.ID):
+		return
+	}
+	if i := slices.IndexFunc(s.strangers, func(p Peer) bool { return p.ID == id }); i >= 0 {
+		s.strangers[i].Node = node
+	} else {
+		s.strangers = append(s.strangers, Peer{ID: id, Node: node})
+	}
+	if member(&s.conf, s.cfg.ID) {
 		s.sendFortify(&fortify{kind: kindRemoved, from: s.cfg.ID, to: id, term: s.applied}, node, out)
 	}
+}
+
+// addr is the node to send replica id's Raft messages to, and false for one it knows no node of.
+func (s *Shard) addr(id uint64) (core.NodeID, bool) {
+	if node, ok := s.Node(id); ok {
+		return node, true
+	}
+	if i := slices.IndexFunc(s.strangers, func(p Peer) bool { return p.ID == id }); i >= 0 {
+		return s.strangers[i].Node, true
+	}
+	return core.NodeID{}, false
 }
 
 // fortifyAsked supports the leader of this follower's term if its node's grant to the leader's node runs, and answers with that grant's run and support epoch.
@@ -775,8 +795,8 @@ func (s *Shard) send(ctx *core.Context, msgs []raftpb.Message, p part, out *Outp
 		}
 		var a core.Action
 		sent := false
-		if i := s.peer(m.To); i >= 0 {
-			a = core.Action{Kind: core.ActNetSend, Peer: s.cfg.Peers[i].Node, Reply: true}
+		if node, ok := s.addr(m.To); ok {
+			a = core.Action{Kind: core.ActNetSend, Peer: node, Reply: true}
 			sent = encode(ctx.Pool, s.cfg.Group, m, &a.Msg)
 		}
 		if sent {
@@ -888,7 +908,7 @@ func (s *Shard) removes(cc *raftpb.ConfChangeV2, joint bool) bool {
 // leader's configuration lacks it.
 func (s *Shard) prune(was *raftpb.ConfState) {
 	lead, kept := s.rn.BasicStatus().Lead, s.kept
-	s.kept = 0
+	s.kept, s.strangers = 0, s.strangers[:0]
 	for i := len(s.cfg.Peers) - 1; i >= 0; i-- {
 		switch id := s.cfg.Peers[i].ID; {
 		case id == s.cfg.ID || member(&s.conf, id):
