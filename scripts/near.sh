@@ -60,6 +60,10 @@ awk -v back="$steps" -v tvars="$tvars" '
 	}
 ' "$dir/out" >"$work/near-state"
 read -r from total <"$work/near-state"
+# The model's invariants the trace spec checks; a state that breaks one is reported and not explored
+# past, so each counterexample is a first violation.
+invs=$(awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print $1 }' "$dir/trace_$t.cfg" |
+	while read -r i; do if grep -q "^$i ==" "models/$m/$m.tla"; then echo "$i"; fi; done)
 {
 	echo "---- MODULE $mod ----"
 	echo "\\* scripts/near.sh: trace $base's state $from of $total, $steps steps before $inv broke."
@@ -68,7 +72,9 @@ read -r from total <"$work/near-state"
 	awk '/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 1 } /^[^ \t]/ && !/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 0 } on' "models/$m/trace_$t.tla"
 	echo "NearInit =="
 	sed 1d "$work/near-state"
-	echo "NearDepth == TLCGet(\"level\") <= $depth"
+	echo "NearDepth =="
+	echo "    /\\ TLCGet(\"level\") <= $depth"
+	printf '    /\\ %s\n' $invs
 	echo "===="
 } >"$out/$mod.tla"
 {
@@ -80,8 +86,7 @@ read -r from total <"$work/near-state"
 	echo "CONSTRAINT NearDepth"
 	echo "CHECK_DEADLOCK FALSE"
 	echo "INVARIANTS"
-	awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print $1 }' "$dir/trace_$t.cfg" |
-		while read -r i; do grep -q "^$i ==" "models/$m/$m.tla" && echo "    $i"; done
+	printf '    %s\n' $invs
 } >"$out/$cfg"
 
 jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar
