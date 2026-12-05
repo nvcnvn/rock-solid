@@ -23,7 +23,7 @@ Jump ==
     /\ x > 0
     /\ IF x = 2
        THEN x' = 0
-       ELSE x' = x
+       ELSE IF Rule THEN x' = x ELSE x' = 1
 Next == Step \/ \E k \in {1} : Jump /\ k = 1
 ====
 `
@@ -53,7 +53,6 @@ func TestMutantsAreTheGuardsOfEachAction(t *testing.T) {
 	}
 	want := []string{
 		"Step Small(x) -> TRUE",
-		"Step Rule -> TRUE",
 		"Step \\/ x = 0 ... -> TRUE",
 		"Jump x > 0 -> TRUE",
 		"Jump x = 2 -> TRUE",

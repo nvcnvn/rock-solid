@@ -2,10 +2,11 @@
 // per guard with the guard replaced by TRUE (an IF's condition by TRUE and by FALSE), checks each
 // with TLC on the model's ci configurations, and prints a table of verdicts.
 //
-//	specmut -jar tla2tools.jar [-jobs n] [-heap 2g] [-limit 600] [-cache dir] [-list] models/<name> [cfg...]
+//	specmut -jar tla2tools.jar [-jobs n] [-workers n] [-heap 2g] [-limit 600] [-cache dir] [-list] models/<name> [cfg...]
 //
 // A guard is a conjunct of an action (an operator of action level) that mentions no primed
-// variable, an IF's condition or a CASE arm's guard in an action; SANY's XML export finds them,
+// variable and is not a bare constant (a rule its negative configurations turn off), an IF's
+// condition or a CASE arm's guard in an action; SANY's XML export finds them,
 // with their exact source ranges. The cfgs default to the model's ci*.cfg, run cheapest first; a
 // mutant is KILLED when TLC reports a violation, ERROR when TLC stops on an evaluation error (the
 // guard keeps the spec defined), TIMEOUT past three times the configuration's own time (at least
@@ -196,8 +197,10 @@ func (s *spec) walk(op string, n *node) {
 		}
 	case "$IfThenElse":
 		if len(args) == 3 {
-			s.add(op, args[0], "TRUE")
-			s.add(op, args[0], "FALSE")
+			if !isConstant(args[0]) {
+				s.add(op, args[0], "TRUE")
+				s.add(op, args[0], "FALSE")
+			}
 			s.walk(op, args[1])
 			s.walk(op, args[2])
 		}
@@ -223,10 +226,17 @@ func (s *spec) conjunct(op string, a *node) {
 		}
 	}
 	if a.int("level") >= 0 && a.int("level") < 2 {
-		s.add(op, a, "TRUE")
+		if !isConstant(a) {
+			s.add(op, a, "TRUE")
+		}
 		return
 	}
 	s.walk(op, a)
+}
+
+// isConstant tells a bare constant, a rule its negative configurations turn off.
+func isConstant(n *node) bool {
+	return n.int("level") == 0 && n.path("operator", "OpDeclNodeRef") != nil && len(operands(n)) == 0
 }
 
 // Apply returns src with m's range replaced by its constant, every other character kept in its
@@ -296,14 +306,19 @@ func Classify(out string, timedOut bool) Result {
 
 type runner struct {
 	jar, heap, cache, dir, module string
+	workers                       int
 	limit                         time.Duration
 	files                         map[string]string
 }
 
 func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
-	h := sha256.Sum256([]byte(text + "\x00" + r.files[cfg] + "\x00" + limit.String() + "\x00" + filepath.Base(r.jar)))
-	key := filepath.Join(r.cache, hex.EncodeToString(h[:]))
-	if b, err := os.ReadFile(key); err == nil {
+	key := text + "\x00" + r.files[cfg] + "\x00" + limit.String() + "\x00" + filepath.Base(r.jar)
+	if r.workers != 1 {
+		key += fmt.Sprintf("\x00%d", r.workers)
+	}
+	h := sha256.Sum256([]byte(key))
+	file := filepath.Join(r.cache, hex.EncodeToString(h[:]))
+	if b, err := os.ReadFile(file); err == nil {
 		f := strings.SplitN(string(b), "\t", 3)
 		if len(f) == 3 {
 			secs, _ := strconv.ParseFloat(f[1], 64)
@@ -323,19 +338,28 @@ func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
 	if err := os.WriteFile(filepath.Join(tmp, r.module+".tla"), []byte(text), 0o644); err != nil {
 		return Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "java", "-Xmx"+r.heap, "-XX:+UseParallelGC", "-cp", r.jar, "tlc2.TLC",
-		"-workers", "1", "-metadir", filepath.Join(tmp, "meta"), "-config", cfg, r.module+".tla")
-	cmd.Dir = tmp
-	start := time.Now()
-	out, _ := cmd.CombinedOutput()
-	res := Classify(string(out), ctx.Err() != nil)
-	res.Secs = time.Since(start).Seconds()
-	if res.Verdict == "ERROR" && res.Why == "unknown" {
+	var res Result
+	var out []byte
+	// TLC runs started together sometimes fail to look up a standard module; such a run is
+	// repeated, as the same spec parses on its own.
+	for range 3 {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		cmd := exec.CommandContext(ctx, "java", "-Xmx"+r.heap, "-XX:+UseParallelGC", "-cp", r.jar, "tlc2.TLC",
+			"-workers", strconv.Itoa(r.workers), "-metadir", filepath.Join(tmp, "meta"), "-config", cfg, r.module+".tla")
+		cmd.Dir = tmp
+		start := time.Now()
+		out, _ = cmd.CombinedOutput()
+		res = Classify(string(out), ctx.Err() != nil)
+		res.Secs = time.Since(start).Seconds()
+		cancel()
+		if !strings.Contains(res.Why, "Parsing or semantic analysis failed") {
+			break
+		}
+	}
+	if res.Verdict == "ERROR" && (res.Why == "unknown" || strings.Contains(res.Why, "Parsing")) {
 		return res, fmt.Errorf("%s: TLC gave no verdict:\n%s", cfg, out)
 	}
-	_ = os.WriteFile(key, fmt.Appendf(nil, "%s\t%.1f\t%s\n", res.Verdict, res.Secs, res.Why), 0o644)
+	_ = os.WriteFile(file, fmt.Appendf(nil, "%s\t%.1f\t%s\n", res.Verdict, res.Secs, res.Why), 0o644)
 	return res, nil
 }
 
@@ -345,7 +369,8 @@ func (r *runner) mutantLimit(base float64) time.Duration {
 
 func main() {
 	jar := flag.String("jar", "", "tla2tools.jar")
-	jobs := flag.Int("jobs", 1, "TLC runs at once, one worker each")
+	jobs := flag.Int("jobs", 1, "TLC runs at once")
+	workers := flag.Int("workers", 1, "each TLC run's workers")
 	heap := flag.String("heap", "2g", "each TLC run's heap")
 	limit := flag.Int("limit", 600, "seconds a configuration may take on a mutant")
 	cacheDir := flag.String("cache", filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/specmut"), "result cache")
@@ -355,13 +380,15 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*jar, *heap, *cacheDir, flag.Arg(0), flag.Args()[1:], *jobs, time.Duration(*limit)*time.Second, *list); err != nil {
+	r := &runner{jar: *jar, heap: *heap, cache: *cacheDir, workers: *workers, limit: time.Duration(*limit) * time.Second, files: map[string]string{}}
+	if err := run(r, flag.Arg(0), flag.Args()[1:], *jobs, *list); err != nil {
 		fmt.Fprintln(os.Stderr, "specmut:", err)
 		os.Exit(1)
 	}
 }
 
-func run(jar, heap, cacheDir, dir string, cfgs []string, jobs int, limit time.Duration, list bool) error {
+func run(r *runner, dir string, cfgs []string, jobs int, list bool) error {
+	jar, limit := r.jar, r.limit
 	module := filepath.Base(dir)
 	srcBytes, err := os.ReadFile(filepath.Join(dir, module+".tla"))
 	if err != nil {
@@ -391,8 +418,8 @@ func run(jar, heap, cacheDir, dir string, cfgs []string, jobs int, limit time.Du
 			cfgs[i] = filepath.Base(cfgs[i])
 		}
 	}
-	r := &runner{jar: jar, heap: heap, cache: cacheDir, dir: dir, module: module, limit: limit, files: map[string]string{}}
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+	r.dir, r.module = dir, module
+	if err := os.MkdirAll(r.cache, 0o755); err != nil {
 		return err
 	}
 	others, _ := filepath.Glob(filepath.Join(dir, "*.cfg"))
