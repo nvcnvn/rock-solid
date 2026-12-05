@@ -58,9 +58,10 @@ names), and optionally a ServiceMonitor and alert rules. Then pick one:
 - **Hosts** (Kubernetes nodes, in-cluster): three, each running a voter and one storage node: a pool's
   copies go to different storage nodes, so one per host puts them on different hosts. One or two
   hosts work for a trial, with no failover; `status` then reads DEGRADED, as the first metadata group
-  needs three storage nodes. With two hosts: one voter, a storage node on each, preset `rep2`; writes
-  then stop while either storage node is down, and `node maintenance` is refused, since the first
-  metadata group keeps no majority on one node.
+  needs three storage nodes. With two hosts: one voter, a storage node on each, preset `rep2`, and a
+  third, small machine running a storage node with `role: meta`, which holds metadata on its drive and
+  never data. Metadata groups are always three voters, so without it each keeps two, one per host,
+  and losing either host's drive loses them. Writes stop while either data node is down.
 - **Ports,** open between all hosts and every Kubernetes node: a voter's port (7000 below) and admin
   port (9401); a storage node's first port and one more per drive (7100 and 7101 for one drive) and its
   admin port (9400). Client daemons on the nodes only dial out.
