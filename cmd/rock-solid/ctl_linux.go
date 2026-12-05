@@ -141,7 +141,7 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	}
 	p.Port = port
 	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: hostsOf(cfg.Voters, true), mails: []*mail{&p.mail}, rings: []*rings{p.rec}, recDir: cfg.Recorder.Dir,
-		fill: func(_ int, ctx *core.Context, f *ops.Facts) { links(p.m.td, f); p.m.facts(ctx, cfg.Node, release, f); f.Node.Build = binaryBuild }, pg: func(int, *core.Context, *ops.PGFacts) bool { return false }}
+		fill: func(_ int, ctx *core.Context, f *ops.Facts) { links(p.m.td, f); p.m.facts(ctx, cfg.Node, release, f) }, pg: func(int, *core.Context, *ops.PGFacts) bool { return false }}
 	if err := p.facts.listen(cfg.Admin); err != nil {
 		return nil, err
 	}
@@ -334,6 +334,7 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 // one place a client-only node's address is held.
 func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts) {
 	m.report.Facts(ctx, m.h, node, release, f)
+	f.Node.Build = binaryBuild
 	m.td.Peers(func(id core.NodeID, from netip.Addr) {
 		f.Node.Hosts = append(f.Node.Hosts, ops.Host{Node: id.Node, Addr: netip.AddrPortFrom(from, 0).String()})
 	})
