@@ -142,7 +142,8 @@ func (r *procRun) start() {
 	session := r.rng.Uint64N(1<<32) + 1
 	ctx := r.ctx()
 	adopted, attached, initAt := false, false, r.now
-	heldAtStart, readable := r.h.held && r.now >= r.h.upAt && !r.h.ended, r.rng.IntN(4) != 0
+	heldAtStart := r.h.held && r.now >= r.h.upAt && !r.h.ended
+	readable := r.rng.IntN(4) != 0 && (r.shapes["unreadable"] > 0 || r.shapes["adopts"] < 4)
 	if p.Taking() && heldAtStart {
 		if !readable {
 			p.Stop(errors.New("the state does not read"))
