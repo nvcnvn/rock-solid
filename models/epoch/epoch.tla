@@ -1077,11 +1077,14 @@ PeerOn(n, p, J, P, U) ==
         K == [c \in Chunk |-> IF c \in ChunksOf(p) THEN Kept(p, L, J, c, k, U) ELSE 0]
         \* The members the decision counts as holding the kept version:
         \* the recovery sources it reached, and the live members it
-        \* leaves off the missing list.
+        \* leaves off the missing list. A version off K's chain such a member's
+        \* store dropped when the PG left its disk (LeftGated), before a table
+        \* put it back, stays in its log but is never mapped.
         src(c) == {y \in J : Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss}
                      \cup {y \in UpIn(p, k) : Entry(y, c, K[c]) = NoMiss}
         torn == \E c \in ChunksOf(p) : K[c] # 0 /\
-                  \E s \in src(c) : Content(c, dlog[s][c]) # Content(c, Chain(c, K[c]))
+                  \E s \in src(c) : Content(c, {v \in dlog[s][c] : v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin ldrp[s]})
+                                          # Content(c, Chain(c, K[c]))
         lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Entry(d, c, K[c])]]
         own == PrimDisk(p, k)
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
