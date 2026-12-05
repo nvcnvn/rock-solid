@@ -308,7 +308,8 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 
 // -format makes a file that is not there, and makes again one whose superblock blocks both read
 // as zeros, as a format cut short leaves it; a file holding a superblock in either block is
-// opened as it is, and one with any other byte in either block is refused and left as it was.
+// opened as it is, and one with any other byte in either block is refused and left as it was, as
+// is a device, here a link to /dev/zero, though it reads as zeros.
 func TestCtlFormatRefusesOtherData(t *testing.T) {
 	dir := testDir(t)
 	const size = 8 << 20
@@ -380,6 +381,18 @@ func TestCtlFormatRefusesOtherData(t *testing.T) {
 				t.Fatalf("%s: -format changed the file", c.name)
 			}
 		}
+	}
+	device := filepath.Join(dir, "ctl-format-device")
+	if err := os.Symlink("/dev/zero", device); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(device) })
+	held, err := createDisk(device, size)
+	if err == nil || held {
+		t.Fatalf("a device read as zeros: -format gave %v and held %v", err, held)
+	}
+	if st, err := os.Lstat(device); err != nil || st.Mode().Type() != os.ModeSymlink {
+		t.Fatalf("a refused -format of a device replaced its link: %v", err)
 	}
 }
 

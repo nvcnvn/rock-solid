@@ -189,11 +189,18 @@ func serveFormat(cfg ctlConfig) (func(), error) {
 // -format on every start. A file already there is made again only if both its superblock blocks
 // read as zeros, as a format cut short leaves them and as a device's start formats one
 // (chunkstore.StartDevice); a file whose superblock blocks hold neither zeros nor a superblock is
-// refused, so -format never overwrites data.
+// refused, so -format never overwrites data. Anything but a regular file is refused: a device's
+// size reads 0, so only its block 0 would be checked, and making it again would replace the device
+// node with a file.
 func createDisk(path string, size int64) (bool, error) {
 	err := uring.CreateFile(path, size)
 	if !errors.Is(err, unix.EEXIST) {
 		return false, err
+	}
+	if st, serr := os.Stat(path); serr != nil {
+		return false, serr
+	} else if !st.Mode().IsRegular() {
+		return false, fmt.Errorf("ctl: -format: %s is a %v, not a regular file: -format makes and opens only files: %w", path, st.Mode().Type(), err)
 	}
 	blank, held, berr := superblocks(path)
 	switch {
