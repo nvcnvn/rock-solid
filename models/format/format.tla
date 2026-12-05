@@ -169,7 +169,7 @@ Learn(a) ==
        THEN IF StopAbove /\ a.l > rel[n]
             THEN rel' = [rel EXCEPT ![n] = 0] /\ UNCHANGED <<known, halted>>
             ELSE /\ known' = [known EXCEPT ![n] = IF a.l > @ THEN a.l ELSE @]
-                 /\ halted' = [halted EXCEPT ![n] = @ \/ known[n] = 0 /\ HaltUnknown /\ Unreadable(rel[n], applied[n])]
+                 /\ halted' = [halted EXCEPT ![n] = @ \/ (known[n] = 0 /\ HaltUnknown /\ Unreadable(rel[n], applied[n]))]
                  /\ UNCHANGED rel
        ELSE UNCHANGED <<rel, known, halted>>
     /\ UNCHANGED <<level, ctlRel, heard, up, run, reports, log, applied, raised, budget>>
