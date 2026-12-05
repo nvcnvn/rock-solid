@@ -694,6 +694,16 @@ func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
 	})
 }
 
+// Seed 8679 of TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts: the last heal's restart of node 6 keeps
+// disk 4 silent past node_down_after, from its last heartbeat a second before the crash to its loop's first after the
+// restart, a fifth mark within flap_window. Flap damping holds it down while its replica runs: its PGs fall below
+// min_live, but placement can refill them on node 4.
+func TestNodesRunSeed8679ADampedDiskStaysDown(t *testing.T) {
+	if err := runNodes(t, 8679, loopPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
 	for _, p := range []struct {
 		name  string
