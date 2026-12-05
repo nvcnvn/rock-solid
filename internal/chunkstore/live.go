@@ -151,6 +151,43 @@ func (s *Store) floorDue() bool {
 	return s.replayPoint() >= oldest
 }
 
+// stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
+// floor pass segments it holds back, which the cleaner may then take: it begins a due one, or once
+// the newest durable manifest passes them has a segment header name it. A stall whose checkpoint
+// did not pass them, held by an unmapped write or another owner, is not cured that way again.
+func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
+	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
+		return false
+	}
+	floor, rp, oldest := s.log.ReplayFloor(), s.replayPoint(), uint64(0)
+	for seg := uint32(1); seg < s.sb.SegmentCount; seg++ {
+		if u, _ := s.log.Usage(seg); u.State == disklog.SegmentUsed && u.Newest > floor && u.Newest <= rp {
+			oldest = cmp.Or(min(oldest, u.Newest), u.Newest)
+		}
+	}
+	switch {
+	case oldest == 0:
+		return false
+	case s.checkpointing:
+		return true
+	case oldest <= s.log.NewestReplay():
+		if s.log.FreeOutsideReserve()+int(s.log.Reserve()) <= 0 {
+			return false
+		}
+		s.log.NameNewest()
+		if !s.log.Hold() {
+			// Starts the round that opens the naming segment, which no event would start.
+			s.log.Release(ctx, &s.lout)
+		}
+		return true
+	case s.stallFor == oldest:
+		return false
+	}
+	s.stallFor = oldest
+	s.beginCheckpoint(ctx, true, out)
+	return s.checkpointing
+}
+
 // replayRemaps reports whether replay would map blocks in segment seg again: a write it holds,
 // past the replay floor, took them out, or emptied a chunk slot there.
 func (s *Store) replayRemaps(seg uint32) bool { return s.overwrote[seg] > s.log.ReplayFloor() }

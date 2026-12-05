@@ -77,10 +77,11 @@ type Plants struct {
 
 const (
 	victimsPerPass = 4
-	// namingSegments is the reserve segment one ordinary lane may open to name the newest manifest
-	// when none is free outside the reserve, as the floor passes only once a header names it.
-	namingSegments = 1
-	minReserve     = 8
+	// lentSegments is the reserve segments ordinary lanes may open while none is free outside it:
+	// one to name the newest manifest, as the replay floor passes only once a header names it, and
+	// one for a PG's decision, which lets the floor pass the gated writes replay held.
+	lentSegments = 2
+	minReserve   = 8
 )
 
 const (
@@ -101,7 +102,7 @@ func MergeWorkers(n int) (int, bool) {
 	return n, true
 }
 
-// ReserveSegments is the reserve for segments of segmentBlocks blocks: a checkpoint at its largest, a step per merge worker, a cleaner pass and a segment naming the newest manifest, and at least 8.
+// ReserveSegments is the reserve for segments of segmentBlocks blocks: a checkpoint at its largest, a step per merge worker, a cleaner pass and the segments lent to ordinary lanes, and at least 8.
 func ReserveSegments(maxReplayBytes, stepBytes uint64, mergeWorkers int, segmentBlocks uint32) uint32 {
 	seg := uint64(segmentBlocks) * core.BlockSize
 	hi, steps := bits.Mul64(uint64(mergeWorkers), stepBytes)
@@ -111,7 +112,7 @@ func ReserveSegments(maxReplayBytes, stepBytes uint64, mergeWorkers int, segment
 	if hi|c1|c2|c3 != 0 {
 		return math.MaxUint32
 	}
-	return uint32(min(max(held/seg+victimsPerPass+namingSegments, minReserve), math.MaxUint32))
+	return uint32(min(max(held/seg+victimsPerPass+lentSegments, minReserve), math.MaxUint32))
 }
 
 // DefaultConfig is the default settings, with the decode check off.
@@ -582,7 +583,9 @@ type Log struct {
 	dying      []dyingPiece
 	namedLSN   uint64
 	// naming is the manifest NameNewest wants a segment header to name.
-	naming    uint64
+	naming uint64
+	// lent is the reserve segments ordinary lanes opened since a segment was last free outside it.
+	lent      uint32
 	pinnedLSN uint64
 	slots     slotTable
 
@@ -790,7 +793,7 @@ func (l *Log) writeFormat(buf core.IOBuf, lba core.LBA, out *Output) {
 // Superblock is the log's identity and geometry.
 func (l *Log) Superblock() Superblock { return l.sb }
 
-// Reserve is the free segments only checkpoints may open, and one ordinary lane naming the newest manifest, sized for a checkpoint, the merge steps, a cleaner pass and that naming segment.
+// Reserve is the free segments only checkpoints may open, and the ordinary rounds naming the newest manifest or logging a decision, sized for a checkpoint, the merge steps, a cleaner pass and those lent segments.
 func (l *Log) Reserve() uint32 { return l.reserve }
 
 // ReserveBlocks is Reserve in blocks.
@@ -1679,9 +1682,9 @@ func (l *Log) target() (target, bool) {
 // only once the round that opened it is durable, so a segment whose header never landed holds
 // at most the one record written with it, the record recovery checks at block 1. Ordinary
 // items wait while twice MaxReplayBytes follow the newest manifest, and never open a segment of
-// the reserve but the one a lane rolling to name the newest manifest takes when none is free
-// outside it, while the other lanes wait for that header; the checkpoint's and the merges' items
-// may, and an ordinary lane never shares their segments.
+// the reserve but the lent ones: when none is free outside it, a lane rolling to name the newest
+// manifest, while the other lanes wait for that header, or a PG's decision; the checkpoint's and
+// the merges' items may, and an ordinary lane never shares their segments.
 func (l *Log) place(i int) (target, placement) {
 	ln := &l.lanes[i]
 	ordinary := ordinaryLane(i)
@@ -1698,10 +1701,13 @@ func (l *Log) place(i int) (target, placement) {
 	lay, _ := acc.layout()
 	c := ln.asm
 	naming := ordinary && ln.names < l.naming && l.namedLSN < l.naming
-	fromReserve := naming && l.freeCount() <= l.reserve
-	if fromReserve && l.namingRolled() {
+	if l.freeCount() > l.reserve {
+		l.lent = 0
+	}
+	if naming && l.freeCount() <= l.reserve && l.namingRolled() {
 		return target{}, placeWait
 	}
+	fromReserve := (naming || ordinary && isDecisionKind(&ln.q.at(0).entry)) && l.lent < lentSegments
 	if c.segment != 0 && uint64(l.sb.SegmentBlocks-c.next) >= lay.Blocks() && !naming {
 		if ln.opened > l.durableLSN && !l.appendAnywhere {
 			return target{}, placeWait
@@ -1716,6 +1722,11 @@ func (l *Log) place(i int) (target, placement) {
 		return target{}, placeNoRoom
 	}
 	return target{lane: i, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, placeReady
+}
+
+// isDecisionKind reports an entry of a PG's decision: its missing list, its marker, or a chunk dropped.
+func isDecisionKind(e *Entry) bool {
+	return e.Kind == EntryMissing || e.Kind == EntryImage || e.Kind == EntryDecision || e.Kind == EntryDropped
 }
 
 // namingRolled reports an ordinary lane whose open segment's header names the manifest NameNewest wants named.
@@ -1753,7 +1764,7 @@ func (l *Log) firstFree() (uint32, bool) {
 // open segment's header and every durable one name a manifest older than the newest now, so an
 // ordinary round started after the call is durable only once a durable segment header names that
 // manifest, the one a restart then loads; a waiting idle log stays idle. With no segment free
-// outside the reserve, one lane opens a segment of the reserve and the others wait for it. The
+// outside the reserve, one lane opens a lent segment of the reserve and the others wait for it. The
 // cleaner's, the checkpoint's and the merges' lanes still append, which the reserve counts on.
 func (l *Log) NameNewest() { l.naming = l.manifest.LSN }
 
@@ -1788,6 +1799,9 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 		lead = 1
 	}
 	if t.roll {
+		if ordinaryLane(t.lane) && l.freeCount() <= l.reserve {
+			l.lent++
+		}
 		l.free[t.segment/64] &^= 1 << (t.segment % 64)
 		l.reuseTrim(t.segment)
 		l.streams[t.segment] = ln.stream

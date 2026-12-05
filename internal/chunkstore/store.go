@@ -388,12 +388,12 @@ type Store struct {
 	erased int
 	gated  []uint32
 
-	checkpointing bool
-	piece         disklog.Ticket
-	inPiece       bool
-	piecesOut     int
-	replayLSN     uint64
-	retryAfter    bool
+	checkpointing       bool
+	piece               disklog.Ticket
+	inPiece             bool
+	piecesOut           int
+	replayLSN, stallFor uint64
+	retryAfter          bool
 	// pieceWait is a flush whose next piece waits for a pool buffer, tried again on every call.
 	pieceWait bool
 	// pieceTree is the tree whose pieces the checkpoint writes, as tree numbers it; piecesDone says
@@ -1862,7 +1862,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		}
 		victim := s.clean(ctx)
 		s.admitHeld(ctx, out)
-		if s.log.Stalled() && (!victim || s.log.CopiesStalled() || s.plant.noSpaceWithVictim) {
+		if s.log.Stalled() && (!victim || s.log.CopiesStalled() || s.plant.noSpaceWithVictim) && !s.stallCured(ctx, victim, out) {
 			s.log.FailStalled(ctx, &s.lout)
 			if s.raft != nil {
 				s.stop(ctx, disklog.ErrNoSpace, out)

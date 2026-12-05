@@ -16,10 +16,10 @@ func TestReserveSegments(t *testing.T) {
 		workers      int
 		want         uint32
 	}{
-		{64 * mib, 1, 8},
-		{64 * mib, 2, 9},
-		{32 * mib, 1, 11},
-		{256 << 10, 1, 773},
+		{64 * mib, 1, 9},
+		{64 * mib, 2, 10},
+		{32 * mib, 1, 12},
+		{256 << 10, 1, 774},
 	} {
 		if got := disklog.ReserveSegments(64*mib, 64*mib, c.workers, uint32(c.segmentBytes/core.BlockSize)); got != c.want {
 			t.Errorf("%d-byte segments, %d merge workers: reserve %d, want %d", c.segmentBytes, c.workers, got, c.want)
@@ -29,8 +29,8 @@ func TestReserveSegments(t *testing.T) {
 
 func TestReserveFromSettings(t *testing.T) {
 	h := formatted(t, gib, disklog.DefaultConfig())
-	if got := h.log.Reserve(); got != 773 {
-		t.Fatalf("1 GiB disk of 256 KiB segments at the default settings: reserve %d, want 773", got)
+	if got := h.log.Reserve(); got != 774 {
+		t.Fatalf("1 GiB disk of 256 KiB segments at the default settings: reserve %d, want 774", got)
 	}
 	h.close()
 	cfg := disklog.DefaultConfig()
@@ -48,9 +48,9 @@ func TestReserveFromSettings(t *testing.T) {
 
 	cfg = disklog.DefaultConfig()
 	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 8*core.BlockSize, core.BlockSize
-	h = formatted(t, 68*core.BlockSize, cfg)
-	if got := h.log.Reserve(); got != 10 {
-		t.Fatalf("16 usable 4-block segments, max_replay_bytes 8 blocks, a 1-block step: reserve %d, want 10", got)
+	h = formatted(t, 72*core.BlockSize, cfg)
+	if got := h.log.Reserve(); got != 11 {
+		t.Fatalf("17 usable 4-block segments, max_replay_bytes 8 blocks, a 1-block step: reserve %d, want 11", got)
 	}
 	for i := range 6 {
 		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
@@ -77,8 +77,8 @@ func TestReserveFromSettings(t *testing.T) {
 	h.victim = false
 	h.close()
 	h.reopen()
-	if got := h.log.Reserve(); got != 10 {
-		t.Fatalf("reserve %d after open, want 10", got)
+	if got := h.log.Reserve(); got != 11 {
+		t.Fatalf("reserve %d after open, want 11", got)
 	}
 	h.victim = true
 	h.trace = nil
@@ -405,7 +405,7 @@ func TestColdItemsGoBesideTheCheckpointInTheReserve(t *testing.T) {
 func TestNamingWithOnlyTheReserveFreeTakesOneReserveSegment(t *testing.T) {
 	cfg := disklog.DefaultConfig()
 	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 8*core.BlockSize, core.BlockSize
-	h := formatted(t, 68*core.BlockSize, cfg)
+	h := formatted(t, 72*core.BlockSize, cfg)
 	for i := range 6 {
 		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
 	}
@@ -427,6 +427,39 @@ func TestNamingWithOnlyTheReserveFreeTakesOneReserveSegment(t *testing.T) {
 	h.put(disklog.Hot, h.write(7, 1, 7))
 	if h.log.Stalled() || h.log.NamedLSN() != done[0].Manifest.LSN || h.log.FreeOutsideReserve() != free-1 {
 		t.Fatalf("stalled %v, named %d of manifest %d, %d free outside the reserve", h.log.Stalled(), h.log.NamedLSN(), done[0].Manifest.LSN, h.log.FreeOutsideReserve())
+	}
+	h.close()
+}
+
+// With no segment free outside the reserve, a PG's decision, which lets the replay floor pass the
+// writes replay held, opens a segment of the reserve; ordinary writes never do.
+func TestADecisionWithOnlyTheReserveFreeTakesAReserveSegment(t *testing.T) {
+	cfg := disklog.DefaultConfig()
+	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 16*core.BlockSize, core.BlockSize
+	h := formatted(t, 88*core.BlockSize, cfg)
+	for i := range 6 {
+		h.put(disklog.Hot, h.write(uint32(i), 2, uint64(i)))
+	}
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: 6}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.run()
+	h.victim = true
+	h.submit(disklog.Hot, h.write(6, 1, 6))
+	if !h.log.Stalled() {
+		t.Fatal("a write opened a segment with only the reserve free")
+	}
+	h.log.FailStalled(&h.ctx, &h.out)
+	h.absorb()
+	h.victim = false
+	free := h.log.FreeOutsideReserve()
+	h.put(disklog.Hot, disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)})
+	if h.log.Stalled() || h.log.FreeOutsideReserve() != free-1 {
+		t.Fatalf("stalled %v, %d free outside the reserve, was %d", h.log.Stalled(), h.log.FreeOutsideReserve(), free)
 	}
 	h.close()
 }
