@@ -2,7 +2,7 @@
 // per guard with the guard replaced by TRUE (an IF's condition by TRUE and by FALSE), checks each
 // with TLC on the model's ci configurations, and prints a table of verdicts.
 //
-//	specmut -jar tla2tools.jar [-jobs n] [-workers n] [-heap 2g] [-limit 600] [-cache dir] [-list] models/<name> [cfg...]
+//	specmut -jar tla2tools.jar [-jobs n] [-workers n] [-heap 2g] [-part k/n] [-limit 600] [-cache dir] [-list] models/<name> [cfg...]
 //
 // A guard is a conjunct of an action (an operator of action level) that mentions no primed
 // variable and is not a bare constant (a rule its negative configurations turn off), an IF's
@@ -306,7 +306,7 @@ func Classify(out string, timedOut bool) Result {
 
 type runner struct {
 	jar, heap, cache, dir, module string
-	workers                       int
+	workers, part, parts          int
 	limit                         time.Duration
 	files                         map[string]string
 }
@@ -375,12 +375,18 @@ func main() {
 	limit := flag.Int("limit", 600, "seconds a configuration may take on a mutant")
 	cacheDir := flag.String("cache", filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/specmut"), "result cache")
 	list := flag.Bool("list", false, "list the mutants and exit")
+	part := flag.String("part", "1/1", "run only part k of n of the mutants, every n-th from the k-th, to split a run across machines")
 	flag.Parse()
 	if flag.NArg() < 1 || *jar == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
-	r := &runner{jar: *jar, heap: *heap, cache: *cacheDir, workers: *workers, limit: time.Duration(*limit) * time.Second, files: map[string]string{}}
+	var k, n int
+	if _, err := fmt.Sscanf(*part, "%d/%d", &k, &n); err != nil || k < 1 || k > n {
+		fmt.Fprintln(os.Stderr, "specmut: -part must be k/n with 1 <= k <= n")
+		os.Exit(2)
+	}
+	r := &runner{part: k - 1, parts: n, jar: *jar, heap: *heap, cache: *cacheDir, workers: *workers, limit: time.Duration(*limit) * time.Second, files: map[string]string{}}
 	if err := run(r, flag.Arg(0), flag.Args()[1:], *jobs, *list); err != nil {
 		fmt.Fprintln(os.Stderr, "specmut:", err)
 		os.Exit(1)
@@ -402,9 +408,15 @@ func run(r *runner, dir string, cfgs []string, jobs int, list bool) error {
 	if err := sany.Run(); err != nil {
 		return fmt.Errorf("SANY: %v\n%s", err, xmlErr.String())
 	}
-	muts, err := Mutants(xmlOut.Bytes(), module, src)
+	all, err := Mutants(xmlOut.Bytes(), module, src)
 	if err != nil {
 		return err
+	}
+	var muts []Mutant
+	for i, m := range all {
+		if i%r.parts == r.part {
+			muts = append(muts, m)
+		}
 	}
 	if list {
 		for _, m := range muts {
