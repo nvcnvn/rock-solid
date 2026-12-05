@@ -161,6 +161,7 @@ abort() {
 		while read -r c; do echo 1 | sudo tee "/sys/fs/fuse/connections/$c/abort" >/dev/null || true; done
 }
 nemesis= wls=()
+declare -A wln
 cleanup() {
 	local rc=$?
 	trap '' INT TERM
@@ -259,7 +260,7 @@ fsx_loop() {
 		rc=0
 		run_wl fsx-$m "$out" "$fsx" -d -y -e 1 -c 40 -N 20000 -S "$s" -P "$work/fsxlog-$m" "$mnt/fsx-$m/f$i" || rc=$?
 		if [ $rc = 0 ]; then
-			sudo rm -f "$mnt/fsx-$m/f$i" "$out"
+			sudo rm -f "$mnt/fsx-$m/f$i" "$out" || faulted "$m" "$t" || { fail "removing fsx run $i's file on mount $m failed"; return; }
 			continue
 		fi
 		stopped && return
@@ -306,7 +307,10 @@ fsstress_loop() {
 				return
 			fi
 		fi
-		sudo rm -rf "${work:?}/mnt-$m/$d" >>"$out" 2>&1
+		if ! sudo rm -rf "${work:?}/mnt-$m/$d" >>"$out" 2>&1; then
+			faulted "$m" "$t" || { fail "removing fsstress run $i's tree on mount $m failed: $out"; return; }
+			echo "$(date -u '+%F %T') fsstress run $i on mount $m (seed $s): its removal failed after a fault on its client" >>"$work/expected.log"
+		fi
 		echo "   run $i done, the mounts agree: ${same:-no}" >>"$out"
 	done
 }
@@ -442,12 +446,10 @@ nemesis_loop() {
 
 for m in 10 11; do
 	touch "$work/fsx-$m.out" "$work/fsstress-$m.out" "$work/acked-$m"
-	fsx_loop $m &
-	wls+=($!)
-	fsstress_loop $m &
-	wls+=($!)
-	append_loop $m &
-	wls+=($!)
+	for w in fsx fsstress append; do
+		${w}_loop $m &
+		wls+=($!) wln[$!]=$w-$m
+	done
 done
 nemesis_loop &
 nemesis=$!
@@ -460,6 +462,10 @@ while :; do
 		[ -e "$work/down/$n" ] || alive "$n" || { fail "daemon $n exited unasked: $work/$n.log"; exit 1; }
 	done
 	kill -0 "$nemesis" 2>/dev/null || stopped || { fail "the nemesis exited: $work/nemesis.log"; exit 1; }
+	# set -e ends a loop on a command it does not guard, which would otherwise read as a hang.
+	for p in "${wls[@]}"; do
+		kill -0 "$p" 2>/dev/null || stopped || [ -e "$work/failed" ] || { fail "the ${wln[$p]} loop exited unasked"; exit 1; }
+	done
 	# A passing fsx run's output is removed as the next begins, so a file gone counts as progress.
 	for o in "$(ls -t "$work"/fsx-10*.out | head -1)" "$(ls -t "$work"/fsx-11*.out | head -1)" "$work"/fsstress-1?.out "$work"/acked-1?; do
 		[ $(($(date +%s) - $(stat -c %Y "$o" 2>/dev/null || date +%s))) -lt "$hang" ] || { fail "no progress in $o for $hang s"; exit 1; }
