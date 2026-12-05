@@ -1,0 +1,239 @@
+------------------------------- MODULE format --------------------------------
+\* The cluster's format level (docs/design/file-frontend-ops.md, Nothing new is written until the
+\* upgrade is finalized): the control-plane group commits a level, ctl/format/, the first leader
+\* writing its own release and only `rock-solid upgrade --finalize` raising it after; each storage
+\* node learns it from the membership answer to its report, writes no entry or record kind above
+\* the level it learned, and stops once it learns a level above its release, so an older release
+\* refuses to start and one still running stops. A replica reaching an entry kind above its
+\* release halts at it, as at any entry it cannot decode.
+\*
+\* A kind is the level that introduced it, and a release writes and reads the kinds up to its own
+\* level. The data every node replicates is one log, which each node applies in order and keeps
+\* across restarts; reports and answers are a set of messages, lost or delayed at will, an answer
+\* reaching only the run whose report it answers, as each run has connections of its own. The
+\* leader's view of the nodes is what it heard, forgotten when a node falls silent past
+\* node_down_after (Expire) and on failover. The rules are BOOLEAN constants: the ci configuration
+\* sets every one TRUE, each negative configuration turns one off.
+\*
+\* Finalize's wait for every node with a disk up, none heard on an older release, keeps an
+\* upgrade from stopping a running node, which is availability: no invariant here needs it, as a
+\* node it misses stops on its next answer or halts its replicas, and no negative turns it off.
+
+EXTENDS Integers, Sequences, FiniteSets, TLC
+
+CONSTANTS
+    Nodes,          \* the storage nodes
+    MaxRelease,     \* releases are 1..MaxRelease
+    MaxStarts, MaxWrites, MaxElections
+
+CONSTANTS
+    Gate,           \* a node writes no kind above the level it learned
+    StopAbove,      \* a node that learns a level above its release stops
+    BootOnce,       \* only the first leader writes its release as the level
+    CtlRefuses,     \* a control-plane voter below the committed level never leads
+    FinalizeOwn,    \* finalize raises the level to at most the leader's own release
+    Raise,          \* finalize only raises the level
+    HaltUnknown     \* a replica halts at a kind above its release
+
+Releases == 1..MaxRelease
+
+VARIABLES
+    level,      \* the committed format level, 0 before the first leader writes it
+    ctlRel,     \* the control-plane leader's release, 0 for none
+    heard,      \* the leader's view: per node, the release of its last report, 0 for none
+    up,         \* per node, its disk committed up
+    rel,        \* per node, the release it runs, 0 while stopped
+    run,        \* per node, its run, counting starts
+    known,      \* per node, the level its run learned, 0 for none yet
+    reports,    \* reports in flight: a node, its run and release
+    answers,    \* membership answers in flight: a node, the run asked and the level
+    log,        \* the replicated data: each entry's kind
+    applied,    \* per node, the entries its disk applied
+    halted,     \* per node, its replicas halted at a kind it cannot read
+    raised,     \* history: the levels the first leader or finalize wrote
+    budget      \* starts, writes and elections left
+
+vars == <<level, ctlRel, heard, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+
+Init ==
+    /\ level = 0
+    /\ ctlRel \in Releases
+    /\ heard = [n \in Nodes |-> 0]
+    /\ up = [n \in Nodes |-> FALSE]
+    /\ rel = [n \in Nodes |-> 0]
+    /\ run = [n \in Nodes |-> 0]
+    /\ known = [n \in Nodes |-> 0]
+    /\ reports = {}
+    /\ answers = {}
+    /\ log = <<>>
+    /\ applied = [n \in Nodes |-> 0]
+    /\ halted = [n \in Nodes |-> FALSE]
+    /\ raised = {}
+    /\ budget = [s |-> MaxStarts, w |-> MaxWrites, e |-> MaxElections]
+
+Running(n) == rel[n] # 0
+\* Whether a replica of release r reading entries 1..k meets a kind it cannot read.
+Unreadable(r, k) == \E i \in 1..k : log[i] > r
+
+-----------------------------------------------------------------------------
+\* The control plane.
+
+\* The first leader of a new cluster commits its own release as the level.
+Boot ==
+    /\ level = 0 /\ ctlRel # 0
+    /\ level' = ctlRel
+    /\ raised' = raised \cup {ctlRel}
+    /\ UNCHANGED <<ctlRel, heard, up, rel, run, known, reports, answers, log, applied, halted, budget>>
+
+\* The leader fails; its view of the nodes goes with it.
+CtlFail ==
+    /\ ctlRel # 0
+    /\ ctlRel' = 0
+    /\ heard' = [n \in Nodes |-> 0]
+    /\ UNCHANGED <<level, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+
+\* A voter of release r leads, having read the committed level from its replica.
+Elect(r) ==
+    /\ ctlRel = 0 /\ budget.e > 0
+    /\ CtlRefuses => r >= level
+    /\ ctlRel' = r
+    /\ budget' = [budget EXCEPT !.e = @ - 1]
+    /\ IF ~BootOnce /\ level # 0
+       THEN level' = r
+       ELSE UNCHANGED level
+    /\ UNCHANGED <<heard, up, rel, run, known, reports, answers, log, applied, halted, raised>>
+
+\* The leader takes a report: a node below the level counts as silent, and otherwise its disk is
+\* marked up; it answers the report's run with the committed level.
+Hear(m) ==
+    /\ ctlRel # 0 /\ level # 0
+    /\ reports' = reports \ {m}
+    /\ IF m.r >= level
+       THEN heard' = [heard EXCEPT ![m.n] = m.r] /\ up' = [up EXCEPT ![m.n] = TRUE]
+       ELSE UNCHANGED <<heard, up>>
+    /\ answers' = answers \cup {[n |-> m.n, run |-> m.run, l |-> level]}
+    /\ UNCHANGED <<level, ctlRel, rel, run, known, log, applied, halted, raised, budget>>
+
+\* No report from n reached the leader within node_down_after.
+Expire(n) ==
+    /\ heard[n] # 0
+    /\ heard' = [heard EXCEPT ![n] = 0]
+    /\ UNCHANGED <<level, ctlRel, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+
+\* The leader marks down the disk of a node it has not heard from.
+MarkDown(n) ==
+    /\ ctlRel # 0 /\ up[n] /\ heard[n] = 0
+    /\ up' = [up EXCEPT ![n] = FALSE]
+    /\ UNCHANGED <<level, ctlRel, heard, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+
+\* `rock-solid upgrade --finalize` raises the level to l once the leader has heard from every
+\* node with a disk up and from none on a release below l.
+Finalize(l) ==
+    /\ ctlRel # 0 /\ level # 0
+    /\ Raise => l > level
+    /\ FinalizeOwn => l <= ctlRel
+    /\ \A n \in Nodes : (up[n] => heard[n] # 0) /\ (heard[n] # 0 => heard[n] >= l)
+    /\ level' = l
+    /\ raised' = raised \cup {l}
+    /\ UNCHANGED <<ctlRel, heard, up, rel, run, known, reports, answers, log, applied, halted, budget>>
+
+-----------------------------------------------------------------------------
+\* The storage nodes.
+
+\* Node n starts, or restarts, on release r: an upgrade, a rollback or the same release again.
+Start(n, r) ==
+    /\ budget.s > 0
+    /\ rel' = [rel EXCEPT ![n] = r]
+    /\ run' = [run EXCEPT ![n] = @ + 1]
+    /\ known' = [known EXCEPT ![n] = 0]
+    /\ halted' = [halted EXCEPT ![n] = FALSE]
+    /\ budget' = [budget EXCEPT !.s = @ - 1]
+    /\ UNCHANGED <<level, ctlRel, heard, up, reports, answers, log, applied, raised>>
+
+Crash(n) ==
+    /\ Running(n)
+    /\ rel' = [rel EXCEPT ![n] = 0]
+    /\ UNCHANGED <<level, ctlRel, heard, up, run, known, reports, answers, log, applied, halted, raised, budget>>
+
+Report(n) ==
+    /\ Running(n)
+    /\ reports' = reports \cup {[n |-> n, run |-> run[n], r |-> rel[n]]}
+    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, answers, log, applied, halted, raised, budget>>
+
+\* Node n's run takes an answer: above its release it stops; otherwise the level is learned and,
+\* on the run's first answer, its disk recovers what it applied, halting at a kind it cannot read.
+Learn(a) ==
+    LET n == a.n IN
+    /\ answers' = answers \ {a}
+    /\ IF Running(n) /\ a.run = run[n]
+       THEN IF StopAbove /\ a.l > rel[n]
+            THEN rel' = [rel EXCEPT ![n] = 0] /\ UNCHANGED <<known, halted>>
+            ELSE /\ known' = [known EXCEPT ![n] = IF a.l > @ THEN a.l ELSE @]
+                 /\ halted' = [halted EXCEPT ![n] = @ \/ known[n] = 0 /\ HaltUnknown /\ Unreadable(rel[n], applied[n])]
+                 /\ UNCHANGED rel
+       ELSE UNCHANGED <<rel, known, halted>>
+    /\ UNCHANGED <<level, ctlRel, heard, up, run, reports, log, applied, raised, budget>>
+
+Drop(a) ==
+    /\ answers' = answers \ {a}
+    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, reports, log, applied, halted, raised, budget>>
+
+Ready(n) == Running(n) /\ known[n] # 0 /\ ~halted[n]
+
+\* A leader on node n writes an entry of kind k.
+Write(n, k) ==
+    /\ Ready(n) /\ budget.w > 0
+    /\ k <= rel[n]
+    /\ Gate => k <= known[n]
+    /\ log' = Append(log, k)
+    /\ budget' = [budget EXCEPT !.w = @ - 1]
+    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, reports, answers, applied, halted, raised>>
+
+\* Node n applies the next entry, or halts at a kind it cannot read.
+Apply(n) ==
+    /\ Ready(n) /\ applied[n] < Len(log)
+    /\ IF HaltUnknown /\ log[applied[n] + 1] > rel[n]
+       THEN halted' = [halted EXCEPT ![n] = TRUE] /\ UNCHANGED applied
+       ELSE applied' = [applied EXCEPT ![n] = @ + 1] /\ UNCHANGED halted
+    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, reports, answers, log, raised, budget>>
+
+Next ==
+    \/ Boot \/ CtlFail
+    \/ \E r \in Releases : Elect(r)
+    \/ \E m \in reports : Hear(m)
+    \/ \E n \in Nodes : Expire(n) \/ MarkDown(n) \/ Crash(n) \/ Report(n) \/ Apply(n)
+    \/ \E l \in Releases : Finalize(l)
+    \/ \E n \in Nodes, r \in Releases : Start(n, r)
+    \/ \E a \in answers : Learn(a) \/ Drop(a)
+    \/ \E n \in Nodes, k \in Releases : Write(n, k)
+
+Spec == Init /\ [][Next]_vars
+
+-----------------------------------------------------------------------------
+\* Properties.
+
+TypeOK ==
+    /\ level \in 0..MaxRelease /\ ctlRel \in 0..MaxRelease
+    /\ \A n \in Nodes : heard[n] \in 0..MaxRelease /\ rel[n] \in 0..MaxRelease /\ known[n] \in 0..MaxRelease
+    /\ \A i \in DOMAIN log : log[i] \in Releases
+
+\* Every entry on any disk is of a kind the committed level allows, so every release from the
+\* level on, which the previous one is until finalize, reads it: a rollback before finalize finds
+\* nothing it cannot read.
+KindsWithinLevel == \A i \in DOMAIN log : log[i] <= level
+
+\* Only the first leader and finalize set the level.
+LevelByFinalize == level = 0 \/ level \in raised
+
+\* Neither a control-plane leader nor a node that learned the level runs a release below it.
+NoOldRunning ==
+    /\ ctlRel # 0 => ctlRel >= level
+    /\ \A n \in Nodes : Running(n) => known[n] <= rel[n]
+
+\* No replica serving has applied a kind its release cannot read.
+ReadsOnlyKnown ==
+    \A n \in Nodes : Ready(n) => ~Unreadable(rel[n], applied[n])
+
+LevelNeverDown == [][level' >= level]_level
+
+=============================================================================

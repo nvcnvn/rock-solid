@@ -14,6 +14,13 @@ compare/neg-majority-of-reports	meta.majorityOfReports	TestPlantedComparisonBugs
 compare/neg-no-group-halt	meta.noGroupHalt	TestPlantedComparisonBugsHaltTheWrongReplicas
 compare/neg-no-minority-halt	meta.noMinorityHalt	TestPlantedComparisonBugsHaltTheWrongReplicas
 compare/neg-own-hash	meta.ownHash	TestPlantedComparisonBugsHaltTheWrongReplicas
+format/neg-boot-every-leader	meta.bootEveryLeader	TestPlantedFormatBugsBreakTheLevel
+format/neg-finalize-above-own	meta.finalizeAboveOwn	TestPlantedFormatBugsBreakTheLevel
+format/neg-finalize-lower	none	Two layers hold the rule, so cutting one breaks nothing: SetFormat refuses a level not above the committed one, and the commit writes the higher of the committed and staged levels (members.go's put of CtlFormat)
+format/neg-keep-running	node.keepRunning	TestAProcessStopsOnALevelAboveItsRelease
+format/neg-no-halt	none	A replica cannot apply an entry it cannot decode: it halts at it (shard.go's decodes check, TestAFollowerHaltsAtAnEntryItCannotDecode), and going on past it is the halt plant applyPastHalt, which the auditor catches
+format/neg-old-ctl-leads	meta.oldLeads	TestPlantedFormatBugsBreakTheLevel
+format/neg-write-ungated	open	Format-level writes gated
 epoch/neg-accept-old-report	chunkstore.oldReport	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-ack-on-lone-copy	chunkstore.ackOnLoneCopy	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-activate-before-durable	chunkstore.activateEarly	TestPlantedPeeringBugsBreakTheFaultRun
