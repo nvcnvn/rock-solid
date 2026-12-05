@@ -82,7 +82,7 @@ func newCluster(ctls int) *cluster {
 		f := &Facts{Schema: FactsV1, Node: Node{ID: n, Release: 7, Roles: []string{"storage"}, Hosts: hosts},
 			Disks: []Disk{{Disk: n, State: "open", Path: fmt.Sprintf("/dev/disk/by-id/nvme-%d", n)}}, Table: tb,
 			Map:      Map{Epoch: 7, Sessions: 4, ShardMap: 3, Format: 1, ReportsTo: 10},
-			Replicas: []Replica{{Group: 2, ID: uint64(n), Leader: 1}}}
+			Replicas: []Replica{{Group: 2, ID: uint64(n), Term: 2, Leader: 1, Commit: 10, Applied: 10}}}
 		for j := range uint32(6) {
 			if j%3+1 == n {
 				f.Members = append(f.Members, Member{Disk: n, Pool: 1, PG: j, Interval: 2, Role: "primary", Active: true, State: "recovered"})
@@ -345,6 +345,29 @@ func TestAGroupWhoseStoresAllStoppedSaysItStaysDown(t *testing.T) {
 	i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group") })
 	if i < 0 || !strings.Contains(st.Now[i].Text, "replaces none") || strings.Contains(st.Now[i].Text, "after refill_after") {
 		t.Fatalf("items %+v", st.Now)
+	}
+}
+
+// A group whose replacement voter never heard from a leader, after the voter it replaced lost its
+// log, has no majority and no leader (#92): the empty replica does not count as up, and explain
+// shows each replica's term and commit.
+func TestAGroupWithAnEmptyVoterAndNoLeaderHasNoMajority(t *testing.T) {
+	c := newCluster(1)
+	g := &c.node(10).Ctl.Groups[1]
+	g.Voters = g.Voters[1:]
+	for n := uint32(1); n <= 3; n++ {
+		c.node(n).Replicas[0].Leader = 0
+	}
+	c.node(1).Replicas = nil
+	c.node(3).Replicas[0].Term, c.node(3).Replicas[0].Commit = 0, 0
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group 2") })
+	if st.State != Unavailable || i < 0 || !strings.Contains(st.Now[i].Text, "1 of 2 voters up") || !strings.Contains(st.Now[i].Text, "no leader") {
+		t.Fatalf("state %s, items %+v", st.Name, st.Now)
+	}
+	out, err := st.Explain("group", "2")
+	if err != nil || !strings.Contains(out, "replica 2 on disk 2, term 2, commit 10, no leader known") || !strings.Contains(out, "replica 3 on disk 3, empty: term 0") {
+		t.Fatalf("explain group 2: %v\n%s", err, out)
 	}
 }
 

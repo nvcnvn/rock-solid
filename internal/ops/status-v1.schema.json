@@ -312,6 +312,34 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "replicas": {
+            "items": {
+              "properties": {
+                "commit": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "leader": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "node": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "term": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "text": {
             "type": "string",
             "x-rock-solid-name": true

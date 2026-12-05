@@ -535,7 +535,19 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if v.ID != 0 && v.ID == g.Leader {
 				b.WriteString(", leader")
 			}
+			if i := slices.IndexFunc(g.Replicas, func(r GroupReplica) bool { return r.ID == v.ID }); v.ID != 0 && i >= 0 {
+				b.WriteString(", " + replicaRead(g.Replicas[i]))
+			}
 			b.WriteString("\n")
+		}
+		for _, r := range g.Replicas {
+			if !slices.ContainsFunc(g.Voters, func(v Voter) bool { return v.ID == r.ID }) {
+				b.WriteString(fmt.Sprintf("replica  %s replica %d, not in the plan", NodeName(r.Node), r.ID))
+				if r.ID == g.Leader {
+					b.WriteString(", leader")
+				}
+				b.WriteString(", " + replicaRead(r) + "\n")
+			}
 		}
 		if g.Purge != "" {
 			b.WriteString("purger   " + g.Purge + "\n")
@@ -643,4 +655,20 @@ func (d *DiskStatus) rejoinText() string {
 		rejoin += "; sooner while a PG it belongs to cannot serve without it"
 	}
 	return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, rejoin)
+}
+
+// replicaRead is what a metadata replica's node reported of it: its term, commit index and the leader
+// it follows, which a leader's own line says.
+func replicaRead(r GroupReplica) string {
+	if r.Term == 0 && r.Commit == 0 {
+		return "empty: term 0, nothing committed, no leader has reached it"
+	}
+	read := fmt.Sprintf("term %d, commit %d", r.Term, r.Commit)
+	switch r.Leader {
+	case r.ID:
+		return read
+	case 0:
+		return read + ", no leader known"
+	}
+	return fmt.Sprintf("%s, follows replica %d", read, r.Leader)
 }

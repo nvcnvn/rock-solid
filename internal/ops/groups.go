@@ -78,11 +78,18 @@ func (v *view) groups() []GroupStatus {
 			continue
 		}
 		s := GroupStatus{Group: g.Group, Voters: g.Voters}
-		var live uint32
+		for _, f := range v.read {
+			for _, r := range f.Replicas {
+				if r.Group == g.Group {
+					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader})
+				}
+			}
+		}
+		var live, empty uint32
 		var causes []string
 		for _, vt := range g.Voters {
 			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
-			halted := false
+			halted, blank := false, false
 			for _, f := range v.read {
 				for _, r := range f.Replicas {
 					if r.Group == g.Group && r.ID == vt.ID {
@@ -91,6 +98,8 @@ func (v *view) groups() []GroupStatus {
 							halted, causes = true, append(causes, "stopped: "+r.Error)
 						case r.HaltIndex != 0:
 							halted, causes = true, append(causes, r.HaltCause)
+						case r.Term == 0 && r.Commit == 0:
+							blank = true
 						}
 						s.Leader = max(s.Leader, r.Leader)
 					}
@@ -102,7 +111,10 @@ func (v *view) groups() []GroupStatus {
 			if halted {
 				s.Halted++
 			}
-			if up && !halted {
+			if up && blank {
+				empty++
+			}
+			if up && !halted && !blank {
 				live++
 			}
 		}
@@ -110,6 +122,16 @@ func (v *view) groups() []GroupStatus {
 		s.Purge, s.purgeBad = v.purger(g.Group)
 		if n := len(g.Voters); s.Health == Healthy && n < groupVoters {
 			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata", n, groupVoters)
+		}
+		if empty > 0 {
+			s.Text += fmt.Sprintf("; %d up but empty, at term 0 with nothing committed", empty)
+		}
+		if len(s.Replicas) > 0 && !slices.ContainsFunc(s.Replicas, func(r GroupReplica) bool { return r.Leader != 0 }) {
+			if s.Health == Healthy {
+				s.Health, s.Text = Degraded, "no leader known: its voters are electing one"
+			} else {
+				s.Text += "; no leader"
+			}
 		}
 		out = append(out, s)
 	}

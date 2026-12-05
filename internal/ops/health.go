@@ -217,21 +217,32 @@ type PGMember struct {
 }
 
 // GroupStatus is a metadata group, or the control-plane group: its voters, how many are up and
-// halted, and the leader its replicas support, 0 for none.
+// halted, the leader its replicas support, 0 for none, and each replica of a metadata group read.
 type GroupStatus struct {
-	Group   uint64  `json:"group"`
-	Control bool    `json:"control_plane"`
-	Voters  []Voter `json:"voters"`
-	Up      uint32  `json:"up"`
-	Halted  uint32  `json:"halted"`
-	Leader  uint64  `json:"leader"`
-	Health  State   `json:"health"`
-	Text    string  `json:"text" name:"yes"`
+	Group    uint64         `json:"group"`
+	Control  bool           `json:"control_plane"`
+	Voters   []Voter        `json:"voters"`
+	Replicas []GroupReplica `json:"replicas"`
+	Up       uint32         `json:"up"`
+	Halted   uint32         `json:"halted"`
+	Leader   uint64         `json:"leader"`
+	Health   State          `json:"health"`
+	Text     string         `json:"text" name:"yes"`
 	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
 	// whose leader this collector did not read.
 	Purge string `json:"purge" name:"no"`
 	// purgeBad is whether Purge says the purger is missing or stalled.
 	purgeBad bool
+}
+
+// GroupReplica is a replica of a metadata group as its node reported it: its term, commit index and
+// the leader it supports, 0 for none.
+type GroupReplica struct {
+	ID     uint64 `json:"id"`
+	Node   uint32 `json:"node"`
+	Term   uint64 `json:"term"`
+	Commit uint64 `json:"commit"`
+	Leader uint64 `json:"leader"`
 }
 
 // MountStatus is a mount: its node, volume and the pod from its publish path, its session, and
