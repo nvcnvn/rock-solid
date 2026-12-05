@@ -286,6 +286,32 @@ func TestARefusedWriteBacksOff(t *testing.T) {
 	}
 }
 
+// A write sent again and answered in one pass, as when a node's pass hands the mount its lease
+// (which sends what is due) before the answer to the write's first send, keeps its buffer until a
+// later pass: the pass's actions, its send among them, are made only once the pass ends.
+func TestAWriteAnsweredInThePassThatSentItAgainKeepsItsBufferForThatSend(t *testing.T) {
+	h := newTClient(t, rtable(1, 2))
+	h.write(1, 0, []byte("a"))
+	_, first := h.updates()
+	h.at(h.ctx.Now + ClientResendAfter)
+	_, again := h.updates()
+	if len(again) != 1 {
+		t.Fatalf("%d sends again", len(again))
+	}
+	h.answer(first[0], Response{Kind: KindReply, Status: StatusOK})
+	if len(h.done) != 1 {
+		t.Fatalf("%d completions", len(h.done))
+	}
+	pool := h.ctx.Pool.(*sim.Pool)
+	if !pool.Valid(again[0].Msg.Buf) {
+		t.Fatal("the answer freed the buffer its pass's send names")
+	}
+	h.at(h.ctx.Now + 1)
+	if pool.Valid(again[0].Msg.Buf) {
+		t.Fatal("a later pass kept the answered write's buffer")
+	}
+}
+
 // A refusal from a primary the write no longer waits on, the one before a new table moved it, does
 // not send the write again early.
 func TestALateRefusalFromTheOldPrimaryIsIgnored(t *testing.T) {
