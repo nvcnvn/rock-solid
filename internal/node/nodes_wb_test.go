@@ -699,7 +699,7 @@ func (w *wbRun) stuck() error {
 
 // wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed: one
 // shows each of wbCounts.short's counts.
-const wbFirstSeed, wbSeeds = 10, 4
+const wbFirstSeed, wbSeeds = 14, 4
 
 // short names the counts that show nothing a write-back run's seeds should show together.
 func (c *wbCounts) short() []string {
