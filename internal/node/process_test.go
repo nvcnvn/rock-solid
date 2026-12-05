@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -307,14 +308,14 @@ func (r *procRun) start() {
 func runProc(seed uint64, plants procPlants) (map[string]int, error) {
 	r := &procRun{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), plants: plants, now: 1, pool: core.NewPool([][]byte{make([]byte, 1<<16)}, 0), shapes: map[string]int{}}
 	r.h.upAt = core.Tick(r.rng.Int64N(int64(4 * HoldRetry)))
-	for range 80 {
+	for i := 0; r.err == nil && (i < 80 || i < 800 && slices.ContainsFunc(procShapes, func(s string) bool { return r.shapes[s] == 0 })); i++ {
 		r.start()
-		if r.err != nil {
-			break
-		}
 	}
 	return r.shapes, r.err
 }
+
+// procShapes are the starts every seed's run takes, starting past 80 until it took each.
+var procShapes = []string{"adopts", "anew", "unreadable", "late holder", "killed", "gone with a hold in flight", "unheld", "holder restarted while held"}
 
 // A restart adopts the mount its holder holds, resuming its session under an incarnation above
 // every earlier one, mounts anew when nothing is held, and leaves a held mount whose state does
@@ -327,7 +328,7 @@ func TestARestartedProcessAdoptsOrMountsAnew(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		for _, s := range []string{"adopts", "anew", "unreadable", "late holder", "killed", "gone with a hold in flight", "unheld", "holder restarted while held"} {
+		for _, s := range procShapes {
 			if shapes[s] == 0 {
 				t.Fatalf("seed %d: no start %s: %v", seed, s, shapes)
 			}
