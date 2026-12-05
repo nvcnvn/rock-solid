@@ -1,10 +1,14 @@
 {{- if .Values.metaExport.schedule }}
+{{- /* A hook, which --wait does not wait on: a WaitForFirstConsumer class binds the claim only at
+the first export. Hooks are left by an uninstall, and the claim is made only while absent, so
+before-hook-creation never deletes one holding exports. */}}
+{{- if not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "%s-meta-exports" .Release.Name)) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-meta-exports
   labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: {{ .Release.Name }}}
-  annotations: {helm.sh/resource-policy: keep}
+  annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]
   {{- with .Values.metaExport.storageClass }}
@@ -12,6 +16,7 @@ spec:
   {{- end }}
   resources: {requests: {storage: {{ .Values.metaExport.size }}}}
 ---
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:

@@ -9,9 +9,6 @@ assumes you know Kubernetes, Helm and CSI.
 - No upgrades across builds: daemons of different builds cannot talk to each other, so a new build
   means stopping the workloads and every daemon ([Changing the cluster](#changing-the-cluster)).
   `rock-solid upgrade` only restarts nodes one at a time.
-- A voter started with `-format` does not start again once its log is formatted: in-cluster, a voter
-  pod that restarts, on a reboot or an upgrade, crash-loops until you remove `-format` from its
-  DaemonSet ([a new build](#a-new-build)); on hosts, run it with `-format` once and supervise it without.
 - Every daemon learns the storage nodes from its command line, so adding or replacing a storage node
   means restarting every other daemon ([Changing the cluster](#changing-the-cluster)).
 - Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
@@ -130,13 +127,12 @@ helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version ${V#v} \
 ```
 
 The install ends once pool 1 exists: a Job creates it, retried until the voters have a leader and
-the drives have joined. Leave out `--wait`: it also waits for the daily export's
-PersistentVolumeClaim, which a `WaitForFirstConsumer` default class (k3s's `local-path`, most cloud
-classes) binds only at the first export, so the install times out with `context deadline exceeded`,
-every pod Running and no pool created. The same holds for every `helm upgrade` below. A voter keeps
-its log in `/var/lib/rock-solid` on its node, and a storage node's admin port is 9400, a voter's
-9401. Helm prints notes only for a value still missing, so a complete install prints none. Add
-`tolerations` to run voters and storage nodes on tainted nodes.
+the drives have joined; `--wait` also waits for every pod to run. The daily export's
+PersistentVolumeClaim is made in the default class, or `metaExport.storageClass`; a
+`WaitForFirstConsumer` class (k3s's `local-path`, most cloud classes) binds it at the first export.
+A voter keeps its log in `/var/lib/rock-solid` on its node, and a storage node's admin port is
+9400, a voter's 9401. Helm prints notes only for a value still missing, so a complete install
+prints none. Add `tolerations` to run voters and storage nodes on tainted nodes.
 
 If the install fails in its post-install hook, `kubectl -n rock-solid logs job/rs-pool-1` says why,
 and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 5) lists a drive a node would not format.
@@ -161,11 +157,10 @@ rock-solid ctl -node 1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -format -
 rock-solid node -node 11 -ctl $CTL -peers $PEERS -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400
 ```
 
-The voter's first start formats its log; a voter given `-format` again refuses the formatted file
-and exits. So once it serves, stop it and run both under a supervisor that restarts them, the voter
-without `-format`: `systemd-run --unit rs-ctl -p Restart=always -p RestartSec=2 rock-solid ctl -node
-1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -admin 10.0.0.1:9401` (or a `.service` file). Add
-`-device` once per drive, and `-memory <MiB>` to bound a daemon's memory.
+The voter's first start formats its log, and a later start with `-format` opens it; `-format`
+refuses a file holding anything else. Run both under a supervisor that restarts them, such as
+`systemd-run --unit rs-ctl -p Restart=always -p RestartSec=2 <the command>` or a `.service` file.
+Add `-device` once per drive, and `-memory <MiB>` to bound a daemon's memory.
 
 Once the storage nodes are up, create pool 1 with three copies, each on another node (`-preset rep2`
 for two, `-preset none` for one host). It fails until the voters have a leader and the drives have
@@ -276,14 +271,10 @@ restart each daemon the same way.
    `kubectl get volumeattachment` lists none of the driver's.
 2. `helm upgrade rs oci://ghcr.io/nvcnvn/charts/rock-solid --version <new> -n rock-solid -f rock-solid.yaml`.
    The CSI controller and the exporter restart on the new image at once; nothing else does.
-3. Remove `-format` from each voter's DaemonSet (`kubectl -n rock-solid edit ds rs-voter-<id>`), then
-   delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node` and the
+3. Delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node` and the
    `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` and start each on the new
    binary.
 4. Once `rock-solid status` reads as before, start the workloads again.
-
-`helm upgrade` puts `-format` back in the voters' DaemonSets, so repeat step 3's edit after every
-upgrade until the voter accepts it again.
 
 ## Uninstall and wipe the disks
 

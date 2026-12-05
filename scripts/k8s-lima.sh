@@ -13,8 +13,9 @@
 #   pull V   helm-install chart version V and its image as the release workflow published them to
 #            GHCR, in place of an earlier install
 #   incluster  helm-install the chart forming the cluster itself, a voter on rs-rdma1 and a storage
-#            node on each VM over a loop device on a fresh file, pool 1 of two copies; upgrade it
-#            again, which changes nothing, run pods against it, then uninstall it
+#            node on each VM over a loop device on a fresh file, pool 1 of two copies, with --wait;
+#            upgrade it again, which changes nothing, restart the voter's pod, which comes back
+#            leading, run pods against it, then uninstall it, which leaves the exports' claim
 #   pods     two pods, one per node, write one PVC with an fsGroup; an SMB class's PVC keeps case_index
 #   restart  a pod's fsynced appends go on, none lost and the volume not mounted again, across a
 #            delete of its node's mounter pod
@@ -158,11 +159,16 @@ image: {repository: ${image%:*}, tag: ${image##*:}, pullPolicy: Never}
 YAML
 		export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 		helm install rs /tmp/chart -f /tmp/incluster.yaml --wait --timeout 5m
-		helm upgrade rs /tmp/chart -f /tmp/incluster.yaml --wait --timeout 2m"
+		helm upgrade rs /tmp/chart -f /tmp/incluster.yaml --wait --timeout 2m
+		kubectl delete pod -l app.kubernetes.io/name=rock-solid-voter --wait
+		timeout 120 bash -c 'until /root/csi/rock-solid pool 1 -ctl 1=$ip1:7000 -preset rep2 -timeout 5s; do sleep 2; done'
+		[ \$(kubectl get pod -l app.kubernetes.io/name=rock-solid-voter -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}') = 0 ]"
 	limactl copy scripts/k8s-pods.yaml rs-rdma1:/tmp/k8s-pods.yaml
 	limactl copy scripts/k8s-pods-test.sh rs-rdma1:/tmp/k8s-pods-test.sh
 	on rs-rdma1 "RS_CTL=1=$ip1:7000 RS_PEERS=2=$ip1:7100,3=$ip2:7100 bash -euo pipefail /tmp/k8s-pods-test.sh
-		KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm uninstall rs --wait"
+		export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+		helm uninstall rs --wait
+		kubectl delete pvc rs-meta-exports"
 	for vm in "${vms[@]}"; do
 		on "$vm" 'rm -rf /var/lib/rock-solid; losetup -j /root/csi/disk | cut -d: -f1 | xargs -r -n1 losetup -d; rm -f /root/csi/disk'
 	done ;;
