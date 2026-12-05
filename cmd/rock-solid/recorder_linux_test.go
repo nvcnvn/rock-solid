@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -210,6 +211,8 @@ func TestRingsLeaveALateLoopsDump(t *testing.T) {
 // A start whose -memory covers its pools, page slabs and heap but not its loops' rings is refused,
 // and one that covers them too starts.
 func TestMemoryBudgetCountsRings(t *testing.T) {
+	limit := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(limit) })
 	dir := t.TempDir()
 	start := func(memory int64, records int) error {
 		p, err := newNode(nodeConfig{Node: 2, Ctls: []voter{{1, local(1)}}, Group: 1, Listen: local(freeBase(t, 2)), Devices: []string{filepath.Join(dir, "none")},
