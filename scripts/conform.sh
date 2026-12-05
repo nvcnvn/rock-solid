@@ -196,10 +196,11 @@ coverage() {
 			for (k in took) print "cover", k, took[k], "real,", stutter[k], "stutter,", traces[k] + 0, "traces"
 			if ("voters" in m) {
 				n = split("Replicate Fortify Commit Leave Apply Restart AskLeader AddLearner Swap Delete DeleteOnPlan Crash Halt Die " \
-					"Notice Elect Transfer HandOffFails Lapse Wipe", a)
+					"Notice Elect Transfer HandOffFails Lapse Wipe Start", a)
 				# Untaken, with why: DeleteOnPlan, enabled only with DeleteOnCommitted off; HandOffFails, which needs a
 				# halted leader stepping down in the term its hand-off failed in, as the halted-silent plant baseline does;
-				# Wipe, as no voters run loses a log (A voter whose log is gone rejoins without its vote).
+				# Wipe and Start, as no voters run loses a log, and the trace starts with every log made (A voter whose
+				# log is gone rejoins without its vote).
 				never = ""
 				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
 				print "voters never taken:" never

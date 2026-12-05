@@ -253,11 +253,14 @@ voters/ci-leave.cfg	144
 voters/ci-live-moved.cfg	308
 voters/ci-live.cfg	12
 voters/ci-restart.cfg	510
+voters/ci-start-live-5.cfg	76
+voters/ci-start-live.cfg	2
 voters/ci-swap.cfg	737
 voters/ci-two-plans-live.cfg	30
 voters/ci-two-plans.cfg	183
-voters/ci-wipe-joint.cfg	112
-voters/ci-wipe.cfg	230
+voters/ci-two-wipes-5.cfg	94
+voters/ci-wipe-joint.cfg	76
+voters/ci-wipe.cfg	200
 voters/neg-campaign-unapplied.cfg	274
 voters/neg-conf-commit-not-durable.cfg	8
 voters/neg-delete-on-plan.cfg	1
