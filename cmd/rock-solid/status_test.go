@@ -229,6 +229,11 @@ func TestExplainReadsADump(t *testing.T) {
 		strings.Contains(out.String(), "can't reach node-6") {
 		t.Fatalf("status of a dump with an answer that does not decode:\n%s", out.String())
 	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if _, unreached, ok := strings.Cut(line, "can't reach "); ok && strings.HasPrefix(line, "nodes ") && slices.Contains(strings.Split(unreached, ", "), "node-6") {
+			t.Fatalf("status's nodes line counts node-6, which answered, among the nodes it can't reach: %s", line)
+		}
+	}
 }
 
 // status, explain and facts read an unpacked support bundle's nodes/<id>/facts.json, redacted, as
