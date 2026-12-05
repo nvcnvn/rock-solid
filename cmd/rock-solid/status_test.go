@@ -211,3 +211,22 @@ func TestStatusFromAnEmptyDumpSaysSo(t *testing.T) {
 		t.Fatalf("status --from an empty directory exits %d:\n%s", code, out.String())
 	}
 }
+
+// Review upgrade1, blocker 2: upgrade takes the status flags, --from among them, and restarts real
+// nodes on what saved answers say; it must refuse them. The walk here continues an earlier one, so
+// it takes no export first.
+func TestUpgradeRefusesSavedAnswers(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if err := errors.Join(os.MkdirAll(filepath.Join(cfg, "rock-solid"), 0o755),
+		os.WriteFile(filepath.Join(cfg, "rock-solid", "default.upgrade.json"), []byte(`{"done":[9]}`), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	dir := savedVoter(t, true)
+	marker := filepath.Join(t.TempDir(), "restarted")
+	var out, errs strings.Builder
+	code := runUpgrade([]string{"--from", dir, "--kubectl", "none", "--wait", "1ms", "--restart", "echo {id} >> " + marker}, &out, &errs)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("upgrade over saved answers restarted a node and exits %d: %s%s", code, out.String(), errs.String())
+	}
+}

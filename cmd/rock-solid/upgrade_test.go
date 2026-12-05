@@ -146,3 +146,69 @@ func TestUpgradeTakesTheNextNodeOnlyWhenHealthy(t *testing.T) {
 		}
 	})
 }
+
+// Review upgrade1, blocker 1: a node the walk's read did not reach, which status still reads as
+// Healthy (node_unreached only informs, TestUnreachableIsNotDown), has no run to compare, so its
+// old run passes for a new one and the walk takes the next node with it never restarted.
+func TestUpgradeWaitsForANewRunOfANodeItDidNotRead(t *testing.T) {
+	// The walk's read before node k+2 misses that node, whose restart then does nothing.
+	for k := range 2 {
+		c := newUpgradeCluster(t, 1)
+		w := c.walk()
+		node := uint32(k + 2)
+		read := w.read
+		w.read = func() (*ops.Status, map[uint32]uint64) {
+			st, runs := read()
+			if len(c.restarted) == k {
+				delete(runs, node)
+				st.Nodes[slices.IndexFunc(st.Nodes, func(n ops.NodeStatus) bool { return n.Node == node })].Read = false
+			}
+			return st, runs
+		}
+		restart := w.restart
+		w.restart = func(n ops.NodeStatus) error {
+			if n.Node == node {
+				c.restarted = append(c.restarted, n.Node)
+				return nil
+			}
+			return restart(n)
+		}
+		if err := w.run(); err == nil || len(c.restarted) > k+1 {
+			t.Fatalf("node %d, unread before its restart, never restarts: %v, restarted %v", node, err, c.restarted)
+		}
+	}
+}
+
+// Review upgrade1, blocker 1: an address the read reached no node at is listed with node ID 0, and
+// status reads Healthy past it, which no rule names; the walk restarts it first.
+func TestUpgradeRestartsNoUnidentifiedAddress(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	w := c.walk()
+	read := w.read
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		st.Nodes = append(st.Nodes, ops.NodeStatus{Addr: "10.0.0.9:9400", Error: "connection refused"})
+		return st, runs
+	}
+	_ = w.run()
+	if slices.Contains(c.restarted, 0) {
+		t.Fatalf("restarted %v, an address of no known node among them", c.restarted)
+	}
+}
+
+// Review upgrade1, blocker 3: a walk left stopped by an error is continued silently by the next
+// one, perhaps of a later release, which leaves the earlier walk's nodes alone and says every node
+// restarted.
+func TestUpgradeSaysItContinuesAnEarlierWalk(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.state = upgradeState{Done: []uint32{2, 3}}
+	w := c.walk()
+	var out strings.Builder
+	w.out = &out
+	if err := w.run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "node-2") {
+		t.Fatalf("a walk leaving node-2 alone for an earlier walk does not say so:\n%s", out.String())
+	}
+}
