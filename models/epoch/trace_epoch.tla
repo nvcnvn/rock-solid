@@ -77,12 +77,10 @@ TornIn(l) ==
     {[d |-> r.d, c |-> r.c] :
        r \in {y \in l.rep : y.logged > y.whole /\ y.list = NoMiss /\ y.d \in UpIn(l.p, l.iv)}}
 
-\* The code's lists are the spec's under T, the members of U Entry leaves off.
 ListsMatch(l) ==
-    LET T == {x \in TornIn(l) : Entry(x.d, x.c, l.kept[x.c]) = NoMiss}
-        up == [d : UpIn(l.p, l.iv), c : ChunksOf(l.p)]
-    IN l.listed = {[d |-> x.d, c |-> x.c, v |-> ListOf(x.d, x.c, l.kept[x.c], T)] :
-                     x \in {y \in up : ListOf(y.d, y.c, l.kept[y.c], T) # NoMiss}}
+    LET up == [d : UpIn(l.p, l.iv), c : ChunksOf(l.p)]
+    IN l.listed = {[d |-> x.d, c |-> x.c, v |-> Entry(x.d, x.c, l.kept[x.c])] :
+                     x \in {y \in up : Entry(y.d, y.c, l.kept[y.c]) # NoMiss}}
 
 KeptMatches(l) ==
     \E x \in dec' :

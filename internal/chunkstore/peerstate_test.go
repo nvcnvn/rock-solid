@@ -405,3 +405,64 @@ func TestAPrimarysGatedRecoveryCopyRaisesNoVersion(t *testing.T) {
 		t.Fatalf("reports %+v with the recovery copy of 4.2 gated", got)
 	}
 }
+
+// A member write cut by NoSpace after its first record, with no crash, leaves the version in part, gated as replay gates
+// a crash's. A decision keeping the version below it leaves the member off and counts it a source of it, so once the
+// member settles it reads that version in every block, and so again after a restart, which reports the same.
+func TestAMemberLeftOffUnderAPartNoCrashLeftReadsTheKeptVersion(t *testing.T) {
+	cfg := testConfig()
+	cfg.Log.NoReserve, cfg.Log.Reserve = false, 1000
+	var h *harness
+	var got []ChunkPeer
+	for pad := 0; len(got) != 1 || got[0].Logged == got[0].Whole; pad++ {
+		if pad == 16 {
+			t.Fatalf("no version held in part: %+v", got)
+		}
+		h = smallDisk(t, cfg)
+		h.sync(h.persist(0, 1, 1, nil))
+		for range pad {
+			h.sync(h.write(core.ChunkID{Volume: 2}, 0, fill(core.BlockSize, 1), 0))
+		}
+		mw := int(h.s.maxWrite)
+		for i := range 60 {
+			h.writeReq(chunkC, 0, fill(2*mw*core.BlockSize, byte(i+1)), Request{Version: 1<<32 | uint64(i+1)})
+		}
+		h.settle()
+		got, _ = h.peerState(0, 1)
+		got = slices.DeleteFunc(got, func(c ChunkPeer) bool { return c.Chunk != chunkC })
+	}
+	mw := uint32(h.s.maxWrite)
+	ms := []Member{{Disk: 1}, {Disk: 2}}
+	e := &PGEntry{Members: ms, Interval: 2, Activated: 1, Past: []PastInterval{{Interval: 1, Members: ms}}}
+	replies := []peerReply{
+		{disk: 1, decided: 1, chunks: got},
+		{disk: 2, decided: 1, chunks: []ChunkPeer{{Chunk: chunkC, Whole: got[0].Whole, Logged: got[0].Whole}}},
+	}
+	_, k := keep(e, replies, nil, nil, replicaPlants{})
+	if len(k) != 1 || k[0].kept != got[0].Whole {
+		t.Fatalf("decided %+v, want %#x kept", k, got[0].Whole)
+	}
+	if len(replies[0].list) > 0 {
+		return
+	}
+	want := byte(got[0].Whole)
+	for restarted := range 2 {
+		if restarted > 0 {
+			h.disk.Crash(func(int, core.LBA) bool { return false })
+			h.recoverStore(disklog.ModeOpen)
+			if p, _ := h.peerState(0, 1); !slices.Contains(p, got[0]) {
+				t.Fatalf("restarted, reports %+v, want %+v", p, got[0])
+			}
+		}
+		if _, err := h.s.Settle(&h.ctx, testPool, chunkC, h.s.Settled(testPool, chunkC), &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.take()
+		h.settle()
+		for b := range 2 * mw {
+			if r := h.readNow(chunkC, b*core.BlockSize, 1)[0]; r != want {
+				t.Fatalf("restarted %d: left off as a source of %#x, block %d reads %d, want %d", restarted, got[0].Whole, b, r, want)
+			}
+		}
+	}
+}

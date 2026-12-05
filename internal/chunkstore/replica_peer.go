@@ -442,7 +442,7 @@ func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		r.unsettled = r.Unsettled(q.pg, r.unsettled[:0])
 		for _, c := range r.unsettled {
 			// PeerState answered only once the PG's records were resolved, so nothing is unresolved here.
-			_, _ = r.st.Settle(ctx, q.pg.Pool, c, r.st.Newest(q.pg.Pool, c), &r.sout)
+			_, _ = r.st.Settle(ctx, q.pg.Pool, c, r.st.Settled(q.pg.Pool, c), &r.sout)
 		}
 	}
 	r.persistAnswer(ctx, q.peer, q.msgID, q.pg, done, out)

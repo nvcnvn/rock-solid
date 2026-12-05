@@ -70,7 +70,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		}
 		g := all[lo:hi]
 		k := keepChunk(e, replies, g, ls, plant)
-		k.unfound = k.kept != 0 && !hasSource(e, replies, g, k.kept) && !plant.neverUnfound
+		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *ChunkPeer) bool { return leftOff(c, k.kept, plant) }) && !plant.neverUnfound
 		dst = append(dst, k)
 		for i := range replies {
 			r := &replies[i]
@@ -78,7 +78,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 				continue
 			}
 			j := slices.IndexFunc(g, func(c replyChunk) bool { return c.reply == i })
-			if j < 0 && k.kept != 0 || j >= 0 && !clean(&g[j].ChunkPeer, k.kept) && !(plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept) && !(plant.unlistTorn && g[j].Whole == k.kept && !g[j].Listed) && !(plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed) {
+			if j < 0 && k.kept != 0 || j >= 0 && !leftOff(&g[j].ChunkPeer, k.kept, plant) && !(plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept) && !(plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed) {
 				r.list = append(r.list, ChunkVersion{Chunk: k.chunk, Version: k.kept})
 			}
 		}
@@ -90,10 +90,17 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 // clean reports whether a member holds version v as its newest, logged nothing later and lists nothing.
 func clean(c *ChunkPeer, v uint64) bool { return c.Whole == v && c.Logged == v && !c.Listed }
 
-// hasSource reports whether an up member of e's interval holds v clean, so recovery can read it. A clean disk outside the interval does not count: peering reaches it, recovery does not.
-func hasSource(e *PGEntry, replies []peerReply, g []replyChunk, v uint64) bool {
+// leftOff reports whether a decision keeping v leaves a member off its list: it holds v as its newest whole version and
+// lists nothing. What it logged above v it holds in part and gated, as replay gates a crash's and the store a failed
+// write's, and drops as it settles the decision, so it holds v clean and is a source of it.
+func leftOff(c *ChunkPeer, v uint64, plant replicaPlants) bool {
+	return c.Whole == v && !c.Listed && (c.Logged == v || !plant.listTorn)
+}
+
+// hasSource reports whether an up member of e's interval reports source, so recovery can read it. A disk outside the interval does not count: peering reaches it, recovery does not.
+func hasSource(e *PGEntry, replies []peerReply, g []replyChunk, source func(*ChunkPeer) bool) bool {
 	return slices.ContainsFunc(g, func(c replyChunk) bool {
-		return clean(&c.ChunkPeer, v) && upIn(e, replies[c.reply].disk, e.Interval)
+		return source(&c.ChunkPeer) && upIn(e, replies[c.reply].disk, e.Interval)
 	})
 }
 
@@ -129,12 +136,12 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 	return k
 }
 
-// keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, so is no source of what it holds, or when every up member of e's interval holds v, so the one lacking it is a disk recovery cannot read.
+// keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, its say worth no more than the part, or when every up member of e's interval holds v, so the one lacking it is a disk recovery cannot read.
 func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant replicaPlants) bool {
 	lister, other := false, false
 	for i, r := range replies {
 		if upIn(e, r.disk, intervalOf(v)) && !holds(g, i, v) {
-			if lists(g, i) || !plant.tornVetoes && upIn(e, r.disk, e.Interval) && torn(g, i) {
+			if lists(g, i) || upIn(e, r.disk, e.Interval) && torn(g, i) {
 				lister = true
 			} else {
 				other = true
@@ -144,7 +151,7 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 	if !lister && !other {
 		return true
 	}
-	if !other && !plant.listerVetoes && hasSource(e, replies, g, v) {
+	if !other && !plant.listerVetoes && hasSource(e, replies, g, func(c *ChunkPeer) bool { return clean(c, v) }) {
 		return true
 	}
 	if plant.keepPastMember {

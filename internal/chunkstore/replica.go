@@ -456,7 +456,7 @@ type replicaPlants struct {
 	// member persisted its list; reportDecided reports an activation once the decision is made;
 	// relistNever leaves off the missing list a member that lists a chunk but holds the kept
 	// version as its newest, which with the store's clearListed has a later peering clear the
-	// entry before recovery did; unlistTorn leaves off a member that holds the kept version as its
+	// entry before recovery did; listTorn lists a member that holds the kept version as its
 	// newest whole one with part of a later version logged.
 	stopPreviousOnly  bool
 	lastActivatedOnly bool
@@ -464,9 +464,8 @@ type replicaPlants struct {
 	activateEarly     bool
 	reportDecided     bool
 	relistNever       bool
-	unlistTorn        bool
-	// listerVetoes has a member that lists a chunk veto a version it lacks; tornVetoes has a member
-	// up in the interval holding a later version in part veto it; keepPastMember has a
+	listTorn          bool
+	// listerVetoes has a member that lists a chunk veto a version it lacks; keepPastMember has a
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;
 	// forgetImage has a decision forget that the lead's last one found the primary's image at the
@@ -475,7 +474,6 @@ type replicaPlants struct {
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped.
 	listerVetoes   bool
-	tornVetoes     bool
 	keepPastMember bool
 	writeOnUnfound bool
 	neverUnfound   bool

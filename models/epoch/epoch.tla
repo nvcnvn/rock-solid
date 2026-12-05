@@ -39,7 +39,7 @@ CONSTANTS
     RawRates,   \* [Node -> SUBSET Nat]: CLOCK_MONOTONIC_RAW's rate, per mille of real time
     Slews,      \* [Node -> SUBSET Int]: CLOCK_BOOTTIME's slew, per mille of the raw rate
     MaxTime,    \* real time bound, in units of 10 ms
-    TornLists,  \* TRUE: Peer may list a member that Entry leaves off (ListOf)
+    TornLists,  \* TRUE: Peer may find members holding part of a later version (U)
     Bugs
 
 \* Lease constants of design.md "Lease time", in units of 10 ms and per mille.
@@ -348,7 +348,7 @@ Init ==
     /\ sf = {}
     /\ cf = {}
     /\ dec = {[p |-> p, k |-> 1, n |-> InitMem[p][1], r |-> 1, kept |-> [c \in Chunk |-> 0],
-                gone |-> [c \in ChunksOf(p) |-> {}], img |-> ChunksOf(p), torn |-> {}, unf |-> {}] : p \in PG}
+                gone |-> [c \in ChunksOf(p) |-> {}], img |-> ChunksOf(p), unf |-> {}] : p \in PG}
     /\ act = {[p |-> p, k |-> 1, r |-> 1] : p \in PG}
     /\ rm = {}
     /\ vers = {}
@@ -863,9 +863,9 @@ Reply(d, c) ==
 \* a version such a member lacks, as dropping it would leave a source listing the
 \* chunk: a reached member up in k holds the version clean, its newest, listing
 \* nothing and not in U, and the member lacking it lists the chunk, or is in U,
-\* holding part of a later version, so is no source of what it holds; or every
-\* up member of k holds the version, so the one lacking it is a disk recovery
-\* cannot read. ListerVetoes, TornVetoes and KeepPastMember remove them.
+\* holding part of a later version, its say worth no more than the part; or
+\* every up member of k holds the version, so the one lacking it is a disk
+\* recovery cannot read. ListerVetoes and KeepPastMember remove them.
 Kept(p, L, J, c, k, U) ==
     LET r == [d \in J |-> Reply(d, c)]
         LS == Max({r[d].decided : d \in J} \cup {L})
@@ -882,7 +882,7 @@ Kept(p, L, J, c, k, U) ==
                       /\ \A d \in J \cap UpIn(p, IvOfV(v)) :
                            \/ holds(d, v)
                            \/ r[d].list # NoMiss
-                           \/ ~Bug("TornVetoes") /\ [d |-> d, c |-> c] \in U
+                           \/ [d |-> d, c |-> c] \in U
                    \/ ~Bug("KeepPastMember") /\ \A d \in UpIn(p, k) : holds(d, v)
     IN IF Bug("DecideByOwnInterval")
        THEN Newest({v \in wholes \cup listed : keep(v)})
@@ -896,13 +896,14 @@ Entry(d, c, K) ==
        \/ Bug("NoListAbove") /\ Newest(Held(d, c)) > K /\ miss[d][c] = NoMiss
     THEN NoMiss ELSE K
 
-\* A crash can leave part of a version above a member's newest whole one. The
-\* logs here hold whole versions, so that member's bytes are not modelled: the
-\* set U names the (disk, chunk) pairs that logged part of a later version and
-\* list nothing, and T those of U the decision lists at K for that reason, where
-\* Entry would leave them off. Peer draws U from the members with a version above
-\* their newest ordered.
-ListOf(d, c, K, T) == IF [d |-> d, c |-> c] \in T THEN K ELSE Entry(d, c, K)
+\* A crash, or a write whose records fail after some became durable, can leave
+\* part of a version above a member's newest whole one. The logs here hold
+\* whole versions, so that member's bytes are not modelled: the set U names the
+\* (disk, chunk) pairs that logged part of a later version and list nothing,
+\* which Peer draws from the members with a version above their newest ordered.
+\* Entry leaves such a member off by its newest whole version: the store keeps
+\* the part gated, as replay does a crash's, and the member drops it as it
+\* settles the decision, so it holds K clean and is a source of it.
 
 \* The versions of c n's store keeps gated: those its process ordered and has
 \* not settled, and those a restart's replay or a lost lead left gated.
@@ -1074,25 +1075,21 @@ PeerOn(n, p, J, P, U) ==
     LET k == IvAt(n, p)
         L == LaAt(n, p)
         K == [c \in Chunk |-> IF c \in ChunksOf(p) THEN Kept(p, L, J, c, k, U) ELSE 0]
-        T == {x \in U : Entry(x.d, x.c, K[x.c]) = NoMiss}
         \* The members the decision counts as holding the kept version:
         \* the recovery sources it reached, and the live members it
         \* leaves off the missing list.
-        src(c) == {d \in {y \in J : Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss}
-                         \cup {y \in UpIn(p, k) : Entry(y, c, K[c]) = NoMiss} :
-                     [d |-> d, c |-> c] \notin T}
+        src(c) == {y \in J : Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss}
+                     \cup {y \in UpIn(p, k) : Entry(y, c, K[c]) = NoMiss}
         torn == \E c \in ChunksOf(p) : K[c] # 0 /\
                   \E s \in src(c) : Content(c, dlog[s][c]) # Content(c, Chain(c, K[c]))
-        lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> ListOf(d, c, K[c], T)]]
+        lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Entry(d, c, K[c])]]
         own == PrimDisk(p, k)
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
         \* A version above K the primary mapped stays in its image, and a chunk it
         \* listed may miss a kept block or hold a dropped one below its newest,
         \* unless it lists it only for what its image from before settled away.
-        \* A primary in T holds part of a version above its log's newest only
-        \* after a crash, whose replay leaves that part gated for the decision to
-        \* drop, so T does not bar its image. A chunk it recovered under a
-        \* version above K loses the copied versions with that version.
+        \* A chunk it recovered under a version above K loses the copied
+        \* versions with that version.
         img == {c \in ChunksOf(p) :
                   /\ \/ miss[own][c] = NoMiss
                      \/ ~Bug("ForgetImage") /\ [c |-> c, v |-> K[c]] \in Image(n, p)
@@ -1106,7 +1103,7 @@ PeerOn(n, p, J, P, U) ==
        /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : J \cap UpIn(p, i) # {}
        /\ LapseFor(J, p, k)
        /\ dec' = dec \cup {[p |-> p, k |-> k, n |-> n, r |-> run[n], kept |-> K,
-                            gone |-> gone, img |-> img, torn |-> T, unf |-> unf]}
+                            gone |-> gone, img |-> img, unf |-> unf]}
        /\ bad' = IF torn THEN bad \cup {"torn"} ELSE bad
        /\ pv' = [pv EXCEPT ![n] = [c \in Chunk |-> IF c \in ChunksOf(p) THEN K[c] ELSE pv[n][c]]]
        /\ ownw' = {r \in ownw : ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])}
@@ -1138,7 +1135,7 @@ Activate(n, p) ==
     LET k == IvAt(n, p)
         R == {d \in UpIn(p, k) : persIv[d][p] # k}
         K == TheDec(n, p, k).kept
-        lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> ListOf(d, c, K[c], TheDec(n, p, k).torn)]]
+        lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Entry(d, c, K[c])]]
     IN /\ Running(n)
        /\ pr[n][p].iv = k
        /\ ~pr[n][p].act

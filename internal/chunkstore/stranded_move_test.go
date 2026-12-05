@@ -403,10 +403,10 @@ func TestListerVetoesLeavesNoMemberASource(t *testing.T) {
 }
 
 // tornMember has a member of a rep3 PG crash with part of Y, a whole-chunk write the third member never gets, durable and its last record lost. A peering without the member drops Y, and the member, restarted while cut off, comes back reporting X whole and Y logged. It returns the chunk, X's version and the member's node.
-func tornMember(t *testing.T, seed uint64, plant func(*replicaPlants)) (*soleRun, core.ChunkID, uint64, int) {
+func tornMember(t *testing.T, seed uint64, plant func(*rcluster)) (*soleRun, core.ChunkID, uint64, int) {
 	r := seededSoleRun(t, seed, 3, 3)
 	c := r.c
-	plantAll(c, plant)
+	plant(c)
 	ch := chunkIn(pg0, 1, 0)
 	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, 128*core.BlockSize))
 	c.until(id)
@@ -450,11 +450,15 @@ func holdsInPart(s *Store, ch core.ChunkID, v uint64) bool {
 	return false
 }
 
-// A member that holds the kept version whole and a later one in part is listed, and recovery rewrites it: on every seed it maps X.
-func TestAMemberHoldingAVersionInPartIsListed(t *testing.T) {
+// A member that holds the kept version whole and a later one in part is left off the list and drops the part: on every
+// seed it maps X.
+func TestAMemberHoldingAVersionInPartIsLeftOff(t *testing.T) {
 	t.Parallel()
 	for seed := uint64(1); seed <= strandSeeds; seed++ {
-		r, ch, _, m := tornMember(t, seed, noPlant)
+		r, ch, x, m := tornMember(t, seed, func(*rcluster) {})
+		if got := r.c.listed(m, ch); got.ListedIn != 0 || got.Version != x {
+			t.Fatalf("seed %d: the member holds %+v, X %#x", seed, got, x)
+		}
 		for b := range uint16(128) {
 			if got := r.c.diskBlock(m, ch, b)[0]; got != 0x11 {
 				t.Fatalf("seed %d: block %d reads %#x, members %v", seed, b, got, r.members())
@@ -463,14 +467,12 @@ func TestAMemberHoldingAVersionInPartIsListed(t *testing.T) {
 	}
 }
 
-// With unlistTorn the member is left off the list, and on every seed it maps the part of Y it holds, which peering dropped.
-func TestUnlistTornMapsADroppedVersion(t *testing.T) {
+// With settleTorn the member left off the list settles at its newest ordered version, and on every seed it maps the
+// part of Y it holds, which peering dropped.
+func TestSettleTornMapsADroppedVersion(t *testing.T) {
 	t.Parallel()
 	for seed := uint64(1); seed <= strandSeeds; seed++ {
-		r, ch, _, m := tornMember(t, seed, func(p *replicaPlants) { p.unlistTorn = true })
-		if x := r.c.listed(m, ch); x.ListedIn != 0 {
-			t.Fatalf("seed %d: the member lists %+v", seed, x)
-		}
+		r, ch, _, m := tornMember(t, seed, func(c *rcluster) { c.storePlants.settleTorn = true })
 		mapsY := false
 		for b := range uint16(128) {
 			mapsY = mapsY || r.c.diskBlock(m, ch, b)[0] == 0x22
@@ -516,7 +518,7 @@ func tornMemberMoved(t *testing.T, seed uint64, plant func(*replicaPlants)) (*so
 }
 
 // A member holding a version in part is no source of what it holds, so it has no say: the new primary keeps Y, which it
-// holds clean, reads it, and recovery rewrites the torn member. Vetoing Y left every member listing and X unfound.
+// holds clean, reads it, and recovery rewrites the torn member.
 func TestAMemberHoldingAVersionInPartDoesNotVetoIt(t *testing.T) {
 	t.Parallel()
 	r, ch, torn, b := tornMemberMoved(t, 1, func(*replicaPlants) {})
@@ -529,10 +531,82 @@ func TestAMemberHoldingAVersionInPartDoesNotVetoIt(t *testing.T) {
 	}
 }
 
-// With tornVetoes the member holding Y in part drops it, which leaves every member listing: unfound with every disk up.
-func TestTornVetoesLeavesNoMemberASource(t *testing.T) {
+// tornSoleHolder has primary a of a rep3 PG, b down and c cut off from it, log X2 whole and part of Y, neither
+// reaching c, and crash: the next interval, led by b with c down, reaches a alone of X2's interval, so keeps X2,
+// which only a holds, under the part of Y its replay gated. It returns the chunk, a's node and X2's version.
+func tornSoleHolder(t *testing.T, r *soleRun, plant func(*replicaPlants)) (core.ChunkID, int, uint64) {
+	c := r.c
+	plantAll(c, plant)
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	a, b, d := ms[0].Disk, ms[1].Disk, ms[2].Disk
+	r.lose(b)
+	r.publish()
+	c.untilActive()
+	pa := c.node(a)
+	c.s.Partition(uint32(pa), uint32(c.node(d)), true)
+	x := c.listed(pa, ch).Whole
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, 128*core.BlockSize))
+	for gatedWhole(c.reps[pa].Store(), ch) <= x {
+		if !c.step() {
+			t.Fatal("the primary never held X2 whole")
+		}
+	}
+	x2 := gatedWhole(c.reps[pa].Store(), ch)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, 128*core.BlockSize))
+	for !holdsInPart(c.reps[pa].Store(), ch, x2) {
+		if !c.step() {
+			t.Fatal("the primary never held Y in part")
+		}
+	}
+	c.s.Crash(uint32(pa), func(int, int, core.LBA) bool { return false })
+	r.lose(d)
+	r.back(b)
+	r.isolated[a] = true
+	r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: []uint32{b, a, d}})
+	r.publish()
+	for !c.s.Node(uint32(pa)).Up() && c.step() {
+	}
+	delete(r.isolated, a)
+	tbl := c.table
+	c.call(pa, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
+	r.tick(20_000_000)
+	return ch, pa, x2
+}
+
+// A member holding the kept version whole and a later one in part, which replay gated, is left off the list and is
+// that version's source: the decision drops the part. Listing it left X2 unfound with every disk up (seed 15439 of
+// TestPeeringKeepsAcknowledgedWritesAcrossPrimaries), and it maps X2 across a restart.
+func TestATornMemberHoldingTheKeptVersionIsItsSource(t *testing.T) {
 	t.Parallel()
-	r, ch, _, _ := tornMemberMoved(t, 1, func(p *replicaPlants) { p.tornVetoes = true })
+	for seed := uint64(1); seed <= strandSeeds; seed++ {
+		r := seededSoleRun(t, seed, 3, 3)
+		ch, pa, x2 := tornSoleHolder(t, r, noPlant)
+		if rp, got := r.read(ch); rp.Status != StatusOK || got[0] != 0x22 {
+			t.Fatalf("seed %d: read %+v, block 0 %#x", seed, rp, got[0])
+		}
+		r.c.s.CrashRandom(uint32(pa))
+		for !r.c.s.Node(uint32(pa)).Up() && r.c.step() {
+		}
+		r.tick(5_000_000)
+		if got := r.c.listed(pa, ch); got.ListedIn != 0 || got.Whole != x2 || got.Version != x2 {
+			t.Fatalf("seed %d: the torn member holds %+v, X2 %#x", seed, got, x2)
+		}
+		for b := range uint16(128) {
+			if got := r.c.diskBlock(pa, ch, b)[0]; got != 0x22 {
+				t.Fatalf("seed %d: block %d reads %#x", seed, b, got)
+			}
+		}
+	}
+}
+
+// With listTorn the decision lists the member holding X2 whole under part of Y: X2 is unfound with every disk up.
+func TestListTornLeavesTheKeptVersionUnfound(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	ch, _, _ := tornSoleHolder(t, r, func(p *replicaPlants) { p.listTorn = true })
 	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
 		t.Fatalf("read %+v", rp)
 	}

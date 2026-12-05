@@ -228,6 +228,16 @@ func TestConformScriptedMovePrimary(t *testing.T) {
 	conformWrite(t, "scripted-move-primary", r.c)
 }
 
+// A primary crashed holding X2 whole and Y in part, alone of X2's interval at the next peering: the decision keeps X2
+// and leaves the primary, now a member, off the list, X2's source.
+func TestConformScriptedTornHolder(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	r.c.conformBegin()
+	tornSoleHolder(t, r, noPlant)
+	conformWrite(t, "scripted-torn-holder", r.c)
+}
+
 // A restart during recovery: the restarted primary's replay gates Y until its next decision.
 func TestConformScriptedListerRestarted(t *testing.T) {
 	t.Parallel()
@@ -345,7 +355,8 @@ func TestConformResendSeeds(t *testing.T) {
 
 // conformPlants are the plants of the rule map and of the oracle test that scripts/conform.sh runs in the primary-change run.
 // refillSoleHolder is not among them: the run is too short for a member merely down to go missing, so
-// TestPlantedPeeringBugsBreakTheOracle breaks that rule through the simulator's invariant.
+// TestPlantedPeeringBugsBreakTheOracle breaks that rule through the simulator's invariant. Nor is listTorn: seeds 0-39
+// leave no member holding the kept version under a part, which TestListTornLeavesTheKeptVersionUnfound scripts.
 var conformPlants = []struct {
 	name string
 	set  func(r *primaryRun)
@@ -366,7 +377,6 @@ var conformPlants = []struct {
 	{"mergeOnDropped", func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped = true }},
 	{"editKeepsInterval", func(r *primaryRun) { r.a.plant.editKeepsInterval = true }},
 	{"relistNever", func(r *primaryRun) { r.c.replicaPlants.relistNever, r.c.storePlants.clearListed = true, true }},
-	{"unlistTorn", func(r *primaryRun) { r.c.replicaPlants.unlistTorn = true }},
 	{"lastActivatedOnly", func(r *primaryRun) { r.c.replicaPlants.lastActivatedOnly = true }},
 	{"readBelowMinLive", func(r *primaryRun) { r.c.replicaPlants.readBelowMinLive = true }},
 	{"coverAtRead", func(r *primaryRun) { r.c.replicaPlants.coverAtRead = true }},
