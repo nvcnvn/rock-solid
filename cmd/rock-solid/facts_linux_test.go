@@ -171,6 +171,9 @@ func TestFactsServerBuildsOncePerSecond(t *testing.T) {
 	if built := first.Node.BuiltUs; built < before || built > boottime() {
 		t.Fatalf("an answer built after %d says it was built at %d", before, built)
 	}
+	if again := getFacts(t, &p.facts); again.Node.BuiltUs == first.Node.BuiltUs && (again.AgeUs <= first.AgeUs || again.AgeUs >= core.Tick(time.Second/time.Microsecond)) {
+		t.Fatalf("an answer served again from its build says it is %d µs old, the one before %d µs", again.AgeUs, first.AgeUs)
+	}
 	if n := calls(); n[0] != 1 && time.Since(start) < time.Second {
 		t.Fatalf("nine requests within a second called loop 0 %d times", n[0])
 	}

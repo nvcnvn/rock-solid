@@ -122,6 +122,8 @@ type NodeStatus struct {
 	AdminPort    bool     `json:"admin_port"`
 	Error        string   `json:"error" name:"yes"`
 	Unanswered   []uint32 `json:"unanswered_loops"`
+	// AnswerAgeUs is how long before it was served its answer was built.
+	AnswerAgeUs core.Tick `json:"answer_age_us"`
 	// Formatting is its disk file's format while it runs, before the node serves; Of is 0 otherwise.
 	Formatting Formatting `json:"formatting"`
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
@@ -425,7 +427,7 @@ func (v *view) nodes() []NodeStatus {
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
 		if f := r.Facts; f != nil {
 			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
-			n.Loops, n.Links = f.Loops, f.Links
+			n.Loops, n.Links, n.AnswerAgeUs = f.Loops, f.Links, f.AgeUs
 			if f.Formatting != nil {
 				n.Formatting = *f.Formatting
 			}

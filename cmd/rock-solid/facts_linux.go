@@ -163,7 +163,10 @@ func (s *facts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	body, err := s.answer(r.Context().Done(), k, build)
+	body, at, err := s.answer(r.Context().Done(), k, build)
+	if age := s.now() - at; err == nil && !k.pg && age > 0 && len(body) > 0 && body[0] == '{' {
+		body = append(fmt.Appendf(nil, `{"answer_age_us":%d,`, age), body[1:]...)
+	}
 	switch {
 	case errors.Is(err, errNoPG):
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -185,17 +188,17 @@ func boottime() core.Tick {
 func (s *facts) now() core.Tick { return core.TickFromDuration(time.Since(s.start)) }
 
 // answer is k's answer built within the last second, or the one build makes now once no other
-// build runs; it gives up when gone closes.
-func (s *facts) answer(gone <-chan struct{}, k factsKey, build func() ([]byte, error)) ([]byte, error) {
+// build runs, and when it was built; it gives up when gone closes.
+func (s *facts) answer(gone <-chan struct{}, k factsKey, build func() ([]byte, error)) ([]byte, core.Tick, error) {
 	for {
 		s.mu.Lock()
 		c := s.cache[k]
 		if b := c.Fresh(s.now()); b != nil {
 			s.mu.Unlock()
 			if len(b) == 0 {
-				return nil, errNoPG
+				return nil, c.At(), errNoPG
 			}
-			return b, nil
+			return b, c.At(), nil
 		}
 		if fl := s.flight; fl != nil {
 			s.mu.Unlock()
@@ -203,20 +206,21 @@ func (s *facts) answer(gone <-chan struct{}, k factsKey, build func() ([]byte, e
 			case <-fl:
 				continue
 			case <-gone:
-				return nil, errors.New("the request ended")
+				return nil, 0, errors.New("the request ended")
 			}
 		}
 		s.flight = make(chan struct{})
 		s.mu.Unlock()
-		return s.buildOnce(k, build)
+		start := s.now()
+		b, err := s.buildOnce(k, start, build)
+		return b, start, err
 	}
 }
 
 // buildOnce runs build as the one build in flight and keeps its answer for a second from the
 // build's start, when its parts were copied; a PG no table holds is kept as an empty answer, so
 // asking for it again is rate-limited like any other path.
-func (s *facts) buildOnce(k factsKey, build func() ([]byte, error)) (b []byte, err error) {
-	start := s.now()
+func (s *facts) buildOnce(k factsKey, start core.Tick, build func() ([]byte, error)) (b []byte, err error) {
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()

@@ -346,7 +346,11 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		n := st.Nodes[i]
 		b.WriteString(fmt.Sprintf("%s  %s\n", n.name(), n.markText()))
 		if n.Read {
-			b.WriteString(fmt.Sprintf("report   read from %s, release %s, roles %s\n", n.Addr, n.release(), strings.Join(n.Roles, ", ")))
+			b.WriteString(fmt.Sprintf("report   read from %s, release %s, roles %s", n.Addr, n.release(), strings.Join(n.Roles, ", ")))
+			if n.AnswerAgeUs > 0 {
+				b.WriteString(fmt.Sprintf(", from an answer built %s before it was served", us(n.AnswerAgeUs).Round(time.Millisecond)))
+			}
+			b.WriteString("\n")
 		} else {
 			b.WriteString(fmt.Sprintf("report   %s\n", n.CantReach()))
 		}

@@ -150,7 +150,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		err := rec.write(now, at, lines)
 		if err == nil && facts {
 			var doc []byte
-			if doc, err = s.answer(stop, factsKey{}, s.facts); err == nil {
+			if doc, _, err = s.answer(stop, factsKey{}, s.facts); err == nil {
 				if k := steady(doc); rec.stem != factsStem || !bytes.Equal(k, factsWritten) {
 					if err = rec.writeFacts(doc); err == nil {
 						factsWritten, factsStem = k, rec.stem

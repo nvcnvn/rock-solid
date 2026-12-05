@@ -24,7 +24,10 @@ const (
 
 // Facts is what a node reports of itself; within v1 fields are only added, and a string's name tag drives redaction.
 type Facts struct {
-	Schema   string    `json:"schema" name:"no"`
+	Schema string `json:"schema" name:"no"`
+	// AgeUs is how long before it was served the answer was built, absent for 0: a node serves
+	// one built answer for up to a second.
+	AgeUs    core.Tick `json:"answer_age_us,omitempty"`
 	Node     Node      `json:"node"`
 	Map      Map       `json:"cluster_map"`
 	Disks    []Disk    `json:"disks"`
@@ -839,6 +842,9 @@ func (c *Cache) Fresh(now core.Tick) []byte {
 	}
 	return c.body
 }
+
+// At is when the answer it holds was built.
+func (c *Cache) At() core.Tick { return c.at }
 
 // Keep takes body, built at now.
 func (c *Cache) Keep(now core.Tick, body []byte) { c.at, c.body = now, body }

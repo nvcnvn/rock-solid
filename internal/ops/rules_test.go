@@ -472,6 +472,14 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 	}
 }
 
+func TestExplainNodeSaysHowOldItsAnswerWas(t *testing.T) {
+	cl := degraded()
+	cl.node(1).AgeUs = 400_000
+	if got, _ := cl.status().Explain("node", "node-1"); !strings.Contains(got, ", from an answer built 400ms before it was served\n") {
+		t.Errorf("explain node says\n%s", got)
+	}
+}
+
 func TestStatusSaysFlapDampingHoldsADownNode(t *testing.T) {
 	cl := degraded()
 	cl.node(10).Leader.Disks[2].Damped = true
