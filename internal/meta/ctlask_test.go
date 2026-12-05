@@ -254,7 +254,7 @@ func TestADeposedLeaderDropsItsControl(t *testing.T) {
 	r.lead()
 	// A voter's first frame under a log only records it.
 	for range 2 {
-		r.recv(core.NodeID{Node: 7}, groupMsg(t, hostGroup, raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, To: 1, Term: r.h.shard.Raft().Term() + 1}))
+		r.recv(core.NodeID{Node: 7}, groupMsg(t, 77, raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, To: 1, Term: r.h.shard.Raft().Term() + 1}))
 	}
 	if r.h.Control() != nil {
 		t.Fatal("a deposed leader kept its Control")
