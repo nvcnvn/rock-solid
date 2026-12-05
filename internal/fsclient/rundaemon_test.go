@@ -74,10 +74,10 @@ type daemon struct {
 	// takes the next.
 	live uint64
 	// leaseEnd is when its session lease ends on CLOCK_BOOTTIME, 0 once it ran out, withheld from
-	// when it tells the mount its lease has run out, before it has, until the next renewal, lastPass
-	// the time of its last pass, cutUntil until when it cannot renew, and maxWrite the highest chunk
-	// write ID it sent.
-	leaseEnd, withheld, lastPass, cutUntil core.Tick
+	// when it tells the mount its lease has run out, before it has, until the next renewal, leaseOut
+	// when leaseEnd comes on its clocks as they ran at its last pass, cutUntil until when it cannot
+	// renew, and maxWrite the highest chunk write ID it sent.
+	leaseEnd, withheld, leaseOut, cutUntil core.Tick
 	maxWrite                               core.RequestID
 	// stopFor is how long the lapse run stops its node, as stop, breaking its connections if
 	// stopLost, once a request the kernel queued waits unread, so a resume's dry read finds it.
@@ -189,7 +189,8 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 				r.resume(d, old)
 			}
 			r.leaseRuns(k)
-			d.leaseEnd, d.lastPass = d.ctx.Now+runLease, r.s.Time()
+			d.leaseEnd = d.ctx.Now + runLease
+			d.leaseOut, _ = d.n.Clock().When(r.s.Time(), d.leaseEnd)
 			d.g.SetSession(d.ctx, d.session, runLease, &d.out)
 			d.g.m.plant, d.g.plant = r.plant, r.plant
 			// lastingMissing goes on the second mount only, whose opens' ENOENT the run may excuse.
@@ -551,7 +552,11 @@ func (d *daemon) renew(resumed bool) {
 	before := d.g.until > d.ctx.Now
 	if d.leaseEnd != 0 && (resumed || d.ctx.Now >= d.leaseEnd) {
 		at := now
-		if t, ok := d.n.Clock().When(d.lastPass, d.leaseEnd); ok && !resumed {
+		// A pause since the last pass rebased the clocks, past leaseEnd if it came during the pause,
+		// and When then answers its first argument. The run's stops never speed CLOCK_BOOTTIME up,
+		// so leaseOut is no later than leaseEnd came, and When from it is exact unless the clocks
+		// changed twice since.
+		if t, ok := d.n.Clock().When(d.leaseOut, d.leaseEnd); ok && !resumed {
 			at = min(t, now)
 		}
 		r.lapses[d.k] = append(r.lapses[d.k], [2]core.Tick{at, 0})
@@ -574,7 +579,7 @@ func (d *daemon) renew(resumed bool) {
 	default:
 		d.leaseEnd, d.withheld = d.ctx.Now+runLease, 0
 	}
-	d.lastPass = now
+	d.leaseOut, _ = d.n.Clock().When(now, d.leaseEnd)
 	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
 	if resumed {
 		n := len(d.g.waiting)
