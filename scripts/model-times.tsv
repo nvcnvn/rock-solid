@@ -256,6 +256,8 @@ voters/ci-restart.cfg	510
 voters/ci-swap.cfg	737
 voters/ci-two-plans-live.cfg	30
 voters/ci-two-plans.cfg	183
+voters/ci-wipe-joint.cfg	112
+voters/ci-wipe.cfg	230
 voters/neg-campaign-unapplied.cfg	274
 voters/neg-conf-commit-not-durable.cfg	8
 voters/neg-delete-on-plan.cfg	1
@@ -265,6 +267,7 @@ voters/neg-halted-silent.cfg	2
 voters/neg-hard-state-old.cfg	9
 voters/neg-joint-one-half.cfg	53
 voters/neg-joint-report-counts.cfg	67
+voters/neg-lost-log-rejoins.cfg	2
 voters/neg-no-support-ask.cfg	124
 voters/neg-notice-any-index.cfg	1
 voters/neg-notice-non-member.cfg	6
