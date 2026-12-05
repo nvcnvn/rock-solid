@@ -258,7 +258,7 @@ func noisy() sim.Settings {
 	return set
 }
 
-// runDetection loads every PG with writes, then fails disk with fault and runs on: the detector marks it down within the fault's bound, a quarter wider either way with noise, which slews clocks by up to 22.6%, and only once, marks no other disk, and the PGs take writes again. With noise, clocks slew and drift, delivery is jittered, and the detector's own node stops for up to 4.5 s, counted by its clocks, before the fault.
+// runDetection loads every PG with writes, then fails disk with fault and runs on: the detector marks it down within the fault's bound, and only once, marks no other disk, and the PGs take writes again. With noise the bound is a quarter earlier and 1000/739 later: the detector counts on the leader's CLOCK_BOOTTIME alone, whose raw clock may run 4.5% slow (drift and a step) and its time daemon slew it 22.6% slower, 0.739 of real time. With noise, clocks slew and drift, delivery is jittered, and the detector's own node stops for up to 4.5 s, counted by its clocks, before the fault.
 func runDetection(t *testing.T, seed uint64, fault diskFault, disk uint32, noise, real bool) {
 	set := sim.DefaultSettings()
 	if noise {
@@ -298,7 +298,7 @@ func runDetection(t *testing.T, seed uint64, fault diskFault, disk uint32, noise
 		earliest, latest = 0, RetryAfter+500_000
 	}
 	if noise {
-		earliest, latest = earliest*3/4, latest*5/4
+		earliest, latest = earliest*3/4, latest*1000/739
 	}
 	d.run(latest + sec)
 	at := d.downAt[disk]
@@ -321,6 +321,11 @@ func TestTheDetectorMarksAFailedDiskDown(t *testing.T) {
 	seeds.Run(t, 0, 9, func(seed uint64) {
 		runDetection(t, seed, diskFault(seed%3), uint32(1+seed/3%3), seed/9%2 == 1, true)
 	})
+}
+
+// Seed 25065 cut off disk 1's node while the leader's clocks ran at 0.961 raw slewed 22.1% slower, 0.749 of real time: node_down_after's 5 s took 6.59 s.
+func TestTheDetectorMarksDownOnASlowLeaderClock(t *testing.T) {
+	runDetection(t, 25065, faultCut, 1, true, true)
 }
 
 // A primary waiting on a member whose disk hangs reports it and the member's loop answers the probe from memory; the member is marked down within 2 s of the write, by the probe or, when the hung write was not yet member_timeout old as the probe arrived, by the member's next heartbeat.
