@@ -271,6 +271,8 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	acts = m.nl.OnEvent(ctx, e, acts)
 	if m.mnt != nil {
 		m.mnt.do(ctx, &m.nl)
+	} else if m.nl.Err != nil {
+		m.p.Stop()
 	}
 	for _, nl := range m.p.loops[1:] {
 		if o, ok := m.nl.Out.Clone(); ok {

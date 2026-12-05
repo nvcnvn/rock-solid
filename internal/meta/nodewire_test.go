@@ -360,7 +360,7 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 	gs := []PoolGrant{{Pool: 0, Grant: 5}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100, Available: 1 << 60}}
 	plans := []Group{{ID: 1, LastID: 3, Boot: 3, Voters: []Replica{{ID: 1, Node: 1}, {ID: 2, Node: 2}, {ID: 3, Node: 3}}},
 		{ID: 9, Start: []byte("k"), LastID: 5, Boot: 1, Voters: []Replica{{ID: 4, Node: 7, Disk: 1 << 31}, {ID: 5, Node: 8, Disk: 2}}}}
-	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans, Acked: 1 << 45}} {
+	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans, Acked: 1 << 45, Format: 1 << 31}} {
 		if err := EncodeDisks(pool, 1, &sent, &m); err != nil {
 			t.Fatal(err)
 		}

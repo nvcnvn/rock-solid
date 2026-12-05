@@ -25,7 +25,7 @@ func grow[T any](s []T) ([]T, *T) {
 
 // Facts copies the node machine's part of the node's facts into f: the node, its cluster map and session.
 func (n *Node) Facts(ctx *core.Context, f *ops.Facts) {
-	f.Node.ID, f.Node.Release, f.Node.BootUs, f.Node.RawUs = n.cfg.Node, n.cfg.Release, ctx.Now, ctx.Raw
+	f.Node.ID, f.Node.Release, f.Node.Build, f.Node.BootUs, f.Node.RawUs = n.cfg.Node, n.cfg.Release, n.cfg.Build, ctx.Now, ctx.Raw
 	switch {
 	case n.cfg.Client:
 		f.Node.Roles = append(f.Node.Roles, "client")
@@ -37,7 +37,7 @@ func (n *Node) Facts(ctx *core.Context, f *ops.Facts) {
 	if n.cfg.Session && !n.cfg.Client {
 		f.Node.Roles = append(f.Node.Roles, "mount")
 	}
-	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions}
+	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, Format: n.format, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions}
 	f.Loops = ops.AppendLoop(f.Loops, 0, ctx.Pool)
 	if n.sess != nil {
 		inc, left, age := n.sess.Held(lease.Now(ctx))

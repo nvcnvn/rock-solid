@@ -149,6 +149,8 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 		return node(func(d *DiskEntry) bool { return d.Age >= chunkstore.RefillAfter })
 	case AdminOutOfService:
 		return slices.Contains(s.out, a.Node) != a.End
+	case AdminFinalize:
+		return s.format >= a.Level
 	}
 	return false
 }

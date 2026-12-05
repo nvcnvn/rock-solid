@@ -35,7 +35,7 @@ type AdminOp byte
 // list the devices nodes left failed, give up a PG's current interval, read a PG's state,
 // drain a disk or end its drain, edit, pin or unpin a PG, read the membership a node's
 // report gets, the shard map with the loop of each disk, replace every data group with a new,
-// empty one for a metadata restore, and record a metadata export's verdict.
+// empty one for a metadata restore, record a metadata export's verdict, and raise the format level.
 const (
 	AdminLost AdminOp = 1 + iota
 	AdminRemove
@@ -53,13 +53,15 @@ const (
 	AdminHold
 	AdminOutOfService
 	AdminExported
+	AdminFinalize
 )
 
 // Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, Pool and Spec for AdminPool,
 // Pool, PG and the PG's current Interval for AdminGiveUp, Pool and PG for AdminPG, and for AdminEdit Pool, PG, the
 // member Disks in order, none to keep the PG's members, and whether to Pin it, and for a node action its Node, For how
 // long, whether it Ends the mark, whether to Force it and whether it is a DryRun, answered with its
-// preview, and for AdminExported the Export's time, Every and verdict; Audit is what its audit entry records.
+// preview, for AdminExported the Export's time, Every and verdict, and for AdminFinalize the format Level, the
+// release of the binary asking; Audit is what its audit entry records.
 type Admin struct {
 	Op         AdminOp
 	Disk       uint32
@@ -74,6 +76,7 @@ type Admin struct {
 	End, Force bool
 	DryRun     bool
 	Export     ExportRecord
+	Level      uint32
 	Audit      AuditInfo
 }
 
@@ -131,6 +134,8 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 			f |= 4
 		}
 		body = append(binary.AppendUvarint(binary.AppendUvarint(body, uint64(a.Node)), uint64(a.For)), f)
+	case AdminFinalize:
+		body = binary.AppendUvarint(body, uint64(a.Level))
 	case AdminExported:
 		body = appendExport(body, &ExportRecord{At: a.Export.At, Every: a.Export.Every, Verified: a.Export.Verified})
 	}
@@ -188,6 +193,10 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 		at, last, every, f := d.uvarint(), d.uvarint(), d.uvarint(), d.byte()
 		d.bad = d.bad || at == 0 || last != 0 || every == 0 || f > 1
 		a.Export = ExportRecord{At: at, Every: every, Verified: f == 1}
+	case AdminFinalize:
+		n := d.uvarint()
+		d.bad = d.bad || n == 0 || n > math.MaxUint32
+		a.Level = uint32(n)
 	case AdminFailed, AdminMembership, AdminRestore:
 	default:
 		d.bad = true

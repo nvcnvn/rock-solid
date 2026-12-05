@@ -291,7 +291,8 @@ func (c *collector) collect() *ops.Status {
 func (c *collector) input(k *ops.Kube, why string) ops.Input {
 	reads := c.discover(k)
 	at := c.now()
-	return ops.Input{Cluster: c.cluster, At: at, Reads: reads, Kube: k, KubeErr: why, Violations: c.audit(at, reads)}
+	_, err := os.Stat(c.upgradePath())
+	return ops.Input{Cluster: c.cluster, At: at, Reads: reads, Kube: k, KubeErr: why, Violations: c.audit(at, reads), Upgrading: err == nil}
 }
 
 // discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the

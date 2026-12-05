@@ -604,14 +604,14 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 	for _, a := range []Admin{{Op: AdminLost, Disk: 1 << 31}, {Op: AdminRemove, Disk: 1}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminRestore}, {Op: AdminPool, Pool: 7}, {Op: AdminPool, Pool: 1, Spec: full}, {Op: AdminGiveUp, Pool: 1 << 31, PG: 1<<32 - 1, Interval: 1<<32 - 1}, {Op: AdminPG, Pool: 2, PG: 5}, {Op: AdminDrain, Disk: 1<<32 - 1}, {Op: AdminUndrain, Disk: 4},
 		{Op: AdminEdit, Pool: 1 << 31, PG: 1<<32 - 1, Pin: true}, {Op: AdminEdit, Pool: 3, PG: 2, Disks: []uint32{1<<32 - 1, 1, 7}},
 		{Op: AdminMaintenance, Node: 3, For: 1 << 40, Force: true, DryRun: true}, {Op: AdminRefill, Node: 1<<32 - 1, End: true},
-		{Op: AdminExported, Export: ExportRecord{At: 1 << 62, Every: 1 << 40, Verified: true}}, {Op: AdminExported, Export: ExportRecord{At: 1, Every: 1}}} {
+		{Op: AdminExported, Export: ExportRecord{At: 1 << 62, Every: 1 << 40, Verified: true}}, {Op: AdminExported, Export: ExportRecord{At: 1, Every: 1}}, {Op: AdminFinalize, Level: 1<<32 - 1}} {
 		var m core.Msg
 		if err := EncodeAdmin(pool, 1, 5, &a, &m); err != nil {
 			t.Fatal(err)
 		}
 		got, err := DecodeAdmin(pool, &m)
 		if _, _, tok, _ := Peek(&m); err != nil || tok != 5 || string(appendSpec(nil, &got.Spec)) != string(appendSpec(nil, &a.Spec)) || got.Op != a.Op || got.Disk != a.Disk || got.Pool != a.Pool || got.PG != a.PG || got.Interval != a.Interval ||
-			got.Pin != a.Pin || !slices.Equal(got.Disks, a.Disks) || got.Node != a.Node || got.For != a.For || got.End != a.End || got.Force != a.Force || got.DryRun != a.DryRun || got.Export != a.Export {
+			got.Pin != a.Pin || !slices.Equal(got.Disks, a.Disks) || got.Node != a.Node || got.For != a.For || got.End != a.End || got.Force != a.Force || got.DryRun != a.DryRun || got.Export != a.Export || got.Level != a.Level {
 			t.Fatalf("sent %+v, decoded %+v, %v", a, got, err)
 		}
 	}

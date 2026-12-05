@@ -38,6 +38,9 @@ type ControlInputs struct {
 	// shard map, which the leader commits once a metadata node reports and no map is committed or
 	// staged; nil while the configuration is joint.
 	Ctl *Group
+	// Release is the format level the leader's build writes, which a new cluster's first step
+	// commits as its level.
+	Release uint32
 }
 
 // ControlOutput is what one call into a Control hands its driver: a Txn to propose to the
@@ -375,6 +378,9 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 			return err
 		}
 	}
+	if (c.format == 0 || c.plant.bootEveryLeader) && in.Release != 0 && c.format != in.Release {
+		c.stagedFormat = in.Release
+	}
 	if err := c.recheck(); err != nil {
 		return err
 	}
@@ -528,7 +534,7 @@ func (c *Control) guards(pools []PoolRecord) []Op {
 // and a staged format level SetFormat would now refuse, and returns the errors of those refused.
 func (c *Control) recheck() error {
 	var errs []error
-	if c.stagedFormat > c.format {
+	if c.stagedFormat > c.format && c.format != 0 && !c.plant.bootEveryLeader {
 		if err := c.checkFormat(c.stagedFormat); err != nil {
 			errs = append(errs, fmt.Errorf("meta: format level %d: %w", c.stagedFormat, err))
 			c.stagedFormat = 0

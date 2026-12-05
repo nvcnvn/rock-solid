@@ -3,6 +3,7 @@
 package node
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -27,7 +28,7 @@ const (
 	SessionTimer   core.TimerID = 0x6e736573
 )
 
-// Config is a node's place in the cluster: its ID, the release its format level is, the loops of
+// Config is a node's place in the cluster: its ID, the release its format level is, its build, the loops of
 // the control-plane group's voters and its group ID, the seed of the source its start draws
 // from, which the daemon takes from the operating system at each start, its role: meta, holding
 // metadata and no PG member, client, holding neither, or else storage, holding both; whether
@@ -36,6 +37,7 @@ const (
 type Config struct {
 	Node     uint32
 	Release  uint32
+	Build    string
 	Ctls     []core.NodeID
 	Group    uint64
 	Seed     uint64
@@ -152,6 +154,12 @@ type Node struct {
 	delta   chunkstore.Delta
 	epoch   uint64
 	disks   meta.Membership
+	// format is the highest format level an answer gave, and err why the node stops: a level
+	// above its release. plant.keepRunning is the format model's neg-keep-running: the node takes
+	// the membership of a level above its release and runs on.
+	format uint32
+	err    error
+	plant  struct{ keepRunning bool }
 	// metas are the metadata replicas as each device last reported them, reps their report, halts
 	// and haltRep those of them halted, dels a delete received, and mapV the newest shard map
 	// version received.
@@ -428,6 +436,12 @@ func (n *Node) Ask(ctx *core.Context, device, ask uint64, out *Output) {
 	}
 }
 
+// Format is the highest format level an answer gave: no kind above it is written.
+func (n *Node) Format() uint32 { return n.format }
+
+// Err is why the node must stop, once an answer gave a format level above its release, or nil.
+func (n *Node) Err() error { return n.err }
+
 // OnEvent takes a session or placement table or a delete from a control-plane voter, dropping one from any
 // other peer, the leader the voter it talks to names, or a timer. A lost connection to that voter
 // moves the node to the next, as does a heartbeat MoveAfter since it last answered with a
@@ -513,6 +527,13 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	case meta.KindDisks:
 		if err = meta.DecodeDisks(ctx.Pool, &ev.Msg, &n.disks); err == nil {
+			n.format = max(n.format, n.disks.Format)
+			if n.format > n.cfg.Release && n.cfg.Release != 0 && !n.plant.keepRunning {
+				if n.err == nil {
+					n.err = fmt.Errorf("%w: the cluster's format level is %d, this release's %d", meta.ErrOldRelease, n.format, n.cfg.Release)
+				}
+				return
+			}
 			if ev.Peer == n.Ctl() {
 				n.served = ctx.Now
 			}

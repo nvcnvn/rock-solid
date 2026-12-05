@@ -77,7 +77,7 @@ var scenarios = map[string]func(c *cluster){
 		m.State, m.Error = "refusing changes", "pid 5 relies on a lock of inode 6 that its session's fence lost; changes fail until it unlocks or closes the file"
 	},
 	"mount_locks_local": func(c *cluster) { c.node(1).Mounts[0].Locks = "node-local until remount" },
-	"mixed_releases":    func(c *cluster) { c.node(1).Node.Release = 8 },
+	"mixed_releases":    func(c *cluster) { c.node(1).Node.Build, c.node(2).Node.Build = "v1.0.1", "v1.0.0" },
 	"lossy_link":        func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },
 	"buffer_pool_full": func(c *cluster) {
 		c.node(1).Loops = []Loop{{Loop: 2, PoolBytes: 64 << 20, Used: 63 << 20, Live: 10512, LargestFree: 8 << 10, Refused: 312}}
@@ -118,8 +118,8 @@ var quiet = map[string]struct {
 		for n := uint32(1); n <= 3; n++ {
 			loopsSaw(c.node(n), Link{Node: n%3 + 1, LostHour: 1}, Link{Node: (n+1)%3 + 1, LostHour: 1})
 		}
-		c.node(1).Node.Release = 8
-	}, []string{"lossy_link"}, true},
+		c.node(1).Node.Release, c.node(1).Node.Build, c.node(2).Node.Build = 8, "v2.0.0", "v1.0.0"
+	}, []string{"lossy_link", "mixed_releases"}, true},
 	"a stopped node": {func(c *cluster) { c.down(2, 0) }, []string{"lossy_link", "failing_needed"}, false},
 	"the detector marking a voter's disk down": {func(c *cluster) { c.down(3, 0); c.node(10).Leader.Disks[2].Stalled = true }, []string{"failing_needed"}, false},
 	"an election": {scenarios["electing"], []string{"group_short", "group_no_majority", "no_leader"}, false},
@@ -134,6 +134,20 @@ var quiet = map[string]struct {
 func loopsSaw(f *Facts, links ...Link) {
 	for range 2 {
 		f.Add(&Facts{Links: links})
+	}
+}
+
+// Mixed builds on one format level are an upgrade in progress only while this host's walk is
+// unfinished; outside one they are Degraded.
+func TestMixedBuildsAreDegradedOutsideAnUpgrade(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Node.Build, c.node(2).Node.Build = "v1.0.1", "v1.0.0"
+	d := c.discover(admin(1), admin(2), admin(3), admin(10))
+	for _, walking := range []bool{false, true} {
+		st := Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Upgrading: walking})
+		if st.UpgradeInProgress != walking || st.Fires("mixed_releases") != !walking || st.Format != 7 {
+			t.Errorf("walking %v: in progress %v, format %d, now %+v", walking, st.UpgradeInProgress, st.Format, st.Now)
+		}
 	}
 }
 

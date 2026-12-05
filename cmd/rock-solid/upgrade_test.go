@@ -241,3 +241,14 @@ func TestUpgradeHoldsItsLockAndExitsByOutcome(t *testing.T) {
 		t.Fatalf("--from exits %d", code)
 	}
 }
+
+// With no -ctl, finalize asks the voters the nodes' facts name with a loop address, each once,
+// leaving out a voter known only as a peer that dialed.
+func TestFinalizeFindsTheVotersInTheFacts(t *testing.T) {
+	hosts := []ops.Host{{Node: 10, Addr: "10.0.0.10:7100", Ctl: true}, {Node: 1, Addr: "10.0.0.1:7100"}, {Node: 11, Addr: "10.0.0.11:0", Ctl: true}}
+	reads := []ops.Read{{Node: 1, Facts: &ops.Facts{Node: ops.Node{Hosts: hosts}}}, {Node: 2}, {Node: 10, Facts: &ops.Facts{Node: ops.Node{Hosts: hosts[:1]}}}}
+	got := factsVoters(reads)
+	if len(got) != 1 || got[0].Node != 10 || got[0].Addr.String() != "10.0.0.10:7100" {
+		t.Fatalf("voters %+v", got)
+	}
+}

@@ -47,7 +47,7 @@ func newCluster(ctls int) *cluster {
 		hosts = append(hosts, Host{Node: uint32(10 + i), Addr: fmt.Sprintf("10.0.0.%d:7100", 10+i), Ctl: true})
 	}
 	tb := Table{Epoch: 7, Pools: []PoolTable{{Pool: 1, Replicas: 3, MinLive: 2}}}
-	k := &Ctl{Format: 1, Pools: []Pool{{Pool: 1, Replicas: 3, MinLive: 2, PGCount: 6}}, MapV: 3,
+	k := &Ctl{Format: 7, Pools: []Pool{{Pool: 1, Replicas: 3, MinLive: 2, PGCount: 6}}, MapV: 3,
 		Sessions: SessionTable{Version: 4, Next: 9, Sessions: []SessionEntry{{ID: 8, Node: 1, Incarnation: 1}}},
 		Groups:   []Group{{Group: 1}, {Group: 2, Voters: []Voter{{1, 1, 1}, {2, 2, 2}, {3, 3, 3}}}}}
 	l := &Leader{Pools: []PoolState{{Pool: 1, Ready: true, Capacity: 3 << 20, Held: 1 << 20, Available: 2 << 20}}}
@@ -83,7 +83,7 @@ func newCluster(ctls int) *cluster {
 	for n := uint32(1); n <= 3; n++ {
 		f := &Facts{Schema: FactsV1, Node: Node{ID: n, Release: 7, Roles: []string{"storage"}, Hosts: hosts},
 			Disks: []Disk{{Disk: n, State: "open", Path: fmt.Sprintf("/dev/disk/by-id/nvme-%d", n)}}, Table: tb,
-			Map:      Map{Epoch: 7, Sessions: 4, ShardMap: 3, Format: 1, ReportsTo: 10},
+			Map:      Map{Epoch: 7, Sessions: 4, ShardMap: 3, Format: 7, ReportsTo: 10},
 			Replicas: []Replica{{Group: 2, ID: uint64(n), Term: 2, Leader: 1, Commit: 10, Applied: 10}}}
 		for j := range uint32(6) {
 			if j%3+1 == n {
@@ -431,7 +431,7 @@ func TestRecorderNotWritingWarns(t *testing.T) {
 func TestNoPoolYet(t *testing.T) {
 	f := &Facts{Schema: FactsV1, Node: Node{ID: 1, Release: 7, Roles: []string{"control-plane", "storage"}},
 		Replicas: []Replica{{Group: 1, ID: 1, Leader: 1, Lease: true, Applied: 5}},
-		Ctl:      &Ctl{Format: 1, Groups: []Group{{Group: 1, Voters: []Voter{{ID: 1, Node: 1}}}}}, Leader: &Leader{}}
+		Ctl:      &Ctl{Format: 7, Groups: []Group{{Group: 1, Voters: []Voter{{ID: 1, Node: 1}}}}}, Leader: &Leader{}}
 	st := Assess(&Input{Cluster: "homelab", At: at, Reads: []Read{{Addr: admin(1), Node: 1, Facts: f}}})
 	if text := st.Text(); st.State != Healthy || !strings.Contains(st.Summary, "No pool yet") || !strings.Contains(text, "pgs       none: no pool yet") {
 		t.Fatalf("%s:\n%s", st.Name, text)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -24,13 +26,16 @@ const upgradeUsage = `usage: rock-solid upgrade --restart 'command {node} {id}' 
           [--export-to dir -ctl node=host:port,... -peers node=host:port,...]
           [--cluster name] [--nodes addr,...] [--admin-port port] [--kubectl path|none] [--timeout 3s]
        rock-solid upgrade --pause [--cluster name]
+       rock-solid upgrade --finalize [-ctl node=host:port,...] [-group 1] [status flags]
   Restarts the nodes one at a time, the control-plane leader last, starting only from Healthy and
   taking the next node only once the last answers under a new run and status reads Healthy again.
   --restart is run once per node through sh, {node} replaced by its name (else its host) and {id}
   by its ID; it must restart only node {id}'s process, not every node on its host, and return once
   the new binary runs. A verified metadata export is taken before the first node. --pause stops the
   running walk before its next node; --resume continues a paused or stopped walk, which a plain run
-  starts over instead.
+  starts over instead. --finalize, once every node runs this release, raises the cluster's format
+  level to it, asking the voters -ctl names or else those the nodes' facts name: new entry and record
+  kinds are written from then on, and an older release refuses to start.
   Exit codes: 0 every node restarted (or a dry run, or a pause recorded), 1 the walk stopped at a node,
   3 paused, 4 refused before restarting anything, 64 a command line it cannot parse.`
 
@@ -43,8 +48,15 @@ const (
 // upgradeState is a walk's progress, kept beside the cluster's saved node list so that a paused or
 // stopped walk continues where it left off.
 type upgradeState struct {
-	Done   []uint32 `json:"done"`
-	Paused bool     `json:"paused"`
+	Done    []uint32 `json:"done"`
+	Paused  bool     `json:"paused"`
+	Walking bool     `json:"walking"`
+}
+
+// upgradePath is where the walk keeps its progress, which status on this host reads as an upgrade
+// in progress.
+func (c *collector) upgradePath() string {
+	return strings.TrimSuffix(c.savedPath(), ".json") + ".upgrade.json"
 }
 
 // errPaused is a walk that stopped before its next node for --pause.
@@ -143,6 +155,10 @@ func (w *walk) run() error {
 			return walkRefusal(fmt.Sprintf("the metadata export before the first node: %v", err))
 		}
 	}
+	s.Walking = true
+	if err := w.save(s); err != nil {
+		return err
+	}
 	for _, n := range plan {
 		if w.state().Paused {
 			return errPaused
@@ -210,7 +226,7 @@ func (f upgradeFiles) state() upgradeState {
 // save writes s whole by a rename, so a crash leaves the old state or the new; an empty state
 // removes the file.
 func (f upgradeFiles) save(s upgradeState) error {
-	if len(s.Done) == 0 && !s.Paused {
+	if len(s.Done) == 0 && !s.Paused && !s.Walking {
 		if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -258,8 +274,10 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	resume := fs.Bool("resume", false, "continue a paused or stopped walk")
 	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for a node to come back and status to read Healthy")
 	exportTo := fs.String("export-to", "", "the directory the export before the first node goes to")
-	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export")
+	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export and --finalize")
 	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, for the export")
+	finalize := fs.Bool("finalize", false, "raise the cluster's format level to this release")
+	group := fs.Uint64("group", 1, "the control-plane group's ID, for --finalize")
 	err := fs.Parse(args)
 	w := walk{out: stdout, dry: *dry, resume: *resume, sleep: time.Sleep, now: time.Now, poll: 2 * time.Second, limit: *wait}
 	if err == nil && *skip != "" {
@@ -276,11 +294,18 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	case len(c.from) > 0:
 		fmt.Fprintln(stderr, "rock-solid upgrade: --from reads saved answers, which cannot tell whether a node came back\n"+upgradeUsage)
 		return ops.ExitUsage
+	case *finalize:
+		if err := finalizeFormat(&c, *ctls, *group); err != nil {
+			fmt.Fprintln(stderr, "rock-solid upgrade --finalize:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "format level %d committed\n", release)
+		return 0
 	case *restart == "" && !*dry && !*pause:
 		fmt.Fprintln(stderr, "rock-solid upgrade: --restart names no command\n"+upgradeUsage)
 		return ops.ExitUsage
 	}
-	files := upgradeFiles{path: strings.TrimSuffix(c.savedPath(), ".json") + ".upgrade.json"}
+	files := upgradeFiles{path: c.upgradePath()}
 	w.state, w.save = files.state, files.save
 	fail := func(code int, err error) int {
 		fmt.Fprintln(stderr, "rock-solid upgrade:", err)
@@ -344,6 +369,47 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return fail(1, err)
 	}
 	return 0
+}
+
+// finalizeFormat asks the control-plane leader to raise the format level to this release, through
+// the voters ctls names or, with none named, the voters the facts of the nodes c reads name.
+func finalizeFormat(c *collector, ctls string, group uint64) error {
+	cfg := adminConfig{Group: group, Timeout: 30 * time.Second}
+	var err error
+	if ctls != "" {
+		cfg.Ctls, err = parseAddrs("-ctl", ctls)
+	} else {
+		c.collectOnce()
+		cfg.Ctls = factsVoters(c.last)
+		if len(cfg.Ctls) == 0 {
+			err = errors.New("no node read names a control-plane voter's address; name them with -ctl")
+		}
+	}
+	if err != nil {
+		return err
+	}
+	an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminFinalize, Level: release, Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade --finalize"}}, nil)
+	if err == nil && an.Refused != "" {
+		err = errors.New(an.Refused)
+	}
+	return err
+}
+
+// factsVoters is the control-plane voters the reads' facts name with a loop address.
+func factsVoters(reads []ops.Read) []voter {
+	var vs []voter
+	for _, r := range reads {
+		if r.Facts == nil {
+			continue
+		}
+		for _, h := range r.Facts.Node.Hosts {
+			ap, err := netip.ParseAddrPort(h.Addr)
+			if h.Ctl && err == nil && ap.Port() != 0 && !slices.ContainsFunc(vs, func(v voter) bool { return v.Node == h.Node }) {
+				vs = append(vs, voter{Node: h.Node, Addr: ap})
+			}
+		}
+	}
+	return vs
 }
 
 // restartNode runs cmd for n through sh, {node} replaced by n's name, else its host, and {id} by its ID.

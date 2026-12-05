@@ -55,7 +55,7 @@ var Rules = []Rule{
 	{"mount_attach_failed", Degraded, "each mount's attach error in its node's facts", "#file-frontend-rwx-filesystem", "see why, fix it on the node, then run rock-solid mount again"},
 	{"mount_refusing_changes", Degraded, "the locks each mount's processes took under a session it left", "#sessions-and-fencing", "have the process named unlock or close the file, or restart its pod: its lock was lost to the fence, and another node may hold it"},
 	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: stop every pod that mounts it on that node, or run rock-solid mount again"},
-	{"mixed_releases", Healthy, "each node's release", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
+	{"mixed_releases", Degraded, "each node's build, outside an upgrade", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"buffer_pool_full", Degraded, "each loop's buffer pool use", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour, when each last broke, and why each last closed", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
@@ -304,15 +304,15 @@ func (v *view) ruleItems(st *Status) {
 			st.Now = append(st.Now, item("maintenance", NodeName(n.Node)+" is in maintenance: its PGs write to fewer copies", explainNode(n.Node)))
 		}
 	}
-	var rels []uint32
+	var builds []string
 	for _, n := range st.Nodes {
-		if n.Read && n.Release != 0 && !slices.Contains(rels, n.Release) {
-			rels = append(rels, n.Release)
+		if n.Read && n.Build != "" && !slices.Contains(builds, n.Build) {
+			builds = append(builds, n.Build)
 		}
 	}
-	if len(rels) > 1 {
-		slices.Sort(rels)
-		st.Coming = append(st.Coming, item("mixed_releases", fmt.Sprintf("nodes run releases %v until an upgrade finishes", rels), ""))
+	if len(builds) > 1 && !st.UpgradeInProgress {
+		slices.Sort(builds)
+		st.Now = append(st.Now, item("mixed_releases", fmt.Sprintf("nodes run builds %v with no upgrade in progress", builds), ""))
 	}
 	// linkHeld is how long a link that broke must hold to be taken as healed: long past failover
 	// (Failover) and a reconnect's longest backoff.

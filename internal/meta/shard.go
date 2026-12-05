@@ -35,6 +35,9 @@ type Config struct {
 	CheckEvery core.Tick
 	// CheckBudget is the hash budget the replicas on the shard's loop share, its own if nil.
 	CheckBudget *CheckBudget
+	// Release is the format level this build writes, 0 for a test's that takes part in none: a
+	// control-plane host stops once its group commits a higher one.
+	Release uint32
 }
 
 // Answer is the outcome of the Txn proposed under Token.

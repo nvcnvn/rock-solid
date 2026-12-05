@@ -56,6 +56,8 @@ type Input struct {
 	// majority of its voters up.
 	Leaderless []Leaderless
 	Violations []Violation
+	// Upgrading reports a walk of rock-solid upgrade unfinished on the collector's host.
+	Upgrading bool
 }
 
 // Leaderless is a metadata group this collector has read with no leader for For.
@@ -102,6 +104,10 @@ type Status struct {
 	Rule     string     `json:"rule" name:"no"`
 	Capacity []Capacity `json:"capacity"`
 	Rebuilds []Rebuild  `json:"rebuilds"`
+	// Format is the committed format level; UpgradeInProgress reports an upgrade walk unfinished on
+	// this host or a node read on a release above the level, which finalize has yet to raise.
+	Format            uint32 `json:"format_level"`
+	UpgradeInProgress bool   `json:"upgrade_in_progress"`
 }
 
 // MapSource is where the cluster map came from: the leading voter, the voter with the highest
@@ -129,6 +135,7 @@ type NodeStatus struct {
 	Addr    string   `json:"addr" name:"yes"`
 	Name    string   `json:"name" name:"yes"`
 	Release uint32   `json:"release"`
+	Build   string   `json:"build" name:"no"`
 	Roles   []string `json:"roles" name:"no"`
 	Read    bool     `json:"read"`
 	Mark    string   `json:"mark" name:"no"`
@@ -375,8 +382,10 @@ func Assess(in *Input) *Status {
 	st.PGs = v.pgs()
 	st.Groups = v.groups()
 	st.Mounts = v.mounts()
+	st.UpgradeInProgress = in.Upgrading
 	if v.ctl != nil {
-		st.Sessions = v.ctl.Sessions.Sessions
+		st.Sessions, st.Format = v.ctl.Sessions.Sessions, v.ctl.Format
+		st.UpgradeInProgress = st.UpgradeInProgress || st.Format != 0 && slices.ContainsFunc(st.Nodes, func(n NodeStatus) bool { return n.Release > st.Format })
 	}
 	if v.leader != nil {
 		st.Pools = v.leader.Pools
@@ -462,7 +471,7 @@ func (v *view) nodes() []NodeStatus {
 		n := add(r.Node)
 		n.Addr, n.Read, n.LoopPort, n.AdminPort, n.Error = r.Addr, r.Facts != nil, r.LoopPort, r.AdminPort, r.Err
 		if f := r.Facts; f != nil {
-			n.Release, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
+			n.Release, n.Build, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Build, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
 			n.Loops, n.Links, n.AnswerAgeUs = f.Loops, f.Links, f.AgeUs
 			if f.Formatting != nil {
 				n.Formatting = *f.Formatting

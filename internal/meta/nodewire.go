@@ -63,6 +63,8 @@ type Membership struct {
 	Plans  []Group
 	// Acked is the session table's acknowledged version, which a node holding an older one fetches.
 	Acked uint64
+	// Format is the committed format level, which a node of an older release stops on.
+	Format uint32
 }
 
 // DiskAddr is a disk of the committed membership record: its ID, its log, the loop that owns it,
@@ -450,13 +452,13 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 	for i := range m.Plans {
 		body = appendBytes(binary.AppendUvarint(body, m.Plans[i].ID), appendGroup(nil, &m.Plans[i]))
 	}
-	body = binary.AppendUvarint(body, m.Acked)
+	body = binary.AppendUvarint(binary.AppendUvarint(body, m.Acked), uint64(m.Format))
 	return encodeBody(pool, group, KindDisks, 0, body, msg)
 }
 
 // DecodeDisks decodes a disk membership message into m, reusing its slices; one that does not
 // decode, has a token, or whose disk IDs are not nonzero and rising, pool IDs not rising or write
-// limits over 100, is ErrMalformed.
+// limits over 100 or format level past 32 bits, is ErrMalformed.
 func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 	m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
 	b, err := untokened(pool, KindDisks, msg)
@@ -495,7 +497,9 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 		m.Plans = append(m.Plans, g)
 	}
 	m.Acked = d.uvarint()
-	if d.bad || len(d.b) != 0 {
+	f := d.uvarint()
+	m.Format = uint32(f)
+	if d.bad || len(d.b) != 0 || f > math.MaxUint32 {
 		m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
 		return ErrMalformed
 	}

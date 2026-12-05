@@ -135,6 +135,9 @@ func (p *Process) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 	default:
 		p.N.OnEvent(ctx, ev, &p.Out)
 	}
+	if err := p.N.Err(); err != nil && p.Err == nil {
+		p.Stop(err)
+	}
 	if m == nil {
 		return acts
 	}

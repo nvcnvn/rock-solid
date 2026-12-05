@@ -1,0 +1,74 @@
+package meta
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// The first leader commits its release as the format level and no later leader changes it;
+// finalize raises it to the release asking only within the leader's own release, and a
+// control-plane host whose group committed a level above its release stops. Each of the format
+// model's planted rules breaks its part.
+func TestPlantedFormatBugsBreakTheLevel(t *testing.T) {
+	for _, plant := range []string{"", "bootEveryLeader", "finalizeAboveOwn", "oldLeads"} {
+		t.Run(plant, func(t *testing.T) {
+			broke := false
+			r, in := poolRun(t)
+			in.Release = 3
+			r.settle(in)
+			if r.ctl.Format() != 3 {
+				t.Fatalf("the first leader committed level %d", r.ctl.Format())
+			}
+			r.ctl = r.load(r.l)
+			r.ctl.plant.bootEveryLeader = plant == "bootEveryLeader"
+			in.Release = 4
+			r.settle(in)
+			broke = broke || r.ctl.Format() != 3
+
+			r.ctl.plant.finalizeAboveOwn = plant == "finalizeAboveOwn"
+			for n := range uint32(5) {
+				r.heartbeat(&NodeReport{Node: n, Meta: true, Release: 5})
+			}
+			err := r.ctl.Finalize(5, 4)
+			broke = broke || !errors.Is(err, ErrFormatLevel)
+
+			h := &CtlHost{release: 3}
+			h.plant.oldLeads = plant == "oldLeads"
+			var out CtlHostOutput
+			if h.refuses(3, &out) || h.Err() != nil {
+				t.Fatalf("a host refused its own level: %v", h.Err())
+			}
+			stopped := h.refuses(4, &out) && errors.Is(h.Err(), ErrOldRelease)
+			broke = broke || !stopped
+			if broke != (plant != "") {
+				t.Fatalf("plant %q: broke %v (format %d, finalize %v, host %v)", plant, broke, r.ctl.Format(), err, h.Err())
+			}
+		})
+	}
+}
+
+// Finalize through the leader is answered once the level commits, and refused for a level above
+// the leader's release or not above the committed one.
+func TestFinalizeRaisesTheLevelToTheReleaseAsking(t *testing.T) {
+	r := newHostRun(t)
+	r.hs[0].release = 2
+	r.lead()
+	r.run(StepInterval * 3)
+	r.answers()
+	r.admin(1, Admin{Op: AdminFinalize, Level: 3})
+	r.admin(2, Admin{Op: AdminFinalize, Level: 2})
+	r.run(StepInterval * 3)
+	r.hs[0].release = 3
+	r.admin(3, Admin{Op: AdminFinalize, Level: 3})
+	r.run(StepInterval * 5)
+	got := r.answers()
+	for i := uint64(1); i <= 2; i++ {
+		if len(got[i]) != 1 || !strings.Contains(got[i][0].Refused, ErrFormatLevel.Error()) {
+			t.Fatalf("finalize %d answered %+v", i, got[i])
+		}
+	}
+	if len(got[3]) != 1 || got[3][0].Refused != "" || r.hs[0].Control().Format() != 3 {
+		t.Fatalf("finalize to 3 answered %+v, level %d", got[3], r.hs[0].Control().Format())
+	}
+}

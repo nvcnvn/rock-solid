@@ -23,6 +23,10 @@ const AgeStep = core.Tick(60_000_000)
 // from runs a release below, or raised before every node with a disk up has been heard from.
 var ErrFormatLevel = errors.New("meta: format level refused")
 
+// ErrOldRelease reports a process whose release is below the cluster's format level: it stops
+// rather than misread what that level allows.
+var ErrOldRelease = errors.New("meta: the cluster's format level is above this release")
+
 // ErrUnknownDisk reports an operator's drain of a disk the record does not know or whose log is
 // gone, or a declaration or removal of one it has not committed.
 var ErrUnknownDisk = errors.New("meta: unknown disk")
@@ -660,8 +664,18 @@ func (c *Control) SetFormat(level uint32) error {
 	return nil
 }
 
+// Finalize stages level, the release of the binary asking, as the format level, as SetFormat
+// does; a level above own, the leader's release, is refused, as the leader cannot read the kinds
+// it allows.
+func (c *Control) Finalize(level, own uint32) error {
+	if level > own && !c.plant.finalizeAboveOwn {
+		return fmt.Errorf("%w: level %d is above this leader's release %d", ErrFormatLevel, level, own)
+	}
+	return c.SetFormat(level)
+}
+
 func (c *Control) checkFormat(level uint32) error {
-	if level <= c.format || slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.release < level }) {
+	if level <= c.format && !c.plant.finalizeLower || slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.release < level }) {
 		return ErrFormatLevel
 	}
 	for _, e := range c.disks {

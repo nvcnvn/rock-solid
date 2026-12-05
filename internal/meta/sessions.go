@@ -319,6 +319,11 @@ type sessionPlants struct {
 	// a start from a node out of service, a start's Txn does not check the node's fact, and a
 	// fact's Txn does not check the session table's head.
 	acceptOutStart, startNoFactCheck, factNoHeadCheck bool
+	// bootEveryLeader, finalizeAboveOwn and finalizeLower are the format model's
+	// neg-boot-every-leader, neg-finalize-above-own and neg-finalize-lower: each leader commits its
+	// release as the level, finalize takes a level above the leader's release, or one not above
+	// the committed level.
+	bootEveryLeader, finalizeAboveOwn, finalizeLower bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.

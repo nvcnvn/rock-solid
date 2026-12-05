@@ -357,7 +357,7 @@ func (m *ctlMachine) boot(ctx *core.Context) (*meta.CtlHost, error) {
 	lc.NoTrim, lc.MaxReplayBytes = true, cfg.MaxReplayBytes
 	mc := meta.Config{Raft: raftshard.Config{Group: cfg.Group, ID: uint64(cfg.Node), Peers: peers, Storage: st, Seed: rand.Uint64(), Timer: raftTimer,
 		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rand.Uint64(), lease.Now(ctx))},
-		Tree: lsm.Config{MaxPiece: 64 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: m.p.pages}}
+		Tree: lsm.Config{MaxPiece: 64 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: m.p.pages}, Release: release}
 	if !cfg.Format {
 		return meta.OpenCtlHost(ctx, mc, lc, m.disk.Blocks(), &m.out)
 	}

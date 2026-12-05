@@ -526,7 +526,7 @@ const FillFresh = core.Tick(2_000_000)
 // Membership sets m to the leader's answer to a node's report at t: each committed disk not gone
 // that at gives a loop, with the size and log reserve its node last reported and the fill its
 // heartbeat gave within FillFresh, each committed pool's grants outstanding and write_limit as of
-// the committed table's epoch, once a step set them, and the committed shard map.
+// the committed table's epoch, once a step set them, the committed shard map and format level.
 func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) (core.NodeID, bool)) {
 	m.Disks, m.Grants, m.Epoch = m.Disks[:0], m.Grants[:0], 0
 	if len(c.pgrants) > 0 {
@@ -548,7 +548,7 @@ func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) 
 	// ponytail: every entry in every answer, as a restarted node needs the settings of each group
 	// its disks may hold before they recover; an answer past core.MaxMsgData is not sent, so send
 	// a node only its own groups past a start once maps grow to thousands of groups.
-	m.MapV, m.Plans, m.Acked = c.smapV, c.smap.Groups, c.sess.Acked
+	m.MapV, m.Plans, m.Acked, m.Format = c.smapV, c.smap.Groups, c.sess.Acked, c.format
 }
 
 func (c *Control) diskOfLog(log uint64) uint32 {

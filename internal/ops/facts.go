@@ -191,12 +191,13 @@ type Formatting struct {
 	Of    uint64 `json:"bytes"`
 }
 
-// Node is the process: its identity, clocks at the answer, flags and the hosts it knows. BootUs
+// Node is the process: its identity, release and build, clocks at the answer, flags and the hosts it knows. BootUs
 // and RawUs are loop 0's clocks as it filled its part; BuiltUs is CLOCK_BOOTTIME when the answer
 // was built, which a daemon serves for up to a second, so a reader on its host sees the answer's age.
 type Node struct {
 	ID       uint32    `json:"id"`
 	Release  uint32    `json:"release"`
+	Build    string    `json:"build,omitempty" name:"no"`
 	Roles    []string  `json:"roles" name:"no"`
 	Run      uint64    `json:"run,string" name:"no"`
 	UptimeUs core.Tick `json:"uptime_us"`

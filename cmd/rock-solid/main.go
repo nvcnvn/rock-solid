@@ -139,9 +139,34 @@ type nodeConfig struct {
 // release is the format level this build's nodes report.
 const release = 1
 
+// build names the binary: its module version, else its VCS revision, with "+dirty" for a tree
+// built with changes, or "" when the binary carries neither.
+func build() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	if v := bi.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	var rev, dirty string
+	for _, s := range bi.Settings {
+		switch {
+		case s.Key == "vcs.revision":
+			rev = s.Value[:min(12, len(s.Value))]
+		case s.Key == "vcs.modified" && s.Value == "true":
+			dirty = "+dirty"
+		}
+	}
+	if rev == "" {
+		return ""
+	}
+	return rev + dirty
+}
+
 // machine is the configuration of cfg's node machine.
 func (cfg nodeConfig) machine() node.Config {
-	nc := node.Config{Node: cfg.Node, Release: release, Group: cfg.Group, Seed: rand.Uint64(), MetaOnly: cfg.MetaOnly, Client: cfg.Client, Session: cfg.Mount != 0 || cfg.Session}
+	nc := node.Config{Node: cfg.Node, Release: release, Build: build(), Group: cfg.Group, Seed: rand.Uint64(), MetaOnly: cfg.MetaOnly, Client: cfg.Client, Session: cfg.Mount != 0 || cfg.Session}
 	for _, v := range cfg.Ctls {
 		nc.Ctls = append(nc.Ctls, core.NodeID{Node: v.Node})
 	}

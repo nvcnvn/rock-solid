@@ -286,6 +286,10 @@
       },
       "type": "array"
     },
+    "format_level": {
+      "minimum": 0,
+      "type": "integer"
+    },
     "groups": {
       "items": {
         "properties": {
@@ -430,6 +434,10 @@
           "answer_age_us": {
             "minimum": 0,
             "type": "integer"
+          },
+          "build": {
+            "type": "string",
+            "x-rock-solid-name": false
           },
           "devices": {
             "items": {
@@ -1027,6 +1035,9 @@
     "summary": {
       "type": "string",
       "x-rock-solid-name": true
+    },
+    "upgrade_in_progress": {
+      "type": "boolean"
     },
     "violations": {
       "items": {
