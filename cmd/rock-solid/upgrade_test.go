@@ -252,3 +252,28 @@ func TestFinalizeFindsTheVotersInTheFacts(t *testing.T) {
 		t.Fatalf("voters %+v", got)
 	}
 }
+
+// A plain run after a walk that stopped with its nodes on two builds starts over, as it says:
+// status, which reads the walk's state file as the upgrade in progress (status.go's input, the file
+// removed for an empty state), must not hold the new walk back with mixed_releases' Degraded.
+// So must a rollback to the previous build, which --resume cannot do, as it skips the nodes the
+// stopped walk moved.
+func TestUpgradeStartsOverAfterAWalkThatLeftMixedBuilds(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.state = upgradeState{Done: []uint32{2}, Walking: true}
+	w := c.walk()
+	read := w.read
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		if fileKept := len(c.state.Done) > 0 || c.state.Paused || c.state.Walking; !fileKept && st.State == ops.Healthy {
+			st.State, st.Name, st.Summary = ops.Degraded, "Degraded", "nodes run builds [a b] with no upgrade in progress"
+		}
+		return st, runs
+	}
+	if err := w.run(); err != nil {
+		t.Fatalf("a plain run after a stopped walk: %v", err)
+	}
+	if len(c.restarted) != 4 {
+		t.Fatalf("restarted %v", c.restarted)
+	}
+}
