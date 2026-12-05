@@ -21,6 +21,29 @@
           "minimum": 0,
           "type": "integer"
         },
+        "free_segments_under_current_headers": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "lanes_open_in_free_segments": {
+          "items": {
+            "properties": {
+              "lane": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "segment": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "log": {
           "pattern": "^[0-9]+$",
           "type": "string",

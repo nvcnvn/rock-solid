@@ -99,6 +99,11 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()),
 		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: st.Fill()},
 		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}}
+	lanes, free := lg.Strays(func(s uint32) []byte { return d.read(sb.LBA(s, 0)) })
+	in.Disk.OpenInFree, in.Disk.FreeUnderHeader = []ops.InspectLane{}, append([]uint32{}, free...)
+	for _, l := range lanes {
+		in.Disk.OpenInFree = append(in.Disk.OpenInFree, ops.InspectLane{Lane: l[0], Segment: l[1]})
+	}
 	var pgs []chunkstore.DiskPG
 	pgs, in.PGCount, in.Chunks = st.DiskPGs(core.PoolID(pool))
 	for _, pg := range pgs {
@@ -273,6 +278,17 @@ func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 		return nil, err
 	}
 	return st, nil
+}
+
+// read is block lba as recovery left it: written in memory, else on the device; zeros past its end
+// or on a failed read.
+func (d *memWrites) read(lba core.LBA) []byte {
+	if w, ok := d.written[lba]; ok {
+		return w
+	}
+	b := make([]byte, core.BlockSize)
+	_, _ = d.f.ReadAt(b, int64(lba)*core.BlockSize)
+	return b
 }
 
 func (d *memWrites) execute(a *core.Action) core.DiskError {

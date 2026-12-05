@@ -595,7 +595,7 @@ type Log struct {
 	err                       error
 	manifest                  ManifestPos
 	replayBytes, durableBytes uint64
-	heldBytes                 uint64
+	heldBytes, recoveredSeq   uint64
 	cp                        *checkpoint
 	chain                     []chainEntry
 	state                     []ManifestIndex

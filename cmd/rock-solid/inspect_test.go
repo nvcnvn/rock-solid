@@ -58,6 +58,9 @@ func TestInspectNeverWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(in.Disk.OpenInFree)+len(in.Disk.FreeUnderHeader) != 0 {
+			t.Fatalf("a sound disk's log has lanes %v open in free segments and free segments %v under current headers", in.Disk.OpenInFree, in.Disk.FreeUnderHeader)
+		}
 		return (in.Torn == 0) == clean
 	}
 	d := storetest.NewSimDisk(1)

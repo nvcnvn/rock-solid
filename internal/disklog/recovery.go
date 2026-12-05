@@ -1455,7 +1455,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 	l.phase = formatDone
 	l.nextLSN = r.durable + 1
 	l.durableLSN = r.durable
-	l.nextSeq = max(r.maxSeq+1, r.nextSeq)
+	l.nextSeq, l.recoveredSeq = max(r.maxSeq+1, r.nextSeq), r.nextSeq
 	l.durableSeq = l.nextSeq
 	l.manifest = r.manifestPos
 	l.replayBytes = r.replayBytes

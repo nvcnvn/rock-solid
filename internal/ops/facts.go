@@ -711,6 +711,18 @@ type InspectDisk struct {
 	Blocks  uint64 `json:"blocks"`
 	Reserve uint64 `json:"reserve_blocks"`
 	Fill    uint64 `json:"fill_blocks"`
+	// OpenInFree are the lanes the recovered log has open in a segment it marks free, and
+	// FreeUnderHeader its free segments whose first block still holds its header at the loaded
+	// manifest's NextSeq or more, which the next start would take for used segments: both are
+	// inconsistencies of the log (issue #76), [] on a sound disk.
+	OpenInFree      []InspectLane `json:"lanes_open_in_free_segments"`
+	FreeUnderHeader []uint32      `json:"free_segments_under_current_headers"`
+}
+
+// InspectLane is a log lane and the segment it has open.
+type InspectLane struct {
+	Lane    uint32 `json:"lane"`
+	Segment uint32 `json:"segment"`
 }
 
 // InspectMember is a PG the disk persisted a decision for or holds a chunk of, numbered under
