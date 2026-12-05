@@ -1,0 +1,66 @@
+package disklog
+
+import (
+	"math"
+	"math/bits"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+const (
+	victimsPerPass = 4
+	// lentSegments is the reserve segments ordinary lanes may open while none is free outside it:
+	// one to name the newest manifest, as the replay floor passes only once a header names it, and
+	// lentDecisions for a PG's decision, which lets the floor pass the gated writes replay held.
+	lentSegments  = 2
+	lentDecisions = 1
+	minReserve    = 8
+)
+
+// ReserveSegments is the reserve for segments of segmentBlocks blocks: a checkpoint at its largest, a step per merge worker, a cleaner pass and the segments lent to ordinary lanes, and at least 8.
+func ReserveSegments(maxReplayBytes, stepBytes uint64, mergeWorkers int, segmentBlocks uint32) uint32 {
+	seg := uint64(segmentBlocks) * core.BlockSize
+	hi, steps := bits.Mul64(uint64(mergeWorkers), stepBytes)
+	held, c1 := bits.Add64(maxReplayBytes, maxReplayBytes, 0)
+	held, c2 := bits.Add64(held, steps, 0)
+	held, c3 := bits.Add64(held, seg-1, 0)
+	if hi|c1|c2|c3 != 0 {
+		return math.MaxUint32
+	}
+	return uint32(min(max(held/seg+victimsPerPass+lentSegments, minReserve), math.MaxUint32))
+}
+
+// reserve is the free segments only checkpoints may open on a disk of sb's geometry, sized for a
+// checkpoint, the merge steps and a cleaner pass, which must leave a segment for everything else.
+func (c *Config) reserve(sb *Superblock) (uint32, error) {
+	var n uint32
+	switch {
+	case !c.settled():
+		return 0, ErrBadConfig
+	case c.NoReserve:
+	case c.Reserve != 0:
+		n = c.Reserve
+	default:
+		workers, _ := MergeWorkers(c.MergeWorkers)
+		n = ReserveSegments(c.MaxReplayBytes, c.CompactionStepBytes, workers, sb.SegmentBlocks)
+	}
+	if n >= sb.SegmentCount-1 {
+		return 0, ErrBadConfig
+	}
+	return n, nil
+}
+
+// isDecisionKind reports an entry of a PG's decision: its missing list, its marker, or a chunk dropped.
+func isDecisionKind(e *Entry) bool {
+	return e.Kind == EntryMissing || e.Kind == EntryImage || e.Kind == EntryDecision || e.Kind == EntryDropped
+}
+
+// namingRolled reports an ordinary lane whose open segment's header names the manifest NameNewest wants named.
+func (l *Log) namingRolled() bool {
+	for i := laneHot; i <= laneCold; i++ {
+		if l.lanes[i].asm.segment != 0 && l.lanes[i].names >= l.naming {
+			return true
+		}
+	}
+	return false
+}
