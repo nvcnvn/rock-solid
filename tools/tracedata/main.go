@@ -46,9 +46,12 @@ type write struct {
 	identity, request uint64
 }
 
+// reply is a member's answer to peering. late holds the lines of its disk's own late copies to version 0 that landed after
+// it, before its decision: they punch the chunk the reply named whole, so they go after the decision's peer line.
 type reply struct {
 	decided uint64
 	chunks  map[uint64][3]uint64
+	late    []string
 }
 
 type gen struct {
@@ -678,7 +681,15 @@ func (g *gen) run(recs []trace.Record) {
 			} else if r.Fields[3] == g.activated[f] {
 				at = g.recoveredAt(f, r.Fields[0], r.Fields[3], n, s, r.Fields[1])
 			}
-			g.lineAt(at, `k |-> "%s", n |-> %d, l |-> %d, c |-> %d, v |-> %s, s |-> %d, iv |-> %d`, kind, n, g.primary[f], g.chunk(r.Fields[0]), ver(r.Fields[1]), s, r.Fields[3])
+			l := fmt.Sprintf(`k |-> "%s", n |-> %d, l |-> %d, c |-> %d, v |-> %s, s |-> %d, iv |-> %d`, kind, n, g.primary[f], g.chunk(r.Fields[0]), ver(r.Fields[1]), s, r.Fields[3])
+			g.lineAt(at, "%s", l)
+			for k, got := range g.replies {
+				for d, x := range got {
+					if kind == "recoveredlate" && r.Fields[1] == 0 && k[1] == f && !g.decisions[k] && g.disk(d) == g.specDisk(n) {
+						x.late = append(x.late, "["+l+"]")
+					}
+				}
+			}
 		case trace.OutReported:
 			// No traced run splits a PG, so the line leaves out the report's split count.
 			g.line(`k |-> "reported", n |-> %d, p |-> %d, iv |-> %d`, n, g.pg(r.Fields[0]), r.Fields[1])
@@ -858,6 +869,14 @@ func (g *gen) decide(n int, r *trace.Record, kept, listed []string) {
 	}
 	g.lineAt(at, `k |-> "peer", n |-> %d, p |-> %d, iv |-> %d, j |-> {%s}, kept |-> <<%s>>, listed |-> {%s}, rep |-> {%s}`,
 		n, g.pg(r.Fields[0]), r.Fields[1], strings.Join(j, ", "), strings.Join(kept, ", "), strings.Join(listed, ", "), strings.Join(rep, ", "))
+	for _, d := range ds {
+		for _, l := range got[d].late {
+			if i := slices.Index(g.lines, l); i >= 0 && i < at {
+				g.moveLine(i, at)
+				at--
+			}
+		}
+	}
 }
 
 // persistedUnrecorded writes a persisted line for each member of decision r whose list became durable with no Persisted record, as when its node crashed before the store's answer: a later reply of its disk reports r's interval as its decision. It writes none for an interval activated later, since the primary activates only on answers it heard.

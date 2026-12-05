@@ -170,3 +170,21 @@ func TestRunWritesAReanswerOfASendItsClientHeardBeforeAsReanswered(t *testing.T)
 		t.Errorf("last line %q, want a reanswered line: lines %q", l, g.lines)
 	}
 }
+
+func TestRunWritesALateCopyToNothingAfterTheDecisionThatReadTheReplyBeforeIt(t *testing.T) {
+	const pg, c = 7, 9
+	reply := func(iv uint64) []trace.Record {
+		return []trace.Record{rec(1, trace.OutReply, pg, iv, 2, iv-1), rec(1, trace.OutReplyChunk, 1, c, 1<<32|1, 1<<32|1, 1)}
+	}
+	recs := []trace.Record{rec(0, trace.OutSend, 1, c, pg, 4096, 1)}
+	recs = append(recs, reply(2)...)
+	recs = append(recs, rec(1, trace.OutDecide, pg, 2))
+	recs = append(recs, reply(3)...)
+	recs = append(recs, rec(1, trace.OutRecovered, c, 0, 0, 2), rec(1, trace.OutDecide, pg, 3))
+	g := runOf(pg, recs...)
+	late := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"recoveredlate"`) })
+	peer := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"peer"`) && strings.Contains(l, `iv |-> 3`) })
+	if late < 0 || peer < 0 || late < peer {
+		t.Errorf("late copy at %d, the decision of interval 3 at %d: lines %q", late, peer, g.lines)
+	}
+}
