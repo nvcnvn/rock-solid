@@ -1771,14 +1771,16 @@ MemberFail(m) ==
 \* A member that moved on to a later interval of the PG refuses a version of an
 \* earlier one, logged or not, as it accepts only its current interval's, and
 \* the primary hears the refusal as any other, maybe after the member went down.
-\* The member records no failure: that interval is over for it. Every plan
-\* that moves a member on while a write is in flight reaches it, which takes the
-\* liveness configurations past their time budget, so only traces and the plans
-\* that set "past", those whose configurations stay within it, take it.
+\* A node formatted since refuses so what the primary sends its old disk too, as
+\* the old disk's address is the node's. The member records no failure: that
+\* interval is over for it. Every plan that moves a member on while a write is in
+\* flight reaches it, which takes the liveness configurations past their time
+\* budget, so only traces and the plans that set "past", those whose
+\* configurations stay within it, take it.
 PastRefuses(m) ==
     /\ "past" \in plan.f
-    /\ dnode[m.to] # 0
-    /\ IvAt(dnode[m.to], m.p) > m.iv
+    /\ dhost[m.to] # 0
+    /\ IvAt(dhost[m.to], m.p) > m.iv
     /\ RefusalHeard(m)
     /\ UNCHANGED <<failed, faults>>
 

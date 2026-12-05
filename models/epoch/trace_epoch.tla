@@ -224,7 +224,7 @@ Line(l) ==
     \/ /\ l.k = "unready"
        /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : MemberFail(m)
     \/ /\ l.k = "pastrefused"
-       /\ \E m \in {x \in rm : dnode[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} : PastRefuses(m)
+       /\ \E m \in {x \in rm : dhost[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} : PastRefuses(m)
     \/ /\ l.k = "gone"
        /\ \E m \in {x \in rm : dhost[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} :
             IF [c |-> l.c, v |-> l.v] \in failed[m.to] THEN UNCHANGED vars ELSE GoneRefuses(m)
