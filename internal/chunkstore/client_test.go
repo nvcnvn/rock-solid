@@ -708,10 +708,15 @@ func TestAClientsWritesAndReadsAllocateNothing(t *testing.T) {
 	h := newTClient(t, rtable(4, 2))
 	data := make([]byte, 3000)
 	var ev core.Event
+	pool := h.ctx.Pool.(*sim.Pool)
 	for _, read := range []bool{false, true} {
 		oneClientOp(h, read, data, &ev)
+		live := pool.Live()
 		if n := testing.AllocsPerRun(100, func() { oneClientOp(h, read, data, &ev) }); n != 0 {
 			t.Fatalf("read %v: %v allocations per operation", read, n)
+		}
+		if n := pool.Live() - live; n != 0 {
+			t.Fatalf("read %v: %d more buffers held after 101 operations", read, n)
 		}
 	}
 }
