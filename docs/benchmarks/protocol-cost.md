@@ -66,3 +66,41 @@ unbounded: a budget, or a rule that stops a step repeating forever.
   anyway); `Progress`'s `halted[ldr]`, which only shapes `Settled`'s `ENABLED Progress`.
 - **Negatives.** Every rule constant is a bare flag inside an expression, not a guard, except `HaltGroup`, which
   `neg-no-group-halt` turns off and kills.
+
+## Candidates
+
+The four findings above most worth a proposal, as of 2026-12-06. None changes a spec here; each would go through
+the model-first process. Two add a property, which makes a spec stronger rather than the protocol simpler; two
+remove a commit, and neither is worth its risk today.
+
+- **compare: a halted replica is still.** *Change:* an action property that a halted replica's applied index,
+  state, check and reports stay unchanged, and that while the leader is halted no verdict is appended and nothing is
+  received, only a new leader elected. Nine `Live` guards that survive today would then either die or be shown
+  redundant. *Risk:* none to the protocol; the property may be too strong where the code lets a halted replica act,
+  and then the code, not the property, decides. `raftshard`'s `invHaltedStill` checks less (votes and appends
+  after a restart). *Check first:* whether a halted leader in `raftshard` can still send a snapshot before it hands
+  its leadership on. `Install`'s `Live(ldr)` survives, so if it can, the spec should drop that guard to match the
+  code, and the ci configurations already say that is safe.
+- **compare: every marker gets checked.** *Change:* an invariant that once nothing is enabled, every live replica
+  that applied the last marker, and did not skip it by a snapshot, has reported its hash to the leader, or a
+  verdict for that marker exists. `Apply`'s `e.t = "w"` -> `TRUE`, which turns every marker into a write so that
+  every property holds vacuously, would die. *Risk:* the quiescent states `Settled` already reasons about may hold
+  cases the wording misses (a leader elected after the reports, which drops them); the unmutated spec must pass it
+  first. *Check first:* the invariant on `ci` and `ci-five` unmutated, then the mutant.
+- **sessions: the takeover's acknowledgment commit.** *Change:* the owner grants the lock once the leader has seen
+  every storage node apply the fencing version (or a committed down mark), which it sends with the table, instead of
+  once the acknowledgment commits; the acknowledgment commits later, off the takeover path. Merging it into the
+  grant's transaction is not possible: the lock key lives in the inode owner's MetaStore shard, the session table
+  in the control-plane group. That takes the path from 3 commits to the floor's 2. *Risk:* the observation must be
+  monotone across a leader failover and a storage node's restart: a new leader that has not seen the acks treats the
+  session as fenced, not gone, which is harmless only if no step reads `acked` to undo a grant; `IncAfterAck` and
+  the out-of-service fact's head check read `acked` and would need their own reasoning. `neg-release-on-commit`
+  (a grant on the fence's commit) breaks `LockOrder`; this is the step between. *Gain:* one commit, a few
+  milliseconds, on a path the 10 s lease dominates. *Check first:* `Grant` with `LeftTable(holder)` replaced by the
+  observed condition, on `ci-fence`, `ci-restart`, `ci-faults` and the `ReleaseOnAck` negatives.
+- **voters: the replacement's third commit.** *Change:* swap the new replica in directly, without the learner
+  step, when every voter is up, as Ongaro's single-server change adds a caught-up server. *Risk:* etcd-raft catches
+  a replica up only once a committed configuration names it, so a new voter would join every quorum holding
+  nothing; `neg-voter-first` and `neg-eager` break `VotersCaughtUp`, the invariant that states that availability
+  rule. Raft's two single-server steps instead of the joint change keep 3 commits and add a 4-voter window.
+  *Gain:* one commit in a replacement that waits minutes for the copy. *Check first:* nothing; keep the learner.
