@@ -209,3 +209,13 @@
 - **Where:** `sum` and `sumStep` in `internal/fsclient/statfs.go`
 - **Why:** the [quota](design/capacity.md#volume-size-and-capacity) sums a byte counter per inode slot, and a directory takes a slot, so a sum of a volume of D directories is D lease reads on the volume's data group, 64 at a time. A mount sums every `statfs_cache` (5 s) while it serves `statfs` or writes that extend files, so the load is per writing mount, not per `df`: 10,000 directories cost each such mount 157 rounds and 2,000 reads a second, 100,000 directories 1,563 rounds and 20,000 reads a second, and a sum that slow lets the volume overshoot by more than one cache period's writes. A counter per slot is what keeps size changes from conflicting; adding them up on the read side was the least code.
 - **Remove when:** a volume of more than about 10,000 directories is in use: the shard keeps the sum, the counters added up as their `Update`s apply, and a mount reads it in one lease read.
+
+## Version pin: MkDocs, Material for MkDocs and Markdown extensions
+- **Where:** the `pip install` line of `.github/workflows/pages.yml`
+- **Why:** the docs site is built with `mkdocs build --strict`, and a new release of the theme, Python-Markdown or an extension can change rendering or add warnings that fail the build on a push to main. Material for MkDocs reaches end of life in May 2027, with Zensical as its successor.
+- **Remove when:** never removed, only bumped, with `uvx --with mkdocs-material --with mdx-truly-sane-lists mkdocs build --strict` clean at the new versions; move to Zensical before Material's end of life.
+
+## Workaround: GitHub's list rules recreated in the docs build
+- **Where:** `separate_lists` in `scripts/mkdocs_hooks.py`; `mdx_truly_sane_lists` in `mkdocs.yml`
+- **Why:** the Markdown is written for GitHub, where a list nests at 2 spaces and a list item may follow a paragraph line directly. Python-Markdown nests at 4 and folds such an item into the paragraph, so the build adds the extension and a blank line before each such item.
+- **Remove when:** the site's renderer follows CommonMark's list rules.
