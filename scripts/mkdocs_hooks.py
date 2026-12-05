@@ -20,7 +20,9 @@ def on_files(files, config):
         ["git", "ls-files", "README.md", "docs", "blogs"],
         cwd=root, capture_output=True, text=True, check=True,
     ).stdout.split()
-    return Files([File(p, str(root), config.site_dir, config.use_directory_urls) for p in tracked])
+    # Keep the theme's assets, which MkDocs adds before this hook; drop the placeholder docs_dir's pages.
+    theme = [f for f in files if not f.abs_src_path.startswith(config.docs_dir)]
+    return Files(theme + [File(p, str(root), config.site_dir, config.use_directory_urls) for p in tracked])
 
 
 def on_page_markdown(markdown, page, config, files):
