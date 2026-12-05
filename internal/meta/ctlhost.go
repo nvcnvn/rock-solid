@@ -437,7 +437,7 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 	if len(h.own.Replicas) > 0 {
 		voters = h.own.Replicas[0].Voters
 	}
-	h.own.Node, h.own.Replicas = at.Node, append(h.own.Replicas[:0], h.shard.Report(voters))
+	h.own.Node, h.own.Release, h.own.Replicas = at.Node, h.release, append(h.own.Replicas[:0], h.shard.Report(voters))
 	if h.ctl != nil {
 		h.voterReport(ctx, &h.own, at, true, out)
 		return
@@ -460,7 +460,7 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 // voterReport hands the Control a voter's report, its own when self, and answers it with the
 // replicas the voter is to delete. A voter is sent no table, session table or disk membership.
 func (h *CtlHost) voterReport(ctx *core.Context, nr *NodeReport, from core.NodeID, self bool, out *CtlHostOutput) {
-	h.ctl.VoterReport(ctx.Now, nr.Node, nr.Replicas)
+	h.ctl.VoterReport(ctx.Now, nr.Node, nr.Release, nr.Replicas)
 	if h.dels = h.ctl.Deletes(nr.Node, h.leased(ctx), h.dels[:0]); len(h.dels) == 0 {
 		return
 	}
@@ -797,7 +797,9 @@ func (h *CtlHost) fail(err error, out *CtlHostOutput) {
 }
 
 // lead drops the Control of a replica no longer leading its term, and reads one for a leader
-// whose lease runs, which needs an entry of its term applied.
+// whose lease runs, which needs an entry of its term applied; the leader reports its own replica
+// to it at once, so finalize waits for its release, and a host below the committed format level
+// stops before the Control takes anything.
 func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 	r := h.shard.Raft()
 	if h.ctl != nil && (r.Leader() != h.id || r.Term() != h.term) {
@@ -812,10 +814,8 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 		out.Errs = append(out.Errs, err)
 		return
 	}
-	if h.refuses(c.Format(), out) {
-		return
-	}
-	h.ctl = c
+	h.ctl, h.reportAt = c, 0
+	h.reportOwn(ctx, out)
 }
 
 func free(ctx *core.Context, m *core.Msg) {

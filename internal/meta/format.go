@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // refuses stops the host for good when its group committed a format level above its release, as
@@ -28,4 +29,29 @@ func (h *CtlHost) committedFormat() uint32 {
 		return 0
 	}
 	return uint32(f)
+}
+
+// votersBelow reports whether a control-plane voter heard from, or named by the configuration a
+// heard voter applied, has not reported a release at or above level: committing it would stop
+// that voter, and a majority of them the group.
+func (c *Control) votersBelow(level uint32) bool {
+	if c.plant.finalizeSkipsVoters {
+		return false
+	}
+	at := func(id uint64) bool {
+		return slices.ContainsFunc(c.voters, func(v nodeState) bool {
+			return v.release >= level && slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.ID == id })
+		})
+	}
+	for _, v := range c.voters {
+		if v.release < level {
+			return true
+		}
+		for _, r := range v.reps {
+			if slices.ContainsFunc(r.Voters, func(id uint64) bool { return !at(id) }) {
+				return true
+			}
+		}
+	}
+	return false
 }

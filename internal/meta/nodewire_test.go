@@ -411,7 +411,7 @@ func FuzzDecodeStarted(f *testing.F) {
 
 func FuzzDecodeDisks(f *testing.F) {
 	fuzzRecode(f, Membership{Disks: []DiskAddr{{Disk: 1, Log: 5, At: core.NodeID{Node: 2, Loop: 1}, Blocks: 9, Reserve: 2, Live: 3, Filled: true}, {Disk: 4, Log: 6, At: core.NodeID{Node: 3}}},
-		Epoch: 6, Grants: []PoolGrant{{Pool: 1, Grant: 7, WriteLimit: 90, Available: 11}, {Pool: 3}}, MapV: 4, Plans: []Group{{ID: 2, Start: []byte{1}, LastID: 4, Boot: 3, Voters: []Replica{{ID: 4, Node: 2, Disk: 1}}}}},
+		Epoch: 6, Grants: []PoolGrant{{Pool: 1, Grant: 7, WriteLimit: 90, Available: 11}, {Pool: 3}}, MapV: 4, Plans: []Group{{ID: 2, Start: []byte{1}, LastID: 4, Boot: 3, Voters: []Replica{{ID: 4, Node: 2, Disk: 1}}}}, Format: 2},
 		func(pool core.BufPool, g uint64, m *Membership, msg *core.Msg) error {
 			return EncodeDisks(pool, g, m, msg)
 		},

@@ -38,8 +38,8 @@ type ControlInputs struct {
 	// shard map, which the leader commits once a metadata node reports and no map is committed or
 	// staged; nil while the configuration is joint.
 	Ctl *Group
-	// Release is the format level the leader's build writes, which a new cluster's first step
-	// commits as its level.
+	// Release is the format level the leader's build writes, which a new cluster's leader commits
+	// as its level once SetFormat would take it.
 	Release uint32
 }
 
@@ -381,7 +381,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	if err := c.recheck(); err != nil {
 		return err
 	}
-	if (c.format == 0 || c.plant.bootEveryLeader) && in.Release != 0 && c.format != in.Release && c.stagedFormat == 0 {
+	if (c.format == 0 || c.plant.bootEveryLeader) && in.Release != 0 && c.format != in.Release && c.stagedFormat == 0 && c.checkFormat(in.Release) == nil {
 		c.stagedFormat = in.Release
 	}
 	giveUps, err := c.reapply()

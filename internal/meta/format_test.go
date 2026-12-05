@@ -4,17 +4,24 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
 // The first leader commits its release as the format level and no later leader changes it;
-// finalize raises it to the release asking only within the leader's own release, and a
-// control-plane host whose group committed a level above its release stops. Each of the format
-// model's planted rules breaks its part.
+// finalize raises it to the release asking only within the leader's own release. Each of the
+// format model's planted rules breaks its part.
 func TestPlantedFormatBugsBreakTheLevel(t *testing.T) {
-	for _, plant := range []string{"", "bootEveryLeader", "finalizeAboveOwn", "oldLeads"} {
+	for _, plant := range []string{"", "bootEveryLeader", "finalizeAboveOwn"} {
 		t.Run(plant, func(t *testing.T) {
 			broke := false
 			r, in := poolRun(t)
+			heard := func(release uint32) {
+				for n := range uint32(5) {
+					r.heartbeat(&NodeReport{Node: n, Meta: true, Release: release})
+				}
+			}
+			heard(3)
 			in.Release = 3
 			r.settle(in)
 			if r.ctl.Format() != 3 {
@@ -22,27 +29,17 @@ func TestPlantedFormatBugsBreakTheLevel(t *testing.T) {
 			}
 			r.ctl = r.load(r.l)
 			r.ctl.plant.bootEveryLeader = plant == "bootEveryLeader"
+			heard(5)
 			in.Release = 4
 			r.settle(in)
 			broke = broke || r.ctl.Format() != 3
 
 			r.ctl.plant.finalizeAboveOwn = plant == "finalizeAboveOwn"
-			for n := range uint32(5) {
-				r.heartbeat(&NodeReport{Node: n, Meta: true, Release: 5})
-			}
 			err := r.ctl.Finalize(5, 4)
 			broke = broke || !errors.Is(err, ErrFormatLevel)
 
-			h := &CtlHost{release: 3}
-			h.plant.oldLeads = plant == "oldLeads"
-			var out CtlHostOutput
-			if h.refuses(3, &out) || h.Err() != nil {
-				t.Fatalf("a host refused its own level: %v", h.Err())
-			}
-			stopped := h.refuses(4, &out) && errors.Is(h.Err(), ErrOldRelease)
-			broke = broke || !stopped
 			if broke != (plant != "") {
-				t.Fatalf("plant %q: broke %v (format %d, finalize %v, host %v)", plant, broke, r.ctl.Format(), err, h.Err())
+				t.Fatalf("plant %q: broke %v (format %d, finalize %v)", plant, broke, r.ctl.Format(), err)
 			}
 		})
 	}
@@ -60,6 +57,7 @@ func TestFinalizeRaisesTheLevelToTheReleaseAsking(t *testing.T) {
 	r.admin(2, Admin{Op: AdminFinalize, Level: 2})
 	r.run(StepInterval * 3)
 	r.hs[0].release = 3
+	r.run(reportInterval)
 	r.admin(3, Admin{Op: AdminFinalize, Level: 3})
 	r.run(StepInterval * 5)
 	got := r.answers()
@@ -76,55 +74,96 @@ func TestFinalizeRaisesTheLevelToTheReleaseAsking(t *testing.T) {
 // Finalize is refused while a voter of the control-plane group runs a release below the level
 // asked: committing it would stop that voter, and two such voters of three stop the group.
 func TestFinalizeWaitsForEveryVoter(t *testing.T) {
-	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
-	for _, h := range r.hs {
-		h.release = 1
-	}
-	l := r.leader()
-	r.run(reportInterval * 2)
-	c := r.hs[l].Control()
-	if c == nil || c.Format() != 1 {
-		t.Fatalf("the first leader committed no level 1")
-	}
-	r.hs[l].release = 2
-	if err := c.Finalize(2, 2); errors.Is(err, ErrFormatLevel) {
-		return
-	}
-	r.failing = true
-	r.run(reportInterval * 3)
-	stopped := 0
-	for _, h := range r.hs {
-		if errors.Is(h.Err(), ErrOldRelease) {
-			stopped++
-		}
-	}
-	if stopped != 0 || r.hs[l].Control() == nil || r.hs[l].Control().Format() != 1 {
-		t.Fatalf("finalize to 2 was taken with two voters on release 1: %d voters stopped", stopped)
+	for _, plant := range []string{"", "finalizeSkipsVoters"} {
+		t.Run(plant, func(t *testing.T) {
+			r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
+			for _, h := range r.hs {
+				h.release = 1
+			}
+			l := r.leader()
+			r.run(reportInterval * 2)
+			c := r.hs[l].Control()
+			if c == nil || c.Format() != 1 {
+				t.Fatalf("the first leader committed no level 1")
+			}
+			c.plant.finalizeSkipsVoters = plant != ""
+			r.hs[l].release = 2
+			r.run(reportInterval)
+			stopped := 0
+			if err := c.Finalize(2, 2); !errors.Is(err, ErrFormatLevel) {
+				r.failing = true
+				r.run(reportInterval * 3)
+				for _, h := range r.hs {
+					if errors.Is(h.Err(), ErrOldRelease) {
+						stopped++
+					}
+				}
+			}
+			if broke := stopped != 0; broke != (plant != "") {
+				t.Fatalf("finalize to 2 with two voters on release 1: %d voters stopped", stopped)
+			}
+		})
 	}
 }
 
-// A control-plane voter restarted on a release below the committed format level stops for good,
-// and the group goes on under the others.
+// A control-plane voter restarted on a release below the committed format level stops for good
+// at its once-a-second check, and the group goes on under the others.
 func TestAVoterRestartedBelowTheFormatLevelStops(t *testing.T) {
-	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
-	for _, h := range r.hs {
-		h.release = 2
+	for _, plant := range []string{"", "oldLeads"} {
+		t.Run(plant, func(t *testing.T) {
+			r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
+			for _, h := range r.hs {
+				h.release = 2
+			}
+			l := r.leader()
+			r.run(reportInterval * 2)
+			if c := r.hs[l].Control(); c == nil || c.Format() != 2 {
+				t.Fatalf("the first leader committed no level 2: %v", c)
+			}
+			r.plant = func(h *CtlHost) { h.plant.oldLeads = plant != "" }
+			old := (l + 1) % 3
+			cfg := r.config(old)
+			cfg.Release = 1
+			r.restartWith(old, cfg)
+			r.failing = true
+			r.run(reportInterval * 3)
+			if stopped := errors.Is(r.hs[old].Err(), ErrOldRelease); stopped == (plant != "") {
+				t.Fatalf("voter %d on release 1 under level 2: err %v", old, r.hs[old].Err())
+			}
+			if l := r.leader(); plant == "" && (l == old || r.hs[l].Err() != nil) {
+				t.Fatalf("voter %d leads after stopping", l)
+			}
+		})
 	}
-	l := r.leader()
-	r.run(reportInterval * 2)
-	if c := r.hs[l].Control(); c == nil || c.Format() != 2 {
-		t.Fatalf("the first leader committed no level 2: %v", c)
-	}
-	old := (l + 1) % 3
-	cfg := r.config(old)
-	cfg.Release = 1
-	r.restartWith(old, cfg)
-	r.failing = true
-	r.run(reportInterval * 3)
-	if !errors.Is(r.hs[old].Err(), ErrOldRelease) {
-		t.Fatalf("voter %d on release 1 under level 2: err %v", old, r.hs[old].Err())
-	}
-	if l := r.leader(); l == old || r.hs[l].Err() != nil {
-		t.Fatalf("voter %d leads after stopping", l)
+}
+
+// A control-plane voter that applied a format level above its release and wins an election before
+// its once-a-second check stops before it leads.
+func TestAVoterBelowTheFormatLevelNeverLeads(t *testing.T) {
+	for _, plant := range []string{"", "oldLeads"} {
+		t.Run(plant, func(t *testing.T) {
+			r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
+			for _, h := range r.hs {
+				h.release = 2
+				h.plant.oldLeads = plant != ""
+			}
+			l := r.leader()
+			r.run(reportInterval * 2)
+			if c := r.hs[l].Control(); c == nil || c.Format() != 2 {
+				t.Fatalf("the first leader committed no level 2: %v", c)
+			}
+			old, idle := (l+1)%3, (l+2)%3
+			r.hs[old].release, r.hs[old].reportAt = 1, 1<<62
+			r.down[l], r.paused[idle] = true, true
+			r.failing = true
+			for range 2000 {
+				if r.run(raftshard.TickInterval); r.hs[old].Err() != nil || r.hs[old].Control() != nil {
+					break
+				}
+			}
+			if stopped := errors.Is(r.hs[old].Err(), ErrOldRelease) && r.hs[old].Control() == nil; stopped == (plant != "") {
+				t.Fatalf("voter %d on release 1 under level 2: err %v, leads %v", old, r.hs[old].Err(), r.hs[old].Control() != nil)
+			}
+		})
 	}
 }

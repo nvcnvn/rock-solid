@@ -204,8 +204,7 @@ func TestADeletedControlPlaneVoterStaysDeletedAcrossARestart(t *testing.T) {
 }
 
 // A voter's report is kept apart from the nodes': the leader's Control counts it toward no node,
-// so a voter, whose report carries release 0, holds back no format level, and a voter is sent no
-// placement table, session table or disk membership.
+// and a voter is sent no placement table, session table or disk membership.
 func TestAVoterReportCountsTowardNoNode(t *testing.T) {
 	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
 	var kinds []byte
@@ -219,9 +218,6 @@ func TestAVoterReportCountsTowardNoNode(t *testing.T) {
 	r.run(3 * reportInterval)
 	if len(c.voters) != 3 || len(c.nodes) != 0 || len(kinds) != 0 {
 		t.Fatalf("the Control holds %d voters and %d nodes; the voters were sent kinds %x", len(c.voters), len(c.nodes), kinds)
-	}
-	if err := c.SetFormat(c.Format() + 1); err != nil {
-		t.Fatalf("the voters hold back the format level: %v", err)
 	}
 }
 

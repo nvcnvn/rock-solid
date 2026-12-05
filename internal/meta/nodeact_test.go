@@ -126,9 +126,9 @@ func TestMaintenanceRefusedOnGroupMajority(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctl := []ReplicaReport{{Group: 1, ID: 1, ConfIndex: 2, Voters: []uint64{1, 2, 3}}}
-	r.ctl.VoterReport(r.now, 0, ctl)
+	r.ctl.VoterReport(r.now, 0, 0, ctl)
 	ctl[0].ID = 2
-	r.ctl.VoterReport(r.now, 1, ctl)
+	r.ctl.VoterReport(r.now, 1, 0, ctl)
 	if err := r.ctl.Maintenance(r.now, 0, AgeStep, false, true); !errors.Is(err, ErrGroupMajority) {
 		t.Fatalf("the control-plane group with voter 3 unheard: %v", err)
 	}

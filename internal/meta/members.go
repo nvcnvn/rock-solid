@@ -267,17 +267,17 @@ func (c *Control) Asked(node uint32, fs []chunkstore.PGFields) {
 	}
 }
 
-// VoterReport takes, at now, the report of the control-plane group's voter on node: its replicas,
-// which count as a node's do toward a plan's completion and its deletes, and nothing else, since
-// the voter is not a storage node.
-func (c *Control) VoterReport(now core.Tick, node uint32, reps []ReplicaReport) {
+// VoterReport takes, at now, the report of the control-plane group's voter on node: its release,
+// which a format level waits for, and its replicas, which count as a node's do toward a plan's
+// completion and its deletes, and nothing else, since the voter is not a storage node.
+func (c *Control) VoterReport(now core.Tick, node, release uint32, reps []ReplicaReport) {
 	c.begin(now)
 	i, ok := slices.BinarySearchFunc(c.voters, node, func(n nodeState, id uint32) int { return cmp.Compare(n.id, id) })
 	if !ok {
 		c.voters = slices.Insert(c.voters, i, nodeState{id: node})
 	}
 	v := &c.voters[i]
-	v.heard, v.reps = now, v.reps[:0]
+	v.heard, v.release, v.reps = now, release, v.reps[:0]
 	for _, r := range reps {
 		r.Voters = slices.Clone(r.Voters)
 		v.reps = append(v.reps, r)
@@ -655,7 +655,7 @@ func (c *Control) reapply() ([]chunkstore.PGGiveUp, error) {
 
 // SetFormat stages level as the cluster's format level for the next Step; it must be above the
 // committed one, and this leader must have heard, within node_down_after, from every node with a
-// disk committed up and from none on a release below it.
+// disk committed up and every control-plane voter, and from none on a release below it.
 func (c *Control) SetFormat(level uint32) error {
 	if err := c.checkFormat(level); err != nil {
 		return err
@@ -675,7 +675,7 @@ func (c *Control) Finalize(level, own uint32) error {
 }
 
 func (c *Control) checkFormat(level uint32) error {
-	if level <= c.format && !c.plant.finalizeLower || slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.release < level }) {
+	if level <= c.format || slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.release < level }) || c.votersBelow(level) {
 		return ErrFormatLevel
 	}
 	for _, e := range c.disks {
