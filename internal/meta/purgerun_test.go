@@ -49,7 +49,8 @@ const (
 	purgeKeepOdds = 4
 	// purgeStores are the chunk stores, chunk c of inode i on store (i + c) % purgeStores; a file
 	// is written in its first purgeChunks chunks, purgeBytes at each chunk's start, and at most
-	// purgeFiles are linked at once.
+	// purgeFiles are linked at once, unless each waits on an operation whose outcome the run does
+	// not know: one that never took effect keeps its file waiting for good.
 	purgeStores = 4
 	purgeChunks = 6
 	purgeBytes  = 2 * core.BlockSize
@@ -396,7 +397,7 @@ func (r *purgeRun) act() {
 		o.kind = opRoot
 		r.fs.Root(&Attr{Mode: ModeDir | 0o755, Nlink: 2})
 		r.fs.Txn.Ops = append(r.fs.Txn.Ops, putRecord(1, 1))
-	case len(live) < purgeFiles && r.rng.Chance(1, 4) || len(live) == 0:
+	case len(live) < purgeFiles && r.rng.Chance(1, 4) || !slices.ContainsFunc(live, func(f *purgeFile) bool { return f.pend == nil }):
 		f := &purgeFile{ino: r.next, name: fmt.Appendf(nil, "f%d", r.next)}
 		if r.rng.Chance(1, purgeKeepOdds) {
 			f.keep = r.s.Time() + purgeLate
