@@ -18,13 +18,24 @@
 \* Finalize's wait for every node with a disk up, none heard on an older release, keeps an
 \* upgrade from stopping a running node, which is availability: no invariant here needs it, as a
 \* node it misses stops on its next answer or halts its replicas, and no negative turns it off.
+\*
+\* The control plane is a group of voters, each on a release, the leader one of them. A voter that
+\* applied a level above its release stops, as it could not read what the level allows, so
+\* finalize also waits for every voter of the applied configuration to run at or above the level:
+\* without that, a walk that upgraded the leader and finalized stops the voters it did not reach,
+\* and with a majority of them the group. The leader's view of the voters' releases is their
+\* reports; the spec reads the releases themselves, as a voter restarted between its report and the
+\* commit stops as a node does, which is availability again. A cluster's voters start on one
+\* release, and a voter restarts on another only once the level is committed.
 
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
 CONSTANTS
     Nodes,          \* the storage nodes
+    Voters,         \* the control-plane group's voters, its applied configuration
+    NoVoter,        \* a model value: no voter leads
     MaxRelease,     \* releases are 1..MaxRelease
-    MaxStarts, MaxWrites, MaxElections
+    MaxStarts, MaxWrites, MaxElections, MaxVoterStarts
 
 CONSTANTS
     Gate,           \* a node writes no kind above the level it learned
@@ -32,6 +43,7 @@ CONSTANTS
     BootOnce,       \* only the first leader writes its release as the level
     CtlRefuses,     \* a control-plane voter below the committed level never leads
     FinalizeOwn,    \* finalize raises the level to at most the leader's own release
+    FinalizeVoters, \* finalize raises the level to at most every voter's release
     Raise,          \* finalize only raises the level
     HaltUnknown     \* a replica halts at a kind above its release
 
@@ -39,7 +51,9 @@ Releases == 1..MaxRelease
 
 VARIABLES
     level,      \* the committed format level, 0 before the first leader writes it
-    ctlRel,     \* the control-plane leader's release, 0 for none
+    vrel,       \* per voter, the release it runs, 0 while stopped
+    vfrom,      \* per voter, the level committed when its run started
+    ctl,        \* the leading voter, NoVoter for none
     heard,      \* the leader's view: per node, the release of its last report, 0 for none
     up,         \* per node, its disk committed up
     rel,        \* per node, the release it runs, 0 while stopped
@@ -51,13 +65,15 @@ VARIABLES
     applied,    \* per node, the entries its disk applied
     halted,     \* per node, its replicas halted at a kind it cannot read
     raised,     \* history: the levels the first leader or finalize wrote
-    budget      \* starts, writes and elections left
+    budget      \* starts, writes, elections and voter starts left
 
-vars == <<level, ctlRel, heard, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+vars == <<level, vrel, vfrom, ctl, heard, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
 
 Init ==
     /\ level = 0
-    /\ ctlRel \in Releases
+    /\ \E r \in Releases : vrel = [v \in Voters |-> r]
+    /\ vfrom = [v \in Voters |-> 0]
+    /\ ctl = CHOOSE v \in Voters : TRUE
     /\ heard = [n \in Nodes |-> 0]
     /\ up = [n \in Nodes |-> FALSE]
     /\ rel = [n \in Nodes |-> 0]
@@ -69,8 +85,10 @@ Init ==
     /\ applied = [n \in Nodes |-> 0]
     /\ halted = [n \in Nodes |-> FALSE]
     /\ raised = {}
-    /\ budget = [s |-> MaxStarts, w |-> MaxWrites, e |-> MaxElections]
+    /\ budget = [s |-> MaxStarts, w |-> MaxWrites, e |-> MaxElections, v |-> MaxVoterStarts]
 
+\* The control-plane leader's release, 0 for none.
+ctlRel == IF ctl = NoVoter THEN 0 ELSE vrel[ctl]
 Running(n) == rel[n] # 0
 \* Whether a replica of release r reading entries 1..k meets a kind it cannot read.
 Unreadable(r, k) == \E i \in 1..k : log[i] > r
@@ -83,28 +101,29 @@ Boot ==
     /\ level = 0 /\ ctlRel # 0
     /\ level' = ctlRel
     /\ raised' = raised \cup {ctlRel}
-    /\ UNCHANGED <<ctlRel, heard, up, rel, run, known, reports, answers, log, applied, halted, budget>>
+    /\ UNCHANGED <<vrel, vfrom, ctl, heard, up, rel, run, known, reports, answers, log, applied, halted, budget>>
 
 \* The leader fails; its view of the nodes goes with it.
 CtlFail ==
-    /\ ctlRel # 0
-    /\ ctlRel' = 0
+    /\ ctl # NoVoter
+    /\ ctl' = NoVoter
     /\ heard' = [n \in Nodes |-> 0]
-    /\ UNCHANGED <<level, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
 
-\* A voter of release r leads, having read the committed level from its replica.
-Elect(r) ==
-    /\ ctlRel = 0 /\ budget.e > 0
-    /\ CtlRefuses => r >= level
-    /\ ctlRel' = r
+\* Voter v leads, having read the committed level from its replica.
+Elect(v) ==
+    /\ ctl = NoVoter /\ vrel[v] # 0 /\ budget.e > 0
+    /\ CtlRefuses => vrel[v] >= level
+    /\ ctl' = v
     /\ budget' = [budget EXCEPT !.e = @ - 1]
     /\ IF ~BootOnce /\ level # 0
-       THEN level' = r
+       THEN level' = vrel[v]
        ELSE UNCHANGED level
-    /\ UNCHANGED <<heard, up, rel, run, known, reports, answers, log, applied, halted, raised>>
+    /\ UNCHANGED <<vrel, vfrom, heard, up, rel, run, known, reports, answers, log, applied, halted, raised>>
 
-\* The leader takes a report: a node below the level counts as silent, and otherwise its disk is
-\* marked up; it answers the report's run with the committed level.
+\* The leader takes a report: one from a run below the level marks no disk up and leaves heard as
+\* it was, where the code, stricter, records the release and so refuses finalize; any other is
+\* heard and its disk marked up. The leader answers the report's run with the committed level.
 Hear(m) ==
     /\ ctlRel # 0 /\ level # 0
     /\ reports' = reports \ {m}
@@ -112,19 +131,19 @@ Hear(m) ==
        THEN heard' = [heard EXCEPT ![m.n] = m.r] /\ up' = [up EXCEPT ![m.n] = TRUE]
        ELSE UNCHANGED <<heard, up>>
     /\ answers' = answers \cup {[n |-> m.n, run |-> m.run, l |-> level]}
-    /\ UNCHANGED <<level, ctlRel, rel, run, known, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, rel, run, known, log, applied, halted, raised, budget>>
 
 \* No report from n reached the leader within node_down_after.
 Expire(n) ==
     /\ heard[n] # 0
     /\ heard' = [heard EXCEPT ![n] = 0]
-    /\ UNCHANGED <<level, ctlRel, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
 
 \* The leader marks down the disk of a node it has not heard from.
 MarkDown(n) ==
     /\ ctlRel # 0 /\ up[n] /\ heard[n] = 0
     /\ up' = [up EXCEPT ![n] = FALSE]
-    /\ UNCHANGED <<level, ctlRel, heard, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
 
 \* `rock-solid upgrade --finalize` raises the level to l once the leader has heard from every
 \* node with a disk up and from none on a release below l.
@@ -132,10 +151,31 @@ Finalize(l) ==
     /\ ctlRel # 0 /\ level # 0
     /\ Raise => l > level
     /\ FinalizeOwn => l <= ctlRel
+    /\ FinalizeVoters => \A v \in Voters : vrel[v] >= l
     /\ \A n \in Nodes : (up[n] => heard[n] # 0) /\ (heard[n] # 0 => heard[n] >= l)
     /\ level' = l
     /\ raised' = raised \cup {l}
-    /\ UNCHANGED <<ctlRel, heard, up, rel, run, known, reports, answers, log, applied, halted, budget>>
+    /\ UNCHANGED <<vrel, vfrom, ctl, heard, up, rel, run, known, reports, answers, log, applied, halted, budget>>
+
+\* Voter v restarts on release r once the level is committed; a leader's view goes with it.
+VoterStart(v, r) ==
+    /\ level # 0 /\ budget.v > 0
+    /\ vrel' = [vrel EXCEPT ![v] = r]
+    /\ vfrom' = [vfrom EXCEPT ![v] = level]
+    /\ budget' = [budget EXCEPT !.v = @ - 1]
+    /\ IF ctl = v
+       THEN ctl' = NoVoter /\ heard' = [n \in Nodes |-> 0]
+       ELSE UNCHANGED <<ctl, heard>>
+    /\ UNCHANGED <<level, up, rel, run, known, reports, answers, log, applied, halted, raised>>
+
+\* Voter v, which applied a level above its release, stops.
+VoterStop(v) ==
+    /\ CtlRefuses /\ vrel[v] # 0 /\ vrel[v] < level
+    /\ vrel' = [vrel EXCEPT ![v] = 0]
+    /\ IF ctl = v
+       THEN ctl' = NoVoter /\ heard' = [n \in Nodes |-> 0]
+       ELSE UNCHANGED <<ctl, heard>>
+    /\ UNCHANGED <<level, vfrom, up, rel, run, known, reports, answers, log, applied, halted, raised, budget>>
 
 -----------------------------------------------------------------------------
 \* The storage nodes.
@@ -148,17 +188,17 @@ Start(n, r) ==
     /\ known' = [known EXCEPT ![n] = 0]
     /\ halted' = [halted EXCEPT ![n] = FALSE]
     /\ budget' = [budget EXCEPT !.s = @ - 1]
-    /\ UNCHANGED <<level, ctlRel, heard, up, reports, answers, log, applied, raised>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, reports, answers, log, applied, raised>>
 
 Crash(n) ==
     /\ Running(n)
     /\ rel' = [rel EXCEPT ![n] = 0]
-    /\ UNCHANGED <<level, ctlRel, heard, up, run, known, reports, answers, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, run, known, reports, answers, log, applied, halted, raised, budget>>
 
 Report(n) ==
     /\ Running(n)
     /\ reports' = reports \cup {[n |-> n, run |-> run[n], r |-> rel[n]]}
-    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, answers, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, rel, run, known, answers, log, applied, halted, raised, budget>>
 
 \* Node n's run takes an answer: above its release it stops; otherwise the level is learned and,
 \* on the run's first answer, its disk recovers what it applied, halting at a kind it cannot read.
@@ -172,11 +212,11 @@ Learn(a) ==
                  /\ halted' = [halted EXCEPT ![n] = @ \/ (known[n] = 0 /\ HaltUnknown /\ Unreadable(rel[n], applied[n]))]
                  /\ UNCHANGED rel
        ELSE UNCHANGED <<rel, known, halted>>
-    /\ UNCHANGED <<level, ctlRel, heard, up, run, reports, log, applied, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, run, reports, log, applied, raised, budget>>
 
 Drop(a) ==
     /\ answers' = answers \ {a}
-    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, reports, log, applied, halted, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, rel, run, known, reports, log, applied, halted, raised, budget>>
 
 Ready(n) == Running(n) /\ known[n] # 0 /\ ~halted[n]
 
@@ -187,7 +227,7 @@ Write(n, k) ==
     /\ Gate => k <= known[n]
     /\ log' = Append(log, k)
     /\ budget' = [budget EXCEPT !.w = @ - 1]
-    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, reports, answers, applied, halted, raised>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, rel, run, known, reports, answers, applied, halted, raised>>
 
 \* Node n applies the next entry, or halts at a kind it cannot read.
 Apply(n) ==
@@ -195,11 +235,12 @@ Apply(n) ==
     /\ IF HaltUnknown /\ log[applied[n] + 1] > rel[n]
        THEN halted' = [halted EXCEPT ![n] = TRUE] /\ UNCHANGED applied
        ELSE applied' = [applied EXCEPT ![n] = @ + 1] /\ UNCHANGED halted
-    /\ UNCHANGED <<level, ctlRel, heard, up, rel, run, known, reports, answers, log, raised, budget>>
+    /\ UNCHANGED <<level, vrel, vfrom, ctl, heard, up, rel, run, known, reports, answers, log, raised, budget>>
 
 Next ==
     \/ Boot \/ CtlFail
-    \/ \E r \in Releases : Elect(r)
+    \/ \E v \in Voters : Elect(v) \/ VoterStop(v)
+    \/ \E v \in Voters, r \in Releases : VoterStart(v, r)
     \/ \E m \in reports : Hear(m)
     \/ \E n \in Nodes : Expire(n) \/ MarkDown(n) \/ Crash(n) \/ Report(n) \/ Apply(n)
     \/ \E l \in Releases : Finalize(l)
@@ -213,7 +254,8 @@ Spec == Init /\ [][Next]_vars
 \* Properties.
 
 TypeOK ==
-    /\ level \in 0..MaxRelease /\ ctlRel \in 0..MaxRelease
+    /\ level \in 0..MaxRelease /\ ctl \in Voters \cup {NoVoter}
+    /\ \A v \in Voters : vrel[v] \in 0..MaxRelease /\ vfrom[v] \in 0..MaxRelease
     /\ \A n \in Nodes : heard[n] \in 0..MaxRelease /\ rel[n] \in 0..MaxRelease /\ known[n] \in 0..MaxRelease
     /\ \A i \in DOMAIN log : log[i] \in Releases
 
@@ -233,6 +275,11 @@ NoOldRunning ==
 \* No replica serving has applied a kind its release cannot read.
 ReadsOnlyKnown ==
     \A n \in Nodes : Ready(n) => ~Unreadable(rel[n], applied[n])
+
+\* A voter runs below the level only if it started below it: finalize stops no voter it found
+\* running, so an upgrade walk that finalizes keeps the control plane's quorum.
+NoVoterStranded ==
+    \A v \in Voters : vrel[v] # 0 /\ vrel[v] < level => vrel[v] < vfrom[v]
 
 LevelNeverDown == [][level' >= level]_level
 
