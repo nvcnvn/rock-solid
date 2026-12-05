@@ -29,6 +29,19 @@ EOF
 scripts/triage.sh -dry-run "$tmp/issue.md" >"$tmp/none" 2>&1 || true
 expect "a run with no trace" "add-label no-model-trace" "$tmp/none"
 
+# A seed that passes on its replay has a trace too, of a passing run: no class read from it may stand
+# for the failure (suspect-review blocker 2). Seed 0 of the primary-change run passes, and its trace
+# conforms.
+sed -e 's/TestPoolIsFirstFit/TestPeeringKeepsAcknowledgedWritesAcrossPrimaries/' -e 's#internal/core#internal/chunkstore#' \
+	-e 's/-seed 7/-seed 0/' "$tmp/issue.md" >"$tmp/pass.md"
+scripts/triage.sh -dry-run "$tmp/pass.md" >"$tmp/pass" 2>&1 || true
+expect "a seed that passes on its replay is replayed" "passed on this replay" "$tmp/pass"
+if grep -q -- "add-label \(outside-model\|code-drift\|protocol-suspect\)" "$tmp/pass"; then
+	echo "FAIL a seed that passes on its replay is classed by its passing trace:"
+	cat "$tmp/pass"
+	failed=1
+else echo "ok   a seed that passes on its replay is not classed by its trace"; fi
+
 mkdir "$tmp/traces"
 CONFORM_DIR=$tmp/traces go test -count=1 ./internal/raftshard -run '^TestVoterPlantsKeepTraces$' >"$tmp/go" 2>&1 || { cat "$tmp/go"; exit 1; }
 trace=$(ls "$tmp"/traces/voters-plant-eager-*.trace)
