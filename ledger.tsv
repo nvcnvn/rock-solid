@@ -88,3 +88,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-05T01:52:32Z	f7bcd8c6a0da4bcc6b32ad3855c8e3dfb44ecf34	46	158110	6	483.6	fail	TestCleanerSurvivesCrashes@23362
 2026-12-05T02:24:03Z	f7bcd8c6a0da4bcc6b32ad3855c8e3dfb44ecf34	47	158363	6	527.9	fail	TestRecoveriesMatchTheCrashOracle@9498
 2026-12-05T03:11:55Z	f7bcd8c6a0da4bcc6b32ad3855c8e3dfb44ecf34	48	164679	6	499.1	fail	TestShardsOnTheRoundDriverCheckpointCompactAndRecover@9644
+2026-12-05T04:18:36Z	520ae02a414dcc0c9362fee3d549721dc6ab79ab	49	167184	6	537.3	ok	-
