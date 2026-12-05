@@ -952,3 +952,11 @@ func TestShardsOnTheRoundDriverRetainAtMostTheirShare(t *testing.T) {
 func TestAShardTheCheckpointsKeepUnderItsShareIsStillRefusedOnceFull(t *testing.T) {
 	shardBoundRun(t, 732, 600)
 }
+
+// Regression (seed 9644 of the crash run): shard 1 compacted to the index its runs applied once
+// their manifest was durable, and a manifest after it named the same runs with the replay LSN past
+// the rounds that compaction freed. The runs recorded the base before the compaction, so the
+// restart replayed nothing that joined it, and the next due checkpoint compacted past its log.
+func TestARestartOnRunsNamedAfterTheirCompactionReplaysOntoTheirBase(t *testing.T) {
+	shardCrashRun(t, 9644, 1000)
+}
