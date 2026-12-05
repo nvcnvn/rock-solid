@@ -210,3 +210,34 @@ func TestRefreezeAfterLostWrite(t *testing.T) {
 		t.Fatal("no crash left the chunk's version frozen without its write")
 	}
 }
+
+// A member's version whose records failed while its freeze was still in a round refuses the
+// chunk's next version of the interval at once, not only when the freeze resolves: else the member
+// logs and maps 4.3 without 4.2's blocks and reports it as its newest whole version, which the
+// keep rule counts as current.
+func TestAMembersFailedVersionRefusesTheNextBeforeItResolves(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	h.sync(h.memberWrite(chunkC, 0, 1, MakeVersion(4, 1), 1))
+	ci := h.s.chunkSlot(testPool, chunkC)
+	cs := &h.s.chunks[ci]
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Version: MakeVersion(4, 2)})
+	o := &h.s.ops[oi]
+	o.chunk, o.prevVer, o.version, o.left = ci, cs.version, MakeVersion(4, 2), 2
+	o.items = append(o.items, item{entry: disklog.FreezeEntry(testPool, chunkC, cs.version, 1)}, item{entry: disklog.WriteEntry(testPool, chunkC, o.version, 1, 1)})
+	cs.version = o.version
+	cs.pending = append(cs.pending, oi)
+	h.s.itemFailed(&h.ctx, oi, 1, disklog.ErrNoSpace, &h.out)
+	h.take()
+	next := h.memberWrite(chunkC, 2, 1, MakeVersion(4, 3), 3)
+	o.items[0].state = itemDurable
+	if h.s.itemDone(oi, &h.out) {
+		h.s.mapResolved(&h.ctx, ci, &h.out)
+	}
+	h.take()
+	h.settle()
+	if r := h.reply(next); r.Err == nil {
+		got, _ := h.peerState(0, 1)
+		t.Fatalf("4.3 logged OK after 4.2's records failed; the member reports %+v", got)
+	}
+}
