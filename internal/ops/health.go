@@ -58,6 +58,8 @@ type Input struct {
 	Violations []Violation
 	// Upgrading reports a walk of rock-solid upgrade unfinished on the collector's host.
 	Upgrading bool
+	// Saved reports that Reads are saved answers, so no node's ports were probed.
+	Saved bool
 }
 
 // Leaderless is a metadata group this collector has read with no leader for For.
@@ -166,6 +168,7 @@ type NodeStatus struct {
 	// Devices are its devices as it reports them.
 	Devices []DeviceStatus `json:"devices"`
 	mapRead bool
+	saved   bool
 }
 
 // DeviceStatus is a device of a storage node: its path and stable identity, its disk once its store
@@ -520,6 +523,7 @@ func (v *view) nodes() []NodeStatus {
 	for i := range ns {
 		n := &ns[i]
 		n.Mark, n.mapRead = v.nodeMark(n.Node), v.ctl != nil
+		n.saved = v.in.Saved
 		n.OutOfService = v.ctl != nil && slices.Contains(v.ctl.OutOfService, n.Node)
 		if v.in.Kube != nil {
 			n.Kube = "no such node"

@@ -45,17 +45,17 @@ func (n *NodeStatus) markText() string {
 	return s
 }
 
-// CantReach is why this collector holds no report of n, in the words every screen uses: why its
-// answer is not one, or the cluster map's mark kept apart, its Kubernetes node and which of its
-// ports accept a connection.
+// CantReach is why this collector holds no report of n, in the words every screen uses: the
+// cluster map's mark kept apart, its Kubernetes node, and why its answer is not one, or which of
+// its ports accept a connection, which saved answers do not say.
 func (n *NodeStatus) CantReach() string {
-	if n.Answered {
-		return "can't read " + n.name() + "'s answer: " + n.Error
-	}
-	if n.Node == 0 {
+	if n.Node == 0 && !n.Answered {
 		return "no answer at " + n.Addr + ", an address no node names"
 	}
 	s := "can't reach " + n.name()
+	if n.Answered {
+		s = "can't read " + n.name() + "'s answer"
+	}
 	if n.Mark != "" {
 		s += ", which the cluster map marks " + n.Mark
 	} else if n.mapRead {
@@ -65,7 +65,14 @@ func (n *NodeStatus) CantReach() string {
 	if n.Kube != "unknown" {
 		kube = "Kubernetes: " + n.Kube + "; "
 	}
-	if n.Addr == "" {
+	switch {
+	case n.Answered:
+		return s + " (" + kube + n.Error + ")"
+	case n.saved && n.Error != "":
+		return s + " (" + kube + "no port facts from saved answers: " + n.Error + ")"
+	case n.saved:
+		return s + " (" + kube + "no port facts from saved answers)"
+	case n.Addr == "":
 		return s + " (" + kube + "no address known)"
 	}
 	port := func(ok bool) string { return map[bool]string{true: "open", false: "closed"}[ok] }
@@ -138,7 +145,7 @@ func (st *Status) Text() string {
 			b.WriteString(fmt.Sprintf("  ■ %s: %s\n", v.Check, v.Text))
 		}
 	}
-	var marks, unread []string
+	var marks, unread, unreadable []string
 	up := 0
 	for _, n := range st.Nodes {
 		switch {
@@ -149,13 +156,19 @@ func (st *Status) Text() string {
 		case n.Mark != "":
 			marks = append(marks, n.name()+" "+n.Mark)
 		}
-		if !n.Read && n.Node != 0 {
+		switch {
+		case n.Answered:
+			unreadable = append(unreadable, n.name())
+		case !n.Read && n.Node != 0:
 			unread = append(unread, n.name())
 		}
 	}
 	line := fmt.Sprintf("%d up", up)
 	if len(marks) > 0 {
 		line += ", " + strings.Join(marks, ", ") + " (cluster map)"
+	}
+	if len(unreadable) > 0 {
+		line += "; can't read the answer of " + strings.Join(unreadable, ", ")
 	}
 	if len(unread) > 0 {
 		line += "; can't reach " + strings.Join(unread, ", ")

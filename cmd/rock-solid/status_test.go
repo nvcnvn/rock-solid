@@ -225,7 +225,8 @@ func TestExplainReadsADump(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if runStatus([]string{"--from", last}, &out, &out); !strings.Contains(out.String(), "can't read node-6's answer: ops: rock-solid.io/facts/v1: unexpected end of JSON input") ||
+	if runStatus([]string{"--from", last}, &out, &out); !strings.Contains(out.String(), "can't read node-6's answer, which holds no disk in the cluster map (ops: rock-solid.io/facts/v1: unexpected end of JSON input)") ||
+		!strings.Contains(out.String(), "can't reach node-5, which holds no disk in the cluster map (no port facts from saved answers: paused at the snapshot)") ||
 		strings.Contains(out.String(), "can't reach node-6") {
 		t.Fatalf("status of a dump with an answer that does not decode:\n%s", out.String())
 	}
@@ -241,7 +242,7 @@ func TestExplainReadsADump(t *testing.T) {
 func TestStatusReadsASupportBundle(t *testing.T) {
 	const bundle = "testdata/bundle-group2"
 	var out strings.Builder
-	if runStatus([]string{"--from", bundle}, &out, &out); !strings.Contains(out.String(), "read 3 of 4 nodes") ||
+	if runStatus([]string{"--from", bundle}, &out, &out); !strings.Contains(out.String(), "2026-12-05 10:41:20 UTC · read 3 of 4 nodes") ||
 		!strings.Contains(out.String(), "metadata group 2: short a voter: 2 of 3 up") {
 		t.Fatalf("status of the bundle:\n%s", out.String())
 	}
@@ -252,6 +253,14 @@ func TestStatusReadsASupportBundle(t *testing.T) {
 	out.Reset()
 	if code := runFacts([]string{"--from", bundle, "node-11", "--timeout", "1s"}, &out, &out); code != 0 || !strings.Contains(out.String(), `"schema":"rock-solid.io/facts/v1"`) {
 		t.Fatalf("facts node-11 of the bundle exits %d:\n%.300s", code, out.String())
+	}
+	escapes := t.TempDir()
+	if err := os.WriteFile(filepath.Join(escapes, "manifest.json"), []byte(`{"made":"2026-12-05T10:41:20Z","nodes":[{"node":14,"dir":"../x/"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if runExplain([]string{"node", "node-14", "--from", escapes}, &out, &out); !strings.Contains(out.String(), `the manifest's directory "../x/" is outside the bundle`) {
+		t.Fatalf("explain of a node whose bundle directory escapes the bundle:\n%s", out.String())
 	}
 }
 

@@ -210,7 +210,7 @@ func TestBundleCollectionRedacts(t *testing.T) {
 			t.Fatalf("token exit %d gave %q, not the disk path's token in %s", code, stdout.String(), got["nodes/2/facts.json"])
 		}
 		stdout.Reset()
-		if code := runBundle([]string{"token", "--key", out + ".key", "66306"}, &stdout, &stderr); code != 0 ||
+		if code := runBundle([]string{"token", "--key", out + ".key", "0x10302"}, &stdout, &stderr); code != 0 || len(strings.Fields(stdout.String())) != 2 ||
 			!bytes.Contains(got["nodes/2/facts.json"], []byte(`"device":"`+strings.Fields(stdout.String())[1]+`"`)) {
 			t.Fatalf("token exit %d gave %q, not the device's token in %s", code, stdout.String(), got["nodes/2/facts.json"])
 		}

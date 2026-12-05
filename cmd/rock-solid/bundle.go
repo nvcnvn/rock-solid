@@ -58,8 +58,8 @@ not know is cut. It prints a JSON summary: bundle (its path), key (the key's pat
 redacted), redacted, dropped (the keys and values cut) and dropped_by_file (those per file, {} for
 none), nodes_found, nodes_answered and kubectl_errors. A device number's token is a number, so
 the facts still decode. token prints the token that replaced a name under a bundle's key, and for
-a number its token as a device number on a second line, so the operator can say which name a
-token is.
+a number, decimal or 0x hex as status prints a device, its token as a device number on a second
+line, so the operator can say which name a token is.
 
 `
 
@@ -151,8 +151,8 @@ func runToken(args []string, stdout, stderr io.Writer) int {
 	}
 	red := ops.NewRedactor(key)
 	fmt.Fprintln(stdout, red.Token(fs.Arg(0)))
-	if _, err := strconv.ParseUint(fs.Arg(0), 10, 64); err == nil {
-		fmt.Fprintln(stdout, red.NumberToken(fs.Arg(0), reflect.TypeFor[uint64]()))
+	if n, err := strconv.ParseUint(fs.Arg(0), 0, 64); err == nil {
+		fmt.Fprintln(stdout, red.NumberToken(strconv.FormatUint(n, 10), reflect.TypeFor[uint64]()))
 	}
 	return 0
 }

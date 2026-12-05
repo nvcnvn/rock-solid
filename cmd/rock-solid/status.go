@@ -101,7 +101,7 @@ func (c *collector) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
 	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes")
 	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
-	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
+	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
 		c.from = nil
 		for _, dir := range strings.Split(s, ",") {
 			d := savedDir{dir: dir}
@@ -112,6 +112,12 @@ func (c *collector) flags(fs *flag.FlagSet) {
 			for _, e := range ents {
 				if info, err := e.Info(); err == nil && !e.IsDir() && !info.ModTime().Before(d.at) {
 					d.at = info.ModTime()
+				}
+			}
+			var man ops.BundleManifest
+			if b, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err == nil && json.Unmarshal(b, &man) == nil {
+				if made, err := time.Parse(time.RFC3339, man.Made); err == nil {
+					d.at = made
 				}
 			}
 			if d.at.IsZero() {
@@ -167,6 +173,10 @@ func bundleReads(dir string, manifest []byte) []ops.Read {
 	for _, n := range man.Nodes {
 		if n.Dir == "" {
 			reads = append(reads, ops.Read{Addr: n.Addr, Node: n.Node, Err: n.Error})
+			continue
+		}
+		if !filepath.IsLocal(n.Dir) {
+			reads = append(reads, ops.Read{Addr: n.Addr, Node: n.Node, Err: fmt.Sprintf("the manifest's directory %q is outside the bundle", n.Dir)})
 			continue
 		}
 		p := filepath.Join(dir, n.Dir, "facts.json")
@@ -249,6 +259,8 @@ func kubectlErr(err error) string {
 	return err.Error()
 }
 
+const maxAnswer = 64 << 20
+
 // read is one node's answer to GET /facts, or which of its ports accept a connection.
 func (c *collector) read(addr, loop string) ops.Read {
 	r := ops.Read{Addr: addr}
@@ -256,7 +268,7 @@ func (c *collector) read(addr, loop string) ops.Read {
 	resp, err := cl.Get("http://" + addr + "/facts")
 	if err == nil {
 		var b []byte
-		b, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		b, err = io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 		resp.Body.Close()
 		if err == nil && resp.StatusCode != http.StatusOK {
 			err = fmt.Errorf("%s answered %s", addr, resp.Status)
@@ -266,6 +278,9 @@ func (c *collector) read(addr, loop string) ops.Read {
 			if f, err = ops.DecodeFacts(b); err == nil {
 				r.Facts, r.Body, r.LoopPort, r.AdminPort = &f, b, true, true
 				return r
+			}
+			if len(b) == maxAnswer {
+				err = fmt.Errorf("its answer is cut at the %d MiB this collector reads: %w", maxAnswer>>20, err)
 			}
 			r.Answered, r.Body = true, b
 		}
@@ -320,7 +335,7 @@ func (c *collector) input(k *ops.Kube, why string) ops.Input {
 	reads := c.discover(k)
 	at := c.now()
 	_, err := os.Stat(c.upgradePath())
-	return ops.Input{Cluster: c.cluster, At: at, Reads: reads, Kube: k, KubeErr: why, Violations: c.audit(at, reads), Upgrading: err == nil}
+	return ops.Input{Cluster: c.cluster, At: at, Reads: reads, Kube: k, KubeErr: why, Violations: c.audit(at, reads), Upgrading: err == nil, Saved: len(c.from) > 0}
 }
 
 // discover reads every node it finds from its seeds, the saved list and k's hosts, and saves the
