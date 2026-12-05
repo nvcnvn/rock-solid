@@ -220,3 +220,21 @@ func TestAHaltKeepsItsPlacePastAHandOffOrALineOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A test's halt with nothing to apply takes the place of the replica's last apply past appends
+// that only repeat the follower's last one, as a command's commit moves no spec index.
+func TestAHaltTakesTheApplyPastAnAppendThatRepeatsTheLastOne(t *testing.T) {
+	ls := steps(t, append(slices.Clone(boot),
+		"0 0.0 output RaftState term=1 lead=1 commit=3 applied=3 flags=1",
+		"0 2.0 output RaftState term=1 lead=1 commit=3 applied=3 flags=0",
+		"0 0.0 output RaftEntry index=4 term=1 kind=0 change=0",
+		"0 0.0 output RaftState term=1 lead=1 commit=4 applied=4 flags=1",
+		"0 2.0 output RaftEntry index=4 term=1 kind=0 change=0",
+		"0 2.0 output RaftState term=1 lead=1 commit=4 applied=4 flags=0",
+		"0 2.0 output RaftState term=1 lead=1 commit=4 applied=4 flags=4",
+	)...)
+	halt := slices.Index(ls, `[k |-> "halt", r |-> 3, a |-> 2]`)
+	if halt < 0 || halt == len(ls)-1 {
+		t.Fatalf("the halt is missing or kept its place at the end:\n%s", strings.Join(ls, "\n"))
+	}
+}

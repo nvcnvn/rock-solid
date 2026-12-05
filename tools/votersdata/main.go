@@ -502,7 +502,8 @@ func (g *gen) state(id int, pass uint64, f [trace.MaxFields]uint64) {
 
 // haltTakesApply reports whether replica id's halt at spec index a can take the place of its last
 // apply line: that apply is at a, the replica's only lines since are none or a crash and the
-// restart after it, and no line since is a hand-off, which the spec's Halted leader enables.
+// restart after it, past appends that repeat its last one before the apply, which stutter, and no
+// line since is a hand-off, which the spec's Halted leader enables.
 func (g *gen) haltTakesApply(id, a int) bool {
 	r := g.reps[id-1]
 	if r.applyAt < 0 {
@@ -513,6 +514,12 @@ func (g *gen) haltTakesApply(id, a int) bool {
 		return false
 	}
 	k := g.lines[r.applyAt].k
+	var last line
+	for _, l := range g.lines {
+		if l.id == id && l.k.less(k) && strings.HasPrefix(l.s, `[k |-> "replicate"`) && last.k.less(l.k) {
+			last = l
+		}
+	}
 	var own []string
 	for _, l := range g.lines {
 		if !k.less(l.k) {
@@ -522,7 +529,7 @@ func (g *gen) haltTakesApply(id, a int) bool {
 		if kind == `[k |-> "transfer"` || kind == `[k |-> "handofffails"` {
 			return false
 		}
-		if l.id == id {
+		if l.id == id && l.s != last.s {
 			own = append(own, kind)
 		}
 	}
