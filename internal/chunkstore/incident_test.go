@@ -119,7 +119,7 @@ func TestReplayBuildsScenario(t *testing.T) {
 	}
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		s := &schedule{faults: sc.Faults, nodes: sc.Nodes[:min(len(sc.Nodes), 3)]}
-		if _, err := runFaultsWith(t, seed, 2, 24, nil, false, true, s); err != nil {
+		if _, err := runFaultsWith(t, seed, 2, 24, nil, plainDisks, true, s); err != nil {
 			t.Fatal(err)
 		}
 		if s.applied+s.outside+s.down != len(s.faults) || path == "" && s.down != 0 {

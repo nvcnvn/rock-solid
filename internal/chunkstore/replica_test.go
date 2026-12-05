@@ -211,8 +211,8 @@ func newRClusterWith(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Confi
 	return newRClusterOnDisks(t, tbl, s, edit, geo)
 }
 
-// newRClusterOnDisks is newRClusterWith on disks cut as geo.
-func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Config), geo disklog.Geometry) *rcluster {
+// newRClusterOnDisks is newRClusterWith on disks cut as geos, disk d as geos[d] and those past it as the last.
+func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Config), geos ...disklog.Geometry) *rcluster {
 	c := &rcluster{t: t, s: s, table: tbl, cl: &rclient{replies: map[core.RequestID]Response{}, data: map[core.RequestID][]byte{}, sent: map[core.RequestID]core.IOBuf{}},
 		sentVer: map[sendKey]uint64{}, lost: map[[2]core.NodeID]int{}, sessions: SessionTable{Next: 2, Live: []uint64{1}}}
 	c.inv.Register(invSendOrder, func() error { return c.orderErr })
@@ -238,6 +238,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 		c.ids[d], c.logs[d], c.loops[d] = uint32(d+1), 0x5eed+uint64(d), ReplicaLoop(uint32(d))
 	}
 	for d := range disks {
+		geo := geos[min(d, len(geos)-1)]
 		c.s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: geo.DiskBlocks(), Settings: sim.DefaultDiskSettings()}}, func(n *sim.Node) {
 			if d == 0 {
 				n.Start(sim.MachineFunc(func(_ *core.Context, _ *core.Event, acts []core.Action) []core.Action { return acts }), nil)

@@ -85,6 +85,9 @@ type faultRun struct {
 	// slots, set on a disk with chunk slots, has the clients write whole chunks and counts what the
 	// stores did with them.
 	slots *slotsSeen
+	// wholeEvery is how many of the clients' writes, on average, it takes to have one write a
+	// whole chunk, when slots is set.
+	wholeEvery uint64
 }
 
 // slotsSeen is whether a store of the run wrote a chunk slot, and whether one held a slot write
@@ -163,7 +166,7 @@ func (fc *faultClient) Next(ctx *core.Context, acts []core.Action) []core.Action
 	fc.left--
 	f, c := fc.f, fc.f.c
 	op := faultOp{c: f.chunks[fc.rng.Below(2)], off: uint32(fc.rng.Below(faultSpan))}
-	if f.slots != nil && fc.rng.Chance(1, 8) {
+	if f.slots != nil && fc.rng.Chance(1, f.wholeEvery) {
 		op.off, op.n, op.data = 0, core.ChunkSize, pattern(fc.rng.Uint64(), core.ChunkSize)
 	} else {
 		limit := uint32(300)
@@ -794,25 +797,20 @@ type faultPlant struct {
 	set func(c *rcluster)
 }
 
-// runFaultsOn runs the fault workload, failing t on a broken invariant; with a plant, it checks only
-// the plant's invariant and returns its first violation instead. With slots it runs on disks with
-// chunk slots, the clients writing a whole chunk one write in 8, and returns what the stores did
-// with slots; with real, on the real control plane, which marks the disks by its own detector and
-// answers the replicas' asks itself, else on the stand-in authority.
-func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, slots, real bool) (*slotsSeen, error) {
-	return runFaultsWith(t, seed, clients, writes, plant, slots, real, nil)
-}
-
-// runFaultsWith is runFaultsOn, its faults drawn from sched alone when it is set.
-func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, slots, real bool, sched *schedule) (*slotsSeen, error) {
+// runFaultsWith is runFaultsOn on disks cut as disks, its faults drawn from sched alone when it is set.
+func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule) (*slotsSeen, error) {
 	set := sim.DefaultSettings()
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
+	geos := []disklog.Geometry{geo}
 	var seen *slotsSeen
-	if slots {
-		set.PoolBytes, geo, seen = 64<<20, slotSeedGeometry, &slotsSeen{}
+	switch disks {
+	case slotDisks:
+		set.PoolBytes, geos, seen = 64<<20, []disklog.Geometry{slotSeedGeometry}, &slotsSeen{}
+	case smallMember:
+		set.PoolBytes, geos, seen = 256<<20, smallMemberGeos(seed, geo), &slotsSeen{}
 	}
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
@@ -821,11 +819,11 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	if real {
 		tbl = realControl(t, a, 3)
 	}
-	c := newRClusterOnDisks(t, tbl, s, func(cfg *Config) { cfg.Log.MaxRecordBytes = 3 * core.BlockSize }, geo)
+	c := newRClusterOnDisks(t, tbl, s, faultConfig(disks), geos...)
 	f := &faultRun{a: a, t: t, c: c, rng: core.NewRand(seed ^ 0xfa17), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)},
 		ops: map[core.RequestID]faultOp{}, replied: map[core.RequestID]int{}, sent: map[[2]uint64]Update{}, flips: map[flipAt][]flip{},
 		errs: map[string]error{}, version: map[core.RequestID]uint64{}, kept: map[uint32][]keptChunk{}, to: map[core.RequestID]int{},
-		lost: map[core.RequestID]bool{}, heals: map[[2]uint32]core.Tick{}, images: map[[2]uint64][]byte{}, slots: seen}
+		lost: map[core.RequestID]bool{}, heals: map[[2]uint32]core.Tick{}, images: map[[2]uint64][]byte{}, slots: seen, wholeEvery: 8}
 	if real {
 		a.attach(c)
 	} else {
@@ -903,6 +901,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		if plant.inv != "" {
 			c.inv.Only(plant.inv)
 		}
+	}
+	if disks == smallMember {
+		smallMemberRun(f, c)
 	}
 	if f.rng.Chance(1, 2) {
 		c.reps[0].Store().cfg.MergeCache = 0
