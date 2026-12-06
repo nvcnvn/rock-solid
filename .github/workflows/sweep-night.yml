@@ -2,7 +2,8 @@
 # -night) on a lent self-hosted runner labelled `night`, online at night or whenever its owner starts
 # it, and switched off at any time. A run is queued every half hour around the clock, so the runner
 # finds work whenever it comes online. Nothing waits on it: a run queued while it is off is replaced by the next,
-# and a range a run did not finish is never recorded, so it is swept again. Its rows join the hosted
+# and a range a run did not finish, cut off or cancelled for an agent's run, is never recorded, so it is
+# swept again from its first seed. Its rows join the hosted
 # sweep's in ledger.tsv; JOBS is sized from the runner's free memory when the run starts.
 name: sweep-night
 
@@ -31,6 +32,9 @@ jobs:
     outputs:
       range: ${{ steps.plan.outputs.range }}
     steps:
+      # An agent's boxrun.sh run on this machine comes first: wait while one holds its heavy lock.
+      # boxrun.sh, taking that lock while this job runs, cancels the run and waits for it to end.
+      - run: while pgrep -f 'rock-solid/heavy[.]lock' >/dev/null; do sleep 30; done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

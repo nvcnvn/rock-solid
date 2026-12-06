@@ -1,11 +1,11 @@
 # The seed sweep: every half hour, scripts/seeds.sh over the next fresh range of seeds at the head of main
 # (SEEDS_RANGE, the k-th range of each test's own count), split across at most 6 hosted jobs, recorded in
 # ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
-# command and facts dump. scripts/sweep-rate.sh reads the ledger. It starts no part while a gate run
-# created in the last 2 hours is queued or in progress, so a change waiting to land gets the account's 20
-# hosted runners first, and a gate stuck queued (sys2-gate down) holds the sweep off for 2 hours at most;
-# a failed query fails the plan, so no sweep runs blind beside a gate. Its jobs and agents' try runs
-# (tryrun.sh, itself capped at 9) stay under 12 hosted jobs.
+# command and facts dump. scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
+# runs: it starts no part while a gate or try run created in the last 2 hours is queued or in progress,
+# and a try run that finds too few hosted runners free cancels it (tryrun.sh). A gate stuck queued
+# (sys2-gate down) holds the sweep off for 2 hours at most; a failed query fails the plan, so no sweep
+# runs blind beside a gate.
 name: sweep
 
 on:
@@ -43,36 +43,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAX_JOBS: 6
-          TOTAL_CAP: 12
         run: |
           since=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          gates=$(gh run list --workflow gate.yml --limit 50 --json status,createdAt \
-            -q "[.[] | select(.status != \"completed\" and .createdAt >= \"$since\")] | length")
-          if ((gates > 0)); then
-            echo "$gates gate runs queued or in progress; no sweep this half hour"
-            echo 'parts=[]' >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-          busy=0
-          for wf in try.yml sweep.yml; do
-            for id in $(gh run list --workflow $wf --limit 50 --json databaseId,status \
-              -q ".[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID) | .databaseId"); do
-              c=$(gh run view "$id" --json jobs -q '[.jobs[] | select(.status != "completed")] | length')
-              [ "$(gh run view "$id" --json jobs -q '.jobs | length')" != 0 ] || c=$MAX_JOBS
-              busy=$((busy + c))
-            done
+          for wf in gate.yml try.yml; do
+            n=$(gh run list --workflow $wf --limit 50 --json status,createdAt \
+              -q "[.[] | select(.status != \"completed\" and .createdAt >= \"$since\")] | length")
+            if ((n > 0)); then
+              echo "$n $wf runs queued or in progress; no sweep this half hour"
+              echo 'parts=[]' >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
           done
-          jobs=$((TOTAL_CAP - busy < MAX_JOBS ? TOTAL_CAP - busy : MAX_JOBS))
-          if ((jobs < 1)); then
-            echo "$busy try and sweep jobs hold the cap of $TOTAL_CAP; no sweep this half hour"
-            echo 'parts=[]' >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
           git fetch -q origin sweep-ledger && git show FETCH_HEAD:ledger.tsv >ledger.tsv || : >ledger.tsv
           range=$(go run ./tools/sweep next ledger.tsv)
-          echo "range $range at $GITHUB_SHA in $jobs jobs ($busy others busy)"
+          echo "range $range at $GITHUB_SHA in $MAX_JOBS jobs"
           echo "range=$range" >>"$GITHUB_OUTPUT"
-          echo "parts=[$(seq 0 $((jobs - 1)) | paste -s -d, -)]" >>"$GITHUB_OUTPUT"
+          echo "parts=[$(seq 0 $((MAX_JOBS - 1)) | paste -s -d, -)]" >>"$GITHUB_OUTPUT"
 
   seeds:
     needs: plan
