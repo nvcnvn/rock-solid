@@ -23,6 +23,7 @@ epoch/ci-edits.cfg	638
 epoch/ci-faults-more.cfg	117
 epoch/ci-faults.cfg	1208
 epoch/ci-full-moved.cfg	18
+epoch/ci-full-source-restart.cfg	41
 epoch/ci-full-source.cfg	5
 epoch/ci-full.cfg	55
 epoch/ci-gates-left.cfg	41

@@ -62,7 +62,7 @@ epoch/neg-no-epoch-bump	raftshard.noEpochBump	TestPlantedLeaseBugsBreakTheLeaseR
 epoch/neg-no-full-fail	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-no-full-fail-bound	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-no-source	chunkstore.fullNoSource	TestPlantedFullDiskBugsBreakTheRun
-epoch/neg-full-only-at-decision	open	A full disk's late reply after activation leaves the chunk unfound
+epoch/neg-full-only-at-decision	open	An unfound chunk is read again from its full members
 epoch/neg-no-restart-wait	lease.noRestartWait	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-resume-margin	lease.Resume	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-run-window	lease.noRunWindow	TestPlantedLeaseBugsBreakThePair

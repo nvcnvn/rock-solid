@@ -1304,46 +1304,45 @@ GiveUpPlanned ==
 \*
 \* A member down only because its log is full is a source too, of a chunk its
 \* PG's decision found (FullSources): its log reads fine. It settled nothing
-\* of the decision, so it serves only a chunk whose kept version it holds as
-\* its newest, listing nothing and keeping nothing of it gated, as a replay
-\* after a restart may. With FullNoSource recovery reads from no such member.
+\* of the decision, so a read from it serves only a chunk whose kept version
+\* it holds as its newest, keeping nothing of it gated, as a replay after a
+\* restart may (FullServes). With FullNoSource recovery reads from no such
+\* member.
+FullServes(n, p, k, e, c) ==
+    /\ St(p, k, e) = "down"
+    /\ e \in full
+    /\ dnode[e] # 0
+    /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+    /\ GatedOn(dnode[e], e, c) = {}
+
 FullSources(n, p, c) ==
     LET k == IvAt(n, p)
     IN IF Bug("FullNoSource") \/ ~Decided(n, p, k) THEN {}
-       ELSE {e \in Mem(p, k) :
-               /\ St(p, k, e) = "down"
-               /\ e \in full
-               /\ dnode[e] # 0
-               /\ c \notin TheDec(n, p, k).unf
-               /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
-               /\ GatedOn(dnode[e], e, c) = {}}
+       ELSE {e \in Mem(p, k) : c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)}
 
 Sources(n, p, c) == UpIn(p, IvAt(n, p)) \cup FullSources(n, p, c)
 
-\* The chunks of p's decision in k left unfound that d, a member of k down for
-\* a full log, would keep found if peering reached it now.
-FullFinds(n, p, k, d) ==
-    LET x == TheDec(n, p, k)
-    IN IF St(p, k, d) = "down" /\ d \in full /\ CanAnswer(d, p, k)
-       THEN {c \in x.unf : Reply(d, c).whole = x.kept[c] /\ Reply(d, c).list = NoMiss}
-       ELSE {}
-
-\* A member down for a full log the decision did not reach answers later: the
-\* primary asks its interval's down members again at each retry while its
-\* decision leaves a chunk unfound, before activation or after, and a reply
-\* that would have kept a chunk found at the decision finds it now, with the
-\* member its source (FullSources). Neither the decision nor activation waits
-\* for it. With FullOnlyAtDecision only the decision reads a full member.
-FullLate(n, p) ==
+\* A chunk the decision left unfound is read from each member down for a full
+\* log at every retry, before activation and after, and a read that serves the
+\* kept version finds it, with that member its source (FullSources): a full
+\* member the decision did not reach, its node slow or cut off, still serves
+\* what it holds clean. Neither the decision nor activation waits for it. A read
+\* that serves anything else takes the member out for the interval; the model
+\* needs no record of it, as nothing settles a full member's gated versions,
+\* so it serves no better later. With FullOnlyAtDecision only the decision
+\* counts a full member.
+FullLate(n, p, c, d) ==
     LET k == IvAt(n, p)
         x == TheDec(n, p, k)
     IN /\ ~Bug("FullOnlyAtDecision")
        /\ Running(n)
        /\ Leads(n, p)
        /\ Decided(n, p, k)
-       /\ \E d \in Mem(p, k) :
-            /\ FullFinds(n, p, k, d) # {}
-            /\ dec' = (dec \ {x}) \cup {[x EXCEPT !.unf = @ \ FullFinds(n, p, k, d)]}
+       /\ c \in x.unf
+       /\ d \in Mem(p, k)
+       /\ FullServes(n, p, k, d, c)
+       /\ Running(dnode[d])
+       /\ dec' = (dec \ {x}) \cup {[x EXCEPT !.unf = @ \ {c}]}
        /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, pin, known, sf, cf, act, dataVars, leaseVars, clockVars, raftVars>>
 
 RecoverFrom(n, p, c, d, m, rv) ==
@@ -2607,9 +2606,9 @@ Protocol ==
     \/ Reactive
     \/ \E n \in Node \ stale : \E e \in {ep[n] + 1, Len(tbl)} : Adopt(n, e)
     \/ \E n \in Node, p \in PG : Peer(n, p) \/ Activate(n, p) \/ CounterOut(n, p) \/ AskNext(n, p) \/ RestartAsk(n, p)
-                                 \/ ReportRecovered(n, p) \/ FullLate(n, p)
+                                 \/ ReportRecovered(n, p)
     \/ \E d \in Disk : Persist(d) \/ FailFull(d)
-    \/ \E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d)
+    \/ \E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d) \/ FullLate(n, p, c, d)
     \/ \E n \in Node, c \in Chunk, x \in dec :
          RecoverLate(n, c, x) \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
     \/ \E i \in 1..Len(Writes) : Send(i)
@@ -2695,8 +2694,8 @@ PeerReadyEnabled == \A n \in Node, p \in PG : PeerReady(n, p) => ENABLED <<Peer(
 \* The liveness properties 12, 15, 16, 20, 21, 22 and 26 assume, each family
 \* fair on its own as each is its own loop in the code, that a node adopts a
 \* newer table, a primary peers, activates, asks for the next interval and
-\* recovers a listed chunk, the detector fails a full disk, a full member's
-\* late reply reaches the primary, a message arrives
+\* recovers a listed chunk, the detector fails a full disk, a primary reads an
+\* unfound chunk from a full member, a message arrives
 \* and a full member refuses it, a primary's own record lands and a client
 \* hears its answer, each once it stays possible. Every one is needed by some
 \* ci or deep configuration; the control plane's renewals, client sends,
@@ -2709,7 +2708,7 @@ FairSpec ==
     /\ WF_vars(\E n \in Node, p \in PG : AskNext(n, p))
     /\ WF_vars(\E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d))
     /\ WF_vars(\E d \in Disk : FailFull(d))
-    /\ WF_vars(\E n \in Node, p \in PG : FullLate(n, p))
+    /\ WF_vars(\E n \in Node, p \in PG, c \in Chunk, d \in Disk : FullLate(n, p, c, d))
     /\ WF_vars(\E m \in rm : Deliver(m))
     /\ WF_vars(\E m \in rm : FullRefuses(m))
     /\ WF_vars(\E r \in ownw : OwnLogged(r))
@@ -3060,19 +3059,20 @@ FoundRecovered ==
             /\ Decided(n, p, IvAt(n, p))
             /\ reqIv[p] # IvAt(n, p))
            => LET k == IvAt(n, p)
-                  found == (ChunksOf(p) \ TheDec(n, p, k).unf) \cup UNION {FullFinds(n, p, k, d) : d \in Mem(p, k)}
+                  found == {c \in ChunksOf(p) : c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(n, p, k, e, c)}
               IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss)
 
-\* A chunk a member down for a full log would find after the decision
-\* (FullLate) has that member as a recovery source (FullSources): a late
-\* reply finds nothing recovery cannot read.
+\* A chunk leaves the decision's unfound set only for a read recovery takes: a
+\* member of the interval down for a full log then holds its kept version as
+\* its newest, nothing of it gated.
 FullLateServes ==
-    \A n \in Node, p \in PG :
-       (Running(n) /\ Leads(n, p) /\ Decided(n, p, IvAt(n, p))) =>
-          \A d \in Mem(p, IvAt(n, p)) : \A c \in FullFinds(n, p, IvAt(n, p), d) :
-             /\ dnode[d] # 0
-             /\ Newest(Held(d, c)) = TheDec(n, p, IvAt(n, p)).kept[c]
-             /\ GatedOn(dnode[d], d, c) = {}
+    [][\A x \in dec : \A c \in x.unf :
+         \/ \A y \in dec' : y.p = x.p /\ y.k = x.k /\ y.n = x.n /\ y.r = x.r => c \in y.unf
+         \/ \E e \in Mem(x.p, x.k) : /\ St(x.p, x.k, e) = "down"
+                                   /\ e \in full
+                                   /\ dnode[e] # 0
+                                   /\ Newest(Held(e, c)) = x.kept[c]
+                                   /\ GatedOn(dnode[e], e, c) = {}]_vars
 
 \* The resend table names only versions its disk logs, so Known keeps an entry
 \* exactly when the disk holds its version (Held), the set conformance
