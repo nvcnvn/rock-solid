@@ -368,7 +368,7 @@ func logPastFailedTrace(t *testing.T, plant bool) error {
 // orderPastFailedTrace is neg-order-past-failed's trace: disk 1's log, all but a few segments held back as reserve, fills
 // with the members' writes of PGs 1 and 2, so 1.2 fails on disk 1's own log with NoSpace after it went out to disks 2 and 3.
 // Its chunk then has nothing pending, so disk 1's store forgets it and would number the next write 1.2 again: only the
-// interval's end keeps that number from going out twice. No seeded run fills a primary's log.
+// interval's end keeps that number from going out twice. The read runs' small-disk draw fills one too (read run seed 470, fenced read run seed 419).
 func orderPastFailedTrace(t *testing.T, plant bool) error {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {

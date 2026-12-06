@@ -1,8 +1,11 @@
 package chunkstore
 
 import (
+	"slices"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // InstallMerge installs a merge step its store's MergeDue returned, as Store.InstallMerge does.
@@ -16,4 +19,84 @@ func (r *Replica) InstallMerge(ctx *core.Context, c *lsm.Compaction, out *Replic
 func (r *Replica) InstallClean(ctx *core.Context, j *CleanJob, out *ReplicaOutput) {
 	r.st.InstallClean(ctx, j, &r.sout)
 	r.drain(ctx, out)
+}
+
+// drain handles what the store answered until it has nothing more to say: the versions it ordered, those durable on its disk and the requests it finished. A rebuild of the store's index ends the interval of every PG this disk leads, as a restart would: the rebuilt index maps what the log holds, versions peering has yet to decide included.
+func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
+	if r.leftDue {
+		r.dropLeft(ctx)
+	}
+	r.dropGivenUp(ctx)
+	r.drainStore(ctx, out)
+	r.peerWork(ctx, out)
+	r.recoverWork(ctx, out)
+	for len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
+		r.drainStore(ctx, out)
+		r.peerWork(ctx, out)
+		r.recoverWork(ctx, out)
+	}
+	if x := r.st.Index(); x != nil {
+		for _, e := range x.trims {
+			out.note(trace.OutTrim, e.Chunk.Hash(), e.Session<<32|e.Incarnation, e.Oldest, 0, 0)
+		}
+		x.trims = x.trims[:0]
+	}
+	r.reportRecovered(false, out)
+	r.storeHealth(ctx, out)
+	out.Actions = append(out.Actions, r.sout.Actions...)
+	r.sout.Actions = r.sout.Actions[:0]
+	r.ask(out)
+	r.armRetry(ctx, out)
+}
+
+// drainStore handles what the store has said so far, which it then forgets but for its actions. A handler may make the store say more, about a write it orders, logs and answers in one call: each kind waits until the kinds before it are handled, so a version's order comes before its failure and its answer.
+func (r *Replica) drainStore(ctx *core.Context, out *ReplicaOutput) {
+	for o, l, p, b := 0, 0, 0, 0; o < len(r.sout.Ordered) || l < len(r.sout.Logged) || p < len(r.sout.Replies) || b < len(r.sout.Bases); {
+		for ; b < len(r.sout.Bases); b++ {
+			r.nextID++
+			f := baseFetch{BaseFetch: r.sout.Bases[b], rid: core.RequestID(r.nextID)}
+			if i, ok := r.reqIndex(f.ID); ok {
+				f.pg = r.reqs[i].pg
+			}
+			r.bases = append(r.bases, f)
+			r.askBase(ctx, len(r.bases)-1, out)
+		}
+		for ; o < len(r.sout.Ordered) && b == len(r.sout.Bases); o++ {
+			r.ordered(ctx, r.sout.Ordered[o], out)
+		}
+		for ; l < len(r.sout.Logged) && b == len(r.sout.Bases) && o == len(r.sout.Ordered); l++ {
+			r.logged(ctx, r.sout.Logged[l], out)
+		}
+		for ; p < len(r.sout.Replies) && b == len(r.sout.Bases) && o == len(r.sout.Ordered) && l == len(r.sout.Logged); p++ {
+			r.finished(ctx, r.sout.Replies[p], out)
+		}
+	}
+	if r.sout.Rebuilt {
+		r.leftDue = true
+		for i := range r.leads {
+			r.leads[i].active, r.leads[i].serving, r.leads[i].asking, r.leads[i].peer = false, false, true, nil
+		}
+		r.recs = r.recs[:0]
+	}
+	out.Mail = append(out.Mail, r.sout.Mail...)
+	acts := r.sout.Actions
+	r.sout.Reset()
+	r.sout.Actions = acts
+}
+
+// endFailedIntervals ends, as OwnFail does, the interval of each PG with a version the store failed
+// that the replica has yet to take, so that no write is ordered in it past the failure.
+func (r *Replica) endFailedIntervals() {
+	for _, g := range r.sout.Logged {
+		if i := r.versionOf(g.ID); g.Err != nil && i >= 0 && !r.vers[i].done {
+			if l := r.lead(r.vers[i].u.PG.PG); l >= 0 && r.leads[l].interval == r.vers[i].interval {
+				r.leads[l].asking = true
+			}
+		}
+	}
+}
+
+// failedInStore reports whether the store failed request id in what it said since the last drain.
+func (r *Replica) failedInStore(id uint64) bool {
+	return slices.ContainsFunc(r.sout.Logged, func(g Reply) bool { return g.ID == id && g.Err != nil })
 }

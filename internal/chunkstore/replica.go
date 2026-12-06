@@ -1354,6 +1354,7 @@ func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, 
 		freeBuf(ctx, ev.Msg.Buf)
 		r.st.Punch(ctx, req, &r.sout)
 	}
+	r.endFailedIntervals() // itemDone: the store may number the chunk's next write as a version it failed
 }
 
 // memberUpdate takes a write or punch the PG's primary ordered: accepted only in the PG's current interval, by an up member, and refused once an earlier version of its chunk in the interval failed here, so the member logs a chunk's versions without a gap. A version sent again while its first copy is in flight is answered with that copy's outcome; one whose copy is done is refused, since after a failure or a restart the member may hold only some of its records.
@@ -1544,69 +1545,6 @@ func (r *Replica) versionOf(req uint64) int {
 	return i
 }
 
-// drain handles what the store answered until it has nothing more to say: the versions it ordered, those durable on its disk and the requests it finished. A rebuild of the store's index ends the interval of every PG this disk leads, as a restart would: the rebuilt index maps what the log holds, versions peering has yet to decide included.
-func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
-	if r.leftDue {
-		r.dropLeft(ctx)
-	}
-	r.dropGivenUp(ctx)
-	r.drainStore(ctx, out)
-	r.peerWork(ctx, out)
-	r.recoverWork(ctx, out)
-	for len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
-		r.drainStore(ctx, out)
-		r.peerWork(ctx, out)
-		r.recoverWork(ctx, out)
-	}
-	if x := r.st.Index(); x != nil {
-		for _, e := range x.trims {
-			out.note(trace.OutTrim, e.Chunk.Hash(), e.Session<<32|e.Incarnation, e.Oldest, 0, 0)
-		}
-		x.trims = x.trims[:0]
-	}
-	r.reportRecovered(false, out)
-	r.storeHealth(ctx, out)
-	out.Actions = append(out.Actions, r.sout.Actions...)
-	r.sout.Actions = r.sout.Actions[:0]
-	r.ask(out)
-	r.armRetry(ctx, out)
-}
-
-// drainStore handles what the store has said so far, which it then forgets but for its actions.
-func (r *Replica) drainStore(ctx *core.Context, out *ReplicaOutput) {
-	for o, l, p, b := 0, 0, 0, 0; o < len(r.sout.Ordered) || l < len(r.sout.Logged) || p < len(r.sout.Replies) || b < len(r.sout.Bases); {
-		for ; b < len(r.sout.Bases); b++ {
-			r.nextID++
-			f := baseFetch{BaseFetch: r.sout.Bases[b], rid: core.RequestID(r.nextID)}
-			if i, ok := r.reqIndex(f.ID); ok {
-				f.pg = r.reqs[i].pg
-			}
-			r.bases = append(r.bases, f)
-			r.askBase(ctx, len(r.bases)-1, out)
-		}
-		for ; o < len(r.sout.Ordered); o++ {
-			r.ordered(ctx, r.sout.Ordered[o], out)
-		}
-		for ; l < len(r.sout.Logged); l++ {
-			r.logged(ctx, r.sout.Logged[l], out)
-		}
-		for ; p < len(r.sout.Replies); p++ {
-			r.finished(ctx, r.sout.Replies[p], out)
-		}
-	}
-	if r.sout.Rebuilt {
-		r.leftDue = true
-		for i := range r.leads {
-			r.leads[i].active, r.leads[i].serving, r.leads[i].asking, r.leads[i].peer = false, false, true, nil
-		}
-		r.recs = r.recs[:0]
-	}
-	out.Mail = append(out.Mail, r.sout.Mail...)
-	acts := r.sout.Actions
-	r.sout.Reset()
-	r.sout.Actions = acts
-}
-
 // ordered fans a version out to every up member of its interval but this disk, in parallel with the store logging it, unless the interval has ended since the client's write was taken or the PG is wider than maxMembers: then the version fails at once. A member a resend is due to gets it with the resend.
 func (r *Replica) ordered(ctx *core.Context, o Reply, out *ReplicaOutput) {
 	i := r.versionOf(o.ID)
@@ -1619,7 +1557,11 @@ func (r *Replica) ordered(ctx *core.Context, o Reply, out *ReplicaOutput) {
 	}
 	l := r.lead(v.u.PG.PG)
 	if l < 0 || r.leads[l].asking && !r.plant.orderPastFailed || r.leads[l].interval != v.interval {
-		r.fail(ctx, i, Response{}, out)
+		if r.failedInStore(o.ID) {
+			r.ownFailed(ctx, i, out)
+		} else {
+			r.fail(ctx, i, Response{}, out)
+		}
 		return
 	}
 	_, e := r.table.entry(v.u.PG.PG)
