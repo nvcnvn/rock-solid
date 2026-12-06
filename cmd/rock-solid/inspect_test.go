@@ -14,6 +14,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
+func init() { heldWait = 0 }
+
 // image writes what d's blocks read as now to a file under the test's directory.
 func image(t *testing.T, d *storetest.SimDisk) string {
 	t.Helper()
@@ -156,7 +158,7 @@ func TestOpenExclusiveWaitsOutABriefHold(t *testing.T) {
 	}
 	release := time.AfterFunc(300*time.Millisecond, func() { _ = held.Close() })
 	defer release.Stop()
-	f, err := openExclusive(path)
+	f, err := openExclusiveWithin(path, 2*time.Second)
 	if err != nil {
 		t.Fatalf("opening a disk held for 300 ms: %v", err)
 	}

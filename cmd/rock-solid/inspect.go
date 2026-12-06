@@ -187,13 +187,15 @@ func deviceID(path string) uint64 {
 }
 
 // heldWait is how long openExclusive retries a held device: a daemon just killed holds it until the
-// kernel closes its descriptors.
-const heldWait = 2 * time.Second
+// kernel closes its descriptors. Tests, which poll for the hold themselves, set it to 0.
+var heldWait = 2 * time.Second
 
 // openExclusive opens the device at path read-only, refusing one a daemon holds after heldWait: a
 // block device with O_EXCL and a file under an exclusive flock, as the daemon holds each.
-func openExclusive(path string) (*os.File, error) {
-	end := time.Now().Add(heldWait)
+func openExclusive(path string) (*os.File, error) { return openExclusiveWithin(path, heldWait) }
+
+func openExclusiveWithin(path string, wait time.Duration) (*os.File, error) {
+	end := time.Now().Add(wait)
 	for {
 		f, err := openExclusiveOnce(path)
 		if !errors.Is(err, errHeld) || time.Now().After(end) {
