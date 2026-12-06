@@ -107,6 +107,7 @@ nav:
   - Checklist:
       - docs/checklist/README.md
       - docs/checklist/phase-1.md
+      - docs/checklist/phase-1-chunkstore.md
       - docs/checklist/phase-1-simulator.md
       - docs/checklist/phase-2.md
       - docs/checklist/phase-3.md

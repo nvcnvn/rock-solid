@@ -28,6 +28,7 @@ format/neg-write-ungated	open	Format-level writes gated
 epoch/neg-accept-old-report	chunkstore.oldReport	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-ack-on-lone-copy	chunkstore.ackOnLoneCopy	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-activate-before-durable	chunkstore.activateEarly	TestPlantedPeeringBugsBreakTheFaultRun
+epoch/neg-activate-without-full	open	A disk whose log is full fails out
 epoch/neg-check-before-bound	lease.checkBeforeBound	TestPlantedLeaseBugsBreakThePair
 epoch/neg-compare-member-lists	chunkstore.sameMembers	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-compare-table-epochs	chunkstore.sendEpoch	TestPlantedPeeringBugsBreakTheOracle
@@ -58,6 +59,7 @@ epoch/neg-merge-on-dropped	chunkstore.mergeOnDropped,listerOrders	TestPlantedPee
 epoch/neg-no-degraded-hold	chunkstore.noDegradedHold	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-no-end-on-resume	lease.noResumedEnd	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-epoch-bump	raftshard.noEpochBump	TestPlantedLeaseBugsBreakTheLeaseReaderInvariant
+epoch/neg-no-full-fail	open	A disk whose log is full fails out
 epoch/neg-no-restart-wait	lease.noRestartWait	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-resume-margin	lease.Resume	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-run-window	lease.noRunWindow	TestPlantedLeaseBugsBreakThePair

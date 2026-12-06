@@ -19,7 +19,9 @@ Items are in build order within a phase. An item can start once the items it use
 One file per phase, or per part of a long one, in build order:
 
 - [Phase 1: sans-IO core and simulator](phase-1.md)
-  - Tooling · Foundations · Disk log · LSM tree and chunk index · ChunkStore and cleaner
+  - Tooling · Foundations · Disk log · LSM tree and chunk index
+- [Phase 1: the chunk store](phase-1-chunkstore.md)
+  - ChunkStore and cleaner
 - [Phase 1: the simulator](phase-1-simulator.md)
   - Simulator
 - [Phase 2: protocol models](phase-2.md)

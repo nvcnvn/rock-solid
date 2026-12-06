@@ -105,7 +105,7 @@ check() {
 	# TLC unpacks its standard modules into java.io.tmpdir and deletes them on exit, so a shared one fails a parse beside it.
 	mkdir -p "$dir/tmp"
 	rc=0
-	(cd "$dir" && perl -e 'alarm shift; exec @ARGV' "$limit" java -Xmx"${HEAP:-2g}" -Djava.io.tmpdir="$dir/tmp" -XX:+UseSerialGC -cp "$jar" tlc2.TLC -workers 1 -config "trace_$t.cfg" "trace_$t.tla") >"$dir/out" 2>&1 || rc=$?
+	(cd "$dir" && perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$limit" java -Xmx"${HEAP:-2g}" -Djava.io.tmpdir="$dir/tmp" -XX:+UseSerialGC -cp "$jar" tlc2.TLC -workers 1 -config "trace_$t.cfg" "trace_$t.tla") >"$dir/out" 2>&1 || rc=$?
 	# 142 is the alarm's SIGALRM: TLC ran out of the limit, which the deadline cut short.
 	[ "$rc" != 142 ] || [ "$limit" -ge "${TLC_SECONDS:-400}" ] || : >"$tmp/late"
 	rm -rf "$dir/states" "$dir/tmp"

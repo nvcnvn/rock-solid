@@ -96,6 +96,7 @@ VARIABLES
     ddisk,    \* [Node -> Disk]: each node's disk
     dhost,    \* [Disk -> Node \cup {0}]: the node a disk ID was last on, whose address outlives a format
     fmts,     \* disks formatted again so far
+    full,     \* SUBSET Disk: disks whose log has no room for a decision, even in the reserve segment lent to decisions
     stale,    \* nodes cut off from the control plane, which adopt no new table
     run,      \* [Node -> Nat]: process incarnation
     rsIv,     \* [Node -> [PG -> Nat]]: the interval a restarted primary may not peer in
@@ -149,7 +150,7 @@ VARIABLES
     rterm, rlead, fort, fby, xfer, xto, xt
 
 ctlVars == <<tbl, ivs, reqIv, reports, recd, plan, step>>
-nodeVars == <<ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, ids, wm>>
+nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, ids, wm>>
 priVars == <<pr, pv, pin, known, sf, cf, dec, act>>
 dataVars == <<rm, vers, ackd, wst, sends, dmn, bad, pend, refd, ownw>>
 leaseVars == <<gr, hl, rw>>
@@ -323,6 +324,7 @@ Init ==
     /\ ddisk = [n \in Node |-> n]
     /\ dhost = [d \in Disk |-> IF d \in Node THEN d ELSE 0]
     /\ fmts = 0
+    /\ full = {}
     /\ stale = IF "stale2" \in plan.f THEN {2} ELSE {}
     /\ run = [n \in Node |-> 1]
     /\ rsIv = [n \in Node |-> [p \in PG |-> 0]]
@@ -406,11 +408,12 @@ NewIntervals(ps, f) ==
                             ELSE tbl[Len(tbl)][p]])
     /\ ivs' = [p \in PG |-> IF p \in ps THEN Append(ivs[p], f[p]) ELSE ivs[p]]
 
+\* A disk whose log is full is not marked up: its heartbeat says so.
 Allowed(p, d, from, to) ==
     \/ from = "up" /\ to = "down"
-    \/ from = "down" /\ to = "up" /\ dnode[d] # 0
+    \/ from = "down" /\ to = "up" /\ dnode[d] # 0 /\ d \notin full
     \/ from = "up" /\ to = "maint" /\ Maint[p]
-    \/ from = "maint" /\ to = "up" /\ dnode[d] # 0
+    \/ from = "maint" /\ to = "up" /\ dnode[d] # 0 /\ d \notin full
     \/ from = "maint" /\ to = "down"
 
 \* A change of the pool's min_live starts a new interval of the PG.
@@ -648,7 +651,7 @@ Lost(d) ==
     /\ dnode[d] # 0
     /\ \A p \in PG : d \in Mem(p, Cur(p)) => St(p, Cur(p), d) = "down"
     /\ dnode' = [dnode EXCEPT ![d] = 0]
-    /\ UNCHANGED <<ids, wm, tbl, ivs, reqIv, reports, recd, plan, ep, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv,
+    /\ UNCHANGED <<ids, wm, tbl, ivs, reqIv, reports, recd, plan, ep, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv,
                    miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 LostPlanned ==
@@ -657,9 +660,13 @@ LostPlanned ==
     /\ Lost(plan.m[step].d)
     /\ step' = step + 1
 
+\* Whether the table bound leaves the leader a table to commit unasked.
+TableRoom == /\ plan.free \/ Len(tbl) - step < plan.s
+             /\ Len(tbl) < IF plan.free THEN plan.n ELSE MaxTable
+
 \* Renewals a primary asks for and folds of activation reports.
 Reactive ==
-    /\ plan.free \/ Len(tbl) - step < plan.s
+    /\ TableRoom
     /\ \E p \in PG : Renew(p) \/ \E k \in 1..MaxTable : Fold(p, k)
     /\ UNCHANGED <<plan, step, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
@@ -730,7 +737,7 @@ Adopt(n, e) ==
           /\ imf' = [imf EXCEPT ![d] = @ \ W]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
-    /\ UNCHANGED <<wm, ctlVars, dnode, ddisk, dhost, fmts, stale, run, rsIv, persIv, mrecv,
+    /\ UNCHANGED <<wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, mrecv,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad, ownw, leaseVars, clockVars, raftVars>>
 
 -----------------------------------------------------------------------------
@@ -1028,14 +1035,17 @@ PersistAll(P, p, k, ls, img, a) ==
 \* Whether something can stop interval k of p from activating once its
 \* primary n decided: a later interval its members or primary may adopt
 \* first, or a restart or reboot of n or a format of a member, while the plan
-\* still allows one.
+\* still allows one (Stalls), or an up member whose log is full. A log that
+\* fills between the decision and activation is one full at the decision,
+\* unless something else can stall the interval.
 FaultLeft(kind) == kind \in plan.f /\ faults < Min({MaxFault, plan.k})
 Fault(kind) == /\ FaultLeft(kind)
                /\ faults' = faults + 1
-CanStall(n, p, k) ==
+Stalls(n, p, k) ==
     \/ Cur(p) > k
     \/ (FaultLeft("restart") \/ FaultLeft("reboot")) /\ run[n] < MaxRestart
     \/ FaultLeft("format") /\ fmts < MaxFormat
+CanStall(n, p, k) == Stalls(n, p, k) \/ UpIn(p, k) \cap full # {}
 
 \* The new primary of k peers: it reaches every live member of k and a live
 \* member of every interval since the last activated one, decides what
@@ -1062,7 +1072,7 @@ PeerOpen(n, p) ==
 
 PeerPersists(n, p) ==
     LET k == IvAt(n, p)
-    IN IF CanStall(n, p, k) THEN SUBSET UpIn(p, k) ELSE {UpIn(p, k)}
+    IN IF Stalls(n, p, k) THEN SUBSET (UpIn(p, k) \ full) ELSE {UpIn(p, k) \ full}
 
 TornSets(n, p) ==
     IF TornLists
@@ -1124,7 +1134,7 @@ PeerOn(n, p, J, P, U) ==
           ELSE /\ PersistAll(P, p, k, lists, img, TRUE)
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
-       /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv,
+       /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
                       dlog, rcv, failed, pin, known, sf, cf, rm, vers, sends, dmn, rw, clockVars, raftVars>>
 
 Peer(n, p) ==
@@ -1134,9 +1144,10 @@ Peer(n, p) ==
 
 \* The members still to persist do so, as they could have at the decision:
 \* their logs and lists have not changed since.
+\* With ActivateWithoutFull, a member whose log is full is skipped.
 Activate(n, p) ==
     LET k == IvAt(n, p)
-        R == {d \in UpIn(p, k) : persIv[d][p] # k}
+        R == {d \in UpIn(p, k) : persIv[d][p] # k /\ ~(Bug("ActivateWithoutFull") /\ d \in full)}
         K == TheDec(n, p, k).kept
         lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Entry(d, c, K[c])]]
     IN /\ Running(n)
@@ -1144,11 +1155,11 @@ Activate(n, p) ==
        /\ ~pr[n][p].act
        /\ PrimNode(p, k) = n
        /\ Decided(n, p, k)
-       /\ \A d \in R : dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k
+       /\ \A d \in R : dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
        /\ PersistAll(R, p, k, lists, TheDec(n, p, k).img, TRUE)
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
-       /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv,
+       /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
                       dlog, rcv, mrecv, failed, pv, pin, known, sf, cf, dec, rm, vers, sends, dmn, bad, leaseVars,
                       clockVars, raftVars>>
 
@@ -1159,6 +1170,7 @@ Persist(d) ==
        /\ dnode[d] # 0
        /\ Running(dnode[d])
        /\ IvAt(dnode[d], x.p) = x.k
+       /\ d \notin full
        /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN x.ent[c] ELSE miss[d][c]]]
        /\ persIv' = [persIv EXCEPT ![d][x.p] = x.k]
        /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, x.ent)]
@@ -1168,8 +1180,36 @@ Persist(d) ==
                                    \cup {c \in x.img : d = PrimDisk(x.p, x.k) /\ x.ent[c] # NoMiss}]
        /\ gat' = [gat EXCEPT ![d] = {g \in @ : ChunkPG[g.c] # x.p}]
        /\ mrecv' = [mrecv EXCEPT ![d] = mrecv[d] \ {x}]
-       /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, failed, priVars,
+       /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, failed, priVars,
                       dataVars, leaseVars, clockVars, raftVars>>
+
+\* A disk's log runs out of room for good, the reserve segment lent to
+\* decisions included: neither the cleaner nor a checkpoint frees a segment, so
+\* its store logs no decision and refuses writes (FullRefuses). Its node runs
+\* on and answers peering. With "aimed" only disk 1 fills, with "aimed2" disk 2.
+Fill(d) ==
+    /\ d \notin full
+    /\ "aimed" \in plan.f => d = 1
+    /\ "aimed2" \in plan.f => d = 2
+    /\ dnode[d] # 0
+    /\ Fault("fill")
+    /\ full' = full \cup {d}
+    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf,
+                   mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR, slew, runId,
+                   frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
+
+\* A store whose log is full says so in its heartbeat, and the detector marks
+\* the disk down as stalled: the next interval of every PG it is up in leaves it
+\* out, and Allowed keeps it from the up mark while it stays full. Its gated
+\* versions wait for its PGs to refill it elsewhere. With NoFullFail the
+\* detector ignores the stall, and the PG waits for the disk's list.
+FailFull(d) ==
+    /\ ~Bug("NoFullFail")
+    /\ d \in full
+    /\ \E p \in PG : d \in UpIn(p, Cur(p))
+    /\ TableRoom
+    /\ MarkDisk(d, "down")
+    /\ UNCHANGED <<plan, step, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The disks to try bringing back: the members down or in maintenance whose
 \* disks are not gone.
@@ -1299,7 +1339,7 @@ RecoverFrom(n, p, c, d, m, rv) ==
        /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, persIv, imf, mrecv, gat, failed,
+       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat, failed,
                       pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 Recover(n, p, c, d) ==
@@ -1347,7 +1387,7 @@ RecoverLate(n, c, x) ==
        /\ dlog' = [dlog EXCEPT ![d][c] = {v \in @ : IvOfV(v) >= x.k}]
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c # c \/ g.v \in dlog'[d][c]}]
        /\ miss' = IF persIv[d][x.p] <= x.k THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, persIv, drp, rdrp,
+       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp,
                       ldrp, imf, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether the primary's next activated decision of its run after x keeps
@@ -1380,7 +1420,7 @@ RecoverOver(n, c, x, v, s) ==
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ CarryFence(s, d)
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, miss, persIv, imf, mrecv, gat,
+       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, miss, persIv, imf, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* A primary that activated reports, on its next heartbeat, that every member
@@ -1516,7 +1556,7 @@ ApplyFence(n) ==
     /\ sf' = sf \cup {n}
     /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : g.w # 1}]
     /\ wm' = [wm EXCEPT ![ddisk[n]] = @ \ {1}]
-    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
+    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
                    gat, failed, pr, pv, pin, known, cf, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether a held or fenced write must be refused when it is ordered. One on an
@@ -1603,7 +1643,7 @@ Order(n, x) ==
                           d \in UpIn(p, k) \ {own}}
        /\ pend' = pend \cup {r}
        /\ ownw' = ownw \cup {r}
-       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
+       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
                       pr, known, sf, cf, dec, act, ackd, wst, sends, dmn, bad, refd, leaseVars, clockVars, raftVars>>
 
 \* A write sent again that an earlier attempt took effect for is answered with
@@ -1678,7 +1718,7 @@ Trim(d, i) ==
        ELSE /\ i \notin wm[d]
             /\ wm' = [wm EXCEPT ![d] = @ \cup {i}]
     /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w # i}]
-    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
+    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
                    gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The primary refuses a write it may not order; the client retries.
@@ -1709,6 +1749,7 @@ Deliver(m) ==
         r == CHOOSE x \in vers : x.c = m.c /\ x.v = m.v /\ x.n = m.from /\ x.r = m.r
     IN /\ dnode[d] # 0
        /\ Running(dnode[d])
+       /\ d \notin full
        /\ m.v \notin dlog[d][m.c]
        /\ Accepts(d, m)
        /\ [c |-> m.c, v |-> m.v] \notin failed[d]
@@ -1721,7 +1762,7 @@ Deliver(m) ==
        /\ dlog' = logs
        /\ ids' = AddIds(d, m.c, m.v, r.w)
        /\ bad' = IF IvAt(dnode[d], m.p) > m.iv THEN bad \cup {"late"} ELSE bad
-       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
+       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
                       priVars, rm, vers, ackd, wst, sends, dmn, pend, refd, ownw, leaseVars, clockVars, raftVars>>
 
 \* The primary's own record of a version it ordered becomes durable, in the run
@@ -1746,7 +1787,7 @@ RefusalHeard(m) ==
              /\ refd' = refd \cup out
        /\ pr' = IF r \in pend /\ pr[m.from][m.p].iv = m.iv
                 THEN [pr EXCEPT ![m.from][m.p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat,
+       /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -1766,6 +1807,17 @@ MemberFail(m) ==
     /\ m.v \notin dlog[m.to][m.c]
     /\ IvAt(dnode[m.to], m.p) = m.iv
     /\ Fault("mfail")
+    /\ Refused(m)
+
+\* A member whose log is full refuses a version of its current interval, with
+\* no fault of its own: the store fails writes it has no room for.
+FullRefuses(m) ==
+    /\ m.to \in full
+    /\ dnode[m.to] # 0
+    /\ Running(dnode[m.to])
+    /\ m.v \notin dlog[m.to][m.c]
+    /\ IvAt(dnode[m.to], m.p) = m.iv
+    /\ UNCHANGED faults
     /\ Refused(m)
 
 \* A member that moved on to a later interval of the PG refuses a version of an
@@ -1852,7 +1904,7 @@ OwnFail(n, r) ==
        /\ refd' = refd \ {r}
        /\ ownw' = ownw \ {r}
        /\ pr' = IF Leads(n, p) THEN [pr EXCEPT ![n][p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, failed,
+       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, failed,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -2166,7 +2218,7 @@ Isolate(n) ==
     /\ "isolate2" \in plan.f
     /\ stale = {}
     /\ stale' = {n}
-    /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
+    /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
                    priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 Taint(n) ==[h \in Node |-> [g \in Node |-> dirty[h][g] \/ h = n \/ g = n]]
@@ -2328,7 +2380,7 @@ Restart(n) ==
                   ELSE [hl[h] EXCEPT ![n].has = @ /\ ~waited]]
     /\ rstAt' = [rstAt EXCEPT ![n] = [r |-> raw[n], b |-> boot[n]]]
     /\ dirty' = Taint(n)
-    /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, stale, dlog, rcv, miss, persIv, imf,
+    /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, dlog, rcv, miss, persIv, imf,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, raw, boot, rawR, bootR, slew, frz, suspAt, rq, gm, hbm,
                    lastAsk, lastHb, net, arrived, hs, rterm, xto, xt>>
@@ -2355,7 +2407,7 @@ Reboot(n) ==
     /\ dirty' = Taint(n)
     /\ frz' = [frz EXCEPT ![n] = "boot"]
     /\ suspAt' = [suspAt EXCEPT ![n] = now]
-    /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, stale, dlog, rcv, miss, persIv, imf,
+    /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, dlog, rcv, miss, persIv, imf,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, slew, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    hs, rterm, xto, xt>>
@@ -2395,7 +2447,7 @@ Format(n) ==
             /\ ddisk' = [ddisk EXCEPT ![n] = x]
             /\ dhost' = [dhost EXCEPT ![x] = n]
             /\ UNCHANGED <<dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv>>
-    /\ UNCHANGED <<ids, wm, ctlVars, ep, stale, run, rsIv, gat, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
+    /\ UNCHANGED <<ids, wm, ctlVars, ep, full, stale, run, rsIv, gat, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                    slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    dirty, hs, raftVars>>
 
@@ -2503,13 +2555,13 @@ Protocol ==
     \/ \E n \in Node \ stale : \E e \in {ep[n] + 1, Len(tbl)} : Adopt(n, e)
     \/ \E n \in Node, p \in PG : Peer(n, p) \/ Activate(n, p) \/ CounterOut(n, p) \/ AskNext(n, p) \/ RestartAsk(n, p)
                                  \/ ReportRecovered(n, p)
-    \/ \E d \in Disk : Persist(d)
+    \/ \E d \in Disk : Persist(d) \/ FailFull(d)
     \/ \E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d)
     \/ \E n \in Node, c \in Chunk, x \in dec :
          RecoverLate(n, c, x) \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)
-    \/ \E m \in rm : Deliver(m) \/ PastRefuses(m)
+    \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m)
     \/ \E r \in ownw : OwnLogged(r)
     \/ \E r \in pend : Answer(r)
     \/ \E n, v \in Node : ~rlead[v] /\ Fortify(n, v)
@@ -2524,6 +2576,7 @@ Choices ==
     \/ LostPlanned
     \/ GiveUpPlanned
     \/ Die
+    \/ \E d \in Disk : Fill(d)
     \/ \E n \in Node : ApplyFence(n)
     \/ \E n \in Node : Isolate(n)
     \/ \E m \in rm : MemberFail(m) \/ GoneRefuses(m)
@@ -2685,7 +2738,8 @@ NoResurrectedWrite ==
 \* 12. Peering settles: every PG eventually activates its current interval,
 \* unless the interval has fewer than min_live live members, a live member's
 \* disk or every live member of an interval peering needs is gone, or the
-\* table bound left its primary without the new interval it asked for.
+\* table bound left its primary without the new interval it asked for, or
+\* the leader without the one that marks a full member down.
 Settled(p) ==
     LET k == Cur(p)
         n == PrimNode(p, k)
@@ -2695,6 +2749,7 @@ Settled(p) ==
        \/ \E d \in UpIn(p, k) : dnode[d] = 0
        \/ Stopped(p)
        \/ reqIv[p] = k
+       \/ UpIn(p, k) \cap full # {} /\ ~TableRoom
 PeeringSettles == <>[](\A p \in PG : Settled(p))
 
 \* 13. When the leader removes a leaving member, a member of the PG's current
@@ -2820,6 +2875,11 @@ IntervalEnds == \A p \in PG : <>[](\A n \in Node : Leads(n, p) /\ pr[n][p].ask =
 
 \* 16. Every client gets an answer: no version stays unanswered for ever.
 AllAnswered == <>[](pend = {})
+\* Or each pending version's PG has a full disk up in its current interval and
+\* the table bound left no room to mark it down, as Settled's escape: a fold can
+\* take the spare table.
+AllAnsweredOrBound ==
+    <>[](pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ ~TableRoom))
 
 \* 20. A store's gated versions settle: once a PG's current interval activated,
 \* no up member whose node runs keeps a version of the PG gated, unless the
@@ -2950,7 +3010,7 @@ Both ==
     <<[c |-> 2, blk |-> 1, whole |-> TRUE, inc |-> 1, re |-> 0, after |-> 0],
       [c |-> 2, blk |-> 1, whole |-> TRUE, inc |-> 2, re |-> 3, after |-> 0],
       [c |-> 2, blk |-> 1, whole |-> TRUE, inc |-> 2, re |-> 0, after |-> 4]>>
-\* One whole-block write to chunk 1, for ci-leases.
+\* One whole-block write to chunk 1, for ci-leases and ci-full.
 OneWhole == <<[c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 0]>>
 
 Mark(d, to) == [k |-> "mark", d |-> d, to |-> to]
@@ -3364,6 +3424,19 @@ EditReorder == Plan(<<Ed(1, <<3, 2, 1>>, <<"up", "up", "up">>),
 EditPlans == {EditAway, EditReorder}
 \* ci-asks checks the failure plans with no restart or format under fairness.
 AskPlans == {MemberFails, OwnFails, FailMoved, OwnFailMoved}
+\* The full-log plans: a disk's log fills at any time, around PG 1's peering
+\* after member 3 returns, or after its primary moved with a version pending,
+\* which the old primary keeps gated until a decision settles it. ci-full and
+\* ci-full-moved fill disk 1 only, the primary or the old one; deep-full and
+\* deep-full-down disk 2, a member of both PGs, the latter with member 3 only
+\* marked down; the negatives and heavy-full any disk.
+FillPlans == {Plan(<<Mark(3, "down"), Mark(3, "up")>>, OneWhole, {"fill"})}
+FillMovedPlans == {Plan(<<Rot(1)>>, OneWhole, {"fill"})}
+FillAimedPlans == WithFlags(FillPlans, {"aimed"})
+FillMovedAimedPlans == WithFlags(FillMovedPlans, {"aimed"})
+FillDisk2Plans == WithFlags(FillPlans, {"aimed2"})
+FillDownDisk2Plans == {Plan(<<Mark(3, "down")>>, OneWhole, {"fill", "aimed2"})}
+FillBothPlans == FillPlans \cup FillMovedPlans
 \* ci-faults and ci-faults-more split FaultPlans, each under the 300 s budget:
 \* MinLiveRaised fits only with PG 2 alone, and deep-faults-more checks it with both.
 FaultPlansFail == WithFlags({MemberFails, MemberFails3, FailRestart, OwnFails, RefusedOwnFails, FailMoved, OwnFailMoved,

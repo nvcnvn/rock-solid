@@ -21,6 +21,8 @@ epoch/ci-bounce.cfg	670
 epoch/ci-edits.cfg	638
 epoch/ci-faults-more.cfg	117
 epoch/ci-faults.cfg	1208
+epoch/ci-full-moved.cfg	696
+epoch/ci-full.cfg	891
 epoch/ci-gates-left.cfg	1333
 epoch/ci-gates.cfg	1448
 epoch/ci-giveup-removed.cfg	1057
@@ -80,6 +82,7 @@ epoch/neg-abort-keeps-term.cfg	6
 epoch/neg-accept-old-report.cfg	144
 epoch/neg-ack-on-lone-copy.cfg	6
 epoch/neg-activate-before-durable.cfg	78
+epoch/neg-activate-without-full.cfg	3
 epoch/neg-answer-for-old-disk.cfg	50
 epoch/neg-check-before-bound.cfg	12
 epoch/neg-compare-member-lists.cfg	34
@@ -124,6 +127,7 @@ epoch/neg-no-degraded-hold.cfg	143
 epoch/neg-no-demote.cfg	452
 epoch/neg-no-end-on-resume.cfg	212
 epoch/neg-no-epoch-bump.cfg	99
+epoch/neg-no-full-fail.cfg	45
 epoch/neg-no-list-above.cfg	5
 epoch/neg-no-restart-wait.cfg	69
 epoch/neg-no-resume-margin.cfg	41
