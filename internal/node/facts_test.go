@@ -131,6 +131,46 @@ func (r *factsRun) step(facts bool) {
 	}
 }
 
+// A device's facts, its members' and replicas' among them, reuse the arrays of its last answer.
+func TestDeviceFactsAllocateNothing(t *testing.T) {
+	r := newFactsRun(t)
+	for range 3 {
+		r.step(false)
+	}
+	r.fill()
+	if n := testing.AllocsPerRun(100, r.fill); n != 0 {
+		t.Fatalf("a device's facts allocate %v times per answer", n)
+	}
+}
+
+// The leading voter's facts, its soft state among them, reuse the arrays of its last answer.
+func TestLeaderFactsAllocateNothing(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	r.until(5*Interval, func() bool { return false })
+	l := r.leader()
+	if l < 0 {
+		t.Fatal("no voter leads")
+	}
+	id := uint32(l) + firstVoter
+	ctx := r.s.Node(id).Context()
+	var rep CtlReport
+	var f ops.Facts
+	fill := func() {
+		f.Reset()
+		rep.Facts(&ctx, r.vs[l].h, id, 1, &f)
+	}
+	fill()
+	if f.Leader == nil || len(f.Leader.Pools) == 0 || len(f.Leader.Disks) == 0 || len(f.Leader.PGs) == 0 {
+		t.Fatalf("the leader's facts hold no soft state to copy: %+v", f.Leader)
+	}
+	if n := testing.AllocsPerRun(100, fill); n != 0 {
+		t.Fatalf("the leader's facts allocate %v times per answer", n)
+	}
+}
+
 // A facts request copies the device's part on its loop between writes, reusing the part's arrays:
 // the copy allocates nothing, and writes allocate as often with facts requested as without. The
 // allocs/op and B/op reported are the device's own, the simulated disk's and the harness's left
@@ -139,9 +179,6 @@ func BenchmarkWriteWhileFactsRequested(b *testing.B) {
 	var allocs [2]uint64
 	for i, facts := range []bool{false, true} {
 		r := newFactsRun(b)
-		if n := testing.AllocsPerRun(100, r.fill); n != 0 {
-			b.Fatalf("a device's facts allocate %v times per copy", n)
-		}
 		r.counting = true
 		for range 300 {
 			r.step(facts)
