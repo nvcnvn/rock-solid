@@ -300,6 +300,7 @@ func (f *FS) root(a *Attr) {
 	f.op(Put(f.key(RootInode, InodeAttr, nil), f.attr(a)))
 	f.op(Put(n, f.u64(2)))
 	f.op(Put(f.slotKey(0, SlotFree, 0), f.u64(1)))
+	f.op(Put(f.slotKey(0, SlotSum, 0), f.u64(0)))
 }
 
 // Volume is a volume's record: its pool, its size in bytes and whether it keeps case_index.

@@ -225,3 +225,26 @@ func TestOldestNamesTheRequestInHandTheLongest(t *testing.T) {
 		t.Fatalf("every request answered, oldest %q", op)
 	}
 }
+
+// A volume made before the shard kept its sum has none, and its first shrink takes the sum below
+// zero: statfs and the size check count that as no usage, never as a wrapped figure past the size.
+func TestAShardSumBelowZeroCountsAsNoUsage(t *testing.T) {
+	const size = 1 << 20
+	h := newMount(t, Config{Size: size})
+	h.ctx.Now = 1
+	f, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(f, fh, 0, make([]byte, 10000)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: f, Fh: fh}))
+	sum, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Tag: meta.SlotSum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(sum)}})
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: f, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 0}}))
+	h.ctx.Now += StatfsCache
+	if _, fr, _ := h.statfs(); fr != size/core.BlockSize {
+		t.Fatalf("a sum of -10000: %d blocks free, want %d", fr, size/core.BlockSize)
+	}
+	g, gh := h.create(meta.RootInode, "g")
+	h.ok(h.write(g, gh, 0, make([]byte, 64<<10)))
+}

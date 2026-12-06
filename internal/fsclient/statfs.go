@@ -54,11 +54,12 @@ func (m *Machine) uncommitted() uint64 {
 	return n
 }
 
-// sumStep ends a sum: the shard's sum read, absent before any file had bytes, is the volume's
-// usage. A failed read ends it with the usage as it was.
+// sumStep ends a sum: the shard's sum read is the volume's usage, none below zero, which a volume
+// made before the shard kept its sum reaches at its first shrink. A failed read ends it with the
+// usage as it was.
 func (m *Machine) sumStep(o *op, out *Output) {
 	if o.got[0].ok && len(o.got[0].v) == 8 {
-		m.use.acc += binary.BigEndian.Uint64(o.got[0].v)
+		m.use.acc += uint64(max(0, int64(binary.BigEndian.Uint64(o.got[0].v))))
 	}
 	m.use.used, m.use.summed = m.use.acc, true
 	m.sumEnded(o, out)
@@ -86,7 +87,7 @@ func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) boo
 		m.sum(out)
 	}
 	switch {
-	case m.use.summed && m.use.used+m.use.grown+grow > m.cfg.Size:
+	case m.use.summed && grow > m.cfg.Size-min(m.cfg.Size, m.use.used+m.use.grown):
 		m.fail(o, ENOSPC, out)
 	case m.use.summed:
 		m.use.grown += grow
