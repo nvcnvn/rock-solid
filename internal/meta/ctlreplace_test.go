@@ -114,3 +114,54 @@ func TestCtlReplacementWaitsForARemovedVotersDeletion(t *testing.T) {
 	an, ok := r.replace(l, 1, voterNode(4).Node, 5)
 	refused(t, an, ok, "awaits its deletion")
 }
+
+// TestAReplacementTakenBesideAPendingCommitKeepsItsReplicaIDs: replaceVoter builds its plan from
+// the committed shard map while the Control's Txn moving a data group's voter is pending; once
+// that commits and the moved voter's disk is lost too, the next commit must not hand the moved
+// voter's replica ID to another disk. Refusing the replacement while a commit is pending passes too
+// (review replace6 B1).
+func TestAReplacementTakenBesideAPendingCommitKeepsItsReplicaIDs(t *testing.T) {
+	r := newCtlRun(t)
+	in := &ControlInputs{Disks: disks(0, 1, 2, 3, 4)}
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 3
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.step(in)
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	r.lostDisk(r.ctl.smap.Groups[1].Voters[0].Disk)
+	if !r.propose(in) {
+		t.Fatal("no move proposed")
+	}
+	taken := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000")
+	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {
+		t.Fatalf("the move answered %+v", a)
+	}
+	r.c.agree()
+	moved := r.ctl.smap.Groups[1]
+	for _, v := range moved.Voters {
+		if v.ID == moved.LastID {
+			r.lostDisk(v.Disk)
+		}
+	}
+	r.step(in)
+	next := r.ctl.smap.Groups[1]
+	for _, v := range next.Voters {
+		for _, o := range moved.Voters {
+			if v.ID == o.ID && v != o {
+				t.Fatalf("data group replica %d was %+v, is now %+v: the plan the replacement staged (refused: %v) put the map from before the move back", v.ID, o, v, taken)
+			}
+		}
+	}
+}
+
+// lostDisk fails disk id and declares it lost, as the operator does.
+func (r *ctlRun) lostDisk(id uint32) {
+	r.t.Helper()
+	r.fail(id)
+	if err := r.ctl.Lost(r.now, id); err != nil {
+		r.t.Fatal(err)
+	}
+}
