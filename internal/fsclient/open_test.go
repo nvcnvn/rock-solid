@@ -201,7 +201,7 @@ func TestAnUnlinkLeavesAnOrphanForTheOwner(t *testing.T) {
 		var k meta.Key
 		if kvs := h.scanNow(Read{Start: h.m.key(nil, i, meta.SlotOrphan, nil), End: h.m.key(nil, i, meta.SlotOrphan+1, nil), Limit: 1}); len(kvs) != 1 ||
 			meta.DecodeKey(kvs[0].Key, &k) != nil || k.ID != i {
-			t.Fatalf("inode %d is not an orphan: %v", i, kvs)
+			t.Fatalf("inode %#x is not an orphan: %v", i, kvs)
 		}
 	}
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: other}), ENOENT)
@@ -216,7 +216,7 @@ func TestACreateWithoutExclOpensTheFileAnotherNodeCreatedFirst(t *testing.T) {
 	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
 	ino, _ := other.create(meta.RootInode, "f")
 	if got, fh := h.create(meta.RootInode, "f"); got != ino || fh == 0 {
-		t.Fatalf("create opened inode %x handle %d, want inode %x", got, fh, ino)
+		t.Fatalf("create opened inode %#x handle %d, want inode %#x", got, fh, ino)
 	}
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oExcl}), EEXIST)
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oTrunc}))

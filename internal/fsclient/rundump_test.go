@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func (d *daemon) dump(b []byte) []byte {
 	for _, pr := range d.procs {
 		b = strconv.AppendUint(append(b, "  process "...), uint64(pr.client), 10)
 		b = strconv.AppendUint(append(b, " fh "...), pr.p.Fh(), 10)
-		b = strconv.AppendUint(append(b, " node "...), pr.ino, 10)
+		b = appendIno(append(b, " node "...), pr.ino)
 		if ops := d.r.hist.Ops(); pr.p.Busy() && pr.op < len(ops) {
 			b = append(append(b, " in "...), callNames[ops[pr.op].Input[0]&0xff]...)
 			b = strconv.AppendUint(append(b, " since "...), uint64(ops[pr.op].Invoke), 10)
@@ -110,38 +111,105 @@ func (r *fsRun) dumpAt() {
 	}
 }
 
-// plantedDump is the state dump of seed 70 of the write-back adoption run with the handle of a
-// failed resent OPEN kept, which no process holds; and the handle the failure names.
-func plantedDump(t *testing.T) (dump []byte, handle string) {
+// plantedRun is the failure of seed 70 of the write-back adoption run with the handle of a failed
+// resent OPEN kept, which no process holds; and the handle the failure names.
+func plantedRun(t *testing.T) (v *sim.Violation, handle string) {
 	r := newFSRun(t, 70, plants{failedOpenKept: true})
 	r.adopting, r.writeBack = true, true
 	r.inv.Only(invAdopted)
-	var v *sim.Violation
 	if !errors.As(r.run(), &v) {
 		t.Fatal("the planted run passed")
 	}
 	_, after, ok := strings.Cut(v.Err.Error(), "holds handle ")
-	fh, node, ok2 := strings.Cut(after, ",")
+	fh, _, ok2 := strings.Cut(after, ",")
 	if !ok || !ok2 {
 		t.Fatalf("the planted run failed naming no handle: %v", v.Err)
 	}
-	return v.Dump, "handle fh " + strings.Replace(fh, " of node ", " node ", 1) + strings.TrimSuffix(node, " which no process holds")
+	return v, "handle fh " + strings.Replace(fh, " of node ", " node ", 1)
 }
 
 // A run's state dump at a failed check is the same bytes on every run of its seed.
 func TestARunsStateDumpIsTheSameForItsSeed(t *testing.T) {
-	a, _ := plantedDump(t)
-	b, _ := plantedDump(t)
-	if len(a) == 0 || !bytes.Equal(a, b) {
-		t.Fatalf("two runs of the seed dumped %d and %d bytes, not the same", len(a), len(b))
+	a, _ := plantedRun(t)
+	b, _ := plantedRun(t)
+	if len(a.Dump) == 0 || !bytes.Equal(a.Dump, b.Dump) {
+		t.Fatalf("two runs of the seed dumped %d and %d bytes, not the same", len(a.Dump), len(b.Dump))
 	}
 }
 
 // The state dump of the planted run's failure lists the handle its daemon holds that no process
 // does, in the machine that holds it.
 func TestAFailedRunsDumpNamesThePlantedBugsHandle(t *testing.T) {
-	dump, handle := plantedDump(t)
-	if !bytes.Contains(dump, []byte(handle)) {
-		t.Fatalf("the dump lists no %q:\n%s", handle, dump)
+	v, handle := plantedRun(t)
+	if !bytes.Contains(v.Dump, []byte(handle)) {
+		t.Fatalf("the dump lists no %q:\n%s", handle, v.Dump)
 	}
+}
+
+// The planted run's failure lists the processes' operations on the node it names, its open among
+// them.
+func TestAFailedRunsMessageListsTheNodesOperations(t *testing.T) {
+	v, handle := plantedRun(t)
+	_, node, _ := strings.Cut(handle, " node ")
+	msg := v.Err.Error()
+	if !strings.Contains(msg, "operations on inode "+node+",") || !strings.Contains(msg, " open flags ") {
+		t.Fatalf("the failure lists no open of inode %s:\n%s", node, msg)
+	}
+}
+
+// opsShown is the most operations a failure on one inode lists, the last ones invoked.
+const opsShown = 50
+
+// inodeErrorf is fmt.Errorf's error followed by the last opsShown of the run's processes'
+// operations on inode ino.
+func (r *fsRun) inodeErrorf(ino uint64, format string, a ...any) error {
+	ops := r.hist.Ops()
+	var on []int
+	for i, op := range ops {
+		if op.Input[0]>>8 == ino || op.Input[0]&0xff == sim.FileOpen && op.Done && op.Output[0] == 0 && op.Output[1] == ino {
+			on = append(on, i)
+		}
+	}
+	b := fmt.Appendf(nil, format, a...)
+	b = fmt.Appendf(b, "\noperations on inode %#x, the last %d of %d:", ino, min(len(on), opsShown), len(on))
+	for _, i := range on[max(0, len(on)-opsShown):] {
+		b = appendOp(append(b, "\n  "...), i, ops[i])
+	}
+	return errors.New(string(b))
+}
+
+// appendOp names history operation i: its client, call and arguments, when it was invoked and,
+// once it returned, when, its errno and what it returned.
+func appendOp(b []byte, i int, op sim.Op) []byte {
+	kind, in, out := op.Input[0]&0xff, op.Input, op.Output
+	b = fmt.Appendf(b, "op %d client %d %s", i, op.Client, callNames[kind])
+	switch kind {
+	case sim.FileOpen:
+		b = fmt.Appendf(b, " flags %#x", in[1])
+	case sim.FileRead, sim.FileMapRead:
+		b = fmt.Appendf(b, " [%d, +%d)", in[1], in[2])
+	case sim.FileWrite:
+		b = fmt.Appendf(b, " [%d, +%d) word %#x", in[1], in[2], in[3])
+	case sim.FileTruncate:
+		b = fmt.Appendf(b, " size %d", in[1])
+	case sim.FileCopy:
+		b = fmt.Appendf(b, " [%d, +%d) to %d", in[1], in[2], in[3])
+	}
+	b = fmt.Appendf(b, " invoked %d", op.Invoke)
+	if !op.Done {
+		return append(b, " not returned"...)
+	}
+	b = fmt.Appendf(b, " returned %d errno %d", op.Complete, out[0])
+	switch kind {
+	case sim.FileOpen:
+		b = fmt.Appendf(b, " inode %#x", out[1])
+	case sim.FileRead, sim.FileMapRead:
+		b = fmt.Appendf(b, " got %d", out[1])
+		if out[1] > 0 {
+			b = fmt.Appendf(b, " least-id %d first-zero %d", out[2], out[3])
+		}
+	case sim.FileWrite, sim.FileCopy:
+		b = fmt.Appendf(b, " wrote %d", out[1])
+	}
+	return b
 }

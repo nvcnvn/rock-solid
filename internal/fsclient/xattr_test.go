@@ -24,7 +24,7 @@ func (h *mount) xhead(ino uint64, name string) []byte {
 	k := h.m.key(nil, ino, meta.InodeXattr, []byte(name))
 	var r meta.ScanResult
 	if err := h.s.Scan(k, append(k, 0), 1, &r); err != nil || len(r.KVs) != 1 {
-		h.t.Fatalf("no xattr %s on %x: %v", name, ino, err)
+		h.t.Fatalf("no xattr %s on %#x: %v", name, ino, err)
 	}
 	return bytes.Clone(r.KVs[0].Value)
 }

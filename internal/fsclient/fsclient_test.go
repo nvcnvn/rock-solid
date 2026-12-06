@@ -280,7 +280,7 @@ func (h *mount) attr(ino uint64) meta.Attr {
 	k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
 	var r meta.ScanResult
 	if err := h.s.Scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil || len(r.KVs) != 1 {
-		h.t.Fatalf("no attributes of %x: %v", ino, err)
+		h.t.Fatalf("no attributes of %#x: %v", ino, err)
 	}
 	var a meta.Attr
 	if err := meta.DecodeAttr(r.KVs[0].Value, &a); err != nil {
@@ -442,7 +442,7 @@ func TestReaddirplusListsEveryNameAcrossCalls(t *testing.T) {
 			nl := binary.LittleEndian.Uint32(b[128+16:])
 			name := string(b[128+24 : 128+24+nl])
 			if binary.LittleEndian.Uint64(b) != 0 || !names[name] {
-				t.Fatalf("listed %q with node %d", name, binary.LittleEndian.Uint64(b))
+				t.Fatalf("listed %q with node %#x", name, binary.LittleEndian.Uint64(b))
 			}
 			delete(names, name)
 			off = binary.LittleEndian.Uint64(b[128+8:])
@@ -857,7 +857,7 @@ func TestACreateThatLosesItsNameAnswersByWhatHoldsIt(t *testing.T) {
 	h.serve()
 	e := h.entry(u)
 	if e.NodeID == theirs || h.entry(h.lookup(meta.RootInode, "f")).NodeID != e.NodeID {
-		t.Fatalf("the create answered inode %x, the unlinked file's %x", e.NodeID, theirs)
+		t.Fatalf("the create answered inode %#x, the unlinked file's %#x", e.NodeID, theirs)
 	}
 }
 
@@ -888,7 +888,7 @@ func TestACreateFindingTheFileGoneAfterItsEntryUsesAFreshInode(t *testing.T) {
 	h.serve()
 	e := h.entry(u)
 	if e.NodeID == theirs || h.entry(h.lookup(meta.RootInode, "f")).NodeID != e.NodeID {
-		t.Fatalf("the create answered inode %x, the unlinked file's %x", e.NodeID, theirs)
+		t.Fatalf("the create answered inode %#x, the unlinked file's %#x", e.NodeID, theirs)
 	}
 }
 

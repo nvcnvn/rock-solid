@@ -17,7 +17,7 @@ func (h *mount) parent(ino uint64) uint64 {
 	k := h.m.key(nil, ino, meta.InodeParent, nil)
 	var r meta.ScanResult
 	if err := h.s.Scan(k, append(k, 0), 1, &r); err != nil || len(r.KVs) != 1 {
-		h.t.Fatalf("no parent of %x: %v", ino, err)
+		h.t.Fatalf("no parent of %#x: %v", ino, err)
 	}
 	p, err := meta.DecodeParent(r.KVs[0].Value)
 	if err != nil {
@@ -36,7 +36,7 @@ func TestARenameAcrossDirectoriesMovesTheEntryAndTheInodesCtime(t *testing.T) {
 	}
 	h.errno(h.lookup(a, "f"), ENOENT)
 	if e := h.entry(h.lookup(b, "g")); e.NodeID != f {
-		t.Fatalf("the moved entry names %x", e.NodeID)
+		t.Fatalf("the moved entry names %#x", e.NodeID)
 	}
 
 	c := h.mkdir(a, "c")

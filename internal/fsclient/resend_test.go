@@ -98,7 +98,7 @@ func TestAResentLinkWhoseDirectoryIsGoneAnswersItsEntry(t *testing.T) {
 	h.apply(&other.Txn)
 	e := h.entry(h.resend(fuseproto.Request{Opcode: fuseproto.OpLink, Unique: linked, NodeID: d, OldNodeID: ino, Name: []byte("l")}))
 	if e.NodeID != ino || e.Attr.Nlink != 1 {
-		t.Fatalf("the resent link answered inode %x with %d links, want %x with 1", e.NodeID, e.Attr.Nlink, ino)
+		t.Fatalf("the resent link answered inode %#x with %d links, want %#x with 1", e.NodeID, e.Attr.Nlink, ino)
 	}
 	h.errno(h.resend(fuseproto.Request{Opcode: fuseproto.OpLink, Unique: 1000, NodeID: d, OldNodeID: ino, Name: []byte("l")}), ENOENT)
 }
@@ -172,7 +172,7 @@ func TestAResentSymlinkAnswersTheInodeItMade(t *testing.T) {
 	h.restart()
 	e := h.entry(h.resend(fuseproto.Request{Opcode: fuseproto.OpSymlink, Unique: u, NodeID: meta.RootInode, Name: []byte("s"), NewName: []byte("target")}))
 	if l := h.entry(h.lookup(meta.RootInode, "s")); e.NodeID != l.NodeID {
-		t.Errorf("resent symlink answered inode %x, the entry names %x", e.NodeID, l.NodeID)
+		t.Errorf("resent symlink answered inode %#x, the entry names %#x", e.NodeID, l.NodeID)
 	}
 }
 
@@ -249,7 +249,7 @@ func TestAResentRenameWhoseFailedTargetMovedAwayRunsAgain(t *testing.T) {
 	h.held = false
 	h.ok(u | fuseproto.UniqueResend)
 	if e := h.entry(h.lookup(meta.RootInode, "b")); e.NodeID != a {
-		t.Fatalf("b names %x, not a's %x", e.NodeID, a)
+		t.Fatalf("b names %#x, not a's %#x", e.NodeID, a)
 	}
 }
 
@@ -318,7 +318,7 @@ func TestAResentRenameRunAgainAnswersThatRunsRecordAfterASecondRestart(t *testin
 	h.restart()
 	h.ok(h.resend(renameRequest(u)))
 	if e := h.entry(h.lookup(meta.RootInode, "b")); e.NodeID != a {
-		t.Fatalf("b names %x, not a's %x", e.NodeID, a)
+		t.Fatalf("b names %#x, not a's %#x", e.NodeID, a)
 	}
 }
 
@@ -428,7 +428,7 @@ func TestAResentCreateMkdirOrMknodAnswersTheInodeItMade(t *testing.T) {
 		e := h.entry(h.resend(r))
 		h.restart()
 		if l := h.entry(h.lookup(meta.RootInode, "n")); e.NodeID != l.NodeID {
-			t.Errorf("resent opcode %d answered inode %x, the entry names %x", op, e.NodeID, l.NodeID)
+			t.Errorf("resent opcode %d answered inode %#x, the entry names %#x", op, e.NodeID, l.NodeID)
 		}
 	}
 }

@@ -3,7 +3,6 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +115,7 @@ func (r *fsRun) observe() {
 		}
 		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
 			if bound := r.grown(ino, cs[len(cs)-1]); a.Size > bound {
-				g.err = fmt.Errorf("inode %x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
+				g.err = r.inodeErrorf(ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
 					ino, was, a.Size, now, bound, cs[len(cs)-1].size, cs[len(cs)-1].at)
 			}
 		}
@@ -126,7 +125,7 @@ func (r *fsRun) observe() {
 			}
 		}
 		if n := len(cs); n > 0 && cs[n-1].purged == now && cs[n-1].at >= settleFrom && now-cs[n-1].at > purgeWait && g.slow == nil {
-			g.slow = fmt.Errorf("inode %x's purge from %d, cut at %d, ended at %d", ino, cs[n-1].size, cs[n-1].at, now)
+			g.slow = r.inodeErrorf(ino, "inode %#x's purge from %d, cut at %d, ended at %d", ino, cs[n-1].size, cs[n-1].at, now)
 		}
 	}
 	g.inos = live
@@ -246,13 +245,13 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 		}
 		w := r.tg.writes[v>>32]
 		if w == nil || v&(1<<32-1) != o/8 {
-			r.tg.err = fmt.Errorf("client %d read word %x at %d of inode %x, which no write put there", pr.client, v, o, ino)
+			r.tg.err = r.inodeErrorf(ino, "client %d read word %#x at %d of inode %#x, which no write put there", pr.client, v, o, ino)
 			return
 		}
 		wo := r.hist.Ops()[w.op]
 		for _, c := range cs {
 			if w.daemon != pr.d.k && c.size <= o && wo.Done && wo.Complete < c.at && c.at < pr.openAt {
-				r.tg.err = fmt.Errorf("client %d read at %d of inode %x the word of write %d, which returned at %d before the cut to %d at %d", pr.client, o, ino, v>>32, wo.Complete, c.size, c.at)
+				r.tg.err = r.inodeErrorf(ino, "client %d read at %d of inode %#x the word of write %d, which returned at %d before the cut to %d at %d", pr.client, o, ino, v>>32, wo.Complete, c.size, c.at)
 				return
 			}
 		}
@@ -269,7 +268,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			if !slices.ContainsFunc(cs, func(c cut) bool {
 				return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
 			}) {
-				r.tg.err = fmt.Errorf("client %d read zero at %d of inode %x, which write %d covered, synced at %d before the open at %d", pr.client, o, ino, w.op, w.synced, pr.openAt)
+				r.tg.err = r.inodeErrorf(ino, "client %d read zero at %d of inode %#x, which write %d covered, synced at %d before the open at %d", pr.client, o, ino, w.op, w.synced, pr.openAt)
 				return
 			}
 		}

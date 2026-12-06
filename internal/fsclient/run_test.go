@@ -337,7 +337,8 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 		}
 		ops, at := r.reopened(r.unfaulted())
 		if i, broken := sim.CloseToOpen(ops); broken {
-			return fmt.Errorf("operation %d: %+v", at[i], r.hist.Ops()[at[i]])
+			op := r.hist.Ops()[at[i]]
+			return r.inodeErrorf(op.Input[0]>>8, "%s", appendOp(nil, at[i], op))
 		}
 		return nil
 	})
@@ -472,7 +473,7 @@ func (r *fsRun) settled() error {
 	}
 	check := func(ino uint64) error {
 		if cs := r.tg.cuts[ino]; len(cs) > 0 && cs[len(cs)-1].purged == 0 && r.s.Time()-max(cs[len(cs)-1].at, settleFrom) > purgeWait {
-			return fmt.Errorf("inode %x's purge from %d has been pending since %d", ino, cs[len(cs)-1].size, cs[len(cs)-1].at)
+			return r.inodeErrorf(ino, "inode %#x's purge from %d has been pending since %d", ino, cs[len(cs)-1].size, cs[len(cs)-1].at)
 		}
 		return nil
 	}

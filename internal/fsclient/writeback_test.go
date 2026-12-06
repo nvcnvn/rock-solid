@@ -2,7 +2,6 @@ package fsclient
 
 import (
 	"bytes"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -215,7 +214,7 @@ func (r *fsRun) lossReported(pr *runProc) {
 	}
 	if pr.p.Errno == 0 {
 		if pr.owed != 0 && op.Invoke >= pr.owed && r.lossErr == nil {
-			r.lossErr = fmt.Errorf("client %d's %+v returned though a flush of its file was refused at %d", pr.client, op, pr.owed)
+			r.lossErr = r.inodeErrorf(pr.ino, "client %d's %s returned though a flush of its file was refused at %d", pr.client, appendOp(nil, pr.op, op), pr.owed)
 		}
 		return
 	}

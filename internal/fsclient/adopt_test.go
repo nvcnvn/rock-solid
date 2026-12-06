@@ -85,7 +85,7 @@ func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *te
 	h.m.nextFh = 1 << 40
 	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}, {Fh: fh + 1, Ino: ino}}, &h.out)
 	if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{ino}) {
-		t.Fatalf("re-registers %v, want %d", got, ino)
+		t.Fatalf("re-registers %#x, want %#x", got, ino)
 	}
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
 	h.errno(u, EIO)
@@ -122,7 +122,7 @@ func TestAResumedMountReregistersItsPredecessorsOpensOnceSettled(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("no re-registration of inode 6 in %+v", out.Actions)
+	t.Fatalf("no re-registration of inode 0x6 in %+v", out.Actions)
 }
 
 // A READ through an adopted handle of a file the successor has not looked up reads the file's
@@ -502,7 +502,7 @@ func TestASuccessorTakesForgetsOfNodesItDoesNotKnow(t *testing.T) {
 	batch := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, 99), 1)
 	h.send(fuseproto.Request{Opcode: fuseproto.OpBatchForget, Forgets: batch})
 	if len(h.replies) != 0 || h.m.nodes[99] != nil || h.m.nodes[ino] == nil {
-		t.Fatalf("replies %x, node 99 %+v, node %d %+v", h.replies, h.m.nodes[99], ino, h.m.nodes[ino])
+		t.Fatalf("replies %x, node 0x63 %+v, node %#x %+v", h.replies, h.m.nodes[99], ino, h.m.nodes[ino])
 	}
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
 }

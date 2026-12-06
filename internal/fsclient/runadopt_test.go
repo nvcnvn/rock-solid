@@ -225,13 +225,13 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 		r.adopt.failed++
 		if s := r.current(); s != nil && pr.lostMtime != 0 && !r.excused(pr, op, pr.p.Errno) && r.adopt.err == nil {
 			if a, _, _, ok := r.look(s, pr.ino); ok && a.Mtime <= pr.lostMtime {
-				r.adopt.err = fmt.Errorf("client %d's %+v failed as lost without committing its file's attributes, mtime %d", pr.client, op, a.Mtime)
+				r.adopt.err = r.inodeErrorf(pr.ino, "client %d's %s failed as lost without committing its file's attributes, mtime %d", pr.client, appendOp(nil, pr.op, op), a.Mtime)
 			}
 		}
 		return true
 	}
 	if r.adopt.err == nil {
-		r.adopt.err = fmt.Errorf("client %d's %+v through a handle whose writes a crash lost returned errno %d", pr.client, op, pr.p.Errno)
+		r.adopt.err = r.inodeErrorf(pr.ino, "client %d's %s through a handle whose writes a crash lost returned errno %d", pr.client, appendOp(nil, pr.op, op), pr.p.Errno)
 	}
 	pr.lost = false
 	return false
@@ -253,7 +253,7 @@ func (r *fsRun) adoptedErr() error {
 		}
 		for _, fh := range d.g.m.files {
 			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !d.mount.Closing(fh) && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) {
-				return fmt.Errorf("at the end daemon %d holds handle %d of node %d, which no process holds", d.k, fh, h.ino)
+				return r.inodeErrorf(h.ino, "at the end daemon %d holds handle %d of node %#x, which no process holds", d.k, fh, h.ino)
 			}
 		}
 	}

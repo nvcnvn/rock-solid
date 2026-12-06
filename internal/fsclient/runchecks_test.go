@@ -88,7 +88,7 @@ func (r *fsRun) mtimeKept() error {
 			return err
 		}
 		if old, ok := r.mtimes[k.Inode]; ok && a.Mtime < old {
-			return fmt.Errorf("inode %x's mtime went from %d to %d", k.Inode, old, a.Mtime)
+			return r.inodeErrorf(k.Inode, "inode %#x's mtime went from %d to %d", k.Inode, old, a.Mtime)
 		}
 		r.mtimes[k.Inode] = a.Mtime
 		return nil
@@ -105,7 +105,7 @@ func (r *fsRun) slotsKept() error {
 			return err
 		}
 		if mode != meta.ModeDir && ino>>meta.SeqBits != k.Inode>>meta.SeqBits {
-			return fmt.Errorf("file %x has its entry %q in directory %x", ino, k.Name, k.Inode)
+			return r.inodeErrorf(ino, "file %#x has its entry %q in directory %#x", ino, k.Name, k.Inode)
 		}
 		return nil
 	})
@@ -148,7 +148,7 @@ func (r *fsRun) dirsKept() error {
 				return err
 			}
 			if p, ok := in[ino]; ok {
-				return fmt.Errorf("directory %x has entries in %x and %x", ino, p, k.Inode)
+				return fmt.Errorf("directory %#x has entries in %#x and %#x", ino, p, k.Inode)
 			}
 			in[ino] = k.Inode
 			subdirs[k.Inode]++
@@ -393,7 +393,7 @@ func (r *fsRun) orphansKept() error {
 				continue
 			}
 			if h := m.handles[pr.p.Fh()]; h != nil && h.session == m.cfg.Session && h.session == d.live {
-				return fmt.Errorf("at %d inode %x was freed while daemon %d's client %d has it open", r.s.Time(), pr.ino, d.k, pr.client)
+				return r.inodeErrorf(pr.ino, "at %d inode %#x was freed while daemon %d's client %d has it open", r.s.Time(), pr.ino, d.k, pr.client)
 			}
 		}
 	}

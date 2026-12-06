@@ -226,7 +226,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.resumed = false
 		for _, ino := range d.g.m.held {
 			if d.mount.Trusts(ino) && d.r.trustErr == nil {
-				d.r.trustErr = fmt.Errorf("daemon %d's kernel trusts inode %d's attributes after a resume", d.k, ino)
+				d.r.trustErr = d.r.inodeErrorf(ino, "daemon %d's kernel trusts inode %#x's attributes after a resume", d.k, ino)
 			}
 		}
 	}
@@ -345,7 +345,7 @@ func (d *daemon) created(msg *core.Msg) {
 			continue
 		}
 		if prev, ok := r.creates[ino]; err == nil && ok && prev != string(d.txn.Replay) && r.idErr == nil {
-			r.idErr = fmt.Errorf("inode %x created by request %x and by %x", ino, prev, d.txn.Replay)
+			r.idErr = r.inodeErrorf(ino, "inode %#x created by request %#x and by %#x", ino, prev, d.txn.Replay)
 		}
 		r.creates[ino] = string(d.txn.Replay)
 	}

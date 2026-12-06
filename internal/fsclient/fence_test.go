@@ -26,7 +26,7 @@ func TestAHandleOfAFencedSessionFails(t *testing.T) {
 	var out Output
 	h.m.SetSession(8, &out)
 	if want := fuseproto.AppendInvalInode(nil, ino, -1, 0); !bytes.Equal(out.Replies, want) {
-		t.Fatalf("the fence wrote %x to the kernel, want inval_inode of %d", out.Replies, ino)
+		t.Fatalf("the fence wrote %x to the kernel, want inval_inode of %#x", out.Replies, ino)
 	}
 	h.errno(h.write(ino, fh, 0, []byte("after the fence")), EIO)
 	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 6}), EIO)
@@ -424,7 +424,7 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 			if err := chunkstore.DecodeUpdate(frame, data, &u); err != nil {
 				t.Fatal(err)
 			}
-			t.Fatalf("session 7's held write of inode %d sent under session %d", u.Chunk.Inode, u.Session)
+			t.Fatalf("session 7's held write of inode %#x sent under session %d", u.Chunk.Inode, u.Session)
 		}
 	}
 	if len(g.writes) != 0 {

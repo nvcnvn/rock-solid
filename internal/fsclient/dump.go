@@ -91,7 +91,7 @@ func (m *Machine) Refusing() string {
 	}
 	l := m.leftLocks[0]
 	b := strconv.AppendUint([]byte("pid "), uint64(l.PID), 10)
-	b = strconv.AppendUint(append(b, " relies on a lock of inode "...), l.Ino, 10)
+	b = appendIno(append(b, " relies on a lock of inode "...), l.Ino)
 	b = append(b, " that its session's fence lost; changes fail until it unlocks or closes the file"...)
 	if len(m.leftLocks) > 1 {
 		b = strconv.AppendInt(append(b, " ("...), int64(len(m.leftLocks)), 10)
@@ -114,7 +114,7 @@ func (m *Machine) Dump(b []byte) []byte {
 		b = append(b, "  op "...)
 		b = appendOpcode(b, o.req.Opcode)
 		b = strconv.AppendUint(append(b, " 0x"...), o.req.Unique, 16)
-		b = strconv.AppendUint(append(b, " node "...), o.req.NodeID, 10)
+		b = appendIno(append(b, " node "...), o.req.NodeID)
 		b = strconv.AppendUint(append(b, " fh "...), o.req.Fh, 10)
 		b = strconv.AppendInt(append(b, " step "...), int64(o.step), 10)
 		b = strconv.AppendInt(append(b, " pending "...), int64(o.pending), 10)
@@ -127,7 +127,7 @@ func (m *Machine) Dump(b []byte) []byte {
 		b = append(b, '\n')
 	}
 	for _, l := range m.leftLocks {
-		b = strconv.AppendUint(append(b, "  left lock, changes refused until it is let go: node "...), l.Ino, 10)
+		b = appendIno(append(b, "  left lock, changes refused until it is let go: node "...), l.Ino)
 		b = strconv.AppendUint(append(b, " owner "...), l.Owner, 10)
 		b = strconv.AppendUint(append(b, " fh "...), l.Fh, 10)
 		b = strconv.AppendUint(append(b, " pid "...), uint64(l.PID), 10)
@@ -189,7 +189,7 @@ func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
 
 func appendHandle(b []byte, h *Handle) []byte {
 	b = strconv.AppendUint(append(b, "fh "...), h.Fh, 10)
-	b = strconv.AppendUint(append(b, " node "...), h.Ino, 10)
+	b = appendIno(append(b, " node "...), h.Ino)
 	b = strconv.AppendUint(append(b, " open 0x"...), h.Open, 16)
 	if h.Failed != 0 {
 		b = strconv.AppendUint(append(b, " failed 0x"...), h.Failed, 16)
@@ -222,3 +222,6 @@ func (m *Machine) handleSession(fh uint64) uint64 {
 	}
 	return 0
 }
+
+// appendIno appends inode ino as every report prints one, in hex after 0x.
+func appendIno(b []byte, ino uint64) []byte { return strconv.AppendUint(append(b, "0x"...), ino, 16) }

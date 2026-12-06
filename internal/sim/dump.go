@@ -104,5 +104,5 @@ func appendFrame(b []byte, f []byte) []byte {
 	}
 	b = fuseproto.Opcode(binary.LittleEndian.Uint32(f[4:])).AppendName(append(b, ' '))
 	b = strconv.AppendUint(append(b, " 0x"...), binary.LittleEndian.Uint64(f[8:]), 16)
-	return strconv.AppendUint(append(b, " node "...), binary.LittleEndian.Uint64(f[16:]), 10)
+	return strconv.AppendUint(append(b, " node 0x"...), binary.LittleEndian.Uint64(f[16:]), 16)
 }
