@@ -100,3 +100,12 @@ func TestSafeToStopCountsAnUnreadVoterDown(t *testing.T) {
 	c.node(1).Replicas[0].Followers = []Follower{{ID: 2, Match: 10, Live: true}, {ID: 3, Match: 4, Live: false}}
 	safe(t, c.status(), 1, false, "metadata group 2")
 }
+
+// With the group's leader unread, a voter is counted up only where its replica was read: the
+// record alone, which lags the detector, is no yes. Node 1 (group 2's leader) and node 3 answer
+// nothing, and stopping node 2 may leave group 2 with neither of the others.
+func TestSafeToStopCountsUnreadVotersDownWithoutTheirLeader(t *testing.T) {
+	c := newCluster(3)
+	c.unread = append(c.unread, 1, 3)
+	safe(t, c.status(), 2, false, "metadata group 2")
+}
