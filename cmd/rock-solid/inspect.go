@@ -81,6 +81,9 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 	}
 	st, err := d.recover(cfg)
 	defer d.close()
+	if errors.Is(err, chunkstore.ErrNotStorageLog) && errors.Is(err, lsm.ErrMalformed) {
+		return ops.Inspect{}, fmt.Errorf("%w: this looks like a control-plane voter's log, or this drive's chunk index is corrupt; do not reformat it until you have checked which", err)
+	}
 	if errors.Is(err, chunkstore.ErrNotStorageLog) {
 		return ops.Inspect{}, fmt.Errorf("%w: it is a control-plane voter's log, which inspect does not read", err)
 	}
