@@ -111,3 +111,46 @@ func TestCachedTimeoutOnlyUnderItsOwnLimit(t *testing.T) {
 		}
 	}
 }
+
+const switches = `---- MODULE switches ----
+EXTENDS Naturals
+CONSTANTS Bugs, Moves
+VARIABLE x
+Bug(b) == b \in Bugs
+Init == x = 0
+Step ==
+    /\ x < 3
+    /\ "fold" \in Moves
+    /\ ~Bug("NeverStep")
+    /\ IF Bug("StepTwice") THEN x' = x + 2 ELSE x' = x + 1
+Next == Step
+====
+`
+
+func TestConstantLevelGuardsAreNotMutated(t *testing.T) {
+	jar := filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/tla2tools-1.7.4.jar")
+	if _, err := os.Stat(jar); err != nil {
+		t.Skip("no TLC jar; scripts/models.sh fetch downloads it")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "switches.tla"), []byte(switches), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("java", "-cp", jar, "tla2sany.xml.XMLExporter", "-o", "switches.tla")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	muts, err := Mutants(out, "switches", switches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range muts {
+		got = append(got, m.Op+" "+m.Text+" -> "+m.With)
+	}
+	if want := "Step x < 3 -> TRUE"; strings.Join(got, "\n") != want {
+		t.Fatalf("mutants:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
+	}
+}
