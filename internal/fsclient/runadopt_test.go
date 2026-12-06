@@ -301,9 +301,11 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *t
 }
 
 // The adoption run's found seeds, kept as regression runs: 161061273873 polls the purge of a
-// flush whose handle the mount's new session fenced, its node forgotten meanwhile (issue #100).
+// flush whose handle the mount's new session fenced, its node forgotten meanwhile, and 10540
+// reads a file its owner freed under a fence the daemon had not taken, a READ past the first
+// page failing ENOENT (issue #100).
 func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{400078, 1473, 161061273873} {
+	for _, seed := range []uint64{400078, 1473, 161061273873, 10540} {
 		r := newFSRun(t, seed, plants{})
 		r.adopting = true
 		if err := r.run(); err != nil {

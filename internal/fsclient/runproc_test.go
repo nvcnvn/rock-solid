@@ -111,6 +111,11 @@ func (pr *runProc) next() {
 			pr.size, pr.left = pr.written, 0
 		}
 	}
+	if p.Errno == 0 && pr.open {
+		if op := r.hist.Ops()[pr.op]; (op.Input[0]&0xff == sim.FileRead || op.Input[0]&0xff == sim.FileMapRead) && r.freedUnder(pr, op) {
+			r.freedReads[pr.op] = true
+		}
+	}
 	if r.writeBack {
 		r.lossReported(pr)
 	}
