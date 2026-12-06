@@ -1,28 +1,57 @@
 package meta
 
 import (
+	"cmp"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 )
 
 // voterSets is what the control-plane group committed of its own voters, by node: those fenced,
 // whose lost log a voter holding a log recorded and that asked it after (FenceCommitted in
-// models/voters), and those deleted, whose node confirmed the delete. Each is sorted.
+// models/voters), and those deleted, whose node confirmed the delete. Each is sorted. addrs are the
+// addresses, by node, of the voters a replacement added, which no voter's -voters need name.
 type voterSets struct {
 	fenced, deleted []uint32
+	addrs           []voterAddr
+}
+
+// voterAddr is a control-plane voter's address, host:port.
+type voterAddr struct {
+	node uint32
+	addr string
 }
 
 func voterSetsKey() []byte { return ctlKey(CtlVoters, nil) }
 
 // A voter-sets record: the fenced nodes, then the deleted ones, each a count and the nodes,
-// uvarints.
+// uvarints, then, when there are any, the addresses' count and each node and address.
 func appendVoterSets(dst []byte, s *voterSets) []byte {
-	return appendNodes(appendNodes(dst, s.fenced), s.deleted)
+	dst = appendNodes(appendNodes(dst, s.fenced), s.deleted)
+	if len(s.addrs) == 0 {
+		return dst
+	}
+	dst = binary.AppendUvarint(dst, uint64(len(s.addrs)))
+	for _, a := range s.addrs {
+		dst = appendBytes(binary.AppendUvarint(dst, uint64(a.node)), []byte(a.addr))
+	}
+	return dst
 }
 
 func decodeVoterSets(v []byte) (voterSets, error) {
 	d := decoder{b: v}
 	s := voterSets{fenced: d.nodes(nil), deleted: d.nodes(nil)}
+	if len(d.b) != 0 {
+		for n := d.count(); n > 0 && !d.bad; n-- {
+			node := d.uvarint()
+			a := voterAddr{node: uint32(node), addr: string(d.bytes())}
+			d.bad = d.bad || node > math.MaxUint32 || a.addr == "" || len(s.addrs) > 0 && s.addrs[len(s.addrs)-1].node >= a.node
+			s.addrs = append(s.addrs, a)
+		}
+		d.bad = d.bad || len(s.addrs) == 0
+	}
 	if d.bad || len(d.b) != 0 || !sortedUnique(s.fenced) || !sortedUnique(s.deleted) {
 		return voterSets{}, ErrMalformed
 	}
@@ -76,8 +105,17 @@ func (c *Control) Deleted(dst []uint32) []uint32 { return append(dst, c.voterSet
 // giving n.
 func (c *Control) voterOps(ops []Op, n *ctlState) []Op {
 	n.voterSets = c.voterSets
-	if len(c.stagedFence) == 0 && len(c.stagedDeleted) == 0 {
+	if len(c.stagedFence) == 0 && len(c.stagedDeleted) == 0 && c.stagedAddr == nil {
 		return ops
+	}
+	if a := c.stagedAddr; a != nil {
+		i, found := slices.BinarySearchFunc(c.voterSets.addrs, a.node, cmpAddr)
+		n.voterSets.addrs = slices.Clone(c.voterSets.addrs)
+		if found {
+			n.voterSets.addrs[i] = *a
+		} else {
+			n.voterSets.addrs = slices.Insert(n.voterSets.addrs, i, *a)
+		}
 	}
 	n.voterSets.fenced = slices.Clone(c.voterSets.fenced)
 	for _, f := range c.stagedFence {
@@ -100,6 +138,26 @@ func (c *Control) settleFences() {
 	}
 	c.stagedFence = slices.DeleteFunc(c.stagedFence, settled(c.voterSets.fenced))
 	c.stagedDeleted = slices.DeleteFunc(c.stagedDeleted, settled(c.voterSets.deleted))
+	if a := c.stagedAddr; a != nil {
+		if i, ok := slices.BinarySearchFunc(c.voterSets.addrs, a.node, cmpAddr); ok && c.voterSets.addrs[i] == *a {
+			c.stagedAddr = nil
+		}
+	}
+}
+
+func cmpAddr(a voterAddr, node uint32) int { return cmp.Compare(a.node, node) }
+
+// VoterAddr is the address of the control-plane voter on node the group's applied state holds, as
+// a replacement added it.
+func (h *CtlHost) VoterAddr(node uint32) (string, bool) {
+	if h.shard == nil {
+		return "", false
+	}
+	s, err := h.appliedVoters()
+	if i, ok := slices.BinarySearchFunc(s.addrs, node, cmpAddr); err == nil && ok {
+		return s.addrs[i].addr, true
+	}
+	return "", false
 }
 
 // appliedVoters is the voter sets of the group's applied state, none if it holds no record; one
@@ -126,4 +184,52 @@ func (r *records) fencedRecords(dst []uint32) []uint32 {
 		}
 	}
 	return dst
+}
+
+// replaceVoter stages the control-plane group's plan with the fenced voter on node f swapped for
+// x, and x's address, once the group is out of any plan, f is a voter of the applied configuration
+// the group holds fenced, x's node and replica ID were never a voter's, and no removed voter awaits
+// its deletion: replacements go one at a time, so no two removed voters each wait on the other.
+func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
+	c := h.ctl
+	_, cs := h.shard.Applied()
+	g, ok := c.group(h.group)
+	if !ok || c.stagedMap != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
+		slices.ContainsFunc(g.Voters, func(v Replica) bool { return !slices.Contains(cs.Voters, v.ID) }) {
+		return errors.New("meta: the control-plane group's configuration is changing: wait for its plan to complete")
+	}
+	i := slices.IndexFunc(g.Voters, func(v Replica) bool { return v.Node == f })
+	switch {
+	case i < 0:
+		return fmt.Errorf("meta: node %d is not a voter of the control-plane group", f)
+	case !slices.Contains(c.voterSets.fenced, f):
+		return fmt.Errorf("meta: node %d is not fenced: start it again on an empty disk under its node ID, where it is refused and fenced", f)
+	case x.ID <= g.LastID || slices.Contains(c.voterSets.fenced, x.Node) || slices.Contains(c.voterSets.deleted, x.Node) ||
+		slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == x.Node }):
+		return fmt.Errorf("meta: node %d, replica %d: the group had it, or an ID up to %d, as a voter: give the new voter a node ID never used", x.Node, x.ID, g.LastID)
+	}
+	for _, v := range c.voters {
+		if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) && !slices.Contains(c.voterSets.deleted, v.id) {
+			return fmt.Errorf("meta: node %d, a removed voter, awaits its deletion: replace one voter at a time", v.id)
+		}
+	}
+	m := ShardMap{Groups: slices.Clone(c.smap.Groups)}
+	ng := &m.Groups[slices.IndexFunc(m.Groups, func(o Group) bool { return o.ID == h.group })]
+	ng.Voters = append(slices.Delete(slices.Clone(g.Voters), i, i+1), x)
+	ng.LastID = x.ID
+	if err := c.SetShardMap(&m); err != nil {
+		return err
+	}
+	c.stagedAddr = &voterAddr{node: x.Node, addr: addr}
+	return nil
+}
+
+// replaced reports whether the committed state holds the replacement a asks; waits while any of
+// it is staged.
+func (c *Control) replaced(group uint64, a *Admin) (done, waits bool) {
+	if c.stagedMap != nil || c.stagedAddr != nil {
+		return false, true
+	}
+	g, ok := c.group(group)
+	return ok && slices.Contains(g.Voters, a.Voter) && !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == a.Node }), false
 }

@@ -1,0 +1,116 @@
+package meta
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"go.etcd.io/raft/v3/raftpb"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// replace hands the Control on host l the operator's replacement, as request, of the voter on node
+// f with replica x on its node, and runs the group until the operator is answered.
+func (r *hostRun) replace(l int, request uint64, f uint32, x uint64) (AdminAnswer, bool) {
+	r.t.Helper()
+	var m core.Msg
+	a := Admin{Op: AdminReplaceVoter, Node: f, Voter: Replica{ID: x, Node: voterNode(x).Node}, Addr: fmt.Sprintf("10.0.0.%d:7000", x)}
+	if err := EncodeAdmin(r.pool, hostGroup, request, &a, &m); err != nil {
+		r.t.Fatal(err)
+	}
+	r.recvAt(l, operator, m)
+	for range 300 {
+		if an := r.answers()[request]; len(an) > 0 {
+			return an[0], true
+		}
+		r.run(StepInterval)
+	}
+	return AdminAnswer{}, false
+}
+
+// refused fails unless the answer refused the command for why.
+func refused(t *testing.T, an AdminAnswer, ok bool, why string) {
+	t.Helper()
+	if !ok || !strings.Contains(an.Refused, why) {
+		t.Fatalf("answered %v, %+v; want a refusal: %s", ok, an, why)
+	}
+}
+
+// TestCtlVoterReplaced: of A, B and C, C's disk is lost; replacing it is refused until the group
+// fences C, then takes D, which starts after, on an empty disk with no configuration, and which
+// the voters reach at the address the command gave. B's disk is lost next: A and D lead and fence it, and it
+// is replaceable in turn, by a voter whose ID the group never handed out.
+func TestCtlVoterReplaced(t *testing.T) {
+	r := newHostGroupWith(t, 5, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.fresh[4], r.leasing, r.failing = true, true, true, true
+	})
+	r.lose(3, 42)
+	r.lose(4, 44)
+	l := r.controlled()
+	c := (l + 1) % 3
+	b := 3 - l - c
+	nodeC, nodeB := voterNode(uint64(c)+1).Node, voterNode(uint64(b)+1).Node
+	an, ok := r.replace(l, 1, nodeC, 4)
+	refused(t, an, ok, "is not fenced")
+	r.lose(c, 41)
+	r.ask0(c)
+	if _, err := r.asks[c].Done(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("C, on a new log: %v", err)
+	}
+	if !r.fenceCommits(l, nodeC) {
+		t.Fatal("the group never fenced C")
+	}
+	if an, ok := r.replace(l, 2, nodeC, 4); !ok || an.Refused != "" {
+		t.Fatalf("replacing the fenced C: answered %v, %+v", ok, an)
+	}
+	r.ask0(3)
+	plan := sorted([]uint64{uint64(l) + 1, uint64(b) + 1, 4})
+	for range 600 {
+		if r.run(StepInterval); r.applies(l, plan...) && r.applies(3, plan...) {
+			break
+		}
+	}
+	if !r.applies(l, plan...) || !r.applies(3, plan...) {
+		t.Fatalf("the group never applied %v; D started %v", plan, r.hs[3] != nil)
+	}
+	for _, i := range []int{l, b, 3} {
+		if addr, ok := r.hs[i].VoterAddr(voterNode(4).Node); addr != "10.0.0.4:7000" {
+			t.Fatalf("host %d holds D's address %q, %v", i, addr, ok)
+		}
+	}
+	r.lose(b, 43)
+	r.ask0(b)
+	r.run(4 * AskInterval)
+	if _, err := r.asks[b].Done(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("B, on a new log: %v, waiting %v", err, r.asks[b].Waiting(nil))
+	}
+	l = r.controlled()
+	if !r.fenceCommits(l, nodeB) {
+		t.Fatal("A and D never fenced B")
+	}
+	an, ok = r.replace(l, 3, nodeB, 4)
+	refused(t, an, ok, "give the new voter a node ID never used")
+	if an, ok := r.replace(l, 4, nodeB, 5); !ok || an.Refused != "" {
+		t.Fatalf("replacing the fenced B: answered %v, %+v", ok, an)
+	}
+}
+
+// TestCtlReplacementWaitsForARemovedVotersDeletion: C, which a plan removed, waits to be deleted
+// while it holds the only record of a voter; replacing a fenced voter meanwhile is refused, so no
+// two removed voters each wait on the other's records.
+func TestCtlReplacementWaitsForARemovedVotersDeletion(t *testing.T) {
+	r, deleted := deleteUnrecorded(t, false, false, false)
+	if deleted {
+		t.Fatal("C was deleted holding the only record of a voter")
+	}
+	l := r.controlled()
+	r.hs[l].Control().fence([]uint32{voterNode(4).Node})
+	if !r.fenceCommits(l, voterNode(4).Node) {
+		t.Fatal("the group never fenced D")
+	}
+	an, ok := r.replace(l, 1, voterNode(4).Node, 5)
+	refused(t, an, ok, "awaits its deletion")
+}

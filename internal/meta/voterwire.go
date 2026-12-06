@@ -57,7 +57,7 @@ func encodeAnswer(pool core.BufPool, group uint64, kind byte, a *voterAnswer, ms
 	}
 	body = binary.AppendUvarint(appendNodes(body, a.heard), a.index)
 	body = binary.AppendUvarint(appendNodes(body, a.members), a.round)
-	return encodeBody(pool, group, kind, 0, appendVoterSets(body, &a.voterSets), msg)
+	return encodeBody(pool, group, kind, 0, appendNodes(appendNodes(body, a.fenced), a.deleted), msg)
 }
 
 func appendNodes(b []byte, nodes []uint32) []byte {

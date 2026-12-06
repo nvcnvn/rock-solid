@@ -652,7 +652,8 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 
 func FuzzDecodeAdmin(f *testing.F) {
 	for _, a := range []Admin{{Op: AdminLost, Disk: 2}, {Op: AdminRemove, Disk: 3}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminGiveUp, Pool: 1, PG: 7, Interval: 3}, {Op: AdminPG, Pool: 1, PG: 7}, {Op: AdminDrain, Disk: 4}, {Op: AdminUndrain, Disk: 5},
-		{Op: AdminEdit, Pool: 1, PG: 7, Pin: true}, {Op: AdminEdit, Pool: 1, PG: 7, Disks: []uint32{3, 1, 2}}, {Op: AdminExported, Export: ExportRecord{At: 9, Every: 86400, Verified: true}}} {
+		{Op: AdminEdit, Pool: 1, PG: 7, Pin: true}, {Op: AdminEdit, Pool: 1, PG: 7, Disks: []uint32{3, 1, 2}}, {Op: AdminExported, Export: ExportRecord{At: 9, Every: 86400, Verified: true}},
+		{Op: AdminReplaceVoter, Node: 3, Voter: Replica{ID: 5, Node: 5}, Addr: "10.0.0.5:7000"}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdmin(pool, 1, 4, &a, m) })
 	}
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {

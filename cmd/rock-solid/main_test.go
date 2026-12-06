@@ -78,8 +78,27 @@ func TestParseCtlRefusesANodeOutOfRange(t *testing.T) {
 		"-node 1 -voters 1=127.0.0.1:7000,2147483649=127.0.0.1:7001 -disk d",
 		"-node 16777216 -voters 16777216=127.0.0.1:7000 -disk d",
 		"-node 1 -group 18446744073709551615 -voters 1=127.0.0.1:7000 -disk d",
+		"-node 1 -voters 1=127.0.0.1:7000 -disk d -join",
 	} {
 		if _, err := parseCtl(strings.Fields(args)); err == nil {
+			t.Errorf("%q taken", args)
+		}
+	}
+}
+
+// replace-voter takes one fenced voter and one new voter, at its address, on another node.
+func TestParseMetaReplaceVoter(t *testing.T) {
+	cfg, err := parseMeta(strings.Fields("meta replace-voter -node 3 -with 4=10.0.0.4:7000 -ctl 1=10.0.0.1:7000"))
+	if err != nil || cfg.Replace != 3 || cfg.With.Node != 4 || cfg.With.Addr.String() != "10.0.0.4:7000" || len(cfg.Ctls) != 1 {
+		t.Fatalf("%+v, %v", cfg, err)
+	}
+	for _, args := range []string{
+		"meta replace-voter -with 4=10.0.0.4:7000 -ctl 1=10.0.0.1:7000",
+		"meta replace-voter -node 3 -with 3=10.0.0.4:7000 -ctl 1=10.0.0.1:7000",
+		"meta replace-voter -node 3 -with 4=10.0.0.4:7000,5=10.0.0.5:7000 -ctl 1=10.0.0.1:7000",
+		"meta replace-voter -node 3 -with 4=10.0.0.4:7000",
+	} {
+		if _, err := parseMeta(strings.Fields(args)); err == nil {
 			t.Errorf("%q taken", args)
 		}
 	}

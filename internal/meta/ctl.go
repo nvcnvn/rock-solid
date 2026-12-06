@@ -99,6 +99,7 @@ type Control struct {
 	stagedExport  *ExportRecord
 	stagedFence   []uint32
 	stagedDeleted []uint32
+	stagedAddr    *voterAddr
 	asks          []chunkstore.PGInterval
 	acts, rcv     []chunkstore.PGReport
 	pending       *commit

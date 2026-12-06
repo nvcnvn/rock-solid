@@ -84,8 +84,10 @@ type ctlConfig struct {
 	// Listen is the address this voter takes connections on.
 	Listen netip.AddrPort
 	// Disk is the file the group's log lives in; Format makes it, of DiskBytes bytes, and formats it unless it holds a log.
+	// Join formats it with no configuration, as a voter `meta replace-voter` added, which the group's leader brings in.
 	Disk      string
 	Format    bool
+	Join      bool
 	DiskBytes int64
 	// Memory is the daemon's memory budget in MiB, 0 for none.
 	Memory int64
@@ -271,6 +273,7 @@ func parseCtl(args []string) (ctlConfig, error) {
 	listen := fs.String("listen", "", "the address to take connections on (default: this voter's address in -voters)")
 	fs.StringVar(&cfg.Disk, "disk", "", "the file the group's log lives in")
 	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused")
+	fs.BoolVar(&cfg.Join, "join", false, "with -format, make the log with no configuration, as a voter `rock-solid meta replace-voter` added to a running group, whose leader brings it in")
 	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
@@ -304,6 +307,8 @@ func parseCtl(args []string) (ctlConfig, error) {
 		return cfg, fmt.Errorf("-node %d is not one of -voters", cfg.Node)
 	case cfg.Disk == "":
 		return cfg, errors.New("-disk names no file")
+	case cfg.Join && !cfg.Format:
+		return cfg, errors.New("-join formats a new log: it needs -format")
 	case *listen == "":
 		cfg.Listen = cfg.Voters[i].Addr
 	default:

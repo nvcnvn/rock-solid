@@ -151,6 +151,8 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 		return slices.Contains(s.out, a.Node) != a.End
 	case AdminFinalize:
 		return s.format >= a.Level
+	case AdminReplaceVoter:
+		return len(s.smap.Groups) > 0 && slices.Contains(s.smap.Groups[0].Voters, a.Voter)
 	}
 	return false
 }

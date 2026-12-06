@@ -49,6 +49,9 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		err = wrap(err, "pool %d", w.a.Pool)
 	case w.a.Op == AdminFinalize:
 		err = c.Finalize(w.a.Level, h.release)
+	case w.a.Op == AdminReplaceVoter:
+		c.begin(ctx.Now)
+		err = h.replaceVoter(w.a.Node, w.a.Voter, w.a.Addr)
 	case w.a.Op == AdminLost:
 		err = wrap(c.Lost(ctx.Now, w.a.Disk), "disk %d", w.a.Disk)
 	case w.a.Op == AdminDrain:
@@ -157,6 +160,13 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			}
 			if c.format < w.a.Level {
 				refused = fmt.Sprintf("format level %d: the committed state refused it before it committed", w.a.Level)
+			}
+		} else if w.a.Op == AdminReplaceVoter {
+			switch done, waits := c.replaced(h.group, &w.a); {
+			case waits:
+				return false
+			case !done:
+				refused = fmt.Sprintf("node %d: the replacement was dropped before it committed", w.a.Node)
 			}
 		} else if w.a.Op == AdminExported {
 			if c.stagedExport != nil {

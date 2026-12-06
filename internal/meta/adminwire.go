@@ -35,7 +35,8 @@ type AdminOp byte
 // list the devices nodes left failed, give up a PG's current interval, read a PG's state,
 // drain a disk or end its drain, edit, pin or unpin a PG, read the membership a node's
 // report gets, the shard map with the loop of each disk, replace every data group with a new,
-// empty one for a metadata restore, record a metadata export's verdict, and raise the format level.
+// empty one for a metadata restore, record a metadata export's verdict, raise the format level,
+// and replace a fenced control-plane voter with a new one.
 const (
 	AdminLost AdminOp = 1 + iota
 	AdminRemove
@@ -54,6 +55,7 @@ const (
 	AdminOutOfService
 	AdminExported
 	AdminFinalize
+	AdminReplaceVoter
 )
 
 // Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, Pool and Spec for AdminPool,
@@ -61,7 +63,8 @@ const (
 // member Disks in order, none to keep the PG's members, and whether to Pin it, and for a node action its Node, For how
 // long, whether it Ends the mark, whether to Force it and whether it is a DryRun, answered with its
 // preview, for AdminExported the Export's time, Every and verdict, and for AdminFinalize the format Level, the
-// release of the binary asking; Audit is what its audit entry records.
+// release of the binary asking, and for AdminReplaceVoter the fenced voter's Node, the new Voter and its Addr, host:port;
+// Audit is what its audit entry records.
 type Admin struct {
 	Op         AdminOp
 	Disk       uint32
@@ -77,6 +80,8 @@ type Admin struct {
 	DryRun     bool
 	Export     ExportRecord
 	Level      uint32
+	Voter      Replica
+	Addr       string
 	Audit      AuditInfo
 }
 
@@ -138,6 +143,8 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 		body = binary.AppendUvarint(body, uint64(a.Level))
 	case AdminExported:
 		body = appendExport(body, &ExportRecord{At: a.Export.At, Every: a.Export.Every, Verified: a.Export.Verified})
+	case AdminReplaceVoter:
+		body = appendBytes(binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(body, uint64(a.Node)), a.Voter.ID), uint64(a.Voter.Node)), []byte(a.Addr))
 	}
 	body = binary.AppendUvarint(body, a.Audit.At)
 	for _, s := range [...]string{a.Audit.Command, a.Audit.Args, a.Audit.Operator} {
@@ -197,6 +204,10 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 		n := d.uvarint()
 		d.bad = d.bad || n == 0 || n > math.MaxUint32
 		a.Level = uint32(n)
+	case AdminReplaceVoter:
+		n, id, x := d.uvarint(), d.uvarint(), d.uvarint()
+		a.Node, a.Voter, a.Addr = uint32(n), Replica{ID: id, Node: uint32(x)}, string(d.bytes())
+		d.bad = d.bad || n > math.MaxUint32 || id == 0 || x > math.MaxUint32 || a.Addr == ""
 	case AdminFailed, AdminMembership, AdminRestore:
 	default:
 		d.bad = true

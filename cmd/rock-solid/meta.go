@@ -32,7 +32,13 @@ const metaUsage = `usage:
       no inode of the export names, replace every metadata group with an empty one, wait (up to
       -timeout, 10m by default) for the nodes to be started again, and load the groups from the
       export, which must have verified; with -disks and no -ctl, only list the chunks, as on every
-      other host of the cluster`
+      other host of the cluster
+  rock-solid meta replace-voter -node <fenced voter> -with node=host:port -ctl node=host:port,...
+      replace a control-plane voter whose disk was lost, which the group fenced once it started
+      again on an empty disk, with a new voter on a node ID the group never used, at that address;
+      the new voter starts with -format -join, and the group's leader adds it, then drops the
+      fenced one; refused while the group's configuration is changing or a removed voter awaits
+      its deletion: replace one voter at a time`
 
 // exportNameLayout names an export by its time, UTC, so names sort by time.
 const exportNameLayout = "20060102T150405Z"
@@ -48,6 +54,9 @@ type metaConfig struct {
 	From    string
 	Disks   []string
 	Restore bool
+	// Replace is replace-voter's fenced voter, With the new one.
+	Replace uint32
+	With    voter
 }
 
 // runMeta runs `rock-solid meta`, args after the program's name, and returns its exit code.
@@ -56,6 +65,20 @@ func runMeta(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, metaUsage)
 		return 2
+	}
+	if cfg.Replace != 0 {
+		a := meta.Admin{Op: meta.AdminReplaceVoter, Node: cfg.Replace, Voter: meta.Replica{ID: uint64(cfg.With.Node), Node: cfg.With.Node}, Addr: cfg.With.Addr.String(),
+			Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "meta replace-voter", Args: strings.Join(args[2:], " "), Operator: operator("none")}}
+		an, err := sendAdmin(cfg.adminConfig, &a, nil)
+		if err == nil && an.Refused != "" {
+			err = refusal(an.Refused)
+		}
+		if err != nil {
+			printFailure(stderr, err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(stdout, "voter %d replaces voter %d in the plan: start it with -format -join\n", cfg.With.Node, cfg.Replace)
+		return 0
 	}
 	if cfg.Restore {
 		if err := restoreMeta(cfg, stdout); err != nil {
@@ -89,7 +112,12 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.DurationVar(&cfg.Every, "every", 24*time.Hour, "how often the export runs")
 	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
 	disks := fs.String("disks", "", "the stopped disks a restore lists unnamed chunks of, comma-separated")
+	replace := fs.Uint("node", 0, "the fenced voter replace-voter replaces")
+	with := fs.String("with", "", "the voter replace-voter adds, as node=host:port")
 	pos, err := parseMixed(fs, args)
+	if err == nil && slices.Equal(pos, []string{"meta", "replace-voter"}) {
+		return parseReplace(cfg, *ctls, *replace, *with)
+	}
 	cfg.Restore = slices.Equal(pos, []string{"meta", "restore"})
 	if cfg.Restore && *disks != "" {
 		cfg.Disks = strings.Split(*disks, ",")
@@ -121,6 +149,25 @@ func parseMeta(args []string) (metaConfig, error) {
 		return cfg, err
 	}
 	cfg.Peers, err = parseAddrs("-peers", *peers)
+	return cfg, err
+}
+
+// parseReplace reads replace-voter's flags: the fenced voter, the new one at its address, and
+// the voters to send the command to.
+func parseReplace(cfg metaConfig, ctls string, node uint, with string) (metaConfig, error) {
+	if node == 0 || node >= firstClientNode {
+		return cfg, fmt.Errorf("-node %d is not a voter's node ID, above 0 and below %d", node, firstClientNode)
+	}
+	cfg.Replace = uint32(node)
+	vs, err := parseAddrs("-with", with)
+	switch {
+	case err != nil:
+		return cfg, err
+	case len(vs) != 1 || vs[0].Node >= firstClientNode || vs[0].Node == cfg.Replace:
+		return cfg, fmt.Errorf("-with %q is not one new voter, node=host:port, its node below %d", with, firstClientNode)
+	}
+	cfg.With = vs[0]
+	cfg.Ctls, err = parseAddrs("-ctl", ctls)
 	return cfg, err
 }
 

@@ -126,6 +126,9 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	}
 	td := tcp.New(tcp.Config{Self: core.NodeID{Node: cfg.Node}, Seed: rand.Uint64(), Dial: func(peer core.NodeID) (int, error) {
 		ap, ok := addrs[peer.Node]
+		if s, known := p.m.voterAddr(peer.Node); !ok && known {
+			ap, ok = s, true
+		}
 		if !ok || peer.Loop != 0 {
 			return -1, fmt.Errorf("no address for %v", peer)
 		}
@@ -353,6 +356,20 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 
 // facts copies the voter's facts into f, with the address each node that dialed it dialed from, the
 // one place a client-only node's address is held.
+// voterAddr is the address of the voter on node that the group's applied state holds, as a
+// replacement added it, for a voter -voters does not name.
+func (m *ctlMachine) voterAddr(node uint32) (netip.AddrPort, bool) {
+	if m.h == nil {
+		return netip.AddrPort{}, false
+	}
+	s, ok := m.h.VoterAddr(node)
+	if !ok {
+		return netip.AddrPort{}, false
+	}
+	ap, err := netip.ParseAddrPort(s)
+	return ap, err == nil
+}
+
 func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts) {
 	m.report.Facts(ctx, m.h, node, release, f)
 	f.Node.Build = binaryBuild
@@ -403,8 +420,10 @@ func (m *ctlMachine) boot(ctx *core.Context, ev *core.Event) (*meta.CtlHost, err
 		peers = append(peers, raftshard.Peer{ID: uint64(v.Node), Node: core.NodeID{Node: v.Node}})
 	}
 	st := raftshard.NewStorage()
-	if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
-		return nil, err
+	if !cfg.Join {
+		if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
+			return nil, err
+		}
 	}
 	lc := disklog.DefaultConfig()
 	lc.NoTrim, lc.MaxReplayBytes = true, cfg.MaxReplayBytes
