@@ -779,6 +779,16 @@ func TestTheWriteBackRunSurvivesSeed151sReadAtARejoinedPrimary(t *testing.T) {
 	}
 }
 
+// Seed 37, with clocks slewed: the run's shard map drops the first data group before its leader
+// reached the replica placed on node 4's disk 2, whose rounds held only its boot state; no
+// checkpoint wrote that again, so it held the disk's replay floor at 0, nothing was cleanable, and
+// the store stopped for no free segment with its PGs below min_live.
+func TestTheWriteBackRunSurvivesSeed37sReplicaItsLeaderNeverReached(t *testing.T) {
+	if _, err := newWbRun(t, 37).run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Seed 17: a fence takes session 2 while a WRITE's flush waits refused for want of pool; the take
 // fails the flush, the WRITE sends its own chunk write, held as the lease lapsed, and the take then
 // dropped it with the held writes it had failed, so the WRITE waited for ever.

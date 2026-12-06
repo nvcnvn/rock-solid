@@ -160,6 +160,44 @@ func TestACheckpointRewritesAnIdleShardsHardState(t *testing.T) {
 	}
 }
 
+// A shard that never had a hard state, a replica its leader has not reached yet, holds only its
+// boot state, written twice as a new replica does, the second round making the first dead; that
+// would hold the floor back for good: a checkpoint writes the boot state again, the next
+// checkpoint's floor passes the old round, and a restart recovers the same base.
+func TestACheckpointRewritesTheBootStateOfAShardWithNoHardState(t *testing.T) {
+	r := newRig(t)
+	busy, idle := NewStorage(), NewStorage()
+	boot := raftpb.SnapshotMetadata{Index: 3, Term: 1, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}
+	if err := idle.ApplySnapshot(raftpb.Snapshot{Metadata: boot}); err != nil {
+		t.Fatal(err)
+	}
+	r.host.Add(5, busy)
+	r.host.Add(6, idle)
+	r.commit(idle, 6, 1, Round{Snapshot: raftpb.Snapshot{Metadata: boot}})
+	held := r.commit(idle, 6, 2, Round{Snapshot: raftpb.Snapshot{Metadata: boot}})
+	r.commit(busy, 5, 1, Round{Entries: entries(1, 1, 1, 100), HardState: raftpb.HardState{Term: 1, Vote: 1, Commit: 1}})
+	base := r.host.Log.DurableLSN()
+	if floor := r.checkpoint(); floor != held {
+		t.Fatalf("the first manifest's floor is %d, want %d before the boot round", floor, held)
+	}
+	if err := r.host.Rewrite(&r.ctx, base, &r.out); err != nil {
+		t.Fatal(err)
+	}
+	r.absorb()
+	r.run()
+	if len(r.takeDone()) != 0 {
+		t.Fatal("the host's own round was reported done to the shard")
+	}
+	if floor := r.checkpoint(); floor <= held {
+		t.Fatalf("after the rewrite the floor is %d, still at or before the old round's %d", floor, held)
+	}
+	r.roll()
+	sts := r.crashCleaned(5, 6)
+	if got := sts[6]; got.Base().Index != boot.Index || got.Base().Term != boot.Term || !reflect.DeepEqual(got.Base().ConfState.Voters, boot.ConfState.Voters) {
+		t.Fatalf("the shard recovered base %+v, want %+v", got.Base(), boot)
+	}
+}
+
 // A deleted shard whose oldest live round holds an entry past its commit is written again whole
 // by a checkpoint, the deletion flag with it: once the rewrite kills the deletion round, a crash
 // still restarts the shard deleted, with every entry and its hard state.
