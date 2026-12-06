@@ -136,6 +136,7 @@ func (d *dcluster) tend() {
 	}
 	next, _, _ := Next(&c.table, d.a.inputs(c))
 	if len(MakeDelta(&c.table, &next).Entries) > 0 {
+		c.noteTable(&next)
 		c.table = next
 		for n := range c.reps {
 			if c.s.Node(uint32(n)).Up() && !d.cut[n] {

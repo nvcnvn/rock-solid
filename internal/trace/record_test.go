@@ -95,6 +95,8 @@ var everyName = []string{
 	"1000000 1.0 output pass=0 LeaseFault fault=2 cut=999990",
 	"1000000 1.0 output pass=0 LeaseHeld grantor=2 valid=1 live=1",
 	"1000000 1.0 event pass=0 LinkClosed peer=3.1 why=no_buffer errno=0",
+	"1000263 2 output pass=90 OwnFail chunk=9 version=4294967298",
+	"1000263 2 output pass=91 Full",
 }
 
 const scenarioExample = `1000250 2 syscall pass=81 epoll_wait ready=3

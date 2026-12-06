@@ -215,6 +215,10 @@ const (
 	OutLeaseHeld
 	// EvLinkClosed, a TCP driver ending its connection to a peer loop: peer why errno.
 	EvLinkClosed
+	// OutOwnFail, a primary's own log failing a client version it ordered: chunk version.
+	OutOwnFail
+	// OutFull, a disk's store turning Full: its log has no room for a PG's decision.
+	OutFull
 	numNames
 )
 
@@ -363,6 +367,8 @@ var schemas = [numNames]schema{
 	OutLeaseFault:     {"LeaseFault", KindOutput, []field{{"fault", typeNum}, {"cut", typeNum}}},
 	OutLeaseHeld:      {"LeaseHeld", KindOutput, []field{{"grantor", typeNum}, {"valid", typeBool}, {"live", typeBool}}},
 	EvLinkClosed:      {"LinkClosed", KindEvent, []field{fPeer, {"why", typeClose}, {"errno", typeNum}}},
+	OutOwnFail:        {"OwnFail", KindOutput, []field{fChunk, fVer}},
+	OutFull:           {"Full", KindOutput, nil},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and

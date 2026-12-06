@@ -684,7 +684,7 @@ func (v *view) pgs() []PGStatus {
 			for k, m := range e.Members {
 				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0}
 				if prim != nil && prim.Active && m.Mark == "down" {
-					pm.Unreached, pm.Gone = prim.FullReplied&(1<<k) == 0, prim.FullGone&(1<<k) != 0
+					pm.Unreached, pm.Gone = prim.DownReplied&(1<<k) == 0, prim.FullGone&(1<<k) != 0
 				}
 				if m.Mark == "up" {
 					s.Up++

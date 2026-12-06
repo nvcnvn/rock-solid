@@ -286,15 +286,7 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 		r.lateFull(l, disk, decided, chunks, out)
 		return
 	}
-	out.note(trace.OutReply, pgField(pg), uint64(interval), uint64(disk), uint64(decided), 0)
-	for j := range chunks {
-		c := &chunks[j]
-		var list uint64
-		if c.Listed {
-			list = c.Kept + 1
-		}
-		out.note(trace.OutReplyChunk, uint64(disk), c.Chunk.Hash(), c.Whole, c.Logged, list)
-	}
+	noteReply(pg, interval, disk, decided, chunks, out)
 	rp := peerReply{disk: disk, decided: decided, chunks: slices.Clone(chunks)}
 	if j := slices.IndexFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }); j >= 0 {
 		pr.replies[j] = rp
@@ -329,6 +321,18 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 	r.decide(ctx, i, out)
 }
 
+func noteReply(pg core.PGID, interval, disk, decided uint32, chunks []ChunkPeer, out *ReplicaOutput) {
+	out.note(trace.OutReply, pgField(pg), uint64(interval), uint64(disk), uint64(decided), 0)
+	for j := range chunks {
+		c := &chunks[j]
+		var list uint64
+		if c.Listed {
+			list = c.Kept + 1
+		}
+		out.note(trace.OutReplyChunk, uint64(disk), c.Chunk.Hash(), c.Whole, c.Logged, list)
+	}
+}
+
 // lateFull takes a reply that came after the decision from a member down for a full log: each chunk the decision
 // left unfound that it holds clean at the kept version has it as a source, since what activation hides cannot tell
 // the reply from one in time.
@@ -338,7 +342,7 @@ func (r *Replica) lateFull(l *lead, disk, decided uint32, chunks []ChunkPeer, ou
 	if !downIn(e, disk) || slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }) {
 		return
 	}
-	out.note(trace.OutReply, pgField(l.pg), uint64(l.interval), uint64(disk), uint64(decided), 0)
+	noteReply(l.pg, l.interval, disk, decided, chunks, out)
 	pr.replies = append(pr.replies, peerReply{disk: disk, chunks: slices.Clone(chunks)})
 	for i := range chunks {
 		c := &chunks[i]
@@ -621,7 +625,7 @@ func (l *lead) decision(c core.ChunkID) (keptChunk, bool) {
 // decision counted, and of those a recovery read found not holding a chunk's kept version, which serve no read since.
 func (r *Replica) FullSources(pg core.PGID, interval uint32) (replied, gone uint8) {
 	if l := r.leadIn(pg, interval); l != nil && l.active {
-		return l.fullReplied, l.fullGone
+		return l.downReplied, l.fullGone
 	}
 	return 0, 0
 }

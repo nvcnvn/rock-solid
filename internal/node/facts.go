@@ -194,7 +194,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				if l, ok := r.Lead(pg, e.Interval); ok {
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
 					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, nil)
-					mf.FullReplied, mf.FullGone = r.FullSources(pg, e.Interval)
+					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
 					switch {
 					case l.Active && e.Recovered:
 						mf.State = "recovered"

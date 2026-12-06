@@ -206,3 +206,47 @@ func TestRunKeepsALogItsDisksReplyCountedBeforeAPeerLineMovedBeforeAFormat(t *te
 		t.Errorf("logged at %d, peer at %d, format at %d: lines %q", logged, peer, format, g.lines)
 	}
 }
+
+func TestRunJoinsAReplyAfterTheDecisionToItsPeerLine(t *testing.T) {
+	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
+	reply := func(d uint64) []trace.Record {
+		return []trace.Record{rec(0, trace.OutReply, pg, iv, d, 1), rec(0, trace.OutReplyChunk, d, c, v, v, 0)}
+	}
+	recs := []trace.Record{rec(0, trace.OutSend, 1, c, pg, 4096, 1)}
+	recs = append(recs, reply(1)...)
+	recs = append(recs, rec(0, trace.OutDecide, pg, iv))
+	recs = append(recs, reply(2)...)
+	g := runOf(pg, recs...)
+	var peers []string
+	for _, l := range g.lines {
+		if strings.Contains(l, `"peer"`) {
+			peers = append(peers, l)
+		}
+	}
+	if len(peers) != 1 || !strings.Contains(peers[0], "j |-> {1, 2}") || !strings.Contains(peers[0], "[d |-> 2, c |-> 1,") {
+		t.Errorf("peer lines %q, want one whose J and replies take disk 2", peers)
+	}
+}
+
+func TestRunMapsAFullDisksStepsToTheSpecsFullActions(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	table := func(epoch, iv, mark uint64) []trace.Record {
+		return []trace.Record{rec(9, trace.OutTable, epoch), rec(9, trace.OutEntry, pg, iv, 1, 2),
+			rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, mark, 0), rec(9, trace.OutMember, pg, 3, 0, 0)}
+	}
+	recs := table(1, 1, 0)
+	recs = append(recs, rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutOrder, 1, c, v, 1), rec(0, trace.OutOwnFail, c, v),
+		rec(1, trace.OutFull), rec(1, trace.OutMemberFail, c, v, 0, 0, 0), rec(0, trace.OutFail, c, v))
+	recs = append(recs, table(2, 2, 1)...)
+	recs = append(recs, rec(0, trace.OutAdopt, 2))
+	g := newGen()
+	g.run(recs)
+	kind := regexp.MustCompile(`k \|-> "([a-z]+)"`)
+	var kinds []string
+	for _, l := range g.lines {
+		kinds = append(kinds, kind.FindStringSubmatch(l)[1])
+	}
+	if want := []string{"send", "order", "ownfail", "fill", "full", "failfull", "table", "adopt"}; !slices.Equal(kinds, want) {
+		t.Errorf("kinds %q, want %q", kinds, want)
+	}
+}

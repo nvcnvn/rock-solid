@@ -150,8 +150,8 @@ type lead struct {
 	// meanwhile rather than wait for, since the recovered report waits for no leaving member.
 	roomless bool
 	full     uint8
-	// fullReplied is the places of the down members whose peering reply the decision counted, fullGone those a recovery read found not holding the kept version.
-	fullReplied, fullGone uint8
+	// downReplied is the places of the down members whose peering reply the decision counted, fullGone those a recovery read found not holding the kept version.
+	downReplied, fullGone uint8
 }
 
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
@@ -286,10 +286,10 @@ type Replica struct {
 	// recs is the recoveries under way, released the held writes a recovery lets go.
 	recs     []recovery
 	released []heldMsg
-	// replaying is set while held writes are taken again, for the fenceOnArrival plant.
-	replaying bool
-	waits     bool
-	plant     replicaPlants
+	// replaying is set while held writes are taken again, for the fenceOnArrival plant; stFull once the store turned Full.
+	replaying, stFull bool
+	waits             bool
+	plant             replicaPlants
 	// disks is each disk's size and the live blocks it last reported, by disk ID; pools the pools'
 	// settings and outstanding grants, as of the leader's table at epoch grantsAsOf; slots each
 	// pool's member slots on each disk in the table; live and poolLive this disk's live blocks, in
@@ -1565,9 +1565,7 @@ func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
 		x.trims = x.trims[:0]
 	}
 	r.reportRecovered(false, out)
-	if r.st.Err() != nil {
-		r.storeFailed(ctx, out)
-	}
+	r.storeHealth(ctx, out)
 	out.Actions = append(out.Actions, r.sout.Actions...)
 	r.sout.Actions = r.sout.Actions[:0]
 	r.ask(out)
@@ -1699,7 +1697,7 @@ func (r *Replica) logged(ctx *core.Context, l Reply, out *ReplicaOutput) {
 		r.vers[i].u.Version, r.vers[i].ordered = l.Version, true
 	}
 	if l.Err != nil {
-		r.fail(ctx, i, Response{}, out)
+		r.ownFailed(ctx, i, out)
 		return
 	}
 	r.vers[i].logged = true

@@ -54,6 +54,12 @@ type reply struct {
 	late    []string
 }
 
+// decision is a peer line and the kept and listed versions it was written with.
+type decision struct {
+	line         string
+	kept, listed []string
+}
+
 type gen struct {
 	pgs     []uint64
 	chunks  []uint64
@@ -86,7 +92,11 @@ type gen struct {
 	epochs    map[uint64]int
 	lines     []string
 	replies   map[[3]uint64]map[uint64]*reply
-	cur       *reply
+	// peerLine is the peer line of each [node, pg, interval] an OutDecide named and that has not activated or crashed since,
+	// with its kept and listed versions, to take a reply that comes after it.
+	peerLine map[[3]uint64]decision
+	// full holds the spec disks whose store turned Full.
+	full map[uint64]bool
 	// decisions holds each [node, pg, interval] an OutDecide named.
 	decisions map[[3]uint64]bool
 	// listedBy holds each [pg, interval, disk, chunk] a decision listed.
@@ -206,41 +216,6 @@ func (g *gen) crash(n int) {
 	g.line(`k |-> "restart", n |-> %d`, n)
 }
 
-// repliedLater reports whether node n, PG f's primary of iv, took its own disk's peering reply, or its disk answered a later primary, listing chunk c, or one whose decision listed c on that disk, for an interval after iv and after every interval n decided that some primary activated since: a recovery write of c in iv that lands now changes no list that decision reads, as a demoted primary's gated write lands only at the next decision its disk persists. A reply of an interval a later activated decision of n passed over is no longer read, nor is one of an interval not yet decided whose PG's next decision in rest is of a later interval: that decision reads a later reply, taken after the write landed.
-func (g *gen) repliedLater(n int, f, c, iv uint64, rest []trace.Record) bool {
-	own, ok := g.nodeDisk[n]
-	if !ok {
-		own = uint64(n)
-	}
-	after := iv
-	for k := range g.decisions {
-		if k[0] == uint64(n) && k[1] == f && k[2] <= g.activated[f] {
-			after = max(after, k[2])
-		}
-	}
-	for k, got := range g.replies {
-		if k[1] != f || k[2] <= after || !g.decisions[k] && decidedNext(rest, f) > k[2] {
-			continue
-		}
-		for d, x := range got {
-			if g.disk(d) == own && (x.chunks[c][2] != 0 || g.listedBy[[4]uint64{f, k[2], d, c}]) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// decidedNext returns the interval of PG f's first decision in rest, or 0 for none.
-func decidedNext(rest []trace.Record, f uint64) uint64 {
-	for _, x := range rest {
-		if x.Name == trace.OutDecide && x.Fields[0] == f {
-			return x.Fields[1]
-		}
-	}
-	return 0
-}
-
 // leave marks that node n leaves PG f's activated interval at the next line.
 func (g *gen) leave(n int, f uint64) {
 	k := [2]uint64{uint64(n), f}
@@ -327,6 +302,12 @@ func (g *gen) classify(epoch uint64, changed []uint64, next map[uint64]*entry) {
 		}
 	}
 	for _, k := range sortedPairs(marked) {
+		// The detector marks a full disk down as stalled the moment its heartbeat says full: FailFull, no planned mark.
+		if k[1] == 1 && g.full[g.disk(k[0])] {
+			g.tables++
+			g.line(`k |-> "failfull", d |-> %d`, g.disk(k[0]))
+			continue
+		}
 		g.planned(fmt.Sprintf(`[k |-> "mark", d |-> %d, to |-> "%s"]`, g.disk(k[0]), marks(k[1])))
 	}
 	for _, f := range changed {
@@ -635,6 +616,8 @@ func (g *gen) run(recs []trace.Record) {
 				kind = "gone"
 			} else if r.Fields[4] != 0 {
 				kind = "unready"
+			} else if g.full[g.specDisk(n)] {
+				kind = "full"
 			}
 			if r.Fields[3] != 0 {
 				kind += "recover"
@@ -769,10 +752,24 @@ func (g *gen) run(recs []trace.Record) {
 			if g.replies[key] == nil {
 				g.replies[key] = map[uint64]*reply{}
 			}
-			g.cur = &reply{decided: r.Fields[3], chunks: map[uint64][3]uint64{}}
-			g.replies[key][r.Fields[2]] = g.cur
-		case trace.OutReplyChunk:
-			g.cur.chunks[r.Fields[1]] = [3]uint64{r.Fields[2], r.Fields[3], r.Fields[4]}
+			x := &reply{decided: r.Fields[3], chunks: map[uint64][3]uint64{}}
+			for ; i < len(recs) && recs[i].Name == trace.OutReplyChunk && recs[i].Node == r.Node; i++ {
+				x.chunks[recs[i].Fields[1]] = [3]uint64{recs[i].Fields[2], recs[i].Fields[3], recs[i].Fields[4]}
+			}
+			g.replies[key][r.Fields[2]] = x
+			// A reply after the decision, a down member's before activation, is one the code's decision takes in (lateFull):
+			// the spec's Peer reads it in J. It may only clear an unfound mark, which the spec's unf reads of a full disk.
+			if d, ok := g.peerLine[key]; ok {
+				text := "[" + g.peerText(key, d.kept, d.listed) + "]"
+				g.lines[slices.Index(g.lines, d.line)] = text
+				g.peerLine[key] = decision{text, d.kept, d.listed}
+			}
+		case trace.OutOwnFail:
+			g.ownOpen[n] = dropVersion(g.ownOpen[n], r.Fields[0], r.Fields[1])
+			g.line(`k |-> "ownfail", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[1]))
+		case trace.OutFull:
+			g.full[g.specDisk(n)] = true
+			g.line(`k |-> "fill", d |-> %d`, g.specDisk(n))
 		case trace.OutDecide:
 			kept := make([]string, len(g.chunks))
 			for j := range kept {
@@ -795,6 +792,7 @@ func (g *gen) run(recs []trace.Record) {
 		case trace.OutActivate:
 			g.primary[r.Fields[0]] = n
 			g.activated[r.Fields[0]] = r.Fields[1]
+			delete(g.peerLine, [3]uint64{uint64(n), r.Fields[0], r.Fields[1]})
 			delete(g.restarted, [2]uint64{uint64(n), r.Fields[0]})
 			for k := range g.left {
 				if k[1] == r.Fields[0] {
@@ -803,6 +801,11 @@ func (g *gen) run(recs []trace.Record) {
 			}
 			g.line(`k |-> "activate", n |-> %d, p |-> %d, iv |-> %d`, n, g.pg(r.Fields[0]), r.Fields[1])
 		case trace.EvCrash:
+			for k := range g.peerLine {
+				if k[0] == uint64(n) {
+					delete(g.peerLine, k)
+				}
+			}
 			for _, f := range g.pgs {
 				g.restarted[[2]uint64{uint64(n), f}] = true
 				if g.primary[f] == n {
@@ -834,82 +837,6 @@ func (g *gen) specDisk(n int) uint64 {
 		return d
 	}
 	return uint64(n)
-}
-
-// decide writes the peer line of decision r. Peer reads each reply from the state of the disk that sent it, and Format
-// gives a node a new spec disk, so the line goes before the format of any disk that answered.
-func (g *gen) decide(n int, r *trace.Record, kept, listed []string) {
-	key := [3]uint64{uint64(n), r.Fields[0], r.Fields[1]}
-	g.decisions[key] = true
-	got := g.replies[key]
-	var ds []uint64
-	for d := range got {
-		ds = append(ds, d)
-	}
-	slices.Sort(ds)
-	var rep, j []string
-	at := len(g.lines)
-	for _, d := range ds {
-		j = append(j, strconv.FormatUint(g.disk(d), 10))
-		if p, ok := g.formatAt[g.disk(d)]; ok {
-			at = min(at, p)
-		}
-		x := got[d]
-		for _, h := range g.chunks {
-			cv, ok := x.chunks[h]
-			if !ok && g.chunkPG[g.chunk(h)-1] != g.pg(r.Fields[0]) {
-				continue
-			}
-			list := "-1"
-			if cv[2] != 0 {
-				list = ver(cv[2] - 1)
-			}
-			rep = append(rep, fmt.Sprintf("[d |-> %d, c |-> %d, whole |-> %s, logged |-> %s, list |-> %s, decided |-> %d]", g.disk(d), g.chunk(h), ver(cv[0]), ver(cv[1]), list, x.decided))
-		}
-	}
-	g.lineAt(at, `k |-> "peer", n |-> %d, p |-> %d, iv |-> %d, j |-> {%s}, kept |-> <<%s>>, listed |-> {%s}, rep |-> {%s}`,
-		n, g.pg(r.Fields[0]), r.Fields[1], strings.Join(j, ", "), strings.Join(kept, ", "), strings.Join(listed, ", "), strings.Join(rep, ", "))
-	at = g.countedBefore(at, got)
-	for _, d := range ds {
-		for _, l := range got[d].late {
-			if i := slices.Index(g.lines, l); i >= 0 && i < at {
-				g.moveLine(i, at)
-				at--
-			}
-		}
-	}
-}
-
-// persistedUnrecorded writes a persisted line for each member of decision r whose list became durable with no Persisted record, as when its node crashed before the store's answer: a later reply of its disk reports r's interval as its decision. It writes none for an interval activated later, since the primary activates only on answers it heard.
-func (g *gen) persistedUnrecorded(n int, r *trace.Record, rest []trace.Record) {
-	pg, iv := r.Fields[0], r.Fields[1]
-	if slices.ContainsFunc(rest, func(x trace.Record) bool {
-		return x.Name == trace.OutActivate && x.Fields[0] == pg && x.Fields[1] == iv
-	}) {
-		return
-	}
-	var ds []uint64
-	for d := range g.replies[[3]uint64{uint64(n), pg, iv}] {
-		ds = append(ds, d)
-	}
-	slices.Sort(ds)
-	for _, d := range ds {
-		recorded, durable := false, false
-		for k := range rest {
-			x := &rest[k]
-			switch {
-			case x.Name == trace.OutPersisted && x.Fields[0] == pg && x.Fields[1] == iv && x.Fields[2] == d:
-				recorded = true
-			case x.Name == trace.OutReply && x.Fields[0] == pg && x.Fields[2] == d && x.Fields[3] == iv:
-				durable = true
-			}
-		}
-		if durable && !recorded {
-			key := [3]uint64{d, pg, iv}
-			g.line(`k |-> "persisted", d |-> %d, p |-> %d, iv |-> %d, again |-> FALSE`, g.disk(d), g.pg(pg), iv)
-			g.lists[key] = true
-		}
-	}
 }
 
 func (g *gen) write(w *bufio.Writer, module string) {
@@ -966,7 +893,7 @@ var heardToken = regexp.MustCompile(`@heard[0-9]+@`)
 func newGen() *gen {
 	return &gen{entries: map[uint64]*entry{}, initial: map[uint64]entry{}, wid: map[[2]uint64]int{}, byID: map[uint64]int{}, verWrite: map[[2]uint64]int{}, answer: map[int]string{}, unanswered: map[int]int{}, mergedAt: map[int]int{}, takenAt: map[int]int{}, heardOK: map[string]bool{}, watermark: map[[3]uint64]uint64{}, epochs: map[uint64]int{}, replies: map[[3]uint64]map[uint64]*reply{}, decisions: map[[3]uint64]bool{},
 		lists: map[[3]uint64]bool{}, operatorAsk: map[uint64]bool{}, restarted: map[[2]uint64]bool{}, diskIDs: map[uint64]uint64{}, primary: map[uint64]int{}, ownOpen: map[int][][2]uint64{}, memberOpen: map[int][][2]uint64{},
-		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}}
+		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, peerLine: map[[3]uint64]decision{}, full: map[uint64]bool{}}
 }
 
 func main() {

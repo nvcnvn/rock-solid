@@ -26,12 +26,14 @@ TVer(k, n) == k * TBase + n
 TIvOfV(v) == v \div TBase
 TCnt(v) == v % TBase
 
-\* No traced run injects a disk fault, so the one MemberFail a trace takes is an
-\* unready line, a refusal while the member's store replays its log after a
+\* The one disk fault a traced run injects is a log that fills (a fill line). A
+\* primary's own log may fail a version for room before its store counts as
+\* full, which the spec takes as the ownfail fault. The one MemberFail a trace
+\* takes is an unready line, a refusal while the member's store replays its log after a
 \* restart: a refusal of a version of its interval by a store that serves, an
 \* mfail line, has no step. That no step, not UnchangedIntervalAccepts, which
 \* a budget for "mfail" leaves silent on refusals, is what rejects one.
-TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late"},
+TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late", "fill"},
               t |-> 0, k |-> 100000, s |-> 100000]}
 TMaint == [p \in TPG |-> FALSE]
 TRates == [n \in TNode |-> {1000}]
@@ -237,6 +239,14 @@ Line(l) ==
                     /\ pend' = pend \ {x \in pend : x.n = n /\ x.r = run[n] /\ x.c = l.c /\ x.v > l.v}
              ELSE /\ ~\E r \in pend : r.c = l.c /\ r.v > l.v
                   /\ UNCHANGED vars
+    \/ /\ l.k = "full"
+       /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : FullRefuses(m)
+    \/ /\ l.k = "ownfail"
+       /\ \E r \in {x \in ownw : x.n = l.n /\ x.c = l.c /\ x.v = l.v} : OwnFail(l.n, r)
+    \/ /\ l.k = "fill"
+       /\ Fill(l.d)
+    \/ /\ l.k = "failfull"
+       /\ FailFull(l.d)
     \/ /\ l.k = "mayfail"
        /\ \/ UNCHANGED vars
           \/ /\ LostAbove(l)

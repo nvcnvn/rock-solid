@@ -167,7 +167,8 @@ cover() {
 		}
 		BEGIN {
 			split("fold Fold renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail " \
-				"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery mayfail OwnFail restart Restart format Format recovered Recover recoveredlate Recover mayrecover Recover " \
+				"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses " \
+				"fill Fill failfull FailFull restart Restart format Format recovered Recover recoveredlate Recover mayrecover Recover " \
 				"reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk " \
 				"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill " \
 				"plan.minlive SetMinLive plan.edit Edit lost Lost committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer " \
@@ -217,6 +218,7 @@ coverage() {
 			if (!("epoch" in m)) exit
 			# Untaken, with why: Persist, compressed into Peer; CounterOut, which needs a chunk at 1,000,000 versions;
 			# MemberFail, taken only on a refusal by a store not serving, and Stale, which no traced run reaches;
+			# FullRefuses, as the traced full disk is the primary, whose own log fails its writes;
 			# AskNext, whose lines find the ask already made; GoneRefusesRecovery, whose refusals land after the
 			# interval ended; Refuse, which has no record; SetMinLive, Die, ApplyFence, Isolate, Split and GiveUp, which no
 			# traced run does; Fortify to StepDown, as MaxTerm is 0. The lease traces have one grantor and fault
@@ -233,7 +235,7 @@ coverage() {
 			never = ""
 			n = split("Fold Renew Adopt Peer Activate CounterOut AskNext RestartAsk ReportRecovered Persist Recover Send Order Refuse Deliver PastRefuses OwnLogged Answer " \
 				"Fortify BootUp MarkDisk Replace Rotate Add Remove Drop Stay Refill Lost GiveUp SetMinLive Split Edit Die ApplyFence Isolate MemberFail GoneRefuses GoneRefusesRecovery OwnFail " \
-				"LoseAnswer Reanswer LoseReanswer Stale Trim OpenGrant OpenLapse Suspend Wake Freeze Thaw RateStep Restart Reboot Format NetFault Elect Transfer StepDown " \
+				"Fill FailFull FullRefuses LoseAnswer Reanswer LoseReanswer Stale Trim OpenGrant OpenLapse Suspend Wake Freeze Thaw RateStep Restart Reboot Format NetFault Elect Transfer StepDown " \
 				"Ask Grant GrantRefused SendHb RecvGrant RecvHb RoundTrip Beat EndWait Tick", a)
 			for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
 			print "never taken:" never

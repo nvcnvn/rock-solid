@@ -1109,11 +1109,11 @@
             "minimum": 0,
             "type": "integer"
           },
-          "full_gone": {
+          "down_replied": {
             "minimum": 0,
             "type": "integer"
           },
-          "full_replied": {
+          "full_gone": {
             "minimum": 0,
             "type": "integer"
           },

@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // fullDisk is the disk whose log fills: node 0's, on the fault run's small disk, the other
@@ -20,8 +21,9 @@ const (
 func fullChunk(i int) core.ChunkID { return chunkIn(pg0, 4, uint32(i/fullWrites)) }
 
 // fullMember fills fullDisk's log with writes of new blocks to PG 0 on the stand-in authority, with
-// the detector and plant set, until its store is Full: from then each of its PGs must leave it out to
-// peer. It returns the cluster at that point and the next write's index.
+// the detector, and plant set once the first interval activated, until its store is Full: from then
+// each of its PGs must leave it out to peer. It returns the cluster at that point and the next
+// write's index.
 func fullMember(t *testing.T, seed uint64, plant func(*dcluster)) (*dcluster, int) {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
@@ -36,13 +38,13 @@ func fullMember(t *testing.T, seed uint64, plant func(*dcluster)) (*dcluster, in
 	for _, r := range d.reps {
 		r.Store().plant = d.storePlants
 	}
+	d.run(3 * sec)
 	if plant != nil {
 		plant(d)
 		for _, r := range d.reps {
 			r.plant = d.replicaPlants
 		}
 	}
-	d.run(3 * sec)
 	st := d.reps[d.node(fullDisk)].Store()
 	i := 0
 	for ; !st.Full(); i++ {
@@ -267,5 +269,76 @@ func TestAFullPrimarysChunkStaysReadableWhenItsReplyComesAfterActivation(t *test
 	r, want := readFullChunk(t, d, i, nil)
 	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
 		t.Fatalf("a read after disk %d's late reply: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+	}
+}
+
+// Full-disk runs the spec takes whole: a full primary marked down holds the one clean copy of a chunk,
+// which its PG recovers from it, with recovery off until an interval after the one that activated
+// without it, where its reply comes after the decision; at seed 8 with a recovery op of the chunk
+// pending on the full disk; and with its peering reply coming after the decision, before activation
+// (lateFull), its messages and member 3's to the new primary queued so that it lands between the two.
+// The run with neither is the first interval of the next-interval run.
+func TestConformScriptedFull(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		seed uint64
+		run  func(d *dcluster) func()
+	}{
+		{"scripted-full-pending", 8, nil},
+		{"scripted-full-next", 1, func(d *dcluster) func() {
+			recover := func(on bool) {
+				for _, r := range d.reps {
+					r.plant.noRecovery = !on
+				}
+			}
+			recover(false)
+			return func() {
+				_, e := d.table.entry(pg0)
+				d.s.Node(d.client.Node).Output(d.client, trace.Record{Name: trace.OutAsk, Fields: [trace.MaxFields]uint64{pgField(pg0), uint64(e.Interval)}})
+				d.publish(d.next(func(t *Table) { setInterval(t, pg0, e.Interval+1) }), true)
+				recover(true)
+				d.run(3 * sec)
+			}
+		}},
+		{"scripted-full-late", 1, func(d *dcluster) func() {
+			f, p, m := uint32(d.node(fullDisk)), uint32(d.node(2)), uint32(d.node(3))
+			d.s.Queue(f, p, 4_100_000)
+			d.s.Queue(m, p, 500_000)
+			decided, late := map[[2]uint64]bool{}, false
+			d.onEvent = func(n int, _ *core.Event, done bool) {
+				for _, r := range d.notes[n] {
+					switch k := [2]uint64{r.Fields[0], r.Fields[1]}; {
+					case !done:
+					case r.Name == trace.OutDecide:
+						decided[k] = true
+					case r.Name == trace.OutReply:
+						late = late || decided[k]
+					}
+				}
+			}
+			return func() {
+				if !late {
+					t.Fatal("no peering reply came after its decision")
+				}
+				d.s.Queue(f, p, 0)
+				d.s.Queue(m, p, 0)
+				d.run(5 * sec)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d, i := fullMember(t, c.seed, func(d *dcluster) { d.conformBegin() })
+			var then func()
+			if c.run != nil {
+				then = c.run(d)
+			}
+			r, want := readFullChunk(t, d, i, then)
+			if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+				t.Fatalf("a read after disk %d was marked down full: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+			}
+			conformWrite(t, c.name, d.rcluster)
+		})
 	}
 }

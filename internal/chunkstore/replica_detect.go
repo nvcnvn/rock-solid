@@ -4,6 +4,7 @@ import (
 	"math/bits"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // MemberTimeoutAfter is member_timeout: how long a disk's oldest unfinished I/O, or a primary's wait for a member's acknowledgment, may last before the disk counts as stalled.
@@ -66,6 +67,27 @@ func (r *Replica) diskState(ctx *core.Context) DiskState {
 	// may stay clear when it should be raised and Unbalanced be raised falsely. Carry more pools if a disk ever holds that many.
 	pools := r.poolLive[:min(len(r.poolLive), MaxDiskPools)]
 	return DiskState{Log: r.cfg.Log, Fill: fill, Oldest: r.st.Oldest(ctx.Now, ctx.Stood), Failed: r.st.Err() != nil, Full: r.st.Full(), Pools: pools}
+}
+
+// storeHealth notes the store turning Full, and refuses what the primary holds once the store failed.
+func (r *Replica) storeHealth(ctx *core.Context, out *ReplicaOutput) {
+	if full := r.st.Full(); full != r.stFull {
+		r.stFull = full
+		if full {
+			out.note(trace.OutFull, 0, 0, 0, 0, 0)
+		}
+	}
+	if r.st.Err() != nil {
+		r.storeFailed(ctx, out)
+	}
+}
+
+// ownFailed fails version i, whose record its own store failed to log.
+func (r *Replica) ownFailed(ctx *core.Context, i int, out *ReplicaOutput) {
+	if v := &r.vers[i]; !v.recover {
+		out.note(trace.OutOwnFail, v.u.Chunk.Hash(), v.u.Version, 0, 0, 0)
+	}
+	r.fail(ctx, i, Response{}, out)
 }
 
 // Fill is the disk's live blocks as admission or the last heartbeat summed them.
