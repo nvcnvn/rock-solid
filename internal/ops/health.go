@@ -263,8 +263,9 @@ type GroupStatus struct {
 	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
 	// whose leader this collector did not read.
 	Purge string `json:"purge" name:"no"`
-	// purgeBad is whether Purge says the purger is missing or stalled.
-	purgeBad bool
+	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
+	// lost its majority for good.
+	purgeBad, lost bool
 	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
 	// and electing whether that alone keeps it from Healthy, within a failover's budget.
 	leaderless, electing bool
@@ -752,6 +753,8 @@ func (v *view) items(st *Status) {
 		switch {
 		case g.Health == Healthy:
 			continue
+		case g.lost:
+			id = "group_lost"
 		case (g.Control && g.Leader == 0 || g.leaderless) && g.Health > Degraded:
 			id = "no_leader"
 		case g.Health > Degraded:

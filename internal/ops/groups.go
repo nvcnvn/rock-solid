@@ -85,9 +85,12 @@ func (v *view) groups() []GroupStatus {
 				}
 			}
 		}
-		var live, empty, read uint32
-		var causes []string
+		var live, empty, read, blanks uint32
+		var causes, lost []string
 		for _, vt := range g.Voters {
+			if why := v.lostLog(vt.Disk); why != "" {
+				lost = append(lost, fmt.Sprintf("replica %d's disk %d %s", vt.ID, vt.Disk, why))
+			}
 			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
 			halted, blank := false, false
 			for _, f := range v.read {
@@ -114,6 +117,9 @@ func (v *view) groups() []GroupStatus {
 			if up && blank {
 				empty++
 			}
+			if blank {
+				blanks++
+			}
 			if up && !halted && !blank {
 				live++
 			}
@@ -128,6 +134,12 @@ func (v *view) groups() []GroupStatus {
 		}
 		if read > 0 && s.Leader == 0 {
 			s.noLeader(v.in.leaderless(g.Group))
+		}
+		// A voter at term 0 with nothing committed is one no leader reached, so the group's
+		// configuration may not hold it: the voters that can elect are the others.
+		if n := uint32(len(g.Voters)) - blanks; s.Health == Unavailable && s.Leader == 0 && len(lost) > 0 && 2*(n-uint32(len(lost))) <= n {
+			s.lost = true
+			s.Text += "; " + strings.Join(lost, ", and ") + ", so no majority of its voters with a log can return, and only a restore from a metadata export brings the group back: rock-solid meta restore -from <the newest verified export>"
 		}
 		out = append(out, s)
 	}
@@ -289,4 +301,35 @@ func (v *view) purger(group uint64) (string, bool) {
 	stalled := time.Duration(p.StalledUs) * time.Microsecond
 	text := fmt.Sprintf("its purger on %s holds %s, none finished for %s", NodeName(node), count(int(p.Pending), "purge entry"), stalled.Round(time.Second))
 	return text, stalled >= purgeStallAfter
+}
+
+// lostLog says how disk's log is gone for good, "" while it may return: the record holds the disk
+// gone, or another disk now reports from its drive on another node while no node read names the
+// disk's node among its peers, as when a drive was zeroed and started under a new node ID.
+func (v *view) lostLog(disk uint32) string {
+	i := slices.IndexFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == disk })
+	if i < 0 {
+		return ""
+	}
+	d := v.ctl.Disks[i]
+	switch {
+	case d.Gone:
+		return "is retired"
+	case d.Up:
+		return ""
+	}
+	named, read := false, false
+	for _, f := range v.read {
+		read = read || len(f.Node.Hosts) > 0
+		named = named || slices.ContainsFunc(f.Node.Hosts, func(h Host) bool { return h.Node == d.Node })
+	}
+	if !read || named {
+		return ""
+	}
+	for _, x := range slices.Backward(v.ctl.Disks) {
+		if x.Disk > d.Disk && !x.Gone && x.Device == d.Device && x.Node != d.Node {
+			return fmt.Sprintf("was on %s, which no node names among its peers, and its drive reports as disk %d on %s", NodeName(d.Node), x.Disk, NodeName(x.Node))
+		}
+	}
+	return ""
 }

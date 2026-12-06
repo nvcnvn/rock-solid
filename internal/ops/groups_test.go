@@ -1,0 +1,51 @@
+package ops
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// lostVoter is #92 on newCluster: group 2's voter on node 3 is a replacement no leader reached, at
+// term 0 with nothing committed, and node 2's drive, holding its voter, was zeroed and started as
+// node 4, so the record keeps disk 2 down while disk 4 reports from its drive and no node names
+// node 2 among its peers. Every disk's device is one path's, as with plain /dev/vdb on each host.
+func lostVoter(c *cluster) {
+	stopped(c)
+	k := c.node(10).Ctl
+	k.Disks = append(k.Disks, RecordedDisk{Disk: 4, Log: 204, Node: 4, Device: 7, Up: true, Class: "ssd"})
+	for _, f := range c.facts {
+		f.Node.Hosts = slices.DeleteFunc(slices.Clone(f.Node.Hosts), func(h Host) bool { return h.Node == 2 })
+	}
+}
+
+// stopped is lostVoter with node 2 merely stopped: its disk down, its node still every node's peer.
+func stopped(c *cluster) {
+	k := c.node(10).Ctl
+	for i := range k.Disks {
+		k.Disks[i].Device = 7
+	}
+	c.down(2, 120_000_000)
+	for _, n := range []uint32{1, 3} {
+		c.node(n).Replicas[0].Leader = 0
+	}
+	c.node(3).Replicas[0].Term, c.node(3).Replicas[0].Commit = 0, 0
+}
+
+// A group whose voters with a log are no majority once a voter's drive reports as another disk
+// names a restore; with that voter's node merely stopped it keeps group_no_majority, whose action
+// is "bring a voter's node back".
+func TestAGroupsMajorityLostForGoodNamesARestore(t *testing.T) {
+	c := newCluster(1)
+	lostVoter(c)
+	st := c.status()
+	if !st.Fires("group_lost") || st.Fires("group_no_majority") || st.Rule != "group_lost" ||
+		!strings.Contains(st.Text(), "replica 2's disk 2 was on node-2, which no node names among its peers, and its drive reports as disk 4 on node-4, so no majority of its voters with a log can return, and only a restore from a metadata export brings the group back") {
+		t.Fatalf("a voter's drive zeroed under a new node:\n%s", st.Text())
+	}
+	c = newCluster(1)
+	stopped(c)
+	if st = c.status(); st.Fires("group_lost") || st.Rule != "group_no_majority" || strings.Contains(st.Text(), "restore") {
+		t.Fatalf("a voter's node stopped:\n%s", st.Text())
+	}
+}

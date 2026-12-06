@@ -239,12 +239,14 @@ func TestExplainReadsADump(t *testing.T) {
 
 // status, explain and facts read an unpacked support bundle's nodes/<id>/facts.json, redacted, as
 // they read a directory of saved answers. The bundle is #92's, its devices given number tokens: its group 2
-// has lost its majority, as #92 found.
+// has lost its majority for good, as #92 found, so status names the restore.
 func TestStatusReadsASupportBundle(t *testing.T) {
 	const bundle = "testdata/bundle-group2"
 	var out strings.Builder
 	if runStatus([]string{"--from", bundle}, &out, &out); !strings.Contains(out.String(), "2026-12-05 10:41:20 UTC · read 3 of 4 nodes") ||
-		!strings.Contains(out.String(), "metadata group 2: 1 of 3 voters up, no majority") {
+		!strings.Contains(out.String(), "metadata group 2: 1 of 3 voters up, no majority") ||
+		!strings.Contains(out.String(), "replica 1's disk 1 was on node-12, which no node names among its peers, and its drive reports as disk 5 on node-13") ||
+		!strings.Contains(out.String(), "rock-solid meta restore -from <the newest verified export> · group_lost") {
 		t.Fatalf("status of the bundle:\n%s", out.String())
 	}
 	out.Reset()
