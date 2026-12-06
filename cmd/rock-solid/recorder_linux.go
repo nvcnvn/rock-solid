@@ -136,12 +136,13 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		}
 		var boot, raw core.Tick
 		var wall time.Time
+		var cur uint64
 		late := s.gather(func(i int, ctx *core.Context) {
 			s.rings[i].drain(ctx, uint16(i))
 			if i == 0 {
 				boot, raw, wall = ctx.Now, ctx.Raw, time.Now()
 				if s.session != nil {
-					sess = s.session(ctx)
+					cur = s.session(ctx)
 				}
 			}
 		})
@@ -151,7 +152,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 			if stalled = time.Duration(max(s.paused.Swap(0), s.waited0.Swap(0))); stalled <= stallLine {
 				stalled = 0
 			}
-			clock, at = clockLine(clock[:0], boot, raw, wall, s.run, stalled), boot
+			clock, at, sess = clockLine(clock[:0], boot, raw, wall, s.run, stalled), boot, cur
 		}
 		if len(clock) == 0 {
 			continue

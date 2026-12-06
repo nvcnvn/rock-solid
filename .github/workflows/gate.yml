@@ -68,7 +68,7 @@ jobs:
           [ "$pkgs" != rest ] || pkgs=$(go list ./... | grep -vxF "$(go list ./internal/chunkstore ./cmd/rock-solid)")
           go test -p 3 -parallel 4 -timeout 30m $pkgs
       - if: matrix.pkgs == './cmd/rock-solid'
-        run: go test -race -count=1 -run '^TestRingsLeaveALateLoopsDump$' ./cmd/rock-solid
+        run: go test -race -count=1 -run '^(TestRingsLeaveALateLoopsDump|TestRecorderLeavesALateLoopsSession)$' ./cmd/rock-solid
       - if: matrix.pkgs == 'rest'
         run: scripts/raft-tests.sh
       - if: matrix.pkgs == 'rest'
