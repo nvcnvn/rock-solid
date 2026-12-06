@@ -16,7 +16,7 @@ import (
 
 const invMarkedFaulty = "the detector marks down only a disk whose node was cut off, whose I/O stalled or slowed, or whose log failed"
 
-const invStopNotStall = "a disk is never marked stalled for a stop of its own process"
+const invStopNotStall = "a disk is never marked stalled for a stop of its own process or for running slow"
 
 // dcluster is a replica cluster whose stand-in authority runs the detector on a simulated node of its own: the replicas heartbeat it and report the members that keep them waiting over the simulated network, it probes their loops, and the authority publishes a table computed with Next whenever its marks change or a replica asks for an interval or reports an activation.
 // On the real control plane det is nil: its own detector marks the disks, and the run reads its marks
@@ -32,8 +32,8 @@ type dcluster struct {
 	downAt map[uint32]core.Tick
 	// cut is the nodes cut off from the authority, which get no tables.
 	cut map[int]bool
-	// stopped is the disks whose node the run stopped, with no fault of their disk.
-	stopped map[uint32]bool
+	// unstalled is the disks whose node the run stopped, with no fault of their disk, or that it slowed.
+	unstalled map[uint32]bool
 }
 
 func newDCluster(t *testing.T, seed uint64, set sim.Settings) *dcluster {
@@ -71,7 +71,7 @@ func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, 
 		geos = []disklog.Geometry{geo}
 	}
 	c := newRClusterOnDisks(t, tbl, s, edit, geos...)
-	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}, stopped: map[uint32]bool{}}
+	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}, unstalled: map[uint32]bool{}}
 	if real {
 		a.attach(c)
 	} else {
@@ -90,7 +90,7 @@ func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, 
 			return nil
 		}
 		now := d.s.Node(uint32(len(d.reps) + 1)).Context().Now
-		for id := range d.stopped {
+		for id := range d.unstalled {
 			if stalled, _ := d.det.Marked(id, now); stalled {
 				return fmt.Errorf("disk %d marked stalled", id)
 			}
@@ -450,12 +450,33 @@ func TestAStoppedNodesDiskIsNotMarkedStalled(t *testing.T) {
 		d.s.Node(d.client.Node).AddActor(d.client, cl)
 		d.run(3 * sec)
 		disk := uint32(1 + seed%3)
-		d.faulty[disk], d.stopped[disk] = true, true
+		d.faulty[disk], d.unstalled[disk] = true, true
 		stop := MemberTimeoutAfter + core.Tick(core.NewRand(seed^0x5709).Below(4_000_000))
 		d.s.Pause(uint32(d.node(disk)), clock.PauseCounted, stop, false)
 		d.run(stop + 3*sec)
 		if m, since := d.det.Mark(disk); m == MarkDown {
 			t.Fatalf("seed %d: disk %d stopped %d µs, still down 3 s after, since %d", seed, disk, stop, since)
+		}
+	})
+}
+
+// A disk slowed a hundredfold, never failing, while writes wait on it, is never marked stalled:
+// its oldest I/O and its primaries' waits stay under member_timeout. Fail-slow is judged on the
+// latencies primaries report (TestAFailSlowDiskIsMarkedDown).
+func TestASlowDiskIsNotMarkedStalled(t *testing.T) {
+	t.Parallel()
+	seeds.Run(t, 0, 6, func(seed uint64) {
+		d := newDCluster(t, seed, sim.DefaultSettings())
+		cl := &dclient{c: d.rcluster, rng: core.NewRand(seed ^ 0xdec), pipe: 6, at: map[core.RequestID]core.Tick{}}
+		d.s.Node(d.client.Node).AddActor(d.client, cl)
+		d.run(3 * sec)
+		disk := uint32(1 + seed%3)
+		d.faulty[disk], d.unstalled[disk] = true, true
+		d.s.Node(uint32(d.node(disk))).Disk(0).SetSlow(100)
+		ok := cl.ok
+		d.run(4 * MemberTimeoutAfter)
+		if cl.ok == ok {
+			t.Fatalf("seed %d: no write completed while disk %d ran slow", seed, disk)
 		}
 	})
 }

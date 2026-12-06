@@ -905,6 +905,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	if disks == smallMember {
 		smallMemberRun(f, c)
 	}
+	if plant == nil && sched == nil {
+		drawSlow(seed, c.s, 3)
+	}
 	if f.rng.Chance(1, 2) {
 		c.reps[0].Store().cfg.MergeCache = 0
 	}

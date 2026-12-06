@@ -58,12 +58,12 @@ Simulated FUSE clients (`sim.Mount`) are the kernel side of a mount as `fs/fuse`
 
 | Run family | Crash | Partition | Stop | Slow disk | Disk fails | Disk full | Wiped, same ID | Slew | Mixed versions | Duplicates |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Chunk store fault runs (`TestReplicatedWritesSurviveFaults`, the detector runs, `storetest`, give-ups) | yes | yes | yes | a hung disk only | yes | small members | reformat on a failed log | the detector's noisy runs only | no | no |
+| Chunk store fault runs (`TestReplicatedWritesSurviveFaults`, the detector runs, `storetest`, give-ups) | yes | yes | yes | the replicated fault run, one seed in 3, 2 to 100 times; a hung disk in the detector runs | yes | small members | reformat on a failed log | the detector's noisy runs only | no | no |
 | Replica and peering runs (primaries, reads, chunk clients, left members, refills) | yes | yes | yes | no | some | refill runs | primaries run | the read run only | no | no |
 | `internal/fsclient` mount, lock and adoption runs | yes | yes | yes | no | injected chunk errors | refused flushes | no | no: the run's own session lease counts `CLOCK_BOOTTIME` | no | no |
 | `internal/meta` open, read, purge and session runs; `internal/raftshard` voter runs | yes | yes | yes | no | Raft disk runs | grants run | no (unseeded host tests only) | yes | no | Raft runs only |
 | `internal/loop/looptest` stepped loops | yes | no | yes | no | some | some | no | the loop and clock runs only | no | no |
-| `internal/node` runs (failovers, audit, purge, write-back, resume) | yes | yes | yes | no | the dump runs only | write-back run | no | yes | no | no |
+| `internal/node` runs (failovers, audit, purge, write-back, resume) | yes | yes | yes | one seed in 3, 2 to 100 times | the dump runs only | write-back run | no | yes | no | no |
 
 **Invariants.** Each is registered by name, as its component is built, in the run's invariant checker (`sim.Invariants`), most specific first, so a bug that breaks several is named by the one closest to it. A check point follows every step unless a component's tests set another cadence. The chunk store checks whenever its simulated disk goes quiet and after every recovery: its invariants concern what the store holds, which a quiet store still shows, and comparing every read after every disk action would read the whole store once per action. An invariant about a moment, such as two primaries serving at once, needs a check after every step, because the violation can end before the run goes quiet. No check shares the code's own bookkeeping, so a bug cannot hide in both: the byte-range oracle is a plain model of the bytes each acknowledged request sent; the reuse check decodes the manifest a durable header names from the records written, as recovery would; and a cleaner victim's cost is the blocks its rewrites wrote, each run charged in full to every victim it spans, never the guard's own estimate.
 

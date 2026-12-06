@@ -161,6 +161,13 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 		r.ns = append(r.ns, sr)
 		r.s.AddNode(runClock, specs, sr.boot)
 	}
+	// One seed in 3 slows one storage disk 2 to 100 times for the whole run, never failing, from a
+	// source of its own so a seed that draws none keeps its schedule; the seeds pinned for a bug they
+	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 129, 151, 237, 442, 8679) draw none.
+	if rng := core.NewRand(seed ^ 0x5397); rng.Chance(1, 3) {
+		i := rng.Below(uint64(len(devicesOn)))
+		r.s.Node(uint32(firstStore + i)).Disk(int(rng.Below(uint64(devicesOn[i])))).SetSlow(rng.Range(2, 100))
+	}
 	return r
 }
 
