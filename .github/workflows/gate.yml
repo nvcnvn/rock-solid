@@ -135,9 +135,10 @@ jobs:
           # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
           # scripts/model-times.tsv, an unlisted one counted as 600 s: the jobs queue behind every
           # other job for the account's 20 runners, so a long one started last would end last. While
-          # the Mac's runners are up (MAC_RUNNERS, set by their launcher), the plan's last jobs go to
-          # them, two per runner less those any gate already queued there, so a job finds at most one
-          # ahead of it and never holds a gate (docs/design/testing-clusters.md).
+          # the Mac's runners are up (MAC_RUNNERS, set by their launcher), the plan's first, longest
+          # jobs go to them, as the Mac checks about 3 times faster, two per runner less those any gate
+          # already queued there, so a job finds at most one ahead of it and never holds a gate
+          # (docs/design/testing-clusters.md).
           mac=0
           if [ "${MAC_RUNNERS:-0}" -gt 0 ]; then
             busy=$(for s in queued in_progress; do gh run list --workflow gate.yml --status $s --limit 100 --json databaseId -q '.[].databaseId'; done |
@@ -156,7 +157,7 @@ jobs:
                   else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
             | map({name: (.configs[0] + (if (.configs | length) > 1 then " and \(.configs | length - 1) more" else "" end)),
                 configs: (.configs | join(" ")), keys: (.keys | tojson)})
-            | length as $n | to_entries | map(.value + {runner: (if .key >= $n - $mac then "mac" else "hosted" end)})' \
+            | to_entries | map(.value + {runner: (if .key < $mac then "mac" else "hosted" end)})' \
             --argjson mac "$mac" <todo >jobs
           echo "models=$(cat jobs)" >>"$GITHUB_OUTPUT"
       # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
