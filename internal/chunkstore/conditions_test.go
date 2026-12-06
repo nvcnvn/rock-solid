@@ -516,3 +516,24 @@ func worstLoss(p Pool, nodeOf func(id uint32) uint32, f *Figures) error {
 	}
 	return nil
 }
+
+// A leader that takes over while a member is down holds no settled CannotReprotect, and the pool
+// does not settle until the member returns or its PGs refill elsewhere: it evaluates the condition
+// from figures the down disk still counts in at its last report, which no refill pulls low.
+func TestCannotReprotectRisesOnANewLeaderWhileADiskIsDown(t *testing.T) {
+	p := rep(3, 128)
+	disks := make([]Disk, 4)
+	for i := range disks {
+		disks[i] = Disk{ID: uint32(i), Node: uint32(i), Blocks: 1112, Slots: 96, Own: 787 + uint64(1-i/2)}
+		disks[i].Live = disks[i].Own
+	}
+	disks[3].Mark = MarkDown
+	f := p.Capacity(disks, 0, 0)
+	if f.Held <= f.Reprotectable {
+		t.Fatalf("held %d, reprotectable %d", f.Held, f.Reprotectable)
+	}
+	var fresh Conditions
+	if fresh.Update(&f, false); !fresh.CannotReprotect {
+		t.Fatalf("a new leader reads held %d over reprotectable %d with a disk down and raises no CannotReprotect", f.Held, f.Reprotectable)
+	}
+}
