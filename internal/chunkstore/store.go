@@ -195,6 +195,9 @@ type op struct {
 	mapped bool
 	// torn marks a gated version held in part: replay's missing the last entry a crash lost, or a failed write's.
 	torn bool
+	// unsent marks a primary's gated op that failed before it was ordered: no member was sent its
+	// version, so its number is given back, and its client hears the failure with no interval ended.
+	unsent bool
 	// remote counts the blocks of its base the op waits for from another member.
 	remote int
 }
@@ -1073,6 +1076,10 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 			}
 		}
 	}
+	if o.err != nil && o.req.Gated && o.req.Version == 0 && !o.req.Recover {
+		o.unsent = true
+		s.giveBack(cs, o)
+	}
 	cs.pending = append(cs.pending, oi)
 	o.left = len(o.items)
 	if s.plant.ackEarly && o.err == nil {
@@ -1584,23 +1591,6 @@ func (s *Store) Cancel(ctx *core.Context, pool core.PoolID, c core.ChunkID, id u
 		}
 	}
 	return false
-}
-
-// Newest is chunk c of pool's newest ordered version, counting the versions a member was handed and has yet to order and a primary's versions whose records failed, whose numbers are never given again: not the newest version the disk holds whole.
-func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
-	if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok {
-		cs := &s.chunks[ci]
-		v := cs.version
-		for _, oi := range cs.waiting {
-			v = max(v, s.ops[oi].req.Version)
-		}
-		return v
-	}
-	if s.ix == nil {
-		return 0
-	}
-	ch, _ := s.ix.Chunk(pool, c)
-	return ch.Version
 }
 
 // Overwrites reports whether a write of bytes [off, off+n) of chunk c of pool at snapshot epoch epoch adds no live data: every block it covers is in the chunk's live map, written after the chunk's latest freeze, and it needs no new freeze. It looks up the index once per run of blocks.
@@ -2236,7 +2226,7 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	if o.left--; o.left > 0 {
 		return false
 	}
-	if o.req.Gated {
+	if o.req.Gated && !o.unsent {
 		out.Logged = append(out.Logged, Reply{ID: o.req.ID, Version: o.version, Err: o.err})
 	}
 	cs := &s.chunks[o.chunk]
@@ -2252,13 +2242,6 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 		s.gateFailed(o, out)
 	}
 	return true
-}
-
-// memberFailed notes that op o failed if it is a member's, so the chunk's later versions of its interval are refused from then on.
-func (s *Store) memberFailed(o *op) {
-	if cs := &s.chunks[o.chunk]; o.req.Version != 0 && (cs.failed == 0 || o.req.Version < cs.failed) {
-		cs.failed = o.req.Version
-	}
 }
 
 func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {

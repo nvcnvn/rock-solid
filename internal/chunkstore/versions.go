@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"math"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
@@ -50,4 +51,28 @@ func (s *Store) giveBack(cs *chunkState, o *op) {
 			p.prevVer = o.prevVer
 		}
 	}
+}
+
+// memberFailed notes that op o failed if it is a member's, so the chunk's later versions of its interval are refused from then on.
+func (s *Store) memberFailed(o *op) {
+	if cs := &s.chunks[o.chunk]; o.req.Version != 0 && (cs.failed == 0 || o.req.Version < cs.failed) {
+		cs.failed = o.req.Version
+	}
+}
+
+// Newest is chunk c of pool's newest ordered version, counting the versions a member was handed and has yet to order and a primary's versions whose records failed, whose numbers are never given again: not the newest version the disk holds whole.
+func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
+	if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok {
+		cs := &s.chunks[ci]
+		v := cs.version
+		for _, oi := range cs.waiting {
+			v = max(v, s.ops[oi].req.Version)
+		}
+		return v
+	}
+	if s.ix == nil {
+		return 0
+	}
+	ch, _ := s.ix.Chunk(pool, c)
+	return ch.Version
 }

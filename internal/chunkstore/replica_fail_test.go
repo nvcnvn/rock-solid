@@ -702,3 +702,57 @@ func TestNoPeeringAskToAMemberWithNoKnownLoop(t *testing.T) {
 	}), false)
 	c.runFor(MemberTimeoutAfter / 4)
 }
+
+// Regression (seed 62002 of the fault run, issue #98): a primary's store numbered a whole-chunk
+// write 3.9 and failed it, its pool exhausted, before ordering it; the replica, never handed 3.9,
+// kept the interval and sent 3.10, so the members logged the chunk's versions with a gap.
+func TestAWriteFailedBeforeItIsOrderedGivesBackItsNumber(t *testing.T) {
+	t.Parallel()
+	if _, err := runFaultsOn(t, 62002, 2, 24, nil, slotSeed(62002, 16), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The primary's store fails a partial write as it orders it once the base read is back, its pool
+// exhausted: the client hears the failure, and as no member was sent the version, the interval
+// stays open: the next write takes the failed one's number, 1.2, and is acknowledged, and the
+// primary asks for no interval.
+func TestAWriteFailedBeforeItIsOrderedKeepsTheInterval(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	st := c.reps[0].Store()
+	st.cfg.MergeCache = 0
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{1}, core.BlockSize))
+	c.settle()
+	w := c.write(pg0, ch, 10, bytes.Repeat([]byte{2}, 3*core.BlockSize))
+	for c.step() {
+		if ci, ok := st.chunkOf[PoolChunk{testPool, ch}]; ok && len(st.chunks[ci].waiting) > 0 {
+			break
+		}
+	}
+	var held []core.IOBuf
+	exhaust := func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		for b, err := ctx.Pool.Alloc(core.BlockSize); err == nil; b, err = ctx.Pool.Alloc(core.BlockSize) {
+			held = append(held, b)
+		}
+	}
+	for c.call(0, exhaust); c.cl.replies[w] == (Response{}) && c.step(); c.call(0, exhaust) {
+	}
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		for _, b := range held {
+			ctx.Pool.Free(b)
+		}
+	})
+	if rp := c.reply(w); rp.Status == StatusOK {
+		t.Fatalf("the write the pool failed answered %+v", rp)
+	}
+	next := c.write(pg0, ch, 20, bytes.Repeat([]byte{3}, 3*core.BlockSize))
+	c.settle()
+	if len(c.asks) != 0 {
+		t.Fatalf("the primary asked %+v", c.asks)
+	}
+	if rp := c.reply(next); rp.Status != StatusOK || rp.Version != MakeVersion(1, 2) {
+		t.Fatalf("the next write answered %+v", rp)
+	}
+}
