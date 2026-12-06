@@ -693,9 +693,10 @@ func TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains(t *testing.T) {
 // orphans before it applied the unlink, leaving the file's chunks for good; the run, starting
 // an operation on a file whose last one's outcome it did not know (seed 54294), forgot a truncate
 // that committed later and expected the bytes it cut; and once every linked file waited on an
-// operation whose outcome it did not know (seed 156274), the run drew nothing more.
+// operation whose outcome it did not know (seed 156274), the run drew nothing more; the one
+// removal of a run (seed 283285) committed with its answer lost to its leader's reboot.
 func TestPurgeRunsThatOnceFailed(t *testing.T) {
-	for _, seed := range []uint64{316, 54294, 156274} {
+	for _, seed := range []uint64{316, 54294, 156274, 283285} {
 		if err := newPurgeRun(t, seed, purgePlants{}, false).run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
