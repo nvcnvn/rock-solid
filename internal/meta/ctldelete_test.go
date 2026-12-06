@@ -374,3 +374,21 @@ func TestCtlADeletionOnePeerRecordedCommitsUnderTheNextLeader(t *testing.T) {
 		t.Fatal("the next leader never committed the deletion only K recorded")
 	}
 }
+
+// TestARemovedVoterNamesTheRecordsItWaitsOn: C, removed while it holds the only record of node
+// 199, reports its round, the voters that answered it and the record no answer holds.
+func TestARemovedVoterNamesTheRecordsItWaitsOn(t *testing.T) {
+	r, deleted := deleteUnrecorded(t, false, false, false)
+	if deleted {
+		t.Fatal("C was deleted holding the only record of a voter")
+	}
+	for _, h := range r.hs {
+		if removed, round, answered, unheld, durable := h.Deletion(nil, nil); removed {
+			if round == 0 || len(answered) == 0 || !slices.Equal(unheld, []uint32{199}) || durable {
+				t.Fatalf("C reports round %d, answered by %v, unheld %v, durable %v", round, answered, unheld, durable)
+			}
+			return
+		}
+	}
+	t.Fatal("no host reports its removal")
+}

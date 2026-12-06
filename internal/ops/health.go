@@ -272,6 +272,8 @@ type GroupStatus struct {
 	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
 	// whose leader this collector did not read.
 	Purge string `json:"purge" name:"no"`
+	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
+	VoterChanges []VoterChange `json:"voter_changes"`
 	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
 	// lost its majority for good.
 	purgeBad, lost bool
@@ -280,6 +282,14 @@ type GroupStatus struct {
 	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
 	// and electing whether that alone keeps it from Healthy, within a failover's budget.
 	leaderless, electing bool
+}
+
+// VoterChange is a control-plane voter's replacement or deletion: its node, whether it is done, and
+// what it waits on.
+type VoterChange struct {
+	Node uint32 `json:"node"`
+	Done bool   `json:"done"`
+	Text string `json:"text" name:"yes"`
 }
 
 // Leaderless reports whether a metadata group's voters read name no leader while a majority of
@@ -826,7 +836,18 @@ func (v *view) items(st *Status) {
 			f := n.Formatting
 			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))
 		case n.CtlVoter.Fenced:
-			st.Now = append(st.Now, item("voter_fenced", fmt.Sprintf("%s lost its control-plane log, which a voter holding one recorded: the lost log may have voted, so it never starts under its node ID", NodeName(n.Node)), explainNode(n.Node)))
+			text := fmt.Sprintf("%s lost its control-plane log, which a voter holding one recorded: the lost log may have voted, so it never starts under its node ID", NodeName(n.Node))
+			ctl := slices.IndexFunc(st.Groups, func(g GroupStatus) bool { return g.Control })
+			switch {
+			case v.ctl == nil || ctl < 0:
+			case slices.Contains(v.ctl.VotersFenced, n.Node):
+				if i := slices.IndexFunc(st.Groups[ctl].VoterChanges, func(c VoterChange) bool { return c.Node == n.Node }); i >= 0 {
+					text += "; the group committed its fence: " + st.Groups[ctl].VoterChanges[i].Text
+				}
+			default:
+				text += "; the group has not committed its fence yet, which the leader does from the recording voter's next report: until then replace-voter refuses it"
+			}
+			st.Now = append(st.Now, item("voter_fenced", text, explainNode(n.Node)))
 		case n.CtlVoter.Asking:
 			text := NodeName(n.Node) + " has no control-plane log and asks every voter before it makes one"
 			if v := n.CtlVoter.Silent; len(v) > 0 {

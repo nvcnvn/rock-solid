@@ -312,6 +312,39 @@
             }
           },
           "type": "object"
+        },
+        "voter_addrs": {
+          "items": {
+            "properties": {
+              "addr": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "ctl": {
+                "type": "boolean"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "voters_deleted": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "voters_fenced": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -320,6 +353,27 @@
       "properties": {
         "asking": {
           "type": "boolean"
+        },
+        "deletion_answered": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "deletion_durable": {
+          "type": "boolean"
+        },
+        "deletion_round": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletion_unheld": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         },
         "fenced": {
           "type": "boolean"
@@ -334,6 +388,9 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "removed": {
+          "type": "boolean"
         },
         "silent": {
           "items": {
@@ -952,6 +1009,30 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "staged_ctl_voters": {
+          "items": {
+            "properties": {
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "staged_voter_addr": {
+          "type": "string",
+          "x-rock-solid-name": true
         }
       },
       "type": "object"

@@ -460,6 +460,25 @@
             "minimum": 0,
             "type": "integer"
           },
+          "voter_changes": {
+            "items": {
+              "properties": {
+                "done": {
+                  "type": "boolean"
+                },
+                "node": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string",
+                  "x-rock-solid-name": true
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "voters": {
             "items": {
               "properties": {
@@ -575,6 +594,27 @@
               "asking": {
                 "type": "boolean"
               },
+              "deletion_answered": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "deletion_durable": {
+                "type": "boolean"
+              },
+              "deletion_round": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "deletion_unheld": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
               "fenced": {
                 "type": "boolean"
               },
@@ -588,6 +628,9 @@
                   "type": "integer"
                 },
                 "type": "array"
+              },
+              "removed": {
+                "type": "boolean"
               },
               "silent": {
                 "items": {

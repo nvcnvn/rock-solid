@@ -260,6 +260,7 @@ type CtlReport struct {
 	ctl     ops.Ctl
 	leader  ops.Leader
 	gaps    []meta.DiskGap
+	staged  []meta.Replica
 	stalls  chunkstore.StallScratch
 	applied uint64
 	held    bool
@@ -317,6 +318,10 @@ func committed(c *meta.Control, k *ops.Ctl) {
 			Maintenance: d.Maint, MaintenanceLeftUs: d.MaintLeft, Hold: d.Hold, HoldLeftUs: d.HoldLeft})
 	})
 	k.OutOfService = append(k.OutOfService[:0], c.OutOfServiceNodes()...)
+	k.VotersFenced, k.VotersDeleted, k.VoterAddrs = c.Fenced(k.VotersFenced[:0]), c.Deleted(k.VotersDeleted[:0]), k.VoterAddrs[:0]
+	c.EachVoterAddr(func(node uint32, addr string) {
+		k.VoterAddrs = append(k.VoterAddrs, ops.Host{Node: node, Addr: addr, Ctl: true})
+	})
 	e := c.Export()
 	k.Export = ops.Export{At: e.At, Verified: e.Verified, LastVerified: e.LastVerified, Every: e.Every}
 	st := c.SessionTable()
@@ -361,6 +366,11 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	c.EachHeard(func(node, release uint32, heard core.Tick) {
 		l.Nodes = append(l.Nodes, ops.LeaderNode{Node: node, Release: release, HeardAgeUs: now - min(heard, now)})
 	})
+	r.staged, l.StagedAddr, _ = c.StagedReplacement(r.staged[:0])
+	l.StagedCtl = l.StagedCtl[:0]
+	for _, v := range r.staged {
+		l.StagedCtl = append(l.StagedCtl, ops.Voter{ID: v.ID, Node: v.Node, Disk: v.Disk})
+	}
 	if det := c.Detector(); det != nil {
 		c.EachDisk(func(d meta.DiskEntry) {
 			heard, flaps, ok := det.Heard(d.ID)

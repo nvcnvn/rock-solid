@@ -283,7 +283,7 @@ rock-solid meta replace-voter -node F -with X=10.0.0.4:7000 -ctl $CTL
 
 It is refused until the group has fenced F (seconds after F's refused start; run it again), while the
 group's configuration is changing, and while a voter that a configuration change removed while it
-ran awaits its deletion: replace one voter at a time. Run again once it was taken, it answers success. Once taken, replace F's entry in `voters` with X's, `{name:
+ran awaits its deletion: replace one voter at a time; `rock-solid status` names what each waits on. Run again once it was taken, it answers success. Once taken, replace F's entry in `voters` with X's, `{name:
 <its Kubernetes node>, node: X, address: "10.0.0.4:7000", join: true}`, and `helm upgrade`: F's
 pod goes, and X's makes its log with no configuration (`-join`), the leader adds it as a learner and,
 once it has caught up, swaps it in for F. Externally, stop F and start X with `rock-solid ctl -node X

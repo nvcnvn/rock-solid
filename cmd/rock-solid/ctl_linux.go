@@ -376,7 +376,8 @@ func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts
 	v := &m.voter
 	switch {
 	case m.h != nil:
-		*v = ops.CtlVoter{Foreign: m.h.Foreign()}
+		*v = ops.CtlVoter{Foreign: m.h.Foreign(), Answered: v.Answered[:0], Unheld: v.Unheld[:0]}
+		v.Removed, v.DeletionRound, v.Answered, v.Unheld, v.DeletionDurable = m.h.Deletion(v.Answered, v.Unheld)
 	case m.ask != nil:
 		v.Asking, v.Fenced = true, m.fenced
 		v.Silent, v.NoLog = m.ask.Silent(v.Silent[:0]), m.ask.Named(v.NoLog[:0])

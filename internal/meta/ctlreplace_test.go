@@ -244,3 +244,36 @@ func TestARestoreTakenBesideAPendingReplacementKeepsIt(t *testing.T) {
 		t.Fatalf("after the restore the control-plane group is %+v: the restore put the replaced voter back", g)
 	}
 }
+
+// TestAReplacementIsStagedThenItsAddressCommits: the facts read a replacement staged with the new
+// voter's address, then, once it commits, none staged and the address committed.
+func TestAReplacementIsStagedThenItsAddressCommits(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 3
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	if err := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000"); err != nil {
+		t.Fatal(err)
+	}
+	staged, addr, ok := r.ctl.StagedReplacement(nil)
+	if want := []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 4, Node: 104}}; !ok || !slices.Equal(staged, want) || addr != "10.0.0.4:7000" {
+		t.Fatalf("staged %v %q %v, want %v at 10.0.0.4:7000", staged, addr, ok, want)
+	}
+	if !r.propose(&ControlInputs{Now: r.now}) {
+		t.Fatal("the replacement was not proposed")
+	}
+	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {
+		t.Fatalf("the replacement answered %+v", a)
+	}
+	r.c.agree()
+	var addrs []string
+	r.ctl.EachVoterAddr(func(node uint32, addr string) { addrs = append(addrs, fmt.Sprintf("%d=%s", node, addr)) })
+	if _, _, ok := r.ctl.StagedReplacement(nil); ok || !slices.Equal(addrs, []string{"104=10.0.0.4:7000"}) {
+		t.Fatalf("once committed: staged %v, addresses %v", ok, addrs)
+	}
+}

@@ -214,6 +214,11 @@ func (st *Status) Text() string {
 		switch {
 		case g.Control:
 			ctl = g.Text
+			for _, c := range g.VoterChanges {
+				if !c.Done {
+					ctl += "; " + c.Text
+				}
+			}
 		case g.Health == Healthy:
 			healthy++
 		case g.Halted > 0:
@@ -653,6 +658,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if g.Purge != "" {
 			b.WriteString("purger   " + g.Purge + "\n")
+		}
+		for _, c := range g.VoterChanges {
+			b.WriteString("voters   " + c.Text + "\n")
 		}
 	case "mount", "volume":
 		found := false

@@ -126,10 +126,22 @@ func (h *CtlHost) holdsAnswered(ctx *core.Context, ev *core.Event, out *CtlHostO
 // holds fenced, but itself and those held deleted, an answer of the round holds it too: it names
 // it heard or fenced (RecordedElsewhere in models/voters).
 func (h *CtlHost) deleteIfHeld(ctx *core.Context, out *CtlHostOutput) {
-	own, err := h.appliedVoters()
+	unheld, err := h.unheld(nil)
 	if err != nil {
 		h.fail(err, out)
 		return
+	}
+	if len(unheld) == 0 {
+		h.deleteSelf(ctx, out)
+	}
+}
+
+// unheld appends the voters the replica durably recorded or its applied state holds fenced that
+// no answer of the round holds, but itself and those held deleted.
+func (h *CtlHost) unheld(dst []uint32) ([]uint32, error) {
+	own, err := h.appliedVoters()
+	if err != nil {
+		return dst, err
 	}
 	self, _ := h.shard.Raft().Node(h.id)
 	deleted := func(x uint32) bool {
@@ -141,11 +153,30 @@ func (h *CtlHost) deleteIfHeld(ctx *core.Context, out *CtlHostOutput) {
 		})
 	}
 	for _, x := range append(h.recs.heardRecords(nil), own.fenced...) {
-		if !held(x) {
-			return
+		if !held(x) && !slices.Contains(dst, x) {
+			dst = append(dst, x)
 		}
 	}
-	h.deleteSelf(ctx, out)
+	return dst, nil
+}
+
+// Deletion is the replica's deletion once a plan removed it: removed, the round it asks, 0 before
+// one, the voters that answered that round, appended to answered, the records no answer holds
+// yet, appended to unheld, and whether its deletion is durable.
+func (h *CtlHost) Deletion(answered, unheld []uint32) (removed bool, round uint64, _, _ []uint32, durable bool) {
+	if h.shard == nil {
+		return false, 0, answered, unheld, false
+	}
+	if removed, _ = h.shard.Raft().Removed(); !removed {
+		return false, 0, answered, unheld, false
+	}
+	for _, a := range h.del.answers {
+		answered = append(answered, a.node)
+	}
+	if !h.deletion.Deleted && h.del.round != 0 {
+		unheld, _ = h.unheld(unheld)
+	}
+	return true, h.del.round, answered, unheld, h.del.durable
 }
 
 // deleteSelf stops the replica and writes the round recording its deletion; the host tells the

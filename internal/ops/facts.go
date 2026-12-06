@@ -191,13 +191,23 @@ type Recorder struct {
 // on those that answered with no log while a voter holding one recorded them (NoLog), whose lost log
 // may have voted. Fenced is set once a voter holding a log recorded its own lost log: it never
 // starts under its node ID again. Foreign counts the frames it dropped for naming a log of their
-// sender other than the one it recorded, or none.
+// sender other than the one it recorded, or none. Removed is set once a plan removed it: it asks
+// the voters it knows, in DeletionRound, 0 before the leader tells it to delete itself, which
+// voters each recorded or holds fenced; Answered are those that answered the round and Unheld its
+// records no answer holds yet, and it deletes itself once none is left. DeletionDurable is set
+// once its deletion is durable: it tells the voters until an answer holds it deleted, then stops.
 type CtlVoter struct {
 	Asking  bool     `json:"asking"`
 	Silent  []uint32 `json:"silent"`
 	NoLog   []uint32 `json:"named_no_log"`
 	Fenced  bool     `json:"fenced"`
 	Foreign uint64   `json:"foreign_frames"`
+
+	Removed         bool     `json:"removed"`
+	DeletionRound   uint64   `json:"deletion_round"`
+	Answered        []uint32 `json:"deletion_answered"`
+	Unheld          []uint32 `json:"deletion_unheld"`
+	DeletionDurable bool     `json:"deletion_durable"`
 }
 
 // Formatting is the disk file a voter's -format writes and how far it got.
@@ -457,6 +467,12 @@ type Ctl struct {
 	// OutOfService is the nodes whose out-of-service fact committed, whose session starts the leader refuses.
 	OutOfService []uint32 `json:"out_of_service"`
 	Export       Export   `json:"metadata_export"`
+	// VotersFenced and VotersDeleted are the control-plane voters, by node, the group committed
+	// fenced and deleted, which never start under their node IDs again; VoterAddrs are the
+	// addresses of the voters a replacement added.
+	VotersFenced  []uint32 `json:"voters_fenced"`
+	VotersDeleted []uint32 `json:"voters_deleted"`
+	VoterAddrs    []Host   `json:"voter_addrs"`
 }
 
 // Export is the newest metadata export the control plane recorded: when it was taken and when the
@@ -540,6 +556,10 @@ type Leader struct {
 	PGs       []LeadPG     `json:"pgs"`
 	Pools     []PoolState  `json:"pools"`
 	Evictions []Eviction   `json:"evictions"`
+	// StagedCtl is the control-plane group's voters as a replacement the leader took stages them,
+	// none once they commit, and StagedAddr the new voter's address.
+	StagedCtl  []Voter `json:"staged_ctl_voters"`
+	StagedAddr string  `json:"staged_voter_addr" name:"yes"`
 }
 
 // Eviction is a live session the leader evicts, as a lock's owner asked of a holder that stopped

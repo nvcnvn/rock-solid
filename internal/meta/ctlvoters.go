@@ -286,3 +286,24 @@ func (c *Control) replaced(group uint64, f uint32, x Replica) (done, waits bool)
 	g, ok := c.group(group)
 	return ok && slices.Contains(g.Voters, x) && !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == f }), false
 }
+
+// EachVoterAddr calls fn with each control-plane voter's node and address the committed state
+// holds, as a replacement added it.
+func (c *Control) EachVoterAddr(fn func(node uint32, addr string)) {
+	for _, a := range c.voterSets.addrs {
+		fn(a.node, a.addr)
+	}
+}
+
+// StagedReplacement is the control-plane group's voters, appended to dst, and the new voter's
+// address, as a replacement the Control took stages them before they commit; ok is false while
+// none is staged.
+func (c *Control) StagedReplacement(dst []Replica) (_ []Replica, addr string, ok bool) {
+	if c.stagedCtl == nil {
+		return dst, "", false
+	}
+	if c.stagedAddr != nil {
+		addr = c.stagedAddr.addr
+	}
+	return append(dst, c.stagedCtl.Voters...), addr, true
+}
