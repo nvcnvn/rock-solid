@@ -83,7 +83,9 @@ type CtlHost struct {
 	// deleteOnPlan is the voters model's neg-delete-unrecorded: a removed voter deletes itself on
 	// the plan alone, asking no voter whether it holds its records. waitOnDeleted is its
 	// neg-delete-waits-on-deleted: the removed voter waits on its records of deleted voters too.
-	plant struct{ oldLeads, deleteOnPlan, waitOnDeleted bool }
+	// removedClears is its neg-removed-uncounted: answers leave out the voters the applied
+	// configuration lacks, as a fence does.
+	plant struct{ oldLeads, deleteOnPlan, waitOnDeleted, removedClears bool }
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64

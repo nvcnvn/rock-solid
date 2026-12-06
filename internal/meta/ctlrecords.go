@@ -226,7 +226,9 @@ func (h *CtlHost) answerAsks(ctx *core.Context, out *CtlHostOutput) {
 		}
 		a.round, a.heard = ask.round, a.heard[:0]
 		for _, p := range h.recs.peers {
-			if _, fenced := slices.BinarySearch(a.fenced, p.node); p.heard && (!fenced || p.node == ask.at.Node) {
+			_, fenced := slices.BinarySearch(a.fenced, p.node)
+			cleared := fenced || h.plant.removedClears && !slices.Contains(a.members, p.node)
+			if p.heard && (!cleared || p.node == ask.at.Node) {
 				a.heard = append(a.heard, p.node)
 			}
 		}

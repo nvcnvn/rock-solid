@@ -119,3 +119,39 @@ func TestARemovedVoterWaitingOnADeletedVotersRecordWaitsForGood(t *testing.T) {
 		t.Fatal("C, waiting on records of deleted voters too, was deleted")
 	}
 }
+
+// removedUncounted runs A, B and C, with D on a fourth host that no configuration names, until a
+// leader has a Control; the leader durably records node 199, which no configuration names either,
+// and D, with no log, asks. It reports whether D started.
+func removedUncounted(t *testing.T, removedClears bool) bool {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	for i := range 3 {
+		r.hs[i].plant.removedClears = removedClears
+	}
+	r.recordOnly(l, 199)
+	r.lose(3, 61)
+	r.ask0(3)
+	r.run(4 * AskInterval)
+	return r.hs[3] != nil
+}
+
+// TestCtlAnswerNamesAVoterNoConfigurationHolds: a voter's answer names every voter it recorded,
+// those its applied configuration lacks too, and D waits on one: only a fence ends the hold.
+func TestCtlAnswerNamesAVoterNoConfigurationHolds(t *testing.T) {
+	if removedUncounted(t, false) {
+		t.Fatal("D started though an answer named a voter it never heard from")
+	}
+}
+
+// TestAnAnswerClearingRemovedVotersStartsAVoterOnTheirLostLogs is the voters model's
+// neg-removed-uncounted: answers that leave out the voters their configuration lacks let D start
+// without the answer of a voter only a removed configuration held, whose lost log may have voted.
+func TestAnAnswerClearingRemovedVotersStartsAVoterOnTheirLostLogs(t *testing.T) {
+	if !removedUncounted(t, true) {
+		t.Fatal("D, with removed voters cleared, did not start")
+	}
+}
