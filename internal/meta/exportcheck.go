@@ -190,19 +190,19 @@ func (c *ExportCheck) Findings() []string {
 		totals[len(totals)-1].size += u.size
 	}
 	slices.SortFunc(c.sums, byAt)
-	size := func(in []checkedInode, at fileAt) uint64 {
+	size := func(in []checkedInode, at fileAt) (uint64, bool) {
 		if i, ok := slices.BinarySearchFunc(in, checkedInode{at: at}, byAt); ok {
-			return in[i].size
+			return in[i].size, true
 		}
-		return 0
+		return 0, false
 	}
 	for _, t := range totals {
-		if s := size(c.sums, t.at); s != t.size {
+		if s, _ := size(c.sums, t.at); s != t.size {
 			c.find("fs/%d sums %d bytes, its slots count %d", t.at.volume, s, t.size)
 		}
 	}
 	for _, s := range c.sums {
-		if size(totals, s.at) == 0 && s.size != 0 {
+		if _, ok := size(totals, s.at); !ok && s.size != 0 {
 			c.find("fs/%d sums %d bytes, its slots count 0", s.at.volume, s.size)
 		}
 	}
