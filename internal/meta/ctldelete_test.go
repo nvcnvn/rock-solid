@@ -200,6 +200,54 @@ func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
 	}
 }
 
+// TestCtlDeletedVoterResendsALostNoticeUntilCommitted: the dropped voter's first KindDeleted
+// notices are lost while it runs; once the network heals, with no restart, its resends get it
+// committed deleted and it stops.
+func TestCtlDeletedVoterResendsALostNoticeUntilCommitted(t *testing.T) {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	dropped := (l + 1) % 3
+	var plan []uint64
+	for i := range 3 {
+		if i != dropped {
+			plan = append(plan, uint64(i)+1)
+		}
+	}
+	plan = append(plan, 4)
+	lost := 0
+	r.pass = func(w *hostWork) bool {
+		if in := w.a.Msg.Inline(); w.from == dropped && len(in) > kindAt && in[kindAt] == KindDeleted {
+			lost++
+			return false
+		}
+		return true
+	}
+	if err := r.hs[l].Control().SetShardMap(ctlPlan(plan...)); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); r.hs[dropped].del.durable && lost > 1 {
+			break
+		}
+	}
+	if !r.hs[dropped].del.durable || lost < 2 {
+		t.Fatalf("the dropped voter's deletion durable %v, its notices lost %d", r.hs[dropped].del.durable, lost)
+	}
+	r.pass = nil
+	if !r.committedDeleted(voterNode(uint64(dropped)+1).Node, plan) {
+		t.Fatal("the group never committed the running dropped voter deleted once the network healed")
+	}
+	for range 50 {
+		if r.run(StepInterval); r.deleted(dropped) {
+			return
+		}
+	}
+	t.Fatalf("the dropped voter, committed deleted, stopped with %v", r.hs[dropped].Err())
+}
+
 // TestCtlTwoRemovedVotersDoNotEachCountTheOtherAsTheirRecordsHolder: of four voters, C and D alone
 // recorded node 199, and the plan keeps the leader and one follower and adds a fifth voter. D is cut
 // off while the plan runs, so it learns its removal on a notice with the old configuration applied,
@@ -283,7 +331,7 @@ func TestCtlTwoRemovedVotersDoNotEachCountTheOtherAsTheirRecordsHolder(t *testin
 	release(d)
 	release(c)
 	r.run(StepInterval)
-	if r.deleted(c) && r.deleted(d) {
+	if r.hs[c].deletion.Deleted && r.hs[d].deletion.Deleted {
 		t.Fatal("C and D were both deleted, each counting the other's answer as holding 199, which no running voter recorded")
 	}
 }
