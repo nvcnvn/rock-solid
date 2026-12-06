@@ -97,7 +97,8 @@ type purgeRun struct {
 	healAt core.Tick
 	// lost is the first written byte the run saw lost, before the file's unlink.
 	lost error
-	// punched counts the runs of purge entries seen removed.
+	// punched counts the purge entries seen removed: a run's removal answered, or at the end, the
+	// purge list empty, a file unlinked once a write to it committed, whose unlink put one.
 	punched int
 	// unlinks is the inode each unlink proposed unlinks, by its Txn's token.
 	unlinks map[uint64]uint64
@@ -550,6 +551,9 @@ func (r *purgeRun) check() error {
 		}
 		a, ok := r.attr(l, f)
 		linked := ok && a.Nlink > 0
+		if !linked && slices.ContainsFunc(f.exp[:], func(b []byte) bool { return b != nil }) {
+			r.punched++
+		}
 		for c := range uint32(purgeChunks) {
 			st, id := r.store(f.ino, c)
 			if !linked {
