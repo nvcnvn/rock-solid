@@ -203,7 +203,7 @@ func FuzzDecodeNodeReport(f *testing.F) {
 			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Cause: HaltCompare, Age: 5}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}},
 			Unacked:  []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}, {Pool: 2, Volume: 1}},
-			Swept: []SweptVolume{{Disk: 3, Pool: 1, Volume: 4, Round: 2}}, Fenced: []uint32{102}}
+			Swept: []SweptVolume{{Disk: 3, Pool: 1, Volume: 4, Round: 2}}, Fenced: []uint32{102}, Deleted: []uint32{103}}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var nr NodeReport

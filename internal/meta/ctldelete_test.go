@@ -133,6 +133,7 @@ func removedUncounted(t *testing.T, removedClears bool) bool {
 		r.hs[i].plant.removedClears = removedClears
 	}
 	r.recordOnly(l, 199)
+	r.pass = func(w *hostWork) bool { return w.at < len(r.hs) }
 	r.lose(3, 61)
 	r.ask0(3)
 	r.run(4 * AskInterval)
@@ -185,12 +186,12 @@ func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 600 {
-		if r.run(StepInterval); r.deleted(dropped) {
+		if r.run(StepInterval); r.hs[dropped].del.durable && lost > 1 {
 			break
 		}
 	}
-	if !r.deleted(dropped) || lost == 0 {
-		t.Fatalf("the dropped voter deleted %v, its notices lost %d", r.deleted(dropped), lost)
+	if !r.hs[dropped].del.durable || r.deleted(dropped) || lost == 0 {
+		t.Fatalf("the dropped voter's deletion durable %v, stopped %v, its notices lost %d", r.hs[dropped].del.durable, r.deleted(dropped), lost)
 	}
 	r.pass = nil
 	r.restart(dropped)

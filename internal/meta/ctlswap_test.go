@@ -193,13 +193,14 @@ func TestTheControlPlaneGroupSwapsInItsPlanAndDeletesTheDroppedVoter(t *testing.
 }
 
 // A deleted voter stays deleted, as the voter model's Delete is final: a restart replays its log,
-// finds the delete recorded and stops with ErrDeleted before its replica starts.
+// finds the delete recorded and, once an answer shows the group committed it deleted, stops with
+// ErrDeleted.
 func TestADeletedControlPlaneVoterStaysDeletedAcrossARestart(t *testing.T) {
 	r, dropped, _ := ctlSwap(t, false)
 	r.restart(dropped)
 	r.run(StepInterval)
-	if !r.deleted(dropped) || r.hs[dropped].Shard() != nil {
-		t.Fatalf("the restarted voter runs a replica %v and stopped with %v", r.hs[dropped].Shard() != nil, r.hs[dropped].Err())
+	if !r.deleted(dropped) {
+		t.Fatalf("the restarted voter stopped with %v", r.hs[dropped].Err())
 	}
 }
 

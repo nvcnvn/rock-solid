@@ -246,7 +246,7 @@ func (r *hostRun) drain() {
 	for len(r.work) > 0 {
 		w := r.work[0]
 		r.work = r.work[1:]
-		if w.at >= len(r.hs) || r.down[w.at] || r.down[w.from] || w.a.Kind == core.ActNetSend && r.pass != nil && !r.pass(&w) {
+		if w.a.Kind == core.ActNetSend && r.pass != nil && !r.pass(&w) || r.down[w.at] || r.down[w.from] {
 			free(&core.Context{Pool: r.pool}, &w.a.Msg)
 			continue
 		}

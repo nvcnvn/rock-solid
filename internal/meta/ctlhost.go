@@ -134,7 +134,8 @@ const deletionRound = math.MaxUint64
 // reportInterval is how often a voter reports its replica, as a node's heartbeat does.
 const reportInterval = core.Tick(1_000_000)
 
-// ErrDeleted reports a host whose replica the group's leader deleted, now or before a restart: the
+// ErrDeleted reports a host whose replica the group's leader deleted, now or before a restart, once
+// an answer shows the group committed it deleted: the
 // replica learned its removal and the plan that dropped it is complete.
 var ErrDeleted = errors.New("meta: the control-plane group dropped this voter and its plan is complete")
 
@@ -269,11 +270,14 @@ func (h *CtlHost) Control() *Control { return h.ctl }
 // stopped, or replays its log, drops every message.
 func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	switch {
-	case h.err != nil || h.shard == nil && ev.Kind != core.EvDiskDone || h.deletion.Deleted && ev.Kind == core.EvNetRecv:
+	case h.err != nil || h.shard == nil && ev.Kind != core.EvDiskDone:
 		if ev.Kind == core.EvNetRecv {
 			free(ctx, &ev.Msg)
 		}
 		return
+	case h.deletion.Deleted && ev.Kind == core.EvNetRecv:
+		h.deletedRecv(ctx, ev, out)
+		free(ctx, &ev.Msg)
 	case ev.Kind == core.EvDiskDone && h.rec != nil:
 		h.rec.OnEvent(ctx, ev, &h.lout)
 	case ev.Kind == core.EvDiskDone || ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer:
@@ -297,6 +301,9 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 				h.reportOwn(ctx, out)
 				h.step(ctx, out)
 				h.armLeases(ctx, out)
+			} else if h.del.durable && ctx.Now >= h.reportAt {
+				h.reportAt = ctx.Now + reportInterval
+				h.tellDeleted(ctx, out)
 			}
 		}
 	case h.deletion.Deleted:
@@ -353,7 +360,7 @@ func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutpu
 	case kind == KindHoldsAnswer:
 		h.holdsAnswered(ctx, ev, out)
 	case kind == KindDeleted:
-		h.voterDeleted(ctx, ev.Peer.Node, out)
+		h.voterDeleted(ctx, ev, out)
 	case kind == KindDelete:
 		var err error
 		if h.dels, err = DecodeDelete(ctx.Pool, &ev.Msg, h.dels[:0]); err == nil {
@@ -775,8 +782,8 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				case d.Owner == recordsOwner:
 					err = h.recordsDurable(ctx, d.Round, out)
 				case d.Round == deletionRound:
+					h.del.durable = true
 					h.tellDeleted(ctx, out)
-					err = ErrDeleted
 				case h.deletion.Deleted:
 				case h.shard == nil:
 					err = h.start(ctx, out)
@@ -808,7 +815,10 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				switch err = h.recs.load(); {
 				case err != nil:
 				case st.Deleted():
-					err = ErrDeleted
+					h.deletion, h.del.durable = raftshard.Round{Removed: true, Deleted: true}, true
+					if err = h.start(ctx, out); err == nil {
+						h.tellDeleted(ctx, out)
+					}
 				case !h.replayed:
 					if err = st.ApplySnapshot(raftpb.Snapshot{Metadata: h.boot}); err == nil {
 						err = h.writeBoot(ctx, h.boot)
