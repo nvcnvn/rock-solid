@@ -1,6 +1,8 @@
-// Command gomut measures whether a package's seeded tests catch planted bugs: it writes one mutant
-// per site of the package's code, runs the package's seeded tests over their per-commit seed counts
-// (scripts/seeds.sh's list) on each, and prints a table of verdicts.
+// Command gomut measures whether a package's tests catch planted bugs: it writes one mutant per site
+// of the package's code, runs on each the package's tests outside scripts/seeds.sh's list at their own
+// seeds, then its seeded tests over their per-commit seed counts, and prints a table of verdicts.
+// Tests named after the package run alone, a seeded one over its per-commit seeds and any other at
+// its own.
 //
 //	gomut [-jobs n] [-limit 600] [-part k/n] [-sites regexp] [-cache dir] [-list] <package dir> [test ...]
 //
@@ -9,8 +11,8 @@
 // continue that ends an if's body deleted; a slice bound moved by one; a call whose result is not
 // used deleted. A site that mentions a plant (a test-only bug switch) is skipped: the seeded tests
 // run with every plant off, so its mutant is the same program. -sites keeps the sites whose
-// "file.go:Func" matches. The tests run cheapest first, each split across -jobs processes, and a
-// mutant stops at the first that fails. A mutant is KILLED when a test fails, BUILD when it does not
+// "file.go:Func" matches. The unit tests run first, -jobs at a time, then the seeded tests cheapest
+// first, each split across -jobs processes; a mutant stops at the first that fails. A mutant is KILLED when a test fails, BUILD when it does not
 // compile (not counted), TIMEOUT past three times the test's unmutated time (at least 60 s, at most
 // -limit), and SURVIVED when every test passes. A test or build process ended by a signal gives no
 // verdict and stops the run. Results are cached under the checkout's commit, the site, the operator
@@ -19,6 +21,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -155,7 +158,7 @@ func Apply(src []byte, m Mutant) []byte {
 	return slices.Concat(src[:m.Off], []byte(m.With), src[m.End:])
 }
 
-// Seeded is a seeded test and its per-commit seed count.
+// Seeded is a test and its per-commit seed count, 0 for the test's own seeds.
 type Seeded struct {
 	Name  string
 	Seeds int
@@ -175,6 +178,27 @@ func SeededTests(script, pkg string) []Seeded {
 	return out
 }
 
+// unitTests stands for the package's tests outside scripts/seeds.sh's list, run at their own seeds.
+var unitTests = Seeded{Name: "unit tests"}
+
+// Pick is the tests of pkg to run, script scripts/seeds.sh's text: names, a seeded one over its
+// per-commit seeds and any other at its own, or with no names the unit tests then the seeded ones.
+func Pick(script, pkg string, names []string) []Seeded {
+	seeded := SeededTests(script, pkg)
+	if len(names) == 0 {
+		return append([]Seeded{unitTests}, seeded...)
+	}
+	var out []Seeded
+	for _, n := range names {
+		t := Seeded{Name: n}
+		if i := slices.IndexFunc(seeded, func(s Seeded) bool { return s.Name == n }); i >= 0 {
+			t = seeded[i]
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // Result is a mutant's verdict on one test.
 type Result struct {
 	Verdict, Why string
@@ -183,12 +207,15 @@ type Result struct {
 
 type runner struct {
 	pkg, cache, tree string
+	seeded           []string
 	jobs             int
 	limit            time.Duration
 	stop             context.Context
 }
 
 var errInterrupted = errors.New("interrupted")
+
+var errNoTests = errors.New("no such test")
 
 // build compiles pkg's test binary with files replaced (name to source) into dir, and returns its
 // path, or the compiler's output when it does not build.
@@ -262,18 +289,34 @@ func (r *runner) store(key string, t Seeded, res Result) {
 	_ = os.WriteFile(r.entry(key, t), fmt.Appendf(nil, "%s\t%.1f\t%s\n", res.Verdict, res.Secs, res.Why), 0o644)
 }
 
-// run runs t on the test binary over its seeds, split across r.jobs processes, cut at limit, and
-// caches the verdict under key.
+// run runs t on the test binary, a seeded test's seeds split across r.jobs processes and the unit
+// tests r.jobs at a time in one, cut at limit, and caches the verdict under key.
 func (r *runner) run(key string, bin string, t Seeded, limit time.Duration) (Result, error) {
 	ctx, cancel := context.WithTimeout(r.stop, limit)
 	defer cancel()
 	start := time.Now()
-	outs := make([]bytes.Buffer, r.jobs)
-	errs := make([]error, r.jobs)
+	procs, args := min(r.jobs, 1), []string{"-test.count", "1"}
+	switch {
+	case t == unitTests:
+		args = append(args, "-test.parallel", strconv.Itoa(max(r.jobs, 1)))
+		if len(r.seeded) > 0 {
+			args = append(args, "-test.skip", "^("+strings.Join(r.seeded, "|")+")$")
+		}
+	case t.Seeds == 0:
+		args = append(args, "-test.run", "^"+t.Name+"$")
+	default:
+		procs = r.jobs
+		args = append(args, "-test.run", "^"+t.Name+"$", "-seeds", strconv.Itoa(t.Seeds))
+	}
+	outs := make([]bytes.Buffer, procs)
+	errs := make([]error, procs)
 	var wg sync.WaitGroup
-	for i := range r.jobs {
-		cmd := exec.CommandContext(ctx, bin, "-test.run", "^"+t.Name+"$", "-test.count", "1",
-			"-seeds", strconv.Itoa(t.Seeds), "-seeds.shard", fmt.Sprintf("%d/%d", i, r.jobs))
+	for i := range procs {
+		a := args
+		if t.Seeds > 0 {
+			a = append(slices.Clip(args), "-seeds.shard", fmt.Sprintf("%d/%d", i, procs))
+		}
+		cmd := exec.CommandContext(ctx, bin, a...)
 		cmd.Dir, cmd.Stdout, cmd.Stderr = r.pkg, &outs[i], &outs[i]
 		cmd.Env = append(os.Environ(), "GOMEMLIMIT=1GiB")
 		wg.Go(func() { errs[i] = cmd.Run() })
@@ -291,7 +334,7 @@ func (r *runner) run(key string, bin string, t Seeded, limit time.Duration) (Res
 			case signaled(err):
 				return res, fmt.Errorf("%s: a test process ended by a signal, no verdict: %v", t.Name, err)
 			case strings.Contains(outs[i].String(), "no tests to run"):
-				return res, fmt.Errorf("%s: no such test in %s", t.Name, r.pkg)
+				return res, fmt.Errorf("%s: %w in %s", t.Name, errNoTests, r.pkg)
 			case err != nil && res.Verdict == "pass":
 				res.Verdict, res.Why = "KILLED", why(outs[i].String())
 			}
@@ -349,52 +392,69 @@ type row struct {
 	test string
 }
 
-// Classify runs every mutant of muts on tests and returns each one's row, tests sorted cheapest first.
-func (r *runner) Classify(muts []Mutant, tests []Seeded) ([]row, error) {
+// Classify runs every mutant of muts on tests and returns each one's row and the tests it ran: the
+// unit tests first unless the package has none, then the rest cheapest first.
+func (r *runner) Classify(muts []Mutant, tests []Seeded) ([]row, []Seeded, error) {
 	tmp, err := os.MkdirTemp("", "gomut")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer os.RemoveAll(tmp)
 	bin, out, err := r.build(tmp, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if bin == "" {
-		return nil, fmt.Errorf("%s does not build unmutated:\n%s", r.pkg, out)
+		return nil, nil, fmt.Errorf("%s does not build unmutated:\n%s", r.pkg, out)
 	}
 	base := map[string]float64{}
+	var ran []Seeded
 	for _, t := range tests {
 		res, ok := r.lookup("", t, r.limit)
 		if !ok {
-			if res, err = r.run("", bin, t, r.limit); err != nil {
-				return nil, err
+			res, err = r.run("", bin, t, r.limit)
+			if t == unitTests && errors.Is(err, errNoTests) {
+				continue
+			}
+			if err != nil {
+				return nil, nil, err
 			}
 		}
 		if res.Verdict != "pass" {
-			return nil, fmt.Errorf("%s fails unmutated: %s %s", t.Name, res.Verdict, res.Why)
+			return nil, nil, fmt.Errorf("%s fails unmutated: %s %s", t.Name, res.Verdict, res.Why)
 		}
 		base[t.Name] = res.Secs
+		ran = append(ran, t)
 		fmt.Fprintf(os.Stderr, "baseline %s: %.0fs\n", t.Name, res.Secs)
 	}
-	slices.SortStableFunc(tests, func(a, b Seeded) int { return int(base[a.Name]*1000) - int(base[b.Name]*1000) })
+	if len(ran) == 0 {
+		return nil, nil, fmt.Errorf("%s has no test", r.pkg)
+	}
+	cost := func(t Seeded) float64 {
+		if t == unitTests {
+			return -1
+		}
+		return base[t.Name]
+	}
+	slices.SortStableFunc(ran, func(a, b Seeded) int { return cmp.Compare(cost(a), cost(b)) })
+	tests = ran
 	srcs := map[string][]byte{}
 	rows := make([]row, len(muts))
 	for i, m := range muts {
 		if srcs[m.File] == nil {
 			if srcs[m.File], err = os.ReadFile(filepath.Join(r.pkg, m.File)); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		key := fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", m.File, m.Off, m.End, m.Op, m.With)
 		rw, err := r.classify(tmp, key, Apply(srcs[m.File], m), m.File, tests, base)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		rows[i] = rw
 		fmt.Fprintf(os.Stderr, "%d/%d %s %s:%d %s\n", i+1, len(muts), rw.res.Verdict, m.File, m.Line, m.Op)
 	}
-	return rows, nil
+	return rows, tests, nil
 }
 
 // classify runs one mutant, src the mutated text of file, on tests in order until one fails. Its
@@ -471,7 +531,10 @@ func Table(pkg string, muts []Mutant, tests []Seeded, rows []row) string {
 	var b strings.Builder
 	names := make([]string, len(tests))
 	for i, t := range tests {
-		names[i] = fmt.Sprintf("%s(%d)", t.Name, t.Seeds)
+		names[i] = t.Name
+		if t.Seeds > 0 {
+			names[i] = fmt.Sprintf("%s(%d)", t.Name, t.Seeds)
+		}
 	}
 	fmt.Fprintf(&b, "## %s: %d mutants on %s\n\n", pkg, len(muts), strings.Join(names, " "))
 	b.WriteString("| Function | Site | Operator | Mutant | Verdict | By | Test | s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
@@ -552,15 +615,9 @@ func run(stop context.Context, pkg string, names []string, sites, cache string, 
 	if err != nil {
 		return err
 	}
-	tests := SeededTests(string(script), pkg)
-	if len(names) > 0 {
-		tests = slices.DeleteFunc(tests, func(t Seeded) bool { return !slices.Contains(names, t.Name) })
-		if len(tests) != len(names) {
-			return fmt.Errorf("not every test of %v is a seeded test of %s in scripts/seeds.sh", names, pkg)
-		}
-	}
-	if len(tests) == 0 {
-		return fmt.Errorf("%s has no seeded test in scripts/seeds.sh", pkg)
+	var seeded []string
+	for _, t := range SeededTests(string(script), pkg) {
+		seeded = append(seeded, t.Name)
 	}
 	if jobs < 1 {
 		return fmt.Errorf("-jobs %d: a test needs a process", jobs)
@@ -572,8 +629,8 @@ func run(stop context.Context, pkg string, names []string, sites, cache string, 
 	} else if err := os.MkdirAll(cache, 0o755); err != nil {
 		return err
 	}
-	r := &runner{pkg: pkg, cache: cache, tree: tree, jobs: jobs, limit: limit, stop: stop}
-	rows, err := r.Classify(muts, tests)
+	r := &runner{pkg: pkg, cache: cache, tree: tree, seeded: seeded, jobs: jobs, limit: limit, stop: stop}
+	rows, tests, err := r.Classify(muts, Pick(string(script), pkg, names))
 	if err != nil {
 		return err
 	}

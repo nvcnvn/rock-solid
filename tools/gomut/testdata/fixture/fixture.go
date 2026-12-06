@@ -1,5 +1,5 @@
 // Package fixture is gomut's test subject: Max has mutants its seeded test kills and one it
-// cannot, an equivalent one; Sum has one that does not build.
+// cannot, an equivalent one; Min's only a unit test kills; Sum has one that does not build.
 package fixture
 
 // Max is the larger of a and b.
@@ -18,4 +18,12 @@ func Sum(xs []int) int {
 		add(x)
 	}
 	return s
+}
+
+// Min is the smaller of a and b.
+func Min(a, b int) int {
+	if a > b {
+		return b
+	}
+	return a
 }

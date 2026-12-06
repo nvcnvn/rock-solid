@@ -4,13 +4,16 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// On the fixture package the seeded test kills the mutants that change Max, an equivalent one
-// survives, one that does not compile is BUILD, and a second run reads every verdict from the cache.
+// On the fixture package the seeded test kills the mutants that change Max, the unit test those that
+// change Min, the equivalent ones survive, one that does not compile is BUILD, and a second run reads
+// every verdict from the cache.
 func TestTheFixturesMutantsAreKilledSurviveOrDoNotBuild(t *testing.T) {
 	src, err := os.ReadFile("testdata/fixture/fixture.go")
 	if err != nil {
@@ -20,14 +23,14 @@ func TestTheFixturesMutantsAreKilledSurviveOrDoNotBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"Max condition to true": "KILLED", "Max < to <=": "SURVIVED", "Max drop return": "KILLED", "Sum drop call": "BUILD"}
+	want := map[string]string{"Max condition to true": "KILLED", "Max < to <=": "SURVIVED", "Max drop return": "KILLED", "Sum drop call": "BUILD",
+		"Min condition to true": "KILLED", "Min > to >=": "SURVIVED", "Min drop return": "KILLED"}
 	if len(muts) != len(want) {
 		t.Fatalf("%d mutants, want %d: %+v", len(muts), len(want), muts)
 	}
-	tests := []Seeded{{"TestMaxIsTheLarger", 20}}
-	r := &runner{pkg: "testdata/fixture", cache: t.TempDir(), tree: "fixture", jobs: 2, limit: time.Minute, stop: context.Background()}
+	r := &runner{pkg: "testdata/fixture", cache: t.TempDir(), tree: "fixture", seeded: []string{"TestMaxIsTheLarger"}, jobs: 2, limit: time.Minute, stop: context.Background()}
 	for range 2 {
-		rows, err := r.Classify(muts, tests)
+		rows, tests, err := r.Classify(muts, []Seeded{{"TestMaxIsTheLarger", 20}, unitTests})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,12 +40,45 @@ func TestTheFixturesMutantsAreKilledSurviveOrDoNotBuild(t *testing.T) {
 			}
 		}
 		table := Table(r.pkg, muts, tests, rows)
-		if !strings.Contains(table, "| Max | fixture.go:7 | < to <= | `a < b` -> `<=` | SURVIVED |  |  |") ||
-			!strings.Contains(table, "| BUILD | fixture.go:16:2: declared and not used: add |") || !strings.HasSuffix(table, "KILLED 2, BUILD 1, SURVIVED 1, TIMEOUT 0\n") {
+		if !strings.Contains(table, "on unit tests TestMaxIsTheLarger(20)\n") ||
+			!strings.Contains(table, "| Max | fixture.go:7 | < to <= | `a < b` -> `<=` | SURVIVED |  |  |") ||
+			!strings.Contains(table, "| Max | fixture.go:8 | drop return | `return b` -> `nothing` | KILLED | Max(") ||
+			!strings.Contains(table, "| Min | fixture.go:26 | drop return | `return b` -> `nothing` | KILLED | Min of 1 and 2 is not 1 | unit tests |") ||
+			!strings.Contains(table, "| BUILD | fixture.go:16:2: declared and not used: add |") || !strings.HasSuffix(table, "KILLED 4, BUILD 1, SURVIVED 2, TIMEOUT 0\n") {
 			t.Errorf("table:\n%s", table)
 		}
 		// With no test process a run that missed the cache would see every test pass.
 		r.jobs = 0
+	}
+}
+
+// A test named outside scripts/seeds.sh's list runs at its own seeds, and kills what it catches.
+func TestANamedTestOutsideTheSeedsListRunsAtItsOwnSeeds(t *testing.T) {
+	script := "tests=\"\ntestdata/fixture TestMaxIsTheLarger 20\n\"\n"
+	if got := Pick(script, "testdata/fixture", nil); !slices.Equal(got, []Seeded{unitTests, {"TestMaxIsTheLarger", 20}}) {
+		t.Errorf("with no names: %v", got)
+	}
+	tests := Pick(script, "testdata/fixture", []string{"TestMinIsTheSmaller", "TestMaxIsTheLarger"})
+	if !slices.Equal(tests, []Seeded{{"TestMinIsTheSmaller", 0}, {"TestMaxIsTheLarger", 20}}) {
+		t.Fatalf("named: %v", tests)
+	}
+	src, err := os.ReadFile("testdata/fixture/fixture.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	muts, err := Mutants("fixture.go", src, regexp.MustCompile(`:Min$`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{pkg: "testdata/fixture", jobs: 2, limit: time.Minute, stop: context.Background()}
+	rows, _, err := r.Classify(muts, tests[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range muts {
+		if got := rows[i].res.Verdict; got != map[string]string{"> to >=": "SURVIVED"}[m.Op] && got != "KILLED" {
+			t.Errorf("Min %s: %s", m.Op, got)
+		}
 	}
 }
 

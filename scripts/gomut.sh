@@ -1,6 +1,7 @@
 #!/bin/bash
-# Go mutation: runs a package's seeded tests over their per-commit seeds on each mutant of its code,
-# and prints the verdicts (tools/gomut). A survivor is a planted bug no seeded test catches.
+# Go mutation: runs a package's unit tests, then its seeded tests over their per-commit seeds, on each
+# mutant of its code, and prints the verdicts (tools/gomut). A survivor is a planted bug no test
+# catches. Named tests run alone: a seeded one over its per-commit seeds, any other at its own.
 #   scripts/gomut.sh <package dir> [test ...]
 # JOBS (default 4) processes per test, of GOMEMLIMIT 1GiB each; LIMIT (default 600) seconds per test
 # on a mutant; SITES a regexp on file.go:Func to keep; PART k/n runs every n-th mutant from the k-th,

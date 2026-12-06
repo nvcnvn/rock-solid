@@ -16,3 +16,9 @@ func TestMaxIsTheLarger(t *testing.T) {
 		}
 	})
 }
+
+func TestMinIsTheSmaller(t *testing.T) {
+	if Min(1, 2) != 1 || Min(2, 1) != 1 {
+		t.Fatal("Min of 1 and 2 is not 1")
+	}
+}
