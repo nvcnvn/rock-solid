@@ -3,7 +3,8 @@
 # fleet file sweeping seeds (docs/design/testing-fleet.md).
 #   fleet.sh start [run flags]   builds tools/fleet from this checkout and runs its loop in the background
 #   fleet.sh stop                ends the loop, which first ends every chunk it runs and records none
-#   fleet.sh status              per host: cores, idle now, what runs since when, seed-hours today and this week
+#   fleet.sh status              the loop binary's commit; per host: cores, idle now, what runs since when,
+#                                seed-hours today and this week; each mutation run's progress
 #   fleet.sh log                 the loop's last lines
 #   fleet.sh mutate [-ref r] <model> [cfg ...]   queues a spec mutation run, which Linux hosts run in
 #                                slices between sweep chunks; its report lands in the fleet directory
@@ -19,7 +20,7 @@ case ${1:-status} in
 start)
 	shift
 	running && { echo "fleet: already running, pid $(cat "$dir/pid")" >&2; exit 1; }
-	go build -o "$dir/fleet" ./tools/fleet
+	go build -buildvcs=true -o "$dir/fleet" ./tools/fleet
 	nohup "$dir/fleet" run -dir "$dir" -repo "$PWD" "$@" >>"$dir/log" 2>&1 </dev/null &
 	echo $! >"$dir/pid"
 	echo "fleet: started, pid $!, log $dir/log"
@@ -32,8 +33,13 @@ stop)
 	rm -f "$dir/pid"
 	echo "fleet: stopped"
 	;;
-status) go run ./tools/fleet status -dir "$dir" ;;
+status)
+	[ ! -x "$dir/fleet" ] || go version -m "$dir/fleet" | awk '$2 == "vcs.revision" { r = substr($3, 1, 12) }
+		$2 == "vcs.modified" && $3 == "true" { m = ", with uncommitted changes" }
+		END { if (r != "") print "the loop binary was built at " r m }'
+	go run ./tools/fleet status -dir "$dir"
+	;;
 mutate) shift; go run ./tools/fleet mutate -dir "$dir" -repo "$PWD" "$@" ;;
 log) tail -n 30 "$dir/log" ;;
-*) sed -n '2,12p' "$0" >&2; exit 2 ;;
+*) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac

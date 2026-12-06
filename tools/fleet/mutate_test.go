@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,13 +71,14 @@ func TestSliceTablesMergeIntoOneRunsTable(t *testing.T) {
 		"| neg-a.cfg | RuleA | 12 TIMEOUT |\n| neg-b.cfg | RuleB | none |\n"
 	want := "## compare: 3 mutants on ci-release.cfg ci.cfg\n\n" +
 		"| Action | Guard | Mutant | Verdict | By | Configuration | s |\n| --- | --- | --- | --- | --- | --- | --- |\n" +
-		"| Ack | compare.tla:9 | `a` -> TRUE | SURVIVED |  |  | 70 |\n" +
+		"| Write | compare.tla:40 | `x \\| y` -> TRUE | KILLED | Safe | ci.cfg | 3 |\n" +
 		"| Read | compare.tla:12 | `b` -> FALSE | TIMEOUT |  | ci.cfg | 60 |\n" +
-		"| Write | compare.tla:40 | `x \\| y` -> TRUE | KILLED | Safe | ci.cfg | 3 |\n\n" +
+		"| Ack | compare.tla:9 | `a` -> TRUE | SURVIVED |  |  | 70 |\n\n" +
 		"KILLED 1, ERROR 0, SURVIVED 1, TIMEOUT 1\n\n" +
 		"| Negative | Constant off | Guard mutants (line verdict) |\n| --- | --- | --- |\n" +
 		"| neg-a.cfg | RuleA | 12 TIMEOUT, 40 KILLED |\n| neg-b.cfg | RuleB | none |\n"
-	if got := mergeTables([]string{a, b}); got != want {
+	// Part 1/2 holds mutants 0 and 2, part 2/2 mutant 1.
+	if got := mergeTables([]partTable{{1, 2, a}, {2, 2, b}}); got != want {
 		t.Errorf("merged:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -131,5 +133,76 @@ func TestAMutationSliceEndsAfterItsMinutes(t *testing.T) {
 	}
 	if err := procs["sweep"].Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the sweep chunk ended: %v", err)
+	}
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A slice that fails on one host leaves its run to the others, and a second host's failure, as a
+// fault of the spec gives, fails it; a slice whose units another host ran meanwhile is dropped.
+func TestASliceFaultIsRetriedElsewhereAndALateSliceDropped(t *testing.T) {
+	d := t.TempDir()
+	f := &fleet{dir: d}
+	run := filepath.Join(d, "mutate", "compare-1")
+	slice := func(host string, part, parts int, status string) (string, error) {
+		local := filepath.Join(d, "out", host)
+		writeFile(t, filepath.Join(local, "meta"), "60 2 "+status+"\n")
+		writeFile(t, filepath.Join(local, "specmut.md"), "## compare: 0 mutants on ci.cfg\n")
+		return f.finishMut(host, &chunk{ID: host, Mut: &mutPart{Run: "compare-1", Part: part, Parts: parts}}, local)
+	}
+	writeFile(t, filepath.Join(run, "run.json"), "{}")
+	if res, _ := slice("lap", 1, 2, "1"); res != "mut-fail" {
+		t.Fatalf("a failed slice gave %q", res)
+	}
+	if _, err := os.Stat(filepath.Join(run, "failed")); err == nil {
+		t.Fatal("one host's failed slice failed the run")
+	}
+	if _, err := os.Stat(filepath.Join(run, "fault-lap")); err != nil {
+		t.Fatalf("the run is not left to other hosts than lap: %v", err)
+	}
+	if res, err := slice("sys2", 1, 2, "0"); res != "mut-ok" || err != nil {
+		t.Fatalf("a slice another host ran gave %q, %v", res, err)
+	}
+	if res, _ := slice("lap", 1, 4, "0"); res != "mut-dup" {
+		t.Fatalf("a late slice over units already run gave %q", res)
+	}
+	if _, err := os.Stat(filepath.Join(run, "p1of4.md")); err == nil {
+		t.Fatal("a late slice's table was kept")
+	}
+	if res, _ := slice("box", 2, 2, "1"); res != "mut-fail" {
+		t.Fatalf("a failed slice gave %q", res)
+	}
+	if _, err := os.Stat(filepath.Join(run, "failed")); err != nil {
+		t.Fatalf("a second host's failure did not fail the run: %v", err)
+	}
+}
+
+// A run.json that does not read is left out, and the next run still gets its slices.
+func TestACorruptRunLeavesTheOthersRunning(t *testing.T) {
+	d := t.TempDir()
+	writeFile(t, filepath.Join(d, "mutate", "compare-20261206-090000", "run.json"), "{")
+	b, _ := json.Marshal(mutRun{ID: "epoch-20261206-100000", Model: "epoch", Commit: "0123456789abcdef0123"})
+	writeFile(t, filepath.Join(d, "mutate", "epoch-20261206-100000", "run.json"), string(b))
+	f := &fleet{dir: d, minutes: 15, state: map[string]*hostState{}}
+	if runs, _ := f.mutRuns(); len(runs) != 1 || runs[0].Model != "epoch" {
+		t.Fatalf("runs %+v", runs)
+	}
+	// The host's ssh is `false`, so a slice it starts fails at its launch: an error says it tried.
+	h := host{name: "sys2", cores: 8, memGB: 20, policy: "always", ssh: []string{"false"}}
+	f.state["sys2"] = &hostState{Swept: true}
+	if started, err := f.startMut(context.Background(), h, f.state["sys2"], 8, 20); started || err == nil {
+		t.Fatalf("no slice of the run that reads was tried: started %v, %v", started, err)
+	}
+	f.minutes = 10
+	if started, err := f.startMut(context.Background(), h, f.state["sys2"], 8, 20); started || err != nil {
+		t.Fatalf("a slice of 10 minutes, shorter than a TLC run may take, was tried: %v", err)
 	}
 }

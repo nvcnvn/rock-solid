@@ -69,15 +69,21 @@ slice takes the most units, a power of two, that give each of its TLC runs a uni
 2 GB heap, and the fleet ends it after the chunk's minutes. Each TLC run's verdict stays in the specmut
 cache of the host that ran it, so a slice cut short, by its minutes, its owner or its window, is taken again
 first by the same host and reruns only the TLC runs it was cut in; another host takes it only when no other
-unit is left. A slice that ran to its end comes back to the Mac as a sweep chunk's output does, and once
-every unit has run the Mac joins the slices' tables into the run's report, the table one run over every
-mutant prints. Seeds come first: a host runs a slice only after a sweep chunk, so a queued run takes at
-most every other chunk, and only Linux hosts run slices, which keeps hours of TLC off the M4 Pro. A slice
-that fails (an unmutated configuration that fails, a spec SANY rejects) fails its run, as every slice
-would. Rejected: strict priority behind the sweep, which never runs out of ranges and would never start
-a slice; and sizing a slice by its mutants' cost, unknown until they run (a survivor of the epoch model
-costs every configuration's full run, a killed mutant seconds), where the cache makes a time limit cost
-only the TLC runs in flight.
+unit is left, and so takes a slice still listed on a host that stopped answering once it is older than its
+minutes and three more. A TLC run on a mutant may take `LIMIT`, pinned at 600 s, so slices start only when
+the loop's minutes are at least 12: a shorter slice would never cache such a run, and would be cut and
+retaken for ever. A slice that ran to its end comes back to the Mac as a sweep chunk's output does,
+unless another host has run its units meanwhile, and once every unit has run the Mac joins the slices'
+tables into the run's report: the table one run over every mutant prints, in the same order, under the
+first slice's order of configurations. Seeds come first: a host runs a slice only after a sweep chunk, so a
+queued run takes at most every other chunk, and only hosts reached by ssh, the Linux ones, run slices,
+which keeps hours of TLC off the M4 Pro. A slice that fails leaves its run to the other hosts, since a
+full disk or an offline fetch fails one host; a second host's failure, which a fault of the spec (an
+unmutated configuration that fails, a spec SANY rejects) gives on every host, fails the run. Rejected:
+strict priority behind the sweep, which never runs out of ranges and would never start a slice; and
+sizing a slice by its mutants' cost, unknown until they run (a survivor of the epoch model costs every
+configuration's full run, a killed mutant seconds), where the cache makes a time limit cost only the TLC
+runs in flight.
 
 **What it runs next.** Soak runs on Linux hosts that allow `sudo`, and the `deep` TLC runs, each a new
 kind of chunk with its own record.
@@ -120,12 +126,13 @@ it runs and since when, the seed-hours its recorded chunks gave today and this w
 nothing ("outside 22:00-07:00", "a boxrun run holds the heavy lock", "1 waiting in res", unreachable),
 then each mutation run and how many of its units have run. `scripts/fleet.sh mutate <model> [cfg ...]`
 queues a spec mutation run at the head of main (`-ref` another commit), on the model's `ci`
-configurations or those named; the commit needs `scripts/mutate-part.sh`. The loop runs the scripts of
-the commit a chunk runs at but is the binary built when it started, so restart it (`stop`, `start`)
-after a change to how it launches a chunk. Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): the fleet file `hosts`,
+configurations or those named; the commit needs `scripts/mutate-part.sh`. The loop is the binary built
+when it started, whose commit `status` prints, and runs the scripts of the commit each chunk runs at:
+`scripts/fleet-chunk.sh` keeps its arguments, so a loop older or newer than the commit launches it alike.
+Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): the fleet file `hosts`,
 `state.json`, a line per chunk in `chunks.tsv`, the Mac's worktrees, the chunks fetched back and a
-directory per mutation run in `mutate/`: its slices' tables and, once every unit has run, `report.md`,
-or `failed` naming the failed slice's chunk kept in `out/`. A
+directory per mutation run in `mutate/`: its slices' tables and, once every unit has run, `report.md`;
+`fault-<host>` naming a slice that failed there, kept in `out/`, and `failed` once two hosts' have. A
 failed chunk's directory stays there with its seeds log and dump; one whose record failed too, and
 `tools/fleet record <chunk>` records it; a row is never added for units the ledger already holds, so
 a retry neither counts seed-hours twice nor comments an issue again. `-dry-run` prints ledger rows and

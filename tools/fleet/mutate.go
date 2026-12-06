@@ -118,25 +118,40 @@ func (f *fleet) queueMut(ctx context.Context, model string, cfgs []string) error
 		return err
 	}
 	b, _ = json.Marshal(r)
-	if err := os.WriteFile(filepath.Join(dir, "run.json"), b, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "run.json.tmp"), b, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(filepath.Join(dir, "run.json.tmp"), filepath.Join(dir, "run.json")); err != nil {
 		return err
 	}
 	fmt.Printf("queued %s at %s; its report will be %s\n", r.ID, r.Commit[:12], filepath.Join(dir, "report.md"))
 	return nil
 }
 
-// mutRuns is every run in d/mutate, oldest first, and whether each is over: reported or failed.
-func (f *fleet) mutRuns() (runs []mutRun, over []string, err error) {
+// mutRuns is every run in d/mutate that reads, oldest first, and whether each is over: reported or
+// failed. One that does not read is logged and left out, so it stops no other run nor the sweep.
+func (f *fleet) mutRuns() (runs []mutRun, over []string) {
 	files, _ := filepath.Glob(filepath.Join(f.dir, "mutate", "*", "run.json"))
-	slices.Sort(files)
+	// An ID ends in the time it was queued, 15 characters.
+	queued := func(file string) string { id := filepath.Base(filepath.Dir(file)); return id[max(0, len(id)-15):] + id }
+	slices.SortFunc(files, func(a, b string) int { return strings.Compare(queued(a), queued(b)) })
 	for _, file := range files {
 		var r mutRun
 		b, err := os.ReadFile(file)
 		if err == nil {
 			err = json.Unmarshal(b, &r)
 		}
+		if err == nil && (r.ID != filepath.Base(filepath.Dir(file)) || !modelName.MatchString(r.Model) || len(r.Commit) < 12) {
+			err = errors.New("not a run")
+		}
+		for _, c := range r.Cfgs {
+			if err == nil && !cfgName.MatchString(c) {
+				err = fmt.Errorf("no configuration %q", c)
+			}
+		}
 		if err != nil {
-			return nil, nil, err
+			logf("mutation run %s: %v", file, err)
+			continue
 		}
 		runs = append(runs, r)
 		why := ""
@@ -147,7 +162,7 @@ func (f *fleet) mutRuns() (runs []mutRun, over []string, err error) {
 		}
 		over = append(over, why)
 	}
-	return runs, over, nil
+	return runs, over
 }
 
 // mutDone marks the units of every slice of run that finished, d/mutate/<run>/p<k>of<n>.md.
@@ -169,28 +184,40 @@ func (f *fleet) mutDone(run string) (done [mutUnits]bool, n int) {
 	return done, n
 }
 
+// A slice's TLC run may take mutLimit seconds (LIMIT, pinned in the slice's command), and a slice
+// mutStartup more to build and run its baselines from the cache: a slice cut sooner never caches
+// such a run, and is retaken for ever.
+const mutLimit, mutStartup = 600, 120
+
+// mutMinutesOK reports whether slices of minutes can finish a TLC run of mutLimit.
+func mutMinutesOK(minutes float64) bool { return minutes*60 >= mutLimit+mutStartup }
+
 // startMut starts on h a slice of the oldest queued mutation run that has one to give, and reports
-// whether it did.
+// whether it did. A run whose slice failed on h by a fault of its own is left to the other hosts.
 func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, mem float64) (bool, error) {
-	// Each TLC run takes a 2 GB heap (scripts/specmut.sh) and the JVM around it.
+	// Each TLC run takes a 2 GB heap (HEAP, pinned in the slice's command) and the JVM around it.
 	n := min(cores, int((mem-1)/2.5))
-	if n < 1 {
+	if n < 1 || !mutMinutesOK(f.minutes) {
 		return false, nil
 	}
-	runs, over, err := f.mutRuns()
-	if err != nil {
-		return false, err
-	}
+	// The loop cuts a slice after its minutes; one listed longer, on a host that stopped answering or
+	// left the fleet file, runs nowhere the fleet sees, and is only held by that host.
+	lost := time.Duration(f.minutes*float64(time.Minute)) + 3*time.Minute
+	runs, over := f.mutRuns()
 	for i, r := range runs {
-		if over[i] != "" {
+		if _, err := os.Stat(filepath.Join(f.dir, "mutate", r.ID, "fault-"+h.name)); over[i] != "" || err == nil {
 			continue
 		}
 		done, _ := f.mutDone(r.ID)
 		var running, heldElse [mutUnits]bool
 		for name, s := range f.state {
 			if c := s.Chunk; c != nil && c.Mut != nil && c.Mut.Run == r.ID {
+				mark := &running
+				if time.Since(c.Started) > lost {
+					mark = &heldElse
+				}
 				for _, u := range partUnits(c.Mut.Part, c.Mut.Parts) {
-					running[u] = true
+					mark[u] = true
 				}
 			}
 			if name != h.name && s.Held != nil && s.Held.Run == r.ID {
@@ -210,10 +237,9 @@ func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, 
 		c := &chunk{Commit: r.Commit, Jobs: n, MemGB: 2.5 * float64(n), Started: time.Now(),
 			Mut: &mutPart{Run: r.ID, Model: r.Model, Cfgs: r.Cfgs, Part: k, Parts: parts}}
 		c.ID = fmt.Sprintf("%s-%s-p%dof%d-%d", h.name, r.ID, k, parts, c.Started.Unix())
-		name := fmt.Sprintf("mutate %s part %d/%d", r.Model, k, parts)
-		command := fmt.Sprintf("env PART=%d/%d JOBS=%d WORKERS=1 scripts/mutate-part.sh %s", k, parts, n,
-			strings.Join(append([]string{r.Model}, r.Cfgs...), " "))
-		if err := f.launch(ctx, h, st, c, name, command); err != nil {
+		command := fmt.Sprintf("env PART=%d/%d JOBS=%d WORKERS=1 HEAP=2g LIMIT=%d scripts/mutate-part.sh %s", k, parts, n,
+			mutLimit, strings.Join(append([]string{r.Model}, r.Cfgs...), " "))
+		if err := f.launch(ctx, h, st, c, command); err != nil {
 			return false, err
 		}
 		st.Swept, st.Held = false, nil
@@ -224,14 +250,25 @@ func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, 
 }
 
 // finishMut keeps the table of a slice that ran to its end in its run's directory, and writes the
-// run's report once every unit has run. A slice that failed fails its run, as every slice would.
-func (f *fleet) finishMut(c *chunk, local string) (string, error) {
+// run's report once every unit has run. A slice whose units another host ran meanwhile is dropped. A
+// slice that failed leaves its run to the other hosts (fault-<host>); a second host's failure, which a
+// fault of the spec would give on every host, fails the run.
+func (f *fleet) finishMut(hostName string, c *chunk, local string) (string, error) {
 	dir := filepath.Join(f.dir, "mutate", c.Mut.Run)
 	meta, _ := os.ReadFile(filepath.Join(local, "meta"))
 	if m := strings.Fields(string(meta)); len(m) != 3 || m[2] != "0" {
 		why := fmt.Sprintf("slice %s exited %q, kept in %s (specmut.log)", c.ID, m, local)
-		os.WriteFile(filepath.Join(dir, "failed"), []byte(why+"\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "fault-"+hostName), []byte(why+"\n"), 0o644)
+		if faults, _ := filepath.Glob(filepath.Join(dir, "fault-*")); len(faults) >= 2 {
+			os.WriteFile(filepath.Join(dir, "failed"), []byte(why+"\n"), 0o644)
+		}
 		return "mut-fail", errors.New(why)
+	}
+	done, _ := f.mutDone(c.Mut.Run)
+	for _, u := range partUnits(c.Mut.Part, c.Mut.Parts) {
+		if done[u] {
+			return "mut-dup", os.RemoveAll(local)
+		}
 	}
 	table, err := os.ReadFile(filepath.Join(local, "specmut.md"))
 	if err != nil {
@@ -242,13 +279,16 @@ func (f *fleet) finishMut(c *chunk, local string) (string, error) {
 	}
 	if _, n := f.mutDone(c.Mut.Run); n == mutUnits {
 		files, _ := filepath.Glob(filepath.Join(dir, "p*of*.md"))
-		var tables []string
+		var tables []partTable
 		for _, file := range files {
+			var t partTable
+			fmt.Sscanf(filepath.Base(file), "p%dof%d.md", &t.part, &t.parts)
 			b, err := os.ReadFile(file)
 			if err != nil {
 				return "mut-fail", err
 			}
-			tables = append(tables, string(b))
+			t.text = string(b)
+			tables = append(tables, t)
 		}
 		report := filepath.Join(dir, "report.md")
 		if err := os.WriteFile(report, []byte(mergeTables(tables)), 0o644); err != nil {
@@ -278,17 +318,25 @@ func leadingInt(s string) int {
 	return n
 }
 
-// mergeTables joins the tables specmut printed for each part of one run into the table one run
-// over every mutant prints: mutants by line, the verdicts counted, and each negative configuration's
-// guard mutants gathered from every part.
-func mergeTables(tables []string) string {
+// partTable is the table specmut printed for part part/parts of a run.
+type partTable struct {
+	part, parts int
+	text        string
+}
+
+// mergeTables joins the tables of every part of one run into the table one run over every mutant
+// prints, but for the order of its configurations, the first part's: mutants in specmut's order (the
+// j-th of part k/n is mutant k-1+j*n), the verdicts counted, and each negative configuration's guard
+// mutants gathered from every part, by line.
+func mergeTables(tables []partTable) string {
 	var head string
 	var muts [][]string
+	var index []int
 	negs := map[[2]string][]string{}
 	var negOrder [][2]string
 	for _, t := range tables {
-		inNegs := false
-		for _, l := range strings.Split(t, "\n") {
+		inNegs, j := false, 0
+		for _, l := range strings.Split(t.text, "\n") {
 			switch {
 			case strings.HasPrefix(l, "## ") && head == "":
 				head = l
@@ -313,11 +361,17 @@ func mergeTables(tables []string) string {
 			default:
 				if c := cells(l); len(c) == 7 {
 					muts = append(muts, c)
+					index = append(index, t.part-1+j*t.parts)
+					j++
 				}
 			}
 		}
 	}
-	slices.SortStableFunc(muts, func(a, b []string) int { return leadingInt(a[1]) - leadingInt(b[1]) })
+	order := make([]int, len(muts))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(a, b int) int { return index[a] - index[b] })
 	module, cfgs, _ := strings.Cut(strings.TrimPrefix(head, "## "), ": ")
 	if _, on, ok := strings.Cut(cfgs, " mutants on "); ok {
 		cfgs = on
@@ -326,7 +380,8 @@ func mergeTables(tables []string) string {
 	fmt.Fprintf(&b, "## %s: %d mutants on %s\n\n", module, len(muts), cfgs)
 	b.WriteString("| Action | Guard | Mutant | Verdict | By | Configuration | s |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	counts := map[string]int{}
-	for _, c := range muts {
+	for _, i := range order {
+		c := muts[i]
 		counts[c[3]]++
 		fmt.Fprintf(&b, "| %s |\n", strings.Join(c, " | "))
 	}
@@ -345,9 +400,9 @@ func mergeTables(tables []string) string {
 
 // mutStatus prints each mutation run: its units run, or how it ended.
 func (f *fleet) mutStatus(w io.Writer) error {
-	runs, over, err := f.mutRuns()
-	if err != nil || len(runs) == 0 {
-		return err
+	runs, over := f.mutRuns()
+	if len(runs) == 0 {
+		return nil
 	}
 	fmt.Fprintln(w, "\nmutation runs:")
 	for i, r := range runs {
@@ -355,6 +410,11 @@ func (f *fleet) mutStatus(w io.Writer) error {
 		why := over[i]
 		if why == "" {
 			why = fmt.Sprintf("%d of %d units run", n, mutUnits)
+			faults, _ := filepath.Glob(filepath.Join(f.dir, "mutate", r.ID, "fault-*"))
+			for _, file := range faults {
+				b, _ := os.ReadFile(file)
+				why += fmt.Sprintf("; left to other hosts than %s: %s", strings.TrimPrefix(filepath.Base(file), "fault-"), strings.TrimSpace(string(b)))
+			}
 		}
 		fmt.Fprintf(w, "  %s at %s: %s\n", r.ID, r.Commit[:8], why)
 	}

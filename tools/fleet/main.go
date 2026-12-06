@@ -110,6 +110,9 @@ func run(args []string) error {
 		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			return fmt.Errorf("another fleet loop runs on %s: %v", f.repo, err)
 		}
+		if !mutMinutesOK(f.minutes) {
+			logf("no mutation slice starts: a slice of %g minutes cannot finish a TLC run of %d s", f.minutes, mutLimit)
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer stop()
 		if !*once {
@@ -468,9 +471,7 @@ func (f *fleet) start(ctx context.Context, h host, st *hostState, cores int, mem
 		return fmt.Errorf("sweep next -fleet said %q: %v", b, err)
 	}
 	c.ID = fmt.Sprintf("%s-%d-%d", h.name, c.Range, c.Started.Unix())
-	name := fmt.Sprintf("range %d part %d/%d", c.SeedsRange, c.Shard, c.Shards)
-	command := fmt.Sprintf("env SEEDS_RANGE=%d SHARD=%d SHARDS=%d JOBS=%d scripts/sweep-part.sh", c.SeedsRange, c.Shard, c.Shards, c.Jobs)
-	if err := f.launch(ctx, h, st, c, name, command); err != nil {
+	if err := f.launch(ctx, h, st, c, ""); err != nil {
 		return err
 	}
 	st.Swept = true
@@ -480,8 +481,9 @@ func (f *fleet) start(ctx context.Context, h host, st *hostState, cores int, mem
 }
 
 // launch starts chunk c on h, detached, in a worktree of its commit there: scripts/fleet-chunk.sh
-// runs command under the host's cap or the Mac's resource ledger, reserved as name.
-func (f *fleet) launch(ctx context.Context, h host, st *hostState, c *chunk, name, command string) error {
+// runs the sweep's part of c, or command if not empty, under the host's cap or the Mac's resource
+// ledger.
+func (f *fleet) launch(ctx context.Context, h host, st *hostState, c *chunk, command string) error {
 	hostWT := filepath.Join(f.dir, "wt", c.Commit[:12])
 	c.Out = filepath.Join(f.dir, "out", c.ID)
 	if h.ssh != nil {
@@ -492,8 +494,8 @@ func (f *fleet) launch(ctx context.Context, h host, st *hostState, c *chunk, nam
 		}
 	}
 	launch := fmt.Sprintf(`set -e; . ~/.profile >/dev/null 2>&1 || true; mkdir -p %[2]s; cd %[1]s
-set -m; nohup scripts/fleet-chunk.sh %[2]s %[3]d %[4]g '%[5]s' %[6]s >%[2]s/log 2>&1 </dev/null &
-echo $! >%[2]s/outer`, hostWT, c.Out, c.Jobs, c.MemGB, name, command)
+set -m; nohup scripts/fleet-chunk.sh %[2]s %[3]d %[4]d %[5]d %[6]d %[7]g %[8]s >%[2]s/log 2>&1 </dev/null &
+echo $! >%[2]s/outer`, hostWT, c.Out, c.SeedsRange, c.Shard, c.Shards, c.Jobs, c.MemGB, command)
 	if _, err := h.sh(ctx, time.Minute, launch, nil); err != nil {
 		return fmt.Errorf("starting chunk %s: %v", c.ID, err)
 	}
@@ -569,7 +571,7 @@ func (f *fleet) finish(ctx context.Context, h host, st *hostState, p probe) erro
 	}
 	if c.Mut != nil {
 		var err error
-		result, err = f.finishMut(c, local)
+		result, err = f.finishMut(h.name, c, local)
 		return err
 	}
 	result = "lost"
