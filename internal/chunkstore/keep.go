@@ -70,7 +70,8 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		}
 		g := all[lo:hi]
 		k := keepChunk(e, replies, g, ls, plant)
-		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *ChunkPeer) bool { return leftOff(c, k.kept, plant) }) && !plant.neverUnfound
+		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *ChunkPeer) bool { return leftOff(c, k.kept, plant) }) && !plant.neverUnfound &&
+			!slices.ContainsFunc(g, func(c replyChunk) bool { return downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept) })
 		dst = append(dst, k)
 		for i := range replies {
 			r := &replies[i]
@@ -95,6 +96,15 @@ func clean(c *ChunkPeer, v uint64) bool { return c.Whole == v && c.Logged == v &
 // write's, and drops as it settles the decision, so it holds v clean and is a source of it.
 func leftOff(c *ChunkPeer, v uint64, plant replicaPlants) bool {
 	return c.Whole == v && !c.Listed && (c.Logged == v || !plant.listTorn)
+}
+
+// fullSource reports whether a member down for a full log can serve chunk c's kept version v: it holds v clean and says
+// its log is full. It settled nothing of the decision, so it serves v only as it holds it now.
+func fullSource(c *ChunkPeer, v uint64) bool { return c.Full && clean(c, v) }
+
+// downIn reports whether disk is a member of e's interval marked down.
+func downIn(e *PGEntry, disk uint32) bool {
+	return slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == disk && m.Mark == MarkDown })
 }
 
 // hasSource reports whether an up member of e's interval reports source, so recovery can read it. A disk outside the interval does not count: peering reaches it, recovery does not.

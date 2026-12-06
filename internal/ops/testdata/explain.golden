@@ -5,7 +5,7 @@ state    active, recovery under way; min_live 2, 2 members up
 primary  acting: disk 2 (node-2), the first member up
 copy                   mark         data          recovery source
 disk 2 (node-2)        up, primary  clean         yes: up, holds every kept version clean
-disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members
+disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log
 disk 1 (node-1)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it
 raw      interval 2
 $ rock-solid explain pg 1.0
@@ -16,7 +16,7 @@ primary  acting: disk 1 (node-1), the first member up
 copy                   mark         data          recovery source
 disk 1 (node-1)        up, primary  clean         yes: up, holds every kept version clean
 disk 2 (node-2)        up, copy     clean         yes: up, holds every kept version clean
-disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members
+disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log
 raw      interval 2
 $ rock-solid explain node node-2
 node-2  up

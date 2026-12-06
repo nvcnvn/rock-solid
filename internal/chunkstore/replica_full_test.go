@@ -81,7 +81,7 @@ func (d *dcluster) activatedWithout() error {
 
 // A member whose log fills for good is marked down as full within a heartbeat, and PG 0 peers and
 // activates without it, settling the gated writes its other members hold, and takes an overwrite
-// again (a new block finds the pool past write_limit with the full disk counted in it).
+// again.
 func TestAPGPeersWithoutAFullMember(t *testing.T) {
 	t.Parallel()
 	d, _ := fullMember(t, 1, nil)
@@ -104,14 +104,61 @@ func TestAPGPeersWithoutAFullMember(t *testing.T) {
 	}
 }
 
+// readFullChunk marks fullDisk down and reads, through PG 0's new primary, the first block of the newest
+// acknowledged write to the chunk the full primary's last writes went to, returning the request and the
+// byte that write filled it with. The other members logged a version above that write which the full
+// primary refused for room, so they list the chunk, and its one clean copy is on the full disk.
+func readFullChunk(t *testing.T, d *dcluster, i int) (core.RequestID, byte) {
+	t.Helper()
+	ch := fullChunk(i - 1)
+	w := i - 1
+	for ; w >= 0 && fullChunk(w) == ch; w-- {
+		if rp, ok := d.cl.replies[core.RequestID(w+1)]; ok && rp.Status == StatusOK {
+			break
+		}
+	}
+	if w < 0 || fullChunk(w) != ch {
+		t.Fatalf("no write to chunk %v acknowledged", ch)
+	}
+	d.run(RetryAfter + 6*sec)
+	if err := d.activatedWithout(); err != nil {
+		t.Fatal(err)
+	}
+	return d.read(pg0, ch, uint32(w%fullWrites)*fullWriteBlocks*core.BlockSize, core.BlockSize, d.primary(pg0)), byte(w)
+}
+
+// A full primary that holds the one clean copy of a chunk's acknowledged writes stays its recovery
+// source once marked down: its log reads fine, so the chunk reads back the newest of them.
+func TestAFullPrimarysAcknowledgedChunkStaysReadable(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	r, want := readFullChunk(t, d, i)
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read after disk %d was marked down full: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+	}
+}
+
 // noFullFail breaks the run as neg-no-full-fail breaks PeeringSettles: the detector ignores full,
-// and PG 0 neither activates nor takes a write while its full disk stays up.
+// and PG 0 neither activates nor takes a write while its full disk stays up. fullNoSource breaks it as
+// neg-full-no-source breaks FoundRecovered: recovery reads nothing from the full disk, so the chunk
+// whose one clean copy it holds stays listed and reads nothing.
 func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 	t.Parallel()
-	d, i := fullMember(t, 1, func(d *dcluster) { d.det.noFullFail = true })
-	d.run(RetryAfter + 6*sec)
-	w := d.write(pg0, fullChunk(i), 0, fill(core.BlockSize, 1))
-	if d.answered(w, 5*sec) && d.reply(w).Status == StatusOK || d.inactive() == nil {
-		t.Fatalf("noFullFail: PG 0 took a write (%+v) or activated with its full disk up", d.cl.replies[w])
-	}
+	t.Run("noFullFail", func(t *testing.T) {
+		t.Parallel()
+		d, _ := fullMember(t, 1, func(d *dcluster) { d.det.noFullFail = true })
+		d.run(RetryAfter + 6*sec)
+		w := d.write(pg0, fullChunk(0), 0, fill(core.BlockSize, 1))
+		if d.answered(w, 5*sec) && d.reply(w).Status == StatusOK || d.inactive() == nil {
+			t.Fatalf("PG 0 took a write (%+v) or activated with its full disk up", d.cl.replies[w])
+		}
+	})
+	t.Run("fullNoSource", func(t *testing.T) {
+		t.Parallel()
+		d, i := fullMember(t, 1, func(d *dcluster) { d.replicaPlants.fullNoSource = true })
+		r, _ := readFullChunk(t, d, i)
+		if d.answered(r, 2*sec) && d.reply(r).Status == StatusOK {
+			t.Fatalf("the chunk read with no source left: %+v", d.reply(r))
+		}
+	})
 }

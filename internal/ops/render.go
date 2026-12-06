@@ -701,8 +701,9 @@ func (d *DeviceStatus) name() string {
 	return fmt.Sprintf("%#x", d.Device)
 }
 
-// sourceText is whether member m can be a recovery source of PG p, which recovery reads only from
-// an up member of the interval holding a chunk's kept version clean, and why.
+// sourceText is whether member m can be a recovery source of PG p, which recovery reads from an up
+// member of the interval holding a chunk's kept version clean, or one down only because its log is
+// full that held it clean at peering, and why.
 func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 	var d DiskStatus
 	if i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk }); i >= 0 {
@@ -713,6 +714,8 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		failing = "; its disk is failing (" + d.Failing + "), so a read there may fail and move to another source"
 	}
 	switch {
+	case m.Mark == "down" && d.Cause == "full":
+		return "for what it held clean at peering: down only because its log is full, which recovery still reads" + failing
 	case m.Mark == "maintenance":
 		return "no: in maintenance, it counts toward min_live but recovery does not read it"
 	case m.Mark != "up":
@@ -720,7 +723,7 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		if d.Cause != "" {
 			why += ", " + d.Cause
 		}
-		return "no: " + why + "; recovery reads only up members"
+		return "no: " + why + "; recovery reads only up members and those down for a full log"
 	case !p.Known:
 		return "unknown: no active primary's report says what it holds"
 	case m.Short:
@@ -770,6 +773,9 @@ func (d *DiskStatus) rejoinText() string {
 	}
 	if d.Damped {
 		cause += fmt.Sprintf("; flap damping holds it down too, after %d marks within flap_window", d.Flaps)
+	}
+	if d.Cause == "full" {
+		return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, "once its heartbeats stop saying full, as a failed disk; nothing frees its log for it: free space on it or add a disk to the pool, and do not declare it lost, as it still serves recovery reads")
 	}
 	wait, window := time.Duration(0), ""
 	switch {

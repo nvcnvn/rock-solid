@@ -338,6 +338,9 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 
 // markDown marks disk id down for cause at now, holding it down if this is its FlapCount-th mark within FlapWindow; a disk already down keeps its since and takes the longer cause.
 func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause downCause) {
+	if cause == causeSilent {
+		w.full = false
+	}
 	if w.down {
 		w.cause = max(w.cause, cause)
 		if cause == causeFailed {

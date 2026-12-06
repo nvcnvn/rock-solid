@@ -276,13 +276,14 @@ type ChunkVersion struct {
 	Version uint64
 }
 
-// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names.
+// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read.
 type ChunkPeer struct {
 	Chunk  core.ChunkID
 	Whole  uint64
 	Logged uint64
 	Listed bool
 	Kept   uint64
+	Full   bool
 }
 
 // Peering asks member disk Disk to adopt the interval in PG (KindPeer); the member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, and each chunk of the PG it logged or lists (KindPeerReply). The primary then hands it its missing list, each chunk's kept version (KindPersist), which a KindPersistAck answers once durable with the interval in Decided, or refuses with Decided 0 and the member's own PG fields.
@@ -363,6 +364,12 @@ func appendPG(dst []byte, p *PGFields) []byte {
 func appendReported(dst []byte, p *PGReport) []byte {
 	return le.AppendUint32(appendPG(dst, &p.PGFields), p.PGCount)
 }
+
+// peerListed and peerFull are a ChunkPeer's flags, in the byte that carried Listed alone.
+const (
+	peerListed = 1 << iota
+	peerFull
+)
 
 // diskFailed and diskFull are a DiskState's flags, in the byte that carried Failed alone.
 const (
@@ -722,7 +729,14 @@ func AppendPeering(dst []byte, p *Peering) []byte {
 	dst = le.AppendUint32(dst, uint32(len(p.Chunks)))
 	for _, c := range p.Chunks {
 		dst = le.AppendUint64(le.AppendUint64(c.Chunk.AppendTo(dst), c.Whole), c.Logged)
-		dst = le.AppendUint64(appendBool(dst, c.Listed), c.Kept)
+		f := byte(0)
+		if c.Listed {
+			f |= peerListed
+		}
+		if c.Full {
+			f |= peerFull
+		}
+		dst = le.AppendUint64(append(dst, f), c.Kept)
 	}
 	return appendChunkVersions(dst, p.Missing)
 }
@@ -744,8 +758,9 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 	p.Chunks = p.Chunks[:0]
 	for n := r.count(chunkPeerSize); n > 0; n-- {
 		c := ChunkPeer{Chunk: r.chunk(), Whole: r.u64(), Logged: r.u64()}
-		c.Listed, c.Kept = r.optional()
-		if !validVersion(c.Whole) || !validVersion(c.Logged) {
+		f := r.u8()
+		c.Listed, c.Full, c.Kept = f&peerListed != 0, f&peerFull != 0, r.u64()
+		if f > peerListed|peerFull || !validVersion(c.Kept) || !c.Listed && c.Kept != 0 || !validVersion(c.Whole) || !validVersion(c.Logged) {
 			r.bad = true
 		}
 		p.Chunks = append(p.Chunks, c)

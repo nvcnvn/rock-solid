@@ -37,6 +37,8 @@ type recoverChunk struct {
 	rotten uint8
 	urgent bool
 	write  bool
+	// full is the members, by place, down for a full log that hold the kept version clean, which serve as sources.
+	full uint8
 }
 
 // recovery is a chunk being recovered onto the members at places targets: its image read from disk
@@ -99,6 +101,24 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 			}
 		}
 		r.st.Cover(l.pg.Pool, t.chunk, l.interval)
+	}
+	r.fullSources(l, pr, e)
+}
+
+// fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
+// version clean.
+func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
+	for _, rp := range pr.replies {
+		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
+		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
+			continue
+		}
+		for i := range rp.chunks {
+			c := &rp.chunks[i]
+			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && fullSource(c, l.todo[j].kept) {
+				l.todo[j].full |= 1 << s
+			}
+		}
 	}
 }
 
@@ -240,7 +260,7 @@ func (r *Replica) recoverWork(ctx *core.Context, out *ReplicaOutput) {
 }
 
 // startRecovery reads chunk j of lead i's list from a source, an up member of the interval that
-// holds the kept version and lacks nothing of it: the primary itself if it can, even one that lists
+// holds the kept version and lacks nothing of it, or a member down for a full log that held it clean at peering: the primary itself if it can, even one that lists
 // the chunk only for versions of its own its index never mapped, else the first such member, those
 // a read already failed at last. A chunk no member keeps anything of needs no source, and one no member can be a source of
 // is unfound, left listed for this interval; one whose sources the replica cannot reach yet is
@@ -272,7 +292,7 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	}
 	src, clean := -1, false
 	for s, m := range e.Members {
-		if s >= maxMembers || m.Mark != MarkUp || t.rotten&(1<<s) != 0 || t.targets&(1<<s) != 0 && (m.Disk != r.cfg.Disk || l.lacks(t.chunk) && !r.plant.recoverFromListed) {
+		if s >= maxMembers || m.Mark != MarkUp && (t.full&(1<<s) == 0 || r.plant.fullNoSource) || t.rotten&(1<<s) != 0 || t.targets&(1<<s) != 0 && (m.Disk != r.cfg.Disk || l.lacks(t.chunk) && !r.plant.recoverFromListed) {
 			continue
 		}
 		clean = true
@@ -598,7 +618,8 @@ func (r *Replica) retryReads() {
 
 // recoveryAsked serves a recovery read from the PG's primary in the PG's current interval, if this
 // disk is a member of it: the chunk's live image as a recovery buffer, StatusMissing while the
-// chunk is on this disk's missing list, or StatusUnfound if the image fails its checksum. A disk formatted again at a member's loop answers no read
+// chunk is on this disk's missing list or, on a disk not up in the interval, while it keeps versions of the chunk gated,
+// as a replay leaves them, or StatusUnfound if the image fails its checksum. A disk formatted again at a member's loop answers no read
 // for the member's old disk ID. It reports whether it parked the read for a newer table.
 func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) (parked bool) {
 	_, e, wait := r.namedFor(rd.PG, rd.Chunk)
@@ -620,7 +641,7 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
 		return true
 	}
-	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 {
+	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || !upIn(e, r.cfg.Disk, e.Interval) && r.st.HoldsGated(rd.PG.PG.Pool, rd.Chunk) {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false

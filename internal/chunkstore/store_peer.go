@@ -132,3 +132,10 @@ func (s *Store) gateFailed(o *op, out *Output) {
 		}
 	}
 }
+
+// HoldsGated reports whether chunk c of pool has gated writes or punches ordered and neither mapped nor dropped, as
+// replay leaves those of intervals at or past the PG's persisted decision until the next decision settles them.
+func (s *Store) HoldsGated(pool core.PoolID, c core.ChunkID) bool {
+	i, ok := s.chunkOf[PoolChunk{pool, c}]
+	return ok && slices.ContainsFunc(s.chunks[i].pending, func(oi int32) bool { o := &s.ops[oi]; return o.req.Gated && !o.dropped })
+}

@@ -57,5 +57,5 @@ func (s *Store) Err() error { return s.err }
 
 // Full reports a log with no room for a PG's decision, even in the reserve segment lent to
 // decisions: a decision's persist failed for room, and the log has had no segment to open for one
-// since. The store fails writes and persists with NoSpace while it is full.
+// since. While it is full the store fails with NoSpace each write and persist that does not fit its open segment.
 func (s *Store) Full() bool { return s.full }

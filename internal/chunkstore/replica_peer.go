@@ -113,6 +113,11 @@ func (r *Replica) askPeers(i int, again bool, out *ReplicaOutput) {
 	for _, d := range r.peerDisks {
 		ask(d)
 	}
+	for _, m := range e.Members {
+		if m.Mark == MarkDown && !slices.Contains(r.peerDisks, m.Disk) {
+			ask(m.Disk)
+		}
+	}
 }
 
 // peerDisksOf appends the disks peering of e's interval asks: the up members of the interval and of its past intervals since the last activated one.
@@ -181,6 +186,11 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 		if err != nil {
 			i++
 			continue
+		}
+		if r.st.Full() {
+			for j := range chunks {
+				chunks[j].Full = true
+			}
 		}
 		r.answers = slices.Delete(r.answers, i, i+1)
 		if a.local {
@@ -269,7 +279,11 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 	}
 	l := &r.leads[i]
 	pr := l.peer
-	if pr == nil || pr.decided || pr.id != id || l.interval != interval {
+	if pr == nil || pr.id != id || l.interval != interval {
+		return
+	}
+	if pr.decided {
+		r.lateFull(l, disk, chunks)
 		return
 	}
 	out.note(trace.OutReply, pgField(pg), uint64(interval), uint64(disk), uint64(decided), 0)
@@ -313,6 +327,24 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 		}
 	}
 	r.decide(ctx, i, out)
+}
+
+// lateFull takes a reply that came after the decision from a member down for a full log: each chunk the decision
+// left unfound that it holds clean at the kept version has it as a source, since what activation hides cannot tell
+// the reply from one in time.
+func (r *Replica) lateFull(l *lead, disk uint32, chunks []ChunkPeer) {
+	_, e := r.table.entry(l.pg)
+	pr := l.peer
+	if !downIn(e, disk) || slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }) {
+		return
+	}
+	pr.replies = append(pr.replies, peerReply{disk: disk, chunks: slices.Clone(chunks)})
+	for i := range chunks {
+		c := &chunks[i]
+		if j, ok := slices.BinarySearchFunc(pr.kept, c.Chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok && fullSource(c, pr.kept[j].kept) {
+			pr.kept[j].unfound = false
+		}
+	}
 }
 
 // decide applies the keep rule to the replies and has every up member of the interval persist its missing list, this disk's own included.
