@@ -161,6 +161,20 @@ func TestTwoOwnersOnOneNodeConflictWithoutATxn(t *testing.T) {
 	}
 }
 
+// A SETLKW waiting behind another owner's lock is a process waiting by design, not a request the
+// mount is slow on: Oldest, which status names past SlowInHand, skips it.
+func TestOldestSkipsASetlkwWaitingForItsHolder(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.ctx.Now += 5
+	h.send(lk(fuseproto.OpSetlkw, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, true))
+	h.ctx.Now += 60_000_000
+	if op, since := h.m.Oldest(); op != "" {
+		t.Fatalf("a SETLKW waiting for owner 1: oldest %q since %d, want none", op, since)
+	}
+}
+
 func TestABlockingLockIsGrantedOnceItsHolderReleasesOrIsFenced(t *testing.T) {
 	for _, fence := range []bool{false, true} {
 		h := newMount(t, Config{})
