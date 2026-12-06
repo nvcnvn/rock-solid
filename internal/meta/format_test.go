@@ -172,7 +172,8 @@ func TestAVoterBelowTheFormatLevelNeverLeads(t *testing.T) {
 
 // A node whose last report ran a release below the format level stays in the leader's heard list
 // past node_down_after, with that release, so status keeps saying why it stopped after the restarts
-// give up; its next report, at any release, takes it out, and a node at the level is forgotten.
+// give up; its next report, at any release, takes it out, and a node at the level, or one neither
+// the disk record nor the session table names, is forgotten.
 func TestANodeBelowTheFormatLevelOutlivesNodeDownAfter(t *testing.T) {
 	r, in := poolRun(t)
 	for n := range uint32(5) {
@@ -183,7 +184,9 @@ func TestANodeBelowTheFormatLevelOutlivesNodeDownAfter(t *testing.T) {
 	}
 	r.settle(in)
 	r.heartbeat(&NodeReport{Node: 0, Meta: true, Release: 1})
+	r.heartbeat(&NodeReport{Node: 9, Release: 1})
 	delete(r.reports, 0)
+	delete(r.reports, 9)
 	r.run(chunkstore.NodeDownAfter+30*sec, 0)
 	heard := func() map[uint32]uint32 {
 		m := map[uint32]uint32{}
@@ -197,6 +200,8 @@ func TestANodeBelowTheFormatLevelOutlivesNodeDownAfter(t *testing.T) {
 	}
 	if h := heard(); h[0] != 1 {
 		t.Fatalf("past node_down_after the leader lists %v, not node 0 on release 1", h)
+	} else if _, ok := h[9]; ok {
+		t.Fatalf("the leader lists node 9, which nothing names, past node_down_after: %v", h)
 	}
 	r.heartbeat(&NodeReport{Node: 0, Meta: true, Release: 2})
 	delete(r.reports, 0)

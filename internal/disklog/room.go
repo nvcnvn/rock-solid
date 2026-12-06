@@ -16,7 +16,8 @@ type Space struct {
 
 // Space reports the log's room.
 func (l *Log) Space() Space {
-	r := Space{Free: l.freeCount(), Reserve: l.reserve, Lent: l.lent, Stalled: l.Stalled()}
+	stalled := l.Stalled()
+	r := Space{Free: l.freeCount(), Reserve: l.reserve, Lent: l.lent, Stalled: stalled}
 	if l.naming > l.namedLSN {
 		r.Naming, r.Strict = l.naming, l.mustName > l.namedLSN
 	}

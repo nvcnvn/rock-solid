@@ -110,7 +110,8 @@ type Control struct {
 	edits   []chunkstore.Edit
 	nodes   []nodeState
 	// refused is each node forgotten after node_down_after whose last report ran a release below the
-	// format level, kept with that report until the node reports again, so status can say why it stopped.
+	// format level, kept with that report until the node reports again or neither the disk record nor
+	// the session table names it, so status can say why it stopped.
 	refused []nodeState
 	// stuck is each planned voter this leader has seen up and not holding its plan, and since when.
 	stuck []Halt

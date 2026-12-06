@@ -8,10 +8,10 @@ import (
 
 // SegmentView is a segment that is not free as the cleaner judges it: its state, stream, live
 // blocks and newest record's LSN, what copying or rewriting it would cost once that is known, and
-// Why, "candidate" for a segment the next pass may take, else what keeps it: a lane's open segment,
-// a slot or quarantined segment, a record past the replay floor (Newest above Log.ReplayFloor), a
-// write replay holds that overwrote it, a manifest or live run piece, copies past the cleaner's room,
-// a live slot header, or the net-gain guard.
+// Why, "candidate" for a segment the next pass may take, else what keeps it, one of the why*
+// constants or "open" (a lane's), "slot", "quarantined", "no manifest named yet" (no durable
+// segment header names one, so nothing is cleanable) and "past the replay floor" (Newest above
+// Log.ReplayFloor).
 type SegmentView struct {
 	Segment uint32
 	State   string
@@ -47,6 +47,8 @@ func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
 				v.Why = "open"
 			case u.State != disklog.SegmentUsed:
 				v.Why = v.State
+			case floor == 0:
+				v.Why = "no manifest named yet"
 			case u.Newest > floor:
 				v.Why = "past the replay floor"
 			}

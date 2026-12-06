@@ -247,8 +247,8 @@ func (st *Status) peeringLine(p *PGStatus) string {
 		node, full := "node unknown", ""
 		if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == d }); i >= 0 {
 			node = NodeName(st.Disks[i].Node)
-			if st.Disks[i].persistStuck() {
-				full = ", whose log is full: it cannot log the missing list it persists"
+			if d := &st.Disks[i]; d.persistStuck() {
+				full = d.logFullText()
 			}
 		}
 		on = append(on, fmt.Sprintf("%s (disk %d%s)", node, d, full))
@@ -256,9 +256,15 @@ func (st *Status) peeringLine(p *PGStatus) string {
 	return fmt.Sprintf("peering  waits on %s %s (asked %d times)\n", strings.Join(on, ", "), step, p.PeerAsked)
 }
 
-// persistStuck reports a disk persisting a missing list while its log has no room for it, which
-// holds up the peering of every PG it is a member of.
+// persistStuck reports a disk persisting missing lists while items wait for room in its log: until
+// they are durable it answers no peering request, so it holds up the peering of every PG it is a
+// member of, in either step.
 func (d *DiskStatus) persistStuck() bool { return d.Space.Stalled && d.Space.Persisting > 0 }
+
+// logFullText is how a peering wait names a disk persistStuck holds.
+func (d *DiskStatus) logFullText() string {
+	return fmt.Sprintf(", whose log is full with %s to persist", count(int(d.Space.Persisting), "missing list"))
+}
 
 // logFull names the first disk a PG among pgs peers with whose log has no room for the missing
 // list it persists, "" when none does.
@@ -270,7 +276,7 @@ func (st *Status) logFull(pgs []string) string {
 		for _, w := range p.PeerWaits {
 			if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == w }); i >= 0 && st.Disks[i].persistStuck() {
 				d := st.Disks[i]
-				return fmt.Sprintf("; peering waits on disk %d (%s), whose log is full: it cannot log the missing list it persists", d.Disk, NodeName(d.Node))
+				return fmt.Sprintf("; peering waits on disk %d (%s)%s", d.Disk, NodeName(d.Node), d.logFullText())
 			}
 		}
 	}
@@ -507,14 +513,15 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString("\n")
 		}
 		if s := d.Space; s.ReserveSegments != 0 {
-			b.WriteString(fmt.Sprintf("log      %d segments free, reserve %d, %d lent", s.FreeSegments, s.ReserveSegments, s.LentSegments))
+			b.WriteString(fmt.Sprintf("log      %d segments free, reserve %d, %d lent; durable LSN %d, a restart loads the manifest at LSN %d, replay floor %d, newest replay point %d",
+				s.FreeSegments, s.ReserveSegments, s.LentSegments, s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN))
 			if s.Naming != "" {
-				b.WriteString(fmt.Sprintf("; naming the newest manifest (%s), a restart loads LSN %d", s.Naming, s.NamedLSN))
+				b.WriteString(fmt.Sprintf("; naming the newest manifest (%s)", s.Naming))
 			}
 			if s.Stalled {
 				b.WriteString("; items wait for room")
 				if s.Persisting > 0 {
-					b.WriteString(fmt.Sprintf(", while it persists %d missing lists, which peering waits on", s.Persisting))
+					b.WriteString(fmt.Sprintf(", while it persists %s, which peering waits on", count(int(s.Persisting), "missing list")))
 				}
 			}
 			b.WriteString("\n")

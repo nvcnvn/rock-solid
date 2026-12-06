@@ -825,16 +825,21 @@ func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
 	m := &c.node(1).Members[0]
 	m.Active, m.State, m.PeerWaits, m.PeerAsked, m.PeerPersist = false, "peering", []uint32{3}, 900, true
 	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
-	k.Space = LogSpace{FreeSegments: 2, ReserveSegments: 9, LentSegments: 2, Naming: "strict", NamedLSN: 40, Stalled: true, Persisting: 1}
+	k.Space = LogSpace{FreeSegments: 2, ReserveSegments: 9, LentSegments: 2, Naming: "strict", DurableLSN: 70, NamedLSN: 40, FloorLSN: 12, NewestReplayLSN: 30, Stalled: true, Persisting: 1}
 	st := c.status()
-	full := "disk 3 (node-3), whose log is full: it cannot log the missing list it persists"
+	full := "disk 3 (node-3), whose log is full with 1 missing list to persist"
 	if i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "pg_peering" }); i < 0 || !strings.Contains(st.Now[i].Text, full) {
 		t.Fatalf("status lacks %q: %+v", full, st.Now)
 	}
-	if s, _ := st.Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full: it cannot log the missing list it persists) to persist") {
+	if s, _ := st.Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full with 1 missing list to persist) to persist") {
 		t.Fatalf("explain pg:\n%s", s)
 	}
-	want := "log      2 segments free, reserve 9, 2 lent; naming the newest manifest (strict), a restart loads LSN 40; items wait for room, while it persists 1 missing lists, which peering waits on\n"
+	m.PeerPersist, k.Space.Persisting = false, 2
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full with 2 missing lists to persist) to answer") {
+		t.Fatalf("explain pg waiting on an answer:\n%s", s)
+	}
+	k.Space.Persisting = 1
+	want := "log      2 segments free, reserve 9, 2 lent; durable LSN 70, a restart loads the manifest at LSN 40, replay floor 12, newest replay point 30; naming the newest manifest (strict); items wait for room, while it persists 1 missing list, which peering waits on\n"
 	if s, _ := st.Explain("disk", "3"); !strings.Contains(s, want) {
 		t.Fatalf("explain disk lacks %q:\n%s", want, s)
 	}

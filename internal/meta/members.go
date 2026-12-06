@@ -413,6 +413,7 @@ func (c *Control) begin(now core.Tick) {
 			c.refused = append(c.refused, nodeState{id: n.id, heard: n.heard, release: n.release})
 		}
 	}
+	c.refused = slices.DeleteFunc(c.refused, func(n nodeState) bool { return !c.holdsNode(n.id) })
 	c.nodes, c.voters = slices.DeleteFunc(c.nodes, silent), slices.DeleteFunc(c.voters, silent)
 	if c.det == nil {
 		c.detect(now)
@@ -797,8 +798,15 @@ func (c *Control) Reported(node uint32) []ReplicaReport {
 	return nil
 }
 
+// holdsNode reports whether the disk record holds a disk of node that is not gone, or the session table a session of it.
+func (c *Control) holdsNode(node uint32) bool {
+	return slices.ContainsFunc(c.disks, func(d DiskEntry) bool { return d.Node == node && !d.Gone }) ||
+		slices.ContainsFunc(c.sess.Sessions, func(e SessionEntry) bool { return e.Node == node })
+}
+
 // EachHeard calls f with each node heard from, the release of its last report and when the leader
-// took it, a node whose release was below the format level even past node_down_after.
+// took it, a node whose release was below the format level even past node_down_after while the
+// disk record or the session table still names it.
 func (c *Control) EachHeard(f func(node, release uint32, heard core.Tick)) {
 	for _, ns := range [...][]nodeState{c.nodes, c.refused} {
 		for _, n := range ns {
