@@ -5,6 +5,8 @@
 #   fleet.sh stop                ends the loop, which first ends every chunk it runs and records none
 #   fleet.sh status              per host: cores, idle now, what runs since when, seed-hours today and this week
 #   fleet.sh log                 the loop's last lines
+#   fleet.sh mutate [-ref r] <model> [cfg ...]   queues a spec mutation run, which Linux hosts run in
+#                                slices between sweep chunks; its report lands in the fleet directory
 # FLEET_DIR (default ~/.cache/rock-solid/fleet) holds the fleet file, hosts; FLEET_SSH_KEY (default
 # ~/.ssh/claude_m4 when it exists) reaches GitHub.
 set -euo pipefail
@@ -31,6 +33,7 @@ stop)
 	echo "fleet: stopped"
 	;;
 status) go run ./tools/fleet status -dir "$dir" ;;
+mutate) shift; go run ./tools/fleet mutate -dir "$dir" -repo "$PWD" "$@" ;;
 log) tail -n 30 "$dir/log" ;;
-*) sed -n '2,10p' "$0" >&2; exit 2 ;;
+*) sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac

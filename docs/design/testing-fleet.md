@@ -5,7 +5,8 @@ the seed-hours, and most of the cores we have sit idle most of the time: the M4 
 the SYS-2 box between gates, the laptop at night, and machines borrowed later for a while. The fleet
 keeps every idle core of every one of them sweeping, and gives each back to its owner within one chunk
 of work. `tools/fleet` is the loop, `scripts/fleet.sh` starts, stops and shows it, `scripts/fleet-chunk.sh`
-runs one chunk on a host, and the fleet lane of `tools/sweep` picks what a chunk sweeps.
+runs one chunk on a host, and the fleet lane of `tools/sweep` picks what a chunk sweeps. A queued spec
+mutation run is the fleet's second kind of chunk.
 
 ## How it works
 
@@ -61,8 +62,25 @@ across the seeds a process ran (a test asserting that some restart restored a co
 none. A check across seeds that needs several of them can still fail in a part holding one or two; such
 a failure names no seed (`test@?` in the ledger) and is the test's to fix, not the fleet's.
 
-**What it sweeps next.** Sweep ranges first; then soak runs on Linux hosts that allow `sudo`, and the
-`deep` TLC runs, each a new kind of chunk with its own record.
+**Spec mutation slices.** A [spec mutation](protocol-models.md#protocol-models) run queued by `fleet mutate`
+runs at the commit it was queued at, cut into 64 units: unit u holds every mutant whose index is u modulo
+64, so a slice of w units is `scripts/specmut.sh` with `PART` k/(64/w), run by `scripts/mutate-part.sh`. A
+slice takes the most units, a power of two, that give each of its TLC runs a unit, one run per core with a
+2 GB heap, and the fleet ends it after the chunk's minutes. Each TLC run's verdict stays in the specmut
+cache of the host that ran it, so a slice cut short, by its minutes, its owner or its window, is taken again
+first by the same host and reruns only the TLC runs it was cut in; another host takes it only when no other
+unit is left. A slice that ran to its end comes back to the Mac as a sweep chunk's output does, and once
+every unit has run the Mac joins the slices' tables into the run's report, the table one run over every
+mutant prints. Seeds come first: a host runs a slice only after a sweep chunk, so a queued run takes at
+most every other chunk, and only Linux hosts run slices, which keeps hours of TLC off the M4 Pro. A slice
+that fails (an unmutated configuration that fails, a spec SANY rejects) fails its run, as every slice
+would. Rejected: strict priority behind the sweep, which never runs out of ranges and would never start
+a slice; and sizing a slice by its mutants' cost, unknown until they run (a survivor of the epoch model
+costs every configuration's full run, a killed mutant seconds), where the cache makes a time limit cost
+only the TLC runs in flight.
+
+**What it runs next.** Soak runs on Linux hosts that allow `sudo`, and the `deep` TLC runs, each a new
+kind of chunk with its own record.
 
 ## Next: the gate on the fleet
 
@@ -99,9 +117,15 @@ item builds for it:
 (`stop` ends every running chunk, unrecorded, then the loop; `log` tails it). `scripts/fleet.sh status`
 is the view to see whether cores sit idle: per host its cores, idle cores at the last probe, the chunk
 it runs and since when, the seed-hours its recorded chunks gave today and this week, and why it runs
-nothing ("outside 22:00-07:00", "a boxrun run holds the heavy lock", "1 waiting in res", unreachable).
-Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): the fleet file `hosts`,
-`state.json`, a line per chunk in `chunks.tsv`, the Mac's worktrees and the chunks fetched back. A
+nothing ("outside 22:00-07:00", "a boxrun run holds the heavy lock", "1 waiting in res", unreachable),
+then each mutation run and how many of its units have run. `scripts/fleet.sh mutate <model> [cfg ...]`
+queues a spec mutation run at the head of main (`-ref` another commit), on the model's `ci`
+configurations or those named; the commit needs `scripts/mutate-part.sh`. The loop runs the scripts of
+the commit a chunk runs at but is the binary built when it started, so restart it (`stop`, `start`)
+after a change to how it launches a chunk. Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): the fleet file `hosts`,
+`state.json`, a line per chunk in `chunks.tsv`, the Mac's worktrees, the chunks fetched back and a
+directory per mutation run in `mutate/`: its slices' tables and, once every unit has run, `report.md`,
+or `failed` naming the failed slice's chunk kept in `out/`. A
 failed chunk's directory stays there with its seeds log and dump; one whose record failed too, and
 `tools/fleet record <chunk>` records it; a row is never added for units the ledger already holds, so
 a retry neither counts seed-hours twice nor comments an issue again. `-dry-run` prints ledger rows and
