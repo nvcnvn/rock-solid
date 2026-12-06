@@ -2,8 +2,8 @@
 # mac-runners.sh up|down|status: the Mac's two GitHub self-hosted runners (label rs-mac) that take part of
 # the gate's model matrix. A runner holds nothing in the resource ledger while idle; a job reserves its
 # cpu and memory through RS_WRAP in the runner's .env. While they're up, the repository variable
-# MAC_RUNNERS names how many there are, and the gate's plan sends each at most two model jobs; down
-# clears it first, so no job waits on a runner that's gone.
+# MAC_RUNNERS names how many there are, and the gate's plan gives them their share of the model jobs at
+# twice a hosted runner's speed; down clears it first, so no job waits on a runner that's gone.
 set -u
 n_runners=2
 case "${1:-status}" in
