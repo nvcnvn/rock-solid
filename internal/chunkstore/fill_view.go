@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 // Why admission last refused a write, as FillView reports it.
@@ -50,14 +51,18 @@ func (s *Store) FillView() FillView {
 	if k >= 0 {
 		ix := s.idx[k]
 		v.FloorIndexLSN = ix.ReplayLSN
-		switch {
-		case ix.Replica.Group != 0:
-			v.FloorIndex = fmt.Sprintf("replica %d of group %d", ix.Replica.ID, ix.Replica.Group)
-		case ix.Owner == indexOwnerID:
-			v.FloorIndex = "the chunk index"
-		default:
-			v.FloorIndex = fmt.Sprintf("the shard of owner %d", ix.Owner)
+		if f := &s.cl.floorOf; s.cl.floorName == "" || f.Owner != ix.Owner || f.Replica != ix.Replica {
+			*f = disklog.CheckpointIndex{Owner: ix.Owner, Replica: ix.Replica}
+			switch {
+			case ix.Replica.Group != 0:
+				s.cl.floorName = fmt.Sprintf("replica %d of group %d", ix.Replica.ID, ix.Replica.Group)
+			case ix.Owner == indexOwnerID:
+				s.cl.floorName = "the chunk index"
+			default:
+				s.cl.floorName = fmt.Sprintf("the shard of owner %d", ix.Owner)
+			}
 		}
+		v.FloorIndex = s.cl.floorName
 	}
 	return v
 }

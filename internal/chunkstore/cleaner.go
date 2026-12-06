@@ -148,9 +148,13 @@ type cleaner struct {
 	victim              uint32
 	victimAt, refusedAt core.Tick
 	refused             string
-	pieces              []disklog.BlobRef
-	items               []disklog.Item
-	tickets             []disklog.Ticket
+	// floorName names floorOf, the index FillView last found holding the replay floor, so the
+	// facts build its name once per change, not per call.
+	floorOf   disklog.CheckpointIndex
+	floorName string
+	pieces    []disklog.BlobRef
+	items     []disklog.Item
+	tickets   []disklog.Ticket
 	// noVictim, when set, sees each time the store fails the items waiting for room for want of
 	// a victim, before it fails them, as the test of that invariant does.
 	noVictim func()
