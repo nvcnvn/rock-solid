@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,5 +57,18 @@ func TestExplainNodeSaysFlapDampingHoldsItsDisk(t *testing.T) {
 	const want = "disk 3    down, flap damping holds it down after 5 marks within flap_window\n"
 	if s, err := c.status().Explain("node", "node-3"); err != nil || !strings.Contains(s, want) {
 		t.Fatalf("explain node lacks %q: %v\n%s", want, err, s)
+	}
+}
+
+// An eviction names the node that asked for it and when, so an operator can tell a lock owner's
+// recall from a stray ask: in the sweeps only the leader's log said who.
+func TestAnEvictionSaysWhoAskedAndWhen(t *testing.T) {
+	c := newCluster(1)
+	c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000, AskedBy: 2, AgeUs: 3_000_000}}
+	st := c.status()
+	const want = "; node-2 asked at 2026-11-28 14:06:27 UTC"
+	i := slices.IndexFunc(st.Coming, func(it Item) bool { return it.Rule == "session_evicting" })
+	if i < 0 || !strings.HasSuffix(st.Coming[i].Text, want) {
+		t.Fatalf("coming up lacks %q: %+v", want, st.Coming)
 	}
 }

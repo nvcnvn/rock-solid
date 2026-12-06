@@ -337,8 +337,8 @@ func downCause(st chunkstore.DownState) string {
 func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	now, l := t.Boot, &r.leader
 	l.Evictions, l.Nodes, l.Disks, l.PGs = l.Evictions[:0], l.Nodes[:0], l.Disks[:0], l.PGs[:0]
-	c.Evicting(t, func(id uint64, left core.Tick) {
-		e := ops.Eviction{Session: id, FenceInUs: left}
+	c.Evicting(t, func(id uint64, by uint32, since, left core.Tick) {
+		e := ops.Eviction{Session: id, FenceInUs: left, AskedBy: by, AgeUs: now - min(since, now)}
 		if i := slices.IndexFunc(c.SessionTable().Sessions, func(s meta.SessionEntry) bool { return s.ID == id }); i >= 0 {
 			e.Node = c.SessionTable().Sessions[i].Node
 		}

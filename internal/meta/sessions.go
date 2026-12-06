@@ -116,14 +116,16 @@ type SessionStart struct {
 
 // sessTimer is the leader's count for a live session: when it last renewed it, or started counting
 // it; its wait, 0 until measured; the highest request it answered and the raw time of its first
-// answer to it; and an eviction.
+// answer to it; and an eviction, with the node that first asked for it and when.
 type sessTimer struct {
-	id    uint64
-	at    lease.Time
-	wait  core.Tick
-	req   uint64
-	aRaw  core.Tick
-	evict bool
+	id      uint64
+	at      lease.Time
+	wait    core.Tick
+	req     uint64
+	aRaw    core.Tick
+	evict   bool
+	evictBy uint32
+	evictAt core.Tick
 }
 
 // SessionTable is the committed session table.
@@ -228,12 +230,15 @@ func stretch(dl, dc core.Tick) core.Tick {
 // PlantEvictAtOnce plants neg-evict-at-once, for the runs of other packages that read a leader's facts.
 func (c *Control) PlantEvictAtOnce() { c.plant.evictAtOnce = true }
 
-// Evict stops renewing session id, which is fenced once its lease runs out on the leader's clocks.
-func (c *Control) Evict(id uint64) error {
+// Evict stops renewing session id, as node by asks, which is fenced once its lease runs out on the
+// leader's clocks.
+func (c *Control) Evict(id uint64, by uint32) error {
 	if !c.live(id) {
 		return ErrUnknownSession
 	}
-	c.timer(id, c.seen).evict = true
+	if tm := c.timer(id, c.seen); !tm.evict {
+		tm.evict, tm.evictBy, tm.evictAt = true, by, c.seen.Boot
+	}
 	return nil
 }
 
@@ -347,16 +352,17 @@ func (c *Control) waitOf(tm *sessTimer) core.Tick {
 	return tm.wait
 }
 
-// Evicting calls f with each live session this leader is evicting and the time left at t, on the
-// slower of its two clocks, before its wait passes and it is fenced.
-func (c *Control) Evicting(t lease.Time, f func(id uint64, left core.Tick)) {
+// Evicting calls f with each live session this leader is evicting, the node that first asked and
+// when (CLOCK_BOOTTIME), and the time left at t, on the slower of its two clocks, before its wait
+// passes and it is fenced.
+func (c *Control) Evicting(t lease.Time, f func(id uint64, by uint32, since, left core.Tick)) {
 	for i := range c.timers {
 		tm := &c.timers[i]
 		if !tm.evict || !c.live(tm.id) {
 			continue
 		}
 		w := c.waitOf(tm)
-		f(tm.id, max(w-min(t.Boot-min(tm.at.Boot, t.Boot), w), w-min(t.Raw-min(tm.at.Raw, t.Raw), w)))
+		f(tm.id, tm.evictBy, tm.evictAt, max(w-min(t.Boot-min(tm.at.Boot, t.Boot), w), w-min(t.Raw-min(tm.at.Raw, t.Raw), w)))
 	}
 }
 

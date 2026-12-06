@@ -667,6 +667,14 @@
         "evictions": {
           "items": {
             "properties": {
+              "age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "asked_by": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "fence_in_us": {
                 "minimum": 0,
                 "type": "integer"

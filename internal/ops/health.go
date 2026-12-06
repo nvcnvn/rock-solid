@@ -884,7 +884,11 @@ func (v *view) items(st *Status) {
 	if v.leader != nil {
 		for _, e := range v.leader.Evictions {
 			at := v.in.At.Add(us(e.FenceInUs))
-			st.Coming = append(st.Coming, item("session_evicting", fmt.Sprintf("session %d on %s is being evicted: the leader renews it no more and fences it at %s at the earliest", e.Session, NodeName(e.Node), Stamp(at)), explainNode(e.Node)))
+			text := fmt.Sprintf("session %d on %s is being evicted: the leader renews it no more and fences it at %s at the earliest", e.Session, NodeName(e.Node), Stamp(at))
+			if e.AskedBy != 0 {
+				text += fmt.Sprintf("; %s asked at %s", NodeName(e.AskedBy), Stamp(v.in.At.Add(-us(e.AgeUs))))
+			}
+			st.Coming = append(st.Coming, item("session_evicting", text, explainNode(e.Node)))
 		}
 	}
 }

@@ -518,12 +518,14 @@ type Leader struct {
 
 // Eviction is a live session the leader evicts, as a lock's owner asked of a holder that stopped
 // answering it: the leader renews it no more, and fences it once its wait since its last renewal
-// passes on both of the leader's clocks, FenceInUs from the answer at the earliest. The leader
-// alone counts it, and a new leader forgets it.
+// passes on both of the leader's clocks, FenceInUs from the answer at the earliest. AskedBy is the
+// node that first asked and AgeUs how long ago. The leader alone counts it, and a new leader forgets it.
 type Eviction struct {
 	Session   uint64    `json:"session"`
 	Node      uint32    `json:"node"`
 	FenceInUs core.Tick `json:"fence_in_us"`
+	AskedBy   uint32    `json:"asked_by"`
+	AgeUs     core.Tick `json:"age_us"`
 }
 
 // LeaderNode is a node the leader took a report from, which its first loop sends, the release that

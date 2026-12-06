@@ -356,7 +356,7 @@ func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutpu
 		var err error
 		if h.evicts, err = DecodeEvict(ctx.Pool, &ev.Msg, h.evicts[:0]); err == nil && h.ctl != nil {
 			for _, id := range h.evicts {
-				_ = h.ctl.Evict(id)
+				_ = h.ctl.Evict(id, uint32(ev.Peer.Node))
 			}
 		}
 	case kind != KindSessionFetch && kind != KindTableFetch && kind != KindSessionStart && kind != KindAdmin && kind != KindSessionBeat:

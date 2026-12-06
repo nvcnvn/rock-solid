@@ -1254,7 +1254,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			cut, cutAt, cutTo = part.IntN(5), now, now+2*sec+core.Tick(part.IntN(26))*sec
 		}
 		if faults && rng.IntN(300) == 0 {
-			_ = r.ctl.Evict(clients[rng.IntN(len(clients))].sc.Session())
+			_ = r.ctl.Evict(clients[rng.IntN(len(clients))].sc.Session(), 0)
 		}
 		// A client's VM stands still with every clock frozen, and resumes; a control-plane node's
 		// rate rises within the headroom a margin leaves, once a run.

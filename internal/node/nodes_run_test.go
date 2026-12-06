@@ -387,7 +387,7 @@ func (r *nodesRun) evict() {
 	id, at := n.sess.Session(), core.NodeID{Node: uint32(l) + firstVoter}
 	r.s.Node(at.Node).Call(at, func(ctx *core.Context, acts []core.Action) []core.Action {
 		if h := r.vs[l].h; h != nil && h.Control() != nil {
-			_ = h.Control().Evict(id)
+			_ = h.Control().Evict(id, 0)
 		}
 		return acts
 	})
