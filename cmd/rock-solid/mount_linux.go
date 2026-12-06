@@ -162,9 +162,15 @@ func (m *mount) logMissing() {
 	}
 }
 
-// fact is the mount as the node's facts show it.
-func (m *mount) fact() ops.Mount {
+// fact is the mount as the node's facts show it at ctx.Now.
+func (m *mount) fact(ctx *core.Context) ops.Mount {
 	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "starting", LocksRefused: m.LocksRefused()}
+	if h := m.History(); h.Took != 0 {
+		f.SessionAgeUs, f.Previous = ctx.Now-min(h.Took, ctx.Now), h.Previous
+		if h.Fenced != 0 {
+			f.PreviousFencedAgeUs = ctx.Now - min(h.Fenced, ctx.Now)
+		}
+	}
 	switch {
 	case errors.Is(m.pr.Err, meta.ErrOldRelease):
 		f.State, f.Error = "stopped", m.pr.Err.Error()

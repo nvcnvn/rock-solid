@@ -764,3 +764,27 @@ func TestALeftLockIsLetGoOfByUnlockingItsBytes(t *testing.T) {
 	h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 15, 19, fuseproto.LockUnlock, false))
 	h.ok(h.write(data, fh, 0, []byte("x")))
 }
+
+// A mount's session history names the session before its own and when it learned that one was
+// fenced, which status and explain mount show: in bug84 and bug89 nothing said a mount's session had
+// changed under it. A session the mount left without a fence has no fence time.
+func TestAMountsHistoryNamesTheFencedSessionBeforeIt(t *testing.T) {
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	var out MountOutput
+	g.SetSession(&ctx, 7, meta.SessionLease, &out)
+	if h := g.History(); h != (SessionHistory{Took: 1}) {
+		t.Fatalf("first session: %+v", h)
+	}
+	g.lose(50)
+	ctx.Now = 80
+	g.SetSession(&ctx, 8, meta.SessionLease, &out)
+	if h := g.History(); h != (SessionHistory{Took: 80, Previous: 7, Fenced: 50}) {
+		t.Fatalf("after a fence: %+v", h)
+	}
+	ctx.Now = 90
+	g.SetSession(&ctx, 9, meta.SessionLease, &out)
+	if h := g.History(); h != (SessionHistory{Took: 90, Previous: 8}) {
+		t.Fatalf("after a move without a fence: %+v", h)
+	}
+}

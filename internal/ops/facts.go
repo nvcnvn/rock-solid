@@ -694,7 +694,9 @@ func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant 
 // record, mounted, refusing changes, attach failed and stopped (its release below the format
 // level); Error why it waits, refuses, failed or stopped; Locks "node-local until remount" for a
 // mount whose INIT left locks to its node's kernel; LocksRefused the times another session's lock
-// refused one of its lock requests since the daemon started; and InHand,
+// refused one of its lock requests since the daemon started; SessionAgeUs how long ago it took its
+// session, Previous the session before it and PreviousFencedAgeUs how long ago it learned an owner
+// fenced that one (0 if it never did, as when it resumed it); and InHand,
 // while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
 // waits on, and each request in hand with the step it is at, the first MaxInHand lines.
 type Mount struct {
@@ -705,6 +707,10 @@ type Mount struct {
 	Locks        string   `json:"locks,omitempty" name:"no"`
 	LocksRefused uint64   `json:"locks_refused,omitempty" name:"no"`
 	InHand       []string `json:"in_hand,omitempty" name:"no"`
+
+	SessionAgeUs        core.Tick `json:"session_age_us,omitempty"`
+	Previous            uint64    `json:"previous_session,omitempty"`
+	PreviousFencedAgeUs core.Tick `json:"previous_fenced_age_us,omitempty"`
 }
 
 // MaxInHand is the most lines of a mount's state its facts show.

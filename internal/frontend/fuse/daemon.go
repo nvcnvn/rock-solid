@@ -151,6 +151,9 @@ func (d *Daemon) LocksRefused() uint64 { return d.g.LocksRefused() }
 // Dump appends the mount's state as text lines (fsclient.Mount.Dump).
 func (d *Daemon) Dump(b []byte) []byte { return d.g.Dump(b) }
 
+// History is the mount's session history (fsclient.Mount.History).
+func (d *Daemon) History() fsclient.SessionHistory { return d.g.History() }
+
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }
 

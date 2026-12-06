@@ -586,6 +586,26 @@ func TestAnUnreadStorageNodeWithNoMapReadIsNotCalledDiskless(t *testing.T) {
 	}
 }
 
+// explain mount says when a mount took its session and that an owner fenced the one before it, and
+// status -o json carries both: in bug84 and bug89 a mount's session changed under it and nothing said so.
+func TestExplainMountNamesTheFenceBeforeItsSession(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Mounts[0]
+	m.SessionAgeUs, m.Previous, m.PreviousFencedAgeUs = 90_000_000, 6, 95_000_000
+	st := c.status()
+	if s := st.Mounts[0]; s.SessionAgeUs != 90_000_000 || s.Previous != 6 || s.PreviousFencedAgeUs != 95_000_000 {
+		t.Fatalf("mount status %+v", s)
+	}
+	ex, err := st.Explain("mount", "3")
+	if err != nil || !strings.Contains(ex, "\nsession  8 since ") || !strings.Contains(ex, ", after session 6 was fenced (learned ") {
+		t.Fatalf("explain mount: %v\n%s", err, ex)
+	}
+	m.PreviousFencedAgeUs = 0
+	if ex, _ := c.status().Explain("mount", "3"); !strings.Contains(ex, ", after session 6\n") {
+		t.Fatalf("explain mount after a move without a fence:\n%s", ex)
+	}
+}
+
 // A mount waiting for its volume record is not working, and says why; one whose locks are
 // node-local says so beside its state.
 func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T) {

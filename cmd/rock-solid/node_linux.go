@@ -101,7 +101,7 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	if i == 0 {
 		p.nm.nl.N.Facts(ctx, f)
 		if p.nm.mnt != nil {
-			f.Mounts = append(f.Mounts, p.nm.mnt.fact())
+			f.Mounts = append(f.Mounts, p.nm.mnt.fact(ctx))
 		}
 		return
 	}

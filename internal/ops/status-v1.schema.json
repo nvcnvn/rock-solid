@@ -444,7 +444,19 @@
             "type": "string",
             "x-rock-solid-name": true
           },
+          "previous_fenced_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "previous_session": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "session": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session_age_us": {
             "minimum": 0,
             "type": "integer"
           },

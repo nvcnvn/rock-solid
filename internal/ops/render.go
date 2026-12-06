@@ -630,6 +630,16 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				if m.Locks != "" {
 					b.WriteString("locks    " + m.Locks + "\n")
 				}
+				if m.SessionAgeUs != 0 {
+					b.WriteString(fmt.Sprintf("session  %d since %s", m.Session, ago(int64(m.SessionAgeUs))))
+					switch {
+					case m.PreviousFencedAgeUs != 0:
+						b.WriteString(fmt.Sprintf(", after session %d was fenced (learned %s)", m.Previous, ago(int64(m.PreviousFencedAgeUs))))
+					case m.Previous != 0:
+						b.WriteString(fmt.Sprintf(", after session %d", m.Previous))
+					}
+					b.WriteString("\n")
+				}
 				b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
 			}
 		}

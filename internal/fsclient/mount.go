@@ -85,6 +85,9 @@ type Mount struct {
 	writes       []heldWrite
 	held         []TxnSend
 	dead, fenced uint64
+	// history is the session before this one and when the mount took this one and learned its fence.
+	history SessionHistory
+	deadAt  core.Tick
 
 	// refused are the flushes the chunk client refused for want of pool, sent again at the next
 	// SetSession; their Data, the machine's buffer, lives until they complete.
@@ -330,6 +333,22 @@ func (g *Mount) LocksRefused() uint64 {
 	return g.m.LocksRefused()
 }
 
+// SessionHistory is when a mount took its session, the session before it, 0 for none, and when
+// the mount learned an owner fenced that one, 0 if it never did, as when it resumed it.
+type SessionHistory struct {
+	Took     core.Tick
+	Previous uint64
+	Fenced   core.Tick
+}
+
+// lose marks the mount's session fenced at now: it holds no lease again.
+func (g *Mount) lose(now core.Tick) {
+	g.fenced, g.dead, g.until, g.deadAt = g.session, g.session, 0, now
+}
+
+// History is the mount's session history.
+func (g *Mount) History() SessionHistory { return g.history }
+
 // Fenced is the session an owner refused as fenced since the last call, 0 if none: the node starts
 // a new one.
 func (g *Mount) Fenced() uint64 {
@@ -362,6 +381,13 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		}
 	}
 	g.writes, g.refused = g.writes[:0], g.refused[:0]
+	if g.session != 0 {
+		g.history.Previous, g.history.Fenced = g.session, 0
+		if g.session == g.dead {
+			g.history.Fenced = g.deadAt
+		}
+	}
+	g.history.Took = ctx.Now
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if g.m == nil {
 		cfg := g.cfg
@@ -876,7 +902,7 @@ func (g *Mount) routed(ctx *core.Context, f func(o *meta.RouterOutput)) {
 		}
 		delete(g.reads, a.Token)
 		if errors.Is(a.Err, meta.ErrFenced) && h.rd.Session == g.session {
-			g.fenced, g.dead, g.until = g.session, g.session, 0
+			g.lose(ctx.Now)
 		}
 		if a.Err != nil && (!lasting(a.Err) || g.plant.retryLasting) {
 			g.send(ctx, h, true)
