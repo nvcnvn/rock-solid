@@ -51,23 +51,27 @@
 \* gone), makes one and starts at term 0, as the code's -format does on finding none; under a
 \* lost log it may have voted or taken entries, so it could vote twice in a term. A replica
 \* records a peer durably before acting on that peer's first message of any kind; here only
-\* elections and appends record, on both sides, as no other message leaves state that a lost
-\* log forgets. With LostLogFenced a replica with no log first asks every peer not deleted,
-\* down ones included, and starts only if no peer holding a log recorded it, and no peer
-\* holding a log recorded any peer that answers with no log: a peer whose log was lost forgot
-\* whom it recorded, so its answer stands only if it never acted. Otherwise the replica waits,
-\* down for good under its ID, and so does every later start, a replacement of a new ID too:
-\* its peers keep their records of it, and a replica that never runs is never deleted, so no
-\* replica with no log starts until a step this spec lacks removes it (the item "Replace a
-\* control-plane voter"). Each answer fences the asker's lost log: the peer drops any message
-\* of it still in flight. Messages are not modelled but one: a vote the lost log sent before the
-\* loss may reach its candidate after, and count, until that candidate answered the ask (Late).
-\* Only votes come late: a late append answer has the same shape, as its leader records the lost
-\* log before it counts the answer and is fenced once it answers the ask.
-\* The code takes the answers one at a time, in rounds (Ask = "rounds"); Ask = "once" takes them
-\* all in the step that starts, which costs far fewer states. It is safe while fewer than a
-\* quorum of the group's logs are lost: a replica acted only in a term whose leader recorded it
-\* and was recorded by a quorum, of which a peer still holds its log.
+\* elections and appends record, on both sides, as no other message leaves state that a lost log
+\* forgets. With LostLogFenced a replica with no log first asks every peer not deleted, down ones
+\* included, and starts only if no peer holding a log recorded it, and no peer holding a log
+\* recorded any peer that answers with no log: a peer whose log was lost forgot whom it recorded,
+\* so its answer stands only if it never acted. Otherwise the replica waits, and one a peer
+\* holding a log recorded stays down for good under its ID. Its peers keep their records of it,
+\* and a replica that never runs is never deleted, so it would hold back every later start of a
+\* replica with no log, a replacement's of a new ID too; with FenceCommitted a leader that
+\* recorded it commits a fence of it (Fence), and a peer that applied the fence names it to no
+\* other replica's ask, while the fenced replica, finding itself fenced, refuses itself. A
+\* committed removal alone does not do (OnlyFenceClears): a removed replica still leads under
+\* the joint configuration, and a vote of a replica its removal added can be recorded by it
+\* alone. Each answer fences the asker's lost log: the peer drops any
+\* message of it still in flight. Messages are not modelled but one: a vote the lost log sent
+\* before the loss may reach its candidate after, and count, until that candidate answered the
+\* ask (Late). Only votes come late: a late append answer has the same shape, as its leader
+\* records the lost log before it counts the answer and is fenced once it answers the ask. The
+\* code takes the answers one at a time, in rounds (Ask = "rounds"); Ask = "once" takes them all
+\* in the step that starts, which costs far fewer states. It is safe while fewer than a quorum of
+\* the group's logs are lost: a replica acted only in a term whose leader recorded it and was
+\* recorded by a quorum, of which a peer still holds its log.
 \*
 \* A replica learns its removal by applying it or from a notice. It never applies it to its
 \* configuration, but stays a voter of the joint one, campaigning, voting, leading, taking
@@ -101,8 +105,10 @@ CONSTANTS
     MaxCrashes,     \* crashes of replicas, in all
     MaxHalts,       \* replicas that halt, in all
     MaxDeaths,      \* replicas that die, in all
-    MaxWipes        \* replicas whose log is lost, in all; with none, every replica starts
+    MaxWipes,       \* replicas whose log is lost, in all; with none, every replica starts
                     \* with a log, as no record a start would read is ever made
+    Fences          \* leaders propose fences (FALSE: none does, where a fence cannot matter:
+                    \* one term, or one lost log)
 
 CONSTANTS
     LearnerFirst,       \* a planned replica joins as a learner (FALSE: as a voter)
@@ -146,7 +152,12 @@ CONSTANTS
     LostLogFenced,      \* a replica with no log starts only once no peer holding a log recorded
                         \* it or a peer answering with none (FALSE: at once, as a -format that
                         \* finds no log does)
-    Ask                 \* how a replica whose log was lost takes its peers' answers: "rounds", one
+    FenceCommitted,     \* a leader commits a fence of the voters with no log it recorded, and a
+                        \* voter that applied it names them to no other voter's ask (FALSE: such a
+                        \* voter holds every later start of one with no log back for good)
+    OnlyFenceClears,    \* only a fence ends that hold (FALSE: so does a committed configuration
+                        \* that removed the voter)
+    Ask                \* how a replica whose log was lost takes its peers' answers: "rounds", one
                         \* answer at a time, deciding on the second of two full rounds in a row
                         \* with the same peers answering with no log, as the code does; "once",
                         \* all at the step it starts, which rounds refine; "newest", one at a
@@ -169,7 +180,8 @@ Majority(S, Q) == 2 * Cardinality(S \cap Q) > Cardinality(S)
 Quorum(c, Q) == Majority(c.in, Q) /\ (JointQuorum /\ c.out # {} => Majority(c.out, Q))
 
 \* A log entry carries its term and, for a configuration change, the configuration it
-\* results in (NoConf for the leader's empty entry).
+\* results in (NoConf for the leader's empty entry); a fence (Fence) names the voters it fences.
+Entry(t, c) == [t |-> t, cfg |-> c, fen |-> {}]
 IsConf(e) == e.cfg.in # {}
 \* The index of the last configuration entry among the first n of s naming a member of R
 \* (Replicas: any), or 0; ConfAt(s, n) is the configuration they give.
@@ -295,8 +307,8 @@ Init ==
 \* step: the voter the plan drops wins term 2 on every replica, so it leads the joint
 \* configuration and goes on to leave it.
 JointLog ==
-    <<[t |-> 1, cfg |-> NoConf], [t |-> 1, cfg |-> Conf(BaseVoters, {}, Plan \ BaseVoters)],
-      [t |-> 1, cfg |-> Conf(Plan, BaseVoters, {})]>>
+    <<Entry(1, NoConf), Entry(1, Conf(BaseVoters, {}, Plan \ BaseVoters)),
+      Entry(1, Conf(Plan, BaseVoters, {}))>>
 Kept == CHOOSE x \in BaseVoters \cap Plan : TRUE
 Dropped == CHOOSE x \in BaseVoters \ Plan : TRUE
 
@@ -328,7 +340,7 @@ JointState(l, t) ==
     /\ term = [r \in Replicas |-> t]
     /\ leader = [r \in Replicas |-> r = l]
     /\ log = [r \in Replicas |->
-                IF r = l /\ t = 2 THEN Append(JointLog, [t |-> 2, cfg |-> NoConf]) ELSE JointLog]
+                IF r = l /\ t = 2 THEN Append(JointLog, Entry(2, NoConf)) ELSE JointLog]
     /\ commit = [r \in Replicas |-> 3]
     /\ applied = [r \in Replicas |-> 3]
     /\ match = [r \in Replicas |->
@@ -356,10 +368,41 @@ JointState(l, t) ==
 
 JointInit == JointState(Kept, 1)
 OutgoingInit == JointState(Dropped, 2)
+\* The joint configuration committed and applied on the base voters, each having heard every
+\* other, none leading, and the replica the plan adds holding nothing, recorded by none, its log
+\* lost and the vote it may have sent yet to arrive: Kept swapped it in on a match of 0 while its
+\* commit index had advanced once, and stopped leading.
+UnheardInit ==
+    LET U == Plan \ BaseVoters IN
+    /\ term = [r \in Replicas |-> IF r \in U THEN 0 ELSE 1]
+    /\ leader = [r \in Replicas |-> FALSE]
+    /\ log = [r \in Replicas |-> IF r \in U THEN <<>> ELSE JointLog]
+    /\ commit = [r \in Replicas |-> IF r \in U THEN 0 ELSE 3]
+    /\ applied = commit
+    /\ match = [r \in Replicas |-> NoMatch]
+    /\ hbCommit = [r \in Replicas |-> 0]
+    /\ up = [r \in Replicas |-> r \notin Stopped \cup U]
+    /\ gone = [r \in Replicas |-> FALSE]
+    /\ crashes = 0
+    /\ elected = {<<1, Kept>>}
+    /\ chosen = [k \in 1 .. 3 |-> [e |-> JointLog[k], t |-> 1]]
+    /\ early = {}
+    /\ support = [r \in Replicas |-> {}]
+    /\ fort = [r \in Replicas |-> {}]
+    /\ hsCommit = commit
+    /\ haltAt = [r \in Replicas |-> 0]
+    /\ out = [r \in Replicas |-> FALSE]
+    /\ dead = {}
+    /\ reported = {}
+    /\ heard = [r \in Replicas |-> IF r \in U THEN {} ELSE BaseVoters \ {r}]
+    /\ lost = U
+    /\ nolog = U
+    /\ ask = [r \in Replicas |->
+                IF r \in U THEN [Idle EXCEPT !.late = [on |-> TRUE, t |-> 0, lt |-> 0, n |-> 0]] ELSE Idle]
 
 \* LeaveInit follows OutgoingInit by three steps: the dropped voter proposes the leave, sends
 \* it with its empty entry to the voters other than Kept, which lags, and commits both.
-LeaveLog == JointLog \o <<[t |-> 2, cfg |-> NoConf], [t |-> 2, cfg |-> Conf(Plan, {}, {})]>>
+LeaveLog == JointLog \o <<Entry(2, NoConf), Entry(2, Conf(Plan, {}, {}))>>
 
 LeaveState(ap) ==
     /\ term = [r \in Replicas |-> 2]
@@ -389,6 +432,36 @@ LeaveState(ap) ==
     /\ ask = [r \in Replicas |-> Idle]
 
 LeaveInit == LeaveState(3)
+\* The base voters run, Kept leading term 1, its empty entry committed and applied on each, and
+\* the replicas the plan adds hold no log yet.
+RunningInit ==
+    /\ term = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
+    /\ leader = [r \in Replicas |-> r = Kept]
+    /\ log = [r \in Replicas |-> IF r \in BaseVoters THEN <<Entry(1, NoConf)>> ELSE <<>>]
+    /\ commit = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
+    /\ applied = commit
+    /\ match = [r \in Replicas |->
+                  IF r = Kept THEN [k \in Replicas |-> IF k \in BaseVoters THEN 1 ELSE 0] ELSE NoMatch]
+    /\ hbCommit = [r \in Replicas |-> 0]
+    /\ up = [r \in Replicas |-> r \in BaseVoters \ Stopped]
+    /\ gone = [r \in Replicas |-> FALSE]
+    /\ crashes = 0
+    /\ elected = {<<1, Kept>>}
+    /\ chosen = <<[e |-> Entry(1, NoConf), t |-> 1]>>
+    /\ early = {}
+    /\ support = [r \in Replicas |-> {}]
+    /\ fort = [r \in Replicas |-> {}]
+    /\ hsCommit = commit
+    /\ haltAt = [r \in Replicas |-> 0]
+    /\ out = [r \in Replicas |-> FALSE]
+    /\ dead = {}
+    /\ reported = {}
+    /\ heard = [r \in Replicas |->
+                  IF r = Kept THEN BaseVoters \ {Kept} ELSE IF r \in BaseVoters THEN {Kept} ELSE {}]
+    /\ lost = {}
+    /\ nolog = Replicas \ BaseVoters
+    /\ ask = [r \in Replicas |-> Idle]
+
 \* LeaveUnappliedInit is LeaveInit with the voters other than the dropped one yet to apply the
 \* joint configuration they know committed, so none of the plan's voters has reported, whatever
 \* counts as a report.
@@ -430,7 +503,7 @@ Run(i, Q, from) ==
     /\ nt <= MaxTerm
     /\ term' = [j \in Replicas |-> IF j \in V THEN nt ELSE term[j]]
     /\ leader' = [j \in Replicas |-> IF j \in V THEN j = i ELSE leader[j] /\ j \notin from]
-    /\ log' = [log EXCEPT ![i] = Append(@, [t |-> nt, cfg |-> NoConf])]
+    /\ log' = [log EXCEPT ![i] = Append(@, Entry(nt, NoConf))]
     /\ match' = [j \in Replicas |->
                     IF j = i THEN [k \in Replicas |-> IF k = i THEN Len(log[i]) + 1 ELSE 0]
                     ELSE IF j \in V \cup from THEN NoMatch ELSE match[j]]
@@ -605,7 +678,7 @@ EtcdMayChange(i) ==
 CanChange(i) == EtcdMayChange(i) /\ ~out[i] /\ applied[i] > 0 /\ log[i][applied[i]].t = term[i]
 
 Propose(i, c, promoted) ==
-    /\ log' = [log EXCEPT ![i] = Append(@, [t |-> term[i], cfg |-> c])]
+    /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], c))]
     /\ match' = [match EXCEPT ![i][i] = Len(log[i]) + 1]
     /\ early' = early \cup {p \in promoted : ~CaughtUp(i, p)}
     /\ Persist(IF NewestHardState THEN {i} ELSE {}, commit)
@@ -639,6 +712,25 @@ Leave(i) ==
     LET c == LastConf(i) IN
     /\ EtcdMayChange(i) /\ c.out # {}
     /\ Propose(i, Conf(c.in, {}, c.lrn), {})
+
+\* A leader fences, once, each replica with no log that a peer holding a log recorded, as a
+\* voter's reports tell its Control once the replica asked it: an entry naming them, which the
+\* Control proposes, so only once the leader applied an entry of its term and while it has not
+\* learned its removal. Each lost log acted before the fence was proposed, and its replica never
+\* starts again: that peer names it to its own ask, and once a peer holding a log applied the
+\* fence it refuses itself (Start); the fence commits on a quorum that excludes every replica
+\* still asking, whose terms pass each in which the lost log helped an election or a commit win.
+Fence(i) ==
+    LET f == {p \in nolog : \E q \in Replicas \ nolog : ~gone[q] /\ p \in heard[q]}
+             \ UNION {log[i][k].fen : k \in 1 .. Len(log[i])}
+    IN
+    /\ LostLogFenced /\ FenceCommitted /\ Fences /\ Leads(i) /\ ~out[i] /\ f # {}
+    /\ applied[i] > 0 /\ log[i][applied[i]].t = term[i]
+    /\ log' = [log EXCEPT ![i] = Append(@, [Entry(term[i], NoConf) EXCEPT !.fen = f])]
+    /\ match' = [match EXCEPT ![i][i] = Len(log[i]) + 1]
+    /\ Persist(IF NewestHardState THEN {i} ELSE {}, commit)
+    /\ UNCHANGED <<term, leader, commit, applied, hbCommit, up, gone, crashes, elected, chosen, early,
+                   support, fort, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* A replica asks a peer whether it is still a member, or sends it a Raft message, and a
 \* peer whose applied configuration lacks it answers with its applied index. An answer at
@@ -742,16 +834,24 @@ Wipe(r) ==
                   !.late = [on |-> TRUE, t |-> term[r], lt |-> LastTerm(log[r]), n |-> Len(log[r])]]]
     /\ UNCHANGED <<crashes, elected, chosen, early, haltAt, dead, reported>>
 
-\* A peer not deleted that holds a log recorded x.
-Recorded(x) == \E p \in Replicas \ nolog : ~gone[p] /\ x \in heard[p]
+\* The voters whose hold on later starts p's applied entries ended: those a fence names and, with
+\* OnlyFenceClears off, those its applied configuration lacks.
+Cleared(p) ==
+    IF ~FenceCommitted THEN {}
+    ELSE UNION {log[p][k].fen : k \in 1 .. applied[p]}
+         \cup (IF OnlyFenceClears THEN {} ELSE Replicas \ Members(ConfAt(log[p], applied[p])))
 
-\* p's answer to an ask: whether it holds a log, and whom it recorded. A deleted peer's names
+\* The peers p names to r's ask: those it recorded, if it holds a log and is not deleted, but
+\* the ones it cleared other than r.
+Names(p, r) == IF gone[p] \/ p \in nolog THEN {} ELSE heard[p] \ (Cleared(p) \ {r})
+
+\* A peer names x to r's ask.
+Recorded(x, r) == \E p \in Replicas : x \in Names(p, r)
+
+\* p's answer to r's ask: whether it holds a log, and whom it names. A deleted peer's names
 \* nobody.
 Peers(r) == Replicas \ {r}
-Ans(p) ==
-    IF gone[p] THEN [got |-> TRUE, log |-> TRUE, h |-> {}]
-    ELSE IF p \in nolog THEN [got |-> TRUE, log |-> FALSE, h |-> {}]
-    ELSE [got |-> TRUE, log |-> TRUE, h |-> heard[p]]
+Ans(p, r) == [got |-> TRUE, log |-> gone[p] \/ p \notin nolog, h |-> Names(p, r)]
 
 \* Every peer answered, and none holding a log names r or a peer that answered with none.
 Clear(r, a) == \A p \in Peers(r) : a[p].got /\ (a[p].log => \A q \in a[p].h : q # r /\ a[q].log)
@@ -765,7 +865,7 @@ Clear(r, a) == \A p \in Peers(r) : a[p].got /\ (a[p].log => \A q \in a[p].h : q 
 \* (ans).
 Answer(r, p) ==
     LET k == ask[r]
-        x == Ans(p)
+        x == Ans(p, r)
         f == k.fresh \cup {p}
         nl == IF x.log THEN k.nl ELSE k.nl \cup {p}
         me == k.me \/ (x.log /\ r \in x.h)
@@ -789,13 +889,16 @@ Answer(r, p) ==
 
 \* r makes a log and starts; with LostLogFenced only once no peer holding a log recorded r or a
 \* peer that answers with none: a replica whose log was lost on its answers, unless Ask is
-\* "once", one that never had a log, which nobody recorded, on every peer's state at once.
+\* "once", one that never had a log, which nobody recorded, on every peer's state at once. Nor
+\* does r start while a peer holding a log applied a fence of it: an answer names the fenced, and
+\* an asker that finds itself among them refuses itself.
 Start(r) ==
     /\ r \in nolog \ Stopped
     /\ LostLogFenced =>
           IF r \in lost /\ Ask = "rounds" THEN ask[r].fresh = Peers(r)
           ELSE IF r \in lost /\ Ask = "newest" THEN Clear(r, ask[r].ans)
-          ELSE ~Recorded(r) /\ \A p \in nolog : ~gone[p] => ~Recorded(p)
+          ELSE ~Recorded(r, r) /\ \A p \in nolog : ~gone[p] => ~Recorded(p, r)
+    /\ LostLogFenced => \A p \in Replicas \ nolog : ~gone[p] => r \notin Cleared(p)
     /\ nolog' = nolog \ {r}
     /\ up' = [up EXCEPT ![r] = TRUE]
     /\ ask' = [ask EXCEPT ![r] = Idle]
@@ -822,7 +925,7 @@ Restart(r) ==
 LiveSteps ==
     \/ \E i, j \in Replicas : Replicate(i, j)
     \/ \E i \in Replicas : Fortify(i)
-    \/ \E i \in Replicas : Commit(i) \/ Leave(i)
+    \/ \E i \in Replicas : Commit(i) \/ Leave(i) \/ Fence(i)
     \/ \E r \in Replicas : Apply(r) \/ Restart(r) \/ Start(r)
     \/ \E r, l \in Replicas : AskLeader(r, l)
     \/ \E i, p \in Replicas : AddLearner(i, p)
@@ -843,9 +946,11 @@ Spec == Init /\ [][Next]_vars
 \* Liveness: no grant lapses but by a crash, since a running node renews its grants, and
 \* nobody campaigns while a replica leads, since its followers hear from it well within
 \* an election timeout, and a candidate wins every vote it can. Only a leader crashes,
-\* and it restarts, only a leader halts, and any replica may die. No replica learns its
-\* removal but by applying it. Every step but crashes, halts, deaths, failed hand-offs,
-\* fortification and deletions is weakly fair, and elections stop at MaxTerm.
+\* and it restarts, only a leader halts, any replica may die, and only a follower the plan
+\* drops loses its log, once the first voters all run, as the voter a replacement is for. No
+\* replica learns its removal but by applying it. Every step but crashes, halts, deaths,
+\* losses, failed hand-offs, fortification and deletions is weakly fair, and elections stop at
+\* MaxTerm.
 Leaderless == \A r \in Replicas : ~Leads(r)
 Votes(i, from) ==
     {j \in Voters(AppliedConf(i)) :
@@ -853,21 +958,29 @@ Votes(i, from) ==
 LiveElect == Leaderless /\ \E i \in Replicas : Elect(i, Votes(i, {}))
 LiveTransfer(l) == \E i \in Replicas : Transfer(l, i, Votes(i, {l}))
 FairCrash(r) == Leads(r) /\ Crash(r)
+FairWipe(r) == r \notin Plan /\ ~Leads(r) /\ BaseVoters \cap nolog = {} /\ Wipe(r)
 FairHalt(r) == Leads(r) /\ Halt(r)
 
 FairSpec ==
     /\ Init
     /\ [][LiveSteps \/ LiveElect \/
-          \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/
+          \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ FairWipe(r) \/
           \E l, i \in Replicas : HandOffFails(l, i)]_vars
     /\ WF_vars(LiveElect)
     /\ \A l \in Replicas : WF_vars(LiveTransfer(l))
     /\ \A i, j \in Replicas : WF_vars(Replicate(i, j))
-    /\ \A i \in Replicas : WF_vars(Commit(i)) /\ WF_vars(Leave(i))
+    /\ \A i \in Replicas : WF_vars(Commit(i)) /\ WF_vars(Leave(i)) /\ WF_vars(Fence(i))
     /\ \A r \in Replicas : WF_vars(Apply(r)) /\ WF_vars(Restart(r)) /\ WF_vars(Start(r))
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
     /\ \A i \in Replicas : WF_vars(\E l, d \in Replicas : Swap(i, l, d))
+
+\* No replica holds the leave (a state constraint): the joint configuration stays.
+NoLeave == \A r \in Replicas : \A k \in 1 .. Len(log[r]) : log[r][k].cfg # Conf(Plan, {}, {})
+
+\* Only the voter the plan drops and those it adds lose their log: with one of each, fewer than a
+\* quorum of either half's voters, the bound LostLogFenced is safe under.
+LostReplaced == lost \subseteq (BaseVoters \ Plan) \cup (Plan \ BaseVoters)
 
 \* No leader asks for support (a state constraint): support only narrows whom a voter
 \* votes for, so every election and commit stays reachable, and lease reads go unchecked.
@@ -965,6 +1078,13 @@ LeaseReadsCurrent == \A i \in Replicas : LeaseRead(i) => Len(chosen) <= commit[i
 \* Every replica not down for good from the start makes its log and starts, the first alike and
 \* the last, long after its peers elected a leader.
 AllStart == <>(nolog \subseteq Stopped)
+
+\* Each voter the plan adds starts, though a voter it replaces lost its log after running.
+NewStarts == <>((Plan \ BaseVoters) \cap nolog = {})
+
+\* A replica that a peer holding a log applied a fence of holds no log: the fence keeps it refused.
+FencedStayDown ==
+    \A r \in Replicas : (\E p \in Replicas \ nolog : ~gone[p] /\ r \in Cleared(p)) => r \in nolog
 
 \* With a voter down for good, the swap commits on the survivors.
 SwapCommits == <>(ChosenConf = Conf(CurPlan, {}, {}))
