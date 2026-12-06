@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,5 +153,22 @@ func TestConstantLevelGuardsAreNotMutated(t *testing.T) {
 	}
 	if want := "Step x < 3 -> TRUE"; strings.Join(got, "\n") != want {
 		t.Fatalf("mutants:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+func TestACachedVerdictDoesNotOutliveItsConfiguration(t *testing.T) {
+	jar := filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/tla2tools-1.7.4.jar")
+	if _, err := os.Stat(jar); err != nil {
+		t.Skip("no TLC jar; scripts/models.sh fetch downloads it")
+	}
+	const text = "---- MODULE counter ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x < 3 /\\ x' = x + 1\nSmall == x < 10\nTiny == x < 2\n====\n"
+	r := &runner{jar: jar, heap: "1g", cache: t.TempDir(), module: "counter", workers: 1, stop: context.Background(),
+		files: map[string]string{"c.cfg": "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\nINVARIANT Small\n"}}
+	if res, err := r.run(text, "c", time.Minute); err != nil || res.Verdict != "pass" {
+		t.Fatalf("x < 10: %+v %v", res, err)
+	}
+	r.files["c.cfg"] = "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\nINVARIANT Tiny\n"
+	if res, err := r.run(text, "c", time.Minute); err != nil || res.Verdict != "KILLED" {
+		t.Fatalf("x < 2 after the configuration changed: %+v %v", res, err)
 	}
 }
