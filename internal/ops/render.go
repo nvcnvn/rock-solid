@@ -790,8 +790,8 @@ func (d *DiskStatus) rejoinText() string {
 	return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, rejoin)
 }
 
-// replicaRead is what a metadata replica's node reported of it: its term, commit index and the leader
-// it follows, which a leader's own line says.
+// replicaRead is what a metadata replica's node reported of it: its term, commit index, the leader
+// it follows, which a leader's own line says, and the voters of the configuration it applied.
 func replicaRead(r GroupReplica) string {
 	if r.Term == 0 && r.Commit == 0 {
 		return "empty: term 0, nothing committed, no leader has reached it"
@@ -799,9 +799,13 @@ func replicaRead(r GroupReplica) string {
 	read := fmt.Sprintf("term %d, commit %d", r.Term, r.Commit)
 	switch r.Leader {
 	case r.ID:
-		return read
 	case 0:
-		return read + ", no leader known"
+		read += ", no leader known"
+	default:
+		read += fmt.Sprintf(", follows replica %d", r.Leader)
 	}
-	return fmt.Sprintf("%s, follows replica %d", read, r.Leader)
+	if len(r.Voters) > 0 {
+		read += fmt.Sprintf(", applied configuration's voters %v", r.Voters)
+	}
+	return read
 }

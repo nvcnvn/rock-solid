@@ -281,11 +281,12 @@ func (g GroupStatus) Leaderless() bool { return g.leaderless }
 // GroupReplica is a replica of a metadata group as its node reported it: its term, commit index and
 // the leader it supports, 0 for none.
 type GroupReplica struct {
-	ID     uint64 `json:"id"`
-	Node   uint32 `json:"node"`
-	Term   uint64 `json:"term"`
-	Commit uint64 `json:"commit"`
-	Leader uint64 `json:"leader"`
+	ID     uint64   `json:"id"`
+	Node   uint32   `json:"node"`
+	Term   uint64   `json:"term"`
+	Commit uint64   `json:"commit"`
+	Leader uint64   `json:"leader"`
+	Voters []uint64 `json:"voters,omitempty"`
 }
 
 // view is the cluster map a status is computed from, beside the reads.

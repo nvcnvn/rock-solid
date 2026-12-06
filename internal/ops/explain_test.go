@@ -72,3 +72,14 @@ func TestAnEvictionSaysWhoAskedAndWhen(t *testing.T) {
 		t.Fatalf("coming up lacks %q: %+v", want, st.Coming)
 	}
 }
+
+// Explain group names the voters of the configuration each replica applied, so a replica that never
+// applied the plan's configuration, and so never campaigns for it, shows in one view (#92).
+func TestExplainGroupNamesEachReplicasAppliedConfiguration(t *testing.T) {
+	c := newCluster(1)
+	c.node(2).Replicas[0].Voters = []uint64{1, 2}
+	const want = "voter    node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, applied configuration's voters [1 2]\n"
+	if s, err := c.status().Explain("group", "2"); err != nil || !strings.Contains(s, want) {
+		t.Fatalf("explain group lacks %q: %v\n%s", want, err, s)
+	}
+}

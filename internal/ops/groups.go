@@ -81,7 +81,7 @@ func (v *view) groups() []GroupStatus {
 		for _, f := range v.read {
 			for _, r := range f.Replicas {
 				if r.Group == g.Group {
-					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader})
+					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters})
 				}
 			}
 		}

@@ -382,6 +382,13 @@
                 "term": {
                   "minimum": 0,
                   "type": "integer"
+                },
+                "voters": {
+                  "items": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
                 }
               },
               "type": "object"

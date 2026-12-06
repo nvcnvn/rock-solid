@@ -113,7 +113,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if a != nil && a.Err() != nil && !errors.Is(a.Err(), meta.ErrRemoved) {
 			var r *ops.Replica
 			f.Replicas, r = grow(f.Replicas)
-			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, Error: a.Err().Error(), Followers: r.Followers[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, Error: a.Err().Error(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
 			continue
 		}
 		if sh := d.running(i); sh != nil {
@@ -227,7 +227,7 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	group, id := sh.Name()
 	st := sh.Raft().Status()
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
-		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
 	for _, h := range halts {
 		if h.Group == group && h.ID == id && h.Index == r.HaltIndex {
 			r.HaltAgeUs = ctx.Now - min(h.Since, ctx.Now)
@@ -236,7 +236,9 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	sh.Raft().Matches(ctx, func(id, match uint64, live, learner bool) {
 		r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match, Live: live, Learner: learner})
 	})
-	if _, cs := sh.Raft().Applied(); st.Lead == id && len(cs.VotersOutgoing) > 0 {
+	_, cs := sh.Raft().Applied()
+	r.Voters = append(r.Voters[:0], cs.Voters...)
+	if st.Lead == id && len(cs.VotersOutgoing) > 0 {
 		r.Incoming, r.Outgoing = append(r.Incoming, cs.Voters...), append(r.Outgoing, cs.VotersOutgoing...)
 	}
 	return dst

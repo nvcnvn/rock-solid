@@ -654,7 +654,9 @@ type Replica struct {
 	// blobs not restoring on replay; such a replica reports nothing else.
 	Error     string     `json:"error,omitempty" name:"no"`
 	Followers []Follower `json:"followers,omitempty"`
-	Incoming  []uint64   `json:"joint_incoming,omitempty"`
+	// Voters are the replica's applied configuration's voters, its incoming half while joint.
+	Voters   []uint64 `json:"voters,omitempty"`
+	Incoming []uint64 `json:"joint_incoming,omitempty"`
 	Outgoing  []uint64   `json:"joint_outgoing,omitempty"`
 	// Purge is the state of the purger of a metadata group this replica leads on a storage node, nil for any other replica.
 	Purge *PurgeFacts `json:"purge,omitempty"`
