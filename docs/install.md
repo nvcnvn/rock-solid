@@ -14,8 +14,9 @@ assumes you know Kubernetes, Helm and CSI.
 - Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
   the metadata, and `rock-solid meta restore -from <export>` loads it into new metadata groups with
   every storage node and client stopped and the control plane running, losing every change since the
-  export. The control plane itself is not restored, and a control-plane voter whose disk is lost is
-  never replaced: losing most voters' disks loses the cluster, and with one voter, losing its disk does.
+  export. The control plane itself is not restored: a control-plane voter whose disk is lost is replaced
+  ([Changing the cluster](#changing-the-cluster)), one at a time, but losing most voters' disks at
+  once loses the cluster, and with one voter, losing its disk does.
 - A deleted PVC's space returns once every disk of the cluster is up or declared lost and a lost
   disk's PGs have refilled on the others; a pool with no disk to refill them on keeps it.
 - A PVC's size is a quota on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
@@ -268,6 +269,26 @@ good: `rock-solid node refill <node> -ctl $CTL` rebuilds its members now rather 
 logs: replace a node by starting the new ID on the old node's drives as they are, never zeroed, or
 the groups with a voter there are lost and only `meta restore` from an export brings them back. Externally, add the node to `-peers` in every command line and `cluster.peers`, then
 restart each daemon the same way.
+
+**Replace a control-plane voter** whose disk is lost (call its node ID F): its pod or `rock-solid ctl
+-format` starts it again on an empty disk under F, where it is refused for good, as its lost log may
+have voted, and `status` says it waits to be replaced. Pick a node ID X above every voter's ever used,
+and a host for it, then:
+
+```sh
+rock-solid meta replace-voter -node F -with X=10.0.0.4:7000 -ctl $CTL
+```
+
+It is refused until the group has fenced F (seconds after F's refused start; run it again), while the
+group's configuration is changing, and while a voter an earlier replacement removed awaits its
+deletion: replace one voter at a time. Once taken, replace F's entry in `voters` with X's, `{name:
+<its Kubernetes node>, node: X, address: "10.0.0.4:7000", join: true}`, and `helm upgrade`: F's
+pod goes, and X's makes its log with no configuration (`-join`), the leader adds it as a learner and,
+once it has caught up, swaps it in for F. Externally, stop F and start X with `rock-solid ctl -node X
+-voters <the other voters and X> -disk <file> -format -join -admin <addr>`. The voters reach X at the
+address the command gave, which the group keeps in its state; every other daemon reaches the control
+plane only at its `-ctl`, so put X in place of F in `$CTL` and `cluster.ctl`, and restart each storage
+node, the CSI controller and each mounter as for a new storage node above.
 
 ### A new build
 

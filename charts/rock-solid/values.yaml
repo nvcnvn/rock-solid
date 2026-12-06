@@ -55,9 +55,12 @@ cluster:
 # voters (incluster) are the control-plane voters, 1 or 3, each on its own Kubernetes node, named
 # by its kubernetes.io/hostname label, with a node ID no other daemon has and the address it
 # listens on; its admin port is voterAdminPort on that address. A voter keeps its log in
-# csi.hostDir on its node, formatting the file only when it was never written.
+# csi.hostDir on its node, formatting the file only when it was never written. A voter that
+# `rock-solid meta replace-voter` added in place of another takes that one's entry with join: true,
+# so it makes its log with no configuration and the group's leader brings it in.
 voters: []
   # - {name: worker-1, node: 1, address: "10.0.0.1:7000"}
+  # - {name: worker-4, node: 4, address: "10.0.0.4:7000", join: true}
 voterAdminPort: 9401
 
 # pool (incluster) is created once the voters and storage nodes answer, and set again at each

@@ -31,6 +31,9 @@ spec:
             - -group={{ $.Values.cluster.group }}
             - -disk=/var/lib/rock-solid/ctl-{{ .node }}.disk
             - -format
+            {{- if .join }}
+            - -join
+            {{- end }}
             - -admin={{ include "rock-solid.host" .address }}:{{ $.Values.voterAdminPort }}
           securityContext: {privileged: true}
           volumeMounts:
