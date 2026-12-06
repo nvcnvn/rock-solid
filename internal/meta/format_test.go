@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
@@ -165,5 +167,44 @@ func TestAVoterBelowTheFormatLevelNeverLeads(t *testing.T) {
 				t.Fatalf("voter %d on release 1 under level 2: err %v, leads %v", old, r.hs[old].Err(), r.hs[old].Control() != nil)
 			}
 		})
+	}
+}
+
+// A node whose last report ran a release below the format level stays in the leader's heard list
+// past node_down_after, with that release, so status keeps saying why it stopped after the restarts
+// give up; its next report, at any release, takes it out, and a node at the level is forgotten.
+func TestANodeBelowTheFormatLevelOutlivesNodeDownAfter(t *testing.T) {
+	r, in := poolRun(t)
+	for n := range uint32(5) {
+		r.heartbeat(&NodeReport{Node: n, Meta: true, Release: 2})
+	}
+	if err := r.ctl.SetFormat(2); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	r.heartbeat(&NodeReport{Node: 0, Meta: true, Release: 1})
+	delete(r.reports, 0)
+	r.run(chunkstore.NodeDownAfter+30*sec, 0)
+	heard := func() map[uint32]uint32 {
+		m := map[uint32]uint32{}
+		r.ctl.EachHeard(func(node, release uint32, _ core.Tick) {
+			if _, ok := m[node]; ok {
+				t.Fatalf("node %d heard twice", node)
+			}
+			m[node] = release
+		})
+		return m
+	}
+	if h := heard(); h[0] != 1 {
+		t.Fatalf("past node_down_after the leader lists %v, not node 0 on release 1", h)
+	}
+	r.heartbeat(&NodeReport{Node: 0, Meta: true, Release: 2})
+	delete(r.reports, 0)
+	if h := heard(); h[0] != 2 {
+		t.Fatalf("after its upgrade the leader lists %v", h)
+	}
+	r.run(chunkstore.NodeDownAfter+30*sec, 0)
+	if _, ok := heard()[0]; ok {
+		t.Fatal("a node at the format level outlived node_down_after")
 	}
 }
