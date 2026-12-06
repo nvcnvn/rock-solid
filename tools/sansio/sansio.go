@@ -101,10 +101,10 @@ var loggingImports = map[string]bool{
 	"log/slog": true,
 }
 
-// Analyzer rejects clocks, I/O, concurrency, global randomness and map iteration in sans-IO packages, clocks, Go timers, channels and map iteration in the loop and driver packages, and logs on the data path.
+// Analyzer rejects a plant set outside a test file anywhere in the module, and clocks, I/O, concurrency, global randomness and map iteration in sans-IO packages, clocks, Go timers, channels and map iteration in the loop and driver packages, and logs on the data path.
 var Analyzer = &analysis.Analyzer{
 	Name: "sansio",
-	Doc:  "check sans-IO packages for nondeterminism, the loop and driver packages for waits outside the kernel seam, and the data path for free-form logs",
+	Doc:  "check the module for plants set outside tests, sans-IO packages for nondeterminism, the loop and driver packages for waits outside the kernel seam, and the data path for free-form logs",
 	Run:  run,
 }
 
@@ -149,11 +149,15 @@ func classify(path string) packageKind {
 
 func run(pass *analysis.Pass) (any, error) {
 	kind := classify(pass.Pkg.Path())
-	if kind == unchecked {
-		return nil, nil
-	}
+	inModule := strings.HasPrefix(pass.Pkg.Path(), module) && !strings.HasSuffix(pass.Pkg.Path(), ".test")
 	for _, file := range pass.Files {
 		if strings.HasSuffix(pass.Fset.Position(file.Pos()).Filename, "_test.go") {
+			continue
+		}
+		if inModule {
+			checkPlants(pass, file)
+		}
+		if kind == unchecked {
 			continue
 		}
 		checkImports(pass, file, kind)
