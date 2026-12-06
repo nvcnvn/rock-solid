@@ -21,6 +21,7 @@ epoch/ci-edits.cfg	638
 epoch/ci-faults-more.cfg	117
 epoch/ci-faults.cfg	1208
 epoch/ci-full-moved.cfg	696
+epoch/ci-full-source.cfg	300
 epoch/ci-full.cfg	891
 epoch/ci-gates-left.cfg	1333
 epoch/ci-gates.cfg	1516
@@ -95,6 +96,7 @@ epoch/neg-fence-on-arrival.cfg	253
 epoch/neg-forget-image-down.cfg	409
 epoch/neg-forget-image.cfg	313
 epoch/neg-fresh-grant-no-table-check.cfg	110
+epoch/neg-full-no-source.cfg	280
 epoch/neg-give-up-candidate.cfg	3
 epoch/neg-give-up-found.cfg	5
 epoch/neg-give-up-not-stopped.cfg	4

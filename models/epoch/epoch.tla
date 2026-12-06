@@ -1109,9 +1109,13 @@ PeerOn(n, p, J, P, U) ==
                   /\ \/ Newest(Held(own, c) \ gone[c]) = K[c]
                      \/ Bug("MergeOnDropped") /\ K[c] \in dlog[own][c] \cup {0}
                   /\ rcv[own][c].v <= K[c] \/ Bug("ImageOverDroppedRecovery")}
-        \* Unfound: nothing kept has no up member to recover from.
+        \* Unfound: nothing kept has no up member to recover from, nor a member
+        \* down for a full log it reached that holds it clean.
         unf == {c \in ChunksOf(p) :
-                  K[c] # 0 /\ c \notin img /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss}
+                  /\ K[c] # 0
+                  /\ c \notin img
+                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
+                  /\ \A d \in J : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss}
     IN /\ UpIn(p, k) \subseteq J
        /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : J \cap UpIn(p, i) # {}
        /\ LapseFor(J, p, k)
@@ -1201,8 +1205,10 @@ Fill(d) ==
 \* A store whose log is full says so in its heartbeat, and the detector marks
 \* the disk down as stalled: the next interval of every PG it is up in leaves it
 \* out, and Allowed keeps it from the up mark while it stays full. Its gated
-\* versions wait for its PGs to refill it elsewhere. With NoFullFail the
-\* detector ignores the stall, and the PG waits for the disk's list.
+\* versions wait for its PGs to refill it elsewhere. Its log reads fine, so it
+\* stays a recovery source of what it holds clean (FullSources). With
+\* NoFullFail the detector ignores the stall, and the PG waits for the disk's
+\* list.
 FailFull(d) ==
     /\ ~Bug("NoFullFail")
     /\ d \in full
@@ -1295,6 +1301,25 @@ GiveUpPlanned ==
 \* RecoveryLiveOnly only the entries of the versions the chunk's live map
 \* reads, and with RecoveryWholeRange the source's whole table for the PG, from
 \* a source other than the target.
+\*
+\* A member down only because its log is full is a source too, of a chunk its
+\* PG's decision found (FullSources): its log reads fine. It settled nothing
+\* of the decision, so it serves only a chunk whose kept version it holds as
+\* its newest, listing nothing and keeping nothing of it gated, as a replay
+\* after a restart may. With FullNoSource recovery reads from no such member.
+FullSources(n, p, c) ==
+    LET k == IvAt(n, p)
+    IN IF Bug("FullNoSource") \/ ~Decided(n, p, k) THEN {}
+       ELSE {e \in Mem(p, k) :
+               /\ St(p, k, e) = "down"
+               /\ e \in full
+               /\ dnode[e] # 0
+               /\ c \notin TheDec(n, p, k).unf
+               /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+               /\ GatedOn(dnode[e], e, c) = {}}
+
+Sources(n, p, c) == UpIn(p, IvAt(n, p)) \cup FullSources(n, p, c)
+
 RecoverFrom(n, p, c, d, m, rv) ==
     LET k == IvAt(n, p)
         K == miss[d][c]
@@ -1308,7 +1333,7 @@ RecoverFrom(n, p, c, d, m, rv) ==
        /\ IvAt(dnode[d], p) = k
        /\ K # NoMiss
        /\ IvOfV(rv) # k \/ rv \in dlog[d][c]
-       /\ m \in UpIn(p, k)
+       /\ m \in Sources(n, p, c)
        /\ \E at \in {Ver(k, 0)} \cup {v \in Ver(k, 1)..pv[n][c] : IvOfV(v) = k} :
             LET old == Bug("RecoveryReadOldDisk") /\ dnode[m] = 0 /\ dhost[m] # 0
                 s == IF old THEN ddisk[dhost[m]] ELSE m
@@ -1346,7 +1371,7 @@ Recover(n, p, c, d) ==
     /\ Running(n)
     /\ Leads(n, p)
     /\ miss[d][c] # NoMiss
-    /\ \E m \in UpIn(p, IvAt(n, p)) : RecoverFrom(n, p, c, d, m, pv[n][c])
+    /\ \E m \in Sources(n, p, c) : RecoverFrom(n, p, c, d, m, pv[n][c])
 
 \* A primary's copy of a recovery write onto its own disk is a gated write of
 \* that disk, landing once its records are durable, and the primary may have
@@ -1881,7 +1906,8 @@ GoneRefusesRecovery(n, c, d) ==
 \* client and gated the version (Adopt); its record fails until a later
 \* interval of the PG is decided. Only the newest
 \* version on its log fails: a record that fails below a later logged one,
-\* reported as held whole up to the failure, is not modelled.
+\* reported as held whole up to the failure, is not modelled. A full log fails
+\* it with no fault of its own, as FullRefuses a member's.
 OwnFail(n, r) ==
     LET p == ChunkPG[r.c]
         own == ddisk[n]
@@ -1896,7 +1922,8 @@ OwnFail(n, r) ==
           \/ /\ g \in gat[own]
              /\ ~\E x \in dec : x.p = p /\ x.k > IvOfV(r.v)
        /\ Newest(dlog[own][r.c]) = r.v
-       /\ Fault("ownfail")
+       /\ \/ own \in full /\ UNCHANGED faults
+          \/ Fault("ownfail")
        /\ dlog' = [dlog EXCEPT ![own][r.c] = @ \ {r.v}]
        /\ ids' = [ids EXCEPT ![own] = {x \in @ : x.c # r.c \/ x.v # r.v}]
        /\ gat' = [gat EXCEPT ![own] = @ \ {g}]
@@ -2774,7 +2801,8 @@ RemovalKeepsCopies ==
 \* such a disk exists is not claimed: a holder that truly dies leaves none. Nor
 \* is a read that succeeds: a refused version peering keeps can sit above the
 \* acknowledged ones, and with its one holder dead the chunk stays unfound
-\* though a member holds them all.
+\* though a member holds them all. A holder down only because its log is full
+\* is not dead: it stays a source (26).
 HoldsAcked(d, c) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
         got == Content(c, dlog[d][c] \ Uncopied(d, c))
@@ -2960,6 +2988,22 @@ AppliedOnce ==
 \* attempt's answer, since the client takes a stale answer as final.
 StaleOnlyHeard == "stale" \notin bad
 
+\* 26. A chunk peering found a source for is recovered: once a PG's current
+\* interval activated, in the end no up member lists a chunk its decision did
+\* not leave unfound, unless the table bound left the new interval its primary
+\* asked for unmade. The source may be a member down only because its log is
+\* full (FullSources), so an acknowledged chunk whose one clean copy is on a full
+\* disk stays readable. Claimed only for plans where no source dies or stops.
+FoundRecovered ==
+    <>[](\A n \in Node, p \in PG :
+           (/\ Running(n)
+            /\ Leads(n, p)
+            /\ pr[n][p].act
+            /\ Decided(n, p, IvAt(n, p))
+            /\ reqIv[p] # IvAt(n, p))
+           => \A c \in ChunksOf(p) \ TheDec(n, p, IvAt(n, p)).unf :
+                \A d \in UpIn(p, IvAt(n, p)) : miss[d][c] = NoMiss)
+
 \* The resend table names only versions its disk logs, so Known keeps an entry
 \* exactly when the disk holds its version (Held), the set conformance
 \* compares with the store's table.
@@ -3012,6 +3056,9 @@ Both ==
       [c |-> 2, blk |-> 1, whole |-> TRUE, inc |-> 2, re |-> 0, after |-> 4]>>
 \* One whole-block write to chunk 1, for ci-leases and ci-full.
 OneWhole == <<[c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 0]>>
+\* Then a second to the same block once the first is acknowledged, for
+\* ci-full-source.
+TwoWhole == OneWhole \o <<[OneWhole[1] EXCEPT !.after = 1]>>
 
 Mark(d, to) == [k |-> "mark", d |-> d, to |-> to]
 Repl(p, old, new) == [k |-> "replace", p |-> p, old |-> old, new |-> new]
@@ -3437,6 +3484,11 @@ FillMovedAimedPlans == WithFlags(FillMovedPlans, {"aimed"})
 FillDisk2Plans == WithFlags(FillPlans, {"aimed2"})
 FillDownDisk2Plans == {Plan(<<Mark(3, "down")>>, OneWhole, {"fill", "aimed2"})}
 FillBothPlans == FillPlans \cup FillMovedPlans
+\* ci-full-source and neg-full-no-source: disk 1, PG 1's primary, fills between
+\* two writes to one block, so it refuses the second, which members 2 and 3
+\* log, and is marked down holding the first, acknowledged, as the PG's one
+\* clean copy.
+FillSourcePlans == {Plan(<<>>, TwoWhole, {"fill", "aimed"})}
 \* ci-faults and ci-faults-more split FaultPlans, each under the 300 s budget:
 \* MinLiveRaised fits only with PG 2 alone, and deep-faults-more checks it with both.
 FaultPlansFail == WithFlags({MemberFails, MemberFails3, FailRestart, OwnFails, RefusedOwnFails, FailMoved, OwnFailMoved,
