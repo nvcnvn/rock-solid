@@ -475,8 +475,8 @@ func TestALostCopyOfAFreedBufferKeepsItsType(t *testing.T) {
 	c.s.Detach(0, b)
 	c.s.Node(0).Pool().Free(b)
 	c.settle(t)
-	if !bytes.Contains(c.s.Trace(), []byte("drop")) || len(c.m[1].events) != 0 {
-		t.Fatalf("node 1 got %d events; trace %q", len(c.m[1].events), c.s.Trace())
+	if tr := c.s.Trace(); !bytes.Contains(tr, []byte("Drop peer=1 msg=group")) || bytes.Contains(tr, []byte("NetRecv")) {
+		t.Fatalf("trace %q", tr)
 	}
 }
 

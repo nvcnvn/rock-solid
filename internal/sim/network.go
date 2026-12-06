@@ -89,7 +89,7 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 		b := a.Msg.Inline()
 		panic(fmt.Sprintf("sim: loop %d.%d sends to itself, which a driver refuses: % x", n.id, l, b[:min(len(b), 16)]))
 	}
-	it := item{kind: ChooseDeliver, node: a.Peer.Node, loop: a.Peer.Loop, act: *a, from: from, fromGen: n.gen}
+	it := item{kind: ChooseDeliver, node: a.Peer.Node, loop: a.Peer.Loop, act: *a, from: from, fromGen: n.gen, msgType: trace.MsgType(&a.Msg, n.msgType)}
 	c := s.connect(from, a.Peer)
 	it.conn = c.id
 	switch {
@@ -339,7 +339,7 @@ func (s *Scheduler) lose(it *item) {
 		return
 	}
 	to := core.NodeID{Node: it.node, Loop: it.loop}
-	s.record(n, it.from.Loop, n.Context().Now, trace.Record{Name: trace.EvDrop, Fields: [trace.MaxFields]uint64{trace.Peer(to), trace.MsgType(&it.act.Msg, n.msgType)}})
+	s.record(n, it.from.Loop, n.Context().Now, trace.Record{Name: trace.EvDrop, Fields: [trace.MaxFields]uint64{trace.Peer(to), it.msgType}})
 	s.release(it)
 }
 

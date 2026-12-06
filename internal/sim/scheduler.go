@@ -174,6 +174,8 @@ type item struct {
 	fromGen uint64
 	conn    uint64
 	data    []byte
+	// msgType names the message in the trace, read once at its send, while its buffer was the sender's.
+	msgType uint64
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.
