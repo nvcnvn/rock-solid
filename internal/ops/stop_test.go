@@ -89,3 +89,14 @@ func TestSafeToStopNeedsNoLeader(t *testing.T) {
 	safe(t, st, 1, true)
 	safe(t, st, 10, true)
 }
+
+// A voter whose node the collector could not read is not counted up, however the disk record,
+// which lags the detector and freezes without a leader, still marks its disk: group 2's leader on
+// node 1 reports replica 3 not live, node 3 answers nothing, and stopping node 1 leaves node 2's
+// voter alone.
+func TestSafeToStopCountsAnUnreadVoterDown(t *testing.T) {
+	c := newCluster(3)
+	c.unread = append(c.unread, 3)
+	c.node(1).Replicas[0].Followers = []Follower{{ID: 2, Match: 10, Live: true}, {ID: 3, Match: 4, Live: false}}
+	safe(t, c.status(), 1, false, "metadata group 2")
+}
