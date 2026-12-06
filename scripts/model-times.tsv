@@ -12,7 +12,9 @@ compare/neg-marker-unchecked.cfg	1
 compare/neg-no-group-halt.cfg	1
 compare/neg-no-minority-halt.cfg	1
 compare/neg-own-hash.cfg	1
-epoch/ci-answers-move.cfg	1797
+epoch/ci-answers-move-node1.cfg	873
+epoch/ci-answers-move-node2.cfg	546
+epoch/ci-answers-move-node3.cfg	900
 epoch/ci-answers-node2.cfg	1428
 epoch/ci-answers-node3.cfg	1492
 epoch/ci-answers.cfg	1861
@@ -24,7 +26,7 @@ epoch/ci-full-moved.cfg	696
 epoch/ci-full-source.cfg	300
 epoch/ci-full.cfg	891
 epoch/ci-gates-left.cfg	1333
-epoch/ci-gates.cfg	1516
+epoch/ci-gates-node12.cfg	656
 epoch/ci-giveup-removed.cfg	1057
 epoch/ci-giveup-stopped.cfg	295
 epoch/ci-giveup-two-chunks.cfg	724
