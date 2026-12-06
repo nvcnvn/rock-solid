@@ -76,6 +76,12 @@ func isDecisionKind(e *Entry) bool {
 	return e.Kind == EntryMissing || e.Kind == EntryImage || e.Kind == EntryDecision || e.Kind == EntryDropped
 }
 
+// DecisionRoom reports whether a PG's decision may open a segment: one is free outside the
+// reserve, or the reserve still has the segment lent to decisions.
+func (l *Log) DecisionRoom() bool {
+	return l.freeCount() > l.reserve || l.lent < lentDecisions && l.freeCount() > 0
+}
+
 // relend charges what the reserve is short of at open to the segments lent to ordinary lanes,
 // whatever took them: the process that lent them kept the count in memory only, and a shortfall a
 // checkpoint in flight at the crash left only stops lending until the cleaner frees its pieces.

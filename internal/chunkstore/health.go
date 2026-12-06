@@ -48,3 +48,14 @@ func (s *Store) completed(io core.IOID) {
 func (s *Store) Recovered(now core.Tick) (minute, last uint64) {
 	return s.recovered.Minute(now), s.recovered.Last()
 }
+
+// Serving reports whether the store takes operations.
+func (s *Store) Serving() bool { return s.phase == serving }
+
+// Err is why the store stopped serving for good, or nil.
+func (s *Store) Err() error { return s.err }
+
+// Full reports a log with no room for a PG's decision, even in the reserve segment lent to
+// decisions: a decision's persist failed for room, and the log has had no segment to open for one
+// since. The store fails writes and persists with NoSpace while it is full.
+func (s *Store) Full() bool { return s.full }

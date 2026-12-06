@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
@@ -41,6 +42,12 @@ func newDCluster(t *testing.T, seed uint64, set sim.Settings) *dcluster {
 
 // newDClusterOn is newDCluster, on the real control plane if real.
 func newDClusterOn(t *testing.T, seed uint64, set sim.Settings, real bool) *dcluster {
+	return newDClusterOnDisks(t, seed, set, real, nil)
+}
+
+// newDClusterOnDisks is newDClusterOn with each store's settings edited by edit, if set, and the
+// nodes' disks cut as geos, if given.
+func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, edit func(*Config), geos ...disklog.Geometry) *dcluster {
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}
@@ -56,7 +63,14 @@ func newDClusterOn(t *testing.T, seed uint64, set sim.Settings, real bool) *dclu
 		var empty Table
 		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
 	}
-	c := newRClusterOn(t, tbl, s)
+	if len(geos) == 0 {
+		geo, err := disklog.GeometryFor(diskBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		geos = []disklog.Geometry{geo}
+	}
+	c := newRClusterOnDisks(t, tbl, s, edit, geos...)
 	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}, stopped: map[uint32]bool{}}
 	if real {
 		a.attach(c)

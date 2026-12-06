@@ -96,3 +96,54 @@ func TestADiskTooSmallForItsLogReserveIsRefused(t *testing.T) {
 		t.Fatalf("format of 64 MiB with the reserve set: %v", err)
 	}
 }
+
+// Writes of new blocks fill the disk until a decision has no room even in the reserve segment lent
+// to decisions: until then each decision after a write failed for room still persists; the one that
+// fails makes the store Full, a decision's persist then fails at once with NoSpace rather than
+// waiting, and PeerState still answers.
+func TestAFullStoreFailsAPersistAtOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, stallConfig(), stallGeo)
+	i := 0
+	fillUp := func() {
+		for ; ; i++ {
+			if i == int(stallGeo.SegmentCount*stallGeo.SegmentBlocks) {
+				t.Fatal("writes of new blocks never failed")
+			}
+			id := h.write(chunk(uint32(10+i/64)), uint32(i%64)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)
+			h.settle()
+			if err := h.reply(id).Err; errors.Is(err, disklog.ErrNoSpace) {
+				return
+			} else if err != nil {
+				t.Fatalf("write %d: %v", i, err)
+			}
+		}
+	}
+	k := uint32(1)
+	for ; ; k++ {
+		if k == 8 {
+			t.Fatalf("%d decisions persisted, none failed for room", k-1)
+		}
+		fillUp()
+		if h.s.Full() {
+			t.Fatalf("full before decision %d failed", k)
+		}
+		id := h.persist(0, 1, k, nil)
+		h.settle()
+		if err := h.reply(id).Err; errors.Is(err, disklog.ErrNoSpace) {
+			break
+		} else if err != nil {
+			t.Fatalf("decision %d: %v", k, err)
+		}
+	}
+	if k < 3 || !h.s.Full() {
+		t.Fatalf("decision %d failed for room, the store full %v: want one in the open segment and one in the lent segment first", k, h.s.Full())
+	}
+	id := h.persist(0, 1, k+1, nil)
+	if err := h.reply(id).Err; !errors.Is(err, disklog.ErrNoSpace) {
+		t.Fatalf("a full store's persist answered %v at once, want NoSpace", err)
+	}
+	if _, decided := h.peerState(0, 1); decided != k-1 {
+		t.Fatalf("a full store reports decision %d, want %d", decided, k-1)
+	}
+}

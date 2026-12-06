@@ -497,6 +497,8 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 			"after slow_disk_window (1m0s) of normal heartbeats: normal for 20s, so in 40s; sooner while a PG it belongs to cannot serve without it"},
 		{"failed, normal past the window", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 90_000_000 }, "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"at the leader's next pass: its heartbeats have been normal for 1m30s, past slow_disk_window (1m0s); sooner while a PG it belongs to cannot serve without it"},
+		{"full", func(l *LeaderDisk) { l.Cause = "full" }, "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full",
+			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
 		{"inherited", func(l *LeaderDisk) { l.Cause = "inherited" }, "not known: it was down before this leader took over, which holds it as if it had failed",
 			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
 		{"damped", func(l *LeaderDisk) {

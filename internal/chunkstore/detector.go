@@ -33,7 +33,7 @@ type downCause uint8
 const (
 	// causeSilent: no heartbeat for node_down_after or no answer to a probe; it rejoins at its next normal heartbeat.
 	causeSilent downCause = iota + 1
-	// causeFailed: stalled, a failed log, a probe answer showing either, or fail-slow; it rejoins after a whole slow_disk_window normal, or at once while a PG it belongs to cannot serve without it.
+	// causeFailed: stalled, a failed log, a probe answer showing either, fail-slow, or a full log; it rejoins after a whole slow_disk_window normal, or at once while a PG it belongs to cannot serve without it.
 	causeFailed
 )
 
@@ -62,9 +62,11 @@ type watched struct {
 	// stalledAt and slowAt are when it was last found stalled or failed, and judged slow, valid once stalledSeen or slowSeen.
 	stalledAt, slowAt     core.Tick
 	stalledSeen, slowSeen bool
+	// full is set while its heartbeats say its log is full.
+	full bool
 }
 
-// Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down.
+// Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails or is full, holding a full disk down while it stays full, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down.
 type Detector struct {
 	rec      *DiskRecord
 	disks    []watched
@@ -78,6 +80,8 @@ type Detector struct {
 	rep      Report
 	// Lags, when set, reports a node whose down disks stay down however they heartbeat.
 	Lags func(node uint32) bool
+	// noFullFail plants a detector that takes a heartbeat saying full as normal.
+	noFullFail bool
 }
 
 // NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, as if it had failed. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
@@ -114,13 +118,14 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 }
 
 // DownState is why a down disk is held down and what its rejoin waits on: Failed for a stall, a
-// failed log or fail-slow, which wait SlowDiskWindow normal, against silence, which waits for
-// the next normal heartbeat; Inherited for a disk the record had down before this detector saw it,
+// failed log, fail-slow or a full log, which wait SlowDiskWindow normal, against silence, which waits for
+// the next normal heartbeat; Full while its heartbeats say its log is full, which holds it down;
+// Inherited for a disk the record had down before this detector saw it,
 // held as Failed without knowing why; Damped for the flap damping, which waits FlapWindow; and Normal,
 // since NormalFrom (0 until then), once its heartbeats are normal, which both waits count from.
 type DownState struct {
-	Failed, Inherited, Damped, Normal bool
-	NormalFrom                        core.Tick
+	Failed, Full, Inherited, Damped, Normal bool
+	NormalFrom                              core.Tick
 }
 
 // Down is disk id's DownState, false for a disk the detector does not hold down.
@@ -129,7 +134,7 @@ func (d *Detector) Down(id uint32) (DownState, bool) {
 	if w == nil || !w.down {
 		return DownState{}, false
 	}
-	st := DownState{Failed: w.cause == causeFailed, Inherited: w.inherited, Damped: w.damped, Normal: w.normal}
+	st := DownState{Failed: w.cause == causeFailed, Full: w.full, Inherited: w.inherited, Damped: w.damped, Normal: w.normal}
 	if w.normal {
 		st.NormalFrom = w.normalFrom
 	}
@@ -232,7 +237,8 @@ func (d *Detector) wake(now core.Tick) {
 	}
 }
 
-// report takes a heartbeat from the loop at peer: each disk it names is heard from, marked down if stalled or failed, and judged for rejoining; each member latency it carries is judged against the pool.
+// report takes a heartbeat from the loop at peer: each disk it names is heard from, marked down if stalled, failed or full, even below min_live, and judged for rejoining; each member latency it carries is judged against the pool.
+// A full disk stays down while its heartbeats say full: peered in again it would fail the decision's persist.
 func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 	for _, s := range rp.Disks {
 		id, w := d.byLog(s.Log)
@@ -240,7 +246,8 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 			continue
 		}
 		w.heard, w.addr, w.known = now, peer, true
-		if s.Failed || s.Oldest >= MemberTimeoutAfter {
+		w.full = s.Full && !d.noFullFail
+		if s.Failed || s.Oldest >= MemberTimeoutAfter || w.full {
 			w.normal = false
 			w.stalledAt, w.stalledSeen = now, true
 			d.markDown(id, w, now, causeFailed)

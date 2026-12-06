@@ -759,6 +759,8 @@ func (d *DiskStatus) rejoinText() string {
 	switch d.Cause {
 	case "silent":
 		cause = "silent: no heartbeat for node_down_after, or no answer to a probe"
+	case "full":
+		cause = "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full"
 	case "failed":
 		cause = "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
 	case "inherited":

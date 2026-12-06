@@ -396,6 +396,8 @@ type Store struct {
 	piecesOut           int
 	replayLSN, stallFor uint64
 	retryAfter          bool
+	// full is set when a decision's persist fails for room, until the log may open a segment for one.
+	full bool
 	// pieceWait is a flush whose next piece waits for a pool buffer, tried again on every call.
 	pieceWait bool
 	// pieceTree is the tree whose pieces the checkpoint writes, as tree numbers it; piecesDone says
@@ -499,12 +501,6 @@ func Open(ctx *core.Context, cfg Config, diskBlocks uint64, out *Output) (*Store
 	s.pump(ctx, out)
 	return s, nil
 }
-
-// Serving reports whether the store takes operations.
-func (s *Store) Serving() bool { return s.phase == serving }
-
-// Err is why the store stopped serving for good, or nil.
-func (s *Store) Err() error { return s.err }
 
 // Erased is how many record headers past the durable end the store's recovery erased: none when
 // the last stop cut no write short.
@@ -1450,7 +1446,8 @@ func (s *Store) DiskPGs(pool core.PoolID) (pgs []DiskPG, n uint32, chunks uint32
 // each chunk's kept version, with the image flag on the entries image holds, and after it the PG's decision marker, and answers id once all are
 // durable, as the index takes them together: replay after a crash takes a list only with its
 // marker, so a disk persists a decision whole or not at all. A PG count that is not a power of two,
-// a PG or interval that does not exist or a chunk outside the PG is refused with ErrRange. Once
+// a PG or interval that does not exist or a chunk outside the PG is refused with ErrRange; one with
+// no room fails with NoSpace, making the store Full. Once
 // the list is durable, each listed chunk's gated versions that its kept version does not keep are
 // dropped, as replay drops them at the marker; those it keeps wait for Settle.
 func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
@@ -1559,6 +1556,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 			_, _ = s.settle(ctx, e.Pool, e.Chunk, e.Version, false, out)
 		}
 	}
+	s.full = s.full || errors.Is(o.err, disklog.ErrNoSpace) && o.items[len(o.items)-1].entry.Kind == disklog.EntryDecision
 	out.Replies = append(out.Replies, Reply{ID: o.req.ID, Err: o.err})
 	s.persists = slices.DeleteFunc(s.persists, func(i int32) bool { return i == oi })
 	s.freeOp(oi)
@@ -1857,6 +1855,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		}
 		victim := s.clean(ctx)
 		s.admitHeld(ctx, out)
+		s.full = s.full && !s.log.DecisionRoom()
 		if s.log.Stalled() && (!victim || s.log.CopiesStalled() || s.plant.noSpaceWithVictim) && !s.stallCured(ctx, victim, out) {
 			s.failStalled(ctx)
 			if s.raft != nil {

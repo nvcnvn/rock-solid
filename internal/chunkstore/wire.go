@@ -213,7 +213,9 @@ type DiskState struct {
 	Fill   uint64
 	Oldest core.Tick
 	Failed bool
-	Pools  []PoolLive
+	// Full is set while the disk's store is Full.
+	Full  bool
+	Pools []PoolLive
 }
 
 // RequestWindow is how far past its session's oldest outstanding request ID a client write or punch may name its own: a session's resend entries for a chunk then fill under a sixtieth of a recovery frame.
@@ -360,6 +362,23 @@ func appendPG(dst []byte, p *PGFields) []byte {
 
 func appendReported(dst []byte, p *PGReport) []byte {
 	return le.AppendUint32(appendPG(dst, &p.PGFields), p.PGCount)
+}
+
+// diskFailed and diskFull are a DiskState's flags, in the byte that carried Failed alone.
+const (
+	diskFailed = 1 << iota
+	diskFull
+)
+
+func diskFlags(d DiskState) byte {
+	var f byte
+	if d.Failed {
+		f |= diskFailed
+	}
+	if d.Full {
+		f |= diskFull
+	}
+	return f
 }
 
 func appendBool(dst []byte, v bool) []byte {
@@ -585,7 +604,7 @@ func AppendReport(dst []byte, rp *Report) []byte {
 	dst = le.AppendUint32(dst, uint32(len(rp.Disks)))
 	for _, d := range rp.Disks {
 		dst = le.AppendUint64(le.AppendUint64(le.AppendUint64(dst, d.Log), d.Fill), uint64(d.Oldest))
-		dst = le.AppendUint32(appendBool(dst, d.Failed), uint32(len(d.Pools)))
+		dst = le.AppendUint32(append(dst, diskFlags(d)), uint32(len(d.Pools)))
 		for _, p := range d.Pools {
 			dst = le.AppendUint64(le.AppendUint32(dst, uint32(p.Pool)), p.Live)
 		}
@@ -623,7 +642,12 @@ func DecodeReport(b []byte, data int, rp *Report) error {
 		if len(rp.Disks) < cap(rp.Disks) {
 			pools = rp.Disks[:len(rp.Disks)+1][len(rp.Disks)].Pools[:0]
 		}
-		d := DiskState{Log: r.u64(), Fill: r.u64(), Oldest: core.Tick(r.u64()), Failed: r.bool()}
+		d := DiskState{Log: r.u64(), Fill: r.u64(), Oldest: core.Tick(r.u64())}
+		if f := r.u8(); f > diskFull|diskFailed {
+			r.bad = true
+		} else {
+			d.Failed, d.Full = f&diskFailed != 0, f&diskFull != 0
+		}
 		d.Pools = r.pools(pools)
 		rp.Disks = append(rp.Disks, d)
 	}

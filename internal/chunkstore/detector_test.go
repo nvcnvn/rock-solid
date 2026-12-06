@@ -362,6 +362,49 @@ func TestAStalledDiskRejoinsAPGStoppedWithoutIt(t *testing.T) {
 	}
 }
 
+// A disk whose heartbeats say its log is full is marked down at once, even where its PGs are at
+// min_live (rep2), and held down while they say so, though a PG cannot serve without it; once they
+// stop it rejoins as a stalled disk does: at once there, after a whole slow_disk_window in rep3.
+// With noFullFail the detector ignores full and the disk stays up.
+func TestAFullDiskIsMarkedDownAndHeldWhileFull(t *testing.T) {
+	rep2 := Pool{Replicas: 2, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 8}
+	full := func(h *dharness, from, end core.Tick) {
+		for ; from <= end; from += sec {
+			h.at(from)
+			h.send(AppendReport(nil, &Report{ID: 1, Disks: []DiskState{{Log: logOf(1), Full: true}}}), 0)
+			h.beats(from, from, 1)
+		}
+	}
+	for _, c := range []struct {
+		pool   Pool
+		rejoin core.Tick
+	}{{rep2, 0}, {rep3Pool, SlowDiskWindow}} {
+		h := newDetector(t, 3, c.pool, sec)
+		h.beats(sec, 2*sec)
+		full(h, 3*sec, 3*sec)
+		h.wantDown(1, 3*sec)
+		h.publish()
+		full(h, 4*sec, 3*sec+2*FlapWindow)
+		h.wantDown(1, 3*sec)
+		if st, ok := h.d.Down(1); !ok || !st.Full || !st.Failed {
+			t.Fatalf("down state of a full disk: %+v", st)
+		}
+		back := 4*sec + 2*FlapWindow
+		h.beats(back, back+c.rejoin-sec)
+		if c.rejoin > 0 {
+			h.wantDown(1, 3*sec)
+		}
+		h.beats(back+c.rejoin, back+c.rejoin)
+		h.wantUp(1)
+	}
+
+	h := newDetector(t, 3, rep3Pool, sec)
+	h.d.noFullFail = true
+	h.beats(sec, 2*sec)
+	full(h, 3*sec, 10*sec)
+	h.wantUp(1)
+}
+
 // A probe or heartbeat of a disk marked stalled restarts its normal window.
 func TestAStallWhileDownRestartsTheWindow(t *testing.T) {
 	h := newDetector(t, 3, rep3Pool, sec)
