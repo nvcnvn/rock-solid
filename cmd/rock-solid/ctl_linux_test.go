@@ -297,7 +297,11 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	if _, err := inspect(disk, 1); !errors.Is(err, chunkstore.ErrNotStorageLog) || !strings.Contains(err.Error(), "control-plane voter's log") {
+	var err error
+	if !within(5*time.Second, func() bool {
+		_, err = inspect(disk, 1)
+		return !errors.Is(err, errHeld)
+	}) || !errors.Is(err, chunkstore.ErrNotStorageLog) || !strings.Contains(err.Error(), "control-plane voter's log") {
 		t.Fatalf("inspect on a voter's disk gave %v", err)
 	}
 	out.Reset()
