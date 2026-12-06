@@ -46,6 +46,8 @@ type runProc struct {
 	lost                  bool
 	lostFrom, lostBy      int
 	crashMtime, lostMtime int64
+	// lostAt is when an adoption, or the open after one, listed its handle Lost.
+	lostAt core.Tick
 
 	// copied is its last copy that returned since its open, which a read back checks, and copying
 	// and backing are set while its last call is a copy or that read. untrusted is set once a call

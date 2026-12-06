@@ -144,8 +144,8 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 		for _, i := range w.cut {
 			ops[i].Input[2] = ops[i].Output[1]
 		}
-		if i, bad := sim.CloseToOpen(ops); bad {
-			return fmt.Errorf("read %+v", ops[i])
+		if b, bad := sim.CloseToOpen(ops, nil); bad {
+			return fmt.Errorf("read %+v", ops[b.Read])
 		}
 		return nil
 	})

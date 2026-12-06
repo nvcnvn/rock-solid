@@ -171,6 +171,44 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 	}
 }
 
+// A flush the devices took while every handle of its file on the node owes a refusal's loss, but
+// lost, fails the mounts' run: the writer's failed fsync reports the refused flush's loss, not
+// this one's, so its clean close after covers this write. Seed 99 reads it back as zero.
+func TestAFlushLostWhileALossIsOwedFailsTheMountsRun(t *testing.T) {
+	r := newFSRun(t, 99, plants{})
+	r.writeBack, r.zeroOwed = true, true
+	r.inv.Only(invCloseToOpen)
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), invCloseToOpen) {
+		t.Errorf("seed 99: %v", err)
+	}
+}
+
+// An ENOSPC fsync excuses only the writes a refusal before it overlaps: a refusal of the same
+// bytes after it returned, here a later writer's flush, says nothing of what it lost, and a read
+// between the clean close and that refusal that finds the unrefused write's bytes zero breaks
+// close-to-open.
+func TestAFailedFsyncIsNotExcusedByARefusalAfterIt(t *testing.T) {
+	const file = 2 << 8
+	op := func(client uint32, at core.Tick, in, out [sim.OpWords]uint64) sim.Op {
+		return sim.Op{Client: client, Invoke: at, Complete: at + 1, Done: true, Input: in, Output: out}
+	}
+	r := &fsRun{nodeOf: []int{0, 0}}
+	r.refusedAt[0] = map[uint64][]core.Tick{2: {9, 30}}
+	r.refusedRange[0] = map[uint64][][2]uint64{2: {{16, 32}, {0, 16}}}
+	ops := []sim.Op{
+		op(0, 0, [4]uint64{sim.FileOpen, 2}, [4]uint64{0, 2}),
+		op(0, 2, [4]uint64{sim.FileWrite | file, 0, 16, 7 << 32}, [4]uint64{0, 16}),
+		op(0, 4, [4]uint64{sim.FileWrite | file, 16, 16, 7<<32 | 2}, [4]uint64{0, 16}),
+		op(0, 10, [4]uint64{sim.FileFsync | file}, [4]uint64{uint64(ENOSPC)}),
+		op(0, 12, [4]uint64{sim.FileClose | file}, [4]uint64{}),
+		op(1, 14, [4]uint64{sim.FileOpen, 0}, [4]uint64{0, 2}),
+		op(1, 16, [4]uint64{sim.FileRead | file, 0, 32}, [4]uint64{0, 32, 7, 0}),
+	}
+	if _, broken := sim.CloseToOpen(ops, r.lostTo); !broken {
+		t.Error("a write no refusal before the failed fsync overlaps was excused, its bytes read back zero")
+	}
+}
+
 // A write that never reaches the buffer, here one across a chunk boundary, still counts in the
 // next heartbeat's ask, as one buffered does.
 func TestAWriteThroughCountsInTheAsk(t *testing.T) {
@@ -256,7 +294,10 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 		}
 	}
 	if !refused {
-		if ino := uint64(u.Chunk.Inode); r.zeroOwed && ev.Msg.Buf != core.NoBuf && slices.ContainsFunc(r.ds[k].procs, func(q *runProc) bool { return q.ino == ino && q.owed != 0 }) {
+		ino := uint64(u.Chunk.Inode)
+		owes := func(q *runProc) bool { return q.ino == ino && q.owed != 0 }
+		owesNothing := func(q *runProc) bool { return q.ino == ino && q.owed == 0 }
+		if r.zeroOwed && ev.Msg.Buf != core.NoBuf && slices.ContainsFunc(r.ds[k].procs, owes) && !slices.ContainsFunc(r.ds[k].procs, owesNothing) {
 			clear(ctx.Pool.Bytes(ev.Msg.Buf))
 		}
 		return core.Action{}, false

@@ -1,0 +1,43 @@
+package sim_test
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// An fsync that failed excuses only the writes excused says it may have lost: a clean close after
+// it still covers the others, and a read overlapping an excused write may find zeros or older
+// words only where that write stood.
+func TestTheCloseToOpenCheckExcusesOnlyTheWritesAFailedFsyncMayHaveLost(t *testing.T) {
+	op := func(client uint32, at core.Tick, in, out [sim.OpWords]uint64) sim.Op {
+		return sim.Op{Client: client, Invoke: at, Complete: at + 1, Done: true, Input: in, Output: out}
+	}
+	const file, enospc = 2 << 8, 28
+	ops := []sim.Op{
+		op(0, 0, [4]uint64{sim.FileOpen, oRDWR}, [4]uint64{0, 2}),
+		op(0, 2, [4]uint64{sim.FileWrite | file, 0, 16, 7 << 32}, [4]uint64{0, 16}),
+		op(0, 4, [4]uint64{sim.FileWrite | file, 16, 16, 7<<32 | 2}, [4]uint64{0, 16}),
+		op(0, 5, [4]uint64{sim.FileWrite | file, 32, 16, 7<<32 | 4}, [4]uint64{0, 16}),
+		op(0, 6, [4]uint64{sim.FileFsync | file}, [4]uint64{enospc}),
+		op(0, 8, [4]uint64{sim.FileClose | file}, [4]uint64{}),
+		op(1, 10, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
+	}
+	secondLost := func(_, w sim.Op) bool { return w.Input[1] == 16 }
+	for _, c := range []struct {
+		name    string
+		in, out [sim.OpWords]uint64
+		broken  bool
+	}{
+		{"zeros where the excused write stood", [4]uint64{sim.FileRead | file, 0, 48}, [4]uint64{0, 48, 7, 16}, false},
+		{"a zero after the excused write", [4]uint64{sim.FileRead | file, 0, 48}, [4]uint64{0, 48, 7, 32}, true},
+		{"older words where the excused write stood", [4]uint64{sim.FileRead | file, 16, 16}, [4]uint64{0, 16, 6, 32}, false},
+		{"a zero before the excused write", [4]uint64{sim.FileRead | file, 0, 32}, [4]uint64{0, 32, 7, 8}, true},
+		{"an older word where a write not excused stood", [4]uint64{sim.FileRead | file, 0, 16}, [4]uint64{0, 16, 6, 16}, true},
+	} {
+		if _, broken := sim.CloseToOpen(append(ops[:len(ops):len(ops)], op(1, 12, c.in, c.out)), secondLost); broken != c.broken {
+			t.Errorf("%s: broken %v, want %v", c.name, broken, c.broken)
+		}
+	}
+}

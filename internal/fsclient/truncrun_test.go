@@ -165,7 +165,7 @@ func (pr *runProc) truncNext() {
 		case sim.FileFsync, sim.FileClose:
 			for _, w := range r.tg.byIno[op.Input[0]>>8] {
 				if wo := r.hist.Ops()[w.op]; w.synced == 0 && !w.lost && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
-					if ok || op.Output[0] == uint64(ENOSPC) && !r.refusedUnder(pr.d.k, w, wo.Invoke) {
+					if ok || op.Output[0] == uint64(ENOSPC) && !r.refusedUnder(pr.d.k, w.ino, w.off, w.end, wo.Invoke, op.Complete) {
 						w.synced = op.Complete
 					} else {
 						w.lost = true
@@ -216,10 +216,11 @@ func (pr *runProc) truncNext() {
 	}
 }
 
-// refusedUnder is whether a device refused, since invoke, a flush of daemon k's that overlaps w.
-func (r *fsRun) refusedUnder(k int, w *ghostWrite, invoke core.Tick) bool {
-	for i, at := range r.refusedAt[k][w.ino] {
-		if rg := r.refusedRange[k][w.ino][i]; at >= invoke && rg[0] < w.end && w.off < rg[1] {
+// refusedUnder is whether a device refused, between since and until, a flush of daemon k's that
+// overlaps bytes off to end of inode ino.
+func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick) bool {
+	for i, at := range r.refusedAt[k][ino] {
+		if rg := r.refusedRange[k][ino][i]; at >= since && at <= until && rg[0] < end && off < rg[1] {
 			return true
 		}
 	}

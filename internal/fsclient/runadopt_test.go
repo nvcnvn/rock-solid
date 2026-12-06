@@ -184,7 +184,7 @@ func (r *fsRun) lose(pr *runProc, op int, returned bool) {
 		r.adopt.lostOpens = map[lostOpen]bool{}
 	}
 	r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] = true
-	pr.lost, pr.lostFrom, pr.lostBy, pr.lostMtime = true, op, 0, 0
+	pr.lost, pr.lostFrom, pr.lostBy, pr.lostMtime, pr.lostAt = true, op, 0, 0, r.s.Time()
 	if returned {
 		pr.lostFrom++
 	}
@@ -201,8 +201,8 @@ func (r *fsRun) opened(pr *runProc) {
 
 // lostCall checks the call pr made last, if the first fsync or close since the adoption that
 // listed its handle Lost, failed with EIO, after a commit of its file's attributes, unless a fault
-// excuses it, and reports whether it did. In a run writing back, ENOSPC from a refused flush since
-// the handle's last report stands for the EIO: a handle keeps only its latest loss to report.
+// excuses it, and reports whether it did. In a run writing back, ENOSPC from a flush refused since
+// the adoption stands for the EIO: a handle keeps only its latest loss to report.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
 		return pr.lostBy == pr.op+1
@@ -216,7 +216,7 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.op < pr.lostFrom {
 		return false
 	}
-	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && r.excused(pr, op, e) {
+	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) {
 		pr.lostBy = pr.op + 1
 		if r.adopt.failedAt == nil {
 			r.adopt.failedAt = map[int]bool{}

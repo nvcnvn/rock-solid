@@ -387,8 +387,8 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 	if w[0] == 0 || w[1] == 0 || rd[0] == 0 || rd[1] == 0 || w[0]+w[1] == before {
 		t.Errorf("files written whole %v and read whole %v on nodes 2 and 5, %d of the writes before the last 5 s", w, rd, before)
 	}
-	if i, bad := sim.CloseToOpen(r.ops); bad {
-		t.Fatalf("operation %d of %d breaks close-to-open: %+v\n%s", i, len(r.ops), r.ops[i], said())
+	if b, bad := sim.CloseToOpen(r.ops, nil); bad {
+		t.Fatalf("operation %d of %d breaks close-to-open: %+v\n%s", b.Read, len(r.ops), r.ops[b.Read], said())
 	}
 	t.Logf("%d operations; files written whole %v and read whole %v on nodes 2 and 5", len(r.ops), w, rd)
 }

@@ -157,13 +157,18 @@ func TestAFailedRunsMessageListsTheNodesOperations(t *testing.T) {
 	}
 }
 
-// opsShown is the most operations a failure on one inode lists, the last ones invoked.
+// opsShown is the most operations a failure on one inode lists, the last ones invoked up to it.
 const opsShown = 50
 
-// inodeErrorf is fmt.Errorf's error followed by the last opsShown of the run's processes'
-// operations on inode ino.
+// inodeErrorf is inodeErrorAt up to the run's last operation, for a failure seen as it happens.
 func (r *fsRun) inodeErrorf(ino uint64, format string, a ...any) error {
-	ops := r.hist.Ops()
+	return r.inodeErrorAt(ino, len(r.hist.Ops())-1, format, a...)
+}
+
+// inodeErrorAt is fmt.Errorf's error followed by the last opsShown of the run's processes'
+// operations on inode ino up to and including operation upTo.
+func (r *fsRun) inodeErrorAt(ino uint64, upTo int, format string, a ...any) error {
+	ops := r.hist.Ops()[:upTo+1]
 	var on []int
 	for i, op := range ops {
 		if op.Input[0]>>8 == ino || op.Input[0]&0xff == sim.FileOpen && op.Done && op.Output[0] == 0 && op.Output[1] == ino {
@@ -171,7 +176,7 @@ func (r *fsRun) inodeErrorf(ino uint64, format string, a ...any) error {
 		}
 	}
 	b := fmt.Appendf(nil, format, a...)
-	b = fmt.Appendf(b, "\noperations on inode %#x, the last %d of %d:", ino, min(len(on), opsShown), len(on))
+	b = fmt.Appendf(b, "\noperations on inode %#x, the last %d of %d up to op %d:", ino, min(len(on), opsShown), len(on), upTo)
 	for _, i := range on[max(0, len(on)-opsShown):] {
 		b = appendOp(append(b, "\n  "...), i, ops[i])
 	}

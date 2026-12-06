@@ -137,8 +137,9 @@ type fsRun struct {
 	plant plants
 	// writeBack has the daemons buffer WRITEs under a grant they never use up.
 	writeBack bool
-	// zeroOwed has the devices take a granted flush of a file a handle owes a refusal's loss on as
-	// zeros and answer it done: a flush that succeeded, lost.
+	// zeroOwed has the devices take a granted flush of a file every handle of it on the node owes a
+	// refusal's loss on as zeros and answer it done: a flush that succeeded, lost, though each
+	// handle that might have written it fails its next fsync or close.
 	zeroOwed bool
 	hist     *sim.History
 	inv      sim.Invariants
@@ -331,17 +332,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invAdopted, r.adoptedErr)
 	r.inv.Register(invExportCheck, r.exportChecked)
-	r.inv.Register(invCloseToOpen, func() error {
-		if r.truncating {
-			return nil
-		}
-		ops, at := r.reopened(r.unfaulted())
-		if i, broken := sim.CloseToOpen(ops); broken {
-			op := r.hist.Ops()[at[i]]
-			return r.inodeErrorf(op.Input[0]>>8, "%s", appendOp(nil, at[i], op))
-		}
-		return nil
-	})
+	r.inv.Register(invCloseToOpen, r.closeToOpen)
 	for i := range 3 {
 		r.reps[i] = &metaRep{r: r, i: i, sv: meta.NewServer()}
 		r.s.AddNode(storageClock, []sim.DiskSpec{{Blocks: 16, Settings: sim.DefaultDiskSettings()}}, r.reps[i].boot)

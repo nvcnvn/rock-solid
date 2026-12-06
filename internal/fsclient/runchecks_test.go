@@ -239,6 +239,35 @@ func (r *fsRun) freedUnder(pr *runProc, op sim.Op) bool {
 	})
 }
 
+// closeToOpen checks the history for close-to-open, but in the truncate run, whose ghost checks
+// it, and names a read that breaks it with the close it was held to.
+func (r *fsRun) closeToOpen() error {
+	if r.truncating {
+		return nil
+	}
+	ops, at := r.reopened(r.unfaulted())
+	b, broken := sim.CloseToOpen(ops, r.lostTo)
+	if !broken {
+		return nil
+	}
+	hist := r.hist.Ops()
+	msg := appendOp(nil, at[b.Read], hist[at[b.Read]])
+	if b.Close >= 0 {
+		msg = appendOp(append(msg, "\nheld to "...), at[b.Close], hist[at[b.Close]])
+	}
+	msg = fmt.Appendf(msg, "\nwriter id %d, closes' end %d, checked from %d, excused %v", b.ID, b.End, b.From, b.Holes)
+	return r.inodeErrorAt(hist[at[b.Read]].Input[0]>>8, at[b.Read], "%s", msg)
+}
+
+// lostTo reports whether a failed fsync or close may have lost a write its handle made before it:
+// any, failing EIO; failing ENOSPC, one a flush its devices refused between the write and the
+// failure's return overlaps, or one unfaulted ended at 0, as a crash lost it and one error reports
+// both.
+func (r *fsRun) lostTo(failed, write sim.Op) bool {
+	off, n := write.Input[1], write.Output[1]
+	return failed.Output[0] != uint64(ENOSPC) || n == 0 || r.refusedUnder(r.nodeOf[failed.Client], write.Input[0]>>8, off, off+n, write.Invoke, failed.Complete)
+}
+
 // unfaulted is the history with each read back of a copy reading nothing, as its words lie at
 // other offsets (invCopyRead checks it); each read that succeeded asking for what it got if a fault on its
 // node overlapped it, its daemon took a new session since its handle's open, the handle holds a

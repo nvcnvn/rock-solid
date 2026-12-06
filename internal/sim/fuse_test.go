@@ -421,7 +421,7 @@ func TestAReadAfterAnotherNodesCloseSeesItsSizeOnlyWhenTheOpenLooksItUp(t *testi
 		r.Read(2*sim.PageSize, sim.PageSize)
 		m.holdWrites(1)
 		got := len(r.Data)
-		_, broken := sim.CloseToOpen(m.h.Ops())
+		_, broken := sim.CloseToOpen(m.h.Ops(), nil)
 		if r.Busy() || got != c.want || broken != (c.want == 0) {
 			t.Errorf("%s: read %d bytes, want %d; close-to-open broken %v", c.name, got, c.want, broken)
 		}
@@ -457,7 +457,7 @@ func TestAReopenWithoutLookupHoldsTheNodesSizeForAWhile(t *testing.T) {
 		r.Read(0, 3*sim.PageSize)
 		m.holdWrites(1)
 		held := len(r.Data)
-		_, broken := sim.CloseToOpen(m.h.Ops())
+		_, broken := sim.CloseToOpen(m.h.Ops(), nil)
 		m.pump()
 		if !writer {
 			m.s.Advance(m.s.Time() + 1_000_001)
@@ -513,7 +513,7 @@ func TestAnInvalInodeAtOpenWouldDropTheSizeAnotherOpenFetches(t *testing.T) {
 		if inval {
 			want = sim.PageSize
 		}
-		if _, broken := sim.CloseToOpen(m.h.Ops()); r.Busy() || len(r.Data) != want || broken != inval {
+		if _, broken := sim.CloseToOpen(m.h.Ops(), nil); r.Busy() || len(r.Data) != want || broken != inval {
 			t.Errorf("inval_inode at open %v: read %d bytes, want %d; close-to-open broken %v", inval, len(r.Data), want, broken)
 		}
 	}
@@ -547,7 +547,7 @@ func TestALateAttributeReplyHidesAnotherNodesClose(t *testing.T) {
 		m.s.Advance(m.s.Time() + 1)
 		r2.Read(0, 3*sim.PageSize)
 		m.pump()
-		if _, broken := sim.CloseToOpen(m.h.Ops()); broken != stale {
+		if _, broken := sim.CloseToOpen(m.h.Ops(), nil); broken != stale {
 			t.Errorf("attributes written as fetched %v: read %d bytes; close-to-open broken %v", stale, len(r2.Data), broken)
 		}
 	}
@@ -743,22 +743,22 @@ func TestTheCloseToOpenCheck(t *testing.T) {
 		ops := append(append([]sim.Op{}, writer...),
 			op(1, c.open, c.open+1, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
 			op(1, 7, 8, [4]uint64{sim.FileRead | file, 0, 24}, c.out))
-		if i, broken := sim.CloseToOpen(ops); broken != c.broken || broken && i != 4 {
-			t.Errorf("%s: broken %v at %d, want %v", c.name, broken, i, c.broken)
+		if b, broken := sim.CloseToOpen(ops, nil); broken != c.broken || broken && b.Read != 4 {
+			t.Errorf("%s: broken %v at %d, want %v", c.name, broken, b.Read, c.broken)
 		}
 	}
 	failed := append([]sim.Op{}, writer...)
 	failed[2].Output[0] = 5
 	ops := append(failed, op(1, 6, 7, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
 		op(1, 7, 8, [4]uint64{sim.FileRead | file, 0, 24}, [4]uint64{0, 8, 6, 8}))
-	if _, broken := sim.CloseToOpen(ops); broken {
+	if _, broken := sim.CloseToOpen(ops, nil); broken {
 		t.Error("a close that failed was held to its data")
 	}
 	synced := append([]sim.Op{}, writer[:2]...)
 	synced = append(synced, op(0, 3, 4, [4]uint64{sim.FileFsync | file}, [4]uint64{5}), writer[2],
 		op(1, 6, 7, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
 		op(1, 7, 8, [4]uint64{sim.FileRead | file, 0, 24}, [4]uint64{0, 8, 6, 8}))
-	if _, broken := sim.CloseToOpen(synced); broken {
+	if _, broken := sim.CloseToOpen(synced, nil); broken {
 		t.Error("a close after an fsync that failed was held to its data")
 	}
 	rewrote := append([]sim.Op{}, writer[:2]...)
@@ -767,7 +767,7 @@ func TestTheCloseToOpenCheck(t *testing.T) {
 		op(0, 5, 6, [4]uint64{sim.FileClose | file}, [4]uint64{}),
 		op(1, 7, 8, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
 		op(1, 8, 9, [4]uint64{sim.FileRead | file, 0, 24}, [4]uint64{0, 16, 6, 16}))
-	if _, broken := sim.CloseToOpen(rewrote); !broken {
+	if _, broken := sim.CloseToOpen(rewrote, nil); !broken {
 		t.Error("a write after a failed fsync, closed clean, was not held to its data")
 	}
 }
@@ -883,8 +883,8 @@ func runFiles(t testing.TB, seed uint64, set func(*daemon)) (*sim.History, error
 	}
 	var inv sim.Invariants
 	inv.Register(invCloseToOpen, func() error {
-		if i, broken := sim.CloseToOpen(c.h.Ops()); broken {
-			return fmt.Errorf("operation %d: %+v", i, c.h.Ops()[i])
+		if b, broken := sim.CloseToOpen(c.h.Ops(), nil); broken {
+			return fmt.Errorf("operation %d: %+v", b.Read, c.h.Ops()[b.Read])
 		}
 		return nil
 	})
