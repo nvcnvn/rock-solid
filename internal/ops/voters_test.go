@@ -123,6 +123,10 @@ func TestExplainGroupFollowsARemovedVotersDeletion(t *testing.T) {
 	cv.Unheld = nil
 	holds(t, "explain", explainCtl(t, c), []string{"asks round 2, answered by nodes [10 11], which hold its every record: it deletes itself"})
 
+	cv.DeletionError = "meta: the applied ctl/voters: meta: malformed"
+	holds(t, "explain", explainCtl(t, c), []string{"node-12, removed, cannot tell which of its records no answer holds: meta: the applied ctl/voters"}, "it deletes itself")
+	cv.DeletionError = ""
+
 	cv.DeletionDurable = true
 	holds(t, "explain", explainCtl(t, c), []string{"node-12, removed, holds its deletion durable: it tells the voters until an answer holds it deleted; the group has not committed it deleted"})
 

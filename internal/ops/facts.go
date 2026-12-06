@@ -208,6 +208,8 @@ type CtlVoter struct {
 	Answered        []uint32 `json:"deletion_answered"`
 	Unheld          []uint32 `json:"deletion_unheld"`
 	DeletionDurable bool     `json:"deletion_durable"`
+	// DeletionError is why the voter could not tell which records no answer holds: its applied voter sets do not decode.
+	DeletionError string `json:"deletion_error" name:"no"`
 }
 
 // Formatting is the disk file a voter's -format writes and how far it got.

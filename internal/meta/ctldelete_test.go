@@ -384,9 +384,13 @@ func TestARemovedVoterNamesTheRecordsItWaitsOn(t *testing.T) {
 		t.Fatal("C was deleted holding the only record of a voter")
 	}
 	for i, h := range r.hs {
-		if removed, round, answered, unheld, durable := h.Deletion(nil, nil); removed {
-			if round == 0 || len(answered) == 0 || !slices.Equal(unheld, []uint32{199}) || durable {
-				t.Fatalf("C reports round %d, answered by %v, unheld %v, durable %v", round, answered, unheld, durable)
+		var d VoterDeletion
+		if err := h.Deletion(&d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Removed {
+			if d.Round == 0 || len(d.Answered) == 0 || !slices.Equal(d.Unheld, []uint32{199}) || d.Durable {
+				t.Fatalf("C reports %+v", d)
 			}
 			var got []string
 			r.hs[r.controlled()].Control().EachRemovedVoter(func(node uint32, id uint64, heard core.Tick, told bool) {
@@ -399,4 +403,32 @@ func TestARemovedVoterNamesTheRecordsItWaitsOn(t *testing.T) {
 		}
 	}
 	t.Fatal("no host reports its removal")
+}
+
+// TestARemovedVoterWaitsOnItsAppliedFencesToo: a removed voter's applied state holds 103 fenced,
+// which it never heard; it waits until an answer holds 103 too, here as fenced, not heard
+// (Cleared(r) in RecordedElsewhere in models/voters).
+func TestARemovedVoterWaitsOnItsAppliedFencesToo(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 3
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	for _, c := range []struct {
+		answers []nodeAnswer
+		want    []uint32
+	}{
+		{nil, []uint32{103}},
+		{[]nodeAnswer{{node: 102, voterAnswer: voterAnswer{logged: true}}}, []uint32{103}},
+		{[]nodeAnswer{{node: 102, voterAnswer: voterAnswer{logged: true, voterSets: voterSets{fenced: []uint32{103}}}}}, nil},
+	} {
+		h.del.answers = c.answers
+		if got, err := h.unheld(nil); err != nil || !slices.Equal(got, c.want) {
+			t.Fatalf("answers %+v: unheld %v, %v; want %v", c.answers, got, err, c.want)
+		}
+	}
 }

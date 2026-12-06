@@ -160,23 +160,37 @@ func (h *CtlHost) unheld(dst []uint32) ([]uint32, error) {
 	return dst, nil
 }
 
-// Deletion is the replica's deletion once a plan removed it: removed, the round it asks, 0 before
-// one, the voters that answered that round, appended to answered, the records no answer holds
-// yet, appended to unheld, and whether its deletion is durable.
-func (h *CtlHost) Deletion(answered, unheld []uint32) (removed bool, round uint64, _, _ []uint32, durable bool) {
+// VoterDeletion is a replica's deletion once a plan removed it: Removed, the Round it asks, 0
+// before one, the voters that Answered that round, the records no answer holds yet (Unheld), and
+// whether its deletion is Durable.
+type VoterDeletion struct {
+	Removed  bool
+	Round    uint64
+	Answered []uint32
+	Unheld   []uint32
+	Durable  bool
+}
+
+// Deletion fills d with the replica's deletion, reusing its slices; it fails only if the applied
+// voter sets do not decode, on which the host halts too.
+func (h *CtlHost) Deletion(d *VoterDeletion) error {
+	*d = VoterDeletion{Answered: d.Answered[:0], Unheld: d.Unheld[:0]}
 	if h.shard == nil {
-		return false, 0, answered, unheld, false
+		return nil
 	}
-	if removed, _ = h.shard.Raft().Removed(); !removed {
-		return false, 0, answered, unheld, false
+	if d.Removed, _ = h.shard.Raft().Removed(); !d.Removed {
+		return nil
 	}
+	d.Round, d.Durable = h.del.round, h.del.durable
 	for _, a := range h.del.answers {
-		answered = append(answered, a.node)
+		d.Answered = append(d.Answered, a.node)
 	}
-	if !h.deletion.Deleted && h.del.round != 0 {
-		unheld, _ = h.unheld(unheld)
+	if h.deletion.Deleted || h.del.round == 0 {
+		return nil
 	}
-	return true, h.del.round, answered, unheld, h.del.durable
+	var err error
+	d.Unheld, err = h.unheld(d.Unheld)
+	return err
 }
 
 // deleteSelf stops the replica and writes the round recording its deletion; the host tells the

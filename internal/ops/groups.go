@@ -333,7 +333,8 @@ func ReplaceCommand(node uint32) string {
 // voterChanges are the control-plane group's voter changes: each fenced voter, from the fence to
 // the configuration that dropped it through the replacement staged on the leader and then
 // committed, and each removed voter read, from its deletion's round to the group committing it
-// deleted. The configuration applied is lead's, else that of the voter read furthest applied.
+// deleted. The configuration applied is lead's, else that of the voter read furthest applied, a
+// removed one aside.
 func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 	if v.ctl == nil {
 		return nil
@@ -343,9 +344,11 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 		return nil
 	}
 	g := v.ctl.Groups[gi]
-	for _, f := range v.read {
-		if r := f.Replicas; lead == nil && len(r) > 0 && r[0].Group == group && slices.Contains(f.Node.Roles, "control-plane") && f.Ctl != nil && (f.CtlVoter == nil || !f.CtlVoter.Removed) {
-			lead = &r[0]
+	if lead == nil {
+		for _, f := range v.read {
+			if r := f.Replicas; len(r) > 0 && r[0].Group == group && f.Ctl != nil && !v.notVoter(f.Node.ID) && (lead == nil || r[0].Applied > lead.Applied) {
+				lead = &r[0]
+			}
 		}
 	}
 	// A control-plane voter's replica ID is its node ID plus one offset across the group.
@@ -367,15 +370,26 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 		}
 		return "a new voter"
 	}
+	removing := slices.ContainsFunc(v.read, func(f *Facts) bool {
+		return f.CtlVoter != nil && f.CtlVoter.Removed && !slices.Contains(v.ctl.VotersDeleted, f.Node.ID)
+	}) || v.leader != nil && slices.ContainsFunc(v.leader.RemovedVoters, func(r RemovedVoter) bool { return !slices.Contains(v.ctl.VotersDeleted, r.Node) })
+	// replace-voter takes one replacement at a time: none while one is staged, the configuration
+	// applied is not the committed entry's, or a removed voter awaits its deletion.
+	changing := v.leader != nil && len(v.leader.StagedCtl) > 0 || removing || lead != nil && (len(lead.Outgoing) > 0 || len(lead.Voters) != len(g.Voters) ||
+		slices.ContainsFunc(g.Voters, func(x Voter) bool { return !slices.Contains(lead.Voters, x.ID) }))
 	var out []VoterChange
 	for _, n := range v.ctl.VotersFenced {
 		c := VoterChange{Node: n}
 		switch staged := v.leader != nil && len(v.leader.StagedCtl) > 0; {
 		case staged && in(g.Voters, n) && !in(v.leader.StagedCtl, n):
 			c.Text = fmt.Sprintf("replacing %s with %s: staged on the leader, not committed", NodeName(n), added(v.leader.StagedCtl, v.leader.StagedAddr, func(x uint32) bool { return !in(g.Voters, x) }))
+		case in(g.Voters, n) && changing:
+			c.Text = fmt.Sprintf("%s is fenced: its replacement waits for the voter change in progress, as replace-voter takes one at a time", NodeName(n))
 		case in(g.Voters, n):
 			c.Text = fmt.Sprintf("%s is fenced: replace it with %s", NodeName(n), ReplaceCommand(n))
-		case applied(n) || lead == nil:
+		case lead == nil:
+			c.Text = fmt.Sprintf("%s's replacement is committed in the shard map; no voter read shows whether the configuration change applied it", NodeName(n))
+		case applied(n):
 			c.Text = fmt.Sprintf("replacing %s with %s: committed in the shard map; the configuration change that swaps them has not applied", NodeName(n), added(g.Voters, "", func(x uint32) bool { return !applied(x) }))
 		default:
 			c.Done, c.Text = true, fmt.Sprintf("%s was replaced: the applied configuration drops it, and fenced, it never starts under its node ID again", NodeName(n))
@@ -389,6 +403,8 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 		}
 		c := VoterChange{Node: f.Node.ID, Text: NodeName(f.Node.ID) + ", removed, "}
 		switch {
+		case cv.DeletionError != "":
+			c.Text += "cannot tell which of its records no answer holds: " + cv.DeletionError
 		case cv.DeletionDurable:
 			c.Text += "holds its deletion durable: it tells the voters until an answer holds it deleted; the group has not committed it deleted"
 		case cv.DeletionRound == 0:

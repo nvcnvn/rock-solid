@@ -67,6 +67,7 @@ type ctlMachine struct {
 	waiting []uint32
 	fenced  bool
 	voter   ops.CtlVoter
+	del     meta.VoterDeletion
 	// later are the calls posted while the host was not yet made.
 	later []func(*core.Context, *meta.CtlHost)
 	out   meta.CtlHostOutput
@@ -376,8 +377,12 @@ func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts
 	v := &m.voter
 	switch {
 	case m.h != nil:
-		*v = ops.CtlVoter{Foreign: m.h.Foreign(), Answered: v.Answered[:0], Unheld: v.Unheld[:0]}
-		v.Removed, v.DeletionRound, v.Answered, v.Unheld, v.DeletionDurable = m.h.Deletion(v.Answered, v.Unheld)
+		*v = ops.CtlVoter{Foreign: m.h.Foreign()}
+		if err := m.h.Deletion(&m.del); err != nil {
+			v.DeletionError = err.Error()
+		}
+		d := &m.del
+		v.Removed, v.DeletionRound, v.Answered, v.Unheld, v.DeletionDurable = d.Removed, d.Round, d.Answered, d.Unheld, d.Durable
 	case m.ask != nil:
 		v.Asking, v.Fenced = true, m.fenced
 		v.Silent, v.NoLog = m.ask.Silent(v.Silent[:0]), m.ask.Named(v.NoLog[:0])

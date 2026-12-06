@@ -604,6 +604,10 @@
               "deletion_durable": {
                 "type": "boolean"
               },
+              "deletion_error": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
               "deletion_round": {
                 "minimum": 0,
                 "type": "integer"
