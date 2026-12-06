@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,7 @@ var nodeActions = map[string]meta.AdminOp{"maintenance": meta.AdminMaintenance, 
 const outOfServiceTaint = "node.kubernetes.io/out-of-service"
 
 const nodeUsage = `usage:
+  rock-solid node safe-to-stop <node> [-o text|json]                         whether the node may stop, from the facts
   rock-solid node maintenance <node> -for <duration>|-end [-force] -ctl node=host:port,...  mark a node's disks in maintenance
   rock-solid node refill <node> -ctl node=host:port,...                     refill a down node's members now
   rock-solid node hold <node> -for <duration>|-end -ctl node=host:port,...  hold a down node's refills
@@ -57,7 +59,7 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	group := fs.Uint64("group", 1, "the control-plane group's ID")
 	dur := fs.Duration("for", 0, "how long the maintenance mark or the hold lasts")
 	end := fs.Bool("end", false, "end the mark, the hold or the out-of-service fact")
-	force := fs.Bool("force", false, "take the maintenance mark although the node may hold a chunk's last clean copy")
+	force := fs.Bool("force", false, "take the maintenance mark although safe-to-stop answers no; the leader still refuses a group left without a majority")
 	dry := fs.Bool("dry-run", false, "print the preview alone")
 	yes := fs.Bool("yes", false, "skip the confirm")
 	kubeNode := fs.String("kube-node", "", "the node's Kubernetes name, where status shows none")
@@ -130,6 +132,21 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		s := &st.Nodes[i]
 		_, _ = fmt.Fprintf(stdout, "node %d %s: mark %s, Kubernetes %s\n", a.Node, s.Name, orDash(s.Mark), orDash(s.Kube))
 	}
+	overrode := ""
+	if a.Op == meta.AdminMaintenance && !a.End {
+		if s := st.SafeToStop(a.Node); !s.Safe {
+			why := strings.Join(s.Reasons, "; ")
+			switch {
+			case *force:
+				overrode = why
+				_, _ = fmt.Fprintf(stdout, "not safe to stop, forced past: %s\n", why)
+			case !*dry:
+				return fail(fmt.Errorf("refused: %s is not safe to stop: %s; -force takes the mark anyway", ops.NodeName(a.Node), why))
+			default:
+				_, _ = fmt.Fprintf(stdout, "not safe to stop: %s\n", why)
+			}
+		}
+	}
 	dryRun := a
 	dryRun.DryRun = true
 	switch an, err := n.send(cfg, &dryRun); {
@@ -158,6 +175,9 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 	}
 	a.Audit = meta.AuditInfo{At: uint64(at.Unix()), Command: "node " + args[0], Args: strings.Join(args[1:], " "), Operator: operator(c.kubectl)}
+	if overrode != "" {
+		a.Audit.Args += " · overrode: " + overrode
+	}
 	an, err := n.send(cfg, &a)
 	switch {
 	case err != nil:
@@ -176,6 +196,47 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 		logged("kubectl " + strings.Join(taint, " "))
 		_, _ = fmt.Fprintf(stdout, "Kubernetes node %s %s\n", name, map[bool]string{false: "tainted " + outOfServiceTaint, true: "untainted"}[a.End])
+	}
+	return 0
+}
+
+const stopUsage = `usage: rock-solid node safe-to-stop <node> [-o text|json] [status flags]
+  Answers from the facts the collector reads, with or without a leader, whether the node may stop:
+  no when it holds a chunk's last clean copy, when stopping it leaves a metadata group, the
+  control-plane group included, without a majority of up voters, or when a fact either needs was not
+  read. It changes nothing. Exit codes: 0 yes, 1 no with the reasons, 64 a command line it cannot parse.`
+
+// runSafeToStop is `rock-solid node safe-to-stop <node> [flags]`.
+func runSafeToStop(args []string, stdout, stderr io.Writer) int {
+	var c collector
+	fs := flag.NewFlagSet("safe-to-stop", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	c.flags(fs)
+	out := fs.String("o", "text", "the output: text or json")
+	pos, err := parseAnyOrder(fs, args)
+	var node uint64
+	if err == nil && len(pos) == 1 {
+		node, err = strconv.ParseUint(strings.TrimPrefix(pos[0], "node-"), 10, 32)
+	}
+	if err != nil || len(pos) != 1 || node == 0 || *out != "text" && *out != "json" {
+		_, _ = fmt.Fprintln(stderr, stopUsage)
+		return ops.ExitUsage
+	}
+	s := c.collectOnce().SafeToStop(uint32(node))
+	switch {
+	case *out == "json":
+		b, _ := json.MarshalIndent(s, "", "  ")
+		_, _ = fmt.Fprintf(stdout, "%s\n", b)
+	case s.Safe:
+		_, _ = fmt.Fprintf(stdout, "%s: safe to stop\n", ops.NodeName(s.Node))
+	default:
+		_, _ = fmt.Fprintf(stdout, "%s: not safe to stop\n", ops.NodeName(s.Node))
+		for _, r := range s.Reasons {
+			_, _ = fmt.Fprintf(stdout, "  %s\n", r)
+		}
+	}
+	if !s.Safe {
+		return 1
 	}
 	return 0
 }

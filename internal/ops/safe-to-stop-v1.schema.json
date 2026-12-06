@@ -1,0 +1,25 @@
+{
+  "$id": "rock-solid.io/safe-to-stop/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "node": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "reasons": {
+      "items": {
+        "type": "string",
+        "x-rock-solid-name": false
+      },
+      "type": "array"
+    },
+    "safe": {
+      "type": "boolean"
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    }
+  },
+  "type": "object"
+}

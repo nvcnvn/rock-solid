@@ -87,6 +87,15 @@ func (v *view) groups() []GroupStatus {
 		}
 		var live, empty, read, blanks uint32
 		var causes, lost []string
+		var seats []seat
+		var lead *Replica
+		for _, f := range v.read {
+			for i, r := range f.Replicas {
+				if r.Group == g.Group && r.Leader == r.ID && len(r.Outgoing) > 0 {
+					lead = &f.Replicas[i]
+				}
+			}
+		}
 		for _, vt := range g.Voters {
 			if why := v.lostLog(vt.Disk); why != "" {
 				lost = append(lost, fmt.Sprintf("replica %d's disk %d %s", vt.ID, vt.Disk, why))
@@ -123,6 +132,11 @@ func (v *view) groups() []GroupStatus {
 			if up && !halted && !blank {
 				live++
 			}
+			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank})
+		}
+		s.seats = [][]seat{seats}
+		if lead != nil {
+			s.seats = [][]seat{v.half(g.Group, lead.Incoming, seats), v.half(g.Group, lead.Outgoing, seats)}
 		}
 		s.rate(uint32(len(g.Voters)), live, causes)
 		s.Purge, s.purgeBad = v.purger(g.Group)
@@ -212,6 +226,11 @@ func (v *view) controlGroup() GroupStatus {
 		}
 	}
 	slices.SortFunc(s.Voters, func(a, b Voter) int { return cmp.Compare(a.Node, b.Node) })
+	var answered []seat
+	for _, vt := range s.Voters {
+		answered = append(answered, seat{vt.ID, vt.Node, slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == vt.Node && slices.Contains(f.Node.Roles, "control-plane") })})
+	}
+	s.seats = [][]seat{answered}
 	switch {
 	case lead != nil:
 		s.Up, s.Halted = 1, uint32(len(halted))
@@ -229,13 +248,22 @@ func (v *view) controlGroup() GroupStatus {
 			halves = [][]uint64{lead.Incoming, lead.Outgoing}
 		}
 		worst := s
+		s.seats = nil
 		for i, half := range halves {
 			var live uint32
+			var seats []seat
 			for _, id := range half {
-				if (id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live })) && !slices.Contains(halted, id) {
+				up := (id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live })) && !slices.Contains(halted, id)
+				if up {
 					live++
 				}
+				node := uint32(0)
+				if j := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.ID == id }); j >= 0 {
+					node = s.Voters[j].Node
+				}
+				seats = append(seats, seat{id, node, up})
 			}
+			s.seats = append(s.seats, seats)
 			h := s
 			h.rate(uint32(len(half)), live, causes)
 			if len(halves) > 1 {
@@ -332,4 +360,34 @@ func (v *view) lostLog(disk uint32) string {
 		}
 	}
 	return ""
+}
+
+// seat is a voter as a stop counts it: its replica ID, its node, 0 while unknown, and whether it is up.
+type seat struct {
+	id   uint64
+	node uint32
+	up   bool
+}
+
+// half is the seats of a metadata group's voters ids, a half of its joint configuration: a voter
+// of the shard map as seats has it, another where its replica was read, up while that replica has
+// a term and no halt.
+func (v *view) half(group uint64, ids []uint64, seats []seat) []seat {
+	var out []seat
+	for _, id := range ids {
+		if i := slices.IndexFunc(seats, func(x seat) bool { return x.id == id }); i >= 0 {
+			out = append(out, seats[i])
+			continue
+		}
+		st := seat{id: id}
+		for _, f := range v.read {
+			for _, r := range f.Replicas {
+				if r.Group == group && r.ID == id {
+					st.node, st.up = f.Node.ID, r.Term != 0 && r.HaltIndex == 0 && r.Error == ""
+				}
+			}
+		}
+		out = append(out, st)
+	}
+	return out
 }

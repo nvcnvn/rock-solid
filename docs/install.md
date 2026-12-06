@@ -246,7 +246,8 @@ what each state means.
 Nothing below is automatic yet ([Automation and overrides](design/automation.md)). The chart's
 DaemonSets restart a pod only when you delete it, so a `helm upgrade` that changes a node's drives,
 the storage nodes or the image changes nothing until you do; `status` lists each pod behind its
-DaemonSet's spec, with the delete that applies it. Before stopping a node, `rock-solid node maintenance <node> -for 30m -ctl $CTL` keeps its
+DaemonSet's spec, with the delete that applies it. `rock-solid node safe-to-stop <node>` says whether a
+stop would lose a chunk's last clean copy or a group's majority. Before stopping a node, `rock-solid node maintenance <node> -for 30m -ctl $CTL` keeps its
 members from being refilled while it is away; its preview names what the stop leaves short, and it
 refuses a stop that leaves a metadata group without a majority. A storage node's PGs stop taking
 writes while it is down if that leaves them below `min_live` (2 in `rep2` and `rep3`).

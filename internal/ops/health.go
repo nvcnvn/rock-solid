@@ -266,6 +266,8 @@ type GroupStatus struct {
 	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
 	// lost its majority for good.
 	purgeBad, lost bool
+	// seats are the voters of each half of its configuration, one half unless joint, as a stop counts them.
+	seats [][]seat
 	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
 	// and electing whether that alone keeps it from Healthy, within a failover's budget.
 	leaderless, electing bool

@@ -195,6 +195,8 @@ func main() {
 		if cfg, err = parseCtl(os.Args[2:]); err == nil {
 			p, err = newCtl(cfg)
 		}
+	case len(os.Args) >= 3 && os.Args[1] == "node" && os.Args[2] == "safe-to-stop":
+		os.Exit(runSafeToStop(os.Args[3:], os.Stdout, os.Stderr))
 	case len(os.Args) >= 3 && os.Args[1] == "node" && nodeActions[os.Args[2]] != 0:
 		os.Exit(runNodeAction(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case len(os.Args) >= 2 && os.Args[1] == "node":

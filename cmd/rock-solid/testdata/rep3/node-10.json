@@ -1,0 +1,443 @@
+{
+ "schema": "rock-solid.io/facts/v1",
+ "node": {
+  "id": 10,
+  "release": 7,
+  "roles": [
+   "control-plane"
+  ],
+  "run": "0",
+  "uptime_us": 0,
+  "boottime_us": 0,
+  "monotonic_raw_us": 0,
+  "answer_built_us": 0,
+  "wall": "",
+  "flags": null,
+  "hosts": [
+   {
+    "node": 1,
+    "addr": "10.0.0.1:7000",
+    "ctl": false
+   },
+   {
+    "node": 2,
+    "addr": "10.0.0.2:7000",
+    "ctl": false
+   },
+   {
+    "node": 3,
+    "addr": "10.0.0.3:7000",
+    "ctl": false
+   },
+   {
+    "node": 10,
+    "addr": "10.0.0.10:7100",
+    "ctl": true
+   }
+  ]
+ },
+ "cluster_map": {
+  "table_epoch": 0,
+  "session_table_version": 0,
+  "shard_map_version": 0,
+  "reports_to": 0
+ },
+ "disks": null,
+ "members": null,
+ "replicas": [
+  {
+   "group": 1,
+   "id": 1,
+   "loop": 0,
+   "term": 0,
+   "leader": 1,
+   "commit": 0,
+   "applied": 119,
+   "leader_lease": true
+  }
+ ],
+ "mounts": null,
+ "ctl": {
+  "format_level": 7,
+  "pools": [
+   {
+    "pool": 1,
+    "replicas": 3,
+    "min_live": 2,
+    "data": 0,
+    "parity": 0,
+    "max_per_domain": 0,
+    "failure_domain": "",
+    "disk_class": "",
+    "pg_count": 6
+   }
+  ],
+  "table": {
+   "epoch": 7,
+   "pools": [
+    {
+     "pool": 1,
+     "replicas": 3,
+     "min_live": 2,
+     "pgs": [
+      {
+       "interval": 2,
+       "activated": 2,
+       "recovered": false,
+       "members": [
+        {
+         "disk": 1,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 2,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 3,
+         "mark": "up",
+         "leaving": false
+        }
+       ]
+      },
+      {
+       "interval": 2,
+       "activated": 2,
+       "recovered": true,
+       "members": [
+        {
+         "disk": 2,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 3,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 1,
+         "mark": "up",
+         "leaving": false
+        }
+       ]
+      },
+      {
+       "interval": 2,
+       "activated": 2,
+       "recovered": true,
+       "members": [
+        {
+         "disk": 3,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 1,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 2,
+         "mark": "up",
+         "leaving": false
+        }
+       ]
+      },
+      {
+       "interval": 2,
+       "activated": 2,
+       "recovered": true,
+       "members": [
+        {
+         "disk": 1,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 2,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 3,
+         "mark": "up",
+         "leaving": false
+        }
+       ]
+      },
+      {
+       "interval": 2,
+       "activated": 2,
+       "recovered": true,
+       "members": [
+        {
+         "disk": 2,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 3,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 1,
+         "mark": "up",
+         "leaving": false
+        }
+       ]
+      },
+      {
+       "interval": 2,
+       "activated": 2,
+       "recovered": true,
+       "members": [
+        {
+         "disk": 3,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 1,
+         "mark": "up",
+         "leaving": false
+        },
+        {
+         "disk": 2,
+         "mark": "up",
+         "leaving": false
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "disk_record": [
+   {
+    "disk": 1,
+    "log": "101",
+    "node": 1,
+    "device": "1",
+    "up": true,
+    "gone": false,
+    "class": "ssd",
+    "down_age_us": 0,
+    "drain": false,
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "hold": false,
+    "hold_left_us": 0
+   },
+   {
+    "disk": 2,
+    "log": "102",
+    "node": 2,
+    "device": "2",
+    "up": true,
+    "gone": false,
+    "class": "ssd",
+    "down_age_us": 0,
+    "drain": false,
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "hold": false,
+    "hold_left_us": 0
+   },
+   {
+    "disk": 3,
+    "log": "103",
+    "node": 3,
+    "device": "3",
+    "up": true,
+    "gone": false,
+    "class": "ssd",
+    "down_age_us": 0,
+    "drain": false,
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "hold": false,
+    "hold_left_us": 0
+   }
+  ],
+  "session_table": {
+   "version": 4,
+   "acked": 0,
+   "next": 9,
+   "sessions": [
+    {
+     "id": 8,
+     "node": 1,
+     "incarnation": 1,
+     "fenced": 0
+    }
+   ]
+  },
+  "shard_map_version": 3,
+  "shard_map": [
+   {
+    "group": 1,
+    "voters": [
+     {
+      "id": 1,
+      "node": 10,
+      "disk": 0
+     }
+    ]
+   },
+   {
+    "group": 2,
+    "voters": [
+     {
+      "id": 1,
+      "node": 1,
+      "disk": 1
+     },
+     {
+      "id": 2,
+      "node": 2,
+      "disk": 2
+     },
+     {
+      "id": 3,
+      "node": 3,
+      "disk": 3
+     }
+    ]
+   }
+  ],
+  "out_of_service": null,
+  "metadata_export": {
+   "at": 0,
+   "verified": false,
+   "last_verified_at": 0,
+   "every_s": 0
+  }
+ },
+ "leader": {
+  "disks": [
+   {
+    "disk": 1,
+    "mark": "up",
+    "heard_age_us": 400000,
+    "down_age_us": 0,
+    "flaps": 0,
+    "stalled_in_flap_window": false,
+    "slow_in_flap_window": false
+   },
+   {
+    "disk": 2,
+    "mark": "up",
+    "heard_age_us": 400000,
+    "down_age_us": 0,
+    "flaps": 0,
+    "stalled_in_flap_window": false,
+    "slow_in_flap_window": false
+   },
+   {
+    "disk": 3,
+    "mark": "up",
+    "heard_age_us": 400000,
+    "down_age_us": 0,
+    "flaps": 0,
+    "stalled_in_flap_window": false,
+    "slow_in_flap_window": false
+   }
+  ],
+  "nodes": null,
+  "pgs": [
+   {
+    "pool": 1,
+    "pg": 0,
+    "interval": 2,
+    "active": true,
+    "unfound": 0,
+    "lacking": 20,
+    "short": 3
+   },
+   {
+    "pool": 1,
+    "pg": 1,
+    "interval": 2,
+    "active": true,
+    "unfound": 0,
+    "lacking": 0,
+    "short": 0
+   },
+   {
+    "pool": 1,
+    "pg": 2,
+    "interval": 2,
+    "active": true,
+    "unfound": 0,
+    "lacking": 0,
+    "short": 0
+   },
+   {
+    "pool": 1,
+    "pg": 3,
+    "interval": 2,
+    "active": true,
+    "unfound": 0,
+    "lacking": 0,
+    "short": 0
+   },
+   {
+    "pool": 1,
+    "pg": 4,
+    "interval": 2,
+    "active": true,
+    "unfound": 0,
+    "lacking": 0,
+    "short": 0
+   },
+   {
+    "pool": 1,
+    "pg": 5,
+    "interval": 2,
+    "active": true,
+    "unfound": 0,
+    "lacking": 0,
+    "short": 0
+   }
+  ],
+  "pools": [
+   {
+    "pool": 1,
+    "ready": true,
+    "full": false,
+    "near_full": false,
+    "stuck": null,
+    "capacity_blocks": 3145728,
+    "held_blocks": 1048576,
+    "available_blocks": 2097152,
+    "blocked": null,
+    "unsized_disks": null,
+    "not_ready_age_us": 0,
+    "raw_blocks": 0,
+    "balanced_blocks": 0,
+    "reprotectable_blocks": 0,
+    "write_limit_percent": 0,
+    "stranded": false,
+    "unbalanced": false,
+    "cannot_reprotect": false,
+    "grant_limit_blocks": 0,
+    "disks": null,
+    "placement_stalls": null
+   }
+  ],
+  "evictions": null
+ },
+ "recorder": {
+  "dir": "",
+  "error": "",
+  "lines_lost": 0
+ },
+ "unanswered_loops": null,
+ "links": null,
+ "loop_pairs": null,
+ "loops": null
+}
