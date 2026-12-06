@@ -208,12 +208,17 @@ type DiskStatus struct {
 	Hold              bool      `json:"hold"`
 	HoldLeftUs        core.Tick `json:"hold_left_us"`
 	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, Floor
-	// what holds its replay floor and Space its log's room, from its node.
+	// what holds its replay floor, Space its log's room, Blocks, Room and Fill its size, room and
+	// live blocks, and LogFill what filled its log, from its node.
 	Failing string      `json:"failing" name:"no"`
 	Error   string      `json:"error" name:"no"`
 	Health  DiskHealth  `json:"health"`
 	Floor   ReplayFloor `json:"replay_floor"`
 	Space   LogSpace    `json:"log_space"`
+	Blocks  uint64      `json:"blocks"`
+	Room    uint64      `json:"room_blocks"`
+	Fill    uint64      `json:"fill_blocks"`
+	LogFill LogFill     `json:"log_fill"`
 }
 
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
@@ -612,6 +617,7 @@ func (v *view) disks() []DiskStatus {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
 					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
+					s.Blocks, s.Room, s.Fill, s.LogFill = k.Blocks, k.Room, k.Fill, k.LogFill
 				}
 			}
 		}

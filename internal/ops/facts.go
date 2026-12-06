@@ -281,6 +281,28 @@ type Disk struct {
 	HeaderCache    uint32      `json:"header_cache_blocks"`
 	Floor          ReplayFloor `json:"replay_floor"`
 	Space          LogSpace    `json:"log_space"`
+	LogFill        LogFill     `json:"log_fill"`
+}
+
+// LogFill is what filled a disk's log and what its cleaner and admission did about it: the blocks
+// its used segments hold, against its live blocks (fill_blocks), and ⌊its blocks × the strictest
+// write_limit of a pool with a member on it⌋, 0 while it holds none; the first victim of the
+// cleaner's last pass and its age, 0 for none since the store opened; while no pass runs, room is
+// short and no segment is a candidate, the reason that keeps the most segments from the cleaner (as
+// inspect's cleaner view names it), with their count; the index with the lowest replay point in the
+// newest checkpoint, and that point; and why admission last refused a write ("write_limit", or "no
+// room" for writes failed for want of a free segment) and its age, "" for never.
+type LogFill struct {
+	UsedBlocks       uint64    `json:"used_blocks"`
+	LimitBlocks      uint64    `json:"limit_blocks"`
+	Victim           uint32    `json:"last_victim"`
+	VictimAgeUs      core.Tick `json:"last_victim_age_us"`
+	NoVictim         string    `json:"no_victim" name:"no"`
+	NoVictimSegments uint32    `json:"no_victim_segments"`
+	FloorIndex       string    `json:"floor_index" name:"no"`
+	FloorIndexLSN    uint64    `json:"floor_index_lsn"`
+	Refused          string    `json:"refused" name:"no"`
+	RefusedAgeUs     core.Tick `json:"refused_age_us"`
 }
 
 // LogSpace is a disk log's room: its segments free (the reserve included), its reserve, the

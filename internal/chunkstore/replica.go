@@ -1272,7 +1272,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			return
 		}
 	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
-		freeBuf(ctx, ev.Msg.Buf)
+		r.refuseFull(ctx, ev.Msg.Buf)
 		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusNoSpace}, out)
 		return
 	case !r.leads[i].active || r.leads[i].asking && !r.plant.orderPastFailed || r.leads[i].isUnfound(u.Chunk) && !r.plant.writeOnUnfound || r.leads[i].short(e, int(p.MinLive), u.Chunk) && !r.plant.noDegradedHold ||

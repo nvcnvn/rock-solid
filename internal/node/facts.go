@@ -76,6 +76,15 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		k.Space = ops.SpaceOf(d.st)
+		fv := d.st.FillView()
+		k.LogFill = ops.LogFill{UsedBlocks: fv.UsedBlocks, Victim: fv.Victim, NoVictim: fv.NoVictim, NoVictimSegments: uint32(fv.NoVictimSegments),
+			FloorIndex: fv.FloorIndex, FloorIndexLSN: fv.FloorIndexLSN, Refused: fv.Refused}
+		if fv.Victim != 0 {
+			k.LogFill.VictimAgeUs = ctx.Now - min(fv.VictimAt, ctx.Now)
+		}
+		if fv.Refused != "" {
+			k.LogFill.RefusedAgeUs = ctx.Now - min(fv.RefusedAt, ctx.Now)
+		}
 		fl := d.st.ReplayFloor()
 		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
 			Segments: uint32(fl.Segments), Slots: uint32(fl.Slots), CleanerShort: fl.Short, WindowBytes: fl.WindowBytes}
@@ -99,7 +108,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 	}
 	if r := d.rep; r != nil {
-		k.Disk, k.Fill, k.Run = r.Disk(), r.Fill(), r.Run()
+		k.Disk, k.Fill, k.Run, k.LogFill.LimitBlocks = r.Disk(), r.Fill(), r.Run(), r.LimitBlocks()
 		for _, l := range r.Reported().Latencies {
 			k.MemberAckUs = append(k.MemberAckUs, ops.Latency{Disk: l.Disk, Us: l.Latency})
 		}

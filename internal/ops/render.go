@@ -11,6 +11,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 func (n *NodeStatus) name() string {
@@ -546,6 +547,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString("\n")
 		}
+		b.WriteString(d.LogFill.text(d, ago))
 		if d.Error != "" && d.Health.IOErrors+d.Health.ChecksumErrors > 0 {
 			b.WriteString(fmt.Sprintf("errors   %d I/O errors, %d checksum failures since it opened\n", d.Health.IOErrors, d.Health.ChecksumErrors))
 		}
@@ -744,6 +746,35 @@ func (p *PoolState) reprotectHeld() string {
 	return fmt.Sprintf(" (cannot_reprotect held while %d PGs copy, last evaluated while no PG copied)", p.ReprotectCopying)
 }
 
+// text is the fill, cleaner and admit lines of explain disk for d, none before its log opens.
+func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
+	if f.UsedBlocks == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("fill     %d live blocks; its used segments hold %d of its %d", d.Fill, f.UsedBlocks, d.Blocks)
+	if f.LimitBlocks != 0 {
+		s += fmt.Sprintf("; write_limit refuses writes from %d", f.LimitBlocks)
+	}
+	s += fmt.Sprintf("; room %d outside the reserve\n", d.Room)
+	switch {
+	case f.NoVictim != "":
+		s += fmt.Sprintf("cleaner  no victim: %d segments %s", f.NoVictimSegments, f.NoVictim)
+		if f.FloorIndex != "" {
+			s += fmt.Sprintf("; the newest checkpoint's lowest replay point is %s's, LSN %d", f.FloorIndex, f.FloorIndexLSN)
+		}
+		s += "\n"
+	case f.Victim != 0:
+		s += fmt.Sprintf("cleaner  last victim segment %d, picked at %s\n", f.Victim, ago(int64(f.VictimAgeUs)))
+	}
+	switch f.Refused {
+	case chunkstore.RefusedLimit:
+		s += fmt.Sprintf("admit    last refused a write past write_limit at %s\n", ago(int64(f.RefusedAgeUs)))
+	case chunkstore.RefusedRoom:
+		s += fmt.Sprintf("admit    last failed writes for want of a free segment at %s\n", ago(int64(f.RefusedAgeUs)))
+	}
+	return s
+}
+
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }
 
 // marksText is the disk's flap damping, maintenance mark and hold with their deadlines, as a disk line ends.
@@ -770,6 +801,9 @@ func (d *DiskStatus) rejoinText() string {
 		cause = "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full"
 	case "failed":
 		cause = "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
+		if d.Error == disklog.ErrNoSpace.Error() {
+			cause = "its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)"
+		}
 	case "inherited":
 		cause = "not known: it was down before this leader took over, which holds it as if it had failed"
 	default:

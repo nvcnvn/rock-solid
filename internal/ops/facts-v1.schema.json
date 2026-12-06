@@ -447,6 +447,51 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "log_fill": {
+            "properties": {
+              "floor_index": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "floor_index_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_victim": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_victim_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "limit_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_victim": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "no_victim_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refused": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "refused_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "used_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "log_space": {
             "properties": {
               "durable_lsn": {

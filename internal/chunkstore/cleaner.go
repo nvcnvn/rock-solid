@@ -143,9 +143,14 @@ type cleaner struct {
 	candidate []victimScore
 	// floorSegs are the segments the last pass found cleanable but for the replay floor.
 	floorSegs []uint32
-	pieces    []disklog.BlobRef
-	items     []disklog.Item
-	tickets   []disklog.Ticket
+	// victim is the first victim of the last pass begun, at victimAt, 0 for none; refused is why
+	// admission last refused a write, at refusedAt, "" for never.
+	victim              uint32
+	victimAt, refusedAt core.Tick
+	refused             string
+	pieces              []disklog.BlobRef
+	items               []disklog.Item
+	tickets             []disklog.Ticket
 	// noVictim, when set, sees each time the store fails the items waiting for room for want of
 	// a victim, before it fails them, as the test of that invariant does.
 	noVictim func()
@@ -156,6 +161,7 @@ func (s *Store) failStalled(ctx *core.Context) {
 	if s.cl.noVictim != nil {
 		s.cl.noVictim()
 	}
+	s.cl.refused, s.cl.refusedAt = RefusedRoom, ctx.Now
 	s.log.FailStalled(ctx, &s.lout)
 }
 
@@ -218,7 +224,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 			s.rest()
 			break
 		}
-		s.cl.tried = false
+		s.cl.tried, s.cl.victim, s.cl.victimAt = false, victims[0], ctx.Now
 		s.cl.stats.Passes++
 		s.cl.passes = append(s.cl.passes, &cleanPass{victims: victims})
 		s.cl.stats.PeakPasses = max(s.cl.stats.PeakPasses, len(s.cl.passes))

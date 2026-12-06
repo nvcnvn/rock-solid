@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 )
 
 // Explain pg says of each member whether recovery can read from it and why: an up member of the
@@ -102,5 +104,36 @@ func TestExplainGroupNamesEachReplicasAppliedConfiguration(t *testing.T) {
 	const want = "voter    node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, applied configuration's voters [1 2]\n"
 	if s, err := c.status().Explain("group", "2"); err != nil || !strings.Contains(s, want) {
 		t.Fatalf("explain group lacks %q: %v\n%s", want, err, s)
+	}
+}
+
+// Explain disk says what filled a log its store stopped on, and its cause says the log is full: in
+// #108 a store stopped for no free segment read as a stalled disk, and only the code showed that
+// its cleaner had nothing to take while one replica held the replay floor at 0.
+func TestExplainDiskSaysWhatFilledAStoppedLog(t *testing.T) {
+	c := degraded()
+	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
+	c.node(10).Leader.Disks[2].Cause = "failed"
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Error, k.Blocks, k.Room, k.Fill = "no free segment", 65536, 19455, 8423
+	k.LogFill = LogFill{UsedBlocks: 62384, LimitBlocks: 9830, NoVictim: "past the replay floor", NoVictimSegments: 3895, FloorIndex: "replica 2 of group 8",
+		Refused: chunkstore.RefusedRoom, RefusedAgeUs: 1}
+	s, _ := c.status().Explain("disk", "3")
+	for _, want := range []string{
+		"cause    its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)\n",
+		"fill     8423 live blocks; its used segments hold 62384 of its 65536; write_limit refuses writes from 9830; room 19455 outside the reserve\n",
+		"cleaner  no victim: 3895 segments past the replay floor; the newest checkpoint's lowest replay point is replica 2 of group 8's, LSN 0\n",
+		"admit    last failed writes for want of a free segment at ",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain disk lacks %q:\n%s", want, s)
+		}
+	}
+	k.LogFill.NoVictim, k.LogFill.Victim, k.LogFill.Refused = "", 812, chunkstore.RefusedLimit
+	s, _ = c.status().Explain("disk", "3")
+	for _, want := range []string{"cleaner  last victim segment 812, picked at ", "admit    last refused a write past write_limit at "} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain disk lacks %q:\n%s", want, s)
+		}
 	}
 }

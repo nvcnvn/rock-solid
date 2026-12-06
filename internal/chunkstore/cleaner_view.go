@@ -47,7 +47,7 @@ func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
 				v.Why = "open"
 			case u.State != disklog.SegmentUsed:
 				v.Why = v.State
-			case floor == 0:
+			case s.log.NamedLSN() == 0:
 				v.Why = "no manifest named yet"
 			case u.Newest > floor:
 				v.Why = "past the replay floor"
