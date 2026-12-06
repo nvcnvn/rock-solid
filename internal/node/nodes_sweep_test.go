@@ -66,9 +66,11 @@ func (r *purgeRun) sweptEverywhere() error {
 // again after a reboot, so chunks only its own pass punches are left: a primary orders its
 // sweeper's first punch and the rest are lost, its session is evicted so the session table moves,
 // and it is rebooted. It finishes its sweep under a new client whose incarnation is above the
-// old one's, and no primary fences a punch.
+// old one's, and no primary fences a punch. Seed 1 sends one of node 4's punches over the network;
+// on a seed whose schedule leaves node 4 primary of each chunk it holds, it sweeps through its own
+// replica alone, and the run shows nothing.
 func TestEveryDiskSweepsADeletedVolumeAcrossARestart(t *testing.T) {
-	r := newPurgeRun(t, 0, purgePlants{})
+	r := newPurgeRun(t, 1, purgePlants{})
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
