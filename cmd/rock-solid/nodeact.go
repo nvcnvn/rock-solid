@@ -139,6 +139,8 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			switch {
 			case s.Majority && !*dry:
 				return fail(fmt.Errorf("refused: %s is not safe to stop: %s; -force never passes a group left without a majority", ops.NodeName(a.Node), why))
+			case s.Majority && *force:
+				_, _ = fmt.Fprintf(stdout, "not safe to stop, refused forced or not: %s\n", why)
 			case *force:
 				overrode = why
 				_, _ = fmt.Fprintf(stdout, "not safe to stop, forced past: %s\n", why)

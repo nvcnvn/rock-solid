@@ -141,4 +141,9 @@ func TestMaintenanceForceNeverPassesAMajorityNo(t *testing.T) {
 	if code != 1 || len(marked) != 0 {
 		t.Fatalf("maintenance -force past a majority no exits %d, marked %d:\n%s", code, len(marked), out.String())
 	}
+	out.Reset()
+	n.run([]string{"maintenance", "1", "-for", "1h", "-force", "-dry-run", "-ctl", "10=127.0.0.1:1", "-from", dir, "-kubectl", "none"}, strings.NewReader(""), &out, &out)
+	if !strings.Contains(out.String(), "refused forced or not") || strings.Contains(out.String(), "forced past") {
+		t.Fatalf("a dry run of -force past a majority no:\n%s", out.String())
+	}
 }

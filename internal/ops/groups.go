@@ -104,7 +104,7 @@ func (v *view) groups() []GroupStatus {
 				lost = append(lost, fmt.Sprintf("replica %d's disk %d %s", vt.ID, vt.Disk, why))
 			}
 			up := slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == vt.Disk && d.Up && !d.Gone })
-			halted, blank := false, false
+			halted, blank, seen := false, false, false
 			for _, f := range v.read {
 				for _, r := range f.Replicas {
 					if r.Group == g.Group && r.ID == vt.ID {
@@ -116,7 +116,7 @@ func (v *view) groups() []GroupStatus {
 						case r.Term == 0 && r.Commit == 0:
 							blank = true
 						}
-						s.Leader, read = max(s.Leader, r.Leader), read+1
+						s.Leader, read, seen = max(s.Leader, r.Leader), read+1, true
 					}
 				}
 			}
@@ -135,7 +135,7 @@ func (v *view) groups() []GroupStatus {
 			if up && !halted && !blank {
 				live++
 			}
-			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank && heard(vt.ID)})
+			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank && heard(vt.ID) && (lead != nil || seen)})
 		}
 		s.seats = [][]seat{seats}
 		switch {
