@@ -4,14 +4,17 @@
 // a part of a sweep range (tools/sweep next -fleet) run by scripts/fleet-chunk.sh in a worktree of
 // the commit swept. A finished chunk is fetched and recorded from the Mac (scripts/sweep-record.sh),
 // so hosts hold no GitHub token; a chunk killed early is not recorded, and its units are swept again.
-// The loop also triages each new sweep issue on the Mac (scripts/triage.sh), one at a time.
+// The loop also triages each new sweep issue on the Mac (scripts/triage.sh), one at a time. A queued
+// spec mutation run is cut into slices (scripts/mutate-part.sh) that Linux hosts run between their
+// sweep chunks, and its report is written on the Mac once every slice has run.
 //
 //	fleet run [-dir d] [-repo r] [-ref origin/main] [-minutes 15] [-dry-run] [-once]
 //	fleet status [-dir d]
 //	fleet record [-dir d] [-repo r] [-dry-run] <chunk-id>   records a finished chunk kept in d/out
+//	fleet mutate [-dir d] [-repo r] [-ref origin/main] <model> [cfg...]   queues a spec mutation run
 //
 // The directory (default ~/.cache/rock-solid/fleet) holds the fleet file "hosts", state.json, the
-// chunks' log chunks.tsv, worktrees in wt/ and fetched chunks in out/.
+// chunks' log chunks.tsv, worktrees in wt/, fetched chunks in out/ and mutation runs in mutate/.
 package main
 
 import (
@@ -40,6 +43,7 @@ type chunk struct {
 	Jobs                                    int
 	MemGB                                   float64
 	Started                                 time.Time
+	Mut                                     *mutPart `json:",omitempty"`
 }
 
 type hostState struct {
@@ -48,6 +52,10 @@ type hostState struct {
 	Arch   string
 	Idle   int
 	Note   string
+	// Swept is whether the host's last chunk swept seeds; a mutation slice runs only after one.
+	Swept bool
+	// Held is the mutation slice the host was cut short in, which it takes again first.
+	Held *mutPart `json:",omitempty"`
 }
 
 type fleet struct {
@@ -70,7 +78,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: fleet run|status|record")
+		return errors.New("usage: fleet run|status|record|mutate")
 	}
 	home, _ := os.UserHomeDir()
 	fl := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -131,6 +139,11 @@ func run(args []string) error {
 		}
 	case "status":
 		return f.status(os.Stdout, time.Now())
+	case "mutate":
+		if fl.NArg() < 1 {
+			return errors.New("usage: fleet mutate [-ref r] <model> [cfg...]")
+		}
+		return f.queueMut(context.Background(), fl.Arg(0), fl.Args()[1:])
 	case "record":
 		if fl.NArg() != 1 {
 			return errors.New("usage: fleet record [-dry-run] <chunk-id>")
@@ -237,7 +250,11 @@ func (f *fleet) yieldAll(ctx context.Context) map[string]probed {
 				r.p, r.err = parseProbe(string(b))
 			}
 			if r.err == nil && running && r.p.exit == "" && r.p.alive {
-				if r.yielded = yield(h, r.p, time.Now()); r.yielded != "" {
+				r.yielded = yield(h, r.p, time.Now())
+				if r.yielded == "" && c.Mut != nil && time.Since(c.Started) > time.Duration(f.minutes*float64(time.Minute)) {
+					r.yielded = fmt.Sprintf("its %g minutes are up", f.minutes)
+				}
+				if r.yielded != "" {
 					logf("%s: ending chunk %s: %s", h.name, c.ID, r.yielded)
 					if _, err := h.sh(ctx, time.Minute, killScript(c.Out), nil); err != nil {
 						logf("%s: ending chunk %s: %v", h.name, c.ID, err)
@@ -278,6 +295,11 @@ func (f *fleet) step(ctx context.Context, h host, st *hostState, r probed) error
 	st.Idle, st.Note = cores, why
 	if why != "" {
 		return nil
+	}
+	if h.ssh != nil && st.Swept {
+		if started, err := f.startMut(ctx, h, st, cores, mem); started || err != nil {
+			return err
+		}
 	}
 	if n := jobs(cores, mem); n < 1 {
 		st.Note = fmt.Sprintf("%.1f GB free is too little", mem)
@@ -446,26 +468,38 @@ func (f *fleet) start(ctx context.Context, h host, st *hostState, cores int, mem
 		return fmt.Errorf("sweep next -fleet said %q: %v", b, err)
 	}
 	c.ID = fmt.Sprintf("%s-%d-%d", h.name, c.Range, c.Started.Unix())
-	hostWT := wt
+	name := fmt.Sprintf("range %d part %d/%d", c.SeedsRange, c.Shard, c.Shards)
+	command := fmt.Sprintf("env SEEDS_RANGE=%d SHARD=%d SHARDS=%d JOBS=%d scripts/sweep-part.sh", c.SeedsRange, c.Shard, c.Shards, c.Jobs)
+	if err := f.launch(ctx, h, st, c, name, command); err != nil {
+		return err
+	}
+	st.Swept = true
+	logf("%s: started chunk %s: range %d, %d units (seeds range %d part %d/%d) at %s on %d cores", h.name, c.ID,
+		c.Range, c.Units, c.SeedsRange, c.Shard, c.Shards, commit[:12], c.Jobs)
+	return nil
+}
+
+// launch starts chunk c on h, detached, in a worktree of its commit there: scripts/fleet-chunk.sh
+// runs command under the host's cap or the Mac's resource ledger, reserved as name.
+func (f *fleet) launch(ctx context.Context, h host, st *hostState, c *chunk, name, command string) error {
+	hostWT := filepath.Join(f.dir, "wt", c.Commit[:12])
 	c.Out = filepath.Join(f.dir, "out", c.ID)
 	if h.ssh != nil {
-		hostWT = "~/runs/fleet-wt-" + commit[:12]
+		hostWT = "~/runs/fleet-wt-" + c.Commit[:12]
 		c.Out = "~/runs/fleet-out/" + c.ID
-		if err := f.push(ctx, h, commit); err != nil {
+		if err := f.push(ctx, h, c.Commit); err != nil {
 			return err
 		}
 	}
 	launch := fmt.Sprintf(`set -e; . ~/.profile >/dev/null 2>&1 || true; mkdir -p %[2]s; cd %[1]s
-set -m; nohup scripts/fleet-chunk.sh %[2]s %[3]d %[4]d %[5]d %[6]d %[7]g >%[2]s/log 2>&1 </dev/null &
-echo $! >%[2]s/outer`, hostWT, c.Out, c.SeedsRange, c.Shard, c.Shards, c.Jobs, c.MemGB)
+set -m; nohup scripts/fleet-chunk.sh %[2]s %[3]d %[4]g '%[5]s' %[6]s >%[2]s/log 2>&1 </dev/null &
+echo $! >%[2]s/outer`, hostWT, c.Out, c.Jobs, c.MemGB, name, command)
 	if _, err := h.sh(ctx, time.Minute, launch, nil); err != nil {
 		return fmt.Errorf("starting chunk %s: %v", c.ID, err)
 	}
 	f.mu.Lock()
 	st.Chunk, st.Note = c, ""
 	f.mu.Unlock()
-	logf("%s: started chunk %s: range %d, %d units (seeds range %d part %d/%d) at %s on %d cores", h.name, c.ID,
-		c.Range, c.Units, c.SeedsRange, c.Shard, c.Shards, commit[:12], c.Jobs)
 	return nil
 }
 
@@ -508,6 +542,9 @@ func (f *fleet) finish(ctx context.Context, h host, st *hostState, p probe) erro
 	}()
 	if !p.meta {
 		logf("%s: chunk %s ended unfinished (exit %q)", h.name, c.ID, p.exit)
+		if c.Mut != nil {
+			st.Held = c.Mut
+		}
 		_, err := h.sh(ctx, time.Minute, "rm -rf "+c.Out, nil)
 		return err
 	}
@@ -528,6 +565,11 @@ func (f *fleet) finish(ctx context.Context, h host, st *hostState, p probe) erro
 	}
 	b, _ := json.Marshal(c)
 	if err := os.WriteFile(filepath.Join(local, "chunk.json"), b, 0o644); err != nil {
+		return err
+	}
+	if c.Mut != nil {
+		var err error
+		result, err = f.finishMut(c, local)
 		return err
 	}
 	result = "lost"
@@ -659,6 +701,9 @@ func (f *fleet) giveBack() {
 			f.logChunk(h.name, c, "stopped", int(time.Since(c.Started).Seconds()))
 			f.mu.Lock()
 			f.state[h.name].Chunk = nil
+			if c.Mut != nil {
+				f.state[h.name].Held = c.Mut
+			}
 			f.mu.Unlock()
 		}
 	}
@@ -711,7 +756,10 @@ func (f *fleet) status(w io.Writer, now time.Time) error {
 	for _, h := range f.hosts {
 		st := f.state[h.name]
 		runs, since := "-", "-"
-		if c := st.Chunk; c != nil {
+		if c := st.Chunk; c != nil && c.Mut != nil {
+			runs = fmt.Sprintf("mutate %s part %d/%d on %d cores at %s", c.Mut.Model, c.Mut.Part, c.Mut.Parts, c.Jobs, c.Commit[:8])
+			since = c.Started.Format("15:04")
+		} else if c != nil {
 			runs = fmt.Sprintf("range %d+%du on %d cores at %s", c.Range, c.Units, c.Jobs, c.Commit[:8])
 			since = c.Started.Format("15:04")
 		}
@@ -727,5 +775,5 @@ func (f *fleet) status(w io.Writer, now time.Time) error {
 		}
 		fmt.Fprintf(w, "%-8s %-7s %5d %4d  %-44s %-6s %10.1f %9.1f  %s\n", h.name, st.Arch, h.cores, st.Idle, runs, since, hs[0], hs[1], note)
 	}
-	return nil
+	return f.mutStatus(w)
 }
