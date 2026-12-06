@@ -9,6 +9,11 @@ on:
     branches: [gate/**]
   pull_request:
   workflow_dispatch:
+    inputs:
+      recheck:
+        description: Check every ci and negative configuration, those with a pass cached too
+        type: boolean
+        default: false
 
 concurrency:
   group: gate-${{ github.ref }}
@@ -25,7 +30,7 @@ jobs:
   # After plan, so the models never wait on lint for sys2-gate.
   lint:
     needs: plan
-    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,7 +40,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: ${{ github.event_name != 'push' }}
+          cache: ${{ github.event_name == 'pull_request' }}
           cache-dependency-path: go.sum
       - run: scripts/lint.sh --full
         env:
@@ -96,13 +101,12 @@ jobs:
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
 
-  # Lists the ci and negative configurations to check: those with no pass cached under the hash of
-  # their model's spec, the configuration and the TLC pin, as the nightly deep job keys its passes.
-  # Only passes saved by a push to main or gate/** count; a pull request's go to its own scope.
-  # On a push, lint, plan and gate run on the SYS-2's sys2-gate runner, so none waits for one of the
-  # account's hosted runners; a pull request's run hosted, as a fork's code must not reach the SYS-2.
+  # Lists the model jobs (scripts/gate-plan.sh) and whether conform runs. A pull request's passes go to
+  # its own cache scope, which the plan doesn't read.
+  # Except on a pull request, lint, plan and gate run on the SYS-2's sys2-gate runner, so none waits for
+  # one of the account's hosted runners; a pull request's run hosted, as a fork's code must not reach the SYS-2.
   plan:
-    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -129,49 +133,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          MAC_RUNNERS: ${{ github.event_name == 'push' && vars.MAC_RUNNERS || '' }}
+          EVENT: ${{ github.event_name }}
+          MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
+          RECHECK: ${{ inputs.recheck }}
         run: |
-          gh cache list --key models-ci- --limit 10000 --json key,ref \
-            -q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key' >passed
-          pin=$(grep -E '^(version|sha256)=' scripts/models.sh)
-          for c in $(cd models && ls -- */ci*.cfg */neg-*.cfg); do
-            sum=$({ cat "models/${c%%/*}"/*.tla "models/$c"; echo "$pin"; } | sha256sum)
-            key=models-ci-${c/\//-}-${sum%% *}
-            if grep -qxF "$key" passed; then
-              echo "skip $c: a pass is cached" >>"$GITHUB_STEP_SUMMARY"
-            else
-              printf '%s\t%s\t%s\n' "$c" "$key" "$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)"
-            fi
-          done >todo
-          echo "$(wc -l <todo) configurations to check, $(grep -c '^skip' "$GITHUB_STEP_SUMMARY" || true) skipped" | tee -a "$GITHUB_STEP_SUMMARY"
-          # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
-          # scripts/model-times.tsv, an unlisted one counted as 600 s: the jobs queue behind every
-          # other job for the account's 20 runners, so a long one started last would end last. While
-          # the Mac's runners are up (MAC_RUNNERS, set by their launcher), the plan's first, longest
-          # jobs go to them, as the Mac checks about 3 times faster, two per runner less those any gate
-          # already queued there, so a job finds at most one ahead of it and never holds a gate
-          # (docs/design/testing-clusters.md).
-          mac=0
-          if [ "${MAC_RUNNERS:-0}" -gt 0 ]; then
-            busy=$(for s in queued in_progress; do gh run list --workflow gate.yml --status $s --limit 100 --json databaseId -q '.[].databaseId'; done |
-              while read -r id; do
-                gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
-                  -q '.jobs[] | select(.status != "completed" and (.labels | index("rs-mac"))) | .id'
-              done | wc -l) || busy=$((MAC_RUNNERS * 2))
-            mac=$((MAC_RUNNERS * 2 - busy))
-            echo "the Mac's runners hold $busy gate jobs; they take $((mac > 0 ? mac : 0))" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          jq -Rnc '[inputs | split("\t") | {config: .[0], key: .[1], secs: (.[2] // "" | if . == "" then 600 else tonumber end)}]
-            | sort_by(-.secs)
-            | reduce .[] as $c ([];
-                (map(.secs + $c.secs <= 300 and (.configs | length) < 16) | index(true)) as $i
-                | if $i == null then . + [{secs: $c.secs, configs: [$c.config], keys: [$c.key]}]
-                  else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
-            | map({name: (.configs[0] + (if (.configs | length) > 1 then " and \(.configs | length - 1) more" else "" end)),
-                configs: (.configs | join(" ")), keys: (.keys | tojson)})
-            | to_entries | map(.value + {runner: (if .key < $mac then "mac" else "hosted" end)})' \
-            --argjson mac "$mac" <todo >jobs
-          echo "models=$(cat jobs)" >>"$GITHUB_OUTPUT"
+          jobs=$(scripts/gate-plan.sh)
+          echo "models=$jobs" >>"$GITHUB_OUTPUT"
       # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
       - id: conform
         env:
@@ -192,14 +159,13 @@ jobs:
   # configuration takes at most 600 s on the M4 Pro and the runner checks about 3 times slower.
   models:
     needs: plan
-    # Self-hosted (rs-mac) only on push: the plan assigns the Mac nothing on a pull request.
-    if: needs.plan.outputs.models != '[]' && (github.event_name == 'push' || !contains(needs.plan.outputs.models, '"mac"'))
+    if: needs.plan.outputs.models != '[]'
     name: models (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.models) }}
-    runs-on: ${{ matrix.runner == 'mac' && github.event_name == 'push' && fromJSON('["self-hosted", "rs-mac"]') || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,7 +220,7 @@ jobs:
   gate:
     if: always()
     needs: [lint, test, seeds, plan, models, conform]
-    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
