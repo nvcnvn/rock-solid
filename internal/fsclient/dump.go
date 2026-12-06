@@ -140,10 +140,14 @@ func (m *Machine) Dump(b []byte) []byte {
 func (g *Mount) Oldest() (string, core.Tick) { return g.m.Oldest() }
 
 // Oldest names the request in hand the longest, the kernel's or the machine's own, and when the
-// machine took it; "" when none is.
+// machine took it; "" when none is. A SETLKW waiting for its holder is skipped: it waits by design
+// for as long as the holder holds, often hours.
 func (m *Machine) Oldest() (string, core.Tick) {
 	var old *op
 	for _, o := range m.ops {
+		if m.waitsForHolder(o) {
+			continue
+		}
 		if old == nil || o.since < old.since {
 			old = o
 		}
@@ -152,6 +156,19 @@ func (m *Machine) Oldest() (string, core.Tick) {
 		return "", 0
 	}
 	return string(appendOpcode(nil, old.req.Opcode)), old.since
+}
+
+// waitsForHolder reports whether o is a SETLKW held out by a lock of this mount or refused by
+// another session's key.
+func (m *Machine) waitsForHolder(o *op) bool {
+	if o.req.Opcode != fuseproto.OpSetlkw {
+		return false
+	}
+	if o.lpoll != 0 {
+		return true
+	}
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
+	return fl != nil && slices.Contains(fl.waiting, o)
 }
 
 func appendOpcode(b []byte, c fuseproto.Opcode) []byte {

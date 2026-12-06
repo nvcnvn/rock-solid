@@ -716,7 +716,7 @@ func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant 
 // fenced that one (0 if it never did, as when it resumed it); and InHand,
 // while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
 // waits on, and each request in hand with the step it is at, the first MaxInHand lines, with
-// Oldest the request in hand the longest and OldestAgeUs how long.
+// Oldest the request in hand the longest, a SETLKW waiting for its holder aside, and OldestAgeUs how long.
 type Mount struct {
 	Volume       uint32   `json:"volume"`
 	Path         string   `json:"path" name:"yes"`
