@@ -110,6 +110,9 @@ func (f *fleet) queueMut(ctx context.Context, model string, cfgs []string) error
 			return err
 		}
 	}
+	if _, err := f.git(ctx, f.repo, nil, "cat-file", "-e", r.Commit+":scripts/mutate-part.sh"); err != nil {
+		return fmt.Errorf("%s predates the fleet's mutation slices: %v", r.Commit[:12], err)
+	}
 	dir := filepath.Join(f.dir, "mutate", r.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
