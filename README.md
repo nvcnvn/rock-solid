@@ -56,8 +56,9 @@ Go, pinned by `go.mod`, is all it needs. The daemons are Linux only:
 
 ```sh
 CGO_ENABLED=0 GOOS=linux go build -trimpath -o rock-solid ./cmd/rock-solid
-scripts/lint.sh     # formatting, vet, the sans-IO analyzer, staticcheck, govulncheck, licenses, model gate
-scripts/seeds.sh    # every seeded simulation test over its per-commit seeds
+scripts/lint.sh         # formatting, vet, the sans-IO analyzer, staticcheck, govulncheck, licenses, model gate
+scripts/lint.sh --full  # the gate's: the same, and the tests of the lint scripts
+scripts/seeds.sh        # every seeded simulation test over its per-commit seeds
 ```
 
 ## Acknowledgments

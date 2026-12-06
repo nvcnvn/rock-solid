@@ -50,35 +50,74 @@ if [ "${1:-}" = for ]; then
 	exit 0
 fi
 
-while IFS= read -r f; do
-	rule=${f#models/}
-	rule=${rule%.cfg}
-	[ "$(rows | cut -f1 | grep -c -x "$rule")" = 1 ] || fail "$rule needs exactly one row in $map"
-done < <(ls models/*/neg-*.cfg)
+# Each awk's output is collected before its loop, so that an awk that fails fails the gate.
+unrowed=$(rows | cut -f1 | awk 'FNR == NR { n[$0]++; next } { sub(/^models\//, ""); sub(/\.cfg$/, ""); if (n[$0] != 1) print }' - <(ls models/*/neg-*.cfg))
+while IFS= read -r rule; do
+	[ -z "$rule" ] || fail "$rule needs exactly one row in $map"
+done <<<"$unrowed"
 
 while IFS= read -r row; do
 	fail "malformed row: $row"
 done < <(rows | grep -v -E "$shape" || true)
 
+checked=$(rows | { grep -E "$shape" || true; } | pairs)
 while IFS=$'\t' read -r rule plant test; do
+	[ -n "$rule" ] || continue
 	[ -f "models/$rule.cfg" ] || fail "$rule: no such configuration"
-	[ "$plant" != none ] || continue
-	if [ "$plant" = open ]; then
-		case $test in
-		"phase "*) ! grep -q -E "^#+ Phase ${test#phase }:" docs/checklist/*.md || fail "$rule: $test is in the checklist, name its item or its plant" ;;
-		*) grep -q -F -- "- [ ] **$test**" docs/checklist/*.md || fail "$rule: \"$test\" is no unticked checklist item, name its plant" ;;
-		esac
-		continue
-	fi
-	pkg=${plant%%.*}
-	file=$( { grep -r -l -E "^func $test\(" "internal/$pkg" --include='*_test.go' || true
-		grep -r -l -E "^func $test\(" internal --include='*_test.go' || true; } | head -1)
-	[ -n "$file" ] || fail "$rule: no test $test"
-	for p in $(echo "${plant#*.}" | tr , ' '); do
-		grep -r -q -w "$p" "internal/$pkg" --include='*.go' || fail "$rule: internal/$pkg holds no plant $p"
-		[ -z "$file" ] || grep -q -w "$p" "$file" || fail "$rule: $file does not name $p"
+	[ "$plant" = open ] || continue
+	case $test in
+	"phase "*) ! grep -q -E "^#+ Phase ${test#phase }:" docs/checklist/*.md || fail "$rule: $test is in the checklist, name its item or its plant" ;;
+	*) grep -q -F -- "- [ ] **$test**" docs/checklist/*.md || fail "$rule: \"$test\" is no unticked checklist item, name its plant" ;;
+	esac
+done <<<"$checked"
+
+# The plant and test checks read each package and test file once, as words, for every row, since a process per row
+# made this the slowest step of lint.
+planted=$(awk -F'\t' -v OFS='\t' '$2 != "open" && $2 != "none" { print $1, $2, $3 }' <<<"$checked")
+# with_file gives each row its package, plants, test and the file defining the test: in the package first, else
+# anywhere under internal/.
+with_file=$( { grep -r -o -E '^func Test[A-Za-z0-9_]+\(' internal --include='*_test.go' || true; echo '#rows'; echo "$planted"; } | awk -F'\t' -v OFS='\t' '
+	/^#rows$/ { rows = 1; next }
+	/^$/ { next }
+	!rows { i = index($0, ":func "); f = substr($0, 1, i - 1); t = substr($0, i + 6); sub(/\($/, "", t)
+		if (!(t in any)) any[t] = f
+		d = f; sub(/^internal\//, "", d); sub(/\/.*/, "", d)
+		if (!((d, t) in in_pkg)) in_pkg[d, t] = f
+		next }
+	{ pkg = $2; sub(/\..*/, "", pkg); f = (pkg, $3) in in_pkg ? in_pkg[pkg, $3] : ($3 in any ? any[$3] : "")
+		print $1, pkg, substr($2, length(pkg) + 2), $3, f }')
+# words splits as grep -w does in a UTF-8 locale, where a non-ASCII letter is part of a word.
+words() { LC_ALL=C tr -cs 'A-Za-z0-9_\200-\377' '\n'; }
+unheld=$({
+	echo '#rows'
+	echo "$with_file"
+	for pkg in $(cut -f2 <<<"$with_file" | sort -u); do
+		echo "#pkg $pkg"
+		{ find "internal/$pkg" -name '*.go' -exec cat {} + 2>/dev/null || true; } | words
 	done
-done < <(rows | { grep -E "$shape" || true; } | pairs)
+	for f in $(cut -f5 <<<"$with_file" | sort -u); do
+		echo "#file $f"
+		words <"$f"
+	done
+} | awk -F'\t' '
+	/^#rows$/ { part = "rows"; next }
+	/^#pkg / { part = "pkg"; at = substr($0, 6); next }
+	/^#file / { part = "file"; at = substr($0, 7); next }
+	part == "rows" && NF { row[++rows] = $0; n = split($3, p, ",")
+		for (i = 1; i <= n; i++) { want_pkg[$2, p[i]] = 1; if ($5 != "") want_file[$5, p[i]] = 1 }
+		next }
+	part == "pkg" && ((at, $0) in want_pkg) { held[at, $0] = 1; next }
+	part == "file" && ((at, $0) in want_file) { named[at, $0] = 1; next }
+	END { for (r = 1; r <= rows; r++) { split(row[r], c, "\t")
+		if (c[5] == "") print c[1] ": no test " c[4]
+		n = split(c[3], p, ",")
+		for (i = 1; i <= n; i++) {
+			if (!((c[2], p[i]) in held)) print c[1] ": internal/" c[2] " holds no plant " p[i]
+			if (c[5] != "" && !((c[5], p[i]) in named)) print c[1] ": " c[5] " does not name " p[i]
+		} } }')
+while IFS= read -r m; do
+	[ -z "$m" ] || fail "$m"
+done <<<"$unheld"
 
 base=${MODEL_GATE_BASE:-}
 if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then

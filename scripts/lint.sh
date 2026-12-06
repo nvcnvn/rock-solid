@@ -1,15 +1,45 @@
 #!/bin/bash
-# Runs the model gate, the file size limits, a parse of every script and every Go check: formatting, vet, the sans-IO analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses.
+# Runs the model gate, the file size limits, a parse of every script and every Go check: formatting, vet, the sans-IO
+# analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
+# with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land and the
+# plants analyzer run when the change since origin/main touches what they read; --full, which the gate runs, runs all four.
+#   scripts/lint.sh [--full]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+full=
+case "${1:-}" in
+"") ;;
+--full) full=1 ;;
+*) echo "usage: scripts/lint.sh [--full]" >&2; exit 2 ;;
+esac
 
 scripts/model-gate.sh
-scripts/model-gate-test.sh
 scripts/sizes.sh
-scripts/sizes-test.sh
-scripts/land-test.sh
-scripts/plants-test.sh
 for f in scripts/*.sh; do bash -n "$f"; done
+
+base=$(git merge-base origin/main HEAD 2>/dev/null || true)
+changed=
+[ -z "$base" ] || changed=$(git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard)
+touches() {
+	local p f
+	for p; do
+		while IFS= read -r f; do
+			# $p unquoted, as a glob.
+			[[ -n $f && $f == $p ]] && return 0
+		done <<<"$changed"
+	done
+	return 1
+}
+# script_test TEST GLOB...: runs scripts/TEST under --full, with no base, or when a changed path matches a GLOB.
+script_test() {
+	local t=$1
+	shift
+	if [ -n "$full" ] || [ -z "$base" ] || touches "$@"; then "scripts/$t"; fi
+}
+script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
+script_test sizes-test.sh 'scripts/sizes*'
+script_test land-test.sh 'scripts/land*' '.github/workflows/*'
+script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 export GOTOOLCHAIN
@@ -39,14 +69,32 @@ go vet ./...
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 go build -o "$tmp/sansio" ./tools/sansio
-GOBIN="$tmp" go install "$GOVULNCHECK"
 go vet -vettool="$tmp/sansio" ./...
-go run "$STATICCHECK" ./...
+
+tools=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tools/$GOTOOLCHAIN
+mkdir -p "$tools"
+# tool PKG@VERSION: prints its binary's path, installing it on first use; the rename keeps a concurrent lint from
+# running a half-written binary.
+tool() {
+	local bin=$tools/${1//\//_} dir
+	if [ ! -x "$bin" ]; then
+		dir=$(mktemp -d "$tools/.install.XXXXXX")
+		GOBIN=$dir go install "$1" || { rm -rf "$dir"; return 1; }
+		mv "$dir"/* "$bin"
+		rmdir "$dir"
+	fi
+	echo "$bin"
+}
+staticcheck=$(tool "$STATICCHECK")
+govulncheck=$(tool "$GOVULNCHECK")
+go_licenses=$(tool "$GO_LICENSES")
+
+"$staticcheck" ./...
 status=0
-"$tmp/govulncheck" ./... || status=$?
+"$govulncheck" ./... || status=$?
 case $status in
 0) ;;
 3) exit 3 ;;
 *) echo "govulncheck could not run (exit $status); skipping the vulnerability check" >&2 ;;
 esac
-go run "$GO_LICENSES" check ./... --allowed_licenses="$ALLOWED_LICENSES"
+"$go_licenses" check ./... --allowed_licenses="$ALLOWED_LICENSES"

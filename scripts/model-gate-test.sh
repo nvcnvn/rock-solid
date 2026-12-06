@@ -97,6 +97,9 @@ sed -i.bak "s/$keep/lease.noStepCheck	/" scripts/model-rules.tsv
 expect 1 "a row with no test" "malformed row"
 sed -i.bak "s/$keep/$keep	lease.noSuchPlant	TestPlantedLeaseBugsBreakThePair/" scripts/model-rules.tsv
 expect 1 "a second pair whose plant the package does not hold" "holds no plant noSuchPlant"
+printf '// \303\251noSuchPlant\n' | tee -a internal/lease/lease.go >>internal/lease/lease_test.go
+sed -i.bak "s/$keep/lease.noSuchPlant	TestPlantedLeaseBugsBreakThePair/" scripts/model-rules.tsv
+expect 1 "a plant named only inside a longer word with a non-ASCII letter" "holds no plant noSuchPlant"
 
 git remote remove origin
 out=0; CI=true scripts/model-gate.sh >/dev/null 2>&1 || out=$?

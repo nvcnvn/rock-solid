@@ -5,7 +5,7 @@
 # This script gates a branch or commit in a fresh worktree at its tip: the TLC ci runs of the models it touches,
 # go test and seeds.sh over the packages it changes and every package that imports them (everything
 # with --full or --merge), the same go test of the packages with Linux-only tests in Docker (skipped
-# with RS_GATE_NO_LINUX=1), conform.sh when it touches a path in scripts/conform-paths, and lint.sh.
+# with RS_GATE_NO_LINUX=1), conform.sh when it touches a path in scripts/conform-paths, and lint.sh --full.
 #   scripts/gate-branch.sh [--plan] [--full] [--merge] <branch-or-commit>
 # The change is the diff from the tip's merge base with main, or from its parent for a commit already
 # on main. --plan prints the steps and runs none. --merge fast-forwards the clean main checkout to the
@@ -123,7 +123,7 @@ docker run --rm --name rs-gate-$short-$$ --cpus 4 --memory 6g --security-opt sec
 go test -p 1 -parallel 4 -count=1 -timeout 30m $(paste -s -d ' ' - <<<"$linux")")
 fi
 [ -z "$conform" ] || steps+=("conform|scripts/conform.sh")
-steps+=("lint|MODEL_GATE_BASE=$base scripts/lint.sh")
+steps+=("lint|MODEL_GATE_BASE=$base scripts/lint.sh --full")
 
 if [ -n "$plan" ]; then
 	echo "gate $ref at $short, change since ${base:0:7}"

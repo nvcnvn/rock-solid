@@ -22,18 +22,22 @@ defaults:
     shell: bash
 
 jobs:
+  # After plan, so the models never wait on lint for sys2-gate.
   lint:
-    runs-on: ubuntu-latest
+    needs: plan
+    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # sys2-gate keeps its own module and build caches, so the Actions cache would only fetch them again.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: ${{ github.event_name != 'push' }}
           cache-dependency-path: go.sum
-      - run: scripts/lint.sh
+      - run: scripts/lint.sh --full
         env:
           MODEL_GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
 
@@ -95,7 +99,7 @@ jobs:
   # Lists the ci and negative configurations to check: those with no pass cached under the hash of
   # their model's spec, the configuration and the TLC pin, as the nightly deep job keys its passes.
   # Only passes saved by a push to main or gate/** count; a pull request's go to its own scope.
-  # On a push, plan and gate run on the SYS-2's sys2-gate runner, so neither waits for one of the
+  # On a push, lint, plan and gate run on the SYS-2's sys2-gate runner, so none waits for one of the
   # account's hosted runners; a pull request's run hosted, as a fork's code must not reach the SYS-2.
   plan:
     runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}

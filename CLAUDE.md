@@ -1,7 +1,9 @@
 ## Go
-- Run `scripts/lint.sh` before every commit: gofmt, go vet, staticcheck, govulncheck and the
-  dependency license check. Fix the code rather than suppressing a finding; when a
-  `//lint:ignore` is right, give its reason.
+- Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
+  govulncheck, the dependency license check, the model gate, file sizes, and the tests of
+  model-gate, sizes, land and the plants analyzer when the change touches what they read;
+  `scripts/lint.sh --full`, which the gate runs, runs all four. Fix the code rather than
+  suppressing a finding; when a `//lint:ignore` is right, give its reason.
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
   A failure prints the command that replays it.
 - Everything but `cmd/` and `tools/` lives under `internal/`. Packages there are sans-IO, except
@@ -45,8 +47,8 @@
   (`git push origin HEAD:gate/<name>`): it lands only when the `gate` workflow and every workflow whose
   paths the change touches (`posix`, `maelstrom`) passed on that exact commit, and no run there failed.
   `scripts/gate-branch.sh` is the offline fallback when GitHub Actions is unavailable.
-- A job on the self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
-  `pull_request`, and says so in its `if:`.
+- A job on a self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
+  `pull_request`: its `runs-on` or `if:` says so.
 - Model budgets: a `ci` or negative configuration passes within 600 s on an M4 Pro and gets 2,000 s
   on a GitHub runner; a `deep` one 8,100 s and 19,800 s. Past `deep`'s budget a configuration is
   `heavy`, run on the M4 Pro at milestones and never in CI.
