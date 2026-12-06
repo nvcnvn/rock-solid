@@ -223,7 +223,11 @@ func (st *Status) Text() string {
 	}
 	b.WriteString(fmt.Sprintf("groups    %d: %d healthy, %d short or without a majority, %d halted; control plane: %s\n", len(st.Groups)-1, healthy, other, halted, ctl))
 	var working, cut, unreached, stopped int
+	var oldest MountStatus
 	for _, m := range st.Mounts {
+		if m.OldestAgeUs > oldest.OldestAgeUs {
+			oldest = m
+		}
 		switch m.State {
 		case "working":
 			working++
@@ -235,7 +239,11 @@ func (st *Status) Text() string {
 			stopped++
 		}
 	}
-	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d waiting or failed, %d on nodes this collector can't reach\n", len(st.Mounts), working, cut, stopped, unreached))
+	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d waiting or failed, %d on nodes this collector can't reach", len(st.Mounts), working, cut, stopped, unreached))
+	if oldest.OldestAgeUs >= SlowInHand {
+		b.WriteString(fmt.Sprintf("; %s on %s has had a %s in hand for %s", mountName(oldest), NodeName(oldest.Node), oldest.Oldest, inHandFor(oldest.OldestAgeUs)))
+	}
+	b.WriteString("\n")
 	b.WriteString(fmt.Sprintf("map       %s\n", st.Map.text()))
 	return b.String()
 }
@@ -666,6 +674,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 					}
 					b.WriteString("\n")
 				}
+				if m.Oldest != "" {
+					b.WriteString(fmt.Sprintf("oldest   %s, in hand for %s\n", m.Oldest, inHandFor(m.OldestAgeUs)))
+				}
 				b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
 			}
 		}
@@ -816,4 +827,13 @@ func replicaRead(r GroupReplica) string {
 		read += fmt.Sprintf(", applied configuration's voters %v", r.Voters)
 	}
 	return read
+}
+
+// SlowInHand is how long a mount's oldest request in hand runs before status names it: the
+// longest a request waits through a leader's election and a session lease is well under it.
+const SlowInHand = core.Tick(30_000_000)
+
+// inHandFor writes an age in µs to a tenth of a second.
+func inHandFor(us core.Tick) string {
+	return (time.Duration(us) * time.Microsecond).Round(100 * time.Millisecond).String()
 }

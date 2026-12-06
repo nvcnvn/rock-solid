@@ -205,3 +205,23 @@ func TestASumIsOneReadWhateverTheSlotsHandedOut(t *testing.T) {
 		t.Fatalf("a statfs on a volume of 1,601 slots handed out sent %d Reads and got %d replies, want 1 and 1", reads, len(h.replies)-n)
 	}
 }
+
+// Oldest names the request in hand the longest and when the machine took it, for the operator's
+// views, and nothing once every request is answered.
+func TestOldestNamesTheRequestInHandTheLongest(t *testing.T) {
+	h := newMount(t, Config{Size: 1 << 30})
+	h.ctx.Now = 5
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpStatfs, NodeID: meta.RootInode})
+	if op, since := h.m.Oldest(); op != "STATFS" || since != 5 {
+		t.Fatalf("a held statfs: oldest %q since %d, want STATFS since 5", op, since)
+	}
+	h.held = false
+	for _, rd := range h.reads {
+		h.answerRead(rd)
+	}
+	h.serve()
+	if op, _ := h.m.Oldest(); op != "" {
+		t.Fatalf("every request answered, oldest %q", op)
+	}
+}

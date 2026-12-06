@@ -715,7 +715,8 @@ func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant 
 // session, Previous the session before it and PreviousFencedAgeUs how long ago it learned an owner
 // fenced that one (0 if it never did, as when it resumed it); and InHand,
 // while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
-// waits on, and each request in hand with the step it is at, the first MaxInHand lines.
+// waits on, and each request in hand with the step it is at, the first MaxInHand lines, with
+// Oldest the request in hand the longest and OldestAgeUs how long.
 type Mount struct {
 	Volume       uint32   `json:"volume"`
 	Path         string   `json:"path" name:"yes"`
@@ -728,6 +729,8 @@ type Mount struct {
 	SessionAgeUs        core.Tick `json:"session_age_us,omitempty"`
 	Previous            uint64    `json:"previous_session,omitempty"`
 	PreviousFencedAgeUs core.Tick `json:"previous_fenced_age_us,omitempty"`
+	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
+	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
 }
 
 // MaxInHand is the most lines of a mount's state its facts show.

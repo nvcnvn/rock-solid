@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -135,8 +136,28 @@ func (m *Machine) Dump(b []byte) []byte {
 	return b
 }
 
+// Oldest names the request in hand the longest and when the machine took it (Machine.Oldest).
+func (g *Mount) Oldest() (string, core.Tick) { return g.m.Oldest() }
+
+// Oldest names the request in hand the longest, the kernel's or the machine's own, and when the
+// machine took it; "" when none is.
+func (m *Machine) Oldest() (string, core.Tick) {
+	var old *op
+	for _, o := range m.ops {
+		if old == nil || o.since < old.since {
+			old = o
+		}
+	}
+	if old == nil {
+		return "", 0
+	}
+	return string(appendOpcode(nil, old.req.Opcode)), old.since
+}
+
 func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
 	switch c {
+	case opSum:
+		return append(b, "usage-sum"...)
 	case opReserveInodes:
 		return append(b, "reserve-inodes"...)
 	case opReadFree:

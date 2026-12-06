@@ -178,6 +178,9 @@ func (m *mount) fact(ctx *core.Context) ops.Mount {
 		f.State, f.Error = "attach failed", m.pr.Err.Error()
 	case m.pr.Mounted():
 		f.State = "mounted"
+		if op, since := m.Oldest(); op != "" {
+			f.Oldest, f.OldestAgeUs = op, ctx.Now-min(since, ctx.Now)
+		}
 		for l := range strings.Lines(string(m.Dump(nil))) {
 			if len(f.InHand) == ops.MaxInHand {
 				break

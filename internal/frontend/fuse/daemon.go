@@ -151,6 +151,9 @@ func (d *Daemon) LocksRefused() uint64 { return d.g.LocksRefused() }
 // Dump appends the mount's state as text lines (fsclient.Mount.Dump).
 func (d *Daemon) Dump(b []byte) []byte { return d.g.Dump(b) }
 
+// Oldest names the request in hand the longest and when it was taken (fsclient.Mount.Oldest).
+func (d *Daemon) Oldest() (string, core.Tick) { return d.g.Oldest() }
+
 // History is the mount's session history (fsclient.Mount.History).
 func (d *Daemon) History() fsclient.SessionHistory { return d.g.History() }
 

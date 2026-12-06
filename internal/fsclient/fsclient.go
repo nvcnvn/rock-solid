@@ -336,7 +336,9 @@ const (
 type op struct {
 	req fuseproto.Request
 	now int64
-	seq uint64
+	// since is when the machine took it.
+	since core.Tick
+	seq   uint64
 	// step is where the request is; pending counts the answers it waits for.
 	step    int
 	pending int
@@ -488,6 +490,7 @@ func (m *Machine) newOp() *op {
 	} else {
 		o = &op{buf: core.NoBuf, src: core.NoBuf}
 	}
+	o.since = m.tick
 	m.ops = append(m.ops, o)
 	return o
 }

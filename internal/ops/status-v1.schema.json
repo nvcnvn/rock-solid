@@ -443,6 +443,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "oldest_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldest_in_hand": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "path": {
             "type": "string",
             "x-rock-solid-name": true

@@ -15,7 +15,8 @@ import (
 // while a process relies on a lock its fence lost, failed to attach or stopped, with Why from its
 // node, or is on a node this collector cannot reach; Locks is its node's "node-local until
 // remount" for a mount whose locks exclude nothing beyond its node; SessionAgeUs, Previous and
-// PreviousFencedAgeUs its session's history, as Mount has it.
+// PreviousFencedAgeUs its session's history, and Oldest and OldestAgeUs its request in hand the
+// longest, as Mount has them.
 type MountStatus struct {
 	Node    uint32 `json:"node"`
 	Volume  uint32 `json:"volume"`
@@ -30,6 +31,8 @@ type MountStatus struct {
 	SessionAgeUs        core.Tick `json:"session_age_us"`
 	Previous            uint64    `json:"previous_session"`
 	PreviousFencedAgeUs core.Tick `json:"previous_fenced_age_us"`
+	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
+	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
 }
 
 func (v *view) mounts() []MountStatus {
@@ -37,7 +40,8 @@ func (v *view) mounts() []MountStatus {
 	for _, f := range v.read {
 		for _, m := range f.Mounts {
 			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Path: m.Path, Session: f.Session.ID, State: "working", Locks: m.Locks,
-				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs}
+				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
+				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs}
 			switch {
 			case v.fenced(f.Session.ID):
 				s.State = "cut off"
