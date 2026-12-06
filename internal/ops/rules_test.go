@@ -94,9 +94,13 @@ var scenarios = map[string]func(c *cluster){
 	"voter_asking":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}}) },
 	"voter_waits_replace":   func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}}) },
 	"voter_fenced":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Fenced: true}) },
-	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
-	"older_spec":            func(c *cluster) { c.kube = behind() },
-	"group_lost":            lostVoter,
+	"voter_replaced": func(c *cluster) {
+		asking(c, &CtlVoter{Asking: true, Fenced: true})
+		c.node(10).Ctl.VotersFenced = []uint32{11}
+	},
+	"rebuild_pending": func(c *cluster) { c.down(3, 0) },
+	"older_spec":      func(c *cluster) { c.kube = behind() },
+	"group_lost":      lostVoter,
 	"session_evicting": func(c *cluster) {
 		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
 	},
@@ -458,20 +462,6 @@ func TestAClientNodeTheClusterListsThatDoesNotAnswerIsNamedAsSuch(t *testing.T) 
 func formatting(c *cluster) {
 	c.node(10).Node.Hosts = append(c.node(10).Node.Hosts, Host{Node: 11, Addr: "10.0.0.11:7100", Ctl: true})
 	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 11}, Formatting: &Formatting{Path: "/var/lib/ctl", Bytes: 120 << 20, Of: 512 << 20}})
-}
-
-// asking adds voter 11, which answers while it has no log.
-func asking(c *cluster, v *CtlVoter) {
-	c.node(10).Node.Hosts = append(c.node(10).Node.Hosts, Host{Node: 11, Addr: "10.0.0.11:7100", Ctl: true})
-	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 11}, CtlVoter: v})
-}
-
-func TestStatusNamesAnAskingVoterAndWhatItWaitsOn(t *testing.T) {
-	c := newCluster(1)
-	asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}})
-	if text, want := c.status().Text(), "node-11 has no control-plane log and asks every voter before it makes one; nodes [2] have not answered; nodes [3] answered with no log"; !strings.Contains(text, want) {
-		t.Fatalf("status says\n%s\nwant it to hold %q", text, want)
-	}
 }
 
 func TestStatusSaysAVoterIsFormatting(t *testing.T) {

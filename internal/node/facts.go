@@ -366,6 +366,10 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	c.EachHeard(func(node, release uint32, heard core.Tick) {
 		l.Nodes = append(l.Nodes, ops.LeaderNode{Node: node, Release: release, HeardAgeUs: now - min(heard, now)})
 	})
+	l.RemovedVoters = l.RemovedVoters[:0]
+	c.EachRemovedVoter(func(node uint32, id uint64, heard core.Tick, told bool) {
+		l.RemovedVoters = append(l.RemovedVoters, ops.RemovedVoter{Node: node, Replica: id, HeardAgeUs: now - min(heard, now), Told: told})
+	})
 	r.staged, l.StagedAddr, _ = c.StagedReplacement(r.staged[:0])
 	l.StagedCtl = l.StagedCtl[:0]
 	for _, v := range r.staged {

@@ -560,6 +560,18 @@ type Leader struct {
 	// none once they commit, and StagedAddr the new voter's address.
 	StagedCtl  []Voter `json:"staged_ctl_voters"`
 	StagedAddr string  `json:"staged_voter_addr" name:"yes"`
+	// RemovedVoters are the control-plane voters whose last report says a plan removed them.
+	RemovedVoters []RemovedVoter `json:"removed_voters"`
+}
+
+// RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps for
+// node_down_after: its node and replica, the report's age, and whether the leader tells it to
+// delete itself, the plan that removed it being complete.
+type RemovedVoter struct {
+	Node       uint32    `json:"node"`
+	Replica    uint64    `json:"replica"`
+	HeardAgeUs core.Tick `json:"heard_age_us"`
+	Told       bool      `json:"told_to_delete"`
 }
 
 // Eviction is a live session the leader evicts, as a lock's owner asked of a holder that stopped

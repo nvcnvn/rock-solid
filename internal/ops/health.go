@@ -837,17 +837,21 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))
 		case n.CtlVoter.Fenced:
 			text := fmt.Sprintf("%s lost its control-plane log, which a voter holding one recorded: the lost log may have voted, so it never starts under its node ID", NodeName(n.Node))
-			ctl := slices.IndexFunc(st.Groups, func(g GroupStatus) bool { return g.Control })
+			ctl, rule := slices.IndexFunc(st.Groups, func(g GroupStatus) bool { return g.Control }), "voter_fenced"
 			switch {
 			case v.ctl == nil || ctl < 0:
 			case slices.Contains(v.ctl.VotersFenced, n.Node):
 				if i := slices.IndexFunc(st.Groups[ctl].VoterChanges, func(c VoterChange) bool { return c.Node == n.Node }); i >= 0 {
-					text += "; the group committed its fence: " + st.Groups[ctl].VoterChanges[i].Text
+					c := st.Groups[ctl].VoterChanges[i]
+					text += "; the group committed its fence: " + c.Text
+					if c.Done {
+						rule = "voter_replaced"
+					}
 				}
 			default:
 				text += "; the group has not committed its fence yet, which the leader does from the recording voter's next report: until then replace-voter refuses it"
 			}
-			st.Now = append(st.Now, item("voter_fenced", text, explainNode(n.Node)))
+			st.Now = append(st.Now, item(rule, text, explainNode(n.Node)))
 		case n.CtlVoter.Asking:
 			text := NodeName(n.Node) + " has no control-plane log and asks every voter before it makes one"
 			if v := n.CtlVoter.Silent; len(v) > 0 {

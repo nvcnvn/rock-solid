@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -382,10 +383,17 @@ func TestARemovedVoterNamesTheRecordsItWaitsOn(t *testing.T) {
 	if deleted {
 		t.Fatal("C was deleted holding the only record of a voter")
 	}
-	for _, h := range r.hs {
+	for i, h := range r.hs {
 		if removed, round, answered, unheld, durable := h.Deletion(nil, nil); removed {
 			if round == 0 || len(answered) == 0 || !slices.Equal(unheld, []uint32{199}) || durable {
 				t.Fatalf("C reports round %d, answered by %v, unheld %v, durable %v", round, answered, unheld, durable)
+			}
+			var got []string
+			r.hs[r.controlled()].Control().EachRemovedVoter(func(node uint32, id uint64, heard core.Tick, told bool) {
+				got = append(got, fmt.Sprintf("%d/%d told %v heard %v", node, id, told, heard > 0))
+			})
+			if want := fmt.Sprintf("%d/%d told true heard true", voterNode(uint64(i)+1).Node, i+1); !slices.Equal(got, []string{want}) {
+				t.Fatalf("the leader holds removed voters %v, want %s", got, want)
 			}
 			return
 		}

@@ -69,6 +69,7 @@ var Rules = []Rule{
 	{"voter_asking", Healthy, "a control-plane voter's answer while it has no log and asks the voters", "#node-facts", "start the voters it waits on"},
 	{"voter_waits_replace", Degraded, "a control-plane voter's answer while it has no log and a voter holding one recorded a voter that answered with none", "#node-facts", "Replace a control-plane voter, for each voter named with no log"},
 	{"voter_fenced", Degraded, "a control-plane voter's answer once a voter recorded its lost log", "#node-facts", "Replace a control-plane voter"},
+	{"voter_replaced", Healthy, "a fenced control-plane voter's answer once the applied configuration replaced it", "#node-facts", "stop it: it never starts under its node ID again"},
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
 	{"recorder_not_writing", Healthy, "the flight recorder's last write", "#flight-recorder-and-support-bundle", "free the recorder's directory"},
 	{"session_evicting", Healthy, "the sessions the control-plane leader evicts and the time left before each is fenced", "#sessions-and-fencing", "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"},

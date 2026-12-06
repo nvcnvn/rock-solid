@@ -1010,6 +1010,29 @@
           },
           "type": "array"
         },
+        "removed_voters": {
+          "items": {
+            "properties": {
+              "heard_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "replica": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "told_to_delete": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "staged_ctl_voters": {
           "items": {
             "properties": {

@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+// asking adds voter 11, which answers while it has no log.
+func asking(c *cluster, v *CtlVoter) {
+	c.node(10).Node.Hosts = append(c.node(10).Node.Hosts, Host{Node: 11, Addr: "10.0.0.11:7100", Ctl: true})
+	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 11}, CtlVoter: v})
+}
+
+func TestStatusNamesAnAskingVoterAndWhatItWaitsOn(t *testing.T) {
+	c := newCluster(1)
+	asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}})
+	if text, want := c.status().Text(), "node-11 has no control-plane log and asks every voter before it makes one; nodes [2] have not answered; nodes [3] answered with no log"; !strings.Contains(text, want) {
+		t.Fatalf("status says\n%s\nwant it to hold %q", text, want)
+	}
+}
+
 // holds fails unless text holds each of want and none of not.
 func holds(t *testing.T, what, text string, want []string, not ...string) {
 	t.Helper()
@@ -40,6 +54,7 @@ func TestStatusFollowsAControlPlaneVoterReplacement(t *testing.T) {
 	*c.node(12) = Facts{Schema: FactsV1, Node: Node{ID: 12, Roles: []string{"control-plane"}}, CtlVoter: &CtlVoter{Asking: true, Fenced: true}}
 	holds(t, "status", c.status().Text(), []string{"node-12 lost its control-plane log", "the group has not committed its fence yet"})
 
+	rule(t, c, "voter_fenced", Degraded)
 	k.VotersFenced = []uint32{12}
 	cmd := "rock-solid meta replace-voter -node 12 -with <new node ID>=<host:port> -ctl <voters>"
 	holds(t, "status", c.status().Text(), []string{"the group committed its fence: node-12 is fenced: replace it with " + cmd, "control plane: leader under its lease; node-12 is fenced"})
@@ -58,6 +73,37 @@ func TestStatusFollowsAControlPlaneVoterReplacement(t *testing.T) {
 	done := "node-12 was replaced: the applied configuration drops it"
 	holds(t, "status", c.status().Text(), []string{"control plane: leader under its lease\n", "the group committed its fence: " + done}, "replacing")
 	holds(t, "explain", explainCtl(t, c), []string{"voters   " + done}, "voter    node-12")
+	rule(t, c, "voter_replaced", Healthy)
+}
+
+// rule fails unless status raises an item of rule id, at state.
+func rule(t *testing.T, c *cluster, id string, state State) {
+	t.Helper()
+	for _, it := range c.status().Now {
+		if it.Rule == id && it.State == state {
+			return
+		}
+	}
+	t.Fatalf("status raises no %s at %s: %+v", id, StateName(state), c.status().Now)
+}
+
+// TestExplainGroupNamesADownRemovedVoterFromTheLeadersReports: node-12, which a plan removed, is
+// not read; the leader's last report of it says so, first while the plan completes, then once
+// told to delete itself. Read, its own answer says more and the leader's report is not repeated.
+func TestExplainGroupNamesADownRemovedVoterFromTheLeadersReports(t *testing.T) {
+	c := newCluster(3)
+	c.node(10).Replicas[0].Voters = []uint64{1, 2}
+	c.node(10).Ctl.Groups[0].Voters = c.node(10).Ctl.Groups[0].Voters[:2]
+	l := c.node(10).Leader
+	l.RemovedVoters = []RemovedVoter{{Node: 12, Replica: 3, HeardAgeUs: 2_500_000}}
+	c.unread = append(c.unread, 12)
+	holds(t, "status", c.status().Text(), []string{"control plane: leader under its lease; node-12, removed, last heard 2.5s ago, waits for the plan that removed it to complete"})
+	l.RemovedVoters[0].Told = true
+	holds(t, "explain", explainCtl(t, c), []string{"voters   node-12, removed, last heard 2.5s ago, told to delete itself"}, "voter    node-12")
+
+	c.unread = c.unread[:len(c.unread)-1]
+	c.node(12).CtlVoter = &CtlVoter{Removed: true, DeletionRound: 1}
+	holds(t, "explain", explainCtl(t, c), []string{"node-12, removed, asks round 1"}, "last heard")
 }
 
 // TestExplainGroupFollowsARemovedVotersDeletion: node-12, which a plan removed, asks its rounds

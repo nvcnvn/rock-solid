@@ -8,6 +8,8 @@ import (
 	"math"
 	"net/netip"
 	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // voterSets is what the control-plane group committed of its own voters, by node: those fenced,
@@ -306,4 +308,18 @@ func (c *Control) StagedReplacement(dst []Replica) (_ []Replica, addr string, ok
 		addr = c.stagedAddr.addr
 	}
 	return append(dst, c.stagedCtl.Voters...), addr, true
+}
+
+// EachRemovedVoter calls fn with each control-plane voter whose last report, which the Control
+// keeps for node_down_after, says a plan removed its replica: its node and replica ID, when the
+// report came, and whether the leader tells it to delete itself, its plan being complete.
+func (c *Control) EachRemovedVoter(fn func(node uint32, id uint64, heard core.Tick, told bool)) {
+	for _, v := range c.voters {
+		for j, r := range v.reps {
+			if r.Removed {
+				var one [1]ReplicaRef
+				fn(v.id, r.ID, v.heard, len(c.deletes(v.reps[j:j+1], one[:0])) > 0)
+			}
+		}
+	}
 }

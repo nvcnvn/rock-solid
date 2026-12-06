@@ -308,10 +308,15 @@ func (v *view) controlGroup() GroupStatus {
 	return s
 }
 
-// notVoter reports whether the control-plane voter on node answered that a plan removed it, or the
+// readRemoved reports whether the control-plane voter on node answered that a plan removed it.
+func (v *view) readRemoved(node uint32) bool {
+	return slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == node && f.CtlVoter != nil && f.CtlVoter.Removed })
+}
+
+// notVoter reports whether the control-plane voter on node answered, or last reported to the leader, that a plan removed it, or the
 // group committed it deleted, or fenced and in no group's entry: replaced.
 func (v *view) notVoter(node uint32) bool {
-	if slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == node && f.CtlVoter != nil && f.CtlVoter.Removed }) {
+	if v.readRemoved(node) || v.leader != nil && slices.ContainsFunc(v.leader.RemovedVoters, func(r RemovedVoter) bool { return r.Node == node }) {
 		return true
 	}
 	return v.ctl != nil && (slices.Contains(v.ctl.VotersDeleted, node) ||
@@ -394,6 +399,20 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 			c.Text += fmt.Sprintf("asks round %d, answered by nodes %v, which hold its every record: it deletes itself", cv.DeletionRound, cv.Answered)
 		}
 		out = append(out, c)
+	}
+	if v.leader != nil {
+		for _, r := range v.leader.RemovedVoters {
+			if v.readRemoved(r.Node) || slices.Contains(v.ctl.VotersDeleted, r.Node) || slices.ContainsFunc(out, func(c VoterChange) bool { return c.Node == r.Node }) {
+				continue
+			}
+			c := VoterChange{Node: r.Node, Text: fmt.Sprintf("%s, removed, last heard %s ago, ", NodeName(r.Node), us(r.HeardAgeUs).Round(time.Millisecond))}
+			if r.Told {
+				c.Text += "told to delete itself: it does once the voters it asks hold its records"
+			} else {
+				c.Text += "waits for the plan that removed it to complete before it deletes itself"
+			}
+			out = append(out, c)
+		}
 	}
 	for _, n := range v.ctl.VotersDeleted {
 		out = append(out, VoterChange{Node: n, Done: true, Text: fmt.Sprintf("%s was deleted: the group committed it, and it never starts under its node ID again", NodeName(n))})
