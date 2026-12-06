@@ -83,6 +83,84 @@ func TestADrainLoweringTheStoredSizeDropsTheKernelsSize(t *testing.T) {
 	}
 }
 
+// A drain at a truncate that leaves the size the kernel was shown keeps the kernel's attributes.
+func TestADrainLeavingTheShownSizeKeepsTheKernelsAttributes(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.replies = nil
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.serve()
+	if h.invalidated(ino) {
+		t.Fatal("a drain that left the size dropped the kernel's attributes")
+	}
+}
+
+// A drain answers only once the node's chunk writes of the file landed, a WRITE's sent through or
+// the flush of its buffered bytes the drain sends: the owner purges once the openers answered, and
+// a write landing after the purge would bring back bytes past the cut.
+func TestADrainAnswersOnceTheFilesChunkWritesLanded(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		cfg  Config
+	}{
+		{"through", Config{}},
+		{"writing back", Config{Grants: granted(0, 2), WriteBack: 1 << 20}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMount(t, c.cfg)
+			ino, fh := h.create(meta.RootInode, "f")
+			h.held = true
+			h.write(ino, fh, 0, []byte("in flight"))
+			h.m.Drain(&h.ctx, ino, 1, &h.out)
+			h.serve()
+			drained := func() bool {
+				return slices.ContainsFunc(h.regs, func(rd Read) bool { return rd.Reg == meta.RegDrained })
+			}
+			if len(h.chunks) != 1 || drained() {
+				t.Fatalf("%d chunk writes in flight, drain answered %v", len(h.chunks), drained())
+			}
+			h.held = false
+			h.answerChunk(h.chunks[0])
+			h.serve()
+			if !drained() {
+				t.Fatal("no drain answer once the write landed")
+			}
+		})
+	}
+}
+
+// A drain's attributes are the machine's own change: a GETATTR's fetch read before the drain took
+// them, and answered after, is fetched again rather than bring back the size the truncate cut.
+func TestAGetattrFetchFromBeforeADrainIsNotTaken(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.held = true
+	ga := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+	if len(h.reads) != 1 {
+		t.Fatalf("%d reads in flight", len(h.reads))
+	}
+	old, rd := h.scanNow(h.reads[0]), h.reads[0]
+	h.reads = nil
+	a := h.attr(ino)
+	a.Size = 1
+	h.setAttr(ino, a)
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.held = false
+	h.serve()
+	h.m.ReadDone(&h.ctx, rd.Token, old, &h.out)
+	h.serve()
+	if _, _, a, err := fuseproto.DecodeAttrOut(h.ok(ga)); err != nil || a.Size != 1 {
+		t.Fatalf("a GETATTR after the drain answered size %d: %v", a.Size, err)
+	}
+}
+
 // A smaller size truncates, its own writes not yet committed past it cut and the purge entry from
 // the new size merged into the pending one; a larger one waits, polling the entry, until no purge
 // is pending, then extends.
