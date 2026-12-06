@@ -789,11 +789,12 @@ PlanDone == CurPlan \subseteq reported
 \* replica, which never starts again, so successive replacements, whose new voters never heard
 \* the deleted ones, do not wait on each other for good. The holders are running, as the node
 \* asks each afresh whether it holds a log naming x: a holder's report can predate the loss of its
-\* log, while a loss after its answer commutes with the deletion.
+\* log, while a loss after its answer commutes with the deletion. A removed holder does not count:
+\* its own deletion, between its answer and r's, would not commute.
 RecordedElsewhere(r) ==
     \A x \in heard[r] \cup Cleared(r) :
         (DeletedStayDown => ~gone[x]) /\ (Cardinality(lost) < MaxWipes \/ x \in nolog) =>
-            \E q \in Replicas \ (nolog \cup {r}) : Live(q) /\ x \in heard[q] \cup Cleared(q)
+            \E q \in Replicas \ (nolog \cup {r}) : Live(q) /\ ~out[q] /\ x \in heard[q] \cup Cleared(q)
 
 Delete(r) ==
     /\ RemovedWaitsForPlan /\ Live(r) /\ out[r] /\ PlanDone

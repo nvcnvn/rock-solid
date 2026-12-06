@@ -266,6 +266,7 @@ voters/ci-leave-die-live.cfg	324
 voters/ci-leave.cfg	144
 voters/ci-live-moved.cfg	308
 voters/ci-live.cfg	12
+voters/ci-replace-crash-live.cfg	748
 voters/ci-replace-live.cfg	109
 voters/ci-replace-rounds.cfg	111
 voters/ci-replace-twice.cfg	285
