@@ -59,7 +59,7 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	group := fs.Uint64("group", 1, "the control-plane group's ID")
 	dur := fs.Duration("for", 0, "how long the maintenance mark or the hold lasts")
 	end := fs.Bool("end", false, "end the mark, the hold or the out-of-service fact")
-	force := fs.Bool("force", false, "take the maintenance mark although safe-to-stop answers no; the leader still refuses a group left without a majority")
+	force := fs.Bool("force", false, "take the maintenance mark although safe-to-stop answers no for a last clean copy or a fact not read; a group left without a majority is refused still")
 	dry := fs.Bool("dry-run", false, "print the preview alone")
 	yes := fs.Bool("yes", false, "skip the confirm")
 	kubeNode := fs.String("kube-node", "", "the node's Kubernetes name, where status shows none")
@@ -137,6 +137,8 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		if s := st.SafeToStop(a.Node); !s.Safe {
 			why := strings.Join(s.Reasons, "; ")
 			switch {
+			case s.Majority && !*dry:
+				return fail(fmt.Errorf("refused: %s is not safe to stop: %s; -force never passes a group left without a majority", ops.NodeName(a.Node), why))
 			case *force:
 				overrode = why
 				_, _ = fmt.Fprintf(stdout, "not safe to stop, forced past: %s\n", why)

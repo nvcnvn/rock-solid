@@ -159,15 +159,20 @@ func (c *Control) lastCopies(node uint32) []core.PGID {
 // with a voter on node whose other voters up are no majority. A group's voters are those of the
 // newest configuration any of its replicas reports, so a replacement under way counts the voters
 // the shard map does not list yet; a voter is up while the node that reports it, a control-plane
-// voter's being its host, has been heard within node_down_after and is not in maintenance.
+// voter's being its host, has been heard within node_down_after and is not in maintenance, and its
+// replica is neither halted nor blank, holding no configuration as one no leader reached. A
+// report carries a joint configuration's incoming half alone, so a group whose newest one is
+// joint refuses any node hosting a replica of it until it leaves.
 func (c *Control) majorityLost(node uint32) error {
 	type conf struct {
 		group, index uint64
+		joint        bool
 		voters       []uint64
 	}
 	type host struct {
 		group, id uint64
 		node      uint32
+		live      bool
 	}
 	var confs []conf
 	var hosts []host
@@ -177,24 +182,28 @@ func (c *Control) majorityLost(node uint32) error {
 				if r.Removed {
 					continue
 				}
-				hosts = append(hosts, host{r.Group, r.ID, n.id})
+				halted := slices.ContainsFunc(n.halts, func(h Halt) bool { return h.Group == r.Group && h.ID == r.ID })
+				hosts = append(hosts, host{r.Group, r.ID, n.id, !halted && len(r.Voters) > 0})
 				switch i := slices.IndexFunc(confs, func(x conf) bool { return x.group == r.Group }); {
 				case i < 0:
-					confs = append(confs, conf{r.Group, r.ConfIndex, r.Voters})
+					confs = append(confs, conf{r.Group, r.ConfIndex, r.Joint, r.Voters})
 				case r.ConfIndex > confs[i].index:
-					confs[i] = conf{r.Group, r.ConfIndex, r.Voters}
+					confs[i] = conf{r.Group, r.ConfIndex, r.Joint, r.Voters}
 				}
 			}
 		}
 	}
 	for _, g := range confs {
+		if g.joint && slices.ContainsFunc(hosts, func(h host) bool { return h.group == g.group && h.node == node }) {
+			return fmt.Errorf("%w: group %d is changing its voters", ErrGroupMajority, g.group)
+		}
 		on, up := false, 0
 		for _, v := range g.voters {
 			at := func(h host) bool { return h.group == g.group && h.id == v }
 			switch {
 			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.node == node }):
 				on = true
-			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && !c.maintained(h.node) }):
+			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.live && !c.maintained(h.node) }):
 				up++
 			}
 		}

@@ -10,12 +10,14 @@ const StopV1 = "rock-solid.io/safe-to-stop/v1"
 
 // Stop is whether a node may stop: no when it holds a chunk's last clean copy, when stopping it
 // leaves a metadata group, the control-plane group included, without a majority of up voters, or
-// when a fact either needs was not read, each such reason given.
+// when a fact either needs was not read, each such reason given; Majority reports that one of
+// them is a group's majority, which maintenance -force never passes.
 type Stop struct {
-	Schema  string   `json:"schema" name:"no"`
-	Node    uint32   `json:"node"`
-	Safe    bool     `json:"safe"`
-	Reasons []string `json:"reasons" name:"no"`
+	Schema   string   `json:"schema" name:"no"`
+	Node     uint32   `json:"node"`
+	Safe     bool     `json:"safe"`
+	Reasons  []string `json:"reasons" name:"no"`
+	Majority bool     `json:"majority"`
 }
 
 // SafeToStop answers whether node may stop, from the facts st was assessed from.
@@ -55,6 +57,7 @@ func (st *Status) SafeToStop(node uint32) Stop {
 				}
 			}
 			if 2*up <= len(half) {
+				s.Majority = true
 				no("%s: stopping %s leaves %d of %d voters up, no majority", groupName(g), NodeName(node), up, len(half))
 			}
 		}

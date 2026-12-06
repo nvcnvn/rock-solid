@@ -134,6 +134,39 @@ func TestMaintenanceRefusedOnGroupMajority(t *testing.T) {
 	}
 }
 
+// A voter whose node is heard but whose replica halted, or holds no configuration as one no
+// leader reached, counts down, and a group in a joint configuration, whose outgoing half no report
+// carries, refuses every node hosting a replica of it: each refuses maintenance on node 0 forced.
+func TestMaintenanceCountsHaltedBlankAndJointVoters(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(reps map[uint32]*NodeReport)
+	}{
+		{"healthy", func(map[uint32]*NodeReport) {}},
+		{"halted", func(reps map[uint32]*NodeReport) { reps[1].Halts = []HaltReport{{Group: 7, ID: 2, Index: 5}} }},
+		{"blank", func(reps map[uint32]*NodeReport) { reps[1].Replicas[0].Voters = nil }},
+		{"joint", func(reps map[uint32]*NodeReport) { reps[2].Replicas[0].Joint, reps[2].Replicas[0].ConfIndex = true, 9 }},
+	} {
+		r, in := poolRun(t)
+		r.recoverAll(in)
+		reps := map[uint32]*NodeReport{}
+		for n := range uint32(3) {
+			nr := r.reports[n]
+			nr.Replicas = []ReplicaReport{{Group: 7, ID: uint64(n + 1), ConfIndex: 4, Voters: []uint64{1, 2, 3}}}
+			reps[n] = &nr
+		}
+		c.edit(reps)
+		for n, nr := range reps {
+			r.reports[n] = *nr
+		}
+		r.run(sec)
+		err := r.ctl.Maintenance(r.now, 0, AgeStep, false, true)
+		if (c.name == "healthy") != (err == nil) || err != nil && !errors.Is(err, ErrGroupMajority) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+}
+
 // An expired maintenance mark marks a silent node's members down at its deadline and not before,
 // and refill_after counts from the expiry, not from when the node went silent.
 func TestMaintenanceExpiry(t *testing.T) {

@@ -152,7 +152,19 @@
    "leader": 1,
    "commit": 10,
    "applied": 10,
-   "leader_lease": false
+   "leader_lease": false,
+   "followers": [
+    {
+     "id": 2,
+     "match": 10,
+     "live": true
+    },
+    {
+     "id": 3,
+     "match": 10,
+     "live": true
+    }
+   ]
   }
  ],
  "session": {

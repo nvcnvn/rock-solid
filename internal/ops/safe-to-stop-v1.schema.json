@@ -2,6 +2,9 @@
   "$id": "rock-solid.io/safe-to-stop/v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "majority": {
+      "type": "boolean"
+    },
     "node": {
       "minimum": 0,
       "type": "integer"
