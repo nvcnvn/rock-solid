@@ -853,9 +853,9 @@ func TestNoFencedSessionsWriteIsApplied(t *testing.T) {
 }
 
 // Seed 66 of TestNoFencedSessionsWriteIsApplied, disk 1 drawn small (49 segments of 256 KiB) and
-// filled: at 20.56 s PG 2's primary, disk 2, keeps 0x300000005 of chunk {1 7 58}, the newest
-// acknowledged, and lacks it; disks 2 and 3 list it, and disk 1, marked down, holding it clean,
-// is not serving. The primary neither has a source nor calls the chunk unfound.
+// filled: PG 2's primary, disk 2, keeps 0x300000005 of chunk {1 7 58}, the newest acknowledged,
+// which disks 2 and 3 list, with disk 1, down and full, its source; at 20.56 s disk 1 restarts. Not
+// serving, it is still a source, as an up member not running is, until the interval it asks for.
 func TestFencedReadRunSeed66KeepsASourceOfAChunkWhoseCleanCopyIsOnADownDisk(t *testing.T) {
 	t.Parallel()
 	if err := runReadsWith(t, 66, true, nil); err != nil {
@@ -864,13 +864,26 @@ func TestFencedReadRunSeed66KeepsASourceOfAChunkWhoseCleanCopyIsOnADownDisk(t *t
 }
 
 // Seed 24 of TestNoPGServesReadsFromTwoPrimaries, disk 2 drawn small (46 segments) and full: at
-// 33.59 s PG 1's primary, disk 3, keeps 0x400000002 of chunk {1 7 0}, the newest acknowledged,
-// which disks 1 and 3 list; disk 2, down for a full log, once held it clean, and its index now
-// maps 0x20000002c whole, listing nothing. The primary neither has a source nor calls the chunk
-// unfound.
+// 33.59 s PG 1's primary, disk 3, activates keeping 0x400000002 of chunk {1 7 0}, the newest
+// acknowledged, which disks 1 and 3 list; disk 2, down for a full log since before a restart, holds
+// it only gated, its index mapping 0x20000002c. Its peering report counts the gated version, so the
+// decision finds the chunk, and the chunk turns unfound once disk 2 answers a recovery read with
+// 0x20000002c.
 func TestReadRunSeed24KeepsASourceOfAChunkAFullDiskOnceHeld(t *testing.T) {
 	t.Parallel()
 	if err := runReads(t, 24, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 246 of TestNoPGServesReadsFromTwoPrimaries, disk 1 drawn small and full: PG 0's peering of
+// interval 14 takes disk 1's reply, down and full, holding 0x100000014 of chunk {1 7 75} clean, which
+// disks 2 and 3 list; disk 1 restarts at 22.92 s, before the decision, and comes back saying full no
+// more. The primary activates at 22.96 s, before the interval disk 1 asks for, with disk 1 its source,
+// and recovers the chunk from it.
+func TestReadRunSeed246KeepsAFullSourceThatRestartedNotFull(t *testing.T) {
+	t.Parallel()
+	if err := runReads(t, 246, nil); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -512,7 +512,7 @@ func (x *epochChecks) activations() error {
 	return nil
 }
 
-// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
+// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean as its peering report counts it, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
 func (x *epochChecks) sources() error {
 	claimed := !x.tears && x.rec != nil && !slices.ContainsFunc(x.rec.Disks(), func(d RecordedDisk) bool { return d.Gone })
 	for _, r := range x.c.reps {
@@ -526,7 +526,9 @@ func (x *epochChecks) sources() error {
 				continue
 			}
 			for _, k := range l.kept {
-				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(m, k.chunk, k.kept) }) {
+				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool {
+					return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(l, slices.Index(e.Members, m), m, k.chunk, k.kept)
+				}) {
 					return fmt.Errorf("%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
 				if a := x.acked[k.chunk]; k.unfound && claimed && a != 0 && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
@@ -556,15 +558,25 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 	return held && max(c.Whole, gatedWhole(o.Store(), ch)) >= acked && (c.ListedIn == 0 || c.Listed > acked && c.Version < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
 }
 
-// fullSource reports whether member m, down for a full log, holds chunk ch's kept version v clean and lists nothing, so
-// it serves v as a source.
-func (x *epochChecks) fullSource(m Member, ch core.ChunkID, v uint64) bool {
-	n := x.c.node(m.Disk)
-	if m.Mark == MarkUp || n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() || !x.c.reps[n].Store().Full() {
+// fullSource reports whether the member at place s of the interval, not up, is a source of chunk ch's kept version v
+// as lead l counts one: l's decision took its reply saying full and holding v clean, and now it holds v as its newest
+// whole, in its index or in the durable versions its replay gated, as its peering report counts them, and lists
+// nothing, or, having held v clean, runs no store to say. Whether its store says full now does not matter: a restart
+// clears that until the store refuses again, while the reply is what the decision counted. A gated v or a restart can
+// leave no source in fact: the primary learns so from its first recovery read, or the new interval the restarted
+// member asks for ends l.
+func (x *epochChecks) fullSource(l *lead, s int, m Member, ch core.ChunkID, v uint64) bool {
+	j, ok := slices.BinarySearchFunc(l.todo, ch, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
+	if m.Mark == MarkUp || s >= maxMembers || !ok || l.todo[j].full&(1<<s) == 0 {
 		return false
 	}
-	c, _ := x.c.reps[n].Store().Index().Chunk(testPool, ch)
-	return c.ListedIn == 0 && c.Whole == v && c.Version == v
+	n := x.c.node(m.Disk)
+	if n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
+		return x.clean[diskChunk{m.Disk, ch}] >= v
+	}
+	st := x.c.reps[n].Store()
+	c, _ := st.Index().Chunk(testPool, ch)
+	return c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v
 }
 
 // identities checks the disk record and the disks the nodes run: each disk ID keeps the log ID it was first given, and no log ID is up under two disk IDs.
