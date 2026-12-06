@@ -9,6 +9,7 @@
 # resume margin in every plan that fits the ci budget; the lease pair run plants Resume 0 beside them too.
 compare/neg-any-marker	none	Two layers hold the rule, so cutting one breaks nothing: a replica answers its leader's ask only with its check at the index asked (raftshard's checkAsked), and the leader counts only the reports at its last marker (raftshard's Checks, which judge in meta's compare.go calls)
 compare/neg-halted-serves	meta.haltedServes	TestPlantedComparisonBugsHaltTheWrongReplicas
+compare/neg-halted-serves-next	meta.haltedServes	TestPlantedComparisonBugsHaltTheWrongReplicas
 compare/neg-hash-now	meta.hashNow	TestPlantedComparisonBugsHaltTheWrongReplicas
 compare/neg-install-runs	meta.runOnInstall	TestPlantedComparisonBugsHaltTheWrongReplicas
 compare/neg-majority-of-reports	meta.majorityOfReports	TestPlantedComparisonBugsHaltTheWrongReplicas
