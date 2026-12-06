@@ -1,8 +1,8 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
   govulncheck, the dependency license check, the model gate, file sizes, and the tests of
-  model-gate, sizes, land and the plants analyzer when the change touches what they read;
-  `scripts/lint.sh --full`, which the gate runs, runs all four. Fix the code rather than
+  model-gate, sizes, land, the plants analyzer and gate-branch's plan when the change touches what
+  they read; `scripts/lint.sh --full`, which the gate runs, runs all five. Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
   A failure prints the command that replays it.

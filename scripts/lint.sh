@@ -1,8 +1,9 @@
 #!/bin/bash
 # Runs the model gate, the file size limits, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
-# with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land and the
-# plants analyzer run when the change since origin/main touches what they read; --full, which the gate runs, runs all four.
+# with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land, the
+# plants analyzer and gate-branch's plan run when the change since origin/main touches what they read; --full, which
+# the gate runs, runs all five.
 #   scripts/lint.sh [--full]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -40,6 +41,7 @@ script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
 script_test sizes-test.sh 'scripts/sizes*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
+script_test gate-branch-test.sh 'scripts/gate-branch*'
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 export GOTOOLCHAIN

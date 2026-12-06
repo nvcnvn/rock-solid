@@ -33,7 +33,8 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid
 lock=$cache/heavy.lock
 tip=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
 short=$(git -C "$repo" rev-parse --short "$tip")
-base=$(git -C "$repo" merge-base main "$tip")
+# A CI checkout has origin/main and no main branch.
+base=$(git -C "$repo" merge-base main "$tip" 2>/dev/null || git -C "$repo" merge-base origin/main "$tip")
 [ "$base" != "$tip" ] || base=$(git -C "$repo" rev-parse "$tip^")
 out=$cache/gate/${ref//\//-}-$short
 wt=$cache/wt/$short-$$
@@ -76,7 +77,7 @@ affected() {
 		$1 ~ /\.test$/ { for (i = 2; i <= NF; i++) if ($i in W) { print substr($1, 1, length($1) - 5); next } }'
 }
 tests='{{.ImportPath}} {{.GoFiles}} {{.TestGoFiles}} {{.XTestGoFiles}}'
-linuxonly=$(comm -13 <(go list -f "$tests" ./... | sort) <(GOOS=linux go list -f "$tests" ./... | sort) | cut -d' ' -f1)
+linuxonly=$(comm -13 <(GOOS=darwin go list -f "$tests" ./... | sort) <(GOOS=linux go list -f "$tests" ./... | sort) | cut -d' ' -f1)
 pkgs= linux=
 if [ -n "$full" ]; then
 	linux=$linuxonly
@@ -92,7 +93,7 @@ while read -r g; do
 	while read -r f; do
 		[[ -n $f && $f == $g ]] && conform=1
 	done <<<"$changed"
-done <scripts/conform-paths
+done < <(cat scripts/conform-paths 2>/dev/null)
 
 steps=()
 skips=()
