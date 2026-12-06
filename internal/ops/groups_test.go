@@ -49,3 +49,22 @@ func TestAGroupsMajorityLostForGoodNamesARestore(t *testing.T) {
 		t.Fatalf("a voter's node stopped:\n%s", st.Text())
 	}
 }
+
+// Every storage node stopped, each host's drive on one path (/dev/vdb), is no lost group: the
+// control-plane voters name only the peers connected to them, so no node read names the stopped
+// nodes, and a later disk on another node reports from the same device ID.
+func TestStoppedNodesOnOnePathAreNoLostGroup(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	for i := range k.Disks {
+		k.Disks[i].Device = 7
+	}
+	for _, n := range []uint32{1, 2, 3} {
+		c.down(n, 120_000_000)
+	}
+	f := c.node(10)
+	f.Node.Hosts = slices.DeleteFunc(slices.Clone(f.Node.Hosts), func(h Host) bool { return !h.Ctl })
+	if st := c.status(); st.Fires("group_lost") || strings.Contains(st.Text(), "restore") {
+		t.Fatalf("every storage node stopped:\n%s", st.Text())
+	}
+}
