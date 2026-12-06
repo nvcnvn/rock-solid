@@ -85,6 +85,10 @@ func TestPlacementSeed26932(t *testing.T) {
 	}
 }
 
+// Seed 57118 put available + held one block over balanced: the layout floored each disk's share of
+// held on its own, so the domain that set balanced and available held a block under held.
+func TestPlacementSeed57118(t *testing.T) { placementRun(t, 57118, &placementStats{}) }
+
 func placementRun(t *testing.T, seed uint64, stats *placementStats) {
 	r := core.NewRand(seed)
 	l := randomLayout(r)
