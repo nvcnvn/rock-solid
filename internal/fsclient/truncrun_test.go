@@ -46,13 +46,15 @@ type cut struct {
 
 // ghostWrite is a write of the truncate run: its history operation, its bytes, the completion of
 // the last truncate its process made before it, and when an fsync or close of its handle that
-// returned after it did, 0 until one did.
+// returned after it did, 0 until one did. A write an fsync or close failed after is lost for
+// good: as with errseq_t, a later one returning 0 covers only the writes since.
 type ghostWrite struct {
 	op, daemon int
 	ino        uint64
 	off, end   uint64
 	under      core.Tick
 	synced     core.Tick
+	lost       bool
 }
 
 // look reads the attributes of ino, and its purge entry if there is one, from s.
@@ -152,19 +154,28 @@ func (r *fsRun) grown(ino uint64, c cut) uint64 {
 // to a smaller or larger size, fsyncs and reads, a few calls an open.
 func (pr *runProc) truncNext() {
 	r, p, rng := pr.d.r, pr.p, pr.d.r.rng
-	if ops := r.hist.Ops(); pr.op < len(ops) && ops[pr.op].Client == pr.client && ops[pr.op].Done && ops[pr.op].Output[0] == 0 {
+	if ops := r.hist.Ops(); pr.op < len(ops) && ops[pr.op].Client == pr.client && ops[pr.op].Done {
 		op := ops[pr.op]
+		ok := op.Output[0] == 0
 		switch op.Input[0] & 0xff {
 		case sim.FileRead:
-			r.checkRead(pr, op.Input[1])
+			if ok {
+				r.checkRead(pr, op.Input[1])
+			}
 		case sim.FileFsync, sim.FileClose:
 			for _, w := range r.tg.byIno[op.Input[0]>>8] {
-				if wo := r.hist.Ops()[w.op]; w.synced == 0 && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
-					w.synced = op.Complete
+				if wo := r.hist.Ops()[w.op]; w.synced == 0 && !w.lost && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
+					if ok {
+						w.synced = op.Complete
+					} else {
+						w.lost = true
+					}
 				}
 			}
 		case sim.FileTruncate:
-			pr.truncAt = op.Complete
+			if ok {
+				pr.truncAt = op.Complete
+			}
 		}
 	}
 	switch {
@@ -309,7 +320,8 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 }
 
 // The truncate run: both nodes' processes write, truncate down and up, fsync and read the same
-// files under the mount run's faults, but each fence only once its daemon's lease ran out, while
+// files under the mount run's faults, writing back on odd seeds, so that writes land at their
+// flush, but each fence only once its daemon's lease ran out, while
 // the shard's leader purges: no read in a handle opened after a truncate the state applied finds
 // a word the other node wrote before it at or past its size, none finds zero where a write an fsync covered stood, unless a truncate could cut it, and
 // after a truncate the size grows only by what writes and truncates since reach. Once faults heal,
@@ -319,6 +331,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 	var truncates, words int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newTruncRun(t, seed, plants{})
+		r.writeBack = seed%2 == 1
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -334,22 +347,26 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 // (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a
 // truncating node that zeroes the tail of the cut chunk itself (neg-daemon-punch), or only the
 // rest of its block, leaving the purge to punch from the next block (neg-tail-in-memory); a purge
-// that does not wait for the openers' drains (neg-no-drain).
+// that does not wait for the openers' drains (neg-no-drain), with writes landing at their send or,
+// writing back, at their flush.
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	for _, c := range []struct {
-		p    plants
-		seed uint64
+		p         plants
+		seed      uint64
+		writeBack bool
 	}{
-		{plants{noCut: true}, 1},
-		{plants{extendOverPurge: true}, 1},
-		{plants{daemonPunch: true}, 1},
-		{plants{tailInMemory: true}, 2},
-		{plants{noDrain: true}, 121},
+		{plants{noCut: true}, 1, false},
+		{plants{extendOverPurge: true}, 1, false},
+		{plants{daemonPunch: true}, 1, false},
+		{plants{tailInMemory: true}, 2, false},
+		{plants{noDrain: true}, 121, false},
+		{plants{noDrain: true}, 5, true},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
+		r.writeBack = c.writeBack
 		r.inv.Only(invTruncCut)
 		if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
-			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+			t.Errorf("planted %+v, seed %d, writing back %v: %v", c.p, c.seed, c.writeBack, err)
 		}
 	}
 }
