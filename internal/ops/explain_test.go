@@ -45,3 +45,16 @@ func TestStatusSaysCannotReprotectHeldFalseWhileCopying(t *testing.T) {
 		t.Fatalf("status says held with no PG copying:\n%s", s)
 	}
 }
+
+// Explain node says flap damping holds its disk down, as status's member_down item does: the node's
+// own page otherwise showed only "disk 3    down".
+func TestExplainNodeSaysFlapDampingHoldsItsDisk(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 30_000_000)
+	l := &c.node(10).Leader.Disks[2]
+	l.Cause, l.Damped, l.Flaps = "failed", true, 5
+	const want = "disk 3    down, flap damping holds it down after 5 marks within flap_window\n"
+	if s, err := c.status().Explain("node", "node-3"); err != nil || !strings.Contains(s, want) {
+		t.Fatalf("explain node lacks %q: %v\n%s", want, err, s)
+	}
+}

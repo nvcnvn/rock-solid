@@ -720,9 +720,12 @@ func (p *PoolState) reprotectHeld() string {
 
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }
 
-// marksText is the disk's maintenance mark and hold with their deadlines, as a disk line ends.
+// marksText is the disk's flap damping, maintenance mark and hold with their deadlines, as a disk line ends.
 func (d *DiskStatus) marksText(ago func(int64) string) string {
 	var s string
+	if d.Damped {
+		s += fmt.Sprintf(", flap damping holds it down after %d marks within flap_window", d.Flaps)
+	}
 	if d.Maintenance {
 		s += ", maintenance until " + ago(-int64(d.MaintenanceLeftUs))
 	}
