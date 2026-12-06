@@ -67,9 +67,10 @@ func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 	o.purgeAt = m.seq
 }
 
-// purged takes what purge read: whether the file has no purge pending.
+// purged takes what purge read: whether the file has no purge pending. A fenced request's answer
+// is taken as pending, so that its poll fails it EIO: its node may be gone.
 func (m *Machine) purged(o *op, n *node) bool {
-	if o.got[3].ok {
+	if o.got[3].ok || m.fenced(&o.req) {
 		return false
 	}
 	n.cleared = max(n.cleared, o.purgeAt+1)
@@ -461,10 +462,6 @@ func (m *Machine) commit(o *op, out *Output) {
 	n := m.nodes[ino]
 	switch o.step {
 	case writePurge:
-		if m.fenced(&o.req) {
-			m.fail(o, EIO, out)
-			return
-		}
 		if !m.purged(o, n) {
 			m.purge(o, ino, true, out)
 			return
