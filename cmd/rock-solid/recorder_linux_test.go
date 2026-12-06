@@ -312,3 +312,26 @@ func TestRecorderSnapshotsFactsOnASessionChange(t *testing.T) {
 		t.Fatalf("no facts written within 10 s of a session change: %d snapshots", was)
 	}
 }
+
+// The recorder reads the node's session on loop 0 and never reads what a late loop 0 writes after
+// the wait: under -race a read of it fails the test.
+func TestRecorderLeavesALateLoopsSession(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "late-sess-dev-a")
+	device(t, a, false)
+	rec := filepath.Join(t.TempDir(), "recorder")
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+	if !within(30*time.Second, func() bool { fs, _ := filepath.Glob(filepath.Join(rec, "*"+factsSuffix)); return len(fs) > 0 }) {
+		t.Fatal("the recorder never wrote the facts")
+	}
+	p.loops[0].mail.post(func(*core.Context) { time.Sleep(partWait + 3*time.Second) })
+	if !within(5*time.Second, func() bool { return p.facts.late[0].Load() }) {
+		t.Fatal("the recorder never asked loop 0")
+	}
+	if !within(20*time.Second, func() bool { return !p.facts.late[0].Load() }) {
+		t.Fatal("loop 0 never ran the recorder's call")
+	}
+	time.Sleep(2 * time.Second)
+}
