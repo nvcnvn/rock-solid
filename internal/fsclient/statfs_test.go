@@ -173,3 +173,35 @@ func TestAFirstWriteWhoseSumFailsAnswersEIO(t *testing.T) {
 	h.serve()
 	h.errno(u, EIO)
 }
+
+// A sum is one read whatever the slots handed out: one per slot made every writing mount's sums
+// grow with the directories ever made, until in the soak (#106) they took most of each mount's
+// metadata reads and its requests slowed twentyfold.
+func TestASumIsOneReadWhateverTheSlotsHandedOut(t *testing.T) {
+	h := newMount(t, Config{Size: 1 << 30})
+	h.ctx.Now = 1
+	for range 100 {
+		var f meta.FS
+		f.Volume = vol
+		if err := f.ReserveSlots(0); err != nil {
+			t.Fatal(err)
+		}
+		h.apply(&f.Txn)
+	}
+	h.held = true
+	n := len(h.replies)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpStatfs, NodeID: meta.RootInode})
+	reads := 0
+	for len(h.reads) > 0 {
+		rs := h.reads
+		h.reads = nil
+		reads += len(rs)
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if reads != 1 || len(h.replies) != n+1 {
+		t.Fatalf("a statfs on a volume of 1,601 slots handed out sent %d Reads and got %d replies, want 1 and 1", reads, len(h.replies)-n)
+	}
+}
