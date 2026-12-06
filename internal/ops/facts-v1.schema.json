@@ -140,6 +140,10 @@
                 "type": "string",
                 "x-rock-solid-name": false
               },
+              "max_per_domain": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "min_live": {
                 "minimum": 0,
                 "type": "integer"

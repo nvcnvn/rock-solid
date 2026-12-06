@@ -297,7 +297,7 @@ func committed(c *meta.Control, k *ops.Ctl) {
 	k.Format, k.MapV, k.Pools, k.Disks = c.Format(), c.ShardMapVersion(), k.Pools[:0], k.Disks[:0]
 	for _, p := range c.Pools() {
 		k.Pools = append(k.Pools, ops.Pool{Pool: uint32(p.ID), Replicas: uint32(p.Pool.Replicas), MinLive: uint32(p.Pool.MinLive), Data: uint32(p.Pool.Data),
-			Parity: uint32(p.Pool.Parity), FailureDomain: p.Pool.FailureDomain, DiskClass: p.Pool.DiskClass, PGCount: p.Pool.PGCount})
+			Parity: uint32(p.Pool.Parity), MaxPerDomain: uint32(p.Pool.MaxPerDomain), FailureDomain: p.Pool.FailureDomain, DiskClass: p.Pool.DiskClass, PGCount: p.Pool.PGCount})
 	}
 	copyTable(&k.Table, c.Table())
 	c.EachDisk(func(d meta.DiskEntry) {

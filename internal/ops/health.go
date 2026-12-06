@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
@@ -105,6 +104,8 @@ type Status struct {
 	Rule     string     `json:"rule" name:"no"`
 	Capacity []Capacity `json:"capacity"`
 	Rebuilds []Rebuild  `json:"rebuilds"`
+	// Retired are the disks the record holds gone, each with the disk its drive now reports as.
+	Retired []RetiredDisk `json:"retired_disks"`
 	// Format is the committed format level; UpgradeInProgress reports an upgrade walk unfinished on
 	// this host or a node read on a release above the level, which finalize has yet to raise.
 	Format            uint32 `json:"format_level"`
@@ -380,7 +381,7 @@ func Assess(in *Input) *Status {
 	v := newView(in)
 	st := &Status{Schema: StatusV1, Cluster: in.Cluster, At: Stamp(in.At), Map: v.src, Violations: in.Violations}
 	st.Nodes = v.nodes()
-	st.Disks = v.disks()
+	st.Disks, st.Retired = v.disks(), v.retired()
 	st.PGs = v.pgs()
 	st.Groups = v.groups()
 	st.Mounts = v.mounts()
@@ -874,24 +875,7 @@ func (v *view) items(st *Status) {
 	}
 	v.ruleItems(st)
 	slices.SortStableFunc(st.Now, func(a, b Item) int { return cmp.Compare(b.State, a.State) })
-	for _, d := range st.Disks {
-		if d.Mark != "down" {
-			continue
-		}
-		n, after := 0, chunkstore.RefillAfter
-		for _, p := range st.PGs {
-			if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk && !m.Leaving }) {
-				n++
-				if p.Up < p.MinLive {
-					after = chunkstore.DegradedRefillAfter
-				}
-			}
-		}
-		if n > 0 {
-			at := v.in.At.Add(time.Duration(max(after-d.DownAgeUs, 0)) * time.Microsecond)
-			st.Coming = append(st.Coming, item("rebuild_pending", fmt.Sprintf("rebuild of %s on disk %d (%s) starts %s unless it returns", count(n, "PG"), d.Disk, NodeName(d.Node), Stamp(at)), explainDisk(d.Disk)))
-		}
-	}
+	v.rebuildItems(st)
 	if v.leader != nil {
 		for _, e := range v.leader.Evictions {
 			at := v.in.At.Add(us(e.FenceInUs))

@@ -181,7 +181,7 @@ func sample() Facts {
 		Mounts:     []Mount{{Volume: 1, Path: "/mnt/v", State: "waiting for volume record", Error: "no record"}},
 		Unanswered: []uint32{3},
 		Table:      Table{Epoch: 3, Pools: []PoolTable{{Pool: 1, Replicas: 2, MinLive: 1, PGs: []PG{{Interval: 3, Activated: 3, Recovered: true, Members: []TableMember{{4, "up", false}, {5, "down", true}}}}}}},
-		Ctl: &Ctl{Format: 1, Pools: []Pool{{1, 2, 1, 0, 0, "disk", "ssd", 4}}, Table: Table{Epoch: 3, Pools: []PoolTable{{Pool: 1, Replicas: 2, MinLive: 1, PGs: []PG{{Interval: 3, Activated: 3, Recovered: true, Members: []TableMember{{4, "up", false}, {5, "down", true}}}}}}},
+		Ctl: &Ctl{Format: 1, Pools: []Pool{{1, 2, 1, 0, 0, 0, "disk", "ssd", 4}}, Table: Table{Epoch: 3, Pools: []PoolTable{{Pool: 1, Replicas: 2, MinLive: 1, PGs: []PG{{Interval: 3, Activated: 3, Recovered: true, Members: []TableMember{{4, "up", false}, {5, "down", true}}}}}}},
 			Disks:    []RecordedDisk{{Disk: 4, Log: 7, Node: 2, Device: 1, Up: true, Class: "ssd"}, {Disk: 5, Log: 8, Node: 3, Device: 2, DownAgeUs: 60_000_000}},
 			Sessions: SessionTable{Version: 4, Acked: 4, Next: 6, Sessions: []SessionEntry{{5, 2, 1, 0}}}, MapV: 5, Groups: []Group{{2, []Voter{{9, 2, 4}}}}},
 		Leader: &Leader{Disks: []LeaderDisk{{Disk: 4, Mark: "up", HeardAgeUs: 400_000, Flaps: 1}}, PGs: []LeadPG{{1, 0, 3, true, 0, 0, 0}},

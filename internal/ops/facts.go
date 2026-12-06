@@ -443,13 +443,14 @@ type Export struct {
 	Every        uint64 `json:"every_s"`
 }
 
-// Pool is a pool's settings.
+// Pool is a pool's settings; MaxPerDomain is an erasure-coded pool's most members of a PG in one failure domain.
 type Pool struct {
 	Pool          uint32 `json:"pool"`
 	Replicas      uint32 `json:"replicas"`
 	MinLive       uint32 `json:"min_live"`
 	Data          uint32 `json:"data"`
 	Parity        uint32 `json:"parity"`
+	MaxPerDomain  uint32 `json:"max_per_domain"`
 	FailureDomain string `json:"failure_domain" name:"no"`
 	DiskClass     string `json:"disk_class" name:"no"`
 	PGCount       uint32 `json:"pg_count"`

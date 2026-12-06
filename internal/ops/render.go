@@ -475,6 +475,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 	case "disk":
 		i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return strconv.Itoa(int(d.Disk)) == name })
+		if r := slices.IndexFunc(st.Retired, func(d RetiredDisk) bool { return strconv.Itoa(int(d.Disk)) == name }); i < 0 && r >= 0 {
+			return st.Retired[r].text(), nil
+		}
 		if i < 0 {
 			return "", fmt.Errorf("%w: no disk %s in the disk record", ErrExplain, name)
 		}

@@ -106,7 +106,7 @@ The age comes from the reports where they date the disagreement (a down mark's a
 
 ## Health states
 
-`rock-solid status` prints one state, a plain sentence on whether the data is safe, the margin left, the next deadline and the recommended action, then the items behind it, split into **Now** (rules firing on current facts) and **Coming up** (forecasts such as wear, a rebuild's start or an evicted session's fence). Its exit code is the state, so a script can act on it. Each state is defined by facts, and the highest that applies wins:
+`rock-solid status` prints one state, a plain sentence on whether the data is safe, the margin left, the next deadline and the recommended action, then the items behind it, split into **Now** (rules firing on current facts) and **Coming up** (forecasts such as wear, a rebuild's start or an evicted session's fence). A rebuild past its time never shows that time, which would read as a stall: it names what holds it, a hold, a maintenance mark, or a pool whose failure domains leave a PG no disk to refill on, with the domain and how many have an up disk. `explain disk` of a disk the record holds gone says it retired and, for a drive formatted again, the disk it reports as. Its exit code is the state, so a script can act on it. Each state is defined by facts, and the highest that applies wins:
 
 | Exit | State | Defined by |
 | --- | --- | --- |
