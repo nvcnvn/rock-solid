@@ -332,6 +332,38 @@ func TestRebootChangesNoFigure(t *testing.T) {
 	}
 }
 
+// CannotReprotect keeps its last settled value while a refill runs (#103): held, the members'
+// own data averaged, comes out low while one member refills, so the condition would clear while
+// the pool still holds more than fits after losing a domain. rep3 on four disks of capacity 1000
+// holds 1050: each disk 787 or 788 blocks.
+func TestCannotReprotectHoldsWhileARefillRuns(t *testing.T) {
+	p := rep(3, 128)
+	disks := make([]Disk, 4)
+	for i := range disks {
+		disks[i] = Disk{ID: uint32(i), Node: uint32(i), Blocks: 1112, Slots: 96, Own: 787 + uint64(1-i/2)}
+		disks[i].Live = disks[i].Own
+	}
+	f := p.Capacity(disks, 0, 0)
+	if f.Held != 1050 || f.Reprotectable != 1000 {
+		t.Fatalf("held %d, reprotectable %d", f.Held, f.Reprotectable)
+	}
+	var c Conditions
+	if c.Update(&f, true); !c.CannotReprotect {
+		t.Fatal("1050 held over 1000 reprotectable raises no CannotReprotect")
+	}
+	disks[3].Own, disks[3].Live = 600, 600
+	refilling := p.Capacity(disks, 0, 0)
+	if c.Update(&refilling, false); !c.CannotReprotect {
+		t.Fatalf("CannotReprotect cleared while a member refills, held %d", refilling.Held)
+	}
+	if c.Update(&refilling, true); c.CannotReprotect {
+		t.Fatal("CannotReprotect stayed raised once settled at 987 held")
+	}
+	if c.Update(&f, false); c.CannotReprotect {
+		t.Fatal("CannotReprotect rose while unsettled")
+	}
+}
+
 // Any layout that strands space is accepted, and creating it asks for confirmation.
 func TestStrandingLayoutsAreAccepted(t *testing.T) {
 	disks := nodes(4, 1, 1)
