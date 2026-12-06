@@ -12,11 +12,10 @@ compare/neg-marker-unchecked.cfg	1
 compare/neg-no-group-halt.cfg	1
 compare/neg-no-minority-halt.cfg	1
 compare/neg-own-hash.cfg	1
-epoch/ci-answers-move.cfg	1709
+epoch/ci-answers-move.cfg	1797
 epoch/ci-answers-node2.cfg	1428
 epoch/ci-answers-node3.cfg	1492
-epoch/ci-answers.cfg	1431
-epoch/ci-asks.cfg	1561
+epoch/ci-answers.cfg	1861
 epoch/ci-bounce.cfg	670
 epoch/ci-edits.cfg	638
 epoch/ci-faults-more.cfg	117
@@ -24,12 +23,11 @@ epoch/ci-faults.cfg	1208
 epoch/ci-full-moved.cfg	696
 epoch/ci-full.cfg	891
 epoch/ci-gates-left.cfg	1333
-epoch/ci-gates.cfg	1448
+epoch/ci-gates.cfg	1516
 epoch/ci-giveup-removed.cfg	1057
 epoch/ci-giveup-stopped.cfg	295
 epoch/ci-giveup-two-chunks.cfg	724
 epoch/ci-held-live.cfg	283
-epoch/ci-held-rotated.cfg	1883
 epoch/ci-held.cfg	268
 epoch/ci-hide-clocks.cfg	489
 epoch/ci-hide.cfg	67

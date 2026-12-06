@@ -3233,7 +3233,7 @@ HeldPlans == WithFlags({Plan(<<Mark(3, "down"), Mark(3, "up"), Mark(2, "down")>>
 \* disk 2 alone, then back listing the chunk, which leaves disk 2 its one clean
 \* copy, so W2, sent once W1 is acknowledged, waits for recovery.
 HeldLivePlans == WithFlags({Plan(<<Mark(3, "maint"), Mark(3, "up")>>, <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}, {"past", "late"})
-\* ci-held-rotated, at min_live 1: the same, then the primary moved to disk 3, so
+\* deep-held-rotated, at min_live 1: the same, then the primary moved to disk 3, so
 \* W2 waits for recovery of the primary's own copy alone.
 HeldLiveRotPlans == {Plan(<<Mark(3, "maint"), Mark(3, "up"), Rot(2)>>, <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}
 \* neg-write-on-unfound, at min_live 1 under fairness: ci-held-live's plan, then
@@ -3422,7 +3422,7 @@ EditAway == Plan(<<Ed(1, <<2, 3, 1>>, <<"up", "up", "down">>),
 EditReorder == Plan(<<Ed(1, <<3, 2, 1>>, <<"up", "up", "up">>),
                       Ed(1, <<3, 1, 2>>, <<"up", "up", "up">>)>>, Partial, {})
 EditPlans == {EditAway, EditReorder}
-\* ci-asks checks the failure plans with no restart or format under fairness.
+\* deep-asks checks the failure plans with no restart or format under fairness.
 AskPlans == {MemberFails, OwnFails, FailMoved, OwnFailMoved}
 \* The full-log plans: a disk's log fills at any time, around PG 1's peering
 \* after member 3 returns, or after its primary moved with a version pending,
