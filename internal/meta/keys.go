@@ -54,7 +54,7 @@ const (
 	InodeParent
 )
 
-// A slot's tags, at sequence 0: n, u, o, p, r and f.
+// A slot's tags, at sequence 0: n, u, o, p, r, f and s.
 const (
 	SlotNext byte = iota + 0x10
 	SlotUsed
@@ -62,6 +62,7 @@ const (
 	SlotPurge
 	SlotReplay
 	SlotFree
+	SlotSum
 )
 
 // PieceBit set on a value's tag is the tag of its pieces.
@@ -126,7 +127,7 @@ var (
 	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name, VolumeClient: id}
 	fsLayouts     = [...]layout{
 		InodeAttr: empty, InodeXattr: name, InodeTarget: empty, InodeLock: lock, InodeEntry: name, InodeFolded: name, InodeParent: empty,
-		SlotNext: empty, SlotUsed: empty, SlotOrphan: id, SlotPurge: id, SlotReplay: replay, SlotFree: empty,
+		SlotNext: empty, SlotUsed: empty, SlotOrphan: id, SlotPurge: id, SlotReplay: replay, SlotFree: empty, SlotSum: empty,
 	}
 	// sizes is each layout's length after the tag and piece number, -1 for a variable one.
 	sizes = [...]int{empty: 0, name: -1, rest: -1, id: 8, lock: 9, replay: 20}

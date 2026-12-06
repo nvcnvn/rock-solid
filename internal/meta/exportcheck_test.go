@@ -82,6 +82,9 @@ func TestExportCheckFindsPlantedBadMetadata(t *testing.T) {
 		{"a byte counter off", "fs/5 slot 1 counts 7 bytes, its files hold 6000", func(h *fsT) {
 			must(h.s.tree.Put(h.slotKey(1, SlotUsed, 0), be(7)))
 		}},
+		{"a shard's sum off", "fs/5 sums 7 bytes, its slots count 6000", func(h *fsT) {
+			must(h.s.tree.Put(h.slotKey(0, SlotSum, 0), be(7)))
+		}},
 		{"an orphan of a live file", "fs/5/1:3 is an orphan and 2 entries name it", func(h *fsT) {
 			must(h.s.tree.Put(h.slotKey(1, SlotOrphan, ino(1, 3)), nil))
 		}},

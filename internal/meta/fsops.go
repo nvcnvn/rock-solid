@@ -242,10 +242,11 @@ func (f *FS) purge(inode uint64, pending *Purge, add Purge) {
 	f.op(Put(k, f.val(start)))
 }
 
-// used adds delta to the byte counter of inode's slot.
+// used adds delta to the byte counter of inode's slot and to the shard's sum of them.
 func (f *FS) used(inode uint64, delta uint64) {
 	if delta != 0 {
 		f.op(Update(f.slotKey(slotOf(inode), SlotUsed, 0), 0, Add, delta))
+		f.op(Update(f.slotKey(0, SlotSum, 0), 0, Add, delta))
 	}
 }
 

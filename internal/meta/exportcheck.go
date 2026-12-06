@@ -12,13 +12,15 @@ const MaxFindings = 100
 // ExportCheck runs the auditor's metadata checks over an export's fs/ pairs, fed in any order:
 // every directory entry names an inode that exists; each inode's link count matches the entries
 // naming it, a directory's being 2 plus its subdirectories; each slot's byte counter matches the
-// sizes of its regular files; no orphan entry names an inode an entry still names, and no purge
-// entry frees bytes below its file's size. It holds a few words per inode and entry.
+// sizes of its regular files, and the shard's sum their total; no orphan entry names an inode an
+// entry still names, and no purge entry frees bytes below its file's size. It holds a few words
+// per inode and entry.
 type ExportCheck struct {
 	inodes  []checkedInode
 	named   []fileAt
 	subdirs []fileAt
 	used    []checkedInode
+	sums    []checkedInode
 	orphans []fileAt
 	purges  []purgeAt
 	found   []string
@@ -94,6 +96,12 @@ func (c *ExportCheck) Feed(key, value []byte) {
 			return
 		}
 		c.used = append(c.used, checkedInode{at: at, size: binary.BigEndian.Uint64(value)})
+	case SlotSum:
+		if len(value) != 8 {
+			c.find("fs/%d/%s/s does not decode", k.Volume, inoName(k.Inode))
+			return
+		}
+		c.sums = append(c.sums, checkedInode{at: fileAt{volume: k.Volume}, size: binary.BigEndian.Uint64(value)})
 	case SlotOrphan:
 		c.orphans = append(c.orphans, fileAt{k.Volume, k.ID})
 	case SlotPurge:
@@ -172,6 +180,30 @@ func (c *ExportCheck) Findings() []string {
 	for _, at := range c.orphans {
 		if n := count(c.named, at); n != 0 {
 			c.find("fs/%d/%s is an orphan and %d entries name it", at.volume, inoName(at.inode), n)
+		}
+	}
+	var totals []checkedInode
+	for _, u := range c.used {
+		if n := len(totals); n == 0 || totals[n-1].at.volume != u.at.volume {
+			totals = append(totals, checkedInode{at: fileAt{volume: u.at.volume}})
+		}
+		totals[len(totals)-1].size += u.size
+	}
+	slices.SortFunc(c.sums, byAt)
+	size := func(in []checkedInode, at fileAt) uint64 {
+		if i, ok := slices.BinarySearchFunc(in, checkedInode{at: at}, byAt); ok {
+			return in[i].size
+		}
+		return 0
+	}
+	for _, t := range totals {
+		if s := size(c.sums, t.at); s != t.size {
+			c.find("fs/%d sums %d bytes, its slots count %d", t.at.volume, s, t.size)
+		}
+	}
+	for _, s := range c.sums {
+		if size(totals, s.at) == 0 && s.size != 0 {
+			c.find("fs/%d sums %d bytes, its slots count 0", s.at.volume, s.size)
 		}
 	}
 	for _, p := range c.purges {

@@ -68,6 +68,7 @@ var goldenKeys = map[string]Key{
 	"fs/5/2:0/p/2:9":        with(fsKey(5, ino(2, 0), SlotPurge), func(k *Key) { k.ID = ino(2, 9) }),
 	"fs/5/2:0/r/7/1/42":     with(fsKey(5, ino(2, 0), SlotReplay), func(k *Key) { k.Session, k.Mount, k.ID = 7, 1, 42 }),
 	"fs/5/2:0/f":            fsKey(5, ino(2, 0), SlotFree),
+	"fs/5/2:0/s":            fsKey(5, ino(2, 0), SlotSum),
 	"fs/5/2:3/x#2/user.big": with(fsKey(5, ino(2, 3), InodeXattr|PieceBit), func(k *Key) { k.Piece, k.Name = 2, b("user.big") }),
 	"fs/5/2:3/t#1":          with(fsKey(5, ino(2, 3), InodeTarget|PieceBit), func(k *Key) { k.Piece = 1 }),
 	"s3/5/photos/cat.jpg":   {Space: SpaceS3, Volume: 5, Name: b("photos/cat.jpg")},

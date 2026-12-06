@@ -8,22 +8,18 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// StatfsCache is statfs_cache: how long the volume's usage, as the slots' byte counters summed,
-// answers STATFS and the size check of extending WRITEs before it is read again.
+// StatfsCache is statfs_cache: how long the volume's usage, the shard's sum of its slots' byte
+// counters, answers STATFS and the size check of extending WRITEs before it is read again.
 const StatfsCache = core.Tick(5_000_000)
 
-// sumBatch is how many slots' counters a sum reads at once.
-const sumBatch = 64
-
-// usage is what the machine knows of its volume's bytes: used, the slots' counters as the last sum
-// read them plus the mount's own writes past their files' committed sizes when it started, at;
-// grown, what the mount's WRITEs extended files by since; whether a sum is in flight, and the next
-// and last slot it reads; and the pool's available blocks, if known.
+// usage is what the machine knows of its volume's bytes: used, the shard's sum as the last sum
+// read it plus the mount's own writes past their files' committed sizes when it started, at;
+// grown, what the mount's WRITEs extended files by since; whether a sum is in flight; and the
+// pool's available blocks, if known.
 type usage struct {
 	used, grown, acc uint64
 	at               core.Tick
 	summed, summing  bool
-	next, end        uint64
 	avail            uint64
 	poolKnown        bool
 }
@@ -34,9 +30,8 @@ func (m *Machine) SetPool(avail uint64) { m.use.avail, m.use.poolKnown = avail, 
 // fresh reports a sum read within StatfsCache.
 func (m *Machine) fresh() bool { return m.use.summed && m.tick-m.use.at < StatfsCache }
 
-// sum starts a read of the volume's usage unless one is in flight: the shard's f key, the end of
-// the slots handed out, then each slot's byte counter. The mount's growth since the last sum
-// counts in used until this one ends.
+// sum starts a read of the volume's usage, the shard's s key, unless one is in flight. The mount's
+// growth since the last sum counts in used until this one ends.
 func (m *Machine) sum(out *Output) {
 	if m.use.summing {
 		return
@@ -45,7 +40,7 @@ func (m *Machine) sum(out *Output) {
 	m.use.summing, m.use.acc, m.use.grown, m.use.at = true, m.uncommitted(), 0, m.tick
 	o := m.newOp()
 	o.req.Opcode = opSum
-	m.get(o, 0, 0, meta.SlotFree, nil, out)
+	m.get(o, 0, 0, meta.SlotSum, nil, out)
 }
 
 // uncommitted is what the mount's writes extended its files by past their committed sizes.
@@ -59,26 +54,11 @@ func (m *Machine) uncommitted() uint64 {
 	return n
 }
 
-// sumStep moves a sum on: it adds the counters read, reads the next batch, and once every slot is
-// read makes the total the volume's usage. A failed read ends it with the usage as it was.
+// sumStep ends a sum: the shard's sum read, absent before any file had bytes, is the volume's
+// usage. A failed read ends it with the usage as it was.
 func (m *Machine) sumStep(o *op, out *Output) {
-	if o.step == 0 {
-		if o.got[0].ok && len(o.got[0].v) == 8 {
-			m.use.end = binary.BigEndian.Uint64(o.got[0].v)
-		}
-		m.use.next, o.step = 0, 1
-	}
-	for _, kv := range o.scan {
-		if len(kv.Value) == 8 {
-			m.use.acc += binary.BigEndian.Uint64(kv.Value)
-		}
-	}
-	o.vbuf, o.scan = o.vbuf[:0], o.scan[:0]
-	for ; m.use.next < m.use.end && o.pending < sumBatch; m.use.next++ {
-		m.get(o, -1, m.use.next<<meta.SeqBits, meta.SlotUsed, nil, out)
-	}
-	if o.pending > 0 {
-		return
+	if o.got[0].ok && len(o.got[0].v) == 8 {
+		m.use.acc += binary.BigEndian.Uint64(o.got[0].v)
 	}
 	m.use.used, m.use.summed = m.use.acc, true
 	m.sumEnded(o, out)
