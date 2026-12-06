@@ -165,6 +165,7 @@ type DiskEntry struct {
 // the error, and its device is listed failed with those the node reports.
 func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) error {
 	c.begin(now)
+	c.refused = slices.DeleteFunc(c.refused, func(n nodeState) bool { return n.id == nr.Node })
 	i, ok := slices.BinarySearchFunc(c.nodes, nr.Node, func(n nodeState, id uint32) int { return cmp.Compare(n.id, id) })
 	if !ok {
 		c.nodes = slices.Insert(c.nodes, i, nodeState{id: nr.Node})
@@ -407,6 +408,11 @@ func (c *Control) eachReport(f func(r *ReplicaReport)) {
 func (c *Control) begin(now core.Tick) {
 	c.now = now
 	silent := func(n nodeState) bool { return now-min(n.heard, now) >= chunkstore.NodeDownAfter }
+	for _, n := range c.nodes {
+		if silent(n) && n.release < c.format {
+			c.refused = append(c.refused, nodeState{id: n.id, heard: n.heard, release: n.release})
+		}
+	}
 	c.nodes, c.voters = slices.DeleteFunc(c.nodes, silent), slices.DeleteFunc(c.voters, silent)
 	if c.det == nil {
 		c.detect(now)
@@ -792,10 +798,12 @@ func (c *Control) Reported(node uint32) []ReplicaReport {
 }
 
 // EachHeard calls f with each node heard from, the release of its last report and when the leader
-// took it.
+// took it, a node whose release was below the format level even past node_down_after.
 func (c *Control) EachHeard(f func(node, release uint32, heard core.Tick)) {
-	for _, n := range c.nodes {
-		f(n.id, n.release, n.heard)
+	for _, ns := range [...][]nodeState{c.nodes, c.refused} {
+		for _, n := range ns {
+			f(n.id, n.release, n.heard)
+		}
 	}
 }
 
