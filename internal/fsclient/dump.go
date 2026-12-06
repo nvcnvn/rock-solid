@@ -27,13 +27,13 @@ func (g *Mount) Dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, " lease-until "...), uint64(g.until), 10)
 	b = append(b, '\n')
 	for _, tok := range slices.Sorted(maps.Keys(g.reads)) {
-		b = appendRead(append(b, "  read sent "...), g.reads[tok])
+		b = g.appendRead(append(b, "  read sent "...), g.reads[tok])
 	}
 	for _, s := range g.parked {
-		b = appendRead(append(b, "  read parked "...), s)
+		b = g.appendRead(append(b, "  read parked "...), s)
 	}
 	for _, s := range g.polls {
-		b = appendRead(append(b, "  read polled "...), s)
+		b = g.appendRead(append(b, "  read polled "...), s)
 	}
 	for _, tok := range slices.Sorted(maps.Keys(g.txns)) {
 		b = strconv.AppendUint(append(b, "  txn sent "...), tok, 10)
@@ -53,12 +53,26 @@ func (g *Mount) Dump(b []byte) []byte {
 	return b
 }
 
+func (g *Mount) machineWait(token uint64) (wait, bool) {
+	if g.m == nil {
+		return wait{}, false
+	}
+	w, ok := g.m.waits[token]
+	return w, ok
+}
+
 var regNames = [...]string{meta.RegOpen: "open", meta.RegRelease: "release",
 	meta.RegReopen: "reopen", meta.RegReclaimed: "reclaimed", meta.RegDrained: "drained"}
 
-func appendRead(b []byte, s *sentRead) []byte {
+// appendRead names read s by its token and either the metadata group a reclaim re-registers in or
+// the slot of the machine's request the read answers.
+func (g *Mount) appendRead(b []byte, s *sentRead) []byte {
 	b = strconv.AppendUint(append(b, "token "...), s.token, 10)
-	b = strconv.AppendUint(append(b, " group "...), s.group, 10)
+	if s.group != 0 {
+		b = strconv.AppendUint(append(b, " reclaim group "...), s.group, 10)
+	} else if w, ok := g.machineWait(s.token); ok {
+		b = strconv.AppendInt(append(b, " slot "...), int64(w.slot), 10)
+	}
 	if s.rd.Reg != meta.RegNone && int(s.rd.Reg) < len(regNames) {
 		b = append(append(b, " reg "...), regNames[s.rd.Reg]...)
 		b = strconv.AppendUint(append(b, " session "...), s.rd.Session, 10)
