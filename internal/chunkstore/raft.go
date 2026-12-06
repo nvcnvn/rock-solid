@@ -79,6 +79,26 @@ func (s *Store) AddRemote(owner uint32, loop int, id uint32, rep disklog.Replica
 	s.raft.AddRemote(owner, loop, id, rep)
 }
 
+// ErrNotStorageLog stops a recovery whose disk holds a log another kind of daemon wrote, a control-plane voter's.
+var ErrNotStorageLog = errors.New("chunkstore: the disk holds a log that is not a storage node's")
+
+// replayRounds hands the hosted shards a replayed record's rounds. A control-plane voter's group
+// writes its rounds under the owner of the store's own index, which writes only runs: both logs
+// share the superblock, and such a record stops the recovery before it writes anything.
+func (s *Store) replayRounds(ev *disklog.Event, out *Output) error {
+	if slices.ContainsFunc(ev.Entries, func(e disklog.Entry) bool { return e.IsRaft() && e.Owner == indexOwnerID }) {
+		return ErrNotStorageLog
+	}
+	if s.raft == nil {
+		return nil
+	}
+	if err := s.raft.Replayed(ev); err != nil {
+		return err
+	}
+	out.Mail = s.raft.Mail(out.Mail)
+	return nil
+}
+
 // ErrReplicaNotRestored stops a restart whose manifest names a replica no Config.Replicas takes.
 var ErrReplicaNotRestored = errors.New("chunkstore: the disk holds a replica nothing restores")
 
