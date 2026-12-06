@@ -321,6 +321,7 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r.inv.Register(invWedged, func() error { return r.wedgedErr })
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invAdopted, r.adoptedErr)
+	r.inv.Register(invExportCheck, r.exportChecked)
 	r.inv.Register(invCloseToOpen, func() error {
 		if r.truncating {
 			return nil

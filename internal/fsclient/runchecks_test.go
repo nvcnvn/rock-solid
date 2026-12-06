@@ -1,14 +1,38 @@
 package fsclient
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
+
+const invExportCheck = "once the run is quiet, the shard's metadata passes an export's checks (meta.ExportCheck): entries, link counts, each slot's byte counter against its files' sizes and the shard's sum against the counters, orphans and purges"
+
+// exportChecked runs the export check over the current state once the run has ended.
+func (r *fsRun) exportChecked() error {
+	s := r.current()
+	if !r.ended || s == nil {
+		return nil
+	}
+	if err := s.Scan(nil, nil, 1<<20, &r.scan); err != nil {
+		return err
+	}
+	var c meta.ExportCheck
+	for _, kv := range r.scan.KVs {
+		c.Feed(kv.Key, kv.Value)
+	}
+	if f := c.Findings(); len(f) > 0 {
+		return errors.New(strings.Join(f, "; "))
+	}
+	return nil
+}
 
 // purged checks the chunks the daemon called writes of against the current state; a truncate
 // lowers alloc_end below them, which the truncate run's own checks cover.
@@ -361,4 +385,25 @@ func (r *fsRun) orphansKept() error {
 		}
 	}
 	return nil
+}
+
+// The export check runs at the end of every run: a shard sum moved off its slots' counters after
+// seed 0's run fails it.
+func TestAShardSumOffItsCountersFailsTheRun(t *testing.T) {
+	r := newFSRun(t, 0, plants{})
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Tag: meta.SlotSum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res meta.Result
+	if err := r.current().State().Apply(&meta.Txn{Ops: []meta.Op{meta.Update(sum, 0, meta.Add, 1)}}, &res); err != nil {
+		t.Fatal(err)
+	}
+	r.inv.Only(invExportCheck)
+	if err := r.inv.Check(); err == nil || !strings.Contains(err.Error(), "sums") {
+		t.Fatalf("a shard sum one byte off its counters: %v", err)
+	}
 }
