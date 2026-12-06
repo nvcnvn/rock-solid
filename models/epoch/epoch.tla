@@ -3063,6 +3063,17 @@ FoundRecovered ==
                   found == (ChunksOf(p) \ TheDec(n, p, k).unf) \cup UNION {FullFinds(n, p, k, d) : d \in Mem(p, k)}
               IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss)
 
+\* A chunk a member down for a full log would find after the decision
+\* (FullLate) has that member as a recovery source (FullSources): a late
+\* reply finds nothing recovery cannot read.
+FullLateServes ==
+    \A n \in Node, p \in PG :
+       (Running(n) /\ Leads(n, p) /\ Decided(n, p, IvAt(n, p))) =>
+          \A d \in Mem(p, IvAt(n, p)) : \A c \in FullFinds(n, p, IvAt(n, p), d) :
+             /\ dnode[d] # 0
+             /\ Newest(Held(d, c)) = TheDec(n, p, IvAt(n, p)).kept[c]
+             /\ GatedOn(dnode[d], d, c) = {}
+
 \* The resend table names only versions its disk logs, so Known keeps an entry
 \* exactly when the disk holds its version (Held), the set conformance
 \* compares with the store's table.
@@ -3546,6 +3557,9 @@ FillBothPlans == FillPlans \cup FillMovedPlans
 \* and is marked down holding the first, acknowledged, as the PG's one clean
 \* copy.
 FillSourcePlans == {Plan(<<>>, TwoWhole, {"fill", "aimed"})}
+\* FillSourcePlans with a restart of node 1 after: replay gates what disk 1
+\* never settled.
+FillSourceRestartPlans == {[Plan(<<>>, TwoWhole, {"fill", "restart", "aimed1"}) EXCEPT !.k = 2]}
 \* ci-faults and ci-faults-more split FaultPlans, each under the 300 s budget:
 \* MinLiveRaised fits only with PG 2 alone, and deep-faults-more checks it with both.
 FaultPlansFail == WithFlags({MemberFails, MemberFails3, FailRestart, OwnFails, RefusedOwnFails, FailMoved, OwnFailMoved,
