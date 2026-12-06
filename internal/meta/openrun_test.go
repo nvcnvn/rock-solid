@@ -112,8 +112,8 @@ type openFence struct {
 	version uint64
 }
 
-func newOpenRun(t testing.TB, seed uint64, p regPlants) *openRun {
-	set := sim.DefaultSettings()
+func newOpenRun(t testing.TB, seed uint64, p regPlants, clocks runClocks) *openRun {
+	set := clocks.settings()
 	set.PoolBytes = 16 << 20
 	r := &openRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, next: 2, tab: SessionTable{Next: 1}}
 	r.crashAt = 2_000_000 + core.Tick(r.rng.Below(uint64(openCrashGap)))
@@ -706,12 +706,12 @@ func (c *openClient) settle(ctx *core.Context) {
 // crashed, their sessions fenced and acknowledged late, clients cut off from the leader, and the
 // leader crashed, handing its leadership over or stopped; and no owner evicts a running client's
 // session that was not cut off, as its group keeps a majority. Over the twenty seeds the leader
-// stops 27 times and clients end 28 re-registrations while it stands still; the floors
-// sit under the 18 and 21 the leanest of 25 runs of twenty seeds gave.
+// stops 28 times and clients end 47 re-registrations while it stands still; the floors
+// sit under the 23 and 27 the leanest of 25 runs of twenty seeds gave.
 func TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen(t *testing.T) {
 	var paused, regs int
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := newOpenRun(t, seed, regPlants{})
+		r := newOpenRun(t, seed, regPlants{}, slewedClocks)
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -727,7 +727,7 @@ func TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen(t *testing.T) {
 // (seeds 753, 1135, 1389).
 func TestOpenRunsThatOnceEvictedARunningClient(t *testing.T) {
 	for _, seed := range []uint64{753, 1135, 1389} {
-		if err := newOpenRun(t, seed, regPlants{}).run(); err != nil {
+		if err := newOpenRun(t, seed, regPlants{}, steadyClocks).run(); err != nil {
 			t.Errorf("seed %d: %v", seed, err)
 		}
 	}
@@ -735,7 +735,7 @@ func TestOpenRunsThatOnceEvictedARunningClient(t *testing.T) {
 
 // An unlink that frees an open file at once (seed 1), a fenced session's opens closed when its
 // fence commits rather than once it is acknowledged (seed 3), a new owner that frees orphans in
-// its grace period (seed 2), and one whose grace period ends by time alone (seed 1) each free an
+// its grace period (seed 2), and one whose grace period ends by time alone (seed 11) each free an
 // orphan a live session has open.
 func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 	for _, c := range []struct {
@@ -745,10 +745,10 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		{regPlants{unlinkOpen: true}, 1},
 		{regPlants{releaseOnCommit: true}, 3},
 		{regPlants{orphanInGrace: true}, 2},
-		{regPlants{graceByTime: true}, 1},
+		{regPlants{graceByTime: true}, 11},
 	} {
 		var v *sim.Violation
-		if err := newOpenRun(t, c.seed, c.p).run(); !errors.As(err, &v) || v.Name != invOrphanOpen {
+		if err := newOpenRun(t, c.seed, c.p, slewedClocks).run(); !errors.As(err, &v) || v.Name != invOrphanOpen {
 			t.Errorf("plant %+v, seed %d: %v", c.p, c.seed, err)
 		}
 	}
@@ -759,12 +759,12 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 // the filesystem group's leader: the client's re-registration step in flight to it went
 // unanswered until its connection failed, the new owner evicted the session meanwhile, and the
 // mount, under a new session, failed a copy_file_range EIO on a handle of the old one (#50). The
-// leader is cut off 23 times over the twenty seeds; the floor sits under the 17 the leanest of 25
+// leader is cut off 21 times over the twenty seeds; the floor sits under the 17 the leanest of 25
 // runs of twenty seeds gave.
 func TestNoOwnerEvictsARunningClientWhileTheOldOwnerIsCutOff(t *testing.T) {
 	var alone int
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := newOpenRun(t, seed, regPlants{})
+		r := newOpenRun(t, seed, regPlants{}, slewedClocks)
 		r.isolate = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -781,7 +781,7 @@ func TestNoOwnerEvictsARunningClientWhileTheOldOwnerIsCutOff(t *testing.T) {
 // without Router.Led).
 func TestOpenRunsThatOnceEvictedAClientWhileTheOldOwnerWasCutOff(t *testing.T) {
 	for _, seed := range []uint64{31, 57, 109} {
-		r := newOpenRun(t, seed, regPlants{})
+		r := newOpenRun(t, seed, regPlants{}, steadyClocks)
 		r.isolate = true
 		if err := r.run(); err != nil {
 			t.Errorf("seed %d: %v", seed, err)
@@ -792,7 +792,7 @@ func TestOpenRunsThatOnceEvictedAClientWhileTheOldOwnerWasCutOff(t *testing.T) {
 // Seed 6461's leader fails again soon after each election, so its run frees no orphan while the
 // faults go on.
 func TestAnOrphanIsFreedAfterARunWhoseLeaderKeptFailing(t *testing.T) {
-	if err := newOpenRun(t, 6461, regPlants{}).run(); err != nil {
+	if err := newOpenRun(t, 6461, regPlants{}, steadyClocks).run(); err != nil {
 		t.Fatal(err)
 	}
 }

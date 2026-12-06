@@ -67,7 +67,7 @@ type readRun struct {
 func readKey(k int) []byte { return attr(1, 2, uint64(k)+1) }
 
 func newReadRun(t testing.TB, seed uint64, p readPlants) *readRun {
-	set := sim.DefaultSettings()
+	set := slewedClocks.settings()
 	set.PoolBytes = 16 << 20
 	r := &readRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p}
 	r.rebootAt = core.Tick(r.rng.Below(uint64(readRebootGap)))

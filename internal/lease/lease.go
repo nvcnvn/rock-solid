@@ -30,9 +30,11 @@ type Config struct {
 
 // Plants are bugs a test of a holder's owner plants, each the sessions model's counterexample:
 // the lease counted from the grant's arrival rather than its ask's send, a margin without
-// lease_drift, and the step check at 1 + lease_drift / 2.
+// lease_drift, and the step check at 1 + lease_drift / 2; and the epoch change model's
+// neg-holder-slower-clock while its time daemon slews CLOCK_BOOTTIME slow: a holder that counts
+// its lease on CLOCK_BOOTTIME alone.
 type Plants struct {
-	CountFromReply, NoDrift, HalfStep bool
+	CountFromReply, NoDrift, HalfStep, BootOnly bool
 }
 
 // DefaultConfig is a 4 s lease, a 1 s heartbeat, a 100 ms rate gap, a 10 s rate window, a lease_drift of 1%, a max_margin of 50% and core.ResumeThreshold for a suspend that delivers no Resumed.
@@ -101,13 +103,14 @@ type plants struct {
 	slowerClock, beforeBound, widenLate, marginExact, noRunWindow, keepOnNewRun bool
 	noResumedEnd, noStepCheck, stepOnGrantsOnly, halfStep, checkBeforeBound     bool
 	fasterClock, noRestartWait                                                  bool
-	countFromReply, noDrift                                                     bool
+	countFromReply, noDrift, bootOnly                                           bool
 }
 
 // NewHolder holds no lease.
 func NewHolder(cfg Config) *Holder {
 	h := &Holder{cfg: cfg}
 	h.plant.countFromReply, h.plant.noDrift, h.plant.halfStep = cfg.Plants.CountFromReply, cfg.Plants.NoDrift, cfg.Plants.HalfStep
+	h.plant.bootOnly = cfg.Plants.BootOnly
 	return h
 }
 
@@ -318,6 +321,9 @@ func (h *Holder) valid(p *held, t Time) bool {
 		return false
 	}
 	left := h.left(p)
+	if h.plant.bootOnly {
+		return sub(t.Boot, p.csB) < left
+	}
 	if h.plant.slowerClock {
 		return sub(t.Raw, p.cs) < left || sub(t.Boot, p.csB) < left
 	}
@@ -334,6 +340,9 @@ func (h *Holder) left(p *held) core.Tick {
 // end is the boot time at which the lease from p ends, the earlier of the two clocks' ends read as boot ticks.
 func (h *Holder) end(p *held, t Time) core.Tick {
 	left := h.left(p)
+	if h.plant.bootOnly {
+		return p.csB + left
+	}
 	return min(p.csB+left, t.Boot+sub(p.cs+left, t.Raw))
 }
 

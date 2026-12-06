@@ -39,9 +39,9 @@ type SessionClient struct {
 // clientPlants are bugs a test plants in a session's client, each the sessions model's
 // counterexample of the same name: a lease counted from an answer's arrival, one that does not end
 // lease_drift early, leases kept across Resumed, the step check at 1 + lease_drift / 2, and one
-// rate window per leader node across its runs.
+// rate window per leader node across its runs; and a lease counted on CLOCK_BOOTTIME alone.
 type clientPlants struct {
-	countFromReply, noDrift, ignoreResumed, fixedStepCheck, windowPerNode bool
+	countFromReply, noDrift, ignoreResumed, fixedStepCheck, windowPerNode, bootOnly bool
 }
 
 // NewSessionClient is the session client of a daemon on node, holding leases under cfg, which
@@ -61,7 +61,7 @@ func (s *SessionClient) over() {
 	s.id, s.start, s.first, s.last = 0, s.rng.Uint64(), s.base|(s.seq+1), 0
 	s.answered, s.arrived, s.grantors = 0, 0, s.grantors[:0]
 	c := s.cfg
-	c.Plants = lease.Plants{CountFromReply: s.plant.countFromReply, NoDrift: s.plant.noDrift, HalfStep: s.plant.fixedStepCheck}
+	c.Plants = lease.Plants{CountFromReply: s.plant.countFromReply, NoDrift: s.plant.noDrift, HalfStep: s.plant.fixedStepCheck, BootOnly: s.plant.bootOnly}
 	s.h = lease.NewHolder(c)
 }
 

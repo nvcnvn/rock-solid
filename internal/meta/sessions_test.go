@@ -585,33 +585,6 @@ const (
 	invOneStart     = "a start sent again makes one session"
 )
 
-// sessClock is a node's two clocks in the session run: from each segment's real time on, they read
-// its readings plus the real time since times its rates.
-type sessClock struct{ segs []clockSeg }
-
-type clockSeg struct {
-	from, boot, raw core.Tick
-	bootPPM, rawPPM uint64
-}
-
-func (c *sessClock) at(t core.Tick) lease.Time {
-	i := len(c.segs) - 1
-	for c.segs[i].from > t {
-		i--
-	}
-	s := &c.segs[i]
-	d := uint64(t - s.from)
-	return lease.Time{Boot: s.boot + core.Tick(d*s.bootPPM/lease.PPM), Raw: s.raw + core.Tick(d*s.rawPPM/lease.PPM)}
-}
-
-// set runs the clocks at new rates from real time t on, 0 for stood still.
-func (c *sessClock) set(t core.Tick, bootPPM, rawPPM uint64) {
-	lt := c.at(t)
-	c.segs = append(c.segs, clockSeg{from: t, boot: lt.Boot, raw: lt.Raw, bootPPM: bootPPM, rawPPM: rawPPM})
-}
-
-func (c *sessClock) rates() (uint64, uint64) { s := c.segs[len(c.segs)-1]; return s.bootPPM, s.rawPPM }
-
 // clientLease is a client's lease settings with no Resume: the run draws no suspend that delivers
 // no Resumed, and the leader's rules must hold without the second a client leaves for one.
 var clientLease = func() lease.Config { c := ClientLease; c.Resume = 0; return c }()
@@ -645,8 +618,10 @@ type sessMsg struct {
 
 // No session is fenced while its client's own lease, counted by lease.Holder on clocks at their own
 // rates, still runs: through failovers, deposed leaders answering until their leases end, stalls,
-// lost and delayed messages, evictions and daemons that die. Every new leader reads the table back
-// as committed, no ID is given twice, and a dead daemon's session is fenced and acknowledged.
+// lost and delayed messages, evictions, daemons that die, and each node's and client's time daemon
+// slewing CLOCK_BOOTTIME up to 22.6% from its raw clock, a new slew now and then. Every new leader
+// reads the table back as committed, no ID is given twice, and a dead daemon's session is fenced
+// and acknowledged.
 func TestNoSessionIsFencedWhileItsClientsLeaseRuns(t *testing.T) {
 	seeds.Run(t, 0, 20, func(seed uint64) {
 		if err := sessionRun(t, seed, sessionPlants{}, clientPlants{}, ""); err != nil {
@@ -682,11 +657,11 @@ func TestPlantedSessionBugsFenceEarly(t *testing.T) {
 		n    uint64
 		pl   sessionPlants
 	}{
-		{"session_lease for an unmeasured session", 190, sessionPlants{deadWaitLease: true}},
-		{"session_lease on the leader's own clock", 190, sessionPlants{countOnOwnClock: true}},
+		{"session_lease for an unmeasured session", 310, sessionPlants{deadWaitLease: true}},
+		{"session_lease on the leader's own clock", 310, sessionPlants{countOnOwnClock: true}},
 		{"an eviction fenced at once", 10, sessionPlants{evictAtOnce: true}},
-		{"no full lease after a failover", 130, sessionPlants{noFullLease: true}},
-		{"renewals answered without the leader lease", 55, sessionPlants{answerWithoutLease: true}},
+		{"no full lease after a failover", 500, sessionPlants{noFullLease: true}},
+		{"renewals answered without the leader lease", 70, sessionPlants{answerWithoutLease: true}},
 	} {
 		if !breaksWithin(t, p.n, p.pl, clientPlants{}, invSessionLease) {
 			t.Errorf("%s: %d seeds fenced no session early", p.name, p.n)
@@ -736,15 +711,17 @@ func TestPlantedLockBugsBreakTheLockInvariants(t *testing.T) {
 
 // Each planted client-side bug of the sessions model breaks its invariant in one of the first n
 // seeds of the seeded run: a lease counted from an answer's arrival outlasts the leader's count
-// after a delayed answer (10 of 500 seeds), and one kept across Resumed after the client's VM stood
-// still (72 of 500); the step check at 1 + lease_drift / 2 trips on a leader more than 0.5% fast
-// (437 of 500), and one rate window across a leader node's runs on a run at another rate (48 of
-// 500). A lease that does not end lease_drift early breaks "no session is fenced while its
-// client's own lease still runs" only in the drift scenario. In the seeded run the leader's rate
-// bound, taken over one heartbeat, overshoots by the run's round trips of tens of milliseconds,
-// more than a rise within the headroom; and the plant's margin, less lease_drift, is also its step
-// check's, so a rise there can trip it (5 of 200 seeds), which ends the lease, safely, before the
-// leader's count.
+// after a delayed answer (8 of 500 seeds), and one kept across Resumed after the client's VM stood
+// still (65 of 500); the step check at 1 + lease_drift / 2 trips on a leader more than 0.5% fast
+// (434 of 500), and one rate window across a leader node's runs on a run at another rate (48 of
+// 500). A lease counted on CLOCK_BOOTTIME alone outlasts the leader's count once the client's time
+// daemon slews it slow (53 of 500, and 9 with the second a production holder ends early, which
+// covers 22.6% of a 4 s lease but not of the 10 s session lease). A lease that does not end
+// lease_drift early breaks "no session is fenced while its client's own lease still runs" only in
+// the drift scenario. In the seeded run the leader's rate bound, taken over one heartbeat,
+// overshoots by the run's round trips of tens of milliseconds, more than a rise within the
+// headroom; and the plant's margin, less lease_drift, is also its step check's, so a rise there can
+// trip it (5 of 200 seeds), which ends the lease, safely, before the leader's count.
 func TestPlantedClientSessionBugs(t *testing.T) {
 	for _, p := range []struct {
 		name string
@@ -752,8 +729,9 @@ func TestPlantedClientSessionBugs(t *testing.T) {
 		cp   clientPlants
 		inv  string
 	}{
-		{"a lease counted from the answer", 250, clientPlants{countFromReply: true}, invSessionLease},
-		{"leases kept across Resumed", 35, clientPlants{ignoreResumed: true}, invSessionLease},
+		{"a lease counted from the answer", 310, clientPlants{countFromReply: true}, invSessionLease},
+		{"leases kept across Resumed", 40, clientPlants{ignoreResumed: true}, invSessionLease},
+		{"a lease counted on CLOCK_BOOTTIME alone", 50, clientPlants{bootOnly: true}, invSessionLease},
 		{"the step check at 1 + lease_drift / 2", 3, clientPlants{fixedStepCheck: true}, invNoTrip},
 		{"one rate window per leader node", 52, clientPlants{windowPerNode: true}, invNoTrip},
 	} {
@@ -972,6 +950,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	lk := rand.New(rand.NewPCG(seed, 10))
 	fly := rand.New(rand.NewPCG(seed, 11))
 	cf := rand.New(rand.NewPCG(seed, 12))
+	sw := rand.New(rand.NewPCG(seed, 13))
 	ticks := func(n int) core.Tick { return core.Tick(rng.IntN(n+1)) * step }
 	rates := func(rng *rand.Rand) (uint64, uint64) {
 		raw := 900_000 + rng.Uint64N(200_001)
@@ -1239,7 +1218,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			}
 		}
 		if faults && now >= stallTo && rng.IntN(3000) == 0 {
-			stallTo, owed = now+250*step+ticks(250), map[uint64]core.Tick{}
+			stallTo, owed = now+250*step+ticks(250), stallOwed(owed)
 		}
 		if faults && deaths < 2 && rng.IntN(4000) == 0 {
 			if c := clients[rng.IntN(len(clients))]; !c.dead {
@@ -1276,6 +1255,16 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			up := lease.PPM + cf.Uint64N(4_501)
 			nodes[n].set(now, boot*up/lease.PPM, raw*up/lease.PPM)
 			rose[n] = true
+		}
+		// Now and then a node's or a client's time daemon, each on its own, sets a new slew.
+		if sw.IntN(500) == 0 && !steadySessionSeeds[seed] {
+			var clk *sessClock
+			if k := sw.IntN(len(nodes) + len(clients)); k < len(nodes) {
+				clk = &nodes[k]
+			} else if c := clients[k-len(nodes)]; !stopped(c) {
+				clk = &c.clk
+			}
+			clk.reslew(now, sw)
 		}
 		stalled := now < stallTo
 

@@ -146,8 +146,8 @@ type purgeOp struct {
 	at    core.Tick
 }
 
-func newPurgeRun(t testing.TB, seed uint64, p purgePlants, over bool) *purgeRun {
-	set := sim.DefaultSettings()
+func newPurgeRun(t testing.TB, seed uint64, p purgePlants, over bool, clocks runClocks) *purgeRun {
+	set := clocks.settings()
 	set.PoolBytes = 16 << 20
 	r := &purgeRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, over: over, next: 2, cut: -1, unlinks: map[uint64]uint64{}, fs: FS{Volume: 1, overwriteEntry: over, truncAtChunk: p.truncAtChunk}}
 	r.moveAt = purgeMoveAt + core.Tick(r.rng.Below(uint64(purgeMoveGap)))
@@ -551,7 +551,7 @@ func (r *purgeRun) check() error {
 		}
 		a, ok := r.attr(l, f)
 		linked := ok && a.Nlink > 0
-		if !linked && slices.ContainsFunc(f.exp[:], func(b []byte) bool { return b != nil }) {
+		if !linked && !purgeCountAnsweredOnly && slices.ContainsFunc(f.exp[:], func(b []byte) bool { return b != nil }) {
 			r.punched++
 		}
 		for c := range uint32(purgeChunks) {
@@ -687,7 +687,7 @@ func (m *purgeRep) answers(ctx *core.Context, acts []core.Action) []core.Action 
 // land after its term ended, and files written again where an earlier purge ran.
 func TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains(t *testing.T) {
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		if err := newPurgeRun(t, seed, purgePlants{}, false).run(); err != nil {
+		if err := newPurgeRun(t, seed, purgePlants{}, false, slewedClocks).run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
@@ -701,7 +701,7 @@ func TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains(t *testing.T) {
 // removal of a run (seed 283285) committed with its answer lost to its leader's reboot.
 func TestPurgeRunsThatOnceFailed(t *testing.T) {
 	for _, seed := range []uint64{316, 54294, 156274, 283285} {
-		if err := newPurgeRun(t, seed, purgePlants{}, false).run(); err != nil {
+		if err := newPurgeRun(t, seed, purgePlants{}, false, steadyClocks).run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	}
@@ -709,11 +709,11 @@ func TestPurgeRunsThatOnceFailed(t *testing.T) {
 
 // A new purge range that replaces the pending one (seed 1) leaves a truncated file's chunks past
 // the alloc_end its unlink read. Progress recorded while the punches before it are in flight (seed
-// 27) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
-// that carry no term (seed 286) let an older term's punch land after the chunk was written again,
-// losing a written byte. A run removed without its checks (seed 2), as a blind Delete repeated
+// 1) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
+// that carry no term (seed 107) let an older term's punch land after the chunk was written again,
+// losing a written byte. A run removed without its checks (seed 5), as a blind Delete repeated
 // after an election is, removes an entry added inside it. A first punch that leaves the rest of
-// its partial block (seed 2), or a truncate's range from the next chunk (seed 1), leaves a byte the
+// its partial block (seed 3), or a truncate's range from the next chunk (seed 2), leaves a byte the
 // truncate cut.
 func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 	for _, c := range []struct {
@@ -723,14 +723,14 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		lost string
 	}{
 		{purgePlants{}, true, 1, "of deleted inode"},
-		{purgePlants{progressBeforePunch: true}, false, 27, "of deleted inode"},
-		{purgePlants{noTerm: true}, false, 286, "before its unlink"},
-		{purgePlants{uncheckedRemoval: true}, false, 2, "of deleted inode"},
-		{purgePlants{skipPartialBlock: true}, false, 2, "want 0x0"},
-		{purgePlants{truncAtChunk: true}, false, 1, "want 0x0"},
+		{purgePlants{progressBeforePunch: true}, false, 1, "of deleted inode"},
+		{purgePlants{noTerm: true}, false, 107, "before its unlink"},
+		{purgePlants{uncheckedRemoval: true}, false, 5, "of deleted inode"},
+		{purgePlants{skipPartialBlock: true}, false, 3, "want 0x0"},
+		{purgePlants{truncAtChunk: true}, false, 2, "want 0x0"},
 	} {
 		var v *sim.Violation
-		if err := newPurgeRun(t, c.seed, c.p, c.over).run(); !errors.As(err, &v) || v.Name != invPurged || !strings.Contains(err.Error(), c.lost) {
+		if err := newPurgeRun(t, c.seed, c.p, c.over, slewedClocks).run(); !errors.As(err, &v) || v.Name != invPurged || !strings.Contains(err.Error(), c.lost) {
 			t.Errorf("plant %+v, overwrite %v, seed %d: %v", c.p, c.over, c.seed, err)
 		}
 	}
