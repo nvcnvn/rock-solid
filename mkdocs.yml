@@ -75,6 +75,7 @@ nav:
       - docs/design/file-frontend-ops.md
       - docs/design/block-and-snapshots.md
       - docs/design/operating.md
+      - docs/design/safe-operations.md
       - docs/design/operator-tools.md
       - docs/design/modularity.md
       - docs/design/testing.md
@@ -117,5 +118,6 @@ nav:
       - docs/checklist/phase-6-volumes.md
       - docs/checklist/phase-6-locks.md
       - docs/checklist/phase-6-operating.md
+      - docs/checklist/phase-6-repair.md
       - docs/checklist/phase-6-testing.md
       - docs/checklist/phase-7.md

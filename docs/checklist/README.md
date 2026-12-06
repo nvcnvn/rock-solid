@@ -36,7 +36,9 @@ One file per phase, or per part of a long one, in build order:
 - [Phase 6: locks](phase-6-locks.md)
   - Locks
 - [Phase 6: operating the cluster](phase-6-operating.md)
-  - Operating the cluster · Metadata repair · Automation and overrides
+  - Operating the cluster
+- [Phase 6: metadata repair, automation and overrides](phase-6-repair.md)
+  - Metadata repair · Automation and overrides
 - [Phase 6: the web UI](phase-6-web-ui.md)
   - Web UI
 - [Phase 6: file system test runs](phase-6-testing.md)

@@ -2,7 +2,7 @@
 
 rock-solid is distributed storage in Go for small Kubernetes clusters, with ReadWriteMany shared filesystems first and block volumes and S3 after. Its core is two parts, the ChunkStore for data and the MetaStore for metadata, under protocol frontends and over pluggable I/O drivers. This directory is its design: how each part works, every decision with what forced it and what it costs, and the alternatives weighed. Each file holds one topic, and each fact lives in the one file that owns it; the others link there.
 
-Read [Overview](overview.md) first: the goals, where rock-solid sits among other systems, and the architecture in one picture. Then the layers bottom up: the data layer from [Data layer: ChunkStore](chunkstore.md) to [Freeing space](freeing-space.md), the metadata layer from [Metadata layer: MetaStore](metastore.md), and the frontends from [File frontend: RWX filesystem](file-frontend.md). [Operating the cluster](operating.md) and [Operator tools](operator-tools.md) are the operator's view (the [install guide](../install.md) sets a cluster up), [Modularity](modularity.md) the shape of the code, and [Testing strategy](testing.md) to [Consistency checks, real clusters and CI](testing-clusters.md) how it is tested. The [alternatives](alternatives.md) tables gather every decision in one place, the [roadmap](roadmap.md) orders the work into phases with its open questions, and [Spikes and studies](spikes.md) lists what each experiment decided. The [build checklist](../checklist/README.md) breaks the roadmap's phases 1 to 7 into reviewable items.
+Read [Overview](overview.md) first: the goals, where rock-solid sits among other systems, and the architecture in one picture. Then the layers bottom up: the data layer from [Data layer: ChunkStore](chunkstore.md) to [Freeing space](freeing-space.md), the metadata layer from [Metadata layer: MetaStore](metastore.md), and the frontends from [File frontend: RWX filesystem](file-frontend.md). [Operating the cluster](operating.md), [Metadata exports and safe operations](safe-operations.md) and [Operator tools](operator-tools.md) are the operator's view (the [install guide](../install.md) sets a cluster up), [Modularity](modularity.md) the shape of the code, and [Testing strategy](testing.md) to [Consistency checks, real clusters and CI](testing-clusters.md) how it is tested. The [alternatives](alternatives.md) tables gather every decision in one place, the [roadmap](roadmap.md) orders the work into phases with its open questions, and [Spikes and studies](spikes.md) lists what each experiment decided. The [build checklist](../checklist/README.md) breaks the roadmap's phases 1 to 7 into reviewable items.
 
 Terms such as primary, placement group, epoch or fencing are explained in the [glossary](../glossary.md).
 
@@ -62,8 +62,9 @@ The files in reading order, each with its sections:
   - [The collector](operating.md#the-collector): Running off the cluster · Finding the nodes · Kubernetes through `kubectl` · No authentication in v1 · Which cluster map · Disagreements
   - [Health states](operating.md#health-states)
   - [Alerts and capacity](operating.md#alerts-and-capacity): One rule set · No automatic drain · Capacity in usable terms · Rebuilds
-  - [Metadata exports](operating.md#metadata-exports): One index per group, read in steps · Its own format · An export counts only once verified · Restore finds the data again
-  - [Safe operations](operating.md#safe-operations): Rolling upgrade · Planned maintenance · Safe to stop
+- [Metadata exports and safe operations](safe-operations.md)
+  - [Metadata exports](safe-operations.md#metadata-exports): One index per group, read in steps · Its own format · An export counts only once verified · Restore finds the data again
+  - [Safe operations](safe-operations.md#safe-operations): Rolling upgrade · Planned maintenance · Safe to stop
 - [Automation and overrides](automation.md)
 - [Operator tools](operator-tools.md)
   - [The auditor](operator-tools.md#the-auditor)
