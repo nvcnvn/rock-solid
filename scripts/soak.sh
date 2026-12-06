@@ -37,6 +37,9 @@ roomy() {
 	free=$(($(df --output=avail -k "$base" | tail -1) >> 20))
 	[ "$free" -ge "${RS_SOAK_FREE_GB:-30}" ] || { echo "soak.sh: $free GB free in $base, under RS_SOAK_FREE_GB (${RS_SOAK_FREE_GB:-30})" >&2; return 1; }
 }
+# prune drops the disks of all but the newest RS_SOAK_KEEP (3) kept runs; an older one keeps its
+# logs and views. --forever prunes too, as a build's own soak.sh may not.
+prune() { ls -d "$base"/kept.* 2>/dev/null | head -n -"${RS_SOAK_KEEP:-3}" | while read -r k; do rm -f "$k"/dev-* "$k/ctl-disk"; done; }
 
 if [ "${1:-}" = --forever ]; then
 	exec 8>"$base/forever.lock"
@@ -53,6 +56,7 @@ if [ "${1:-}" = --forever ]; then
 		git archive "$sha" | tar -x -C "$base/src"
 		echo "soak.sh: soaking $sha for ${RS_SOAK_HOURS:-6} h"
 		RS_SOAK_TREE=$base/src RS_SOAK_BUILD=${sha:0:8} RS_SOAK_MINUTES=$((${RS_SOAK_HOURS:-6} * 60)) "$base/src/scripts/soak.sh" || touch "$base/failed-$sha"
+		prune
 	done
 	exit 0
 fi
@@ -197,8 +201,7 @@ cleanup() {
 	# The disks are kept for `rock-solid inspect`; their unwritten ranges need no space.
 	for d in "$work"/dev-* "$work/ctl-disk"; do fallocate -d "$d" 2>/dev/null || true; done
 	mv "$work" "$kept"
-	# Only the newest RS_SOAK_KEEP (3) kept runs keep their disks; an older one keeps its logs and views.
-	ls -d "$base"/kept.* | head -n -"${RS_SOAK_KEEP:-3}" | while read -r k; do rm -f "$k"/dev-* "$k/ctl-disk"; done
+	prune
 	summary "$kept" "$rc"
 }
 trap cleanup EXIT
