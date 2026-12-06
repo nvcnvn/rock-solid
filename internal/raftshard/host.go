@@ -885,9 +885,11 @@ func (hd *hosted) nextRewrite(pool core.BufPool, maxBlob uint64) (disklog.Item, 
 
 // close makes the blobs since the last whole round one round, appending to dead the blobs that
 // frees. A hard state in it frees the round that held the newest one before, once every index that
-// round holds is compacted, and no other: a compaction frees every other round it covers.
+// round holds is compacted, and no other: a compaction frees every other round it covers. A full
+// rewrite frees every round before it, as does a round of the base alone of a shard whose every
+// round holds only that base.
 func (hd *hosted) close(sum summary, dead []disklog.BlobRef) []disklog.BlobRef {
-	if sum.full {
+	if sum.full || sum.boot && hd.onlyBoot() {
 		dead = append(dead, hd.refs[:hd.closed]...)
 		hd.refs = append(hd.refs[:0], hd.refs[hd.closed:]...)
 		hd.rounds, hd.closed, hd.newest = hd.rounds[:0], 0, -1
@@ -903,6 +905,12 @@ func (hd *hosted) close(sum summary, dead []disklog.BlobRef) []disklog.BlobRef {
 		dead = hd.collect(dead)
 	}
 	return dead
+}
+
+// onlyBoot reports whether every live round of hd holds at most a base's metadata: a shard that
+// never had a hard state, whose newest such round holds all it has.
+func (hd *hosted) onlyBoot() bool {
+	return hd.newest < 0 && !slices.ContainsFunc(hd.rounds, func(r liveRound) bool { return !r.boot })
 }
 
 // collect drops the rounds a restart no longer needs, appending their blobs to dead.
@@ -1121,7 +1129,8 @@ func (h *Host) RemoteIndexes(dst []disklog.CheckpointIndex, durable uint64) []di
 // needs lies at or before lsn keeps there, as a checkpoint does with lsn its last manifest's base,
 // so no shard holds the replay floor back for good: the hard state and removal flag of an idle
 // shard, whose oldest round is the one holding its newest hard state and holds no entry past the
-// compaction; and every entry past the base, with the newest hard state, of a shard whose oldest
+// compaction; the base of a shard that never had a hard state, a replica its leader has not
+// reached; and every entry past the base, with the newest hard state, of a shard whose oldest
 // round holds an entry past its commit, as a follower's whose leader is gone does, once its storage
 // took every round reported durable. That full rewrite goes out a few blobs at a time, as Retry
 // finds buffers for them, the shard's own rounds waiting behind it, and once durable makes every
@@ -1150,10 +1159,13 @@ func (h *Host) Rewrite(ctx *core.Context, lsn uint64, out *disklog.Output) error
 
 // rewrite decides what of hd, with no round of its own in flight or waiting and no full rewrite
 // going out, a checkpoint whose last manifest's base is lsn writes again: a round of its hard
-// state, returned, or a full rewrite, which it starts in hd.rw.
+// state or, with none yet, of its base, returned, or a full rewrite, which it starts in hd.rw.
 func (hd *hosted) rewrite(lsn uint64) (Round, bool) {
-	if hd.newest < 0 || hd.refs[0].LSN > lsn {
+	if len(hd.refs) == 0 || hd.refs[0].LSN > lsn {
 		return Round{}, false
+	}
+	if hd.newest < 0 {
+		return Round{Snapshot: raftpb.Snapshot{Metadata: hd.st.Base()}}, hd.onlyBoot()
 	}
 	newest := &hd.rounds[hd.newest]
 	switch {

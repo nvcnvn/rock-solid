@@ -214,8 +214,8 @@ func (r *Rounds) FullDue(applied uint64) bool {
 
 // Rewrite writes again, as Host.Rewrite does, what the shard keeps at or before lsn, the base the
 // owner mailed with a due checkpoint's durable manifest, that of the due manifest before it, once
-// the shard has compacted to what that checkpoint recorded: an idle shard's hard state in a round
-// of Rounds' own, or a full rewrite of a shard whose oldest round holds an entry past its commit. A shard with a round of the
+// the shard has compacted to what that checkpoint recorded: an idle shard's hard state, or the base
+// of one that never had a hard state, in a round of Rounds' own, or a full rewrite of a shard whose oldest round holds an entry past its commit. A shard with a round of the
 // replica's queued or in flight, or blobs of its own, is left as it is. The shard's loop.Shard
 // marks the shard once HasReady.
 func (r *Rounds) Rewrite(lsn uint64) {

@@ -195,11 +195,12 @@ func (s *Storage) replay(kind disklog.BlobKind, payload []byte) (summary, error)
 // snapshot's, and whether it holds a hard state; done marks a whole round. The removal needs no
 // count of its own: its round holds the hard state, and every later round carries the flag. state,
 // removed and deleted are the round's hard state and flags, which a rewrite repeats; full marks a
-// rewrite holding every entry past the base, which every round before it needs no more.
+// rewrite holding every entry past the base, which every round before it needs no more; boot marks
+// a round holding at most a base's metadata, as a new replica's boot state and its rewrite do.
 type summary struct {
-	last                             uint64
-	hs, done, removed, deleted, full bool
-	state                            raftpb.HardState
+	last                                   uint64
+	hs, done, removed, deleted, full, boot bool
+	state                                  raftpb.HardState
 }
 
 func summarize(r *Round) summary {
@@ -208,6 +209,7 @@ func summarize(r *Round) summary {
 	if n := len(r.Entries); n > 0 {
 		sum.last = r.Entries[n-1].Index
 	}
+	sum.boot = len(r.Entries) == 0 && !sum.hs && !r.Removed && !r.Deleted && !r.Runs
 	return sum
 }
 
