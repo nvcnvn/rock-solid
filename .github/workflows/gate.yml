@@ -95,8 +95,10 @@ jobs:
   # Lists the ci and negative configurations to check: those with no pass cached under the hash of
   # their model's spec, the configuration and the TLC pin, as the nightly deep job keys its passes.
   # Only passes saved by a push to main or gate/** count; a pull request's go to its own scope.
+  # On a push, plan and gate run on the SYS-2's sys2-gate runner, so neither waits for one of the
+  # account's hosted runners; a pull request's run hosted, as a fork's code must not reach the SYS-2.
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -235,7 +237,7 @@ jobs:
   gate:
     if: always()
     needs: [lint, test, seeds, plan, models, conform]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}

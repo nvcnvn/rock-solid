@@ -19,6 +19,10 @@
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants
 #   scripts/conform.sh plants lease     the lease plants alone
+#   scripts/conform.sh plants resend|slow|rest
+#                                       a third of the plants, as the gate's three jobs run them: the
+#                                       resend plants; the primary-change plants of pslow, then the voter
+#                                       and lease plants; the other primary-change plants
 # Each trace is one light TLC process with its own directory: one worker, HEAP (default 2g), TLC_SECONDS
 # (default 400). JOBS (default 1) of them run at once, and the lines print in order when all are done.
 # DEADLINE=seconds ends the run that long after it starts: a trace still unchecked then gives no verdict,
@@ -302,6 +306,22 @@ each() {
 
 # The resend table's plants, set in the resending primary-change run.
 rplants="noResendTable resendAtOnce resendBeforeHolds writerAtLog noWatermark trimOnAnswer recoveryForgetsIds recoveryLiveOnly"
+# The primary-change plants whose traces take about half of those plants' TLC time on seeds 0 to 9, so that each
+# part takes about as long as the resend plants.
+pslow="fenceOnArrival neverAsk coverAtRead recoverSelfOnly memberNoAsk editKeepsInterval"
+
+# mine succeeds when plant $1 is one of PLANTS (default all) and of the plants part $part runs (default all).
+mine() {
+	[ -z "${PLANTS:-}" ] || case " $PLANTS " in *" $1 "*) ;; *) return 1 ;; esac
+	local kind slow=no
+	kind=$(baseline "$1")
+	case " $pslow " in *" $1 "*) slow=yes ;; esac
+	case $part in
+	resend) [ "$kind" = resend ] ;;
+	slow) [ $slow = yes ] ;;
+	rest) [ "$kind" = primaries ] && [ $slow = no ] ;;
+	esac
+}
 
 # leaseplants checks each seed's lease trace and, on seeds whose trace passes, the trace under each lease plant of PLANTS
 # (default all): internal/lease's leaseConformPlants and noResumeMargin, a holder with Resume 0. The lease trace compares
@@ -371,19 +391,35 @@ fi
 if [ "${1:-}" = plants ]; then
 	# The plants' 40 seeds take 450 s of go test on the M4 Pro and past go test's default 10 minutes on a
 	# hosted runner.
+	part=${2:-}
+	want=${PLANTS:-}
+	case $part in
+	"") tests='TestPlantsKeepTraces|TestConformResendSeeds|TestResendPlantsKeepTraces' kinds="primaries resend" ;;
+	resend) tests='TestConformResendSeeds|TestResendPlantsKeepTraces' kinds=resend ;;
+	slow) tests=TestPlantsKeepTraces kinds=primaries want=${PLANTS:-$pslow} ;;
+	rest) tests=TestPlantsKeepTraces kinds=primaries ;;
+	*)
+		echo "conform.sh: no plants part $part" >&2
+		exit 2
+		;;
+	esac
 	rm -f "$tmp"/traces/*
-	CONFORM_DIR=$tmp/traces CONFORM_PLANTS=${PLANTS:-} GOMEMLIMIT=4GiB go test -p 4 -timeout 60m ./internal/chunkstore -run '^(TestPlantsKeepTraces|TestConformResendSeeds|TestResendPlantsKeepTraces)$' \
+	CONFORM_DIR=$tmp/traces CONFORM_PLANTS=$want GOMEMLIMIT=4GiB go test -p 4 -timeout 60m ./internal/chunkstore -run "^($tests)\$" \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	for f in "$tmp"/traces/*.trace; do
+		name=$(basename "$f" .trace)
+		case ${name%-*} in primaries | resend) ;; *) mine "${name%-*}" || rm "$f" ;; esac
+	done
 	go build -o "$tmp/tracedata" ./tools/tracedata
 	seeds=$(seq "${FIRST:-0}" $((${FIRST:-0} + ${COUNT:-10} - 1)))
 	bases=()
 	for seed in $seeds; do
-		bases+=("$tmp/traces/primaries-$seed.trace" "$tmp/traces/resend-$seed.trace")
+		for b in $kinds; do bases+=("$tmp/traces/$b-$seed.trace"); done
 	done
 	each plain "${bases[@]}"
 	rows=()
 	for seed in $seeds; do
-		for b in primaries resend; do
+		for b in $kinds; do
 			dir=$tmp/check/$b-$seed
 			if grep -q '^ok' "$dir/verdict"; then steps "$dir/trace_data.tla" >"$dir/base.lines"; fi
 		done
@@ -396,7 +432,7 @@ if [ "${1:-}" = plants ]; then
 	each planted ${rows[@]+"${rows[@]}"}
 	failed=0
 	for seed in $seeds; do
-		for b in primaries resend; do
+		for b in $kinds; do
 			dir=$tmp/check/$b-$seed
 			if ! grep -q '^ok' "$dir/verdict"; then
 				echo "FAIL seed $seed: $b baseline fails, no evidence: $(head -1 "$dir/verdict")"
@@ -417,7 +453,7 @@ if [ "${1:-}" = plants ]; then
 		recoverFromListed listerVetoes listerOrders noDegradedHold ownInterval reportDecided removeOnActivation sendEpoch goneWhileUp
 		noResendTable resendAtOnce resendBeforeHolds writerAtLog trimOnAnswer recoveryForgetsIds recoveryLiveOnly"
 	for plant in $ecaught; do
-		[ -z "${PLANTS:-}" ] || case " $PLANTS " in *" $plant "*) ;; *) continue ;; esac
+		mine "$plant" || continue
 		fired=0 rejected=0
 		for seed in $seeds; do
 			line=$tmp/check/$plant-$seed/line
@@ -440,6 +476,10 @@ if [ "${1:-}" = plants ]; then
 			echo "$plant: caught, rejected on $rejected of the $fired seeds it fired on"
 		fi
 	done
+	if [ "$part" = resend ] || [ "$part" = rest ]; then
+		! late || failed=1
+		exit $failed
+	fi
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/raftshard -run '^TestVoterPlantsKeepTraces$'
 	go build -o "$tmp/votersdata" ./tools/votersdata

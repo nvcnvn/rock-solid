@@ -11,7 +11,7 @@ on:
   workflow_call:
     inputs:
       scripted:
-        description: Run seeds 0 to 39 with the scripted traces, as the gate workflow does
+        description: Run seeds 0 to 39 with the scripted traces, and the plants in parts, as the gate workflow does
         type: boolean
         default: false
 
@@ -48,16 +48,16 @@ env:
   DEADLINE: "19200"
 
 jobs:
-  # A gate's run takes two hosted runners, sweep and plants side by side in about 37 minutes each,
-  # where the SYS-2's one gate runner took them in turn; a hosted runner's traces take about 1.6 times
-  # the SYS-2's, its slowest of the gate's 976 s. A nightly run, hours long, stays on the SYS-2,
-  # never for a pull request: a fork's code must not run on it. It keeps its Go cache on its own disk.
+  # A gate's run takes five hosted runners side by side: the sweep in two halves of seeds and the
+  # plants in conform.sh's three parts. A hosted runner's traces take about 1.6 times the SYS-2's. A nightly run, hours long, stays on the
+  # SYS-2, never for a pull request: a fork's code must not run on it. It keeps its Go cache on its own disk.
   traces:
     if: inputs.scripted || github.event_name != 'pull_request'
+    name: traces (${{ matrix.mode }}${{ matrix.part != '' && format(' {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        mode: [sweep, plants]
+        include: ${{ fromJSON(inputs.scripted && '[{"mode":"sweep","part":"0"},{"mode":"sweep","part":"20"},{"mode":"plants","part":"slow"},{"mode":"plants","part":"rest"},{"mode":"plants","part":"resend"}]' || '[{"mode":"sweep","part":""},{"mode":"plants","part":""}]') }}
     runs-on: ${{ inputs.scripted && 'ubuntu-latest' || fromJSON('["self-hosted", "sys2"]') }}
     timeout-minutes: 340
     steps:
@@ -75,10 +75,12 @@ jobs:
         env:
           INPUT_FIRST: ${{ inputs.first }}
           SCRIPTED: ${{ inputs.scripted }}
-        # The gate runs seeds 0 to 39 with the scripted traces; a nightly run sweeps new ones.
+          PART: ${{ matrix.part }}
+        # The gate runs seeds 0 to 39 with the scripted traces, 20 from PART in each sweep job; a nightly
+        # run sweeps new ones.
         run: |
           if [ "$SCRIPTED" = true ]; then
-            printf 'first=0\ncount=40\nrun=TestConform|%s\n' "$RUN" >>"$GITHUB_OUTPUT"
+            printf 'first=%s\ncount=20\nrun=TestConform|%s\n' "$PART" "$RUN" >>"$GITHUB_OUTPUT"
             exit
           fi
           first=$INPUT_FIRST
@@ -102,6 +104,7 @@ jobs:
         env:
           FIRST: "0"
           COUNT: ${{ inputs.scripted && env.GATE_PLANT_COUNT || env.PLANT_COUNT }}
+          PART: ${{ matrix.part }}
         run: |
-          echo "Plants on seeds $FIRST to $((FIRST + COUNT - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
-          scripts/conform.sh plants 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Plants ${PART:-all} on seeds $FIRST to $((FIRST + COUNT - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/conform.sh plants $PART 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
