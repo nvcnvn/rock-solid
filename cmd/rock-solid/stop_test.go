@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -104,5 +105,40 @@ func TestMaintenanceForceRecordsTheOverride(t *testing.T) {
 	}
 	if a := sent[1]; a.DryRun || !a.Force || a.Audit.Args != "3 -for 1h -force -yes -ctl 10=127.0.0.1:1 -from "+rep3+" -kubectl none · overrode: PG 1.0: node-3 holds its last clean copy" {
 		t.Fatalf("sent %+v", a)
+	}
+}
+
+// -force passes a last-copy no, never a majority no: with group 2's voter on node 3 halted,
+// stopping node 1 leaves one voter of three up, and maintenance -force on node 1 is refused,
+// taking no mark, whatever the leader's own count says.
+func TestMaintenanceForceNeverPassesAMajorityNo(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(rep3)); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "node-3.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), `"group": 2,`, `"group": 2, "halt_index": 5, "halt_cause": "test",`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if code := runSafeToStop([]string{"1", "--from", dir, "--kubectl", "none"}, &out, &out); code != 1 || !strings.Contains(out.String(), "no majority") {
+		t.Fatalf("safe-to-stop 1 with node 3's voter halted exits %d:\n%s", code, out.String())
+	}
+	var marked []meta.Admin
+	n := nodeAct{send: func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
+		if !a.DryRun {
+			marked = append(marked, *a)
+		}
+		return meta.AdminAnswer{}, nil
+	}}
+	out.Reset()
+	code := n.run([]string{"maintenance", "1", "-for", "1h", "-force", "-yes", "-ctl", "10=127.0.0.1:1", "-from", dir, "-kubectl", "none"}, strings.NewReader(""), &out, &out)
+	if code != 1 || len(marked) != 0 {
+		t.Fatalf("maintenance -force past a majority no exits %d, marked %d:\n%s", code, len(marked), out.String())
 	}
 }
