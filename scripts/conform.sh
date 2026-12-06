@@ -204,8 +204,8 @@ coverage() {
 					"Notice Elect Transfer HandOffFails Lapse Wipe Start", a)
 				# Untaken, with why: DeleteOnPlan, enabled only with DeleteOnCommitted off; HandOffFails, which needs a
 				# halted leader stepping down in the term its hand-off failed in, as the halted-silent plant baseline does;
-				# Wipe and Start, as the traces are raftshard's groups, which never lose a log, and start with every log
-				# made; the ask is meta's CtlAsk, which no trace records.
+				# Wipe and Start, as the traces are of raftshard groups, which never lose a log, and start with every log
+				# made; the ask is CtlAsk in meta, which no trace records.
 				never = ""
 				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
 				print "voters never taken:" never
