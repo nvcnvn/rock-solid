@@ -1382,7 +1382,7 @@ Recover(n, p, c, d) ==
 \* copy at once, so only traces and plans that set "late" take them: each plan
 \* only ci configurations use whose configurations stay within the time budget
 \* with them. Left off are EditPlans, HeldLiveRotPlans, LeftDownPlans,
-\* ListerAnswer1 and SplitPlans, whose configurations they take past it,
+\* ListerAnswer and SplitPlans, whose configurations they take past it,
 \* AskPlans and ResendPlans, already past it, the plans a deep or heavy
 \* configuration shares, and GiveUpStoppedPlans and HideClockPlans, whose
 \* configurations enable neither step in any state they reach.
@@ -2666,13 +2666,14 @@ PeerReady(n, p) ==
     /\ ~\E r \in ownw : r.n = n /\ ChunkPG[r.c] = p
 PeerReadyEnabled == \A n \in Node, p \in PG : PeerReady(n, p) => ENABLED <<Peer(n, p)>>_vars
 
-\* The liveness properties 12, 15, 16, 20, 21, 22 and 26 assume no more than
-\* that a node adopts a newer table, a primary peers, activates, asks for the
-\* next interval and recovers a listed chunk, the detector fails a full disk,
-\* a message arrives and a full member refuses it, a primary's own record lands
-\* and a client hears its answer, each once it stays possible. Every one is
-\* needed by some ci or deep configuration; the control plane's renewals, client
-\* sends, faults and lapses are left to choice.
+\* The liveness properties 12, 15, 16, 20, 21, 22 and 26 assume, each family
+\* fair on its own as each is its own loop in the code, that a node adopts a
+\* newer table, a primary peers, activates, asks for the next interval and
+\* recovers a listed chunk, the detector fails a full disk, a message arrives
+\* and a full member refuses it, a primary's own record lands and a client
+\* hears its answer, each once it stays possible. Every one is needed by some
+\* ci or deep configuration; the control plane's renewals, client sends,
+\* faults and lapses are left to choice.
 FairSpec ==
     /\ Spec
     /\ <>[](\E n \in Node, p \in PG : PeerReady(n, p)) => []<><<\E n \in Node, p \in PG : Peer(n, p)>>_vars
@@ -3290,10 +3291,8 @@ ListerOrder1Plans == WithFlags({Plan(<<ML(1, 1), Mark(3, "down"), Mark(3, "up")>
 MoveSourcePlans == {MoveRestarted}
 MoveAnswer == {[MoveRestarted EXCEPT !.w = <<Partial2[2]>>]}
 ListerAnswer == {[ListerRestarted EXCEPT !.w = <<Partial[2]>>]}
-\* ci-answers, ci-answers-node2 and ci-answers-node3 split deep-answers by the
-\* node restarted.
+\* ci-answers-node2 and ci-answers-node3: ListerAnswer at one node, with late copies.
 ListerAnswerAt(x) == {[ListerRestarted EXCEPT !.w = <<Partial[2]>>, !.f = {"restart", x}]}
-ListerAnswer1 == ListerAnswerAt("aimed1")
 ListerAnswer2 == WithFlags(ListerAnswerAt("aimed"), {"late"})
 ListerAnswer3 == WithFlags(ListerAnswerAt("stop2"), {"late"})
 ListerPlans == {ListerRestarted}
