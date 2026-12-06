@@ -26,8 +26,7 @@ type Handle struct {
 // request as here, its RELEASE in hand too: a successor would count an open the owner no longer
 // does. One whose release is in hand, the kernel's or the machine's own (unheld), is Unheld until
 // its deregistration is answered, unless its session was left: the successor deregisters it again
-// rather than count an open the owner may have dropped, which would let an OPEN of the orphan
-// past its check, and answers the resent RELEASE of a handle it no longer knows.
+// and answers its resent RELEASE.
 func (m *Machine) Handles(dst []Handle) []Handle {
 	for _, fh := range m.files {
 		h := m.handles[fh]

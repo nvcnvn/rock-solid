@@ -187,8 +187,14 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 }
 
 // freedUnder reports a call on a file unlinked since its open while the replicas may hold a fence
-// its daemon has not taken: its owner may free the file while the daemon still serves it.
+// its daemon has not taken: its owner may free the file while the daemon still serves it. A file
+// the state still links, as one opened inside its name's gap may be, was not freed.
 func (r *fsRun) freedUnder(pr *runProc, op sim.Op) bool {
+	if s := r.current(); s != nil {
+		if a, _, _, ok := r.look(s, pr.ino); ok && a.Nlink > 0 {
+			return false
+		}
+	}
 	return slices.ContainsFunc(r.untaken[pr.d.k], func(u [2]core.Tick) bool {
 		return u[0] <= op.Complete && (u[1] == 0 || u[1] >= op.Invoke)
 	}) && slices.ContainsFunc(r.gaps[pr.name], func(g [2]core.Tick) bool {
