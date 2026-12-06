@@ -70,7 +70,7 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		return nil, err
 	}
 	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: append(hostsOf(cfg.Ctls, true), hostsOf(cfg.Peers, false)...),
-		paths: append([]string{""}, cfg.Devices...), fill: p.fill, pg: p.pgFacts, recDir: cfg.Recorder.Dir}
+		paths: append([]string{""}, cfg.Devices...), fill: p.fill, pg: p.pgFacts, recDir: cfg.Recorder.Dir, session: p.session}
 	if cfg.Mount != 0 {
 		p.facts.mounts = []ops.Mount{{Volume: cfg.Mount, Path: cfg.MountPath}}
 	}
@@ -95,6 +95,14 @@ func hostsOf(vs []voter, ctl bool) []ops.Host {
 
 // fill copies loop i's part of the node's facts into f, on loop i: the node machine's on loop 0,
 // a device's on its own, which until its first membership starts it holds only its identity.
+func (p *storageNode) session(ctx *core.Context) uint64 {
+	id, left := p.nm.nl.N.Session(ctx)
+	if left > 0 {
+		return id<<1 | 1
+	}
+	return id << 1
+}
+
 func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	links(p.loops[i].td, f)
 	defer poolWait(p.loops[i].l, uint32(i), ctx.Now, f)

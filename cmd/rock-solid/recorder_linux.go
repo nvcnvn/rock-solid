@@ -113,7 +113,8 @@ func (s *facts) beat(stop <-chan struct{}) {
 
 // record writes the recorder's files until stop closes: each second every loop's new kept records,
 // and each minute, at the head of each file and after a stall a clock line, read on loop 0, and
-// the facts, read each minute, at the head of each file and whenever their steady state changed.
+// the facts, read each minute, at the head of each file and whenever their steady state changed,
+// and at once whenever the node's session or its hold of the lease changes.
 // A stall is the longer of the heartbeat's longest pause, which a stopped process makes, and the
 // longest loop 0 held a call, which a stuck pass does.
 // Nothing is written until a clock line has been read.
@@ -125,6 +126,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	var factsStem string
 	var minute time.Time
 	var at core.Tick
+	var sess, sessWritten uint64
 	var failed error
 	for {
 		select {
@@ -138,6 +140,9 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 			s.rings[i].drain(ctx, uint16(i))
 			if i == 0 {
 				boot, raw, wall = ctx.Now, ctx.Raw, time.Now()
+				if s.session != nil {
+					sess = s.session(ctx)
+				}
 			}
 		})
 		now := time.Now()
@@ -152,7 +157,8 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 			continue
 		}
 		lines = lines[:0]
-		facts := now.Sub(minute) >= time.Minute
+		moved := sess != sessWritten
+		facts := now.Sub(minute) >= time.Minute || moved
 		if facts || stalled > 0 || rec.opens(now) || rec.size == 0 {
 			lines = append(lines, clock...)
 		}
@@ -169,10 +175,13 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		if err == nil && facts {
 			var doc []byte
 			if doc, _, err = s.answer(stop, factsKey{}, s.facts); err == nil {
-				if k := steady(doc); rec.stem != factsStem || !bytes.Equal(k, factsWritten) {
+				if k := steady(doc); moved || rec.stem != factsStem || !bytes.Equal(k, factsWritten) {
 					if err = rec.writeFacts(doc); err == nil {
 						factsWritten, factsStem = k, rec.stem
 					}
+				}
+				if err == nil {
+					sessWritten = sess
 				}
 			}
 		}

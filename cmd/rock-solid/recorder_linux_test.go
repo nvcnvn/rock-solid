@@ -282,3 +282,33 @@ func TestMemoryBudgetCountsRings(t *testing.T) {
 		t.Fatal("rings of 64 MiB each started on a budget 9 MiB past the slabs")
 	}
 }
+
+// The recorder writes the facts at once when the node's session or its hold of the lease changes,
+// not at its next minute: a fence and a new session within one minute otherwise leave no snapshot
+// between them.
+func TestRecorderSnapshotsFactsOnASessionChange(t *testing.T) {
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	a := filepath.Join(dir, "sess-dev-a")
+	device(t, a, false)
+	rec := filepath.Join(t.TempDir(), "recorder")
+	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+	snapshots := func() int {
+		n := 0
+		fs, _ := filepath.Glob(filepath.Join(rec, "*"+factsSuffix))
+		for _, f := range fs {
+			b, _ := os.ReadFile(f)
+			n += bytes.Count(b, []byte("\n"))
+		}
+		return n
+	}
+	if !within(30*time.Second, func() bool { return snapshots() > 0 }) {
+		t.Fatal("the recorder never wrote the facts")
+	}
+	was := snapshots()
+	p.loops[0].mail.post(func(*core.Context) { p.facts.session = func(*core.Context) uint64 { return 99 } })
+	if !within(10*time.Second, func() bool { return snapshots() > was }) {
+		t.Fatalf("no facts written within 10 s of a session change: %d snapshots", was)
+	}
+}

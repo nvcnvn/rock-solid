@@ -72,6 +72,9 @@ type facts struct {
 	fill func(i int, ctx *core.Context, f *ops.Facts)
 	pg   func(i int, ctx *core.Context, p *ops.PGFacts) bool
 	wait time.Duration
+	// session is the node's client session and whether it holds its lease, as one value that changes
+	// with either, read on loop 0; nil for a node without one.
+	session func(ctx *core.Context) uint64
 	// rings are each loop's trace rings, and recDir where the recorder writes, "" for nowhere.
 	rings  []*rings
 	recDir string
