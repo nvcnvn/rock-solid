@@ -461,6 +461,10 @@ func (m *Machine) commit(o *op, out *Output) {
 	n := m.nodes[ino]
 	switch o.step {
 	case writePurge:
+		if m.fenced(&o.req) {
+			m.fail(o, EIO, out)
+			return
+		}
 		if !m.purged(o, n) {
 			m.purge(o, ino, true, out)
 			return
