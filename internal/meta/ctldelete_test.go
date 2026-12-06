@@ -157,23 +157,29 @@ func TestAnAnswerClearingRemovedVotersStartsAVoterOnTheirLostLogs(t *testing.T) 
 	}
 }
 
-// TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost: every KindDeleted the dropped voter
-// sends is lost; its node then restarts it, and the network heals. The group still commits it
-// deleted: until it does, every ask a voter it recorded runs waits on its answer for good.
-func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
-	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+// dropFollower runs A, B and C, with D on a fourth host, until a leader has a Control, and returns
+// it, a follower and the plan that swaps D in for that follower.
+func dropFollower(t *testing.T) (r *hostRun, l, dropped int, plan []uint64) {
+	r = newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
 		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 		r.fresh[3], r.leasing, r.failing = true, true, true
 	})
-	l := r.controlled()
-	dropped := (l + 1) % 3
-	var plan []uint64
+	l = r.controlled()
+	dropped = (l + 1) % 3
 	for i := range 3 {
 		if i != dropped {
 			plan = append(plan, uint64(i)+1)
 		}
 	}
-	plan = append(plan, 4)
+	return r, l, dropped, append(plan, 4)
+}
+
+// TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost: every KindDeleted the dropped voter
+// sends is lost; its node then restarts it, and the network heals. The group still commits it
+// deleted: until it does, every ask a voter it recorded runs waits on its answer for good. Once
+// restarted, it sends nothing but its notices and rounds.
+func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
+	r, l, dropped, plan := dropFollower(t)
 	lost := 0
 	r.pass = func(w *hostWork) bool {
 		if in := w.a.Msg.Inline(); w.from == dropped && len(in) > kindAt && in[kindAt] == KindDeleted {
@@ -193,7 +199,12 @@ func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
 	if !r.hs[dropped].del.durable || r.deleted(dropped) || lost == 0 {
 		t.Fatalf("the dropped voter's deletion durable %v, stopped %v, its notices lost %d", r.hs[dropped].del.durable, r.deleted(dropped), lost)
 	}
-	r.pass = nil
+	r.pass = func(w *hostWork) bool {
+		if _, kind, _, ok := Peek(&w.a.Msg); w.from == dropped && (!ok || kind != KindDeleted && kind != KindHolds) {
+			t.Errorf("the restarted deleted voter sent kind %#x", kind)
+		}
+		return true
+	}
 	r.restart(dropped)
 	if !r.committedDeleted(voterNode(uint64(dropped)+1).Node, plan) {
 		t.Fatal("the group never committed the dropped voter deleted once its notices were lost")
@@ -204,19 +215,7 @@ func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
 // notices are lost while it runs; once the network heals, with no restart, its resends get it
 // committed deleted and it stops.
 func TestCtlDeletedVoterResendsALostNoticeUntilCommitted(t *testing.T) {
-	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
-		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
-		r.fresh[3], r.leasing, r.failing = true, true, true
-	})
-	l := r.controlled()
-	dropped := (l + 1) % 3
-	var plan []uint64
-	for i := range 3 {
-		if i != dropped {
-			plan = append(plan, uint64(i)+1)
-		}
-	}
-	plan = append(plan, 4)
+	r, l, dropped, plan := dropFollower(t)
 	lost := 0
 	r.pass = func(w *hostWork) bool {
 		if in := w.a.Msg.Inline(); w.from == dropped && len(in) > kindAt && in[kindAt] == KindDeleted {
@@ -333,5 +332,45 @@ func TestCtlTwoRemovedVotersDoNotEachCountTheOtherAsTheirRecordsHolder(t *testin
 	r.run(StepInterval)
 	if r.hs[c].deletion.Deleted && r.hs[d].deletion.Deleted {
 		t.Fatal("C and D were both deleted, each counting the other's answer as holding 199, which no running voter recorded")
+	}
+}
+
+// TestCtlADeletionOnePeerRecordedCommitsUnderTheNextLeader: the dropped voter's notices reach only
+// the kept follower K, and none once K recorded one, whose reports from then never reach the
+// leader; K restarts, and the leader is cut off
+// before the group commits the deletion. The next leader's Control, which staged nothing, commits
+// it from K's durable record: a leader's staged deletions live only in its memory.
+func TestCtlADeletionOnePeerRecordedCommitsUnderTheNextLeader(t *testing.T) {
+	r, l, dropped, plan := dropFollower(t)
+	k, node := 3-l-dropped, voterNode(uint64(dropped)+1).Node
+	recorded := false
+	r.pass = func(w *hostWork) bool {
+		in := w.a.Msg.Inline()
+		if len(in) <= kindAt {
+			return true
+		}
+		recorded = recorded || slices.Contains(r.hs[k].recs.deletedRecords(nil), node)
+		return (w.from != dropped || in[kindAt] != KindDeleted || w.at == k && !recorded) && (w.from != k || in[kindAt] != KindNodeReport || w.at != l || !recorded)
+	}
+	if err := r.hs[l].Control().SetShardMap(ctlPlan(plan...)); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); slices.Contains(r.hs[k].recs.deletedRecords(nil), node) {
+			break
+		}
+	}
+	if !slices.Contains(r.hs[k].recs.deletedRecords(nil), node) || r.leader() != l {
+		t.Fatalf("K recorded the deletion %v, the leader is host %d, not %d", r.hs[k].recs.deletedRecords(nil), r.leader(), l)
+	}
+	r.restart(k)
+	r.down[l] = true
+	for _, h := range r.hs {
+		if ctl := h.Control(); ctl != nil && slices.Contains(ctl.Deleted(nil), node) {
+			t.Fatal("the deletion committed before the leader was cut off")
+		}
+	}
+	if !r.committedDeleted(node, []uint64{uint64(k) + 1, 4}) {
+		t.Fatal("the next leader never committed the deletion only K recorded")
 	}
 }
