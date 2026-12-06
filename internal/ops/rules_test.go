@@ -802,7 +802,7 @@ func TestExplainPoolGivesEachDisksGrantGapAndReserve(t *testing.T) {
 
 // explain pool gives held and reprotectable beside the pool's own data on each failure domain: held
 // averages the members' data, so a domain short of the others shows a member refilling, during
-// which CannotReprotect keeps its last settled value (#103).
+// which CannotReprotect keeps the value last evaluated while no PG copied (#103).
 func TestExplainPoolGivesEachDomainsOwnBesideHeld(t *testing.T) {
 	c := newCluster(1)
 	p := &c.node(10).Leader.Pools[0]
@@ -815,7 +815,7 @@ func TestExplainPoolGivesEachDomainsOwnBesideHeld(t *testing.T) {
 	}
 }
 
-// While PGs copy, cannot_reprotect is the value the pool last settled at, which explain pool and
+// While PGs copy, cannot_reprotect is held at the value last evaluated while no PG copied, which explain pool and
 // the status item say beside held and reprotectable that may contradict it (#103).
 func TestCannotReprotectHeldWhileCopyingIsNoted(t *testing.T) {
 	c := newCluster(1)
@@ -823,7 +823,7 @@ func TestCannotReprotectHeldWhileCopyingIsNoted(t *testing.T) {
 	p.Held, p.Reprotectable, p.CannotReprotect, p.ReprotectCopying = 987, 1000, true, 3
 	p.Domains = []PoolDomain{{Domain: 0, Data: 788}, {Domain: 1, Data: 600}}
 	st := c.status()
-	const note = " (cannot_reprotect last settled; 3 PGs copying)"
+	const note = " (cannot_reprotect held while 3 PGs copy, last evaluated while no PG copied)"
 	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "cannot_reprotect" })
 	if i < 0 || !strings.HasSuffix(st.Now[i].Text, note) {
 		t.Fatalf("items %+v", st.Now)

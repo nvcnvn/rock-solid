@@ -581,7 +581,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			for j, d := range p.Domains {
 				own[j] = fmt.Sprintf("%d %s", d.Domain, mib(d.Data*core.BlockSize))
 			}
-			b.WriteString(fmt.Sprintf("held     %s, reprotectable %s; own data by failure domain: %s%s\n", mib(p.Held*core.BlockSize), mib(p.Reprotectable*core.BlockSize), strings.Join(own, ", "), p.lastSettled()))
+			b.WriteString(fmt.Sprintf("held     %s, reprotectable %s; own data by failure domain: %s%s\n", mib(p.Held*core.BlockSize), mib(p.Reprotectable*core.BlockSize), strings.Join(own, ", "), p.reprotectHeld()))
 		}
 		if p.Ready {
 			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit*core.BlockSize)))
@@ -685,12 +685,12 @@ func (d *DeviceStatus) name() string {
 	return fmt.Sprintf("%#x", d.Device)
 }
 
-// lastSettled notes that cannot_reprotect is the value the pool last settled at, while PGs copy.
-func (p *PoolState) lastSettled() string {
+// reprotectHeld notes that cannot_reprotect is held while PGs copy, at the value last evaluated while no PG copied.
+func (p *PoolState) reprotectHeld() string {
 	if p.ReprotectCopying == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" (cannot_reprotect last settled; %d PGs copying)", p.ReprotectCopying)
+	return fmt.Sprintf(" (cannot_reprotect held while %d PGs copy, last evaluated while no PG copied)", p.ReprotectCopying)
 }
 
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }

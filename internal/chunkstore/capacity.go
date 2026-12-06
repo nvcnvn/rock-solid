@@ -319,7 +319,7 @@ type Conditions struct {
 	Stranded        bool
 	Unbalanced      bool
 	CannotReprotect bool
-	// Copying is how many PGs copied when CannotReprotect kept its last settled value, 0 when it was evaluated.
+	// Copying is how many PGs copied when CannotReprotect kept the value last evaluated while no PG copied, 0 when it was evaluated.
 	Copying   int
 	Stuck     []uint32
 	Blocked   []BlockedPG
@@ -343,6 +343,7 @@ func (c *Conditions) Update(f *Figures, settled bool, copying int) {
 	default:
 		c.NearFull = f.anyReaches(10)
 	}
+	c.Copying = copying
 	if slices.ContainsFunc(f.Disks, func(d DiskFigures) bool { return d.Blocks == 0 }) {
 		return
 	}
@@ -361,7 +362,7 @@ func (c *Conditions) Update(f *Figures, settled bool, copying int) {
 			c.Unbalanced = 10*reach < 9*f.Balanced
 		}
 	}
-	if c.Copying = copying; copying == 0 {
+	if copying == 0 {
 		c.CannotReprotect = f.Copies >= 2 && f.Loss.Kind != LossNone && f.Held > f.Reprotectable
 	}
 }

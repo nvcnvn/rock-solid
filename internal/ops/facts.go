@@ -593,8 +593,8 @@ type PoolState struct {
 	Stranded        bool   `json:"stranded"`
 	Unbalanced      bool   `json:"unbalanced"`
 	CannotReprotect bool   `json:"cannot_reprotect"`
-	// ReprotectCopying is how many PGs copy while CannotReprotect keeps its last settled value, 0
-	// while it is evaluated on the figures.
+	// ReprotectCopying is how many PGs copy while CannotReprotect keeps the value last evaluated
+	// while no PG copied, 0 while it is evaluated on the figures.
 	ReprotectCopying uint32 `json:"cannot_reprotect_copying_pgs"`
 	// GrantLimit is the most the leader lets the pool's space grants total, 0 while it grants nothing.
 	GrantLimit uint64     `json:"grant_limit_blocks"`
