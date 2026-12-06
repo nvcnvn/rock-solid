@@ -19,9 +19,11 @@ import (
 
 // rcluster is replicas on simulated nodes, disk d on node d − 1, a client on the last node, and the test as the control plane: it publishes tables and ends peering.
 type rcluster struct {
-	t    *testing.T
-	s    *sim.Scheduler
-	reps []*Replica
+	t *testing.T
+	// filled is set once a store refused a write for want of a free segment or past write_limit, or failed to log a decision for room.
+	filled bool
+	s      *sim.Scheduler
+	reps   []*Replica
 	// pages are each disk's store's page slabs; a store that restarts closes the last, which must give every one back.
 	pages []*looptest.Pages
 	loops []core.NodeID
@@ -354,6 +356,9 @@ func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Ac
 	}
 	c.passes[d] = append(c.passes[d], slices.Clone(out.Actions))
 	c.notes[d] = out.Trace
+	if st := c.reps[d].Store(); st.full || st.cl.refused != "" || st.log != nil && st.log.Stalled() {
+		c.filled = true
+	}
 	if c.onPass != nil {
 		c.onPass(d, out.Actions)
 	}

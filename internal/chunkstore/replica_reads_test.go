@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -64,6 +65,8 @@ type readRun struct {
 	verSession map[chunkVersion]uint64
 	// clientPlant is planted in the chunk clients of a run whose writers are clients.
 	clientPlant clientPlants
+	// fill, set in a seed that drew a small disk, fills it under the writers' session.
+	fill *filler
 	// sweep, when set, deletes the volume of a run whose writers are clients once they stopped.
 	sweep *volSweep
 }
@@ -583,7 +586,11 @@ func (w *incWriter) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	}
 	delete(c.cl.replies, id)
 	w.at[id] = c.s.Time()
-	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(slices.Min(slices.Collect(maps.Keys(w.at)))), PG: c.pgFields(pg), Session: w.session, Incarnation: w.inc, Chunk: op.c, Off: op.off, Len: op.n}
+	oldest := slices.Min(slices.Collect(maps.Keys(w.at)))
+	if f := w.r.fill; f != nil && len(f.at) > 0 {
+		oldest = min(oldest, f.oldest())
+	}
+	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(oldest), PG: c.pgFields(pg), Session: w.session, Incarnation: w.inc, Chunk: op.c, Off: op.off, Len: op.n}
 	a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.node(lead))}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 	buf, err := ctx.Pool.AllocZeroed(dataBytes(op.off, op.n))
@@ -642,7 +649,16 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	r := &readRun{rng: core.NewRand(seed ^ 0x4ead), reads: map[core.RequestID]readVersion{}, writes: map[core.RequestID]incWrite{}, acked: map[chunkVersion]bool{}, faulted: -1,
 		fence: fence, applied: map[*Store]map[uint64]bool{}, reqSession: map[opKey]uint64{}, verSession: map[chunkVersion]uint64{}}
 	r.returns = r.rng.Chance(1, 2)
-	d := newDClusterOn(t, seed, set, !fence)
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var geos []disklog.Geometry
+	var edit func(*Config)
+	if plant == nil && !clients {
+		geos, edit = drawDisks(seed, 3, geo)
+	}
+	d := newDClusterOnDisks(t, seed, set, !fence, edit, geos...)
 	r.d, d.cut = d, map[int]bool{}
 	c := d.rcluster
 	for _, x := range d.a.rec.Disks() {
@@ -725,6 +741,16 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 		c.addClient(second)
 	}
 	c.addClient(&pgReader{r: r, rng: r.rng.Fork()})
+	if geos != nil {
+		as := func() (uint64, uint64) {
+			if c.s.Time() >= second.start {
+				return second.session, second.inc
+			}
+			return first.session, first.inc
+		}
+		r.fill = &filler{c: c, as: as, shared: []map[core.RequestID]core.Tick{first.at, second.at}, at: map[core.RequestID]core.Tick{}}
+		c.addClient(r.fill)
+	}
 	r.next = now + 1_000_000
 	end := now + 30_000_000
 	// A disk held down reports its sweep only once it rejoins and the punches reach it: one marked stalled a
@@ -824,6 +850,29 @@ func TestNoFencedSessionsWriteIsApplied(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
+}
+
+// Seed 66 of TestNoFencedSessionsWriteIsApplied, disk 1 drawn small (49 segments of 256 KiB) and
+// filled: at 20.56 s PG 2's primary, disk 2, keeps 0x300000005 of chunk {1 7 58}, the newest
+// acknowledged, and lacks it; disks 2 and 3 list it, and disk 1, marked down, holding it clean,
+// is not serving. The primary neither has a source nor calls the chunk unfound.
+func TestFencedReadRunSeed66KeepsASourceOfAChunkWhoseCleanCopyIsOnADownDisk(t *testing.T) {
+	t.Parallel()
+	if err := runReadsWith(t, 66, true, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 24 of TestNoPGServesReadsFromTwoPrimaries, disk 2 drawn small (46 segments) and full: at
+// 33.59 s PG 1's primary, disk 3, keeps 0x400000002 of chunk {1 7 0}, the newest acknowledged,
+// which disks 1 and 3 list; disk 2, down for a full log, once held it clean, and its index now
+// maps 0x20000002c whole, listing nothing. The primary neither has a source nor calls the chunk
+// unfound.
+func TestReadRunSeed24KeepsASourceOfAChunkAFullDiskOnceHeld(t *testing.T) {
+	t.Parallel()
+	if err := runReads(t, 24, nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Seed 243 of TestNoFencedSessionsWriteIsApplied: a cut takes nodes 0 and 2 while disk 2 is down,

@@ -59,7 +59,7 @@ Simulated FUSE clients (`sim.Mount`) are the kernel side of a mount as `fs/fuse`
 | Run family | Crash | Partition | Stop | Slow disk | Disk fails | Disk full | Wiped, same ID | Slew | Mixed versions | Duplicates |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Chunk store fault runs (`TestReplicatedWritesSurviveFaults`, the detector runs, `storetest`, give-ups) | yes | yes | yes | the replicated fault run, one seed in 3, 2 to 100 times; a hung disk in the detector runs | yes | small members | reformat on a failed log | the detector's noisy runs only | no | no |
-| Replica and peering runs (primaries, reads, chunk clients, left members, refills) | yes | yes | yes | no | some | refill runs | primaries run | the read run only | no | no |
+| Replica and peering runs (primaries, reads, chunk clients, left members, refills) | yes | yes | yes | no | some | refill runs; the read runs, one seed in 3, a small disk a filler client fills in a third of those | primaries run | the read run only | no | no |
 | `internal/fsclient` mount, lock and adoption runs | yes | yes | yes | no | injected chunk errors | refused flushes | no | no: the run's own session lease counts `CLOCK_BOOTTIME` | no | no |
 | `internal/meta` open, read, purge and session runs; `internal/raftshard` voter runs | yes | yes | yes | no | Raft disk runs | grants run | no (unseeded host tests only) | yes | no | Raft runs only |
 | `internal/loop/looptest` stepped loops | yes | no | yes | no | some | some | no | the loop and clock runs only | no | no |

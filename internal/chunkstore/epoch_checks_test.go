@@ -512,7 +512,7 @@ func (x *epochChecks) activations() error {
 	return nil
 }
 
-// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
+// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
 func (x *epochChecks) sources() error {
 	claimed := !x.tears && x.rec != nil && !slices.ContainsFunc(x.rec.Disks(), func(d RecordedDisk) bool { return d.Gone })
 	for _, r := range x.c.reps {
@@ -526,7 +526,7 @@ func (x *epochChecks) sources() error {
 				continue
 			}
 			for _, k := range l.kept {
-				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, 0) }) {
+				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(m, k.chunk, k.kept) }) {
 					return fmt.Errorf("%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
 				if a := x.acked[k.chunk]; k.unfound && claimed && a != 0 && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
@@ -554,6 +554,17 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 		return c.ListedIn == 0
 	}
 	return held && max(c.Whole, gatedWhole(o.Store(), ch)) >= acked && (c.ListedIn == 0 || c.Listed > acked && c.Version < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
+}
+
+// fullSource reports whether member m, down for a full log, holds chunk ch's kept version v clean and lists nothing, so
+// it serves v as a source.
+func (x *epochChecks) fullSource(m Member, ch core.ChunkID, v uint64) bool {
+	n := x.c.node(m.Disk)
+	if m.Mark == MarkUp || n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() || !x.c.reps[n].Store().Full() {
+		return false
+	}
+	c, _ := x.c.reps[n].Store().Index().Chunk(testPool, ch)
+	return c.ListedIn == 0 && c.Whole == v && c.Version == v
 }
 
 // identities checks the disk record and the disks the nodes run: each disk ID keeps the log ID it was first given, and no log ID is up under two disk IDs.
