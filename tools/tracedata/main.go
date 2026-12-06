@@ -617,6 +617,7 @@ func (g *gen) run(recs []trace.Record) {
 			} else if r.Fields[4] != 0 {
 				kind = "unready"
 			} else if g.full[g.specDisk(n)] {
+				// The spec's full is for good, so a full disk's refusal is FullRefuses, no fault.
 				kind = "full"
 			}
 			if r.Fields[3] != 0 {
@@ -765,9 +766,11 @@ func (g *gen) run(recs []trace.Record) {
 				g.peerLine[key] = decision{text, d.kept, d.listed}
 			}
 		case trace.OutOwnFail:
+			// The own log failing a version for room before the store counts as full is the spec's ownfail fault.
 			g.ownOpen[n] = dropVersion(g.ownOpen[n], r.Fields[0], r.Fields[1])
 			g.line(`k |-> "ownfail", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[1]))
 		case trace.OutFull:
+			// The store turning Full is the disk's log filling, the spec's Fill.
 			g.full[g.specDisk(n)] = true
 			g.line(`k |-> "fill", d |-> %d`, g.specDisk(n))
 		case trace.OutDecide:

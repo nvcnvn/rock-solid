@@ -84,6 +84,7 @@ func (r *Replica) storeHealth(ctx *core.Context, out *ReplicaOutput) {
 
 // ownFailed fails version i, whose record its own store failed to log.
 func (r *Replica) ownFailed(ctx *core.Context, i int, out *ReplicaOutput) {
+	// The spec's OwnFail is of a client write; a recovery version has no client and its own recovery lines.
 	if v := &r.vers[i]; !v.recover {
 		out.note(trace.OutOwnFail, v.u.Chunk.Hash(), v.u.Version, 0, 0, 0)
 	}

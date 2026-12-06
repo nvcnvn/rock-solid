@@ -76,11 +76,14 @@ jobs:
           INPUT_FIRST: ${{ inputs.first }}
           SCRIPTED: ${{ inputs.scripted }}
           PART: ${{ matrix.part }}
-        # The gate runs seeds 0 to 39 with the scripted traces, 20 from PART in each sweep job; a nightly
-        # run sweeps new ones.
+        # The gate runs seeds 0 to 39, 20 from PART in each sweep job, and the scripted traces, which take
+        # no seed, in the first job only; a nightly run sweeps new ones. Go's regexp has no lookahead, so
+        # the second job's pattern spells out "TestConform but not TestConformSc".
         run: |
           if [ "$SCRIPTED" = true ]; then
-            printf 'first=%s\ncount=20\nrun=TestConform|%s\n' "$PART" "$RUN" >>"$GITHUB_OUTPUT"
+            conform=TestConform
+            [ "$PART" = 0 ] || conform='^TestConform([^S]|S[^c])'
+            printf 'first=%s\ncount=20\nrun=%s|%s\n' "$PART" "$conform" "$RUN" >>"$GITHUB_OUTPUT"
             exit
           fi
           first=$INPUT_FIRST
