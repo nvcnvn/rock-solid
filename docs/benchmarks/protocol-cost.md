@@ -15,7 +15,7 @@ configurations a model ran bound what it shows.
 
 ## Happy-path cost
 
-2026-12-05, branch `specmut-lane` on main `cf556878`. A message delay is one hop; a commit is a Raft commit of
+2026-12-05, the specs of main `cf556878`. A message delay is one hop; a commit is a Raft commit of
 the control plane or MetaStore (one round trip from its leader and a durable write on a majority); a durable
 write is one store write and sync, in parallel across the copies named.
 
@@ -38,7 +38,7 @@ write is one store write and sync, in parallel across the copies named.
 
 ## Spec mutation
 
-2026-12-05, branch `specmut-lane` on main `cf556878`; per model, the configurations run and the counts. A guard
+2026-12-05, the specs of main `cf556878`; per model, the configurations run and the counts. A guard
 that keeps the spec defined (ERROR) counts as needed. A TIMEOUT is a guard whose removal makes the state space
 unbounded: a budget, or a rule that stops a step repeating forever.
 
