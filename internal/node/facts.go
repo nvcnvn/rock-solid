@@ -246,6 +246,9 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 // answers: a follower decodes its applied ctl/ state again only once its applied index moves.
 type CtlReport struct {
 	ctl     ops.Ctl
+	leader  ops.Leader
+	gaps    []meta.DiskGap
+	stalls  chunkstore.StallScratch
 	applied uint64
 	held    bool
 }
@@ -284,7 +287,8 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	f.Map = ops.Map{Epoch: k.Table.Epoch, Sessions: k.Sessions.Version, ShardMap: k.MapV, Format: k.Format}
 	f.Ctl = k
 	if lead != nil {
-		f.Map.ReportsTo, f.Leader = node, soft(lease.Now(ctx), lead)
+		r.soft(lease.Now(ctx), lead)
+		f.Map.ReportsTo, f.Leader = node, &r.leader
 	}
 }
 
@@ -296,10 +300,10 @@ func committed(c *meta.Control, k *ops.Ctl) {
 			Parity: uint32(p.Pool.Parity), FailureDomain: p.Pool.FailureDomain, DiskClass: p.Pool.DiskClass, PGCount: p.Pool.PGCount})
 	}
 	copyTable(&k.Table, c.Table())
-	for _, d := range c.Disks() {
+	c.EachDisk(func(d meta.DiskEntry) {
 		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: d.Log, Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain,
 			Maintenance: d.Maint, MaintenanceLeftUs: d.MaintLeft, Hold: d.Hold, HoldLeftUs: d.HoldLeft})
-	}
+	})
 	k.OutOfService = append(k.OutOfService[:0], c.OutOfServiceNodes()...)
 	e := c.Export()
 	k.Export = ops.Export{At: e.At, Verified: e.Verified, LastVerified: e.LastVerified, Every: e.Every}
@@ -329,10 +333,10 @@ func downCause(st chunkstore.DownState) string {
 	return "silent"
 }
 
-// soft is leader c's soft state at t.
-func soft(t lease.Time, c *meta.Control) *ops.Leader {
-	now := t.Boot
-	l := &ops.Leader{}
+// soft copies leader c's soft state at t into r.leader, reusing its arrays.
+func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
+	now, l := t.Boot, &r.leader
+	l.Evictions, l.Nodes, l.Disks, l.PGs = l.Evictions[:0], l.Nodes[:0], l.Disks[:0], l.PGs[:0]
 	c.Evicting(t, func(id uint64, left core.Tick) {
 		e := ops.Eviction{Session: id, FenceInUs: left}
 		if i := slices.IndexFunc(c.SessionTable().Sessions, func(s meta.SessionEntry) bool { return s.ID == id }); i >= 0 {
@@ -344,10 +348,10 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 		l.Nodes = append(l.Nodes, ops.LeaderNode{Node: node, Release: release, HeardAgeUs: now - min(heard, now)})
 	})
 	if det := c.Detector(); det != nil {
-		for _, d := range c.Disks() {
+		c.EachDisk(func(d meta.DiskEntry) {
 			heard, flaps, ok := det.Heard(d.ID)
 			if !ok {
-				continue
+				return
 			}
 			mark, since := det.Mark(d.ID)
 			ld := ops.LeaderDisk{Disk: d.ID, Mark: marks[mark], HeardAgeUs: now - min(heard, now), Flaps: uint32(flaps)}
@@ -364,7 +368,7 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 			}
 			ld.Stalled, ld.Slow = det.Marked(d.ID, now)
 			l.Disks = append(l.Disks, ld)
-		}
+		})
 	}
 	for _, p := range c.Table().Pools {
 		for i := range p.PGs {
@@ -373,26 +377,26 @@ func soft(t lease.Time, c *meta.Control) *ops.Leader {
 			}
 		}
 	}
+	l.Pools = l.Pools[:0]
 	for _, p := range c.Pools() {
-		ps := ops.PoolState{Pool: uint32(p.ID)}
+		var ps *ops.PoolState
+		l.Pools, ps = grow(l.Pools)
 		if fig, cond, ok := c.Capacity(p.ID); ok {
-			ps = ops.PoolFigures(uint32(p.ID), fig, cond)
-			var gaps []meta.DiskGap
-			gaps, ps.GrantLimit = c.Gaps(p.ID, nil)
-			for _, g := range gaps {
+			ops.PoolFigures(ps, uint32(p.ID), fig, cond)
+			r.gaps, ps.GrantLimit = c.Gaps(p.ID, r.gaps[:0])
+			for _, g := range r.gaps {
 				if i := slices.IndexFunc(ps.Disks, func(d ops.PoolDisk) bool { return d.Disk == g.Disk }); i >= 0 {
 					ps.Disks[i].Gap, ps.Disks[i].Reserve = g.Gap, g.Reserve
 				}
 			}
+		} else {
+			*ps = ops.PoolState{Pool: uint32(p.ID), Stuck: ps.Stuck[:0], Blocked: ps.Blocked[:0], Unsized: ps.Unsized[:0], Disks: ps.Disks[:0]}
 		}
-		if since, unsized, ok := c.Unready(p.ID); ok {
-			ps.Unsized = unsized
-			if !ps.Ready {
-				ps.NotReadyUs = now - min(since, now)
-			}
+		var since core.Tick
+		var ok bool
+		if since, ps.Unsized, ok = c.Unready(p.ID, ps.Unsized); ok && !ps.Ready {
+			ps.NotReadyUs = now - min(since, now)
 		}
-		ps.Stalls = c.Stalls(p.ID, now)
-		l.Pools = append(l.Pools, ps)
+		ps.Stalls = c.Stalls(p.ID, now, &r.stalls)
 	}
-	return l
 }

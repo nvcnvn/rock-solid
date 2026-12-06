@@ -21,7 +21,7 @@ func TestStallsSayWhyEachMoveIsRefused(t *testing.T) {
 		"disk 2 holds 8 members, target 4.0 ± 1.0; to disks 0, 1: already on the destination for 8 PGs; to disk 3: movable for 8 PGs",
 		"disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1: failure domain full for 8 PGs; from disk 2: movable for 8 PGs",
 	}
-	if got := Stalls(pt, in, 0); !slices.Equal(got, want) {
+	if got := new(StallScratch).Stalls(pt, in, 0); !slices.Equal(got, want) {
 		t.Fatalf("stalls\n%q\nwant\n%q", got, want)
 	}
 	for i := range pt.PGs {
@@ -32,11 +32,11 @@ func TestStallsSayWhyEachMoveIsRefused(t *testing.T) {
 		"disk 2 holds 8 members, target 4.0 ± 1.0; to disks 0, 1: pinned for 6 PGs, already on the destination for 2 PGs; to disk 3: destination down",
 		"disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1, 2: destination down",
 	}
-	if got := Stalls(pt, in, 0); !slices.Equal(got, want) {
+	if got := new(StallScratch).Stalls(pt, in, 0); !slices.Equal(got, want) {
 		t.Fatalf("with disk 3 down, stalls\n%q\nwant\n%q", got, want)
 	}
 	in.Disks[3].Mark = MarkUp
-	if got := Stalls(pt, in, 0); len(got) != 2 || got[1] != "disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1: pinned for 6 PGs, failure domain full for 2 PGs; from disk 2: pinned for 6 PGs, movable for 2 PGs" {
+	if got := new(StallScratch).Stalls(pt, in, 0); len(got) != 2 || got[1] != "disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1: pinned for 6 PGs, failure domain full for 2 PGs; from disk 2: pinned for 6 PGs, movable for 2 PGs" {
 		t.Fatalf("with six PGs pinned, stalls\n%q", got)
 	}
 }

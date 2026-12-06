@@ -472,10 +472,28 @@ func lastDown(ms []Member) int {
 
 // targets gives each disk its target in members, zero for a disk that sheds its members at now: its domain's water-filled share of the others, split within the domain by capacity.
 func (p Pool) targets(disks []Disk, now core.Tick) []float64 {
-	caps := make([]uint64, len(disks))
-	var domains []uint32
-	var domainCaps []uint64
-	domainOf := make([]int, len(disks))
+	return p.targetsIn(new(targetBuf), disks, now)
+}
+
+// targetBuf holds targets' arrays between calls.
+type targetBuf struct {
+	caps, domainCaps []uint64
+	domains          []uint32
+	domainOf         []int
+	share, target    []float64
+	capped           []bool
+}
+
+// zeroed is n zero values in s's array when it has room.
+func zeroed[T any](s []T, n int) []T {
+	s = slices.Grow(s[:0], n)[:n]
+	clear(s)
+	return s
+}
+
+// targetsIn is targets in b's arrays, which the result shares.
+func (p Pool) targetsIn(b *targetBuf, disks []Disk, now core.Tick) []float64 {
+	caps, domains, domainCaps, domainOf := zeroed(b.caps, len(disks)), b.domains[:0], b.domainCaps[:0], zeroed(b.domainOf, len(disks))
 	for i := range disks {
 		d := &disks[i]
 		if !d.sheds(now) {
@@ -489,13 +507,15 @@ func (p Pool) targets(disks []Disk, now core.Tick) []float64 {
 		domainOf[i] = j
 		domainCaps[j] += caps[i]
 	}
-	share := waterFill(domainCaps, float64(p.perDomain())/float64(p.width()))
-	target := make([]float64, len(disks))
+	capped := zeroed(b.capped, len(domainCaps))
+	share := waterFill(zeroed(b.share, len(domainCaps)), capped, domainCaps, float64(p.perDomain())/float64(p.width()))
+	target := zeroed(b.target, len(disks))
 	for i, j := range domainOf {
 		if caps[i] > 0 {
 			target[i] = share[j] * float64(caps[i]) / float64(domainCaps[j]) * float64(p.PGCount) * float64(p.width())
 		}
 	}
+	*b = targetBuf{caps: caps, domainCaps: domainCaps, domains: domains, domainOf: domainOf, share: share, target: target, capped: capped}
 	return target
 }
 

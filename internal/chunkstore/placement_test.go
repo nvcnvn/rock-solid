@@ -137,7 +137,7 @@ func (l *layout) converged() (bool, string) {
 	for k, d := range pl.disks {
 		out += fmt.Sprintf(" %d:%d/%.1f", d.ID, pl.load[k], pl.target[k])
 	}
-	for _, s := range Stalls(l.pools(), &PoolInputs{ID: 1, Pool: l.pool, Disks: l.disks}, l.now) {
+	for _, s := range new(StallScratch).Stalls(l.pools(), &PoolInputs{ID: 1, Pool: l.pool, Disks: l.disks}, l.now) {
 		out += "\n" + s
 	}
 	return pl.converged(), out

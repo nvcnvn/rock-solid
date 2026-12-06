@@ -217,10 +217,9 @@ func (f *Figures) reprotect(caps []uint64, domainOf []uint32, w, q, k uint64) {
 	}
 }
 
-// waterFill gives each domain its share of a PG's members, in proportion to its capacity with each capped at limit.
-func waterFill(caps []uint64, limit float64) []float64 {
-	share := make([]float64, len(caps))
-	capped := make([]bool, len(caps))
+// waterFill gives each domain its share of a PG's members in share, in proportion to its capacity with each capped at limit;
+// share and capped start zero, as long as caps.
+func waterFill(share []float64, capped []bool, caps []uint64, limit float64) []float64 {
 	for {
 		var rest float64
 		var held int

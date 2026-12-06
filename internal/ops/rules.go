@@ -129,14 +129,17 @@ func WearDays(h *DiskHealth) (uint64, bool) {
 	return uint64(float64(100-h.WearPercent) * perPercent / float64(h.WrittenDayBytes)), true
 }
 
-// PoolFigures is pool's PoolState from its own figures and conditions, as the leader holds them.
-func PoolFigures(pool uint32, f *chunkstore.Figures, c *chunkstore.Conditions) PoolState {
-	ps := PoolState{Pool: pool, Ready: true, Full: c.Full, NearFull: c.NearFull, Stuck: slices.Clone(c.Stuck),
-		Capacity: f.Capacity, Held: f.Held, Available: f.Available, Balanced: f.Balanced, Reprotectable: f.Reprotectable,
-		Stranded: c.Stranded, Unbalanced: c.Unbalanced, CannotReprotect: c.CannotReprotect}
-	for _, b := range c.Blocked {
-		ps.Blocked = append(ps.Blocked, Blocked{PG: b.PG, Unfound: b.Unfound, Stopped: b.Stopped, Candidates: slices.Clone(b.Candidates)})
+// PoolFigures sets ps to pool's PoolState from its own figures and conditions, as the leader holds
+// them, reusing ps's arrays.
+func PoolFigures(ps *PoolState, pool uint32, f *chunkstore.Figures, c *chunkstore.Conditions) {
+	blocked := slices.Grow(ps.Blocked[:0], len(c.Blocked))[:len(c.Blocked)]
+	for i, b := range c.Blocked {
+		blocked[i] = Blocked{PG: b.PG, Unfound: b.Unfound, Stopped: b.Stopped, Candidates: append(blocked[i].Candidates[:0], b.Candidates...)}
 	}
+	*ps = PoolState{Pool: pool, Ready: true, Full: c.Full, NearFull: c.NearFull, Stuck: append(ps.Stuck[:0], c.Stuck...),
+		Capacity: f.Capacity, Held: f.Held, Available: f.Available, Balanced: f.Balanced, Reprotectable: f.Reprotectable,
+		Stranded: c.Stranded, Unbalanced: c.Unbalanced, CannotReprotect: c.CannotReprotect, Blocked: blocked,
+		Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Stalls: ps.Stalls[:0]}
 	for _, d := range f.Disks {
 		ps.Raw += d.Blocks
 		if ps.WriteLimit == 0 || d.Percent < ps.WriteLimit {
@@ -144,7 +147,6 @@ func PoolFigures(pool uint32, f *chunkstore.Figures, c *chunkstore.Conditions) P
 		}
 		ps.Disks = append(ps.Disks, PoolDisk{Disk: d.ID, Data: d.Own, Members: d.Slots})
 	}
-	return ps
 }
 
 // Capacity is a pool's capacity under operators' names, in bytes: raw is its disks' sizes, usable

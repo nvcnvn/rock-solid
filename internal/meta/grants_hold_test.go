@@ -62,7 +62,7 @@ func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
 	if _, _, ok := r.ctl.Capacity(1); ok {
 		t.Fatal("ready with disk 3 up and unsized")
 	}
-	since, unsized, ok := r.ctl.Unready(1)
+	since, unsized, ok := r.ctl.Unready(1, nil)
 	if !ok || !slices.Equal(unsized, []uint32{3}) || since >= r.now {
 		t.Fatalf("not ready since %d at %d, unsized %v", since, r.now, unsized)
 	}
@@ -77,7 +77,7 @@ func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
 	if !ok {
 		t.Fatal("the pool is not ready")
 	}
-	if _, unsized, _ := r.ctl.Unready(1); !slices.Equal(unsized, []uint32{3}) {
+	if _, unsized, _ := r.ctl.Unready(1, nil); !slices.Equal(unsized, []uint32{3}) {
 		t.Fatalf("ready, unsized %v", unsized)
 	}
 	if fig.Available == 0 {

@@ -373,7 +373,7 @@ func TestCapacityFiguresArePoolFigures(t *testing.T) {
 	var cond chunkstore.Conditions
 	cond.Update(&fig, true)
 	c := newCluster(1)
-	c.node(10).Leader.Pools[0] = PoolFigures(1, &fig, &cond)
+	PoolFigures(&c.node(10).Leader.Pools[0], 1, &fig, &cond)
 	st := c.status()
 	var raw uint64
 	for _, d := range fig.Disks {

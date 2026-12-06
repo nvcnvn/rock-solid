@@ -718,6 +718,13 @@ func (c *Control) lagsTable(node uint32) bool {
 // Disks is the disk record as last committed.
 func (c *Control) Disks() []DiskEntry { return slices.Clone(c.disks) }
 
+// EachDisk calls f with each disk of the committed record, as Disks lists them.
+func (c *Control) EachDisk(f func(d DiskEntry)) {
+	for _, d := range c.disks {
+		f(d)
+	}
+}
+
 // liveRecord is the record with each disk's mark from the detector.
 func (c *Control) liveRecord() []chunkstore.RecordedDisk {
 	ds := slices.Clone(c.rec.Disks())

@@ -10,6 +10,13 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
+// StallScratch holds the arrays of Stalls between calls, so a pool within its fill margins costs
+// no allocation.
+type StallScratch struct {
+	pl placer
+	tb targetBuf
+}
+
 // maxStalls bounds the disks Stalls explains, so a leader's facts stay small on a pool far from
 // balance.
 const maxStalls = 8
@@ -21,11 +28,11 @@ const maxStalls = 8
 // at its margin's bottom or with no up member, or per PG it holds, pinned, not recovered or moving,
 // already on the destination, or the destination's failure domain full; "movable" counts the PGs
 // the next table may move. Nil while every disk is within its margin.
-func Stalls(t *PoolTable, in *PoolInputs, now core.Tick) []string {
-	pl := &placer{pool: in.Pool, now: now, disks: slices.Clone(in.Disks), base: t.PGs, entries: t.PGs}
+func (s *StallScratch) Stalls(t *PoolTable, in *PoolInputs, now core.Tick) []string {
+	pl := &s.pl
+	*pl = placer{pool: in.Pool, now: now, disks: append(pl.disks[:0], in.Disks...), base: t.PGs, entries: t.PGs, load: zeroed(pl.load, len(in.Disks))}
 	slices.SortFunc(pl.disks, func(a, b Disk) int { return cmp.Compare(a.ID, b.ID) })
-	pl.target = in.Pool.targets(pl.disks, now)
-	pl.load = make([]int, len(pl.disks))
+	pl.target = in.Pool.targetsIn(&s.tb, pl.disks, now)
 	for _, e := range t.PGs {
 		for _, m := range e.Members {
 			if k := pl.find(m.Disk); k >= 0 && !m.Leaving {

@@ -134,23 +134,24 @@ func (c *Control) Capacity(id core.PoolID) (*chunkstore.Figures, *chunkstore.Con
 	return &pg.figures, &pg.cond, true
 }
 
-// Stalls is chunkstore.Stalls of pool id in the committed table, from the inputs the leader last
-// placed the pool with, nil before it placed one.
-func (c *Control) Stalls(id core.PoolID, now core.Tick) []string {
+// Stalls is chunkstore.Stalls of pool id in the committed table, in s's arrays, from the inputs
+// the leader last placed the pool with, nil before it placed one.
+func (c *Control) Stalls(id core.PoolID, now core.Tick, s *chunkstore.StallScratch) []string {
 	i := slices.IndexFunc(c.pin, func(p chunkstore.PoolInputs) bool { return p.ID == id })
 	j := slices.IndexFunc(c.table.Pools, func(p chunkstore.PoolTable) bool { return p.ID == id })
 	if i < 0 || j < 0 {
 		return nil
 	}
-	return chunkstore.Stalls(&c.table.Pools[j], &c.pin[i], now)
+	return s.Stalls(&c.table.Pools[j], &c.pin[i], now)
 }
 
 // Unready reports since when pool id's figures have been ready or not, and the disks they cover
-// whose size this leader has not learned; ok is false before its first step under this leader.
-func (c *Control) Unready(id core.PoolID) (since core.Tick, unsized []uint32, ok bool) {
+// whose size this leader has not learned, appended to unsized; ok is false before its first step
+// under this leader.
+func (c *Control) Unready(id core.PoolID, unsized []uint32) (since core.Tick, _ []uint32, ok bool) {
 	pg := c.poolGrant(id)
 	if pg == nil {
-		return 0, nil, false
+		return 0, unsized, false
 	}
 	for _, d := range pg.figures.Disks {
 		if d.Blocks == 0 {
