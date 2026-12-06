@@ -186,9 +186,24 @@ func deviceID(path string) uint64 {
 	return h.Sum64()
 }
 
-// openExclusive opens the device at path read-only, refusing one a daemon holds: a block device
-// with O_EXCL and a file under an exclusive flock, as the daemon holds each.
+// heldWait is how long openExclusive retries a held device: a daemon just killed holds it until the
+// kernel closes its descriptors.
+const heldWait = 2 * time.Second
+
+// openExclusive opens the device at path read-only, refusing one a daemon holds after heldWait: a
+// block device with O_EXCL and a file under an exclusive flock, as the daemon holds each.
 func openExclusive(path string) (*os.File, error) {
+	end := time.Now().Add(heldWait)
+	for {
+		f, err := openExclusiveOnce(path)
+		if !errors.Is(err, errHeld) || time.Now().After(end) {
+			return f, err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func openExclusiveOnce(path string) (*os.File, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err

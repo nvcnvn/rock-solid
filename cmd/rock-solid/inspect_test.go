@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -135,4 +138,27 @@ func TestInspectShowsTheCleanersView(t *testing.T) {
 	if open == 0 || int(n) != len(c.Segments) {
 		t.Fatalf("%d lanes open; reasons count %d segments of %d listed", open, n, len(c.Segments))
 	}
+}
+
+// An inspect waits out a lock held for a moment, as a daemon just killed holds its disk until the
+// kernel closes its descriptors.
+func TestOpenExclusiveWaitsOutABriefHold(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dev")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(int(held.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	release := time.AfterFunc(300*time.Millisecond, func() { _ = held.Close() })
+	defer release.Stop()
+	f, err := openExclusive(path)
+	if err != nil {
+		t.Fatalf("opening a disk held for 300 ms: %v", err)
+	}
+	_ = f.Close()
 }
