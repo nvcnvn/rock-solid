@@ -657,7 +657,7 @@ type Replica struct {
 	// Voters are the replica's applied configuration's voters, its incoming half while joint.
 	Voters   []uint64 `json:"voters,omitempty"`
 	Incoming []uint64 `json:"joint_incoming,omitempty"`
-	Outgoing  []uint64   `json:"joint_outgoing,omitempty"`
+	Outgoing []uint64 `json:"joint_outgoing,omitempty"`
 	// Purge is the state of the purger of a metadata group this replica leads on a storage node, nil for any other replica.
 	Purge *PurgeFacts `json:"purge,omitempty"`
 }
