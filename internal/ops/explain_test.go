@@ -25,6 +25,10 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 			t.Fatalf("explain pg lacks %q: %v\n%s", want, err, s)
 		}
 	}
+	c.node(1).Disks[0].Error = "the log failed"
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "yes: up, holds every kept version clean; its disk is failing (its store stopped: the log failed), so a read there may fail and move to another source\n") {
+		t.Fatalf("explain pg of an up member whose store stopped:\n%s", s)
+	}
 	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[2].Mark = "maintenance"
 	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "no: in maintenance, it counts toward min_live but recovery does not read it\n") {
 		t.Fatalf("explain pg of a member in maintenance:\n%s", s)

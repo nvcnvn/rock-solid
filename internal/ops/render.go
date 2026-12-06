@@ -693,21 +693,29 @@ func (d *DeviceStatus) name() string {
 // sourceText is whether member m can be a recovery source of PG p, which recovery reads only from
 // an up member of the interval holding a chunk's kept version clean, and why.
 func (st *Status) sourceText(p *PGStatus, m PGMember) string {
+	var d DiskStatus
+	if i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk }); i >= 0 {
+		d = st.Disks[i]
+	}
+	failing := ""
+	if d.Failing != "" {
+		failing = "; its disk is failing (" + d.Failing + "), so a read there may fail and move to another source"
+	}
 	switch {
 	case m.Mark == "maintenance":
 		return "no: in maintenance, it counts toward min_live but recovery does not read it"
 	case m.Mark != "up":
 		why := m.Mark
-		if i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk }); i >= 0 && st.Disks[i].Cause != "" {
-			why += ", " + st.Disks[i].Cause
+		if d.Cause != "" {
+			why += ", " + d.Cause
 		}
 		return "no: " + why + "; recovery reads only up members"
 	case !p.Known:
 		return "unknown: no active primary's report says what it holds"
 	case m.Short:
-		return "for what it holds: not of the copies it lacks, which recovery writes to it"
+		return "for what it holds: not of the copies it lacks, which recovery writes to it" + failing
 	}
-	return "yes: up, holds every kept version clean"
+	return "yes: up, holds every kept version clean" + failing
 }
 
 // reprotectHeld notes that cannot_reprotect is held while PGs copy, at the value last evaluated while no PG copied.
