@@ -91,6 +91,7 @@ func newCluster(ctls int) *cluster {
 			}
 		}
 		if n == 1 {
+			f.Replicas[0].Followers = []Follower{{ID: 2, Match: 10, Live: true}, {ID: 3, Match: 10, Live: true}}
 			f.Session = Session{ID: 8, Incarnation: 1}
 			f.Mounts = []Mount{{Volume: 3, Path: "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount"}}
 		}

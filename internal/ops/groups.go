@@ -91,10 +91,13 @@ func (v *view) groups() []GroupStatus {
 		var lead *Replica
 		for _, f := range v.read {
 			for i, r := range f.Replicas {
-				if r.Group == g.Group && r.Leader == r.ID && len(r.Outgoing) > 0 {
+				if r.Group == g.Group && r.Leader == r.ID && (lead == nil || r.Term > lead.Term) {
 					lead = &f.Replicas[i]
 				}
 			}
+		}
+		heard := func(id uint64) bool {
+			return lead == nil || id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live })
 		}
 		for _, vt := range g.Voters {
 			if why := v.lostLog(vt.Disk); why != "" {
@@ -132,11 +135,20 @@ func (v *view) groups() []GroupStatus {
 			if up && !halted && !blank {
 				live++
 			}
-			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank})
+			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank && heard(vt.ID)})
 		}
 		s.seats = [][]seat{seats}
-		if lead != nil {
-			s.seats = [][]seat{v.half(g.Group, lead.Incoming, seats), v.half(g.Group, lead.Outgoing, seats)}
+		switch {
+		case lead != nil && len(lead.Outgoing) > 0:
+			s.seats = [][]seat{v.half(g.Group, lead.Incoming, seats, heard), v.half(g.Group, lead.Outgoing, seats, heard)}
+		case lead != nil:
+			ids := []uint64{lead.ID}
+			for _, fl := range lead.Followers {
+				if !fl.Learner {
+					ids = append(ids, fl.ID)
+				}
+			}
+			s.seats = [][]seat{v.half(g.Group, ids, seats, heard)}
 		}
 		s.rate(uint32(len(g.Voters)), live, causes)
 		s.Purge, s.purgeBad = v.purger(g.Group)
@@ -153,7 +165,7 @@ func (v *view) groups() []GroupStatus {
 		// configuration may not hold it: the voters that can elect are the others.
 		if n := uint32(len(g.Voters)) - blanks; s.Health == Unavailable && s.Leader == 0 && len(lost) > 0 && 2*(n-uint32(len(lost))) <= n {
 			s.lost = true
-			s.Text += "; " + strings.Join(lost, ", and ") + ", so no majority of its voters with a log can return, and only a restore from a metadata export brings the group back: rock-solid meta restore -from <the newest verified export>"
+			s.Text += "; " + strings.Join(lost, ", and ") + ", so no majority of its voters with a log can return, and only a restore from a metadata export brings the group back, once you have confirmed that drive was wiped: rock-solid meta restore -from <the newest verified export>"
 		}
 		out = append(out, s)
 	}
@@ -332,8 +344,10 @@ func (v *view) purger(group uint64) (string, bool) {
 }
 
 // lostLog says how disk's log is gone for good, "" while it may return: the record holds the disk
-// gone, or another disk now reports from its drive on another node while no node read names the
-// disk's node among its peers, as when a drive was zeroed and started under a new node ID.
+// gone, or, as when a drive was zeroed and started under a new node ID, a storage node was read,
+// no node read names the disk's node among its peers, and a disk recorded after it, the record's
+// IDs rising, is up from its device on another node. A device ID is its path's hash, so the match
+// alone never proves the same drive.
 func (v *view) lostLog(disk uint32) string {
 	i := slices.IndexFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Disk == disk })
 	if i < 0 {
@@ -346,16 +360,16 @@ func (v *view) lostLog(disk uint32) string {
 	case d.Up:
 		return ""
 	}
-	named, read := false, false
+	named, storage := false, false
 	for _, f := range v.read {
-		read = read || len(f.Node.Hosts) > 0
+		storage = storage || slices.Contains(f.Node.Roles, "storage")
 		named = named || slices.ContainsFunc(f.Node.Hosts, func(h Host) bool { return h.Node == d.Node })
 	}
-	if !read || named {
+	if !storage || named {
 		return ""
 	}
 	for _, x := range slices.Backward(v.ctl.Disks) {
-		if x.Disk > d.Disk && !x.Gone && x.Device == d.Device && x.Node != d.Node {
+		if x.Disk > d.Disk && x.Up && x.Device == d.Device && x.Node != d.Node {
 			return fmt.Sprintf("was on %s, which no node names among its peers, and its drive reports as disk %d on %s", NodeName(d.Node), x.Disk, NodeName(x.Node))
 		}
 	}
@@ -369,21 +383,21 @@ type seat struct {
 	up   bool
 }
 
-// half is the seats of a metadata group's voters ids, a half of its joint configuration: a voter
-// of the shard map as seats has it, another where its replica was read, up while that replica has
-// a term and no halt.
-func (v *view) half(group uint64, ids []uint64, seats []seat) []seat {
+// half is the seats of a metadata group's voters ids, the configuration its leader reports or a
+// half of a joint one: a voter of the shard map as seats has it, another up while its leader hears
+// it and its replica, where read, has a term and no halt.
+func (v *view) half(group uint64, ids []uint64, seats []seat, heard func(uint64) bool) []seat {
 	var out []seat
 	for _, id := range ids {
 		if i := slices.IndexFunc(seats, func(x seat) bool { return x.id == id }); i >= 0 {
 			out = append(out, seats[i])
 			continue
 		}
-		st := seat{id: id}
+		st := seat{id: id, up: heard(id)}
 		for _, f := range v.read {
 			for _, r := range f.Replicas {
 				if r.Group == group && r.ID == id {
-					st.node, st.up = f.Node.ID, r.Term != 0 && r.HaltIndex == 0 && r.Error == ""
+					st.node, st.up = f.Node.ID, st.up && r.Term != 0 && r.HaltIndex == 0 && r.Error == ""
 				}
 			}
 		}
