@@ -256,6 +256,27 @@ func (c *Control) withStagedCtl() *ShardMap {
 	return &m
 }
 
+// overCommitted is the staged map m with each group's entry that is no longer fresh after the
+// committed one, because another change of that group committed since m was staged, put back to the
+// committed entry, so a staged map never writes an older entry over a newer one.
+func (c *Control) overCommitted(m *ShardMap) *ShardMap {
+	var out *ShardMap
+	for i := range m.Groups {
+		old, ok := c.group(m.Groups[i].ID)
+		if !ok || m.Groups[i].freshAfter(old, ok) {
+			continue
+		}
+		if out == nil {
+			out = &ShardMap{Groups: slices.Clone(m.Groups)}
+		}
+		out.Groups[i] = *old
+	}
+	if out == nil {
+		return m
+	}
+	return out
+}
+
 // replaced reports whether the committed state holds x in place of the voter on node f; it waits
 // while any replacement is staged.
 func (c *Control) replaced(group uint64, f uint32, x Replica) (done, waits bool) {

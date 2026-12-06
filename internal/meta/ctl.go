@@ -419,7 +419,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	base := &c.smap
 	switch {
 	case c.stagedMap != nil:
-		base, p.mapStaged = c.stagedMap, true
+		base, p.mapStaged = c.overCommitted(c.stagedMap), true
 	case len(c.smap.Groups) == 0 && in.Ctl != nil:
 		base = &ShardMap{Groups: []Group{*in.Ctl, {ID: in.Ctl.ID + 1, Start: ctlEnd}}}
 	case c.stagedCtl != nil:

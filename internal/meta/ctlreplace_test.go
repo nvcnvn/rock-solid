@@ -3,11 +3,13 @@ package meta
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
@@ -202,5 +204,43 @@ func (r *ctlRun) lostDisk(id uint32) {
 	r.fail(id)
 	if err := r.ctl.Lost(r.now, id); err != nil {
 		r.t.Fatal(err)
+	}
+}
+
+// A restore taken while a replacement's commit is pending keeps the replacement: the map it
+// stages over the committed one does not put the control-plane group from before it back.
+func TestARestoreTakenBesideAPendingReplacementKeepsIt(t *testing.T) {
+	r := newCtlRun(t)
+	in := &ControlInputs{Disks: disks(0, 1, 2, 3, 4)}
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 3
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.step(in)
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	r.now += chunkstore.NodeDownAfter + StepInterval
+	r.ctl.begin(r.now)
+	if err := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.propose(&ControlInputs{Now: r.now}) {
+		t.Fatal("the replacement was not proposed")
+	}
+	r.ctl.begin(r.now)
+	if _, err := r.ctl.RestoreGroups(); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {
+		t.Fatalf("the replacement answered %+v", a)
+	}
+	r.c.agree()
+	if done, _ := r.ctl.replaced(1, 103, Replica{ID: 4, Node: 104}); !done {
+		t.Fatalf("the replacement never committed: %+v", r.ctl.smap.Groups[0])
+	}
+	r.step(&ControlInputs{Now: r.now})
+	if g := r.ctl.smap.Groups[0]; g.LastID != 4 || !slices.Contains(g.Voters, Replica{ID: 4, Node: 104}) {
+		t.Fatalf("after the restore the control-plane group is %+v: the restore put the replaced voter back", g)
 	}
 }
