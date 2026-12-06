@@ -457,6 +457,29 @@ func TestFreeingASendsBufferEarlyBreaksTheDriverContract(t *testing.T) {
 	}
 }
 
+// A message's copy outlives its sender's buffer: losing it names it as it was sent.
+func TestALostCopyOfAFreedBufferKeepsItsType(t *testing.T) {
+	set := sim.DefaultSettings()
+	set.PoolLive = 1
+	set.MsgType = func(pool core.BufPool, m *core.Msg) uint64 { return uint64(pool.Bytes(m.Buf)[0]) }
+	c := newCluster(1, set, nodes(2)...)
+	if _, err := c.s.Node(1).Pool().Alloc(core.BlockSize); err != nil {
+		t.Fatal(err)
+	}
+	var b core.IOBuf
+	c.s.Node(0).Call(c.id[0], func(ctx *core.Context, out []core.Action) []core.Action {
+		b, _ = ctx.Pool.Alloc(core.BlockSize)
+		ctx.Pool.Bytes(b)[0] = 7
+		return append(out, core.Action{Kind: core.ActNetSend, Peer: c.id[1], Msg: core.Msg{Buf: b}})
+	})
+	c.s.Detach(0, b)
+	c.s.Node(0).Pool().Free(b)
+	c.settle(t)
+	if !bytes.Contains(c.s.Trace(), []byte("drop")) || len(c.m[1].events) != 0 {
+		t.Fatalf("node 1 got %d events; trace %q", len(c.m[1].events), c.s.Trace())
+	}
+}
+
 // ticker re-arms its timer every 100 ms until its node's CLOCK_BOOTTIME passes until.
 type ticker struct{ until core.Tick }
 
