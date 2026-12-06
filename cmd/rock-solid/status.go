@@ -224,9 +224,7 @@ func (c *collector) kube() (*ops.Kube, string) {
 	}
 	var out [3][]byte
 	for i, what := range [][]string{{"nodes"}, {"pods", "-A"}, {"pv"}} {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		b, err := exec.CommandContext(ctx, c.kubectl, append(append([]string{"get"}, what...), "-o", "json")...).Output()
-		cancel()
+		b, err := c.kubeGet(what...)
 		if err != nil {
 			return nil, "no Kubernetes read (kubectl: " + kubectlErr(err) + ")"
 		}
@@ -236,16 +234,23 @@ func (c *collector) kube() (*ops.Kube, string) {
 	if err != nil {
 		return nil, "no Kubernetes read (" + err.Error() + ")"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	b, err := exec.CommandContext(ctx, c.kubectl, "get", "volumeattachments", "-o", "json").Output()
+	b, err := c.kubeGet("volumeattachments")
 	if err == nil {
 		k.Attachments, err = ops.DecodeAttachments(b)
 	}
 	if err != nil {
 		k.AttachmentsErr = "kubectl get volumeattachments: " + kubectlErr(err)
 	}
+	if b, err := c.kubeGet("controllerrevisions", "-A"); err == nil {
+		k.Revisions, _ = ops.DecodeRevisions(b)
+	}
 	return k, ""
+}
+
+func (c *collector) kubeGet(what ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, c.kubectl, append(append([]string{"get"}, what...), "-o", "json")...).Output()
 }
 
 // kubectlErr is err with the first line kubectl wrote to stderr, which says why.

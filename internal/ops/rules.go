@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -56,6 +57,7 @@ var Rules = []Rule{
 	{"mount_refusing_changes", Degraded, "the locks each mount's processes took under a session it left", "#sessions-and-fencing", "have the process named unlock or close the file, or restart its pod: its lock was lost to the fence, and another node may hold it"},
 	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: stop every pod that mounts it on that node, or run rock-solid mount again"},
 	{"mixed_releases", Degraded, "each node's build, outside an upgrade", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
+	{"older_spec", Healthy, "each daemon pod's controller-revision-hash against the newest ControllerRevision its DaemonSet owns", "#daemon-restart-and-upgrade", "delete the pod when its node may restart, or run rock-solid upgrade"},
 	{"buffer_pool_full", Degraded, "each loop's buffer pool use", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour, when each last broke, and why each last closed", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
@@ -309,16 +311,14 @@ func (v *view) ruleItems(st *Status) {
 			st.Now = append(st.Now, item("maintenance", NodeName(n.Node)+" is in maintenance: its PGs write to fewer copies", explainNode(n.Node)))
 		}
 	}
-	var builds []string
-	for _, n := range st.Nodes {
-		if n.Read && n.Build != "" && !slices.Contains(builds, n.Build) {
-			builds = append(builds, n.Build)
+	if names, nodes := builds(st); len(names) > 1 && !st.UpgradeInProgress {
+		var on []string
+		for i, b := range names {
+			on = append(on, b+" on "+strings.Join(nodes[i], ", "))
 		}
+		st.Now = append(st.Now, item("mixed_releases", "nodes run different builds with no upgrade in progress: "+strings.Join(on, "; "), ""))
 	}
-	if len(builds) > 1 && !st.UpgradeInProgress {
-		slices.Sort(builds)
-		st.Now = append(st.Now, item("mixed_releases", fmt.Sprintf("nodes run builds %v with no upgrade in progress", builds), ""))
-	}
+	olderSpecs(v.in.Kube, st)
 	// linkHeld is how long a link that broke must hold to be taken as healed: long past failover
 	// (Failover) and a reconnect's longest backoff.
 	const linkHeld = core.Tick(60_000_000)

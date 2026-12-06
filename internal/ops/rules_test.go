@@ -95,6 +95,7 @@ var scenarios = map[string]func(c *cluster){
 	"voter_waits_replace":   func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}}) },
 	"voter_fenced":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Fenced: true}) },
 	"rebuild_pending":       func(c *cluster) { c.down(3, 0) },
+	"older_spec":            func(c *cluster) { c.kube = behind() },
 	"session_evicting": func(c *cluster) {
 		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
 	},

@@ -100,9 +100,13 @@ func (st *Status) Text() string {
 			rel = append(rel, n.name()+" (release unknown)")
 		default:
 			read++
-			rel = append(rel, n.name()+" "+n.release())
 		}
 	}
+	names, nodes := builds(st)
+	for i := range names {
+		names[i] += " on " + strings.Join(nodes[i], ", ")
+	}
+	rel = append(names, rel...)
 	switch {
 	case known == 0:
 		b.WriteString(fmt.Sprintf("%s · %s · no node answered at %s\n", st.Cluster, st.At, strings.Join(addrs, ", ")))
@@ -112,7 +116,7 @@ func (st *Status) Text() string {
 		b.WriteString(fmt.Sprintf("%s · %s · read %d of %d nodes\n", st.Cluster, st.At, read, known))
 	}
 	if len(rel) > 0 {
-		b.WriteString(fmt.Sprintf("releases  %s", strings.Join(rel, ", ")))
+		b.WriteString(fmt.Sprintf("releases  %s", strings.Join(rel, "; ")))
 		if st.Format != 0 {
 			b.WriteString(fmt.Sprintf(" · format level %d", st.Format))
 		}

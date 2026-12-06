@@ -4,10 +4,12 @@
 ARG GO_VERSION
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
 ARG TARGETARCH
+# BUILD names the binary in its facts: .git stays out of the context, so go build stamps no revision.
+ARG BUILD
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-	CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -o /rock-solid ./cmd/rock-solid
+	CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags "-X main.tag=$BUILD" -o /rock-solid ./cmd/rock-solid
 
 FROM scratch
 COPY --from=build /rock-solid /rock-solid

@@ -59,7 +59,7 @@ jobs:
           args=()
           for t in $TAGS; do args+=(-t "$IMAGE:$t"); done
           docker buildx build --push --platform linux/amd64,linux/arm64 \
-            --build-arg GO_VERSION="$(sed -n 's/^toolchain go//p' go.mod)" \
+            --build-arg GO_VERSION="$(sed -n 's/^toolchain go//p' go.mod)" --build-arg BUILD="$APP" \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
             "${args[@]}" .

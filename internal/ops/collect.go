@@ -261,6 +261,8 @@ type Kube struct {
 	Attachments []KubeAttachment
 	// AttachmentsErr is why the volume attachments were not read, "" when they were.
 	AttachmentsErr string
+	// Revisions are the DaemonSets' ControllerRevisions, none when kubectl could not list them.
+	Revisions []KubeRevision
 }
 
 // KubeNode is a Kubernetes node: its name, its Ready condition's status and since when, its addresses.
@@ -269,9 +271,11 @@ type KubeNode struct {
 	Addrs              []string
 }
 
-// KubePod is a pod: its namespace, name, UID, node and host IP, and its app label.
+// KubePod is a pod: its namespace, name, UID, node and host IP, its app label, and the DaemonSet
+// that owns it, "" for none, with the controller-revision-hash of the spec it runs.
 type KubePod struct {
 	Namespace, Name, UID, Node, HostIP, App string
+	DaemonSet, Revision                     string
 }
 
 // KubeVolume is a persistent volume: its name, its CSI volume handle and its claim as namespace/name.
@@ -286,6 +290,10 @@ type kubeList struct {
 			Namespace string            `json:"namespace"`
 			UID       string            `json:"uid"`
 			Labels    map[string]string `json:"labels"`
+			Owners    []struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"ownerReferences"`
 		} `json:"metadata"`
 		Spec struct {
 			NodeName string `json:"nodeName"`
@@ -336,8 +344,14 @@ func DecodeKube(nodes, pods, pvs []byte) (*Kube, error) {
 		k.Nodes = append(k.Nodes, n)
 	}
 	for _, it := range ls[1].Items {
-		k.Pods = append(k.Pods, KubePod{Namespace: it.Metadata.Namespace, Name: it.Metadata.Name, UID: it.Metadata.UID,
-			Node: it.Spec.NodeName, HostIP: it.Status.HostIP, App: it.Metadata.Labels["app.kubernetes.io/name"]})
+		p := KubePod{Namespace: it.Metadata.Namespace, Name: it.Metadata.Name, UID: it.Metadata.UID,
+			Node: it.Spec.NodeName, HostIP: it.Status.HostIP, App: it.Metadata.Labels["app.kubernetes.io/name"], Revision: it.Metadata.Labels[revisionHash]}
+		for _, o := range it.Metadata.Owners {
+			if o.Kind == "DaemonSet" {
+				p.DaemonSet = o.Name
+			}
+		}
+		k.Pods = append(k.Pods, p)
 	}
 	for _, it := range ls[2].Items {
 		v := KubeVolume{Name: it.Metadata.Name, Handle: it.Spec.CSI.Handle}

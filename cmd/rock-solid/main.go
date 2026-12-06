@@ -142,12 +142,16 @@ const release = 1
 // binaryBuild names this binary in its facts.
 var binaryBuild = build()
 
+// tag is the release tag an image build sets with -ldflags "-X main.tag=...", having no VCS
+// information to stamp.
+var tag string
+
 // build names the binary: its module version, else its VCS revision, with "+dirty" for a tree
-// built with changes, or "" when the binary carries neither.
+// built with changes, else its release tag, or "" when the binary carries none.
 func build() string {
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
-		return ""
+		return tag
 	}
 	if v := bi.Main.Version; v != "" && v != "(devel)" {
 		return v
@@ -162,7 +166,7 @@ func build() string {
 		}
 	}
 	if rev == "" {
-		return ""
+		return tag
 	}
 	return rev + dirty
 }
