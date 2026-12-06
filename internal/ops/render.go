@@ -374,7 +374,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		} else {
 			b.WriteString("primary  none: no member is up\n")
 		}
-		b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", "copy", "mark", "data"))
+		b.WriteString(fmt.Sprintf("%-22s %-12s %-13s %s\n", "copy", "mark", "data", "recovery source"))
 		for k, m := range p.Members {
 			role, data := "copy", "clean"
 			switch {
@@ -391,7 +391,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			case m.Mark != "up":
 				data = "-"
 			}
-			b.WriteString(fmt.Sprintf("%-22s %-12s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data))
+			b.WriteString(fmt.Sprintf("%-22s %-12s %-13s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data, st.sourceText(&p, m)))
 		}
 		if p.State == "peering" && p.From == "primary" {
 			b.WriteString(st.peeringLine(&p))
@@ -683,6 +683,26 @@ func (d *DeviceStatus) name() string {
 		return d.Path
 	}
 	return fmt.Sprintf("%#x", d.Device)
+}
+
+// sourceText is whether member m can be a recovery source of PG p, which recovery reads only from
+// an up member of the interval holding a chunk's kept version clean, and why.
+func (st *Status) sourceText(p *PGStatus, m PGMember) string {
+	switch {
+	case m.Mark == "maintenance":
+		return "no: in maintenance, it counts toward min_live but recovery does not read it"
+	case m.Mark != "up":
+		why := m.Mark
+		if i := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk }); i >= 0 && st.Disks[i].Cause != "" {
+			why += ", " + st.Disks[i].Cause
+		}
+		return "no: " + why + "; recovery reads only up members"
+	case !p.Known:
+		return "unknown: no active primary's report says what it holds"
+	case m.Short:
+		return "for what it holds: not of the copies it lacks, which recovery writes to it"
+	}
+	return "yes: up, holds every kept version clean"
 }
 
 // reprotectHeld notes that cannot_reprotect is held while PGs copy, at the value last evaluated while no PG copied.
