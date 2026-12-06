@@ -105,11 +105,23 @@ jobs:
     runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
-      actions: read
+      actions: write
     outputs:
       models: ${{ steps.list.outputs.models }}
       conform: ${{ steps.conform.outputs.conform }}
     steps:
+      # A gate comes before the seed sweep: end a sweep run not yet down to its record job, which records
+      # its range incomplete, as an agent's try run does (tryrun.sh). The sweep starts none while a gate runs.
+      - if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for id in $(gh run list --workflow sweep.yml --limit 50 --json databaseId,status \
+            -q '.[] | select(.status != "completed") | .databaseId'); do
+            [ "$(gh run view "$id" --json jobs -q '.jobs == [] or any(.jobs[]; .status != "completed" and .name != "record")')" = false ] ||
+              gh run cancel "$id" || true
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

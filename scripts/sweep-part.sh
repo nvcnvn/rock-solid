@@ -7,6 +7,8 @@ out=${OUT:-out}
 mkdir -p "$out"
 status=0
 scripts/seeds.sh >"$out/seeds.log" 2>&1 || status=$?
+# A part cut off by a signal, as a cancelled run's is, writes no meta: it counts as unfinished, not failed.
+case $status in 130 | 143) exit $status ;; esac
 echo "$SECONDS ${CPUS:-$(nproc)} $status" >"$out/meta"
 tail -n 60 "$out/seeds.log"
 from=$(grep -o -m1 'rock-solid status --from [^ ]*' "$out/seeds.log" | cut -d' ' -f4 || true)
