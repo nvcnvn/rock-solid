@@ -122,11 +122,12 @@ type Shard struct {
 	lead    core.NodeID
 	leadID  uint64
 	lapseAt core.Tick
-	// plan is the voters the control plane drives the group toward, confTerm the term of a configuration change this leader proposed and has not applied, mark the commit index at markAt less a heartbeat, applied the index of the last entry handed over to apply, confAt an index at which the applied configuration holds, heard when this replica last heard from its leader, removed whether it learned it left the group, leave the index of the committed change that would take it out of the configuration, which it holds unapplied and before which it hands nothing over, and saving whether the round in flight records the removal.
+	// plan is the voters the control plane drives the group toward, confTerm the term of a configuration change this leader proposed and has not applied, mark the commit index at markAt less a heartbeat, answered the learners that answered since the mark was taken, applied the index of the last entry handed over to apply, confAt an index at which the applied configuration holds, heard when this replica last heard from its leader, removed whether it learned it left the group, leave the index of the committed change that would take it out of the configuration, which it holds unapplied and before which it hands nothing over, and saving whether the round in flight records the removal.
 	plan     []Peer
 	confTerm uint64
 	mark     uint64
 	markAt   core.Tick
+	answered []uint64
 	applied  uint64
 	confAt   uint64
 	heard    core.Tick
@@ -568,6 +569,8 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			s.stats.Misrouted++
 		} else if m.From == s.rn.BasicStatus().Lead {
 			s.heard = ctx.Now
+		} else if (m.Type == raftpb.MsgAppResp || m.Type == raftpb.MsgHeartbeatResp) && slices.Contains(s.conf.Learners, m.From) && !slices.Contains(s.answered, m.From) {
+			s.answered = append(s.answered, m.From)
 		}
 	}
 	if err == nil && kind == kindRaft && group == s.cfg.Group && to == s.cfg.ID {

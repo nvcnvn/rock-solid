@@ -20,7 +20,9 @@ import (
 // leadership to a caught-up planned voter, joint or not: it holds the leave unapplied, so it stays
 // joint. A learner counts as caught up once it
 // holds every entry committed by mark, the commit index of at most a heartbeat ago: one held to
-// the current commit index never catches up under steady writes over a slower link.
+// the current commit index never catches up under steady writes over a slower link. It is promoted
+// only once it answered since the mark was taken: a match the leader learned before the learner's
+// node stopped would make a voter that is down.
 func (s *Shard) reconcile(ctx *core.Context) {
 	now := ctx.Now
 	if len(s.plan) == 0 && s.leave == 0 || s.settled() {
@@ -28,7 +30,7 @@ func (s *Shard) reconcile(ctx *core.Context) {
 	}
 	st := s.rn.BasicStatus()
 	if now >= s.markAt {
-		s.mark, s.markAt = st.Commit, now+HeartbeatTick*TickInterval
+		s.mark, s.markAt, s.answered = st.Commit, now+HeartbeatTick*TickInterval, s.answered[:0]
 	}
 	if st.RaftState != raft.StateLeader || s.committed != st.Term {
 		return
@@ -102,7 +104,7 @@ func (s *Shard) planned(id uint64) bool {
 // change is the next configuration change toward the plan: add a planned replica the configuration
 // lacks as a learner; remove a learner the plan dropped, once every planned replica is a member, so
 // the configuration shows a leader on an older plan stale before anything is removed; swap a learner holding every entry up
-// to commit for a voter the plan dropped, or promote it if none; remove a voter the plan
+// to commit, and that answered since the mark, for a voter the plan dropped, or promote it if none; remove a voter the plan
 // dropped once every planned replica votes.
 func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 	planned := s.planned
@@ -128,7 +130,7 @@ func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 	dropped := slices.IndexFunc(s.conf.Voters, func(id uint64) bool { return id != s.cfg.ID && !planned(id) })
 	var ready uint64
 	s.rn.WithProgress(func(id uint64, _ raft.ProgressType, pr tracker.Progress) {
-		if ready == 0 && pr.IsLearner && (pr.Match >= commit || s.plant.eager) {
+		if ready == 0 && pr.IsLearner && (pr.Match >= commit && slices.Contains(s.answered, id) || s.plant.eager) {
 			ready = id
 		}
 	})
