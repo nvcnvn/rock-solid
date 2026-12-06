@@ -246,6 +246,10 @@ type PGMember struct {
 	Mark    string `json:"mark" name:"no"`
 	Leaving bool   `json:"leaving"`
 	Short   bool   `json:"short"`
+	// Unreached is set on a down member whose reply the active primary's decision did not count, and
+	// Gone on one a recovery read found not holding a chunk's kept version; both only from the primary.
+	Unreached bool `json:"unreached_at_peering"`
+	Gone      bool `json:"answers_missing"`
 }
 
 // GroupStatus is a metadata group, or the control-plane group: its voters, how many are up and
@@ -670,8 +674,12 @@ func (v *view) pgs() []PGStatus {
 			default:
 				s.State, s.Recovering = "active", rep.Lacking > 0
 			}
+			prim := v.primary(p.Pool, uint32(i), e.Interval)
 			for k, m := range e.Members {
 				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0}
+				if prim != nil && prim.Active && m.Mark == "down" {
+					pm.Unreached, pm.Gone = prim.FullReplied&(1<<k) == 0, prim.FullGone&(1<<k) != 0
+				}
 				if m.Mark == "up" {
 					s.Up++
 					if !pm.Short {

@@ -90,7 +90,7 @@ func (r *Replica) peerWork(ctx *core.Context, out *ReplicaOutput) {
 	}
 }
 
-// askPeers sends peering's request to every up member of the lead's interval and of the past intervals since its last activated one, its own disk asked locally; with again, only to those that have not answered.
+// askPeers sends peering's request to every up member of the lead's interval and of the past intervals since its last activated one, its own disk asked locally, and to the interval's down members, which it does not wait for; with again, only to those that have not answered.
 func (r *Replica) askPeers(i int, again bool, out *ReplicaOutput) {
 	l := &r.leads[i]
 	l.peer.asked++
@@ -266,7 +266,7 @@ func (r *Replica) peerReplied(ctx *core.Context, peer core.NodeID, p *Peering, o
 	if e == nil {
 		return
 	}
-	if r.peerDisks = r.peerDisksOf(e, r.peerDisks[:0]); slices.Contains(r.peerDisks, p.Disk) {
+	if r.peerDisks = r.peerDisksOf(e, r.peerDisks[:0]); slices.Contains(r.peerDisks, p.Disk) || downIn(e, p.Disk) {
 		r.peerReply(ctx, p.Disk, p.PG.PG, p.PG.Interval, p.ID, p.Decided, p.Chunks, out)
 	}
 }
@@ -283,7 +283,7 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 		return
 	}
 	if pr.decided {
-		r.lateFull(l, disk, chunks)
+		r.lateFull(l, disk, decided, chunks, out)
 		return
 	}
 	out.note(trace.OutReply, pgField(pg), uint64(interval), uint64(disk), uint64(decided), 0)
@@ -332,12 +332,13 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 // lateFull takes a reply that came after the decision from a member down for a full log: each chunk the decision
 // left unfound that it holds clean at the kept version has it as a source, since what activation hides cannot tell
 // the reply from one in time.
-func (r *Replica) lateFull(l *lead, disk uint32, chunks []ChunkPeer) {
+func (r *Replica) lateFull(l *lead, disk, decided uint32, chunks []ChunkPeer, out *ReplicaOutput) {
 	_, e := r.table.entry(l.pg)
 	pr := l.peer
 	if !downIn(e, disk) || slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }) {
 		return
 	}
+	out.note(trace.OutReply, pgField(l.pg), uint64(l.interval), uint64(disk), uint64(decided), 0)
 	pr.replies = append(pr.replies, peerReply{disk: disk, chunks: slices.Clone(chunks)})
 	for i := range chunks {
 		c := &chunks[i]
@@ -614,6 +615,15 @@ func (l *lead) decision(c core.ChunkID) (keptChunk, bool) {
 		return keptChunk{}, false
 	}
 	return l.kept[j], true
+}
+
+// FullSources reports, of the active lead of pg in interval, the places of the down members whose peering reply its
+// decision counted, and of those a recovery read found not holding a chunk's kept version, which serve no read since.
+func (r *Replica) FullSources(pg core.PGID, interval uint32) (replied, gone uint8) {
+	if l := r.leadIn(pg, interval); l != nil && l.active {
+		return l.fullReplied, l.fullGone
+	}
+	return 0, 0
 }
 
 // PeeringWaits appends to dst the disks pg's peering in interval asked and has not heard from: for

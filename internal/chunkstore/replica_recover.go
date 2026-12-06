@@ -30,7 +30,8 @@ type recoverChunk struct {
 	busy    bool
 	// wait is set once a read of the chunk failed, until the next retry; failed is the members,
 	// by place, a read failed at, which are tried last, and rotten those whose image failed its
-	// checksum, which are no source in this interval. urgent is set once a client waits on the
+	// checksum, or, down for a full log, that answered missing or with a version other than kept,
+	// which are no source in this interval. urgent is set once a client waits on the
 	// chunk, and write once a client write does.
 	wait   bool
 	failed uint8
@@ -108,11 +109,13 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 // fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
 // version clean.
 func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
+	l.fullReplied, l.fullGone = 0, 0
 	for _, rp := range pr.replies {
 		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
 		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
 			continue
 		}
+		l.fullReplied |= 1 << s
 		for i := range rp.chunks {
 			c := &rp.chunks[i]
 			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && fullSource(c, l.todo[j].kept) {
@@ -261,8 +264,8 @@ func (r *Replica) recoverWork(ctx *core.Context, out *ReplicaOutput) {
 
 // startRecovery reads chunk j of lead i's list from a source, an up member of the interval that
 // holds the kept version and lacks nothing of it, or a member down for a full log that held it clean at peering: the primary itself if it can, even one that lists
-// the chunk only for versions of its own its index never mapped, else the first such member, those
-// a read already failed at last. A chunk no member keeps anything of needs no source, and one no member can be a source of
+// the chunk only for versions of its own its index never mapped, else the first such member, up ones before full ones,
+// those a read already failed at last. A chunk no member keeps anything of needs no source, and one no member can be a source of
 // is unfound, left listed for this interval; one whose sources the replica cannot reach yet is
 // tried again at the next retry.
 func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput) {
@@ -299,7 +302,7 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		if m.Disk != r.cfg.Disk && !r.reachable(m.Disk) {
 			continue
 		}
-		if better := src < 0 || t.failed&(1<<src) != 0 && t.failed&(1<<s) == 0 || m.Disk == r.cfg.Disk && t.failed&(1<<s) == 0; better {
+		if better := src < 0 || t.failed&(1<<src) != 0 && t.failed&(1<<s) == 0 || t.failed&(1<<s) == 0 && (m.Disk == r.cfg.Disk || m.Mark == MarkUp && e.Members[src].Mark != MarkUp); better {
 			src = s
 		}
 	}
@@ -617,9 +620,8 @@ func (r *Replica) retryReads() {
 }
 
 // recoveryAsked serves a recovery read from the PG's primary in the PG's current interval, if this
-// disk is a member of it: the chunk's live image as a recovery buffer, StatusMissing while the
-// chunk is on this disk's missing list or, on a disk not up in the interval, while it keeps versions of the chunk gated,
-// as a replay leaves them, or StatusUnfound if the image fails its checksum. A disk formatted again at a member's loop answers no read
+// disk is a member of it: the chunk's live image as a recovery buffer, with the version it maps, StatusMissing while the
+// chunk is on this disk's missing list, or StatusUnfound if the image fails its checksum. A disk formatted again at a member's loop answers no read
 // for the member's old disk ID. It reports whether it parked the read for a newer table.
 func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) (parked bool) {
 	_, e, wait := r.namedFor(rd.PG, rd.Chunk)
@@ -641,7 +643,7 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
 		return true
 	}
-	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || !upIn(e, r.cfg.Disk, e.Interval) && r.st.HoldsGated(rd.PG.PG.Pool, rd.Chunk) {
+	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
@@ -819,7 +821,15 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 	}
 	var m blockMap
 	ok := rp.Status == StatusOK && buf != core.NoBuf && decodeBlockMap(ctx.Pool.Bytes(buf), &m) == nil
-	r.recoveryRead(ctx, k, buf, ok, rp.Status == StatusUnfound, out)
+	rotten := rp.Status == StatusUnfound
+	rc := r.recs[k]
+	if i := r.lead(rc.pg); i >= 0 && r.leads[i].interval == rc.interval {
+		if t := &r.leads[i].todo[rc.todo]; t.full&(1<<rc.src) != 0 && (rp.Status == StatusMissing || ok && rp.Version != t.kept) {
+			ok, rotten = false, true
+			r.leads[i].fullGone |= 1 << rc.src
+		}
+	}
+	r.recoveryRead(ctx, k, buf, ok, rotten, out)
 	return true
 }
 

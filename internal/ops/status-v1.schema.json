@@ -846,6 +846,9 @@
           "members": {
             "items": {
               "properties": {
+                "answers_missing": {
+                  "type": "boolean"
+                },
                 "disk": {
                   "minimum": 0,
                   "type": "integer"
@@ -862,6 +865,9 @@
                   "type": "integer"
                 },
                 "short": {
+                  "type": "boolean"
+                },
+                "unreached_at_peering": {
                   "type": "boolean"
                 }
               },

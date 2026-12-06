@@ -381,6 +381,10 @@ type Member struct {
 	PeerWaits   []uint32 `json:"peering_waits,omitempty"`
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
+	// FullReplied is the places of an active primary's down members whose peering reply its decision
+	// counted, and FullGone those a recovery read found not holding a chunk's kept version.
+	FullReplied uint8 `json:"full_replied"`
+	FullGone    uint8 `json:"full_gone"`
 }
 
 // Recovering reports a primary's recovery under way: it is active and its members still lack copies.

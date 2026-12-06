@@ -8,8 +8,9 @@ import (
 
 // Explain pg says of each member whether recovery can read from it and why: an up member of the
 // interval holding a chunk's kept version clean is a source, and so is one down only because its log
-// is full, for what it held clean at peering; a down disk of any other cause and one in maintenance
-// are not, and one lacking copies is only for what it holds.
+// is full, for what it held clean at peering, unless the primary's decision did not count its reply
+// or a recovery read found it without a kept version; a down disk of any other cause and one in
+// maintenance are not, and one lacking copies is only for what it holds.
 func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 	c := newCluster(1)
 	c.down(3, 30_000_000)
@@ -31,8 +32,19 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 		t.Fatalf("explain pg of an up member whose store stopped:\n%s", s)
 	}
 	c.node(10).Leader.Disks[2].Cause = "full"
-	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "for what it held clean at peering: down only because its log is full, which recovery still reads\n") {
-		t.Fatalf("explain pg of a member down for a full log:\n%s", s)
+	prim := &c.node(1).Members[slices.IndexFunc(c.node(1).Members, func(m Member) bool { return m.Pool == 1 && m.PG == 0 && m.Role == "primary" })]
+	for _, f := range []struct {
+		replied, gone uint8
+		want          string
+	}{
+		{1 << 2, 0, "for what it held clean at peering: down only because its log is full, which recovery still reads\n"},
+		{0, 0, "no: down only because its log is full, and not reached at peering, so a chunk only it holds clean is unfound this interval\n"},
+		{1 << 2, 1 << 2, "no: down only because its log is full, and it answers missing: a recovery read found it without a chunk's kept version, so recovery reads it no more this interval\n"},
+	} {
+		prim.FullReplied, prim.FullGone = f.replied, f.gone
+		if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, f.want) {
+			t.Fatalf("explain pg of a member down for a full log, replied %b, gone %b:\n%s", f.replied, f.gone, s)
+		}
 	}
 	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[2].Mark = "maintenance"
 	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "no: in maintenance, it counts toward min_live but recovery does not read it\n") {

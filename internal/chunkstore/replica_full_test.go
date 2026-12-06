@@ -108,7 +108,7 @@ func TestAPGPeersWithoutAFullMember(t *testing.T) {
 // acknowledged write to the chunk the full primary's last writes went to, returning the request and the
 // byte that write filled it with. The other members logged a version above that write which the full
 // primary refused for room, so they list the chunk, and its one clean copy is on the full disk.
-func readFullChunk(t *testing.T, d *dcluster, i int) (core.RequestID, byte) {
+func readFullChunk(t *testing.T, d *dcluster, i int, then func()) (core.RequestID, byte) {
 	t.Helper()
 	ch := fullChunk(i - 1)
 	w := i - 1
@@ -124,6 +124,9 @@ func readFullChunk(t *testing.T, d *dcluster, i int) (core.RequestID, byte) {
 	if err := d.activatedWithout(); err != nil {
 		t.Fatal(err)
 	}
+	if then != nil {
+		then()
+	}
 	return d.read(pg0, ch, uint32(w%fullWrites)*fullWriteBlocks*core.BlockSize, core.BlockSize, d.primary(pg0)), byte(w)
 }
 
@@ -132,7 +135,7 @@ func readFullChunk(t *testing.T, d *dcluster, i int) (core.RequestID, byte) {
 func TestAFullPrimarysAcknowledgedChunkStaysReadable(t *testing.T) {
 	t.Parallel()
 	d, i := fullMember(t, 1, nil)
-	r, want := readFullChunk(t, d, i)
+	r, want := readFullChunk(t, d, i, nil)
 	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
 		t.Fatalf("a read after disk %d was marked down full: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
 	}
@@ -144,9 +147,74 @@ func TestAFullPrimarysAcknowledgedChunkStaysReadable(t *testing.T) {
 func TestAFullPrimarysChunkStaysReadableWithItsRecoveryOpPending(t *testing.T) {
 	t.Parallel()
 	d, i := fullMember(t, 8, nil)
-	r, want := readFullChunk(t, d, i)
+	r, want := readFullChunk(t, d, i, nil)
 	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
 		t.Fatalf("a read after disk %d was marked down full: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+	}
+}
+
+// Peering asks a member down for a full log even where it waits for none of the interval's down
+// members: once an interval without it activated, recovery left off, the next interval's decision still
+// counts its reply, so the chunk whose one clean copy it holds stays found and reads back.
+func TestAFullSourceStaysASourceInTheNextInterval(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	recover := func(on bool) {
+		for _, r := range d.reps {
+			r.plant.noRecovery = !on
+		}
+	}
+	recover(false)
+	r, want := readFullChunk(t, d, i, func() {
+		_, e := d.table.entry(pg0)
+		d.publish(d.next(func(t *Table) { setInterval(t, pg0, e.Interval+1) }), true)
+		recover(true)
+		d.run(3 * sec)
+	})
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read in the interval after the one that activated without disk %d: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+	}
+}
+
+// A member down for a full log that answers a recovery read missing, or with a version other than the
+// chunk's kept one, as a restart's replay may leave it, is no source of the chunk in the interval: the
+// chunk whose one clean copy it held turns unfound, rather than every read of it refused for good.
+func TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		edit func(rp *Response)
+	}{
+		{"missing", func(rp *Response) { rp.Status, rp.Version = StatusMissing, 0 }},
+		{"stale", func(rp *Response) { rp.Version-- }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d, i := fullMember(t, 1, nil)
+			full := d.node(fullDisk)
+			d.onPass = func(n int, acts []core.Action) {
+				for j := range acts {
+					a := &acts[j]
+					if n != full || a.Kind != core.ActNetSend || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply || a.Msg.Buf == core.NoBuf {
+						continue
+					}
+					pool := d.s.Node(uint32(n)).Pool()
+					var rp Response
+					if DecodeResponse(a.Msg.Inline(), len(pool.Bytes(a.Msg.Buf)), &rp) != nil {
+						continue
+					}
+					if c.edit(&rp); rp.Status != StatusOK {
+						pool.Free(a.Msg.Buf)
+						a.Msg.Buf = core.NoBuf
+					}
+					a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendResponse(nil, &rp)))
+				}
+			}
+			r, _ := readFullChunk(t, d, i, nil)
+			if !d.answered(r, 2*sec) || d.reply(r).Status != StatusUnfound {
+				t.Fatalf("a read of the chunk whose full source answered %s: %+v, want unfound", c.name, d.cl.replies[r])
+			}
+		})
 	}
 }
 
@@ -168,9 +236,36 @@ func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 	t.Run("fullNoSource", func(t *testing.T) {
 		t.Parallel()
 		d, i := fullMember(t, 1, func(d *dcluster) { d.replicaPlants.fullNoSource = true })
-		r, _ := readFullChunk(t, d, i)
+		r, _ := readFullChunk(t, d, i, nil)
 		if d.answered(r, 2*sec) && d.reply(r).Status == StatusOK {
 			t.Fatalf("the chunk read with no source left: %+v", d.reply(r))
 		}
 	})
+}
+
+// A full disk whose peering reply reaches the new primary only after it activated, here lost to a
+// one-way cut the new primary heals after, is still the recovery source of the chunk whose one clean
+// copy it holds: the disk stays full, so no new interval asks it again.
+func TestAFullPrimarysChunkStaysReadableWhenItsReplyComesAfterActivation(t *testing.T) {
+	t.Skip("fails with Status 5 (unfound) until the checklist item \"A full disk's late reply after activation leaves the chunk unfound\" is done")
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	f := uint32(d.node(fullDisk))
+	for n := range d.reps {
+		if uint32(n) != f {
+			d.s.Partition(f, uint32(n), true)
+		}
+	}
+	d.run(RetryAfter + 6*sec)
+	if err := d.activatedWithout(); err != nil {
+		t.Fatal(err)
+	}
+	for n := range d.reps {
+		d.s.Heal(f, uint32(n))
+	}
+	d.run(5 * sec)
+	r, want := readFullChunk(t, d, i, nil)
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read after disk %d's late reply: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+	}
 }

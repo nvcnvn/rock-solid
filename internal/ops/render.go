@@ -714,6 +714,10 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		failing = "; its disk is failing (" + d.Failing + "), so a read there may fail and move to another source"
 	}
 	switch {
+	case m.Mark == "down" && d.Cause == "full" && m.Gone:
+		return "no: down only because its log is full, and it answers missing: a recovery read found it without a chunk's kept version, so recovery reads it no more this interval"
+	case m.Mark == "down" && d.Cause == "full" && m.Unreached:
+		return "no: down only because its log is full, and not reached at peering, so a chunk only it holds clean is unfound this interval"
 	case m.Mark == "down" && d.Cause == "full":
 		return "for what it held clean at peering: down only because its log is full, which recovery still reads" + failing
 	case m.Mark == "maintenance":

@@ -1064,6 +1064,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "full_gone": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "full_replied": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "in_flight_writes": {
             "minimum": 0,
             "type": "integer"
