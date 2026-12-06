@@ -1,0 +1,60 @@
+package chunkstore
+
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// SegmentView is a segment that is not free as the cleaner judges it: its state, stream, live
+// blocks and newest record's LSN, what copying or rewriting it would cost once that is known, and
+// Why, "candidate" for a segment the next pass may take, else what keeps it: a lane's open segment,
+// a slot or quarantined segment, a record past the replay floor (Newest above Log.ReplayFloor), a
+// write replay holds that overwrote it, a manifest or live run piece, copies past the cleaner's room,
+// a live slot header, or the net-gain guard.
+type SegmentView struct {
+	Segment uint32
+	State   string
+	Stream  string
+	Live    uint32
+	Newest  uint64
+	Cost    uint64
+	Why     string
+}
+
+// CleanerView appends each segment that is not free to dst, as the cleaner's next pass would judge it.
+func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
+	if s.log == nil {
+		return dst
+	}
+	var open []uint32
+	for _, l := range s.log.Lanes(nil) {
+		open = append(open, l.Segment)
+	}
+	room, floor := s.log.CleanerRoom(), s.log.ReplayFloor()
+	for seg := uint32(1); seg < s.sb.Geometry.SegmentCount; seg++ {
+		u, stream := s.log.Usage(seg)
+		if u.State == disklog.SegmentFree {
+			continue
+		}
+		v := SegmentView{Segment: seg, State: [...]string{disklog.SegmentUsed: "used", disklog.SegmentQuarantined: "quarantined",
+			disklog.SegmentSlot: "slot"}[u.State], Stream: [...]string{disklog.Hot: "hot", disklog.Cold: "cold", disklog.Meta: "meta"}[stream],
+			Live: u.Live, Newest: u.Newest}
+		v.Why, v.Cost, _ = s.judge(seg, room)
+		if v.Why == whyNotCleanable {
+			switch {
+			case slices.Contains(open, seg):
+				v.Why = "open"
+			case u.State != disklog.SegmentUsed:
+				v.Why = v.State
+			case u.Newest > floor:
+				v.Why = "past the replay floor"
+			}
+		}
+		dst = append(dst, v)
+	}
+	return dst
+}
+
+// Persisting is how many missing lists the store is persisting, whose records are not yet durable.
+func (s *Store) Persisting() int { return len(s.persists) }

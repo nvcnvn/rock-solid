@@ -207,6 +207,50 @@
             "minimum": 0,
             "type": "integer"
           },
+          "log_space": {
+            "properties": {
+              "durable_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "free_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lent_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "named_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "naming": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "newest_replay_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "persisting_missing_lists": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "replay_floor_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reserve_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stalled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
           "maintenance": {
             "type": "boolean"
           },

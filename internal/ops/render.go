@@ -244,13 +244,37 @@ func (st *Status) peeringLine(p *PGStatus) string {
 	}
 	var on []string
 	for _, d := range p.PeerWaits {
-		node := "node unknown"
+		node, full := "node unknown", ""
 		if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == d }); i >= 0 {
 			node = NodeName(st.Disks[i].Node)
+			if st.Disks[i].persistStuck() {
+				full = ", whose log is full: it cannot log the missing list it persists"
+			}
 		}
-		on = append(on, fmt.Sprintf("%s (disk %d)", node, d))
+		on = append(on, fmt.Sprintf("%s (disk %d%s)", node, d, full))
 	}
 	return fmt.Sprintf("peering  waits on %s %s (asked %d times)\n", strings.Join(on, ", "), step, p.PeerAsked)
+}
+
+// persistStuck reports a disk persisting a missing list while its log has no room for it, which
+// holds up the peering of every PG it is a member of.
+func (d *DiskStatus) persistStuck() bool { return d.Space.Stalled && d.Space.Persisting > 0 }
+
+// logFull names the first disk a PG among pgs peers with whose log has no room for the missing
+// list it persists, "" when none does.
+func (st *Status) logFull(pgs []string) string {
+	for _, p := range st.PGs {
+		if !slices.Contains(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG)) {
+			continue
+		}
+		for _, w := range p.PeerWaits {
+			if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == w }); i >= 0 && st.Disks[i].persistStuck() {
+				d := st.Disks[i]
+				return fmt.Sprintf("; peering waits on disk %d (%s), whose log is full: it cannot log the missing list it persists", d.Disk, NodeName(d.Node))
+			}
+		}
+	}
+	return ""
 }
 
 func (st *Status) peersLine(node uint32, members []PGMember) string {
@@ -479,6 +503,19 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				mib(f.LagBytes), mib(f.WindowBytes), f.Segments, f.Slots))
 			if f.CleanerShort {
 				b.WriteString(", and the cleaner is short of clean_free")
+			}
+			b.WriteString("\n")
+		}
+		if s := d.Space; s.ReserveSegments != 0 {
+			b.WriteString(fmt.Sprintf("log      %d segments free, reserve %d, %d lent", s.FreeSegments, s.ReserveSegments, s.LentSegments))
+			if s.Naming != "" {
+				b.WriteString(fmt.Sprintf("; naming the newest manifest (%s), a restart loads LSN %d", s.Naming, s.NamedLSN))
+			}
+			if s.Stalled {
+				b.WriteString("; items wait for room")
+				if s.Persisting > 0 {
+					b.WriteString(fmt.Sprintf(", while it persists %d missing lists, which peering waits on", s.Persisting))
+				}
 			}
 			b.WriteString("\n")
 		}

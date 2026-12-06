@@ -797,6 +797,33 @@ func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
 	}
 }
 
+// A peering primary waiting on a member whose log is full says so in status and explain pg, and
+// explain disk shows that log's room: in logroom2 one disk that could not log a missing list held
+// up the peering of every PG it was a member of, and only the code showed why.
+func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerWaits, m.PeerAsked, m.PeerPersist = false, "peering", []uint32{3}, 900, true
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Space = LogSpace{FreeSegments: 2, ReserveSegments: 9, LentSegments: 2, Naming: "strict", NamedLSN: 40, Stalled: true, Persisting: 1}
+	st := c.status()
+	full := "disk 3 (node-3), whose log is full: it cannot log the missing list it persists"
+	if i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "pg_peering" }); i < 0 || !strings.Contains(st.Now[i].Text, full) {
+		t.Fatalf("status lacks %q: %+v", full, st.Now)
+	}
+	if s, _ := st.Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full: it cannot log the missing list it persists) to persist") {
+		t.Fatalf("explain pg:\n%s", s)
+	}
+	want := "log      2 segments free, reserve 9, 2 lent; naming the newest manifest (strict), a restart loads LSN 40; items wait for room, while it persists 1 missing lists, which peering waits on\n"
+	if s, _ := st.Explain("disk", "3"); !strings.Contains(s, want) {
+		t.Fatalf("explain disk lacks %q:\n%s", want, s)
+	}
+	k.Space.Stalled = false
+	if s, _ := c.status().Explain("pg", "1.0"); strings.Contains(s, "log is full") {
+		t.Fatalf("explain pg names a full log on a disk with room:\n%s", s)
+	}
+}
+
 // A link's last close says why, in lossy_link and in explain node: in #22 node-2's link to node-3
 // broke every second with no syscall error, closed by node-3's driver for want of a buffer.
 func TestALinkSaysWhyItLastClosed(t *testing.T) {

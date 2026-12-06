@@ -260,61 +260,87 @@ func (s *Store) isVictim(seg uint32) bool {
 // A segment holding a piece of a manifest recovery may load waits for the next snapshot, which
 // snapshot reports is wanted, and one holding only pieces about to die waits for them.
 func (s *Store) pickVictims() (victims []uint32, snapshot bool) {
-	geo := s.sb.Geometry
 	room := s.log.CleanerRoom()
 	s.cl.candidate, s.cl.floorSegs = s.cl.candidate[:0], s.cl.floorSegs[:0]
-	for seg := uint32(1); seg < geo.SegmentCount; seg++ {
-		if !s.log.Cleanable(seg) || s.isVictim(seg) {
-			continue
-		}
-		if s.replayRemaps(seg) {
+	for seg := uint32(1); seg < s.sb.Geometry.SegmentCount; seg++ {
+		switch why, _, score := s.judge(seg, room); why {
+		case whyFloor:
 			s.cl.floorSegs = append(s.cl.floorSegs, seg)
-			continue
-		}
-		if s.log.HoldsManifestPiece(seg) {
+		case whyManifest:
 			snapshot = true
-			continue
+		case whyCandidate:
+			s.cl.candidate = append(s.cl.candidate, victimScore{seg, score})
 		}
-		u, stream := s.log.Usage(seg)
-		var cost uint64
-		if stream == disklog.Meta {
-			held, steps, extra := false, 0, uint64(0)
-			s.cl.pieces = s.cl.pieces[:0]
-			for k := range len(s.shards) + 1 {
-				t, _ := s.tree(k)
-				var h bool
-				s.cl.pieces, h = t.RunsIn(seg, s.cl.pieces)
-				n, x := t.RewriteSteps(seg)
-				held, steps, extra = held || h, steps+n, max(extra, x)
-			}
-			if s.raft != nil {
-				var h bool
-				s.cl.pieces, h, steps, extra = s.raft.RewriteIn(seg, s.cl.pieces, steps, extra)
-				held = held || h
-			}
-			if held || len(s.cl.pieces) == 0 && s.log.HoldsPiece(seg) {
-				continue
-			}
-			if s.plant.rewriteNoSteps {
-				steps = 0
-			}
-			cost = s.log.RewriteCost(s.cl.pieces, steps, extra)
-		} else if cost = s.log.CopyCost(uint64(u.Live)); cost > room || s.ix.SlotHeld(seg) > 0 {
-			continue
-		} else {
-			cost += moveCost(uint64(u.Live))
-		}
-		if cost+1 >= uint64(geo.SegmentBlocks) && !s.plant.noGainGuard {
-			continue
-		}
-		share := min(float64(u.Live)/float64(geo.SegmentBlocks-1), 1)
-		s.cl.candidate = append(s.cl.candidate, victimScore{seg, costBenefit(share, s.log.Age(seg))})
 	}
 	slices.SortStableFunc(s.cl.candidate, func(a, b victimScore) int { return cmp.Compare(b.score, a.score) })
 	for _, c := range s.cl.candidate[:min(len(s.cl.candidate), disklog.VictimsPerPass)] {
 		victims = append(victims, c.segment)
 	}
 	return victims, snapshot
+}
+
+// Why the cleaner would not take a segment, as judge and CleanerView report it.
+const (
+	whyCandidate    = "candidate"
+	whyNotCleanable = "not cleanable"
+	whyVictim       = "victim of a pass"
+	whyFloor        = "held by the replay floor"
+	whyManifest     = "manifest piece"
+	whyPiece        = "live piece"
+	whyRoom         = "copies past the cleaner's room"
+	whySlot         = "live slot header"
+	whyGain         = "net-gain guard"
+)
+
+// judge is why pickVictims would or would not take segment seg with room blocks the cleaner's
+// lane can reach, what copying or rewriting it costs once that is known, and a candidate's score.
+func (s *Store) judge(seg uint32, room uint64) (why string, cost uint64, score float64) {
+	geo := s.sb.Geometry
+	switch {
+	case !s.log.Cleanable(seg):
+		return whyNotCleanable, 0, 0
+	case s.isVictim(seg):
+		return whyVictim, 0, 0
+	case s.replayRemaps(seg):
+		return whyFloor, 0, 0
+	case s.log.HoldsManifestPiece(seg):
+		return whyManifest, 0, 0
+	}
+	u, stream := s.log.Usage(seg)
+	if stream == disklog.Meta {
+		held, steps, extra := false, 0, uint64(0)
+		s.cl.pieces = s.cl.pieces[:0]
+		for k := range len(s.shards) + 1 {
+			t, _ := s.tree(k)
+			var h bool
+			s.cl.pieces, h = t.RunsIn(seg, s.cl.pieces)
+			n, x := t.RewriteSteps(seg)
+			held, steps, extra = held || h, steps+n, max(extra, x)
+		}
+		if s.raft != nil {
+			var h bool
+			s.cl.pieces, h, steps, extra = s.raft.RewriteIn(seg, s.cl.pieces, steps, extra)
+			held = held || h
+		}
+		if held || len(s.cl.pieces) == 0 && s.log.HoldsPiece(seg) {
+			return whyPiece, 0, 0
+		}
+		if s.plant.rewriteNoSteps {
+			steps = 0
+		}
+		cost = s.log.RewriteCost(s.cl.pieces, steps, extra)
+	} else if cost = s.log.CopyCost(uint64(u.Live)); cost > room {
+		return whyRoom, cost, 0
+	} else if s.ix.SlotHeld(seg) > 0 {
+		return whySlot, cost, 0
+	} else {
+		cost += moveCost(uint64(u.Live))
+	}
+	if cost+1 >= uint64(geo.SegmentBlocks) && !s.plant.noGainGuard {
+		return whyGain, cost, 0
+	}
+	share := min(float64(u.Live)/float64(geo.SegmentBlocks-1), 1)
+	return whyCandidate, cost, costBenefit(share, s.log.Age(seg))
 }
 
 // movedEntryBytes estimates what a moved block costs the index: its extent's key and value with

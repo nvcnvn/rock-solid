@@ -99,3 +99,40 @@ func TestInspectReadsADiskTooSmallForItsLog(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An inspect shows the log as its cleaner would judge it: its room, each lane's open segment, and
+// every segment that is not free with the reason the next pass would or would not take it.
+func TestInspectShowsTheCleanersView(t *testing.T) {
+	t.Parallel()
+	d := storetest.NewSimDisk(1)
+	r := storetest.NewRig(t, d, storetest.Config())
+	r.OK(r.Write(storetest.Chunk(1), 0, storetest.Fill(3*core.BlockSize, 1), 0))
+	in, err := inspect(image(t, d), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := in.Cleaner
+	if s := c.Space; s.ReserveSegments == 0 || s.FreeSegments <= s.ReserveSegments || s.DurableLSN == 0 || s.Stalled {
+		t.Fatalf("log space %+v", s)
+	}
+	why := map[uint32]string{}
+	for _, s := range c.Segments {
+		why[s.Segment] = s.Why
+	}
+	open := 0
+	for _, l := range c.Lanes {
+		if l.Segment != 0 {
+			open++
+			if why[l.Segment] != "open" {
+				t.Fatalf("lane %s's open segment %d reads %q", l.Lane, l.Segment, why[l.Segment])
+			}
+		}
+	}
+	n := uint32(0)
+	for _, w := range c.Why {
+		n += w.Segments
+	}
+	if open == 0 || int(n) != len(c.Segments) {
+		t.Fatalf("%d lanes open; reasons count %d segments of %d listed", open, n, len(c.Segments))
+	}
+}

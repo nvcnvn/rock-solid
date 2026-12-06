@@ -206,12 +206,13 @@ type DiskStatus struct {
 	MaintenanceLeftUs core.Tick `json:"maintenance_left_us"`
 	Hold              bool      `json:"hold"`
 	HoldLeftUs        core.Tick `json:"hold_left_us"`
-	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, and Floor
-	// what holds its replay floor, from its node.
+	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, Floor
+	// what holds its replay floor and Space its log's room, from its node.
 	Failing string      `json:"failing" name:"no"`
 	Error   string      `json:"error" name:"no"`
 	Health  DiskHealth  `json:"health"`
 	Floor   ReplayFloor `json:"replay_floor"`
+	Space   LogSpace    `json:"log_space"`
 }
 
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
@@ -601,7 +602,7 @@ func (v *view) disks() []DiskStatus {
 		if f := v.facts(d.Node); f != nil {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
-					s.Path, s.Health, s.Error, s.Floor = k.Path, k.Health, k.Error, k.Floor
+					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
 				}
 			}
 		}
@@ -743,7 +744,7 @@ func (v *view) items(st *Status) {
 	pgItem("one_clean_copy", risk, "with one clean copy of some chunk")
 	pgItem("one_clean_copy", riskUnknown, "with one member up, their copies unknown")
 	pgItem("pg_short", short, "with fewer clean copies than they should have")
-	pgItem("pg_peering", peering, "peering")
+	pgItem("pg_peering", peering, "peering"+st.logFull(peering))
 	pgItem("pg_unknown", unknown, "unknown: neither their primary nor the leader was read")
 	for _, g := range st.Groups {
 		id := "group_short"

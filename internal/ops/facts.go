@@ -280,6 +280,27 @@ type Disk struct {
 	CleanerWaiting uint32      `json:"cleaner_passes_waiting"`
 	HeaderCache    uint32      `json:"header_cache_blocks"`
 	Floor          ReplayFloor `json:"replay_floor"`
+	Space          LogSpace    `json:"log_space"`
+}
+
+// LogSpace is a disk log's room: its segments free (the reserve included), its reserve, the
+// reserve segments lent to ordinary rounds since one was last free outside it, the manifest naming
+// pending ("" none, "if room" for the replay floor, "strict" for a Raft shard, which stalls ordinary
+// rounds for room once nothing is left to lend), whether items wait for room, the missing lists its
+// store is persisting, and its LSNs: the newest durable record, the manifest a durable segment header
+// names, which a restart loads, and the replay points of the oldest manifest a restart may load,
+// below which the cleaner may take a segment, and of the newest durable one.
+type LogSpace struct {
+	FreeSegments    uint32 `json:"free_segments"`
+	ReserveSegments uint32 `json:"reserve_segments"`
+	LentSegments    uint32 `json:"lent_segments"`
+	Naming          string `json:"naming" name:"no"`
+	Stalled         bool   `json:"stalled"`
+	Persisting      uint32 `json:"persisting_missing_lists"`
+	DurableLSN      uint64 `json:"durable_lsn"`
+	NamedLSN        uint64 `json:"named_lsn"`
+	FloorLSN        uint64 `json:"replay_floor_lsn"`
+	NewestReplayLSN uint64 `json:"newest_replay_lsn"`
 }
 
 // ReplayFloor is what holds a disk's replay floor and what waits on it: the oldest write durable
@@ -722,6 +743,43 @@ type Inspect struct {
 	Members  []InspectMember  `json:"members"`
 	Replicas []InspectReplica `json:"replicas"`
 	Listed   []Listed         `json:"listed"`
+	Cleaner  InspectCleaner   `json:"cleaner"`
+}
+
+// InspectCleaner is the disk's log as recovery left it, as its cleaner would judge it: its room,
+// each lane's open segment and the blocks left in it, how many segments each reason keeps from the
+// next pass ("candidate" for those it may take), and each segment that is not free with its state,
+// stream, live blocks, newest record's LSN, what copying or rewriting it would cost once known, and
+// the reason.
+type InspectCleaner struct {
+	Space    LogSpace         `json:"log_space"`
+	Lanes    []CleanerLane    `json:"lanes"`
+	Why      []CleanerCount   `json:"why"`
+	Segments []CleanerSegment `json:"segments"`
+}
+
+// CleanerLane is a log lane, the segment it has open (0 for none) and the blocks left in it.
+type CleanerLane struct {
+	Lane       string `json:"lane" name:"no"`
+	Segment    uint32 `json:"segment"`
+	RoomBlocks uint32 `json:"room_blocks"`
+}
+
+// CleanerCount is how many segments a reason keeps from the cleaner's next pass.
+type CleanerCount struct {
+	Why      string `json:"why" name:"no"`
+	Segments uint32 `json:"segments"`
+}
+
+// CleanerSegment is a segment that is not free as the cleaner would judge it.
+type CleanerSegment struct {
+	Segment uint32 `json:"segment"`
+	State   string `json:"state" name:"no"`
+	Stream  string `json:"stream" name:"no"`
+	Live    uint32 `json:"live_blocks"`
+	Newest  uint64 `json:"newest_lsn"`
+	Cost    uint64 `json:"cost_blocks"`
+	Why     string `json:"why" name:"no"`
 }
 
 // InspectDisk is the disk as its superblock and recovered log say; Fill leaves out the blocks of

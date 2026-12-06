@@ -75,6 +75,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.IndexRuns = uint32(x.Tree().Runs())
 		}
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
+		k.Space = ops.SpaceOf(d.st)
 		fl := d.st.ReplayFloor()
 		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
 			Segments: uint32(fl.Segments), Slots: uint32(fl.Slots), CleanerShort: fl.Short, WindowBytes: fl.WindowBytes}

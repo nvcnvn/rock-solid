@@ -98,7 +98,7 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 	}
 	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()),
 		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: sb.LogID, Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: st.Fill()},
-		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}}
+		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}, Cleaner: ops.CleanerOf(st)}
 	lanes, free := lg.Strays(func(s uint32) []byte { return d.read(sb.LBA(s, 0)) })
 	in.Disk.OpenInFree, in.Disk.FreeUnderHeader = []ops.InspectLane{}, append([]uint32{}, free...)
 	for _, l := range lanes {
