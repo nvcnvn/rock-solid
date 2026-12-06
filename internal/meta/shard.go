@@ -315,7 +315,10 @@ func (s *Shard) HaltCause() HaltCause { return s.haltedBy }
 // snapshotData is the state at index, or nil from a halted replica, whose state stopped before it; a follower refuses a snapshot without data.
 func (s *Shard) snapshotData(index uint64) []byte {
 	if s.halted != 0 {
-		return nil
+		if !s.cmp.plant.haltedServes {
+			return nil
+		}
+		index = s.state.applied
 	}
 	return s.state.SnapshotData(index)
 }

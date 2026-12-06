@@ -268,6 +268,39 @@ func TestAReplicaRestartedPastItsVerdictHalts(t *testing.T) {
 	}
 }
 
+// A halted leader, while it still leads, sends a follower behind its compacted log no snapshot
+// of its changed state: the follower takes the next leader's.
+func haltedLeaderBehind(t testing.TB, p comparePlants) error {
+	c := plantedGroup(t, 5, p)
+	l := c.elect()
+	f := (l + 1) % 5
+	c.txn(l, ops(Put(b("a"), b("1"))), 1)
+	c.settle()
+	c.drop = func(e envelope) bool { return e.to == f && c.n[l].s.Halted() == 0 }
+	c.txn(l, ops(Put(b("b"), b("1"))), 2)
+	c.settle()
+	if err := c.n[l].st.Compact(c.n[l].s.Applied()); err != nil {
+		t.Fatal(err)
+	}
+	must(c.n[l].s.State().Tree().Put(b("a"), b("2")))
+	c.runCheck()
+	if h := c.haltedReplicas(); !slices.Equal(h, []int{l}) {
+		return fmt.Errorf("replicas %v halted, want the leader %d; the follower %d at %d, cause %v", h, l, f, c.n[f].s.Halted(), c.n[f].s.HaltCause())
+	}
+	c.drop = nil
+	c.ticks(50)
+	if v, ok := c.n[f].s.State().Tree().Get(b("a")); !ok || string(v) != "1" {
+		return fmt.Errorf("the follower behind holds a = %q, want the majority's 1", v)
+	}
+	return nil
+}
+
+func TestAHaltedLeaderSendsNoSnapshotOfItsState(t *testing.T) {
+	if err := haltedLeaderBehind(t, comparePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Of five voters, two that agree with each other are no majority: the leader waits for the rest,
 // and halts the two once the other three report.
 func twoOfFive(t testing.TB, p comparePlants) error {
@@ -438,6 +471,8 @@ func TestPlantedComparisonBugsHaltTheWrongReplicas(t *testing.T) {
 		{"majorityOfReports", comparePlants{majorityOfReports: true}, twoOfFive},
 		{"hashNow", comparePlants{hashNow: true}, writesDuringCheck},
 		{"runOnInstall", comparePlants{runOnInstall: true}, installedPastVerdict},
+		{"haltedServes", comparePlants{haltedServes: true}, haltedLeaderBehind},
+		{"skipMarker", comparePlants{skipMarker: true}, changedFollower},
 	} {
 		if err := tc.scenario(t, tc.plant); err == nil {
 			t.Errorf("%s: the scenario passed", tc.name)

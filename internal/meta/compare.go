@@ -56,9 +56,12 @@ type tally struct {
 // majority can form (HaltGroup), one that halts each replica whose hash differs from its own
 // (MajorityNotOwn), and a replica that installs a snapshot past the verdict naming it and runs
 // on (HaltOnInstall); and one halted, by a verdict or an entry it cannot decode, that goes on
-// taking entries and applying them (Apply's Live guard), which facts show to the auditor.
+// taking entries and applying them (Apply's Live guard), which facts show to the auditor; a
+// halted leader that sends a snapshot of its state as of its halt (HaltedServesNone), and a
+// replica that applies a marker and starts no check there (CheckAtMarker).
 type comparePlants struct {
 	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash, runOnInstall, applyPastHalt bool
+	haltedServes, skipMarker                                                                      bool
 }
 
 // stateCheck is the state's hash of itself as of a marker, a step at a time.
@@ -151,6 +154,9 @@ func (s *State) checkStep(limit int) (uint64, bool, int) {
 // mark starts this replica's check of its state as of the marker at index.
 func (s *Shard) mark(index uint64) {
 	c := &s.cmp
+	if c.plant.skipMarker {
+		return
+	}
 	c.index, c.hashing, c.at, c.done = index, true, 0, false
 	s.state.beginCheck(c.plant.hashNow)
 	s.raft.Want(index)

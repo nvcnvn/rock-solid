@@ -29,7 +29,9 @@ CONSTANTS
     HaltMinority,       \* the leader halts each reporter whose hash differs from the majority's
     HaltGroup,          \* with no majority possible, the leader halts every replica
     MajorityNotOwn,     \* the leader compares with the majority's hash, not its own
-    HaltOnInstall       \* a replica installing a state a verdict naming it was applied to halts
+    HaltOnInstall,      \* a replica installing a state a verdict naming it was applied to halts
+    HaltedServesNone,   \* a halted leader sends no replica a snapshot of its state
+    CheckAtMarker       \* a replica applying a marker starts its check there
 
 Zero == [w |-> 0, d |-> {}]
 None == [m |-> 0, h |-> Zero]
@@ -99,13 +101,15 @@ Apply(r) ==
                     /\ st' = [st EXCEPT ![r] = [w |-> @.w + 1,
                                                 d |-> IF r \in Other THEN @.d \cup {i} ELSE @.d]]
                     /\ UNCHANGED <<halted, chk, seen>>
-               [] e.t = "m" ->
-                    /\ chk' = [chk EXCEPT ![r] = [m |-> i, view |-> st[r], done |-> FALSE, h |-> Zero]]
-                    /\ seen' = [seen EXCEPT ![r] = @ @@ (i :> st[r])]
-                    /\ UNCHANGED <<st, halted>>
                [] e.t = "v" ->
                     /\ halted' = [halted EXCEPT ![r] = e.all \/ r \in e.who]
                     /\ UNCHANGED <<st, chk, seen>>
+               [] OTHER ->
+                    /\ chk' = IF CheckAtMarker
+                             THEN [chk EXCEPT ![r] = [m |-> i, view |-> st[r], done |-> FALSE, h |-> Zero]]
+                             ELSE chk
+                    /\ seen' = IF CheckAtMarker THEN [seen EXCEPT ![r] = @ @@ (i :> st[r])] ELSE seen
+                    /\ UNCHANGED <<st, halted>>
     /\ UNCHANGED <<log, msgs, ldr, reps, budget>>
 
 Flip(r) ==
@@ -116,7 +120,7 @@ Flip(r) ==
 
 \* A replica behind the leader installs a snapshot of its state, skipping the entries between.
 Install(r) ==
-    /\ budget.i > 0 /\ Live(r) /\ Live(ldr) /\ app[r] < app[ldr]
+    /\ budget.i > 0 /\ Live(r) /\ (Live(ldr) \/ ~HaltedServesNone) /\ app[r] < app[ldr]
     /\ app' = [app EXCEPT ![r] = app[ldr]]
     /\ st' = [st EXCEPT ![r] = st[ldr]]
     /\ halted' = [halted EXCEPT ![r] = HaltOnInstall /\ HaltsBy(r, app[ldr])]
@@ -125,21 +129,19 @@ Install(r) ==
 
 \* The hash takes bounded steps over the view; its end is one step here.
 Hash(r) ==
-    /\ Live(r) /\ chk[r].m # 0 /\ ~chk[r].done
+    /\ Live(r) /\ chk[r].m # 0
     /\ chk' = [chk EXCEPT ![r] = [@ EXCEPT !.done = TRUE,
                                             !.h = IF PointInTime THEN chk[r].view ELSE st[r]]]
     /\ UNCHANGED <<log, app, st, halted, msgs, ldr, reps, seen, budget>>
 
 \* A replica answers the leader's ask with its last check; the leader takes it.
 Report(r) ==
-    /\ Live(r) /\ chk[r].m # 0 /\ chk[r].done
-    /\ [from |-> r, m |-> chk[r].m, h |-> chk[r].h] \notin msgs
+    /\ Live(r) /\ chk[r].done
     /\ msgs' = msgs \cup {[from |-> r, m |-> chk[r].m, h |-> chk[r].h]}
     /\ UNCHANGED <<log, app, st, halted, chk, ldr, reps, seen, budget>>
 
 Receive(x) ==
     /\ Live(ldr) /\ x.from # ldr
-    /\ reps[x.from] # [m |-> x.m, h |-> x.h]
     /\ reps' = [reps EXCEPT ![x.from] = [m |-> x.m, h |-> x.h]]
     /\ UNCHANGED <<log, app, st, halted, chk, msgs, ldr, seen, budget>>
 
@@ -174,7 +176,7 @@ NoMajority(H) ==
     \A h \in {x.h : x \in H} : ~Majority(With(H, h) \cup ((Replicas \ Reporters(H)) \ Named(0)))
 
 Decide ==
-    /\ Live(ldr) /\ chk[ldr].m # 0
+    /\ Live(ldr)
     /\ LET m == chk[ldr].m
            H == Held(m)
            maj == MajorityHash(H)
@@ -186,7 +188,7 @@ Decide ==
        IN /\ ~GroupHalted(m)
           /\ \/ /\ who # {}
                 /\ log' = Append(log, [t |-> "v", m |-> m, who |-> who, all |-> FALSE])
-             \/ /\ maj = {} /\ HaltGroup /\ H # {} /\ NoMajority(H)
+             \/ /\ HaltGroup /\ H # {} /\ NoMajority(H)
                 /\ log' = Append(log, [t |-> "v", m |-> m, who |-> {}, all |-> TRUE])
     /\ UNCHANGED <<app, st, halted, chk, msgs, ldr, reps, seen, budget>>
 
@@ -236,8 +238,25 @@ NamedHalted == \A r \in Replicas : HaltsBy(r, app[r]) => halted[r]
 \* waits for the next marker.
 Skipped(m) == {r \in Replicas : Live(r) /\ app[r] >= m /\ r \notin Applied(m)}
 Settled ==
-    ~ENABLED Progress =>
+    ~ENABLED <<Progress>>_vars =>
         \A m \in Markers : (\A k \in Markers : k <= m) /\ Skipped(m) = {} =>
             \A r, q \in {p \in Applied(m) : Live(p)} : seen[r][m] = seen[q][m]
+
+
+\* A marker a replica applied past started a check: the first replica to pass it applied it, since
+\* a snapshot reaches no further than the replica it came from applied.
+MarkersChecked == \A m \in Markers : (\E r \in Replicas : app[r] >= m) => Applied(m) # {}
+
+\* A halted replica is still: its applied index, state and check stay, it sends no report and
+\* becomes no leader. While the leader is halted it appends nothing and takes no report, and no
+\* replica installs its state, until another replica is elected.
+HaltedStill ==
+    [][/\ \A r \in Replicas : halted[r] =>
+            /\ halted'[r] /\ app'[r] = app[r] /\ st'[r] = st[r] /\ chk'[r] = chk[r]
+            /\ \A x \in msgs' \ msgs : x.from # r
+            /\ ldr' = r => ldr = r
+       /\ halted[ldr] /\ ldr' = ldr =>
+            /\ log' = log /\ reps' = reps
+            /\ \A r \in Replicas : app'[r] <= app[r] + 1]_vars
 
 =============================================================================
