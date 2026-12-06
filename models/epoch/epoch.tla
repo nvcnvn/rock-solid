@@ -2654,10 +2654,37 @@ Next == Protocol \/ Choice \/ LeaseSteps \/ Tick
 
 Spec == Init /\ [][Next]_vars
 
-\* The unbounded liveness properties 12, 15 and 16 assume every step that follows
-\* from the state is eventually taken, and grants a restart forgot eventually
-\* lapse.
-FairSpec == Spec /\ WF_vars(Protocol) /\ WF_vars(\E g, h \in Node : OpenLapse(g, h))
+\* Peering is fair while PeerReady holds, rather than while Peer is enabled:
+\* TLC evaluates ENABLED without caching LET values, so ENABLED Peer, taken on
+\* every transition, cost far more than the whole state space. PeerReady
+\* implies ENABLED <<Peer(n, p)>>_vars (PeerReadyEnabled), by every eligible
+\* member, any persist set and no torn list, with no own record of the PG
+\* outstanding for Activated, so this is weaker than weak fairness of Peer.
+PeerReady(n, p) ==
+    /\ PeerOpen(n, p)
+    /\ \A i \in NeedIv(p, IvAt(n, p), LaAt(n, p), GuAt(n, p)) : PeerElig(n, p) \cap UpIn(p, i) # {}
+    /\ ~\E r \in ownw : r.n = n /\ ChunkPG[r.c] = p
+PeerReadyEnabled == \A n \in Node, p \in PG : PeerReady(n, p) => ENABLED <<Peer(n, p)>>_vars
+
+\* The liveness properties 12, 15, 16, 20, 21, 22 and 26 assume no more than
+\* that a node adopts a newer table, a primary peers, activates, asks for the
+\* next interval and recovers a listed chunk, the detector fails a full disk,
+\* a message arrives and a full member refuses it, a primary's own record lands
+\* and a client hears its answer, each once it stays possible. Every one is
+\* needed by some ci or deep configuration; the control plane's renewals, client
+\* sends, faults and lapses are left to choice.
+FairSpec ==
+    /\ Spec
+    /\ <>[](\E n \in Node, p \in PG : PeerReady(n, p)) => []<><<\E n \in Node, p \in PG : Peer(n, p)>>_vars
+    /\ WF_vars(\E n \in Node \ stale : \E e \in {ep[n] + 1, Len(tbl)} : Adopt(n, e))
+    /\ WF_vars(\E n \in Node, p \in PG : Activate(n, p))
+    /\ WF_vars(\E n \in Node, p \in PG : AskNext(n, p))
+    /\ WF_vars(\E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d))
+    /\ WF_vars(\E d \in Disk : FailFull(d))
+    /\ WF_vars(\E m \in rm : Deliver(m))
+    /\ WF_vars(\E m \in rm : FullRefuses(m))
+    /\ WF_vars(\E r \in ownw : OwnLogged(r))
+    /\ WF_vars(\E r \in pend : Answer(r))
 
 -----------------------------------------------------------------------------
 \* Properties
@@ -3280,7 +3307,7 @@ HeldPlans == WithFlags({Plan(<<Mark(3, "down"), Mark(3, "up"), Mark(2, "down")>>
 \* disk 2 alone, then back listing the chunk, which leaves disk 2 its one clean
 \* copy, so W2, sent once W1 is acknowledged, waits for recovery.
 HeldLivePlans == WithFlags({Plan(<<Mark(3, "maint"), Mark(3, "up")>>, <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}, {"past", "late"})
-\* deep-held-rotated, at min_live 1: the same, then the primary moved to disk 3, so
+\* ci-held-rotated, at min_live 1: the same, then the primary moved to disk 3, so
 \* W2 waits for recovery of the primary's own copy alone.
 HeldLiveRotPlans == {Plan(<<Mark(3, "maint"), Mark(3, "up"), Rot(2)>>, <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}
 \* neg-write-on-unfound, at min_live 1 under fairness: ci-held-live's plan, then
@@ -3336,14 +3363,14 @@ WholeRangePlans == {Plan(<<Mark(1, "down")>>, <<Resend[1], [Resend[1] EXCEPT !.c
 \* neg-resend-no-watermark and neg-resend-trim-on-answer TrimPlans.
 
 \* ci-peering checks the plans with membership changes alone, but one;
-\* ci-restarts those with a restart or a format, under which a decision can
-\* stop short of activation (CanStall), and that one, DownBackMoved, at 1.5
-\* million states the largest by far, so that neither takes most of 5 minutes.
+\* ci-restarts-at1..3 those with a restart or a format, under which a decision
+\* can stop short of activation (CanStall), and ci-restarts-moved that one,
+\* DownBackMoved, at 1.5 million states the largest by far.
 PeerPlans ==
     {RemovedAndBack, PrimaryBack, MaintKeepsPrimary, PrimaryAway, ReplicaThenPrimary,
      PrimaryThenMaint, BelowMinLive, MaintMerges, LateReport}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
-\* ci-restarts splits them, each under the 300 s budget.
+\* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
 RestartPlansMoved == {DownBackMoved}
 RestartPlansStill == WithFlags(RestartPlans \ RestartPlansMoved, {"late"})
 \* DownBackMoved with node 2 restarted once and two whole writes to chunk 1's
@@ -3469,7 +3496,7 @@ EditAway == Plan(<<Ed(1, <<2, 3, 1>>, <<"up", "up", "down">>),
 EditReorder == Plan(<<Ed(1, <<3, 2, 1>>, <<"up", "up", "up">>),
                       Ed(1, <<3, 1, 2>>, <<"up", "up", "up">>)>>, Partial, {})
 EditPlans == {EditAway, EditReorder}
-\* deep-asks checks the failure plans with no restart or format under fairness.
+\* ci-asks checks the failure plans with no restart or format under fairness.
 AskPlans == {MemberFails, OwnFails, FailMoved, OwnFailMoved}
 \* The full-log plans: a disk's log fills at any time, around PG 1's peering
 \* after member 3 returns, or after its primary moved with a version pending,

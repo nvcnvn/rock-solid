@@ -60,6 +60,7 @@ epoch/neg-no-degraded-hold	chunkstore.noDegradedHold	TestPlantedPeeringBugsBreak
 epoch/neg-no-end-on-resume	lease.noResumedEnd	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-epoch-bump	raftshard.noEpochBump	TestPlantedLeaseBugsBreakTheLeaseReaderInvariant
 epoch/neg-no-full-fail	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
+epoch/neg-no-full-fail-bound	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-no-source	chunkstore.fullNoSource	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-no-restart-wait	lease.noRestartWait	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-resume-margin	lease.Resume	TestPlantedLeaseBugsBreakThePair
