@@ -12,7 +12,7 @@
 # 12 hours, on the M4 Pro at milestones and never in CI; sim runs TLC's random simulation of each
 # model's ci configurations at depth 100, splitting SIM_SECONDS (default 3600) per model evenly
 # among them, each with a fresh seed, printed for replay. fetch only downloads TLC. sim skips
-# FairSpec configurations: TLC 1.7.4's -simulate reports a liveness violation wherever a trace
+# fair configurations (a SPECIFICATION named Fair...): TLC 1.7.4's -simulate reports a liveness violation wherever a trace
 # reaches a terminal state. A model/config.cfg argument, with or without a leading models/, runs that
 # configuration alone; a near-*.cfg (scripts/near.sh) runs only so, and must pass. A configuration whose
 # line "\* module: <name>" names a module of its own is checked against that module. TLC uses
@@ -85,7 +85,7 @@ for arg in $models; do
 	done
 	case $mode in
 	ci | deep | heavy) cfgs=$(cd "models/$model" && ls "$mode"*.cfg 2>/dev/null || true) ;;
-	sim) cfgs=$(cd "models/$model" && grep -L '^SPECIFICATION FairSpec' ci*.cfg 2>/dev/null || true) ;;
+	sim) cfgs=$(cd "models/$model" && grep -L '^SPECIFICATION Fair' ci*.cfg 2>/dev/null || true) ;;
 	esac
 	negs=$(cd "models/$model" && ls neg-*.cfg 2>/dev/null || true)
 	if [ "$arg" != "$model" ]; then

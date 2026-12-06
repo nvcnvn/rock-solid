@@ -6,20 +6,18 @@
 \* act too.
 EXTENDS epoch
 
-At(S, x) == {[q EXCEPT !.f = @ \cup {x}] : q \in S}
+MoveAnswer1 == WithFlags(MoveAnswer, {"aimed1"})
+MoveAnswer2 == WithFlags(MoveAnswer, {"aimed"})
+MoveAnswer3 == WithFlags(MoveAnswer, {"stop2"})
+Restarted12 == WithFlags(RestartedPlans, {"aimed1"}) \cup WithFlags(RestartedPlans, {"aimed"})
 
-MoveAnswer1 == At(MoveAnswer, "aimed1")
-MoveAnswer2 == At(MoveAnswer, "aimed")
-MoveAnswer3 == At(MoveAnswer, "stop2")
-Restarted12 == At(RestartedPlans, "aimed1") \cup At(RestartedPlans, "aimed")
-
-\* Next with a restart only while the plan is at a step in S. Restart is a
-\* choice, never a Protocol step, so fairness is unchanged, and each behavior
-\* of Spec or FairSpec is in the part whose step its one restart came at.
-RestartAt(S) == run' = run \/ step \in S
-NextAt1 == Next /\ RestartAt({1})
-NextAt2 == Next /\ RestartAt({2})
-NextAt3 == Next /\ RestartAt({3})
+\* Next with a restart only while the plan is at step 1, step 2, or step 3 or
+\* later. Restart is a choice, never a Protocol step, so fairness is unchanged:
+\* a behavior of Spec or FairSpec with its one restart is in the part of the
+\* step it came at, and one with none is in every part.
+NextAt1 == Next /\ (run' = run \/ step = 1)
+NextAt2 == Next /\ (run' = run \/ step = 2)
+NextAt3 == Next /\ (run' = run \/ step >= 3)
 Fair == WF_vars(Protocol) /\ WF_vars(\E g, h \in Node : OpenLapse(g, h))
 SpecAt1 == Init /\ [][NextAt1]_vars
 SpecAt2 == Init /\ [][NextAt2]_vars
