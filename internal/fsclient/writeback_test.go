@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,6 +257,9 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 		}
 	}
 	if !refused {
+		if ino := uint64(u.Chunk.Inode); r.zeroOwed && ev.Msg.Buf != core.NoBuf && slices.ContainsFunc(r.ds[k].procs, func(q *runProc) bool { return q.ino == ino && q.owed != 0 }) {
+			clear(ctx.Pool.Bytes(ev.Msg.Buf))
+		}
 		return core.Action{}, false
 	}
 	ino, now := uint64(u.Chunk.Inode), r.s.Time()

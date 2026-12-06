@@ -410,3 +410,15 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 		}
 	}
 }
+
+// A flush the devices took while a refusal of its file's is still owed to the writer's handle, but
+// lost, fails the truncate run: the handle's failed fsync after it reports the refused flush's
+// loss, not this one's, whose write had landed. Seed 29 reads such a write back as zero.
+func TestAFlushLostWhileALossIsOwedFailsTheTruncateRun(t *testing.T) {
+	r := newTruncRun(t, 29, plants{})
+	r.writeBack, r.zeroOwed = true, true
+	r.inv.Only(invTruncCut)
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
+		t.Errorf("seed 29: %v", err)
+	}
+}

@@ -137,6 +137,9 @@ type fsRun struct {
 	plant plants
 	// writeBack has the daemons buffer WRITEs under a grant they never use up.
 	writeBack bool
+	// zeroOwed has the devices take a granted flush of a file a handle owes a refusal's loss on as
+	// zeros and answer it done: a flush that succeeded, lost.
+	zeroOwed bool
 	hist      *sim.History
 	inv       sim.Invariants
 	reps      [3]*metaRep
