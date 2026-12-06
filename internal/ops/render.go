@@ -202,6 +202,11 @@ func (st *Status) Text() string {
 		b.WriteString(fmt.Sprintf("pgs       %d: %d with all copies, %d short, %d at risk, %d unavailable, %d unknown; %d recovering\n",
 			len(st.PGs), full, short, risk, gone, unknown, recovering))
 	}
+	for _, p := range st.Pools {
+		if !p.CannotReprotect && p.ReprotectCopying > 0 {
+			b.WriteString(fmt.Sprintf("pool %d    cannot_reprotect held false while %d PGs copy, last evaluated while no PG copied\n", p.Pool, p.ReprotectCopying))
+		}
+	}
 	var healthy, halted, other int
 	ctl := ""
 	for _, g := range st.Groups {

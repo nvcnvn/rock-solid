@@ -29,3 +29,19 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 		t.Fatalf("explain pg of a member in maintenance:\n%s", s)
 	}
 }
+
+// Status says a pool's cannot_reprotect is held false while PGs copy, as it says one held true in its
+// item: a figure that would raise it may be hidden until the copies end (#103).
+func TestStatusSaysCannotReprotectHeldFalseWhileCopying(t *testing.T) {
+	c := newCluster(1)
+	p := &c.node(10).Leader.Pools[0]
+	p.Held, p.Reprotectable, p.ReprotectCopying = 1050, 1000, 2
+	const want = "\npool 1    cannot_reprotect held false while 2 PGs copy, last evaluated while no PG copied\n"
+	if s := c.status().Text(); !strings.Contains(s, want) {
+		t.Fatalf("status lacks %q:\n%s", want, s)
+	}
+	p.ReprotectCopying = 0
+	if s := c.status().Text(); strings.Contains(s, "held false") {
+		t.Fatalf("status says held with no PG copying:\n%s", s)
+	}
+}
