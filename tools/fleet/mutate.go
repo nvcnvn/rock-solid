@@ -19,18 +19,24 @@ import (
 // whose index is u modulo mutUnits, so a slice of w units is specmut's -part k/(mutUnits/w).
 const mutUnits = 64
 
-// mutRun is a queued spec mutation run, d/mutate/<ID>/run.json.
+// mutRun is a queued mutation run, d/mutate/<ID>/run.json: of a spec, Model, on its Cfgs, or of a
+// Go package, Model its directory, on its seeded tests Cfgs (all if none) at the sites Sites matches.
 type mutRun struct {
 	ID, Model, Commit string
 	Cfgs              []string
+	Sites             string `json:",omitempty"`
 }
 
-// mutPart is a slice of a spec mutation run: specmut -part Part/Parts of its model.
+// mutPart is a slice of a mutation run: specmut's or gomut's -part Part/Parts.
 type mutPart struct {
 	Run, Model  string
 	Cfgs        []string
+	Sites       string `json:",omitempty"`
 	Part, Parts int
 }
+
+// isGo reports whether a run's Model is a Go package rather than a spec.
+func isGo(model string) bool { return strings.Contains(model, "/") }
 
 func partUnits(part, parts int) []int {
 	var us []int
@@ -82,15 +88,30 @@ func mutWidth(jobs int) int {
 }
 
 var (
-	modelName = regexp.MustCompile(`^[a-z0-9_-]+$`)
+	modelName = regexp.MustCompile(`^([a-z0-9_-]+|(internal|cmd)(/[a-z0-9_-]+)+)$`)
 	cfgName   = regexp.MustCompile(`^[A-Za-z0-9_.-]+\.cfg$`)
+	testName  = regexp.MustCompile(`^Test\w+$`)
 )
 
-// queueMut queues a spec mutation run of model at the ref, on cfgs or its ci configurations.
-func (f *fleet) queueMut(ctx context.Context, model string, cfgs []string) error {
+// argOK reports whether a is one of model's run arguments: a configuration of a spec, a test of a
+// Go package.
+func argOK(model, a string) bool {
+	if isGo(model) {
+		return testName.MatchString(a)
+	}
+	return cfgName.MatchString(a)
+}
+
+// queueMut queues a mutation run at the ref: of a spec, model, on cfgs or its ci configurations, or
+// of a Go package, model its directory, on the seeded tests cfgs or all of them, at the sites sites
+// matches.
+func (f *fleet) queueMut(ctx context.Context, model string, cfgs []string, sites string) error {
 	model = strings.TrimPrefix(strings.TrimSuffix(model, "/"), "models/")
 	if !modelName.MatchString(model) {
-		return fmt.Errorf("no model %q", model)
+		return fmt.Errorf("no model or package %q", model)
+	}
+	if _, err := regexp.Compile(sites); err != nil || strings.Contains(sites, "'") || sites != "" && !isGo(model) {
+		return fmt.Errorf("-sites %q is not a regexp without a quote, for a Go package", sites)
 	}
 	if f.ref == "origin/main" {
 		if _, err := f.git(ctx, f.repo, nil, "fetch", "-q", "origin", "main"); err != nil {
@@ -101,16 +122,26 @@ func (f *fleet) queueMut(ctx context.Context, model string, cfgs []string) error
 	if err != nil {
 		return err
 	}
-	r := mutRun{ID: model + "-" + time.Now().Format("20060102-150405"), Model: model, Commit: strings.TrimSpace(string(b)), Cfgs: cfgs}
-	for _, file := range append([]string{model + ".tla"}, cfgs...) {
-		if file != model+".tla" && !cfgName.MatchString(file) {
-			return fmt.Errorf("no configuration %q", file)
+	r := mutRun{ID: strings.ReplaceAll(model, "/", "-") + "-" + time.Now().Format("20060102-150405"), Model: model,
+		Commit: strings.TrimSpace(string(b)), Cfgs: cfgs, Sites: sites}
+	need, part := []string{"models/" + model + "/" + model + ".tla"}, "scripts/mutate-part.sh"
+	if isGo(model) {
+		need, part = []string{model}, "scripts/gomut-part.sh"
+	}
+	for _, c := range cfgs {
+		if !argOK(model, c) {
+			return fmt.Errorf("no configuration or test %q", c)
 		}
-		if _, err := f.git(ctx, f.repo, nil, "cat-file", "-e", r.Commit+":models/"+model+"/"+file); err != nil {
+		if !isGo(model) {
+			need = append(need, "models/"+model+"/"+c)
+		}
+	}
+	for _, file := range need {
+		if _, err := f.git(ctx, f.repo, nil, "cat-file", "-e", r.Commit+":"+file); err != nil {
 			return err
 		}
 	}
-	if _, err := f.git(ctx, f.repo, nil, "cat-file", "-e", r.Commit+":scripts/mutate-part.sh"); err != nil {
+	if _, err := f.git(ctx, f.repo, nil, "cat-file", "-e", r.Commit+":"+part); err != nil {
 		return fmt.Errorf("%s predates the fleet's mutation slices: %v", r.Commit[:12], err)
 	}
 	dir := filepath.Join(f.dir, "mutate", r.ID)
@@ -141,12 +172,13 @@ func (f *fleet) mutRuns() (runs []mutRun, over []string) {
 		if err == nil {
 			err = json.Unmarshal(b, &r)
 		}
-		if err == nil && (r.ID != filepath.Base(filepath.Dir(file)) || !modelName.MatchString(r.Model) || len(r.Commit) < 12) {
+		if err == nil && (r.ID != filepath.Base(filepath.Dir(file)) || !modelName.MatchString(r.Model) || len(r.Commit) < 12 ||
+			strings.Contains(r.Sites, "'")) {
 			err = errors.New("not a run")
 		}
 		for _, c := range r.Cfgs {
-			if err == nil && !cfgName.MatchString(c) {
-				err = fmt.Errorf("no configuration %q", c)
+			if err == nil && !argOK(r.Model, c) {
+				err = fmt.Errorf("no configuration or test %q", c)
 			}
 		}
 		if err != nil {
@@ -196,7 +228,7 @@ func mutMinutesOK(minutes float64) bool { return minutes*60 >= mutLimit+mutStart
 // whether it did. A run whose slice failed on h by a fault of its own is left to the other hosts.
 func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, mem float64) (bool, error) {
 	// Each TLC run takes a 2 GB heap (HEAP, pinned in the slice's command) and the JVM around it.
-	n := min(cores, int((mem-1)/2.5))
+	n, memPer := min(cores, int((mem-1)/2.5)), 2.5
 	if n < 1 || !mutMinutesOK(f.minutes) {
 		return false, nil
 	}
@@ -230,16 +262,19 @@ func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, 
 		if held != nil && held.Run != r.ID {
 			held = nil
 		}
-		k, parts, ok := pickPart(&done, &running, &heldElse, held, mutWidth(n))
+		// A Go run takes one mutant at a time, its tests split across the host's cores as a sweep's are.
+		procs, width := n, mutWidth(n)
+		if isGo(r.Model) {
+			procs, width, memPer = max(1, jobs(cores, mem)), 1, 1.5
+		}
+		k, parts, ok := pickPart(&done, &running, &heldElse, held, width)
 		if !ok {
 			continue
 		}
-		c := &chunk{Commit: r.Commit, Jobs: n, MemGB: 2.5 * float64(n), Started: time.Now(),
-			Mut: &mutPart{Run: r.ID, Model: r.Model, Cfgs: r.Cfgs, Part: k, Parts: parts}}
+		c := &chunk{Commit: r.Commit, Jobs: procs, MemGB: memPer * float64(procs), Started: time.Now(),
+			Mut: &mutPart{Run: r.ID, Model: r.Model, Cfgs: r.Cfgs, Sites: r.Sites, Part: k, Parts: parts}}
 		c.ID = fmt.Sprintf("%s-%s-p%dof%d-%d", h.name, r.ID, k, parts, c.Started.Unix())
-		command := fmt.Sprintf("env PART=%d/%d JOBS=%d WORKERS=1 HEAP=2g LIMIT=%d scripts/mutate-part.sh %s", k, parts, n,
-			mutLimit, strings.Join(append([]string{r.Model}, r.Cfgs...), " "))
-		if err := f.launch(ctx, h, st, c, command); err != nil {
+		if err := f.launch(ctx, h, st, c, mutCommand(c.Mut, procs)); err != nil {
 			return false, err
 		}
 		st.Swept, st.Held = false, nil
@@ -247,6 +282,16 @@ func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, 
 		return true, nil
 	}
 	return false, nil
+}
+
+// mutCommand is the command of slice p on procs cores: a spec's runs procs TLC runs at once, a Go
+// package's splits each test across procs processes.
+func mutCommand(p *mutPart, procs int) string {
+	args := strings.Join(append([]string{p.Model}, p.Cfgs...), " ")
+	if isGo(p.Model) {
+		return fmt.Sprintf("env PART=%d/%d JOBS=%d LIMIT=%d SITES='%s' scripts/gomut-part.sh %s", p.Part, p.Parts, procs, mutLimit, p.Sites, args)
+	}
+	return fmt.Sprintf("env PART=%d/%d JOBS=%d WORKERS=1 HEAP=2g LIMIT=%d scripts/mutate-part.sh %s", p.Part, p.Parts, procs, mutLimit, args)
 }
 
 // finishMut keeps the table of a slice that ran to its end in its run's directory, and writes the
@@ -257,7 +302,7 @@ func (f *fleet) finishMut(hostName string, c *chunk, local string) (string, erro
 	dir := filepath.Join(f.dir, "mutate", c.Mut.Run)
 	meta, _ := os.ReadFile(filepath.Join(local, "meta"))
 	if m := strings.Fields(string(meta)); len(m) != 3 || m[2] != "0" {
-		why := fmt.Sprintf("slice %s exited %q, kept in %s (specmut.log)", c.ID, m, local)
+		why := fmt.Sprintf("slice %s exited %q, kept in %s (its log)", c.ID, m, local)
 		os.WriteFile(filepath.Join(dir, "fault-"+hostName), []byte(why+"\n"), 0o644)
 		if faults, _ := filepath.Glob(filepath.Join(dir, "fault-*")); len(faults) >= 2 {
 			os.WriteFile(filepath.Join(dir, "failed"), []byte(why+"\n"), 0o644)
@@ -270,7 +315,11 @@ func (f *fleet) finishMut(hostName string, c *chunk, local string) (string, erro
 			return "mut-dup", os.RemoveAll(local)
 		}
 	}
-	table, err := os.ReadFile(filepath.Join(local, "specmut.md"))
+	name := "specmut.md"
+	if isGo(c.Mut.Model) {
+		name = "gomut.md"
+	}
+	table, err := os.ReadFile(filepath.Join(local, name))
 	if err != nil {
 		return "mut-fail", err
 	}
@@ -325,15 +374,16 @@ type partTable struct {
 }
 
 // mergeTables joins the tables of every part of one run into the table one run over every mutant
-// prints, but for the order of its configurations, the first part's: mutants in specmut's order (the
-// j-th of part k/n is mutant k-1+j*n), the verdicts counted, and each negative configuration's guard
-// mutants gathered from every part, by line.
+// prints, but for the order of its configurations or tests, the first part's: mutants in the tool's
+// order (the j-th of part k/n is mutant k-1+j*n), the verdicts counted, and each negative
+// configuration's guard mutants of a spec gathered from every part, by line.
 func mergeTables(tables []partTable) string {
-	var head string
+	var head, columns, countsLine string
 	var muts [][]string
 	var index []int
 	negs := map[[2]string][]string{}
 	var negOrder [][2]string
+	hasNegs := false
 	for _, t := range tables {
 		inNegs, j := false, 0
 		for _, l := range strings.Split(t.text, "\n") {
@@ -341,8 +391,14 @@ func mergeTables(tables []partTable) string {
 			case strings.HasPrefix(l, "## ") && head == "":
 				head = l
 			case strings.HasPrefix(l, "| Negative "):
-				inNegs = true
-			case !strings.HasPrefix(l, "| ") || strings.HasPrefix(l, "| --- ") || strings.HasPrefix(l, "| Action "):
+				inNegs, hasNegs = true, true
+			case !strings.HasPrefix(l, "| "):
+				if countsLine == "" && strings.HasPrefix(l, "KILLED ") {
+					countsLine = l
+				}
+			case strings.HasPrefix(l, "| --- ") || l == columns:
+			case columns == "" && !inNegs:
+				columns = l
 			case inNegs:
 				c := cells(l)
 				if len(c) != 3 {
@@ -359,7 +415,7 @@ func mergeTables(tables []partTable) string {
 					}
 				}
 			default:
-				if c := cells(l); len(c) == 7 {
+				if c := cells(l); len(c) == len(cells(columns)) {
 					muts = append(muts, c)
 					index = append(index, t.part-1+j*t.parts)
 					j++
@@ -376,16 +432,24 @@ func mergeTables(tables []partTable) string {
 	if _, on, ok := strings.Cut(cfgs, " mutants on "); ok {
 		cfgs = on
 	}
+	verdict := slices.Index(cells(columns), "Verdict")
 	var b strings.Builder
-	fmt.Fprintf(&b, "## %s: %d mutants on %s\n\n", module, len(muts), cfgs)
-	b.WriteString("| Action | Guard | Mutant | Verdict | By | Configuration | s |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	fmt.Fprintf(&b, "## %s: %d mutants on %s\n\n%s\n|%s\n", module, len(muts), cfgs, columns, strings.Repeat(" --- |", len(cells(columns))))
 	counts := map[string]int{}
 	for _, i := range order {
 		c := muts[i]
-		counts[c[3]]++
+		counts[c[verdict]]++
 		fmt.Fprintf(&b, "| %s |\n", strings.Join(c, " | "))
 	}
-	fmt.Fprintf(&b, "\nKILLED %d, ERROR %d, SURVIVED %d, TIMEOUT %d\n", counts["KILLED"], counts["ERROR"], counts["SURVIVED"], counts["TIMEOUT"])
+	var tally []string
+	for _, kv := range strings.Split(countsLine, ", ") {
+		v, _, _ := strings.Cut(kv, " ")
+		tally = append(tally, fmt.Sprintf("%s %d", v, counts[v]))
+	}
+	fmt.Fprintf(&b, "\n%s\n", strings.Join(tally, ", "))
+	if !hasNegs {
+		return b.String()
+	}
 	b.WriteString("\n| Negative | Constant off | Guard mutants (line verdict) |\n| --- | --- | --- |\n")
 	for _, key := range negOrder {
 		hits := negs[key]

@@ -83,6 +83,32 @@ func TestSliceTablesMergeIntoOneRunsTable(t *testing.T) {
 	}
 }
 
+// A Go package's run is a mutation run of its own kind: its slices run gomut, one mutant at a time,
+// and their tables merge as a spec's do, with no negatives.
+func TestAGoPackagesRunIsSlicedAndMerged(t *testing.T) {
+	p := &mutPart{Run: "internal-fsclient-1", Model: "internal/fsclient", Cfgs: []string{"TestA"}, Sites: `^io\.go:drain$`, Part: 3, Parts: 64}
+	if got, want := mutCommand(p, 6), `env PART=3/64 JOBS=6 LIMIT=600 SITES='^io\.go:drain$' scripts/gomut-part.sh internal/fsclient TestA`; got != want {
+		t.Errorf("command %s, want %s", got, want)
+	}
+	if !modelName.MatchString("cmd/rock-solid") || modelName.MatchString("tools/gomut") {
+		t.Error("a Go run is of a package under internal/ or cmd/")
+	}
+	if !argOK("internal/fsclient", "TestA") || argOK("internal/fsclient", "ci.cfg") || argOK("compare", "TestA") {
+		t.Error("a Go run's arguments are its tests, a spec's its configurations")
+	}
+	cols := "| Function | Site | Operator | Mutant | Verdict | By | Test | s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+	a := "## internal/fsclient: 1 mutants on TestA(150)\n\n" + cols +
+		"| drain | io.go:420 | < to <= | `a < b` -> `<=` | SURVIVED |  |  | 30 |\n\nKILLED 0, BUILD 0, SURVIVED 1, TIMEOUT 0\n"
+	b := "## internal/fsclient: 1 mutants on TestA(150)\n\n" + cols +
+		"| drain | io.go:418 | drop return | `return` -> `nothing` | KILLED | seed 3 | TestA | 2 |\n\nKILLED 1, BUILD 0, SURVIVED 0, TIMEOUT 0\n"
+	want := "## internal/fsclient: 2 mutants on TestA(150)\n\n" + cols +
+		"| drain | io.go:418 | drop return | `return` -> `nothing` | KILLED | seed 3 | TestA | 2 |\n" +
+		"| drain | io.go:420 | < to <= | `a < b` -> `<=` | SURVIVED |  |  | 30 |\n\nKILLED 1, BUILD 0, SURVIVED 1, TIMEOUT 0\n"
+	if got := mergeTables([]partTable{{2, 2, a}, {1, 2, b}}); got != want {
+		t.Errorf("merged:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A mutation slice gives its host back to the sweep after its minutes, as a sweep chunk is sized to;
 // a sweep chunk as old runs on.
 func TestAMutationSliceEndsAfterItsMinutes(t *testing.T) {

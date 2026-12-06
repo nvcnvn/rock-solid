@@ -5,13 +5,14 @@
 // the commit swept. A finished chunk is fetched and recorded from the Mac (scripts/sweep-record.sh),
 // so hosts hold no GitHub token; a chunk killed early is not recorded, and its units are swept again.
 // The loop also triages each new sweep issue on the Mac (scripts/triage.sh), one at a time. A queued
-// spec mutation run is cut into slices (scripts/mutate-part.sh) that Linux hosts run between their
-// sweep chunks, and its report is written on the Mac once every slice has run.
+// mutation run, of a spec or of a Go package, is cut into slices (scripts/mutate-part.sh,
+// scripts/gomut-part.sh) that Linux hosts run between their sweep chunks, and its report is written
+// on the Mac once every slice has run.
 //
 //	fleet run [-dir d] [-repo r] [-ref origin/main] [-minutes 15] [-dry-run] [-once]
 //	fleet status [-dir d]
 //	fleet record [-dir d] [-repo r] [-dry-run] <chunk-id>   records a finished chunk kept in d/out
-//	fleet mutate [-dir d] [-repo r] [-ref origin/main] <model> [cfg...]   queues a spec mutation run
+//	fleet mutate [-dir d] [-repo r] [-ref origin/main] [-sites re] <model or package dir> [cfg or test...]   queues a mutation run
 //
 // The directory (default ~/.cache/rock-solid/fleet) holds the fleet file "hosts", state.json, the
 // chunks' log chunks.tsv, worktrees in wt/, fetched chunks in out/ and mutation runs in mutate/.
@@ -89,6 +90,7 @@ func run(args []string) error {
 	fl.BoolVar(&f.dryRun, "dry-run", false, "record no ledger row and open no issue: print them")
 	fl.Float64Var(&f.minutes, "minutes", 15, "the CPU minutes per core a chunk is sized to")
 	once := fl.Bool("once", false, "one pass over the hosts, then exit")
+	sites := fl.String("sites", "", "a Go mutation run's sites: a regexp on file.go:Func")
 	if err := fl.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -144,9 +146,9 @@ func run(args []string) error {
 		return f.status(os.Stdout, time.Now())
 	case "mutate":
 		if fl.NArg() < 1 {
-			return errors.New("usage: fleet mutate [-ref r] <model> [cfg...]")
+			return errors.New("usage: fleet mutate [-ref r] [-sites re] <model or package dir> [cfg or test...]")
 		}
-		return f.queueMut(context.Background(), fl.Arg(0), fl.Args()[1:])
+		return f.queueMut(context.Background(), fl.Arg(0), fl.Args()[1:], *sites)
 	case "record":
 		if fl.NArg() != 1 {
 			return errors.New("usage: fleet record [-dry-run] <chunk-id>")

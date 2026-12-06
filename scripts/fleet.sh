@@ -6,8 +6,10 @@
 #   fleet.sh status              the loop binary's commit; per host: cores, idle now, what runs since when,
 #                                seed-hours today and this week; each mutation run's progress
 #   fleet.sh log                 the loop's last lines
-#   fleet.sh mutate [-ref r] <model> [cfg ...]   queues a spec mutation run, which Linux hosts run in
-#                                slices between sweep chunks; its report lands in the fleet directory
+#   fleet.sh mutate [-ref r] [-sites re] <model or package dir> [cfg or test ...]   queues a mutation
+#                                run of a spec (tools/specmut) or a Go package (tools/gomut), which Linux
+#                                hosts run in slices between sweep chunks; its report lands in the fleet
+#                                directory
 # FLEET_DIR (default ~/.cache/rock-solid/fleet) holds the fleet file, hosts; FLEET_SSH_KEY (default
 # ~/.ssh/claude_m4 when it exists) reaches GitHub.
 set -euo pipefail
@@ -41,5 +43,5 @@ status)
 	;;
 mutate) shift; go run ./tools/fleet mutate -dir "$dir" -repo "$PWD" "$@" ;;
 log) tail -n 30 "$dir/log" ;;
-*) sed -n '2,13p' "$0" >&2; exit 2 ;;
+*) sed -n '2,14p' "$0" >&2; exit 2 ;;
 esac
