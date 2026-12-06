@@ -21,7 +21,9 @@ const invWbResumed = "node 4's mount is handed no time left of the session lease
 type wbResume struct {
 	pauses, paused, stale bool
 	// pauseStores stops storage node 5 or 6 instead, in any of the ways clocks stand still.
-	pauseStores         bool
+	pauseStores bool
+	// endPause, when set, stops node 4 for that long as the faults end, past its session lease.
+	endPause            core.Tick
 	lastBeat, staleFrom uint64
 	resumes             int
 	resumeErr           error
@@ -40,6 +42,14 @@ func (w *wbRun) pause() {
 	d := meta.SessionLease + core.Tick(w.rng.Below(uint64(2*meta.SessionLease)))
 	w.paused = true
 	w.s.Pause(w.sr.id, clock.Restore, d, w.rng.Below(2) == 0)
+}
+
+// stopAtEnd stops node 4 for endPause as the faults end, unless it is down or stopped.
+func (w *wbRun) stopAtEnd() {
+	if n := w.s.Node(w.sr.id); w.endPause != 0 && n.Up() && !n.Paused() && w.sr.nl.N != nil {
+		w.paused = true
+		w.s.Pause(w.sr.id, clock.Restore, w.endPause, false)
+	}
 }
 
 // resumed notes node 4's resume from a pause of the run.
@@ -88,6 +98,20 @@ func TestAResumedProcessEndsItsLeaseBeforeItsMountsSession(t *testing.T) {
 	})
 	if seeds.Default() && resumes == 0 {
 		t.Fatal("no seed resumed node 4")
+	}
+}
+
+// A stop of node 4 that outlasts the faults ends before the quiet time starts, so every call it
+// held returns within that time, as seed 442 of the resume run showed at dd4f0728 (#94).
+func TestAStopOutlastingTheFaultsEndsBeforeTheQuietTime(t *testing.T) {
+	w := newWbRun(t, 442)
+	w.endPause = 3*meta.SessionLease - 1
+	w.inv.Record(invWbResumed, &w.resumeErr)
+	if _, err := w.run(); err != nil {
+		t.Fatal(err)
+	}
+	if w.resumes != 1 {
+		t.Fatalf("node 4 resumed %d times, not once from the stop at the faults' end", w.resumes)
 	}
 }
 

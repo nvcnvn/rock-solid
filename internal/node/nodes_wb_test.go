@@ -651,6 +651,7 @@ func (w *wbRun) faults(d core.Tick) {
 			w.pause()
 		}
 	}
+	w.stopAtEnd()
 }
 
 // run commits the volume and its files, starts the processes once the mount is ready, runs the
