@@ -655,8 +655,8 @@ func (w *wbRun) faults(d core.Tick) {
 }
 
 // run commits the volume and its files, starts the processes once the mount is ready, runs the
-// faults once node 4 holds a grant or wbGrantWithin passed, then the quiet time, and checks every
-// invariant.
+// faults once node 4 holds a grant or wbGrantWithin passed, then, once no node stands still, the quiet
+// time, and checks every invariant.
 func (w *wbRun) run() (wbCounts, error) {
 	if err := w.volumes(); err != nil {
 		return w.wbCounts, err
@@ -677,6 +677,7 @@ func (w *wbRun) run() (wbCounts, error) {
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
 	}
+	w.until(3*meta.SessionLease, w.running)
 	w.quiet = true
 	w.until(wbQuiet, func() bool { return w.errnoErr != nil })
 	w.t.Logf("at %d: %+v, sizes %v", w.s.Time(), w.wbCounts, w.sizes)
@@ -684,6 +685,12 @@ func (w *wbRun) run() (wbCounts, error) {
 		return w.wbCounts, err
 	}
 	return w.wbCounts, w.stuck()
+}
+
+// running reports whether no node of the run stands still: a pause drawn near the faults' end
+// outlasts them.
+func (w *wbRun) running() bool {
+	return !slices.ContainsFunc(w.ns, func(sr *storeRep) bool { return w.s.Node(sr.id).Paused() })
 }
 
 // stuck is the first process whose last call, invoked over half the quiet time before the run's
