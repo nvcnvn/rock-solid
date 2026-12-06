@@ -155,3 +155,134 @@ func TestAnAnswerClearingRemovedVotersStartsAVoterOnTheirLostLogs(t *testing.T) 
 		t.Fatal("D, with removed voters cleared, did not start")
 	}
 }
+
+// TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost: every KindDeleted the dropped voter
+// sends is lost; its node then restarts it, and the network heals. The group still commits it
+// deleted: until it does, every ask a voter it recorded runs waits on its answer for good.
+func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	dropped := (l + 1) % 3
+	var plan []uint64
+	for i := range 3 {
+		if i != dropped {
+			plan = append(plan, uint64(i)+1)
+		}
+	}
+	plan = append(plan, 4)
+	lost := 0
+	r.pass = func(w *hostWork) bool {
+		if in := w.a.Msg.Inline(); w.from == dropped && len(in) > kindAt && in[kindAt] == KindDeleted {
+			lost++
+			return false
+		}
+		return true
+	}
+	if err := r.hs[l].Control().SetShardMap(ctlPlan(plan...)); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); r.deleted(dropped) {
+			break
+		}
+	}
+	if !r.deleted(dropped) || lost == 0 {
+		t.Fatalf("the dropped voter deleted %v, its notices lost %d", r.deleted(dropped), lost)
+	}
+	r.pass = nil
+	r.restart(dropped)
+	if !r.committedDeleted(voterNode(uint64(dropped)+1).Node, plan) {
+		t.Fatal("the group never committed the dropped voter deleted once its notices were lost")
+	}
+}
+
+// TestCtlTwoRemovedVotersDoNotEachCountTheOtherAsTheirRecordsHolder: of four voters, C and D alone
+// recorded node 199, and the plan keeps the leader and one follower and adds a fifth voter. D is cut
+// off while the plan runs, so it learns its removal on a notice with the old configuration applied,
+// which names C, as C's joint one names D. Each asks a round; each answers the other's while it
+// still runs, the running voters' answers are delayed, D's round completes and D is deleted, then C's.
+// C must not count D's answer, given before D's deletion, as holding 199: the model's Delete reads
+// the running holders at once (RecordedElsewhere's Live(q)), and with both gone no running voter
+// recorded 199, whose lost log could start again and vote twice in a term.
+func TestCtlTwoRemovedVotersDoNotEachCountTheOtherAsTheirRecordsHolder(t *testing.T) {
+	r := newHostGroupWith(t, 5, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3, 4}}
+		r.fresh[4], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	var others []int
+	for i := range 4 {
+		if i != l {
+			others = append(others, i)
+		}
+	}
+	c, d, e := others[0], others[1], others[2]
+	r.recordOnly(c, 199)
+	r.recordOnly(d, 199)
+	kind := func(w *hostWork) byte {
+		if in := w.a.Msg.Inline(); len(in) > kindAt {
+			return in[kindAt]
+		}
+		return 0
+	}
+	var held []hostWork
+	holding := true
+	deletes := map[int]int{}
+	r.pass = func(w *hostWork) bool {
+		switch k := kind(w); {
+		case k == KindDelete && (w.at == c || w.at == d):
+			if r.down[d] {
+				return false
+			}
+			deletes[w.at]++
+			return deletes[w.at] == 1
+		case holding && k == KindHoldsAnswer && w.from != c && w.from != d:
+			held = append(held, *w)
+			w.a.Msg.Buf = core.NoBuf
+			return false
+		}
+		return true
+	}
+	r.down[d] = true
+	m := ctlPlan(uint64(l)+1, uint64(e)+1, 5)
+	m.Groups[0].LastID = 5
+	if err := r.hs[l].Control().SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); r.applies(l, sorted([]uint64{uint64(l) + 1, uint64(e) + 1, 5})...) {
+			break
+		}
+	}
+	r.down[d] = false
+	for range 600 {
+		if r.run(StepInterval); r.hs[c].del.round > 0 && r.hs[d].del.round > 0 {
+			break
+		}
+	}
+	if r.hs[c].del.round == 0 || r.hs[d].del.round == 0 {
+		t.Fatal("C and D never both asked a round")
+	}
+	holding = false
+	release := func(to int) {
+		var keep []hostWork
+		for _, w := range held {
+			if w.at == to {
+				r.work = append(r.work, w)
+			} else {
+				keep = append(keep, w)
+			}
+		}
+		held = keep
+		r.drain()
+	}
+	release(d)
+	release(c)
+	r.run(StepInterval)
+	if r.deleted(c) && r.deleted(d) {
+		t.Fatal("C and D were both deleted, each counting the other's answer as holding 199, which no running voter recorded")
+	}
+}
