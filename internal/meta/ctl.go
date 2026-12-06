@@ -82,6 +82,7 @@ type ctlState struct {
 	out              []uint32
 	auditLo, auditHi uint64
 	export           ExportRecord
+	voterSets        voterSets
 }
 
 // Control is the control-plane leader's machine beside its group: it commits pools, placement
@@ -96,6 +97,7 @@ type Control struct {
 	stagedMap    *ShardMap
 	stagedFormat uint32
 	stagedExport *ExportRecord
+	stagedFence  []uint32
 	asks         []chunkstore.PGInterval
 	acts, rcv    []chunkstore.PGReport
 	pending      *commit
@@ -448,7 +450,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		n.smapV++
 		ops = append(ops, Put(ctlKey(CtlShardMap, nil), bigEndian.AppendUint64(nil, n.smapV)))
 	}
-	ops = c.exportOps(ops, n)
+	ops = c.voterOps(c.exportOps(ops, n), n)
 	pre, diskV := len(ops), n.diskV
 	ops = c.memberOps(ops, n)
 	var staged []Op
@@ -633,6 +635,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 	if c.stagedExport != nil && *c.stagedExport == c.export {
 		c.stagedExport = nil
 	}
+	c.settleFences()
 	if p.table {
 		out.Push, out.Delta = true, p.delta
 	}
@@ -900,6 +903,10 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 		case CtlExport:
 			var err error
 			s.export, err = decodeExport(v)
+			bad = len(name) != 0 || err != nil
+		case CtlVoters:
+			var err error
+			s.voterSets, err = decodeVoterSets(v)
 			bad = len(name) != 0 || err != nil
 		case CtlNode:
 			bad = len(name) != 4 || len(v) != 1 || v[0] != 1

@@ -329,6 +329,8 @@ type sessionPlants struct {
 	// commits its release as the level, finalize takes a level above the leader's release, or one
 	// above a control-plane voter's.
 	bootEveryLeader, finalizeAboveOwn, finalizeSkipsVoters bool
+	// noFence is the voters model's neg-fence-wedge: the leader never fences a voter.
+	noFence bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.

@@ -29,7 +29,8 @@ func FuzzDecodeVoterAsk(f *testing.F) {
 
 func FuzzDecodeVoterAnswer(f *testing.F) {
 	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		_ = encodeVoterAnswer(pool, 1, &voterAnswer{logged: true, heard: []uint32{2, 3}, index: 9, members: []uint32{1, 2, 3}, round: 4}, m)
+		_ = encodeVoterAnswer(pool, 1, &voterAnswer{logged: true, heard: []uint32{2, 3}, index: 9, members: []uint32{1, 2, 3}, round: 4,
+			voterSets: voterSets{fenced: []uint32{3}, deleted: []uint32{4, 5}}}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
 		var a voterAnswer

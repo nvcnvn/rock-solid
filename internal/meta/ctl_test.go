@@ -348,8 +348,8 @@ func twoGroups() *ShardMap {
 	return &ShardMap{Groups: []Group{{ID: 1}, {ID: 2, Start: PrefixEnd([]byte{SpaceCtl})}}}
 }
 
-// A new leader and a Raft snapshot of the group read back the pools, the table and the shard map
-// whole, and the new leader's next table follows the last committed one.
+// A new leader and a Raft snapshot of the group read back the pools, the table, the shard map and
+// the fenced voters whole, and the new leader's next table follows the last committed one.
 func TestANewLeaderAndASnapshotReadBackTheWholeState(t *testing.T) {
 	r := newCtlRun(t)
 	in := &ControlInputs{Disks: disks(0, 1, 2, 3)}
@@ -359,6 +359,7 @@ func TestANewLeaderAndASnapshotReadBackTheWholeState(t *testing.T) {
 	if err := r.ctl.SetShardMap(twoGroups()); err != nil {
 		t.Fatal(err)
 	}
+	r.ctl.fence([]uint32{107})
 	r.step(in)
 	r.fail(1)
 	r.step(in)
@@ -367,6 +368,9 @@ func TestANewLeaderAndASnapshotReadBackTheWholeState(t *testing.T) {
 		// A slice read back empty is nil where the leader's may be empty, so the states compare as printed.
 		if fmt.Sprintf("%+v", c.ctlState) != fmt.Sprintf("%+v", r.ctl.ctlState) {
 			t.Fatalf("read back %+v, the leader holds %+v", c.ctlState, r.ctl.ctlState)
+		}
+		if !slices.Equal(c.Fenced(nil), []uint32{107}) {
+			t.Fatalf("read back fenced voters %v", c.Fenced(nil))
 		}
 	}
 	st := r.c.n[r.l].s.State()

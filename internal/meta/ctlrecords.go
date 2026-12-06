@@ -187,17 +187,19 @@ func (h *CtlHost) voterAsked(ctx *core.Context, ev *core.Event, out *CtlHostOutp
 	h.answerAsks(ctx, out)
 }
 
-// answerAsks answers each ask whose fence is durable.
+// answerAsks answers each ask whose fence is durable. It names the peers it heard but those its
+// applied state holds fenced, the asker apart, whose hold on later starts the fence ended (Names in
+// models/voters).
 func (h *CtlHost) answerAsks(ctx *core.Context, out *CtlHostOutput) {
 	if h.shard == nil || len(h.recs.asks) == 0 {
 		return
 	}
 	var a voterAnswer
 	a.logged = true
-	for _, p := range h.recs.peers {
-		if p.heard {
-			a.heard = append(a.heard, p.node)
-		}
+	var err error
+	if a.voterSets, err = h.appliedVoters(); err != nil {
+		h.fail(err, out)
+		return
 	}
 	var cs raftpb.ConfState
 	a.index, cs = h.shard.Applied()
@@ -212,7 +214,12 @@ func (h *CtlHost) answerAsks(ctx *core.Context, out *CtlHostOutput) {
 		if !h.recs.peer(ask.at.Node).durableIn(&h.recs) {
 			return false
 		}
-		a.round = ask.round
+		a.round, a.heard = ask.round, a.heard[:0]
+		for _, p := range h.recs.peers {
+			if _, fenced := slices.BinarySearch(a.fenced, p.node); p.heard && (!fenced || p.node == ask.at.Node) {
+				a.heard = append(a.heard, p.node)
+			}
+		}
 		act := core.Action{Kind: core.ActNetSend, Peer: ask.at, Reply: true}
 		if encodeVoterAnswer(ctx.Pool, h.group, &a, &act.Msg) == nil {
 			out.Actions = append(out.Actions, act)

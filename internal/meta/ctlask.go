@@ -21,7 +21,8 @@ var ErrVoterFenced = errors.New("meta: a peer holding a log acted on this voter'
 
 // CtlAsk is a control-plane voter that found no log asking its peers before it makes one under a
 // new log ID (LostLogFenced and AskRounds in models/voters). It asks in rounds: every voter it was
-// given and every member of the newest configuration an answer names, again every AskInterval,
+// given, every member of the newest configuration an answer names and every voter a logged answer
+// names, again every AskInterval,
 // takes one answer of each per round, and asks the next round on the next interval once one is
 // full. It starts on a full round whose voters answering with no log are those of the round
 // before, if no answer holding a log names it or one of them: a peer's records of a voter go with
@@ -29,8 +30,11 @@ var ErrVoterFenced = errors.New("meta: a peer holding a log acted on this voter'
 // answer of this round came after every no-log answer of the last, so it holds every record of
 // those lost logs. An answer of one round alone can predate its peer's record of a voter whose
 // log is lost after. Any full round with an answer holding a log that names it fences it for good
-// (ErrVoterFenced). It answers a peer's ask that it holds no log, and fences that peer's other
-// logs in its first records.
+// (ErrVoterFenced), as does any answer whose applied state holds it fenced; one holding it deleted
+// refuses it as well (ErrDeleted). A voter a logged answer of the round holds fenced counts as
+// answering with no log, one held deleted as answering with a log, each naming nobody, so neither's
+// process need run (Ans in models/voters). It answers a peer's ask that it holds no log, and
+// fences that peer's other logs in its first records.
 type CtlAsk struct {
 	group   uint64
 	self    uint32
@@ -96,7 +100,7 @@ func (a *CtlAsk) Silent(dst []uint32) []uint32 {
 		return dst
 	}
 	for _, v := range a.voters {
-		if a.answer(v) == nil {
+		if f, d := a.held(v); a.answer(v) == nil && !f && !d {
 			dst = append(dst, v)
 		}
 	}
@@ -156,12 +160,36 @@ func (a *CtlAsk) recv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 		} else {
 			a.answers = append(a.answers, nodeAnswer{node: ev.Peer.Node, voterAnswer: ans})
 		}
-		if ans.logged && ans.index > a.index {
-			a.index = ans.index
-			a.wait(ans.members)
+		switch {
+		case !ans.logged:
+		case slices.Contains(ans.fenced, a.self):
+			a.err = fmt.Errorf("voter %d's applied state holds voter %d fenced: %w", ev.Peer.Node, a.self, ErrVoterFenced)
+			return
+		case slices.Contains(ans.deleted, a.self):
+			a.err = fmt.Errorf("voter %d's applied state holds voter %d deleted: %w", ev.Peer.Node, a.self, ErrDeleted)
+			return
+		default:
+			a.wait(ans.heard)
+			if ans.index > a.index {
+				a.index = ans.index
+				a.wait(ans.members)
+			}
 		}
 		a.decide()
 	}
+}
+
+// held reports whether a logged answer of this round holds node fenced, or deleted: the first
+// counts as an answer with no log, the second as one with a log, each naming nobody, as the model's
+// Ans(p, r) of a voter that lost its log or was deleted.
+func (a *CtlAsk) held(node uint32) (fenced, deleted bool) {
+	for _, x := range a.answers {
+		if x.logged {
+			fenced = fenced || slices.Contains(x.fenced, node)
+			deleted = deleted || slices.Contains(x.deleted, node)
+		}
+	}
+	return fenced, deleted && !fenced
 }
 
 func (a *CtlAsk) answer(node uint32) *nodeAnswer {
@@ -177,20 +205,20 @@ func (a *CtlAsk) decide() {
 		a.ok = true
 		return
 	}
-	for _, v := range a.voters {
-		if a.answer(v) == nil {
-			return
-		}
-	}
 	var nologs, named []uint32
-	for _, x := range a.answers {
-		if !x.logged {
-			nologs = append(nologs, x.node)
+	for _, v := range a.voters {
+		x := a.answer(v)
+		fenced, deleted := a.held(v)
+		switch {
+		case x == nil && !fenced && !deleted:
+			return
+		case fenced || x != nil && !x.logged && !deleted:
+			nologs = append(nologs, v)
 		}
 	}
 	slices.Sort(nologs)
 	for _, x := range a.answers {
-		if !x.logged {
+		if f, d := a.held(x.node); !x.logged || f || d {
 			continue
 		}
 		if slices.Contains(x.heard, a.self) {

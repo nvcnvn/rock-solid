@@ -9,20 +9,22 @@ import (
 // A control-plane voter with no log asks every peer before it makes one (KindVoterAsk, the new
 // log's ID and the round of asking), and each answers (KindVoterAnswer) whether it holds a log,
 // the voters it recorded acting on a message of, the members of the newest configuration it
-// applied, and the round it answers.
+// applied, the round it answers, and the voters its applied state holds fenced and deleted.
 const (
 	KindVoterAsk    byte = 0x59
 	KindVoterAnswer byte = 0x5a
 )
 
 // voterAnswer is a voter's answer to an ask of round: whether it holds a log, the nodes it heard
-// (acted on a message of), and the nodes of the newest configuration it applied, at index.
+// (acted on a message of), the nodes of the newest configuration it applied, at index, and the
+// voters its applied state holds fenced and deleted.
 type voterAnswer struct {
 	logged  bool
 	heard   []uint32
 	index   uint64
 	members []uint32
 	round   uint64
+	voterSets
 }
 
 func encodeVoterAsk(pool core.BufPool, group, log, round uint64, msg *core.Msg) error {
@@ -50,7 +52,8 @@ func encodeVoterAnswer(pool core.BufPool, group uint64, a *voterAnswer, msg *cor
 		body[0] = 1
 	}
 	body = binary.AppendUvarint(appendNodes(body, a.heard), a.index)
-	return encodeBody(pool, group, KindVoterAnswer, 0, binary.AppendUvarint(appendNodes(body, a.members), a.round), msg)
+	body = binary.AppendUvarint(appendNodes(body, a.members), a.round)
+	return encodeBody(pool, group, KindVoterAnswer, 0, appendVoterSets(body, &a.voterSets), msg)
 }
 
 func appendNodes(b []byte, nodes []uint32) []byte {
@@ -75,6 +78,8 @@ func decodeVoterAnswer(pool core.BufPool, msg *core.Msg, a *voterAnswer) error {
 	a.index = d.uvarint()
 	a.members = d.nodes(a.members[:0])
 	a.round = d.uvarint()
+	a.fenced = d.nodes(a.fenced[:0])
+	a.deleted = d.nodes(a.deleted[:0])
 	if d.bad || len(d.b) != 0 || logged > 1 {
 		return ErrMalformed
 	}

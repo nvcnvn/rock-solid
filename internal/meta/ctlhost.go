@@ -455,6 +455,7 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 		voters = h.own.Replicas[0].Voters
 	}
 	h.own.Node, h.own.Release, h.own.Replicas = at.Node, h.release, append(h.own.Replicas[:0], h.shard.Report(voters))
+	h.own.Fenced = h.recs.fencedRecords(h.own.Fenced[:0])
 	if h.ctl != nil {
 		h.voterReport(ctx, &h.own, at, true, out)
 		return
@@ -478,6 +479,9 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 // replicas the voter is to delete. A voter is sent no table, session table or disk membership.
 func (h *CtlHost) voterReport(ctx *core.Context, nr *NodeReport, from core.NodeID, self bool, out *CtlHostOutput) {
 	h.ctl.VoterReport(ctx.Now, nr.Node, nr.Release, nr.Replicas)
+	if removed, _ := h.shard.Raft().Removed(); !removed {
+		h.ctl.fence(nr.Fenced)
+	}
 	if h.dels = h.ctl.Deletes(nr.Node, h.leased(ctx), h.dels[:0]); len(h.dels) == 0 {
 		return
 	}

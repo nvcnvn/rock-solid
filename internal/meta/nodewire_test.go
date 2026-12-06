@@ -97,7 +97,7 @@ func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
 	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
 		t.Fatal(err)
 	}
-	m.Len -= uint16(len(in.Halts)) + 3
+	m.Len -= uint16(len(in.Halts)) + 4
 	var nr NodeReport
 	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func FuzzDecodeNodeReport(f *testing.F) {
 			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Cause: HaltCompare, Age: 5}},
 			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}},
 			Unacked:  []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}, {Pool: 2, Volume: 1}},
-			Swept: []SweptVolume{{Disk: 3, Pool: 1, Volume: 4, Round: 2}}}
+			Swept: []SweptVolume{{Disk: 3, Pool: 1, Volume: 4, Round: 2}}, Fenced: []uint32{102}}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var nr NodeReport
@@ -216,7 +216,7 @@ func FuzzDecodeNodeReport(f *testing.F) {
 			panic(err)
 		}
 		if len(wireBytes(pool, &again)) > len(wireBytes(pool, m)) {
-			// An older release's report lacks the halt causes or the volume lists: it decodes to the
+			// An older release's report lacks the halt causes, the volume lists or the fences: it decodes to the
 			// longer current form, which must itself decode to the same report.
 			var nr2 NodeReport
 			if err := DecodeNodeReport(pool, &again, &nr2); err != nil || !bytes.Equal(appendNodeReport(nil, &nr2), appendNodeReport(nil, &nr)) {

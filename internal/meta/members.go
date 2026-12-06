@@ -116,6 +116,8 @@ type NodeReport struct {
 	Unacked  []chunkstore.DeletingVolume
 	Deleting []chunkstore.DeletingVolume
 	Swept    []SweptVolume
+	// Fenced is, in a control-plane voter's report, the voters it recorded that then asked it with no log.
+	Fenced []uint32
 }
 
 // SweptVolume is a deleting volume a disk of the node swept: the disk, by its ID in the placement
