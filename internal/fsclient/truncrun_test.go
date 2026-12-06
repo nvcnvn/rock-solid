@@ -365,7 +365,9 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 // its node's crash, applied and purged while no process held the file and setup, its create's
 // answer lost, still named the name's old inode, so no cut was seen; 4960, an extension through
 // a fenced session's handle failed EIO at its purge poll and then marked its freed request as
-// polling, which the next request took, a LOOKUP that never answered.
+// polling, which the next request took, a LOOKUP that never answered; 10871, a CREATE answered
+// by its replay record took the file's attributes, read after another node's truncate, as a
+// fresh file's, with no purge to wait for, and extended it over the pending purge (issue #101).
 func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
@@ -380,6 +382,7 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 		{plants{}, 8506},
 		{plants{}, 4715},
 		{plants{}, 4960},
+		{plants{}, 10871},
 	} {
 		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)

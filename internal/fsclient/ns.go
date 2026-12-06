@@ -48,7 +48,8 @@ const (
 	createOpened
 	createRegistered
 	// createReplayed reads the attributes of the inode a replay record names: a first send the
-	// daemon lost the answer to made it, not the one this send drew.
+	// daemon lost the answer to made it, not the one this send drew, and another node may have
+	// truncated it since, so an extension waits to read its purge entry absent.
 	createReplayed
 )
 
@@ -200,7 +201,11 @@ func (m *Machine) create(o *op, out *Output) {
 		n := m.node(o.child)
 		n.attr = o.attr
 		m.change(n)
-		n.cleared = m.seq + 1
+		if o.replayed {
+			n.lowered = m.seq
+		} else {
+			n.cleared = m.seq + 1
+		}
 		if !opens {
 			if mkdir {
 				n.parent = dir
