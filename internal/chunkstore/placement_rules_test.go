@@ -365,7 +365,7 @@ func TestAddedDiskNeverUnbalances(t *testing.T) {
 			c.Unbalanced = true
 			f := l.figures()
 			if moves := l.step(t, l.inputs(allMoves)); moves > 0 {
-				c.Update(&f, false)
+				c.Update(&f, false, 0)
 				if !c.Unbalanced {
 					t.Fatal("Unbalanced changed while placement proposed moves")
 				}
@@ -378,7 +378,7 @@ func TestAddedDiskNeverUnbalances(t *testing.T) {
 					t.Fatalf("PGs %v still move once placement proposes none", l.moving())
 				}
 				f = l.figures()
-				c.Update(&f, true)
+				c.Update(&f, true, 0)
 				if c.Unbalanced {
 					t.Fatalf("rep%d with a disk added, held %.0f%%: Unbalanced", replicas, 100*fill)
 				}

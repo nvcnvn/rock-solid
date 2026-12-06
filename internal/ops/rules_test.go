@@ -373,7 +373,7 @@ func TestCapacityFiguresArePoolFigures(t *testing.T) {
 	}
 	fig := p.Capacity(disks, 0, 0)
 	var cond chunkstore.Conditions
-	cond.Update(&fig, true)
+	cond.Update(&fig, true, 0)
 	c := newCluster(1)
 	PoolFigures(&c.node(10).Leader.Pools[0], 1, &fig, &cond)
 	st := c.status()
@@ -812,6 +812,24 @@ func TestExplainPoolGivesEachDomainsOwnBesideHeld(t *testing.T) {
 	const want = "\nheld     4.1 MiB, reprotectable 3.9 MiB; own data by failure domain: 0 3.1 MiB, 1 3.1 MiB, 2 3.1 MiB, 3 2.3 MiB\n"
 	if err != nil || !strings.Contains(s, want) {
 		t.Fatalf("explain pool lacks %q: %v\n%s", want, err, s)
+	}
+}
+
+// While PGs copy, cannot_reprotect is the value the pool last settled at, which explain pool and
+// the status item say beside held and reprotectable that may contradict it (#103).
+func TestCannotReprotectHeldWhileCopyingIsNoted(t *testing.T) {
+	c := newCluster(1)
+	p := &c.node(10).Leader.Pools[0]
+	p.Held, p.Reprotectable, p.CannotReprotect, p.ReprotectCopying = 987, 1000, true, 3
+	p.Domains = []PoolDomain{{Domain: 0, Data: 788}, {Domain: 1, Data: 600}}
+	st := c.status()
+	const note = " (cannot_reprotect last settled; 3 PGs copying)"
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "cannot_reprotect" })
+	if i < 0 || !strings.HasSuffix(st.Now[i].Text, note) {
+		t.Fatalf("items %+v", st.Now)
+	}
+	if s, err := st.Explain("pool", "1"); err != nil || !strings.Contains(s, "1 2.3 MiB"+note+"\n") {
+		t.Fatalf("explain pool lacks %q: %v\n%s", note, err, s)
 	}
 }
 

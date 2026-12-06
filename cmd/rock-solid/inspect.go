@@ -81,6 +81,9 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 	}
 	st, err := d.recover(cfg)
 	defer d.close()
+	if errors.Is(err, chunkstore.ErrNotStorageLog) {
+		return ops.Inspect{}, fmt.Errorf("%w: it is a control-plane voter's log, which inspect does not read", err)
+	}
 	if err != nil {
 		return ops.Inspect{}, err
 	}

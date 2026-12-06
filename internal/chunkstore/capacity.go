@@ -319,14 +319,17 @@ type Conditions struct {
 	Stranded        bool
 	Unbalanced      bool
 	CannotReprotect bool
-	Stuck           []uint32
-	Blocked         []BlockedPG
-	Confirmed       float64
+	// Copying is how many PGs copied when CannotReprotect kept its last settled value, 0 when it was evaluated.
+	Copying   int
+	Stuck     []uint32
+	Blocked   []BlockedPG
+	Confirmed float64
 }
 
-// Update raises and clears the conditions on f; Unbalanced and CannotReprotect keep their values unless settled: placement proposes no move for the pool and its table records every PG recovered (PoolTable.Recovered).
+// Update raises and clears the conditions on f; Unbalanced keeps its value unless settled: placement proposes no move for the pool and its table records every PG recovered (PoolTable.Recovered).
+// CannotReprotect keeps its value while copying PGs copy to a member, a refill or a move, which leaves held off what applications stored; a member down or in maintenance leaves it right.
 // While a disk's size is unknown (Blocks 0), Stranded, Unbalanced and CannotReprotect keep their values.
-func (c *Conditions) Update(f *Figures, settled bool) {
+func (c *Conditions) Update(f *Figures, settled bool, copying int) {
 	if c.Full {
 		c.Full = f.anyAbove(1)
 	} else {
@@ -357,6 +360,8 @@ func (c *Conditions) Update(f *Figures, settled bool) {
 		} else {
 			c.Unbalanced = 10*reach < 9*f.Balanced
 		}
+	}
+	if c.Copying = copying; copying == 0 {
 		c.CannotReprotect = f.Copies >= 2 && f.Loss.Kind != LossNone && f.Held > f.Reprotectable
 	}
 }

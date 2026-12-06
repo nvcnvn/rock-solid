@@ -593,11 +593,14 @@ type PoolState struct {
 	Stranded        bool   `json:"stranded"`
 	Unbalanced      bool   `json:"unbalanced"`
 	CannotReprotect bool   `json:"cannot_reprotect"`
+	// ReprotectCopying is how many PGs copy while CannotReprotect keeps its last settled value, 0
+	// while it is evaluated on the figures.
+	ReprotectCopying uint32 `json:"cannot_reprotect_copying_pgs"`
 	// GrantLimit is the most the leader lets the pool's space grants total, 0 while it grants nothing.
 	GrantLimit uint64     `json:"grant_limit_blocks"`
 	Disks      []PoolDisk `json:"disks"`
-	// Domains is the pool's own data on each failure domain's disks: held is their average over the
-	// members, so a domain short of the others shows a member refilling, one over them a PG moving.
+	// Domains is the pool's own data on each failure domain's disks. Held is their total over the
+	// pool's overhead, off what applications stored while a member refills or a PG moves.
 	Domains []PoolDomain `json:"domains"`
 	// Stalls says, per disk outside its fill margin, why balance moves no member to or from it
 	// (chunkstore.Stalls).

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -269,7 +270,8 @@ func TestAVoterProcessAnswersWhileItFormats(t *testing.T) {
 // session table of its own and answers a node's fetch under its token, so a group-257 frame is
 // never taken for a chunkstore one. 2000 Txns, one after another, write rounds of a block or more
 // each, many times its max_replay_bytes of 256 KiB, which it could not answer past twice that
-// without a checkpoint, so it checkpoints, compacts and reuses the segments it frees. Killed and started again on its disk file, it loads its
+// without a checkpoint, so it checkpoints, compacts and reuses the segments it frees. inspect refuses
+// its stopped disk file as a voter's. Killed and started again on its disk file, it loads its
 // manifest's runs, replays the log after them and answers again, its counter past every count it
 // answered before, where a control plane started over would count from 1 again.
 func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
@@ -295,6 +297,9 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
+	if _, err := inspect(disk, 1); !errors.Is(err, chunkstore.ErrNotStorageLog) || !strings.Contains(err.Error(), "control-plane voter's log") {
+		t.Fatalf("inspect on a voter's disk gave %v", err)
+	}
 	out.Reset()
 	startCtl(t, flags, &out)
 	after, _, ok := pr.answered(60 * time.Second)

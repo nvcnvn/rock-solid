@@ -425,11 +425,12 @@ func (c *Control) shared(pg *poolGrants, others uint64) uint64 {
 	return out
 }
 
-// copying reports whether a PG of pool id may still copy to an up member: one not recorded
+// copying counts the PGs of pool id that may still copy to an up member: each not recorded
 // recovered with a member up, unless its primary's latest report, of its current interval and
 // active, shows no up member lacking copies. A member down takes no copies, so a PG that cannot
 // replace it holds no grant back.
-func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) bool {
+func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) int {
+	n := 0
 	for i, e := range pt.PGs {
 		up := uint8(0)
 		for p, m := range e.Members {
@@ -441,10 +442,10 @@ func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) bool {
 			continue
 		}
 		if l := c.watch.Lead(&c.table, core.PGID{Pool: id, Index: uint32(i)}); l == nil || !l.Active || l.Interval != e.Interval || l.Short&up != 0 {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // resetGrants forgets every grant and session heard, and readies no pool until fills after the
@@ -648,9 +649,10 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		if pg.ready {
 			pg.flushes = slices.DeleteFunc(pg.flushes, func(x flushAt) bool { return cover >= x.at+FillCover })
 		}
-		pg.cond.Update(&pg.figures, !slices.Contains(moved, cp.ID) && pt.Recovered())
+		pgs := c.copying(cp.ID, pt)
+		pg.cond.Update(&pg.figures, !slices.Contains(moved, cp.ID) && pt.Recovered(), pgs)
 		c.watch.Watch(now, pt, &pg.cond)
-		copying := slices.Contains(moved, cp.ID) || c.copying(cp.ID, pt)
+		copying := slices.Contains(moved, cp.ID) || pgs > 0
 		if pg.copying && !copying {
 			pg.calm = now
 		}

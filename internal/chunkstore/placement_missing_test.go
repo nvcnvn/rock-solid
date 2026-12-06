@@ -158,7 +158,7 @@ func TestRefillWithNoEligibleDisk(t *testing.T) {
 	}
 	c.Watch(start+StuckAfter, copying, l.pools())
 	f := l.figures()
-	c.Update(&f, false)
+	c.Update(&f, false, len(copying))
 	if len(c.Stuck) != 128 || c.CannotReprotect {
 		t.Fatalf("Stuck on %d PGs, CannotReprotect %v", len(c.Stuck), c.CannotReprotect)
 	}

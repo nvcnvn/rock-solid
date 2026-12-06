@@ -96,7 +96,7 @@ func (c *capacityCase) run(t *testing.T, d *datadriven.TestData) string {
 		return c.print(&f)
 	case "conditions":
 		f := c.pool.Capacity(c.disks, c.grants, 0)
-		c.cond.Update(&f, d.HasArg("settled"))
+		c.cond.Update(&f, d.HasArg("settled"), 0)
 		return c.conditions()
 	case "confirm":
 		f := c.pool.Capacity(c.disks, c.grants, 0)

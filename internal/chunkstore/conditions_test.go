@@ -42,7 +42,7 @@ func TestAnUnsizedDiskRaisesNoFill(t *testing.T) {
 	disks[2].Blocks = 0
 	f := p.Capacity(disks, 0, 0)
 	var c Conditions
-	c.Update(&f, true)
+	c.Update(&f, true, 0)
 	if c.Full || c.NearFull {
 		t.Fatalf("an unsized disk raises %s", raised(&c))
 	}
@@ -65,7 +65,7 @@ func TestAnUnsizedDiskDecidesNothing(t *testing.T) {
 	}
 	for _, was := range []bool{false, true} {
 		c := Conditions{Stranded: was, Unbalanced: was, CannotReprotect: was}
-		c.Update(&f, true)
+		c.Update(&f, true, 0)
 		if c.Stranded != was || c.Unbalanced != was || c.CannotReprotect != was {
 			t.Fatalf("from %v: Stranded %v, Unbalanced %v, CannotReprotect %v", was, c.Stranded, c.Unbalanced, c.CannotReprotect)
 		}
@@ -100,7 +100,7 @@ func TestFillConditions(t *testing.T) {
 	} {
 		disks[0].Live = s.live
 		f := p.Capacity(disks, 0, 0)
-		c.Update(&f, true)
+		c.Update(&f, true, 0)
 		if c.Full != s.full || c.NearFull != s.nearFull || f.Available != s.available || f.Disks[0].Full() != (s.live >= limit) {
 			t.Fatalf("%s: %s, available %d, want Full %v NearFull %v, available %d", s.name, raised(&c), f.Available, s.full, s.nearFull, s.available)
 		}
@@ -114,13 +114,13 @@ func TestGrantsMakeAPoolFull(t *testing.T) {
 	d.Live = d.Blocks*90/100 - (1<<30/core.BlockSize)*42/128
 	f := p.Capacity(disks, 4*(256<<20)/core.BlockSize, 0)
 	var c Conditions
-	c.Update(&f, true)
+	c.Update(&f, true, 0)
 	if !c.Full || f.Available != 0 || !f.Disks[3].Full() {
 		t.Fatalf("%s, available %d, D admits: %v", raised(&c), f.Available, !f.Disks[3].Full())
 	}
 	f = p.Capacity(disks, 0, 0)
 	var fresh Conditions
-	fresh.Update(&f, true)
+	fresh.Update(&f, true, 0)
 	if fresh.Full || f.Disks[3].Full() {
 		t.Fatalf("without the grants: %s", raised(&fresh))
 	}
@@ -138,7 +138,7 @@ func TestTwoPoolsOnOneDisk(t *testing.T) {
 		p.WriteLimit = s.limit
 		f := p.Capacity(disks, 0, 0)
 		var c Conditions
-		if c.Update(&f, true); c.Full != s.full || c.NearFull != s.nearFull {
+		if c.Update(&f, true, 0); c.Full != s.full || c.NearFull != s.nearFull {
 			t.Fatalf("limit %d%%: %s", s.limit, raised(&c))
 		}
 	}
@@ -172,7 +172,7 @@ func TestNoCapacityStrandsNothing(t *testing.T) {
 	}
 	f := rep(2, 128).Capacity(disks, 0, 0)
 	var c Conditions
-	if c.Update(&f, true); f.Capacity != 0 || f.Stranded != 0 || c.Stranded {
+	if c.Update(&f, true, 0); f.Capacity != 0 || f.Stranded != 0 || c.Stranded {
 		t.Fatalf("capacity %d, f %v, Stranded %v", f.Capacity, f.Stranded, c.Stranded)
 	}
 }
@@ -323,16 +323,16 @@ func TestRebootChangesNoFigure(t *testing.T) {
 	}
 	before := p.Capacity(disks, 0, 0)
 	var c Conditions
-	c.Update(&before, true)
+	c.Update(&before, true, 0)
 	was := c
 	lastReported := slices.Clone(disks)
 	during := p.Capacity(lastReported, 0, 0)
-	if c.Update(&during, true); !reflect.DeepEqual(before, during) || !reflect.DeepEqual(c, was) {
+	if c.Update(&during, true, 0); !reflect.DeepEqual(before, during) || !reflect.DeepEqual(c, was) {
 		t.Fatal("a reboot changed the figures")
 	}
 }
 
-// CannotReprotect keeps its last settled value while a refill runs (#103): held, the members'
+// CannotReprotect keeps its last value while a refill runs (#103): held, the members'
 // own data averaged, comes out low while one member refills, so the condition would clear while
 // the pool still holds more than fits after losing a domain. rep3 on four disks of capacity 1000
 // holds 1050: each disk 787 or 788 blocks.
@@ -348,19 +348,19 @@ func TestCannotReprotectHoldsWhileARefillRuns(t *testing.T) {
 		t.Fatalf("held %d, reprotectable %d", f.Held, f.Reprotectable)
 	}
 	var c Conditions
-	if c.Update(&f, true); !c.CannotReprotect {
+	if c.Update(&f, true, 0); !c.CannotReprotect {
 		t.Fatal("1050 held over 1000 reprotectable raises no CannotReprotect")
 	}
 	disks[3].Own, disks[3].Live = 600, 600
 	refilling := p.Capacity(disks, 0, 0)
-	if c.Update(&refilling, false); !c.CannotReprotect {
+	if c.Update(&refilling, false, 1); !c.CannotReprotect {
 		t.Fatalf("CannotReprotect cleared while a member refills, held %d", refilling.Held)
 	}
-	if c.Update(&refilling, true); c.CannotReprotect {
+	if c.Update(&refilling, true, 0); c.CannotReprotect {
 		t.Fatal("CannotReprotect stayed raised once settled at 987 held")
 	}
-	if c.Update(&f, false); c.CannotReprotect {
-		t.Fatal("CannotReprotect rose while unsettled")
+	if c.Update(&f, false, 1); c.CannotReprotect {
+		t.Fatal("CannotReprotect rose while a member refills")
 	}
 }
 
@@ -433,7 +433,7 @@ func TestPoolFiguresHoldTheirBounds(t *testing.T) {
 			t.Fatalf("pool %+v held %d: %v", p, held, err)
 		}
 		var c Conditions
-		c.Update(&f, true)
+		c.Update(&f, true, 0)
 		cases[0] += b2i(held > 0)
 		cases[1] += b2i(f.Stranded > 0)
 		cases[2] += b2i(c.CannotReprotect)
@@ -488,7 +488,7 @@ func worstLoss(p Pool, nodeOf func(id uint32) uint32, f *Figures) error {
 		caps[i] = d.Capacity
 	}
 	var c Conditions
-	c.Update(f, true)
+	c.Update(f, true, 0)
 	switch {
 	case p.Replicas == 1 && c.CannotReprotect:
 		return errors.New("CannotReprotect on a one-copy pool")
@@ -533,7 +533,7 @@ func TestCannotReprotectRisesOnANewLeaderWhileADiskIsDown(t *testing.T) {
 		t.Fatalf("held %d, reprotectable %d", f.Held, f.Reprotectable)
 	}
 	var fresh Conditions
-	if fresh.Update(&f, false); !fresh.CannotReprotect {
+	if fresh.Update(&f, false, 0); !fresh.CannotReprotect {
 		t.Fatalf("a new leader reads held %d over reprotectable %d with a disk down and raises no CannotReprotect", f.Held, f.Reprotectable)
 	}
 }

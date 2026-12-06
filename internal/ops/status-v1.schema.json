@@ -944,6 +944,10 @@
           "cannot_reprotect": {
             "type": "boolean"
           },
+          "cannot_reprotect_copying_pgs": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "capacity_blocks": {
             "minimum": 0,
             "type": "integer"
