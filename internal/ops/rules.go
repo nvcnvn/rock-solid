@@ -142,13 +142,16 @@ func PoolFigures(ps *PoolState, pool uint32, f *chunkstore.Figures, c *chunkstor
 	*ps = PoolState{Pool: pool, Ready: true, Full: c.Full, NearFull: c.NearFull, Stuck: append(ps.Stuck[:0], c.Stuck...),
 		Capacity: f.Capacity, Held: f.Held, Available: f.Available, Balanced: f.Balanced, Reprotectable: f.Reprotectable,
 		Stranded: c.Stranded, Unbalanced: c.Unbalanced, CannotReprotect: c.CannotReprotect, Blocked: blocked,
-		Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Stalls: ps.Stalls[:0]}
+		Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Domains: ps.Domains[:0], Stalls: ps.Stalls[:0]}
 	for _, d := range f.Disks {
 		ps.Raw += d.Blocks
 		if ps.WriteLimit == 0 || d.Percent < ps.WriteLimit {
 			ps.WriteLimit = d.Percent
 		}
 		ps.Disks = append(ps.Disks, PoolDisk{Disk: d.ID, Data: d.Own, Members: d.Slots})
+	}
+	for _, d := range f.Domains {
+		ps.Domains = append(ps.Domains, PoolDomain{Domain: d.ID, Data: d.Own})
 	}
 }
 

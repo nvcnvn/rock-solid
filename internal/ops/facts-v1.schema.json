@@ -811,6 +811,22 @@
                 },
                 "type": "array"
               },
+              "domains": {
+                "items": {
+                  "properties": {
+                    "data_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "domain": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "full": {
                 "type": "boolean"
               },

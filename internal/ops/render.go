@@ -576,6 +576,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if len(p.Stalls) == 0 {
 			b.WriteString("balance  every disk within its fill margin\n")
 		}
+		if len(p.Domains) > 0 {
+			own := make([]string, len(p.Domains))
+			for j, d := range p.Domains {
+				own[j] = fmt.Sprintf("%d %s", d.Domain, mib(d.Data*core.BlockSize))
+			}
+			b.WriteString(fmt.Sprintf("held     %s, reprotectable %s; own data by failure domain: %s\n", mib(p.Held*core.BlockSize), mib(p.Reprotectable*core.BlockSize), strings.Join(own, ", ")))
+		}
 		if p.Ready {
 			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit*core.BlockSize)))
 		}

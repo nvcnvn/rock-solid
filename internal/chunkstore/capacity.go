@@ -52,10 +52,11 @@ func (d *DiskFigures) level(points uint8) uint64 {
 	return d.Blocks * uint64(d.Percent-min(points, d.Percent)) / 100
 }
 
-// DomainFigures is a failure domain's capacity, its load at balance and its stranded room.
+// DomainFigures is a failure domain's capacity, the pool's own data on its disks, its load at balance and its stranded room.
 type DomainFigures struct {
 	ID       uint32
 	Capacity uint64
+	Own      uint64
 	Load     uint64
 	Stranded uint64
 }
@@ -133,7 +134,7 @@ func (p Pool) Capacity(disks []Disk, grants uint64, now core.Tick) Figures {
 		own += d.Own
 		f.Disks = append(f.Disks, df)
 		domainOf = append(domainOf, p.domainOf(d))
-		f.Domains = addTo(f.Domains, p.domainOf(d), df.Capacity)
+		f.Domains = addTo(f.Domains, p.domainOf(d), df.Capacity, d.Own)
 	}
 	f.Held = mulDiv(own, k, w)
 	caps := make([]uint64, len(f.Domains))
@@ -164,14 +165,15 @@ func (p Pool) diskCapacity(d *Disk) (limit, capacity uint64) {
 	return limit, limit - min(limit, d.Live-min(d.Own, d.Live))
 }
 
-func addTo(domains []DomainFigures, id uint32, capacity uint64) []DomainFigures {
+func addTo(domains []DomainFigures, id uint32, capacity, own uint64) []DomainFigures {
 	for i := range domains {
 		if domains[i].ID == id {
 			domains[i].Capacity += capacity
+			domains[i].Own += own
 			return domains
 		}
 	}
-	return append(domains, DomainFigures{ID: id, Capacity: capacity})
+	return append(domains, DomainFigures{ID: id, Capacity: capacity, Own: own})
 }
 
 func (f *Figures) domainIndex(id uint32) int {
@@ -322,7 +324,7 @@ type Conditions struct {
 	Confirmed       float64
 }
 
-// Update raises and clears the conditions on f; Unbalanced keeps its value unless settled: placement proposes no move for the pool and its table records every PG recovered (PoolTable.Recovered).
+// Update raises and clears the conditions on f; Unbalanced and CannotReprotect keep their values unless settled: placement proposes no move for the pool and its table records every PG recovered (PoolTable.Recovered).
 // While a disk's size is unknown (Blocks 0), Stranded, Unbalanced and CannotReprotect keep their values.
 func (c *Conditions) Update(f *Figures, settled bool) {
 	if c.Full {
@@ -355,8 +357,8 @@ func (c *Conditions) Update(f *Figures, settled bool) {
 		} else {
 			c.Unbalanced = 10*reach < 9*f.Balanced
 		}
+		c.CannotReprotect = f.Copies >= 2 && f.Loss.Kind != LossNone && f.Held > f.Reprotectable
 	}
-	c.CannotReprotect = f.Copies >= 2 && f.Loss.Kind != LossNone && f.Held > f.Reprotectable
 }
 
 // anyReaches reports whether some disk's use, grants counted, reaches its limit less points.

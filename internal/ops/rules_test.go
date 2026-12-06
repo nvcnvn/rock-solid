@@ -800,6 +800,21 @@ func TestExplainPoolGivesEachDisksGrantGapAndReserve(t *testing.T) {
 	}
 }
 
+// explain pool gives held and reprotectable beside the pool's own data on each failure domain: held
+// averages the members' data, so a domain short of the others shows a member refilling, during
+// which CannotReprotect keeps its last settled value (#103).
+func TestExplainPoolGivesEachDomainsOwnBesideHeld(t *testing.T) {
+	c := newCluster(1)
+	p := &c.node(10).Leader.Pools[0]
+	p.Held, p.Reprotectable = 1050, 1000
+	p.Domains = []PoolDomain{{Domain: 0, Data: 788}, {Domain: 1, Data: 788}, {Domain: 2, Data: 787}, {Domain: 3, Data: 600}}
+	s, err := c.status().Explain("pool", "1")
+	const want = "\nheld     4.1 MiB, reprotectable 3.9 MiB; own data by failure domain: 0 3.1 MiB, 1 3.1 MiB, 2 3.1 MiB, 3 2.3 MiB\n"
+	if err != nil || !strings.Contains(s, want) {
+		t.Fatalf("explain pool lacks %q: %v\n%s", want, err, s)
+	}
+}
+
 // A peering primary names the members it waits on and how often it asked them: in #22, node-2's
 // peering of PG 1.0 asked node-3 eight times, and only a support bundle's rings.trace showed it.
 func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {

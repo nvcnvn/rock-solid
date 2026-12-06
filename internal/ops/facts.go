@@ -596,6 +596,9 @@ type PoolState struct {
 	// GrantLimit is the most the leader lets the pool's space grants total, 0 while it grants nothing.
 	GrantLimit uint64     `json:"grant_limit_blocks"`
 	Disks      []PoolDisk `json:"disks"`
+	// Domains is the pool's own data on each failure domain's disks: held is their average over the
+	// members, so a domain short of the others shows a member refilling, one over them a PG moving.
+	Domains []PoolDomain `json:"domains"`
 	// Stalls says, per disk outside its fill margin, why balance moves no member to or from it
 	// (chunkstore.Stalls).
 	Stalls []string `json:"placement_stalls" name:"no"`
@@ -610,6 +613,12 @@ type PoolDisk struct {
 	Members uint32 `json:"members"`
 	Gap     uint64 `json:"grant_gap_blocks"`
 	Reserve uint64 `json:"reserve_blocks"`
+}
+
+// PoolDomain is the pool's own data on a failure domain's disks.
+type PoolDomain struct {
+	Domain uint32 `json:"domain"`
+	Data   uint64 `json:"data_blocks"`
 }
 
 // Blocked is a PG of the pool's Blocked condition: its unfound chunks, unknown while Stopped (no
