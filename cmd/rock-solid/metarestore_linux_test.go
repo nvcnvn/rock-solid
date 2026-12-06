@@ -231,7 +231,7 @@ func TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames(t *testi
 		}
 		ino := core.InodeID(st.Sys().(*syscall.Stat_t).Ino)
 		for _, c := range chunks {
-			want = append(want, fmt.Sprintf("unnamed chunk: volume 1 inode %d:%d chunk %d\n", ino.Slot(), ino.Seq(), c))
+			want = append(want, fmt.Sprintf("unnamed chunk: volume 1 inode %#x chunk %d\n", ino, c))
 		}
 	}
 	said := r.restore(path)

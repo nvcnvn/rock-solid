@@ -176,7 +176,7 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, %d chunks dropped\n", a.Pool, a.PG, g.Interval, len(g.Chunks))
 		}
 		for _, c := range g.Chunks {
-			_, _ = fmt.Fprintf(stdout, "chunk %d/%d/%d dropped\n", c.Volume, c.Inode, c.Index)
+			_, _ = fmt.Fprintf(stdout, "chunk %d/%#x/%d dropped\n", c.Volume, c.Inode, c.Index)
 		}
 		if n := len(g.Chunks); !g.All && int(an.Unfound) > n {
 			_, _ = fmt.Fprintf(stdout, "%d more chunks stay unfound: give up again\n", int(an.Unfound)-n)

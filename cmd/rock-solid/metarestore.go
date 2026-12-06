@@ -191,7 +191,7 @@ func listUnnamed(path string, disks []string, stdout io.Writer) error {
 		}
 		_, _ = fmt.Fprintf(stdout, "disk %s: %d chunks, %d of them named by no inode of the export\n", d, held, len(unnamed))
 		for _, c := range unnamed {
-			_, _ = fmt.Fprintf(stdout, "  unnamed chunk: volume %d inode %d:%d chunk %d\n", c.Volume, c.Inode.Slot(), c.Inode.Seq(), c.Index)
+			_, _ = fmt.Fprintf(stdout, "  unnamed chunk: volume %d inode %#x chunk %d\n", c.Volume, c.Inode, c.Index)
 		}
 	}
 	return nil

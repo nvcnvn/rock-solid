@@ -161,8 +161,8 @@ func TestAGiveUpPrintsWhatItDropped(t *testing.T) {
 	two := []core.ChunkID{{Volume: 1, Index: 4}, {Volume: 1, Inode: 2, Index: 9}}
 	for g, want := range map[*meta.AdminAnswer]string{
 		{GiveUp: chunkstore.GiveUp{Interval: 5, All: true}, Unfound: 3}:                    "PG 1.3 interval 5 given up, every chunk kept as its members hold it\n",
-		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two}, Unfound: 2}:      "PG 1.3 interval 6 given up, 2 chunks dropped\nchunk 1/0/4 dropped\nchunk 1/2/9 dropped\n",
-		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two[:1]}, Unfound: 70}: "PG 1.3 interval 6 given up, 1 chunks dropped\nchunk 1/0/4 dropped\n69 more chunks stay unfound: give up again\n",
+		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two}, Unfound: 2}:      "PG 1.3 interval 6 given up, 2 chunks dropped\nchunk 1/0x0/4 dropped\nchunk 1/0x2/9 dropped\n",
+		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two[:1]}, Unfound: 70}: "PG 1.3 interval 6 given up, 1 chunks dropped\nchunk 1/0x0/4 dropped\n69 more chunks stay unfound: give up again\n",
 	} {
 		var out bytes.Buffer
 		printDone(&out, &a, g)

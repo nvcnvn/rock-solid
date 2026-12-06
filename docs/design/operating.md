@@ -41,7 +41,7 @@ Where it lives: the facts types, their decoder, the comparison, the health rules
 | Writes, updates | Changes to a PG's chunks are writes; changes to a metadata group are updates |
 | Rebuild | A [refill](epochs.md#epoch-changes-and-failure-detection) and the recovery that fills the new member |
 
-PGs, sessions and mounts are named by the volume and pod they serve on every screen, the protocol's numbers behind `--raw` and `-o json`. Units are binary (GiB, TiB) and every time is absolute, in UTC on the command line, so output pasted into an issue still means something an hour later.
+PGs, sessions and mounts are named by the volume and pod they serve on every screen, the protocol's numbers behind `--raw` and `-o json`. Units are binary (GiB, TiB) and every time is absolute, in UTC on the command line, so output pasted into an issue still means something an hour later. An inode prints as `0x` hex on screen, as the mount's dumps print it (`-o json` carries it as a decimal string), since its 40-bit sequence number is then its low ten digits and its slot the digits above, where the decimal number `ls -i` prints hides both.
 
 ## Node facts
 
