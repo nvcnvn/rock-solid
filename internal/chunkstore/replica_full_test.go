@@ -138,6 +138,18 @@ func TestAFullPrimarysAcknowledgedChunkStaysReadable(t *testing.T) {
 	}
 }
 
+// At seed 8 the full disk, as PG 0's primary of an earlier interval, ordered a recovery of the
+// chunk whose own copy it held clean: it logs nothing of it, and the op waits for room for good,
+// gated. Its live image is still the kept version, so it stays the chunk's source.
+func TestAFullPrimarysChunkStaysReadableWithItsRecoveryOpPending(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 8, nil)
+	r, want := readFullChunk(t, d, i)
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read after disk %d was marked down full: %+v, want bytes %d", fullDisk, d.cl.replies[r], want)
+	}
+}
+
 // noFullFail breaks the run as neg-no-full-fail breaks PeeringSettles: the detector ignores full,
 // and PG 0 neither activates nor takes a write while its full disk stays up. fullNoSource breaks it as
 // neg-full-no-source breaks FoundRecovered: recovery reads nothing from the full disk, so the chunk
