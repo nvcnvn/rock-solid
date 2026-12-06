@@ -308,7 +308,7 @@ func (h *harness) reopen(mode disklog.Mode) bool {
 	h.abandoned, h.held = h.pool.Live(), nil
 	closeStore(h.t, h.s, h.pages)
 	h.s = newStore(h.cfg)
-	h.s.plant, h.s.metaVictim = h.plant, h.noteMetaVictim
+	h.s.plant, h.s.metaVictim, h.s.cl.noVictim = h.plant, h.noteMetaVictim, h.noVictim
 	if err := h.s.recover(&h.ctx, h.disk.Blocks(), mode); err != nil {
 		h.t.Fatal(err)
 	}

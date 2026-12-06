@@ -621,21 +621,20 @@ func (h *harness) rewritesGain() error {
 	return h.found[invRewrite]
 }
 
-// noSpace breaks invNoSpace when request id fails with NoSpace while the cleaner has a victim,
-// unless its copies wait with no segment free at all: a pass that ran before the event and still
-// runs, so ran through it, or a victim that passes the net-gain guard. A pass the event started is
-// no victim: the event may have started it after the store found none.
-func (h *harness) noSpace(id uint64) {
-	if !h.s.Serving() || h.s.Log().CopiesStalled() {
+// noVictim breaks invNoSpace when the store, about to fail the items waiting for room with
+// NoSpace, has a victim, unless its copies wait with no segment free at all: a running pass, or a
+// victim that passes the net-gain guard. It is checked there, not at a NoSpace reply, since the
+// rest of the event may make a victim, as a step checkpoint that closes a metadata segment or the
+// mapping of writes the failed ones held back does.
+func (h *harness) noVictim() {
+	if h.s.Log().CopiesStalled() {
 		return
 	}
 	for _, p := range h.s.cl.passes {
-		if slices.Contains(h.passesBefore, p) {
-			h.violate(invNoSpace, fmt.Errorf("request %d failed with NoSpace while a pass on segments %v ran", id, p.victims[p.cur:]))
-		}
+		h.violate(invNoSpace, fmt.Errorf("items waiting for room failed with NoSpace while a pass on segments %v ran", p.victims[p.cur:]))
 	}
 	if v := h.s.chooseVictims(); len(v) > 0 {
-		h.violate(invNoSpace, fmt.Errorf("request %d failed with NoSpace, with victims %v", id, v))
+		h.violate(invNoSpace, fmt.Errorf("items waiting for room failed with NoSpace, with victims %v", v))
 	}
 }
 

@@ -214,9 +214,25 @@ func TestCleanerCrashSeed23362KeepsALaterWritesVersion(t *testing.T) {
 	}
 }
 
+// Seeds 36008 and 34434 of TestCleanerSurvivesCrashes (issue #99): the store fails writes waiting
+// for room with no victim, and the same event then makes one, which it had not when it failed
+// them: at 36008 a step checkpoint, no longer held behind the stall, opens a metadata segment and
+// closes the one it filled; at 34434 durable writes the failed ones held back map, and the blocks
+// they overwrite stop counting live, so a data segment passes the net-gain guard. Seed 34434 is
+// a slot seed.
+func TestCleanerCrashSeedsFailWritesBeforeTheirEventMakesAVictim(t *testing.T) {
+	t.Parallel()
+	if _, err := cleanerCrash(t, 36008, plants{}); err != nil {
+		t.Fatal(err)
+	}
+	var slot bool
+	if _, _, err := cleanerCrashLog(t, 34434, plants{}, disklog.Plants{}, &slot); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Planted violation: a cleaner that counts as a victim only a pass it has just started fails
-// writes waiting for room while an older pass still copies, which seed 12's request 529 waits
-// through, and invNoSpace names it.
+// writes waiting for room while an older pass still copies, as at seed 12, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 	t.Parallel()
 	_, err := cleanerCrash(t, 12, plants{newPassOnly: true})

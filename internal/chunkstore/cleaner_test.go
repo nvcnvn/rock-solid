@@ -78,7 +78,9 @@ func TestCleanerKeepsAFullDiskWriting(t *testing.T) {
 
 // chooseVictims is the victims the cleaner's next pass would take.
 func (s *Store) chooseVictims() []uint32 {
+	floor := slices.Clone(s.cl.floorSegs)
 	victims, _ := s.pickVictims()
+	s.cl.floorSegs = append(s.cl.floorSegs[:0], floor...)
 	return victims
 }
 

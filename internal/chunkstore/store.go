@@ -1858,7 +1858,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		victim := s.clean(ctx)
 		s.admitHeld(ctx, out)
 		if s.log.Stalled() && (!victim || s.log.CopiesStalled() || s.plant.noSpaceWithVictim) && !s.stallCured(ctx, victim, out) {
-			s.log.FailStalled(ctx, &s.lout)
+			s.failStalled(ctx)
 			if s.raft != nil {
 				s.stop(ctx, disklog.ErrNoSpace, out)
 			}

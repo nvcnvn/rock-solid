@@ -146,6 +146,17 @@ type cleaner struct {
 	pieces    []disklog.BlobRef
 	items     []disklog.Item
 	tickets   []disklog.Ticket
+	// noVictim, when set, sees each time the store fails the items waiting for room for want of
+	// a victim, before it fails them, as the test of that invariant does.
+	noVictim func()
+}
+
+// failStalled fails the items waiting for room with NoSpace.
+func (s *Store) failStalled(ctx *core.Context) {
+	if s.cl.noVictim != nil {
+		s.cl.noVictim()
+	}
+	s.log.FailStalled(ctx, &s.lout)
 }
 
 type victimScore struct {

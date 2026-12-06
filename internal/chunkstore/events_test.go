@@ -107,6 +107,7 @@ func smallDisk(t *testing.T, cfg Config) *harness {
 	if h.s, err = Format(&h.ctx, cfg, disklog.Superblock{LogID: 0x5eed, Geometry: geo}, &h.out); err != nil {
 		t.Fatal(err)
 	}
+	h.s.cl.noVictim = h.noVictim
 	h.take()
 	h.settle()
 	return h

@@ -181,8 +181,6 @@ type harness struct {
 	recSeq   map[core.LBA]uint64
 	cleanSeg map[uint32]bool
 	filled   map[uint32]float64
-	// passesBefore is the cleaner's passes before the event the store handles now, or an earlier one.
-	passesBefore []*cleanPass
 	// recAt is the index in records of the newest record written at each LSN, and newestIn the
 	// newest LSN of the records in each segment since it was last opened.
 	recAt    map[uint64]int
@@ -315,7 +313,7 @@ func newHarnessOn(t testing.TB, cfg Config, geo disklog.Geometry) *harness {
 	if h.s, err = Format(&h.ctx, cfg, disklog.Superblock{LogID: 0x5eed, Geometry: geo}, &h.out); err != nil {
 		t.Fatal(err)
 	}
-	h.s.metaVictim = h.noteMetaVictim
+	h.s.metaVictim, h.s.cl.noVictim = h.noteMetaVictim, h.noVictim
 	h.take()
 	h.settle()
 	h.executed, h.own, h.trims = 0, h.pool.Live(), nil
@@ -331,9 +329,6 @@ func (h *harness) take() {
 	for _, r := range h.out.Replies {
 		if _, dup := h.replies[r.ID]; dup {
 			h.t.Fatalf("request %d answered twice", r.ID)
-		}
-		if errors.Is(r.Err, disklog.ErrNoSpace) {
-			h.noSpace(r.ID)
 		}
 		h.replies[r.ID] = r
 		h.order = append(h.order, r.ID)
@@ -449,7 +444,6 @@ func (h *harness) step() bool {
 		h.tick(took)
 	}
 	recovering := !h.s.Serving()
-	h.passesBefore = append(h.passesBefore[:0], h.s.cl.passes...)
 	h.s.OnEvent(&h.ctx, &ev, &h.out)
 	if recovering && h.s.Serving() {
 		h.recoveryDone()
@@ -504,7 +498,6 @@ func (h *harness) runClean(i int) {
 	j := h.held[i]
 	h.held = slices.Delete(h.held, i, i+1)
 	j.Run(h.pool)
-	h.passesBefore = append(h.passesBefore[:0], h.s.cl.passes...)
 	h.s.InstallClean(&h.ctx, j, &h.out)
 	h.take()
 }
