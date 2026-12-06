@@ -36,6 +36,8 @@ var (
 	ErrUnresolved = errors.New("chunkstore: chunk has writes not yet resolved")
 	// ErrMissing reports a read of a chunk on the missing list, whose kept version the disk may lack.
 	ErrMissing = errors.New("chunkstore: chunk on the missing list")
+	// ErrNotStorageLog stops a recovery whose disk holds a log another kind of daemon wrote, a control-plane voter's.
+	ErrNotStorageLog = errors.New("chunkstore: the disk holds a log that is not a storage node's")
 )
 
 const (
@@ -1942,6 +1944,12 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	case disklog.BlobRead:
 		s.blobRead(ctx, ev)
 	case disklog.Replayed:
+		// A control-plane voter's group writes its rounds under the owner of the store's own index,
+		// which writes only runs; both logs share the superblock.
+		if slices.ContainsFunc(ev.Entries, func(e disklog.Entry) bool { return e.IsRaft() && e.Owner == indexOwnerID }) {
+			s.recoveryFailed(ctx, ErrNotStorageLog)
+			return
+		}
 		if s.raft != nil {
 			if err := s.raft.Replayed(ev); err != nil {
 				s.recoveryFailed(ctx, err)

@@ -132,6 +132,9 @@ const reportInterval = core.Tick(1_000_000)
 // replica learned its removal and the plan that dropped it is complete.
 var ErrDeleted = errors.New("meta: the control-plane group dropped this voter and its plan is complete")
 
+// ErrNotCtlLog stops a host whose disk holds a log another kind of daemon wrote, a storage node's.
+var ErrNotCtlLog = errors.New("meta: the disk holds a log that is not a control-plane voter's")
+
 // ctlOwner is the owner the group's blobs carry on the host's disk log.
 const ctlOwner = 1
 
@@ -185,7 +188,8 @@ func (h *CtlHost) writeBoot(ctx *core.Context, md raftpb.SnapshotMetadata) error
 // starts once the replay ends, in the configuration its log holds, whatever voters cfg's storage
 // names. A log holding no round, as a crash after format's superblocks and before its boot round
 // leaves it, gets cfg's boot state written as format writes it, and the replica starts once that
-// round is durable.
+// round is durable. A log another kind of daemon wrote, whose first record holds no round of the
+// group or whose checkpoint is not the group's state, stops the host with ErrNotCtlLog, unwritten.
 func OpenCtlHost(ctx *core.Context, cfg Config, lc disklog.Config, diskBlocks uint64, out *CtlHostOutput) (*CtlHost, error) {
 	boot := cfg.Raft.Storage.Base()
 	cfg.Raft.Storage = raftshard.NewStorage()
@@ -771,12 +775,16 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				}
 			}
 		case disklog.ManifestLoaded:
-			err = h.loadManifest(ctx)
+			err = notCtlCheckpoint(h.loadManifest(ctx))
 		case disklog.BlobRead:
-			err = h.blobRead(ctx, &ev)
+			err = notCtlCheckpoint(h.blobRead(ctx, &ev))
 		case disklog.CheckpointDone:
 			err = h.checkpointDone(ctx)
 		case disklog.Replayed:
+			if !h.replayed && !holdsCtlRound(&ev) {
+				err = ErrNotCtlLog
+				break
+			}
 			h.replayed = true
 			err = h.disk.Replayed(&ev)
 		case disklog.Recovered:
@@ -804,6 +812,24 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 		}
 		h.fail(err, out)
 	}
+}
+
+// holdsCtlRound reports whether a log's record holds a round of the group, as its first, the boot
+// round, does: a storage node writes no Raft blob under the group's owner, its chunk index's.
+func holdsCtlRound(ev *disklog.Event) bool {
+	return slices.ContainsFunc(ev.Entries, func(e disklog.Entry) bool {
+		return e.IsRaft() && e.Owner == ctlOwner
+	})
+}
+
+// notCtlCheckpoint names a checkpoint whose runs, checksummed whole, do not load as the group's
+// state, nor give its base, as a log another kind of daemon wrote: a storage node's chunk index
+// shares the owner the group's tree has.
+func notCtlCheckpoint(err error) error {
+	if errors.Is(err, lsm.ErrMalformed) || errors.Is(err, ErrMalformed) {
+		return fmt.Errorf("%w: its checkpoint is not the group's state: %w", ErrNotCtlLog, err)
+	}
+	return err
 }
 
 // fail stops the host for good on err, a failed disk or a log that does not replay.
