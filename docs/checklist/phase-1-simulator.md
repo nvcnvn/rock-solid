@@ -1,6 +1,6 @@
 # Phase 1: the simulator
 
-Continues [Phase 1: sans-IO core and simulator](phase-1.md#phase-1-sans-io-core-and-simulator).
+Continues [Phase 1: the chunk store](phase-1-chunkstore.md#phase-1-the-chunk-store).
 
 **Simulator** (`internal/sim`; [Testing strategy](../design/testing.md#testing-strategy))
 

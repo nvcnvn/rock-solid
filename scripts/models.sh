@@ -52,7 +52,7 @@ tlc() {
 	shift 2
 	local start=$SECONDS module
 	module=$(sed -n 's/^\\\* module: *//p' "models/$model/$cfg" | head -1)
-	(cd "models/$model" && perl -e 'alarm shift; exec @ARGV' "$limit" \
+	(cd "models/$model" && perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$limit" \
 		java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
 		-workers "${WORKERS:-4}" -metadir "$tmp/meta" -config "$cfg" "$@" "${module:-$model}.tla") \
 		>"$tmp/out" 2>&1 && status=0 || status=$?
