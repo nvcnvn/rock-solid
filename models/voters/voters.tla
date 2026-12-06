@@ -157,6 +157,9 @@ CONSTANTS
                         \* voter holds every later start of one with no log back for good)
     OnlyFenceClears,    \* only a fence ends that hold (FALSE: so does a committed configuration
                         \* that removed the voter)
+    DeleteRecorded,     \* a removed replica is deleted only once, for each replica it recorded or
+                        \* applied a fence of, another undeleted replica holding a log did too
+                        \* (FALSE: once the plan is complete)
     Ask                \* how a replica whose log was lost takes its peers' answers: "rounds", one
                         \* answer at a time, deciding on the second of two full rounds in a row
                         \* with the same peers answering with no log, as the code does; "once",
@@ -764,13 +767,30 @@ AskLeader(r, l) ==
     /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes,
                    elected, chosen, early, fort, hsCommit, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
+\* The voters whose hold on later starts p's applied entries ended: those a fence names and, with
+\* OnlyFenceClears off, those its applied configuration lacks.
+Cleared(p) ==
+    IF ~FenceCommitted THEN {}
+    ELSE UNION {log[p][k].fen : k \in 1 .. applied[p]}
+         \cup (IF OnlyFenceClears THEN {} ELSE Replicas \ Members(ConfAt(log[p], applied[p])))
+
 \* Once every voter of the current plan reported, the leader that runs the control plane
 \* tells the node of a replica that learned its removal to delete it, whichever plan dropped
 \* it: no voter of the plan can lead a configuration before the plan's any more.
 PlanDone == CurPlan \subseteq reported
 
+\* A deleted replica's answer names nobody, so it is deleted only once its records and fences
+\* outlive it in another's: otherwise a replica only it recorded starts again after losing its log
+\* and votes again in a term its lost log voted in. As in Hear, a record matters only while a log
+\* can still be lost or the replica it names holds none.
+RecordedElsewhere(r) ==
+    \A x \in heard[r] \cup Cleared(r) :
+        Cardinality(lost) < MaxWipes \/ x \in nolog =>
+            \E q \in Replicas \ (nolog \cup {r}) : ~gone[q] /\ x \in heard[q] \cup Cleared(q)
+
 Delete(r) ==
     /\ RemovedWaitsForPlan /\ Live(r) /\ out[r] /\ PlanDone
+    /\ DeleteRecorded => RecordedElsewhere(r)
     /\ gone' = [gone EXCEPT ![r] = TRUE]
     /\ leader' = [leader EXCEPT ![r] = FALSE]
     /\ fort' = [fort EXCEPT ![r] = {}]
@@ -833,13 +853,6 @@ Wipe(r) ==
     /\ ask' = [ask EXCEPT ![r] = [Idle EXCEPT
                   !.late = [on |-> TRUE, t |-> term[r], lt |-> LastTerm(log[r]), n |-> Len(log[r])]]]
     /\ UNCHANGED <<crashes, elected, chosen, early, haltAt, dead, reported>>
-
-\* The voters whose hold on later starts p's applied entries ended: those a fence names and, with
-\* OnlyFenceClears off, those its applied configuration lacks.
-Cleared(p) ==
-    IF ~FenceCommitted THEN {}
-    ELSE UNION {log[p][k].fen : k \in 1 .. applied[p]}
-         \cup (IF OnlyFenceClears THEN {} ELSE Replicas \ Members(ConfAt(log[p], applied[p])))
 
 \* The peers p names to r's ask: those it recorded, if it holds a log and is not deleted, but
 \* the ones it cleared other than r.
@@ -982,6 +995,14 @@ NoLeave == \A r \in Replicas : \A k \in 1 .. Len(log[r]) : log[r][k].cfg # Conf(
 \* quorum of either half's voters, the bound LostLogFenced is safe under.
 LostReplaced == lost \subseteq (BaseVoters \ Plan) \cup (Plan \ BaseVoters)
 
+\* Only the voters the plan adds lose their log and, until a replica is deleted, hold none only
+\* before the first election, and only the dropped voter leads the last term (a state constraint).
+DeletedThenLost ==
+    /\ lost \subseteq Plan \ BaseVoters
+    /\ (\A r \in Replicas : ~gone[r]) =>
+           /\ nolog = {} \/ elected = {<<1, Kept>>}
+           /\ \A e \in elected : e[1] = MaxTerm => e[2] = Dropped
+
 \* No leader asks for support (a state constraint): support only narrows whom a voter
 \* votes for, so every election and commit stays reachable, and lease reads go unchecked.
 Unfortified == \A r \in Replicas : fort[r] = {}
@@ -1041,9 +1062,12 @@ CommittedAgree ==
 VotersCaughtUp == early \subseteq lost \cap nolog
 
 \* A voter's report that it applied the leave holds across a restart: its commit index
-\* never falls back below the leave. One whose log was lost since leads no configuration
-\* before the plan's either while it has not started again.
-ReportsHold == \A r \in reported \ (lost \cap nolog) : Left(ConfAt(log[r], commit[r]))
+\* never falls back below the leave. One whose log was lost starts on an empty log, whose
+\* configuration is the base; that it leads none before the plan's is AtMostOneLeader's and
+\* CommittedNeverLost's to check, as a leader of it would lack the committed leave. That leaves
+\* nothing unchecked only while no configuration combines crashes or deaths with wipes: one that
+\* does needs a report that ends with the log that made it.
+ReportsHold == \A r \in reported \ lost : Left(ConfAt(log[r], commit[r]))
 
 \* A replica deletes its state only once a committed configuration lacks it.
 ChosenConf == ConfOf([k \in 1 .. Len(chosen) |-> chosen[k].e])

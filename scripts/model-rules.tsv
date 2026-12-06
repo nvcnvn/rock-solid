@@ -181,6 +181,7 @@ voters/neg-notice-non-member	raftshard.noticeNonMember	TestANoticeToANonMemberBr
 voters/neg-no-support-ask	raftshard.noSupportAsk	TestFollowersThatNeverAskKeepARemovedLeader
 voters/neg-removed-keeps-lease	raftshard.removedKeepsLease	TestARemovedLeaderThatKeepsReadingBreaksTheLeaseInvariant
 voters/neg-removed-uncounted	open	Replace a control-plane voter
+voters/neg-delete-unrecorded	open	Replace a control-plane voter
 voters/neg-restart-commit-at-base	raftshard.restartCommitAtBase	TestARestartAtItsBasesCommitElectsTwoLeaders
 voters/neg-halted-keeps-leading	raftshard.haltedKeepsLeading	TestAHaltedLeaderThatKeepsLeadingLeavesNoLeader
 voters/neg-removed-deletes-at-once	raftshard.deletesAtOnce	TestARemovedVoterDeletedAtOnceLeavesNoLeader
