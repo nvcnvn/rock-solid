@@ -60,7 +60,8 @@ func TestCtlRefusesAStorageDrivesLog(t *testing.T) {
 }
 
 // A storage node started on a control-plane voter's drive refuses its log, whether or not the
-// voter checkpointed it, and writes nothing on it.
+// voter checkpointed it, and writes nothing on it. 3000 Txns leave a tree whose runs do not load
+// as a chunk index, which the store reads before it replays the voter's rounds.
 func TestAStorageNodeRefusesAControlPlanesLog(t *testing.T) {
 	for _, checkpointed := range []bool{false, true} {
 		lc := ctlLogConfig()
@@ -69,7 +70,11 @@ func TestAStorageNodeRefusesAControlPlanesLog(t *testing.T) {
 		}
 		r := newHostGroupOn(t, 1, lc)
 		r.lead()
-		for k := uint64(1); k < 4000 && (r.h.Log().Manifest().LSN == 0) == checkpointed; k++ {
+		txns := uint64(0)
+		if checkpointed {
+			txns = 3000
+		}
+		for k := uint64(1); k <= txns; k++ {
 			if a := r.txnAt(0, k, string(storetest.Fill(200, byte(k)))); a == nil || a.Err != nil {
 				t.Fatalf("checkpointed %v: Txn %d got %+v", checkpointed, k, a)
 			}
