@@ -82,6 +82,15 @@ func (s *Store) AddRemote(owner uint32, loop int, id uint32, rep disklog.Replica
 // ErrNotStorageLog stops a recovery whose disk holds a log another kind of daemon wrote, a control-plane voter's.
 var ErrNotStorageLog = errors.New("chunkstore: the disk holds a log that is not a storage node's")
 
+// notStorageCheckpoint names a run of the store's own index that, checksummed whole, does not load
+// as one, as a log another kind of daemon wrote: a control-plane voter's tree has the same owner.
+func notStorageCheckpoint(owner uint32, err error) error {
+	if owner == indexOwnerID && errors.Is(err, lsm.ErrMalformed) {
+		return fmt.Errorf("%w: its checkpoint is not a chunk index: %w", ErrNotStorageLog, err)
+	}
+	return err
+}
+
 // replayRounds hands the hosted shards a replayed record's rounds. A control-plane voter's group
 // writes its rounds under the owner of the store's own index, which writes only runs: both logs
 // share the superblock, and such a record stops the recovery before it writes anything.

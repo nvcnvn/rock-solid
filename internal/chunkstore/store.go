@@ -2671,7 +2671,7 @@ func (s *Store) blobRead(ctx *core.Context, ev *disklog.Event) {
 		l.root = append([]byte(nil), ev.Data...)
 		refs, err := lsm.RootRefs(l.root, nil)
 		if err != nil {
-			s.recoveryFailed(ctx, err)
+			s.recoveryFailed(ctx, notStorageCheckpoint(l.owner, err))
 			return
 		}
 		if l.bound != nil {
@@ -2705,7 +2705,7 @@ func (s *Store) blobRead(ctx *core.Context, ev *disklog.Event) {
 			err = l.tree.LoadRun(root, pieces)
 		}
 		if err != nil {
-			s.recoveryFailed(ctx, err)
+			s.recoveryFailed(ctx, notStorageCheckpoint(l.owner, err))
 			return
 		}
 		delete(s.loading, root)
