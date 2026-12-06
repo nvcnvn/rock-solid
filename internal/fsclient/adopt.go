@@ -14,19 +14,20 @@ import (
 // while it has only writes inside it, whose attributes no commit carried, and Fenced, set when it
 // was opened under a session the mount has left. Failed is the unique of the FLUSH or FSYNC that
 // took a Lost handle's EIO, without UniqueResend, which fails again if resent. Unheld is set on
-// one the kernel never took whose release the mount began, which a successor ends.
+// one whose release the mount began, the kernel's RELEASE or its own of one the kernel never
+// took, which a successor ends.
 type Handle struct {
 	Fh, Ino, Open, Failed       uint64
 	Lost, Wrote, Fenced, Unheld bool
 }
 
-// Handles appends to dst each file handle the mount gave the kernel, one whose RELEASE is in hand
-// included until its reply: a successor that missed it would get the resent RELEASE of a handle it
-// does not know and leave the file registered. A handle that still owes the kernel an EIO stays
-// Lost, and one of a session the mount left stays Fenced, failing every request as here, its
-// RELEASE in hand too: a successor would count an open the owner no longer does. One the machine
-// releases itself (unheld) is Unheld until its deregistration is answered, unless its session was
-// left: no RELEASE of it would reach a successor.
+// Handles appends to dst each file handle the mount gave the kernel. A handle that still owes the
+// kernel an EIO stays Lost, and one of a session the mount left stays Fenced, failing every
+// request as here, its RELEASE in hand too: a successor would count an open the owner no longer
+// does. One whose release is in hand, the kernel's or the machine's own (unheld), is Unheld until
+// its deregistration is answered, unless its session was left: the successor deregisters it again
+// rather than count an open the owner may have dropped, which would let an OPEN of the orphan
+// past its check, and answers the resent RELEASE of a handle it no longer knows.
 func (m *Machine) Handles(dst []Handle) []Handle {
 	for _, fh := range m.files {
 		h := m.handles[fh]
@@ -47,10 +48,10 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		}
 		fenced := o.mreq.Session != m.cfg.Session
 		switch {
-		case o.req.Unique != 0:
-			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: fenced})
 		case !fenced:
 			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Unheld: true})
+		case o.req.Unique != 0:
+			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: true})
 		}
 	}
 	return dst

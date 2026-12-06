@@ -12,8 +12,9 @@ import (
 )
 
 // The machine lists each file handle the kernel holds, a directory's not, with whether the file
-// has writes no commit carried, until the reply to its RELEASE: a successor that took a list
-// without it would never deregister a file whose release the predecessor sent but did not answer.
+// has writes no commit carried, and Unheld while its RELEASE is in hand: a successor that took a
+// list without it would never deregister a file whose release the predecessor sent but did not
+// answer.
 func TestAMachinesHandlesNameEachOpenFileAndItsUncommittedWrites(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -38,7 +39,7 @@ func TestAMachinesHandlesNameEachOpenFileAndItsUncommittedWrites(t *testing.T) {
 	h.held = true
 	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
 	h.m.changed = false
-	want(false, Handle{Fh: fh, Ino: ino})
+	want(false, Handle{Fh: fh, Ino: ino, Unheld: true})
 	h.held = false
 	for _, rd := range h.reads {
 		h.answerRead(rd)
@@ -236,6 +237,27 @@ func TestAReleaseInHandAcrossASessionChangeIsListedFenced(t *testing.T) {
 	h.m.SetSession(9, &h.out)
 	listed := h.m.Handles(nil)
 	if !slices.Equal(listed, []Handle{{Fh: fh, Ino: ino, Fenced: true}}) {
+		t.Fatalf("handles %+v", listed)
+	}
+	h.held = false
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(listed, &h.out)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ENOENT)
+}
+
+// A RELEASE in hand is listed Unheld: the owner may have dropped the open already, so a successor
+// counting it as one would hand out an OPEN of the unlinked file, which the owner frees under that
+// handle.
+func TestAReleaseInHandIsListedUnheld(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+	listed := h.m.Handles(nil)
+	if !slices.Equal(listed, []Handle{{Fh: fh, Ino: ino, Unheld: true}}) {
 		t.Fatalf("handles %+v", listed)
 	}
 	h.held = false
