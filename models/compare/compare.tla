@@ -192,14 +192,17 @@ Decide ==
                 /\ log' = Append(log, [t |-> "v", m |-> m, who |-> {}, all |-> TRUE])
     /\ UNCHANGED <<app, st, halted, chk, msgs, ldr, reps, seen, budget>>
 
-Progress ==
+\* The steps left to do. A report older than the one the leader holds is no work: msgs keeps every
+\* report, so the leader may take an old one again and again, as the code takes whichever came last.
+Work ==
     \/ \E r \in Replicas : Apply(r) \/ Hash(r) \/ Report(r)
-    \/ \E x \in msgs : Receive(x)
+    \/ \E x \in msgs : x.m >= reps[x.from].m /\ Receive(x)
     \/ Decide
     \/ halted[ldr] /\ \E r \in Replicas : Elect(r)
 
 Next ==
-    \/ Progress
+    \/ Work
+    \/ \E x \in msgs : Receive(x)
     \/ Write \/ Mark
     \/ \E r \in Replicas : Flip(r) \/ Elect(r) \/ Install(r)
 
@@ -238,13 +241,13 @@ NamedHalted == \A r \in Replicas : HaltsBy(r, app[r]) => halted[r]
 \* waits for the next marker.
 Skipped(m) == {r \in Replicas : Live(r) /\ app[r] >= m /\ r \notin Applied(m)}
 Settled ==
-    ~ENABLED <<Progress>>_vars =>
+    ~ENABLED <<Work>>_vars =>
         \A m \in Markers : (\A k \in Markers : k <= m) /\ Skipped(m) = {} =>
             \A r, q \in {p \in Applied(m) : Live(p)} : seen[r][m] = seen[q][m]
 
-
-\* A marker a replica applied past started a check: the first replica to pass it applied it, since
-\* a snapshot reaches no further than the replica it came from applied.
+\* A marker a replica applied past started a check at some replica. It restates CheckAtMarker, as
+\* seen is what that rule's step writes, but it is the one property that sees a skipped check:
+\* Settled excuses the replicas that skipped one.
 MarkersChecked == \A m \in Markers : (\E r \in Replicas : app[r] >= m) => Applied(m) # {}
 
 \* A halted replica is still: its applied index, state and check stay, it sends no report and
@@ -257,6 +260,7 @@ HaltedStill ==
             /\ ldr' = r => ldr = r
        /\ halted[ldr] /\ ldr' = ldr =>
             /\ log' = log /\ reps' = reps
-            /\ \A r \in Replicas : app'[r] <= app[r] + 1]_vars
+            /\ \A r \in Replicas : app'[r] # app[r] =>
+                    app'[r] = app[r] + 1 /\ (st'[r] = st[r] \/ log[app'[r]].t = "w")]_vars
 
 =============================================================================

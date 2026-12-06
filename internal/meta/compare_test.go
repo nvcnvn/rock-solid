@@ -471,7 +471,6 @@ func TestPlantedComparisonBugsHaltTheWrongReplicas(t *testing.T) {
 		{"majorityOfReports", comparePlants{majorityOfReports: true}, twoOfFive},
 		{"hashNow", comparePlants{hashNow: true}, writesDuringCheck},
 		{"runOnInstall", comparePlants{runOnInstall: true}, installedPastVerdict},
-		{"haltedServes", comparePlants{haltedServes: true}, haltedLeaderBehind},
 		{"skipMarker", comparePlants{skipMarker: true}, changedFollower},
 	} {
 		if err := tc.scenario(t, tc.plant); err == nil {

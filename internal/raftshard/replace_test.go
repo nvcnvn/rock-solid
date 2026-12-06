@@ -611,6 +611,21 @@ func TestARestoredSnapshotMovesTheConfigurationIndex(t *testing.T) {
 	}
 }
 
+// A halted leader sends no snapshot, whose data would be its state machine's halted state: C,
+// behind its compaction, restores none from it.
+func TestAHaltedLeaderSendsNoSnapshot(t *testing.T) {
+	n := newNet(t, 3, 1)
+	n.elect(0)
+	n.propose(0, []byte("a"))
+	n.settleWithout(2)
+	n.snapshot(0)
+	n.r[0].s.Halt()
+	n.heartbeat()
+	if r := n.r[2]; r.snaps != 0 {
+		t.Fatalf("C restored %d snapshots from the halted leader", r.snaps)
+	}
+}
+
 // A snapshot asked for while A applies D's addition is temporarily unavailable, since A's applied
 // index and configuration do not yet hold the change. C, cut off and behind A's compaction, is
 // probed as A applies it, as etcd-raft probes every replica once a configuration changes, and

@@ -55,13 +55,11 @@ type tally struct {
 // halts no replica apart from the majority (HaltMinority), one that halts no replica when no
 // majority can form (HaltGroup), one that halts each replica whose hash differs from its own
 // (MajorityNotOwn), and a replica that installs a snapshot past the verdict naming it and runs
-// on (HaltOnInstall); and one halted, by a verdict or an entry it cannot decode, that goes on
-// taking entries and applying them (Apply's Live guard), which facts show to the auditor; a
-// halted leader that sends a snapshot of its state as of its halt (HaltedServesNone), and a
+// on (HaltOnInstall); one halted, by a verdict or an entry it cannot decode, that goes on
+// taking entries and applying them (Apply's Live guard), which facts show to the auditor; and a
 // replica that applies a marker and starts no check there (CheckAtMarker).
 type comparePlants struct {
-	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash, runOnInstall, applyPastHalt bool
-	haltedServes, skipMarker                                                                      bool
+	hashNow, majorityOfReports, noMinorityHalt, noGroupHalt, ownHash, runOnInstall, applyPastHalt, skipMarker bool
 }
 
 // stateCheck is the state's hash of itself as of a marker, a step at a time.

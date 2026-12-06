@@ -185,12 +185,13 @@ func (s *Shard) Applied() (uint64, raftpb.ConfState) { return s.applied, s.conf 
 // refuse it, and the leader would wait in StateSnapshot until the connection failed. While a
 // configuration change applies, etcd-raft probes every replica and sends a snapshot to one behind
 // the compaction, but the applied index and configuration do not yet hold the change, so the
-// snapshot is temporarily unavailable and the leader asks again at its next append.
+// snapshot is temporarily unavailable and the leader asks again at its next append. A halted
+// replica has none: its state machine stopped short of the applied index.
 func (s *Shard) snapshot() (raftpb.Snapshot, error) {
 	if s.plant.staleSnapshot {
 		return raftpb.Snapshot{Metadata: s.cfg.Storage.Base()}, nil
 	}
-	if s.applying {
+	if s.applying || s.halted {
 		return raftpb.Snapshot{}, raft.ErrSnapshotTemporarilyUnavailable
 	}
 	term, err := s.cfg.Storage.Term(s.applied)
