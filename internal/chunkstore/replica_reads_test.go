@@ -898,6 +898,37 @@ func TestFencedReadRunSeed243WaitsForAPrimary(t *testing.T) {
 	}
 }
 
+// Seed 126 of TestNoPGServesReadsFromTwoPrimaries, a disk drawn small and full: a recovery write's
+// answer releases a held write, which the store orders and fails for room in the same call, while
+// the replica is taking the store's answers. It took the refusal before the order, which then found
+// no version (#109).
+func TestReadRunSeed126TakesAnOrderBeforeItsRefusal(t *testing.T) {
+	t.Parallel()
+	if err := runReads(t, 126, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 470 of TestNoPGServesReadsFromTwoPrimaries, disk 1 drawn small and full: activation takes
+// two held writes of chunk {1 7 63}. The store orders the first as 0x200000001, fails it for room
+// and forgets the chunk, then orders the second as 0x200000001 too, before the replica heard of the
+// failure, and the primary sent both to its members (#109).
+func TestReadRunSeed470OrdersNothingPastItsOwnFailure(t *testing.T) {
+	t.Parallel()
+	if err := runReads(t, 470, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Seed 419 of TestNoFencedSessionsWriteIsApplied: the failure of seed 470 of the read run, on chunk
+// {1 7 77}.
+func TestFencedReadRunSeed419OrdersNothingPastItsOwnFailure(t *testing.T) {
+	t.Parallel()
+	if err := runReadsWith(t, 419, true, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each planted bug breaks its invariant, checked alone, at a seed of the first 200 on the real control plane: the epoch change model's neg-fence-on-arrival (5 of 200), a primary that checks a write's incarnation as it arrives rather than as its store orders it, so that a dead incarnation's write held on a chunk the primary lacks is ordered after its successor's, here with listerOrders, as the successor's whole-block write would otherwise wait behind it while the primary lists the chunk; a primary that commits a version once its own log holds it (134 of 200), so that a read returns a version the next interval drops; the model's neg-serve-refused (103 of 200), a primary that maps the versions it refuses, so that a read returns one neither acknowledged nor kept; its neg-serve-after-other-primary (19 of 200), a primary that keeps serving into a new interval though another primary led the PG since, so that a read returns bytes no order of its chunk's history fits; and a member above the kept version left off the missing list (20 of 200).
 // With the writers as two sessions, on the stand-in, the sessions model's neg-check-on-arrival (2 of 500), the same
 // primary, orders a fenced session's write that waited in its store as the fence came; and its
