@@ -5,11 +5,12 @@
 //	specmut -jar tla2tools.jar [-jobs n] [-workers n] [-heap 2g] [-part k/n] [-limit 600] [-cache dir] [-list] models/<name> [cfg...]
 //
 // A guard is a conjunct of an action (an operator of action level) that mentions no primed
-// variable and is not a bare constant (a rule its negative configurations turn off), an IF's
+// variable and is not a guard on constants alone (a rule its negative configurations turn off), an IF's
 // condition or a CASE arm's guard in an action; SANY's XML export finds them,
 // with their exact source ranges. The cfgs default to the model's ci*.cfg, run cheapest first; a
 // mutant is KILLED when TLC reports a violation, ERROR when TLC stops on an evaluation error (the
-// guard keeps the spec defined), TIMEOUT past three times the configuration's own time (at least
+// guard keeps the spec defined; a full disk or another fault of the machine gives no verdict and is
+// not cached), TIMEOUT past three times the configuration's own time (at least
 // 60 s, at most -limit), and SURVIVED when every configuration passes. Results are cached under
 // the hash of the mutant and the configuration, so a run with another limit or on another machine
 // reuses them; a TIMEOUT is reused only under a limit no longer than its own.
@@ -59,6 +60,15 @@ func (n *node) path(names ...string) *node {
 		}
 	}
 	return n
+}
+
+func (n *node) has(name string) bool {
+	for i := range n.Kids {
+		if n.Kids[i].XMLName.Local == name || n.Kids[i].has(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (n *node) int(names ...string) int {
@@ -210,7 +220,7 @@ func (s *spec) walk(op string, n *node) {
 	case "$Case":
 		for _, arm := range args {
 			if p := operands(arm); len(p) == 2 {
-				if p[0].XMLName.Local == "OpApplNode" || p[0].XMLName.Local == "LetInNode" {
+				if (p[0].XMLName.Local == "OpApplNode" || p[0].XMLName.Local == "LetInNode") && !isConstant(p[0]) {
 					s.add(op, p[0], "TRUE")
 				}
 				s.walk(op, p[1])
@@ -237,9 +247,10 @@ func (s *spec) conjunct(op string, a *node) {
 	s.walk(op, a)
 }
 
-// isConstant tells a bare constant, a rule its negative configurations turn off.
+// isConstant tells a guard on constants alone, such as a rule its negative configurations turn off:
+// one of level 0 that names no parameter of its action or bound variable.
 func isConstant(n *node) bool {
-	return n.int("level") == 0 && n.path("operator", "OpDeclNodeRef") != nil && len(operands(n)) == 0
+	return n.int("level") == 0 && !n.has("FormalParamNodeRef")
 }
 
 // Apply returns src with m's range replaced by its constant, every other character kept in its
@@ -262,7 +273,7 @@ func pad(have, want int) string {
 
 // Result is one TLC run's verdict.
 type Result struct {
-	Verdict string // pass, KILLED, ERROR, TIMEOUT
+	Verdict string // pass, KILLED, ERROR, TIMEOUT, or none when TLC gave no verdict
 	Why     string
 	Secs    float64
 }
@@ -270,6 +281,7 @@ type Result struct {
 var (
 	violated = regexp.MustCompile(`(Invariant|Temporal property|Action property) (\S+) (is|was) violated`)
 	tlcError = regexp.MustCompile(`(?m)^Error: (.*)$`)
+	thrown   = regexp.MustCompile(`The exception was a (\S+)\s*:?\s*(.*)`)
 )
 
 // Classify reads a TLC run's output.
@@ -291,7 +303,21 @@ func Classify(out string, timedOut bool) Result {
 	case strings.Contains(out, "Deadlock reached"):
 		return Result{Verdict: "KILLED", Why: "deadlock"}
 	}
-	why := "unknown"
+	// An evaluation error is the guard's finding; a full disk or another fault of the machine
+	// is none, and is never cached.
+	switch {
+	case strings.Contains(out, "when writing the disk") || strings.Contains(out, "No space left"):
+		return Result{Verdict: "none", Why: "disk"}
+	case strings.Contains(out, "Parsing or semantic analysis failed"):
+		return Result{Verdict: "none", Why: "Parsing or semantic analysis failed"}
+	case strings.Contains(out, "TLC threw an unexpected exception"):
+		m := thrown.FindStringSubmatch(out)
+		if m == nil || strings.HasPrefix(m[1], "java.io.") {
+			return Result{Verdict: "none", Why: "exception"}
+		}
+		return Result{Verdict: "ERROR", Why: trim(m[2])}
+	}
+	why := ""
 	if m := tlcError.FindAllStringSubmatch(out, -1); m != nil {
 		why = m[len(m)-1][1]
 		for _, e := range m {
@@ -301,10 +327,17 @@ func Classify(out string, timedOut bool) Result {
 			}
 		}
 	}
-	if len(why) > 80 {
-		why = why[:80]
+	if why == "" {
+		return Result{Verdict: "none", Why: "unknown"}
 	}
-	return Result{Verdict: "ERROR", Why: why}
+	return Result{Verdict: "ERROR", Why: trim(why)}
+}
+
+func trim(why string) string {
+	if len(why) > 80 {
+		return why[:80]
+	}
+	return why
 }
 
 type runner struct {
@@ -316,6 +349,7 @@ type runner struct {
 }
 
 func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
+	cfg = strings.TrimSuffix(cfg, ".cfg") + ".cfg"
 	key := text + "\x00" + r.files[cfg] + "\x00" + filepath.Base(r.jar)
 	if r.workers != 1 {
 		key += fmt.Sprintf("\x00%d", r.workers)
@@ -361,7 +395,7 @@ func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
 			break
 		}
 	}
-	if res.Verdict == "ERROR" && (res.Why == "unknown" || strings.Contains(res.Why, "Parsing")) {
+	if res.Verdict == "none" {
 		return res, fmt.Errorf("%s: TLC gave no verdict:\n%s", cfg, out)
 	}
 	_ = os.WriteFile(file, fmt.Appendf(nil, "%s\t%.1f\t%s\n", res.Verdict, res.Secs, res.Why), 0o644)
@@ -369,7 +403,7 @@ func (r *runner) run(text, cfg string, limit time.Duration) (Result, error) {
 }
 
 // cached reads a cached result. Only a TIMEOUT depends on the limit: one cut short of limit is run
-// again.
+// again. An ERROR cached before an evaluation error was told from a machine's fault is run again.
 func cached(entry string, limit time.Duration) (Result, bool) {
 	f := strings.SplitN(entry, "\t", 3)
 	if len(f) != 3 {
@@ -377,6 +411,9 @@ func cached(entry string, limit time.Duration) (Result, bool) {
 	}
 	secs, _ := strconv.ParseFloat(f[1], 64)
 	res := Result{Verdict: f[0], Secs: secs, Why: strings.TrimSpace(f[2])}
+	if res.Verdict == "ERROR" && (res.Why == "TLC threw an unexpected exception." || strings.Contains(res.Why, "writing the disk")) {
+		return res, false
+	}
 	return res, res.Verdict != "TIMEOUT" || secs >= limit.Seconds()-1
 }
 
@@ -463,6 +500,12 @@ func run(r *runner, dir string, cfgs []string, jobs int, list bool) error {
 			return err
 		}
 		r.files[filepath.Base(f)] = string(b)
+	}
+	for i, cfg := range cfgs {
+		cfgs[i] = strings.TrimSuffix(cfg, ".cfg") + ".cfg"
+		if _, ok := r.files[cfgs[i]]; !ok {
+			return fmt.Errorf("no configuration %s in %s", cfgs[i], dir)
+		}
 	}
 
 	base := map[string]float64{}

@@ -85,6 +85,12 @@ func TestClassifyReadsTLC(t *testing.T) {
 		"Error: Temporal properties were violated.":                                    {Verdict: "KILLED", Why: "liveness"},
 		"Error: The behavior up to this point is:\nError: Attempted to apply function": {Verdict: "ERROR", Why: "Attempted to apply function"},
 		"java.lang.OutOfMemoryError: Java heap space":                                  {Verdict: "TIMEOUT", Why: "heap"},
+		"Error: TLC threw an unexpected exception.\nThe exception was a java.lang.RuntimeException\n: Attempted to apply function\nError: The behavior up to": {Verdict: "ERROR", Why: "Attempted to apply function"},
+		"Error: TLC threw an unexpected exception.\nThe exception was a java.io.IOException: No space left on device":                                         {Verdict: "none", Why: "disk"},
+		"Error: when writing the disk (StatePoolWriter.run):":                                                                                                 {Verdict: "none", Why: "disk"},
+		"Error: TLC threw an unexpected exception.":                                                                                                           {Verdict: "none", Why: "exception"},
+		"Parsing or semantic analysis failed.":                                                                                                                {Verdict: "none", Why: "Parsing or semantic analysis failed"},
+		"":                                                                                                                                                    {Verdict: "none", Why: "unknown"},
 	} {
 		if got := Classify(out, false); got != want {
 			t.Errorf("%q: %+v, want %+v", out, got, want)
@@ -106,6 +112,9 @@ func TestCachedTimeoutOnlyUnderItsOwnLimit(t *testing.T) {
 		{"TIMEOUT\t600.2\ttime limit\n", 600 * time.Second, true},
 		{"TIMEOUT\t600.2\ttime limit\n", 1800 * time.Second, false},
 		{"garbage", time.Minute, false},
+		{"ERROR\t3.0\tTLC threw an unexpected exception.\n", time.Minute, false},
+		{"ERROR\t3.0\twhen writing the disk (StatePoolWriter.run):\n", time.Minute, false},
+		{"ERROR\t3.0\tAttempted to apply function\n", time.Minute, true},
 	} {
 		if _, ok := cached(c.entry, c.limit); ok != c.ok {
 			t.Errorf("cached(%q, %v) = %v, want %v", c.entry, c.limit, ok, c.ok)
