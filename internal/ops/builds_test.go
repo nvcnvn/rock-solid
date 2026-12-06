@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,19 +55,42 @@ func TestStatusNamesEachBuild(t *testing.T) {
 	}
 }
 
-// A daemon pod behind its DaemonSet's newest revision is listed with the restart that applies it;
-// one on its newest, and another app's pod, are not.
+// A daemon pod behind its DaemonSet's newest revision is listed with the restart that applies it,
+// explained by the node on its Kubernetes node; one on its newest, and another app's pod, are not.
+// Revisions not read say no pod was checked.
 func TestStatusListsAPodOnAnOlderSpec(t *testing.T) {
 	c := newCluster(1)
 	c.kube = behind()
-	st := c.status()
-	var older []string
-	for _, it := range st.Now {
-		if it.Rule == "older_spec" {
-			older = append(older, it.Text)
+	c.kube.Nodes = []KubeNode{{Name: "worker-2", Ready: "True", Addrs: []string{"10.0.0.2"}}}
+	older := func() (texts, explains []string) {
+		for _, it := range c.status().Now {
+			if it.Rule == "older_spec" {
+				texts, explains = append(texts, it.Text), append(explains, it.Explain)
+			}
 		}
+		return texts, explains
 	}
-	if len(older) != 1 || older[0] != "pod rock-solid/rs-storage-2-x7k on worker-2 runs an older spec of DaemonSet rs-storage-2 than its revision 2; kubectl -n rock-solid delete pod rs-storage-2-x7k restarts it on that spec" || st.State != Healthy {
-		t.Fatalf("older specs %q, state %s:\n%s", older, st.Name, st.Text())
+	if texts, explains := older(); len(texts) != 1 || texts[0] != "pod rock-solid/rs-storage-2-x7k on worker-2 runs an older spec of DaemonSet rs-storage-2 than its revision 2; kubectl -n rock-solid delete pod rs-storage-2-x7k restarts it on that spec" ||
+		explains[0] != "rock-solid explain node node-2" || c.status().State != Healthy {
+		t.Fatalf("older specs %q, explained %q:\n%s", texts, explains, c.status().Text())
+	}
+	c.kube.Revisions, c.kube.RevisionsErr = nil, "kubectl get controllerrevisions: forbidden"
+	if texts, _ := older(); len(texts) != 1 || texts[0] != "no daemon pod's spec was checked against its DaemonSet: kubectl get controllerrevisions: forbidden" {
+		t.Fatalf("revisions not read: %q", texts)
+	}
+}
+
+// Kubernetes seeds are the hosts of the chart's storage and voter pods, never a mounter's.
+func TestKubeHostsAreTheChartsDaemonPods(t *testing.T) {
+	pod := func(app, ip string) string {
+		return fmt.Sprintf(`{"metadata":{"namespace":"rock-solid","name":%q,"labels":{"app.kubernetes.io/name":%q}},"status":{"hostIP":%q}}`, app+"-x", app, ip)
+	}
+	pods := `{"items":[` + strings.Join([]string{pod("rock-solid-storage", "10.0.0.1"), pod("rock-solid-voter", "10.0.0.2"), pod("rock-solid-mounter", "10.0.0.3"), pod("rock-solid-storage", "10.0.0.1")}, ",") + `]}`
+	k, err := DecodeKube([]byte(`{"items":[]}`), []byte(pods), []byte(`{"items":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := k.Hosts(); !slices.Equal(h, []string{"10.0.0.1", "10.0.0.2"}) {
+		t.Fatalf("hosts %q", h)
 	}
 }

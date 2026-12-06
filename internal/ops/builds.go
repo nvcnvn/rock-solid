@@ -48,9 +48,13 @@ func DecodeRevisions(b []byte) ([]KubeRevision, error) {
 
 // olderSpecs lists each of the cluster's daemon pods whose spec is not the newest its DaemonSet
 // owns, as kubectl rollout status reads it: an OnDelete DaemonSet applies a new spec only to a pod
-// deleted.
+// deleted. An item says so when the revisions could not be read.
 func olderSpecs(k *Kube, st *Status) {
-	if k == nil {
+	switch {
+	case k == nil:
+		return
+	case k.RevisionsErr != "":
+		st.Now = append(st.Now, item("older_spec", "no daemon pod's spec was checked against its DaemonSet: "+k.RevisionsErr, ""))
 		return
 	}
 	for _, p := range k.Pods {
@@ -64,8 +68,12 @@ func olderSpecs(k *Kube, st *Status) {
 			}
 		}
 		if newest != nil && p.Revision != newest.Hash {
+			explain := ""
+			if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Name == p.Node }); i >= 0 && p.Node != "" {
+				explain = explainNode(st.Nodes[i].Node)
+			}
 			st.Now = append(st.Now, item("older_spec", fmt.Sprintf("pod %s/%s on %s runs an older spec of DaemonSet %s than its revision %d; kubectl -n %s delete pod %s restarts it on that spec",
-				p.Namespace, p.Name, p.Node, p.DaemonSet, newest.Revision, p.Namespace, p.Name), ""))
+				p.Namespace, p.Name, p.Node, p.DaemonSet, newest.Revision, p.Namespace, p.Name), explain))
 		}
 	}
 }

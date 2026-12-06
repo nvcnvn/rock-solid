@@ -263,6 +263,8 @@ type Kube struct {
 	AttachmentsErr string
 	// Revisions are the DaemonSets' ControllerRevisions, none when kubectl could not list them.
 	Revisions []KubeRevision
+	// RevisionsErr is why the ControllerRevisions were not read, "" when they were.
+	RevisionsErr string
 }
 
 // KubeNode is a Kubernetes node: its name, its Ready condition's status and since when, its addresses.
@@ -363,11 +365,12 @@ func DecodeKube(nodes, pods, pvs []byte) (*Kube, error) {
 	return k, nil
 }
 
-// Hosts is the host IPs of the daemon's pods, seeds while the API answers.
+// Hosts is the host IPs of the daemon's storage and voter pods, seeds while the API answers; a
+// mounter's host is a client's.
 func (k *Kube) Hosts() []string {
 	var out []string
 	for _, p := range k.Pods {
-		if p.App == DaemonApp && p.HostIP != "" && !slices.Contains(out, p.HostIP) {
+		if slices.Contains([]string{DaemonApp, DaemonApp + "-storage", DaemonApp + "-voter"}, p.App) && p.HostIP != "" && !slices.Contains(out, p.HostIP) {
 			out = append(out, p.HostIP)
 		}
 	}

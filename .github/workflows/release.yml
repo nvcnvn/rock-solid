@@ -84,7 +84,7 @@ jobs:
       - name: Build
         run: |
           for a in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -o "dist/rock-solid-linux-$a" ./cmd/rock-solid
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-X main.tag=${GITHUB_REF_NAME#v}" -o "dist/rock-solid-linux-$a" ./cmd/rock-solid
           done
           cd dist && sha256sum rock-solid-linux-* > SHA256SUMS && cat SHA256SUMS
       - name: Release

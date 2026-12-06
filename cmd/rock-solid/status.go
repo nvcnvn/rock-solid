@@ -241,8 +241,12 @@ func (c *collector) kube() (*ops.Kube, string) {
 	if err != nil {
 		k.AttachmentsErr = "kubectl get volumeattachments: " + kubectlErr(err)
 	}
-	if b, err := c.kubeGet("controllerrevisions", "-A"); err == nil {
-		k.Revisions, _ = ops.DecodeRevisions(b)
+	b, err = c.kubeGet("controllerrevisions", "-A")
+	if err == nil {
+		k.Revisions, err = ops.DecodeRevisions(b)
+	}
+	if err != nil {
+		k.RevisionsErr = "kubectl get controllerrevisions: " + kubectlErr(err)
 	}
 	return k, ""
 }
