@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"slices"
 )
 
@@ -186,17 +187,31 @@ func (r *records) fencedRecords(dst []uint32) []uint32 {
 	return dst
 }
 
-// replaceVoter stages the control-plane group's plan with the fenced voter on node f swapped for
+// replaceVoter stages the control-plane group's entry with the fenced voter on node f swapped for
 // x, and x's address, once the group is out of any plan, f is a voter of the applied configuration
-// the group holds fenced, x's node and replica ID were never a voter's, and no removed voter awaits
-// its deletion: replacements go one at a time, so no two removed voters each wait on the other.
+// the group holds fenced, x's node and replica ID were never a voter's nor its node a storage
+// node's, x's ID is its node's as each voter's is (a ctl voter's Raft ID is its node ID), and no
+// removed voter awaits its deletion: replacements go one at a time, so no two removed voters each
+// wait on the other. A replacement the committed state holds already is taken, as a resend of one
+// that committed.
 func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 	c := h.ctl
-	_, cs := h.shard.Applied()
 	g, ok := c.group(h.group)
-	if !ok || c.stagedMap != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
+	if !ok {
+		return errors.New("meta: the shard map holds no control-plane group yet")
+	}
+	if done, _ := c.replaced(h.group, f, x); done {
+		if i, ok := slices.BinarySearchFunc(c.voterSets.addrs, x.Node, cmpAddr); ok && c.voterSets.addrs[i].addr == addr {
+			return nil
+		}
+	}
+	_, cs := h.shard.Applied()
+	if c.stagedMap != nil || c.stagedCtl != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
 		slices.ContainsFunc(g.Voters, func(v Replica) bool { return !slices.Contains(cs.Voters, v.ID) }) {
 		return errors.New("meta: the control-plane group's configuration is changing: wait for its plan to complete")
+	}
+	if _, err := netip.ParseAddrPort(addr); err != nil {
+		return fmt.Errorf("meta: the new voter's address: %w", err)
 	}
 	i := slices.IndexFunc(g.Voters, func(v Replica) bool { return v.Node == f })
 	switch {
@@ -207,29 +222,46 @@ func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 	case x.ID <= g.LastID || slices.Contains(c.voterSets.fenced, x.Node) || slices.Contains(c.voterSets.deleted, x.Node) ||
 		slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == x.Node }):
 		return fmt.Errorf("meta: node %d, replica %d: the group had it, or an ID up to %d, as a voter: give the new voter a node ID never used", x.Node, x.ID, g.LastID)
+	case slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.ID-uint64(v.Node) != x.ID-uint64(x.Node) }):
+		return fmt.Errorf("meta: replica %d: a control-plane voter's replica ID is its node ID, %d", x.ID, x.Node)
+	case slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.id == x.Node }) || slices.ContainsFunc(c.disks, func(d DiskEntry) bool { return d.Node == x.Node }):
+		return fmt.Errorf("meta: node %d is a storage node's: give the new voter a node ID no daemon has", x.Node)
 	}
 	for _, v := range c.voters {
 		if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) && !slices.Contains(c.voterSets.deleted, v.id) {
 			return fmt.Errorf("meta: node %d, a removed voter, awaits its deletion: replace one voter at a time", v.id)
 		}
 	}
-	m := ShardMap{Groups: slices.Clone(c.smap.Groups)}
-	ng := &m.Groups[slices.IndexFunc(m.Groups, func(o Group) bool { return o.ID == h.group })]
+	ng := *g
 	ng.Voters = append(slices.Delete(slices.Clone(g.Voters), i, i+1), x)
 	ng.LastID = x.ID
-	if err := c.SetShardMap(&m); err != nil {
-		return err
+	if !ng.freshAfter(g, true) {
+		return ErrReplicaIDs
 	}
-	c.stagedAddr = &voterAddr{node: x.Node, addr: addr}
+	c.stagedCtl, c.stagedAddr = &ng, &voterAddr{node: x.Node, addr: addr}
 	return nil
 }
 
-// replaced reports whether the committed state holds the replacement a asks; waits while any of
-// it is staged.
-func (c *Control) replaced(group uint64, a *Admin) (done, waits bool) {
-	if c.stagedMap != nil || c.stagedAddr != nil {
+// withStagedCtl is the committed shard map with the staged control-plane group's entry in place
+// of its own, so whatever else commits before it, it changes no other group's; a staged entry no
+// longer fresh after the committed one is dropped.
+func (c *Control) withStagedCtl() *ShardMap {
+	i := slices.IndexFunc(c.smap.Groups, func(g Group) bool { return g.ID == c.stagedCtl.ID })
+	if i < 0 || !c.stagedCtl.freshAfter(&c.smap.Groups[i], true) {
+		c.stagedCtl = nil
+		return &c.smap
+	}
+	m := ShardMap{Groups: slices.Clone(c.smap.Groups)}
+	m.Groups[i] = *c.stagedCtl
+	return &m
+}
+
+// replaced reports whether the committed state holds x in place of the voter on node f; it waits
+// while any replacement is staged.
+func (c *Control) replaced(group uint64, f uint32, x Replica) (done, waits bool) {
+	if c.stagedCtl != nil || c.stagedAddr != nil {
 		return false, true
 	}
 	g, ok := c.group(group)
-	return ok && slices.Contains(g.Voters, a.Voter) && !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == a.Node }), false
+	return ok && slices.Contains(g.Voters, x) && !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == f }), false
 }

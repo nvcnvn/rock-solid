@@ -207,3 +207,11 @@ func decodeGroup(id uint64, b []byte) (Group, error) {
 	}
 	return g, nil
 }
+
+func (s *ctlState) group(id uint64) (*Group, bool) {
+	i := slices.IndexFunc(s.smap.Groups, func(g Group) bool { return g.ID == id })
+	if i < 0 {
+		return nil, false
+	}
+	return &s.smap.Groups[i], true
+}

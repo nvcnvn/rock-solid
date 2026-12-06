@@ -272,16 +272,18 @@ restart each daemon the same way.
 
 **Replace a control-plane voter** whose disk is lost (call its node ID F): its pod or `rock-solid ctl
 -format` starts it again on an empty disk under F, where it is refused for good, as its lost log may
-have voted, and `status` says it waits to be replaced. Pick a node ID X above every voter's ever used,
-and a host for it, then:
+have voted (`status` says it never starts under its node ID). If F's machine is gone, its pod, pinned
+to that machine, cannot start: point its entry's `name` at another Kubernetes node and `helm upgrade`,
+or run `rock-solid ctl -node F -voters $CTL -disk <an empty file> -format` on any host. Pick a node ID
+X above every voter's ever used and no storage node's, and a host for it, then:
 
 ```sh
 rock-solid meta replace-voter -node F -with X=10.0.0.4:7000 -ctl $CTL
 ```
 
 It is refused until the group has fenced F (seconds after F's refused start; run it again), while the
-group's configuration is changing, and while a voter an earlier replacement removed awaits its
-deletion: replace one voter at a time. Once taken, replace F's entry in `voters` with X's, `{name:
+group's configuration is changing, and while a voter that a configuration change removed while it
+ran awaits its deletion: replace one voter at a time. Run again once it was taken, it answers success. Once taken, replace F's entry in `voters` with X's, `{name:
 <its Kubernetes node>, node: X, address: "10.0.0.4:7000", join: true}`, and `helm upgrade`: F's
 pod goes, and X's makes its log with no configuration (`-join`), the leader adds it as a learner and,
 once it has caught up, swaps it in for F. Externally, stop F and start X with `rock-solid ctl -node X

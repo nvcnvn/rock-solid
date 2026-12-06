@@ -37,8 +37,8 @@ const metaUsage = `usage:
       replace a control-plane voter whose disk was lost, which the group fenced once it started
       again on an empty disk, with a new voter on a node ID the group never used, at that address;
       the new voter starts with -format -join, and the group's leader adds it, then drops the
-      fenced one; refused while the group's configuration is changing or a removed voter awaits
-      its deletion: replace one voter at a time`
+      fenced one; refused while the group's configuration is changing or a voter removed while it
+      ran awaits its deletion: replace one voter at a time`
 
 // exportNameLayout names an export by its time, UTC, so names sort by time.
 const exportNameLayout = "20060102T150405Z"

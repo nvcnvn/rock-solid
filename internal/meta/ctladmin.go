@@ -47,8 +47,9 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 			w.want = c.nextPool(w.a.Pool)
 		}
 		err = wrap(err, "pool %d", w.a.Pool)
-	case w.a.Op == AdminFinalize:
+	case w.a.Op == AdminFinalize && w.a.Level > c.format:
 		err = c.Finalize(w.a.Level, h.release)
+	case w.a.Op == AdminFinalize:
 	case w.a.Op == AdminReplaceVoter:
 		c.begin(ctx.Now)
 		err = h.replaceVoter(w.a.Node, w.a.Voter, w.a.Addr)
@@ -162,7 +163,7 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 				refused = fmt.Sprintf("format level %d: the committed state refused it before it committed", w.a.Level)
 			}
 		} else if w.a.Op == AdminReplaceVoter {
-			switch done, waits := c.replaced(h.group, &w.a); {
+			switch done, waits := c.replaced(h.group, w.a.Node, w.a.Voter); {
 			case waits:
 				return false
 			case !done:

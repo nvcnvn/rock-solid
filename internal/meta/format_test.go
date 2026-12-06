@@ -47,8 +47,9 @@ func TestPlantedFormatBugsBreakTheLevel(t *testing.T) {
 	}
 }
 
-// Finalize through the leader is answered once the level commits, and refused for a level above
-// the leader's release or not above the committed one.
+// Finalize through the leader is answered once the level commits, refused for a level above the
+// leader's release, and taken at once for one the committed level holds, as a resend of one that
+// committed is.
 func TestFinalizeRaisesTheLevelToTheReleaseAsking(t *testing.T) {
 	r := newHostRun(t)
 	r.hs[0].release = 2
@@ -63,10 +64,11 @@ func TestFinalizeRaisesTheLevelToTheReleaseAsking(t *testing.T) {
 	r.admin(3, Admin{Op: AdminFinalize, Level: 3})
 	r.run(StepInterval * 5)
 	got := r.answers()
-	for i := uint64(1); i <= 2; i++ {
-		if len(got[i]) != 1 || !strings.Contains(got[i][0].Refused, ErrFormatLevel.Error()) {
-			t.Fatalf("finalize %d answered %+v", i, got[i])
-		}
+	if len(got[1]) != 1 || !strings.Contains(got[1][0].Refused, ErrFormatLevel.Error()) {
+		t.Fatalf("finalize 1 answered %+v", got[1])
+	}
+	if len(got[2]) != 1 || got[2][0].Refused != "" {
+		t.Fatalf("finalize to the committed level answered %+v", got[2])
 	}
 	if len(got[3]) != 1 || got[3][0].Refused != "" || r.hs[0].Control().Format() != 3 {
 		t.Fatalf("finalize to 3 answered %+v, level %d", got[3], r.hs[0].Control().Format())

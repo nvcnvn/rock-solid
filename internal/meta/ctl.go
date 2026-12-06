@@ -95,6 +95,7 @@ type Control struct {
 	ctlState
 	staged        []PoolRecord
 	stagedMap     *ShardMap
+	stagedCtl     *Group
 	stagedFormat  uint32
 	stagedExport  *ExportRecord
 	stagedFence   []uint32
@@ -178,6 +179,7 @@ type commit struct {
 	next                  ctlState
 	token                 uint64
 	table, mapStaged      bool
+	ctlStaged             bool
 	delta                 chunkstore.Delta
 	plans                 []Group
 	asks, acts, rc, edits int
@@ -420,6 +422,8 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		base, p.mapStaged = c.stagedMap, true
 	case len(c.smap.Groups) == 0 && in.Ctl != nil:
 		base = &ShardMap{Groups: []Group{*in.Ctl, {ID: in.Ctl.ID + 1, Start: ctlEnd}}}
+	case c.stagedCtl != nil:
+		base, p.ctlStaged = c.withStagedCtl(), true
 	}
 	live := c.liveRecord()
 	c.countStuck(in.Now, live)
@@ -490,7 +494,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		n.crc = p.delta.CRC
 	}
 	if !p.table && len(ops) == 0 && len(c.staged) == 0 {
-		c.asks, c.acts, c.rcv, c.edits, c.stagedMap = c.asks[:0], c.acts[:0], c.rcv[:0], c.edits[:0], nil
+		c.asks, c.acts, c.rcv, c.edits, c.stagedMap, c.stagedCtl = c.asks[:0], c.acts[:0], c.rcv[:0], c.edits[:0], nil, nil
 		c.resendPlans(out)
 		if turn || !c.current {
 			_, err := c.sessionStep(lt, token, true, out)
@@ -631,6 +635,9 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 	if p.mapStaged {
 		c.stagedMap = nil
 	}
+	if p.ctlStaged {
+		c.stagedCtl = nil
+	}
 	if c.stagedFormat <= c.format {
 		c.stagedFormat = 0
 	}
@@ -690,14 +697,6 @@ func cmpPool(p PoolRecord, id core.PoolID) int { return cmp.Compare(p.ID, id) }
 
 func (s *ctlState) tablePool(id core.PoolID) (int, bool) {
 	return slices.BinarySearchFunc(s.table.Pools, id, func(p chunkstore.PoolTable, id core.PoolID) int { return cmp.Compare(p.ID, id) })
-}
-
-func (s *ctlState) group(id uint64) (*Group, bool) {
-	i := slices.IndexFunc(s.smap.Groups, func(g Group) bool { return g.ID == id })
-	if i < 0 {
-		return nil, false
-	}
-	return &s.smap.Groups[i], true
 }
 
 // poolHeads appends each pool's settings as a table carries them.

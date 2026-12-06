@@ -103,6 +103,7 @@ func TestCtlFencedVoterRefusesItself(t *testing.T) {
 // FuzzDecodeVoterSets: a voter-sets record decodes only as sorted sets, which encode back to it.
 func FuzzDecodeVoterSets(f *testing.F) {
 	f.Add(appendVoterSets(nil, &voterSets{fenced: []uint32{3}, deleted: []uint32{4, 5}}))
+	f.Add(appendVoterSets(nil, &voterSets{fenced: []uint32{3}, addrs: []voterAddr{{node: 6, addr: "10.0.0.6:7000"}, {node: 7, addr: "[::1]:7000"}}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s, err := decodeVoterSets(b)
 		if err == nil && !bytes.Equal(appendVoterSets(nil, &s), b) {

@@ -39,8 +39,8 @@ func refused(t *testing.T, an AdminAnswer, ok bool, why string) {
 }
 
 // TestCtlVoterReplaced: of A, B and C, C's disk is lost; replacing it is refused until the group
-// fences C, then takes D, which starts after, on an empty disk with no configuration, and which
-// the voters reach at the address the command gave. B's disk is lost next: A and D lead and fence it, and it
+// fences C, then takes D, which starts after, on an empty disk with no configuration, and whose
+// address every voter holds; the command resent once it committed is taken again. B's disk is lost next: A and D lead and fence it, and it
 // is replaceable in turn, by a voter whose ID the group never handed out.
 func TestCtlVoterReplaced(t *testing.T) {
 	r := newHostGroupWith(t, 5, ctlLogConfig(), func(r *hostRun) {
@@ -80,6 +80,9 @@ func TestCtlVoterReplaced(t *testing.T) {
 		if addr, ok := r.hs[i].VoterAddr(voterNode(4).Node); addr != "10.0.0.4:7000" {
 			t.Fatalf("host %d holds D's address %q, %v", i, addr, ok)
 		}
+	}
+	if an, ok := r.replace(r.controlled(), 2, nodeC, 4); !ok || an.Refused != "" {
+		t.Fatalf("the replacement resent once committed: answered %v, %+v", ok, an)
 	}
 	r.lose(b, 43)
 	r.ask0(b)
@@ -135,7 +138,9 @@ func TestAReplacementTakenBesideAPendingCommitKeepsItsReplicaIDs(t *testing.T) {
 	if !r.propose(in) {
 		t.Fatal("no move proposed")
 	}
-	taken := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000")
+	if err := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000"); err != nil {
+		t.Fatal(err)
+	}
 	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {
 		t.Fatalf("the move answered %+v", a)
 	}
@@ -151,9 +156,43 @@ func TestAReplacementTakenBesideAPendingCommitKeepsItsReplicaIDs(t *testing.T) {
 	for _, v := range next.Voters {
 		for _, o := range moved.Voters {
 			if v.ID == o.ID && v != o {
-				t.Fatalf("data group replica %d was %+v, is now %+v: the plan the replacement staged (refused: %v) put the map from before the move back", v.ID, o, v, taken)
+				t.Fatalf("data group replica %d was %+v, is now %+v: the plan the replacement staged put the map from before the move back", v.ID, o, v)
 			}
 		}
+	}
+	if done, _ := r.ctl.replaced(1, 103, Replica{ID: 4, Node: 104}); !done {
+		t.Fatalf("the replacement never committed: %+v", r.ctl.smap.Groups[0])
+	}
+}
+
+// TestCtlReplacementRefusesAnIDTheGroupHandedOut: a new voter on a node no voter had is refused
+// while its replica ID is at or below the group's last one, or not its node's as the voters' are,
+// or its address is no host:port, or its node is a storage node's, and taken otherwise.
+func TestCtlReplacementRefusesAnIDTheGroupHandedOut(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 9
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.heartbeat(&NodeReport{Node: 112, Meta: true, Opened: []OpenedDisk{{Device: devOf(112), Log: logOf(112)}}})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2)})
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	if err := h.replaceVoter(103, Replica{ID: 5, Node: 105}, "10.0.0.5:7000"); err == nil || !strings.Contains(err.Error(), "never used") {
+		t.Fatalf("replica 5, at or below last ID 9: %v", err)
+	}
+	for _, c := range []struct {
+		x         Replica
+		addr, why string
+	}{{Replica{ID: 11, Node: 110}, "10.0.0.10:7000", "replica ID is its node ID"}, {Replica{ID: 10, Node: 110}, "10.0.0.10", "address"},
+		{Replica{ID: 12, Node: 112}, "10.0.0.12:7000", "storage node's"}} {
+		if err := h.replaceVoter(103, c.x, c.addr); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Fatalf("%+v at %q: %v; want a refusal: %s", c.x, c.addr, err, c.why)
+		}
+	}
+	if err := h.replaceVoter(103, Replica{ID: 10, Node: 110}, "10.0.0.10:7000"); err != nil {
+		t.Fatalf("replica 10, above last ID 9: %v", err)
 	}
 }
 
