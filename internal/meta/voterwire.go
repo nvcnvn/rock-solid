@@ -47,13 +47,17 @@ func decodeVoterAsk(pool core.BufPool, msg *core.Msg) (log, round uint64, err er
 }
 
 func encodeVoterAnswer(pool core.BufPool, group uint64, a *voterAnswer, msg *core.Msg) error {
+	return encodeAnswer(pool, group, KindVoterAnswer, a, msg)
+}
+
+func encodeAnswer(pool core.BufPool, group uint64, kind byte, a *voterAnswer, msg *core.Msg) error {
 	body := []byte{0}
 	if a.logged {
 		body[0] = 1
 	}
 	body = binary.AppendUvarint(appendNodes(body, a.heard), a.index)
 	body = binary.AppendUvarint(appendNodes(body, a.members), a.round)
-	return encodeBody(pool, group, KindVoterAnswer, 0, appendVoterSets(body, &a.voterSets), msg)
+	return encodeBody(pool, group, kind, 0, appendVoterSets(body, &a.voterSets), msg)
 }
 
 func appendNodes(b []byte, nodes []uint32) []byte {
@@ -67,7 +71,11 @@ func appendNodes(b []byte, nodes []uint32) []byte {
 // decodeVoterAnswer decodes an answer into a, reusing its slices; one that does not decode is
 // ErrMalformed.
 func decodeVoterAnswer(pool core.BufPool, msg *core.Msg, a *voterAnswer) error {
-	b, err := untokened(pool, KindVoterAnswer, msg)
+	return decodeAnswer(pool, KindVoterAnswer, msg, a)
+}
+
+func decodeAnswer(pool core.BufPool, kind byte, msg *core.Msg, a *voterAnswer) error {
+	b, err := untokened(pool, kind, msg)
 	if err != nil {
 		return err
 	}

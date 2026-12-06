@@ -2,6 +2,7 @@ package meta
 
 import (
 	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -69,5 +70,25 @@ func FuzzRecordsLoad(f *testing.F) {
 		if !bytes.Equal(again, b) {
 			t.Fatalf("%x loaded as %+v", b, r.peers)
 		}
+	})
+}
+
+func FuzzDecodeHolds(f *testing.F) {
+	encode := func(pool core.BufPool, g, round uint64, m *core.Msg) error {
+		return encodeBody(pool, g, KindHolds, 0, binary.AppendUvarint(nil, round), m)
+	}
+	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
+		_ = encode(pool, 1, 3, m)
+	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
+		var again core.Msg
+		g, _, _, _ := Peek(m)
+		round, err := decodeHolds(pool, m)
+		if err != nil {
+			return again, false
+		}
+		if err := encode(pool, g, round, &again); err != nil {
+			panic(err)
+		}
+		return again, true
 	})
 }

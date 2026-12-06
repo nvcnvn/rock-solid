@@ -93,14 +93,15 @@ type ctlState struct {
 // commit another leader raced fails its checks, and the machine reads the state again.
 type Control struct {
 	ctlState
-	staged       []PoolRecord
-	stagedMap    *ShardMap
-	stagedFormat uint32
-	stagedExport *ExportRecord
-	stagedFence  []uint32
-	asks         []chunkstore.PGInterval
-	acts, rcv    []chunkstore.PGReport
-	pending      *commit
+	staged        []PoolRecord
+	stagedMap     *ShardMap
+	stagedFormat  uint32
+	stagedExport  *ExportRecord
+	stagedFence   []uint32
+	stagedDeleted []uint32
+	asks          []chunkstore.PGInterval
+	acts, rcv     []chunkstore.PGReport
+	pending       *commit
 	// from is the PG the last table over its budget stopped at, where the next takes its changes from.
 	from    core.PGID
 	rec     chunkstore.DiskRecord

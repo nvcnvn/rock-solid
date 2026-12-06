@@ -80,7 +80,10 @@ type CtlHost struct {
 	scan    ScanResult
 	// plant.oldLeads is the format model's neg-old-ctl-leads: a voter below the committed level
 	// leads and runs on.
-	plant struct{ oldLeads bool }
+	// deleteOnPlan is the voters model's neg-delete-unrecorded: a removed voter deletes itself on
+	// the plan alone, asking no voter whether it holds its records. waitOnDeleted is its
+	// neg-delete-waits-on-deleted: the removed voter waits on its records of deleted voters too.
+	plant struct{ oldLeads, deleteOnPlan, waitOnDeleted bool }
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64
@@ -119,6 +122,7 @@ type CtlHost struct {
 	members  []uint64
 	// deletion is the round recording the replica's deletion, Deleted once it is written.
 	deletion raftshard.Round
+	del      holdsCheck
 	recs     records
 }
 
@@ -342,6 +346,12 @@ func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutpu
 		h.report(ctx, ev, out)
 	case kind == KindVoterAsk:
 		h.voterAsked(ctx, ev, out)
+	case kind == KindHolds:
+		h.holdsAsked(ctx, ev, out)
+	case kind == KindHoldsAnswer:
+		h.holdsAnswered(ctx, ev, out)
+	case kind == KindDeleted:
+		h.voterDeleted(ctx, ev.Peer.Node, out)
 	case kind == KindDelete:
 		var err error
 		if h.dels, err = DecodeDelete(ctx.Pool, &ev.Msg, h.dels[:0]); err == nil {
@@ -456,6 +466,7 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 	}
 	h.own.Node, h.own.Release, h.own.Replicas = at.Node, h.release, append(h.own.Replicas[:0], h.shard.Report(voters))
 	h.own.Fenced = h.recs.fencedRecords(h.own.Fenced[:0])
+	h.own.Deleted = h.recs.deletedRecords(h.own.Deleted[:0])
 	if h.ctl != nil {
 		h.voterReport(ctx, &h.own, at, true, out)
 		return
@@ -481,6 +492,9 @@ func (h *CtlHost) voterReport(ctx *core.Context, nr *NodeReport, from core.NodeI
 	h.ctl.VoterReport(ctx.Now, nr.Node, nr.Release, nr.Replicas)
 	if removed, _ := h.shard.Raft().Removed(); !removed {
 		h.ctl.fence(nr.Fenced)
+		for _, n := range nr.Deleted {
+			h.ctl.voterDeleted(n)
+		}
 	}
 	if h.dels = h.ctl.Deletes(nr.Node, h.leased(ctx), h.dels[:0]); len(h.dels) == 0 {
 		return
@@ -493,17 +507,6 @@ func (h *CtlHost) voterReport(ctx *core.Context, nr *NodeReport, from core.NodeI
 	if EncodeDelete(ctx.Pool, h.group, h.dels, &a.Msg) == nil {
 		out.Actions = append(out.Actions, a)
 	}
-}
-
-// deleted, when refs name the replica and it learned its removal, stops the replica and writes
-// the round recording its deletion; the host stops for good once that round is durable.
-func (h *CtlHost) deleted(ctx *core.Context, refs []ReplicaRef, out *CtlHostOutput) {
-	if removed, _ := h.shard.Raft().Removed(); !removed || h.deletion.Deleted || !slices.Contains(refs, ReplicaRef{Group: h.group, ID: h.id}) {
-		return
-	}
-	h.ctl, h.starting, h.admins = nil, h.starting[:0], h.admins[:0]
-	h.deletion = raftshard.Round{HardState: h.shard.log.HardState(), Removed: true, Deleted: true}
-	h.fail(h.disk.Write(ctx, ctlOwner, deletionRound, &h.deletion, &h.lout), out)
 }
 
 // sendDisks answers a node's report with the membership: each committed disk not gone that its
@@ -770,6 +773,7 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				case d.Owner == recordsOwner:
 					err = h.recordsDurable(ctx, d.Round, out)
 				case d.Round == deletionRound:
+					h.tellDeleted(ctx, out)
 					err = ErrDeleted
 				case h.deletion.Deleted:
 				case h.shard == nil:

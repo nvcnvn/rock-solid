@@ -97,7 +97,7 @@ func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
 	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
 		t.Fatal(err)
 	}
-	m.Len -= uint16(len(in.Halts)) + 4
+	m.Len -= uint16(len(in.Halts)) + 5
 	var nr NodeReport
 	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
 		t.Fatal(err)

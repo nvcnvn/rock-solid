@@ -141,7 +141,7 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	for _, v := range nr.Swept {
 		dst = binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(binary.AppendUvarint(dst, uint64(v.Disk)), uint64(v.Pool)), uint64(v.Volume)), v.Round)
 	}
-	return appendNodes(dst, nr.Fenced)
+	return appendNodes(appendNodes(dst, nr.Fenced), nr.Deleted)
 }
 
 // A list of volumes is its length, then each one's pool and ID, as uvarints.
@@ -179,7 +179,7 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 	flags := d.byte()
 	*nr = NodeReport{Node: uint32(node), Release: uint32(release), Meta: flags&1 != 0, MetaOnly: flags&2 != 0,
 		Epoch: d.uvarint(), Sessions: d.uvarint(), Opened: nr.Opened[:0], Failed: nr.Failed[:0], Halts: nr.Halts[:0], Replicas: nr.Replicas[:0],
-		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0], Swept: nr.Swept[:0], Fenced: nr.Fenced[:0]}
+		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0], Swept: nr.Swept[:0], Fenced: nr.Fenced[:0], Deleted: nr.Deleted[:0]}
 	if node > 0xffffffff || release > 0xffffffff || flags > 3 {
 		return ErrMalformed
 	}
@@ -236,6 +236,9 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 	}
 	if len(d.b) != 0 {
 		nr.Fenced = d.nodes(nr.Fenced)
+	}
+	if len(d.b) != 0 {
+		nr.Deleted = d.nodes(nr.Deleted)
 	}
 	if d.bad || len(d.b) != 0 {
 		return ErrMalformed

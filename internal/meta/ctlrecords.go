@@ -16,17 +16,24 @@ import (
 // a hard state of term 1 and commit 0 keeps every entry in a checkpoint's rewrite.
 const recordsOwner = 2
 
-// peerRecordBytes is a record's encoding: node, log ID, heard.
+// peerRecordBytes is a record's encoding: node, log ID, flags (recordHeard, recordDeleted).
 const peerRecordBytes = 4 + 8 + 1
 
+const (
+	recordHeard byte = 1 << iota
+	recordDeleted
+)
+
 // peerLog is a voter's record of a peer: the log whose messages it takes, 0 once the peer asked
-// with no log after the voter heard it, and whether it acted on a message of the peer (heard);
-// ver is the entry holding it, 0 while no write holds it yet.
+// with no log after the voter heard it, whether it acted on a message of the peer (heard), and
+// whether the peer told it its deletion is durable; ver is the entry holding it, 0 while no write
+// holds it yet.
 type peerLog struct {
-	node  uint32
-	log   uint64
-	heard bool
-	ver   uint64
+	node    uint32
+	log     uint64
+	heard   bool
+	deleted bool
+	ver     uint64
 }
 
 // records is a voter's peer records and the asks waiting for theirs to be durable.
@@ -74,8 +81,8 @@ func (r *records) load() error {
 		return raftshard.ErrBadRound
 	}
 	for ; len(b) > 0; b = b[peerRecordBytes:] {
-		p := peerLog{node: le.Uint32(b), log: le.Uint64(b[4:]), heard: b[12] == 1, ver: last}
-		if b[12] > 1 || len(r.peers) > 0 && r.peers[len(r.peers)-1].node >= p.node {
+		p := peerLog{node: le.Uint32(b), log: le.Uint64(b[4:]), heard: b[12]&recordHeard != 0, deleted: b[12]&recordDeleted != 0, ver: last}
+		if b[12] > recordHeard|recordDeleted || len(r.peers) > 0 && r.peers[len(r.peers)-1].node >= p.node {
 			r.peers = r.peers[:0]
 			return raftshard.ErrBadRound
 		}
@@ -99,11 +106,14 @@ func (h *CtlHost) writeRecords(ctx *core.Context) error {
 		if p.ver == 0 {
 			p.ver = ver
 		}
-		var heard byte
+		var flags byte
 		if p.heard {
-			heard = 1
+			flags |= recordHeard
 		}
-		data = append(le.AppendUint64(le.AppendUint32(data, p.node), p.log), heard)
+		if p.deleted {
+			flags |= recordDeleted
+		}
+		data = append(le.AppendUint64(le.AppendUint32(data, p.node), p.log), flags)
 	}
 	r.ent[0] = raftpb.Entry{Index: ver, Term: 1, Data: data}
 	r.st.Append(r.ent[:])
