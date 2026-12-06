@@ -96,13 +96,14 @@ func (l *layout) loads() []uint32 {
 	return n
 }
 
-// hold lays out the pool's own data as the table sends it, held blocks over the pool, and sets each disk's slots.
+// hold lays out the pool's own data as the table sends it, held blocks over the pool, each member
+// the same whole share as replicas hold, and sets each disk's slots.
 func (l *layout) hold() {
 	for i, n := range l.loads() {
 		d := &l.disks[i]
 		other := d.Live - d.Own
 		d.Slots = n
-		d.Own = l.held * uint64(n) / uint64(l.pool.PGCount)
+		d.Own = l.held / uint64(l.pool.PGCount) * uint64(n)
 		d.Live = other + d.Own
 	}
 }
