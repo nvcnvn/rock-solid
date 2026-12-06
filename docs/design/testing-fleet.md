@@ -5,8 +5,8 @@ the seed-hours, and most of the cores we have sit idle most of the time: the M4 
 the SYS-2 box between gates, the laptop at night, and machines borrowed later for a while. The fleet
 keeps every idle core of every one of them sweeping, and gives each back to its owner within one chunk
 of work. `tools/fleet` is the loop, `scripts/fleet.sh` starts, stops and shows it, `scripts/fleet-chunk.sh`
-runs one chunk on a host, and the fleet lane of `tools/sweep` picks what a chunk sweeps. A queued spec
-mutation run is the fleet's second kind of chunk.
+runs one chunk on a host, and the fleet lane of `tools/sweep` picks what a chunk sweeps. A queued
+mutation run, of a spec or of a Go package, is the fleet's second kind of chunk.
 
 ## How it works
 
@@ -62,20 +62,22 @@ across the seeds a process ran (a test asserting that some restart restored a co
 none. A check across seeds that needs several of them can still fail in a part holding one or two; such
 a failure names no seed (`test@?` in the ledger) and is the test's to fix, not the fleet's.
 
-**Spec mutation slices.** A [spec mutation](protocol-models.md#protocol-models) run queued by `fleet mutate`
+**Mutation slices.** A [spec or Go mutation](protocol-models.md#protocol-models) run queued by `fleet mutate`
 runs at the commit it was queued at, cut into 64 units: unit u holds every mutant whose index is u modulo
-64, so a slice of w units is `scripts/specmut.sh` with `PART` k/(64/w), run by `scripts/mutate-part.sh`. A
-slice takes the most units, a power of two, that give each of its TLC runs a unit, one run per core with a
-2 GB heap, and the fleet ends it after the chunk's minutes. Each TLC run's verdict stays in the specmut
+64, so a slice of w units is `scripts/specmut.sh` with `PART` k/(64/w), run by `scripts/mutate-part.sh`, or
+`scripts/gomut.sh` by `scripts/gomut-part.sh`. A spec's slice takes the most units, a power of two, that
+give each of its TLC runs a unit, one run per core with a 2 GB heap; a Go package's takes one unit, a
+mutant at a time with each test split across the cores as a sweep chunk's seeds are. The fleet ends a
+slice after the chunk's minutes. Each TLC run's or test's verdict stays in the
 cache of the host that ran it, so a slice cut short, by its minutes, its owner or its window, is taken again
-first by the same host and reruns only the TLC runs it was cut in; another host takes it only when no other
+first by the same host and reruns only the runs it was cut in; another host takes it only when no other
 unit is left, and so takes a slice still listed on a host that stopped answering once it is older than its
-minutes and three more. A TLC run on a mutant may take `LIMIT`, pinned at 600 s, so slices start only when
+minutes and three more. A TLC run or a test on a mutant may take `LIMIT`, pinned at 600 s, so slices start only when
 the loop's minutes are at least 12: a shorter slice would never cache such a run, and would be cut and
 retaken for ever. A slice that ran to its end comes back to the Mac as a sweep chunk's output does,
 unless another host has run its units meanwhile, and once every unit has run the Mac joins the slices'
 tables into the run's report: the table one run over every mutant prints, in the same order, under the
-first slice's order of configurations. Seeds come first: a host runs a slice only after a sweep chunk, so a
+first slice's order of configurations or tests. Seeds come first: a host runs a slice only after a sweep chunk, so a
 queued run takes at most every other chunk, and only hosts reached by ssh, the Linux ones, run slices,
 which keeps hours of TLC off the M4 Pro. A slice that fails leaves its run to the other hosts, since a
 full disk or an offline fetch fails one host; a second host's failure, which a fault of the spec (an
@@ -126,7 +128,9 @@ it runs and since when, the seed-hours its recorded chunks gave today and this w
 nothing ("outside 22:00-07:00", "a boxrun run holds the heavy lock", "1 waiting in res", unreachable),
 then each mutation run and how many of its units have run. `scripts/fleet.sh mutate <model> [cfg ...]`
 queues a spec mutation run at the head of main (`-ref` another commit), on the model's `ci`
-configurations or those named; the commit needs `scripts/mutate-part.sh`. The loop is the binary built
+configurations or those named; the commit needs `scripts/mutate-part.sh`. `scripts/fleet.sh mutate
+[-sites re] <package dir> [test ...]` queues a Go mutation run, on the package's seeded tests or those
+named; the commit needs `scripts/gomut-part.sh`. The loop is the binary built
 when it started, whose commit `status` prints, and runs the scripts of the commit each chunk runs at:
 `scripts/fleet-chunk.sh` keeps its arguments, so a loop older or newer than the commit launches it alike.
 Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): the fleet file `hosts`,
