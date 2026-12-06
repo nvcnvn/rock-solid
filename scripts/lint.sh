@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the file size limits and every Go check: formatting, vet, the sans-IO analyzer, staticcheck, known vulnerabilities and dependency licenses.
+# Runs the model gate, the file size limits, a parse of every script and every Go check: formatting, vet, the sans-IO analyzer, staticcheck, known vulnerabilities and dependency licenses.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,6 +8,7 @@ scripts/model-gate-test.sh
 scripts/sizes.sh
 scripts/sizes-test.sh
 scripts/land-test.sh
+for f in scripts/*.sh; do bash -n "$f"; done
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 export GOTOOLCHAIN
