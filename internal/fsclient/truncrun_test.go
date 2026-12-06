@@ -294,10 +294,14 @@ func (m *metaRep) punched(acts []core.Action) []core.Action {
 	return append(acts, m.pcout.Actions...)
 }
 
+// truncJitter is the most a message of the truncate run takes past the network's least, so that a
+// write sent before a cut can land after its purge's punch, the window neg-no-drain needs.
+const truncJitter = core.Tick(2000)
+
 // newTruncRun is the mount's run with the truncate workload in place of close-to-open's, and the
 // shard's leader running its purger.
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
-	r := newFSRun(t, seed, p)
+	r := newFSRunJitter(t, seed, p, truncJitter)
 	r.truncating = true
 	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{},
 		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
@@ -320,7 +324,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 		}
 		truncates, words = truncates+r.tg.truncates, words+r.tg.words
 	})
-	if seeds.Default() && (truncates < 2250 || words < 3300000) {
+	if seeds.Default() && (truncates < 1400 || words < 2150000) {
 		t.Fatalf("%d truncates seen, %d words read", truncates, words)
 	}
 }
@@ -339,8 +343,8 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{noCut: true}, 1},
 		{plants{extendOverPurge: true}, 1},
 		{plants{daemonPunch: true}, 1},
-		{plants{tailInMemory: true}, 1},
-		{plants{noDrain: true}, 61},
+		{plants{tailInMemory: true}, 2},
+		{plants{noDrain: true}, 121},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.inv.Only(invTruncCut)

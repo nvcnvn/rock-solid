@@ -285,8 +285,12 @@ func devAt(i int) core.NodeID { return core.NodeID{Node: uint32(3 + i)} }
 // start at 0, have no restart wait left.
 var storageClock = sim.Clock{Now: 5_000_000, Raw: 5_000_226}
 
-func newFSRun(t testing.TB, seed uint64, p plants) *fsRun {
+func newFSRun(t testing.TB, seed uint64, p plants) *fsRun { return newFSRunJitter(t, seed, p, 0) }
+
+// newFSRunJitter is newFSRun with each message's delay drawn up to jitter past the network's least.
+func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRun {
 	set := sim.DefaultSettings()
+	set.NetJitter = jitter
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]uint64{},
@@ -827,19 +831,6 @@ func (r *fsRun) ack() {
 			})
 		}
 	}
-}
-
-// current is the state of an up replica that has applied every entry any replica has, if any.
-func (r *fsRun) current() *meta.Shard {
-	for _, m := range r.reps {
-		if m.s == nil || !r.s.Node(uint32(m.i)).Up() {
-			continue
-		}
-		if idx, _ := m.s.Applied(); idx >= r.maxApplied {
-			return m.s
-		}
-	}
-	return nil
 }
 
 // crashed checks, at a daemon's crash, the chunks written against the current state, and counts it.

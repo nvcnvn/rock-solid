@@ -44,6 +44,19 @@ func (r *fsRun) purged() error {
 	return purgeMisses(s.Scan, r.last)
 }
 
+// current is the state of an up replica that has applied every entry any replica has, if any.
+func (r *fsRun) current() *meta.Shard {
+	for _, m := range r.reps {
+		if m.s == nil || !r.s.Node(uint32(m.i)).Up() {
+			continue
+		}
+		if idx, _ := m.s.Applied(); idx >= r.maxApplied {
+			return m.s
+		}
+	}
+	return nil
+}
+
 // each calls f with each of the current state's keys decoded, as long as f returns nil.
 func (r *fsRun) each(f func(k *meta.Key, v []byte) error) error {
 	s := r.current()
