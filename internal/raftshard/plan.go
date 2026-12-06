@@ -21,8 +21,9 @@ import (
 // joint. A learner counts as caught up once it
 // holds every entry committed by mark, the commit index of at most a heartbeat ago: one held to
 // the current commit index never catches up under steady writes over a slower link. It is promoted
-// only once it answered since the mark was taken: a match the leader learned before the learner's
-// node stopped would make a voter that is down.
+// only once it accepted an append up to the mark since the mark was taken, which the leader probes
+// each caught-up learner for: a match the leader learned before the learner's node stopped, or lost
+// its log, would make a voter that is down, and a heartbeat's answer says nothing of the log.
 func (s *Shard) reconcile(ctx *core.Context) {
 	now := ctx.Now
 	if len(s.plan) == 0 && s.leave == 0 || s.settled() {
@@ -31,6 +32,15 @@ func (s *Shard) reconcile(ctx *core.Context) {
 	st := s.rn.BasicStatus()
 	if now >= s.markAt {
 		s.mark, s.markAt, s.answered = st.Commit, now+HeartbeatTick*TickInterval, s.answered[:0]
+		if st.RaftState == raft.StateLeader {
+			s.rn.WithProgress(func(id uint64, _ raft.ProgressType, pr tracker.Progress) {
+				// etcd-raft sends a caught-up follower in StateReplicate no append while the group
+				// is idle; in StateProbe its next heartbeat answer draws one.
+				if pr.IsLearner && pr.State == tracker.StateReplicate && pr.Match >= st.Commit {
+					s.rn.ReportUnreachable(id)
+				}
+			})
+		}
 	}
 	if st.RaftState != raft.StateLeader || s.committed != st.Term {
 		return
@@ -104,7 +114,7 @@ func (s *Shard) planned(id uint64) bool {
 // change is the next configuration change toward the plan: add a planned replica the configuration
 // lacks as a learner; remove a learner the plan dropped, once every planned replica is a member, so
 // the configuration shows a leader on an older plan stale before anything is removed; swap a learner holding every entry up
-// to commit, and that answered since the mark, for a voter the plan dropped, or promote it if none; remove a voter the plan
+// to commit, and that accepted an append up to the mark since it was taken, for a voter the plan dropped, or promote it if none; remove a voter the plan
 // dropped once every planned replica votes.
 func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 	planned := s.planned
