@@ -34,12 +34,15 @@ func (s *GroupStatus) rate(n, live uint32, causes []string) {
 	}
 }
 
-// haltWhy is how a group's voters halted, at an entry their release cannot decode or by a replica
-// comparison, with what to do about each; all is whether every voter halted.
+// haltWhy is how a group's voters halted, at an entry their release cannot decode, by a replica
+// comparison or on a lost log, with what to do about each; all is whether every voter halted.
 func haltWhy(causes []string, all bool) string {
 	var why []string
 	if slices.Contains(causes, "decode") {
 		why = append(why, "at an entry their release cannot decode, so run the release of the group's other voters on their nodes")
+	}
+	if slices.Contains(causes, "lost log") {
+		why = append(why, "on a heartbeat showing their disk lost writes they had acknowledged, under the same log, which the control plane replaces them for after refill_after, so check that disk for a volatile write cache or a restored image")
 	}
 	switch {
 	case slices.Contains(causes, "comparison") && all:

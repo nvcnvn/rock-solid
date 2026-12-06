@@ -79,7 +79,7 @@ type Shard struct {
 	free  [][]byte
 	txn   Txn
 	res   Result
-	// halted is the index of the committed entry the replica stopped applying at, one it could not decode or a verdict that halted it, or 0; newest is the newest entry format it decodes.
+	// halted is the index of the committed entry the replica stopped applying at, one it could not decode, a verdict that halted it or the first it did not apply when it halted on a lost log, or 0; newest is the newest entry format it decodes.
 	halted   uint64
 	haltedBy HaltCause
 	newest   byte
@@ -236,9 +236,13 @@ func (s *Shard) notLeader() NotLeader {
 	return nl
 }
 
-// after runs the replica comparison, then answers every Txn waiting or gathered dropped once the
+// after takes a Raft replica's halt on a lost log as the replica's, at the first entry it did not
+// apply, runs the replica comparison, then answers every Txn waiting or gathered dropped once the
 // replica left its group or halted, as it applies nothing more.
 func (s *Shard) after(ctx *core.Context) {
+	if s.halted == 0 && s.raft.Halted() {
+		s.halted, s.haltedBy = s.state.applied+1, HaltLostLog
+	}
 	if s.compare(ctx); s.out.Raft.Removed || s.halted != 0 {
 		s.drop(s.out)
 	}
@@ -306,7 +310,7 @@ func (s *Shard) Deleting(dst []chunkstore.DeletingVolume) []chunkstore.DeletingV
 // Name is the replica's group and replica ID.
 func (s *Shard) Name() (group, id uint64) { return s.group, s.id }
 
-// Halted is the index of the committed entry the replica stopped applying at, one it could not decode or a verdict that halted it, or 0.
+// Halted is the index of the committed entry the replica stopped applying at, one it could not decode, a verdict that halted it or the first it did not apply when it halted on a lost log, or 0.
 func (s *Shard) Halted() uint64 { return s.halted }
 
 // HaltCause is why the replica halted, 0 while it runs.

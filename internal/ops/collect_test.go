@@ -313,7 +313,8 @@ func TestHealthStates(t *testing.T) {
 
 // A halted voter's group says how the voter halted and what that calls for.
 func TestAHaltedVoterSaysWhyItHalted(t *testing.T) {
-	for cause, want := range map[string]string{"decode": "run the release of the group's other voters", "comparison": "rock-solid support-bundle"} {
+	for cause, want := range map[string]string{"decode": "run the release of the group's other voters", "comparison": "rock-solid support-bundle",
+		"lost log": "volatile write cache"} {
 		c := newCluster(1)
 		c.node(1).Replicas[0].HaltIndex, c.node(1).Replicas[0].HaltCause = 50, cause
 		st := c.status()

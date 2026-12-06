@@ -53,14 +53,15 @@ type HaltReport struct {
 	Age              core.Tick
 }
 
-// HaltCause is why a replica halted: at a committed entry its release cannot decode, or at a
-// verdict of the replica comparison.
+// HaltCause is why a replica halted: at a committed entry its release cannot decode, at a
+// verdict of the replica comparison, or on a heartbeat showing it lost the log it ran under.
 type HaltCause uint8
 
 // The halt causes.
 const (
 	HaltDecode HaltCause = iota + 1
 	HaltCompare
+	HaltLostLog
 )
 
 // String is the cause as the facts name it: "" for none, and "unknown" for one a later release
@@ -73,6 +74,8 @@ func (c HaltCause) String() string {
 		return "decode"
 	case HaltCompare:
 		return "comparison"
+	case HaltLostLog:
+		return "lost log"
 	}
 	return "unknown"
 }

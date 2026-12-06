@@ -826,6 +826,43 @@ func TestACrashBeforeTheFlushLosesTheEntryAndTheLeaderResendsIt(t *testing.T) {
 	}
 }
 
+// C's log is wiped and its node starts it again under its old ID on empty storage. A takes C's
+// rejection of its append, which names a log below C's match, as lost rather than resending at
+// once; A's heartbeat, whose commit index passes C's log, halts C, which answers nothing after,
+// and A and B go on committing.
+func TestAWipedReplicaUnderItsOldIDIsFenced(t *testing.T) {
+	n := newNet(t, 3, 1)
+	n.elect(0)
+	n.propose(0, []byte("a"))
+	n.settle()
+	n.r[2].st = NewStorage()
+	n.start(2, lease.Time{})
+	n.propose(0, []byte("b"))
+	toC := 0
+	n.settleKeeping(func(e envelope) bool {
+		if e.to == 2 {
+			toC++
+		}
+		if toC > 5 {
+			t.Fatalf("A sent C %d messages for one append", toC)
+		}
+		return true
+	})
+	n.advance(HeartbeatTick * TickInterval)
+	n.settle()
+	if !n.r[2].s.halted {
+		t.Fatal("C runs on under its old ID")
+	}
+	if sent := n.recv(2, 0, raftpb.Message{Type: raftpb.MsgApp, From: 1, To: 3, Term: n.term(0)}); len(sent) != 0 {
+		t.Fatalf("the fenced replica answered %v", types(sent))
+	}
+	n.propose(0, []byte("c"))
+	n.settle()
+	if last, _ := n.r[2].st.LastIndex(); last != 0 || !n.committed(1, "c") {
+		t.Fatalf("C holds %d entries; B applied c: %v", last, n.committed(1, "c"))
+	}
+}
+
 // BenchmarkProposal is one 128-byte proposal replicated, flushed and committed on three replicas
 // delivered by hand; its allocations are etcd-raft's and the Storage.Entries results it reads,
 // which TestCostPerGroup budgets.

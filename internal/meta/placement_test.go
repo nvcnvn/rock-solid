@@ -253,3 +253,30 @@ func TestOnThreeNodesAHaltedVoterStays(t *testing.T) {
 		t.Fatalf("voters %+v, want %+v", m.Groups[0].Voters, before.Voters)
 	}
 }
+
+// A voter halted on a lost log, in a group at its boot plan whose voters all report holding it,
+// the halted one among them, is replaced on another node once its node has reported the halt for
+// refill_after: the report of holding the plan does not keep it.
+func TestAVoterHaltedOnALostLogIsReplaced(t *testing.T) {
+	r, in := poolRun(t)
+	r.run(chunkstore.RefillAfter)
+	v := r.ctl.ShardMap().Groups[1].Voters[2]
+	r.reportReplicas(func(g *Group, w Replica) *ReplicaReport {
+		return &ReplicaReport{Group: g.ID, ID: w.ID, ConfIndex: 1, Voters: planIDs(g)}
+	})
+	halt := func(age core.Tick) {
+		nr := r.reports[v.Node]
+		nr.Meta, nr.Halts = true, []HaltReport{{Group: 2, ID: v.ID, Index: 2, Cause: HaltLostLog, Age: age}}
+		r.heartbeat(&nr)
+		r.settle(in)
+	}
+	halt(chunkstore.RefillAfter - sec)
+	if g := r.ctl.ShardMap().Groups[1]; g.Voters[2] != v {
+		t.Fatalf("a voter halted short of refill_after was replaced: %+v", g.Voters)
+	}
+	r.run(sec)
+	halt(chunkstore.RefillAfter)
+	if g := r.ctl.ShardMap().Groups[1]; slices.Contains(g.Voters, v) || slices.Contains(voterNodes(&g), v.Node) {
+		t.Fatalf("a voter halted on a lost log for refill_after stays: %+v", g.Voters)
+	}
+}

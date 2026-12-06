@@ -156,3 +156,25 @@ func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 	}
 	return raftpb.ConfChangeV2{}, false
 }
+
+// lostLog reports a message that shows a replica lost the log it ran under, for the caller to drop.
+// A heartbeat of this replica's term or later whose commit index, the leader's match for it, passes
+// its log halts it for good under its ID, as a replica that may have voted under the lost log
+// (LostLogFenced in models/voters); etcd-raft would panic. At a leader it is a rejection whose hint
+// is below the sender's match, which etcd-raft would answer with the same append at once, round
+// after round.
+func (s *Shard) lostLog(m *raftpb.Message) bool {
+	lost := false
+	switch {
+	case m.Type == raftpb.MsgHeartbeat:
+		last, _ := s.cfg.Storage.LastIndex()
+		if lost = m.Term >= s.rn.BasicStatus().Term && m.Commit > last; lost {
+			s.Halt()
+		}
+	case m.Type == raftpb.MsgAppResp && m.Reject:
+		s.rn.WithProgress(func(id uint64, _ raft.ProgressType, pr tracker.Progress) {
+			lost = lost || id == m.From && m.RejectHint < pr.Match
+		})
+	}
+	return lost
+}

@@ -62,6 +62,7 @@ var disagreements = []disagreement{
 	}},
 	{"halted", Act, func(c *cluster) { c.halt(2, "decode") }},
 	{"halted-by-comparison", Act, func(c *cluster) { c.halt(2, "comparison") }},
+	{"halted-lost-log", Act, func(c *cluster) { c.halt(2, "lost log") }},
 	{"purger-missing", Settling, func(c *cluster) { c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true} }},
 	{"purge-pending", Settling, func(c *cluster) {
 		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 2, StalledUs: 5_000_000}

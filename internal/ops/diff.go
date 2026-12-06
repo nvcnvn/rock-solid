@@ -621,6 +621,12 @@ func (d *differ) halted() {
 				x.Meaning = "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, from a voter still running, once a metadata node holds none of its group's voters (on three metadata nodes, not until one is free), but what set its state apart, a release that applies an update differently or a key changed on its disk, remains"
 				x.Action = fmt.Sprintf("check that %s runs the release of its group's other voters, and collect a support bundle for the halt's facts and recorder files; it keeps no replica's state, which the replacement deletes: rock-solid support-bundle --since %s", n, d.at.Add(-us(r.HaltAgeUs)-time.Hour).UTC().Format(time.RFC3339))
 			}
+			if r.HaltCause == "lost log" {
+				x.Kind = "halted-lost-log"
+				x.Text = fmt.Sprintf("replica %d of %s on %s halted: its leader's heartbeat showed its disk lost writes it had acknowledged, under the same log", r.ID, group, n)
+				x.Meaning = "it counts toward no majority; the control plane replaces it after refill_after, by the deadline, on another node, but the disk that lost them, a write cache that lied or an older image restored, remains"
+				x.Action = fmt.Sprintf("check %s's disk for a volatile write cache or a restored image before it holds another voter: rock-solid explain group %s", n, d.groupArg(r.Group))
+			}
 			d.add(x)
 		}
 	}

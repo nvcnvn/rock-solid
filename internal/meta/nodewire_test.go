@@ -79,7 +79,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 func TestAHaltOfAnUnknownCauseDecodesAsUnknown(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
 	var m core.Msg
-	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltCompare + 1}}, Replicas: []ReplicaReport{{Group: 1, ID: 3}}}
+	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Cause: HaltLostLog + 1}}, Replicas: []ReplicaReport{{Group: 1, ID: 3}}}
 	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
 		t.Fatal(err)
 	}

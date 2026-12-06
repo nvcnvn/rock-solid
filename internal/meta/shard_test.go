@@ -739,6 +739,30 @@ func TestAHaltedFollowerTakesNoAppends(t *testing.T) {
 	c.tellRemoved(f, l)
 }
 
+// A follower whose log is wiped and that starts again under its old ID from its group's boot state
+// halts on its leader's first heartbeat, as one that lost its log (HaltLostLog), and the others
+// keep committing.
+func TestAWipedReplicaHaltsAsOneThatLostItsLog(t *testing.T) {
+	c := newGroup(t, 3, false)
+	l := c.elect()
+	f := (l + 1) % 3
+	for k := range uint64(3) {
+		c.txn(l, ops(Put(b("k"), be(k))), k+1)
+		c.settle()
+	}
+	c.n[f].recs = nil
+	c.restart(f)
+	c.heartbeat()
+	if h := c.n[f].s.Halted(); h == 0 || c.n[f].s.HaltCause() != HaltLostLog || c.n[f].s.HaltCause().String() != "lost log" {
+		t.Fatalf("the wiped follower halted at %d, cause %q", h, c.n[f].s.HaltCause())
+	}
+	c.txn(l, ops(Put(b("k"), be(9))), 9)
+	c.settle()
+	if a := c.answer(l, 9); a.Err != nil {
+		t.Fatalf("the others stopped committing: %+v", a)
+	}
+}
+
 // peerLost tells replica i that its connection to replica to failed, so its leader probes to again.
 func (c *group) peerLost(i, to int) {
 	c.call(i, func(ctx *core.Context, out *Output) {

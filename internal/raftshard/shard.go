@@ -369,6 +369,9 @@ func (s *Shard) Term() uint64 { return s.rn.BasicStatus().Term }
 // Halt reports that the state machine stopped applying, at an entry it cannot decode or one that halts it. The replica then acts as a down one, so its log stops growing and the control plane replaces it: it takes no Raft message but, while it leads, its followers' answers, campaigns in no election and fortifies no leader, hands its leadership on while it leads, answers an ask about it as gone once it no longer leads, since a follower still supporting it would refuse every other candidate for good, and still learns of its removal.
 func (s *Shard) Halt() { s.halted, s.timeoutTerm, s.timeoutFrom = true, 0, 0 }
 
+// Halted reports whether the replica halted, as Halt has it or on a heartbeat that showed its log lost.
+func (s *Shard) Halted() bool { return s.halted }
+
 // Flushing reports whether a round is in flight, so the next Ready waits for its Durable.
 func (s *Shard) Flushing() bool { return s.round != 0 }
 
@@ -562,6 +565,7 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	// election timeout with proposals dropped; it is stepped once no round is.
 	case m.Type == raftpb.MsgTimeoutNow && s.round != 0:
 		s.timeoutTerm, s.timeoutFrom = m.Term, m.From
+	case kind == kindRaft && s.lostLog(&m):
 	case m.Type == raftpb.MsgSnap && s.cfg.CheckSnapshot != nil && (m.Snapshot == nil || !s.cfg.CheckSnapshot(m.Snapshot.Data)):
 		s.stats.Undecodable++
 	default:
