@@ -30,6 +30,13 @@ cd "$(dirname "$self")/.."
 base=${RS_SOAK_BASE:-$HOME/soak}
 src=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}
 mkdir -p "$base"
+# roomy refuses to start a run with under RS_SOAK_FREE_GB (30) free: a run's disks take about
+# 12 GB, and a full disk ended the soak with its last failure unkept.
+roomy() {
+	local free
+	free=$(($(df --output=avail -k "$base" | tail -1) >> 20))
+	[ "$free" -ge "${RS_SOAK_FREE_GB:-30}" ] || { echo "soak.sh: $free GB free in $base, under RS_SOAK_FREE_GB (${RS_SOAK_FREE_GB:-30})" >&2; return 1; }
+}
 
 if [ "${1:-}" = --forever ]; then
 	exec 8>"$base/forever.lock"
@@ -41,6 +48,7 @@ if [ "${1:-}" = --forever ]; then
 			sleep 600
 			continue
 		fi
+		roomy || exit 1
 		rm -rf "$base/src" && mkdir "$base/src"
 		git archive "$sha" | tar -x -C "$base/src"
 		echo "soak.sh: soaking $sha for ${RS_SOAK_HOURS:-6} h"
@@ -51,6 +59,7 @@ fi
 
 exec 9>"$base/run.lock"
 flock -n 9 || { echo "soak.sh: another run uses $base" >&2; exit 1; }
+roomy || exit 1
 tree=${RS_SOAK_TREE:-$PWD}
 minutes=${RS_SOAK_MINUTES:-60}
 seed=${RS_SOAK_SEED:-$(date +%s)}
@@ -188,6 +197,8 @@ cleanup() {
 	# The disks are kept for `rock-solid inspect`; their unwritten ranges need no space.
 	for d in "$work"/dev-* "$work/ctl-disk"; do fallocate -d "$d" 2>/dev/null || true; done
 	mv "$work" "$kept"
+	# Only the newest RS_SOAK_KEEP (3) kept runs keep their disks; an older one keeps its logs and views.
+	ls -d "$base"/kept.* | head -n -"${RS_SOAK_KEEP:-3}" | while read -r k; do rm -f "$k"/dev-* "$k/ctl-disk"; done
 	summary "$kept" "$rc"
 }
 trap cleanup EXIT
@@ -250,6 +261,13 @@ run_wl() {
 	sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/wl/$name.pid" "$@" >>"$out" 2>&1
 }
 
+# shrunk reports an fsx size error whose fstat and lseek agree on a size short of fsx's.
+shrunk() {
+	local e s k
+	read -r e s k < <(sed -n 's/^Size error: expected \(0x[0-9a-f]*\) stat \(0x[0-9a-f]*\) seek \(0x[0-9a-f]*\)$/\1 \2 \3/p' "$1") || return 1
+	[ "$s" = "$k" ] && ((s < e))
+}
+
 fsx_loop() {
 	local m=$1 mnt=$work/mnt-$1 i=0 s t out rc
 	sudo mkdir -p "$mnt/fsx-$m" "$work/fsxlog-$m"
@@ -268,8 +286,11 @@ fsx_loop() {
 		# owes every read through the handle. fsx prints a failed lseek(SEEK_END), whose GETATTR
 		# through the handle failed the same way, as a size error at seek -1, without its errno. A
 		# write() the kernel sent as several WRITEs returns the bytes of those before the one that
-		# failed, which fsx prints as a short write.
-		if { grep -q 'Input/output error\|^Size error: .* seek 0xffffffffffffffff$\|^short write: ' "$out" || [ $rc = 135 ]; } && faulted "$m" "$t"; then
+		# failed, which fsx prints as a short write, and a read() whose later pages failed returns
+		# the earlier ones, a short read. A crash loses the writes past the committed size that no
+		# fsync followed (-y syncs a write, not a copy, mapped write, fallocate or truncate) and
+		# reports them at the next fsync or close; until then fstat and lseek show the committed size.
+		if { grep -q 'Input/output error\|^Size error: .* seek 0xffffffffffffffff$\|^short write: \|^short read: ' "$out" || shrunk "$out" || [ $rc = 135 ]; } && faulted "$m" "$t"; then
 			echo "$(date -u '+%F %T') fsx run $i on mount $m (seed $s): EIO after a fault on its client$([ $rc = 135 ] && echo ', as SIGBUS')" >>"$work/expected.log"
 			continue
 		fi
