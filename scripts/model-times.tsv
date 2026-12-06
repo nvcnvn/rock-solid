@@ -264,6 +264,8 @@ voters/ci-live-moved.cfg	308
 voters/ci-live.cfg	12
 voters/ci-replace-live.cfg	109
 voters/ci-replace-rounds.cfg	111
+voters/ci-replace-twice.cfg	285
+voters/ci-replace-twice-live.cfg	419
 voters/ci-replace.cfg	432
 voters/ci-restart.cfg	510
 voters/ci-start-live-5.cfg	46
@@ -279,6 +281,7 @@ voters/neg-campaign-unapplied.cfg	274
 voters/neg-conf-commit-not-durable.cfg	8
 voters/neg-delete-on-plan.cfg	1
 voters/neg-delete-unrecorded.cfg	162
+voters/neg-delete-waits-on-deleted.cfg	308
 voters/neg-eager.cfg	10
 voters/neg-fence-wedge.cfg	4
 voters/neg-halted-keeps-leading.cfg	3

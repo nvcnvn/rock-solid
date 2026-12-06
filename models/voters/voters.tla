@@ -160,6 +160,9 @@ CONSTANTS
     DeleteRecorded,     \* a removed replica is deleted only once, for each replica it recorded or
                         \* applied a fence of, another undeleted replica holding a log did too
                         \* (FALSE: once the plan is complete)
+    DeletedStayDown,    \* a deleted replica never starts again: one whose log is lost finds
+                        \* itself deleted in an answer and refuses itself, so no deletion waits
+                        \* on a record of a deleted replica (FALSE: it starts again as a new log)
     Ask                \* how a replica whose log was lost takes its peers' answers: "rounds", one
                         \* answer at a time, deciding on the second of two full rounds in a row
                         \* with the same peers answering with no log, as the code does; "once",
@@ -782,10 +785,12 @@ PlanDone == CurPlan \subseteq reported
 \* A deleted replica's answer names nobody, so it is deleted only once its records and fences
 \* outlive it in another's: otherwise a replica only it recorded starts again after losing its log
 \* and votes again in a term its lost log voted in. As in Hear, a record matters only while a log
-\* can still be lost or the replica it names holds none.
+\* can still be lost or the replica it names holds none; with DeletedStayDown not one of a deleted
+\* replica, which never starts again, so successive replacements, whose new voters never heard
+\* the deleted ones, do not wait on each other for good.
 RecordedElsewhere(r) ==
     \A x \in heard[r] \cup Cleared(r) :
-        Cardinality(lost) < MaxWipes \/ x \in nolog =>
+        (DeletedStayDown => ~gone[x]) /\ (Cardinality(lost) < MaxWipes \/ x \in nolog) =>
             \E q \in Replicas \ (nolog \cup {r}) : ~gone[q] /\ x \in heard[q] \cup Cleared(q)
 
 Delete(r) ==
@@ -834,6 +839,7 @@ Die(r) ==
 \* r's log is lost: its node stops, with no log to start from.
 Wipe(r) ==
     /\ Cardinality(lost) < MaxWipes /\ r \notin Stopped \cup dead \cup nolog /\ haltAt[r] = 0
+    /\ DeletedStayDown => ~gone[r]
     /\ lost' = lost \cup {r}
     /\ nolog' = nolog \cup {r}
     /\ up' = [up EXCEPT ![r] = FALSE]
@@ -974,11 +980,11 @@ FairCrash(r) == Leads(r) /\ Crash(r)
 FairWipe(r) == r \notin Plan /\ ~Leads(r) /\ BaseVoters \cap nolog = {} /\ Wipe(r)
 FairHalt(r) == Leads(r) /\ Halt(r)
 
-FairSpec ==
-    /\ Init
-    /\ [][LiveSteps \/ LiveElect \/
-          \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ FairWipe(r) \/
-          \E l, i \in Replicas : HandOffFails(l, i)]_vars
+FairNext ==
+    \/ LiveSteps \/ LiveElect
+    \/ \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ FairWipe(r)
+    \/ \E l, i \in Replicas : HandOffFails(l, i)
+Fairness ==
     /\ WF_vars(LiveElect)
     /\ \A l \in Replicas : WF_vars(LiveTransfer(l))
     /\ \A i, j \in Replicas : WF_vars(Replicate(i, j))
@@ -987,6 +993,16 @@ FairSpec ==
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
     /\ \A i \in Replicas : WF_vars(\E l, d \in Replicas : Swap(i, l, d))
+
+FairSpec == Init /\ [][FairNext]_vars /\ Fairness
+
+\* Deletions too are weakly fair, and a removed replica that missed its removal learns it from a
+\* peer, as a node keeps asking its peers whether its replica is still a member.
+FairDeleteSpec ==
+    /\ Init
+    /\ [][FairNext \/ \E r, p \in Replicas : Notice(r, p)]_vars
+    /\ Fairness
+    /\ \A r \in Replicas : WF_vars(Delete(r)) /\ WF_vars(\E p \in Replicas : Notice(r, p))
 
 \* No replica holds the leave (a state constraint): the joint configuration stays.
 NoLeave == \A r \in Replicas : \A k \in 1 .. Len(log[r]) : log[r][k].cfg # Conf(Plan, {}, {})
@@ -1002,6 +1018,9 @@ DeletedThenLost ==
     /\ (\A r \in Replicas : ~gone[r]) =>
            /\ nolog = {} \/ elected = {<<1, Kept>>}
            /\ \A e \in elected : e[1] = MaxTerm => e[2] = Dropped
+
+\* No log is lost (a state constraint), while MaxWipes > 0 makes every record count, as the code's do.
+NoneLost == lost = {}
 
 \* No leader asks for support (a state constraint): support only narrows whom a voter
 \* votes for, so every election and commit stays reachable, and lease reads go unchecked.
@@ -1109,6 +1128,9 @@ NewStarts == <>((Plan \ BaseVoters) \cap nolog = {})
 \* A replica that a peer holding a log applied a fence of holds no log: the fence keeps it refused.
 FencedStayDown ==
     \A r \in Replicas : (\E p \in Replicas \ nolog : ~gone[p] /\ r \in Cleared(p)) => r \in nolog
+
+\* Every replica that learned its removal is deleted.
+RemovedDeleted == \A r \in Replicas : out[r] ~> gone[r]
 
 \* With a voter down for good, the swap commits on the survivors.
 SwapCommits == <>(ChosenConf = Conf(CurPlan, {}, {}))
