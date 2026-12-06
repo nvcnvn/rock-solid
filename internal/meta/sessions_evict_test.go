@@ -15,7 +15,7 @@ import (
 func TestAnEvictionOnlyStopsRenewals(t *testing.T) {
 	r := newCtlRun(t)
 	c := r.startSessions(1)[0]
-	if err := r.ctl.Evict(c.id+1, 7); !errors.Is(err, ErrUnknownSession) {
+	if err := r.ctl.Evict(c.id+1, 7, r.now); !errors.Is(err, ErrUnknownSession) {
 		t.Fatalf("evicting an unknown session: %v", err)
 	}
 	for range 2 {
@@ -23,7 +23,7 @@ func TestAnEvictionOnlyStopsRenewals(t *testing.T) {
 		r.renew(c, r.now)
 	}
 	last := r.now
-	if err := r.ctl.Evict(c.id, 7); err != nil {
+	if err := r.ctl.Evict(c.id, 7, r.now); err != nil {
 		t.Fatal(err)
 	}
 	asked := r.now
@@ -38,7 +38,7 @@ func TestAnEvictionOnlyStopsRenewals(t *testing.T) {
 			t.Fatalf("fenced %v %v after the last renewal", r.fenced(c.id), r.now-last)
 		}
 		if r.now == last+sec {
-			if err := r.ctl.Evict(c.id, 8); err != nil {
+			if err := r.ctl.Evict(c.id, 8, r.now); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -60,7 +60,7 @@ func TestARegainedLeaseForgetsEvictions(t *testing.T) {
 	c := r.startSessions(1)[0]
 	r.tick(sec)
 	r.renew(c, r.now)
-	if err := r.ctl.Evict(c.id, 7); err != nil {
+	if err := r.ctl.Evict(c.id, 7, r.now); err != nil {
 		t.Fatal(err)
 	}
 	r.tick(sec)

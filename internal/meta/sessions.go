@@ -230,14 +230,14 @@ func stretch(dl, dc core.Tick) core.Tick {
 // PlantEvictAtOnce plants neg-evict-at-once, for the runs of other packages that read a leader's facts.
 func (c *Control) PlantEvictAtOnce() { c.plant.evictAtOnce = true }
 
-// Evict stops renewing session id, as node by asks, which is fenced once its lease runs out on the
-// leader's clocks.
-func (c *Control) Evict(id uint64, by uint32) error {
+// Evict stops renewing session id, as node by asks at now (CLOCK_BOOTTIME), which is fenced once
+// its lease runs out on the leader's clocks.
+func (c *Control) Evict(id uint64, by uint32, now core.Tick) error {
 	if !c.live(id) {
 		return ErrUnknownSession
 	}
 	if tm := c.timer(id, c.seen); !tm.evict {
-		tm.evict, tm.evictBy, tm.evictAt = true, by, c.seen.Boot
+		tm.evict, tm.evictBy, tm.evictAt = true, by, now
 	}
 	return nil
 }
