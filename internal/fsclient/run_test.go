@@ -140,12 +140,12 @@ type fsRun struct {
 	// zeroOwed has the devices take a granted flush of a file a handle owes a refusal's loss on as
 	// zeros and answer it done: a flush that succeeded, lost.
 	zeroOwed bool
-	hist      *sim.History
-	inv       sim.Invariants
-	reps      [3]*metaRep
-	devs      [3]*devRep
-	ds        [clientNodes]*daemon
-	files     [2]runFile
+	hist     *sim.History
+	inv      sim.Invariants
+	reps     [3]*metaRep
+	devs     [3]*devRep
+	ds       [clientNodes]*daemon
+	files    [2]runFile
 
 	// copying has each writer copy its file's bytes too, copyErr the first read back that missed them.
 	copying bool
@@ -212,6 +212,8 @@ type fsRun struct {
 	// refusedAt are, per client node in a run writing back and per inode, the times a device
 	// refused a flush of the file's for space, which loses the flush's acknowledged bytes.
 	refusedAt [clientNodes]map[uint64][]core.Tick
+	// refusedRange are the file's bytes each refusal of refusedAt lost, from and to.
+	refusedRange [clientNodes]map[uint64][][2]uint64
 	// refusing is, per client node and chunk write ID, whether devices refuse that write: decided
 	// at its first arrival, so that no resend of a refused write lands.
 	refusing [clientNodes]map[core.RequestID]bool

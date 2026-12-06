@@ -267,6 +267,11 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 		r.refusedAt[k] = map[uint64][]core.Tick{}
 	}
 	r.refusedAt[k][ino] = append(r.refusedAt[k][ino], now)
+	if r.refusedRange[k] == nil {
+		r.refusedRange[k] = map[uint64][][2]uint64{}
+	}
+	from := uint64(u.Chunk.Index)*core.ChunkSize + uint64(u.Off)
+	r.refusedRange[k][ino] = append(r.refusedRange[k][ino], [2]uint64{from, from + uint64(u.Len)})
 	for _, q := range r.ds[k].procs {
 		if q.ino == ino && q.owed == 0 {
 			q.owed = now

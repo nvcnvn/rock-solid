@@ -47,7 +47,8 @@ type cut struct {
 // ghostWrite is a write of the truncate run: its history operation, its bytes, the completion of
 // the last truncate its process made before it, and when an fsync or close of its handle that
 // returned after it did, 0 until one did. A write an fsync or close failed after is lost for
-// good: as with errseq_t, a later one returning 0 covers only the writes since.
+// good, as with errseq_t a later one returning 0 covers only the writes since, unless it failed
+// ENOSPC and no flush a device refused since the write overlaps it: that fsync or close flushed it.
 type ghostWrite struct {
 	op, daemon int
 	ino        uint64
@@ -165,7 +166,7 @@ func (pr *runProc) truncNext() {
 		case sim.FileFsync, sim.FileClose:
 			for _, w := range r.tg.byIno[op.Input[0]>>8] {
 				if wo := r.hist.Ops()[w.op]; w.synced == 0 && !w.lost && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
-					if ok {
+					if ok || op.Output[0] == uint64(ENOSPC) && !r.refusedUnder(pr.d.k, w, wo.Invoke) {
 						w.synced = op.Complete
 					} else {
 						w.lost = true
@@ -214,6 +215,16 @@ func (pr *runProc) truncNext() {
 			p.Read(8*int64(rng.Below(uint64(size+sim.PageSize)/8)), 8*int(rng.Range(1, 1024)))
 		}
 	}
+}
+
+// refusedUnder is whether a device refused, since invoke, a flush of daemon k's that overlaps w.
+func (r *fsRun) refusedUnder(k int, w *ghostWrite, invoke core.Tick) bool {
+	for i, at := range r.refusedAt[k][w.ino] {
+		if rg := r.refusedRange[k][w.ino][i]; at >= invoke && rg[0] < w.end && w.off < rg[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // checkRead checks what pr's read at off returned, in a handle opened after the cuts it is checked
@@ -321,14 +332,15 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 
 // The truncate run: both nodes' processes write, truncate down and up, fsync and read the same
 // files under the mount run's faults, writing back on odd seeds, so that writes land at their
-// flush, but each fence only once its daemon's lease ran out, while
-// the shard's leader purges: no read in a handle opened after a truncate the state applied finds
-// a word the other node wrote before it at or past its size, none finds zero where a write an fsync covered stood, unless a truncate could cut it, and
-// after a truncate the size grows only by what writes and truncates since reach. Once faults heal,
-// each purge ends within purgeWait of its last cut, and a call that may wait for a purge is timed
-// from its end.
+// flush, but each fence only once its daemon's lease ran out, while the shard's leader purges: no
+// read in a handle opened after a truncate the state applied finds a word the other node wrote
+// before it at or past its size, none finds zero where a write an fsync covered stood, with none
+// failing between, unless a truncate could cut it, and after a truncate the size grows only by
+// what writes and truncates since reach. Once faults heal, each purge ends within purgeWait of its
+// last cut, and a call that may wait for a purge is timed from its end. Writing back, devices
+// refuse some buffered flushes for space.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
-	var truncates, words int
+	var truncates, words, refused int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newTruncRun(t, seed, plants{})
 		r.writeBack = seed%2 == 1
@@ -336,9 +348,14 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		truncates, words = truncates+r.tg.truncates, words+r.tg.words
+		for _, m := range r.refusedAt {
+			for _, ts := range m {
+				refused += len(ts)
+			}
+		}
 	})
-	if seeds.Default() && (truncates < 1400 || words < 2150000) {
-		t.Fatalf("%d truncates seen, %d words read", truncates, words)
+	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30) {
+		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused", truncates, words, refused)
 	}
 }
 
