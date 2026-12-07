@@ -181,10 +181,7 @@ func (r *Replica) report(ctx *core.Context, out *ReplicaOutput) {
 		}
 	}
 	r.frame = AppendReport(r.frame[:0], rp)
-	a := core.Action{Kind: core.ActNetSend, Peer: r.auth}
-	if Attach(ctx.Pool, &a.Msg, r.frame, core.NoBuf) == nil {
-		out.Actions = append(out.Actions, a)
-	}
+	r.sendLong(ctx, r.auth, out)
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: ReportTimer, At: ctx.Now + RetryAfter})
 }
 

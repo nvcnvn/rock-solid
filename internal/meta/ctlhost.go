@@ -488,7 +488,7 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 		if id == h.id || !known {
 			continue
 		}
-		a := core.Action{Kind: core.ActNetSend, Peer: to}
+		a := core.Action{Kind: core.ActNetSend, Peer: to, Reply: true}
 		if EncodeNodeReport(ctx.Pool, h.group, &h.own, &a.Msg) == nil {
 			out.Actions = append(out.Actions, a)
 		}

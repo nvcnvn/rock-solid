@@ -357,7 +357,7 @@ func (n *Node) session(ctx *core.Context, out *Output) {
 		return
 	}
 	var at core.Tick
-	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl()}
+	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
 	if req, ok := n.sess.Starting(); ok {
 		if (ctx.Now >= n.startAt || req != n.sent) && meta.EncodeSessionStart(ctx.Pool, n.cfg.Group, req, &a.Msg) == nil {
 			n.startAt, n.sent = ctx.Now+Interval, req
@@ -614,7 +614,7 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 		n.Ask(ctx, device, o.Ask, out)
 	}
 	if len(o.Evicts) != 0 {
-		a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl()}
+		a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
 		if meta.EncodeEvict(ctx.Pool, n.cfg.Group, o.Evicts, &a.Msg) == nil {
 			out.Actions = append(out.Actions, a)
 		}

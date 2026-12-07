@@ -874,7 +874,7 @@ func (d *Device) take(ctx *core.Context, out *DeviceOutput) {
 	out.Trace = append(out.Trace, d.rout.Trace...)
 	d.mail(d.rout.Mail)
 	if d.hasAuth && len(d.rout.Asks) != 0 {
-		a := core.Action{Kind: core.ActNetSend, Peer: d.auth}
+		a := core.Action{Kind: core.ActNetSend, Peer: d.auth, Reply: true}
 		if meta.EncodeAsks(ctx.Pool, d.cfg.Group, d.rout.Asks, &a.Msg) == nil {
 			out.Actions = append(out.Actions, a)
 		}
@@ -883,7 +883,7 @@ func (d *Device) take(ctx *core.Context, out *DeviceOutput) {
 		d.rp.ID++
 		d.rp.Activations, d.rp.Recovered = d.rout.Activations, d.rout.Recovered
 		d.frame = chunkstore.AppendReport(d.frame[:0], &d.rp)
-		a := core.Action{Kind: core.ActNetSend, Peer: d.auth}
+		a := core.Action{Kind: core.ActNetSend, Peer: d.auth, Reply: true}
 		if chunkstore.Attach(ctx.Pool, &a.Msg, d.frame, core.NoBuf) == nil {
 			out.Actions = append(out.Actions, a)
 		}

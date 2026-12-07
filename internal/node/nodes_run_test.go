@@ -106,8 +106,9 @@ type nodesRun struct {
 	hold func(dm *devMachine, a *core.Action) bool
 	// take, if set, sees and may change what a node mails each of its devices.
 	take func(dm *devMachine, o *Output)
-	// pools is how many pools setup places on the disks, from runPool up.
+	// pools is how many pools setup places on the disks, from runPool up, each of pgs PGs.
 	pools int
+	pgs   uint32
 	disk  runDisk
 	ring  *factsRing
 }
@@ -130,7 +131,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.PoolBytes = 32 << 20
 	set.MsgType = chunkstore.MsgType
 	set.ClockNum, set.ClockDen = 1, 2000
-	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, disk: d}
+	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Record(invVoters, &r.voterErr)
 	r.inv.Register(invLoops, r.loopsRun)
@@ -430,7 +431,7 @@ func (r *nodesRun) setup() error {
 	l := r.leader()
 	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
 		c := r.vs[l].h.Control()
-		replicas, pgs, limit := 2, uint32(8), &r.disk.writeLimit
+		replicas, pgs, limit := 2, r.pgs, &r.disk.writeLimit
 		if *limit == 0 {
 			limit = nil
 		}
@@ -769,4 +770,35 @@ func TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A settled cluster's pool buffers hold steady while it idles, with every disk leading enough PGs
+// that a replica's heartbeat goes in a pool buffer: one a send kept was a buffer a second, which
+// filled a storage loop's pool in hours and left it no room for a client's write (#124).
+func TestASettledClusterHoldsItsPoolBuffersSteady(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	r.pgs = 64
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	if !r.until(settleWithin, r.settled) {
+		t.Fatalf("never settled: %s", r.unsettled())
+	}
+	most := func() []int {
+		m := make([]int, firstStore+len(devicesOn))
+		for range 10 {
+			r.until(Interval, func() bool { return false })
+			for i := range m {
+				m[i] = max(m[i], r.s.Node(uint32(i)).Pool().Live())
+			}
+		}
+		return m
+	}
+	before := most()
+	r.until(60*Interval, func() bool { return false })
+	for i, n := range most() {
+		if n > before[i] {
+			t.Fatalf("node %d's pool held at most %d buffers over 10 s, and %d over 10 s a minute later", i, before[i], n)
+		}
+	}
 }
