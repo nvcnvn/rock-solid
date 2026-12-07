@@ -46,7 +46,7 @@
 ## Gate
 - A change reaches main only through `scripts/land.sh <name>` after pushing it as `gate/<name>`
   (`git push origin HEAD:gate/<name>`): it lands only when the `gate` workflow and every workflow whose
-  paths the change touches (`posix`, `maelstrom`) passed on that exact commit, and no run there failed.
+  paths the change touches (`posix`, `maelstrom`, `getting-started`) passed on that exact commit, and no run there failed.
   `scripts/gate-branch.sh` is the offline fallback when GitHub Actions is unavailable.
 - A job on a self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
   `pull_request`: its `runs-on` or `if:` says so.

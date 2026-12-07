@@ -28,7 +28,7 @@ them with their flags.
 ## 2. Give the storage node a disk
 
 A storage node formats a device only if its first 64 MiB read as zeros, so it never overwrites a drive
-that holds something. A new sparse file reads as zeros:
+that holds something. A file `fallocate` has just made reads as zeros:
 
 ```console
 $ sudo mkdir -p /var/lib/rock-solid /mnt/rs
@@ -75,6 +75,7 @@ A pool says how many copies of the data to keep and where. With one disk there i
 preset `none`. The command fails until the voter has elected itself and the disk has joined, so retry it;
 a `waiting:` line or two before it takes is expected:
 
+<!-- output: exact -->
 ```console
 $ until rock-solid pool 1 -ctl 1=127.0.0.1:7000 -preset none; do sleep 2; done
 rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds
@@ -83,6 +84,7 @@ pool 1 set
 
 Then a 10 GiB filesystem volume in that pool. It is volume 1, the one the node waits to mount:
 
+<!-- output: exact -->
 ```console
 $ rock-solid volume create -pool 1 -size 10737418240 -ctl 1=127.0.0.1:7000 -peers 2=127.0.0.1:7100
 volume 1 created
@@ -90,6 +92,7 @@ volume 1 created
 
 ## 5. Write a file
 
+<!-- output: exact -->
 ```console
 $ until mountpoint -q /mnt/rs; do sleep 1; done
 $ echo hello | sudo tee /mnt/rs/hello.txt
@@ -107,6 +110,7 @@ rock-solid:1     10G  4.0K   10G   1% /mnt/rs
 
 Your times, release, applied index and table will differ from these:
 
+<!-- exits: 1 -->
 ```console
 $ rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9400 --kubectl none
 default · 2026-12-07 14:39:30 UTC · read 2 of 2 nodes

@@ -1,9 +1,10 @@
 #!/bin/bash
 # Lands gate/<name> on main: the only way a change reaches main. It waits for every workflow run on
 # the branch's exact commit, and lands only when the gate workflow and each workflow whose push
-# paths the change touches (posix, maelstrom) passed on that commit. A required run that is missing,
-# as when the push's new commits touched none of its paths, is dispatched on the branch once. Then it
-# fast-forwards main, which must be an ancestor, and pushes it.
+# branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
+# getting-started) passed on that commit; a push filter it can't read stops it. A required run that
+# is missing, as when the push's new commits touched none of its paths, is dispatched on the branch
+# once. Then it fast-forwards main, which must be an ancestor, and pushes it.
 #   scripts/land.sh [--check] <name>
 # --check waits and reports, and lands nothing.
 set -euo pipefail
@@ -27,26 +28,35 @@ required=(gate)
 for wf in .github/workflows/*.yml; do
 	paths=$(python3 - "$wf" <<-'EOF'
 		import re, sys
-		lines = open(sys.argv[1]).read().splitlines()
+		wf = sys.argv[1]
+		lines = open(wf).read().splitlines()
 		on = push = False
-		out = []
+		got = {}
 		for i, l in enumerate(lines):
 		    if re.match(r'^on:', l): on = True; continue
 		    if on and re.match(r'^\S', l): break
 		    if on and re.match(r'^  \S', l): push = l.strip() == 'push:'; continue
-		    if not push: continue
-		    m = re.match(r'^    paths:\s*\[(.*)\]', l)
-		    if m: out += [p.strip() for p in m.group(1).split(',')]
-		    elif re.match(r'^    paths:\s*$', l):
+		    m = push and re.match(r'^    ([\w-]+):\s*(.*?)\s*$', l)
+		    if not m: continue
+		    key, rest = m.groups()
+		    items = None
+		    if rest.startswith('[') and rest.endswith(']'): items = rest[1:-1].split(',')
+		    elif rest == '':
+		        items = []
 		        for n in lines[i + 1:]:
 		            m = re.match(r'^      - (.+)', n)
 		            if not m: break
-		            out.append(m.group(1).strip().strip('"'))
-		print('\n'.join(out))
+		            items.append(m.group(1))
+		    got[key] = [x.strip().strip('"').strip("'") for x in items or [] if x.strip()]
+		if 'paths' not in got and 'paths-ignore' not in got: sys.exit()
+		for k, v in got.items():
+		    if k not in ('paths', 'branches'): sys.exit(f"land.sh: {wf}: its push has {k}, which land.sh does not read")
+		    if not v or any(x.startswith('!') for x in v): sys.exit(f"land.sh: {wf}: its push's {k} is not a list land.sh reads")
+		glob = lambda p: re.fullmatch(re.escape(p).replace(r'\*\*', '.*').replace(r'\*', '[^/]*'), 'gate/x')
+		if any(glob(b) for b in got.get('branches', ['**'])): print('\n'.join(got['paths']))
 	EOF
 	)
 	[[ -z $paths ]] && continue
-	grep -q 'branches: \[gate/\*\*\]' "$wf" || continue
 	specs=()
 	while read -r p; do specs+=(":(glob)$p"); done <<<"$paths"
 	git diff --quiet "origin/main...$sha" -- "${specs[@]}" || required+=("$(sed -n 's/^name: *//p' "$wf" | head -1)")

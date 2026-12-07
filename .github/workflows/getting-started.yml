@@ -1,0 +1,42 @@
+# The operator's Getting started page (scripts/getting-started.sh runs its commands) on a hosted runner:
+# nightly, on demand, and on a push to a gate branch that changes the page or the code the binary builds from.
+name: getting-started
+
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+  push:
+    branches: [gate/**]
+    paths:
+      - docs/operator/getting-started.md
+      - cmd/**
+      - internal/**
+      - third_party/**
+      - go.mod
+      - go.sum
+      - scripts/getting-started.sh
+      - .github/workflows/getting-started.yml
+
+concurrency:
+  group: getting-started-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  getting-started:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: timeout 15m scripts/getting-started.sh
