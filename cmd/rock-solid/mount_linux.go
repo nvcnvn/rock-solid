@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
-	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -164,37 +163,18 @@ func (m *mount) logMissing() {
 
 // fact is the mount as the node's facts show it at ctx.Now.
 func (m *mount) fact(ctx *core.Context) ops.Mount {
-	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "starting", LocksRefused: m.LocksRefused()}
-	if h := m.History(); h.Took != 0 {
-		f.SessionAgeUs, f.Previous = ctx.Now-min(h.Took, ctx.Now), h.Previous
-		if h.Fenced != 0 {
-			f.PreviousFencedAgeUs = ctx.Now - min(h.Fenced, ctx.Now)
-		}
-	}
+	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "mounted"}
+	m.Fact(ctx.Now, &f)
 	switch {
 	case errors.Is(m.pr.Err, meta.ErrOldRelease):
 		f.State, f.Error = "stopped", m.pr.Err.Error()
 	case m.pr.Err != nil:
 		f.State, f.Error = "attach failed", m.pr.Err.Error()
 	case m.pr.Mounted():
-		f.State = "mounted"
-		if op, since := m.Oldest(); op != "" {
-			f.Oldest, f.OldestAgeUs = op, ctx.Now-min(since, ctx.Now)
-		}
-		for l := range strings.Lines(string(m.Dump(nil))) {
-			if len(f.InHand) == ops.MaxInHand {
-				break
-			}
-			f.InHand = append(f.InHand, strings.TrimSpace(l))
-		}
-		if why := m.Refusing(); why != "" {
-			f.State, f.Error = "refusing changes", why
-		}
-		if m.NodeLocalLocks() {
-			f.Locks = "node-local until remount"
-		}
 	case m.missing != "":
 		f.State, f.Error = "waiting for volume record", m.missing
+	default:
+		f.State, f.Error = "starting", ""
 	}
 	return f
 }

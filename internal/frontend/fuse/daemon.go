@@ -17,6 +17,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // ReadyTimer is never armed but delivered by the loop's driver when the device has requests to read.
@@ -134,28 +135,11 @@ func (d *Daemon) Refused() error {
 // Params are the INIT parameters the mount negotiated, false before the kernel's INIT.
 func (d *Daemon) Params() (fuseproto.Params, bool) { return d.g.Params() }
 
-// NodeLocalLocks reports a mount whose INIT left locks to the node's kernel, as an older daemon
-// negotiated it: they exclude nothing across nodes until the volume is mounted again.
-func (d *Daemon) NodeLocalLocks() bool {
-	const both = fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
-	p, ok := d.g.Params()
-	return ok && p.Daemon.Flags&both != both
-}
+// NodeLocalLocks reports a mount whose INIT left locks to the node's kernel (fsclient.Mount.NodeLocalLocks).
+func (d *Daemon) NodeLocalLocks() bool { return d.g.NodeLocalLocks() }
 
-// Refusing says why the mount refuses changes, "" while it does not (fsclient.Mount.Refusing).
-func (d *Daemon) Refusing() string { return d.g.Refusing() }
-
-// LocksRefused counts the times another session's lock key refused a lock request.
-func (d *Daemon) LocksRefused() uint64 { return d.g.LocksRefused() }
-
-// Dump appends the mount's state as text lines (fsclient.Mount.Dump).
-func (d *Daemon) Dump(b []byte) []byte { return d.g.Dump(b) }
-
-// Oldest names the request in hand the longest and when it was taken (fsclient.Mount.Oldest).
-func (d *Daemon) Oldest() (string, core.Tick) { return d.g.Oldest() }
-
-// History is the mount's session history (fsclient.Mount.History).
-func (d *Daemon) History() fsclient.SessionHistory { return d.g.History() }
+// Fact fills f with what the mount knows of itself at now (fsclient.Mount.Fact).
+func (d *Daemon) Fact(now core.Tick, f *ops.Mount) { d.g.Fact(now, f) }
 
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }

@@ -4,10 +4,12 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // Dump appends the mount's state as text lines, for a failed run's report: its session, the one it
@@ -136,8 +138,14 @@ func (m *Machine) Dump(b []byte) []byte {
 	return b
 }
 
-// Oldest names the request in hand the longest and when the machine took it (Machine.Oldest).
-func (g *Mount) Oldest() (string, core.Tick) { return g.m.Oldest() }
+// Oldest names the request in hand the longest and when the machine took it (Machine.Oldest);
+// "" before the kernel's INIT made the machine.
+func (g *Mount) Oldest() (string, core.Tick) {
+	if g.m == nil {
+		return "", 0
+	}
+	return g.m.Oldest()
+}
 
 // Oldest names the request in hand the longest, the kernel's or the machine's own, and when the
 // machine took it; "" when none is. A SETLKW waiting for its holder is skipped: it waits by design
@@ -225,3 +233,38 @@ func (m *Machine) handleSession(fh uint64) uint64 {
 
 // appendIno appends inode ino as every report prints one, in hex after 0x.
 func appendIno(b []byte, ino uint64) []byte { return strconv.AppendUint(append(b, "0x"...), ino, 16) }
+
+// NodeLocalLocks reports a mount whose INIT left locks to the node's kernel, as an older daemon
+// negotiated it: they exclude nothing across nodes until the volume is mounted again.
+func (g *Mount) NodeLocalLocks() bool {
+	const both = fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
+	return g.inited && g.params.Daemon.Flags&both != both
+}
+
+// Fact fills f, a node's facts of the mount at now, with what the mount itself knows: its session
+// history, the locks refused, its request in hand the longest and the first ops.MaxInHand lines of
+// its dump, node-local locks, and, while it refuses changes, that state and why.
+func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
+	f.LocksRefused = g.LocksRefused()
+	if h := g.history; h.Took != 0 {
+		f.SessionAgeUs, f.Previous = now-min(h.Took, now), h.Previous
+		if h.Fenced != 0 {
+			f.PreviousFencedAgeUs = now - min(h.Fenced, now)
+		}
+	}
+	if op, since := g.Oldest(); op != "" {
+		f.Oldest, f.OldestAgeUs = op, now-min(since, now)
+	}
+	for l := range strings.Lines(string(g.Dump(nil))) {
+		if len(f.InHand) == ops.MaxInHand {
+			break
+		}
+		f.InHand = append(f.InHand, strings.TrimSpace(l))
+	}
+	if why := g.Refusing(); why != "" {
+		f.State, f.Error = "refusing changes", why
+	}
+	if g.NodeLocalLocks() {
+		f.Locks = "node-local until remount"
+	}
+}

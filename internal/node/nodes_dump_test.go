@@ -71,6 +71,11 @@ func (r *nodesRun) read(id uint32) ops.Read {
 		if sr.nl.N != nil {
 			sr.nl.N.Facts(&ctx, f)
 		}
+		if sr.wb != nil {
+			m := ops.Mount{Volume: 1, State: "mounted"}
+			sr.wb.g.Fact(ctx.Now, &m)
+			f.Mounts = append(f.Mounts, m)
+		}
 		for _, dm := range sr.dms {
 			if dm.dl.D == nil {
 				f.Disks = append(f.Disks, ops.Disk{Loop: dm.dl.Cfg.Loop, State: "waiting"})
@@ -377,4 +382,22 @@ func TestTheLeadersFactsGiveEachNodesReportAge(t *testing.T) {
 		return
 	}
 	t.Fatal("no voter's facts hold the leader's soft state")
+}
+
+// A write-back run's facts list its mount on node 4, as a node started with a mount reports it,
+// with its session's age and what it holds in hand: in bug107 status read "mounts 0" and the
+// dump could not say what a stuck WRITE waited on.
+func TestAWriteBackRunsFactsListItsMount(t *testing.T) {
+	w := newWbRun(t, wbFirstSeed)
+	if err := w.volumes(); err != nil {
+		t.Fatal(err)
+	}
+	if !w.until(setupWithin, func() bool { return w.mounted && w.g.History().Took != 0 }) {
+		t.Fatalf("at %d the mount is not ready", w.s.Time())
+	}
+	w.until(Interval, func() bool { return false })
+	f := w.read(w.sr.id).Facts
+	if f == nil || len(f.Mounts) != 1 || f.Mounts[0].Volume != 1 || f.Mounts[0].State != "mounted" || f.Mounts[0].SessionAgeUs == 0 || len(f.Mounts[0].InHand) == 0 {
+		t.Fatalf("node %d's facts list mounts %+v", w.sr.id, f)
+	}
 }
