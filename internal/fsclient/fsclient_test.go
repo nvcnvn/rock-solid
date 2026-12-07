@@ -424,6 +424,24 @@ func TestTheFirstCreateInASlotWaitsForOneReservation(t *testing.T) {
 	}
 }
 
+// A listing starts with "." and "..", as every Linux local file system's, NFS's and CephFS's do:
+// SQLite's fsdir table (vtabH-3.0) finds "." by reading its directory.
+func TestReaddirplusListsDotAndDotDotFirst(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "a")
+	fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode})))
+	b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReaddirplus, NodeID: meta.RootInode, Fh: fh.Fh, Size: 4096}))
+	var names []string
+	for len(b) > 0 {
+		nl := binary.LittleEndian.Uint32(b[128+16:])
+		names = append(names, string(b[128+24:128+24+nl]))
+		b = b[fuseproto.DirentPlusSize(int(nl)):]
+	}
+	if len(names) != 3 || names[0] != "." || names[1] != ".." || names[2] != "a" {
+		t.Fatalf("listed %q, want [. .. a]", names)
+	}
+}
+
 func TestReaddirplusListsEveryNameAcrossCalls(t *testing.T) {
 	h := newMount(t, Config{})
 	names := map[string]bool{}
@@ -431,6 +449,7 @@ func TestReaddirplusListsEveryNameAcrossCalls(t *testing.T) {
 		h.create(meta.RootInode, n)
 		names[n] = true
 	}
+	names["."], names[".."] = true, true
 	fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode})))
 	off := uint64(0)
 	for range 10 {

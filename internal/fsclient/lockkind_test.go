@@ -42,16 +42,20 @@ func TestFlockAndFcntlLocksFromTwoNodesAreApart(t *testing.T) {
 	}
 }
 
-// Widened, read locks of disjoint ranges each asking for a write lock of their own range wait on
-// each other: the second SETLKW, closing the cycle, answers EDEADLK, and the first is granted once
-// the second's owner lets go.
-func TestWidenedBlockingLocksInACycleAnswerEDEADLK(t *testing.T) {
+// SETLKWs waiting on each other's ranges in a cycle answer EDEADLK for the one closing it, as on
+// Linux, and a chain of waits through ranges that miss the owner's is no cycle: owner 1 waits for
+// owner 2, which waits for owner 3's range, not owner 1's.
+func TestBlockingLocksInACycleAnswerEDEADLK(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockRead, false)))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 10, 19, fuseproto.LockRead, false)))
-	first := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, 9, fuseproto.LockWrite, false))
-	h.errno(h.send(lk(fuseproto.OpSetlkw, ino, fh, 2, 10, 19, fuseproto.LockWrite, false)), EDEADLK)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 20, 29, fuseproto.LockWrite, false)))
+	second := h.send(lk(fuseproto.OpSetlkw, ino, fh, 2, 20, 29, fuseproto.LockWrite, false))
+	first := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 10, 19, fuseproto.LockWrite, false))
+	h.errno(h.send(lk(fuseproto.OpSetlkw, ino, fh, 3, 0, 9, fuseproto.LockWrite, false)), EDEADLK)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 20, 29, fuseproto.LockUnlock, false)))
+	h.ok(second)
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 10, 19, fuseproto.LockUnlock, false)))
 	h.ok(first)
 }
@@ -65,13 +69,13 @@ func TestAnOFDLockIsFreedAtItsOpenFilesRelease(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		ofd := h.open(ino).Fh
 		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockRead, false)))
-		h.ok(h.send(lk(fuseproto.OpSetlk, ino, ofd, 9, 10, 19, fuseproto.LockRead, false)))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, ofd, 9, 0, 9, fuseproto.LockRead, false)))
 		if restart {
 			h.successor(h.m.Handles(nil), h.m.Locks(nil))
 		}
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: ofd}))
 		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockWrite, false)))
-		h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 10, 19, fuseproto.LockRead, false)), EAGAIN)
+		h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, 9, fuseproto.LockRead, false)), EAGAIN)
 	}
 }
 

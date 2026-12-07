@@ -132,12 +132,12 @@ func TestAModeConversionIsOneTxn(t *testing.T) {
 func TestTwoOwnersOnOneNodeConflictWithoutATxn(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "db")
-	// SQLite's rollback journal: a SHARED range, then RESERVED and PENDING bytes, all write locks
-	// widened to the whole file.
+	// SQLite's rollback journal: a SHARED range, then the RESERVED byte, which another owner's
+	// read of that byte conflicts with.
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+1, 1<<30+1, fuseproto.LockWrite, false)))
 	h.txns = nil
-	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)), EAGAIN)
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+1, 1<<30+1, fuseproto.LockRead, false)), EAGAIN)
 	if len(h.txns) != 0 {
 		t.Fatalf("a conflict between two owners of one node sent %d Txns", len(h.txns))
 	}
@@ -145,7 +145,7 @@ func TestTwoOwnersOnOneNodeConflictWithoutATxn(t *testing.T) {
 	if typ, pid := le.Uint32(body[16:]), le.Uint32(body[20:]); typ != fuseproto.LockWrite || pid != 1 {
 		t.Fatalf("GETLK against owner 1 answered type %d of process %d", typ, pid)
 	}
-	// Dropping the RESERVED byte leaves owner 1 its SHARED range: the file shared, readers in.
+	// Dropping the RESERVED byte leaves owner 1 its SHARED range: the file's key shared.
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+1, 1<<30+1, fuseproto.LockUnlock, false)))
 	if ks := lockKeys(h, ino); len(ks) != 1 || ks[0].Mode&^meta.LockFlock != meta.LockShared {
 		t.Fatalf("owner 1 holding only a read range leaves keys %+v", ks)
@@ -159,6 +159,18 @@ func TestTwoOwnersOnOneNodeConflictWithoutATxn(t *testing.T) {
 	if ks := lockKeys(h, ino); len(ks) != 0 {
 		t.Fatalf("no owner holding anything leaves keys %+v", ks)
 	}
+}
+
+// Owners of one node conflict by their ranges, as on a local file system: a reader takes SQLite's
+// SHARED range beside a writer holding the RESERVED byte (lock2-1.3, syscall-5.1.2), and a WAL
+// connection's shm locks of disjoint bytes go beside each other's (wal.test, walro.test, wal5.test).
+func TestOwnersOfOneNodeConflictByRange(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1<<30+1, 1<<30+1, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+2, 1<<30+511, fuseproto.LockRead, false)))
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 1<<30+1, 1<<30+1, fuseproto.LockRead, false)), EAGAIN)
 }
 
 // A SETLKW waiting behind another owner's lock, on this node or another, is a process waiting by

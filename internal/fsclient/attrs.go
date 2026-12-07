@@ -341,9 +341,11 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 // readdirLimit bounds the entries one READDIRPLUS scans.
 const readdirLimit = 1024
 
-// readdir answers READDIRPLUS with names and types, each with node ID 0, which the kernel takes as
-// a name whose attributes it must look up: so `ls -l` sends a LOOKUP per name, as a regular file's
-// entry timeout of 0 makes it do anyway, and a directory listing costs one scan.
+// readdir answers READDIRPLUS with "." and ".." first, as Linux file systems list them, then the
+// directory's names and types, each with node ID 0, which the kernel takes as a name whose
+// attributes it must look up: so `ls -l` sends a LOOKUP per name, as a regular file's entry timeout
+// of 0 makes it do anyway, and a directory listing costs one scan. ".." names the parent the node
+// holds, or the directory itself when it holds none, as the root's does.
 func (m *Machine) readdir(o *op, out *Output) {
 	h := m.handles[o.req.Fh]
 	if h == nil {
@@ -351,11 +353,13 @@ func (m *Machine) readdir(o *op, out *Output) {
 		return
 	}
 	dir := o.req.NodeID
-	skip := o.req.Offset
+	skip, resume := o.req.Offset-min(o.req.Offset, 2), o.req.Offset == h.count && len(h.last) > 0
+	if resume {
+		skip = 0
+	}
 	if o.step == 0 {
-		if skip == h.count && h.count > 0 {
+		if resume {
 			o.vbuf = append(m.key(o.vbuf, dir, meta.InodeEntry, h.last), 0)
-			skip = 0
 		} else {
 			o.vbuf = m.bound(o.vbuf, dir, meta.InodeEntry)
 		}
@@ -366,11 +370,21 @@ func (m *Machine) readdir(o *op, out *Output) {
 		o.step = 1
 		return
 	}
-	if skip == h.count && h.count > 0 {
-		skip = 0
-	}
 	count := o.req.Offset
 	o.reply = append(o.reply[:0], make([]byte, fuseproto.OutHeaderSize)...)
+	for ; count < 2; count++ {
+		ino := dir
+		if n := m.nodes[dir]; count == 1 && n != nil && n.parent != 0 {
+			ino = n.parent
+		}
+		name := ".."[:count+1]
+		if len(o.reply)-fuseproto.OutHeaderSize+fuseproto.DirentPlusSize(len(name)) > int(o.req.Size) {
+			break
+		}
+		e := fuseproto.Entry{Attr: fuseproto.Attr{Ino: ino}}
+		o.reply = fuseproto.AppendDirentPlus(o.reply, &e, count+1, uint32(meta.ModeDir>>12), []byte(name))
+		h.last = h.last[:0]
+	}
 	for i, kv := range o.scan {
 		if uint64(i) < skip {
 			continue

@@ -307,7 +307,8 @@ type handle struct {
 	file, unheld bool
 	lost         fuseproto.Errno
 	open, failed uint64
-	// count is the entries a directory handle returned, the last of them named last.
+	// count is the entries a directory handle returned, the last of its own names last, empty
+	// while it returned only "." and "..".
 	count uint64
 	last  []byte
 }

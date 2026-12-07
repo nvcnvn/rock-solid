@@ -119,26 +119,37 @@ func conflicts(held, want byte) bool {
 	return held != 0 && want != 0 && (held == meta.LockExclusive || want == meta.LockExclusive)
 }
 
-// conflict is the index of an owner other than id whose locks conflict with mode on the whole
-// file, or -1.
-func (fl *fileLocks) conflict(id uint64, mode byte) int {
-	return slices.IndexFunc(fl.owners, func(w lockOwner) bool { return w.id != id && conflicts(w.mode(), mode) })
+// conflict reports whether an owner other than id holds a range over bytes [start, end] that
+// conflicts with mode. Only the session's key is widened to the whole file; owners of one mount
+// conflict by their ranges, as on a local file system.
+func (fl *fileLocks) conflict(id, start, end uint64, mode byte) bool {
+	for _, w := range fl.owners {
+		if w.id != id && w.overlaps(start, end, mode) {
+			return true
+		}
+	}
+	return false
 }
 
-// deadlock reports whether owner id waiting for mode closes a cycle: an owner it would wait for
-// waits in a SETLKW, directly or through others, for one id holds. Widening makes such cycles of
-// disjoint ranges, and Linux answers a cycle of fcntl locks EDEADLK.
-func (fl *fileLocks) deadlock(id uint64, mode byte) bool {
+// overlaps reports whether one of the owner's ranges over bytes [start, end] conflicts with mode.
+func (w *lockOwner) overlaps(start, end uint64, mode byte) bool {
+	return slices.ContainsFunc(w.ranges, func(r lockRange) bool { return r.start <= end && r.end >= start && conflicts(r.mode, mode) })
+}
+
+// deadlock reports whether owner id waiting for bytes [start, end] in mode closes a cycle: an
+// owner it would wait for waits in a SETLKW, directly or through others, for a range id holds.
+// Linux answers a cycle of fcntl locks EDEADLK.
+func (fl *fileLocks) deadlock(id, start, end uint64, mode byte) bool {
 	type want struct {
-		id   uint64
-		mode byte
+		id, start, end uint64
+		mode           byte
 	}
-	todo, seen := []want{{id, mode}}, []uint64{id}
+	todo, seen := []want{{id, start, end, mode}}, []uint64{id}
 	for len(todo) > 0 {
 		w := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
 		for _, o := range fl.owners {
-			if o.id == w.id || !conflicts(o.mode(), w.mode) {
+			if o.id == w.id || !o.overlaps(w.start, w.end, w.mode) {
 				continue
 			}
 			if o.id == id {
@@ -150,7 +161,7 @@ func (fl *fileLocks) deadlock(id uint64, mode byte) bool {
 			seen = append(seen, o.id)
 			for _, p := range fl.waiting {
 				if p.req.Opcode == fuseproto.OpSetlkw && p.req.LockOwner == o.id {
-					todo = append(todo, want{o.id, lockMode(p.req.Lock.Type)})
+					todo = append(todo, want{o.id, p.req.Lock.Start, p.req.Lock.End, lockMode(p.req.Lock.Type)})
 				}
 			}
 		}
@@ -263,12 +274,13 @@ func (m *Machine) setlk(o *op, out *Output) {
 			fl.waiting = append(fl.waiting, o)
 			return
 		}
-		if mode := lockMode(o.req.Lock.Type); mode != 0 && fl.conflict(o.req.LockOwner, mode) >= 0 && !m.plant.lockLocal {
+		lk := &o.req.Lock
+		if mode := lockMode(lk.Type); mode != 0 && fl.conflict(o.req.LockOwner, lk.Start, lk.End, mode) && !m.plant.lockLocal {
 			if o.req.Opcode != fuseproto.OpSetlkw {
 				m.fail(o, EAGAIN, out)
 				return
 			}
-			if fl.deadlock(o.req.LockOwner, mode) {
+			if fl.deadlock(o.req.LockOwner, lk.Start, lk.End, mode) {
 				m.fail(o, EDEADLK, out)
 				return
 			}
