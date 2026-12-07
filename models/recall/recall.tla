@@ -28,7 +28,8 @@ CONSTANTS
     MaxHandles,     \* handles one node can hold open on the file
     MaxWrites, MaxFailovers, MaxLost,
     MaxPauses, MaxLapses,  \* daemon pauses, and session leases that run out
-    MaxResends             \* recalls the owner sends again
+    MaxResends,            \* recalls the owner sends again
+    Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
     RecallFlush,            \* step 1: the recalled daemon flushes its buffered writes
@@ -50,6 +51,9 @@ CONSTANTS
     GraceBlocksOpens,       \* the new owner takes no new opens or writes in its grace period
     GraceUntilReregistered, \* the grace period lasts until every live session re-registered
     ReregCarriesWrote,      \* a re-registration says whether the node has written
+    ReregCarriesMode,       \* and the mode it holds; a grace period's end recalls an Exclusive
+                            \* holder beside other members
+    RaiseRecalls,           \* the format level's raise recalls every member of a shared file
     StayWriteShared,        \* WriteShared ends only when one node still has the file open
     SizeBeforeAck,          \* an extending write commits the size before it is acknowledged
     KeepCacheCheck,         \* Tier 1: an open drops pages if the file changed since cached
@@ -93,13 +97,15 @@ VARIABLES
     lease, paused,      \* per node, the session lease and whether the daemon is paused
     evicted, fenced,    \* per node, eviction requested, and fenced and acknowledged
     rereg,              \* per node, it still owes the new owner a re-registration
+    tier2,              \* the owners learned the format level that brings Tier 2
+    held,               \* the new owner's re-registered members holding the file Exclusive
     budget,             \* writes, failovers, lost messages, pauses, lapses and resends left
     hist                \* history: acked and failed writes, close and open floors, flags
 
 kvars == <<ksize, kmt, fetch>>
 vars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
           hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-          rereg, budget, hist>>
+          rereg, tier2, held, budget, hist>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -120,11 +126,13 @@ Init ==
     /\ lease = [n \in Nodes |-> TRUE] /\ paused = [n \in Nodes |-> FALSE]
     /\ evicted = [n \in Nodes |-> FALSE] /\ fenced = [n \in Nodes |-> FALSE]
     /\ rereg = [n \in Nodes |-> FALSE]
+    /\ tier2 = Tier2AtStart /\ held = {}
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
                  x |-> MaxLapses, r |-> MaxResends]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
-               bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE]
+               bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
+               on |-> Tier2AtStart, t1 |-> 0]
 
 \* The node's kernel holds a handle; a fenced node's applications still do.
 Open(n) == hc[n] + hd[n] > 0
@@ -134,10 +142,16 @@ Serving(n) == ~paused[n] /\ lease[n] /\ ~fenced[n]
 DV(n, r) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < size THEN store[r] ELSE 0
 \* The size the daemon knows: storage's, or past it to its buffered writes.
 DSize(n) == Max(size, SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
-\* Every write acknowledged and not lost to a fence, per region.
-Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed}})
-\* Two nodes have the file open and one of them has written to it since it opened it.
+\* Every write acknowledged under Tier 2 and not lost to a fence, per region: Tier 1's
+\* concurrent buffered writes end as the last flush stores them.
+Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed
+                                                     /\ x.id > hist.t1}})
+\* Tier 2 turns on for the file: writes acknowledged so far were Tier 1's.
+TurnOn(h) == [h EXCEPT !.on = TRUE, !.t1 = IF h.on THEN @ ELSE MaxWrites - budget.w]
+\* Tier 2 is on for the file, its raise's recalls answered, two nodes have the file open
+\* and one of them has written to it since it opened it.
 SharedWritten ==
+    /\ hist.on
     /\ Cardinality({n \in Nodes : Open(n)}) >= 2
     /\ \E n \in Nodes : Open(n) /\ hist.wr[n]
 \* The owner's view of nodes other than n that may cache or buffer the file.
@@ -177,6 +191,10 @@ SwitchMtime == IF MtimeAtSwitch THEN MtimeMoves ELSE UNCHANGED kmt
 ReadVal(n, r, row, ks) == IF r >= ks THEN 0 ELSE IF row[r] # NoPage THEN row[r] ELSE DV(n, r)
 NeedsDaemon(r, row, ks) == r < ks /\ row[r] = NoPage
 Filled(n, r, row, ks) == IF NeedsDaemon(r, row, ks) THEN [row EXCEPT ![r] = DV(n, r)] ELSE row
+
+\* Close floors once a store at regions R supersedes them: the last store wins.
+Superseded(cl, R) == [m \in Nodes |-> [r \in Regions |-> IF r \in R THEN 0 ELSE cl[m][r]]]
+Buffered(n) == {r \in Regions : buf[n][r] # 0}
 
 \* A read on node n of region r returning v: checks both properties.
 Check(n, r, v) ==
@@ -263,7 +281,12 @@ OpenFirst(n) ==
     /\ hc[n] + hd[n] = 0 /\ Serving(n) /\ OwnerFree /\ pend = <<>> /\ ~rereg[n]
     /\ LET M == members \cup {n}
            holders == {m \in Others(n) : m \in wrote \/ (OpenRecallsHolder /\ mode = "Ex")}
-       IN IF holders = {} \/ mode = "WS"
+       IN IF ~tier2
+          THEN /\ members' = M
+               /\ Opened(n, "Ex", TRUE, FALSE)
+               /\ oq' = [oq EXCEPT ![n] = FALSE]
+               /\ UNCHANGED <<mode, pend, rmsg>>
+          ELSE IF holders = {} \/ mode = "WS"
           THEN /\ members' = M
                /\ mode' = ModeOf(M, wrote)
                /\ Opened(n, ModeOf(M, wrote), TRUE, FALSE)
@@ -313,6 +336,7 @@ DoWrite(n, r, cachedHandle, buffered) ==
        /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
        /\ fetch' = Moved(n, "local")
        /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n]},
+                               !.closed = IF buffered THEN @ ELSE Superseded(@, {r}),
                                !.wr[n] = TRUE,
                                !.bufd[n] = IF buffered THEN @ \cup {id} ELSE @]
 
@@ -387,8 +411,10 @@ Close(n) ==
                IN /\ members' = M /\ wrote' = W
                   /\ mode' = AfterLeave(M, W)
             /\ iw' = [iw EXCEPT ![n] = FALSE]
-            /\ hist' = [hist EXCEPT !.closed[n] = [r \in Regions |->
-                           Max(@[r], SetMax({w.id : w \in {x \in hist.acked : x.n = n /\ x.r = r}}))],
+            /\ hist' = [hist EXCEPT !.closed = [Superseded(@, Buffered(n)) EXCEPT ![n] =
+                           [r \in Regions |->
+                              IF \E w \in hist.acked : w.n = n /\ w.r = r /\ w.id = store'[r]
+                              THEN store'[r] ELSE @[r]]],
                                     !.wr[n] = FALSE, !.bufd[n] = {}]
        ELSE UNCHANGED <<store, size, buf, kmt, members, wrote, mode, iw, hist>>
     /\ UNCHANGED <<sizeq, pend, epoch, grace, rmsg, amsg, pc, attr, ksize, fetch, dflags, oq,
@@ -418,7 +444,9 @@ Recalled(n, msg) ==
                                               direct |-> (RecallDirect /\ full) \/ @.direct,
                                               reval |-> (RecallReval /\ full) \/ @.reval]]
     /\ amsg' = amsg \cup {[from |-> n, ep |-> msg.ep, no |-> msg.no, wrote |-> iw[n]]}
-    /\ hist' = IF RecallFlush THEN [hist EXCEPT !.bufd[n] = {}] ELSE hist
+    /\ hist' = IF RecallFlush
+               THEN [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
+               ELSE hist
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, hc, hd, pc, ksize, iw, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
 
@@ -460,7 +488,7 @@ TimeoutAnswer(m) ==
 \* Every recall answered: the open or write goes on, and the file is WriteShared once a
 \* member has written.
 Complete ==
-    /\ pend # <<>> /\ pend.wait = {}
+    /\ pend # <<>> /\ pend.wait = {} /\ pend.kind # "raise"
     /\ pend' = <<>>
     /\ LET n == pend.n IN
        IF pend.kind = "open"
@@ -567,31 +595,75 @@ OwnerFailover ==
     /\ grace' = TRUE
     /\ amsg' = {}
     /\ rereg' = [n \in Nodes |-> Open(n) /\ ~fenced[n]]
+    /\ held' = {}
     /\ oq' = [n \in Nodes |-> FALSE]
     /\ wq' = [n \in Nodes |-> NoPage]
     /\ UNCHANGED <<store, size, sizeq, rmsg, hc, hd, pc, attr, kvars, dflags, buf, iw,
-                   lease, paused, evicted, fenced, hist>>
+                   lease, paused, evicted, fenced, tier2, hist>>
 
-\* A node re-registers its open file with the new owner, with whether it has written.
+\* A node re-registers its open file with the new owner, with whether it has written and
+\* whether it holds the file Exclusive (buffering).
 Reregister(n) ==
     /\ rereg[n] /\ Serving(n)
     /\ rereg' = [rereg EXCEPT ![n] = FALSE]
     /\ members' = members \cup {n}
     /\ wrote' = IF iw[n] /\ ReregCarriesWrote THEN wrote \cup {n} ELSE wrote
-    /\ mode' = IF grace THEN mode ELSE ModeOf(members', wrote')
+    /\ held' = IF dflags[n].buffer /\ ReregCarriesMode THEN held \cup {n} ELSE held
+    /\ mode' = IF grace \/ ~tier2 THEN mode ELSE ModeOf(members', wrote')
     /\ UNCHANGED <<store, size, sizeq, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
-                   kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, budget, hist>>
+                   kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, tier2,
+                   budget, hist>>
+
+\* A full recall of members W, for the raise and a grace period's end.
+RecallMembers(W) ==
+    LET no == NextNo(epoch, rmsg, amsg)
+    IN /\ pend' = [kind |-> "raise", n |-> CHOOSE x \in W : TRUE, r |-> 0, wait |-> W,
+                   q |-> FALSE, no |-> no]
+       /\ rmsg' = rmsg \cup {[to |-> m, ep |-> epoch, q |-> FALSE, no |-> no] : m \in W}
 
 \* The grace period ends once every session that had the file open re-registered or was
-\* fenced; the owner computes the mode from the registry.
+\* fenced; the owner computes the mode from the registry, once it recalled every member
+\* in full if one holds the file Exclusive beside others.
 EndGrace ==
     /\ grace
     /\ GraceUntilReregistered => \A n \in Nodes : ~rereg[n] \/ fenced[n]
     /\ grace' = FALSE
-    /\ mode' = ModeOf(members, wrote)
-    /\ UNCHANGED <<store, size, sizeq, members, wrote, pend, epoch, rmsg, amsg, hc, hd,
+    /\ held' = {}
+    /\ IF tier2 /\ held \cap members # {} /\ Cardinality(members) >= 2
+       THEN RecallMembers(members) /\ UNCHANGED <<mode, hist>>
+       ELSE /\ mode' = IF tier2 THEN ModeOf(members, wrote) ELSE mode
+            /\ hist' = IF tier2 THEN TurnOn(hist) ELSE hist
+            /\ UNCHANGED <<pend, rmsg>>
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, epoch, amsg, hc, hd,
                    pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-                   rereg, budget, hist>>
+                   rereg, tier2, budget>>
+
+\* The owners learn the format level that brings Tier 2. A file open on two or more nodes,
+\* each of which may cache and buffer it as an Exclusive holder, has every member recalled;
+\* in a grace period, the period's end does it.
+Raise ==
+    /\ ~tier2 /\ pend = <<>>
+    /\ tier2' = TRUE
+    /\ IF grace
+       THEN UNCHANGED <<mode, pend, rmsg, hist>>
+       ELSE IF RaiseRecalls /\ Cardinality(members) >= 2
+            THEN RecallMembers(members) /\ UNCHANGED <<mode, hist>>
+            ELSE /\ mode' = ModeOf(members, wrote)
+                 /\ hist' = TurnOn(hist)
+                 /\ UNCHANGED <<pend, rmsg>>
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, epoch, grace, amsg, hc, hd, pc, attr,
+                   kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, held,
+                   budget>>
+
+\* The raise's recalls are answered: the mode follows from the acknowledgments.
+RaiseDone ==
+    /\ pend # <<>> /\ pend.kind = "raise" /\ pend.wait = {}
+    /\ pend' = <<>>
+    /\ mode' = ModeOf(members, wrote)
+    /\ hist' = TurnOn(hist)
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, epoch, grace, rmsg, amsg, hc, hd, pc,
+                   attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, budget>>
 
 \* The kernel's attribute timeout runs out.
 AttrExpire(n) ==
@@ -604,14 +676,17 @@ AttrExpire(n) ==
 -----------------------------------------------------------------------------
 
 Next ==
-    \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
-    \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ AttrReply(n)
-                        \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n) \/ Fence(n)
-                        \/ Reregister(n) \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
-    \/ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)
-    \/ \E a \in amsg : AckRecv(a)
-    \/ \E r \in Regions : CommitSize(r)
-    \/ Complete \/ Lose \/ OwnerFailover \/ EndGrace
+    \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
+          \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ AttrReply(n)
+                              \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n) \/ Fence(n)
+                              \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
+          \/ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)
+          \/ \E a \in amsg : AckRecv(a)
+          \/ \E r \in Regions : CommitSize(r)
+          \/ Complete \/ Lose
+       /\ UNCHANGED <<tier2, held>>
+    \/ \E n \in Nodes : Reregister(n)
+    \/ OwnerFailover \/ EndGrace \/ Raise \/ RaiseDone
 
 Spec == Init /\ [][Next]_vars
 
