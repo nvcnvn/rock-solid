@@ -22,8 +22,8 @@ const (
 )
 
 // lockRun is three nodes' machines over one store, whose processes take fcntl locks of one file
-// whole, as SQLite's are once widened, and a close lets go of them (a flock differs only in its
-// key's kind). Every read and Txn is answered in random order, polls among them, the run's
+// whole, or with ranges set of byte 0, byte 1 or the whole file, and an unlock of the whole file or
+// a close lets go of them (a flock differs only in its key's kind). Every read and Txn is answered in random order, polls among them, the run's
 // session table fences a node's session, acknowledges the fence late and reaches each node late,
 // a fenced node takes a new session, its processes relying on their locks until they unlock or
 // close, and a node's daemon restarts: its successor adopts the
@@ -34,10 +34,12 @@ const (
 // unlock must not free one. A daemon may also stop within a pass, before it writes its state, so
 // the pass's Txns and replies never leave.
 type lockRun struct {
-	t        *testing.T
-	rng      *rand.Rand
-	lrng     *rand.Rand
-	crng     *rand.Rand
+	t    *testing.T
+	rng  *rand.Rand
+	lrng *rand.Rand
+	crng *rand.Rand
+	// ranges, when set, draws each lock's range.
+	ranges   *rand.Rand
 	inv      sim.Invariants
 	nodes    []*lockNode
 	owners   []*runOwner
@@ -68,16 +70,27 @@ type lockNode struct {
 	ls []Lock
 }
 
-// runOwner is a process's lock owner: the mode it relies on, from its lock's answer until it asks
-// to weaken it, whether it relies on a lock its node's session left, until it unlocks or closes,
+// runOwner is a process's lock owner: the mode it relies on of bytes 0 and 1, from its lock's
+// answer until it asks to weaken it, whether it relies on a lock its node's session left, until it unlocks or closes,
 // and the request it waits on, Unique 0 for none, interrupted once intr.
 type runOwner struct {
 	node    int
 	id      uint64
-	mode    byte
+	modes   [2]byte
 	left    bool
 	pending fuseproto.Request
 	intr    bool
+}
+
+func (o *runOwner) holds() bool { return o.modes != [2]byte{} }
+
+// set gives the owner's bytes of [start, end] mode, or the weaker of mode and theirs when weaken.
+func (o *runOwner) set(start, end uint64, mode byte, weaken bool) {
+	for b := range o.modes {
+		if uint64(b) >= start && uint64(b) <= end && (!weaken || mode < o.modes[b]) {
+			o.modes[b] = mode
+		}
+	}
 }
 
 func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
@@ -127,20 +140,22 @@ func (r *lockRun) live(n *lockNode) bool {
 }
 
 func (r *lockRun) oneHolder() error {
-	var shared, excl []uint64
-	for _, o := range r.owners {
-		if !r.live(r.nodes[o.node]) {
-			continue
+	for b := range 2 {
+		var shared, excl []uint64
+		for _, o := range r.owners {
+			if !r.live(r.nodes[o.node]) {
+				continue
+			}
+			switch o.modes[b] {
+			case meta.LockShared:
+				shared = append(shared, o.id)
+			case meta.LockExclusive:
+				excl = append(excl, o.id)
+			}
 		}
-		switch o.mode {
-		case meta.LockShared:
-			shared = append(shared, o.id)
-		case meta.LockExclusive:
-			excl = append(excl, o.id)
+		if len(excl) > 1 || len(excl) == 1 && len(shared) > 0 {
+			return fmt.Errorf("owners %v hold exclusive locks of byte %d beside shared ones of %v", excl, b, shared)
 		}
-	}
-	if len(excl) > 1 || len(excl) == 1 && len(shared) > 0 {
-		return fmt.Errorf("owners %v hold exclusive locks beside shared ones of %v", excl, shared)
 	}
 	return nil
 }
@@ -270,10 +285,10 @@ func (r *lockRun) ask(o *runOwner) {
 	n := r.nodes[o.node]
 	var req fuseproto.Request
 	switch x := r.rng.IntN(10); {
-	case x < 4 && (o.mode != 0 || o.left):
+	case x < 4 && (o.holds() || o.left):
 		req = lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
 		o.left = false
-	case x < 5 && (o.mode != 0 || o.left):
+	case x < 5 && (o.holds() || o.left):
 		o.left = false
 		req = fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: r.ino, Fh: n.fh, LockOwner: o.id}
 	default:
@@ -285,12 +300,18 @@ func (r *lockRun) ask(o *runOwner) {
 		if r.rng.IntN(2) == 0 {
 			op = fuseproto.OpSetlkw
 		}
-		req = lk(op, r.ino, n.fh, o.id, 0, wholeFile, typ, false)
+		start, end := uint64(0), uint64(wholeFile)
+		if r.ranges != nil {
+			if b := r.ranges.Uint64N(3); b < 2 {
+				start, end = b, b
+			}
+		}
+		req = lk(op, r.ino, n.fh, o.id, start, end, typ, false)
 	}
 	if req.Opcode == fuseproto.OpFlush {
-		o.mode = 0
+		o.modes = [2]byte{}
 	} else {
-		o.mode = min(o.mode, lockMode(req.Lock.Type))
+		o.set(req.Lock.Start, req.Lock.End, lockMode(req.Lock.Type), true)
 	}
 	n.h.unique += 2
 	req.Unique = n.h.unique
@@ -363,7 +384,7 @@ func (r *lockRun) newSession(n *lockNode) {
 	r.tab.Version++
 	for _, o := range r.owners {
 		if r.nodes[o.node] == n {
-			o.left, o.mode = o.left || o.mode != 0, 0
+			o.left, o.modes = o.left || o.holds(), [2]byte{}
 		}
 	}
 	r.log("session %d takes new session %d", n.h.m.cfg.Session, id)
@@ -439,8 +460,8 @@ func (r *lockRun) settle() error {
 			r.log("session %d: owner %d's %d answered %d", n.h.m.cfg.Session, o.id, u, -int32(le.Uint32(b[4:])))
 			switch errno := fuseproto.Errno(-int32(le.Uint32(b[4:]))); {
 			case errno == 0 && o.pending.Opcode != fuseproto.OpFlush:
-				o.mode = lockMode(o.pending.Lock.Type)
-				if o.mode != 0 {
+				o.set(o.pending.Lock.Start, o.pending.Lock.End, lockMode(o.pending.Lock.Type), false)
+				if o.pending.Lock.Type != fuseproto.LockUnlock {
 					r.grants++
 					if o.pending.Opcode == fuseproto.OpSetlkw {
 						r.blocked++
@@ -476,9 +497,9 @@ func (r *lockRun) heal() error {
 	for range 200 {
 		for _, o := range r.owners {
 			switch {
-			case o.pending.Unique == 0 && (o.mode != 0 || o.left):
+			case o.pending.Unique == 0 && (o.holds() || o.left):
 				n := r.nodes[o.node]
-				o.mode, o.left, o.pending = 0, false, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
+				o.modes, o.left, o.pending = [2]byte{}, false, lk(fuseproto.OpSetlk, r.ino, n.fh, o.id, 0, wholeFile, fuseproto.LockUnlock, false)
 				o.pending.Unique = n.h.send(o.pending)
 			case o.pending.Opcode == fuseproto.OpSetlkw && !o.intr:
 				r.interrupt(o)
@@ -493,7 +514,7 @@ func (r *lockRun) heal() error {
 		if err := r.settle(); err != nil {
 			return err
 		}
-		quiet := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.mode != 0 || o.left })
+		quiet := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.holds() || o.left })
 		for _, n := range r.nodes {
 			quiet = quiet && n.h.m.Pending() == 0
 		}
@@ -518,10 +539,14 @@ func (r *lockRun) heal() error {
 	return errors.New("the healed run never went quiet: " + strings.Join(left, ", "))
 }
 
+// Odd seeds lock byte ranges, so owners of one node hold disjoint bytes beside each other.
 func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	var grants, blocked, fences, restarts, resent, interrupts, crashes int
 	seeds.Run(t, 1, 20, func(seed uint64) {
 		r := newLockRun(t, seed, plants{})
+		if seed%2 == 1 {
+			r.ranges = rand.New(rand.NewPCG(seed, 0x5a9e))
+		}
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -535,25 +560,31 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 
 // Each planted bug breaks its invariant within the first 50 seeds: a key taken from a fenced
 // session before its fence is acknowledged, a lock granted over a conflicting owner of the node,
+// whole or by range,
 // a successor that adopts no lock, and a mount that keeps no lock of a session it left; and within
 // the first 3000, keys that name no daemon, so a
 // dead one's late unlock frees its successor's (seeds 343, 617 and 1215 among the first, so a
 // change to the run's draws still finds one).
 func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 	for i, c := range []struct {
-		p     plants
-		inv   string
-		seeds uint64
+		p      plants
+		inv    string
+		seeds  uint64
+		ranged bool
 	}{
-		{plants{lockUnacked: true}, invLockOrder, 50},
-		{plants{lockLocal: true}, invLockHolder, 50},
-		{plants{locksDropped: true}, invLockHolder, 50},
-		{plants{lockNoWriter: true}, invLockHolder, 3000},
-		{plants{leftForgotten: true}, invLeftLock, 50},
+		{plants{lockUnacked: true}, invLockOrder, 50, false},
+		{plants{lockLocal: true}, invLockHolder, 50, false},
+		{plants{lockLocal: true}, invLockHolder, 50, true},
+		{plants{locksDropped: true}, invLockHolder, 50, false},
+		{plants{lockNoWriter: true}, invLockHolder, 3000, false},
+		{plants{leftForgotten: true}, invLeftLock, 50, false},
 	} {
 		found := false
 		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
 			r := newLockRun(t, seed, c.p)
+			if c.ranged {
+				r.ranges = rand.New(rand.NewPCG(seed, 0x5a9e))
+			}
 			r.inv.Only(c.inv)
 			err := r.run()
 			found = err != nil && strings.Contains(err.Error(), c.inv)
