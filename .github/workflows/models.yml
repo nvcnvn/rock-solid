@@ -1,10 +1,16 @@
 name: models
 
 # The nightly runs; the gate workflow checks the ci and negative configurations of each change.
+# A dispatch with config checks only those deep configurations.
 on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      config:
+        description: "Deep configurations alone, paths or globs under models/ (e.g. recall/deep-*.cfg); empty runs the nightly"
+        required: false
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -27,12 +33,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: list
         working-directory: models
+        env:
+          CONFIG: ${{ inputs.config }}
         run: |
           echo "models=$(ls | jq -Rnc '[inputs]')" >>"$GITHUB_OUTPUT"
-          echo "deep=$(ls -- */deep*.cfg | jq -Rnc '[inputs]')" >>"$GITHUB_OUTPUT"
+          if [ -z "$CONFIG" ]; then
+            echo "deep=$(ls -- */deep*.cfg | jq -Rnc '[inputs]')" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Unquoted: the input is a space-separated list of globs, each of which must match.
+          deep=$(ls -d -- ${CONFIG//models\//} | sort -u)
+          if bad=$(grep -Evx '[A-Za-z0-9_-]+/deep[A-Za-z0-9._-]*\.cfg' <<<"$deep"); then
+            echo "::error::not deep configurations: $bad"
+            exit 1
+          fi
+          echo "deep=$(jq -Rnc '[inputs]' <<<"$deep")" >>"$GITHUB_OUTPUT"
 
   sim:
     needs: plan
+    if: inputs.config == ''
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +77,8 @@ jobs:
       matrix:
         config: ${{ fromJSON(needs.plan.outputs.deep) }}
     runs-on: ubuntu-latest
+    # DEEP_LIMIT's 330 minutes and the setup, under the hosted runner's 360.
+    timeout-minutes: 345
     env:
       CONFIG: ${{ matrix.config }}
       DEEP_LIMIT: 19800
