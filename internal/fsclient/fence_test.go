@@ -525,9 +525,15 @@ func TestAResumedMountReregistersNothingUntilSettled(t *testing.T) {
 	}
 	out.Reset()
 	g.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Msg: m}, out)
-	if len(out.Actions) != 0 {
-		t.Fatalf("unsettled: a new owner's ask answered with %+v", out.Actions)
+	if acts := slices.DeleteFunc(out.Actions, greeting); len(acts) != 0 {
+		t.Fatalf("unsettled: a new owner's ask answered with %+v", acts)
 	}
+}
+
+// greeting reports whether a is the meta router's greeting of a voter, a Read under token 0.
+func greeting(a core.Action) bool {
+	_, kind, token, _ := meta.Peek(&a.Msg)
+	return a.Kind == core.ActNetSend && kind == meta.KindRead && token == 0
 }
 
 // Planted noIncFence (purge's neg-no-incarnation-fence), a resumed mount serves the resent RELEASE

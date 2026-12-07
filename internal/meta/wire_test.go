@@ -310,6 +310,9 @@ func (w *wired) run(t *testing.T) []core.NodeID {
 			if a.Kind != core.ActNetSend {
 				t.Fatalf("the client asked for %+v", a)
 			}
+			if greeting(&a) {
+				continue
+			}
 			to = append(to, a.Peer)
 			n := int(a.Peer.Node)
 			ev := core.Event{Kind: core.EvNetRecv, Peer: client, Msg: wireCopy(w.ctx.Pool, w.c.n[n].pool, &a.Msg)}
@@ -345,6 +348,17 @@ func (w *wired) run(t *testing.T) []core.NodeID {
 		}
 	}
 	return to
+}
+
+// greeting reports whether a is a router's greeting of a voter, a Read under token 0.
+func greeting(a *core.Action) bool {
+	_, kind, token, _ := Peek(&a.Msg)
+	return a.Kind == core.ActNetSend && kind == KindRead && token == 0
+}
+
+// sends is acts' NetSends less the greetings.
+func sends(acts []core.Action) []core.Action {
+	return slices.DeleteFunc(acts, func(a core.Action) bool { return a.Kind != core.ActNetSend || greeting(&a) })
 }
 
 // wireCopy is msg as it arrives in another node's pool.
@@ -493,7 +507,7 @@ func TestAClientTxnToALostPeerIsDropped(t *testing.T) {
 	ctx := core.Context{Pool: sim.NewPool(1<<20, 0)}
 	var out RouterOutput
 	tok, err := cl.Txn(&ctx, &Txn{Ops: []Op{Put(attr(1, 2, 1), b("v"))}}, &out)
-	if err != nil || len(out.Actions) != 1 || out.Actions[0].Peer != (core.NodeID{Node: 1, Loop: 6}) {
+	if out.Actions = sends(out.Actions); err != nil || len(out.Actions) != 1 || out.Actions[0].Peer != (core.NodeID{Node: 1, Loop: 6}) {
 		t.Fatalf("sent %+v, %v", out.Actions, err)
 	}
 	cl.OnEvent(&ctx, &core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{Node: 1, Loop: 6}}, &out)
@@ -539,7 +553,7 @@ func TestAnAnswerOfUnknownOutcomeIsNeverResent(t *testing.T) {
 		ctx := core.Context{Pool: sim.NewPool(1<<20, 0)}
 		var out RouterOutput
 		tok, err := cl.Txn(&ctx, &Txn{Ops: []Op{Put(attr(1, 2, 1), b("v"))}}, &out)
-		if err != nil || len(out.Actions) != 1 || out.Actions[0].Msg.Buf != core.NoBuf {
+		if out.Actions = sends(out.Actions); err != nil || len(out.Actions) != 1 || out.Actions[0].Msg.Buf != core.NoBuf {
 			t.Fatalf("sent %+v, %v", out.Actions, err)
 		}
 		ev := core.Event{Kind: core.EvNetRecv, Peer: out.Actions[0].Peer}
@@ -570,7 +584,7 @@ func TestAnAnswerOfUnknownOutcomeIsNeverResent(t *testing.T) {
 			t.Fatal(err)
 		}
 		cl.OnEvent(&ctx, &ev, &out)
-		if len(out.Actions) != 0 || len(out.Answers) != 1 || out.Answers[0].Token != tok || out.Answers[0].Err != raft.ErrProposalDropped {
+		if out.Actions = sends(out.Actions); len(out.Actions) != 0 || len(out.Answers) != 1 || out.Answers[0].Token != tok || out.Answers[0].Err != raft.ErrProposalDropped {
 			t.Fatalf("%s: sent %+v, answered %+v", c, out.Actions, out.Answers)
 		}
 	}
@@ -633,4 +647,103 @@ func FuzzDecodeReclaim(f *testing.F) {
 		}
 		return again, true
 	})
+}
+
+// A voter replaced onto another disk of its node, as PlaceVoters does once its disk has been down
+// for refill_after, is greeted at the new disk's loop: the owner's asks leave from the loop that
+// hosts its replica, and reach the client only on a connection the client opened to that loop.
+func TestAVoterMovedToAnotherDiskOfItsNodeIsGreetedAtItsNewLoop(t *testing.T) {
+	m := oneShard(0)
+	for i := range m.Groups[1].Voters {
+		m.Groups[1].Voters[i].Disk = 1
+	}
+	r, err := NewRouter(&m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := NewClient(r, 1)
+	for n := range uint32(3) {
+		cl.SetLoop(n, dataGroup, 1)
+	}
+	ctx := core.Context{Pool: sim.NewPool(1<<20, 0)}
+	var out RouterOutput
+	if _, err := cl.Read(&ctx, &Read{Start: attr(1, 2, 1), End: attr(1, 2, 2), Limit: 1}, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	moved := oneShard(0)
+	for i := range moved.Groups[1].Voters {
+		moved.Groups[1].Voters[i].Disk = 1
+	}
+	moved.Groups[1].Voters[0] = Replica{ID: 4, Node: 0, Disk: 2}
+	cl.SetLoop(0, dataGroup, 2)
+	if err := r.SetMap(&moved, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cl.Read(&ctx, &Read{Start: attr(1, 2, 1), End: attr(1, 2, 2), Limit: 1}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range out.Actions {
+		if greeting(&a) && a.Peer == (core.NodeID{Node: 0, Loop: 2}) {
+			return
+		}
+	}
+	t.Fatalf("no greeting of node 0's new loop 2 among %+v", out.Actions)
+}
+
+// A peer loop lost is greeted again an election wait later, and one whose greeting the pool had no
+// buffer for is greeted at the next timer rather than taken as greeted.
+func TestALostOrUnsentGreetingIsSentAgainAnElectionWaitLater(t *testing.T) {
+	m := oneShard(0)
+	long := Group{ID: 7, Start: append(slices.Clone(ctlEnd), bytes.Repeat([]byte{0xff}, core.MaxInlineMsg)...), Voters: []Replica{{ID: 4, Node: 3}}}
+	m.Groups = append(m.Groups, long)
+	r, err := NewRouter(&m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := NewClient(r, 1)
+	for n := range uint32(3) {
+		cl.SetLoop(n, dataGroup, 1)
+	}
+	cl.SetLoop(3, long.ID, 1)
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(1<<20, 1)}
+	hog, err := ctx.Pool.Alloc(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out RouterOutput
+	greeted := func(want ...uint32) {
+		t.Helper()
+		var got []uint32
+		for _, a := range out.Actions {
+			if greeting(&a) {
+				got = append(got, a.Peer.Node)
+			}
+			if a.Msg.Buf != core.NoBuf {
+				ctx.Pool.Free(a.Msg.Buf)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("at %d greeted nodes %v, want %v", ctx.Now, got, want)
+		}
+		out.Reset()
+	}
+	if err := cl.SetShardMap(&ctx, &m, &out); err != nil {
+		t.Fatal(err)
+	}
+	greeted(0, 1, 2)
+	ctx.Pool.Free(hog)
+	ctx.Now += electionWait
+	cl.OnEvent(&ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, &out)
+	greeted(3)
+	cl.OnEvent(&ctx, &core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{Node: 1, Loop: 1}}, &out)
+	greeted()
+	ctx.Now += electionWait - 1
+	if _, err := cl.Read(&ctx, &Read{Start: attr(1, 2, 1), End: attr(1, 2, 2), Limit: 1}, &out); err != nil {
+		t.Fatal(err)
+	}
+	greeted()
+	ctx.Now++
+	cl.OnEvent(&ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, &out)
+	greeted(1)
 }
