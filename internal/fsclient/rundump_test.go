@@ -111,10 +111,10 @@ func (r *fsRun) dumpAt() {
 	}
 }
 
-// plantedRun is the failure of seed 70 of the write-back adoption run with the handle of a failed
+// plantedRun is the failure of seed 83 of the write-back adoption run with the handle of a failed
 // resent OPEN kept, which no process holds; and the handle the failure names.
 func plantedRun(t *testing.T) (v *sim.Violation, handle string) {
-	r := newFSRun(t, 70, plants{failedOpenKept: true})
+	r := newFSRun(t, 83, plants{failedOpenKept: true})
 	r.adopting, r.writeBack = true, true
 	r.inv.Only(invAdopted)
 	if !errors.As(r.run(), &v) {

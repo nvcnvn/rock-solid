@@ -96,3 +96,26 @@ func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 		t.Fatal("a Txn of the volume keeps no case_index")
 	}
 }
+
+// A shard map that brings a voter on a node the mount has sent nothing to greets it at once, with
+// no metadata call: a mount that only reads and writes its open files makes none, and a new owner
+// there could not otherwise reach it to ask for its re-registration.
+func TestANewMapGreetsANewVoterWithNoCall(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	out := &MountOutput{}
+	mapMount(ctx, g, out)
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	disks := []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}
+	for i := range 3 {
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+	}
+	plan.Voters[2] = meta.Replica{ID: 4, Node: 9, Disk: 20}
+	disks = append(disks, meta.DiskAddr{Disk: 20, At: core.NodeID{Node: 9, Loop: 1}})
+	out.Reset()
+	g.SetMembership(ctx, []meta.Group{{ID: 1}, plan}, disks, out)
+	if !slices.ContainsFunc(out.Actions, func(a core.Action) bool { return greeting(a) && a.Peer == core.NodeID{Node: 9, Loop: 1} }) {
+		t.Fatalf("the new voter on node 9 got no greeting: %+v", out.Actions)
+	}
+}

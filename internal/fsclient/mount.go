@@ -494,7 +494,7 @@ func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []met
 		}
 	}
 	g.routed(ctx, func(o *meta.RouterOutput) {
-		if err := g.mc.R.SetMap(&smap, o); err != nil {
+		if err := g.mc.SetShardMap(ctx, &smap, o); err != nil {
 			panic(fmt.Sprintf("fsclient: shard map: %v", err))
 		}
 	})

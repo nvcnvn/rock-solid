@@ -217,6 +217,14 @@ func TestAnOpenersCredentialsComeFromItsProcStatus(t *testing.T) {
 	}
 }
 
+// noGreetings is acts less the meta router's greetings of voters, Reads under token 0.
+func noGreetings(acts []core.Action) []core.Action {
+	return slices.DeleteFunc(acts, func(a core.Action) bool {
+		_, kind, token, _ := meta.Peek(&a.Msg)
+		return a.Kind == core.ActNetSend && kind == meta.KindRead && token == 0
+	})
+}
+
 // getattrAnswered serves a GETATTR of the root and answers its Read with err, returning the
 // daemon's actions.
 func (k *fakeKernel) getattrAnswered(err error) []core.Action {
@@ -225,7 +233,7 @@ func (k *fakeKernel) getattrAnswered(err error) []core.Action {
 		k.t.Fatal(err)
 	}
 	acts, serr := k.d.Serve(&k.ctx, nil)
-	if serr != nil || len(acts) != 1 || acts[0].Kind != core.ActNetSend {
+	if acts = noGreetings(acts); serr != nil || len(acts) != 1 || acts[0].Kind != core.ActNetSend {
 		k.t.Fatalf("GETATTR asked for %+v, %v", acts, serr)
 	}
 	_, _, token, _ := meta.Peek(&acts[0].Msg)
@@ -468,7 +476,7 @@ func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
 			break
 		}
 		acts, err := k.d.Serve(&k.ctx, nil)
-		if err != nil || len(acts) != 1 || acts[0].Kind != core.ActNetSend {
+		if acts = noGreetings(acts); err != nil || len(acts) != 1 || acts[0].Kind != core.ActNetSend {
 			t.Fatalf("GETATTR asked for %+v, %v", acts, err)
 		}
 		k.a = acts[0]
@@ -488,7 +496,7 @@ func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
 		h, _, _ := fuseproto.DecodeReply(k.buf[:n])
 		t.Fatalf("the daemon wrote %+v with a later GETATTR queued", h)
 	}
-	if sends := slices.DeleteFunc(acts, func(a core.Action) bool { return a.Kind != core.ActNetSend }); len(sends) != 2 {
+	if sends := slices.DeleteFunc(noGreetings(acts), func(a core.Action) bool { return a.Kind != core.ActNetSend }); len(sends) != 2 {
 		t.Fatalf("the two GETATTRs asked for %+v", sends)
 	}
 }

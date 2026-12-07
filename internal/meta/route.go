@@ -236,6 +236,8 @@ type Router struct {
 	cached  map[uint64]int
 	flights []flight
 	at      map[uint64]int
+	// greetedAll is set while a Client has greeted every voter's loop of m.
+	greetedAll bool
 }
 
 // route is the cache's entry for a group: the newest term heard, the leader's node if known in
@@ -271,6 +273,7 @@ func (r *Router) SetMap(m *ShardMap, out *RouterOutput) error {
 		return err
 	}
 	r.m.Groups = slices.Clone(m.Groups)
+	r.greetedAll = false
 	for i := range r.m.Groups {
 		g := &r.m.Groups[i]
 		g.Start, g.Voters = slices.Clone(g.Start), slices.Clone(g.Voters)
@@ -484,9 +487,13 @@ func (r *Router) send(ctx *core.Context, i int, out *RouterOutput) {
 
 func (r *Router) park(ctx *core.Context, f *flight, out *RouterOutput) {
 	f.parked, f.node = true, noNode
+	r.arm(ctx.Now+electionWait, out)
+}
+
+func (r *Router) arm(at core.Tick, out *RouterOutput) {
 	if !r.armed {
 		r.armed = true
-		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: r.timer, At: ctx.Now + electionWait})
+		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: r.timer, At: at})
 	}
 }
 

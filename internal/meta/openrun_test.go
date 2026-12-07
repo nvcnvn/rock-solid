@@ -736,7 +736,7 @@ func TestOpenRunsThatOnceEvictedARunningClient(t *testing.T) {
 
 // An unlink that frees an open file at once (seed 1), a fenced session's opens closed when its
 // fence commits rather than once it is acknowledged (seed 3), a new owner that frees orphans in
-// its grace period (seed 2), and one whose grace period ends by time alone (seed 11) each free an
+// its grace period (seed 2), and one whose grace period ends by time alone (seed 12) each free an
 // orphan a live session has open.
 func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 	for _, c := range []struct {
@@ -746,7 +746,7 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		{regPlants{unlinkOpen: true}, 1},
 		{regPlants{releaseOnCommit: true}, 3},
 		{regPlants{orphanInGrace: true}, 2},
-		{regPlants{graceByTime: true}, 11},
+		{regPlants{graceByTime: true}, 12},
 	} {
 		var v *sim.Violation
 		if err := newOpenRun(t, c.seed, c.p, slewedClocks).run(); !errors.As(err, &v) || v.Name != invOrphanOpen {

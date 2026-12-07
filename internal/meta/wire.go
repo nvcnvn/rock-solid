@@ -445,6 +445,11 @@ type Client struct {
 	rans  ReadAnswer
 	kvs   []KV
 	buf   []byte
+	// greeted is each peer loop greeted since it was last lost, greetAt when the client greets
+	// the lost ones again, and hello the greeting's scratch.
+	greeted map[core.NodeID]bool
+	greetAt core.Tick
+	hello   Read
 }
 
 type replicaAt struct {
@@ -456,13 +461,14 @@ type replicaAt struct {
 // starts, as the network driver's seed does: it fills bits 32 to 62 of every token, so a server
 // that answers a Txn of an earlier start cannot settle one of this start's.
 func NewClient(r *Router, inc uint64) *Client {
-	return &Client{R: r, next: inc << 32 &^ ServerToken, loops: map[replicaAt]uint32{}}
+	return &Client{R: r, next: inc << 32 &^ ServerToken, loops: map[replicaAt]uint32{}, greeted: map[core.NodeID]bool{}}
 }
 
 // SetLoop names the loop of node hosting group's replica, which is loop 0 until named. A loop that
 // no longer hosts it forwards what it gets, so this is a hint.
 func (c *Client) SetLoop(node uint32, group uint64, loop uint32) {
 	c.loops[replicaAt{node, group}] = loop
+	c.R.greetedAll = false
 }
 
 // SetMap routes later Txns by the shard map the control-plane group's applied state st commits.
@@ -472,6 +478,15 @@ func (c *Client) SetMap(st *State, out *RouterOutput) error {
 		return err
 	}
 	return c.R.SetMap(&m, out)
+}
+
+// SetShardMap routes later Txns by m, as Router.SetMap does, and greets its voters at once.
+func (c *Client) SetShardMap(ctx *core.Context, m *ShardMap, out *RouterOutput) error {
+	if err := c.R.SetMap(m, out); err != nil {
+		return err
+	}
+	c.send(ctx, out)
+	return nil
 }
 
 // Txn sends t, which stays the caller's and unchanged until an Answer settles it, and returns the
@@ -531,6 +546,13 @@ func (c *Client) OnEvent(ctx *core.Context, ev *core.Event, out *RouterOutput) {
 			c.R.Answer(ctx, &c.ans, out)
 		}
 	} else {
+		if ev.Kind == core.EvPeerLost && c.greeted[ev.Peer] {
+			delete(c.greeted, ev.Peer)
+			c.R.greetedAll = false
+			if c.greetAt <= ctx.Now {
+				c.greetAt = ctx.Now + electionWait
+			}
+		}
 		c.R.OnEvent(ctx, ev, out)
 	}
 	c.send(ctx, out)
@@ -561,9 +583,10 @@ func (c *Client) readAnswer(ctx *core.Context, ev *core.Event, out *RouterOutput
 	c.R.ReadAnswer(ctx, &c.rans, out)
 }
 
-// send turns the router's sends into NetSends; a Txn or Read the pool has no buffer for is
-// answered with the pool's error, sent nowhere.
+// send turns the router's sends, and its greetings, into NetSends; a Txn or Read the pool has no
+// buffer for is answered with the pool's error, sent nowhere.
 func (c *Client) send(ctx *core.Context, out *RouterOutput) {
+	c.greet(ctx, out)
 	for _, s := range out.Sends {
 		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: s.Node, Loop: c.loops[replicaAt{s.Node, s.Group}]}, Reply: true}
 		if s.Read != nil {
@@ -580,6 +603,41 @@ func (c *Client) send(ctx *core.Context, out *RouterOutput) {
 		out.Actions = append(out.Actions, a)
 	}
 	out.Sends = out.Sends[:0]
+}
+
+// greet sends each voter's loop not greeted since its connection was lost a Read under token 0,
+// whose answer finds no flight: an owner's asks reach the client only on a connection it opened.
+// A loss or a failed encoding puts the next greeting an election wait off.
+func (c *Client) greet(ctx *core.Context, out *RouterOutput) {
+	r := c.R
+	if r.greetedAll {
+		return
+	}
+	if ctx.Now < c.greetAt {
+		r.arm(c.greetAt, out)
+		return
+	}
+	r.greetedAll = true
+	for i := range r.m.Groups {
+		g := &r.m.Groups[i]
+		for _, v := range g.Voters {
+			p := core.NodeID{Node: v.Node, Loop: c.loops[replicaAt{v.Node, g.ID}]}
+			if c.greeted[p] {
+				continue
+			}
+			c.hello = Read{Start: g.Start, End: append(append(c.hello.End[:0], g.Start...), 0), Limit: 1}
+			a := core.Action{Kind: core.ActNetSend, Peer: p, Reply: true}
+			if EncodeRead(ctx.Pool, g.ID, 0, &c.hello, &a.Msg) != nil {
+				r.greetedAll, c.greetAt = false, ctx.Now+electionWait
+				continue
+			}
+			c.greeted[p] = true
+			out.Actions = append(out.Actions, a)
+		}
+	}
+	if !r.greetedAll {
+		r.arm(c.greetAt, out)
+	}
 }
 
 // ServerToken is set in every token a Server proposes under, and in no other proposer's.

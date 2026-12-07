@@ -158,9 +158,15 @@ func newTxnClient(r *Rig, inc uint64, nodes ...int) *txnClient {
 	return c
 }
 
+// take hands out the client's sends, less its router's greetings of voters, Reads under token 0,
+// which a txnServer does not serve.
 func (c *txnClient) take(out []core.Action) []core.Action {
 	c.answers = append(c.answers, c.out.Answers...)
-	out = append(out, c.out.Actions...)
+	for _, a := range c.out.Actions {
+		if _, kind, token, _ := meta.Peek(&a.Msg); a.Kind != core.ActNetSend || kind != meta.KindRead || token != 0 {
+			out = append(out, a)
+		}
+	}
 	c.out.Reset()
 	return out
 }
