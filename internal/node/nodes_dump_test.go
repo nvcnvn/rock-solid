@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -21,12 +22,15 @@ const dumpKeep = 5
 
 // factsRing is what a failing run leaves to debug it from: every node's facts, as a collector
 // reads them, once a simulated second for the last dumpKeep seconds, those seconds and the facts
-// at the first sight of a broken invariant, and the facts at the failure. A run that fails writes
-// them to a directory it keeps; the rock-solid commands read one with --from.
+// at the first sight of a broken invariant, the facts at each of the last dumpKeep stores' stops,
+// and the facts at the failure. A run that fails writes them to a directory it keeps; the
+// rock-solid commands read one with --from.
 type factsRing struct {
 	r           *nodesRun
 	seed        uint64
 	snaps       []snapshot
+	stopped     map[*chunkstore.Store]bool
+	stops       []snapshot
 	next        core.Tick
 	first       *sim.Violation
 	firstAt     core.Tick
@@ -34,10 +38,12 @@ type factsRing struct {
 	dir         string
 }
 
-// snapshot is every node's facts at one tick, as each node's JSON answer.
+// snapshot is every node's facts at one tick, as each node's JSON answer, and why it was taken
+// off the once-a-second beat.
 type snapshot struct {
 	at    core.Tick
 	nodes []nodeFacts
+	why   string
 }
 
 // nodeFacts is a node's JSON answer, or for a node down or paused why it has none.
@@ -121,6 +127,7 @@ func (f *factsRing) step() {
 		}
 		f.snaps, f.next = append(f.snaps, f.take()), now+Interval
 	}
+	f.stepStops()
 	if f.first != nil {
 		return
 	}
@@ -132,6 +139,34 @@ func (f *factsRing) step() {
 		f.first, f.firstAt, f.beforeFirst = v, now, slices.Clone(f.snaps)
 		if !snap {
 			f.beforeFirst = append(f.beforeFirst, f.take())
+		}
+	}
+}
+
+// stepStops takes a snapshot when a store stops, so a dump shows a store's state as it stopped
+// however long before the failure.
+func (f *factsRing) stepStops() {
+	for _, sr := range f.r.ns {
+		for _, dm := range sr.dms {
+			d := dm.dl.D
+			if d == nil || d.Store() == nil || d.Store().Err() == nil || f.stopped[d.Store()] {
+				continue
+			}
+			if f.stopped == nil {
+				f.stopped = map[*chunkstore.Store]bool{}
+			}
+			f.stopped[d.Store()] = true
+			why := fmt.Sprintf("node %d device %#x's store stopped: %v", sr.id, dm.dl.Cfg.Device, d.Store().Err())
+			if n := len(f.stops); n > 0 && f.stops[n-1].at == f.r.s.Time() {
+				f.stops[n-1].why += "; " + why
+				continue
+			}
+			if len(f.stops) == dumpKeep {
+				f.stops = f.stops[:copy(f.stops, f.stops[1:])]
+			}
+			s := f.take()
+			s.why = why
+			f.stops = append(f.stops, s)
 		}
 	}
 }
@@ -151,10 +186,10 @@ func (f *factsRing) write(b []byte) []byte {
 			}
 		})
 	}
-	all := append(append(slices.Clone(f.beforeFirst), f.snaps...), f.take())
-	slices.SortFunc(all, func(a, b snapshot) int { return int(a.at) - int(b.at) })
+	all := append(append(append(slices.Clone(f.stops), f.beforeFirst...), f.snaps...), f.take())
+	slices.SortStableFunc(all, func(a, b snapshot) int { return int(a.at) - int(b.at) })
 	all = slices.CompactFunc(all, func(a, b snapshot) bool { return a.at == b.at })
-	b = fmt.Appendf(b, "every node's facts, once a simulated second before the failure, in %s:\n", f.dir)
+	b = fmt.Appendf(b, "every node's facts, once a simulated second before the failure and at each store's stop, in %s:\n", f.dir)
 	var names []string
 	for _, s := range all {
 		name, err := s.write(f.dir)
@@ -163,6 +198,9 @@ func (f *factsRing) write(b []byte) []byte {
 		}
 		names = append(names, filepath.Join(f.dir, name))
 		b = fmt.Appendf(b, "  %s", name)
+		if s.why != "" {
+			b = fmt.Appendf(b, "  %s", s.why)
+		}
 		switch {
 		case f.first != nil && s.at == f.firstAt:
 			b = fmt.Appendf(b, "  the first sight of %q: %v", f.first.Name, f.first.Err)
