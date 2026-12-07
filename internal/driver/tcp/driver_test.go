@@ -334,6 +334,9 @@ func TestEverySendToAnUnreachableLoopEndsInPeerLost(t *testing.T) {
 	if got := breaks(a.d); len(got) != 0 {
 		t.Fatalf("dials that reached no peer count breaks %v", got)
 	}
+	if l := link(a.d, gone.Node); l.SendsLost != 4 || l.SendLostAge != 0 || l.DialErr == nil {
+		t.Fatalf("link to the unreachable node %+v, want 4 sends lost just now and the dial's error", l)
+	}
 }
 
 // breaks is the breaks d.Links reports, by node.

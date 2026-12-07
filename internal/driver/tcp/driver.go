@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -83,7 +84,8 @@ type Driver struct {
 // peer is a peer loop: its connection while one is up, whether this side dialed it, the
 // incarnation the peer named in its hello on it, if heard, the address an accepted connection
 // came from, the backoff after failed dials, and when a connection this side dialed broke after
-// its hello, while the peer has not named an incarnation since.
+// its hello, while the peer has not named an incarnation since; and the sends lost for want of a
+// connection, the newest's time, and the last dial's error, nil once one succeeds.
 type peer struct {
 	id      core.NodeID
 	from    netip.Addr
@@ -97,6 +99,10 @@ type peer struct {
 	lost    bool
 	broken  bool
 	brokeAt core.Tick
+
+	sendsLost  uint64
+	sendLostAt core.Tick
+	dialErr    error
 }
 
 // conn is a connection's state: its ID, its peer's index once named, -1 before, the address an
@@ -456,7 +462,8 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 // age of the newest break, Broke; and the newest close the driver recorded within the hour of a
 // connection to one of them, why, its errno and its age, Why CloseNone for none; and while a
 // connection to it is held for a buffer, how long it has been, Held, and the bytes it keeps on the
-// Go heap meanwhile, HeldBytes.
+// Go heap meanwhile, HeldBytes; and the sends its loops lost for want of a connection since the
+// driver started, SendsLost, the newest's age, SendLostAge, and why the last dial failed.
 type Link struct {
 	Node      uint32
 	Lost      uint32
@@ -466,6 +473,10 @@ type Link struct {
 	Age       core.Tick
 	Held      core.Tick
 	HeldBytes int
+
+	SendsLost   uint64
+	SendLostAge core.Tick
+	DialErr     error
 }
 
 // Reason is why the link's connection last closed, with its errno's name when it has one.
@@ -476,8 +487,22 @@ func (l *Link) Reason() string {
 	return l.Why.String()
 }
 
-// Links calls f with each peer node whose link broke or closed within the last hour, or is held
-// now. A break
+// SendLostWhy is why the link's last lost send found no connection: the last dial's errno name,
+// the dialer's own error, hello_not_queued when it connected but could not queue its hello, or
+// dial_backoff when the dial before it reached the peer.
+func (l *Link) SendLostWhy() string {
+	var e unix.Errno
+	switch {
+	case l.DialErr == nil:
+		return "dial_backoff"
+	case errors.As(l.DialErr, &e):
+		return unix.ErrnoName(e)
+	}
+	return l.DialErr.Error()
+}
+
+// Links calls f with each peer node whose link broke or closed, or lost a send, within the last
+// hour, or is held now. A break
 // counts only once the peer loop answers again under the same incarnation, so a node that
 // stopped or restarted counts none.
 func (d *Driver) Links(f func(Link)) {
@@ -509,6 +534,15 @@ func (d *Driver) Links(f func(Link)) {
 		if c := &d.conns[i]; c.open && c.held && c.peer >= 0 {
 			l := at(d.peers[c.peer].id.Node)
 			l.Held, l.HeldBytes = max(l.Held, now-c.heldAt), l.HeldBytes+len(c.stash)+len(c.over)
+		}
+	}
+	for _, p := range d.peers {
+		if age := now - p.sendLostAt; p.sendsLost != 0 && age <= breakWindow {
+			l := at(p.id.Node)
+			if l.SendsLost == 0 || age < l.SendLostAge {
+				l.SendLostAge, l.DialErr = age, p.dialErr
+			}
+			l.SendsLost += p.sendsLost
 		}
 	}
 	for _, l := range links {
@@ -606,6 +640,8 @@ func (d *Driver) Execute(a *core.Action) {
 	i := d.peer(a.Peer)
 	p := &d.peers[i]
 	if !p.up && !d.dial(i) {
+		d.peers[i].sendsLost++
+		d.peers[i].sendLostAt = d.L.Context().Now
 		d.lose(i)
 		return
 	}
@@ -626,6 +662,7 @@ func (d *Driver) dial(i int) bool {
 	}
 	p.dialed = true
 	fd, err := d.cfg.Dial(p.id)
+	p.dialErr = err
 	if err != nil {
 		d.backoff(p)
 		return false
@@ -633,6 +670,7 @@ func (d *Driver) dial(i int) bool {
 	c, err := d.L.AddConn(fd, true)
 	if err != nil {
 		_ = unix.Close(fd)
+		p.dialErr = err
 		d.backoff(p)
 		return false
 	}
@@ -640,8 +678,15 @@ func (d *Driver) dial(i int) bool {
 	d.add(c, conn{fd: fd, peer: i, dialed: true})
 	p = &d.peers[i]
 	p.conn, p.up, p.dialed, p.known = c, true, true, false
-	return d.send(c, kindHello, putHello(d.hello[:], d.cfg.Self, d.inc), nil)
+	if !d.send(c, kindHello, putHello(d.hello[:], d.cfg.Self, d.inc), nil) {
+		d.peers[i].dialErr = errHelloNotQueued
+		return false
+	}
+	return true
 }
+
+// errHelloNotQueued is why a dial that connected lost its send: the connection took no hello.
+var errHelloNotQueued = errors.New("hello_not_queued")
 
 // send gathers a frame into c's last batch buffer, or a new one. A frame the pool has no buffer
 // for, or c no room to queue, waits on the Go heap, as do those sent after it, and c is held; one

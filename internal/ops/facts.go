@@ -151,7 +151,10 @@ func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t l
 // an end or error of the socket (peer_closed, reset, timeout, error with its errno) or a limit of
 // the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced); and while one of its
 // loops' connections is held for a pool buffer, the longest such hold so far and the bytes the held
-// connections keep waiting on the Go heap.
+// connections keep waiting on the Go heap; and the sends its loops lost for want of a connection
+// since the node started, the newest within the hour, its age and why: the last dial's errno
+// name, the dialer's error such as "no address for 3:0", hello_not_queued when the connection took no
+// hello, or dial_backoff while it waits to dial again.
 type Link struct {
 	Node           uint32    `json:"node"`
 	LostHour       uint32    `json:"lost_last_hour"`
@@ -160,6 +163,9 @@ type Link struct {
 	LastCloseAgeUs core.Tick `json:"last_close_age_us"`
 	HeldUs         core.Tick `json:"held_us"`
 	HeldBytes      uint64    `json:"held_bytes"`
+	SendsLost      uint64    `json:"sends_lost"`
+	SendLostAgeUs  core.Tick `json:"last_send_lost_age_us"`
+	SendLost       string    `json:"last_send_lost" name:"no"`
 }
 
 // Closed is the link's last close as status and explain print it.
@@ -827,7 +833,7 @@ type Listed struct {
 // Add appends p's parts that one loop answers: its disks, members, replicas, loops and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
 // loop's link at once, the newest break and close, and the longest hold and every loop's held
-// bytes, and its table if newer.
+// bytes, the sends lost summed with the newest's age and why, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
@@ -840,6 +846,10 @@ func (f *Facts) Add(p *Facts) {
 				k.LastClose, k.LastCloseAgeUs = l.LastClose, l.LastCloseAgeUs
 			}
 			k.HeldUs, k.HeldBytes = max(k.HeldUs, l.HeldUs), k.HeldBytes+l.HeldBytes
+			if l.SendsLost > 0 && (k.SendsLost == 0 || l.SendLostAgeUs < k.SendLostAgeUs) {
+				k.SendLost, k.SendLostAgeUs = l.SendLost, l.SendLostAgeUs
+			}
+			k.SendsLost += l.SendsLost
 		} else {
 			f.Links = append(f.Links, l)
 		}

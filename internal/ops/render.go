@@ -486,6 +486,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if c := l.Closed(); c != "" {
 				text = append(text, c)
 			}
+			if l.SendsLost > 0 {
+				text = append(text, fmt.Sprintf("%d sends lost with no connection, the last %s ago: %s", l.SendsLost, us(l.SendLostAgeUs), l.SendLost))
+			}
 			b.WriteString(fmt.Sprintf("link     to %s: %s\n", NodeName(l.Node), strings.Join(text, ", ")))
 		}
 		for _, l := range n.Loops {

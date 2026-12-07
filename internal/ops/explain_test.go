@@ -137,3 +137,16 @@ func TestExplainDiskSaysWhatFilledAStoppedLog(t *testing.T) {
 		}
 	}
 }
+
+// Explain node says how many sends each link lost for want of a connection, summed over the node's
+// loops with the newest's age and why: in eio35 a storage node's sends to a node it had no address
+// for vanished, and its facts held no link at all.
+func TestExplainNodeCountsSendsLostWithNoConnection(t *testing.T) {
+	c := newCluster(1)
+	f := c.node(2)
+	f.Add(&Facts{Links: []Link{{Node: 6, SendsLost: 40, SendLostAgeUs: 9_000_000, SendLost: "ECONNREFUSED"}}})
+	f.Add(&Facts{Links: []Link{{Node: 6, SendsLost: 2, SendLostAgeUs: 1_000_000, SendLost: "no address for 6:1"}}})
+	if s, err := c.status().Explain("node", "node-2"); err != nil || !strings.Contains(s, "\nlink     to node-6: 42 sends lost with no connection, the last 1s ago: no address for 6:1\n") {
+		t.Fatalf("explain node: %v\n%s", err, s)
+	}
+}

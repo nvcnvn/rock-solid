@@ -28,13 +28,16 @@ import (
 // between events, so one that has not answered by then is stuck.
 const partWait = 5 * time.Second
 
-// links adds the breaks and closes of td's connections to f's links, on td's loop.
+// links adds the breaks, closes and lost sends of td's connections to f's links, on td's loop.
 func links(td *tcp.Driver, f *ops.Facts) {
 	if td != nil {
 		td.Links(func(l tcp.Link) {
 			k := ops.Link{Node: l.Node, LostHour: l.Lost, LastBreakAgeUs: l.Broke, HeldUs: l.Held, HeldBytes: uint64(l.HeldBytes)}
 			if l.Why != trace.CloseNone {
 				k.LastClose, k.LastCloseAgeUs = l.Reason(), l.Age
+			}
+			if l.SendsLost != 0 {
+				k.SendsLost, k.SendLostAgeUs, k.SendLost = l.SendsLost, l.SendLostAge, l.SendLostWhy()
 			}
 			f.Links = append(f.Links, k)
 		})
