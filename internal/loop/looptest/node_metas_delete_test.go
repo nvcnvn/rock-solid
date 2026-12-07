@@ -72,3 +72,30 @@ func TestAReplicaOfAGroupDroppedBeforeItsLeaderReachedItIsFreed(t *testing.T) {
 	nm.send(4, 100)
 	nm.check()
 }
+
+// A delete removes a replica a peer reached once it learned its removal: the plan drops a follower
+// of the trio, not the highest ID, which would show the plan stale, the leader takes it out of the
+// configuration, and the delete its device takes then removes it.
+func TestADeleteRemovesAReachedReplicaThatLearnedItsRemoval(t *testing.T) {
+	tr := newMetaTrio(t)
+	f := 0
+	if tr.leader() == 0 {
+		f = 1
+	}
+	g := meta.Group{ID: trioGroup, LastID: 3, Boot: 3}
+	for i := range 3 {
+		if i != f {
+			g.Voters = append(g.Voters, meta.Replica{ID: uint64(i) + 1, Disk: uint32(i) + 1})
+		}
+	}
+	for _, m := range tr.ds {
+		m.taking.Plans = []meta.Group{g}
+	}
+	tr.until(func() bool {
+		s := tr.shard(f)
+		removed, _ := s.Raft().Removed()
+		return s.Raft().Term() > 0 && removed
+	})
+	tr.ds[f].taking.Deletes = []meta.ReplicaRef{{Group: trioGroup, ID: uint64(f) + 1}}
+	tr.until(func() bool { return tr.ds[f].d.Meta(trioGroup) == nil })
+}

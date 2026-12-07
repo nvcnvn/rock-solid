@@ -283,15 +283,18 @@ rock-solid meta replace-voter -node F -with X=10.0.0.4:7000 -ctl $CTL
 
 It is refused until the group has fenced F (seconds after F's refused start; run it again), while the
 group's configuration is changing, and while a voter that a configuration change removed while it
-ran awaits its deletion: replace one voter at a time; `rock-solid status` names what each waits on. Run again once it was taken, it answers success. Once taken, replace F's entry in `voters` with X's, `{name:
+ran awaits its deletion: replace one voter at a time; `rock-solid status` names what each waits on.
+A removed voter that went down for good before its deletion holds that last refusal until the
+leader changes: restart the leading voter's pod or process, and run the command again. Run again once it was taken, it answers success. Once taken, replace F's entry in `voters` with X's, `{name:
 <its Kubernetes node>, node: X, address: "10.0.0.4:7000", join: true}`, and `helm upgrade`: F's
 pod goes, and X's makes its log with no configuration (`-join`), the leader adds it as a learner and,
 once it has caught up, swaps it in for F. Externally, stop F and start X with `rock-solid ctl -node X
 -voters <the other voters and X> -disk <file> -format -join -admin <addr>`. The voters reach X at the
 address the command gave, which the group keeps in its state. If that address is wrong, or X moves
 later, the learner is never reached and the swap waits: correct it with
-`rock-solid meta voter-addr -voter X=<host:port> -ctl $CTL` (a voter whose `-voters` names X dials
-the address there first, so fix `voters` in the chart too). Every other daemon reaches the control
+`rock-solid meta voter-addr -voter X=<host:port> -ctl $CTL`: each voter dials X at that address and
+at its `-voters` one in turn, so the correction needs no restart; fix `voters` in the chart at the
+next upgrade. Every other daemon reaches the control
 plane only at its `-ctl`, so put X in place of F in `$CTL` and `cluster.ctl`, and restart each storage
 node, the CSI controller and each mounter as for a new storage node above.
 

@@ -382,7 +382,7 @@ func TestAVoterAddressIsCorrectedAndADeletedVotersDropped(t *testing.T) {
 	if err := r.ctl.setVoterAddr(1, 104, "10.0.0.24:7000"); err == nil || !strings.Contains(err.Error(), "staged") {
 		t.Fatalf("a second change while one is staged: %v", err)
 	}
-	if err := h.replaceVoter(102, Replica{ID: 5, Node: 105}, "10.0.0.5:7000"); err == nil || !strings.Contains(err.Error(), "changing") {
+	if err := h.replaceVoter(102, Replica{ID: 5, Node: 105}, "10.0.0.5:7000"); err == nil || !strings.Contains(err.Error(), "address change is staged") {
 		t.Fatalf("a replacement while an address change is staged: %v", err)
 	}
 	r.step(&ControlInputs{Now: r.now})
@@ -393,5 +393,28 @@ func TestAVoterAddressIsCorrectedAndADeletedVotersDropped(t *testing.T) {
 	r.step(&ControlInputs{Now: r.now})
 	if got := addrs(); len(got) != 0 || !slices.Equal(r.ctl.voterSets.deleted, []uint32{104}) {
 		t.Fatalf("once 104 is deleted: addresses %v, deleted %v", got, r.ctl.voterSets.deleted)
+	}
+}
+
+// A voter replaced for a lost disk stays fenced and never runs again, so it is never committed
+// deleted: node 104, replaced so, holds back no later replacement, here of node 103, before or
+// after a failover.
+func TestAVoterReplacedForALostDiskHoldsBackNoLaterReplacement(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 5
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103, 104})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	if err := h.replaceVoter(103, Replica{ID: 6, Node: 106}, "10.0.0.6:7000"); err != nil {
+		t.Fatalf("a replacement while the voter replaced before is gone for good: %v", err)
+	}
+	r.failover()
+	h = &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	if err := h.replaceVoter(103, Replica{ID: 6, Node: 106}, "10.0.0.6:7000"); err != nil {
+		t.Fatalf("after a failover: %v", err)
 	}
 }

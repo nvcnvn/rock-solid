@@ -562,14 +562,14 @@ type Leader struct {
 	// none once they commit, and StagedAddr the new voter's address.
 	StagedCtl  []Voter `json:"staged_ctl_voters"`
 	StagedAddr string  `json:"staged_voter_addr" name:"yes"`
-	// RemovedVoters are the control-plane voters whose last report says a plan removed them.
+	// RemovedVoters are the control-plane voters whose last report says a plan removed them, by node.
 	RemovedVoters []RemovedVoter `json:"removed_voters"`
 }
 
 // RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps until
 // the group commits the voter deleted, however long it is silent: its node and replica, the
-// report's age, and whether the leader tells it to delete itself, the plan that removed it being
-// complete.
+// report's age, and whether the leader tells it, or would once it reports again, to delete itself,
+// the plan that removed it being complete.
 type RemovedVoter struct {
 	Node       uint32    `json:"node"`
 	Replica    uint64    `json:"replica"`

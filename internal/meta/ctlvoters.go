@@ -251,8 +251,11 @@ func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 			return nil
 		}
 	}
+	if c.stagedAddr != nil && c.stagedCtl == nil {
+		return errors.New("meta: an address change is staged: retry once it commits")
+	}
 	_, cs := h.shard.Applied()
-	if c.stagedMap != nil || c.stagedCtl != nil || c.stagedAddr != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
+	if c.stagedMap != nil || c.stagedCtl != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
 		slices.ContainsFunc(g.Voters, func(v Replica) bool { return !slices.Contains(cs.Voters, v.ID) }) {
 		return errors.New("meta: the control-plane group's configuration is changing: wait for its plan to complete")
 	}
@@ -273,9 +276,11 @@ func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 	case slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.id == x.Node }) || slices.ContainsFunc(c.disks, func(d DiskEntry) bool { return d.Node == x.Node }):
 		return fmt.Errorf("meta: node %d is a storage node's: give the new voter a node ID no daemon has", x.Node)
 	}
-	for _, v := range slices.Concat(c.voters, c.removed) {
-		if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) && !slices.Contains(c.voterSets.deleted, v.id) {
-			return fmt.Errorf("meta: node %d, a removed voter, awaits its deletion: replace one voter at a time", v.id)
+	for _, ns := range [...][]nodeState{c.voters, c.removed} {
+		for _, v := range ns {
+			if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) && !slices.Contains(c.voterSets.deleted, v.id) {
+				return fmt.Errorf("meta: node %d, a removed voter, awaits its deletion: replace one voter at a time", v.id)
+			}
 		}
 	}
 	ng := *g
@@ -356,14 +361,16 @@ func (c *Control) StagedReplacement(dst []Replica) (_ []Replica, addr string, ok
 
 // EachRemovedVoter calls fn with each control-plane voter whose last report says a plan removed its
 // replica, a report the Control keeps until the committed state holds the voter deleted, however
-// long it is silent: its node and replica ID, when the report came, and whether the leader tells it
-// to delete itself, its plan being complete.
+// long it is silent: its node and replica ID, when the report came, and whether the leader tells it,
+// or would once it reports again, to delete itself, its plan being complete.
 func (c *Control) EachRemovedVoter(fn func(node uint32, id uint64, heard core.Tick, told bool)) {
-	for _, v := range slices.Concat(c.voters, c.removed) {
-		for j, r := range v.reps {
-			if r.Removed {
-				var one [1]ReplicaRef
-				fn(v.id, r.ID, v.heard, len(c.deletes(v.reps[j:j+1], false, one[:0])) > 0)
+	for _, ns := range [...][]nodeState{c.voters, c.removed} {
+		for _, v := range ns {
+			for j, r := range v.reps {
+				if r.Removed {
+					var one [1]ReplicaRef
+					fn(v.id, r.ID, v.heard, len(c.deletes(v.reps[j:j+1], false, one[:0])) > 0)
+				}
 			}
 		}
 	}

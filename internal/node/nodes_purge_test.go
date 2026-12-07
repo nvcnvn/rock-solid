@@ -512,7 +512,7 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 		inv   string
 	}{
 		{"a term's client kept past its lease", 0, purgePlants{keepClient: true}, invPunch},
-		{"a dropped punch answered OK", 1, purgePlants{droppedOK: true}, invPurged},
+		{"a dropped punch answered OK", 0, purgePlants{droppedOK: true}, invPurged},
 	} {
 		if err := runPurge(t, p.seed, p.plant); err == nil || !strings.Contains(err.Error(), p.inv) {
 			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)

@@ -687,16 +687,16 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 }
 
 // deletable reports whether a replica a delete names may go now: it learned its removal, or no peer
-// reached it yet, its term 0 and its configuration empty, so it never took an entry or cast a vote.
-// A delete for an unreached replica was sent on a report that a peer reaching it since makes stale.
+// reached it yet, its term still 0, so it never took an entry or cast a vote. A delete for an
+// unreached replica was sent on a report that a peer reaching it since makes stale. One not started
+// yet, whose term is unknown, waits for a later delete.
 func deletable(a *meta.RoundShard) bool {
 	sh := a.Shard()
 	if sh == nil {
-		return true
+		return false
 	}
 	removed, _ := sh.Raft().Removed()
-	_, cs := sh.Raft().Applied()
-	return removed || sh.Raft().Term() == 0 && len(cs.Voters)+len(cs.Learners) == 0
+	return removed || sh.Raft().Term() == 0
 }
 
 // Plans hosts each MetaStore replica the plans place on the device's disk, as ds names it, that it

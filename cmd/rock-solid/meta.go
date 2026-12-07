@@ -41,7 +41,8 @@ const metaUsage = `usage:
       ran awaits its deletion: replace one voter at a time
   rock-solid meta voter-addr -voter node=host:port -ctl node=host:port,...
       correct the address replace-voter gave a control-plane voter, mistyped or moved since: every
-      voter dials it there from then on, so a replacement stuck on its new voter's address goes on;
+      voter dials it there, and at its -voters one in turn, so a replacement stuck on its new
+      voter's address goes on;
       refused for a voter replace-voter did not add, whose peers dial it at their -voters`
 
 // exportNameLayout names an export by its time, UTC, so names sort by time.

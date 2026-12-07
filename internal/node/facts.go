@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 
@@ -370,6 +371,7 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	c.EachRemovedVoter(func(node uint32, id uint64, heard core.Tick, told bool) {
 		l.RemovedVoters = append(l.RemovedVoters, ops.RemovedVoter{Node: node, Replica: id, HeardAgeUs: now - min(heard, now), Told: told})
 	})
+	slices.SortFunc(l.RemovedVoters, func(a, b ops.RemovedVoter) int { return cmp.Compare(a.Node, b.Node) })
 	r.staged, l.StagedAddr, _ = c.StagedReplacement(r.staged[:0])
 	l.StagedCtl = l.StagedCtl[:0]
 	for _, v := range r.staged {

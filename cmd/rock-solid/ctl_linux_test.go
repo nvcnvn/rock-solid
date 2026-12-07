@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -491,5 +492,24 @@ func TestCtlFormatTwiceOpensItsLog(t *testing.T) {
 	}
 	if len(logs) != 2 || logs[0] != logs[1] {
 		t.Fatalf("the two starts with -format led on logs %x", logs)
+	}
+}
+
+// A voter -voters gives at one address and the group's state at another is dialed at the committed
+// one first, then at each in turn, so a wrong value in either still reaches it; one given once is
+// always dialed there.
+func TestAVoterIsDialedAtEachOfItsAddressesInTurn(t *testing.T) {
+	static, committed := netip.MustParseAddrPort("10.0.0.4:7000"), netip.MustParseAddrPort("10.0.0.5:7000")
+	var got []netip.AddrPort
+	for n := range uint(4) {
+		got = append(got, voterDial(n, static, committed))
+	}
+	if want := []netip.AddrPort{committed, static, committed, static}; !slices.Equal(got, want) {
+		t.Fatalf("dialed %v, want %v", got, want)
+	}
+	for n := range uint(2) {
+		if voterDial(n, static, netip.AddrPort{}) != static || voterDial(n, netip.AddrPort{}, committed) != committed {
+			t.Fatalf("dial %d of a voter one address gives went elsewhere", n)
+		}
 	}
 }
