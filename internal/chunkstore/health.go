@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 type issuedIO struct {
@@ -54,6 +55,19 @@ func (s *Store) Serving() bool { return s.phase == serving }
 
 // Err is why the store stopped serving for good, or nil.
 func (s *Store) Err() error { return s.err }
+
+// stopFor is why a Failed or InDoubt event of the log stops the store, or nil: a write in doubt,
+// or a failed write of the owner loop's Raft host (a hosted shard's round, or a removed shard's
+// naming round), which the host cannot write again.
+func (s *Store) stopFor(ev *disklog.Event) error {
+	switch {
+	case ev.Kind == disklog.InDoubt:
+		return ErrInDoubt
+	case s.raft != nil && slices.ContainsFunc(ev.Tickets, s.raft.Flying):
+		return ev.Err
+	}
+	return nil
+}
 
 // Full reports a log with no room for a PG's decision, even in the reserve segment lent to
 // decisions: a decision's persist failed for room, and the log has had no segment to open for one

@@ -1858,9 +1858,6 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		s.full = s.full && !s.log.DecisionRoom()
 		if s.log.Stalled() && (!victim || s.log.CopiesStalled() || s.plant.noSpaceWithVictim) && !s.stallCured(ctx, victim, out) {
 			s.failStalled(ctx)
-			if s.raft != nil {
-				s.stop(ctx, disklog.ErrNoSpace, out)
-			}
 			return
 		}
 		if s.raft != nil {
@@ -1921,8 +1918,8 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 				}
 			}
 		}
-		if ev.Kind == disklog.InDoubt && s.phase == serving {
-			s.stop(ctx, ErrInDoubt, out)
+		if err := s.stopFor(ev); err != nil && s.phase == serving {
+			s.stop(ctx, err, out)
 		}
 	case disklog.CheckpointDone:
 		dead, err := s.ix.Tree().CheckpointDone()

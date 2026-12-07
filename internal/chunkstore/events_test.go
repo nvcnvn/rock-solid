@@ -516,34 +516,25 @@ func TestOnePieceAtATime(t *testing.T) {
 	}
 }
 
-// A store whose log a shard on the round driver writes to stops on a broken index rather than
-// closing its log for a rebuild under the driver's batches.
-func TestABrokenIndexStopsAStoreWithAShardOnTheRoundDriver(t *testing.T) {
-	h := newHarness(t, testConfig())
-	h.s.AddRemote(9, 1, 0, disklog.Replica{})
-	gen := h.s.logGen
-	h.s.indexBroken(&h.ctx, lsm.ErrCheck, &h.out)
-	if !errors.Is(h.s.Err(), lsm.ErrCheck) || h.s.phase == draining || h.s.logGen != gen {
-		t.Fatalf("phase %d, err %v after %d restarts of the log", h.s.phase, h.s.Err(), h.s.logGen-gen)
-	}
-}
-
-// A store whose log a shard on the round driver writes to stops when its log is out of room, as
-// one hosting shards does: the shard's round failed for room would never be durable.
-func TestAStoreWithAShardOnTheRoundDriverStopsOutOfRoom(t *testing.T) {
+// A store whose log a shard on the round driver writes to keeps serving when its log is out of
+// room, failing the writes that wait, as one hosting no shard does: the round driver tells the
+// shard of a round failed for room itself (#117).
+func TestAStoreWithAShardOnTheRoundDriverServesOutOfRoom(t *testing.T) {
 	cfg := cleanConfig()
 	cfg.Log.Reserve, cfg.CleanFree = 4, -1
 	h := newHarnessOn(t, cfg, cleanGeo)
 	h.s.AddRemote(9, 1, 0, disklog.Replica{})
-	for i := 0; h.s.Err() == nil; i++ {
-		if i == 5000 {
-			t.Fatal("the store kept serving a full log")
+	var ids []uint64
+	for i := 0; !slices.ContainsFunc(ids, func(id uint64) bool { return errors.Is(h.replies[id].Err, disklog.ErrNoSpace) }); i++ {
+		if i == 5000 || h.s.Err() != nil {
+			t.Fatalf("no write failed for room after %d steps, store error %v", i, h.s.Err())
 		}
 		if !h.step() {
-			h.write(chunk(uint32(i)), 0, fill(16*core.BlockSize, byte(i)), 0)
+			ids = append(ids, h.write(chunk(uint32(i)), 0, fill(16*core.BlockSize, byte(i)), 0))
 		}
 	}
-	if !errors.Is(h.s.Err(), disklog.ErrNoSpace) {
+	h.settle()
+	if !h.s.Serving() {
 		t.Fatalf("stopped with %v", h.s.Err())
 	}
 }

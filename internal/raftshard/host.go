@@ -730,6 +730,11 @@ func (h *Host) Durable(ctx *core.Context, ev *disklog.Event, out *disklog.Output
 	return dst, h.Retry(ctx, out)
 }
 
+// Flying reports whether ticket t is a write of a hosted shard the log has yet to make durable.
+func (h *Host) Flying(t disklog.Ticket) bool {
+	return slices.ContainsFunc(h.flights[h.head:], func(f flight) bool { return f.ticket == t })
+}
+
 func payloadBytes(r *Round) uint64 {
 	var n uint64
 	for i := range r.Entries {
