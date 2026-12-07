@@ -1,6 +1,6 @@
 #!/bin/bash
-# posix.sh [pjdfstest] [fsx] [eof] [xfstests]: the POSIX and fsx suites over real FUSE mounts, on Linux
-# as root through sudo (all of them when none is named). One `rock-solid ctl` and one storage node over a
+# posix.sh [pjdfstest] [fsx] [eof] [xfstests] [sqlite] [sqlitefull]: the POSIX and fsx suites over real
+# FUSE mounts, on Linux as root through sudo (the first four when none is named). One `rock-solid ctl` and one storage node over a
 # file-backed disk; each mount is served by a client node of its own. The suites are fetched at
 # their pinned commits into $RS_POSIX_SRC (default $HOME/.cache/rock-solid/posix) and built there;
 # building needs autoconf, make, gcc and xfstests' libraries (.github/workflows/posix.yml installs
@@ -8,10 +8,20 @@
 # unmounted and removed on exit; a failed run first keeps the cluster's state in $RS_POSIX_BASE/kept.*.
 # FSX_OPS sets each fsx run's operations, FSX_SEED their first seed (default 1) and FSX_ARGS the
 # one-client run's output flags (default -q). `eof` is scripts/posix-eof.c.
+# `sqlite` runs SQLite's own Tcl suite as this user, RS_SQLITE_JOBS (4) test files at a time: `veryquick`
+# from one node, then the test files that start a second process in rollback-journal mode, each second
+# process on another node's mount; `sqlitefull` runs the `full` suite from one node on a sparse 32 GiB
+# disk for its large sorts: all of it, its k-th of n shards (RS_SQLITE_SHARD=k/n), or the test files
+# RS_SQLITE_FILES matches (testrunner's patterns). Its `testfixture` is built from the pinned release,
+# which needs tcl-dev and unzip, and calls fsync, which SQLite's own test build skips; testrunner's
+# database stays off the mount.
+# The watchdog ends a run past RS_POSIX_MINUTES: by default 40, plus 110 for `sqlite` (about 20 on
+# the box) and 320 for `sqlitefull`, which runs for hours.
 #
 # A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
-# itself marks `# TODO` on Linux, whose result the kernel decides, and `eof`, an open question. Any
-# other failure, a `# TODO` included, or a listed one that passes, fails the run.
+# itself marks `# TODO` on Linux, whose result the kernel decides, `eof`, an open question, and
+# SQLite's, each naming its issue or the limit it meets. Any other failure, a `# TODO` included, or
+# a listed one that passes, fails the run; an entry that is a glob passes when no case it names fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -20,6 +30,8 @@ PJDFSTEST_URL=https://github.com/pjd/pjdfstest.git
 PJDFSTEST_SHA=85a8aea9e685999ef0540392fd80535f873d7ff7
 XFSTESTS_URL=https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git
 XFSTESTS_SHA=d07dca72d2455f4ba8c660ad4c008541ccccb707
+SQLITE_URL=https://sqlite.org/2026/sqlite-src-3540100.zip
+SQLITE_SHA3=877c6f4996ce7adb368686bce21638de9e3d91534832ad3d9d119037d1bc22ad
 
 # expected: suite:case, then why its failure is accepted.
 expected=()
@@ -31,6 +43,17 @@ for n in 1054 1058 1064 1069 1073 1079 1084 1088 1094 1099 1103 1109 1114 1118 1
 done
 expected+=("eof the roadmap's open question on an extending write after mapped writes past the end")
 expected+=("pjdfstest:unlink/08.t:2 pjdfstest's Linux TODO: Linux's unlink of a directory fails with EISDIR, not EPERM")
+# SQLite's: sqlite:<file>:<case> from one node (`sqlite`, `sqlitefull`), sqlite2:<file>:<case> with
+# the second process on another node, <file>:job for a file that ended without its summary.
+expected+=("sqlite:walthread.test:walthread-[34]* #126: in WAL mode, connections of one node read a state older than the last commit (walthread-3 fails each run, walthread-4 in some)")
+for c in "lock2.test:lock2-1.[35678]" syscall.test:syscall-5.1.2 "savepoint.test:savepoint-14.1.[25]" savepoint.test:savepoint-15.1.2 "shared9.test:shared9-3.[2-6]" "pager1.test:pager1-1[.-]*"; do
+	expected+=("sqlite2:$c locks widened across nodes: a writer's RESERVED byte and another node's SHARED range conflict, so a reader beside a writer gets SQLITE_BUSY (Widening, in cache-coherence.md)")
+done
+for c in "pager1.test:pager1-28.*" "exists.test:exists-wal-*" "superlock.test:superlock-5.1.*"; do
+	expected+=("sqlite2:$c WAL across nodes, which works from one node at a time only (What is not free)")
+done
+expected+=("sqlite2:multiplex2.test:multiplex-1.1.4 #128: a lock on the multiplex VFS's first file leaves the other node's pages of its other chunk files stale")
+expected+=("sqlite:backup_ioerr.test:job runs past the hour each test file gets (1,515 s on the box's ext4)")
 
 # mount-helper is the `mount` xfstests calls (put first in its PATH): a fuse.rock-solid mount of
 # rock-solid:<volume> starts a client node serving it, after stopping the one that served the
@@ -50,10 +73,26 @@ fi
 
 suites=${*:-pjdfstest fsx eof xfstests}
 for s in $suites; do
-	case $s in pjdfstest | fsx | eof | xfstests) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
+	case $s in pjdfstest | fsx | eof | xfstests | sqlite | sqlitefull) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
 done
 src=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}
 base=${RS_POSIX_BASE:-$HOME/posix}
+# sqlite_patch patches SQLite's tree $1; a change to it rebuilds testfixture, cached by its text.
+sqlite_patch() {
+	sed -i 's/ -DSQLITE_NO_SYNC=1//' "$1/main.mk"
+	# A test file that hangs fails after an hour, so the files after it still run.
+	sed -i 's/"bash run.sh"/"timeout 3600 bash run.sh"/' "$1/test/testrunner.tcl"
+	# testrunner keeps its database and log at $RS_SQLITE_RUNNER.db and .log, off the mount: a full
+	# disk failing its own COMMIT would stop it.
+	sed -i 's/\[file normalize testrunner\.\(db\|log\)\]/[file normalize $::env(RS_SQLITE_RUNNER).\1]/' "$1/test/testrunner.tcl"
+	# A test's second process runs $RS_SQLITE_SECOND when it is set.
+	sed -i 's/\[info nameofexec\]/[expr {[info exists ::env(RS_SQLITE_SECOND)] ? $::env(RS_SQLITE_SECOND) : [info nameofexec]}]/' \
+		"$1/test/lock_common.tcl" "$1/test/lock4.test" "$1/test/lock6.test"
+	! grep -q NO_SYNC "$1/main.mk" && grep -q "timeout 3600" "$1/test/testrunner.tcl" &&
+		[ "$(grep -c RS_SQLITE_RUNNER "$1/test/testrunner.tcl")" = 2 ] &&
+		[ "$(grep -l RS_SQLITE_SECOND "$1/test/lock_common.tcl" "$1/test/lock4.test" "$1/test/lock6.test" | wc -l)" = 3 ]
+}
+sqlite=$src/sqlite-$(declare -f sqlite_patch | sha256sum | cut -c1-12)/$(basename "$SQLITE_URL" .zip)
 ops=${FSX_OPS:-20000}
 seed=${FSX_SEED:-1}
 
@@ -76,6 +115,20 @@ build() {
 		fetch "$XFSTESTS_URL" xfstests "$XFSTESTS_SHA"
 		[ -x "$src/xfstests/ltp/fsx" ] || make -C "$src/xfstests" -s -j"$(nproc)" >"$src/xfstests.build.log" 2>&1 ||
 			{ tail -40 "$src/xfstests.build.log"; exit 1; } ;;
+	esac
+	case " $suites " in *" sqlite"*)
+		[ -x "$sqlite/build/testfixture" ] || {
+			local d=${sqlite%/*}
+			rm -rf "$d" && mkdir -p "$d"
+			curl -sfL -o "$d/src.zip" "$SQLITE_URL"
+			[ "$(openssl dgst -sha3-256 -r "$d/src.zip" | cut -d' ' -f1)" = "$SQLITE_SHA3" ] ||
+				{ echo "posix.sh: $SQLITE_URL is not the pinned release" >&2; exit 1; }
+			unzip -q -d "$d" "$d/src.zip"
+			sqlite_patch "$sqlite" || { echo "posix.sh: the SQLite tree no longer takes its patches" >&2; exit 1; }
+			mkdir "$sqlite/build"
+			(cd "$sqlite/build" && ../configure --with-tcl=/usr/lib/tcl8.6 && make -j"$(nproc)" testfixture) >"$src/sqlite.build.log" 2>&1 ||
+				{ tail -40 "$src/sqlite.build.log"; exit 1; }
+		} ;;
 	esac
 }
 
@@ -126,6 +179,10 @@ cleanup() {
 	fi
 	[ "$rc" = 0 ] || keep
 	abort
+	# What still works in the run's directories, such as a suite's test processes, ends with it.
+	for p in /proc/[0-9]*; do
+		case $(sudo readlink "$p/cwd" 2>/dev/null) in "$work"/*) sudo kill -KILL "${p#/proc/}" 2>/dev/null || true ;; esac
+	done
 	# A stopped daemon takes its SIGTERM only once continued, and one that ignores it ends by SIGKILL.
 	signal TERM
 	signal CONT
@@ -137,9 +194,12 @@ cleanup() {
 watchdog= failed=()
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-# The watchdog ends a run past RS_POSIX_MINUTES (default 40): it keeps the cluster's state and
-# aborts the mounts, so no call stays waiting on an unanswered request.
-minutes=${RS_POSIX_MINUTES:-40}
+# The watchdog ends a run past RS_POSIX_MINUTES: it keeps the cluster's state and aborts the mounts,
+# so no call stays waiting on an unanswered request.
+minutes=40
+case " $suites " in *" sqlite "*) minutes=$((minutes + 110)) ;; esac
+case " $suites " in *" sqlitefull "*) minutes=$((minutes + 320)) ;; esac
+minutes=${RS_POSIX_MINUTES:-$minutes}
 (sleep $((minutes * 60)) >/dev/null 2>&1 && echo "posix.sh: still running after $minutes minutes" && keep && abort && kill -TERM $$) &
 watchdog=$!
 
@@ -168,7 +228,11 @@ mount_volume() {
 }
 EOF
 . "$work/env"
-fallocate -l 4G "$work/dev"
+disk=(fallocate -l 4G)
+# Sparse, so it costs room only as the store writes it; a full run fills nearly all of it, which a
+# hosted runner (about 87 GB free) holds.
+case " $suites " in *" sqlitefull "*) disk=(truncate -s 32G) ;; esac
+"${disk[@]}" "$work/dev"
 printf '127.0.0.1:%d\n' $((port + 1001)) $((port + 1002)) >"$work/admins"
 start() { sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/pids/$1" "${@:2}"; }
 start ctl "$rs" ctl -node 1 -admin 127.0.0.1:$((port + 1001)) -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" >"$work/ctl.log" 2>&1 &
@@ -181,10 +245,11 @@ for v in 1 2 3; do
 done
 smount() { sudo bash -c '. "$1/env"; mount_volume "$2" "$3"' _ "$work" "$@"; }
 
-# case records one result: suite:case and whether it passed.
+# case records one result: suite:case and whether it passed. An entry of `expected` names one case, or
+# a glob of them.
 case_result() {
 	local listed= e
-	for e in "${expected[@]}"; do [ "${e%% *}" != "$1" ] || listed=$e; done
+	for e in "${expected[@]}"; do [[ $1 != ${e%% *} ]] || listed=$e; done
 	case $2${listed:+1} in
 	fail) failed+=("$1") ;;
 	pass1) failed+=("$1 (listed as expected to fail, passed)") ;;
@@ -288,6 +353,115 @@ EOF
 			case_result "xfstests:$t" pass
 		fi
 	done
+}
+
+# sqlite_suite runs SQLite's testrunner in a new directory $1 with arguments $3..., then records each
+# failed case of a test file it ran as $2:<file>:<case>, and $2:<file>:job when the file ended without
+# its summary, and keeps each failed file's output in $work/sqlite-<dir>-failed.out. A run whose
+# results cannot be read, or that ran no test file, fails as $2:results.
+sqlite_suite() {
+	local dir=$1 key=$2 name=${1##*/} r k f ran=" " fails=() e
+	local out=$work/sqlite-$name.out runner=$work/testrunner-$name
+	shift 2
+	sudo install -d -o "$(id -u)" "$dir"
+	# In the background, so that the watchdog's SIGTERM ends the wait at once.
+	(cd "$dir" && RS_SQLITE_RUNNER=$runner exec "$sqlite/build/testfixture" "$sqlite/test/testrunner.tcl" --jobs "${RS_SQLITE_JOBS:-4}" "$@") >"$out" 2>&1 &
+	wait $! || true
+	tail -n 3 "$out"
+	cat >"$work/sqlite-results.tcl" <<'EOF'
+sqlite3 db [lindex $argv 0] -create 0
+set log [open [lindex $argv 1] w]
+db eval {SELECT displayname, state, output FROM jobs WHERE displaytype = 'tcl'} {
+	set f [file tail [lindex $displayname end]]
+	puts "ran $f"
+	if {$state eq "done"} continue
+	puts $log "== $displayname: $state\n$output"
+	if {[regexp {!Failures on these tests:([^\n]*)} $output -> cases]} {
+		foreach c $cases { puts "fail $f:$c" }
+	} else {
+		foreach {m c} [regexp -all -inline -line {^! (\S+) expected:} $output] { puts "fail $f:$c" }
+		puts "fail $f:job"
+	}
+}
+close $log
+EOF
+	"$sqlite/build/testfixture" "$work/sqlite-results.tcl" "$runner.db" "${out%.out}-failed.out" >"$work/sqlite-$name.results" ||
+		{ cat "$work/sqlite-$name.results"; case_result "$key:results" fail; }
+	while read -r r k; do
+		case $r in
+		ran) ran+="$k " ;;
+		fail)
+			case_result "$key:$k" fail
+			fails+=("$key:$k")
+			;;
+		esac
+	done <"$work/sqlite-$name.results"
+	[ "$ran" != " " ] || { echo "posix.sh: testrunner ran no test file"; case_result "$key:results" fail; }
+	for e in "${expected[@]}"; do
+		k=${e%% *} f=${e#"$key":}
+		f=${f%%:*}
+		[ "${k#"$key":}" != "$k" ] && [[ $ran == *" $f "* ]] || continue
+		for r in ${fails[@]+"${fails[@]}"}; do [[ $r != $k ]] || continue 2; done
+		case_result "$k" pass
+	done
+}
+
+# The test files that start a second process, through lock_common.tcl, lock4's or lock6's, with a
+# database in rollback-journal mode in some of their cases. Left out: those whose every multi-process
+# case runs WAL (busy2, external_reader, rowallock, the wal* files), and mmap1 and mmap4, whose
+# processes read through mappings another node's writes never refresh (Mapped pages, in
+# cache-coherence.md).
+SQLITE_TWONODE="exists lock2 lock4 lock6 multiplex2 pager1 savepoint schema3 shared2 shared9 superlock syscall tkt-5d863f876e tkt-fc62af4523 unixexcl"
+
+run_sqlite() {
+	local a=$work/sqlite-a b=$work/sqlite-b f files=()
+	mkdir "$a" "$b"
+	smount 1 "$a"
+	smount 1 "$b"
+	echo "== sqlite veryquick, one node"
+	sqlite_suite "$a/veryquick" sqlite veryquick
+	echo "== sqlite files with a second process in rollback-journal mode, each second process on the other node"
+	# Tier 1 keeps a directory's entry for its timeout, so a directory the test made again on A can
+	# still be the old one on B for that long: the wrapper waits until B's is A's.
+	cat >"$work/sqlite-second" <<EOF
+#!/bin/sh
+d=\$(pwd -P)
+b="$b\${d#"$a"}"
+for _ in \$(seq 50); do [ "\$(stat -c %i "\$b")" = "\$(stat -c %i "\$d")" ] && break; sleep 0.1; done
+cd "\$b" && exec "$sqlite/build/testfixture" "\$@"
+EOF
+	chmod +x "$work/sqlite-second"
+	for f in $SQLITE_TWONODE; do files+=("/$f.test"); done
+	RS_SQLITE_SECOND=$work/sqlite-second sqlite_suite "$a/twonode" sqlite2 full "${files[@]}"
+	sudo umount "$a" "$b"
+}
+
+# The test files of `full` that took 10 minutes or more each on the box's mount.
+SQLITE_SLOW="backup_ioerr sortfault tempfault savepoint6 walcrash2 trans2 walthread walslow sort3 bigsort"
+
+# run_sqlitefull runs `full`, or with RS_SQLITE_SHARD=k/n its k-th of n shards: the slow files dealt out
+# in turn, then the others in testrunner's order.
+run_sqlitefull() {
+	local a=$work/sqlite-full files=() f i=0 k n
+	if [ -n "${RS_SQLITE_SHARD:-}" ]; then
+		k=${RS_SQLITE_SHARD%/*} n=${RS_SQLITE_SHARD#*/}
+		for f in $SQLITE_SLOW; do [ $((i++ % n + 1)) != "$k" ] || files+=("/$f.test\$"); done
+		(cd "$work" && RS_SQLITE_RUNNER=$work/dryrun exec "$sqlite/build/testfixture" "$sqlite/test/testrunner.tcl" --dryrun full >/dev/null)
+		i=0
+		while read -r f; do
+			f=${f##*/}
+			[[ " $SQLITE_SLOW " != *" ${f%.test} "* ]] || continue
+			[ $((i++ % n + 1)) != "$k" ] || files+=("/$f\$")
+		done < <(awk '/\.test$/ {print $NF}' "$work/dryrun.log")
+		echo "== sqlite full, shard $k of $n: ${#files[@]} test files, one node"
+	else
+		echo "== sqlite full, one node"
+	fi
+	mkdir "$a"
+	smount 1 "$a"
+	# shellcheck disable=SC2086 # RS_SQLITE_FILES is a list of patterns.
+	sqlite_suite "$a/full" sqlite full ${RS_SQLITE_FILES:-} ${files[@]+"${files[@]}"}
+	sudo umount "$a"
 }
 
 # Each suite runs under set -e, so a step that fails, such as a mount that never came up, ends the run.

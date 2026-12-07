@@ -1,7 +1,8 @@
 #!/bin/bash
 # posix-selftest.sh: scripts/posix.sh must fail a run whose suites did not really run on a mount.
 # Needs what posix.sh needs (Linux, root through sudo, /dev/fuse) but no suite sources: each case
-# gives posix.sh a stub pjdfstest. Takes a few minutes.
+# gives posix.sh a stub pjdfstest, but for the SQLite case, which builds SQLite into posix.sh's usual
+# cache once (tcl-dev and unzip). Takes a few minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -75,6 +76,11 @@ fi
 rm -rf "$t/repo" && mkdir "$t/repo" && git archive HEAD | tar -x -C "$t/repo"
 sed -i 's|^\tint n = 0;|&\n\tdie("planted: mmap");|' "$t/repo/scripts/posix-eof.c"
 run "an eof run that never read a gap" "$t/repo" eof
+
+# A SQLite run whose testrunner ran no test file.
+rc=0
+(cd "$root" && RS_POSIX_BASE=$t/base RS_POSIX_MINUTES=15 RS_SQLITE_FILES=nosuchtestfile scripts/posix.sh sqlitefull) || rc=$?
+[ "$rc" != 0 ] || { echo "posix-selftest FAIL: a SQLite run of no test file: posix.sh passed" >&2; failed=1; }
 
 [ "$failed" = 0 ] && echo "posix-selftest: posix.sh failed every run"
 exit "$failed"

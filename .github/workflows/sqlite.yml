@@ -1,0 +1,77 @@
+# SQLite's Tcl suite on a mount (scripts/posix.sh sqlite and sqlitefull) on hosted runners: `sqlite`
+# nightly, `sqlitefull` weekly in six shards side by side, each well inside a job's 6 h. On a schedule or
+# on demand only. Not part of the gate.
+name: sqlite
+
+on:
+  schedule:
+    - cron: "41 1 * * *"
+    - cron: "11 4 * * 6"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: sqlite, or sqlitefull in six shards
+        type: choice
+        options: [sqlite, sqlitefull]
+        default: sqlite
+
+concurrency:
+  group: sqlite-${{ github.event.schedule || inputs.suite }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sqlite:
+    if: github.event.schedule == '41 1 * * *' || inputs.suite == 'sqlite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - run: sudo apt-get update -q && sudo apt-get install -yq tcl-dev unzip
+      - run: scripts/posix.sh sqlite
+        env:
+          RS_POSIX_BASE: ${{ runner.temp }}/posix
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sqlite-kept
+          path: ${{ runner.temp }}/posix/kept.*
+
+  sqlitefull:
+    if: github.event.schedule == '11 4 * * 6' || inputs.suite == 'sqlitefull'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - run: sudo apt-get update -q && sudo apt-get install -yq tcl-dev unzip
+      # Its watchdog keeps the cluster's state before the job's timeout would.
+      - run: scripts/posix.sh sqlitefull
+        env:
+          RS_POSIX_BASE: ${{ runner.temp }}/posix
+          RS_POSIX_MINUTES: "300"
+          RS_SQLITE_SHARD: ${{ matrix.shard }}/6
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sqlitefull-kept-${{ matrix.shard }}
+          path: ${{ runner.temp }}/posix/kept.*
