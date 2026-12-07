@@ -52,6 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         pkgs: [./internal/chunkstore, ./cmd/rock-solid, rest]
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -88,6 +90,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8]
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -113,6 +117,7 @@ jobs:
     outputs:
       models: ${{ steps.list.outputs.models }}
       conform: ${{ steps.conform.outputs.conform }}
+      code: ${{ steps.conform.outputs.code }}
     steps:
       # A gate comes before the seed sweep: end a sweep run not yet down to its record job, which records
       # its range incomplete, as an agent's try run does (tryrun.sh). The sweep starts none while a gate runs.
@@ -140,6 +145,8 @@ jobs:
           jobs=$(scripts/gate-plan.sh)
           echo "models=$jobs" >>"$GITHUB_OUTPUT"
       # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
+      # test and seeds run unless every changed path is a document, a spec or a model table, which no Go
+      # test reads but TestRuleReasonsResolve, run by lint when the design changes.
       - id: conform
         env:
           BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
@@ -148,6 +155,14 @@ jobs:
           git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git merge-base origin/main HEAD)
           [ "$base" != "$(git rev-parse HEAD)" ] || base=HEAD^
           changed=$(git diff --name-only "$base" HEAD)
+          code=false
+          while read -r f; do
+            case $f in
+            docs/* | *.md | models/*.tla | models/*.cfg | scripts/model-times.tsv | scripts/model-rules.tsv) ;;
+            *) code=true ;;
+            esac
+          done <<<"$changed"
+          echo "code=$code" >>"$GITHUB_OUTPUT"
           while read -r g; do
             while read -r f; do
               [[ -n $f && $f == $g ]] && echo conform=true >>"$GITHUB_OUTPUT" && exit 0

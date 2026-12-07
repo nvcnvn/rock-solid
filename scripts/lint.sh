@@ -2,8 +2,8 @@
 # Runs the model gate, the file size limits, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land, the
-# plants analyzer and gate-branch's plan run when the change since origin/main touches what they read; --full, which
-# the gate runs, runs all five.
+# plants analyzer and gate-branch's plan, and the ops test that reads the design, run when the change since origin/main touches what they read; --full, which
+# the gate runs, runs all six.
 #   scripts/lint.sh [--full]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -44,6 +44,10 @@ script_test sizes-test.sh 'scripts/sizes*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' .github/workflows/gate.yml
+# The one Go test that reads the design, which the gate's test jobs skip for a change of documents only.
+if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/design/*' docs/design.md; then
+	go test -count=1 -run '^TestRuleReasonsResolve$' ./internal/ops >/dev/null
+fi
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 export GOTOOLCHAIN
