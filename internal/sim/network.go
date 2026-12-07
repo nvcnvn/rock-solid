@@ -95,7 +95,7 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 	switch {
 	case c.broken:
 		s.lose(&it)
-	case !s.takes(a.Peer) || s.cut(n.id, a.Peer.Node) || s.chance(s.set.DropNum, s.set.DropDen):
+	case !s.takes(a.Peer) || c.ends[0] == from && s.nodes[a.Peer.Node].unlisted || s.cut(n.id, a.Peer.Node) || s.chance(s.set.DropNum, s.set.DropDen):
 		s.lose(&it)
 		s.breakConn(c)
 	default:

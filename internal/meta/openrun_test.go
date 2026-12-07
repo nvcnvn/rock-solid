@@ -58,7 +58,8 @@ const (
 )
 
 // openRun runs a three-replica shard on nodes 0 to 2, each serving Txns, Reads and the open
-// registry through a Server, and three clients on nodes 3 to 5 that each, every openGap, look up
+// registry through a Server, and three clients on nodes 3 to 5, whose addresses no replica holds,
+// as no storage node holds a client's, that each, every openGap, look up
 // the root directory's file f, create it under a new inode when it is missing, open it, and then
 // release it or unlink it while it is open; each re-registers its open file and ends its
 // re-registration when a new owner asks. The run is the control plane: a client's start takes a
@@ -129,7 +130,7 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants, clocks runClocks) *openR
 	}
 	for i := range openClients {
 		r.cls[i] = &openClient{r: r, i: i}
-		r.s.AddNode(sim.DefaultClock, nil, r.cls[i].boot)
+		r.s.AddNode(sim.DefaultClock, nil, r.cls[i].boot).Unlist()
 	}
 	return r
 }
@@ -773,6 +774,18 @@ func TestNoOwnerEvictsARunningClientWhileTheOldOwnerIsCutOff(t *testing.T) {
 	})
 	if seeds.Default() && alone < 14 {
 		t.Fatalf("the leader was cut off %d times", alone)
+	}
+}
+
+// A new owner's asks to re-register reached no client that had not sent its node anything, as no
+// replica can open a connection to a client, and the owner evicted the running client's session
+// (seeds 1, 8 and 15): the soak's 18 s stop of storage node 2 evicted both mounts' sessions this
+// way, and their writes failed EIO (#35).
+func TestOpenRunsThatOnceEvictedAClientTheNewOwnerCouldNotReach(t *testing.T) {
+	for _, seed := range []uint64{1, 8, 15} {
+		if err := newOpenRun(t, seed, regPlants{}, slewedClocks).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
+		}
 	}
 }
 

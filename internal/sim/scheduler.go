@@ -192,6 +192,7 @@ type Node struct {
 	until    core.Tick
 	paused   bool
 	lossy    bool
+	unlisted bool
 	gen      uint64
 	pool     *Pool
 	// received is the buffers messages brought this incarnation's pool, some freed since.
@@ -704,6 +705,11 @@ func (n *Node) Up() bool { return n.up }
 
 // Paused reports whether the node stands still.
 func (n *Node) Paused() bool { return n.paused }
+
+// Unlist makes the node one whose address no other node holds, as no storage node holds a
+// client's: a connection to it opens only from its side, and a send to it on none fails as a dial
+// with no address does.
+func (n *Node) Unlist() { n.unlisted = true }
 
 // Pool is the buffer pool of the node's current incarnation.
 func (n *Node) Pool() *Pool { return n.pool }
