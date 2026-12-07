@@ -284,6 +284,7 @@ func (c *Control) VoterReport(now core.Tick, node, release uint32, reps []Replic
 	if !ok {
 		c.voters = slices.Insert(c.voters, i, nodeState{id: node})
 	}
+	c.removed = slices.DeleteFunc(c.removed, func(n nodeState) bool { return n.id == node })
 	v := &c.voters[i]
 	v.heard, v.release, v.reps = now, release, v.reps[:0]
 	for _, r := range reps {
@@ -416,9 +417,11 @@ func (c *Control) eachReport(f func(r *ReplicaReport)) {
 	}
 }
 
-// begin forgets the nodes and control-plane voters not heard from within node_down_after of now and, once after a failover
-// or a reload, starts the failure detector over the committed record at now, the start of this
-// leader's lease: each down disk down since its committed age before now.
+// begin forgets the nodes and control-plane voters not heard from within node_down_after of now,
+// keeping a voter whose last report said a plan removed it in removed until the committed state
+// holds it deleted, and, once after a failover or a reload, starts the failure detector over the
+// committed record at now, the start of this leader's lease: each down disk down since its
+// committed age before now.
 func (c *Control) begin(now core.Tick) {
 	c.now = now
 	silent := func(n nodeState) bool { return now-min(n.heard, now) >= chunkstore.NodeDownAfter }
@@ -427,7 +430,13 @@ func (c *Control) begin(now core.Tick) {
 			c.refused = append(c.refused, nodeState{id: n.id, heard: n.heard, release: n.release})
 		}
 	}
+	for _, v := range c.voters {
+		if silent(v) && slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Removed }) {
+			c.removed = append(c.removed, v)
+		}
+	}
 	c.refused = slices.DeleteFunc(c.refused, func(n nodeState) bool { return !c.holdsNode(n.id) })
+	c.removed = slices.DeleteFunc(c.removed, func(n nodeState) bool { return slices.Contains(c.voterSets.deleted, n.id) })
 	c.nodes, c.voters = slices.DeleteFunc(c.nodes, silent), slices.DeleteFunc(c.voters, silent)
 	if c.det == nil {
 		c.detect(now)

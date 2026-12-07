@@ -15,7 +15,8 @@ import (
 // voterSets is what the control-plane group committed of its own voters, by node: those fenced,
 // whose lost log a voter holding a log recorded and that asked it after (FenceCommitted in
 // models/voters), and those deleted, whose node confirmed the delete. Each is sorted. addrs are the
-// addresses, by node, of the voters a replacement added, which no voter's -voters need name.
+// addresses, by node, of the voters a replacement added, which no voter's -voters need name, as
+// given or as an operator corrected them since, a deleted voter's dropped.
 type voterSets struct {
 	fenced, deleted []uint32
 	addrs           []voterAddr
@@ -128,6 +129,10 @@ func (c *Control) voterOps(ops []Op, n *ctlState) []Op {
 	for _, d := range c.stagedDeleted {
 		n.voterSets.deleted = insertNode(n.voterSets.deleted, d)
 	}
+	n.voterSets.addrs = slices.DeleteFunc(slices.Clone(n.voterSets.addrs), func(a voterAddr) bool {
+		_, deleted := slices.BinarySearch(n.voterSets.deleted, a.node)
+		return deleted
+	})
 	return append(ops, Put(voterSetsKey(), appendVoterSets(nil, &n.voterSets)))
 }
 
@@ -149,6 +154,45 @@ func (c *Control) settleFences() {
 }
 
 func cmpAddr(a voterAddr, node uint32) int { return cmp.Compare(a.node, node) }
+
+// voterAddr is the committed address of the control-plane voter on node, as a replacement added it.
+func (c *Control) voterAddr(node uint32) (string, bool) {
+	if i, ok := slices.BinarySearchFunc(c.voterSets.addrs, node, cmpAddr); ok {
+		return c.voterSets.addrs[i].addr, true
+	}
+	return "", false
+}
+
+// setVoterAddr stages addr, host:port, as the address of the voter on node of the control-plane
+// group, group, in place of the one a replacement gave it, so a voter added at a wrong address, or
+// moved since, is reached again: a swap stuck on its learner's address finishes, where otherwise
+// every voter is restarted with -voters naming it. It needs no plan to complete, as the stuck swap
+// is what it ends. The voter is one the group's plan names and that holds a committed address,
+// since -voters, which the dialer takes first, names every other. It waits on no other change but
+// a replacement or another address staged; an address the committed state holds already is taken,
+// as a resend of one that committed.
+func (c *Control) setVoterAddr(group uint64, node uint32, addr string) error {
+	g, ok := c.group(group)
+	if !ok {
+		return errors.New("meta: the shard map holds no control-plane group yet")
+	}
+	if _, err := netip.ParseAddrPort(addr); err != nil {
+		return fmt.Errorf("meta: the voter's address: %w", err)
+	}
+	held, has := c.voterAddr(node)
+	switch {
+	case has && held == addr && c.stagedAddr == nil:
+		return nil
+	case c.stagedCtl != nil || c.stagedAddr != nil:
+		return errors.New("meta: a replacement or another address change is staged: retry once it commits")
+	case !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.Node == node }):
+		return fmt.Errorf("meta: node %d is not a voter of the control-plane group's plan", node)
+	case !has:
+		return fmt.Errorf("meta: node %d holds no address a replacement gave: its peers dial it at their -voters", node)
+	}
+	c.stagedAddr = &voterAddr{node: node, addr: addr}
+	return nil
+}
 
 // VoterAddr is the address of the control-plane voter on node the group's applied state holds, as
 // a replacement added it.
@@ -208,7 +252,7 @@ func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 		}
 	}
 	_, cs := h.shard.Applied()
-	if c.stagedMap != nil || c.stagedCtl != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
+	if c.stagedMap != nil || c.stagedCtl != nil || c.stagedAddr != nil || len(cs.VotersOutgoing)+len(cs.Learners)+len(cs.LearnersNext) != 0 || len(g.Voters) != len(cs.Voters) ||
 		slices.ContainsFunc(g.Voters, func(v Replica) bool { return !slices.Contains(cs.Voters, v.ID) }) {
 		return errors.New("meta: the control-plane group's configuration is changing: wait for its plan to complete")
 	}
@@ -229,7 +273,7 @@ func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 	case slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.id == x.Node }) || slices.ContainsFunc(c.disks, func(d DiskEntry) bool { return d.Node == x.Node }):
 		return fmt.Errorf("meta: node %d is a storage node's: give the new voter a node ID no daemon has", x.Node)
 	}
-	for _, v := range c.voters {
+	for _, v := range slices.Concat(c.voters, c.removed) {
 		if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) && !slices.Contains(c.voterSets.deleted, v.id) {
 			return fmt.Errorf("meta: node %d, a removed voter, awaits its deletion: replace one voter at a time", v.id)
 		}
@@ -310,11 +354,12 @@ func (c *Control) StagedReplacement(dst []Replica) (_ []Replica, addr string, ok
 	return append(dst, c.stagedCtl.Voters...), addr, true
 }
 
-// EachRemovedVoter calls fn with each control-plane voter whose last report, which the Control
-// keeps for node_down_after, says a plan removed its replica: its node and replica ID, when the
-// report came, and whether the leader tells it to delete itself, its plan being complete.
+// EachRemovedVoter calls fn with each control-plane voter whose last report says a plan removed its
+// replica, a report the Control keeps until the committed state holds the voter deleted, however
+// long it is silent: its node and replica ID, when the report came, and whether the leader tells it
+// to delete itself, its plan being complete.
 func (c *Control) EachRemovedVoter(fn func(node uint32, id uint64, heard core.Tick, told bool)) {
-	for _, v := range c.voters {
+	for _, v := range slices.Concat(c.voters, c.removed) {
 		for j, r := range v.reps {
 			if r.Removed {
 				var one [1]ReplicaRef

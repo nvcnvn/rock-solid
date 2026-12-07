@@ -153,6 +153,9 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 		return s.format >= a.Level
 	case AdminReplaceVoter:
 		return len(s.smap.Groups) > 0 && slices.Contains(s.smap.Groups[0].Voters, a.Voter)
+	case AdminVoterAddr:
+		i, ok := slices.BinarySearchFunc(s.voterSets.addrs, a.Node, cmpAddr)
+		return ok && s.voterSets.addrs[i].addr == a.Addr
 	}
 	return false
 }

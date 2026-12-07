@@ -104,6 +104,24 @@ func TestParseMetaReplaceVoter(t *testing.T) {
 	}
 }
 
+// voter-addr takes one voter at its new address.
+func TestParseMetaVoterAddr(t *testing.T) {
+	cfg, err := parseMeta(strings.Fields("meta voter-addr -voter 4=10.0.0.14:7000 -ctl 1=10.0.0.1:7000"))
+	if err != nil || cfg.Readdress.Node != 4 || cfg.Readdress.Addr.String() != "10.0.0.14:7000" || len(cfg.Ctls) != 1 || cfg.Replace != 0 {
+		t.Fatalf("%+v, %v", cfg, err)
+	}
+	for _, args := range []string{
+		"meta voter-addr -ctl 1=10.0.0.1:7000",
+		"meta voter-addr -voter 4=10.0.0.14 -ctl 1=10.0.0.1:7000",
+		"meta voter-addr -voter 4=10.0.0.14:7000,5=10.0.0.5:7000 -ctl 1=10.0.0.1:7000",
+		"meta voter-addr -voter 4=10.0.0.14:7000",
+	} {
+		if _, err := parseMeta(strings.Fields(args)); err == nil {
+			t.Errorf("%q taken", args)
+		}
+	}
+}
+
 // The recorder is on by default, in a directory of the daemon's node, and an empty -recorder turns
 // it off.
 func TestTheRecorderIsOnByDefault(t *testing.T) {

@@ -17,8 +17,14 @@ import (
 // f with replica x on its node, and runs the group until the operator is answered.
 func (r *hostRun) replace(l int, request uint64, f uint32, x uint64) (AdminAnswer, bool) {
 	r.t.Helper()
+	return r.command(l, request, Admin{Op: AdminReplaceVoter, Node: f, Voter: Replica{ID: x, Node: voterNode(x).Node}, Addr: fmt.Sprintf("10.0.0.%d:7000", x)})
+}
+
+// command hands the Control on host l the operator's command a, as request, and runs the group
+// until the operator is answered.
+func (r *hostRun) command(l int, request uint64, a Admin) (AdminAnswer, bool) {
+	r.t.Helper()
 	var m core.Msg
-	a := Admin{Op: AdminReplaceVoter, Node: f, Voter: Replica{ID: x, Node: voterNode(x).Node}, Addr: fmt.Sprintf("10.0.0.%d:7000", x)}
 	if err := EncodeAdmin(r.pool, hostGroup, request, &a, &m); err != nil {
 		r.t.Fatal(err)
 	}
@@ -42,7 +48,8 @@ func refused(t *testing.T, an AdminAnswer, ok bool, why string) {
 
 // TestCtlVoterReplaced: of A, B and C, C's disk is lost; replacing it is refused until the group
 // fences C, then takes D, which starts after, on an empty disk with no configuration, and whose
-// address every voter holds; the command resent once it committed is taken again. B's disk is lost next: A and D lead and fence it, and it
+// address every voter holds; the command resent once it committed is taken again, and an operator's
+// correction of D's address reaches every voter. B's disk is lost next: A and D lead and fence it, and it
 // is replaceable in turn, by a voter whose ID the group never handed out.
 func TestCtlVoterReplaced(t *testing.T) {
 	r := newHostGroupWith(t, 5, ctlLogConfig(), func(r *hostRun) {
@@ -85,6 +92,24 @@ func TestCtlVoterReplaced(t *testing.T) {
 	}
 	if an, ok := r.replace(r.controlled(), 2, nodeC, 4); !ok || an.Refused != "" {
 		t.Fatalf("the replacement resent once committed: answered %v, %+v", ok, an)
+	}
+	if an, ok := r.command(r.controlled(), 5, Admin{Op: AdminVoterAddr, Node: voterNode(4).Node, Addr: "10.0.0.14:7000"}); !ok || an.Refused != "" {
+		t.Fatalf("correcting D's address: answered %v, %+v", ok, an)
+	}
+	for k := 0; ; k++ {
+		held := 0
+		for _, i := range []int{l, b, 3} {
+			if addr, _ := r.hs[i].VoterAddr(voterNode(4).Node); addr == "10.0.0.14:7000" {
+				held++
+			}
+		}
+		if held == 3 {
+			break
+		}
+		if k == 100 {
+			t.Fatalf("%d voters hold D's corrected address", held)
+		}
+		r.run(StepInterval)
 	}
 	r.lose(b, 43)
 	r.ask0(b)
@@ -275,5 +300,98 @@ func TestAReplacementIsStagedThenItsAddressCommits(t *testing.T) {
 	r.ctl.EachVoterAddr(func(node uint32, addr string) { addrs = append(addrs, fmt.Sprintf("%d=%s", node, addr)) })
 	if _, _, ok := r.ctl.StagedReplacement(nil); ok || !slices.Equal(addrs, []string{"104=10.0.0.4:7000"}) {
 		t.Fatalf("once committed: staged %v, addresses %v", ok, addrs)
+	}
+}
+
+// A removed voter's last report outlives node_down_after: silent for good, the voter on node 105
+// still awaits its deletion, so status lists it with its report's time and a replacement is refused;
+// once the committed state holds it deleted, the report is dropped and the replacement taken.
+func TestARemovedVoterSilentPastNodeDownAfterAwaitsItsDeletion(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 5
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	r.ctl.VoterReport(1, 105, 0, []ReplicaReport{{Group: 1, ID: 5, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 3}}})
+	r.ctl.begin(1 + 3*chunkstore.NodeDownAfter)
+	type seen struct {
+		node  uint32
+		heard core.Tick
+	}
+	var removed []seen
+	r.ctl.EachRemovedVoter(func(node uint32, _ uint64, heard core.Tick, _ bool) { removed = append(removed, seen{node, heard}) })
+	if !slices.Equal(removed, []seen{{105, 1}}) {
+		t.Fatalf("the silent removed voter is listed as %v, want node 105 heard at 1", removed)
+	}
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	if err := h.replaceVoter(103, Replica{ID: 6, Node: 106}, "10.0.0.6:7000"); err == nil || !strings.Contains(err.Error(), "awaits its deletion") {
+		t.Fatalf("a replacement while the silent removed voter awaits its deletion: %v", err)
+	}
+	r.ctl.voterSets.deleted = []uint32{105}
+	r.ctl.begin(2 + 3*chunkstore.NodeDownAfter)
+	removed = removed[:0]
+	r.ctl.EachRemovedVoter(func(node uint32, _ uint64, heard core.Tick, _ bool) { removed = append(removed, seen{node, heard}) })
+	if len(removed) != 0 {
+		t.Fatalf("a deleted voter is still listed removed: %v", removed)
+	}
+	if err := h.replaceVoter(103, Replica{ID: 6, Node: 106}, "10.0.0.6:7000"); err != nil {
+		t.Fatalf("once the removed voter is deleted: %v", err)
+	}
+}
+
+// An operator corrects the address a replacement gave D, node 104: a voter the plan names with a
+// committed address is taken, a resend of the committed one answers success, and a voter with no
+// committed address, one the plan does not name, an address that is no host:port, and a change
+// while another is staged are refused, as is a replacement while one is. A voter's address leaves
+// the record once the record holds it deleted.
+func TestAVoterAddressIsCorrectedAndADeletedVotersDropped(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 3
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	if err := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000"); err != nil {
+		t.Fatal(err)
+	}
+	r.step(&ControlInputs{Now: r.now})
+	addrs := func() (out []string) {
+		r.ctl.EachVoterAddr(func(node uint32, addr string) { out = append(out, fmt.Sprintf("%d=%s", node, addr)) })
+		return out
+	}
+	for _, c := range []struct {
+		node      uint32
+		addr, why string
+	}{{101, "10.0.0.1:7000", "holds no address"}, {103, "10.0.0.3:7000", "not a voter"}, {104, "10.0.0.14", "address"}} {
+		if err := r.ctl.setVoterAddr(1, c.node, c.addr); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Fatalf("node %d at %q: %v; want a refusal: %s", c.node, c.addr, err, c.why)
+		}
+	}
+	if err := r.ctl.setVoterAddr(1, 104, "10.0.0.4:7000"); err != nil || r.ctl.stagedAddr != nil {
+		t.Fatalf("the committed address again: %v, staged %v", err, r.ctl.stagedAddr)
+	}
+	if err := r.ctl.setVoterAddr(1, 104, "10.0.0.14:7000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ctl.setVoterAddr(1, 104, "10.0.0.24:7000"); err == nil || !strings.Contains(err.Error(), "staged") {
+		t.Fatalf("a second change while one is staged: %v", err)
+	}
+	if err := h.replaceVoter(102, Replica{ID: 5, Node: 105}, "10.0.0.5:7000"); err == nil || !strings.Contains(err.Error(), "changing") {
+		t.Fatalf("a replacement while an address change is staged: %v", err)
+	}
+	r.step(&ControlInputs{Now: r.now})
+	if got := addrs(); r.ctl.stagedAddr != nil || !slices.Equal(got, []string{"104=10.0.0.14:7000"}) {
+		t.Fatalf("once committed: staged %v, addresses %v", r.ctl.stagedAddr, got)
+	}
+	r.ctl.voterDeleted(104)
+	r.step(&ControlInputs{Now: r.now})
+	if got := addrs(); len(got) != 0 || !slices.Equal(r.ctl.voterSets.deleted, []uint32{104}) {
+		t.Fatalf("once 104 is deleted: addresses %v, deleted %v", got, r.ctl.voterSets.deleted)
 	}
 }

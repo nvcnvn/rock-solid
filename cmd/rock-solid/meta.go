@@ -38,7 +38,11 @@ const metaUsage = `usage:
       again on an empty disk, with a new voter on a node ID the group never used, at that address;
       the new voter starts with -format -join, and the group's leader adds it, then drops the
       fenced one; refused while the group's configuration is changing or a voter removed while it
-      ran awaits its deletion: replace one voter at a time`
+      ran awaits its deletion: replace one voter at a time
+  rock-solid meta voter-addr -voter node=host:port -ctl node=host:port,...
+      correct the address replace-voter gave a control-plane voter, mistyped or moved since: every
+      voter dials it there from then on, so a replacement stuck on its new voter's address goes on;
+      refused for a voter replace-voter did not add, whose peers dial it at their -voters`
 
 // exportNameLayout names an export by its time, UTC, so names sort by time.
 const exportNameLayout = "20060102T150405Z"
@@ -54,9 +58,11 @@ type metaConfig struct {
 	From    string
 	Disks   []string
 	Restore bool
-	// Replace is replace-voter's fenced voter, With the new one.
-	Replace uint32
-	With    voter
+	// Replace is replace-voter's fenced voter, With the new one; Readdress is voter-addr's voter at
+	// its new address.
+	Replace   uint32
+	With      voter
+	Readdress voter
 }
 
 // runMeta runs `rock-solid meta`, args after the program's name, and returns its exit code.
@@ -78,6 +84,20 @@ func runMeta(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		_, _ = fmt.Fprintf(stdout, "voter %d replaces voter %d in the plan: start it with -format -join\n", cfg.With.Node, cfg.Replace)
+		return 0
+	}
+	if cfg.Readdress.Node != 0 {
+		a := meta.Admin{Op: meta.AdminVoterAddr, Node: cfg.Readdress.Node, Addr: cfg.Readdress.Addr.String(),
+			Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "meta voter-addr", Args: strings.Join(args[2:], " "), Operator: operator("none")}}
+		an, err := sendAdmin(cfg.adminConfig, &a, nil)
+		if err == nil && an.Refused != "" {
+			err = refusal(an.Refused)
+		}
+		if err != nil {
+			printFailure(stderr, err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(stdout, "voter %d is at %s\n", cfg.Readdress.Node, cfg.Readdress.Addr)
 		return 0
 	}
 	if cfg.Restore {
@@ -114,9 +134,13 @@ func parseMeta(args []string) (metaConfig, error) {
 	disks := fs.String("disks", "", "the stopped disks a restore lists unnamed chunks of, comma-separated")
 	replace := fs.Uint("node", 0, "the fenced voter replace-voter replaces")
 	with := fs.String("with", "", "the voter replace-voter adds, as node=host:port")
+	readdress := fs.String("voter", "", "the voter voter-addr corrects, at its new address, as node=host:port")
 	pos, err := parseMixed(fs, args)
 	if err == nil && slices.Equal(pos, []string{"meta", "replace-voter"}) {
 		return parseReplace(cfg, *ctls, *replace, *with)
+	}
+	if err == nil && slices.Equal(pos, []string{"meta", "voter-addr"}) {
+		return parseReaddress(cfg, *ctls, *readdress)
 	}
 	cfg.Restore = slices.Equal(pos, []string{"meta", "restore"})
 	if cfg.Restore && *disks != "" {
@@ -167,6 +191,21 @@ func parseReplace(cfg metaConfig, ctls string, node uint, with string) (metaConf
 		return cfg, fmt.Errorf("-with %q is not one new voter, node=host:port, its node below %d", with, firstClientNode)
 	}
 	cfg.With = vs[0]
+	cfg.Ctls, err = parseAddrs("-ctl", ctls)
+	return cfg, err
+}
+
+// parseReaddress reads voter-addr's flags: the voter at its new address, and the voters to send
+// the command to.
+func parseReaddress(cfg metaConfig, ctls, v string) (metaConfig, error) {
+	vs, err := parseAddrs("-voter", v)
+	switch {
+	case err != nil:
+		return cfg, err
+	case len(vs) != 1 || vs[0].Node >= firstClientNode:
+		return cfg, fmt.Errorf("-voter %q is not one voter, node=host:port, its node below %d", v, firstClientNode)
+	}
+	cfg.Readdress = vs[0]
 	cfg.Ctls, err = parseAddrs("-ctl", ctls)
 	return cfg, err
 }

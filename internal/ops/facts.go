@@ -566,9 +566,10 @@ type Leader struct {
 	RemovedVoters []RemovedVoter `json:"removed_voters"`
 }
 
-// RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps for
-// node_down_after: its node and replica, the report's age, and whether the leader tells it to
-// delete itself, the plan that removed it being complete.
+// RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps until
+// the group commits the voter deleted, however long it is silent: its node and replica, the
+// report's age, and whether the leader tells it to delete itself, the plan that removed it being
+// complete.
 type RemovedVoter struct {
 	Node       uint32    `json:"node"`
 	Replica    uint64    `json:"replica"`

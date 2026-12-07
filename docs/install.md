@@ -288,7 +288,10 @@ ran awaits its deletion: replace one voter at a time; `rock-solid status` names 
 pod goes, and X's makes its log with no configuration (`-join`), the leader adds it as a learner and,
 once it has caught up, swaps it in for F. Externally, stop F and start X with `rock-solid ctl -node X
 -voters <the other voters and X> -disk <file> -format -join -admin <addr>`. The voters reach X at the
-address the command gave, which the group keeps in its state; every other daemon reaches the control
+address the command gave, which the group keeps in its state. If that address is wrong, or X moves
+later, the learner is never reached and the swap waits: correct it with
+`rock-solid meta voter-addr -voter X=<host:port> -ctl $CTL` (a voter whose `-voters` names X dials
+the address there first, so fix `voters` in the chart too). Every other daemon reaches the control
 plane only at its `-ctl`, so put X in place of F in `$CTL` and `cluster.ctl`, and restart each storage
 node, the CSI controller and each mounter as for a new storage node above.
 
