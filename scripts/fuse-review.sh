@@ -186,25 +186,13 @@ _, status = os.waitpid(child, 0)
 print("the first process's F_SETLKW granted once the second exited")
 assert status == 0, status
 PY
-cat > "$work/count.py" <<'PY'
-import sqlite3, sys, time
-c = sqlite3.connect(sys.argv[1], timeout=120, isolation_level=None)
-start = time.monotonic()
-for i in range(int(sys.argv[2])):
-    c.execute("BEGIN IMMEDIATE")
-    n = c.execute("SELECT n FROM c").fetchone()[0]
-    c.execute("UPDATE c SET n = ?", (n + 1,))
-    c.execute("COMMIT")
-    if i == 0:
-        print(int((time.monotonic() - start) * 1000))
-PY
-sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1], isolation_level=None); c.execute("PRAGMA journal_mode=DELETE"); c.execute("CREATE TABLE c(n)"); c.execute("INSERT INTO c VALUES (0)")' "$mnt/db"
+sudo python3 scripts/sqlite.py init "$mnt/db"
 # count runs 50 increments from a process on each mount given, all starting together, and prints
 # the longest any waited for its first transaction, in ms.
 count() {
 	local ps=()
 	for m in "$@"; do
-		sudo python3 "$work/count.py" "$m/db" 50 > "$work/first.${#ps[@]}" &
+		sudo python3 scripts/sqlite.py count "$m/db" 50 > "$work/first.${#ps[@]}" &
 		ps+=($!)
 	done
 	for p in "${ps[@]}"; do wait "$p"; done
@@ -220,9 +208,9 @@ for _ in $(seq "$runs"); do
 	w=$(count "$mnt" "$mnt" "$mnt2" "$mnt2")
 	worst=$((w > worst ? w : worst))
 done
-got=$(sudo python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); print(c.execute("SELECT n FROM c").fetchone()[0], c.execute("PRAGMA integrity_check").fetchone()[0])' "$mnt2/db")
+got=$(sudo python3 scripts/sqlite.py check "$mnt2/db")
 echo "SQLite counted: $got; across $runs runs of four connections on two nodes, the longest wait for a first transaction was $worst ms"
-[ "$got" = "$((100 + 200 * runs)) ok" ]
+[ "${got%% *}" = "$((100 + 200 * runs))" ]
 [ "$worst" -le 5000 ]
 echo "== a write under a lock reads back on the other node once unlocked, with no fsync or close"
 sudo python3 - "$mnt/under-lock" "$mnt2/under-lock" <<'PY'
