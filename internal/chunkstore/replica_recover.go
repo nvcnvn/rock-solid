@@ -203,15 +203,21 @@ func (l *lead) pending(c core.ChunkID) int {
 }
 
 // short reports whether chunk c has fewer than minLive members of the lead's interval that can
-// serve it, up and lacking nothing of it or in maintenance, so a client write to it waits.
-func (l *lead) short(e *PGEntry, minLive int, c core.ChunkID) bool {
+// serve it, up and lacking nothing of it or in maintenance, or, at min_live 1, an up member other
+// than disk, the primary's, lacks something of it, so a client write to it waits; with onLister
+// only the first.
+func (l *lead) short(e *PGEntry, disk uint32, minLive int, c core.ChunkID, onLister bool) bool {
 	j := l.pending(c)
 	if j < 0 {
 		return false
 	}
 	n := 0
 	for s, m := range e.Members {
-		if m.Mark == MarkMaint || m.Mark == MarkUp && (s >= maxMembers || l.todo[j].targets&(1<<s) == 0) {
+		lacks := s < maxMembers && l.todo[j].targets&(1<<s) != 0
+		if minLive == 1 && m.Mark == MarkUp && lacks && m.Disk != disk && !onLister {
+			return true
+		}
+		if m.Mark == MarkMaint || m.Mark == MarkUp && !lacks {
 			n++
 		}
 	}

@@ -185,7 +185,8 @@ func TestRecoverySupersedesADroppedVersionOnEveryMemberThatLoggedIt(t *testing.T
 // model's neg-recovery-covers-at-read). The primary's copy is the clean one, as a write to a chunk
 // the primary lists waits for its recovery. In the remote case 1.1 is on disks 2 and 1, disk 3 alone
 // lacks it, and disk 2's own read fails, so it recovers disk 3 from disk 1, the write ordered between
-// that read and the recovery write.
+// that read and the recovery write. writeOnLister lets the write land on members that list the
+// chunk at min_live 1, as it does at min_live 2 beside two clean copies.
 func TestRecoveryLeavesOutTheBlocksTheIntervalsWritesCover(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -203,6 +204,7 @@ func TestRecoveryLeavesOutTheBlocksTheIntervalsWritesCover(t *testing.T) {
 			e.Members[1].Mark, target = MarkUp, 2
 		}
 		c := newRCluster(t, tbl)
+		plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
 		ch := chunkIn(pg0, 4, 0)
 		c.writeWhole(pg0, ch, 0, 2, 1)
 		sends := c.watchRecoveries()
@@ -283,7 +285,8 @@ func TestRecoveryLeavesOutTheBlocksTheIntervalsWritesCover(t *testing.T) {
 // block 1 under W2. Disk 1 restarts and interval 3 makes it primary: its peering keeps W1 and drops
 // W2, which disk 3 lacks, and block 1 with it, so disk 1's copy at W1 is no image. It takes the
 // chunk from disk 3 and serves X's block 1, where with the image, as imageOverDroppedRecovery
-// takes it, it serves zeros.
+// takes it, it serves zeros. writeOnLister lets W1 and W2 land on disk 1 while it lists the chunk
+// at min_live 1.
 func TestARecoveryDroppedWithItsVersionLeavesTheCopyLacking(t *testing.T) {
 	t.Parallel()
 	want := append(bytes.Repeat([]byte{0x33}, core.BlockSize), bytes.Repeat([]byte{0x11}, core.BlockSize)...)
@@ -300,6 +303,7 @@ func readAfterDroppedRecovery(t *testing.T, imageOverDroppedRecovery bool) (Resp
 	_, e := tbl.entry(pg0)
 	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3}}
 	c := newRCluster(t, tbl)
+	plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 2, 0x11)
 	c.reps[1].plant.noRecovery = true
@@ -374,10 +378,11 @@ func TestRecoveryCutShortByTheNextIntervalLeavesTheListsInPlace(t *testing.T) {
 // before recovery reaches it, disk 3 leading interval 2, as a write to a chunk the primary lists
 // waits for its recovery. The next peering keeps 2.1, whose newest copy disk 2 holds, and raises
 // disk 2's entry to 2.1 rather than clearing it; recovery then brings disk 2 block 1 of 1.1's
-// history.
+// history. writeOnLister lets 2.1 land on disk 2 while it lists the chunk.
 func TestOnlyRecoveryRemovesAMissingListEntry(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 1))
+	plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 3, 1)
 	c.s.Partition(0, 2, false)

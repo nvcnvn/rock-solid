@@ -882,6 +882,16 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimaries(t *testing.T) {
 	})
 }
 
+// The same run at min_live 1, where a primary may be a chunk's one clean copy while its members list it.
+func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne(t *testing.T) {
+	t.Parallel()
+	seeds.Run(t, 0, 10, func(seed uint64) {
+		if _, err := runPrimaryRunAt(t, seed, nil, false, 1); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
 // The same run with every table computed and committed by the real control plane, meta.Control at
 // the leader of a three-replica group, from the replicas' heartbeats, asks, activations and recovered
 // reports, the operator's edits and drains through its calls, and a disk marked down by cutting its

@@ -40,6 +40,7 @@ epoch/ci-image-restart.cfg	486
 epoch/ci-image.cfg	654
 epoch/ci-late-ask.cfg	386
 epoch/ci-leases.cfg	389
+epoch/ci-lone-clean.cfg	43
 epoch/ci-maint-expiry.cfg	436
 epoch/ci-moves-faults.cfg	702
 epoch/ci-moves.cfg	917
@@ -120,7 +121,7 @@ epoch/neg-keep-past-member.cfg	50
 epoch/neg-lease-before-bound-half-drift.cfg	243
 epoch/neg-lease-before-bound.cfg	180
 epoch/neg-left-never-settles.cfg	41
-epoch/neg-lister-orders.cfg	447
+epoch/neg-lister-orders.cfg	300
 epoch/neg-lister-vetoes.cfg	329
 epoch/neg-log-out-of-order.cfg	13
 epoch/neg-log-past-failed.cfg	39
@@ -183,6 +184,7 @@ epoch/neg-stop-previous-only.cfg	15
 epoch/neg-swap-full.cfg	160
 epoch/neg-transfer-keeps-lease.cfg	32
 epoch/neg-widen-past-two-drift.cfg	187
+epoch/neg-write-on-lister.cfg	24
 epoch/neg-write-on-unfound.cfg	16
 format/ci.cfg	314
 format/neg-boot-every-leader.cfg	1

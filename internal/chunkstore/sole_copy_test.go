@@ -620,10 +620,10 @@ func TestAWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 	}
 }
 
-// With listerOrders, W lands on the primary and the second member, which both list the chunk, and not on the third, its one clean copy. The third goes down, the interval of the other two keeps W, and once the third is back it lacks W and lists the chunk too: every disk is up and X, acknowledged, reads unfound.
+// With listerOrders, and writeOnLister, as the second member's list holds W at min_live 1 too, W lands on the primary and the second member, which both list the chunk, and not on the third, its one clean copy. The third goes down, the interval of the other two keeps W, and once the third is back it lacks W and lists the chunk too: every disk is up and X, acknowledged, reads unfound.
 func TestListerOrdersLeavesAChunkUnfoundWithEveryDiskUp(t *testing.T) {
 	t.Parallel()
-	r, ch, _, b, d, held := listerPrimary(t, func(p *replicaPlants) { p.listerOrders = true })
+	r, ch, _, b, d, held := listerPrimary(t, func(p *replicaPlants) { p.listerOrders, p.writeOnLister = true, true })
 	c := r.c
 	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x44}, core.BlockSize))
 	c.runFor(5_000)
