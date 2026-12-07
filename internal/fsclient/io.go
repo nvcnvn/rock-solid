@@ -95,7 +95,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	switch {
 	case len(data) == 0:
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
-		m.done(o)
+		m.end(o, out)
 		return
 	case end < o.req.Offset || end > core.ChunkSize<<32:
 		m.fail(o, EFBIG, out)
@@ -198,7 +198,7 @@ func (m *Machine) raised(o *op, out *Output) {
 func (m *Machine) landed(o *op, n *node, out *Output) {
 	if o.step == writeLanded || m.plant.raiseAfterWrite && o.data == nil {
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
-		m.done(o)
+		m.end(o, out)
 		return
 	}
 	if m.fenced(&o.req) {
@@ -238,7 +238,13 @@ func (m *Machine) wrote(o *op, out *Output) {
 // when it holds none, as for a successor's adopted handle: a short answer cuts the kernel's size.
 // What chunks answer once the session lease ran out is not served: an owner may have fenced the
 // session and freed the file, its purge zeroing the bytes, so the read waits to read again (Leased).
+// It waits first for the WRITEs of its bytes the kernel sent before it, whose pages the kernel
+// may have dropped after it copied them in.
 func (m *Machine) read(o *op, out *Output) {
+	if o.step == 0 && o.req.Opcode == fuseproto.OpRead && !m.plant.readPastWrite && m.behindWrite(o) {
+		m.behind = append(m.behind, o)
+		return
+	}
 	if o.step == writeChunk {
 		if o.errno != 0 {
 			m.fail(o, o.errno, out)
@@ -309,6 +315,33 @@ func (m *Machine) read(o *op, out *Output) {
 	o.req.Size = n
 	o.step = writeChunk
 	m.chunks(o, ChunkCall{Read: true, Off: o.req.Offset, N: n}, out)
+}
+
+// behindWrite reports a WRITE of o's bytes in hand that the kernel sent before o.
+func (m *Machine) behindWrite(o *op) bool {
+	for _, p := range m.ops {
+		if p == o {
+			return false
+		}
+		if p.req.Opcode == fuseproto.OpWrite && p.req.NodeID == o.req.NodeID &&
+			p.req.Offset < o.req.Offset+uint64(o.req.Size) && o.req.Offset < p.req.Offset+uint64(p.req.Size) {
+			return true
+		}
+	}
+	return false
+}
+
+// wroteFile runs the READs of ino that waited for a WRITE no longer in hand.
+func (m *Machine) wroteFile(ino uint64, out *Output) {
+	for i := 0; i < len(m.behind); {
+		o := m.behind[i]
+		if o.req.NodeID != ino || m.behindWrite(o) {
+			i++
+			continue
+		}
+		m.behind = slices.Delete(m.behind, i, i+1)
+		m.read(o, out)
+	}
 }
 
 // Leased runs again the READs parked while the session lease had lapsed, now that it runs, failing

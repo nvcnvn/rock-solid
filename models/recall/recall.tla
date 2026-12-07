@@ -12,7 +12,11 @@
 \* moved. A node has one attribute request in flight at a time, as Tier 1's second rule
 \* fetches a second request's answer after both were read. A write is one step, so
 \* FUSE_I_SIZE_UNSTABLE's window is left out, and a local write leaves the node's
-\* attributes trusted where the kernel marks them stale, which would only drop pages sooner. The stored mtime is abstracted to whether each kernel
+\* attributes trusted where the kernel marks them stale, which would only drop pages sooner.
+\* The step does keep what that window does to the written page: the kernel unlocks a page
+\* it copied a write-through into before the WRITE is answered, so an attribute answer
+\* meanwhile can drop it and a READ refill it (WrotePage). The kernel's unlock and its
+\* sending of the WRITE are one step: the daemon cannot see a READ sent between them. The stored mtime is abstracted to whether each kernel
 \* holds it.
 \*
 \* The file has one region per element of Regions; region 0 lies inside the starting
@@ -72,6 +76,7 @@ CONSTANTS
     AppendKey,              \* appends take turns under the file's append key
     AppendStoreFirst,       \* an append stores its bytes before it commits the size
     KeepCacheCheck,         \* Tier 1: an open drops pages if the file changed since cached
+    ReadWaitsWrite,         \* a READ waits for the WRITEs of its bytes the kernel sent before it
     OpenRecallsHolder       \* a second node's open of an Exclusive file recalls the holder
 
 NoPage == -1
@@ -165,7 +170,8 @@ Init ==
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
                on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE,
-               mfl |-> [n \in Nodes |-> [r \in Regions |-> 0]], staleMap |-> FALSE]
+               mfl |-> [n \in Nodes |-> [r \in Regions |-> 0]], staleMap |-> FALSE,
+               staleOwn |-> FALSE]
 
 \* The node's kernel holds a handle; a fenced node's applications still do.
 Open(n) == hc[n] + hd[n] > 0
@@ -239,11 +245,15 @@ Buffered(n) == {r \in Regions : buf[n][r] # 0}
 \* (not AppendStoreFirst) regions inside the size whose append has not stored its bytes.
 Unstored == {app[m].r : m \in {x \in Nodes : app[x].st = "sized"}}
 
+\* A read on node n returning v older than what region r stores, which n wrote.
+OwnNewer(n, r, v) == v < store[r] /\ \E w \in hist.acked : w.id = store[r] /\ w.n = n
+
 \* A read on node n of region r returning v: checks the properties.
 Check(n, r, v) ==
     hist' = [hist EXCEPT !.staleWS = @ \/ (SharedWritten /\ v < Newest(r)),
                          !.staleCTO = @ \/ v < hist.floor[n][r],
-                         !.zero = @ \/ (v = 0 /\ r \in Unstored)]
+                         !.zero = @ \/ (v = 0 /\ r \in Unstored),
+                         !.staleOwn = @ \/ OwnNewer(n, r, v)]
 
 -----------------------------------------------------------------------------
 \* Reads, opens, writes and closes on a node.
@@ -283,6 +293,7 @@ AttrReply(n) ==
                  !.staleWS = @ \/ (f.rd /\ f.st # "local" /\ v < f.fl /\ v < Newest(f.r)),
                  !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
                  !.zero = @ \/ (f.rd /\ v = 0 /\ f.r \in Unstored),
+                 !.staleOwn = @ \/ (f.rd /\ OwnNewer(n, f.r, v)),
                  !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
@@ -372,6 +383,15 @@ OpenMore(n) ==
                    amsg, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, budget>>
 
+\* The kernel's page of region r once write id through a cached handle is answered: the
+\* written bytes, or none when an attribute answer dropped the page while the WRITE was out,
+\* or, unless the READ that refilled it meanwhile waited for the WRITE, the bytes the daemon
+\* held before it. A buffered write is answered as it is taken.
+WrotePage(n, r, id, cachedHandle, buffered) ==
+    IF ~cachedHandle THEN {NoPage}
+    ELSE IF buffered THEN {id}
+    ELSE {id, NoPage} \cup (IF ReadWaitsWrite THEN {} ELSE {DV(n, r)})
+
 \* A write the daemon has registered: buffered and acknowledged at once in Exclusive,
 \* otherwise sent to the chunk primary; an extension commits the size before it is
 \* acknowledged. A daemon writing direct first commits a new mtime if it owes one: writes
@@ -393,7 +413,7 @@ DoWrite(n, r, cachedHandle, fl) ==
                   THEN size' = Max(size, r + 1) /\ UNCHANGED sizeq
                   ELSE sizeq' = sizeq \cup {r} /\ UNCHANGED size
                /\ UNCHANGED buf
-       /\ pc' = [pc EXCEPT ![n][r] = IF cachedHandle THEN id ELSE NoPage]
+       /\ \E p \in WrotePage(n, r, id, cachedHandle, buffered) : pc' = [pc EXCEPT ![n][r] = p]
        /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
        /\ fetch' = Moved(n, "local")
        /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n, a |-> FALSE]},
@@ -925,6 +945,10 @@ AppendsKept ==
 \* attributes (a stat, an open, or a read through a cached handle whose answer the kernel
 \* took), or newer: no read() through a direct handle refreshes a mapping.
 MappedFresh == ~hist.staleMap
+
+\* A read on a node returns the bytes its own write stored there, or newer, until another
+\* write is stored over them.
+ReadsOwnWrites == ~hist.staleOwn
 
 \* A read never returns zeros where an append lands: the size covers an append's region
 \* only once its bytes are stored.

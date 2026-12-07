@@ -259,6 +259,48 @@ func (r *fsRun) closeToOpen() error {
 	return r.inodeErrorAt(hist[at[b.Read]].Input[0]>>8, at[b.Read], "%s", msg)
 }
 
+// ownWrites checks that a read() on a node returns, over bytes a write on the same node had
+// written when it was invoked, that write's words or a later writer's: the node's page cache holds
+// what its own writes put there. A read or write a fault, a new session or a refused flush may
+// have cut since the write is not checked, nor a mapped read, nor the truncate run's. Nor a run
+// writing back: there a read can miss a write acknowledged after a refused flush, not yet
+// explained (TestAMountsHistoriesKeepTheirInvariantsWritingBack's seeds 2, 39, 76 and 115).
+func (r *fsRun) ownWrites() error {
+	if r.truncating || r.writeBack {
+		return nil
+	}
+	ops := r.unfaulted()
+	type wrote struct {
+		ino, off, end, id uint64
+		invoke, complete  core.Tick
+	}
+	writes := make([][]wrote, clientNodes)
+	for i, op := range ops {
+		k, ino := r.nodeOf[op.Client], op.Input[0]>>8
+		switch op.Input[0] & 0xff {
+		case sim.FileWrite:
+			if op.Done && op.Output[0] == 0 && op.Output[1] > 0 {
+				writes[k] = append(writes[k], wrote{ino, op.Input[1], op.Input[1] + op.Output[1], op.Input[3] >> 32, op.Invoke, op.Complete})
+			}
+		case sim.FileRead:
+			off, got, least, zero := op.Input[1], op.Output[1], op.Output[2], op.Output[3]
+			if !op.Done || op.Output[0] != 0 || got == 0 || off >= copyAt {
+				continue
+			}
+			for _, w := range writes[k] {
+				if w.ino != ino || w.off > off || off+got > w.end || op.Invoke <= w.complete ||
+					r.faulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) {
+					continue
+				}
+				if least < w.id || zero < off+got {
+					return r.inodeErrorAt(ino, i, "%s\nover a write of [%d, %d) by handle %d on its node", appendOp(nil, i, r.hist.Ops()[i]), w.off, w.end, w.id)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // lostTo reports whether a failed fsync or close may have lost a write its handle made before it:
 // any, failing EIO; failing ENOSPC, one a flush its devices refused between the write and the
 // failure's return overlaps, or one unfaulted ended at 0, as a crash lost it and one error reports

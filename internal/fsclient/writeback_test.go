@@ -160,7 +160,7 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		{plants{lossToOwnOnly: true}, 0, invLossReported},
 		{plants{lossToAll: true}, 0, invErrno},
 		{plants{lossKept: true}, 1, invErrno},
-		{plants{flushDropped: true}, 0, invErrno},
+		{plants{flushDropped: true}, 6, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.writeBack = true
@@ -352,5 +352,43 @@ func TestAnFdatasyncCommitsOnlyASizeItsWritesExtend(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
 	if b := h.attr(ino); b.Mtime != wrote {
 		t.Fatalf("the close after it committed mtime %d, want the write's %d", b.Mtime, wrote)
+	}
+}
+
+// A READ waits for the WRITEs of its bytes the kernel sent before it: the kernel unlocks a
+// written-through page before its WRITE is answered, and an attribute answer with a new mtime can
+// drop the page then, so a READ answered from the chunks before the WRITE landed would cache the
+// old bytes over the acknowledged write (issue #126). readPastWrite sends it at once.
+func TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt(t *testing.T) {
+	for _, planted := range []bool{true, false} {
+		h := newMount(t, Config{})
+		h.m.plant.readPastWrite = planted
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, []byte("old old")))
+		h.held = true
+		w := h.write(ino, fh, 0, []byte("new"))
+		other := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Offset: 4, Size: 3})
+		r := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Offset: 0, Size: 7})
+		if want := map[bool]int{true: 3, false: 2}[planted]; len(h.chunks) != want || h.chunks[0].Read || !h.chunks[1].Read {
+			t.Fatalf("planted %v: with a WRITE of [0, 3) out, the READs of [4, 7) and [0, 7) sent %+v, want %d calls", planted, h.chunks, want)
+		}
+		if planted {
+			continue
+		}
+		if d := string(h.m.Dump(nil)); !strings.Contains(d, " behind 1\n") {
+			t.Fatalf("the dump does not show the READ held behind the WRITE:\n%s", d)
+		}
+		h.held = false
+		h.answerChunk(h.chunks[1])
+		h.serve()
+		if got := h.ok(other); string(got) != "old" {
+			t.Fatalf("the READ of other bytes gave %q", got)
+		}
+		h.answerChunk(h.chunks[0])
+		h.serve()
+		h.ok(w)
+		if got := h.ok(r); string(got) != "new old" {
+			t.Fatalf("the READ sent after the WRITE gave %q", got)
+		}
 	}
 }

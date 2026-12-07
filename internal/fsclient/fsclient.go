@@ -152,6 +152,8 @@ type plants struct {
 	// staleKept drops the whole stale check: attributes fetched before the machine's own change,
 	// or before a later request for the inode, are written as fetched.
 	staleKept bool
+	// readPastWrite sends a READ without waiting for the WRITEs of its bytes sent before it.
+	readPastWrite bool
 	// lastingMissing takes a Read answered with an error that lasts as finding no key.
 	lastingMissing bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
@@ -231,6 +233,8 @@ type Machine struct {
 	// chunks answered once it had run out, to read again when it runs.
 	left   core.Tick
 	parked []*op
+	// behind are the READs waiting for WRITEs of their bytes sent before them.
+	behind []*op
 	// tick is the call in hand's ctx.Now.
 	tick core.Tick
 	// wbBytes is the pool bytes the files' write-back buffers hold.
@@ -547,7 +551,11 @@ func (m *Machine) empty(o *op, out *Output) {
 // end ends o once its reply is out, handing its inode to the next request waiting for it.
 func (m *Machine) end(o *op, out *Output) {
 	m.unlock(o, out)
+	write, ino := o.req.Opcode == fuseproto.OpWrite, o.req.NodeID
 	m.done(o)
+	if write {
+		m.wroteFile(ino, out)
+	}
 }
 
 // lock makes o the one request changing its inode's attributes; false queues it behind the holder.

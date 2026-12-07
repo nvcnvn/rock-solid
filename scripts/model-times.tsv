@@ -230,8 +230,8 @@ recall/ci-failover.cfg	196
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
 recall/ci-mapped.cfg	142
-recall/ci-raise-lapse.cfg	300
-recall/ci-raise.cfg	230
+recall/ci-raise-lapse.cfg	304
+recall/ci-raise.cfg	275
 recall/ci-resend.cfg	31
 recall/ci.cfg	231
 recall/neg-ack-any-recall.cfg	2
@@ -253,6 +253,7 @@ recall/neg-open-in-grace.cfg	1
 recall/neg-open-skips-holder.cfg	1
 recall/neg-raise-no-commit.cfg	2
 recall/neg-raise-no-recall.cfg	1
+recall/neg-read-past-write.cfg	2
 recall/neg-recall-inval-again.cfg	1
 recall/neg-recall-spares-held.cfg	2
 recall/neg-rereg-no-mode.cfg	2

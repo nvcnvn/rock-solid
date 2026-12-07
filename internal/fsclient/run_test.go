@@ -42,6 +42,7 @@ const (
 	invLapsedServe  = "no request the kernel queued is served while its daemon's session lease has lapsed"
 	invResumeTrust  = "after a resume the kernel trusts the attributes of no file its mount holds open"
 	invWedged       = "no notification a daemon writes waits on a request it has not answered"
+	invOwnWrites    = "a read on a node returns, over the bytes a write on that node returned before it, that write's words or a later writer's"
 )
 
 const (
@@ -343,6 +344,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 	r.inv.Register(invAdopted, r.adoptedErr)
 	r.inv.Register(invExportCheck, r.exportChecked)
 	r.inv.Register(invCloseToOpen, r.closeToOpen)
+	r.inv.Register(invOwnWrites, r.ownWrites)
 	for i := range 3 {
 		r.reps[i] = &metaRep{r: r, i: i, sv: meta.NewServer()}
 		r.s.AddNode(storageClock, []sim.DiskSpec{{Blocks: 16, Settings: sim.DefaultDiskSettings()}}, r.reps[i].boot)
@@ -919,14 +921,15 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 2, invLive},
 		{plants{retryLasting: true}, 0, invReadErr},
 		{plants{entryCached: true}, 0, invCloseToOpen},
-		{plants{staleKept: true}, 1, invCloseToOpen},
+		{plants{staleKept: true}, 9, invCloseToOpen},
 		{plants{lastingMissing: true}, 0, invErrno},
 		{plants{noRegister: true}, 0, invOrphanOpen},
-		{plants{openUnheld: true}, 20, invOrphanOpen},
-		{plants{handOutStale: true}, 23, invOrphanOpen},
-		{plants{noReclaim: true}, 2, invOrphanOpen},
+		{plants{openUnheld: true}, 26, invOrphanOpen},
+		{plants{handOutStale: true}, 10, invOrphanOpen},
+		{plants{noReclaim: true}, 6, invOrphanOpen},
 		{plants{handOutFirst: true}, 19, invOrphanOpen},
-		{plants{fencedServed: true}, 2, invErrno},
+		{plants{fencedServed: true}, 3, invErrno},
+		{plants{readPastWrite: true}, 88, invOwnWrites},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.inv.Only(c.inv)

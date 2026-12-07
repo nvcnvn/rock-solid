@@ -156,6 +156,7 @@ recall/neg-open-in-grace	open	Cache modes under the seeded run
 recall/neg-open-skips-holder	open	Cache modes under the seeded run
 recall/neg-raise-no-commit	open	Tier 2 turned on by the format level
 recall/neg-raise-no-recall	open	Tier 2 turned on by the format level
+recall/neg-read-past-write	fsclient.readPastWrite	TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt
 recall/neg-recall-inval-again	open	Recalls at the daemon
 recall/neg-recall-spares-held	open	Recalls at the daemon
 recall/neg-rereg-no-mode	open	Cache modes at the owner
