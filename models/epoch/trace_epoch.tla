@@ -290,6 +290,10 @@ Line(l) ==
        /\ RecoveryOrdered(l)
        /\ \/ UNCHANGED vars
           \/ RecoverLine(l)
+    \/ /\ l.k = "mayreplay"
+       /\ RecoveryOrdered(l)
+       /\ \/ UNCHANGED vars
+          \/ \E x \in OwnDec(l) : l.v = x.kept[l.c] /\ RecoverReplay(l.n, l.c, x, l.s)
     \/ /\ l.k = "reported"
        /\ IF ivs[l.p][l.iv].lv = {} \/ \E r \in recd : r.p = l.p /\ r.k = l.iv
           THEN UNCHANGED vars

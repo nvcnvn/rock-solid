@@ -38,7 +38,7 @@ epoch/ci-hide-clocks.cfg	489
 epoch/ci-hide.cfg	67
 epoch/ci-image-restart.cfg	486
 epoch/ci-image.cfg	654
-epoch/ci-late-ask.cfg	578
+epoch/ci-late-ask.cfg	386
 epoch/ci-leases.cfg	389
 epoch/ci-maint-expiry.cfg	436
 epoch/ci-moves-faults.cfg	702
@@ -155,6 +155,7 @@ epoch/neg-recovery-read-old-disk.cfg	346
 epoch/neg-refill-sole-holder.cfg	42
 epoch/neg-remove-before-recovered.cfg	5
 epoch/neg-reorder-after-other-primary.cfg	631
+epoch/neg-replay-clears-later-list.cfg	294
 epoch/neg-replay-forgets-drops.cfg	541
 epoch/neg-report-across-split.cfg	83
 epoch/neg-report-before-activate.cfg	438

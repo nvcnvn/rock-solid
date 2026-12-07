@@ -174,6 +174,7 @@ epoch/neg-no-demote	chunkstore.noDemote	TestPlantedBugsBreakTheirTraces
 epoch/neg-no-list-above	chunkstore.noListAbove	TestPlantedReadBugsBreakTheReadRun
 epoch/neg-order-past-failed	chunkstore.orderPastFailed	TestPlantedBugsBreakTheirTraces
 epoch/neg-recovery-read-old-disk	chunkstore.readOldDisk	TestADiskFormattedAgainAnswersNoRecoveryReadForItsOldID
+epoch/neg-replay-clears-later-list	chunkstore.recoveredClearsLater	TestARecoveredEntryKeepsALaterPeeringsListing
 epoch/neg-serve-after-other-primary	chunkstore.serveAfterOther	TestPlantedReadBugsBreakTheReadRun
 epoch/neg-serve-refused	chunkstore.serveRefused	TestPlantedReadBugsBreakTheReadRun
 epoch/neg-settle-by-number	chunkstore.settleByNumber	TestPlantedBugsBreakTheirTraces
