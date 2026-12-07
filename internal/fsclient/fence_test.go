@@ -432,6 +432,41 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 	}
 }
 
+// A chunk write the machine makes while the mount takes a new session, as a refused write of the
+// old one fails, fails at once rather than go to the old session's client, which the pass abandons,
+// freeing the buffer a send of the pass would name; the pass's sends are made only once it ends
+// (issue #113).
+func TestAWriteMadeWhileTheMountTakesANewSessionSendsNoFreedBuffer(t *testing.T) {
+	h := newMount(t, Config{Pool: 1, Grants: granted(1, 2), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.held = true
+	u := h.write(ino, fh, 64, make([]byte, 3*core.BlockSize))
+	if len(h.chunks) != 1 || !h.chunks[0].Granted {
+		t.Fatalf("chunk writes %+v, want the flush alone", h.chunks)
+	}
+	ctx := &h.ctx
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	var out MountOutput
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+	g.SetTable(ctx, &tbl, nil, &out)
+	g.refused = append(g.refused, h.chunks[0])
+	out.Reset()
+	g.SetSession(ctx, 8, meta.SessionLease, &out)
+	for _, a := range out.Actions {
+		if a.Kind == core.ActNetSend && a.Msg.Buf != core.NoBuf && !ctx.Pool.(*sim.Pool).Valid(a.Msg.Buf) {
+			t.Fatalf("a send to %v names a freed buffer", a.Peer)
+		}
+	}
+	h.replies = h.replies[:0]
+	h.out.Replies = out.Replies
+	h.serve()
+	h.errno(u, EIO)
+}
+
 // resumedMount is a mount mapped and leased that resumed session 7 under incarnation 9, planted
 // with p, whose drain hands it a drain of inode 5 and which has been handed a resent RELEASE of it.
 func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
