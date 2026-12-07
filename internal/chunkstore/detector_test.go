@@ -759,3 +759,38 @@ func TestDownTellsADiskInheritedDownFromOneSeenToFail(t *testing.T) {
 		t.Fatalf("a disk a new leader inherited down reads %+v, the same as one it saw stall: explain disk would name a cause this leader never saw", st)
 	}
 }
+
+// A new leader's detector marks a disk it has not heard from silent only once both its clocks pass
+// the grace, here the raw one running 10% slow; a disk it heard counts node_down_after from its heartbeat.
+func TestANewLeaderWaitsItsGraceOnTheSlowerClock(t *testing.T) {
+	const start = 30 * sec
+	h := newDetector(t, 3, rep3Pool, start)
+	h.d.Await(&Grace{Boot: start + 13*sec})
+	h.beats(start, start+sec, 1)
+	for at := start + sec; at <= start+16*sec; at += sec / 10 {
+		h.ctx.Raw = start + (at-start)*9/10
+		h.at(at)
+		if at == start+6*sec {
+			h.wantDown(2, start+6*sec)
+			h.wantUp(1)
+		}
+	}
+	if down, since := h.down(1); !down || since < start+13*sec*10/9 || since > start+15*sec {
+		t.Fatalf("the disk never heard from is down %v since %d µs into the lease", down, since-start)
+	}
+}
+
+// Within a new leader's grace, a primary's member_timeout report naming a disk it has not heard
+// from marks the disk down at once: no probe can reach it, and a live node waiting on the old
+// leader still answers its PGs' primaries.
+func TestAMemberTimeoutInTheGraceMarksAnUnheardDiskDown(t *testing.T) {
+	const start = 30 * sec
+	h := newDetector(t, 3, rep3Pool, start)
+	h.d.Await(&Grace{Boot: start + 13*sec})
+	h.beats(start, start+sec, 1)
+	h.timeout(start+2*sec, 1)
+	h.wantDown(1, start+2*sec)
+	if len(h.probes) != 0 {
+		t.Fatalf("probes sent: %+v", h.probes)
+	}
+}
