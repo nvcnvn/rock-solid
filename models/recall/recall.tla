@@ -108,7 +108,7 @@ VARIABLES
     hc, hd,             \* per node, cached and direct-I/O handles open
     pc, attr,           \* per node, the kernel's pages and whether it trusts its attributes
     ksize, kmt,         \* per node, the kernel's size, and whether its mtime is the stored one
-    kpo,                \* per node, whether its previous open took the stored mtime
+    kpo,                \* per node, whether its previous cached open took the stored mtime
     fetch,              \* per node, the kernel's attribute request in flight, or NoFetch
     dflags,             \* per node, what the daemon learned: buffer, direct, reval
     buf,                \* per node and region, the daemon's newest buffered write, or 0
@@ -290,7 +290,8 @@ OwnerFree == ~grace \/ ~GraceBlocksOpens
 \* The kernel takes the attributes an open's LOOKUP brings, which a first open's daemon
 \* answers before it learns the mode m, and the open answered in mode m keeps the pages
 \* only with keep_cache: a cached open whose attributes equal those of the node's previous
-\* open (Tier 1). Taking the attributes drops the pages if they differ (auto_inval_data).
+\* cached open (Tier 1), as writes inside a write-shared file commit no mtime. Taking the
+\* attributes drops the pages if they differ (auto_inval_data).
 OpenAttrs(n, m, first) ==
     LET lr == ~first /\ Flags(m).reval
     IN /\ pc' = IF ~KeepCacheCheck THEN pc
@@ -298,7 +299,7 @@ OpenAttrs(n, m, first) ==
                                        ELSE Kept(n, lr)]
        /\ ksize' = [ksize EXCEPT ![n] = ASize(n, lr)]
        /\ kmt' = [kmt EXCEPT ![n] = ~ACounter(lr)]
-       /\ kpo' = [kpo EXCEPT ![n] = ~ACounter(lr)]
+       /\ kpo' = [kpo EXCEPT ![n] = m # "WS" /\ ~ACounter(lr)]
        /\ attr' = [attr EXCEPT ![n] = ~lr]
        /\ fetch' = Moved(n, "stale")
 
