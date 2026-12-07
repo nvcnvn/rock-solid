@@ -27,7 +27,8 @@ CONSTANTS
     Regions,        \* {0} or {0, 1}
     MaxHandles,     \* handles one node can hold open on the file
     MaxWrites, MaxFailovers, MaxLost,
-    MaxPauses, MaxLapses   \* daemon pauses, and session leases that run out
+    MaxPauses, MaxLapses,  \* daemon pauses, and session leases that run out
+    MaxResends             \* recalls the owner sends again
 
 CONSTANTS
     RecallFlush,            \* step 1: the recalled daemon flushes its buffered writes
@@ -43,6 +44,7 @@ CONSTANTS
     MtimeAtSwitch,          \* the owner commits a new mtime when the file enters WriteShared
     NoTimeoutAnswer,        \* a recall ends only by an acknowledgment or a fence
     AckNamesTerm,           \* an acknowledgment counts only in the owner term it names
+    AckNamesRecall,         \* and only for the recall, by its number in the term, it names
     AttrWithinLease,        \* no attribute timeout reaches past the session lease
     EvictWaitsLease,        \* an eviction fences only once the session's lease ran out
     GraceBlocksOpens,       \* the new owner takes no new opens or writes in its grace period
@@ -63,6 +65,11 @@ SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : x >= y
 Flags(m) == CASE m = "Ex" -> [buffer |-> TRUE, direct |-> FALSE, reval |-> FALSE]
               [] m = "RS" -> [buffer |-> FALSE, direct |-> FALSE, reval |-> FALSE]
               [] m = "WS" -> [buffer |-> FALSE, direct |-> TRUE, reval |-> TRUE]
+\* The number of the owner's next recall in its term. A number is reused once no recall or
+\* acknowledgment of the term carries it, which the owner could not tell from a new one.
+NextNo(ep, rm, am) ==
+    LET used == {x.no : x \in {y \in rm : y.ep = ep}} \cup {x.no : x \in {y \in am : y.ep = ep}}
+    IN CHOOSE k \in 1 .. Cardinality(used) + 1 : k \notin used /\ \A j \in 1 .. k - 1 : j \in used
 ModeOf(M, W) == IF M = {} THEN "none" ELSE IF Cardinality(M) = 1 THEN "Ex"
                 ELSE IF W \cap M # {} THEN "WS" ELSE "RS"
 
@@ -86,7 +93,7 @@ VARIABLES
     lease, paused,      \* per node, the session lease and whether the daemon is paused
     evicted, fenced,    \* per node, eviction requested, and fenced and acknowledged
     rereg,              \* per node, it still owes the new owner a re-registration
-    budget,             \* writes, failovers and lost messages left
+    budget,             \* writes, failovers, lost messages, pauses, lapses and resends left
     hist                \* history: acked and failed writes, close and open floors, flags
 
 kvars == <<ksize, kmt, fetch>>
@@ -114,7 +121,7 @@ Init ==
     /\ evicted = [n \in Nodes |-> FALSE] /\ fenced = [n \in Nodes |-> FALSE]
     /\ rereg = [n \in Nodes |-> FALSE]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
-                 x |-> MaxLapses]
+                 x |-> MaxLapses, r |-> MaxResends]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE]
@@ -262,9 +269,11 @@ OpenFirst(n) ==
                /\ Opened(n, ModeOf(M, wrote), TRUE, FALSE)
                /\ oq' = [oq EXCEPT ![n] = FALSE]
                /\ UNCHANGED <<pend, rmsg>>
-          ELSE /\ pend' = [kind |-> "open", n |-> n, r |-> 0,
-                           wait |-> Others(n)]
-               /\ rmsg' = rmsg \cup {[to |-> m, ep |-> epoch, q |-> mode = "Ex"] : m \in Others(n)}
+          ELSE /\ LET no == NextNo(epoch, rmsg, amsg)
+                  IN /\ pend' = [kind |-> "open", n |-> n, r |-> 0, wait |-> Others(n),
+                                 q |-> mode = "Ex", no |-> no]
+                     /\ rmsg' = rmsg \cup {[to |-> m, ep |-> epoch, q |-> mode = "Ex", no |-> no] :
+                                           m \in Others(n)}
                /\ oq' = [oq EXCEPT ![n] = TRUE]
                /\ IF AnswerAfterRecall
                   THEN UNCHANGED <<members, mode, hc, hd, pc, attr, kvars, dflags, hist>>
@@ -322,9 +331,11 @@ Write(n, r) ==
             /\ UNCHANGED <<members, wrote, mode, pend, rmsg, dflags, wq, attr>>
        ELSE /\ OwnerFree /\ pend = <<>> /\ ~rereg[n]
             /\ IF mode = "RS" /\ Others(n) # {}
-               THEN /\ pend' = [kind |-> "write", n |-> n, r |-> r,
-                                wait |-> Others(n)]
-                    /\ rmsg' = rmsg \cup {[to |-> m, ep |-> epoch, q |-> FALSE] : m \in Others(n)}
+               THEN /\ LET no == NextNo(epoch, rmsg, amsg)
+                       IN /\ pend' = [kind |-> "write", n |-> n, r |-> r, wait |-> Others(n),
+                                      q |-> FALSE, no |-> no]
+                          /\ rmsg' = rmsg \cup {[to |-> m, ep |-> epoch, q |-> FALSE, no |-> no] :
+                                                m \in Others(n)}
                     /\ IF AnswerAfterRecall
                        THEN /\ wq' = [wq EXCEPT ![n] = r]
                             /\ UNCHANGED <<members, wrote, mode, dflags, iw, pc, attr, ksize,
@@ -406,26 +417,37 @@ Recalled(n, msg) ==
           /\ dflags' = [dflags EXCEPT ![n] = [buffer |-> FALSE,
                                               direct |-> (RecallDirect /\ full) \/ @.direct,
                                               reval |-> (RecallReval /\ full) \/ @.reval]]
-    /\ amsg' = amsg \cup {[from |-> n, ep |-> msg.ep, wrote |-> iw[n]]}
+    /\ amsg' = amsg \cup {[from |-> n, ep |-> msg.ep, no |-> msg.no, wrote |-> iw[n]]}
     /\ hist' = IF RecallFlush THEN [hist EXCEPT !.bufd[n] = {}] ELSE hist
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, hc, hd, pc, ksize, iw, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
 
 \* The owner counts an acknowledgment from a node it waits on only if it names the owner's
-\* own term: the owner keeps one recall per file pending, so within its term no other
-\* recall's acknowledgment can arrive. It records whether the node, if it still has the
-\* file open, has written.
+\* own term and the pending recall's number: a resent recall's second acknowledgment, or a
+\* delayed one of a failed owner's, can arrive while a later recall is pending. It records
+\* whether the node, if it still has the file open, has written.
 AckRecv(a) ==
     /\ a \in amsg
     /\ amsg' = amsg \ {a}
     /\ LET counts == /\ pend # <<>> /\ a.from \in pend.wait
                      /\ (~AckNamesTerm \/ a.ep = epoch)
+                     /\ (~AckNamesRecall \/ a.no = pend.no)
        IN /\ pend' = IF counts THEN [pend EXCEPT !.wait = @ \ {a.from}]
                      ELSE pend
           /\ wrote' = IF counts /\ a.wrote /\ a.from \in members THEN wrote \cup {a.from} ELSE wrote
     /\ UNCHANGED <<store, size, sizeq, members, mode, epoch, grace, rmsg, hc, hd,
                    pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, budget, hist>>
+
+\* The owner sends the pending recall again to a member that has not acknowledged it
+\* (every ReclaimGap); the daemon carries out a recall it already did as a no-op.
+Resend(m) ==
+    /\ pend # <<>> /\ m \in pend.wait /\ budget.r > 0
+    /\ budget' = [budget EXCEPT !.r = @ - 1]
+    /\ rmsg' = rmsg \cup {[to |-> m, ep |-> epoch, q |-> pend.q, no |-> pend.no]}
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, amsg,
+                   hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, hist>>
 
 \* (not NoTimeoutAnswer) the owner counts a recall as answered after a timeout alone.
 TimeoutAnswer(m) ==
@@ -585,7 +607,7 @@ Next ==
     \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
     \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ AttrReply(n)
                         \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n) \/ Fence(n)
-                        \/ Reregister(n) \/ AttrExpire(n) \/ TimeoutAnswer(n)
+                        \/ Reregister(n) \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
     \/ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)
     \/ \E a \in amsg : AckRecv(a)
     \/ \E r \in Regions : CommitSize(r)

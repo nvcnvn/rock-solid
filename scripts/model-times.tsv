@@ -222,7 +222,9 @@ recall/ci-extend.cfg	10
 recall/ci-failover.cfg	343
 recall/ci-handles.cfg	12
 recall/ci-kernel.cfg	52
+recall/ci-resend.cfg	14
 recall/ci.cfg	108
+recall/neg-ack-any-recall.cfg	1
 recall/neg-ack-before-size.cfg	1
 recall/neg-answer-early.cfg	1
 recall/neg-any-ack.cfg	3

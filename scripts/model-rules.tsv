@@ -137,6 +137,7 @@ purge/neg-tail-in-memory	fsclient.tailInMemory	TestPlantedTruncateBugsFailTheTru
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unlink-open	meta.unlinkOpen	TestPlantedRegistryBugsFreeAnOpenOrphan
+recall/neg-ack-any-recall	open	Cache modes at the owner
 recall/neg-ack-before-size	open	Write-shared I/O
 recall/neg-answer-early	open	Cache modes under the seeded run
 recall/neg-any-ack	open	Cache modes under the seeded run
