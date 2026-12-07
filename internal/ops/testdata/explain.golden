@@ -20,12 +20,12 @@ disk 3 (node-3)        down, copy   -             no: down; recovery reads only 
 raw      interval 2
 $ rock-solid explain node node-2
 node-2  up
-report   can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port closed)
+report   can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port not accepting)
 error    dial tcp 10.0.0.2:9400: i/o timeout
 disk 2    up
 $ rock-solid explain node node-3
 node-3  down
-report   can't reach node-3, which the cluster map marks down (Kubernetes: no such node; loop port open, admin port closed)
+report   can't reach node-3, which the cluster map marks down (Kubernetes: no such node; loop port open, admin port not accepting)
 error    dial tcp 10.0.0.3:9400: i/o timeout
 disk 3    down
 $ rock-solid explain disk 3

@@ -76,7 +76,7 @@ func (n *NodeStatus) CantReach() string {
 	case n.Addr == "":
 		return s + " (" + kube + "no address known)"
 	}
-	port := func(ok bool) string { return map[bool]string{true: "open", false: "closed"}[ok] }
+	port := func(ok bool) string { return map[bool]string{true: "open", false: "not accepting"}[ok] }
 	return fmt.Sprintf("%s (%sloop port %s, admin port %s)", s, kube, port(n.LoopPort), port(n.AdminPort))
 }
 

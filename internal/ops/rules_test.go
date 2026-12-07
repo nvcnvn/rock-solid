@@ -452,7 +452,7 @@ func TestAClientNodeTheClusterListsThatDoesNotAnswerIsNamedAsSuch(t *testing.T) 
 	}
 	c.unread = append(c.unread, 20)
 	st := Assess(&Input{Cluster: "homelab", At: at, Reads: c.discover(admin(1), admin(2), admin(3), admin(10)).Reads()})
-	want := "can't reach node-20, which holds no disk in the cluster map (loop port open, admin port closed); the session table lists 1 mount on it"
+	want := "can't reach node-20, which holds no disk in the cluster map (loop port open, admin port not accepting); the session table lists 1 mount on it"
 	if !strings.Contains(st.Text(), "■ "+want+" · node_unreached") {
 		t.Fatalf("status does not say the client node did not answer:\n%s", st.Text())
 	}
