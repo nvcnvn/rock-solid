@@ -359,8 +359,10 @@ func (g *Mount) Fenced() uint64 {
 
 // take starts the machine on the first session and a chunk client for each new one: a fence
 // starts a new session, whose incarnation is 1, and a resumed one runs under its new incarnation.
-// The old session's chunk writes held while its lease lapsed fail with EIO first, with any a
-// failure makes the machine send in turn, and its held Txns once the machine took the new session, so none is
+// The old session's chunk writes held while its lease lapsed fail with EIO first, with any chunk
+// call the machine makes before the new client is in place, rather than go to the old client:
+// abandoned in this pass, it would free the buffer its send names before the pass's sends are
+// made. Its held Txns fail once the machine took the new session, so none is
 // sent under the new one and a reservation one ends asks again under it; its chunk I/O in flight
 // fails with EIO too, and the new client numbers its requests above the old one's, whose late
 // answers arrive on the same connections. The first numbers them from the start's inc, below the
@@ -371,6 +373,8 @@ func (g *Mount) Fenced() uint64 {
 // the new session can write, so it serves unsettled. It adopts the predecessor's locks only under
 // the resumed session: a fence freed the old one's keys.
 func (g *Mount) take(ctx *core.Context, session uint64) {
+	old := g.cl
+	g.cl = nil
 	for i, j := 0, 0; i < len(g.writes) || j < len(g.refused); {
 		if i < len(g.writes) {
 			g.failed(ctx, &g.writes[i].c)
@@ -420,7 +424,6 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.feed(ctx, func(o *Output) { g.m.TxnDone(ctx, tok, nil, meta.ErrFenced, o) })
 	}
 	g.held = append(g.held[:0], g.held[n:]...)
-	old := g.cl
 	base := core.RequestID(g.inc<<32) &^ (1 << 63)
 	if old != nil && !g.plant.noIDBase {
 		base = old.LastID()
@@ -659,7 +662,8 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 
 // chunk makes one chunk-client call. A flush the client refuses for want of pool waits to be sent
 // again, as a shortage of this node's memory loses no acknowledged write; any other call it cannot
-// take completes each chunk it covers with an error, which the machine answers EIO.
+// take, or made while take has no client in place, completes each chunk it covers with an error,
+// which the machine answers EIO.
 func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 	var err error
 	if !c.Read && ctx.Now >= g.until && !g.plant.writeLapsed {
@@ -671,6 +675,10 @@ func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 		w := &g.writes[len(g.writes)-1]
 		w.c, w.data = *c, append(w.data[:0], c.Data...)
 		w.c.Data = w.data
+		return
+	}
+	if g.cl == nil {
+		g.failed(ctx, c)
 		return
 	}
 	g.chunked(ctx, func(o *chunkstore.ClientOutput) {
