@@ -160,9 +160,9 @@ recall/neg-recall-spares-held	open	Recalls at the daemon
 recall/neg-rereg-no-mode	open	Cache modes at the owner
 recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
 recall/neg-reval-same-mtime	open	Recalls at the daemon
-recall/neg-switch-keeps-mtime	open	Cache modes at the owner
 recall/neg-timeout-answer	open	Cache modes under the seeded run
 recall/neg-writer-keeps-attrs	open	Recalls at the daemon
+recall/neg-writer-no-mtime	open	Recalls at the daemon
 epoch/neg-answer-for-old-disk	chunkstore.answerForOldDisk	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-current-min-live	chunkstore.currentMinLive	TestPlantedBugsBreakTheirTraces
 epoch/neg-fail-only-one	none	The rule is fail's loop over a chunk's later versions (replica.go), and cutting it breaks nothing: a member refuses each later version of a chunk past one it failed (replica.go, memberUpdate's failed check), and a version failing on the primary's own log fails the later ones queued behind it, so each is refused in its own right; the model's wait comes from its refusal costing a fault
