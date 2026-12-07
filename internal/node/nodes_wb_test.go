@@ -806,3 +806,11 @@ func TestTheWriteBackRunSurvivesSeed237sResentWritesHeldAtARecoveringPrimary(t *
 		t.Fatal(err)
 	}
 }
+
+// Seed 3454, on amd64: node 6's disk, slowed 99 times, holds a member write of PG 1.3 behind the
+// chunks PG 1.2's recovery copies onto it, one 14-block record a 99 ms flush.
+func TestTheWriteBackRunSurvivesSeed3454sWriteBehindRecoveryOnASlowDisk(t *testing.T) {
+	if _, err := newWbRun(t, 3454).run(); err != nil {
+		t.Fatal(err)
+	}
+}
