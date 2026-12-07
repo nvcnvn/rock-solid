@@ -41,6 +41,7 @@ script_test() {
 }
 script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
 script_test sizes-test.sh 'scripts/sizes*'
+script_test sqlite-test.sh 'scripts/sqlite*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' .github/workflows/gate.yml

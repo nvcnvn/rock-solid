@@ -5,7 +5,9 @@
 # bridge in a hub namespace, so a partition touches no host interface. On both mounts at once: fsx
 # on a file of its own, fsstress in a directory of its own whose tree must then read the same from
 # the other mount, and an appender adding lines to one shared file under a lock, every line it saw
-# acknowledged checked to be there once. A nemesis seeded by RS_SOAK_SEED (default the time, logged)
+# acknowledged checked to be there once, and a SQLite writer in rollback-journal mode committing to one
+# shared database, every commit it saw succeed checked there once after each heal and at the end, a
+# counter bumped in the same transactions equal to the row count. A nemesis seeded by RS_SOAK_SEED (default the time, logged)
 # picks one fault at a time: `kill -9` of a storage node then a restart, `kill -9` of a client
 # daemon whose successor must adopt its mount, SIGSTOP of a daemon past its lease, or a node cut
 # off; each healed fault must leave `rock-solid status` healthy within RS_SOAK_HEAL seconds (300),
@@ -23,7 +25,7 @@
 # every RS_SOAK_HOURS (6) into $base/src and soaks it that long with that commit's own soak.sh,
 # skipping a commit that failed once. `touch $base/stop` ends a run at its next check, as a passing one ends, and ends --forever.
 # fsx and fsstress come from xfstests in $RS_POSIX_SRC, built by `scripts/posix.sh fsx`.
-# Everything lives under RS_SOAK_BASE (default $HOME/soak).
+# Everything lives under RS_SOAK_BASE (default $HOME/soak); runs under two bases share a host.
 set -euo pipefail
 self=$(realpath "$0")
 cd "$(dirname "$self")/.."
@@ -71,12 +73,14 @@ heal=${RS_SOAK_HEAL:-300}
 hang=${RS_SOAK_HANG:-300}
 fsx=$src/xfstests/ltp/fsx
 fsstress=$src/xfstests/ltp/fsstress
+sqlpy=$(dirname "$self")/sqlite.py
 [ -x "$fsx" ] && [ -x "$fsstress" ] || { echo "soak.sh: no fsx or fsstress in $src: run scripts/posix.sh fsx first" >&2; exit 2; }
 
 work=$base/run.$(date +%Y%m%d-%H%M%S)
 mkdir -p "$work"/{pids,cmd,down,wl}
 chmod 755 "$work"
-ns=rs-soak
+# Named from the base's path, so runs in two bases share a host.
+ns=rs-$(realpath "$base" | cksum | cut -d' ' -f1)
 # Every address is inside the namespaces, so the port only has to be the same on every run.
 port=$((20000 + $(printf soak | cksum | cut -d' ' -f1) % 20000))
 addr() { echo "10.77.0.$1"; }
@@ -166,6 +170,7 @@ keep() {
 	for p in 0 1 2 3 4 5 6 7; do
 		hub "$rs" explain pg "1.$p" -nodes "$admins" -kubectl none >"$k/explain-pg-1.$p.txt" 2>&1 || true
 	done
+	sudo timeout -k 5 150 python3 "$sqlpy" check "$work/mnt-10/db" >"$k/sqlite-check.txt" 2>&1 || true
 	hub "$rs" support-bundle -nodes "$admins" -kubectl none -no-redact -since 2h -o "$k/bundle.tar.gz" >"$k/bundle.txt" 2>&1 || true
 	signal CONT
 	signal QUIT
@@ -211,13 +216,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# tally prints how many of its input's lines have each value of field $1.
+tally() { awk -v f="$1" '{c[$f]++} END {for (k in c) {printf "%s%s %d", s, k, c[k]; s = ", "} if (!s) printf "none"}'; }
 summary() {
 	local k=$1
 	echo "==== soak.sh: FAILED (exit $2), seed $seed, build $(cat "$k/build" 2>/dev/null), $((SECONDS / 60)) min in"
 	cat "$k/failed" 2>/dev/null || echo "(no failure recorded: the script itself stopped)"
 	echo "faults: $(grep -c ' fault ' "$k/nemesis.log" 2>/dev/null || true), the last ones:"
 	grep ' fault \| healed\| healthy' "$k/nemesis.log" 2>/dev/null | tail -6 | sed 's/^/  /'
-	echo "expected EIO after a fault on the mount: $(wc -l <"$k/expected.log" 2>/dev/null || echo 0)"
+	echo "expected failures after a fault: $(tally 3 <"$k/expected.log" 2>/dev/null)"
+	echo "SQLite at the failure: $(tail -1 "$k/kept-views/sqlite-check.txt" 2>/dev/null)"
 	echo "status at the failure:"
 	head -20 "$k/kept-views/status.txt" 2>/dev/null | sed 's/^/  /'
 	echo "kept in $k (logs, kept-views/, disks)"
@@ -254,13 +262,19 @@ for n in 10 11; do
 done
 for _ in $(seq 60); do status >/dev/null 2>&1 && break; sleep 2; done
 status >"$work/status-start.txt" 2>&1 || { fail "the new cluster is not healthy"; exit 1; }
+sudo python3 "$sqlpy" init "$work/mnt-10/db" >>"$work/setup.log" 2>&1 || { fail "the SQLite database was never made"; exit 1; }
 log "soak: cluster up, mounts at $work/mnt-10 and $work/mnt-11"
 
 stopped() { [ -e "$work/stop" ] || [ -e "$base/stop" ]; }
-# faulted $1 $2: a fault that may lose node $1's buffered writes began after time $2 (s since epoch),
+# faulted $1 $2: a fault that may lose mount $1's buffered writes (any: either mount's) began after
+# time $2 (s since epoch),
 # less the longest a fault lasts:
 # one on the client itself, or the control plane's voter stopped, which may fence its session.
-faulted() { awk -v n="client-$1" -v t=$(($2 - 120)) '$4 == "fault" && $3 >= t && ($6 == n || $6 == "ctl") {f = 1} END {exit !f}' "$work/nemesis.log"; }
+faulted() {
+	local n="^client-$1\$"
+	[ "$1" != any ] || n="^client-"
+	awk -v n="$n" -v t=$(($2 - 120)) '$4 == "fault" && $3 >= t && ($6 ~ n || $6 == "ctl") {f = 1} END {exit !f}' "$work/nemesis.log"
+}
 # run_wl runs workload $1's command as root, its PID saved so a stop can end it, output to $2.
 run_wl() {
 	local name=$1 out=$2
@@ -398,6 +412,31 @@ with open(sys.argv[1], "a") as lk:
 	python3 "$work/check.py" "$work/shared.copy" "$work/acked-10.c" "$work/acked-11.c"
 }
 
+sql_loop() {
+	local m=$1 i=0 rc t k out=$work/sql-$m.out
+	while ! stopped; do
+		i=$((i + 1)) rc=0
+		run_wl sql-$m "$out" python3 "$sqlpy" write "$work/mnt-$m/db" "$m.$i" "$work/sqlacked-$m" "$work/stop" || rc=$?
+		stopped && return
+		# A failed transaction prints the time it began first. An I/O error (3) is expected after a fault
+		# on the writer's own client or the voter; a busy one (4) after a fault on either client, as a
+		# killed or stopped client's lock holds the other's writer too.
+		t=$(tail -1 "$out" | cut -d' ' -f1)
+		if { [ $rc = 3 ] && faulted "$m" "$t" && k=EIO; } || { [ $rc = 4 ] && faulted any "$t" && k=busy; }; then
+			echo "$(date -u '+%F %T') SQLite-$k writer $m.$i: $(tail -1 "$out" | cut -d' ' -f2-) after a fault" >>"$work/expected.log"
+			sleep 2
+			continue
+		fi
+		fail "the SQLite writer on mount $m failed: $(tail -1 "$out")"
+		return
+	done
+}
+# check_sql reads the database from mount $1, after copying what each writer saw committed.
+check_sql() {
+	cp "$work/sqlacked-10" "$work/sqlacked-10.c$1" && cp "$work/sqlacked-11" "$work/sqlacked-11.c$1"
+	sudo python3 "$sqlpy" check "$work/mnt-$1/db" "$work/sqlacked-10.c$1" "$work/sqlacked-11.c$1"
+}
+
 # wait_healthy waits for status to say healthy, up to $heal seconds, and once flap_window (600 s)
 # more while a mark within flap_window keeps it degraded: a node marked down flap_count times rejoins
 # only after a whole flap_window of normal heartbeats, and a disk marked stalled or slow stays failing
@@ -462,6 +501,9 @@ nemesis_loop() {
 		nlog healed $kind $n
 		if wait_healthy; then
 			nlog healthy after $kind $n
+			for m in 10 11; do
+				check_sql $m >"$work/sqlcheck-$m.txt" 2>&1 || { fail "SQLite read from mount $m after healing $kind $n: $(tail -1 "$work/sqlcheck-$m.txt")"; return; }
+			done
 		else
 			cp "$work/status-last.txt" "$work/status-unhealed.txt"
 			fail "not healthy $heal s after healing $kind $n: $work/status-unhealed.txt"
@@ -473,8 +515,8 @@ nemesis_loop() {
 }
 
 for m in 10 11; do
-	touch "$work/fsx-$m.out" "$work/fsstress-$m.out" "$work/acked-$m"
-	for w in fsx fsstress append; do
+	touch "$work/fsx-$m.out" "$work/fsstress-$m.out" "$work/acked-$m" "$work/sqlacked-$m"
+	for w in fsx fsstress append sql; do
 		${w}_loop $m &
 		wls+=($!) wln[$!]=$w-$m
 	done
@@ -495,7 +537,7 @@ while :; do
 		kill -0 "$p" 2>/dev/null || stopped || [ -e "$work/failed" ] || { fail "the ${wln[$p]} loop exited unasked"; exit 1; }
 	done
 	# A passing fsx run's output is removed as the next begins, so a file gone counts as progress.
-	for o in "$(ls -t "$work"/fsx-10*.out | head -1)" "$(ls -t "$work"/fsx-11*.out | head -1)" "$work"/fsstress-1?.out "$work"/acked-1?; do
+	for o in "$(ls -t "$work"/fsx-10*.out | head -1)" "$(ls -t "$work"/fsx-11*.out | head -1)" "$work"/fsstress-1?.out "$work"/acked-1? "$work"/sqlacked-1?; do
 		[ $(($(date +%s) - $(stat -c %Y "$o" 2>/dev/null || date +%s))) -lt "$hang" ] || { fail "no progress in $o for $hang s"; exit 1; }
 	done
 	if stopped; then
@@ -512,5 +554,7 @@ wait "${wls[@]}" || true
 [ ! -e "$work/failed" ] || exit 1
 check_appends 10 >"$work/check-10.txt" 2>&1 || { fail "appends read from mount 10: $(tail -1 "$work/check-10.txt")"; exit 1; }
 check_appends 11 >"$work/check-11.txt" 2>&1 || { fail "appends read from mount 11: $(tail -1 "$work/check-11.txt")"; exit 1; }
+check_sql 10 >"$work/sqlcheck-10.txt" 2>&1 || { fail "SQLite read from mount 10: $(tail -1 "$work/sqlcheck-10.txt")"; exit 1; }
+check_sql 11 >"$work/sqlcheck-11.txt" 2>&1 || { fail "SQLite read from mount 11: $(tail -1 "$work/sqlcheck-11.txt")"; exit 1; }
 wait_healthy || { fail "not healthy at the end"; exit 1; }
-log "soak: passed: $(grep -c ' fault ' "$work/nemesis.log") faults, $(wc -l <"$work/expected.log") EIO after a fault on the mount, appends $(head -1 "$work/check-10.txt")"
+log "soak: passed: $(grep -c ' fault ' "$work/nemesis.log") faults ($(awk '$4 == "fault"' "$work/nemesis.log" | tally 5)), expected failures after a fault: $(tally 3 <"$work/expected.log"), appends $(head -1 "$work/check-10.txt"), SQLite $(head -1 "$work/sqlcheck-10.txt")"
