@@ -66,9 +66,10 @@ func (r *fsRun) cut(d *daemon) bool {
 	return true
 }
 
-// keep leaves the mount of crashing daemon d to its successor, once held.
+// keep leaves the mount of crashing daemon d to its successor, once held, else counts its abort.
 func (r *fsRun) keep(d *daemon) {
 	if !r.adopting || !d.given {
+		r.aborts[d.k] = append(r.aborts[d.k], r.s.Time())
 		return
 	}
 	r.adopt.kept[d.k] = d

@@ -262,11 +262,11 @@ func (r *fsRun) closeToOpen() error {
 // ownWrites checks that a read() on a node returns, over bytes a write on the same node had
 // written when it was invoked, that write's words or a later writer's: the node's page cache holds
 // what its own writes put there. A read or write a fault, a new session or a refused flush may
-// have cut since the write is not checked, nor a mapped read, nor the truncate run's. Nor a run
-// writing back: there a read can miss a write acknowledged after a refused flush, not yet
-// explained (TestAMountsHistoriesKeepTheirInvariantsWritingBack's seeds 2, 39, 76 and 115).
+// have cut since the write is not checked, nor a mapped read, nor the truncate run's, nor, writing
+// back, a read after a crash that aborted the mount the write went through, as its buffer died
+// with the processes that wrote it.
 func (r *fsRun) ownWrites() error {
-	if r.truncating || r.writeBack {
+	if r.truncating {
 		return nil
 	}
 	ops := r.unfaulted()
@@ -289,7 +289,8 @@ func (r *fsRun) ownWrites() error {
 			}
 			for _, w := range writes[k] {
 				if w.ino != ino || w.off > off || off+got > w.end || op.Invoke <= w.complete ||
-					r.faulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) {
+					r.faulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) ||
+					r.writeBack && within(r.aborts[k], w.invoke, op.Complete) {
 					continue
 				}
 				if least < w.id || zero < off+got {
