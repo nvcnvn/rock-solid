@@ -120,11 +120,8 @@ type Control struct {
 	refused []nodeState
 	// stuck is each planned voter this leader has seen up and not holding its plan, and since when.
 	stuck []Halt
-	// voters are the control-plane group's voters heard from, by node, each holding only its replicas;
-	// removed are those silent past node_down_after whose last report said a plan removed them, kept
-	// until the committed state holds them deleted.
-	voters  []nodeState
-	removed []nodeState
+	// voters are the control-plane group's voters heard from, by node, each holding only its replicas; removed, those silent past node_down_after whose last report said a plan removed them, kept until committed deleted.
+	voters, removed []nodeState
 	// round counts failovers and error answers; resend is set while every committed shard-map
 	// entry is still to be handed out again.
 	round  uint64
