@@ -11,18 +11,18 @@ md_limit=61440
 go_limit=1000
 # path, then bytes for Markdown or lines for Go
 allowed='
-docs/glossary.md 84407
-internal/chunkstore/store.go 2732
-internal/chunkstore/replica.go 2022
-internal/disklog/groupcommit.go 2040
+docs/glossary.md 84402
+internal/chunkstore/store.go 2729
+internal/chunkstore/replica.go 2021
+internal/disklog/groupcommit.go 2026
 internal/disklog/recovery.go 1508
-internal/meta/sessions_test.go 1466
-internal/loop/looptest/node_metas_test.go 1339
+internal/meta/sessions_test.go 1458
+internal/loop/looptest/node_metas_test.go 1301
 internal/meta/ctlhost_test.go 1311
-internal/chunkstore/index.go 1251
-internal/raftshard/host.go 1248
+internal/chunkstore/index.go 1247
+internal/raftshard/host.go 1247
 internal/loop/looptest/round_test.go 1149
-internal/raftshard/shard.go 1047
+internal/raftshard/shard.go 1046
 internal/meta/members_test.go 1038
 '
 
@@ -55,6 +55,8 @@ BEGIN {
 		print f " is within its limit now: remove its line from the allowlist in scripts/sizes.sh"
 	} else if (size > max[f]) {
 		print f " grew to " size " " unit ", past the " max[f] " it was allowed: split it, or cut what was added"
+	} else if (size < max[f]) {
+		print f " shrank to " size " " unit ": lower its line in the allowlist in scripts/sizes.sh to " size
 	}
 }
 END {
