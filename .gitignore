@@ -22,6 +22,8 @@ docs/refs/
 /rock-solid
 /cmd/rock-solid/rock-solid
 
-# Tools built at the repo root by go build ./tools/...
+# scripts/build.sh's output, and tools built at the repo root by go build ./tools/...
+/bin/
 /fleet
 /sweep
+/sansio

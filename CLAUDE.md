@@ -4,6 +4,7 @@
   model-gate, sizes, land, the plants analyzer and gate-branch's plan when the change touches what
   they read; `scripts/lint.sh --full`, which the gate runs, runs all five. Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
+- Build commands with `scripts/build.sh`, which writes to the ignored `bin/`; lint refuses a committed binary.
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
   A failure prints the command that replays it.
 - Everything but `cmd/` and `tools/` lives under `internal/`. Packages there are sans-IO, except

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the file size limits, a parse of every script and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the file size limits, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land, the
 # plants analyzer and gate-branch's plan run when the change since origin/main touches what they read; --full, which
@@ -16,6 +16,8 @@ esac
 
 scripts/model-gate.sh
 scripts/sizes.sh
+binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
+[ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
 for f in scripts/*.sh; do bash -n "$f"; done
 
 base=$(git merge-base origin/main HEAD 2>/dev/null || true)

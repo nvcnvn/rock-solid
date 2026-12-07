@@ -55,7 +55,7 @@ The [design overview](docs/design/overview.md) explains the goals, how rock-soli
 Go, pinned by `go.mod`, is all it needs. The daemons are Linux only:
 
 ```sh
-CGO_ENABLED=0 GOOS=linux go build -trimpath -o rock-solid ./cmd/rock-solid
+CGO_ENABLED=0 GOOS=linux scripts/build.sh ./cmd/rock-solid   # writes bin/rock-solid
 scripts/lint.sh         # formatting, vet, the sans-IO analyzer, staticcheck, govulncheck, licenses, model gate
 scripts/lint.sh --full  # the gate's: the same, and the tests of the lint scripts
 scripts/seeds.sh        # every seeded simulation test over its per-commit seeds
