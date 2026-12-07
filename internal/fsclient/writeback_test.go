@@ -157,7 +157,7 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		seed uint64
 		inv  string
 	}{
-		{plants{lossToOwnOnly: true}, 0, invLossReported},
+		{plants{lossToOwnOnly: true}, 1, invLossReported},
 		{plants{lossToAll: true}, 0, invErrno},
 		{plants{lossKept: true}, 0, invErrno},
 		{plants{flushDropped: true}, 0, invErrno},
@@ -173,13 +173,13 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 
 // A flush the devices took while every handle of its file on the node owes a refusal's loss, but
 // lost, fails the mounts' run: the writer's failed fsync reports the refused flush's loss, not
-// this one's, so its clean close after covers this write. Seed 0 reads it back as zero.
+// this one's, so its clean close after covers this write. Seed 3 reads it back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheMountsRun(t *testing.T) {
-	r := newFSRun(t, 0, plants{})
+	r := newFSRun(t, 3, plants{})
 	r.writeBack, r.zeroOwed = true, true
 	r.inv.Only(invCloseToOpen)
 	if err := r.run(); err == nil || !strings.Contains(err.Error(), invCloseToOpen) {
-		t.Errorf("seed 0: %v", err)
+		t.Errorf("seed 3: %v", err)
 	}
 }
 

@@ -344,7 +344,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 			n.Start(sim.MachineFunc(sink), nil)
 		})
 	}
-	r.s.AddNode(sim.DefaultClock, nil, func(n *sim.Node) { r.bootDaemon(n, 0) })
+	r.s.AddNode(sim.DefaultClock, nil, func(n *sim.Node) { r.bootDaemon(n, 0) }).Unlist()
 	return r
 }
 
@@ -906,16 +906,16 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	}{
 		{plants{noIDBase: true}, 1, invIDs},
 		{plants{noAbandon: true}, 0, invLive},
-		{plants{dropRefused: true}, 4, invLive},
+		{plants{dropRefused: true}, 12, invLive},
 		{plants{retryLasting: true}, 1, invReadErr},
-		{plants{entryCached: true}, 2, invCloseToOpen},
-		{plants{staleKept: true}, 3, invCloseToOpen},
+		{plants{entryCached: true}, 4, invCloseToOpen},
+		{plants{staleKept: true}, 12, invCloseToOpen},
 		{plants{lastingMissing: true}, 1, invErrno},
 		{plants{noRegister: true}, 2, invOrphanOpen},
-		{plants{openUnheld: true}, 6, invOrphanOpen},
+		{plants{openUnheld: true}, 12, invOrphanOpen},
 		{plants{handOutStale: true}, 53, invOrphanOpen},
 		{plants{noReclaim: true}, 16, invOrphanOpen},
-		{plants{handOutFirst: true}, 3, invOrphanOpen},
+		{plants{handOutFirst: true}, 0, invOrphanOpen},
 		{plants{fencedServed: true}, 2, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
