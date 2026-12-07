@@ -218,6 +218,7 @@ purge/neg-tail-in-memory.cfg	1
 purge/neg-trunc-at-chunk.cfg	1
 purge/neg-unchecked-removal.cfg	12
 purge/neg-unlink-open.cfg	1
+recall/ci-append.cfg	99
 recall/ci-extend.cfg	10
 recall/ci-failover.cfg	400
 recall/ci-handles.cfg	12
@@ -229,6 +230,8 @@ recall/neg-ack-any-recall.cfg	2
 recall/neg-ack-before-size.cfg	1
 recall/neg-answer-early.cfg	1
 recall/neg-any-ack.cfg	3
+recall/neg-append-no-key.cfg	2
+recall/neg-append-size-first.cfg	1
 recall/neg-attr-past-lease.cfg	1
 recall/neg-evict-at-once.cfg	1
 recall/neg-grace-by-time.cfg	1

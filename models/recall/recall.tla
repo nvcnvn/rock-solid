@@ -17,7 +17,8 @@
 \* The file has one region per element of Regions; region 0 lies inside the starting
 \* size and a higher one past it, so writing it extends the file. Each write gets the
 \* next number, and a region holds the number of the write it last stored (0 at first).
-\* Mapped pages are left out. Each rule the design states is a BOOLEAN constant: the ci
+\* An append (O_APPEND) takes the file's append key, a lock key free at its holder's fence,
+\* stores at the size it read, then commits the size. Mapped pages are left out. Each rule the design states is a BOOLEAN constant: the ci
 \* and deep configurations set every one TRUE, and each negative configuration turns one off.
 
 EXTENDS Integers, FiniteSets, TLC
@@ -29,6 +30,7 @@ CONSTANTS
     MaxWrites, MaxFailovers, MaxLost,
     MaxPauses, MaxLapses,  \* daemon pauses, and session leases that run out
     MaxResends,            \* recalls the owner sends again
+    MaxAppends,            \* O_APPEND writes, part of MaxWrites
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
@@ -56,6 +58,8 @@ CONSTANTS
     RaiseRecalls,           \* the format level's raise recalls every member of a shared file
     StayWriteShared,        \* WriteShared ends only when one node still has the file open
     SizeBeforeAck,          \* an extending write commits the size before it is acknowledged
+    AppendKey,              \* appends take turns under the file's append key
+    AppendStoreFirst,       \* an append stores its bytes before it commits the size
     KeepCacheCheck,         \* Tier 1: an open drops pages if the file changed since cached
     OpenRecallsHolder       \* a second node's open of an Exclusive file recalls the holder
 
@@ -64,6 +68,11 @@ NoPage == -1
 \* at least fl, is "ok" until the node's attribute version moves: "local" if a write on the
 \* node moved it (the window step 4 leaves open), else "stale".
 NoFetch == [st |-> "none", r |-> 0, fl |-> 0]
+\* An append's state on its node: "took" the key (and read the size r), "stored" its bytes
+\* at r, or (not AppendStoreFirst) "sized" by committing the size first; the write's number,
+\* given as the bytes land, the offset ko the kernel's size gave it and whether its handle
+\* is cached.
+NoAppend == [st |-> "none", r |-> 0, id |-> 0, ko |-> 0, c |-> FALSE]
 Max(a, b) == IF a >= b THEN a ELSE b
 SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : x >= y
 Flags(m) == CASE m = "Ex" -> [buffer |-> TRUE, direct |-> FALSE, reval |-> FALSE]
@@ -99,13 +108,16 @@ VARIABLES
     rereg,              \* per node, it still owes the new owner a re-registration
     tier2,              \* the owners learned the format level that brings Tier 2
     held,               \* the new owner's re-registered members holding the file Exclusive
+    akey,               \* the session holding the file's append key, or "none"
+    app,                \* per node, the append in progress, or NoAppend
     budget,             \* writes, failovers, lost messages, pauses, lapses and resends left
     hist                \* history: acked and failed writes, close and open floors, flags
 
 kvars == <<ksize, kmt, fetch>>
+avars == <<akey, app>>
 vars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
           hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-          rereg, tier2, held, budget, hist>>
+          rereg, tier2, held, avars, budget, hist>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -127,12 +139,13 @@ Init ==
     /\ evicted = [n \in Nodes |-> FALSE] /\ fenced = [n \in Nodes |-> FALSE]
     /\ rereg = [n \in Nodes |-> FALSE]
     /\ tier2 = Tier2AtStart /\ held = {}
+    /\ akey = "none" /\ app = [n \in Nodes |-> NoAppend]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
-                 x |-> MaxLapses, r |-> MaxResends]
+                 x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
-               on |-> Tier2AtStart, t1 |-> 0]
+               on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE]
 
 \* The node's kernel holds a handle; a fenced node's applications still do.
 Open(n) == hc[n] + hd[n] > 0
@@ -196,10 +209,14 @@ Filled(n, r, row, ks) == IF NeedsDaemon(r, row, ks) THEN [row EXCEPT ![r] = DV(n
 Superseded(cl, R) == [m \in Nodes |-> [r \in Regions |-> IF r \in R THEN 0 ELSE cl[m][r]]]
 Buffered(n) == {r \in Regions : buf[n][r] # 0}
 
-\* A read on node n of region r returning v: checks both properties.
+\* (not AppendStoreFirst) regions inside the size whose append has not stored its bytes.
+Unstored == {app[m].r : m \in {x \in Nodes : app[x].st = "sized"}}
+
+\* A read on node n of region r returning v: checks the properties.
 Check(n, r, v) ==
     hist' = [hist EXCEPT !.staleWS = @ \/ (SharedWritten /\ v < Newest(r)),
-                         !.staleCTO = @ \/ v < hist.floor[n][r]]
+                         !.staleCTO = @ \/ v < hist.floor[n][r],
+                         !.zero = @ \/ (v = 0 /\ r \in Unstored)]
 
 -----------------------------------------------------------------------------
 \* Reads, opens, writes and closes on a node.
@@ -236,7 +253,8 @@ AttrReply(n) ==
        IN /\ pc' = [pc EXCEPT ![n] = Filled(n, f.r, row, ks)]
           /\ IF take THEN TakeAttrs(n, reval) ELSE UNCHANGED <<attr, ksize, kmt>>
           /\ hist' = [hist EXCEPT !.staleWS = @ \/ (f.st # "local" /\ v < f.fl /\ v < Newest(f.r)),
-                                  !.staleCTO = @ \/ v < hist.floor[n][f.r]]
+                                  !.staleCTO = @ \/ v < hist.floor[n][f.r],
+                                  !.zero = @ \/ (v = 0 /\ f.r \in Unstored)]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, hc, hd, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
@@ -335,7 +353,7 @@ DoWrite(n, r, cachedHandle, buffered) ==
        /\ pc' = [pc EXCEPT ![n][r] = IF cachedHandle THEN id ELSE NoPage]
        /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
        /\ fetch' = Moved(n, "local")
-       /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n]},
+       /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n, a |-> FALSE]},
                                !.closed = IF buffered THEN @ ELSE Superseded(@, {r}),
                                !.wr[n] = TRUE,
                                !.bufd[n] = IF buffered THEN @ \cup {id} ELSE @]
@@ -347,7 +365,7 @@ WriterDrop(n) == attr' = IF WriterDropsAttrs THEN [attr EXCEPT ![n] = FALSE] ELS
 \* ReadShared first recalls every other member; later writes go straight on, and so does
 \* a first write while the daemon holds the file Exclusive (a recall asks it later).
 Write(n, r) ==
-    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ budget.w > 0 /\ wq[n] = NoPage
+    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ budget.w > 0 /\ wq[n] = NoPage /\ app[n].st = "none"
     /\ \E cachedHandle \in {b \in BOOLEAN : IF b THEN hc[n] > 0 ELSE hd[n] > 0} :
        IF iw[n] \/ dflags[n].buffer
        THEN /\ DoWrite(n, r, cachedHandle, dflags[n].buffer)
@@ -400,7 +418,7 @@ FlushBuf(n, bump) ==
 \* node wrote, and leaves the registry, and a file left open on one node returns to
 \* Exclusive.
 Close(n) ==
-    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ fetch[n].st = "none"
+    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ fetch[n].st = "none" /\ app[n].st = "none"
     /\ \E cachedHandle \in {b \in BOOLEAN : IF b THEN hc[n] > 0 ELSE hd[n] > 0} :
          IF cachedHandle THEN hc' = [hc EXCEPT ![n] = @ - 1] /\ UNCHANGED hd
                          ELSE hd' = [hd EXCEPT ![n] = @ - 1] /\ UNCHANGED hc
@@ -419,6 +437,76 @@ Close(n) ==
        ELSE UNCHANGED <<store, size, buf, kmt, members, wrote, mode, iw, hist>>
     /\ UNCHANGED <<sizeq, pend, epoch, grace, rmsg, amsg, pc, attr, ksize, fetch, dflags, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
+
+-----------------------------------------------------------------------------
+\* Appends.
+
+\* write() through an O_APPEND handle on a node writing straight to storage: the daemon
+\* takes the append key in a Txn that reads the size, and ignores the offset ko the
+\* kernel's size gave. The kernel holds the inode lock until the write completes. A node's
+\* first write registers as a first write in WriteShared does.
+AppendTake(n) ==
+    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ budget.a > 0 /\ wq[n] = NoPage
+    /\ app[n].st = "none" /\ ~dflags[n].buffer /\ size \in Regions
+    /\ ~AppendKey \/ akey = "none"
+    /\ \E c \in {b \in BOOLEAN : IF b THEN hc[n] > 0 ELSE hd[n] > 0} :
+         app' = [app EXCEPT ![n] = [st |-> "took", r |-> size, id |-> 0, ko |-> ksize[n], c |-> c]]
+    /\ akey' = IF AppendKey THEN n ELSE akey
+    /\ budget' = [budget EXCEPT !.a = @ - 1]
+    /\ IF iw[n]
+       THEN UNCHANGED <<wrote, dflags, iw, attr>>
+       ELSE /\ OwnerFree /\ pend = <<>> /\ ~rereg[n] /\ mode = "WS"
+            /\ wrote' = wrote \cup {n}
+            /\ dflags' = [dflags EXCEPT ![n] = Flags("WS")]
+            /\ WriterDrop(n)
+            /\ iw' = [iw EXCEPT ![n] = TRUE]
+    /\ UNCHANGED <<store, size, sizeq, members, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
+                   pc, kvars, buf, oq, wq, lease, paused, evicted, fenced, rereg, hist>>
+
+\* The append is acknowledged and the key released. A cached handle's kernel copied the
+\* bytes into its page at ko, not where they were stored; the write's completion moves the
+\* node's attribute version and extends the kernel's size past ko.
+AppendDone(n, id, cl) ==
+    LET a == [app[n] EXCEPT !.id = id]
+    IN /\ akey' = IF akey = n THEN "none" ELSE akey
+       /\ app' = [app EXCEPT ![n] = NoAppend]
+       /\ pc' = IF a.ko \in Regions
+                THEN [pc EXCEPT ![n][a.ko] = IF a.c THEN a.id ELSE NoPage] ELSE pc
+       /\ ksize' = [ksize EXCEPT ![n] = Max(@, a.ko + 1)]
+       /\ fetch' = Moved(n, "local")
+       /\ UNCHANGED kmt
+       /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> a.id, r |-> a.r, n |-> n, a |-> TRUE]},
+                               !.closed = cl, !.wr[n] = TRUE]
+
+\* The daemon stores the append's bytes at the size it read.
+AppendStore(n) ==
+    /\ app[n].st \in {"took", "sized"} /\ Serving(n) /\ budget.w > 0
+    /\ LET id == MaxWrites - budget.w + 1
+       IN /\ budget' = [budget EXCEPT !.w = @ - 1]
+          /\ store' = [store EXCEPT ![app[n].r] = id]
+          /\ IF app[n].st = "sized"
+             THEN AppendDone(n, id, Superseded(hist.closed, {app[n].r}))
+             ELSE /\ app' = [app EXCEPT ![n].st = "stored", ![n].id = id]
+                  /\ hist' = [hist EXCEPT !.closed = Superseded(@, {app[n].r})]
+                  /\ UNCHANGED <<akey, pc, kvars>>
+    /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
+                   attr, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg>>
+
+\* One Txn raises the size to at least the append's end and deletes the key. Without the
+\* key it is a compare-and-set on the size read, and the loser stores again at the new size.
+AppendCommit(n) ==
+    /\ app[n].st = IF AppendStoreFirst THEN "stored" ELSE "took"
+    /\ Serving(n)
+    /\ IF ~AppendKey /\ size # app[n].r
+       THEN /\ size \in Regions
+            /\ app' = [app EXCEPT ![n].st = "took", ![n].r = size]
+            /\ UNCHANGED <<size, akey, pc, kvars, hist>>
+       ELSE /\ size' = Max(size, app[n].r + 1)
+            /\ IF AppendStoreFirst THEN AppendDone(n, app[n].id, hist.closed)
+               ELSE /\ app' = [app EXCEPT ![n].st = "sized"]
+                    /\ UNCHANGED <<akey, pc, kvars, hist>>
+    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
+                   attr, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
 
 -----------------------------------------------------------------------------
 \* Recalls.
@@ -570,7 +658,8 @@ Evict(n) ==
 
 \* The fence is committed and acknowledged once the session's lease has run out (or, with
 \* the rule off, at once on an eviction). Owners drop its opens and count its recalls as
-\* answered; its buffered writes are lost, and reported to its handles as errors.
+\* answered; its buffered writes are lost, and reported to its handles as errors; the
+\* append key it held is free.
 Fence(n) ==
     /\ ~fenced[n]
     /\ ~lease[n] \/ (~EvictWaitsLease /\ evicted[n])
@@ -582,8 +671,9 @@ Fence(n) ==
     /\ pend' = IF pend # <<>> /\ n \in pend.wait
                THEN [pend EXCEPT !.wait = @ \ {n}] ELSE pend
     /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {}]
+    /\ akey' = IF akey = n THEN "none" ELSE akey
     /\ UNCHANGED <<store, size, sizeq, epoch, grace, rmsg, amsg, hc, hd, pc, attr, kvars,
-                   dflags, buf, iw, oq, wq, lease, paused, evicted, rereg, budget>>
+                   dflags, buf, iw, oq, wq, lease, paused, evicted, rereg, app, budget>>
 
 \* The owner fails over: its registry and any recall in progress are lost, and the new
 \* owner, in a newer term, starts a grace period. Waiting opens and writes are sent again.
@@ -678,15 +768,18 @@ AttrExpire(n) ==
 Next ==
     \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
           \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ AttrReply(n)
-                              \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n) \/ Fence(n)
+                              \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n)
                               \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
           \/ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)
           \/ \E a \in amsg : AckRecv(a)
           \/ \E r \in Regions : CommitSize(r)
           \/ Complete \/ Lose
+       /\ UNCHANGED <<tier2, held, avars>>
+    \/ /\ \E n \in Nodes : Fence(n) \/ AppendTake(n) \/ AppendStore(n) \/ AppendCommit(n)
        /\ UNCHANGED <<tier2, held>>
-    \/ \E n \in Nodes : Reregister(n)
-    \/ OwnerFailover \/ EndGrace \/ Raise \/ RaiseDone
+    \/ /\ \/ \E n \in Nodes : Reregister(n)
+          \/ OwnerFailover \/ EndGrace \/ Raise \/ RaiseDone
+       /\ UNCHANGED avars
 
 Spec == Init /\ [][Next]_vars
 
@@ -711,5 +804,15 @@ NoStaleReadWriteShared == ~hist.staleWS
 
 \* Close-to-open: an open that starts after another node's close sees that close's data.
 CloseToOpen == ~hist.staleCTO
+
+\* Each acknowledged append's bytes stay at its region until a write acknowledged there
+\* overwrites them: two appends never share an offset.
+AppendsKept ==
+    \A w \in hist.acked : w.a =>
+        \E v \in hist.acked : v.r = w.r /\ v.id = store[w.r] /\ v.id >= w.id
+
+\* A read never returns zeros where an append lands: the size covers an append's region
+\* only once its bytes are stored.
+NoAppendZeros == ~hist.zero
 
 =============================================================================

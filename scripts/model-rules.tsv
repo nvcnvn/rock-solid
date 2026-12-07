@@ -141,6 +141,8 @@ recall/neg-ack-any-recall	open	Cache modes at the owner
 recall/neg-ack-before-size	open	Write-shared I/O
 recall/neg-answer-early	open	Cache modes under the seeded run
 recall/neg-any-ack	open	Cache modes under the seeded run
+recall/neg-append-no-key	open	Write-shared I/O
+recall/neg-append-size-first	open	Write-shared I/O
 recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLapseRun
 recall/neg-evict-at-once	open	Cache modes under the seeded run
 recall/neg-grace-by-time	open	Cache modes under the seeded run
