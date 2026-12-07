@@ -2,10 +2,10 @@
 # (SEEDS_RANGE, the k-th range of each test's own count), split across at most 6 hosted jobs, recorded in
 # ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
 # command and facts dump. scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
-# runs: it starts no part while a gate or try run created in the last 2 hours is queued or in progress,
-# a new gate's plan cancels it, and so does a try run that finds too few hosted runners free
-# (tryrun.sh). A gate stuck queued (sys2-gate down) holds the sweep off for 2 hours at most; a failed
-# query fails the plan, so no sweep runs blind beside a gate.
+# runs: it starts no part while a gate or try run whose latest attempt started in the last 2 hours is
+# queued or in progress, a new gate's plan cancels it, and so does a try run that finds too few hosted
+# runners free (tryrun.sh). A gate stuck queued (sys2-gate down) holds the sweep off for 2 hours at most;
+# a failed query fails the plan, so no sweep runs blind beside a gate.
 name: sweep
 
 on:
@@ -46,8 +46,8 @@ jobs:
         run: |
           since=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           for wf in gate.yml try.yml; do
-            n=$(gh run list --workflow $wf --limit 50 --json status,createdAt \
-              -q "[.[] | select(.status != \"completed\" and .createdAt >= \"$since\")] | length")
+            n=$(gh run list --workflow $wf --limit 50 --json status,startedAt \
+              -q "[.[] | select(.status != \"completed\" and .startedAt >= \"$since\")] | length")
             if ((n > 0)); then
               echo "$n $wf runs queued or in progress; no sweep this half hour"
               echo 'parts=[]' >>"$GITHUB_OUTPUT"

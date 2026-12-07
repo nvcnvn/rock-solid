@@ -52,8 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         pkgs: [./internal/chunkstore, ./cmd/rock-solid, rest]
-    needs: plan
-    if: needs.plan.outputs.code == 'true'
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -90,8 +90,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8]
-    needs: plan
-    if: needs.plan.outputs.code == 'true'
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -105,19 +105,19 @@ jobs:
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
 
-  # Lists the model jobs (scripts/gate-plan.sh) and whether conform runs. A pull request's passes go to
-  # its own cache scope, which the plan doesn't read.
-  # Except on a pull request, lint, plan and gate run on the SYS-2's sys2-gate runner, so none waits for
-  # one of the account's hosted runners; a pull request's run hosted, as a fork's code must not reach the SYS-2.
-  plan:
+  # Whether conform runs, whether test and seeds do, and which earlier gate runs the plan waits for.
+  # Except on a pull request, changes, plan, lint and gate run on the SYS-2's sys2-gate runner, so none
+  # waits for one of the account's hosted runners; a pull request's run hosted, as a fork's code must
+  # not reach the SYS-2.
+  changes:
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
     outputs:
-      models: ${{ steps.list.outputs.models }}
       conform: ${{ steps.conform.outputs.conform }}
       code: ${{ steps.conform.outputs.code }}
+      earlier: ${{ steps.earlier.outputs.runs }}
     steps:
       # A gate comes before the seed sweep: end a sweep run not yet down to its record job, which records
       # its range incomplete, as an agent's try run does (tryrun.sh). The sweep starts none while a gate runs.
@@ -134,16 +134,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - id: list
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
-          RECHECK: ${{ inputs.recheck }}
-        run: |
-          jobs=$(scripts/gate-plan.sh)
-          echo "models=$jobs" >>"$GITHUB_OUTPUT"
       # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
       # test and seeds run unless every changed path is a document, a spec or a model table, which no Go
       # test reads but TestRuleReasonsResolve, run by lint when the design changes.
@@ -169,6 +159,56 @@ jobs:
             done <<<"$changed"
           done <scripts/conform-paths
           echo conform=false >>"$GITHUB_OUTPUT"
+      - id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RECHECK: ${{ inputs.recheck }}
+        run: echo "runs=$(scripts/gate-plan.sh --earlier)" >>"$GITHUB_OUTPUT"
+
+  # Waits while an earlier gate run checks a model configuration this one has at the same cache key
+  # (scripts/gate-plan.sh --wait), so the plan finds its pass cached rather than check it again. Hosted,
+  # as it would hold sys2-gate from other gates; it runs only when there is such a run.
+  wait:
+    needs: changes
+    if: needs.changes.outputs.earlier != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EARLIER: ${{ needs.changes.outputs.earlier }}
+        run: scripts/gate-plan.sh --wait $EARLIER
+
+  # Lists the model jobs (scripts/gate-plan.sh). A pull request's passes go to its own cache scope, which
+  # the plan doesn't read.
+  plan:
+    needs: wait
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      models: ${{ steps.list.outputs.models }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
+          RECHECK: ${{ inputs.recheck }}
+        run: |
+          jobs=$(scripts/gate-plan.sh)
+          echo "models=$jobs" >>"$GITHUB_OUTPUT"
 
   # A job checks its configurations one after another and saves each pass under its own key; a ci
   # configuration takes at most 600 s on the M4 Pro and the runner checks about 3 times slower.
@@ -226,15 +266,15 @@ jobs:
       - { if: "!cancelled() && hashFiles('pass/15/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/15, key: "${{ fromJSON(matrix.keys)[15] }}" } }
 
   conform:
-    needs: plan
-    if: needs.plan.outputs.conform == 'true'
+    needs: changes
+    if: needs.changes.outputs.conform == 'true'
     uses: ./.github/workflows/conform.yml
     with:
       scripted: true
 
   gate:
     if: always()
-    needs: [lint, test, seeds, plan, models, conform]
+    needs: [changes, lint, test, seeds, plan, models, conform]
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     steps:
       - env:

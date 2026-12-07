@@ -3,58 +3,116 @@
 # negative configurations with no pass cached under the hash of their model's spec, the configuration
 # and the TLC pin. Only passes saved by a push to main or gate/** count; RECHECK=true ignores them all.
 # Reads EVENT, MAC_RUNNERS, RECHECK and GH_REPO; appends what it decided to GITHUB_STEP_SUMMARY.
+# gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
+# rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell.
+# gate-plan.sh --earlier prints the push gate runs in progress, started before this one (GITHUB_RUN_ID),
+# that have a configuration at one of this tree's cache keys; gate-plan.sh --wait ID... returns once none
+# of those runs has its plan or a model job left, or after an hour, so this run's plan finds their
+# passes cached rather than check them again.
 #
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
 # scripts/model-times.tsv, an unlisted one counted as 600 s, so a long check never starts last. Each
 # job then goes to the runner that would end it first, as if every runner took its jobs in turn: the
-# account's 20 hosted ones, as many of them busy for about 900 s as gate.yml has test and seeds jobs;
-# while the Mac's are up (MAC_RUNNERS, set by scripts/mac-runners.sh) each of them at twice a hosted
-# one's speed; and the SYS-2's sys2 at a hosted one's, given only jobs of at most 600 s so a busy box
-# keeps them under CI_LIMIT. A self-hosted runner starts behind the jobs other gates have queued or
+# account's 20 hosted ones, as many of them busy for about 900 s as gate.yml has test and seeds jobs,
+# one gone for each hosted job of the nightly models workflow, and all of them behind the hosted jobs
+# other runs but a sweep (this plan's workflow step has just cancelled it) have queued or running, 300 s
+# each; while the Mac's are up (MAC_RUNNERS, set by scripts/mac-runners.sh) each of them at twice a
+# hosted one's speed; and the SYS-2's sys2 at a hosted one's, given only jobs of at most 600 s so a busy
+# box keeps them under CI_LIMIT. A self-hosted runner starts behind the jobs other runs have queued or
 # running there, 300 s each. On a pull request, or when a GitHub call fails, a class of self-hosted
-# runner gets nothing, so a failure only makes the gate slower (docs/design/testing-clusters.md).
+# runner gets nothing, and --earlier and --wait end, so a failure only makes the gate slower
+# (docs/design/testing-clusters.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+trees=$(mktemp -d)
+trap 'rm -rf "$trees"' EXIT
 
-passed=
-[ "${RECHECK:-}" = true ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
-	-q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key')
-pin=$(grep -E '^(version|sha256)=' scripts/models.sh)
-todo= skipped=0
-for c in $(cd models && ls -- */ci*.cfg */neg-*.cfg); do
-	sum=$({ cat "models/${c%%/*}"/*.tla "models/$c"; echo "$pin"; } | sha256sum)
-	key=models-ci-${c/\//-}-${sum%% *}
-	if grep -qxF "$key" <<<"$passed"; then
-		echo "skip $c: a pass is cached" >>"$summary"
-		skipped=$((skipped + 1))
-	else
-		todo+=$(printf '%s\t%s\t%s' "$c" "$key" "$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)")$'\n'
-	fi
-done
-echo "$(grep -c . <<<"$todo" || true) configurations to check, $skipped skipped" >>"$summary"
+# keys DIR: each ci and negative configuration of the tree at DIR, a tab and its cache key.
+keys() {
+	local pin c sum
+	pin=$(grep -E '^(version|sha256)=' "$1/scripts/models.sh")
+	for c in $(cd "$1/models" && ls -- */ci*.cfg */neg-*.cfg); do
+		sum=$({ cat "$1/models/${c%%/*}"/*.tla "$1/models/$c"; echo "$pin"; } | sha256sum)
+		printf '%s\tmodels-ci-%s-%s\n' "$c" "${c/\//-}" "${sum%% *}"
+	done
+}
+
+case ${1:-} in
+--earlier)
+	[ "${EVENT:-}" != pull_request ] && [ "${RECHECK:-}" != true ] || exit 0
+	mine=$(keys . | cut -f2)
+	{ gh run list --workflow gate.yml --status in_progress --limit 100 --json databaseId,event,headSha \
+		-q '.[] | select(.event != "pull_request") | "\(.databaseId) \(.headSha)"' || true; } | while read -r id sha; do
+		((id < ${GITHUB_RUN_ID:-0})) && { git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"; } &&
+			mkdir "$trees/$id" && git archive "$sha" models scripts/models.sh 2>/dev/null | tar -x -C "$trees/$id" &&
+			keys "$trees/$id" | cut -f2 | grep -xFf <(echo "$mine") >/dev/null && echo "$id"
+	done | paste -s -d ' ' - || true
+	exit 0
+	;;
+--wait)
+	shift
+	for _ in $(seq 20); do
+		left=
+		for id in "$@"; do
+			n=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" | jq -s '[.[].jobs[]]
+				| if any(.[]; .name == "plan") then [.[] | select((.name == "plan" or (.name | startswith("models"))) and .status != "completed")] | length else 1 end') || n=0
+			((n == 0)) || left+=" $id"
+		done
+		echo "earlier gate runs still checking:${left:- none}"
+		[ -n "$left" ] || exit 0
+		sleep "${WAIT_SECS:-180}"
+	done
+	exit 0
+	;;
+esac
+
+passed= api=up
+[ "${RECHECK:-}" = true ] || [ "${1:-}" = --self-hosted ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
+	-q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key') || passed= api=down
 
 # sys2 is also the nightly conform runner: it takes nothing while a conform run is queued or running,
 # nor in the hour before its cron, as one starting after this plan could hold its jobs for hours.
 mac=0 sys2=0 busy=
-if [ "${EVENT:-}" != pull_request ]; then
+if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	mac=${MAC_RUNNERS:-0}
-	if systemctl is-active --quiet "actions.runner.${GH_REPO/\//-}.sys2" 2>/dev/null; then sys2=1; fi
+	if [ "${SYS2_ONLINE:-}" = yes ] || systemctl is-active --quiet "actions.runner.${GH_REPO/\//-}.sys2" 2>/dev/null; then sys2=1; fi
 	if read -r cm ch < <(sed -nE 's/^ *- cron: "([0-9]+) ([0-9]+) .*/\1 \2/p' .github/workflows/conform.yml); then
 		now=$(date -u +%H%M)
 		(((ch * 60 + cm - 10#${now:0:2} * 60 - 10#${now:2} + 1440) % 1440 >= 60)) || sys2=0
 	fi
 	runs=$(gh run list --workflow conform.yml --limit 20 --json status -q '.[] | select(.status != "completed") | .status') || sys2=0
 	[ -z "${runs:-}" ] || sys2=0
-	ids=$(gh run list --workflow gate.yml --status queued --limit 100 --json databaseId -q '.[].databaseId' &&
-		gh run list --workflow gate.yml --status in_progress --limit 100 --json databaseId -q '.[].databaseId') || mac=0 sys2=0 ids=
-	for id in $ids; do
-		labels=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
-			-q '.jobs[] | select(.status != "completed") | .labels[] | select(. == "rs-mac" or . == "sys2")') || { mac=0 sys2=0; break; }
+	me=${GITHUB_RUN_ID:-0}
+	q='.[] | [.databaseId, .workflowName] | @tsv'
+	others=$(gh run list --status queued --limit 100 --json databaseId,workflowName -q "$q" &&
+		gh run list --status in_progress --limit 100 --json databaseId,workflowName -q "$q") || mac=0 sys2=0 others=
+	while IFS=$'\t' read -r id workflow; do
+		[ -n "$id" ] && [ "$id" != "$me" ] && [ "$workflow" != sweep ] || continue
+		labels=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" -q '.jobs[] | select(.status != "completed")
+			| if any(.labels[]; . == "self-hosted") then .labels[] | select(. == "rs-mac" or . == "sys2") else "hosted" end') ||
+			{ mac=0 sys2=0; break; }
+		[ "$workflow" != models ] || labels=$(sed 's/^hosted$/nightly/' <<<"$labels")
 		busy+=$labels$'\n'
-	done
+	done <<<"$others"
 fi
-echo "self-hosted: $mac rs-mac, $sys2 sys2; other gates' jobs there: $(grep -c . <<<"$busy" || true)" >>"$summary"
+if [ "${1:-}" = --self-hosted ]; then
+	m=$((mac - $(grep -cx rs-mac <<<"$busy" || true))) s=$((sys2 - $(grep -cx sys2 <<<"$busy" || true)))
+	echo "rs-mac $((m > 0 ? m : 0)) sys2 $((s > 0 ? s : 0))"
+	exit 0
+fi
+echo "self-hosted: $mac rs-mac, $sys2 sys2; other runs' jobs: $(grep -cx hosted <<<"$busy" || true) hosted and $(grep -cx nightly <<<"$busy" || true) nightly models ones, $(grep -cx rs-mac <<<"$busy" || true) rs-mac, $(grep -cx sys2 <<<"$busy" || true) sys2" >>"$summary"
+
+todo= skipped=0
+while IFS=$'\t' read -r c key; do
+	if grep -qxF "$key" <<<"$passed"; then
+		echo "skip $c: a pass is cached" >>"$summary"
+		skipped=$((skipped + 1))
+		continue
+	fi
+	todo+=$(printf '%s\t%s\t%s' "$c" "$key" "$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)")$'\n'
+done < <(keys .)
+echo "$(grep -c . <<<"$todo" || true) configurations to check, $skipped skipped" >>"$summary"
 other=$(sed -nE 's/^ +(pkgs|part): \[(.*)\]$/\2/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .)
 
 jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key: .[1], secs: (.[2] // "" | if . == "" then 600 else tonumber end)}]
@@ -64,7 +122,7 @@ jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key
 		| if $i == null then . + [{secs: $c.secs, configs: [$c.config], keys: [$c.key]}]
 		  else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
 	| reduce .[] as $j ({out: [], slots: (
-		  [range(20) | {runner: "hosted", speed: 1, max: 1e9, free: (if . < $other then 900 else 0 end)}]
+		  [range(20) | {runner: "hosted", speed: 1, max: 1e9, free: ((if . < $other then 900 else 0 end) + (if . >= 20 - $busy.nightly then 3600 else 0 end) + $busy.hosted * 300 / 20)}]
 		  + [range($mac) | {runner: "rs-mac", speed: 2, max: 1e9, free: ($busy.mac * 300 / $mac / 2)}]
 		  + [range($sys2) | {runner: "sys2", speed: 1, max: 600, free: ($busy.sys2 * 300)}])};
 		(.slots | to_entries | map(select(.value.max >= $j.secs)) | min_by(.value.free + $j.secs / .value.speed) | .key) as $i
@@ -73,6 +131,6 @@ jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key
 			configs: ($j.configs | join(" ")), keys: ($j.keys | tojson), runner: .slots[$i].runner}])
 	| .out' \
 	--argjson other "$other" --argjson mac "$mac" --argjson sys2 "$sys2" \
-	--argjson busy "{\"mac\": $(grep -cx rs-mac <<<"$busy" || true), \"sys2\": $(grep -cx sys2 <<<"$busy" || true)}")
+	--argjson busy "{\"hosted\": $(grep -cx hosted <<<"$busy" || true), \"nightly\": $(grep -cx nightly <<<"$busy" || true), \"mac\": $(grep -cx rs-mac <<<"$busy" || true), \"sys2\": $(grep -cx sys2 <<<"$busy" || true)}")
 jq -r 'group_by(.runner) | map("\(.[0].runner): \(length) jobs") | join(", ")' <<<"$jobs" >>"$summary"
 echo "$jobs"

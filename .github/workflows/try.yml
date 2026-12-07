@@ -1,6 +1,7 @@
 # An agent's mid-work check on a try/<name> branch, started by tryrun.sh: runs one command split across
 # the parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs
-# in the first job alone.
+# in the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the
+# Mac, macOS) or sys2 (the SYS-2, Linux); tryrun.sh picks a free one by default.
 name: try
 
 on:
@@ -12,6 +13,11 @@ on:
       parts:
         description: The jobs' indexes, as a JSON list
         default: "[0]"
+      runner:
+        description: Where the jobs run
+        type: choice
+        options: [hosted, rs-mac, sys2]
+        default: hosted
 
 concurrency:
   group: try-${{ github.ref }}
@@ -32,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(inputs.parts) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner != 'hosted' && fromJSON(format('["self-hosted", "{0}"]', inputs.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,7 +48,8 @@ jobs:
           cache: false
       # The newest Go cache a gate saved, restored but never saved: a try branch's own would crowd the
       # models' passes out of the repository's 10 GB. The paths are setup-go's, which key the entry.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: inputs.runner == 'hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /home/runner/go/pkg/mod
@@ -76,4 +83,5 @@ jobs:
           *) [ "$SHARD" = 0 ] || { echo "only the first part runs $COMMAND"; exit 0; } ;;
           esac
           echo "part $SHARD of $SHARDS: $*"
-          env "$@"
+          # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+          ${RS_WRAP:-} env "$@"
