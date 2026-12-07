@@ -75,7 +75,7 @@ func runAudit(args []string, stdout, stderr io.Writer) int {
 }
 
 func auditOn(c *collector, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
+	fs := newFlagSet("audit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
 	out := fs.String("o", "text", "the output: text or json")

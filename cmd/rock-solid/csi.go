@@ -55,7 +55,7 @@ func parseCSI(args []string) (csiConfig, error) {
 		return cfg, errors.New("no mode")
 	}
 	cfg.Mode = args[0]
-	fs := flag.NewFlagSet("csi", flag.ContinueOnError)
+	fs := newFlagSet("csi", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&cfg.Endpoint, "endpoint", "unix:///csi/csi.sock", "the CSI socket, unix:///path")
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")

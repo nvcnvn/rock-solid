@@ -27,7 +27,7 @@ var errHeld = errors.New("the disk is held, by its daemon, another inspect, a mo
 
 // runInspect prints what inspect reads of the disk args name, as JSON.
 func runInspect(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
+	fs := newFlagSet("inspect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	pool := fs.Uint("pool", 1, "the pool whose PGs on the disk to list")
 	if err := fs.Parse(args); err != nil {

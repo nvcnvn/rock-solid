@@ -1,0 +1,148 @@
+# Read why the cluster is not healthy
+
+**When:** `rock-solid status` prints anything but HEALTHY, or an alert fired.
+
+`status` answers two questions first: is the data safe, and what to do next. Everything below it is the
+evidence. You follow it down with `explain`, one thing at a time, until the cause is plain. Each command
+reads every daemon's admin port directly, so it works with the control plane down, Kubernetes down or half
+the nodes off; run it from any machine that reaches the admin ports.
+
+The outputs on this page come from a test cluster of three voters (node-1 to node-3) and three storage
+nodes (node-4 to node-6, node-5 with two disks), one pool of three copies, after node-6 stopped. They are
+checked against the current build, so they read exactly as yours will.
+
+## 1. Read the state
+
+<!-- run: node-down -->
+```console
+$ rock-solid status
+default · 2026-12-01 09:00:33 UTC · read 5 of 6 nodes
+releases  1 on node-1, node-2, node-3, node-4, node-5; node-6 (can't reach)
+DEGRADED
+Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. 6 PGs with fewer clean copies than they should have. Next: rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns.
+→ next: rock-solid explain pg 1.1
+now
+  ■ 6 PGs with fewer clean copies than they should have · pg_short
+      → rock-solid explain pg 1.1
+  ■ metadata group 8: short a voter: 2 of 3 up · group_short
+      → rock-solid explain group 8
+  ■ node-6 is down in the cluster map · member_down
+      → rock-solid explain node node-6
+coming up
+  ■ rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns · rebuild_pending
+      → rock-solid explain disk 4
+nodes     2 up, node-6 down (cluster map); can't reach node-6
+pgs       8: 2 with all copies, 6 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
+groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
+mounts    0: 0 working, 0 cut off, 0 waiting or failed, 0 on nodes this collector can't reach
+map       the leading voter node-2's, applied index 17, table 6
+```
+
+Read it top down:
+
+- **The state** is the worst that applies: HEALTHY, DEGRADED, AT RISK, UNAVAILABLE, SAFETY CHECK FAILED or
+  NOT ENOUGH READ ([Health states](../reference/health.md)). DEGRADED means fewer copies than the pool
+  wants, but every chunk still has two clean ones: nothing is lost if one more thing fails.
+- **The sentence** says whether the data is safe, the next deadline and the first command to run.
+- **now** lists the rules firing on what was read; **coming up**, what happens next unless something
+  changes. Each item ends with its rule's ID (`pg_short`), the same name the alert carries, and the
+  `explain` command that says more.
+- **can't reach** is this machine's view: it got no answer from node-6. **down (cluster map)** is the
+  control plane's: it stopped hearing node-6's heartbeats. Here both agree. A node you can't reach that the
+  cluster map holds up is usually your network, not the cluster.
+
+## 2. Explain a PG
+
+A PG (placement group) is the unit that holds a share of a pool's data on a few disks, one copy each.
+
+<!-- run: node-down -->
+```console
+$ rock-solid explain pg 1.1
+PG 1.1  2 of 3 clean copies, degraded
+from     its primary's report
+state    active; min_live 2, 2 members up
+primary  acting: disk 3 (node-5), the first member up
+copy                   mark         data          recovery source
+disk 3 (node-5)        up, primary  clean         yes: up, holds every kept version clean
+disk 4 (node-6)        down, copy   -             no: down, silent; recovery reads only up members and those down for a full log
+disk 2 (node-5)        up, copy     clean         yes: up, holds every kept version clean
+raw      interval 3
+```
+
+The PG still takes reads and writes: it is `active` with two members up, at its `min_live` of 2. Writes
+go to the two up copies. The copy on disk 4 is missing what was written since node-6 stopped, and the PG
+fills it in when the disk returns.
+
+## 3. Explain the disk: when does the rebuild start?
+
+<!-- run: node-down -->
+```console
+$ rock-solid explain disk 4
+disk 4  down, on node-6
+down     since 2026-12-01 09:00:21 UTC
+cause    silent: no heartbeat for node_down_after, or no answer to a probe
+rejoin   at its next normal heartbeat
+heard    2026-12-01 09:00:16 UTC, 1 marks within flap_window
+next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
+pgs      1.1 1.2 1.3 1.5 1.6 1.7
+```
+
+A down disk is not a lost one. The cluster waits `refill_after` (10 minutes) for it to come back, since a
+reboot is far more common than a dead drive, then rebuilds its copies on other disks. Your choices:
+
+- **It is coming back** (a reboot, a cable): do nothing, or hold the rebuild for longer with
+  [`node hold`](nodes.md#a-node-is-down).
+- **It is gone for good:** start the rebuild now with [`node refill`](nodes.md#a-node-is-down).
+
+## 4. Before you touch another node
+
+With node-6 down, stopping node-5 would leave some chunks with one copy:
+
+<!-- run: node-down -->
+```console
+$ rock-solid node safe-to-stop 5
+node-5: not safe to stop
+  PG 1.1: node-5 holds its last clean copy
+  PG 1.5: node-5 holds its last clean copy
+  metadata group 8: stopping node-5 leaves 1 of 3 voters up, no majority
+```
+
+Its exit code is 0 for yes and 1 for no, for scripts. [Stop a node for maintenance](nodes.md#stop-a-node-for-maintenance)
+uses it.
+
+## Other states
+
+- **AT RISK:** one more failure loses acknowledged writes, such as a chunk with one clean copy, or a
+  degraded PG whose remaining copy is on a failing disk. Don't stop or drain anything; `explain` the item,
+  and if a disk is failing, replace it once the PG has its copies back.
+- **UNAVAILABLE:** some data can't be read or written. A PG below `min_live` stops its writes until a
+  member returns or a rebuild adds one; its down members are refilled after `degraded_refill_after`
+  (1 minute) rather than 10. A metadata group without a majority, or the control plane without a leader
+  for longer than a failover, pauses every mount's writes.
+- **Unfound chunks:** a PG lists chunks that no copy it can reach holds clean, after disks were lost.
+  `explain pg` names them and which disks could still hold them. Bring a disk back if you can. If none
+  will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
+- **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
+  protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
+  issue with it.
+- **NOT ENOUGH READ:** this machine reached too few nodes to tell a current cluster map from a stale one.
+  Check that it reaches the voters' admin ports (`--nodes`, `ROCK_SOLID_NODES`).
+
+## Disagreements between nodes and the cluster map
+
+`rock-solid facts` sets every node's own report beside the cluster map and prints each disagreement that
+outlived the deadline the protocol gives it, hiding the ones still settling. A row marked `act` is one
+nothing in the cluster will resolve; `never` is a fact the protocol forbids. `rock-solid facts <node>`
+prints one node's whole report as JSON.
+
+## Collect a support bundle
+
+```console
+$ rock-solid support-bundle --since 2h
+```
+
+It writes one `tar.gz` of every node's report, its in-memory trace rings and its flight-recorder files
+over the window. Names (hosts, volumes, pods) are replaced by tokens under a key written beside the bundle,
+never in it, so the bundle can go into a public issue; keep the key to read the tokens back
+(`rock-solid support-bundle token`). `rock-solid status --from <unpacked bundle>` reads the bundle as it
+read the cluster.

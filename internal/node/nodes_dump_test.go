@@ -54,7 +54,8 @@ type nodeFacts struct {
 }
 
 // read is node id's answer now, as the collector reads it: a voter's or a storage node's facts,
-// none from a node down or paused. It is built at the instant of its read, so no age.
+// none from a node down or paused. It is built at the instant of its read, so no age; its hosts are
+// what a daemon's command line would name: a voter's the voters, a storage node's every node.
 func (r *nodesRun) read(id uint32) ops.Read {
 	at := r.s.Time()
 	rd := ops.Read{Node: id, Sent: at, Got: at}
@@ -93,6 +94,11 @@ func (r *nodesRun) read(id uint32) ops.Read {
 		}
 	}
 	f.Node.ID, f.Node.Run = id, r.boots[id]
+	for h := uint32(firstVoter); h < firstStore+uint32(len(devicesOn)); h++ {
+		if h != id && (h < firstStore || id >= firstStore) {
+			f.Node.Hosts = append(f.Node.Hosts, ops.Host{Node: h, Addr: fmt.Sprintf("10.0.0.%d:7000", h), Ctl: h < firstStore})
+		}
+	}
 	rd.Facts = f
 	return rd
 }

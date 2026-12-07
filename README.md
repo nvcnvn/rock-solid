@@ -6,7 +6,7 @@ The documentation, with search: **https://nvcnvn.github.io/rock-solid/**
 
 ## Status
 
-Early, for test clusters with data you can lose. What runs today: RWX filesystem volumes on Kubernetes through the CSI driver, with copies on 1 to 3 storage nodes, failover when a node is lost, PVC sizes as quotas, `flock` and `fcntl` locks across nodes, mounts that survive a restart of their daemon, and the `rock-solid status` operator view. Not safe yet: no upgrades between builds, metadata restore is still being built, a control-plane voter whose disk is lost is never replaced, and no port authenticates, so the network must be trusted. The [install guide](docs/install.md) lists every limit, and the [build checklist](docs/checklist/README.md) what is still to come. Block volumes, per-file cache modes, erasure coding, snapshots and S3 are later phases of the [roadmap](docs/design/roadmap.md#roadmap-and-open-questions).
+Early, for test clusters with data you can lose. What runs today: RWX filesystem volumes on Kubernetes through the CSI driver, with copies on 1 to 3 storage nodes, failover when a node is lost, PVC sizes as quotas, `flock` and `fcntl` locks across nodes, mounts that survive a restart of their daemon, and the `rock-solid status` operator view. Not safe yet: no upgrades between builds, metadata restore is still being built, a control-plane voter whose disk is lost is never replaced, and no port authenticates, so the network must be trusted. The [install guide](docs/operator/how-to/install.md) lists every limit, and the [build checklist](docs/checklist/README.md) what is still to come. Block volumes, per-file cache modes, erasure coding, snapshots and S3 are later phases of the [roadmap](docs/design/roadmap.md#roadmap-and-open-questions).
 
 ## How it fits together
 
@@ -33,9 +33,9 @@ flowchart LR
 
 The [design overview](docs/design/overview.md) explains the goals, how rock-solid compares with Longhorn, JuiceFS and CephFS, and the full architecture.
 
-## Install
+## Try it
 
-[docs/install.md](docs/install.md): requirements (Linux 6.12, whole drives, three hosts for failover), then one `helm install` that forms the cluster on your Kubernetes nodes, or a chart that connects to voters and storage nodes you run on hosts yourself.
+[Getting started](docs/operator/getting-started.md) runs a whole cluster on one Linux machine in ten minutes. [Install on Kubernetes](docs/operator/how-to/install.md): requirements (Linux 6.12, whole drives, three hosts for failover), then one `helm install` that forms the cluster on your Kubernetes nodes, or a chart that connects to voters and storage nodes you run on hosts yourself. The [operator's guide](https://nvcnvn.github.io/rock-solid/) covers running, monitoring and repairing it.
 
 ## What is different
 

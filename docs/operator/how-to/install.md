@@ -1,4 +1,4 @@
-# Installing rock-solid on Kubernetes
+# Install on Kubernetes
 
 rock-solid gives a Kubernetes cluster ReadWriteMany filesystem volumes: a CSI driver mounts each volume
 through FUSE on every node whose pods use it, and storage nodes on your hosts keep the data. This guide
@@ -7,15 +7,15 @@ assumes you know Kubernetes, Helm and CSI.
 **It is early.** Run it only on a test cluster, with data you can lose:
 
 - No upgrades across builds: daemons of different builds cannot talk to each other, so a new build
-  means stopping the workloads and every daemon ([Changing the cluster](#changing-the-cluster)).
+  means stopping the workloads and every daemon ([Upgrade to a new build](upgrade.md)).
   `rock-solid upgrade` only restarts nodes one at a time.
 - Every daemon learns the storage nodes from its command line, so adding or replacing a storage node
-  means restarting every other daemon ([Changing the cluster](#changing-the-cluster)).
+  means restarting every other daemon ([Add or replace a storage node](nodes.md#add-or-replace-a-storage-node)).
 - Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
   the metadata, and `rock-solid meta restore -from <export>` loads it into new metadata groups with
   every storage node and client stopped and the control plane running, losing every change since the
   export. The control plane itself is not restored: a control-plane voter whose disk is lost is replaced
-  ([Changing the cluster](#changing-the-cluster)), one at a time, but losing most voters' disks at
+  ([Replace a control-plane voter](nodes.md#replace-a-control-plane-voter)), one at a time, but losing most voters' disks at
   once loses the cluster, and with one voter, losing its disk does.
 - A deleted PVC's space returns once every disk of the cluster is up or declared lost and a lost
   disk's PGs have refilled on the others; a pool with no disk to refill them on keeps it.
@@ -28,7 +28,7 @@ assumes you know Kubernetes, Helm and CSI.
 - A mount survives a restart of its node's mounter pod, but deleting a node's `rs-csi-node` pod drops
   the descriptors it keeps, so after that a daemon crash or a mounter restart ends the node's mounts.
 
-The [build checklist](checklist/README.md) lists what is still to come.
+The [build checklist](../../checklist/README.md) lists what is still to come.
 
 ## Two ways to install
 
@@ -76,7 +76,7 @@ Each [release](https://github.com/nvcnvn/rock-solid/releases) `v<version>` publi
 `ghcr.io/nvcnvn/rock-solid:<version>`, the chart `oci://ghcr.io/nvcnvn/charts/rock-solid` version
 `<version>`, and the static `rock-solid` binary for linux amd64 and arm64 that the image holds. The
 `rock-solid` command, and an external cluster's hosts, run the release's binary, checked against its
-`SHA256SUMS`:
+`SHA256SUMS`. No release has been tagged yet: until one is, use a build of `main`, below.
 
 ```sh
 V=<the release, such as v0.1.0> A=amd64   # or arm64
@@ -239,75 +239,8 @@ rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 Each mount is served by a daemon on its Kubernetes node, which has no admin port, so `status` lists it
 as a node it can't reach (`node-<id>`, with a "next" step), and `status mounts` as `can't reach node-<id>
 session <n>`, while its PGs read healthy; `explain volume` finds nothing to explain. `volume show`
-names the Kubernetes node behind each of those IDs. [Operating the cluster](design/operating.md) says
-what each state means.
-
-## Changing the cluster
-
-Nothing below is automatic yet ([Automation and overrides](design/automation.md)). The chart's
-DaemonSets restart a pod only when you delete it, so a `helm upgrade` that changes a node's drives,
-the storage nodes or the image changes nothing until you do; `status` lists each pod behind its
-DaemonSet's spec, with the delete that applies it. `rock-solid node safe-to-stop <node>` says whether a
-stop would lose a chunk's last clean copy or a group's majority. Before stopping a node, `rock-solid node maintenance <node> -for 30m -ctl $CTL` keeps its
-members from being refilled while it is away; its preview names what the stop leaves short, and it
-refuses a stop that leaves a metadata group without a majority. A storage node's PGs stop taking
-writes while it is down if that leaves them below `min_live` (2 in `rep2` and `rep3`).
-
-**Add a drive** to a storage node: zero its first 64 MiB, add it to the node's `devices`, `helm
-upgrade` with the same file, then `kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`.
-Placement moves PGs onto it over the next minutes. Externally, add `-device` and restart the node.
-
-**Add or replace a storage node:** add its entry with a new node ID and zeroed drives, `helm
-upgrade`, then delete each other storage node's pod, the CSI controller's and each mounter's, one at
-a time, each once `status` reads as before: every daemon reaches only the storage nodes its `-peers`
-named at its start, and until it restarts the PGs with a member on the new node stop (`explain pg`
-says "has no address for node-<id>"). Do it with no I/O stuck on the node's mounts: a mounter
-restarted while requests wait can leave them hung, until the mount's connection is aborted (`echo 1
-> /sys/fs/fuse/connections/<n>/abort` on the node) and its pods restarted. A node that is gone for
-good: `rock-solid node refill <node> -ctl $CTL` rebuilds its members now rather than after
-`refill_after`. With fewer than three storage nodes, a metadata group has a voter on each, so it needs both
-logs: replace a node by starting the new ID on the old node's drives as they are, never zeroed, or
-the groups with a voter there are lost and only `meta restore` from an export brings them back. Externally, add the node to `-peers` in every command line and `cluster.peers`, then
-restart each daemon the same way.
-
-**Replace a control-plane voter** whose disk is lost (call its node ID F): its pod or `rock-solid ctl
--format` starts it again on an empty disk under F, where it is refused for good, as its lost log may
-have voted (`status` says it never starts under its node ID). If F's machine is gone, its pod, pinned
-to that machine, cannot start: point its entry's `name` at another Kubernetes node and `helm upgrade`,
-or run `rock-solid ctl -node F -voters $CTL -disk <an empty file> -format` on any host. Pick a node ID
-X above every voter's ever used and no storage node's, and a host for it, then:
-
-```sh
-rock-solid meta replace-voter -node F -with X=10.0.0.4:7000 -ctl $CTL
-```
-
-It is refused until the group has fenced F (seconds after F's refused start; run it again), while the
-group's configuration is changing, and while a voter that a configuration change removed while it
-ran awaits its deletion: replace one voter at a time; `rock-solid status` names what each waits on.
-A removed voter that went down for good before its deletion holds that last refusal until the
-leader changes: restart the leading voter's pod or process, and run the command again. Run again once it was taken, it answers success. Once taken, replace F's entry in `voters` with X's, `{name:
-<its Kubernetes node>, node: X, address: "10.0.0.4:7000", join: true}`, and `helm upgrade`: F's
-pod goes, and X's makes its log with no configuration (`-join`), the leader adds it as a learner and,
-once it has caught up, swaps it in for F. Externally, stop F and start X with `rock-solid ctl -node X
--voters <the other voters and X> -disk <file> -format -join -admin <addr>`. The voters reach X at the
-address the command gave, which the group keeps in its state. If that address is wrong, or X moves
-later, the learner is never reached and the swap waits: correct it with
-`rock-solid meta voter-addr -voter X=<host:port> -ctl $CTL`: each voter dials X at that address and
-at its `-voters` one in turn, so the correction needs no restart; fix `voters` in the chart at the
-next upgrade. Every other daemon reaches the control
-plane only at its `-ctl`, so put X in place of F in `$CTL` and `cluster.ctl`, and restart each storage
-node, the CSI controller and each mounter as for a new storage node above.
-
-### A new build
-
-1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`), and wait until
-   `kubectl get volumeattachment` lists none of the driver's.
-2. `helm upgrade rs oci://ghcr.io/nvcnvn/charts/rock-solid --version <new> -n rock-solid -f rock-solid.yaml`.
-   The CSI controller and the exporter restart on the new image at once; nothing else does.
-3. Delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node` and the
-   `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` and start each on the new
-   binary.
-4. Once `rock-solid status` reads as before, start the workloads again.
+names the Kubernetes node behind each of those IDs. [Health states](../reference/health.md) says what each
+state means, and [Read why the cluster is not healthy](troubleshoot.md) how to follow one.
 
 ## Uninstall and wipe the disks
 

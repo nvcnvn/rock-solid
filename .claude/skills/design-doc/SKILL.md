@@ -1,6 +1,6 @@
 ---
 name: design-doc
-description: Edit the project's documents - docs/design/, docs/checklist/, docs/tech-debts.md, docs/glossary.md, spike READMEs and the README. Use whenever a change touches a doc, a design decision is made or reversed, an open question is answered, a spike finishes, or a workaround, version pin or pre-release dependency is added or removed.
+description: Edit the project's documents - docs/design/, docs/operator/, docs/checklist/, docs/tech-debts.md, docs/glossary.md, spike READMEs and the README. Use whenever a change touches a doc, a design decision is made or reversed, an open question is answered, a spike finishes, or a workaround, version pin or pre-release dependency is added or removed.
 ---
 
 # Design docs
@@ -19,6 +19,7 @@ The rules in [CLAUDE.md](../../../CLAUDE.md) ("Documents", "Tech debt") apply. T
 | A buildable piece of phases 1 to 7, and what its tests must show | The phase's file in `docs/checklist/`: the item's scope, needs, review condition and test plan by test name |
 | A contract: what must hold, in plain words | The design section that owns it; the checklist item's test plan names the tests that show it |
 | Why a trace-mapping rule maps as it does | A comment beside its function in `tools/tracedata` or `tools/votersdata`, not a doc |
+| How to install, operate, monitor or size the cluster, for operators | `docs/operator/`, the published site: a how-to (when, steps, how to check) for a task that works today, a concept page, or the reference; it says how and what to expect, links the design for why, and copies no design paragraph. Show commands in ```` ```console ```` blocks with `$ `; put `<!-- run: <fixture> -->` before one that `cmd/rock-solid/testdata/operator` can run. `docs/operator/reference/cli.md` is generated: `go test ./cmd/rock-solid -run 'TestCLIReference|TestOperatorDocs' -update` |
 | A term a reader new to storage would not know | `docs/glossary.md`: what it means, why systems need it, and a link to the design section that owns its details |
 
 ## What docs hold

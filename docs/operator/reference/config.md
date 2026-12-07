@@ -1,0 +1,52 @@
+# Configuration
+
+rock-solid has no configuration file. Daemons take flags ([command line](cli.md)), the Helm chart takes
+values, and pools hold their settings in the cluster map.
+
+## Helm values
+
+The chart's [`values.yaml`](https://github.com/nvcnvn/rock-solid/blob/main/charts/rock-solid/values.yaml) documents every value beside its default.
+The ones you set:
+
+| Value | What it is |
+| --- | --- |
+| `mode` | `incluster`: the chart runs the voters and storage nodes on Kubernetes nodes. `external`: you run them on hosts and the chart connects |
+| `voters` | (incluster) 1 or 3 voters, each `{name, node, address}`, `join: true` for one added by `meta replace-voter` |
+| `storage.nodes` | Storage nodes, each `{name, node, listen, devices, role, memory}`; `role: meta` holds metadata and no data |
+| `cluster.ctl`, `cluster.peers`, `cluster.admin` | (external) the voters, the storage nodes and the voters' admin ports, as the command lines name them |
+| `pool` | (incluster) the pool the chart creates: `{id: 1, preset: rep3}` |
+| `storageClasses` | One StorageClass each; `caseIndex: true` for volumes shared over SMB |
+| `csi.nodeSelector` | The nodes whose pods mount volumes; each needs `/dev/fuse` |
+| `monitoring.enabled`, `monitoring.labels` | The ServiceMonitor and alert rules, and the labels your Prometheus selects on |
+| `metaExport.*` | The daily metadata export: schedule, retention, the claim's size and class |
+| `exporter.nodes` | (external) admin addresses the exporter starts reading from |
+| `tolerations` | For voters and storage nodes on tainted nodes |
+
+## Pool settings
+
+Set with `rock-solid pool <id> -ctl $CTL [settings]`, which creates the pool or changes the settings
+named. A preset sets the copies and `min_live` together.
+
+| Setting | Flag | Default | Meaning |
+| --- | --- | --- | --- |
+| preset | `-preset` | | `rep3`: 3 copies on 3 nodes, `min_live` 2. `rep2`: 2 copies, `min_live` 2. `none`: 1 copy |
+| replicas | `-replicas` | 3 | Copies of each chunk |
+| min_live | `-min-live` | copies, at most 2 | Fewest up copies a PG takes writes and reads with |
+| failure_domain | `-failure-domain` | `node` | Copies of a chunk go to different nodes, or with `disk` only different disks |
+| max_per_domain | `-max-per-domain` | 1 | Copies of a chunk one failure domain may hold |
+| write_limit | `-write-limit` | by disk size | Percent fill past which writes that add data are refused, above 10; `NearFull` warns 10 points below |
+| pg_count | `-pg-count` | by disk count | Placement groups the pool's data is spread over |
+| overcommit | `-overcommit` | true | Admit volumes whose sizes add up past the pool's capacity |
+| disk_class | `-disk-class` | | Use only disks of this class (a storage node's `-class`, `ssd` by default) |
+| locality | `-locality` | `node` for 1 copy, else `spread` | `node` keeps a one-copy pool's data on the writing node |
+
+Erasure coding (`-data`, `-parity`, `-encode-on-write`) is not built yet: a pool that sets them is
+refused. Why each setting exists, and the rules a pool must meet: [Pools and
+redundancy](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/pools.md#pools-and-redundancy).
+
+## Environment
+
+| Variable | Read by | Meaning |
+| --- | --- | --- |
+| `ROCK_SOLID_NODES` | `status`, `explain`, `facts`, `audit`, `exporter`, `support-bundle` | Admin addresses to start reading from, in place of `--nodes` |
+| `XDG_CONFIG_HOME` | the same | Where the saved node list lives: `$XDG_CONFIG_HOME/rock-solid/<cluster>.json`, else `~/.config` |

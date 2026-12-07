@@ -189,7 +189,7 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	var a meta.Admin
 	var cfg adminConfig
-	fs := flag.NewFlagSet("rock-solid", flag.ContinueOnError)
+	fs := newFlagSet("rock-solid", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")

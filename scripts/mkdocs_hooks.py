@@ -1,4 +1,5 @@
-"""MkDocs hooks: build the site from the repo's own Markdown, and send links to code to GitHub."""
+"""MkDocs hooks: build the site from the repo's own Markdown, and send links to code and to unpublished
+docs (exclude_docs) to GitHub."""
 
 import logging
 import posixpath
@@ -29,14 +30,18 @@ def on_page_markdown(markdown, page, config, files):
     root = Path(config.config_file_path).parent
     here = posixpath.dirname(page.file.src_uri)
 
+    def published(path):
+        f = files.get_file_from_path(path)
+        return f is not None and not f.inclusion.is_excluded()
+
     def rewrite(m):
         target = m.group(2)
         if "://" in target or target.startswith(("/", "mailto:")):
             return m.group(0)
         path = posixpath.normpath(posixpath.join(here, target))
-        if path.startswith("..") or files.get_file_from_path(path):
+        if path.startswith("..") or published(path):
             return m.group(0)
-        if files.get_file_from_path(path + "/README.md"):
+        if published(path + "/README.md"):
             return f"{m.group(1)}{target.rstrip('/')}/README.md{m.group(3) or ''}{m.group(4)}"
         if not (root / path).exists():
             log.warning("%s links to %s, which is not in the repo", page.file.src_uri, target)

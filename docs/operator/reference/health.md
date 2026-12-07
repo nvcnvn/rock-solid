@@ -1,0 +1,47 @@
+# Health states
+
+`rock-solid status` prints one state, the highest that applies, and exits with its code. The exporter's
+`rock_solid_state` carries the same number.
+
+| Exit | State | Means | What to do |
+| --- | --- | --- | --- |
+| 0 | HEALTHY | Every PG has all its copies, every metadata group all its voters, and no rule fires | Nothing |
+| 1 | DEGRADED | Fewer copies or voters than wanted somewhere, or a warning rule fires; every chunk still has two clean copies, or the one its pool keeps by choice | Follow the items; a down node's copies rebuild by themselves after `refill_after` |
+| 2 | AT RISK | One more failure can lose acknowledged writes: a chunk with one clean copy in a pool of two or more, a copy or voter still needed on a failing disk, or the newest metadata export failed or is overdue | Stop nothing, drain nothing; restore the missing copies first |
+| 3 | UNAVAILABLE | Some data can't be read or written: a PG below `min_live` or stopped, unfound chunks, a metadata group without a majority, the control plane without a leader past a failover (every mount's writes pause), or a pool full | Bring the missing disks or nodes back; see [Read why the cluster is not healthy](../how-to/troubleshoot.md#other-states) |
+| 4 | SAFETY CHECK FAILED | The auditor found a fact the protocol forbids | Take a support bundle first, then open an issue |
+| 5 | NOT ENOUGH READ | No voter answered, and the nodes that did hold under half the disks: this machine can't tell a current cluster map from a stale one | Check this machine reaches the voters' admin ports |
+| 64 | | The command line did not parse | |
+
+A PG this machine has no report for, from its primary or the leader, is *unknown*: it is rated by what the
+cluster map shows of its members and never counted healthy.
+
+## Rules
+
+Each item under **now** and **coming up** is a rule, printed with its ID (`pg_short`, `member_down`,
+`group_short`, `rebuild_pending`...). The ID is the `id` label of `rock_solid_rule` and of the
+`RockSolidRule` alert, so a page, `status` and the exporter name the same thing. The full table, with the
+state each raises and why, is in the design's
+[Alerts and capacity](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/operating.md#alerts-and-capacity).
+
+## Safety check failed
+
+The auditor checks what the nodes report against rules the protocol keeps at all times: at most one leader
+per group and term, no write applied from a fenced session, tables only moving forward, and others.
+`rock-solid audit` runs it alone and `--explain <check>` says what a check means. A failure is a bug in
+rock-solid, not something an operator caused; [The auditor](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/operator-tools.md#the-auditor)
+lists every check.
+
+## Words status uses
+
+| Word | Means |
+| --- | --- |
+| Cluster map | The control plane's record: pools, which disks hold each PG and their marks, disks, sessions |
+| Node report | What one node says about itself on its admin port |
+| Down | The cluster map marks the disk or node down. Nothing else makes it down |
+| Can't reach | This machine got no answer from the node: may be your network, not the cluster |
+| Cut off | A mount whose session the cluster fenced; files opened before it fail with `EIO` |
+| Halted | A metadata replica stopped at an entry it can't apply, usually a node on an older build |
+| Rebuild | Copying a down disk's data to a new member; *recovering* while it runs |
+
+Times are absolute, in UTC; sizes are binary (GiB).

@@ -121,7 +121,7 @@ func runMeta(args []string, stdout, stderr io.Writer) int {
 
 func parseMeta(args []string) (metaConfig, error) {
 	var cfg metaConfig
-	fs := flag.NewFlagSet("rock-solid", flag.ContinueOnError)
+	fs := newFlagSet("rock-solid", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")

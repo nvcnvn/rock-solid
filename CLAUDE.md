@@ -81,6 +81,8 @@
   and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 7, one file per
   phase or part of one, each item with its test plan by test name; `docs/glossary.md` explains the
   terms they use. The `design-doc` skill says which change goes where.
+- The site publishes `docs/operator/` (the operator's guide), the blog and the glossary; the rest of `docs/`
+  stays in git. One source: operator pages say how and what to expect, design pages why (linked, never copied).
 - No tracked file passes 60 KiB of Markdown or 1,000 lines of Go, tests included
   (`scripts/sizes.sh`, run by lint); `third_party/`, `spikes/`, `studies/` and generated Go are
   exempt. Split a topic that outgrows its file into files of their own, and list them in the

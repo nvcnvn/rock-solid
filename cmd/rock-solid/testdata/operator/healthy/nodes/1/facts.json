@@ -1,0 +1,438 @@
+{
+ "cluster_map": {
+  "reports_to": 0,
+  "session_table_version": 0,
+  "shard_map_version": 4,
+  "table_epoch": 4
+ },
+ "ctl": {
+  "disk_record": [
+   {
+    "class": "ssd",
+    "device": "1024",
+    "disk": 1,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "2733720587530486956",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 4,
+    "up": true
+   },
+   {
+    "class": "ssd",
+    "device": "1280",
+    "disk": 2,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "11697860625778796333",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 5,
+    "up": true
+   },
+   {
+    "class": "ssd",
+    "device": "1281",
+    "disk": 3,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "4312775216440299822",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 5,
+    "up": true
+   },
+   {
+    "class": "ssd",
+    "device": "1536",
+    "disk": 4,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "3050500353977767079",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 6,
+    "up": true
+   }
+  ],
+  "format_level": 0,
+  "metadata_export": {
+   "at": 0,
+   "every_s": 0,
+   "last_verified_at": 0,
+   "verified": false
+  },
+  "out_of_service": null,
+  "pools": [
+   {
+    "data": 0,
+    "disk_class": "",
+    "failure_domain": "disk",
+    "max_per_domain": 1,
+    "min_live": 2,
+    "parity": 0,
+    "pg_count": 8,
+    "pool": 1,
+    "replicas": 3
+   }
+  ],
+  "session_table": {
+   "acked": 0,
+   "next": 2,
+   "sessions": [
+    {
+     "fenced": 0,
+     "id": 1,
+     "incarnation": 1,
+     "node": 4
+    }
+   ],
+   "version": 0
+  },
+  "shard_map": [
+   {
+    "group": 7,
+    "voters": [
+     {
+      "disk": 0,
+      "id": 1,
+      "node": 1
+     },
+     {
+      "disk": 0,
+      "id": 2,
+      "node": 2
+     },
+     {
+      "disk": 0,
+      "id": 3,
+      "node": 3
+     }
+    ]
+   },
+   {
+    "group": 8,
+    "voters": [
+     {
+      "disk": 1,
+      "id": 1,
+      "node": 4
+     },
+     {
+      "disk": 2,
+      "id": 2,
+      "node": 5
+     },
+     {
+      "disk": 4,
+      "id": 3,
+      "node": 6
+     }
+    ]
+   }
+  ],
+  "shard_map_version": 4,
+  "table": {
+   "epoch": 4,
+   "pools": [
+    {
+     "min_live": 2,
+     "pgs": [
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 1,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 2,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 3,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 3,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 4,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 2,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 1,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 2,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 4,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 3,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 4,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 1,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 1,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 2,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 3,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 3,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 4,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 2,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 1,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 2,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 4,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      },
+      {
+       "activated": 2,
+       "interval": 2,
+       "members": [
+        {
+         "disk": 3,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 4,
+         "leaving": false,
+         "mark": "up"
+        },
+        {
+         "disk": 1,
+         "leaving": false,
+         "mark": "up"
+        }
+       ],
+       "recovered": true
+      }
+     ],
+     "pool": 1,
+     "replicas": 3
+    }
+   ]
+  },
+  "voter_addrs": null,
+  "voters_deleted": null,
+  "voters_fenced": null
+ },
+ "disks": null,
+ "evictions_asked": null,
+ "links": null,
+ "loop_pairs": [
+  {
+   "given_left_us": 3208779,
+   "given_support": 1,
+   "held_left_us": 2037527,
+   "held_support": 1,
+   "loop": 0,
+   "margin_ppm": 10000,
+   "peer_loop": 0,
+   "peer_node": 2,
+   "rate_bound_ppm": 987563,
+   "shortest_round_trip_us": 100,
+   "step_check_trips": 0,
+   "widened": false
+  },
+  {
+   "given_left_us": 3658647,
+   "given_support": 1,
+   "held_left_us": 1954859,
+   "held_support": 1,
+   "loop": 0,
+   "margin_ppm": 30667,
+   "peer_loop": 0,
+   "peer_node": 3,
+   "rate_bound_ppm": 1025667,
+   "shortest_round_trip_us": 100,
+   "step_check_trips": 0,
+   "widened": true
+  }
+ ],
+ "loops": [
+  {
+   "loop": 0,
+   "pool_bytes": 33554432,
+   "pool_largest_free_bytes": 33427456,
+   "pool_live_buffers": 2,
+   "pool_refused": 0,
+   "pool_used_bytes": 126976,
+   "pool_wait_bytes": 0,
+   "pool_wait_from_loop": 0,
+   "pool_wait_us": 0
+  }
+ ],
+ "members": null,
+ "mounts": null,
+ "node": {
+  "answer_built_us": 0,
+  "boottime_us": 25022575,
+  "flags": null,
+  "hosts": [
+   {
+    "addr": "10.0.0.2:7000",
+    "ctl": true,
+    "node": 2
+   },
+   {
+    "addr": "10.0.0.3:7000",
+    "ctl": true,
+    "node": 3
+   }
+  ],
+  "id": 1,
+  "monotonic_raw_us": 23964016,
+  "release": 1,
+  "roles": [
+   "control-plane"
+  ],
+  "run": "1",
+  "uptime_us": 0,
+  "wall": ""
+ },
+ "recorder": {
+  "dir": "",
+  "error": "",
+  "lines_lost": 0
+ },
+ "replicas": [
+  {
+   "applied": 12,
+   "commit": 12,
+   "group": 7,
+   "id": 1,
+   "leader": 2,
+   "leader_lease": false,
+   "loop": 0,
+   "term": 1,
+   "voters": [
+    1,
+    2,
+    3
+   ]
+  }
+ ],
+ "schema": "rock-solid.io/facts/v1",
+ "unanswered_loops": null
+}

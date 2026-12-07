@@ -50,75 +50,49 @@ markdown_extensions:
   - mdx_truly_sane_lists:
       nested_indent: 2
 
+# Published: the operator's guide, the blog and the glossary. The design, the checklist, the benchmarks and
+# the tech debts stay Markdown in the repository; links to them go to GitHub.
+exclude_docs: |
+  /docs/design/
+  /docs/checklist/
+  /docs/benchmarks/
+  /docs/tech-debts.md
+
 nav:
   - Home: README.md
-  - Install: docs/install.md
-  - Design:
-      - docs/design/README.md
-      - docs/design/overview.md
-      - docs/design/chunkstore.md
-      - docs/design/epochs.md
-      - docs/design/wire-messages.md
-      - docs/design/on-disk-format.md
-      - docs/design/lsm-tree.md
-      - docs/design/log-cleaning.md
-      - docs/design/pools.md
-      - docs/design/capacity.md
-      - docs/design/freeing-space.md
-      - docs/design/metastore.md
-      - docs/design/metastore-sharding.md
-      - docs/design/metastore-keys.md
-      - docs/design/metastore-raft.md
-      - docs/design/file-frontend.md
-      - docs/design/cache-coherence.md
-      - docs/design/sessions.md
-      - docs/design/file-frontend-ops.md
-      - docs/design/block-and-snapshots.md
-      - docs/design/operating.md
-      - docs/design/safe-operations.md
-      - docs/design/operator-tools.md
-      - docs/design/modularity.md
-      - docs/design/testing.md
-      - docs/design/protocol-models.md
-      - docs/design/testing-clusters.md
-      - docs/design/alternatives.md
-      - docs/design/alternatives-runtime.md
-      - docs/design/alternatives-storage.md
-      - docs/design/roadmap.md
-      - docs/design/learning-project.md
-      - docs/design/spikes.md
-  - Glossary: docs/glossary.md
-  - Blog:
-      - blogs/README.md
-      - blogs/01-the-big-picture.md
-      - blogs/02-chunks-and-placement.md
-      - blogs/03-epochs-leases-and-failures.md
-      - blogs/03b-leases-failure-detection-and-fencing.md
-      - blogs/04-one-log-per-disk.md
-      - blogs/05-the-cleaner-and-free-space.md
-      - blogs/06-the-lsm-tree.md
-      - blogs/07-pools-and-redundancy.md
-      - blogs/08-the-metastore.md
-      - blogs/09-rwx-filesystem-and-cache-coherence.md
-      - blogs/10-block-snapshots-and-clones.md
-      - blogs/11-runtime-in-go.md
-      - blogs/12-testing-for-trust.md
-      - blogs/13-caught-before-it-shipped.md
-  - Checklist:
-      - docs/checklist/README.md
-      - docs/checklist/phase-1.md
-      - docs/checklist/phase-1-chunkstore.md
-      - docs/checklist/phase-1-simulator.md
-      - docs/checklist/phase-2.md
-      - docs/checklist/phase-3.md
-      - docs/checklist/phase-4.md
-      - docs/checklist/phase-4-control-plane.md
-      - docs/checklist/phase-5.md
-      - docs/checklist/phase-6.md
-      - docs/checklist/phase-6-restarts.md
-      - docs/checklist/phase-6-volumes.md
-      - docs/checklist/phase-6-locks.md
-      - docs/checklist/phase-6-operating.md
-      - docs/checklist/phase-6-repair.md
-      - docs/checklist/phase-6-testing.md
-      - docs/checklist/phase-7.md
+  - Getting started: docs/operator/getting-started.md
+  - How-to guides:
+      - docs/operator/how-to/install.md
+      - docs/operator/how-to/troubleshoot.md
+      - docs/operator/how-to/nodes.md
+      - docs/operator/how-to/disks.md
+      - docs/operator/how-to/monitoring.md
+      - docs/operator/how-to/backup.md
+      - docs/operator/how-to/upgrade.md
+  - Concepts:
+      - docs/operator/concepts/overview.md
+      - docs/operator/concepts/guarantees.md
+      - docs/operator/concepts/security.md
+      - docs/operator/concepts/performance.md
+      - Deep dives:
+          - blogs/README.md
+          - blogs/01-the-big-picture.md
+          - blogs/02-chunks-and-placement.md
+          - blogs/03-epochs-leases-and-failures.md
+          - blogs/03b-leases-failure-detection-and-fencing.md
+          - blogs/04-one-log-per-disk.md
+          - blogs/05-the-cleaner-and-free-space.md
+          - blogs/06-the-lsm-tree.md
+          - blogs/07-pools-and-redundancy.md
+          - blogs/08-the-metastore.md
+          - blogs/09-rwx-filesystem-and-cache-coherence.md
+          - blogs/10-block-snapshots-and-clones.md
+          - blogs/11-runtime-in-go.md
+          - blogs/12-testing-for-trust.md
+          - blogs/13-caught-before-it-shipped.md
+  - Reference:
+      - docs/operator/reference/cli.md
+      - docs/operator/reference/config.md
+      - docs/operator/reference/health.md
+      - Glossary: docs/glossary.md
+  - For contributors: https://github.com/nvcnvn/rock-solid/blob/main/docs/design/README.md

@@ -73,7 +73,7 @@ flags:
 // runFacts is `rock-solid facts --diff`, which no <node> means, and `rock-solid facts <node>`.
 func runFacts(args []string, stdout, stderr io.Writer) int {
 	var c collector
-	fs := flag.NewFlagSet("facts", flag.ContinueOnError)
+	fs := newFlagSet("facts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, factsUsage); fs.PrintDefaults() }
 	c.flags(fs)

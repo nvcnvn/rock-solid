@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -154,26 +155,17 @@ func TestRowChanges(t *testing.T) {
 
 // Every command a facts --diff row names is one this binary runs.
 func TestDiffActionsNameCommands(t *testing.T) {
-	main, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	diff, err := os.ReadFile("../../internal/ops/diff.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var cmds []string
-	for _, c := range regexp.MustCompile(`case [^\n]*\n\s*os\.Exit\(run`).FindAllString(string(main), -1) {
-		for _, m := range regexp.MustCompile(`"([a-z-]+)"`).FindAllStringSubmatch(c, -1) {
-			cmds = append(cmds, m[1])
-		}
-	}
-	if !slices.Contains(cmds, "explain") {
-		t.Fatalf("found no commands in main.go: %q", cmds)
+	for _, c := range commands {
+		cmds = append(cmds, strings.Fields(c.path)[0])
 	}
 	for _, m := range regexp.MustCompile(`rock-solid ([a-z-]+)`).FindAllStringSubmatch(string(diff), -1) {
 		if !slices.Contains(cmds, m[1]) {
-			t.Errorf("internal/ops/diff.go names rock-solid %s, which main.go does not run (it runs %q)", m[1], cmds)
+			t.Errorf("internal/ops/diff.go names rock-solid %s, which is no command (commands are %q)", m[1], cmds)
 		}
 	}
 }
