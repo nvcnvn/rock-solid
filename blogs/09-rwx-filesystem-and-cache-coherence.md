@@ -462,8 +462,8 @@ sees every write.
 The registry is *soft state*, kept only in memory, so `open` costs one round trip and no disk
 write. A new leader, after a crash or a planned transfer alike, starts with an empty registry, so
 it asks every live session to re-register its open files and holds new opens for this *grace
-period*, as in NFS version 4, until each session has answered or been fenced. Handing the registry
-over on a planned transfer, so that opens there need not pause, comes with Tier 2.
+period*, as in NFS version 4, until each session has answered or been fenced. A planned transfer
+hands nothing over: it takes the same path as a crash, so that path is the one always exercised.
 
 #### How it works: entering WriteShared
 
@@ -480,7 +480,7 @@ sequenceDiagram
     A->>O: first write to status.json
     O->>B: recall status.json
     B->>B: 1 flush buffered writes
-    B->>B: 2 drop cached pages
+    B->>B: 2 drop cached attributes
     B->>B: 3 new opens use direct_io
     B->>B: 4 revalidate old handles on every read
     B-->>O: ack
@@ -492,8 +492,10 @@ sequenceDiagram
 The four steps on the receiving node, and why each is needed:
 
 1. **Flush:** write the daemon's buffered writes for the file to the ChunkStore.
-2. **Drop cached pages:** `notify_inval_inode`, a FUSE notification that tells the kernel to
-   forget the file's pages, in microseconds.
+2. **Drop cached attributes:** `notify_inval_inode`, a FUSE notification that tells the kernel to
+   forget the file's size and `mtime`. Not its pages: dropping pages makes the kernel wait for each
+   page it holds locked for a request the daemon has yet to answer, and the daemon would be waiting
+   on itself. The pages go at the next read, through step 4.
 3. **Uncache new opens:** from now on, open the file with `direct_io`.
 4. **Revalidate old handles.** A one-time drop is not enough: in the spike, an already-open
    cached handle refilled the page cache on its next read, and was stale again after the
@@ -542,14 +544,15 @@ session but does not answer, the owner gives up on it after a recall timeout and
 - **File size:** a write that extends the file updates the size in the MetaStore before it is
   acknowledged, so readers on other nodes can read past the old end of file. Writes inside the
   file don't touch the MetaStore.
-- **Appends** (`O_APPEND`) from several nodes use a MetaStore compare-and-set on the size, so
-  two nodes appending at once never pick the same offset.
+- **Appends** (`O_APPEND`) from several nodes take turns under a per-file *append key* in the
+  MetaStore: take the key, store the bytes at the end, then move the end past them and let go. So
+  two nodes appending at once never pick the same offset, and a reader never sees the end move
+  before the bytes are there.
 - **mmap:** a program that maps a file into memory reads it with plain memory loads the kernel never
-  revalidates, and FUSE does not tell the daemon a file is mapped. So after each write it commits,
-  the writing node tells the other members' daemons, and each calls `notify_inval_inode` on its own
-  kernel. Mapped readers see the write within one message delay, not instantly. A mount option makes
-  each write wait for those invalidations instead. Shared-writable `mmap` across nodes stays a
-  non-goal.
+  revalidates, and FUSE does not tell the daemon a file is mapped. A mapped page goes when its node
+  next fetches the file's attributes: a `stat`, an open by path, or a read through a handle opened
+  before the switch. That is about what NFS gives mapped readers. Shared-writable `mmap` across
+  nodes stays a non-goal.
 
 #### How it works: leaving WriteShared
 
@@ -781,8 +784,8 @@ Four spikes decided the shape of this frontend:
   primary.
 - **Write-shared files cost a round trip per I/O** instead of 0.3 µs from the page cache, on the
   bet that write-sharing is rare in homelab workloads, and their `mtime` changes on every `stat`.
-- **mmap readers lag by one message delay** unless a mount option makes each write wait for the
-  invalidations, and shared-writable `mmap` across nodes is not supported.
+- **mmap readers of a write-shared file see another node's write only after a `stat` or open on
+  their node**, and shared-writable `mmap` across nodes is not supported.
 - **A recall waits for the slowest member**, up to an unreachable node's lease and its fence.
 - **A change of inode owner pauses new opens** on its shard, a planned transfer included, until
   every session re-registers, or a silent one's lease runs out and it is fenced; **a daemon crash
