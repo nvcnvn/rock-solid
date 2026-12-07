@@ -22,6 +22,8 @@ What holds today, and what does not. The design behind each line is linked; this
   node checks against a sum up to 5 s old, so writers on several nodes can overshoot by a few seconds'
   writes.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
+  Deleting a node's `rs-csi-node` pod drops what the holder keeps, so after that a daemon crash or a
+  mounter restart ends the node's mounts.
 - **A planned stop can't lose data by itself:** `node maintenance` and `node safe-to-stop` refuse a stop
   that would take a chunk's last clean copy or a metadata group's majority.
 

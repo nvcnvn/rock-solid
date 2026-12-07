@@ -1,8 +1,8 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
   govulncheck, the dependency license check, the model gate, file sizes, and the tests of
-  model-gate, sizes, land, the plants analyzer, gate-branch's plan and the SQLite helper when the change
-  touches what they read; `scripts/lint.sh --full`, which the gate runs, runs them all. Fix the code rather than
+  model-gate, sizes, land, the plants analyzer, gate-branch's plan, the SQLite helper and the operator
+  pages (`cmd/rock-solid`'s docs tests) when the change touches what they read; `scripts/lint.sh --full`, which the gate runs, runs them all. Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
 - Build commands with `scripts/build.sh`, which writes to the ignored `bin/`; lint refuses a committed binary.
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
@@ -80,9 +80,9 @@
 - `docs/design/` is the design, including every decision and why it was made, one topic per file
   and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 7, one file per
   phase or part of one, each item with its test plan by test name; `docs/glossary.md` explains the
-  terms they use. The `design-doc` skill says which change goes where.
-- The site publishes `docs/operator/` (the operator's guide), the blog and the glossary; the rest of `docs/`
-  stays in git. One source: operator pages say how and what to expect, design pages why (linked, never copied).
+  terms they use; `docs/operator/`, the operator's guide, is what the site publishes, with the blog
+  and the glossary. One source: operator pages say how and what to expect, design pages why (linked,
+  never copied). The `design-doc` skill says which change goes where.
 - No tracked file passes 60 KiB of Markdown or 1,000 lines of Go, tests included
   (`scripts/sizes.sh`, run by lint); `third_party/`, `spikes/`, `studies/` and generated Go are
   exempt. Split a topic that outgrows its file into files of their own, and list them in the

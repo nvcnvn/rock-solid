@@ -1,9 +1,11 @@
 package node
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,12 +21,18 @@ var operatorFixture = flag.String("operator-fixture", "", "write the operator do
 // fixtureEpoch dates the fixture's simulated time zero, so the pages it feeds print a plausible date.
 var fixtureEpoch = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
-// TestOperatorFixture writes the saved answers the operator pages' runnable examples read: every
-// node's facts once the run, its pool at three copies, settled (healthy), then with storage node
-// 6 stopped past node_down_after (node-down), each a support bundle's layout, dated by its manifest.
+// operatorFixtures is where the operator pages' runnable examples read the fixture from.
+const operatorFixtures = "../../cmd/rock-solid/testdata/operator"
+
+// The saved answers the operator pages' runnable examples read are what this run writes now: every
+// node's facts once the run, its pool at three copies, settled (healthy), then with storage node 6
+// stopped past node_down_after (node-down), each a support bundle's layout, dated by its manifest.
+// -operator-fixture <dir> writes them there in place of checking them, so a change to the facts
+// rewrites the fixture, and the pages then show the change (TestOperatorDocs -update).
 func TestOperatorFixture(t *testing.T) {
-	if *operatorFixture == "" {
-		t.Skip("writes the fixture only with -operator-fixture <dir>")
+	dir := *operatorFixture
+	if dir == "" {
+		dir = t.TempDir()
 	}
 	r := newNodesRun(t, 1, loopPlants{})
 	if err := r.setup(); err != nil {
@@ -34,10 +42,27 @@ func TestOperatorFixture(t *testing.T) {
 	if err := r.settle(); err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, filepath.Join(*operatorFixture, "healthy"), r.ring.take())
+	writeFixture(t, filepath.Join(dir, "healthy"), r.ring.take())
 	r.crash(6, 3600*Interval, r.s.Time()+3600*Interval)
 	r.until(15*Interval, func() bool { return false })
-	writeFixture(t, filepath.Join(*operatorFixture, "node-down"), r.ring.take())
+	writeFixture(t, filepath.Join(dir, "node-down"), r.ring.take())
+	if *operatorFixture != "" {
+		return
+	}
+	err := filepath.WalkDir(operatorFixtures, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(operatorFixtures, p)
+		want, _ := os.ReadFile(p)
+		if got, err := os.ReadFile(filepath.Join(dir, rel)); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s differs from what the run writes now (%v): go test ./internal/node -run '^TestOperatorFixture$' -operator-fixture $PWD/cmd/rock-solid/testdata/operator rewrites it", rel, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // rep3 has the leader change the run's pool to three copies, each on another disk: node 5 holds two

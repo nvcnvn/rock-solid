@@ -8,7 +8,8 @@ and `explain pg` print as `disk <id>`. `$CTL` is set as in [Install on Kubernete
 **When:** more capacity on a storage node.
 
 1. Zero the drive's first 64 MiB, so the storage node formats it; it never formats a drive that holds
-   anything there:
+   anything there. Check first that the by-id path is the drive you mean (`lsblk -o NAME,SIZE,MODEL,SERIAL`
+   and `ls -l /dev/disk/by-id/`): this destroys what it holds.
 
     ```sh
     dd if=/dev/zero of=/dev/disk/by-id/nvme-EXAMPLE bs=1M count=64 oflag=direct
@@ -20,7 +21,7 @@ and `explain pg` print as `disk <id>`. `$CTL` is set as in [Install on Kubernete
 3. **Check:** `rock-solid explain node node-<id>` lists the new disk up. Placement moves PGs onto it over
    the next minutes; `explain pool 1` shows each disk's share.
 
-## A drive a node would not format
+## A drive a node would not open
 
 **When:** the install's pool Job never finishes, or a node starts with a disk missing.
 
@@ -28,8 +29,22 @@ and `explain pg` print as `disk <id>`. `$CTL` is set as in [Install on Kubernete
 $ rock-solid disk failed -ctl $CTL
 ```
 
-It lists each device a node left failed at start, with its path and reason: most often a partition table
-or a filesystem where the superblocks go. Zero the drive's first 64 MiB, restart the node, and check again.
+It lists each device a node left failed at start, with its path and the reason. Zeroing a drive destroys
+whatever it holds, so read the reason first: only the first one below can be a drive that never held this
+cluster's data.
+
+| Reason | Means | Do |
+| --- | --- | --- |
+| `disk holds no valid superblock but is not blank` | Something other than a rock-solid log where the superblocks go: a partition table or filesystem on a drive you just gave it, or a rock-solid disk whose superblocks were damaged | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A drive that held this cluster's data: a dead disk, below |
+| `only the superblock copy is valid`, `log corrupt: ...` | A rock-solid disk whose log can't be opened | A dead disk, below |
+| `unsupported format version` | A rock-solid disk written by a newer build | Start the node on a build at least as new; never zero it |
+| `its node opened it, and the control-plane leader refused its log` | A rock-solid disk the cluster declared lost, or one from another cluster | Nothing of this cluster's is read from it again; zero it to reuse it only once `status` lists no unfound chunk |
+| An error opening the path | The path is wrong, or the daemon can't open it | Fix the path or the permissions; the drive is untouched |
+
+A dead disk that held this cluster's data may hold the last clean copy of some chunks. Don't zero it:
+`rock-solid explain disk <id>` says what it holds and when its rebuild starts, and
+[Replace a dead disk](#replace-a-dead-disk) says what to do. Zero it for reuse only after it is declared
+lost and `status` lists no unfound chunk.
 
 ## Drain and remove a disk
 

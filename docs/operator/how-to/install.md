@@ -97,7 +97,9 @@ cannot, as `go.mod` replaces etcd-raft with `third_party/raft`), and install the
 With Kubernetes nodes `worker-1` to `worker-3` at 10.0.0.1 to 10.0.0.3 (each `name` is the node's
 `kubernetes.io/hostname` label: `kubectl get nodes -L kubernetes.io/hostname`), voters 1 to 3 and
 storage nodes 11 to 13 (node IDs are yours to choose, each used once, below 16,777,216), first zero
-each drive's first 64 MiB on its node, so its storage node formats it; the chart never does:
+each drive's first 64 MiB on its node, so its storage node formats it; the chart never does. This
+destroys what the drive holds: check the by-id path names the drive you mean (`lsblk -o
+NAME,SIZE,MODEL,SERIAL`, `ls -l /dev/disk/by-id/`):
 
 ```sh
 dd if=/dev/zero of=/dev/disk/by-id/nvme-EXAMPLE bs=1M count=64 oflag=direct
@@ -138,7 +140,8 @@ prints none. Add `tolerations` to run voters and storage nodes on tainted nodes.
 
 If the install fails in its post-install hook, `kubectl -n rock-solid logs job/rs-pool-1` says why,
 and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 5) lists a drive a node would not format.
-Zero that drive, delete its storage pod (`kubectl -n rock-solid delete pod -l
+If its reason is `disk holds no valid superblock but is not blank` on a drive new to the cluster, zero it
+([other reasons](disks.md#a-drive-a-node-would-not-open) mean something else), delete its storage pod (`kubectl -n rock-solid delete pod -l
 rock-solid.io/node=<id>`), and run `helm upgrade` with the same file.
 
 ## 3. Or: create a cluster yourself first

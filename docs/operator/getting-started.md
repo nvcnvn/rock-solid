@@ -40,6 +40,16 @@ On a real host you name a whole drive by its `/dev/disk/by-id/` path instead, af
 
 ## 3. Start the voter and the storage node
 
+Both run as root in the background of this shell, so let `sudo` ask for your password now rather than
+stop a background job on its prompt:
+
+```console
+$ sudo -v
+```
+
+On RHEL and its relatives, `sudo`'s `secure_path` leaves out `/usr/local/bin`: write
+`sudo /usr/local/bin/rock-solid` there.
+
 The control-plane voter keeps the cluster map: the pools, where each piece of data lives, which disks
 are up. Its first start with `-format` creates its log file:
 
@@ -62,10 +72,12 @@ status` reads each daemon's own report.
 ## 4. Create a pool and a volume
 
 A pool says how many copies of the data to keep and where. With one disk there is room for one copy:
-preset `none`. The command fails until the voter has elected itself and the disk has joined, so retry it:
+preset `none`. The command fails until the voter has elected itself and the disk has joined, so retry it;
+a `waiting:` line or two before it takes is expected:
 
 ```console
 $ until rock-solid pool 1 -ctl 1=127.0.0.1:7000 -preset none; do sleep 2; done
+rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds
 pool 1 set
 ```
 
@@ -92,6 +104,8 @@ rock-solid:1     10G  4.0K   10G   1% /mnt/rs
 `df` shows the volume's 10 GiB size: a volume's size is a quota on the sum of its files' sizes.
 
 ## 6. Read the cluster's health
+
+Your times, release, applied index and table will differ from these:
 
 ```console
 $ rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9400 --kubectl none

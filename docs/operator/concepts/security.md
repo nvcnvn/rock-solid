@@ -11,9 +11,10 @@ rock-solid trusts the network it runs on. Plan for that.
   one more per drive) and admin port (9400). The client daemons only dial out.
 - **No encryption,** on the wire or on disk. Use disk encryption under the drives (dm-crypt) if the drives
   may leave your hands, and a private network or an encrypted overlay between hosts.
-- **The operator's name in the audit log is self-declared:** each command that changes the cluster records
-  its time, arguments and the `kubectl` context's user, or the local user and host, in the control plane's
-  audit log. It is a record, not access control.
+- **The audit log is a record, not access control.** The node actions (`node maintenance`, `refill`,
+  `hold`, `out-of-service`) and `meta replace-voter` and `meta voter-addr` record their time, arguments and
+  the operator's self-declared name (the `kubectl` context's user, else the local user and host) in the
+  control plane's audit log. The `disk`, `pool`, `pg` and `volume` commands do not record who ran them yet.
 - **The daemons run as root** in privileged pods with `hostNetwork`: a storage node opens raw drives, and a
   client mounts through `/dev/fuse`.
 - **Support bundles are redacted:** names of hosts, volumes and pods are replaced by HMAC tokens under a

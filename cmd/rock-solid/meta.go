@@ -126,7 +126,7 @@ func parseMeta(args []string) (metaConfig, error) {
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
-	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying each group")
+	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying each group; for restore, how long to wait for the nodes, 10m unless given")
 	fs.StringVar(&cfg.To, "to", "", "the directory exports go to")
 	fs.IntVar(&cfg.Daily, "daily", meta.ExportDailies, "how many days to keep a verified export of")
 	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
