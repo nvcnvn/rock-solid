@@ -336,6 +336,25 @@ func TestAPartitionLosesMessagesAndFailsItsConnectionOnceOrNever(t *testing.T) {
 	}
 }
 
+// A send to an unlisted node fails until the node opens a connection, which then carries the
+// other side's sends too.
+func TestAnUnlistedNodeIsReachedOnlyOnAConnectionItOpened(t *testing.T) {
+	c := newCluster(1, sim.DefaultSettings(), nodes(2)...)
+	c.s.Node(1).Unlist()
+	c.ping(0, 1)
+	c.settle(t)
+	if len(c.m[1].received(msgRequest)) != 0 || !slices.Equal(c.m[0].lostWith, []int{1}) {
+		t.Fatalf("a dial to the unlisted node: it got %d requests, node 0 PeerLost %v", len(c.m[1].received(msgRequest)), c.m[0].lostWith)
+	}
+	c.ping(1, 0)
+	c.settle(t)
+	c.ping(0, 1)
+	c.settle(t)
+	if len(c.m[1].received(msgReply)) != 1 || len(c.m[1].received(msgRequest)) != 1 {
+		t.Fatalf("on the unlisted node's connection: it got %d replies and %d requests", len(c.m[1].received(msgReply)), len(c.m[1].received(msgRequest)))
+	}
+}
+
 // A crashed process's kernel still sends what it had sent; a reboot loses it.
 func TestACrashGivesEachPeerOnePeerLostAfterWhatTheNodeSent(t *testing.T) {
 	for _, reboot := range []bool{false, true} {
