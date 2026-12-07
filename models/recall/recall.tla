@@ -52,8 +52,8 @@ CONSTANTS
     WriterDropsAttrs,       \* the writer answered WriteShared drops its kernel's attributes
     AnswerAfterRecall,      \* the owner answers the open or write only after the recall
     WriterMtime,            \* a daemon commits a new mtime before its first store that no close
-                            \* or fsync commits, since it opened the file or was recalled: a
-                            \* direct write or append (a recall's flush commits as a close does)
+                            \* or fsync commits, since an open answered with a mode or a recall:
+                            \* a direct write or append (a recall's flush commits as a close does)
     SyncMtime,              \* and before an fdatasync's
     NoTimeoutAnswer,        \* a recall ends only by an acknowledgment or a fence
     AckNamesTerm,           \* an acknowledgment counts only in the owner term it names
@@ -315,9 +315,10 @@ OpenAttrs(n, m, first) ==
        /\ attr' = [attr EXCEPT ![n] = ~lr]
        /\ fetch' = Moved(n, "stale")
 
-\* A node's first handle, opened in mode m: cached unless m is WriteShared.
+\* A node's first handle, opened in mode m: cached unless m is WriteShared. An open the
+\* owner answers with no mode (Tier 1) owes no mtime commit, as the raise commits for it.
 Opened(n, m) ==
-    /\ dflags' = [dflags EXCEPT ![n] = Flags(m)]
+    /\ dflags' = [dflags EXCEPT ![n] = [Flags(m) EXCEPT !.mt = tier2]]
     /\ IF m = "WS"
        THEN hd' = [hd EXCEPT ![n] = @ + 1] /\ UNCHANGED hc
        ELSE hc' = [hc EXCEPT ![n] = @ + 1] /\ UNCHANGED hd
