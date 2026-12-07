@@ -11,10 +11,13 @@
 // continue that ends an if's body deleted; a slice bound moved by one; a call whose result is not
 // used deleted. A site that mentions a plant (a test-only bug switch) is skipped: the seeded tests
 // run with every plant off, so its mutant is the same program. -sites keeps the sites whose
-// "file.go:Func" matches. The unit tests run first, -jobs at a time, then the seeded tests cheapest
-// first, each split across -jobs processes; a mutant stops at the first that fails. A mutant is KILLED when a test fails, BUILD when it does not
-// compile (not counted), TIMEOUT past three times the test's unmutated time (at least 60 s, at most
-// -limit), and SURVIVED when every test passes. A test or build process ended by a signal gives no
+// "file.go:Func" matches. A planted-bug test (TestPlanted…) never runs: it expects a failure under a
+// plant, so its outcome says nothing of a mutant. The unit tests run first, -jobs at a time in one
+// process that stops at the first failure, then the seeded tests cheapest first, each split across
+// -jobs processes; a mutant stops at the first that fails. A mutant is KILLED when a test fails, even
+// if another hangs, BUILD when it does not compile (not counted), TIMEOUT past three times the test's
+// unmutated time (at least 60 s, at most -limit) with no test failed, and SURVIVED when every test
+// passes. A test or build process ended by a signal gives no
 // verdict and stops the run. Results are cached under the checkout's commit, the site, the operator
 // and the test with its seed count; a checkout with changes caches nothing.
 package main
@@ -181,22 +184,31 @@ func SeededTests(script, pkg string) []Seeded {
 // unitTests stands for the package's tests outside scripts/seeds.sh's list, run at their own seeds.
 var unitTests = Seeded{Name: "unit tests"}
 
+// planted is the name prefix of a planted-bug test: it expects a failure under a plant, so a
+// mutant that changes its outcome says nothing of whether a test catches the mutant, and gomut
+// never runs one.
+const planted = "TestPlanted"
+
 // Pick is the tests of pkg to run, script scripts/seeds.sh's text: names, a seeded one over its
-// per-commit seeds and any other at its own, or with no names the unit tests then the seeded ones.
-func Pick(script, pkg string, names []string) []Seeded {
-	seeded := SeededTests(script, pkg)
+// per-commit seeds and any other at its own, or with no names the unit tests then the seeded ones;
+// never a planted-bug test.
+func Pick(script, pkg string, names []string) ([]Seeded, error) {
+	seeded := slices.DeleteFunc(SeededTests(script, pkg), func(t Seeded) bool { return strings.HasPrefix(t.Name, planted) })
 	if len(names) == 0 {
-		return append([]Seeded{unitTests}, seeded...)
+		return append([]Seeded{unitTests}, seeded...), nil
 	}
 	var out []Seeded
 	for _, n := range names {
+		if strings.HasPrefix(n, planted) {
+			return nil, fmt.Errorf("%s is a planted-bug test, which says nothing of a mutant", n)
+		}
 		t := Seeded{Name: n}
 		if i := slices.IndexFunc(seeded, func(s Seeded) bool { return s.Name == n }); i >= 0 {
 			t = seeded[i]
 		}
 		out = append(out, t)
 	}
-	return out
+	return out, nil
 }
 
 // Result is a mutant's verdict on one test.
@@ -295,13 +307,12 @@ func (r *runner) run(key string, bin string, t Seeded, limit time.Duration) (Res
 	ctx, cancel := context.WithTimeout(r.stop, limit)
 	defer cancel()
 	start := time.Now()
+	// One process, or none with -jobs 0, which the tests use to show a cache miss as a pass.
 	procs, args := min(r.jobs, 1), []string{"-test.count", "1"}
 	switch {
 	case t == unitTests:
-		args = append(args, "-test.parallel", strconv.Itoa(max(r.jobs, 1)))
-		if len(r.seeded) > 0 {
-			args = append(args, "-test.skip", "^("+strings.Join(r.seeded, "|")+")$")
-		}
+		args = append(args, "-test.failfast", "-test.parallel", strconv.Itoa(max(r.jobs, 1)))
+		args = append(args, "-test.skip", "^("+strings.Join(append(slices.Clip(r.seeded), planted+".*"), "|")+")$")
 	case t.Seeds == 0:
 		args = append(args, "-test.run", "^"+t.Name+"$")
 	default:
@@ -328,6 +339,12 @@ func (r *runner) run(key string, bin string, t Seeded, limit time.Duration) (Res
 		return res, errInterrupted
 	case ctx.Err() != nil:
 		res.Verdict = "TIMEOUT"
+		for _, out := range outs {
+			if testFailed.Match(out.Bytes()) {
+				res.Verdict, res.Why = "KILLED", why(out.String())
+				break
+			}
+		}
 	default:
 		for i, err := range errs {
 			switch {
@@ -343,6 +360,9 @@ func (r *runner) run(key string, bin string, t Seeded, limit time.Duration) (Res
 	r.store(key, t, res)
 	return res, nil
 }
+
+// testFailed is the line a test that failed ends with, in a process cut while another test hangs.
+var testFailed = regexp.MustCompile(`(?m)^\s*--- FAIL: `)
 
 var failLine = regexp.MustCompile(`(?m)^\s+\S+_test\.go:\d+: (.+)$|^(panic: .+)$`)
 
@@ -630,7 +650,11 @@ func run(stop context.Context, pkg string, names []string, sites, cache string, 
 		return err
 	}
 	r := &runner{pkg: pkg, cache: cache, tree: tree, seeded: seeded, jobs: jobs, limit: limit, stop: stop}
-	rows, tests, err := r.Classify(muts, Pick(string(script), pkg, names))
+	tests, err := Pick(string(script), pkg, names)
+	if err != nil {
+		return err
+	}
+	rows, tests, err := r.Classify(muts, tests)
 	if err != nil {
 		return err
 	}

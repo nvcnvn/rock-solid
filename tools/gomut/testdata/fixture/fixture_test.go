@@ -22,3 +22,14 @@ func TestMinIsTheSmaller(t *testing.T) {
 		t.Fatal("Min of 1 and 2 is not 1")
 	}
 }
+
+// TestPlantedBugsFailTheRun stands for a planted-bug test, which gomut never runs: it fails if run.
+func TestPlantedBugsFailTheRun(t *testing.T) {
+	t.Fatal("gomut ran a planted-bug test")
+}
+
+// TestMinStopsPastTheSmaller hangs when Min always gives a.
+func TestMinStopsPastTheSmaller(t *testing.T) {
+	for i := 0; Min(i, 3) == i; i++ {
+	}
+}

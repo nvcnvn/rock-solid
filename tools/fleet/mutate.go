@@ -20,7 +20,8 @@ import (
 const mutUnits = 64
 
 // mutRun is a queued mutation run, d/mutate/<ID>/run.json: of a spec, Model, on its Cfgs, or of a
-// Go package, Model its directory, on its seeded tests Cfgs (all if none) at the sites Sites matches.
+// Go package, Model its directory, on its tests Cfgs (if none, its unit tests then its seeded ones)
+// at the sites Sites matches.
 type mutRun struct {
 	ID, Model, Commit string
 	Cfgs              []string
@@ -103,8 +104,8 @@ func argOK(model, a string) bool {
 }
 
 // queueMut queues a mutation run at the ref: of a spec, model, on cfgs or its ci configurations, or
-// of a Go package, model its directory, on the seeded tests cfgs or all of them, at the sites sites
-// matches.
+// of a Go package, model its directory, on the tests cfgs or else its unit tests then its seeded
+// ones, at the sites sites matches.
 func (f *fleet) queueMut(ctx context.Context, model string, cfgs []string, sites string) error {
 	model = strings.TrimPrefix(strings.TrimSuffix(model, "/"), "models/")
 	if !modelName.MatchString(model) {

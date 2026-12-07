@@ -11,9 +11,10 @@ import (
 	"time"
 )
 
-// On the fixture package the seeded test kills the mutants that change Max, the unit test those that
-// change Min, the equivalent ones survive, one that does not compile is BUILD, and a second run reads
-// every verdict from the cache.
+// On the fixture package the seeded test kills the mutants that change Max, the unit tests those
+// that change Min (the planted-bug test, which fails if run, does not run, nor does the seeded test
+// in the unit tier), the equivalent ones survive, one that does not compile is BUILD, and a second
+// run reads every verdict from the cache.
 func TestTheFixturesMutantsAreKilledSurviveOrDoNotBuild(t *testing.T) {
 	src, err := os.ReadFile("testdata/fixture/fixture.go")
 	if err != nil {
@@ -38,6 +39,9 @@ func TestTheFixturesMutantsAreKilledSurviveOrDoNotBuild(t *testing.T) {
 			if got := rows[i].res.Verdict; got != want[m.Func+" "+m.Op] {
 				t.Errorf("%s %s at line %d: %s, want %s", m.Func, m.Op, m.Line, got, want[m.Func+" "+m.Op])
 			}
+			if by := map[string]string{"Max": "TestMaxIsTheLarger", "Min": "unit tests"}[m.Func]; rows[i].res.Verdict == "KILLED" && rows[i].test != by {
+				t.Errorf("%s %s killed by %s, want %s", m.Func, m.Op, rows[i].test, by)
+			}
 		}
 		table := Table(r.pkg, muts, tests, rows)
 		if !strings.Contains(table, "on unit tests TestMaxIsTheLarger(20)\n") ||
@@ -52,15 +56,19 @@ func TestTheFixturesMutantsAreKilledSurviveOrDoNotBuild(t *testing.T) {
 	}
 }
 
-// A test named outside scripts/seeds.sh's list runs at its own seeds, and kills what it catches.
+// A test named outside scripts/seeds.sh's list runs at its own seeds, and kills what it catches; a
+// planted-bug test is never picked.
 func TestANamedTestOutsideTheSeedsListRunsAtItsOwnSeeds(t *testing.T) {
-	script := "tests=\"\ntestdata/fixture TestMaxIsTheLarger 20\n\"\n"
-	if got := Pick(script, "testdata/fixture", nil); !slices.Equal(got, []Seeded{unitTests, {"TestMaxIsTheLarger", 20}}) {
-		t.Errorf("with no names: %v", got)
+	script := "tests=\"\ntestdata/fixture TestMaxIsTheLarger 20\ntestdata/fixture TestPlantedBugsFailTheRun 5\n\"\n"
+	if got, err := Pick(script, "testdata/fixture", nil); err != nil || !slices.Equal(got, []Seeded{unitTests, {"TestMaxIsTheLarger", 20}}) {
+		t.Errorf("with no names: %v %v", got, err)
 	}
-	tests := Pick(script, "testdata/fixture", []string{"TestMinIsTheSmaller", "TestMaxIsTheLarger"})
-	if !slices.Equal(tests, []Seeded{{"TestMinIsTheSmaller", 0}, {"TestMaxIsTheLarger", 20}}) {
-		t.Fatalf("named: %v", tests)
+	if got, err := Pick(script, "testdata/fixture", []string{"TestPlantedBugsFailTheRun"}); err == nil {
+		t.Errorf("a named planted-bug test was picked: %v", got)
+	}
+	tests, err := Pick(script, "testdata/fixture", []string{"TestMinIsTheSmaller", "TestMaxIsTheLarger"})
+	if err != nil || !slices.Equal(tests, []Seeded{{"TestMinIsTheSmaller", 0}, {"TestMaxIsTheLarger", 20}}) {
+		t.Fatalf("named: %v %v", tests, err)
 	}
 	src, err := os.ReadFile("testdata/fixture/fixture.go")
 	if err != nil {
@@ -78,6 +86,29 @@ func TestANamedTestOutsideTheSeedsListRunsAtItsOwnSeeds(t *testing.T) {
 	for i, m := range muts {
 		if got := rows[i].res.Verdict; got != map[string]string{"> to >=": "SURVIVED"}[m.Op] && got != "KILLED" {
 			t.Errorf("Min %s: %s", m.Op, got)
+		}
+	}
+}
+
+// A unit test that fails kills the mutant even when another test of the unit tier's process hangs
+// on it: Min's dropped return fails TestMinIsTheSmaller at once and hangs TestMinStopsPastTheSmaller.
+func TestAUnitTestsFailureKillsThoughAnotherOfTheTierHangs(t *testing.T) {
+	src, err := os.ReadFile("testdata/fixture/fixture.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	muts, err := Mutants("fixture.go", src, regexp.MustCompile(`:Min$`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{pkg: "testdata/fixture", seeded: []string{"TestMaxIsTheLarger"}, jobs: 2, limit: 5 * time.Second, stop: context.Background()}
+	rows, _, err := r.Classify(muts, []Seeded{unitTests})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range muts {
+		if m.Op == "drop return" && rows[i].res.Verdict != "KILLED" {
+			t.Errorf("Min drop return: %s %s, want KILLED by TestMinIsTheSmaller", rows[i].res.Verdict, rows[i].res.Why)
 		}
 	}
 }
