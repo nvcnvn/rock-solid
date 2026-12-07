@@ -46,4 +46,4 @@ One file per phase, or per part of a long one, in build order:
 - [Phase 6: file system test runs](phase-6-testing.md)
   - File system test runs
 - [Phase 7: Tier 2 cache coherence](phase-7.md)
-  - Cache modes · Handing the registry over · Real mounts and SMB · Seeing it work
+  - Cache modes · Real mounts and SMB · Seeing it work
