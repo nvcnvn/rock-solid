@@ -100,8 +100,10 @@ item builds for it:
 - **Work has priority classes**: the gate, then agents' `boxrun.sh` runs, then the sweep and soak. The
   probe and yield that give a host back to its owner give it to a higher class: work of a higher class
   waiting for a host ends that host's lower-class chunk at the next probe, unrecorded, and starts in its
-  place. `boxrun.sh` becomes a client that queues its run with the fleet in place of polling each host's
-  heavy lock, and the lock goes.
+  place. Agents' runs already reach hosts this way: `boxrun.sh` books each in the host's own ledger
+  (`~/runs/res` on Linux, `res` on the Mac), several at once when they fit, and the fleet yields to a run
+  booked there or waiting for room. A gate part books in the same ledgers, ahead of agents' runs,
+  rather than in a queue the fleet keeps.
 - **A unit of work is a command at an exact commit** in a clean worktree on its host, pushed there as
   a chunk's commit is now, with the cores and memory it needs; one host may run several units when they
   fit. A gate part is sized by the job it replaces, not by idle cores, and waits for a host that fits.
