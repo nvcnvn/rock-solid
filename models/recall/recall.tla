@@ -48,8 +48,10 @@ CONSTANTS
     AttrSizeFromOwner,      \* step 4's answers carry the size read at the owner
     WriterDropsAttrs,       \* the writer answered WriteShared drops its kernel's attributes
     AnswerAfterRecall,      \* the owner answers the open or write only after the recall
-    WriterMtime,            \* a daemon commits a new mtime before its first direct write since
-                            \* it was recalled or its first write was answered WriteShared
+    WriterMtime,            \* a daemon commits a new mtime before its first store that no close
+                            \* or fsync commits, since it opened the file or was recalled: a
+                            \* direct write or append (a recall's flush commits as a close does)
+    SyncMtime,              \* and before an fdatasync's
     NoTimeoutAnswer,        \* a recall ends only by an acknowledgment or a fence
     AckNamesTerm,           \* an acknowledgment counts only in the owner term it names
     AckNamesRecall,         \* and only for the recall, by its number in the term, it names
@@ -85,8 +87,8 @@ SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : x >= y
 \* requests with timeout 0, owes an mtime commit before its next direct write (mt), and
 \* has answered every attribute request with timeout 0 since it last dropped the kernel's
 \* attributes (rv): not at a first open, whose LOOKUP was answered before the mode was known.
-Flags(m) == CASE m = "Ex" -> [buffer |-> TRUE, direct |-> FALSE, reval |-> FALSE, mt |-> FALSE, rv |-> FALSE]
-              [] m = "RS" -> [buffer |-> FALSE, direct |-> FALSE, reval |-> FALSE, mt |-> FALSE, rv |-> FALSE]
+Flags(m) == CASE m = "Ex" -> [buffer |-> TRUE, direct |-> FALSE, reval |-> FALSE, mt |-> TRUE, rv |-> FALSE]
+              [] m = "RS" -> [buffer |-> FALSE, direct |-> FALSE, reval |-> FALSE, mt |-> TRUE, rv |-> FALSE]
               [] m = "WS" -> [buffer |-> FALSE, direct |-> TRUE, reval |-> TRUE, mt |-> TRUE, rv |-> FALSE]
 \* The number of the owner's next recall in its term. A number is reused once no recall or
 \* acknowledgment of the term carries it, which the owner could not tell from a new one.
@@ -476,6 +478,20 @@ Fsync(n) ==
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
 
+\* fdatasync(): the daemon flushes its buffer, first committing a new mtime if it owes one,
+\* and commits the size, with the mtime, only when the flushed writes extend it.
+Fdatasync(n) ==
+    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ Buffered(n) # {}
+    /\ LET owed == SyncMtime /\ dflags[n].mt
+       IN /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
+          /\ size' = Max(size, SetMax({r + 1 : r \in Buffered(n)}))
+          /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+          /\ IF owed \/ size' # size THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+          /\ dflags' = IF owed THEN [dflags EXCEPT ![n].mt = FALSE] ELSE dflags
+    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
+
 -----------------------------------------------------------------------------
 \* Mapped pages.
 
@@ -846,7 +862,8 @@ AttrExpire(n) ==
 
 Next ==
     \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
-          \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ Fsync(n) \/ AttrReply(n)
+          \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ Fsync(n) \/ Fdatasync(n)
+                              \/ AttrReply(n)
                               \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n)
                               \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
           \/ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)

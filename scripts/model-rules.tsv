@@ -160,6 +160,7 @@ recall/neg-recall-spares-held	open	Recalls at the daemon
 recall/neg-rereg-no-mode	open	Cache modes at the owner
 recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
 recall/neg-reval-same-mtime	open	Recalls at the daemon
+recall/neg-sync-no-mtime	open	Recalls at the daemon
 recall/neg-timeout-answer	open	Cache modes under the seeded run
 recall/neg-writer-keeps-attrs	open	Recalls at the daemon
 recall/neg-writer-no-mtime	open	Recalls at the daemon
