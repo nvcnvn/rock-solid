@@ -69,7 +69,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 		return runToken(args[1:], stdout, stderr)
 	}
 	var c collector
-	fs := flag.NewFlagSet("support-bundle", flag.ContinueOnError)
+	fs := newFlagSet("support-bundle", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
 	since := fs.String("since", "24h", "the window's start: an RFC 3339 time, or a duration back from now")
@@ -133,7 +133,7 @@ func runBundle(args []string, stdout, stderr io.Writer) int {
 
 // runToken is `rock-solid support-bundle token`.
 func runToken(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("support-bundle token", flag.ContinueOnError)
+	fs := newFlagSet("support-bundle token", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	keyPath := fs.String("key", "", "the bundle's key file, <path>.key")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *keyPath == "" {
@@ -411,7 +411,7 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, debugUsage)
 		return ops.ExitUsage
 	}
-	fs := flag.NewFlagSet("debug "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("debug "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, debugUsage); fs.PrintDefaults() }
 	seedsN := fs.Int("seeds", 20, "replay: the seeds to run")

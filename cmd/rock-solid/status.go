@@ -416,7 +416,7 @@ func (c *collector) wait(d time.Duration) {
 // line it cannot parse.
 func runStatus(args []string, stdout, stderr io.Writer) int {
 	var c collector
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs := newFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
 	out := fs.String("o", "text", "the output: text or json")
@@ -522,7 +522,7 @@ func changes(was, now *ops.Status) []string {
 // runExplain is `rock-solid explain pg|pool|mount|node|disk|group|volume <name> [flags]`.
 func runExplain(args []string, stdout, stderr io.Writer) int {
 	var c collector
-	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
+	fs := newFlagSet("explain", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
 	pos, err := parseAnyOrder(fs, args)

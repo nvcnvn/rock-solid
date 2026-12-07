@@ -1,0 +1,135 @@
+# Getting started
+
+This tutorial runs a whole rock-solid cluster on one Linux machine, without Kubernetes: one control-plane
+voter, one storage node whose disk is a file, and a filesystem volume mounted at `/mnt/rs`. You write a
+file to it, then read the cluster's health with `rock-solid status`. It takes about ten minutes. Nothing
+here survives the loss of the machine: it is for learning the commands, not for data.
+
+You need:
+
+- Linux 6.12 or later, amd64 or arm64, with io_uring enabled (`sysctl kernel.io_uring_disabled` prints 0)
+  and FUSE loaded (`sudo modprobe fuse`).
+- Root, through `sudo`: the storage node opens its disk with `O_DIRECT` and mounts through `/dev/fuse`.
+- Go 1.27 and git, to build the binary. No release is published yet, so every install builds from a clone.
+- About 5 GiB free under `/var/lib`.
+
+## 1. Build the binary
+
+```console
+$ git clone https://github.com/nvcnvn/rock-solid.git
+$ cd rock-solid
+$ CGO_ENABLED=0 go build -trimpath -o rock-solid ./cmd/rock-solid
+$ sudo install -m 755 rock-solid /usr/local/bin/rock-solid
+```
+
+`rock-solid` with no arguments lists every command; the [command line reference](reference/cli.md) has
+them with their flags.
+
+## 2. Give the storage node a disk
+
+A storage node formats a device only if its first 64 MiB read as zeros, so it never overwrites a drive
+that holds something. A new sparse file reads as zeros:
+
+```console
+$ sudo mkdir -p /var/lib/rock-solid /mnt/rs
+$ sudo fallocate -l 4G /var/lib/rock-solid/disk1
+```
+
+On a real host you name a whole drive by its `/dev/disk/by-id/` path instead, after zeroing its first
+64 MiB ([Install on Kubernetes](how-to/install.md#requirements)).
+
+## 3. Start the voter and the storage node
+
+The control-plane voter keeps the cluster map: the pools, where each piece of data lives, which disks
+are up. Its first start with `-format` creates its log file:
+
+```console
+$ sudo rock-solid ctl -node 1 -voters 1=127.0.0.1:7000 -disk /var/lib/rock-solid/ctl.disk -format \
+    -admin 127.0.0.1:9401 > ctl.log 2>&1 &
+```
+
+The storage node serves the disk, and with `-mount` it is also the client that mounts volume 1 at
+`/mnt/rs` once the volume exists:
+
+```console
+$ sudo rock-solid node -node 2 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 \
+    -device /var/lib/rock-solid/disk1 -admin 127.0.0.1:9400 -mount 1:/mnt/rs > node.log 2>&1 &
+```
+
+Node IDs are yours to choose, each used once. The admin ports (9401 and 9400) are where `rock-solid
+status` reads each daemon's own report.
+
+## 4. Create a pool and a volume
+
+A pool says how many copies of the data to keep and where. With one disk there is room for one copy:
+preset `none`. The command fails until the voter has elected itself and the disk has joined, so retry it:
+
+```console
+$ until rock-solid pool 1 -ctl 1=127.0.0.1:7000 -preset none; do sleep 2; done
+pool 1 set
+```
+
+Then a 10 GiB filesystem volume in that pool. It is volume 1, the one the node waits to mount:
+
+```console
+$ rock-solid volume create -pool 1 -size 10737418240 -ctl 1=127.0.0.1:7000 -peers 2=127.0.0.1:7100
+volume 1 created
+```
+
+## 5. Write a file
+
+```console
+$ until mountpoint -q /mnt/rs; do sleep 1; done
+$ echo hello | sudo tee /mnt/rs/hello.txt
+hello
+$ cat /mnt/rs/hello.txt
+hello
+$ df -h /mnt/rs
+Filesystem      Size  Used Avail Use% Mounted on
+rock-solid:1     10G  4.0K   10G   1% /mnt/rs
+```
+
+`df` shows the volume's 10 GiB size: a volume's size is a quota on the sum of its files' sizes.
+
+## 6. Read the cluster's health
+
+```console
+$ rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9400 --kubectl none
+default · 2026-12-07 14:39:30 UTC · read 2 of 2 nodes
+releases  1 (v0.0.0-20261207143832-c3ff02d5386a) on node-1, node-2 · format level 1
+DEGRADED
+Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. metadata group 2: 1 of 3 voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata.
+→ next: rock-solid explain group 2
+now
+  ■ metadata group 2: 1 of 3 voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata · group_short
+      → rock-solid explain group 2
+coming up
+  nothing
+nodes     1 up
+pgs       128: 128 with all copies, 0 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
+groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
+mounts    1: 1 working, 0 cut off, 0 waiting or failed, 0 on nodes this collector can't reach
+map       the leading voter node-1's, applied index 13, table 7
+```
+
+`status` reads every daemon's admin port directly, sets each report beside the cluster map, and prints
+one state with the sentence behind it, the items under **now** and **coming up**, each with the command
+that explains it, and a summary. Its exit code is the state (here 1, Degraded). The file's metadata lives
+in a metadata group, replicated by three voters on three nodes that hold metadata; with one storage node it
+has one, so this cluster reads **DEGRADED**. That is expected here: on three storage nodes the same steps
+read **HEALTHY**. `--nodes` names where
+to start reading; after its first full read `status` saves the node list and finds the nodes again by
+itself. [Read why the cluster is not healthy](how-to/troubleshoot.md) walks through the output.
+
+## Clean up
+
+```console
+$ sudo umount /mnt/rs
+$ kill %2 %1
+$ sudo rm -rf /var/lib/rock-solid
+```
+
+## Next
+
+- [Install on Kubernetes](how-to/install.md): three hosts, the CSI driver, ReadWriteMany volumes for pods.
+- [Overview](concepts/overview.md): what the voter, the storage node and the client each do.

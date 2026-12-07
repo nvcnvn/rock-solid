@@ -52,7 +52,7 @@ func runNodeAction(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 
 func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var c collector
-	fs := flag.NewFlagSet("node", flag.ContinueOnError)
+	fs := newFlagSet("node", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c.flags(fs)
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
@@ -213,7 +213,7 @@ const stopUsage = `usage: rock-solid node safe-to-stop <node> [-o text|json] [st
 // runSafeToStop is `rock-solid node safe-to-stop <node> [flags]`.
 func runSafeToStop(args []string, stdout, stderr io.Writer) int {
 	var c collector
-	fs := flag.NewFlagSet("safe-to-stop", flag.ContinueOnError)
+	fs := newFlagSet("safe-to-stop", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c.flags(fs)
 	out := fs.String("o", "text", "the output: text or json")

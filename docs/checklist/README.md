@@ -12,6 +12,7 @@ Items are in build order within a phase. An item can start once the items it use
 - New invariants are registered with the simulator's checker in the same change.
 - `scripts/seeds.sh` passes, with every new seeded property test in its list, and every failing seed found so far is a regression test.
 - `docs/design/` matches the code, and `docs/tech-debts.md` lists any pin or workaround.
+- An item an operator runs or sees (a command, a flag, a state, a procedure) updates its page under `docs/operator/`: a how-to for a task, the reference for a flag or state.
 - A change to a protocol that a model under `models/` covers updates that model and, where they change, its negative variants and their rows in `scripts/model-rules.tsv` in the same change, and `scripts/models.sh ci` passes; the model gate (`scripts/model-gate.sh`) holds each commit to it. A protocol no model covers gets its model before its code, and code that has a model is held to it ([From spec to code](../design/protocol-models.md#protocol-models)). `deep` runs come at milestones, and no item waits for one.
 
 ## Map

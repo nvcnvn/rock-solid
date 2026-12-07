@@ -51,7 +51,7 @@ func (e *exporter) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 // runExporter is `rock-solid exporter`: the collector as a process, its verdicts on /metrics.
 func runExporter(args []string, stderr io.Writer) int {
 	var e exporter
-	fs := flag.NewFlagSet("exporter", flag.ContinueOnError)
+	fs := newFlagSet("exporter", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	e.c.flags(fs)
 	listen := fs.String("listen", ":9410", "the address /metrics is served on")

@@ -1,0 +1,54 @@
+# Back up and restore metadata
+
+Copies on several nodes protect data and metadata from a failed disk or node, not from a bug that writes
+wrong metadata to every copy alike. A metadata export is a copy outside the cluster's own storage code,
+checked before it counts.
+
+## Exports
+
+**When:** always. The chart runs one daily (`metaExport.schedule`) to a PersistentVolumeClaim of its own;
+off Kubernetes, run it from cron.
+
+```console
+$ rock-solid meta export -to /var/backups/rock-solid -ctl $CTL -peers $PEERS
+```
+
+Each export is one file named by its UTC time. The command reads it back and checks it (every directory
+entry names an inode, link counts and byte counts match), writes the verdict beside it as `.verified` or
+`.failed`, and keeps the newest verified export of each of the last `-daily` days (7) and `-weekly` weeks
+(4); a failed one never ages out a verified one. It exits 4 when the checks fail.
+
+**Check:** `status` raises AT RISK when the newest export failed its checks, or when none was recorded for
+twice `-every` (24 hours): exports that stopped are news. The data itself is not in an export, only the
+metadata that names it.
+
+## Restore
+
+**When:** the metadata is damaged (an export fails its checks, `status` reads SAFETY CHECK FAILED on a
+metadata rule) or a metadata group lost the majority of its voters' disks.
+
+A restore loses every metadata change since the export: a file created after it is gone, and a file
+deleted after it may have lost its bytes. The control plane itself is not restored, and must be running.
+
+1. Stop every workload that mounts a volume, every mounter and every storage node.
+2. On each host, list the chunks on its stopped disks that the export names no file for, to look at
+   before anything frees them:
+
+    ```console
+    $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -disks /dev/disk/by-id/nvme-EXAMPLE
+    ```
+
+3. On one host, with the control plane up:
+
+    ```console
+    $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL -peers $PEERS
+    ```
+
+    It replaces every metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to
+    start the storage nodes again, and loads the groups from the export.
+
+4. Start the storage nodes, then the mounters and workloads.
+5. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led.
+
+The export file's suffix and directory are what `meta export` wrote; `ls` the directory for the newest
+`.rsx` with a `.verified` beside it.

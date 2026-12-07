@@ -1,0 +1,55 @@
+# Performance
+
+## What to expect
+
+rock-solid is not tuned yet, and no multi-node throughput figure has been measured. One single-node run is
+kept as a record ([FUSE single-node overhead](https://github.com/nvcnvn/rock-solid/blob/main/docs/benchmarks/fuse-single-node.md)): one storage node whose
+disk is a file on a consumer NVMe drive without power-loss protection, mounted through FUSE on the same
+machine, against ext4 on that drive. It measures what FUSE and the daemon add per operation, not what a
+cluster delivers. From its entry of 2026-12-02 (main `45372364`), mean latency at queue depth 1 unless
+stated:
+
+| Operation | rock-solid | ext4 on the same drive |
+| --- | --- | --- |
+| 4K random read, `O_DIRECT` | 143 µs | 79 µs |
+| 4K random write, `O_DIRECT` | 494 to 520 µs | 10 µs (not durable) |
+| 4K random write with `fdatasync` | 494 to 503 µs | 483 µs |
+| 4K random read, 32 deep | 59,000 to 61,000 IOPS | 236,000 IOPS |
+| 4K random write, 32 deep | 16,000 IOPS | 311,000 IOPS |
+| 1 MiB sequential read / write, `O_DIRECT` | 312 to 334 / 181 MiB/s | 843 / 2,109 MiB/s |
+| `stat` after a cache miss | 72 µs | 1.7 µs |
+| create a small file, write 100 bytes, close | 1.7 to 2.0 ms | 23 µs |
+| untar 2,052 entries and sync | 5.3 s | 0.07 s |
+
+Every write rock-solid acknowledges is durable, so a 4K write costs about one drive flush: 0.4 ms on a
+consumer drive, far less on drives with power-loss protection. Reads of a file cached on the node run at
+page-cache speed. Metadata-heavy work (many small files) pays a replicated commit per create or unlink,
+which is where it is slowest against a local filesystem.
+
+## Sizing
+
+- **Nodes:** three storage nodes for `rep3`, one per host, plus one or three voters (they can share the
+  hosts). Metadata groups always want three nodes that hold metadata.
+- **Drives:** whole drives, NVMe or SATA SSD. Usable space under `rep3` is a third of raw, and a pool is
+  full when its fullest disk is: keep the disks of a pool about the same size. `status` and
+  `explain pool` report raw, usable, stored and free, and whether the pool still fits after losing its
+  largest node.
+- **Memory:** `-memory <MiB>` (`memory` in a chart storage node's entry) bounds a daemon: the Go heap is
+  held at the budget less the buffers mapped outside it. 0, the default, sets no bound.
+- **Local disk:** 1 GiB per voter for its log, and up to 2 GiB of flight-recorder files per daemon under
+  `/var/lib/rock-solid` (`-recorder-bytes`, kept 7 days).
+- **Network:** every write crosses the network once per copy; 10 GbE or faster suits it.
+
+## Knobs
+
+| Knob | Where | Effect |
+| --- | --- | --- |
+| Copies | `rock-solid pool <id> -preset rep2\|rep3\|none`, or `-replicas` and `-min-live` | Fewer copies, less write traffic and more usable space, less safety |
+| `-write-limit` | pool | The fill, in percent, past which writes that add data are refused; `NearFull` warns 10 points below |
+| `-pg-count` | pool | PGs over the pool's disks: more spread rebuilds wider |
+| `-memory` | `ctl`, `node` | The daemon's memory budget |
+| `-max-replay-bytes` | `ctl` | Log written between checkpoints: bounds a voter's restart time |
+| `-trace-records` | `ctl`, `node` | Each loop's in-memory trace ring, counted in `-memory` |
+
+Every flag is in the [command line reference](../reference/cli.md); pool settings are in
+[Configuration](../reference/config.md#pool-settings).

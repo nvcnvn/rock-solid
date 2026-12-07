@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"math/rand/v2"
@@ -189,54 +190,9 @@ type daemon interface {
 }
 
 func main() {
-	var p daemon
-	var err error
-	switch {
-	case len(os.Args) >= 2 && os.Args[1] == "ctl":
-		var cfg ctlConfig
-		if cfg, err = parseCtl(os.Args[2:]); err == nil {
-			p, err = newCtl(cfg)
-		}
-	case len(os.Args) >= 3 && os.Args[1] == "node" && os.Args[2] == "safe-to-stop":
-		os.Exit(runSafeToStop(os.Args[3:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 3 && os.Args[1] == "node" && nodeActions[os.Args[2]] != 0:
-		os.Exit(runNodeAction(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "node":
-		var cfg nodeConfig
-		if cfg, err = parseNode(os.Args[2:]); err == nil {
-			p, err = newNode(cfg)
-		}
-	case len(os.Args) >= 2 && (os.Args[1] == "disk" || os.Args[1] == "pool" || os.Args[1] == "pg"):
-		os.Exit(runAdmin(os.Args[1:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "inspect":
-		os.Exit(runInspect(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "volume":
-		os.Exit(runVolume(os.Args[1:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "status":
-		os.Exit(runStatus(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "exporter":
-		os.Exit(runExporter(os.Args[2:], os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "audit":
-		os.Exit(runAudit(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "explain":
-		os.Exit(runExplain(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "support-bundle":
-		os.Exit(runBundle(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "debug":
-		os.Exit(runDebug(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "facts":
-		os.Exit(runFacts(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "csi":
-		os.Exit(runCSI(os.Args[2:], os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "meta":
-		os.Exit(runMeta(os.Args[1:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "upgrade":
-		os.Exit(runUpgrade(os.Args[2:], os.Stdout, os.Stderr))
-	case len(os.Args) >= 2 && os.Args[1] == "holder":
-		os.Exit(runHolder(os.Args[2:], os.Stderr))
-	default:
-		fmt.Fprintln(os.Stderr, "usage: rock-solid ctl|node|holder|upgrade|disk|pool|pg|volume|meta|inspect|status|explain|audit|exporter|facts|support-bundle|debug|csi [flags]")
-		os.Exit(2)
+	p, code, err := dispatch(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	if p == nil && err == nil {
+		os.Exit(code)
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -257,6 +213,69 @@ func main() {
 // every start, so a service manager should not restart it (systemd's RestartPreventExitStatus).
 const exitDeleted = 3
 
+// dispatch runs the command args name and returns its exit code, or for a daemon's command the
+// daemon to run, or why it cannot start.
+func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon, int, error) {
+	if len(args) == 0 {
+		usage(stderr)
+		return nil, 2, nil
+	}
+	sub := ""
+	if len(args) > 1 {
+		sub = args[1]
+	}
+	switch cmd := args[0]; {
+	case cmd == "ctl":
+		cfg, err := parseCtl(args[1:])
+		if err != nil {
+			return nil, 0, err
+		}
+		p, err := newCtl(cfg)
+		return p, 0, err
+	case cmd == "node" && sub == "safe-to-stop":
+		return nil, runSafeToStop(args[2:], stdout, stderr), nil
+	case cmd == "node" && nodeActions[sub] != 0:
+		return nil, runNodeAction(args[1:], stdin, stdout, stderr), nil
+	case cmd == "node":
+		cfg, err := parseNode(args[1:])
+		if err != nil {
+			return nil, 0, err
+		}
+		p, err := newNode(cfg)
+		return p, 0, err
+	case cmd == "disk" || cmd == "pool" || cmd == "pg":
+		return nil, runAdmin(args, stdout, stderr), nil
+	case cmd == "inspect":
+		return nil, runInspect(args[1:], stdout, stderr), nil
+	case cmd == "volume":
+		return nil, runVolume(args, stdout, stderr), nil
+	case cmd == "status":
+		return nil, runStatus(args[1:], stdout, stderr), nil
+	case cmd == "exporter":
+		return nil, runExporter(args[1:], stderr), nil
+	case cmd == "audit":
+		return nil, runAudit(args[1:], stdout, stderr), nil
+	case cmd == "explain":
+		return nil, runExplain(args[1:], stdout, stderr), nil
+	case cmd == "support-bundle":
+		return nil, runBundle(args[1:], stdout, stderr), nil
+	case cmd == "debug":
+		return nil, runDebug(args[1:], stdout, stderr), nil
+	case cmd == "facts":
+		return nil, runFacts(args[1:], stdout, stderr), nil
+	case cmd == "csi":
+		return nil, runCSI(args[1:], stderr), nil
+	case cmd == "meta":
+		return nil, runMeta(args, stdout, stderr), nil
+	case cmd == "upgrade":
+		return nil, runUpgrade(args[1:], stdout, stderr), nil
+	case cmd == "holder":
+		return nil, runHolder(args[1:], stderr), nil
+	}
+	usage(stderr)
+	return nil, 2, nil
+}
+
 func exitStatus(err error) int {
 	if errors.Is(err, meta.ErrDeleted) {
 		return exitDeleted
@@ -266,7 +285,7 @@ func exitStatus(err error) int {
 
 func parseCtl(args []string) (ctlConfig, error) {
 	var cfg ctlConfig
-	fs := flag.NewFlagSet("ctl", flag.ContinueOnError)
+	fs := newFlagSet("ctl", flag.ContinueOnError)
 	node := fs.Uint("node", 0, "this voter's node ID, one of -voters")
 	voters := fs.String("voters", "", "the group's voters as node=host:port, comma-separated: their addresses, and the group's configuration at the voter's first start alone")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
@@ -319,6 +338,20 @@ func parseCtl(args []string) (ctlConfig, error) {
 		cfg.Listen = ap
 	}
 	return cfg, nil
+}
+
+// parseHolder is `rock-solid holder`'s socket, or "" and the exit code for a command line it cannot parse.
+func parseHolder(args []string, stderr io.Writer) (string, int) {
+	fs := newFlagSet("holder", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	sock := fs.String("socket", "", "the Unix socket daemons hand descriptors to")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *sock == "" {
+		if err == nil {
+			fmt.Fprintln(stderr, "usage: rock-solid holder --socket path")
+		}
+		return "", ops.ExitUsage
+	}
+	return *sock, 0
 }
 
 // flagsOf is the value of each of fs's flags.
@@ -375,7 +408,7 @@ func (d *devices) Set(s string) error { *d = append(*d, s); return nil }
 
 func parseNode(args []string) (nodeConfig, error) {
 	var cfg nodeConfig
-	fs := flag.NewFlagSet("node", flag.ContinueOnError)
+	fs := newFlagSet("node", flag.ContinueOnError)
 	node := fs.Uint("node", 0, "this node's ID, above 0 and no voter's")
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")

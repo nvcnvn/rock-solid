@@ -275,7 +275,7 @@ func (f upgradeFiles) lock() (*os.File, error) {
 // runUpgrade is `rock-solid upgrade`.
 func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	var c collector
-	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	fs := newFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c.flags(fs)
 	restart := fs.String("restart", "", "the command that restarts one node on its new release, {node} its name and {id} its ID")

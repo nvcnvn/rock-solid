@@ -2,8 +2,8 @@
 # Runs the model gate, the file size limits, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land, the
-# plants analyzer and gate-branch's plan, and the ops test that reads the design, run when the change since origin/main touches what they read; --full, which
-# the gate runs, runs all six.
+# plants analyzer and gate-branch's plan, the ops test that reads the design and the operator pages' tests, run when the change since origin/main touches
+# what they read; --full, which the gate runs, runs all seven.
 #   scripts/lint.sh [--full]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,6 +48,11 @@ script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' .git
 # The one Go test that reads the design, which the gate's test jobs skip for a change of documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/design/*' docs/design.md; then
 	go test -count=1 -run '^TestRuleReasonsResolve$' ./internal/ops >/dev/null
+fi
+# The operator pages' tests: the generated CLI reference and every command the pages show, run against the
+# fixture where marked. The gate's test jobs skip them for a change of documents only.
+if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/operator/*' 'cmd/*' 'internal/ops/*'; then
+	out=$(go test -count=1 -run '^(TestCLIReference|TestOperatorDocs)$' ./cmd/rock-solid 2>&1) || { echo "$out" >&2; exit 1; }
 fi
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
