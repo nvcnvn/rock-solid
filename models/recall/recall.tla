@@ -19,7 +19,10 @@
 \* size and a higher one past it, so writing it extends the file. Each write gets the
 \* next number, and a region holds the number of the write it last stored (0 at first).
 \* An append (O_APPEND) takes the file's append key, a lock key free at its holder's fence,
-\* stores at the size it read, then commits the size. A mapping's pages are the kernel's,
+\* stores at the size it read, then commits the size. A cached handle's append puts its
+\* number in the kernel's page at the offset the kernel's size gave, where it compares newer
+\* than any write: no property sees those bytes, which the file never had there, as wrong
+\* (the window step 4 of cache-coherence.md names). A mapping's pages are the kernel's,
 \* refreshed only when the node takes attributes, and its reads are checked apart from
 \* read()'s. Each rule the design states is a BOOLEAN constant: the ci
 \* and deep configurations set every one TRUE, and each negative configuration turns one off.
