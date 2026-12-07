@@ -38,6 +38,7 @@ var Rules = []Rule{
 	{"member_down", Degraded, "the disk record's down marks", "#epoch-changes-and-failure-detection", "bring the node back before its refill starts"},
 	{"pg_short", Degraded, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "wait for recovery"},
 	{"pg_peering", Degraded, "each PG's primary state", "#epoch-changes-and-failure-detection", "wait for peering to finish"},
+	{"write_stuck", Degraded, "each PG primary's oldest client write it has not answered, and the disks that write waits on", "#epoch-changes-and-failure-detection", "check the disks explain pg names the write waiting on and the links to their nodes: a member silent past member_timeout should have been marked down"},
 	{"pg_unknown", Degraded, "which PGs neither their primary nor the leader reports", "#health-states", "reach the PG's primary or a control-plane voter"},
 	{"group_short", Degraded, "each group's voters up and placed", "#metadata-layer-metastore", "bring a voter's node back"},
 	{"electing", Degraded, "the control-plane voters that answered, none a leader under its lease, or a metadata group's voters read with a majority up, none naming a leader, for less than a failover", "#health-states", "wait for the election, then reach a voter if it lasts"},

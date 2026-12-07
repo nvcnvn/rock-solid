@@ -144,3 +144,43 @@ func TestTablesAreAppliedAsDeltasAndFetchedWholeAfterAGap(t *testing.T) {
 		t.Fatalf("a CRC mismatch: fetch %d whole %v", c.fetch[0], c.whole[0])
 	}
 }
+
+// A write a primary lacking its chunk holds counts among its PG's writes from when the primary took
+// it, and keeps that time once the recovery lets it go, so a client stalled behind a recovery shows
+// its wait (#107).
+func TestAWriteHeldBehindARecoveryKeepsItsAge(t *testing.T) {
+	t.Parallel()
+	tbl := rtable(4, 2)
+	_, e := tbl.entry(pg0)
+	e.Members[2].Mark = MarkDown
+	c := newRCluster(t, tbl)
+	ch := chunkIn(pg0, 4, 0)
+	c.until(c.write(pg0, ch, 0, []byte{1}))
+	p := c.reps[2]
+	p.plant.noRecovery = true
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1, Mark: MarkDown}, {Disk: 2}}
+	}), true)
+	id := c.write(pg0, ch, 0, []byte{2})
+	c.settle()
+	n, took, held, waits := p.Writes(pg0, nil)
+	if n != 1 || took == 0 || !held || len(waits) != 0 {
+		t.Fatalf("the primary's writes: %d, the oldest taken at %d, held %v, waiting on %v; want 1 held", n, took, held, waits)
+	}
+	c.runFor(2 * MemberTimeoutAfter)
+	p.plant.noRecovery = false
+	for len(p.leads[p.lead(pg0)].held) > 0 {
+		if !c.step() {
+			t.Fatal("the held write was never let go")
+		}
+	}
+	if _, ok := c.cl.replies[id]; ok {
+		t.Fatal("the write was answered as the recovery let it go")
+	}
+	if n, at, held, _ := p.Writes(pg0, nil); n != 1 || at != took || held {
+		t.Fatalf("the primary's writes once let go: %d, the oldest taken at %d, held %v; want 1 taken at %d", n, at, held, took)
+	}
+	c.until(id)
+}

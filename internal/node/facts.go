@@ -193,16 +193,23 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				if gated == nil {
 					gated = r.Store().Gated(p.ID, pgs)
 				}
-				mf := ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
-					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated}
+				var mf *ops.Member
+				dst, mf = grow(dst)
+				*mf = ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
+					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
+					PeerWaits: mf.PeerWaits[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
 				mf.ReadLease = r.ReadLease(ctx, pg)
 				if l, ok := r.Lead(pg, e.Interval); ok {
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
-					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, nil)
+					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, mf.PeerWaits)
 					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
+					var at core.Tick
+					if mf.Writes, at, mf.OldestWriteHeld, mf.OldestWriteWaits = r.Writes(pg, mf.OldestWriteWaits); mf.Writes > 0 {
+						mf.OldestWriteAgeUs = ctx.Now - min(max(at, ctx.Stood), ctx.Now)
+					}
 					switch {
 					case l.Active && e.Recovered:
 						mf.State = "recovered"
@@ -210,7 +217,6 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 						mf.State = "active"
 					}
 				}
-				dst = append(dst, mf)
 			}
 		}
 	}

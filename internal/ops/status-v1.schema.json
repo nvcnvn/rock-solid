@@ -1039,6 +1039,29 @@
           "up": {
             "minimum": 0,
             "type": "integer"
+          },
+          "writes": {
+            "properties": {
+              "in_flight": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oldest_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oldest_held": {
+                "type": "boolean"
+              },
+              "oldest_waits": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
           }
         },
         "type": "object"

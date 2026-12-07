@@ -415,6 +415,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if p.State == "peering" && p.From == "primary" {
 			b.WriteString(st.peeringLine(&p))
 		}
+		if p.Writes.InFlight > 0 {
+			b.WriteString("writes   " + st.writesText(&p.Writes) + "\n")
+		}
 		if p.Health != Healthy && primary >= 0 {
 			b.WriteString(st.peersLine(p.Members[primary].Node, p.Members))
 		}

@@ -135,8 +135,8 @@ func (r *recWriter) close() {
 
 // steady is a facts document with what moves while the cluster's state stays left out or made
 // coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
-// written, recovery rates and writes in flight left out; I/O ages and member latencies in bands from 4 ms, log lags in bands from 64
-// entries, fill and held blocks in sixteenths. A document that does not decode is itself.
+// written, recovery rates, writes in flight, eviction asks' and lost sends' ages left out; I/O and oldest primary write ages and
+// member latencies in bands from 4 ms, sends lost in bands, log lags in bands from 64 entries, fill and held blocks in sixteenths. A document that does not decode is itself.
 // ponytail: no hysteresis, so a value that sits on a band's edge writes a document each minute.
 func steady(doc []byte) []byte {
 	var f ops.Facts
@@ -154,7 +154,15 @@ func steady(doc []byte) []byte {
 		}
 	}
 	for i := range f.Members {
-		f.Members[i].InFlight = 0
+		m := &f.Members[i]
+		m.InFlight, m.Writes, m.OldestWriteHeld, m.OldestWriteWaits, m.OldestWriteAgeUs = 0, 0, false, nil, core.Tick(band(uint64(m.OldestWriteAgeUs)>>12))
+	}
+	for i := range f.Links {
+		l := &f.Links[i]
+		l.SendsLost, l.SendLostAgeUs = band(l.SendsLost), 0
+	}
+	for i := range f.Evicted {
+		f.Evicted[i].AgeUs = 0
 	}
 	for i := range f.Replicas {
 		r := &f.Replicas[i]

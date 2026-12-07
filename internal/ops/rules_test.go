@@ -29,6 +29,7 @@ var scenarios = map[string]func(c *cluster){
 	"member_down":       func(c *cluster) { c.down(3, 0) },
 	"pg_short":          func(c *cluster) { c.short(0, 1) },
 	"pg_peering":        func(c *cluster) { c.node(1).Members[0].Active = false },
+	"write_stuck":       func(c *cluster) { m := &c.node(1).Members[0]; m.Writes, m.OldestWriteAgeUs = 2, 6_000_000 },
 	"pg_unknown": func(c *cluster) {
 		c.unread = append(c.unread, 1)
 		l := c.node(10).Leader

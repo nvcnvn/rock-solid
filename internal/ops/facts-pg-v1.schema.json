@@ -40,6 +40,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "oldest_write_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldest_write_held": {
+            "type": "boolean"
+          },
+          "oldest_write_waits": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "peering_asked": {
             "minimum": 0,
             "type": "integer"
@@ -59,6 +73,10 @@
             "type": "integer"
           },
           "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "primary_writes": {
             "minimum": 0,
             "type": "integer"
           },

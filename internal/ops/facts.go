@@ -427,6 +427,15 @@ type Member struct {
 	// counted, and FullGone those that refused a recovery read at its table and interval: formatted again.
 	DownReplied uint8 `json:"down_replied"`
 	FullGone    uint8 `json:"full_gone"`
+	// Writes are the client writes and punches a primary took and has not answered, which
+	// in_flight_writes, the store's ordered count on any member, leaves out until its store orders
+	// them; OldestWriteAgeUs the oldest's age, OldestWriteHeld whether the primary holds it until the
+	// PG peers, its chunk recovers or a new interval, and OldestWriteWaits the disks it waits on once
+	// sent: the members that have not acknowledged it and the primary's own until its log holds it.
+	Writes           uint32    `json:"primary_writes"`
+	OldestWriteAgeUs core.Tick `json:"oldest_write_age_us"`
+	OldestWriteHeld  bool      `json:"oldest_write_held,omitempty"`
+	OldestWriteWaits []uint32  `json:"oldest_write_waits,omitempty"`
 }
 
 // Recovering reports a primary's recovery under way: it is active and its members still lack copies.

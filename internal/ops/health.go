@@ -242,6 +242,7 @@ type PGStatus struct {
 	PeerWaits   []uint32 `json:"peering_waits"`
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
+	Writes      PGWrites `json:"writes,omitzero"`
 }
 
 // PGMember is a PG's member: its disk and node, its mark, and whether it leaves or lacks copies.
@@ -673,6 +674,7 @@ func (v *view) pgs() []PGStatus {
 		for i, e := range p.PGs {
 			s := PGStatus{Pool: p.Pool, PG: uint32(i), Interval: e.Interval, Replicas: uint32(p.Replicas), MinLive: uint32(p.MinLive)}
 			rep, from := v.report(p.Pool, uint32(i), e.Interval)
+			s.Writes = v.writes(p.Pool, uint32(i), e.Interval)
 			s.From, s.Known, s.Unfound = from, from != "" && rep.Active, rep.Unfound
 			stopped := !s.Known && v.stopped(p.Pool, uint32(i))
 			switch {
@@ -775,6 +777,7 @@ func (v *view) items(st *Status) {
 	pgItem("pg_short", short, "with fewer clean copies than they should have")
 	pgItem("pg_peering", peering, "peering"+st.logFull(peering))
 	pgItem("pg_unknown", unknown, "unknown: neither their primary nor the leader was read")
+	st.stuckWrites()
 	for _, g := range st.Groups {
 		id := "group_short"
 		switch {

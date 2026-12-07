@@ -502,6 +502,9 @@ func TestAPrimaryReportsAWaitEveryMemberTimeout(t *testing.T) {
 	if reports != 3 {
 		t.Fatalf("%d member_timeout reports over 3.5 s of waiting", reports)
 	}
+	if n, at, held, waits := d.reps[d.primary(pg0)].Writes(pg0, nil); n != 1 || at == 0 || held || !slices.Equal(waits, []uint32{e.Members[1].Disk}) {
+		t.Fatalf("the primary's writes: %d, the oldest taken at %d waiting on %v; want 1 waiting on disk %d", n, at, waits, e.Members[1].Disk)
+	}
 }
 
 // A version sent again after its member's connection broke gives no acknowledgment latency: the wait for the reconnect is not the disk's.

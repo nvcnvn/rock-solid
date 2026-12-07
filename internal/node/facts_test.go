@@ -46,6 +46,20 @@ func (r *devRun) writeTo(id uint64, inode core.InodeID) bool {
 
 // writeAt has the device take a write of n bytes at off of session 5 to inode, settles it and reports whether it was acknowledged.
 func (r *devRun) writeAt(id uint64, inode core.InodeID, off, n uint32) bool {
+	r.submit(id, inode, off, n)
+	r.settle()
+	rps := r.replies()
+	for _, a := range r.sent {
+		if a.Msg.Buf != core.NoBuf {
+			r.ctx.Pool.Free(a.Msg.Buf)
+		}
+	}
+	r.sent = r.sent[:0]
+	return len(rps) == 1 && rps[0].Status == chunkstore.StatusOK
+}
+
+// submit hands the device a write of n bytes at off of session 5 to inode, leaving its disk I/O unfinished.
+func (r *devRun) submit(id uint64, inode core.InodeID, off, n uint32) {
 	u := chunkstore.Update{Kind: chunkstore.KindWrite, ID: core.RequestID(id), PG: chunkstore.PGFields{Epoch: 2, PG: core.PGID{Pool: 1}, Interval: 1},
 		Session: 5, Incarnation: 1, Chunk: core.ChunkID{Volume: 1, Inode: inode}, Off: off, Len: n, Oldest: id}
 	ev := core.Event{Kind: core.EvNetRecv, Peer: client}
@@ -57,15 +71,6 @@ func (r *devRun) writeAt(id uint64, inode core.InodeID, off, n uint32) bool {
 	ev.Msg.Buf = buf
 	r.onEvent(&ev)
 	r.take()
-	r.settle()
-	rps := r.replies()
-	for _, a := range r.sent {
-		if a.Msg.Buf != core.NoBuf {
-			r.ctx.Pool.Free(a.Msg.Buf)
-		}
-	}
-	r.sent = r.sent[:0]
-	return len(rps) == 1 && rps[0].Status == chunkstore.StatusOK
 }
 
 func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
@@ -131,7 +136,8 @@ func (r *factsRun) step(facts bool) {
 	}
 }
 
-// A device's facts, its members' and replicas' among them, reuse the arrays of its last answer.
+// A device's facts, its members' and replicas' among them, reuse the arrays of its last answer,
+// also while its primary's oldest write waits on a disk.
 func TestDeviceFactsAllocateNothing(t *testing.T) {
 	r := newFactsRun(t)
 	for range 3 {
@@ -140,6 +146,29 @@ func TestDeviceFactsAllocateNothing(t *testing.T) {
 	r.fill()
 	if n := testing.AllocsPerRun(100, r.fill); n != 0 {
 		t.Fatalf("a device's facts allocate %v times per answer", n)
+	}
+	r.id++
+	r.submit(r.id, 7, 0, core.BlockSize)
+	r.fill()
+	if w := r.f.Members[0].OldestWriteWaits; len(w) == 0 {
+		t.Fatalf("the primary's write waits on no disk: %+v", r.f.Members[0])
+	}
+	if n := testing.AllocsPerRun(100, r.fill); n != 0 {
+		t.Fatalf("a device's facts allocate %v times per answer while a write waits", n)
+	}
+}
+
+// A primary's oldest write, as a disk's oldest I/O, ages from the end of the loop's latest stop when
+// that is later: while the loop stood still it could answer nothing.
+func TestAWriteAgesFromTheEndOfALoopStop(t *testing.T) {
+	r := newFactsRun(t)
+	r.id++
+	r.submit(r.id, 7, 0, core.BlockSize)
+	r.ctx.Now += 6_000_000
+	r.ctx.Stood = r.ctx.Now - 1_000_000
+	r.fill()
+	if m := r.f.Members[0]; m.Writes != 1 || m.OldestWriteAgeUs != 1_000_000 {
+		t.Fatalf("the primary's member %+v, want one write 1s old", m)
 	}
 }
 

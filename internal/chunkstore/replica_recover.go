@@ -815,13 +815,23 @@ func (r *Replica) endRecovery(k int, ok bool) {
 	}
 }
 
-// heldMsg is a client write a lead holds: its sender, request ID and message, and the interval it
-// was held in.
+// heldMsg is a client write a lead holds: its sender, request ID and message, the interval it
+// was held in and when the primary first took it.
 type heldMsg struct {
 	peer core.NodeID
 	id   core.RequestID
 	msg  core.Msg
 	hold uint32
+	at   core.Tick
+}
+
+// retake takes held write h again as just received, keeping when the primary first took it.
+func (r *Replica) retake(ctx *core.Context, h heldMsg, out *ReplicaOutput) {
+	ev := core.Event{Kind: core.EvNetRecv, Peer: h.peer, Msg: h.msg}
+	was := r.takenAt
+	r.takenAt = h.at
+	r.recv(ctx, &ev, out)
+	r.takenAt = was
 }
 
 // releaseHeld orders again the client writes lead i holds on chunk c, which waited for the
@@ -841,8 +851,7 @@ func (r *Replica) releaseHeld(ctx *core.Context, i int, c core.ChunkID, out *Rep
 	was := r.replaying
 	r.replaying = true
 	for _, h := range r.released {
-		ev := core.Event{Kind: core.EvNetRecv, Peer: h.peer, Msg: h.msg}
-		r.recv(ctx, &ev, out)
+		r.retake(ctx, h, out)
 	}
 	r.replaying = was
 }

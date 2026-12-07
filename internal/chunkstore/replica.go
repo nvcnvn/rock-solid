@@ -195,19 +195,19 @@ type storeReq struct {
 	interval uint32
 }
 
-// version is a client write or punch the primary took in interval and fans out once its store orders it: the members that must hold it, those that do, and those whose latest send, numbered in sends, has neither a reply nor a PeerLost yet; done once its client is answered.
+// version is a client write or punch the primary took in interval at at and fans out at sentAt once its store orders it: the members that must hold it, those that do, and those whose latest send, numbered in sends, has neither a reply nor a PeerLost yet; done once its client is answered.
 type version struct {
-	req      uint64
-	client   core.NodeID
-	msgID    core.RequestID
-	epoch    uint64
-	interval uint32
-	u        Update
-	buf      core.IOBuf
-	members  [maxMembers]uint32
-	sends    [maxMembers]uint8
-	n        int
-	sentAt   core.Tick
+	req        uint64
+	client     core.NodeID
+	msgID      core.RequestID
+	epoch      uint64
+	interval   uint32
+	u          Update
+	buf        core.IOBuf
+	members    [maxMembers]uint32
+	sends      [maxMembers]uint8
+	n          int
+	at, sentAt core.Tick
 	// timed is the members sent the version when it was ordered, whose first acknowledgment of that send is a latency.
 	timed  uint8
 	acked  uint8
@@ -286,10 +286,10 @@ type Replica struct {
 	// recs is the recoveries under way, released the held writes a recovery lets go.
 	recs     []recovery
 	released []heldMsg
-	// replaying is set while held writes are taken again, for the fenceOnArrival plant; stFull once the store turned Full.
-	replaying, stFull bool
-	waits             bool
-	plant             replicaPlants
+	// replaying is set while held writes are taken again, for the fenceOnArrival plant, takenAt the time the primary first took the one taken again; stFull once the store turned Full.
+	replaying, stFull, waits bool
+	takenAt                  core.Tick
+	plant                    replicaPlants
 	// disks is each disk's size and the live blocks it last reported, by disk ID; pools the pools'
 	// settings and outstanding grants, as of the leader's table at epoch grantsAsOf; slots each
 	// pool's member slots on each disk in the table; live and poolLive this disk's live blocks, in
@@ -992,8 +992,7 @@ func (r *Replica) Activate(ctx *core.Context, pg core.PGID, interval uint32, out
 			r.refuseHeld(ctx, h, out)
 			continue
 		}
-		ev := core.Event{Kind: core.EvNetRecv, Peer: h.peer, Msg: h.msg}
-		r.recv(ctx, &ev, out)
+		r.retake(ctx, h, out)
 	}
 	r.replaying = was
 	r.drain(ctx, out)
@@ -1293,7 +1292,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		if l.active && !l.asking {
 			l.urge(u.Chunk, true)
 		}
-		l.held = append(l.held, heldMsg{peer: ev.Peer, id: u.ID, msg: ev.Msg, hold: l.interval})
+		l.held = append(l.held, heldMsg{peer: ev.Peer, id: u.ID, msg: ev.Msg, hold: l.interval, at: cmp.Or(r.takenAt, ctx.Now)})
 		return
 	default:
 		if !r.resent(ctx, ev, u, uint32(len(p.PGs)), out) {
@@ -1347,7 +1346,7 @@ func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, 
 	if r.plant.fenceOnArrival {
 		req.Session = 0
 	}
-	r.vers = append(r.vers, version{req: id, client: ev.Peer, msgID: u.ID, epoch: r.table.Epoch, interval: interval, u: *u})
+	r.vers = append(r.vers, version{req: id, client: ev.Peer, msgID: u.ID, epoch: r.table.Epoch, interval: interval, u: *u, at: cmp.Or(r.takenAt, ctx.Now)})
 	if u.Kind == KindWrite {
 		r.st.Write(ctx, req, &r.sout)
 	} else {
@@ -1876,7 +1875,7 @@ func (r *Replica) counterSpent(ctx *core.Context, i int, buf core.IOBuf, out *Re
 		r.reply(ctx, v.client, v.msgID, r.refusal(v.u.PG.PG), out)
 		return
 	}
-	h := heldMsg{peer: v.client, id: v.msgID, hold: r.leads[l].interval}
+	h := heldMsg{peer: v.client, id: v.msgID, hold: r.leads[l].interval, at: v.at}
 	h.msg.Len, h.msg.Buf = uint16(copy(h.msg.Body[:], AppendUpdate(r.frame[:0], &v.u))), buf
 	ld := &r.leads[l]
 	ld.held = slices.Insert(ld.held, ld.spent, h)

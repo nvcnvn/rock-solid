@@ -259,3 +259,43 @@ func (r *Replica) timedOut(ctx *core.Context, v *version, disk uint32, out *Repl
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], r.frame))
 	out.Actions = append(out.Actions, a)
 }
+
+// Writes reports the client writes and punches pg's primary here took and has not answered, those
+// it holds until the PG peers, a chunk recovers or a new interval among them, when it took the
+// oldest and whether it holds that one, and appends to dst the disks the oldest waits on once fanned
+// out: the members it was sent to that have not acknowledged it, and this disk until its own log
+// holds it.
+func (r *Replica) Writes(pg core.PGID, dst []uint32) (n uint32, oldest core.Tick, held bool, waits []uint32) {
+	var o *version
+	for i := range r.vers {
+		if v := &r.vers[i]; !v.done && !v.recover && v.u.PG.PG == pg {
+			n++
+			if o == nil || v.at < o.at {
+				o = v
+			}
+		}
+	}
+	if o != nil {
+		oldest = o.at
+	}
+	if l := r.lead(pg); l >= 0 {
+		for _, h := range r.leads[l].held {
+			if n == 0 || h.at < oldest {
+				oldest, held = h.at, true
+			}
+			n++
+		}
+	}
+	if held || o == nil || o.sentAt == 0 {
+		return n, oldest, held, dst
+	}
+	if !o.logged {
+		dst = append(dst, r.cfg.Disk)
+	}
+	for k := range o.n {
+		if o.acked&(1<<k) == 0 {
+			dst = append(dst, o.members[k])
+		}
+	}
+	return n, oldest, false, dst
+}
