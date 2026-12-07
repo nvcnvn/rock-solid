@@ -75,6 +75,8 @@ type Detector struct {
 	probes   *uint64
 	last     core.Tick
 	timerAt  core.Tick
+	grace    *Grace
+	raw      core.Tick
 	changes  uint64
 	slowKept []uint32
 	rep      Report
@@ -89,6 +91,27 @@ func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
 	d := &Detector{rec: rec, last: start, probes: probes}
 	d.sync(start)
 	return d
+}
+
+// Grace is how long a new control-plane leader, which its nodes may reach only late, waits for a
+// disk it has not heard from: until its boot clock passes Boot and its raw clock Raw. A zero Raw
+// is set at the detector's next event to that event's raw reading plus what Boot has left.
+type Grace struct{ Boot, Raw core.Tick }
+
+// Await marks no disk the detector has not yet heard from down as silent within g, except on a primary's member_timeout report naming it; g outlives the detector, for the next one of the same lease.
+func (d *Detector) Await(g *Grace) { d.grace = g }
+
+// graceEnd is when, on the boot clock as it reads now, the grace ends: at once outside one.
+func (d *Detector) graceEnd(now core.Tick) core.Tick {
+	g := d.grace
+	if g == nil {
+		return 0
+	}
+	end := g.Boot
+	if d.raw < g.Raw {
+		end = max(end, now+g.Raw-d.raw)
+	}
+	return end
 }
 
 // View gives the detector the table and pool inputs its min_live rules read.
@@ -185,6 +208,10 @@ func (d *Detector) byLog(log uint64) (uint32, *watched) {
 // OnEvent takes a disk's heartbeat, a primary's member_timeout report, a probe's answer, DetectTimer or Resumed, sends probes and arms DetectTimer for the next deadline.
 func (d *Detector) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 	d.sync(ctx.Now)
+	d.raw = ctx.Raw
+	if g := d.grace; g != nil && g.Raw == 0 {
+		g.Raw = ctx.Raw + g.Boot - min(g.Boot, ctx.Now)
+	}
 	if ev.Kind == core.EvResumed || ctx.Now-d.last > latencyFresh {
 		d.wake(ctx.Now)
 	}
@@ -272,6 +299,11 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 // timedOut probes the disk a primary waited on past member_timeout, unless it is down, a probe of it is out or no heartbeat gave its loop's address yet, which its first heartbeat, due within a second, then stands for.
 func (d *Detector) timedOut(now core.Tick, mt *MemberTimeout, out []core.Action) []core.Action {
 	w := d.watch(mt.Disk)
+	if w != nil && !w.known && !w.down && now < d.graceEnd(now) {
+		// No probe can reach a disk never heard from; a live node waiting on the old leader still answers its PGs' primaries.
+		w.normal = false
+		d.markDown(mt.Disk, w, now, causeSilent)
+	}
 	if w == nil || w.down || w.probe != 0 || !w.known {
 		return out
 	}
@@ -322,11 +354,15 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 				soonest(w.probeAt + MemberTimeoutAfter)
 			}
 		}
-		if now-w.heard >= NodeDownAfter {
+		due := w.heard + NodeDownAfter
+		if !w.known {
+			due = max(due, d.graceEnd(now))
+		}
+		if now-w.heard >= NodeDownAfter && (w.known || now >= due) {
 			w.normal = false
 			d.markDown(id, w, now, causeSilent)
 		} else if !w.down {
-			soonest(w.heard + NodeDownAfter)
+			soonest(due)
 		}
 	}
 	if next != 0 && (d.timerAt == 0 || next < d.timerAt) {

@@ -956,7 +956,7 @@ func (r *run) served(n int) {
 func (r *run) silence() core.Tick {
 	from := r.ctx.Now
 	r.out.Reset()
-	for at := r.n.Ctl(); !r.out.Moved && r.ctx.Now-from <= MoveAfter+Interval; {
+	for at := r.n.Ctl(); !r.out.Moved && r.ctx.Now-from <= meta.MoveAfter+Interval; {
 		r.ctx.Now += Interval / 10
 		r.from(at, func(pool core.BufPool, m *core.Msg) error {
 			return meta.EncodeSessions(pool, group, 0, &chunkstore.SessionTable{}, m)
@@ -974,7 +974,7 @@ func TestANodeLeavesAVoterSilentUnderALease(t *testing.T) {
 	r := three(t)
 	r.served(20)
 	for _, next := range []core.NodeID{other, {Node: 7}} {
-		if took := r.silence(); !r.out.Moved || took <= MoveAfter || r.n.Ctl() != next {
+		if took := r.silence(); !r.out.Moved || took <= meta.MoveAfter || r.n.Ctl() != next {
 			t.Fatalf("moved %v to %v %d µs into the silence", r.out.Moved, r.n.Ctl(), took)
 		}
 	}
@@ -985,7 +985,7 @@ func TestANodeLeavesAVoterSilentUnderALease(t *testing.T) {
 func TestAResumedNodeCountsItsVotersSilenceAgain(t *testing.T) {
 	r := three(t)
 	r.served(3)
-	r.ctx.Now += 2 * MoveAfter
+	r.ctx.Now += 2 * meta.MoveAfter
 	r.event(core.Event{Kind: core.EvResumed})
 	if r.beat(); r.out.Moved {
 		t.Fatal("left its voter on the first heartbeat after Resumed")
