@@ -127,6 +127,8 @@ restart() {
 pid() { cat "$work/pids/$1"; }
 alive() { sudo kill -0 "$(pid "$1")" 2>/dev/null; }
 signal() { for p in "$work"/pids/*; do sudo kill -"$1" "$(cat "$p")" 2>/dev/null || true; done; }
+# procs prints each daemon's state (T: stopped), so a stopped daemon is told apart from an unreachable one.
+procs() { for p in "$work"/pids/*; do echo "${p##*/} $(ps -o pid=,stat=,comm= -p "$(cat "$p")" 2>/dev/null || echo "$(cat "$p") gone")"; done; }
 status() { hub "$rs" status -nodes "$admins" -kubectl none "$@"; }
 
 # fuse_waits prints each FUSE connection's requests the daemon has yet to answer, and every process
@@ -149,6 +151,7 @@ fuse_waits() {
 keep() {
 	local k=$work/kept-views n
 	mkdir -p "$k"
+	procs >"$k/procs.txt" 2>&1 || true
 	fuse_waits >"$k/fuse-waits.txt" 2>&1 || true
 	status >"$k/status.txt" 2>&1 || true
 	status -o json >"$k/status.json" 2>&1 || true
@@ -180,6 +183,7 @@ cleanup() {
 	trap '' INT TERM
 	touch "$work/stop"
 	for p in $nemesis "${wls[@]}"; do kill "$p" 2>/dev/null || true; done
+	[ "$rc" = 0 ] || procs >"$work/procs-before-heal.txt" 2>&1 || true
 	# Heal what the nemesis left mid-fault, so the views show the failure, not a stopped daemon.
 	for n in $nodes; do sudo ip -n $ns-hub link set p$n up 2>/dev/null || true; done
 	signal CONT
