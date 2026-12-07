@@ -150,8 +150,8 @@ type lead struct {
 	// meanwhile rather than wait for, since the recovered report waits for no leaving member.
 	roomless bool
 	full     uint8
-	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to.
-	downReplied, fullGone, reading uint8
+	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, and silent those a read failed at since the last retry.
+	downReplied, fullGone, reading, silent uint8
 }
 
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and

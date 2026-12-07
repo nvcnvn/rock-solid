@@ -131,7 +131,7 @@ func TestPlantedBugsBreakChunkHistories(t *testing.T) {
 		{"M2", 0, func(seed uint64) error {
 			return replicatedSubBlocks{clients: 1, pipeline: 4, writes: 8, maxLen: 300, span: core.BlockSize, mergeCommitted: true}.run(t, seed)
 		}},
-		{"M7", 60, func(seed uint64) error {
+		{"M7", 141, func(seed uint64) error {
 			return runPrimaries(t, seed, &peerPlant{invLinearizable, func(r *primaryRun) { r.c.storePlants.settleSubset = true }})
 		}},
 	} {

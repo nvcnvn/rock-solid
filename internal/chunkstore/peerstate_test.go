@@ -295,16 +295,16 @@ func TestAReadUrgesACopyOnlyWithinTheGrantsRoom(t *testing.T) {
 	l := lead{todo: []recoverChunk{{chunk: chunkIn(pg0, 4, 1), targets: 1}, {chunk: ch, targets: 1}}, roomless: true}
 	slices.SortFunc(l.todo, func(a, b recoverChunk) int { return compareChunk(a.chunk, b.chunk) })
 	l.urge(ch, false)
-	if j, _ := l.next(); j >= 0 {
+	if j, _ := l.next(0); j >= 0 {
 		t.Fatalf("a roomless lead copies chunk %d for a read", j)
 	}
 	l.roomless = false
-	if j, u := l.next(); j < 0 || l.todo[j].chunk != ch || !u {
+	if j, u := l.next(0); j < 0 || l.todo[j].chunk != ch || !u {
 		t.Fatalf("a read's chunk is not first: %d %v", j, u)
 	}
 	l.roomless = true
 	l.urge(ch, true)
-	if j, _ := l.next(); j < 0 || l.todo[j].chunk != ch {
+	if j, _ := l.next(0); j < 0 || l.todo[j].chunk != ch {
 		t.Fatalf("a roomless lead holds back the chunk a write waits on")
 	}
 }

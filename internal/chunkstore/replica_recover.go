@@ -9,7 +9,7 @@ import (
 )
 
 // maxRecoveries is how many chunks a replica recovers at once across the PGs it leads: recovery's
-// throttle.
+// throttle. Of these, at most one copies onto any one disk, but for chunks a client write waits on.
 const maxRecoveries = 4
 
 // maxHeld is how many client writes a lead holds before it refuses a partial-block write to a chunk
@@ -110,7 +110,7 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 // fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
 // version clean.
 func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
-	l.downReplied, l.fullGone, l.reading = 0, 0, 0
+	l.downReplied, l.fullGone, l.reading, l.silent = 0, 0, 0, 0
 	for _, rp := range pr.replies {
 		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
 		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
@@ -139,9 +139,10 @@ func (r *Replica) degraded(l *lead, e *PGEntry) int {
 }
 
 // next is the lead's first chunk to recover that no recovery has under way, or -1: one a client
-// write or read waits on (urgent), one only a read waits on while the lead has room for it, else
-// the first from where the pass of recoverWork stands.
-func (l *lead) next() (j int, urgent bool) {
+// write waits on, one only a read waits on while the lead has room for it and no copy under way
+// writes to its targets, at places busy, else the first such from where the pass of recoverWork
+// stands.
+func (l *lead) next(busy uint8) (j int, urgent bool) {
 	for k := 0; k < len(l.urgent); {
 		t := &l.todo[l.urgent[k]]
 		switch {
@@ -149,12 +150,12 @@ func (l *lead) next() (j int, urgent bool) {
 			t.urgent, t.write = false, false
 			l.urgent = slices.Delete(l.urgent, k, k+1)
 			continue
-		case !t.busy && !t.wait && (t.write || !l.roomless && t.targets&^l.full != 0):
+		case !t.busy && !t.wait && (t.write || !l.roomless && l.copyable(t, busy)):
 			return l.urgent[k], true
 		}
 		k++
 	}
-	if l.roomless {
+	if l.roomless || l.lacking()&^l.full&^busy == 0 {
 		return -1, false
 	}
 	for j := max(l.cursor, l.scan); j < len(l.todo); j++ {
@@ -163,11 +164,30 @@ func (l *lead) next() (j int, urgent bool) {
 			if j == l.cursor {
 				l.cursor++
 			}
-		case !t.busy && !t.wait && t.targets&^l.full != 0:
+		case !t.busy && !t.wait && l.copyable(t, busy):
 			return j, false
 		}
 	}
 	return -1, false
+}
+
+// lacking is the places of the members that still lack a chunk, which no chunk left targets outside.
+func (l *lead) lacking() uint8 {
+	var p uint8
+	for s, n := range l.listed {
+		if n > 0 {
+			p |= 1 << s
+		}
+	}
+	return p
+}
+
+// copyable reports whether chunk t has a target with room and none a copy under way writes to,
+// at places busy: a member's log takes a client write after the records ahead of it, so it
+// queues behind one chunk of this replica's recovery, not maxRecoveries.
+func (l *lead) copyable(t *recoverChunk, busy uint8) bool {
+	c := t.targets &^ l.full
+	return c != 0 && c&busy == 0
 }
 
 // pending is the place in todo of chunk c while a member still lacks it, or -1.
@@ -247,7 +267,11 @@ func (r *Replica) recoverWork(ctx *core.Context, out *ReplicaOutput) {
 			if !l.active || l.asking || e == nil || e.Interval != l.interval {
 				continue
 			}
-			if j, u := l.next(); j >= 0 {
+			var busy uint8
+			if l.cursor < len(l.todo) {
+				busy = r.copyingOnto(e)
+			}
+			if j, u := l.next(busy); j >= 0 {
 				if n := r.degraded(l, e); best < 0 || u && !bestU || u == bestU && n > bestN {
 					best, bestN, bestJ, bestU = i, n, j, u
 				}
@@ -301,8 +325,9 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 			continue
 		}
 		clean = true
-		// A down member that has not answered a read yet gets one at a time, however many chunks wait on it.
-		if m.Disk != r.cfg.Disk && !r.reachable(m.Disk) || down && l.reading&^l.downReplied&(1<<s) != 0 {
+		// A down member that has not answered a read yet gets one at a time, however many chunks wait on it, and none
+		// after one failed until the next retry.
+		if m.Disk != r.cfg.Disk && !r.reachable(m.Disk) || down && (l.reading|l.silent)&^l.downReplied&(1<<s) != 0 {
 			continue
 		}
 		if better := src < 0 || t.failed&(1<<src) != 0 && t.failed&(1<<s) == 0 || t.failed&(1<<s) == 0 && (m.Disk == r.cfg.Disk || m.Mark == MarkUp && e.Members[src].Mark != MarkUp); better {
@@ -433,6 +458,20 @@ func (r *Replica) copyingTo(disk uint32) uint64 {
 		}
 	}
 	return n
+}
+
+// copyingOnto is the places of e's members whose disks a recovery under way writes to.
+func (r *Replica) copyingOnto(e *PGEntry) uint8 {
+	if len(r.recs) == 0 {
+		return 0
+	}
+	var busy uint8
+	for s, m := range e.Members {
+		if s < maxMembers && r.copyingTo(m.Disk) > 0 {
+			busy |= 1 << s
+		}
+	}
+	return busy
 }
 
 // grantsOn is the grants outstanding on the pools with a member slot on disk.
@@ -567,7 +606,11 @@ func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rot
 		rc := r.recs[k]
 		r.endRecovery(k, false)
 		if i := r.lead(rc.pg); i >= 0 && r.leads[i].interval == rc.interval {
-			t := &r.leads[i].todo[rc.todo]
+			l := &r.leads[i]
+			if _, e := r.table.entry(rc.pg); e != nil && rc.src < len(e.Members) && e.Members[rc.src].Mark != MarkUp {
+				l.silent |= 1 << rc.src
+			}
+			t := &l.todo[rc.todo]
 			t.wait, t.failed, r.waits = true, t.failed|1<<rc.src, true
 			if rotten {
 				t.rotten |= 1 << rc.src
@@ -647,6 +690,7 @@ func (r *Replica) retryReads() {
 	}
 	r.waits = false
 	for i := range r.leads {
+		r.leads[i].silent = 0
 		for j := range r.leads[i].todo {
 			r.leads[i].todo[j].wait = false
 		}
