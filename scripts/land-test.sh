@@ -25,18 +25,20 @@ git init -q -b main "$tmp/w"
 cd "$tmp/w"
 git config user.name test && git config user.email test@example.com
 mkdir -p .github/workflows internal/node
-cp "$repo"/.github/workflows/{gate,posix,maelstrom}.yml .github/workflows/
+cp "$repo"/.github/workflows/{gate,posix,maelstrom,getting-started}.yml .github/workflows/
 git add . && git commit -q -m main && git remote add origin "$tmp/origin.git" && git push -q origin main
 git checkout -q -b change && echo x >internal/node/x.go && git add . && git commit -q -m change
 git push -q origin change:gate/t && git checkout -q main
+git checkout -q -b cli && mkdir cmd && echo x >cmd/x.go && git add . && git commit -q -m cli
+git push -q origin cli:gate/u && git checkout -q main
 
-# expect WANT RUNS DISPATCHES MESSAGE: with RUNS on the commit, land.sh --check exits WANT, dispatches
-# DISPATCHES workflows and prints MESSAGE.
+# expect WANT RUNS DISPATCHES MESSAGE: with RUNS on the commit, land.sh --check of gate/$gate (default t)
+# exits WANT, dispatches DISPATCHES workflows and prints MESSAGE.
 expect() {
 	local got=0 out
 	printf '%b' "$2" >"$tmp/runs"
 	: >"$tmp/dispatched"
-	out=$("$repo"/scripts/land.sh --check t 2>&1) || got=$?
+	out=$("$repo"/scripts/land.sh --check "${gate:-t}" 2>&1) || got=$?
 	if [[ $got != "$1" || $(wc -l <"$tmp/dispatched") -ne $3 ]] || ! grep -q -F -- "$4" <<<"$out"; then
 		echo "land-test: exit $got, $(wc -l <"$tmp/dispatched") dispatched, want $1, $3 and \"$4\": $out" >&2
 		exit 1
@@ -49,3 +51,5 @@ grep -q -F "workflow run posix --ref gate/t" "$tmp/dispatched"
 expect 1 '' 0 "gate is missing"
 FAKE_IGNORE=1 expect 1 'gate\tcompleted\tsuccess\n' 1 "posix is missing"
 expect 1 'gate\tcompleted\tsuccess\nposix\tcompleted\tfailure\n' 0 "posix is failure"
+gate=u expect 0 'gate\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n' 0 "would land"
+FAKE_IGNORE=1 gate=u expect 1 'gate\tcompleted\tsuccess\n' 1 "getting-started is missing"

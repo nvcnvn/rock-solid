@@ -1,7 +1,7 @@
 #!/bin/bash
 # Lands gate/<name> on main: the only way a change reaches main. It waits for every workflow run on
 # the branch's exact commit, and lands only when the gate workflow and each workflow whose push
-# paths the change touches (posix, maelstrom) passed on that commit. A required run that is missing,
+# paths the change touches (posix, maelstrom, getting-started) passed on that commit. A required run that is missing,
 # as when the push's new commits touched none of its paths, is dispatched on the branch once. Then it
 # fast-forwards main, which must be an ancestor, and pushes it.
 #   scripts/land.sh [--check] <name>

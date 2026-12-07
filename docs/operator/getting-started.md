@@ -28,7 +28,7 @@ them with their flags.
 ## 2. Give the storage node a disk
 
 A storage node formats a device only if its first 64 MiB read as zeros, so it never overwrites a drive
-that holds something. A new sparse file reads as zeros:
+that holds something. A file `fallocate` has just made reads as zeros:
 
 ```console
 $ sudo mkdir -p /var/lib/rock-solid /mnt/rs
@@ -107,6 +107,7 @@ rock-solid:1     10G  4.0K   10G   1% /mnt/rs
 
 Your times, release, applied index and table will differ from these:
 
+<!-- exits: 1 -->
 ```console
 $ rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9400 --kubectl none
 default · 2026-12-07 14:39:30 UTC · read 2 of 2 nodes
