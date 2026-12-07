@@ -287,8 +287,9 @@ type plants struct {
 	// fenceNotCarried has a recovery write leave the session floor where it was: the model's FenceNotCarried.
 	fenceNotCarried bool
 	// clearListed has a persisted missing list clear, in the index alone, every listing of its PG
-	// from an earlier peering that it leaves out.
-	clearListed bool
+	// from an earlier peering that it leaves out; recoveredClearsLater has a recovered entry clear a
+	// listing from a peering later than its interval (the epoch change model's ReplayClearsLaterList).
+	clearListed, recoveredClearsLater bool
 	// settleSubset has Settle drop the first gated version below the kept one, as a peering that drops any subset of pending versions rather than a suffix would (sub-block spike M7).
 	settleSubset bool
 	// settleByNumber has Settle keep every gated version up to the kept one by number, whatever interval it was ordered in.
@@ -306,9 +307,8 @@ type plants struct {
 	// missingPunchFails answers a punch of a chunk with no entry ErrNoVersion, so a purge run
 	// again fails on the chunks it deleted or never had written (the purge model's
 	// neg-missing-punch-fails).
-	missingPunchFails bool
-	failCheck         bool
-	failMerge         bool
+	missingPunchFails    bool
+	failCheck, failMerge bool
 	// failChecks fails every flush's run check.
 	failChecks bool
 	// noAdmission admits every chunk write at once, however few segments are free, and

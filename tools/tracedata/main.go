@@ -191,6 +191,9 @@ func (g *gen) crash(n int) {
 		f := g.chunkField(x[0])
 		if x[2] == g.activated[f] {
 			g.lineAt(g.recoveredAt(f, x[0], x[2], n, x[1], x[3]), `k |-> "mayrecover", n |-> %d, l |-> %d, c |-> %d, v |-> %s, s |-> %d, iv |-> %d`, n, g.primary[f], g.chunk(x[0]), ver(x[3]), x[1], x[2])
+		} else if g.decisions[[3]uint64{uint64(n), f, x[2]}] {
+			// The primary's own copy of an interval it left is still gated, and replay maps it.
+			g.line(`k |-> "mayreplay", n |-> %d, l |-> %d, c |-> %d, v |-> %s, s |-> %d, iv |-> %d`, n, n, g.chunk(x[0]), ver(x[3]), x[1], x[2])
 		}
 	}
 	g.recovering[n] = nil

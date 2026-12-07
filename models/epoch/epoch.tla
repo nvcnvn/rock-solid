@@ -1401,7 +1401,7 @@ Recover(n, p, c, d) ==
 \* A primary's copy of a recovery write onto its own disk is a gated write of
 \* that disk, landing once its records are durable, and the primary may have
 \* left the interval x.k it ordered the copy in by then, the copy still gated.
-\* The two steps below are what such a copy does to a chunk the disk still
+\* The three steps below are what such a copy does to a chunk the disk still
 \* lists; one that lands to a later version before the next decision reads
 \* nothing that decision reads. They change no rule of Recover, which takes the
 \* copy at once, so only traces and plans that set "late" take them: each plan
@@ -1410,7 +1410,7 @@ Recover(n, p, c, d) ==
 \* ListerAnswer and SplitPlans, whose configurations they take past it,
 \* AskPlans and ResendPlans, already past it, the plans a deep or heavy
 \* configuration shares, and GiveUpStoppedPlans and HideClockPlans, whose
-\* configurations enable neither step in any state they reach.
+\* configurations enable none of them in any state they reach.
 \* OwnCopy is x, the primary's activated decision of its current run it ordered
 \* the copy under, onto its disk as x.k's primary.
 OwnCopy(n, c, x) ==
@@ -1447,11 +1447,9 @@ CopyKept(n, c, x, v) ==
         y == CHOOSE y \in Y : \A z \in Y : y.k <= z.k
     IN Y # {} /\ v \notin Unkept({v}, y.kept[c])
 
-\* A copy to version v, read from s, that CopyKept maps at that decision's
-\* activation as RecoverFrom writes it, over the disk's versions of x.k and
-\* later, and the disk stays listed, the decision's listing being of a later
-\* interval than the copy. A copy the decision drops stays gated and goes.
-RecoverOver(n, c, x, v, s) ==
+\* A copy to version v, read from s, mapped as RecoverFrom writes it, over the
+\* disk's versions of x.k and later.
+CopyMaps(n, c, x, v, s) ==
     LET d == ddisk[n]
         p == x.p
         W == wm[d] \cup {i \in wm[s] : ChunkPG[Writes[i].c] = p}
@@ -1459,7 +1457,6 @@ RecoverOver(n, c, x, v, s) ==
     IN /\ OwnCopy(n, c, x)
        /\ v = x.kept[c] \/ (IvOfV(v) = x.k /\ \E r \in vers : r.c = c /\ r.v = v)
        /\ IF x.kept[c] = 0 THEN s = d ELSE s \in UpIn(p, x.k)
-       /\ CopyKept(n, c, x, v)
        /\ dlog' = [dlog EXCEPT ![d][c] = {u \in dlog[s][c] \ Uncopied(s, c) : u <= v}
                                         \cup {u \in @ : IvOfV(u) >= x.k}]
        /\ wm' = [wm EXCEPT ![d] = W]
@@ -1470,8 +1467,32 @@ RecoverOver(n, c, x, v, s) ==
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ CarryFence(s, d)
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, miss, persIv, imf, mrecv, gat,
+       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
+
+\* A copy that CopyKept maps at that decision's activation: the disk stays
+\* listed, the decision's listing being of a later interval than the copy. A
+\* copy the decision drops stays gated and goes.
+RecoverOver(n, c, x, v, s) ==
+    /\ CopyKept(n, c, x, v)
+    /\ CopyMaps(n, c, x, v, s)
+    /\ UNCHANGED miss
+
+\* A copy of x's kept version still gated, the PG having left x.k, when its node
+\* restarts: replay maps a version of an interval before the disk's persisted
+\* decision, and the copy's recovered entry clears a listing no later than x.k,
+\* so a disk whose newest decision is x.k's holds the kept version clean. The
+\* code maps it only at replay; the step stands for it while the node may still
+\* restart or reboot. With ReplayClearsLaterList it also clears a later
+\* decision's listing.
+RecoverReplay(n, c, x, s) ==
+    LET d == ddisk[n]
+    IN /\ (FaultLeft("restart") \/ FaultLeft("reboot")) /\ run[n] < MaxRestart
+       /\ Cur(x.p) > x.k
+       /\ persIv[d][x.p] = x.k \/ Bug("ReplayClearsLaterList")
+       /\ x.kept[c] # 0
+       /\ CopyMaps(n, c, x, x.kept[c], s)
+       /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
 
 \* A primary that activated reports, on its next heartbeat, that every member
 \* of its interval but a leaving one is up and lists nothing. The model sends
@@ -2610,7 +2631,9 @@ Protocol ==
     \/ \E d \in Disk : Persist(d) \/ FailFull(d)
     \/ \E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d) \/ FullLate(n, p, c, d)
     \/ \E n \in Node, c \in Chunk, x \in dec :
-         RecoverLate(n, c, x) \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
+         \/ RecoverLate(n, c, x)
+         \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
+         \/ \E s \in Disk : RecoverReplay(n, c, x, s)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)
     \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m)

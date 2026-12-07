@@ -845,3 +845,20 @@ func TestAReopenedStoreFetchesTheTableItCopiedUnder(t *testing.T) {
 		t.Fatalf("read %q after the acknowledged Z", got[:1])
 	}
 }
+
+// A recovered entry clears a listing no later than its interval and keeps a later peering's: a restart's replay
+// maps a primary's gated own copy after the PG left it (the epoch change model's RecoverReplay).
+func TestARecoveredEntryKeepsALaterPeeringsListing(t *testing.T) {
+	c := chunk(1)
+	for _, planted := range []bool{false, true} {
+		x := newIndex(t)
+		if planted {
+			x.plant = &plants{recoveredClearsLater: true}
+		}
+		apply(t, x, record(1, disklog.MissingEntry(1, c, MakeVersion(1, 1), 3), disklog.DecisionEntry(1, 0, 1, 3)))
+		apply(t, x, record(2, disklog.RecoveredEntry(1, c, MakeVersion(1, 1), 2)))
+		if ch, _ := x.Chunk(1, c); (ch.Listed == MakeVersion(1, 1)) == planted {
+			t.Errorf("planted %v: listed %#x after a recovery of interval 2 under interval 3's listing", planted, ch.Listed)
+		}
+	}
+}

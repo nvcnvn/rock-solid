@@ -414,7 +414,7 @@ func (x *Index) decide(e *disklog.Entry) {
 func (x *Index) recovered(e *disklog.Entry) {
 	ch, _ := x.Chunk(e.Pool, e.Chunk)
 	ch.Version, ch.Whole, ch.Recovered = e.Version, e.Version, e.Version
-	if ch.ListedIn <= e.Interval {
+	if ch.ListedIn <= e.Interval || x.plant != nil && x.plant.recoveredClearsLater {
 		ch.Listed, ch.ListedIn, ch.Image = 0, 0, false
 	}
 	x.putChunk(e.Pool, e.Chunk, ch)

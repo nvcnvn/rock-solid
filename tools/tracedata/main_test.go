@@ -229,3 +229,19 @@ func TestRunMapsAFullDisksStepsToTheSpecsFullActions(t *testing.T) {
 		t.Errorf("kinds %q, want %q", kinds, want)
 	}
 }
+
+func TestRunLetsACrashMapAPrimarysOwnCopyOfAnIntervalItLeft(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	for _, left := range []bool{false, true} {
+		recs := []trace.Record{rec(0, trace.OutSend, 1, c, pg, 4096, 1),
+			rec(0, trace.OutDecide, pg, 2), rec(0, trace.OutActivate, pg, 2), rec(0, trace.OutRecovering, c, 2, 2, v)}
+		if left {
+			recs = append(recs, rec(1, trace.OutDecide, pg, 3), rec(1, trace.OutActivate, pg, 3))
+		}
+		g := runOf(pg, append(recs, trace.Record{Node: 0, Name: trace.EvCrash})...)
+		replay := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"mayreplay"`) })
+		if (replay >= 0) != left {
+			t.Errorf("primary left the interval %v: mayreplay at %d, lines %q", left, replay, g.lines)
+		}
+	}
+}
