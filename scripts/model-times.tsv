@@ -223,6 +223,7 @@ recall/ci-extend.cfg	10
 recall/ci-failover.cfg	400
 recall/ci-handles.cfg	12
 recall/ci-kernel.cfg	54
+recall/ci-mapped.cfg	83
 recall/ci-raise.cfg	94
 recall/ci-resend.cfg	17
 recall/ci.cfg	114

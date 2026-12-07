@@ -18,7 +18,9 @@
 \* size and a higher one past it, so writing it extends the file. Each write gets the
 \* next number, and a region holds the number of the write it last stored (0 at first).
 \* An append (O_APPEND) takes the file's append key, a lock key free at its holder's fence,
-\* stores at the size it read, then commits the size. Mapped pages are left out. Each rule the design states is a BOOLEAN constant: the ci
+\* stores at the size it read, then commits the size. A mapping's pages are the kernel's,
+\* refreshed only when the node takes attributes, and its reads are checked apart from
+\* read()'s. Each rule the design states is a BOOLEAN constant: the ci
 \* and deep configurations set every one TRUE, and each negative configuration turns one off.
 
 EXTENDS Integers, FiniteSets, TLC
@@ -31,6 +33,7 @@ CONSTANTS
     MaxPauses, MaxLapses,  \* daemon pauses, and session leases that run out
     MaxResends,            \* recalls the owner sends again
     MaxAppends,            \* O_APPEND writes, part of MaxWrites
+    MaxMaps,               \* nodes on which a process maps the file
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
@@ -67,7 +70,8 @@ NoPage == -1
 \* No attribute request in flight. One in flight, for a read of region r that must return
 \* at least fl, is "ok" until the node's attribute version moves: "local" if a write on the
 \* node moved it (the window step 4 leaves open), else "stale".
-NoFetch == [st |-> "none", r |-> 0, fl |-> 0]
+\* rd is FALSE for a stat's, which reads nothing.
+NoFetch == [st |-> "none", r |-> 0, fl |-> 0, rd |-> FALSE]
 \* An append's state on its node: "took" the key (and read the size r), "stored" its bytes
 \* at r, or (not AppendStoreFirst) "sized" by committing the size first; the write's number,
 \* given as the bytes land, the offset ko the kernel's size gave it and whether its handle
@@ -110,6 +114,7 @@ VARIABLES
     held,               \* the new owner's re-registered members holding the file Exclusive
     akey,               \* the session holding the file's append key, or "none"
     app,                \* per node, the append in progress, or NoAppend
+    mp,                 \* per node, a process maps the file
     budget,             \* writes, failovers, lost messages, pauses, lapses and resends left
     hist                \* history: acked and failed writes, close and open floors, flags
 
@@ -117,7 +122,7 @@ kvars == <<ksize, kmt, fetch>>
 avars == <<akey, app>>
 vars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
           hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-          rereg, tier2, held, avars, budget, hist>>
+          rereg, tier2, held, avars, mp, budget, hist>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -140,12 +145,14 @@ Init ==
     /\ rereg = [n \in Nodes |-> FALSE]
     /\ tier2 = Tier2AtStart /\ held = {}
     /\ akey = "none" /\ app = [n \in Nodes |-> NoAppend]
+    /\ mp = [n \in Nodes |-> FALSE]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
-                 x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends]
+                 x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
-               on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE]
+               on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE,
+               mfl |-> [n \in Nodes |-> [r \in Regions |-> 0]], staleMap |-> FALSE]
 
 \* The node's kernel holds a handle; a fenced node's applications still do.
 Open(n) == hc[n] + hd[n] > 0
@@ -159,6 +166,9 @@ DSize(n) == Max(size, SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
 \* concurrent buffered writes end as the last flush stores them.
 Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed
                                                      /\ x.id > hist.t1}})
+\* What a node's mapped reads must return once it fetches attributes while it maps the file:
+\* each region's newest write once Tier 2 is on.
+Floors == [r \in Regions |-> IF hist.on THEN Newest(r) ELSE 0]
 \* Tier 2 turns on for the file: writes acknowledged so far were Tier 1's.
 TurnOn(h) == [h EXCEPT !.on = TRUE, !.t1 = IF h.on THEN @ ELSE MaxWrites - budget.w]
 \* Tier 2 is on for the file, its raise's recalls answered, two nodes have the file open
@@ -231,7 +241,7 @@ ReadCached(n, r) ==
             /\ Check(n, r, ReadVal(n, r, pc[n], ksize[n]))
             /\ pc' = [pc EXCEPT ![n] = Filled(n, r, pc[n], ksize[n])]
             /\ UNCHANGED fetch
-       ELSE /\ fetch' = [fetch EXCEPT ![n] = [st |-> "ok", r |-> r,
+       ELSE /\ fetch' = [fetch EXCEPT ![n] = [st |-> "ok", r |-> r, rd |-> TRUE,
                                               fl |-> IF SharedWritten THEN Newest(r) ELSE 0]]
             /\ UNCHANGED <<pc, hist>>
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
@@ -239,9 +249,9 @@ ReadCached(n, r) ==
                    evicted, fenced, rereg, budget>>
 
 \* The daemon answers the attribute request; the kernel takes the answer unless its
-\* attribute version moved since it sent the request, then reads. A read whose answer a
-\* write on its own node dropped is the window step 4 leaves open, and counts for
-\* close-to-open only.
+\* attribute version moved since it sent the request, then reads unless a stat sent it. A
+\* read whose answer a write on its own node dropped is the window step 4 leaves open, and
+\* counts for close-to-open only. A taken answer refreshes the node's mapped pages.
 AttrReply(n) ==
     /\ fetch[n].st # "none" /\ Serving(n)
     /\ LET f == fetch[n]
@@ -250,11 +260,13 @@ AttrReply(n) ==
            row == IF take THEN Kept(n, reval) ELSE pc[n]
            ks == IF take THEN ASize(n, reval) ELSE ksize[n]
            v == ReadVal(n, f.r, row, ks)
-       IN /\ pc' = [pc EXCEPT ![n] = Filled(n, f.r, row, ks)]
+       IN /\ pc' = [pc EXCEPT ![n] = IF f.rd THEN Filled(n, f.r, row, ks) ELSE row]
           /\ IF take THEN TakeAttrs(n, reval) ELSE UNCHANGED <<attr, ksize, kmt>>
-          /\ hist' = [hist EXCEPT !.staleWS = @ \/ (f.st # "local" /\ v < f.fl /\ v < Newest(f.r)),
-                                  !.staleCTO = @ \/ v < hist.floor[n][f.r],
-                                  !.zero = @ \/ (v = 0 /\ f.r \in Unstored)]
+          /\ hist' = [hist EXCEPT
+                 !.staleWS = @ \/ (f.rd /\ f.st # "local" /\ v < f.fl /\ v < Newest(f.r)),
+                 !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
+                 !.zero = @ \/ (f.rd /\ v = 0 /\ f.r \in Unstored),
+                 !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, hc, hd, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
@@ -286,10 +298,11 @@ Opened(n, m, firstOpen, bump) ==
        THEN hd' = [hd EXCEPT ![n] = @ + 1] /\ UNCHANGED hc
        ELSE hc' = [hc EXCEPT ![n] = @ + 1] /\ UNCHANGED hd
     /\ OpenAttrs(n, m, bump)
-    /\ hist' = IF firstOpen
-               THEN [hist EXCEPT !.floor[n] = [r \in Regions |->
-                                   SetMax({hist.closed[m2][r] : m2 \in Nodes \ {n}})]]
-               ELSE hist
+    /\ hist' = [hist EXCEPT !.mfl[n] = IF mp[n] THEN Floors ELSE @,
+                            !.floor[n] = IF firstOpen
+                                         THEN [r \in Regions |->
+                                                 SetMax({hist.closed[m2][r] : m2 \in Nodes \ {n}})]
+                                         ELSE @]
 
 \* open() of the file's first handle on n registers with the owner. A second node's open
 \* of an Exclusive file recalls the holder, whose first write the owner has not seen, and
@@ -331,9 +344,10 @@ OpenMore(n) ==
        THEN hd' = [hd EXCEPT ![n] = @ + 1] /\ UNCHANGED hc
        ELSE hc' = [hc EXCEPT ![n] = @ + 1] /\ UNCHANGED hd
     /\ OpenAttrs(n, IF dflags[n].reval THEN "WS" ELSE "RS", FALSE)
+    /\ hist' = [hist EXCEPT !.mfl[n] = IF mp[n] THEN Floors ELSE @]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-                   rereg, budget, hist>>
+                   rereg, budget>>
 
 \* A write the daemon has registered: buffered and acknowledged at once in Exclusive,
 \* otherwise sent to the chunk primary; an extension commits the size before it is
@@ -437,6 +451,42 @@ Close(n) ==
        ELSE UNCHANGED <<store, size, buf, kmt, members, wrote, mode, iw, hist>>
     /\ UNCHANGED <<sizeq, pend, epoch, grace, rmsg, amsg, pc, attr, ksize, fetch, dflags, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
+
+-----------------------------------------------------------------------------
+\* Mapped pages.
+
+\* A process on n maps the file through one of its handles; the daemon negotiates
+\* FUSE_DIRECT_IO_ALLOW_MMAP, so a direct one too. The model reads the mapping only while
+\* the node has the file open.
+Map(n) ==
+    /\ Open(n) /\ ~mp[n] /\ budget.m > 0
+    /\ mp' = [mp EXCEPT ![n] = TRUE]
+    /\ budget' = [budget EXCEPT !.m = @ - 1]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, hist>>
+
+\* A read of the mapping: the kernel serves the page it holds whatever its attributes say,
+\* else faults it in through the daemon; past the kernel's size the access faults.
+MapRead(n, r) ==
+    /\ mp[n] /\ Open(n) /\ r < ksize[n]
+    /\ NeedsDaemon(r, pc[n], ksize[n]) => Serving(n)
+    /\ LET v == ReadVal(n, r, pc[n], ksize[n])
+       IN hist' = [hist EXCEPT !.staleMap = @ \/ (v < hist.mfl[n][r] /\ v < Newest(r)),
+                               !.staleCTO = @ \/ v < hist.floor[n][r],
+                               !.zero = @ \/ (v = 0 /\ r \in Unstored)]
+    /\ pc' = [pc EXCEPT ![n] = Filled(n, r, pc[n], ksize[n])]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, mp, budget>>
+
+\* stat() on a node that maps the file: the kernel fetches attributes it does not trust.
+Stat(n) ==
+    /\ mp[n] /\ Open(n) /\ ~attr[n] /\ fetch[n].st = "none"
+    /\ fetch' = [fetch EXCEPT ![n] = [NoFetch EXCEPT !.st = "ok"]]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, ksize, kmt, dflags, buf, iw, oq, wq, lease, paused,
+                   evicted, fenced, rereg, mp, budget, hist>>
 
 -----------------------------------------------------------------------------
 \* Appends.
@@ -774,12 +824,15 @@ Next ==
           \/ \E a \in amsg : AckRecv(a)
           \/ \E r \in Regions : CommitSize(r)
           \/ Complete \/ Lose
-       /\ UNCHANGED <<tier2, held, avars>>
+       /\ UNCHANGED <<tier2, held, avars, mp>>
     \/ /\ \E n \in Nodes : Fence(n) \/ AppendTake(n) \/ AppendStore(n) \/ AppendCommit(n)
-       /\ UNCHANGED <<tier2, held>>
+       /\ UNCHANGED <<tier2, held, mp>>
+    \/ /\ \/ \E n \in Nodes : Map(n) \/ Stat(n)
+          \/ \E n \in Nodes, r \in Regions : MapRead(n, r)
+       /\ UNCHANGED <<tier2, held, avars>>
     \/ /\ \/ \E n \in Nodes : Reregister(n)
           \/ OwnerFailover \/ EndGrace \/ Raise \/ RaiseDone
-       /\ UNCHANGED avars
+       /\ UNCHANGED <<avars, mp>>
 
 Spec == Init /\ [][Next]_vars
 
@@ -794,7 +847,7 @@ TypeOK ==
     /\ hc \in [Nodes -> 0 .. MaxHandles] /\ hd \in [Nodes -> 0 .. MaxHandles]
     /\ store \in [Regions -> 0 .. MaxWrites]
     /\ fetch \in [Nodes -> [st : {"none", "ok", "stale", "local"}, r : Regions,
-                            fl : 0 .. MaxWrites]]
+                            fl : 0 .. MaxWrites, rd : BOOLEAN]]
 
 \* No stale read in WriteShared mode: while two nodes have the file open and one of them
 \* has written, a read() on any handle returns the bytes of every write acknowledged
@@ -810,6 +863,11 @@ CloseToOpen == ~hist.staleCTO
 AppendsKept ==
     \A w \in hist.acked : w.a =>
         \E v \in hist.acked : v.r = w.r /\ v.id = store[w.r] /\ v.id >= w.id
+
+\* A mapped read returns every write acknowledged before its node last fetched the file's
+\* attributes (a stat, an open, or a read through a cached handle whose answer the kernel
+\* took), or newer: no read() through a direct handle refreshes a mapping.
+MappedFresh == ~hist.staleMap
 
 \* A read never returns zeros where an append lands: the size covers an append's region
 \* only once its bytes are stored.

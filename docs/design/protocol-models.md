@@ -51,7 +51,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `FenceReleasedInTime`, `CrashedClientReleased` | `meta`'s `invLocksFree` |
 | Cache-mode recall | `NoStaleReadWriteShared` | None yet: phase 7 (Tier 2) registers it |
 | | `CloseToOpen` | None needed: the consistency checker checks close-to-open on every history, and `fsclient`'s `invCloseToOpen` on its runs |
-| | `AppendsKept`, `NoAppendZeros` | None yet: phase 7's write-shared I/O registers them |
+| | `AppendsKept`, `NoAppendZeros`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
 | | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
