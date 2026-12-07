@@ -123,10 +123,10 @@ VARIABLES
     sf,       \* SUBSET Node: the nodes holding the session table that fences write 1's session
     cf,       \* SUBSET Node: the nodes that copied from a source holding that table, or from
               \* one that copied so, and order no client write until the table reaches them
-    dec,      \* set of [p, k, n, r, kept, gone, img, torn, unf]: peering decisions; gone: per chunk
+    dec,      \* set of [p, k, n, r, kept, gone, img, torn, unf, ol]: peering decisions; gone: per chunk
               \* the gated versions of the primary the decision drops; img: the chunks whose
               \* image on the primary is the kept version once it settled; unf: the chunks
-              \* left with no source
+              \* left with no source; ol: the chunks its activation listed on the primary's disk
     act,      \* set of [p, k, r]: activated intervals
     \* Data path
     rm,       \* set of replicated writes in flight or delivered (kept, so duplicated)
@@ -350,7 +350,7 @@ Init ==
     /\ sf = {}
     /\ cf = {}
     /\ dec = {[p |-> p, k |-> 1, n |-> InitMem[p][1], r |-> 1, kept |-> [c \in Chunk |-> 0],
-                gone |-> [c \in ChunksOf(p) |-> {}], img |-> ChunksOf(p), unf |-> {}] : p \in PG}
+                gone |-> [c \in ChunksOf(p) |-> {}], img |-> ChunksOf(p), unf |-> {}, ol |-> {}] : p \in PG}
     /\ act = {[p |-> p, k |-> 1, r |-> 1] : p \in PG}
     /\ rm = {}
     /\ vers = {}
@@ -983,6 +983,10 @@ Activated(n, p, k, K, ls) ==
        /\ ackd' = ackd \cup {[c |-> r.c, v |-> r.v] : r \in ok}
        /\ wst' = [i \in DOMAIN wst |-> IF \E r \in ok : r.w = i THEN 2 ELSE wst[i]]
 
+\* The chunks the lists ls of an activation list on the primary's disk own,
+\* those its recovery plan copies onto that disk.
+OwnListed(own, ls) == {c \in Chunk : own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss}
+
 \* A decision of the primary's current run for interval k of p.
 Decided(n, p, k) == \E x \in dec : x.p = p /\ x.k = k /\ x.n = n /\ x.r = run[n]
 TheDec(n, p, k) == CHOOSE x \in dec : x.p = p /\ x.k = k /\ x.n = n /\ x.r = run[n]
@@ -1121,7 +1125,7 @@ PeerOn(n, p, J, P, U) ==
        /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : J \cap UpIn(p, i) # {}
        /\ LapseFor(J, p, k)
        /\ dec' = dec \cup {[p |-> p, k |-> k, n |-> n, r |-> run[n], kept |-> K,
-                            gone |-> gone, img |-> img, unf |-> unf]}
+                            gone |-> gone, img |-> img, unf |-> unf, ol |-> OwnListed(own, lists)]}
        /\ bad' = IF torn THEN bad \cup {"torn"} ELSE bad
        /\ pv' = [pv EXCEPT ![n] = [c \in Chunk |-> IF c \in ChunksOf(p) THEN K[c] ELSE pv[n][c]]]
        /\ ownw' = {r \in ownw : ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])}
@@ -1164,8 +1168,9 @@ Activate(n, p) ==
        /\ PersistAll(R, p, k, lists, TheDec(n, p, k).img, TRUE)
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
+       /\ dec' = (dec \ {TheDec(n, p, k)}) \cup {[TheDec(n, p, k) EXCEPT !.ol = OwnListed(PrimDisk(p, k), lists)]}
        /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
-                      dlog, rcv, mrecv, failed, pv, pin, known, sf, cf, dec, rm, vers, sends, dmn, bad, leaseVars,
+                      dlog, rcv, mrecv, failed, pv, pin, known, sf, cf, rm, vers, sends, dmn, bad, leaseVars,
                       clockVars, raftVars>>
 
 \* With ActivateBeforeDurable, a member persists its list after activation,
@@ -1406,14 +1411,16 @@ Recover(n, p, c, d) ==
 \* lists; one that lands to a later version before the next decision reads
 \* nothing that decision reads. They change no rule of Recover, which takes the
 \* copy at once, so only traces and plans that set "late" take them: each plan
-\* only ci configurations use whose configurations stay within the time budget
-\* with them. Left off are EditPlans, HeldLiveRotPlans, LeftDownPlans,
+\* only ci or negative configurations use whose configurations stay within the
+\* time budget with them. Left off are EditPlans, HeldLiveRotPlans, LeftDownPlans,
 \* ListerAnswer and SplitPlans, whose configurations they take past it,
 \* AskPlans and ResendPlans, already past it, the plans a deep or heavy
 \* configuration shares, and GiveUpStoppedPlans and HideClockPlans, whose
 \* configurations enable none of them in any state they reach.
 \* OwnCopy is x, the primary's activated decision of its current run it ordered
-\* the copy under, onto its disk as x.k's primary.
+\* the copy under, onto its disk as x.k's primary, which x's activation listed
+\* for the chunk, and on which no copy of x.k landed yet: the recovery plan
+\* copies onto no other disk, once.
 OwnCopy(n, c, x) ==
     /\ "late" \in plan.f
     /\ Running(n)
@@ -1421,6 +1428,8 @@ OwnCopy(n, c, x) ==
     /\ x.n = n /\ x.r = run[n] /\ c \in ChunksOf(x.p)
     /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
     /\ ddisk[n] = PrimDisk(x.p, x.k)
+    /\ c \in x.ol
+    /\ rcv[ddisk[n]][c].k # x.k
     /\ miss[ddisk[n]][c] # NoMiss
 
 \* A copy to version 0, of a chunk x kept nothing of, landing after the primary
@@ -1449,7 +1458,11 @@ CopyKept(n, c, x, v) ==
     IN Y # {} /\ v \notin Unkept({v}, y.kept[c])
 
 \* A copy to version v, read from s, mapped as RecoverFrom writes it, over the
-\* disk's versions of x.k and later.
+\* disk's versions of x.k and later. Like Recover's, s is an up member of x.k
+\* holding the kept version, the primary's own disk only for a chunk of x's
+\* image. Of those, what a later decision dropped
+\* stays dropped: Store.Settle never maps a write it dropped, and replay drops
+\* it again at the marker.
 CopyMaps(n, c, x, v, s) ==
     LET d == ddisk[n]
         p == x.p
@@ -1457,16 +1470,17 @@ CopyMaps(n, c, x, v, s) ==
         E == {g \in ids[s] : g.c = c /\ g.v <= v /\ g.v \in Held(s, c)}
     IN /\ OwnCopy(n, c, x)
        /\ v = x.kept[c] \/ (IvOfV(v) = x.k /\ \E r \in vers : r.c = c /\ r.v = v)
-       /\ IF x.kept[c] = 0 THEN s = d ELSE s \in UpIn(p, x.k)
+       /\ IF x.kept[c] = 0 THEN s = d
+          ELSE s \in UpIn(p, x.k) /\ (s # d \/ c \in x.img) /\ x.kept[c] \in Held(s, c)
        /\ dlog' = [dlog EXCEPT ![d][c] = {u \in dlog[s][c] \ Uncopied(s, c) : u <= v}
                                         \cup {u \in @ : IvOfV(u) >= x.k}]
        /\ wm' = [wm EXCEPT ![d] = W]
        /\ ids' = [ids EXCEPT ![d] = {g \in {u \in @ : u.c # c \/ u.v \in dlog'[d][c]} \cup E : g.w \notin W}]
        /\ rcv' = [rcv EXCEPT ![d][c] = [v |-> v, k |-> x.k,
                                         cut |-> IF s # d \/ \A u \in dlog'[d][c] : IvOfV(u) >= x.k THEN x.k ELSE @.cut]]
-       /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c}]
-       /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
-       /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
+       /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
+       /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
+       /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ CarryFence(s, d)
        /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
@@ -3484,6 +3498,15 @@ ReplicaThenMaintPlans == {ReplicaThenMaint}
 \* a member's list, and whose later table stops some members persisting at the
 \* decision.
 TearPlans == {PrimaryBack}
+\* PG 2's primary disk down and back twice, with its late own copies: the first
+\* return's peering drops a version the second's, activated, leaves listed.
+TwiceBackPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Mark(2, "down"), Mark(2, "up")>>, Partial2, {"late"})}
+\* neg-replay-clears-later-list: the same on 2 nodes at min_live 1, a write
+\* while the disk is down each time, and node 2 may restart: its own copy of
+\* the first write, ordered at its first return, is still gated at the
+\* second, whose peering lists the second write.
+ReplayLaterPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Mark(2, "down"), Mark(2, "up")>>,
+                          <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {"restart", "late", "aimed"})}
 
 \* ci-moves: PG 2's replica 3, or its primary 2, moved to node 1 by adding
 \* node 1 and removing the leaving member on a recovered report; the
