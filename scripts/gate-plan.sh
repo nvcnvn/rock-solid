@@ -3,6 +3,8 @@
 # negative configurations with no pass cached under the hash of their model's spec, the configuration
 # and the TLC pin. Only passes saved by a push to main or gate/** count; RECHECK=true ignores them all.
 # Reads EVENT, MAC_RUNNERS, RECHECK and GH_REPO; appends what it decided to GITHUB_STEP_SUMMARY.
+# gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
+# rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell.
 # gate-plan.sh --earlier prints the push gate runs in progress, started before this one (GITHUB_RUN_ID),
 # that have a configuration at one of this tree's cache keys; gate-plan.sh --wait ID... returns once none
 # of those runs has its plan or a model job left, or after an hour, so this run's plan finds their
@@ -66,7 +68,7 @@ case ${1:-} in
 esac
 
 passed= api=up
-[ "${RECHECK:-}" = true ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
+[ "${RECHECK:-}" = true ] || [ "${1:-}" = --self-hosted ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
 	-q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key') || passed= api=down
 
 # sys2 is also the nightly conform runner: it takes nothing while a conform run is queued or running,
@@ -74,7 +76,7 @@ passed= api=up
 mac=0 sys2=0 busy=
 if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	mac=${MAC_RUNNERS:-0}
-	if systemctl is-active --quiet "actions.runner.${GH_REPO/\//-}.sys2" 2>/dev/null; then sys2=1; fi
+	if [ "${SYS2_ONLINE:-}" = yes ] || systemctl is-active --quiet "actions.runner.${GH_REPO/\//-}.sys2" 2>/dev/null; then sys2=1; fi
 	if read -r cm ch < <(sed -nE 's/^ *- cron: "([0-9]+) ([0-9]+) .*/\1 \2/p' .github/workflows/conform.yml); then
 		now=$(date -u +%H%M)
 		(((ch * 60 + cm - 10#${now:0:2} * 60 - 10#${now:2} + 1440) % 1440 >= 60)) || sys2=0
@@ -93,6 +95,11 @@ if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 		[ "$workflow" != models ] || labels=$(sed 's/^hosted$/nightly/' <<<"$labels")
 		busy+=$labels$'\n'
 	done <<<"$others"
+fi
+if [ "${1:-}" = --self-hosted ]; then
+	m=$((mac - $(grep -cx rs-mac <<<"$busy" || true))) s=$((sys2 - $(grep -cx sys2 <<<"$busy" || true)))
+	echo "rs-mac $((m > 0 ? m : 0)) sys2 $((s > 0 ? s : 0))"
+	exit 0
 fi
 echo "self-hosted: $mac rs-mac, $sys2 sys2; other runs' jobs: $(grep -cx hosted <<<"$busy" || true) hosted and $(grep -cx nightly <<<"$busy" || true) nightly models ones, $(grep -cx rs-mac <<<"$busy" || true) rs-mac, $(grep -cx sys2 <<<"$busy" || true) sys2" >>"$summary"
 

@@ -85,8 +85,12 @@ jq -n '[range(20) | {status: "queued", labels: ["ubuntu-latest"]}] + [range(4) |
 	+ [{status: "in_progress", labels: ["self-hosted", "sys2"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
 plan "every runner 300 s back, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$jobs" = "$idle" ] || { echo "gate-branch-test: plan, every runner 300 s back: not the plan of an idle GitHub" >&2; exit 1; }
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 0 sys2 0" ] ||
+	{ echo "gate-branch-test: --self-hosted with 4 rs-mac and 1 sys2 jobs busy: not \"rs-mac 0 sys2 0\"" >&2; exit 1; }
 # 12-07: 93 hosted jobs queued or running elsewhere give the self-hosted runners more.
 jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 2 sys2 1" ] ||
+	{ echo "gate-branch-test: --self-hosted with no self-hosted job busy: not \"rs-mac 2 sys2 1\"" >&2; exit 1; }
 plan "a crowded GitHub, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$jobs")" -gt "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$idle")" ] ||
 	{ echo "gate-branch-test: plan, a crowded GitHub: no more self-hosted jobs than with GitHub idle" >&2; exit 1; }
