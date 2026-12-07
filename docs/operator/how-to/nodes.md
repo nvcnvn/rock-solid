@@ -16,7 +16,7 @@ DaemonSet's spec, with the delete that applies it.
 - **Never leave a metadata group, the control plane included, without a majority of its voters.** With
   three nodes that hold metadata, at most one may be down at a time.
 - **Mark a planned stop first.** `node maintenance` keeps the node's copies from being rebuilt elsewhere
-  while it is away, and lets its PGs keep taking writes on the copies left.
+  while it is away, and lets its PGs keep taking writes on the copies left, even a single one.
 - **One node at a time,** each only once `status` reads as it did before.
 
 Why these, and what the cluster does meanwhile: [Metadata exports and safe operations](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/safe-operations.md#safe-operations).
@@ -25,7 +25,7 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
 
 **When:** a reboot, a kernel update, moving a cable.
 
-1. Check that it may stop:
+1. Check that `rock-solid status` reads HEALTHY, then that the node may stop:
 
     <!-- run: healthy -->
     ```console
@@ -47,8 +47,12 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
 4. **Check:** `rock-solid status` reads as before. End the mark early with
    `rock-solid node maintenance 6 -end -ctl $CTL`; otherwise it ends at its deadline.
 
-While the node is marked, its PGs write to the copies left (one, under `rep3` with two nodes up). A PG's
-writes stop if that leaves it below `min_live`.
+While the node is marked, its copies still count toward `min_live`, so its PGs keep taking writes on the
+copies left, however few: two under `rep3` with every other node up, but one under `rep2`, or under `rep3`
+with another member already down. A write acknowledged then lives on that one copy until the node returns
+and catches up, and losing that copy's disk meanwhile loses it. That is the exposure the mark chooses until
+it ends. So before you start, check that `status` reads HEALTHY, with no other member down; keep the mark
+as short as the work; and under `rep2`, expect single-copy writes for its whole length.
 
 ## A node is down
 

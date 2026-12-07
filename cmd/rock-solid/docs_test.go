@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 )
 
 var update = flag.Bool("update", false, "rewrite docs/operator/reference/cli.md and the outputs of the runnable examples in docs/operator")
@@ -185,6 +188,7 @@ var runMark = regexp.MustCompile(`^<!-- run: ([a-z0-9-]+) -->$`)
 // that fixture's saved answers.
 func TestOperatorDocs(t *testing.T) {
 	tree := cliTree(t)
+	values := chartValues(t)
 	pages, err := filepath.Glob(operatorDocs + "/*.md")
 	if err != nil {
 		t.Fatal(err)
@@ -199,21 +203,36 @@ func TestOperatorDocs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		compareOrUpdate(t, p, checkPage(t, tree, filepath.Base(p), b))
+		compareOrUpdate(t, p, checkPage(t, tree, values, filepath.Base(p), b))
 	}
 }
 
-// checkPage checks page's commands and returns it with each runnable block's output as it runs now.
-func checkPage(t *testing.T, tree []*cliCommand, page string, b []byte) []byte {
+// checkPage checks page's commands and chart values, in its blocks and in the inline code of its prose,
+// and returns it with each runnable block's output as it runs now.
+func checkPage(t *testing.T, tree []*cliCommand, values map[string]bool, page string, b []byte) []byte {
 	lines := strings.Split(string(b), "\n")
 	var out []string
+	para, paraAt := "", 0
+	flush := func() {
+		checkProse(t, tree, values, fmt.Sprintf("%s:%d", page, paraAt), para)
+		para = ""
+	}
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
 		out = append(out, l)
 		lang, ok := strings.CutPrefix(strings.TrimSpace(l), "```")
 		if !ok || lang == "" {
+			if strings.TrimSpace(l) == "" {
+				flush()
+			} else {
+				if para == "" {
+					paraAt = i + 1
+				}
+				para += " " + strings.TrimSpace(l)
+			}
 			continue
 		}
+		flush()
 		end := i + 1
 		for end < len(lines) && strings.TrimSpace(lines[end]) != "```" {
 			end++
@@ -236,6 +255,12 @@ func checkPage(t *testing.T, tree []*cliCommand, page string, b []byte) []byte {
 			for _, cmd := range joinContinued(block) {
 				checkLine(t, tree, where, cmd)
 			}
+		} else if lang == "yaml" && len(block) > 0 && block[0] == "# rock-solid.yaml" {
+			for _, k := range yamlKeys(block) {
+				if !values[k] {
+					t.Errorf("%s: %s is no value of the chart (charts/rock-solid/values.yaml)", where, k)
+				}
+			}
 		}
 		for _, b := range block {
 			if b != "" {
@@ -248,7 +273,112 @@ func checkPage(t *testing.T, tree []*cliCommand, page string, b []byte) []byte {
 		}
 		i = end - 1
 	}
+	flush()
 	return []byte(strings.Join(out, "\n"))
+}
+
+var (
+	inlineCommand = regexp.MustCompile("`(rock-solid[^`]*)`")
+	inlineValue   = regexp.MustCompile("`([a-z][A-Za-z]*(?:\\.(?:[A-Za-z]+|\\*))+)`")
+)
+
+// checkProse checks the rock-solid commands in a paragraph's inline code, but for a synopsis such as
+// `rock-solid <command> -h`, and each dotted name whose first part is a chart value's.
+func checkProse(t *testing.T, tree []*cliCommand, values map[string]bool, where, para string) {
+	for _, m := range inlineCommand.FindAllStringSubmatch(para, -1) {
+		if w := shellWords(m[1]); len(w) > 1 && !strings.HasPrefix(w[1], "<") {
+			checkLine(t, tree, where, m[1])
+		}
+	}
+	for _, m := range inlineValue.FindAllStringSubmatch(para, -1) {
+		key, ok := strings.CutSuffix(m[1], ".*")
+		if !values[strings.Split(key, ".")[0]] {
+			continue
+		}
+		if !values[key] || ok && !slices.ContainsFunc(keys(values), func(k string) bool { return strings.HasPrefix(k, key+".") }) {
+			t.Errorf("%s: `%s` is no value of the chart (charts/rock-solid/values.yaml)", where, m[1])
+		}
+	}
+}
+
+// chartValues are the chart's values, each by its dotted path.
+func chartValues(t *testing.T) map[string]bool {
+	b, err := os.ReadFile("../../charts/rock-solid/values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]bool{}
+	for _, k := range yamlKeys(strings.Split(string(b), "\n")) {
+		values[k] = true
+	}
+	return values
+}
+
+var yamlKey = regexp.MustCompile(`^( *)([A-Za-z][A-Za-z0-9]*):(?: |$)`)
+
+// yamlKeys are the dotted paths of a YAML document's mapping keys, its lists' items left out.
+func yamlKeys(lines []string) []string {
+	type level struct {
+		indent int
+		key    string
+	}
+	var stack []level
+	var paths []string
+	for _, l := range lines {
+		m := yamlKey.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		for len(stack) > 0 && stack[len(stack)-1].indent >= len(m[1]) {
+			stack = stack[:len(stack)-1]
+		}
+		stack = append(stack, level{len(m[1]), m[2]})
+		var path []string
+		for _, s := range stack {
+			path = append(path, s.key)
+		}
+		paths = append(paths, strings.Join(path, "."))
+	}
+	return paths
+}
+
+// The pool settings table in reference/config.md names every flag the pool command takes and no
+// other, with the defaults a pool resolves to.
+func TestOperatorPoolSettings(t *testing.T) {
+	fs := flag.NewFlagSet("pool", flag.ContinueOnError)
+	poolFlags(fs)
+	var want []string
+	fs.VisitAll(func(f *flag.Flag) { want = append(want, f.Name) })
+	p, err := chunkstore.NewPool(chunkstore.PoolSpec{}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := map[string]string{"replicas": strconv.Itoa(p.Replicas), "failure-domain": p.FailureDomain,
+		"max-per-domain": strconv.Itoa(p.MaxPerDomain), "overcommit": strconv.FormatBool(p.Overcommit)}
+	b, err := os.ReadFile(operatorDocs + "/reference/config.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(b), "## Pool settings")
+	section, _, _ = strings.Cut(section, "\n## ")
+	var got []string
+	for _, l := range strings.Split(section, "\n") {
+		cells := strings.Split(l, "|")
+		if len(cells) < 5 || !strings.HasPrefix(l, "| ") {
+			continue
+		}
+		for _, m := range regexp.MustCompile("`-([a-z-]+)`").FindAllStringSubmatch(cells[2], -1) {
+			got = append(got, m[1])
+			if d, ok := defaults[m[1]]; ok && strings.Trim(cells[3], "` ") != d {
+				t.Errorf("config.md gives -%s's default as %q; a pool resolves it to %q", m[1], strings.TrimSpace(cells[3]), d)
+			}
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("config.md's pool settings name flags %q; the pool command takes %q", got, want)
+	}
 }
 
 // consoleBlock checks each $ line's commands and, with a fixture, runs each and gives its output in

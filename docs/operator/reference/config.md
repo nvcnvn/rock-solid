@@ -39,9 +39,11 @@ named. A preset sets the copies and `min_live` together.
 | overcommit | `-overcommit` | true | Admit volumes whose sizes add up past the pool's capacity |
 | disk_class | `-disk-class` | | Use only disks of this class (a storage node's `-class`, `ssd` by default) |
 | locality | `-locality` | `node` for 1 copy, else `spread` | `node` keeps a one-copy pool's data on the writing node |
+| sealed | `-sealed` | `replicated` | How idle data is kept; `ec` is refused: erasure coding is not built yet |
+| data, parity | `-data`, `-parity` | | Erasure coding's shards; refused, not built yet |
+| encode_on_write | `-encode-on-write` | | Erasure coding at write time; refused, not built yet |
 
-Erasure coding (`-data`, `-parity`, `-encode-on-write`) is not built yet: a pool that sets them is
-refused. Why each setting exists, and the rules a pool must meet: [Pools and
+Why each setting exists, and the rules a pool must meet: [Pools and
 redundancy](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/pools.md#pools-and-redundancy).
 
 ## Environment
