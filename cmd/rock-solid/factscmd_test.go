@@ -74,7 +74,7 @@ func TestFactsCommand(t *testing.T) {
 			t.Errorf("facts --diff --kubectl %s:\n%s", kubectl, out.Bytes())
 		}
 	}
-	for _, args := range [][]string{{}, {"--bogus"}, {"--diff", "-o", "yaml"}, {"node-1", "--diff"}, {"--diff", "extra"}, {"node-1", "--watch"}} {
+	for _, args := range [][]string{{"--bogus"}, {"--diff", "-o", "yaml"}, {"node-1", "--diff"}, {"--diff", "extra"}, {"node-1", "--watch"}} {
 		if code := runFacts(args, io.Discard, io.Discard); code != ops.ExitUsage {
 			t.Errorf("facts %v exits %d", args, code)
 		}

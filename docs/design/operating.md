@@ -79,7 +79,7 @@ The collector reads every node it can reach, at once, and builds one view: the c
 
 **Which cluster map.** The collector takes the cluster map from the leading voter's report, labelled with that voter and its applied index; without a leader, from the voter with the highest applied index, labelled as that voter's view; with no voter reachable, from the newest table any node holds, which carries every member's mark but no session table or leader soft state.
 
-**Disagreements.** A node report that differs from the cluster map is not news by itself: a table reaches nodes at different times, and much of the protocol is waiting for things to settle. So each disagreement gets a class, an age, a deadline, and what it means for data and applications:
+**Disagreements.** A node report that differs from the cluster map is not news by itself: a table reaches nodes at different times, and much of the protocol is waiting for things to settle. So each disagreement gets a class, an age, a deadline, and what it means for data and applications, which `rock-solid facts --diff` prints (`facts` without a node means `--diff`):
 
 - **Settling:** the protocol resolves it by itself within a deadline the design gives. Hidden until it passes its deadline, after which it is *act*.
 - **Act:** nothing in the cluster will resolve it, or it outlived its deadline.

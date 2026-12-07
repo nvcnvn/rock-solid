@@ -14,10 +14,10 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
-const factsUsage = `usage: rock-solid facts --diff [--add <inspect.json>]... [-o text|json] [--watch] [flags]
+const factsUsage = `usage: rock-solid facts [--diff] [--add <inspect.json>]... [-o text|json] [--watch] [flags]
        rock-solid facts <node> [flags]
 
-facts --diff sets every node report beside the cluster map and prints each disagreement that is
+facts --diff, which facts with no <node> means, sets every node report beside the cluster map and prints each disagreement that is
 past its deadline or that nothing will settle; one still settling is hidden until its deadline
 passes, and -o json lists every row. When this collector, not a report, dates a row that settles
 by a deadline, it reads the cluster again after two heartbeats and a node's answer age (3 s), or
@@ -70,7 +70,7 @@ command line it cannot parse.
 flags:
 `
 
-// runFacts is `rock-solid facts --diff` and `rock-solid facts <node>`.
+// runFacts is `rock-solid facts --diff`, which no <node> means, and `rock-solid facts <node>`.
 func runFacts(args []string, stdout, stderr io.Writer) int {
 	var c collector
 	fs := flag.NewFlagSet("facts", flag.ContinueOnError)
@@ -95,7 +95,7 @@ func runFacts(args []string, stdout, stderr io.Writer) int {
 	if len(rest) == 1 {
 		node, rest = rest[0], nil
 	}
-	if err != nil || len(rest) != 0 || *out != "text" && *out != "json" || (node != "") == (*diff || len(added) > 0) || *watch && node != "" {
+	if err != nil || len(rest) != 0 || *out != "text" && *out != "json" || node != "" && (*diff || len(added) > 0 || *watch) {
 		if err == nil {
 			fs.Usage()
 		}

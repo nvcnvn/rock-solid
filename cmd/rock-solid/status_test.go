@@ -215,6 +215,10 @@ func TestExplainReadsADump(t *testing.T) {
 	if runFacts([]string{"--diff", "-o", "json", "--from", last + "," + first}, &back, &back); back.String() != out.String() {
 		t.Fatalf("facts --diff of two snapshots given later first:\n%s\nnot\n%s", back.String(), out.String())
 	}
+	back.Reset()
+	if runFacts([]string{"-o", "json", "--from", first + "," + last}, &back, &back); back.String() != out.String() {
+		t.Fatalf("facts with no node, which means --diff, printed:\n%s\nnot\n%s", back.String(), out.String())
+	}
 	if err := errors.Join(os.WriteFile(filepath.Join(last, "node-5.down"), []byte("paused at the snapshot\n"), 0o644), os.WriteFile(filepath.Join(last, "node-6.json"), []byte("{"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
