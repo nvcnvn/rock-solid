@@ -84,6 +84,18 @@ func (s *Store) gatedHeld(cs *chunkState, whole, logged uint64) (uint64, uint64)
 	return whole, logged
 }
 
+// LoggedAbove reports whether the disk logged any of a version of chunk c of pool above the one its index maps, gated,
+// folded in as peering reports it: its mapped image is then not the newest it holds.
+func (s *Store) LoggedAbove(pool core.PoolID, c core.ChunkID) bool {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
+	if !ok {
+		return false
+	}
+	ch, _ := s.ix.Chunk(pool, c)
+	_, logged := s.gatedHeld(&s.chunks[ci], 0, ch.Version)
+	return logged > ch.Version
+}
+
 // Settled is the version a member settles chunk c of pool at once it persisted a decision: its newest ordered if the
 // decision lists the chunk, whose persist dropped every version above the listed one, else its newest whole, as it
 // reported it to peering, so that it drops the part of a later version a crash or a failed write left.

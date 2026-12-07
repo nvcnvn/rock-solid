@@ -879,8 +879,9 @@ func TestReadRunSeed24KeepsASourceOfAChunkAFullDiskOnceHeld(t *testing.T) {
 // Seed 246 of TestNoPGServesReadsFromTwoPrimaries, disk 1 drawn small and full: PG 0's peering of
 // interval 14 takes disk 1's reply, down and full, holding 0x100000014 of chunk {1 7 75} clean, which
 // disks 2 and 3 list; disk 1 restarts at 22.92 s, before the decision, and comes back saying full no
-// more. The primary activates at 22.96 s, before the interval disk 1 asks for, with disk 1 its source,
-// and recovers the chunk from it.
+// more. The primary activates at 22.96 s, before the interval disk 1 asks for, with disk 1 its source;
+// disk 1, full no more, answers its recovery read missing, so it is no source in that interval, and
+// the run's reads stay right.
 func TestReadRunSeed246KeepsAFullSourceThatRestartedNotFull(t *testing.T) {
 	t.Parallel()
 	if err := runReads(t, 246, nil); err != nil {

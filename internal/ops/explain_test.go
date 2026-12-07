@@ -40,8 +40,8 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 		want          string
 	}{
 		{1 << 2, 0, "for what it held clean at peering: down only because its log is full, which recovery still reads\n"},
-		{0, 0, "no: down only because its log is full, and not reached at peering, so a chunk only it holds clean is unfound this interval\n"},
-		{1 << 2, 1 << 2, "no: down only because its log is full, and it answers missing: a recovery read found it without a chunk's kept version, so recovery reads it no more this interval\n"},
+		{0, 0, "not yet: down only because its log is full and not reached at peering, so a chunk only it holds clean is unfound until a recovery read of it there serves the kept version\n"},
+		{1 << 2, 1 << 2, "no: down only because its log is full, and it refused a recovery read at the current table, its disk formatted again, so recovery reads it no more this interval\n"},
 	} {
 		prim.DownReplied, prim.FullGone = f.replied, f.gone
 		if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, f.want) {

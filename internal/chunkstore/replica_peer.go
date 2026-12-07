@@ -279,11 +279,7 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 	}
 	l := &r.leads[i]
 	pr := l.peer
-	if pr == nil || pr.id != id || l.interval != interval {
-		return
-	}
-	if pr.decided {
-		r.lateFull(l, disk, decided, chunks, out)
+	if pr == nil || pr.id != id || l.interval != interval || pr.decided {
 		return
 	}
 	noteReply(pg, interval, disk, decided, chunks, out)
@@ -330,25 +326,6 @@ func noteReply(pg core.PGID, interval, disk, decided uint32, chunks []ChunkPeer,
 			list = c.Kept + 1
 		}
 		out.note(trace.OutReplyChunk, uint64(disk), c.Chunk.Hash(), c.Whole, c.Logged, list)
-	}
-}
-
-// lateFull takes a reply that came after the decision from a member down for a full log: each chunk the decision
-// left unfound that it holds clean at the kept version has it as a source, since what activation hides cannot tell
-// the reply from one in time.
-func (r *Replica) lateFull(l *lead, disk, decided uint32, chunks []ChunkPeer, out *ReplicaOutput) {
-	_, e := r.table.entry(l.pg)
-	pr := l.peer
-	if !downIn(e, disk) || slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }) {
-		return
-	}
-	noteReply(l.pg, l.interval, disk, decided, chunks, out)
-	pr.replies = append(pr.replies, peerReply{disk: disk, chunks: slices.Clone(chunks)})
-	for i := range chunks {
-		c := &chunks[i]
-		if j, ok := slices.BinarySearchFunc(pr.kept, c.Chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok && fullSource(c, pr.kept[j].kept) {
-			pr.kept[j].unfound = false
-		}
 	}
 }
 
@@ -622,7 +599,8 @@ func (l *lead) decision(c core.ChunkID) (keptChunk, bool) {
 }
 
 // FullSources reports, of the active lead of pg in interval, the places of the down members whose peering reply its
-// decision counted, and of those a recovery read found not holding a chunk's kept version, which serve no read since.
+// decision counted or that answered a recovery read, and of those that refused one at the primary's table and
+// interval, a disk formatted again, which serve no read since.
 func (r *Replica) FullSources(pg core.PGID, interval uint32) (replied, gone uint8) {
 	if l := r.leadIn(pg, interval); l != nil && l.active {
 		return l.downReplied, l.fullGone

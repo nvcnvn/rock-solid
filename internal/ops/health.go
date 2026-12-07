@@ -252,7 +252,7 @@ type PGMember struct {
 	Leaving bool   `json:"leaving"`
 	Short   bool   `json:"short"`
 	// Unreached is set on a down member whose reply the active primary's decision did not count, and
-	// Gone on one a recovery read found not holding a chunk's kept version; both only from the primary.
+	// Gone on one that refused a recovery read at the primary's table, formatted again; both only from the primary.
 	Unreached bool `json:"unreached_at_peering"`
 	Gone      bool `json:"answers_missing"`
 }

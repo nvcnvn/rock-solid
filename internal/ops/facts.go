@@ -416,7 +416,7 @@ type Member struct {
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
 	// DownReplied is the places of an active primary's down members whose peering reply its decision
-	// counted, and FullGone those a recovery read found not holding a chunk's kept version.
+	// counted, and FullGone those that refused a recovery read at its table and interval: formatted again.
 	DownReplied uint8 `json:"down_replied"`
 	FullGone    uint8 `json:"full_gone"`
 }

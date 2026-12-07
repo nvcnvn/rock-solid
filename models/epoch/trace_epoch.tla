@@ -247,6 +247,11 @@ Line(l) ==
        /\ Fill(l.d)
     \/ /\ l.k = "failfull"
        /\ FailFull(l.d)
+    \/ /\ l.k = "fullread"
+       /\ IF l.c \in TheDec(l.n, ChunkPG[l.c], IvAt(l.n, ChunkPG[l.c])).unf
+          THEN FullLate(l.n, ChunkPG[l.c], l.c, l.d)
+          ELSE /\ l.d \in FullSources(l.n, ChunkPG[l.c], l.c)
+               /\ UNCHANGED vars
     \/ /\ l.k = "mayfail"
        /\ \/ UNCHANGED vars
           \/ /\ LostAbove(l)

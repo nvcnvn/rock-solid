@@ -219,6 +219,9 @@ const (
 	OutOwnFail
 	// OutFull, a disk's store turning Full: its log has no room for a PG's decision.
 	OutFull
+	// OutFullRead, a primary's recovery read from a member down for a full log serving the kept version of a
+	// chunk it left unfound, which finds the chunk: chunk disk.
+	OutFullRead
 	numNames
 )
 
@@ -369,6 +372,7 @@ var schemas = [numNames]schema{
 	EvLinkClosed:      {"LinkClosed", KindEvent, []field{fPeer, {"why", typeClose}, {"errno", typeNum}}},
 	OutOwnFail:        {"OwnFail", KindOutput, []field{fChunk, fVer}},
 	OutFull:           {"Full", KindOutput, nil},
+	OutFullRead:       {"FullRead", KindOutput, []field{fChunk, fDisk}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and

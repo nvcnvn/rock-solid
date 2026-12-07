@@ -223,7 +223,8 @@ func TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound(t *testin
 // noFullFail breaks the run as neg-no-full-fail breaks PeeringSettles: the detector ignores full,
 // and PG 0 neither activates nor takes a write while its full disk stays up. fullNoSource breaks it as
 // neg-full-no-source breaks FoundRecovered: recovery reads nothing from the full disk, so the chunk
-// whose one clean copy it holds stays listed and reads nothing.
+// whose one clean copy it holds stays listed and reads nothing. fullOnlyAtDecision breaks it as
+// neg-full-only-at-decision does: a full member the decision did not reach is never read.
 func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 	t.Parallel()
 	t.Run("noFullFail", func(t *testing.T) {
@@ -233,6 +234,16 @@ func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 		w := d.write(pg0, fullChunk(0), 0, fill(core.BlockSize, 1))
 		if d.answered(w, 5*sec) && d.reply(w).Status == StatusOK || d.inactive() == nil {
 			t.Fatalf("PG 0 took a write (%+v) or activated with its full disk up", d.cl.replies[w])
+		}
+	})
+	t.Run("fullOnlyAtDecision", func(t *testing.T) {
+		t.Parallel()
+		d, i := fullMember(t, 1, func(d *dcluster) { d.replicaPlants.fullOnlyAtDecision = true })
+		cutFullMember(t, d)
+		d.run(5 * sec)
+		r, _ := readFullChunk(t, d, i, nil)
+		if d.answered(r, 2*sec) && d.reply(r).Status == StatusOK {
+			t.Fatalf("the chunk read with its full member never read: %+v", d.reply(r))
 		}
 	})
 	t.Run("fullNoSource", func(t *testing.T) {
@@ -245,13 +256,10 @@ func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 	})
 }
 
-// A full disk whose peering reply reaches the new primary only after it activated, here lost to a
-// one-way cut the new primary heals after, is still the recovery source of the chunk whose one clean
-// copy it holds: the disk stays full, so no new interval asks it again.
-func TestAFullPrimarysChunkStaysReadableWhenItsReplyComesAfterActivation(t *testing.T) {
-	t.Skip("fails with Status 5 (unfound) until the checklist item \"A full disk's late reply after activation leaves the chunk unfound\" is done")
-	t.Parallel()
-	d, i := fullMember(t, 1, nil)
+// cutFullMember cuts fullDisk's messages to the other nodes one way until PG 0 activated without
+// it, then heals: its peering reply never reaches the new primary.
+func cutFullMember(t *testing.T, d *dcluster) {
+	t.Helper()
 	f := uint32(d.node(fullDisk))
 	for n := range d.reps {
 		if uint32(n) != f {
@@ -265,6 +273,16 @@ func TestAFullPrimarysChunkStaysReadableWhenItsReplyComesAfterActivation(t *test
 	for n := range d.reps {
 		d.s.Heal(f, uint32(n))
 	}
+}
+
+// A full disk whose peering reply never reaches the new primary, lost to a one-way cut it heals after
+// activation, is still the recovery source of the chunk whose one clean copy it holds: the chunk the
+// decision left unfound is read from it at the next retry, as the disk stays full and no new interval
+// asks it again.
+func TestAFullPrimarysChunkStaysReadableWhenItsReplyComesAfterActivation(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	cutFullMember(t, d)
 	d.run(5 * sec)
 	r, want := readFullChunk(t, d, i, nil)
 	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
@@ -272,12 +290,47 @@ func TestAFullPrimarysChunkStaysReadableWhenItsReplyComesAfterActivation(t *test
 	}
 }
 
+// A full member the decision did not reach whose recovery read answers missing, as one whose kept
+// version a restart's replay gated does, leaves the chunk unfound and is read no more in the interval,
+// rather than the chunk turning found and unfound at every retry.
+func TestAFullMemberWhoseReadFailsIsNotReadAgain(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	full, reads := d.node(fullDisk), 0
+	d.onPass = func(n int, acts []core.Action) {
+		for j := range acts {
+			a := &acts[j]
+			if n != full || a.Kind != core.ActNetSend || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply {
+				continue
+			}
+			pool := d.s.Node(uint32(n)).Pool()
+			var rp Response
+			if a.Msg.Buf == core.NoBuf || DecodeResponse(a.Msg.Inline(), len(pool.Bytes(a.Msg.Buf)), &rp) != nil {
+				continue
+			}
+			reads++
+			rp.Status, rp.Version = StatusMissing, 0
+			pool.Free(a.Msg.Buf)
+			a.Msg.Buf = core.NoBuf
+			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendResponse(nil, &rp)))
+		}
+	}
+	cutFullMember(t, d)
+	d.run(2 * RetryAfter)
+	first := reads
+	d.run(5 * RetryAfter)
+	r, _ := readFullChunk(t, d, i, nil)
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusUnfound || first == 0 || reads != first {
+		t.Fatalf("a read of the chunk whose full member answered missing: %+v, %d reads there and %d later, want unfound and none later", d.cl.replies[r], first, reads-first)
+	}
+}
+
 // Full-disk runs the spec takes whole: a full primary marked down holds the one clean copy of a chunk,
 // which its PG recovers from it, with recovery off until an interval after the one that activated
 // without it, where its reply comes after the decision; at seed 8 with a recovery op of the chunk
-// pending on the full disk; and with its peering reply coming after the decision, before activation
-// (lateFull), its messages and member 3's to the new primary queued so that it lands between the two.
-// The run with neither is the first interval of the next-interval run.
+// pending on the full disk; and with its messages cut until the PG activated without it, so that a
+// recovery read finds the chunk the decision left unfound. The run with neither is the first
+// interval of the next-interval run.
 func TestConformScriptedFull(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -302,28 +355,26 @@ func TestConformScriptedFull(t *testing.T) {
 			}
 		}},
 		{"scripted-full-late", 1, func(d *dcluster) func() {
-			f, p, m := uint32(d.node(fullDisk)), uint32(d.node(2)), uint32(d.node(3))
-			d.s.Queue(f, p, 4_100_000)
-			d.s.Queue(m, p, 500_000)
-			decided, late := map[[2]uint64]bool{}, false
+			f := uint32(d.node(fullDisk))
+			for n := range d.reps {
+				if uint32(n) != f {
+					d.s.Partition(f, uint32(n), true)
+				}
+			}
+			found := false
 			d.onEvent = func(n int, _ *core.Event, done bool) {
 				for _, r := range d.notes[n] {
-					switch k := [2]uint64{r.Fields[0], r.Fields[1]}; {
-					case !done:
-					case r.Name == trace.OutDecide:
-						decided[k] = true
-					case r.Name == trace.OutReply:
-						late = late || decided[k]
-					}
+					found = found || done && r.Name == trace.OutFullRead
 				}
 			}
 			return func() {
-				if !late {
-					t.Fatal("no peering reply came after its decision")
+				for n := range d.reps {
+					d.s.Heal(f, uint32(n))
 				}
-				d.s.Queue(f, p, 0)
-				d.s.Queue(m, p, 0)
 				d.run(5 * sec)
+				if !found {
+					t.Fatal("no recovery read found a chunk the decision left unfound")
+				}
 			}
 		}},
 	} {
@@ -340,5 +391,131 @@ func TestConformScriptedFull(t *testing.T) {
 			}
 			conformWrite(t, c.name, d.rcluster)
 		})
+	}
+}
+
+// Four chunks unfound, disk 2's copies rotten and disk 1 down and cut off from the new primary: a
+// down member that has not answered a read gets one at a time, so each retry sends it one read, not
+// one a chunk.
+func TestAnUnfoundChunksSilentDownMemberIsReadOnceARetry(t *testing.T) {
+	tbl := rtable(4, 2)
+	_, e := tbl.entry(pg0)
+	e.Members[2].Mark = MarkDown
+	c := newRCluster(t, tbl)
+	for k := range uint32(4) {
+		ch := chunkIn(pg0, 4, k)
+		c.until(c.write(pg0, ch, 0, []byte{1}))
+		x, ok := c.reps[1].Store().Index().Lookup(testPool, ch, 0)
+		if !ok || x.LBA == 0 {
+			t.Fatal("disk 2 maps no block 0")
+		}
+		c.s.Node(1).Disk(0).FlipBit(x.BlockLBA(0), 4000, 1)
+	}
+	c.s.Partition(2, 0, false)
+	reads := 0
+	c.onPass = func(d int, acts []core.Action) {
+		for j := range acts {
+			if a := &acts[j]; d == 2 && a.Kind == core.ActNetSend && a.Peer == c.loops[0] && a.Msg.Len > 1 && Kind(a.Msg.Body[1]) == KindRecoverRead {
+				reads++
+			}
+		}
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1, Mark: MarkDown}, {Disk: 2}}
+	}), true)
+	c.runFor(5 * RetryAfter)
+	first := reads
+	c.runFor(20 * RetryAfter)
+	if n, _ := c.reps[2].Unfound(pg0); n != 4 || reads-first > 20 {
+		t.Fatalf("%d chunks unfound, %d recovery reads sent to the silent down member in 20 retries, want 4 and at most 20", n, reads-first)
+	}
+}
+
+// A full member cut off from the primary and from the tables while PG 0 activated
+// without it refuses the first recovery read, its table one interval behind; once it has the table it
+// serves the chunk whose one clean copy it holds, at the next retry.
+func TestAFullMemberWhoseTableLagsServesOnceItHasTheTable(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	full, refused := d.node(fullDisk), 0
+	d.onPass = func(n int, acts []core.Action) {
+		for j := range acts {
+			a := &acts[j]
+			if n != full || a.Kind != core.ActNetSend || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply {
+				continue
+			}
+			var rp Response
+			if DecodeResponse(a.Msg.Inline(), 0, &rp) == nil && rp.Status == StatusRefused {
+				refused++
+			}
+		}
+	}
+	d.cut = map[int]bool{full: true}
+	cutFullMember(t, d)
+	d.run(2 * RetryAfter)
+	if refused == 0 {
+		t.Fatal("the full member with the older table refused no recovery read")
+	}
+	delete(d.cut, full)
+	tbl := d.table
+	d.call(full, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, tbl, out) })
+	d.run(3 * RetryAfter)
+	r, want := readFullChunk(t, d, i, nil)
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read after the full member, refusing once, got the table: %+v, want bytes %d", d.cl.replies[r], want)
+	}
+}
+
+// Four chunks unfound, disk 2's copies rotten and disk 1 down; disk 1's node is
+// formatted again and comes back as disk 4, which refuses the recovery read for disk 1: the primary
+// takes disk 1 out for the interval and reads it no more, the chunks left unfound.
+func TestAReformattedDownMemberRefusesOnceAndIsReadNoMore(t *testing.T) {
+	tbl := rtable(4, 2)
+	_, e := tbl.entry(pg0)
+	e.Members[2].Mark = MarkDown
+	c := newRCluster(t, tbl)
+	for k := range uint32(4) {
+		ch := chunkIn(pg0, 4, k)
+		c.until(c.write(pg0, ch, 0, []byte{1}))
+		x, ok := c.reps[1].Store().Index().Lookup(testPool, ch, 0)
+		if !ok || x.LBA == 0 {
+			t.Fatal("disk 2 maps no block 0")
+		}
+		c.s.Node(1).Disk(0).FlipBit(x.BlockLBA(0), 4000, 1)
+	}
+	c.logs[0], c.reformat[0] = 0xf0f0, true
+	c.onFormat = func(int) uint32 { return 4 }
+	c.s.CrashRandom(0)
+	c.s.Restart(0)
+	for !c.s.Node(0).Up() && c.step() {
+	}
+	reads, refused := 0, 0
+	c.onPass = func(d int, acts []core.Action) {
+		for j := range acts {
+			a := &acts[j]
+			if a.Kind != core.ActNetSend || a.Msg.Len <= 1 {
+				continue
+			}
+			if d == 2 && a.Peer == c.loops[0] && Kind(a.Msg.Body[1]) == KindRecoverRead {
+				reads++
+			}
+			var rp Response
+			if d == 0 && Kind(a.Msg.Body[1]) == KindReadReply && DecodeResponse(a.Msg.Inline(), 0, &rp) == nil && rp.Status == StatusRefused {
+				refused++
+			}
+		}
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1, Mark: MarkDown}, {Disk: 2}}
+	}), true)
+	c.runFor(5 * RetryAfter)
+	first := reads
+	c.runFor(10 * RetryAfter)
+	if n, _ := c.reps[2].Unfound(pg0); n != 4 || refused == 0 || reads != first {
+		t.Fatalf("%d chunks unfound, %d refusals, %d reads then %d more, want 4, some, none more", n, refused, first, reads-first)
 	}
 }

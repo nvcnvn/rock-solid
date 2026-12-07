@@ -58,7 +58,6 @@ func (g *gen) decide(n int, r *trace.Record, kept, listed []string) {
 	}
 	text := g.peerText(key, kept, listed)
 	g.lineAt(at, "%s", text)
-	g.peerLine[key] = decision{"[" + text + "]", kept, listed}
 	at = g.countedBefore(at, got)
 	for _, d := range sortedKeys(got) {
 		for _, l := range got[d].late {

@@ -150,8 +150,8 @@ type lead struct {
 	// meanwhile rather than wait for, since the recovered report waits for no leaving member.
 	roomless bool
 	full     uint8
-	// downReplied is the places of the down members whose peering reply the decision counted, fullGone those a recovery read found not holding the kept version.
-	downReplied, fullGone uint8
+	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to.
+	downReplied, fullGone, reading uint8
 }
 
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
@@ -437,8 +437,8 @@ type replicaPlants struct {
 	// (the epoch change model's RecoveryCoversAtRead).
 	noRecovery  bool
 	coverAtRead bool
-	// fullNoSource reads no recovery from a member down for a full log (the epoch change model's FullNoSource).
-	fullNoSource bool
+	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count (the epoch change model's FullNoSource, FullOnlyAtDecision).
+	fullNoSource, fullOnlyAtDecision bool
 	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
 	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
 	// plain write against a member's fill alone, its pool's grants left out.

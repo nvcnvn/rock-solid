@@ -54,12 +54,6 @@ type reply struct {
 	late    []string
 }
 
-// decision is a peer line and the kept and listed versions it was written with.
-type decision struct {
-	line         string
-	kept, listed []string
-}
-
 type gen struct {
 	pgs     []uint64
 	chunks  []uint64
@@ -92,9 +86,6 @@ type gen struct {
 	epochs    map[uint64]int
 	lines     []string
 	replies   map[[3]uint64]map[uint64]*reply
-	// peerLine is the peer line of each [node, pg, interval] an OutDecide named and that has not activated or crashed since,
-	// with its kept and listed versions, to take a reply that comes after it.
-	peerLine map[[3]uint64]decision
 	// full holds the spec disks whose store turned Full.
 	full map[uint64]bool
 	// decisions holds each [node, pg, interval] an OutDecide named.
@@ -758,17 +749,13 @@ func (g *gen) run(recs []trace.Record) {
 				x.chunks[recs[i].Fields[1]] = [3]uint64{recs[i].Fields[2], recs[i].Fields[3], recs[i].Fields[4]}
 			}
 			g.replies[key][r.Fields[2]] = x
-			// A reply after the decision, a down member's before activation, is one the code's decision takes in (lateFull):
-			// the spec's Peer reads it in J. It may only clear an unfound mark, which the spec's unf reads of a full disk.
-			if d, ok := g.peerLine[key]; ok {
-				text := "[" + g.peerText(key, d.kept, d.listed) + "]"
-				g.lines[slices.Index(g.lines, d.line)] = text
-				g.peerLine[key] = decision{text, d.kept, d.listed}
-			}
 		case trace.OutOwnFail:
 			// The own log failing a version for room before the store counts as full is the spec's ownfail fault.
 			g.ownOpen[n] = dropVersion(g.ownOpen[n], r.Fields[0], r.Fields[1])
 			g.line(`k |-> "ownfail", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[1]))
+		case trace.OutFullRead:
+			// A recovery read from a full member finding a chunk the primary left unfound is the spec's FullLate.
+			g.line(`k |-> "fullread", n |-> %d, c |-> %d, d |-> %d`, n, g.chunk(r.Fields[0]), g.disk(r.Fields[1]))
 		case trace.OutFull:
 			// The store turning Full is the disk's log filling, the spec's Fill.
 			g.full[g.specDisk(n)] = true
@@ -795,7 +782,6 @@ func (g *gen) run(recs []trace.Record) {
 		case trace.OutActivate:
 			g.primary[r.Fields[0]] = n
 			g.activated[r.Fields[0]] = r.Fields[1]
-			delete(g.peerLine, [3]uint64{uint64(n), r.Fields[0], r.Fields[1]})
 			delete(g.restarted, [2]uint64{uint64(n), r.Fields[0]})
 			for k := range g.left {
 				if k[1] == r.Fields[0] {
@@ -804,11 +790,6 @@ func (g *gen) run(recs []trace.Record) {
 			}
 			g.line(`k |-> "activate", n |-> %d, p |-> %d, iv |-> %d`, n, g.pg(r.Fields[0]), r.Fields[1])
 		case trace.EvCrash:
-			for k := range g.peerLine {
-				if k[0] == uint64(n) {
-					delete(g.peerLine, k)
-				}
-			}
 			for _, f := range g.pgs {
 				g.restarted[[2]uint64{uint64(n), f}] = true
 				if g.primary[f] == n {
@@ -896,7 +877,7 @@ var heardToken = regexp.MustCompile(`@heard[0-9]+@`)
 func newGen() *gen {
 	return &gen{entries: map[uint64]*entry{}, initial: map[uint64]entry{}, wid: map[[2]uint64]int{}, byID: map[uint64]int{}, verWrite: map[[2]uint64]int{}, answer: map[int]string{}, unanswered: map[int]int{}, mergedAt: map[int]int{}, takenAt: map[int]int{}, heardOK: map[string]bool{}, watermark: map[[3]uint64]uint64{}, epochs: map[uint64]int{}, replies: map[[3]uint64]map[uint64]*reply{}, decisions: map[[3]uint64]bool{},
 		lists: map[[3]uint64]bool{}, operatorAsk: map[uint64]bool{}, restarted: map[[2]uint64]bool{}, diskIDs: map[uint64]uint64{}, primary: map[uint64]int{}, ownOpen: map[int][][2]uint64{}, memberOpen: map[int][][2]uint64{},
-		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, peerLine: map[[3]uint64]decision{}, full: map[uint64]bool{}}
+		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, full: map[uint64]bool{}}
 }
 
 func main() {
