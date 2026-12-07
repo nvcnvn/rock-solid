@@ -63,6 +63,7 @@ CONSTANTS
     ReregCarriesMode,       \* and the mode it holds; a grace period's end recalls an Exclusive
                             \* holder beside other members
     RaiseRecalls,           \* the format level's raise recalls every member of a shared file
+    RaiseCommits,           \* and commits a new mtime of a file open on one node
     StayWriteShared,        \* WriteShared ends only when one node still has the file open
     SizeBeforeAck,          \* an extending write commits the size before it is acknowledged
     AppendKey,              \* appends take turns under the file's append key
@@ -215,6 +216,12 @@ TakeAttrs(n, reval) ==
 Moved(n, why) == [fetch EXCEPT ![n] = IF @.st = "ok" THEN [@ EXCEPT !.st = why] ELSE @]
 \* A stored mtime commit: no kernel holds the new mtime.
 MtimeMoves == kmt' = [m \in Nodes |-> FALSE] /\ kpo' = [m \in Nodes |-> FALSE]
+\* Tier 2 turns on with no recall: the owner commits a new mtime of a file open on one
+\* node, as other nodes may have cached it under Tier 1 since its holder last committed,
+\* which no recall of the holder marks.
+TurnOnAlone ==
+    /\ hist' = TurnOn(hist)
+    /\ IF RaiseCommits /\ ~hist.on /\ members # {} THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
 
 \* The kernel reads region r from pages row with size ks: nothing past ks (end of file),
 \* else the page it holds, else a READ through the daemon that fills the page.
@@ -815,12 +822,12 @@ EndGrace ==
     /\ grace' = FALSE
     /\ held' = {}
     /\ IF tier2 /\ held \cap members # {} /\ Cardinality(members) >= 2
-       THEN RecallMembers(members) /\ UNCHANGED <<mode, hist>>
+       THEN RecallMembers(members) /\ UNCHANGED <<mode, hist, kmt, kpo>>
        ELSE /\ mode' = IF tier2 THEN ModeOf(members, wrote) ELSE mode
-            /\ hist' = IF tier2 THEN TurnOn(hist) ELSE hist
+            /\ IF tier2 THEN TurnOnAlone ELSE UNCHANGED <<hist, kmt, kpo>>
             /\ UNCHANGED <<pend, rmsg>>
     /\ UNCHANGED <<store, size, sizeq, members, wrote, epoch, amsg, hc, hd,
-                   pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
+                   pc, attr, ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, tier2, budget>>
 
 \* The owners learn the format level that brings Tier 2. A file open on two or more nodes,
@@ -830,14 +837,14 @@ Raise ==
     /\ ~tier2 /\ pend = <<>>
     /\ tier2' = TRUE
     /\ IF grace
-       THEN UNCHANGED <<mode, pend, rmsg, hist>>
+       THEN UNCHANGED <<mode, pend, rmsg, hist, kmt, kpo>>
        ELSE IF RaiseRecalls /\ Cardinality(members) >= 2
-            THEN RecallMembers(members) /\ UNCHANGED <<mode, hist>>
+            THEN RecallMembers(members) /\ UNCHANGED <<mode, hist, kmt, kpo>>
             ELSE /\ mode' = ModeOf(members, wrote)
-                 /\ hist' = TurnOn(hist)
+                 /\ TurnOnAlone
                  /\ UNCHANGED <<pend, rmsg>>
     /\ UNCHANGED <<store, size, sizeq, members, wrote, epoch, grace, amsg, hc, hd, pc, attr,
-                   kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, held,
+                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, held,
                    budget>>
 
 \* The raise's recalls are answered: the mode follows from the acknowledgments.
