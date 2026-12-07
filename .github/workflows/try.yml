@@ -1,12 +1,20 @@
-# An agent's mid-work check on a try/<name> branch, started by tryrun.sh: runs one command split across
-# the parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs
-# in the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the
-# Mac, macOS) or sys2 (the SYS-2, Linux); tryrun.sh picks a free one by default.
+# An agent's mid-work check of the commit sha, pushed to the try/<name> branch, started by tryrun.sh from
+# main, so a change to this file reaches every branch once it lands: runs one command split across the
+# parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs in
+# the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the Mac,
+# macOS) or sys2 (the SYS-2, Linux); tryrun.sh picks a free one by default.
 name: try
+run-name: try ${{ inputs.branch }} ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
     inputs:
+      branch:
+        description: The try/<name> branch holding sha
+        required: true
+      sha:
+        description: The commit to check out
+        required: true
       command:
         description: The command, as a shell line
         required: true
@@ -20,7 +28,7 @@ on:
         default: hosted
 
 concurrency:
-  group: try-${{ github.ref }}
+  group: try-${{ inputs.branch }}
   cancel-in-progress: true
 
 permissions:
@@ -32,7 +40,7 @@ defaults:
 
 jobs:
   try:
-    if: startsWith(github.ref, 'refs/heads/try/')
+    if: startsWith(inputs.branch, 'try/')
     name: try (${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -42,6 +50,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod

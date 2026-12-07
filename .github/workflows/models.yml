@@ -1,7 +1,9 @@
 name: models
+run-name: ${{ inputs.sha && format('models {0} {1}', inputs.branch, inputs.sha) || 'models' }}
 
 # The nightly runs; the gate workflow checks the ci and negative configurations of each change.
-# A dispatch with config checks only those deep configurations.
+# A dispatch with config checks only those deep configurations, at sha if given (deeprun.sh dispatches
+# from main with the commit it pushed to branch, so a change to this file reaches every branch once it lands).
 on:
   schedule:
     - cron: "17 2 * * *"
@@ -11,9 +13,17 @@ on:
         description: "Deep configurations alone, paths or globs under models/ (e.g. recall/deep-*.cfg); empty runs the nightly"
         required: false
         default: ""
+      branch:
+        description: The try/<name> branch holding sha, keying the run's concurrency group
+        required: false
+        default: ""
+      sha:
+        description: The commit to check out; empty checks out the ref dispatched
+        required: false
+        default: ""
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.branch || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -31,6 +41,8 @@ jobs:
       deep: ${{ steps.list.outputs.deep }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
       - id: list
         working-directory: models
         env:
@@ -59,6 +71,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
@@ -85,6 +99,8 @@ jobs:
       DEEP_LIMIT: 19800
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
       - id: hash
         run: |
           files=$(scripts/models.sh deps "$CONFIG")
