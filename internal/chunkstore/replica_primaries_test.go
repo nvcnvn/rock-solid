@@ -714,7 +714,7 @@ func runPrimaryRun(t *testing.T, seed uint64, plant *peerPlant, crashLeaving boo
 
 // runPrimaryRunAt is runPrimaryRun on a pool with min_live minLive.
 func runPrimaryRunAt(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int) (*primaryRun, error) {
-	return runPrimaryRunOn(t, seed, plant, crashLeaving, minLive, false, false)
+	return runPrimaryRunOn(t, seed, plant, crashLeaving, minLive, false, false, true)
 }
 
 // primaryTraceName names an unplanted primary-change run's trace for scripts/conform.sh.
@@ -733,8 +733,12 @@ func primaryTraceName(seed uint64, crashLeaving, real, resend bool) string {
 }
 
 // runPrimaryRunOn is runPrimaryRunAt, on the real control plane if real.
-func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend bool) (*primaryRun, error) {
-	s := sim.New(seed, sim.DefaultSettings())
+func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend, slew bool) (*primaryRun, error) {
+	set := sim.DefaultSettings()
+	if slew {
+		set.SlewClocks()
+	}
+	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: minLive, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, drain: map[uint32]bool{}, moves: true}
 	var tbl Table
@@ -901,7 +905,7 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne(t *testing.T)
 func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, true, false); err != nil {
+		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, true, false, true); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
@@ -926,7 +930,7 @@ func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *te
 func runLeftDown(t *testing.T, real bool) {
 	run, left := 0, 0
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false)
+		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -953,7 +957,7 @@ func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 // Seed 67 formats node 1's disk again, crashes cut that format and the next short, and the disk comes back as disk 7 while the table still names gone disk 6 a down member no node serves: the run must not mark it up.
 func TestPeeringNeverMarksUpADiskNoNodeServes(t *testing.T) {
 	t.Parallel()
-	if err := runPrimaries(t, 67, nil); err != nil {
+	if _, err := runPrimaryRunOn(t, 67, nil, false, 2, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -963,7 +967,7 @@ func TestPeeringNeverMarksUpADiskNoNodeServes(t *testing.T) {
 // not uncount a member that logged the version.
 func TestAnOKAnsweredWhileThePrimaryPeersCountsItsOwnLoggedCopy(t *testing.T) {
 	t.Parallel()
-	if err := runPrimaries(t, 194, nil); err != nil {
+	if _, err := runPrimaryRunOn(t, 194, nil, false, 2, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 }

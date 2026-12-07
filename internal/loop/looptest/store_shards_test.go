@@ -47,6 +47,8 @@ type storeShards struct {
 	bounded   bool
 	late      bool
 	seed      uint64
+	// slew draws clock faults, off for scripted runs and for seeds pinned for a bug found on steady clocks.
+	slew bool
 }
 
 func newStoreShards(t *testing.T, cfg chunkstore.Config, rounds int) *storeShards {
@@ -83,7 +85,11 @@ func (sh *storeShards) opened(st *chunkstore.Store) {
 }
 
 func (sh *storeShards) start() {
-	sh.s = sim.New(sh.seed, sim.Settings{PoolBytes: 1 << 20})
+	set := sim.Settings{PoolBytes: 1 << 20}
+	if sh.slew {
+		set.SlewClocks()
+	}
+	sh.s = sim.New(sh.seed, set)
 	node := sh.s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {})
 	sh.pool = sh.sd.Pool()
 	for i := range sh.loops {
@@ -778,7 +784,7 @@ func (c *crashCounts) add(r crashCounts) {
 // sizes, or chunk writes, a third of the time, stepping up to 29 times after each, and crashes the
 // process every 50, a third of the time once it settles. The disk's 256 KiB segments are large
 // enough that rewriting a shard's runs frees room, and the cleaner wants all but 8 free.
-func shardCrashRun(t *testing.T, seed uint64, ops int) (c crashCounts) {
+func shardCrashRun(t *testing.T, seed uint64, ops int, slew bool) (c crashCounts) {
 	cfg := storetest.Config()
 	cfg.Log.MaxReplayBytes = 64 << 10
 	const diskBytes = 1 << 30
@@ -787,7 +793,7 @@ func shardCrashRun(t *testing.T, seed uint64, ops int) (c crashCounts) {
 		t.Fatal(err)
 	}
 	cfg.CleanFree = int(geo.SegmentCount) - 8
-	sh := (&storeShards{t: t, cfg: cfg, sd: storetest.NewSimDiskOf(1, diskBytes), seed: seed, sizes: core.NewRand(^seed)}).format()
+	sh := (&storeShards{t: t, cfg: cfg, sd: storetest.NewSimDiskOf(1, diskBytes), seed: seed, slew: slew, sizes: core.NewRand(^seed)}).format()
 	rnd := core.NewRand(seed)
 	var inv sim.Invariants
 	var recovered error
@@ -874,7 +880,7 @@ func shardCrashRun(t *testing.T, seed uint64, ops int) (c crashCounts) {
 func TestShardsOnTheRoundDriverCheckpointCompactAndRecover(t *testing.T) {
 	var c crashCounts
 	seeds.Run(t, 0, 4, func(seed uint64) {
-		c.add(shardCrashRun(t, seed, 1000))
+		c.add(shardCrashRun(t, seed, 1000, true))
 	})
 	t.Logf("%+v", c)
 	if c.restored == 0 || c.skipped == 0 || c.steps == 0 || c.rewrites == 0 || c.freedBlobs == 0 || c.freedPieces == 0 || slices.Contains(c.phases[:], 0) {
@@ -890,10 +896,10 @@ func TestShardsOnTheRoundDriverCheckpointCompactAndRecover(t *testing.T) {
 // may keep a shard under its share through all its bursts, so the run ends with a burst on each
 // that outgrows the share however small its rounds: its storage takes none of them, and Full
 // must refuse it.
-func shardBoundRun(t *testing.T, seed uint64, ops int) {
+func shardBoundRun(t *testing.T, seed uint64, ops int, slew bool) {
 	cfg := storetest.Config()
 	cfg.Log.MaxReplayBytes = 256 << 10
-	sh := (&storeShards{t: t, cfg: cfg, sd: storetest.NewSimDiskOf(1, storetest.DiskBytes), seed: seed, sizes: core.NewRand(^seed), bounded: true, late: true}).format()
+	sh := (&storeShards{t: t, cfg: cfg, sd: storetest.NewSimDiskOf(1, storetest.DiskBytes), seed: seed, slew: slew, sizes: core.NewRand(^seed), bounded: true, late: true}).format()
 	rnd := core.NewRand(seed)
 	share := cfg.Log.MaxReplayBytes
 	const round = 8 * 8000
@@ -945,13 +951,13 @@ func shardBoundRun(t *testing.T, seed uint64, ops int) {
 // their share of twice max_replay_bytes and a round under bursts of proposals, rounds told
 // durable reaching their storage late, and chunk writes beside them.
 func TestShardsOnTheRoundDriverRetainAtMostTheirShare(t *testing.T) {
-	seeds.Run(t, 0, 4, func(seed uint64) { shardBoundRun(t, seed, 600) })
+	seeds.Run(t, 0, 4, func(seed uint64) { shardBoundRun(t, seed, 600, true) })
 }
 
 // Regression (seed 732 of the bound run): shard 1's due checkpoints kept it under its share
 // through all its bursts, 240 bytes short at its fullest proposal, so it was never refused.
 func TestAShardTheCheckpointsKeepUnderItsShareIsStillRefusedOnceFull(t *testing.T) {
-	shardBoundRun(t, 732, 600)
+	shardBoundRun(t, 732, 600, false)
 }
 
 // Regression (seed 9644 of the crash run): shard 1 compacted to the index its runs applied once
@@ -959,5 +965,5 @@ func TestAShardTheCheckpointsKeepUnderItsShareIsStillRefusedOnceFull(t *testing.
 // the rounds that compaction freed. The runs recorded the base before the compaction, so the
 // restart replayed nothing that joined it, and the next due checkpoint compacted past its log.
 func TestARestartOnRunsNamedAfterTheirCompactionReplaysOntoTheirBase(t *testing.T) {
-	shardCrashRun(t, 9644, 1000)
+	shardCrashRun(t, 9644, 1000, false)
 }

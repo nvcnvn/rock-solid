@@ -708,7 +708,7 @@ func TestNoPeeringAskToAMemberWithNoKnownLoop(t *testing.T) {
 // kept the interval and sent 3.10, so the members logged the chunk's versions with a gap.
 func TestAWriteFailedBeforeItIsOrderedGivesBackItsNumber(t *testing.T) {
 	t.Parallel()
-	if _, err := runFaultsOn(t, 62002, 2, 24, nil, slotSeed(62002, 16), true); err != nil {
+	if _, err := runFaultsOn(t, 62002, 2, 24, nil, slotSeed(62002, 16), true, false); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -96,6 +96,15 @@ const (
 	leaseTimer core.TimerID = 0x66736c73
 )
 
+// daemonLease is a daemon's session lease as its holder counts it, on both clocks: runLease less
+// lease_drift from a renewal, renewed every tenth of it, its first bound a microsecond after a
+// start or a resume. Resume is 0: the run's only stops are its own, past core.ResumeThreshold.
+var daemonLease = lease.Config{Lease: runLease, Heartbeat: runLease / 10, RateGap: 1, Window: lease.DefaultConfig.Window,
+	Drift: lease.DefaultConfig.Drift, MaxMargin: lease.DefaultConfig.MaxMargin}
+
+// leaseGrantor is the grantor a daemon's holder names; the daemon grants itself at once, on its raw clock.
+var leaseGrantor core.NodeID
+
 // fsRun is two nodes' mounts of one volume, one on a client-only node and one on a storage node,
 // against a three-replica MetaStore shard and three chunk devices. Nodes 0 to 2 each run a
 // meta.Shard replica on loop 1, its Txns and Reads served over the meta wire, and renew node-pair
@@ -299,6 +308,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 	set.NetJitter = jitter
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
+	set.SlewClocks()
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]uint64{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, freedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}}
@@ -516,7 +526,7 @@ func (r *fsRun) faults() {
 			d.fenceAt = now + core.Tick(r.rng.Below(uint64(fenceGap)))
 			r.evict(d)
 		}
-		if d.fenceLapse && d.n.Up() && d.injects() && d.takeAt == 0 && d.live != 0 && (d.leaseEnd == 0 || d.n.Clock().Read(now).Boot >= d.leaseEnd) {
+		if d.fenceLapse && d.n.Up() && d.injects() && d.takeAt == 0 && d.live != 0 && (d.leaseEnd == 0 || !d.h.Valid(leaseGrantor, leaseAt(d.n.Clock().Read(now)))) {
 			r.version++
 			d.live, d.fenceLapse, d.lapseFenced = 0, false, true
 			r.faultAt[d.k] = append(r.faultAt[d.k], now)
@@ -904,18 +914,18 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		seed uint64
 		inv  string
 	}{
-		{plants{noIDBase: true}, 1, invIDs},
-		{plants{noAbandon: true}, 0, invLive},
-		{plants{dropRefused: true}, 12, invLive},
-		{plants{retryLasting: true}, 1, invReadErr},
-		{plants{entryCached: true}, 4, invCloseToOpen},
-		{plants{staleKept: true}, 12, invCloseToOpen},
-		{plants{lastingMissing: true}, 1, invErrno},
-		{plants{noRegister: true}, 2, invOrphanOpen},
-		{plants{openUnheld: true}, 12, invOrphanOpen},
-		{plants{handOutStale: true}, 53, invOrphanOpen},
-		{plants{noReclaim: true}, 16, invOrphanOpen},
-		{plants{handOutFirst: true}, 0, invOrphanOpen},
+		{plants{noIDBase: true}, 0, invIDs},
+		{plants{noAbandon: true}, 1, invLive},
+		{plants{dropRefused: true}, 2, invLive},
+		{plants{retryLasting: true}, 0, invReadErr},
+		{plants{entryCached: true}, 0, invCloseToOpen},
+		{plants{staleKept: true}, 1, invCloseToOpen},
+		{plants{lastingMissing: true}, 0, invErrno},
+		{plants{noRegister: true}, 0, invOrphanOpen},
+		{plants{openUnheld: true}, 20, invOrphanOpen},
+		{plants{handOutStale: true}, 23, invOrphanOpen},
+		{plants{noReclaim: true}, 2, invOrphanOpen},
+		{plants{handOutFirst: true}, 19, invOrphanOpen},
 		{plants{fencedServed: true}, 2, invErrno},
 	} {
 		r := newFSRun(t, c.seed, c.p)
@@ -971,9 +981,9 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		seed uint64
 		inv  string
 	}{
-		{plants{attrPastLease: true}, 2, invTimeout},
-		{plants{keepOnResume: true}, 2, invResumeTrust},
-		{plants{writeLapsed: true}, 1, invLapsedWrite},
+		{plants{attrPastLease: true}, 0, invTimeout},
+		{plants{keepOnResume: true}, 0, invResumeTrust},
+		{plants{writeLapsed: true}, 0, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.lapsing = true

@@ -88,13 +88,13 @@ HEAP=1m scripts/triage.sh -dry-run -trace "$trace" >"$tmp/crash" 2>&1 || true
 expect "TLC that crashes" "add-label triage-error" "$tmp/crash"
 
 # An invariant the epoch trace spec checks once the trace is taken, through an AtEnd wrapper, is the
-# model's (suspect-review blocker 1): on its spec variant, the mergeOnDropped plant's seed 1 breaks
+# model's (suspect-review blocker 1): on its spec variant, the mergeOnDropped plant's seed 8 breaks
 # MergesOnKept at its last line.
 mkdir "$tmp/merge"
 CONFORM_DIR=$tmp/merge CONFORM_PLANTS=mergeOnDropped GOMEMLIMIT=3GiB go test -count=1 -parallel 2 ./internal/chunkstore -run '^TestPlantsKeepTraces$' \
-	-seeds.first 1 -seeds 1 >"$tmp/go" 2>&1 || { cat "$tmp/go"; exit 1; }
+	-seeds.first 8 -seeds 1 >"$tmp/go" 2>&1 || { cat "$tmp/go"; exit 1; }
 SPEC_SET='Bugs = {"ListerOrders", "MergeOnDropped"}' WORKERS=2 HEAP=3g NEAR_SECONDS=300 \
-	scripts/triage.sh -dry-run -trace "$tmp/merge/mergeOnDropped-1.trace" >"$tmp/atend" 2>&1 || true
+	scripts/triage.sh -dry-run -trace "$tmp/merge/mergeOnDropped-8.trace" >"$tmp/atend" 2>&1 || true
 expect "an invariant checked at the trace's end" "add-label protocol-suspect" "$tmp/atend"
 expect "its near search, from before the first state breaking it" "MergesOnKept: [A-Z]" "$tmp/atend"
 if grep -qE '(/var/folders|/tmp)/' "$tmp/atend"; then

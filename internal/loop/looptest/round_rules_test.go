@@ -14,23 +14,33 @@ import (
 // one batch's copy. Invariants hold at every step; at the end every proposal is durable, the
 // trace keeps the round rules, and every buffer is back in its pool.
 func TestRoundsKeepTheirRules(t *testing.T) {
-	seeds.Run(t, 1, 20, func(seed uint64) { roundRulesRun(t, seed) })
+	seeds.Run(t, 1, 20, func(seed uint64) { roundRulesRun(t, seed, true) })
 }
 
 // Seeds that found bugs: 1297, 2641, 3544 and 3846, a shard's batch larger than the room the
 // filler left in the owner's pool, which waited for that room forever.
 func TestRoundsKeepTheirRulesRegressionSeeds(t *testing.T) {
 	for _, seed := range []uint64{1297, 2641, 3544, 3846} {
-		roundRulesRun(t, seed)
+		roundRulesRun(t, seed, false)
 	}
 }
 
-func roundRulesRun(t *testing.T, seed uint64) {
+// newRoundRig is newRoundRigOn on steady clocks.
+func newRoundRig(t *testing.T, seed uint64, n, perLoop, proposals int, gap core.Tick, maxRecord uint64) *roundRig {
+	t.Helper()
+	return newRoundRigOn(t, sim.New(seed, sim.Settings{PoolBytes: 1 << 20}), n, perLoop, proposals, gap, maxRecord)
+}
+
+func roundRulesRun(t *testing.T, seed uint64, slew bool) {
 	rnd := rand.New(rand.NewPCG(seed, 0))
 	n, perLoop := rnd.IntN(9), 1+rnd.IntN(32)
 	proposals, gap := 50+rnd.IntN(250), core.Tick(5+rnd.IntN(200))
 	maxRecord := []uint64{0, 64 << 10, 256 << 10}[rnd.IntN(3)]
-	r := newRoundRig(t, seed, n, perLoop, proposals, gap, maxRecord)
+	set := sim.Settings{PoolBytes: 1 << 20}
+	if slew {
+		set.SlewClocks()
+	}
+	r := newRoundRigOn(t, sim.New(seed, set), n, perLoop, proposals, gap, maxRecord)
 	before := make([]int, len(r.pools))
 	for i, p := range r.pools {
 		before[i] = p.(*sim.Pool).Available()

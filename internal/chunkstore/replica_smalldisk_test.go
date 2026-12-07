@@ -13,12 +13,12 @@ import (
 // chunk slots, the clients writing a whole chunk one write in 8, and returns what the stores did
 // with slots; with real, on the real control plane, which marks the disks by its own detector and
 // answers the replicas' asks itself, else on the stand-in authority.
-func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, slots, real bool) (*slotsSeen, error) {
+func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, slots, real, slew bool) (*slotsSeen, error) {
 	disks := plainDisks
 	if slots {
 		disks = slotDisks
 	}
-	return runFaultsWith(t, seed, clients, writes, plant, disks, real, nil)
+	return runFaultsWith(t, seed, clients, writes, plant, disks, real, nil, slew)
 }
 
 // faultDisks is how the fault run cuts its disks: as a 1 GiB disk's default, with chunk slots, or
@@ -87,7 +87,7 @@ func smallLog(c disklog.Config) disklog.Config {
 func TestReplicatedWritesSurviveFaultsOnASmallMemberDisk(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 20, func(seed uint64) {
-		if _, err := runFaultsWith(t, seed, 2, 24, nil, smallMember, true, nil); err != nil {
+		if _, err := runFaultsWith(t, seed, 2, 24, nil, smallMember, true, nil, true); err != nil {
 			t.Fatal(err)
 		}
 	})

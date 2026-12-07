@@ -307,7 +307,9 @@ func (a *authority) publish(c *rcluster) {
 // the control plane refused the clone and the run's first broken invariant, with plant the record
 // accepting the clone and only "no disk ID names two log IDs" checked.
 func cloneRun(t *testing.T, seed uint64, plant bool) (bool, error) {
-	s := sim.New(seed, sim.DefaultSettings())
+	set := sim.DefaultSettings()
+	set.SlewClocks()
+	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}
 	c := newRClusterOn(t, realControl(t, a, 4), s)

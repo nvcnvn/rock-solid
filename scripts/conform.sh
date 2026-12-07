@@ -406,7 +406,8 @@ if [ "${1:-}" = plants ]; then
 		;;
 	esac
 	rm -f "$tmp"/traces/*
-	CONFORM_DIR=$tmp/traces CONFORM_PLANTS=$want GOMEMLIMIT=4GiB go test -p 4 -timeout 60m ./internal/chunkstore -run "^($tests)\$" \
+	# The resend plants run on steady clocks, so their unplanted baselines do too.
+	CONFORM_STEADY=1 CONFORM_DIR=$tmp/traces CONFORM_PLANTS=$want GOMEMLIMIT=4GiB go test -p 4 -timeout 60m ./internal/chunkstore -run "^($tests)\$" \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	for f in "$tmp"/traces/*.trace; do
 		name=$(basename "$f" .trace)

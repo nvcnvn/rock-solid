@@ -798,8 +798,11 @@ type faultPlant struct {
 }
 
 // runFaultsWith is runFaultsOn on disks cut as disks, its faults drawn from sched alone when it is set.
-func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule) (*slotsSeen, error) {
+func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule, slew bool) (*slotsSeen, error) {
 	set := sim.DefaultSettings()
+	if slew {
+		set.SlewClocks()
+	}
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -972,7 +975,7 @@ func TestReplicatedWritesSurviveFaults(t *testing.T) {
 	t.Parallel()
 	var slots slotStats
 	seeds.Run(t, 0, 20, func(seed uint64) {
-		seen, err := runFaultsOn(t, seed, 2, 24, nil, slotSeed(seed, 16), true)
+		seen, err := runFaultsOn(t, seed, 2, 24, nil, slotSeed(seed, 16), true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -991,7 +994,7 @@ func TestReplicatedWritesSurviveFaults(t *testing.T) {
 // its primary sent, so on the soak cluster a run of truncates filled its pool, and every link that
 // then needed a buffer broke and no PG could peer.
 func TestAMemberFreesThePunchEdgesItWasSent(t *testing.T) {
-	if _, err := runFaultsOn(t, 0, 2, 24, nil, slotSeed(0, 16), true); err != nil {
+	if _, err := runFaultsOn(t, 0, 2, 24, nil, slotSeed(0, 16), true, false); err != nil {
 		t.Fatal(err)
 	}
 }

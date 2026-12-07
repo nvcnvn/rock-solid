@@ -246,12 +246,11 @@ type roundRig struct {
 // flush is the stepped disk's flush latency in µs, the raft rounds spike's 0.95 ms.
 const flush = 950
 
-// roundRig steps n producer loops of perLoop shards each, proposing every gap µs until each has
+// newRoundRigOn steps, on s, n producer loops of perLoop shards each, proposing every gap µs until each has
 // proposed proposals times, and an owner loop, ID n, of the disk; each loop has its own pool, and
 // with n 0 the shards sit on the owner.
-func newRoundRig(t *testing.T, seed uint64, n, perLoop, proposals int, gap core.Tick, maxRecord uint64) *roundRig {
+func newRoundRigOn(t *testing.T, s *sim.Scheduler, n, perLoop, proposals int, gap core.Tick, maxRecord uint64) *roundRig {
 	t.Helper()
-	s := sim.New(seed, sim.Settings{PoolBytes: 1 << 20})
 	node := s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {})
 	lat := sim.DefaultDiskLatency
 	lat.Flush = flush

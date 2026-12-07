@@ -113,6 +113,9 @@ func DefaultSettings() Settings {
 	return Settings{PoolBytes: 4 << 20, NetDelay: 50, FailAfter: 1000, StaleNum: 1, StaleDen: 8}
 }
 
+// SlewClocks draws the seeded runs' clock faults, one step in 2000: a node's time daemon slews CLOCK_BOOTTIME by up to ±22.6% of its raw clock, or its raw rate steps once a boot, each raw clock running within ±4% of real time.
+func (s *Settings) SlewClocks() { s.ClockNum, s.ClockDen = 1, 2000 }
+
 // ChoiceKind is what a step does.
 type ChoiceKind uint8
 

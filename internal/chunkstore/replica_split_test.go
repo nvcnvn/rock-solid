@@ -570,7 +570,9 @@ func TestP7SplitsAPoolWithWritesInFlight(t *testing.T) {
 		tbl := rtable(64, 2)
 		tbl.Pools[0].PGs[37].Members = slices.Clone(tbl.Pools[0].PGs[18].Members)
 		tbl.Pools[0].PGs[63].Members = []Member{{Disk: 4}, {Disk: 2}, {Disk: 3}}
-		c := newRClusterOn(t, tbl, sim.New(seed, sim.DefaultSettings()))
+		set := sim.DefaultSettings()
+		set.SlewClocks()
+		c := newRClusterOn(t, tbl, sim.New(seed, set))
 		watchSplits(c)
 		c.untilActive()
 		pg := core.PGID{Pool: testPool, Index: 37}

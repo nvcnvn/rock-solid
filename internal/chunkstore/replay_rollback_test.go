@@ -725,7 +725,7 @@ func TestNamingTheNewestManifestWithNoFreeSegmentLeavesWritesAppending(t *testin
 // was rebuilding and on one whose disk fault was pending, so both lost their logs and left PG 0
 // below min_live, where its primary rightly serves no reads.
 func TestRotLandsOnlyOnAPrimaryNoFaultWillRestart(t *testing.T) {
-	if _, err := runFaultsOn(t, 22192, 2, 24, nil, slotSeed(22192, 16), true); err != nil {
+	if _, err := runFaultsOn(t, 22192, 2, 24, nil, slotSeed(22192, 16), true, false); err != nil {
 		t.Fatal(err)
 	}
 }

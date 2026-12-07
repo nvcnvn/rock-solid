@@ -318,18 +318,21 @@ func TestConformScriptedSecondFailure(t *testing.T) {
 func TestConformSweepSeeds(t *testing.T) {
 	t.Parallel()
 	for _, seed := range []uint64{1, 333, 387423} {
-		if err := runPrimaries(t, seed, nil); err != nil {
+		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, false); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	}
 }
 
 // The primary-change run with each client its own session, sending a write again under its request ID until it has a
-// final answer: the resend table's reanswer, lost-answer, trim and stale lines, and each disk's table at the end.
+// final answer: the resend table's reanswer, lost-answer, trim and stale lines, and each disk's table at the end. With
+// CONFORM_STEADY set, as scripts/conform.sh sets it for the resend plants' baselines, its clocks are steady: the
+// plants' catch needs a resend that arrives while its version is pending, which slewed clocks leave to chance.
 func TestConformResendSeeds(t *testing.T) {
 	t.Parallel()
+	slew := os.Getenv("CONFORM_STEADY") == ""
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, true); err != nil {
+		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, true, slew); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
@@ -404,7 +407,7 @@ func conformPlant(t *testing.T, name string, set func(r *primaryRun), seed uint6
 	if _, err := runPrimaryRunOn(t, seed, &peerPlant{set: func(r *primaryRun) {
 		run, r.runOn = r, os.Getenv("CONFORM_RUNON") != ""
 		set(r)
-	}}, false, 2, false, resend); err != nil {
+	}}, false, 2, false, resend, !resend); err != nil {
 		stop = err.Error()
 	}
 }
@@ -462,7 +465,7 @@ func TestResendPlantsKeepTraces(t *testing.T) {
 func TestAResentWriteIsKeptAtItsLaterVersion(t *testing.T) {
 	t.Parallel()
 	for _, seed := range []uint64{35, 46} {
-		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, true); err != nil {
+		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, false, true, false); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
@@ -73,10 +74,13 @@ type daemon struct {
 	// live is the session it took, live in the session table until its fence, 0 from then until it
 	// takes the next.
 	live uint64
-	// leaseEnd is when its session lease ends on CLOCK_BOOTTIME, 0 once it ran out, withheld from
+	// h holds its session lease and asks numbers its renewals. leaseEnd is when the lease ends,
+	// as CLOCK_BOOTTIME read at its last pass, 0 once it ran out, withheld from
 	// when it tells the mount its lease has run out, before it has, until the next renewal, leaseOut
 	// when leaseEnd comes on its clocks as they ran at its last pass, cutUntil until when it cannot
 	// renew, and maxWrite the highest chunk write ID it sent.
+	h                                      *lease.Holder
+	asks                                   uint64
 	leaseEnd, withheld, leaseOut, cutUntil core.Tick
 	maxWrite                               core.RequestID
 	// stopFor is how long the lapse run stops its node, as stop, breaking its connections if
@@ -188,10 +192,10 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			if old != nil {
 				r.resume(d, old)
 			}
-			r.leaseRuns(k)
-			d.leaseEnd = d.ctx.Now + runLease
+			d.h = lease.NewHolder(daemonLease)
+			d.renewLease()
 			d.leaseOut, _ = d.n.Clock().When(r.s.Time(), d.leaseEnd)
-			d.g.SetSession(d.ctx, d.session, runLease, &d.out)
+			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
 			d.g.m.plant, d.g.plant = r.plant, r.plant
 			// lastingMissing goes on the second mount only, whose opens' ENOENT the run may excuse.
 			d.g.plant.lastingMissing = r.plant.lastingMissing && k == 1
@@ -286,8 +290,9 @@ func (d *daemon) act(a *core.Action) {
 
 // lapseAtRaise has the lapse run's daemon, one time in two that it sends a WRITE's raise of
 // alloc_end, cut off from renewing past its lease's end and, from the next pass, tell the mount no
-// lease is left, so the WRITE's chunk write is held. The lease itself runs on to runLease past its
-// last renewal: the mount gave the kernel timeouts that reach that far, and a fence waits for it.
+// lease is left, so the WRITE's chunk write is held. The lease itself runs on to runLease less
+// lease_drift past its last ask: the mount gave the kernel timeouts that reach that far, and a
+// fence waits for it.
 func (d *daemon) lapseAtRaise() {
 	r, now := d.r, d.r.s.Time()
 	if !r.lapsing || now >= rebootsEnd || now < d.cutUntil || d.leaseEnd == 0 || d.ctx.Now >= d.leaseEnd ||
@@ -532,25 +537,52 @@ func (d *daemon) left() core.Tick {
 	if d.withheld != 0 && d.ctx.Now >= d.withheld {
 		return 0
 	}
-	return remaining(d.leaseEnd, d.ctx.Now)
+	return d.h.Left(leaseGrantor, lease.Now(d.ctx))
+}
+
+func leaseAt(c core.Clocks) lease.Time { return lease.Time{Boot: c.Boot, Raw: c.Raw} }
+
+// renewLease renews the session lease when its holder is due to ask, the grant coming at once, and
+// sets leaseEnd from the lease's time left, ending the node's lapse once it runs again; while none
+// runs yet, as before the holder's first bound, it arms leaseTimer for the next renewal.
+func (d *daemon) renewLease() {
+	t := lease.Now(d.ctx)
+	if d.h.Due(leaseGrantor, t) {
+		d.asks++
+		d.h.Ask(leaseGrantor, core.RequestID(d.asks), t)
+		d.h.OnGrant(leaseGrantor, lease.Grant{ID: core.RequestID(d.asks), Run: 1, Raw: t.Raw}, t)
+	}
+	left := d.h.Left(leaseGrantor, t)
+	if left == 0 {
+		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: d.h.Next(leaseGrantor, t)})
+		return
+	}
+	if d.leaseEnd == 0 {
+		d.r.leaseRuns(d.k)
+	}
+	d.leaseEnd, d.withheld = d.ctx.Now+left, 0
 }
 
 func (d *daemon) realtime() int64 { return realtime + int64(d.ctx.Now)*1000 }
 
 // renew hands the mount its session and the lease's time left, but on a resume, whose clocks may
 // have stood still, counts the daemon's session lease as its node's session client would, hands the mount the session and the lease's time left again,
-// then a Resumed, reading the kernel's queue dry first, as a node's loop does: the lease runs
-// runLease from the daemon's last pass, renewed at each of its passes but while it is cut off from
-// the control plane, and ends on a Resumed, renewed no sooner than the next pass, as a renewal is
-// a round trip, in a pass of its own. It notes in lapses from when the lease ran out to when it ran again, and arms
+// then a Resumed, reading the kernel's queue dry first, as a node's loop does: the lease is
+// renewed at its passes when its holder is due, but while it is cut off from the control plane,
+// and ends on a Resumed, renewed no sooner than the next pass, as a renewal is a round trip, in a
+// pass of its own. It notes in lapses from when the lease ran out to when it ran again, and arms
 // leaseTimer for a cut's end or a resume's next pass, at which it renews.
 func (d *daemon) renew(resumed bool) {
 	r, now := d.r, d.r.s.Time()
-	if !resumed {
+	if resumed {
+		d.h.Resumed()
+	} else {
 		d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
 	}
 	before := d.g.until > d.ctx.Now
-	if d.leaseEnd != 0 && (resumed || d.ctx.Now >= d.leaseEnd) {
+	if left := d.h.Left(leaseGrantor, lease.Now(d.ctx)); left != 0 {
+		d.leaseEnd = d.ctx.Now + left
+	} else if d.leaseEnd != 0 {
 		at := now
 		// A pause since the last pass rebased the clocks, past leaseEnd if it came during the pause,
 		// and When then answers its first argument. The run's stops never speed CLOCK_BOOTTIME up,
@@ -573,11 +605,8 @@ func (d *daemon) renew(resumed bool) {
 		d.renewing = true
 		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: d.ctx.Now + 1})
 	case d.renewing:
-	case d.leaseEnd == 0:
-		r.leaseRuns(d.k)
-		fallthrough
 	default:
-		d.leaseEnd, d.withheld = d.ctx.Now+runLease, 0
+		d.renewLease()
 	}
 	d.leaseOut, _ = d.n.Clock().When(now, d.leaseEnd)
 	d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
@@ -738,7 +767,7 @@ func (d *daemon) reply(frame []byte) {
 		case err != nil && !errors.Is(err, sim.ErrNoInode):
 			panic(fmt.Sprintf("the mount refused a reply: %v", err))
 		}
-		if t, left := d.mount.Longest(), remaining(d.leaseEnd, d.ctx.Now); t > left && d.r.timeoutErr == nil {
+		if t, left := d.mount.Longest(), d.h.Left(leaseGrantor, lease.Now(d.ctx)); t > left && d.r.timeoutErr == nil {
 			d.r.timeoutErr = fmt.Errorf("daemon %d gave a timeout of %d µs with %d µs of its lease left", d.k, t, left)
 		}
 		return

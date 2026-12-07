@@ -372,12 +372,12 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		seed      uint64
 		writeBack bool
 	}{
-		{plants{noCut: true}, 1, false},
-		{plants{extendOverPurge: true}, 1, false},
-		{plants{daemonPunch: true}, 1, false},
-		{plants{tailInMemory: true}, 0, false},
-		{plants{noDrain: true}, 72, false},
-		{plants{noDrain: true}, 16, true},
+		{plants{noCut: true}, 0, false},
+		{plants{extendOverPurge: true}, 0, false},
+		{plants{daemonPunch: true}, 0, false},
+		{plants{tailInMemory: true}, 1, false},
+		{plants{noDrain: true}, 378, false},
+		{plants{noDrain: true}, 34, true},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.writeBack = c.writeBack
@@ -430,12 +430,12 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 
 // A flush the devices took while a refusal of its file's is still owed to the writer's handle, but
 // lost, fails the truncate run: the handle's failed fsync after it reports the refused flush's
-// loss, not this one's, whose write had landed. Seed 0 reads such a write back as zero.
+// loss, not this one's, whose write had landed. Seed 5 reads such a write back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheTruncateRun(t *testing.T) {
-	r := newTruncRun(t, 0, plants{})
+	r := newTruncRun(t, 5, plants{})
 	r.writeBack, r.zeroOwed = true, true
 	r.inv.Only(invTruncCut)
 	if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
-		t.Errorf("seed 0: %v", err)
+		t.Errorf("seed 5: %v", err)
 	}
 }

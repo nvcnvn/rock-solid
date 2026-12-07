@@ -132,7 +132,7 @@ func faultSettings() sim.Settings {
 	set.DropNum, set.DropDen = 1, 100
 	set.DupNum, set.DupDen = 1, 50
 	set.PartitionNum, set.PartitionDen = 1, 3000
-	set.ClockNum, set.ClockDen = 1, 2000
+	set.SlewClocks()
 	return set
 }
 

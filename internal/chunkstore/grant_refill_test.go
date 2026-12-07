@@ -54,7 +54,9 @@ func newGrantRoom(t *testing.T, seed, permille uint64, limit uint8, plant func(*
 		down: map[uint32]core.Tick{}, drain: map[uint32]bool{}, opened: map[uint32][]OpenedLog{}}
 	a.size = OpenedLog{Blocks: geo.DiskBlocks(), Reserve: geo.DiskBlocks() - room}
 	tbl := realControl(t, a, 4)
-	c := newRClusterOnDisks(t, tbl, sim.New(seed, sim.DefaultSettings()), logCfg, geo)
+	set := sim.DefaultSettings()
+	set.SlewClocks()
+	c := newRClusterOnDisks(t, tbl, sim.New(seed, set), logCfg, geo)
 	if plant != nil {
 		plant(a, c)
 	}

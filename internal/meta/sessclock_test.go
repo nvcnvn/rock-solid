@@ -20,7 +20,7 @@ const (
 func (c runClocks) settings() sim.Settings {
 	set := sim.DefaultSettings()
 	if c {
-		set.ClockNum, set.ClockDen = 1, 2000
+		set.SlewClocks()
 	}
 	return set
 }

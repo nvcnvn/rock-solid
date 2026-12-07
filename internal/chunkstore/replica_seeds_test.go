@@ -79,7 +79,9 @@ func (sc *subClient) Next(ctx *core.Context, acts []core.Action) []core.Action {
 
 // run reports the first byte where a member's disk differs from the acknowledged writes applied in version order, or a chunk history with no linearizable order.
 func (r replicatedSubBlocks) run(t *testing.T, seed uint64) error {
-	s := sim.New(seed, sim.DefaultSettings())
+	set := sim.DefaultSettings()
+	set.SlewClocks()
+	s := sim.New(seed, set)
 	c := newRClusterOn(t, rtable(4, 2), s)
 	x := c.record()
 	c.reps[c.primary(pg0)].Store().plant.mergeCommitted = r.mergeCommitted

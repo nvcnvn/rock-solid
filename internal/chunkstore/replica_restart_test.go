@@ -125,7 +125,7 @@ func TestAReplicasRequestBaseLeavesRoomBelowTheSendCount(t *testing.T) {
 // the interval that settles them was still unsent, so it checked a member that mapped an older version.
 func TestTheFaultRunWaitsForARestartedMembersAsk(t *testing.T) {
 	t.Parallel()
-	if _, err := runFaultsOn(t, 29984, 2, 24, nil, slotSeed(29984, 16), true); err != nil {
+	if _, err := runFaultsOn(t, 29984, 2, 24, nil, slotSeed(29984, 16), true, false); err != nil {
 		t.Fatal(err)
 	}
 }
