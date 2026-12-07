@@ -380,4 +380,7 @@ AtEndMerges == line <= Len(Trace) \/ MergesOnKept
 AtEndTables == line <= Len(Trace) \/ TablesForward
 AtEndAppliedOnce == line <= Len(Trace) \/ AppliedOnce
 AtEndStaleOnlyHeard == line <= Len(Trace) \/ StaleOnlyHeard
+\* PrimarySource can break and heal: at the end alone it misses a break healed
+\* before, as checking every state of a long trace takes too long.
+AtEndPrimarySource == line <= Len(Trace) \/ PrimarySource
 =============================================================================
