@@ -163,7 +163,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	}
 	// One seed in 3 slows one storage disk 2 to 100 times for the whole run, never failing, from a
 	// source of its own so a seed that draws none keeps its schedule; the seeds pinned for a bug they
-	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 129, 151, 237, 442, 8679) draw none.
+	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 151, 157, 237, 442, 8679) draw none.
 	if rng := core.NewRand(seed ^ 0x5397); rng.Chance(1, 3) {
 		i := rng.Below(uint64(len(devicesOn)))
 		r.s.Node(uint32(firstStore + i)).Disk(int(rng.Below(uint64(devicesOn[i])))).SetSlow(rng.Range(2, 100))
@@ -730,4 +730,43 @@ func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
 			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
 		}
 	}
+}
+
+// A leader stopped with its connections open, every storage node whose first voter follows
+// restarted meanwhile: a follower that has not yet heard of the stop names the stopped leader, and the
+// node waits there MoveAfter; its successor must not mark that node's disks down for the
+// silence, nor any other node's (issue #38).
+func TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown(t *testing.T) {
+	seeds.Run(t, 0, 4, func(seed uint64) {
+		r := newNodesRun(t, seed, loopPlants{})
+		if err := r.setup(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		l := r.leader()
+		var logs []uint64
+		for _, sr := range r.ns {
+			for _, dm := range sr.dms {
+				logs = append(logs, dm.dl.D.log)
+			}
+		}
+		r.s.Pause(uint32(l)+firstVoter, clock.PauseCounted, 9*Interval, false)
+		for _, sr := range r.ns {
+			if sr.ctls[0] != (core.NodeID{Node: uint32(l) + firstVoter}) {
+				r.s.CrashFor(sr.id, 300_000)
+			}
+		}
+		for end := r.s.Time() + 30*Interval; r.s.Time() < end; {
+			r.step()
+			for i, v := range r.vs {
+				if i == l || v.h == nil || v.h.Control() == nil {
+					continue
+				}
+				for _, d := range v.h.Control().Disks() {
+					if !d.Up && slices.Contains(logs, d.Log) {
+						t.Fatalf("seed %d: at %d voter %d marks disk %d, log %#x, down", seed, r.s.Time(), i+firstVoter, d.ID, d.Log)
+					}
+				}
+			}
+		}
+	})
 }

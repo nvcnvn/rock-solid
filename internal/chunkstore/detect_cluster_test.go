@@ -586,3 +586,27 @@ func TestWritesWaitForMinLiveAfterTwoMembersGoDown(t *testing.T) {
 		t.Fatalf("%#x acknowledged with %d disks holding it", rp.Version, holders)
 	}
 }
+
+// A control-plane failover's grace holds no dead disk with writes waiting on it: a new leader's
+// detector, which has heard from no disk yet, takes over as a member's node dies, and the write's
+// primary's member_timeout report marks the member down within about member_timeout, not after the grace.
+func TestAMemberDeadAcrossAFailoverIsMarkedDownOnItsPrimarysReport(t *testing.T) {
+	t.Parallel()
+	d := newDCluster(t, 3, sim.DefaultSettings())
+	d.run(3 * sec)
+	_, e := d.table.entry(pg0)
+	member := e.Members[1].Disk
+	d.faulty[member] = true
+	now := d.s.Node(d.auth.Node).Context().Now
+	*d.det = *NewDetector(&d.a.rec, now, new(uint64))
+	d.det.View(&d.table, d.a.pools())
+	d.det.Await(&Grace{Boot: now + 13*sec})
+	d.changes = 0
+	d.s.CrashFor(uint32(d.node(member)), 60*sec)
+	from := d.s.Time()
+	d.write(pg0, chunkIn(pg0, 4, 0), 0, fill(core.BlockSize, 7))
+	d.run(4 * sec)
+	if d.downAt[member] == 0 || d.downAt[member]-from > MemberTimeoutAfter+sec {
+		t.Fatalf("member %d of a node dead across the failover at %d: marked down at %d (0: not)", member, from, d.downAt[member])
+	}
+}

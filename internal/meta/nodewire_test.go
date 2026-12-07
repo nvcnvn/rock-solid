@@ -12,11 +12,20 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	collector "github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
+
+// MoveAfter is a failover's budget, which the operator tools read from ops, which cannot import meta.
+func TestMoveAfterIsAFailoversBudget(t *testing.T) {
+	if time.Duration(MoveAfter)*time.Microsecond != collector.Failover {
+		t.Fatalf("MoveAfter %d µs, a failover %v", MoveAfter, collector.Failover)
+	}
+}
 
 func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
