@@ -302,8 +302,12 @@ func TestTheDumpNamesAHaltedReplica(t *testing.T) {
 			}
 		}
 	}
-	if err := r.run(); err == nil || r.ring.dir == "" {
+	err := r.run()
+	if err == nil || r.ring.dir == "" {
 		t.Fatalf("the run gave %v and wrote no facts", err)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("node %d device ", failed)) || !strings.Contains(err.Error(), "'s store stopped: ") {
+		t.Fatalf("the dump names no snapshot at node %d's stores' stop:\n%v", failed, err)
 	}
 	snaps, _ := filepath.Glob(filepath.Join(r.ring.dir, "t*"))
 	in := ops.Input{Cluster: "sim"}
