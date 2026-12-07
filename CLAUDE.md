@@ -1,8 +1,8 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
   govulncheck, the dependency license check, the model gate, file sizes, and the tests of
-  model-gate, sizes, land, the plants analyzer and gate-branch's plan when the change touches what
-  they read; `scripts/lint.sh --full`, which the gate runs, runs all five. Fix the code rather than
+  model-gate, sizes, land, the plants analyzer, gate-branch's plan and the SQLite helper when the change
+  touches what they read; `scripts/lint.sh --full`, which the gate runs, runs them all. Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
 - Build commands with `scripts/build.sh`, which writes to the ignored `bin/`; lint refuses a committed binary.
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
@@ -50,6 +50,19 @@
   `scripts/gate-branch.sh` is the offline fallback when GitHub Actions is unavailable.
 - A job on a self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
   `pull_request`: its `runs-on` or `if:` says so.
+- Runners: GitHub hosted (20 jobs across the account), `rs-mac` (the Mac), `sys2` and `sys2-gate` (the
+  OVH SYS-2 box) and `night` (a lent laptop, when it is on). The gate's plan places each model job
+  where it finishes first, cached passes skipped; test, seeds and conform run on hosted. `try` and
+  `models` are dispatched from main with the commit to check out (`sha`), so a workflow change reaches
+  every branch once it lands. `sweep` (hosted, half-hourly, yields to gates) and `sweep-night` widen
+  the seed sweep; `models` runs every deep configuration and the sims nightly, `conform` the
+  conformance check on `sys2`.
+- Order of claim on runners: gates, then an agent's runs, then sweep, soak and fleet.
+- Agents' runs go through the local tools in `~/.claude/projects/-Users-nvcnvn-Codes-rock-solid/handoff/`
+  (its `brief-common.md` says how): `boxrun.sh` for a package, seed or ci TLC run (placed on a
+  machine with room by that machine's cpu/memory ledger, else on hosted within 30 s), `tryrun.sh` for
+  wide seed runs on hosted, `deeprun.sh` for a deep configuration, `ci-supply.py` for runner supply,
+  demand and the run queue. On the Mac itself, `~/.claude/bin/res` books cpu and memory.
 - Model budgets: a `ci` or negative configuration passes within 600 s on an M4 Pro and gets 2,000 s
   on a GitHub runner; a `deep` one 8,100 s and 19,800 s. Past `deep`'s budget a configuration is
   `heavy`, run on the M4 Pro at milestones and never in CI.
