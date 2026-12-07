@@ -318,7 +318,7 @@ func (c *Control) EachRemovedVoter(fn func(node uint32, id uint64, heard core.Ti
 		for j, r := range v.reps {
 			if r.Removed {
 				var one [1]ReplicaRef
-				fn(v.id, r.ID, v.heard, len(c.deletes(v.reps[j:j+1], one[:0])) > 0)
+				fn(v.id, r.ID, v.heard, len(c.deletes(v.reps[j:j+1], false, one[:0])) > 0)
 			}
 		}
 	}

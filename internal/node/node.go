@@ -507,7 +507,9 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	case meta.KindDelete:
 		if n.dels, err = meta.DecodeDelete(ctx.Pool, &ev.Msg, n.dels); err == nil {
 			for _, d := range n.dels {
-				if slices.ContainsFunc(n.metas, func(h heldMeta) bool { return h.rep.Group == d.Group && h.rep.ID == d.ID && h.rep.Removed }) {
+				if slices.ContainsFunc(n.metas, func(h heldMeta) bool {
+					return h.rep.Group == d.Group && h.rep.ID == d.ID && (h.rep.Removed || len(h.rep.Voters) == 0)
+				}) {
 					out.Deletes = append(out.Deletes, d)
 				}
 			}

@@ -664,7 +664,7 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 		d.Disks(ctx, o.Disks, o.Epoch, o.Grants, out)
 	}
 	for _, r := range o.Deletes {
-		if a := d.Meta(r.Group); a != nil && a.ReplicaID() == r.ID && d.RemoveMeta(ctx, r.Group, out) == nil {
+		if a := d.Meta(r.Group); a != nil && a.ReplicaID() == r.ID && deletable(a) && d.RemoveMeta(ctx, r.Group, out) == nil {
 			d.deleted = append(d.deleted, r)
 		}
 	}
@@ -684,6 +684,19 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 	if o.Delta != nil {
 		d.Delta(ctx, o.Delta, out)
 	}
+}
+
+// deletable reports whether a replica a delete names may go now: it learned its removal, or no peer
+// reached it yet, its term 0 and its configuration empty, so it never took an entry or cast a vote.
+// A delete for an unreached replica was sent on a report that a peer reaching it since makes stale.
+func deletable(a *meta.RoundShard) bool {
+	sh := a.Shard()
+	if sh == nil {
+		return true
+	}
+	removed, _ := sh.Raft().Removed()
+	_, cs := sh.Raft().Applied()
+	return removed || sh.Raft().Term() == 0 && len(cs.Voters)+len(cs.Learners) == 0
 }
 
 // Plans hosts each MetaStore replica the plans place on the device's disk, as ds names it, that it

@@ -633,10 +633,10 @@ func TestTheDiskMembershipIsHandedOn(t *testing.T) {
 
 // The heartbeat carries the metadata replicas each device last reported, and a delete from the
 // voter the node talks to reaches the loop only for a replica that report showed had learned its
-// removal.
+// removal or held no configuration, as one no leader reached.
 func TestADeleteReachesOnlyAReplicaThatLearnedItsRemoval(t *testing.T) {
 	r := newRun(t, 1)
-	reps := []meta.ReplicaReport{{Group: 5, ID: 3, ConfIndex: 4, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}, {Group: 5, ID: 7, ConfIndex: 4}, {Group: 6, ID: 3}}
+	reps := []meta.ReplicaReport{{Group: 5, ID: 3, ConfIndex: 4, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}, {Group: 5, ID: 7, ConfIndex: 4, Voters: []uint64{7}}, {Group: 6, ID: 3}}
 	r.n.Replicas(1, reps[2:])
 	r.n.Replicas(2, reps[:1])
 	r.n.Replicas(1, reps[1:])
@@ -652,8 +652,8 @@ func TestADeleteReachesOnlyAReplicaThatLearnedItsRemoval(t *testing.T) {
 		t.Fatalf("took a delete from a node that is no voter: %v", r.out.Deletes)
 	}
 	r.from(ctl, del)
-	if !slices.Equal(r.out.Deletes, []meta.ReplicaRef{{Group: 5, ID: 3}}) {
-		t.Fatalf("handed the loop deletes %v, want replica 3 of group 5 alone", r.out.Deletes)
+	if !slices.Equal(r.out.Deletes, []meta.ReplicaRef{{Group: 5, ID: 3}, {Group: 6, ID: 3}}) {
+		t.Fatalf("handed the loop deletes %v, want replica 3 of groups 5 and 6", r.out.Deletes)
 	}
 	if r.ctx.Pool.(*sim.Pool).Live() != 0 {
 		t.Fatal("a buffer left")
