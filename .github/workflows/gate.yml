@@ -30,6 +30,7 @@ jobs:
   # After plan, so the models never wait on lint for sys2-gate.
   lint:
     needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -214,7 +215,7 @@ jobs:
   # configuration takes at most 600 s on the M4 Pro and the runner checks about 3 times slower.
   models:
     needs: plan
-    if: needs.plan.outputs.models != '[]'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.models != '[]' }}
     name: models (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -277,10 +278,17 @@ jobs:
     needs: [changes, lint, test, seeds, plan, models, conform]
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     steps:
+      # A job left out by a skipped one it needs reads as skipped, so lint must pass, and the model jobs
+      # unless the plan had none.
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          LINT: ${{ needs.lint.result }}
+          MODELS: ${{ needs.models.result }}
+          PLANNED: ${{ needs.plan.outputs.models }}
         run: |
           echo "$RESULTS"
           for r in $RESULTS; do
             [ "$r" = success ] || [ "$r" = skipped ] || exit 1
           done
+          [ "$LINT" = success ] || { echo "lint: $LINT"; exit 1; }
+          [ "$MODELS" = success ] || [ "$PLANNED" = "[]" ] || { echo "models: $MODELS with jobs planned"; exit 1; }

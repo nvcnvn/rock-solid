@@ -111,4 +111,26 @@ rm "$XDG_CACHE_HOME"/*runs-*.json
 jq -r '.[].keys | fromjson[]' <<<"$jobs" >"$XDG_CACHE_HOME/passed"
 configs=0 plan "every pass cached, as after the wait for an earlier run on this tree" ""
 [ "$jobs" = "[]" ] || { echo "gate-branch-test: plan, every pass cached: $jobs" >&2; exit 1; }
+# Each input of a configuration's result changes its cache key: the plan of a copy of this tree, every
+# pass cached, lists the configuration once that input changes.
+tree=$XDG_CACHE_HOME/tree
+mkdir -p "$tree/scripts" "$tree/.github/workflows"
+cp -R models "$tree"
+cp scripts/gate-plan.sh scripts/models.sh scripts/model-times.tsv "$tree/scripts"
+cp .github/workflows/gate.yml .github/workflows/conform.yml "$tree/.github/workflows"
+for f in models/epoch/ci-refills-stay.cfg models/epoch/epoch.tla models/epoch/trace_epoch.tla scripts/models.sh; do
+	cp "$tree/$f" "$XDG_CACHE_HOME/saved"
+	echo '\* changed' >>"$tree/$f"
+	got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request "$tree/scripts/gate-plan.sh" | jq -r '[.[].configs | split(" ")[]] | index("epoch/ci-refills-stay.cfg")')
+	[ "$got" != null ] || { echo "gate-branch-test: a change of $f leaves epoch/ci-refills-stay.cfg's cache key" >&2; exit 1; }
+	cp "$XDG_CACHE_HOME/saved" "$tree/$f"
+done
+# A job some job it needs, in turn, may skip is itself skipped unless its if: holds a status function,
+# however its own needs ended, as lint and the model jobs were whenever the wait job was.
+bad=$(awk '/^  [a-z-]+:$/ { j = substr($1, 1, length($1) - 1) }
+	/^    needs:/ { sub(/^    needs: */, ""); gsub(/[][ ]/, ""); needs[j] = $0 }
+	/^    if:/ { cond[j] = $0 }
+	function skips(j,   n, i, a) { if (j in cond) return 1; n = split(needs[j], a, ","); for (i = 1; i <= n; i++) if (skips(a[i])) return 1; return 0 }
+	END { for (j in needs) { n = split(needs[j], a, ","); for (i = 1; i <= n; i++) if (skips(a[i]) && cond[j] !~ /always\(\)|cancelled\(\)|failure\(\)/) print j } }' .github/workflows/gate.yml)
+[ -z "$bad" ] || { echo "gate-branch-test: gate.yml jobs skipped whenever a job they need in turn is: $bad" >&2; exit 1; }
 echo "gate-branch-test: ok"

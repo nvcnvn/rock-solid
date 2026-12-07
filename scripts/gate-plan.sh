@@ -1,7 +1,7 @@
 #!/bin/bash
 # gate-plan.sh: prints the gate's model jobs, the JSON matrix of gate.yml's models job, for the ci and
-# negative configurations with no pass cached under the hash of their model's spec, the configuration
-# and the TLC pin. Only passes saved by a push to main or gate/** count; RECHECK=true ignores them all.
+# negative configurations with no pass cached under the hash of their model's modules, the configuration
+# and models.sh. Only passes saved by a push to main or gate/** count; RECHECK=true ignores them all.
 # Reads EVENT, MAC_RUNNERS, RECHECK and GH_REPO; appends what it decided to GITHUB_STEP_SUMMARY.
 # gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
 # rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell.
@@ -28,12 +28,14 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 trees=$(mktemp -d)
 trap 'rm -rf "$trees"' EXIT
 
-# keys DIR: each ci and negative configuration of the tree at DIR, a tab and its cache key.
+# keys DIR: each ci and negative configuration of the tree at DIR, a tab and its cache key, a hash of
+# every input of its result: its model's modules (a superset of models.sh deps), the configuration and
+# models.sh, which pins TLC and decides what passes. In C's collation, as on the runners, so a Mac
+# computes the same keys.
 keys() {
-	local pin c sum
-	pin=$(grep -E '^(version|sha256)=' "$1/scripts/models.sh")
+	local c sum LC_ALL=C
 	for c in $(cd "$1/models" && ls -- */ci*.cfg */neg-*.cfg); do
-		sum=$({ cat "$1/models/${c%%/*}"/*.tla "$1/models/$c"; echo "$pin"; } | sha256sum)
+		sum=$(cat "$1/models/${c%%/*}"/*.tla "$1/models/$c" "$1/scripts/models.sh" | sha256sum)
 		printf '%s\tmodels-ci-%s-%s\n' "$c" "${c/\//-}" "${sum%% *}"
 	done
 }
