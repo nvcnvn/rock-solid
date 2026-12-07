@@ -5,6 +5,7 @@
 # TLC does not name a liveness property it finds violated, so a negative that expects one checks it
 # alone.
 #   scripts/models.sh [ci|deep|heavy|sim|fetch] [model | model/config.cfg ...]
+#   scripts/models.sh deps model/config.cfg ...
 # ci (the default) runs the ci and negative configurations, each failing past CI_LIMIT seconds
 # (default 600, the budget on an M4 Pro; the gate workflow's runners, about 3 times slower, get
 # 2000); deep runs the deep ones, each failing past DEEP_LIMIT (default 8100; the nightly runners
@@ -16,9 +17,36 @@
 # reaches a terminal state. A model/config.cfg argument, with or without a leading models/, runs that
 # configuration alone; a near-*.cfg (scripts/near.sh) runs only so, and must pass. A configuration whose
 # line "\* module: <name>" names a module of its own is checked against that module. TLC uses
-# WORKERS (default 4) workers and a heap of HEAP (default 4g).
+# WORKERS (default 4) workers and a heap of HEAP (default 4g). deps prints the files a configuration's
+# check reads: the module it checks, every module of its model's directory that module names, in turn,
+# and the configuration, so a cache key over them changes only when the check can.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = deps ]; then
+	shift
+	for arg in "$@"; do
+		arg=${arg#models/}
+		[[ $arg == */*.cfg ]] || { echo "usage: $0 deps model/config.cfg ..." >&2; exit 2; }
+		dir=models/${arg%%/*}
+		todo=$(sed -n 's/^\\\* module: *//p' "models/$arg" | head -1)
+		todo=${todo:-${arg%%/*}}
+		seen=
+		while [ -n "$todo" ]; do
+			read -r m todo <<<"$todo"
+			case " $seen " in *" $m "*) continue ;; esac
+			seen="$seen $m"
+			echo "$dir/$m.tla"
+			# By name anywhere, comments too: a module named on a continued EXTENDS line is still found.
+			for t in "$dir"/*.tla; do
+				t=$(basename "$t" .tla)
+				[ "$t" = "$m" ] || ! grep -qw -- "$t" "$dir/$m.tla" || todo="$todo $t"
+			done
+		done
+		echo "models/$arg"
+	done
+	exit 0
+fi
 
 version=1.7.4
 sha256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
@@ -38,7 +66,7 @@ deep) limit=${DEEP_LIMIT:-8100} ;;
 heavy) limit=43200 ;;
 sim) ;;
 fetch) exit 0 ;;
-*) echo "usage: $0 [ci|deep|heavy|sim|fetch] [model | model/config.cfg ...]" >&2; exit 2 ;;
+*) echo "usage: $0 [ci|deep|heavy|sim|fetch] [model | model/config.cfg ...] | deps model/config.cfg ..." >&2; exit 2 ;;
 esac
 models=${*:-$(ls models)}
 tmp=$(mktemp -d)

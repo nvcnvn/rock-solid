@@ -69,7 +69,8 @@ jobs:
           SIM_SECONDS: 3600
 
   # One job per deep configuration, since one may take 5.5 hours here and a job at most 6. A pass is
-  # a cache entry keyed on the spec, the configuration and the TLC pin, holding the result line.
+  # a cache entry keyed on the files the check reads (models.sh deps) and models.sh itself, its TLC
+  # pin and flags, holding the result line.
   deep:
     needs: plan
     strategy:
@@ -86,7 +87,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: hash
         run: |
-          sum=$({ cat "models/${CONFIG%%/*}"/*.tla "models/$CONFIG"; grep -E '^(version|sha256)=' scripts/models.sh; } | sha256sum)
+          files=$(scripts/models.sh deps "$CONFIG")
+          sum=$(cat $files scripts/models.sh | sha256sum)
           echo "key=deep-${CONFIG/\//-}-${sum%% *}" >>"$GITHUB_OUTPUT"
       - id: passed
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
