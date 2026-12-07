@@ -128,7 +128,7 @@ func TestALostDiskIsAnsweredOnceGone(t *testing.T) {
 	r.admin(1, Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{Replicas: new(2), MinLive: new(1), PGCount: new(uint32(8))}})
 	r.run(StepInterval * 5)
 	r.answers()
-	for range 2 * chunkstore.NodeDownAfter / StepInterval {
+	for range (MoveAfter + chunkstore.RetryAfter + 2*chunkstore.NodeDownAfter) / StepInterval {
 		r.report(&NodeReport{Node: 2, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}}})
 		r.run(StepInterval)
 	}
@@ -321,7 +321,7 @@ func TestADrainChangeOvertakenIsRefusedWithWhy(t *testing.T) {
 	r.report(&node)
 	r.report(&NodeReport{Node: 3, Opened: []OpenedDisk{{Device: 1, Log: 0x88, Blocks: 1 << 20}}})
 	r.run(StepInterval * 3)
-	for range 2 * chunkstore.NodeDownAfter / StepInterval {
+	for range (MoveAfter + chunkstore.RetryAfter + 2*chunkstore.NodeDownAfter) / StepInterval {
 		r.report(&node)
 		r.run(StepInterval)
 	}
@@ -553,7 +553,7 @@ func TestADeclarationDroppedBeforeItCommitsIsRefused(t *testing.T) {
 	for _, kv := range up.KVs {
 		ops = append(ops, Put(slices.Clone(kv.Key), slices.Clone(kv.Value)))
 	}
-	for range 2 * chunkstore.NodeDownAfter / StepInterval {
+	for range (MoveAfter + chunkstore.RetryAfter + 2*chunkstore.NodeDownAfter) / StepInterval {
 		r.report(&NodeReport{Node: 2, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}}})
 		r.run(StepInterval)
 	}

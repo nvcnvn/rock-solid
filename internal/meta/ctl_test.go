@@ -940,3 +940,49 @@ func TestAVoterReportKeepsItsOwnVoters(t *testing.T) {
 		t.Fatalf("the voter's report holds voters %v once the buffer changed", got)
 	}
 }
+
+// A new leader whose first commit is answered with an error inside its failover grace keeps the
+// grace: a disk it has not heard from is not marked down before MoveAfter, a heartbeat and
+// node_down_after past the lease start, since its node may still wait on the old leader.
+func TestAnErrorAnswerInTheFailoverGraceMarksNoUnheardDiskDown(t *testing.T) {
+	r := newCtlRun(t)
+	in := &ControlInputs{Disks: disks(0, 1, 2, 3, 4)}
+	r.now = 100 * sec
+	lease := r.now
+	r.ctl, in.Now = r.load(r.l), r.now
+	other := r.load(r.l)
+	hear := func() {
+		for n := range uint32(4) {
+			nr := r.reports[n]
+			r.heartbeat(&nr)
+			r.beat(n, 0, false)
+		}
+	}
+	hear()
+	if err := other.SetPool(1, spec(3, 8), in.Disks); err != nil {
+		t.Fatal(err)
+	}
+	mine := r.ctl
+	r.ctl = other
+	r.step(in)
+	r.ctl = mine
+	if err := r.ctl.SetPool(2, spec(2, 8), in.Disks); err != nil {
+		t.Fatal(err)
+	}
+	r.now += sec
+	in.Now = r.now
+	if !r.propose(in) {
+		t.Fatal("nothing proposed")
+	}
+	if a := r.answer(); a.Result.FailedCheck < 0 {
+		t.Fatalf("a racing commit answered %+v", a)
+	}
+	for r.now+sec-lease < MoveAfter+chunkstore.RetryAfter+chunkstore.NodeDownAfter {
+		r.now += sec
+		hear()
+		r.event(0, nil)
+		if m, _ := r.ctl.det.Mark(5); m == chunkstore.MarkDown {
+			t.Fatalf("disk 5, never heard by the new leader, marked down %d µs into its lease", r.now-lease)
+		}
+	}
+}

@@ -5,21 +5,16 @@ package node
 import (
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
-	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // Interval is how often a node heartbeats the control plane, and how long it waits on a fetch
 // before sending it again.
 const Interval = core.Tick(1_000_000)
-
-// MoveAfter is how long a node waits for a membership from its voter before moving to the next.
-const MoveAfter = core.Tick(ops.Failover / time.Microsecond) // a leader sends one only under its lease; by then another voter leads
 
 // The node's timers.
 const (
@@ -141,13 +136,14 @@ type Node struct {
 	fetchAt     core.Tick
 	report      meta.NodeReport
 	// ctl is the voter the node talks to, moveAt when it may move to another, served when it last
-	// answered with a membership, the node moved to it or its clocks resumed, tableAt when it may
+	// answered with a membership, the node moved to it or its clocks resumed, on both clocks, since
+	// the node leaves on the faster, tableAt when it may
 	// fetch the placement table again, wanted whether a fetch has had no table or delta since, and
 	// placed and delta the last placement table and delta it received, and epoch the newest epoch
 	// received.
 	ctl     int
 	moveAt  core.Tick
-	served  core.Tick
+	served  lease.Time
 	tableAt core.Tick
 	wanted  bool
 	placed  chunkstore.Table
@@ -197,7 +193,7 @@ func (n *Node) move(ctx *core.Context, at core.NodeID, known bool, out *Output) 
 	if i == n.ctl || ctx.Now < n.moveAt {
 		return
 	}
-	n.ctl, n.moveAt, n.served = i, ctx.Now+Interval, ctx.Now
+	n.ctl, n.moveAt, n.served = i, ctx.Now+Interval, lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 	out.Moved, out.Ctl = true, n.Ctl()
 	n.startAt = 0
 	n.session(ctx, out)
@@ -308,7 +304,7 @@ func (n *Node) Replicas(device uint64, rs []meta.ReplicaReport) {
 // Start sends the first heartbeat, arms the next and fetches the placement table, which the
 // node's replicas start without.
 func (n *Node) Start(ctx *core.Context, out *Output) {
-	n.served = ctx.Now
+	n.served = lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 	n.heartbeat(ctx, out)
 	n.FetchTable(ctx, out)
 	n.session(ctx, out)
@@ -444,7 +440,7 @@ func (n *Node) Err() error { return n.err }
 
 // OnEvent takes a session or placement table or a delete from a control-plane voter, dropping one from any
 // other peer, the leader the voter it talks to names, or a timer. A lost connection to that voter
-// moves the node to the next, as does a heartbeat MoveAfter since it last answered with a
+// moves the node to the next, as does a heartbeat MoveAfter on either clock since it last answered with a
 // membership, the node moved to it or the node's clocks resumed; a fetch goes again only on a move
 // or FetchTimer, both at most once an Interval, since while the driver backs off each send fails at
 // once with another loss.
@@ -457,7 +453,7 @@ func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case core.EvNetRecv:
 		n.recv(ctx, ev, out)
 	case core.EvResumed:
-		n.served = ctx.Now
+		n.served = lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 		if n.sess != nil {
 			n.sess.Resumed()
 			n.session(ctx, out)
@@ -467,7 +463,7 @@ func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		case ev.Timer == SessionTimer:
 			n.session(ctx, out)
 		case ev.Timer == HeartbeatTimer:
-			if ctx.Now-n.served > MoveAfter {
+			if ctx.Now-n.served.Boot > meta.MoveAfter || ctx.Raw-n.served.Raw > meta.MoveAfter {
 				n.move(ctx, core.NodeID{}, false, out)
 			}
 			n.heartbeat(ctx, out)
@@ -537,7 +533,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 				return
 			}
 			if ev.Peer == n.Ctl() {
-				n.served = ctx.Now
+				n.served = lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 			}
 			out.Disks, out.Epoch, out.Grants, out.Member = n.disks.Disks, n.disks.Epoch, n.disks.Grants, true
 			if n.disks.MapV >= n.mapV {

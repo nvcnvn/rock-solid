@@ -441,7 +441,15 @@ func (c *Control) begin(now core.Tick) {
 	c.expire(now)
 }
 
-// detect starts the failure detector over the committed record at now.
+// MoveAfter is how long a node waits for a membership from its voter before moving to the next:
+// a control-plane failover's budget, ops.Failover. A leader sends one only under its lease, by
+// when another voter leads.
+const MoveAfter = core.Tick(7_500_000)
+
+// detect starts the failure detector over the committed record at now. Every detector of a lease
+// marks a disk it has not yet heard from silent only once both clocks show MoveAfter, a heartbeat
+// and node_down_after since the first one started: a node talking to the old leader, or sent to it
+// by a follower that has not heard of the failover, waits MoveAfter there if it fell silent.
 func (c *Control) detect(now core.Tick) {
 	ds := make([]chunkstore.RecordedDisk, len(c.disks))
 	for i, e := range c.disks {
@@ -459,6 +467,10 @@ func (c *Control) detect(now core.Tick) {
 	}
 	c.rec = chunkstore.NewDiskRecord(ds)
 	c.det = chunkstore.NewDetector(&c.rec, now, &c.probes)
+	if c.round == 1 {
+		c.grace = chunkstore.Grace{Boot: now + MoveAfter + chunkstore.RetryAfter + chunkstore.NodeDownAfter}
+	}
+	c.det.Await(&c.grace)
 	c.det.Lags = c.lagsTable
 	c.det.View(&c.table, c.pin)
 }

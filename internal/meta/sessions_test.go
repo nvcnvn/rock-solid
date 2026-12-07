@@ -1364,16 +1364,19 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		// disk up holds its fence, counted from a stall's end, as the run drops the rounds a stall spans,
 		// and not counting time in which the leader lacks its lease, a node it hears from lags the table
 		// (the model's Urgent takes no time for that), or a cut-off node's disk is not yet due its down
-		// mark: node_down_after on the leader's boot clock from the last of the cut's start, the lease
-		// start or a stall's end, plus 3 s: two of the run's once-a-second detector events (a new leader's
-		// first, then the check that marks the disk down) on a boot clock up to 35% fast.
+		// mark: node_down_after on the leader's boot clock from the later of the cut's start and a
+		// stall's end, or MoveAfter, a heartbeat and node_down_after from the lease start, plus 3 s: two
+		// of the run's once-a-second detector events (a new leader's first, then the check that marks
+		// the disk down) on a boot clock up to 35% fast.
 		// A dead client's session is fenced within dead_wait, the longest wait, on the leader's
 		// clocks from its death, its start, the leader's lease start or a stall's end, whichever is
 		// last.
 		tbl := r.ctl.SessionTable()
 		disks = r.ctl.Disks()
 		countable := now >= leaseFrom && !stalled
-		silent := nodes[r.l].at(now).Boot-nodes[r.l].at(max(cutAt, leaseFrom, stallTo)).Boot < chunkstore.NodeDownAfter+3*sec
+		boot := nodes[r.l].at(now).Boot
+		silent := boot-nodes[r.l].at(max(cutAt, stallTo)).Boot < chunkstore.NodeDownAfter+3*sec ||
+			boot-nodes[r.l].at(leaseFrom).Boot < MoveAfter+chunkstore.RetryAfter+chunkstore.NodeDownAfter+3*sec
 		for _, d := range disks {
 			if int(d.Node) == cut {
 				countable = countable && !(d.Up && silent)
