@@ -238,24 +238,6 @@ func TestConformScriptedTornHolder(t *testing.T) {
 	conformWrite(t, "scripted-torn-holder", r.c)
 }
 
-// A restart during recovery: the restarted primary's replay gates Y until its next decision.
-func TestConformScriptedListerRestarted(t *testing.T) {
-	t.Parallel()
-	r := seededSoleRun(t, 1, 3, 3)
-	r.c.conformBegin()
-	recoveringLister(t, r, noPlant)
-	conformWrite(t, "scripted-lister-restarted", r.c)
-}
-
-// A rotation during recovery: the new primary holds Y logged, and peering keeps it over the member that lists the chunk.
-func TestConformScriptedListerRotated(t *testing.T) {
-	t.Parallel()
-	r := seededSoleRun(t, 1, 3, 3)
-	r.c.conformBegin()
-	rotatedLister(t, r, noPlant)
-	conformWrite(t, "scripted-lister-rotated", r.c)
-}
-
 // A leaving member up takes the place of a member merely down, which leaves in its turn: the spec takes the whole run.
 func TestConformScriptedStay(t *testing.T) {
 	t.Parallel()
@@ -356,8 +338,7 @@ func TestConformResendSeeds(t *testing.T) {
 // conformPlants are the plants of the rule map and of the oracle test that scripts/conform.sh runs in the primary-change run.
 // refillSoleHolder is not among them: the run is too short for a member merely down to go missing, so
 // TestPlantedPeeringBugsBreakTheOracle breaks that rule through the simulator's invariant. Nor is listTorn: seeds 0-39
-// leave no member holding the kept version under a part, which TestListTornLeavesTheKeptVersionUnfound scripts. Nor is
-// writeOnLister, which acts only at min_live 1.
+// leave no member holding the kept version under a part, which TestListTornLeavesTheKeptVersionUnfound scripts.
 var conformPlants = []struct {
 	name string
 	set  func(r *primaryRun)
@@ -380,7 +361,8 @@ var conformPlants = []struct {
 	{"relistNever", func(r *primaryRun) { r.c.replicaPlants.relistNever, r.c.storePlants.clearListed = true, true }},
 	{"lastActivatedOnly", func(r *primaryRun) { r.c.replicaPlants.lastActivatedOnly = true }},
 	{"readBelowMinLive", func(r *primaryRun) { r.c.replicaPlants.readBelowMinLive = true }},
-	{"coverAtRead", func(r *primaryRun) { r.c.replicaPlants.coverAtRead = true }},
+	{"coverAtRead", func(r *primaryRun) { r.c.replicaPlants.coverAtRead, r.c.replicaPlants.writeOnLister = true, true }},
+	{"writeOnLister", func(r *primaryRun) { r.c.replicaPlants.writeOnLister = true }},
 	{"removeOnActivation", func(r *primaryRun) { r.a.plant.removeOnActivation = true }},
 	{"reorderAfterOther", func(r *primaryRun) { r.c.replicaPlants.reorderAfterOther = true }},
 	{"reportDecided", func(r *primaryRun) { r.c.replicaPlants.reportDecided = true }},

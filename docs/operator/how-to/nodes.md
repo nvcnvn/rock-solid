@@ -51,7 +51,8 @@ While the node is marked, its copies still count toward `min_live`, so its PGs k
 copies left, however few: two under `rep3` with every other node up, but one under `rep2`, or under `rep3`
 with another member already down. A write acknowledged then lives on that one copy until the node returns
 and catches up, and losing that copy's disk meanwhile loses it. That is the exposure the mark chooses until
-it ends. So before you start, check that `status` reads HEALTHY, with no other member down; keep the mark
+it ends. Once the node is back, a write to a chunk it missed waits until recovery, which takes that chunk
+first, has copied it there. So before you start, check that `status` reads HEALTHY, with no other member down; keep the mark
 as short as the work; and under `rep2`, expect single-copy writes for its whole length.
 
 ## A node is down

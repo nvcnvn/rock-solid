@@ -933,7 +933,7 @@ func TestFencedReadRunSeed419OrdersNothingPastItsOwnFailure(t *testing.T) {
 // Each planted bug breaks its invariant, checked alone, at a seed of the first 200 on the real control plane: the epoch change model's neg-fence-on-arrival (5 of 200), a primary that checks a write's incarnation as it arrives rather than as its store orders it, so that a dead incarnation's write held on a chunk the primary lacks is ordered after its successor's, here with listerOrders, as the successor's whole-block write would otherwise wait behind it while the primary lists the chunk; a primary that commits a version once its own log holds it (134 of 200), so that a read returns a version the next interval drops; the model's neg-serve-refused (103 of 200), a primary that maps the versions it refuses, so that a read returns one neither acknowledged nor kept; its neg-serve-after-other-primary (19 of 200), a primary that keeps serving into a new interval though another primary led the PG since, so that a read returns bytes no order of its chunk's history fits; and a member above the kept version left off the missing list (20 of 200).
 // With the writers as two sessions, on the stand-in, the sessions model's neg-check-on-arrival (2 of 500), the same
 // primary, orders a fenced session's write that waited in its store as the fence came; and its
-// neg-replica-no-check (123 of 500), a member that takes a replicated write without checking its
+// neg-replica-no-check (124 of 500), a member that takes a replicated write without checking its
 // session, logs one its primary ordered before the fence reached it.
 func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 	t.Parallel()
@@ -947,9 +947,9 @@ func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 		{"commit on the primary's own log", 0, false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.commitOnOwnLog = true }}},
 		{"a refused version served", 0, false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.serveRefused = true }}},
 		{"served on after another primary led", 12, false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.serveAfterOther = true }}},
-		{"a member above the kept version left off the list", 25, false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
+		{"a member above the kept version left off the list", 27, false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
 		{"session checked on arrival", 21, true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
-		{"member takes a fenced session's write", 3, true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.memberNoFence = true }}},
+		{"member takes a fenced session's write", 5, true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.memberNoFence = true }}},
 	} {
 		if err := runReadsWith(t, p.seed, p.fence, &p.readPlant); err == nil || !strings.Contains(err.Error(), p.inv) {
 			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)

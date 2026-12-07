@@ -499,9 +499,9 @@ type replicaPlants struct {
 	admitPastLimit bool
 	// commitOnOwnLog commits a version once the primary's own log holds it, before its members do;
 	// ackOnLoneCopy answers a kept version OK at activation however few copies its chunk has;
-	// noDegradedHold orders a client write to a chunk with fewer than min_live members that lack nothing of it;
-	// writeOnLister one at min_live 1 while another up member lacks something of it; listerOrders one while
-	// the primary's own copy does, but a partial-block write while it lacks the kept version, unless mergeWhileLacking too.
+	// noDegradedHold orders a client write while an up member other than the primary lacks something of its chunk;
+	// writeOnLister holds one only while fewer than min_live members lack nothing of it; listerOrders orders one while
+	// the primary's own copy lacks something of it, but a partial-block write while it lacks the kept version, unless mergeWhileLacking too.
 	commitOnOwnLog bool
 	ackOnLoneCopy  bool
 	noDegradedHold bool
@@ -1275,8 +1275,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		r.refuseFull(ctx, ev.Msg.Buf)
 		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusNoSpace}, out)
 		return
-	case !r.leads[i].active || r.leads[i].asking && !r.plant.orderPastFailed || r.leads[i].isUnfound(u.Chunk) && !r.plant.writeOnUnfound || r.leads[i].short(e, r.cfg.Disk, int(p.MinLive), u.Chunk, r.plant.writeOnLister) && !r.plant.noDegradedHold ||
-		r.leads[i].listsOwn(e, r.cfg.Disk, u.Chunk) && !(r.plant.listerOrders && (edgeBytes(u.Off, u.Len) == 0 || !r.leads[i].lacks(u.Chunk) || r.plant.mergeWhileLacking)):
+	case !r.leads[i].active || r.leads[i].asking && !r.plant.orderPastFailed || r.leads[i].isUnfound(u.Chunk) && !r.plant.writeOnUnfound || r.listedHolds(&r.leads[i], e, int(p.MinLive), u):
 		l := &r.leads[i]
 		if l.active && !l.asking && l.isUnfound(u.Chunk) && !r.plant.writeOnUnfound {
 			freeBuf(ctx, ev.Msg.Buf)

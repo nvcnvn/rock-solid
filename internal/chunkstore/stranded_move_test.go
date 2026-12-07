@@ -330,7 +330,8 @@ func rotatedLister(t *testing.T, r *soleRun, plant func(*replicaPlants)) (ch cor
 	return ch, x, a, b, d
 }
 
-// yPastTheLister has a disk come back and list a chunk on a rep3 PG, and before recovery reaches it Y lands on the other two, not on it.
+// yPastTheLister has a disk come back and list a chunk on a rep3 PG, and before recovery reaches it Y lands on the other two, not on it,
+// under writeOnLister, as the hold on its list stops Y otherwise.
 func yPastTheLister(t *testing.T, r *soleRun, plant func(*replicaPlants)) (ch core.ChunkID, x uint64, a, b, d uint32) {
 	c := r.c
 	plantAll(c, plant)
@@ -356,6 +357,7 @@ func yPastTheLister(t *testing.T, r *soleRun, plant func(*replicaPlants)) (ch co
 		t.Fatalf("returned disk holds %+v", got)
 	}
 
+	plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
 	c.s.Partition(uint32(c.node(a)), uint32(c.node(d)), true)
 	c.write(pg0, ch, core.BlockSize, bytes.Repeat([]byte{0x22}, core.BlockSize))
 	c.runFor(5_000)

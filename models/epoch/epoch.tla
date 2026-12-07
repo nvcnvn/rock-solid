@@ -631,7 +631,7 @@ Planned(m) ==
     \/ m.k = "split" /\ Split
 
 \* A free plan makes any change in Moves at any time; another makes its
-\* changes in order.
+\* changes in order, with "settled" each once every PG's interval activated.
 Membership ==
     /\ \/ /\ plan.free
           /\ \/ \E d \in Disk, to \in {"up", "down", "maint"} : to \in Moves /\ MarkDisk(d, to)
@@ -639,6 +639,7 @@ Membership ==
              \/ "rotate" \in Moves /\ \E p \in PG : Rotate(p)
           /\ UNCHANGED <<plan, step>>
        \/ /\ step <= Len(plan.m)
+          /\ "settled" \in plan.f => \A p \in PG : \E a \in act : a.p = p /\ a.k = Cur(p)
           /\ Planned(plan.m[step])
           /\ step' = step + 1
           /\ UNCHANGED plan
@@ -956,15 +957,9 @@ ReplayDrops(d, p, e) ==
 Copies(p, k, ls, c) ==
     {d \in UpIn(p, k) : ls[d][c] = NoMiss} \cup {d \in Mem(p, k) : St(p, k, d) = "maint"}
 
-\* Under the members' persisted lists, chunk c of p has fewer than min_live
-\* copies in interval k, or, at min_live 1, a member up in k besides the
-\* primary lists it, so a client write to it waits for recovery. WriteOnLister
-\* drops the second.
-Degraded(p, k, c) ==
-    \/ Cardinality(Copies(p, k, miss, c)) < MinLiveOf(p, k)
-    \/ /\ ~Bug("WriteOnLister")
-       /\ MinLiveOf(p, k) = 1
-       /\ \E d \in UpIn(p, k) \ {PrimDisk(p, k)} : miss[d][c] # NoMiss
+\* A member up in interval k of p lists chunk c in its persisted list, so a
+\* client write to it waits for recovery, at every min_live.
+Degraded(p, k, c) == \E d \in UpIn(p, k) : miss[d][c] # NoMiss
 
 \* The primary settles the versions it keeps gated on the decision K: those at
 \* or below the top are mapped, and answered OK unless already refused, the rest
@@ -1674,20 +1669,19 @@ LoseAnswer(r) ==
 
 \* The active primary orders a client write: the chunk's next version, merged
 \* on the newest version it holds that peering did not drop. A write waits while
-\* the primary lists the chunk, until recovery clears its list: the one copy a
-\* write surely lands on is the primary's, so a version logged by members that
-\* list the chunk alone, its clean copies down when the next peering keeps it,
-\* would leave none clean. ListerOrders lets a primary that lists the chunk order
-\* a whole-block write, or a partial one on its image, the kept version, which a
-\* primary that dropped only gated versions of its own has at once, and
-\* MergeBeforeKept beside it a partial one before it holds that. Any write also
-\* waits while the chunk has fewer than min_live copies, as Copies counts them,
-\* or, at min_live 1, while another up member lists it, until recovery clears
-\* their lists (Degraded): an OK resting on members that list the chunk leaves
-\* it unfound when its one clean copy is lost; and at min_live 1 a version the
-\* clean copies log and a member that lists the chunk does not is dropped by a
-\* peering their being down leaves to that member alone, keeping one below it
-\* that they no longer hold clean.
+\* any up member lists the chunk, until recovery clears its list (Degraded). The
+\* primary's own: the one copy a write surely lands on is the primary's, so a
+\* version logged by members that list the chunk alone, its clean copies down
+\* when the next peering keeps it, would leave none clean. Another member's: a
+\* version the clean copies log and that member does not is dropped by a
+\* peering their being down leaves to it, beside members in maintenance, which
+\* keeps one below it that they no longer hold clean. ListerOrders lets a
+\* primary that lists the chunk order a whole-block write, or a partial one on
+\* its image, the kept version, which a primary that dropped only gated versions
+\* of its own has at once, and MergeBeforeKept beside it a partial one before
+\* it holds that. NoDegradedHold orders while another member lists the chunk,
+\* and WriteOnLister, the rule before #116, unless the chunk has fewer than
+\* min_live copies as Copies counts them.
 \* A write sent again whose identity the primary's resend table knows is not
 \* ordered (Reanswer); NoResendTable orders it again.
 Order(n, x) ==
@@ -1711,9 +1705,11 @@ Order(n, x) ==
        /\ ~Fenced(n, x)
        /\ sends[x.w] = 1 \/ KnownOf(n, x) = {} \/ Bug("NoResendTable")
        /\ x.w \notin wm[own]
-       /\ \/ miss[own][c] = NoMiss
-          \/ Bug("ListerOrders") /\ (w.whole \/ c \in y.img \/ Bug("MergeBeforeKept"))
-       /\ ~Degraded(p, k, c) \/ Bug("NoDegradedHold")
+       /\ \A d \in UpIn(p, k) :
+             miss[d][c] # NoMiss =>
+                IF d = own THEN Bug("ListerOrders") /\ (w.whole \/ c \in y.img \/ Bug("MergeBeforeKept"))
+                ELSE \/ Bug("NoDegradedHold")
+                     \/ Bug("WriteOnLister") /\ Cardinality(Copies(p, k, miss, c)) >= MinLiveOf(p, k)
        /\ Cnt(v) <= MaxCounter
        /\ pin' = [pin EXCEPT ![n] = @ \ {x}]
        /\ pv' = [pv EXCEPT ![n][c] = v]
@@ -1755,7 +1751,6 @@ ReanswerAs(n, x, heard) ==
              /\ ~pr[n][p].ask
              /\ own = PrimDisk(p, k)
              /\ ~Fenced(n, x)
-             /\ miss[own][c] = NoMiss
              /\ ~Degraded(p, k, c)
        /\ Max(V) \notin Gated(n, c) \/ Bug("ResendAtOnce")
        /\ pin' = [pin EXCEPT ![n] = @ \ {x}]
@@ -2927,11 +2922,11 @@ NoStranded ==
 \* peering kept. A holder that truly dies leaves none, so it is claimed only
 \* while no disk has gone. A write of a primary that lists the chunk would leave
 \* none, landing on members that list it alone while its clean copies are down,
-\* but for the hold: such a write waits until recovery clears the primary's
-\* list. So would a write its clean copies log beyond a member that lists the
-\* chunk, once they are down for a peering that member decides alone at
-\* min_live 1: it keeps a version they hold only under the dropped one, so
-\* there a write waits as well while another up member lists the chunk. Nor is a source claimed for a version no client heard OK for: one whose
+\* and so would a write its clean copies log beyond a member that lists the
+\* chunk, once they are down for a peering that member decides beside members
+\* in maintenance: it keeps a version they hold only under the dropped one. The
+\* hold stops both: a write waits while any up member lists the chunk. Nor is a
+\* source claimed for a version no client heard OK for: one whose
 \* record fails on its primary's own log after it reached members that list the
 \* chunk alone is kept while the primary is down, since those replies cannot
 \* show it unacknowledged, and the primary, back, lists the chunk for it though
@@ -3043,7 +3038,7 @@ AckedOnMinLive == [][\A y \in ackd' \ ackd :
 
 \* 22. A write held for its chunk's copies does not wait for ever: recovery
 \* reaches the chunk, so in the end no active primary holds a write it would
-\* order but for Degraded or its own list.
+\* order but for Degraded.
 HeldForCopies(n, x) ==
     LET c == Writes[x.w].c
         p == ChunkPG[c]
@@ -3052,7 +3047,7 @@ HeldForCopies(n, x) ==
        /\ pr[n][p].act
        /\ ~pr[n][p].ask
        /\ ~Fenced(n, x)
-       /\ Degraded(p, IvAt(n, p), c) \/ miss[PrimDisk(p, IvAt(n, p))][c] # NoMiss
+       /\ Degraded(p, IvAt(n, p), c)
 
 HeldWritesOrdered == <>[](\A n \in Node : \A x \in pin[n] : ~HeldForCopies(n, x))
 
@@ -3127,6 +3122,7 @@ MinLive2 == [p \in PGs |-> 2]
 MinLive1 == [p \in PGs |-> 1]
 MaintPG2 == [p \in PGs |-> p = 2]
 Mem3 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3>>]
+Mem3Wide == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3, 1>>]
 Mem4 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 4>>]
 Nodes3 == {1, 2, 3}
 Nodes4 == {1, 2, 3, 4}
@@ -3396,6 +3392,11 @@ UnfoundPlans == {Plan(<<Mark(3, "maint"), Mark(3, "up"), Mark(2, "down")>>, <<Pa
 \* 3, which peers alone; disk 2 comes back a member.
 LoneCleanPlans == {Plan(<<Mark(3, "down"), Mark(3, "up"), Ed(2, <<3, 2>>, <<"up", "down">>), Mark(2, "up")>>,
                         <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}
+\* ci-lone-clean-maint and neg-write-on-lister-maint, at min_live 2 on PG 2 of
+\* disks 2, 3 and 1: the same with disk 1 in maintenance, which counts toward
+\* min_live, each change once the interval before it activated.
+LoneCleanMaintPlans == {Plan(<<Mark(1, "maint"), Mark(3, "down"), Mark(3, "up"), Ed(2, <<3, 1, 2>>, <<"up", "maint", "down">>), Mark(2, "up")>>,
+                             <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {"settled"})}
 \* neg-keep-past-member and neg-lister-vetoes: the shapes of ci-sources, with the
 \* primary moved to the other member holding Y where the restart was. A restarted
 \* primary keeps Y gated, so it drops Y and is the source of X; the new primary

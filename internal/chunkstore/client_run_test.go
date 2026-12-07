@@ -327,7 +327,7 @@ func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 		plant clientPlants
 		inv   string
 	}{
-		{"a write sent again under a new ID", 18, clientPlants{resendNewID: true}, invStaleOnlyHeard},
+		{"a write sent again under a new ID", 23, clientPlants{resendNewID: true}, invStaleOnlyHeard},
 		{"a refusal taken as final", 0, clientPlants{refusedFinal: true}, invClientAnswers},
 		{"a write naming its own ID as the oldest", 0, clientPlants{oldestOwn: true}, invStaleOnlyHeard},
 		{"a refused write completed OK", 0, clientPlants{refusedOK: true}, invClientAnswers},

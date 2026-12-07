@@ -716,8 +716,9 @@ func parkedAcrossFence(t *testing.T, notCarried bool) error {
 
 // Disk 2 is down while session 1's W, whose answer is lost, lands on disks 1 and 3. Disk 2 comes
 // back (interval 3) listing chunk A, and Z, naming W as the session's oldest outstanding request,
-// punches the whole chunk before the recovery copies it: the gated copy disk 1 sends disk 2 carries
-// no block and no hole. Disk 1 is marked down (interval 4) and W sent again reaches disk 2, primary
+// punches the whole chunk before the recovery copies it, landing on disk 2 under writeOnLister as the
+// hold on its list stops it otherwise: the gated copy disk 1 sends disk 2 carries no block and no
+// hole. Disk 1 is marked down (interval 4) and W sent again reaches disk 2, primary
 // with disk 3: it must not be ordered again, losing the acknowledged Z.
 func TestAResendAfterACopyItsIntervalCoveredLandsOnce(t *testing.T) {
 	t.Parallel()
@@ -734,6 +735,7 @@ func TestAResendAfterACopyItsIntervalCoveredLandsOnce(t *testing.T) {
 	c.settle()
 	c.drop = nil
 	c.reps[0].plant.noRecovery = true
+	plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) }), true)
 	z := c.update(c.pgFields(pg0), ch, 0, nil, core.ChunkSize, func(u *Update) { u.Oldest = uint64(w) })
 	c.until(z)

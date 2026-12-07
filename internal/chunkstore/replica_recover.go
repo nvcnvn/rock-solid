@@ -202,39 +202,6 @@ func (l *lead) pending(c core.ChunkID) int {
 	return l.cursor + j
 }
 
-// short reports whether chunk c has fewer than minLive members of the lead's interval that can
-// serve it, up and lacking nothing of it or in maintenance, or, at min_live 1, an up member other
-// than disk, the primary's, lacks something of it, so a client write to it waits; with onLister
-// only the first.
-func (l *lead) short(e *PGEntry, disk uint32, minLive int, c core.ChunkID, onLister bool) bool {
-	j := l.pending(c)
-	if j < 0 {
-		return false
-	}
-	n := 0
-	for s, m := range e.Members {
-		lacks := s < maxMembers && l.todo[j].targets&(1<<s) != 0
-		if minLive == 1 && m.Mark == MarkUp && lacks && m.Disk != disk && !onLister {
-			return true
-		}
-		if m.Mark == MarkMaint || m.Mark == MarkUp && !lacks {
-			n++
-		}
-	}
-	return n < minLive
-}
-
-// listsOwn reports whether the lead's own copy of chunk c, on disk, still lacks something of it, so
-// a client write to it waits: recovery left it to do, or found no source and called it unfound.
-func (l *lead) listsOwn(e *PGEntry, disk uint32, c core.ChunkID) bool {
-	j := l.pending(c)
-	if j < 0 {
-		return l.isUnfound(c)
-	}
-	s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == disk })
-	return s >= 0 && s < maxMembers && l.todo[j].targets&(1<<s) != 0
-}
-
 // urge has recovery take chunk c, which a client write or read waits on, before the lead's other
 // chunks. A chunk a write waits on is copied past the grants' room, since stopping it would hold the
 // write for good; one only reads wait on waits for room, as a read that waits loses nothing.

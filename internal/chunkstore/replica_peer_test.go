@@ -164,8 +164,9 @@ func TestPeeringStopsEveryIntervalSinceTheLastActivated(t *testing.T) {
 
 // Disk 3, down in interval 2, misses 2.1 of block 0 and lists it in interval 3, where, with
 // recovery held off, a whole-block write to block 1 brings its copy of the chunk to 3.1 while its
-// block 0 stays at 1.1. Leading interval 4, which keeps 3.1, it still lists the chunk: a partial write
-// to block 0 waits rather than merging on 1.1 and losing 2.1's byte, until recovery brings it 2.1.
+// block 0 stays at 1.1; writeOnLister lets that write land, as the hold on its list stops it. Leading
+// interval 4, which keeps 3.1, it still lists the chunk: a partial write to block 0 waits rather than
+// merging on 1.1 and losing 2.1's byte, until recovery brings it 2.1.
 func TestAPartialWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
@@ -174,6 +175,7 @@ func TestAPartialWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
 	c.until(c.write(pg0, ch, 0, []byte{2}))
 	c.reps[0].plant.noRecovery = true
+	plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkUp) }), true)
 	c.until(c.write(pg0, ch, core.BlockSize, make([]byte, core.BlockSize)))
 	c.reps[2].plant.noRecovery = true
