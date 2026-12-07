@@ -687,6 +687,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 					}
 					b.WriteString("\n")
 				}
+				if m.Evicted != "" {
+					b.WriteString("evicted  " + m.Evicted + "\n")
+				}
 				if m.Oldest != "" {
 					b.WriteString(fmt.Sprintf("oldest   %s, in hand for %s\n", m.Oldest, inHandFor(m.OldestAgeUs)))
 				}

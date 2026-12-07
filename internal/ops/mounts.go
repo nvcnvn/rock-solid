@@ -16,7 +16,8 @@ import (
 // node, or is on a node this collector cannot reach; Locks is its node's "node-local until
 // remount" for a mount whose locks exclude nothing beyond its node; SessionAgeUs, Previous and
 // PreviousFencedAgeUs its session's history, and Oldest and OldestAgeUs its request in hand the
-// longest, as Mount has them.
+// longest, as Mount has them; Evicted who asked to evict the session it lost, its own once cut
+// off or else its previous one, and why, "" when no node read asked.
 type MountStatus struct {
 	Node    uint32 `json:"node"`
 	Volume  uint32 `json:"volume"`
@@ -33,6 +34,7 @@ type MountStatus struct {
 	PreviousFencedAgeUs core.Tick `json:"previous_fenced_age_us"`
 	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
 	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
+	Evicted             string    `json:"evicted,omitempty" name:"no"`
 }
 
 func (v *view) mounts() []MountStatus {
@@ -47,6 +49,11 @@ func (v *view) mounts() []MountStatus {
 				s.State = "cut off"
 			case m.State == "waiting for volume record" || m.State == "attach failed" || m.State == "refusing changes" || m.State == "stopped":
 				s.State, s.Why = m.State, m.Error
+			}
+			if s.State == "cut off" {
+				s.Evicted = v.evicted(s.Session)
+			} else if s.Previous != 0 {
+				s.Evicted = v.evicted(s.Previous)
 			}
 			if k := v.in.Kube; k != nil {
 				for _, p := range k.Pods {
@@ -68,13 +75,34 @@ func (v *view) mounts() []MountStatus {
 			if v.facts(e.Node) == nil {
 				m := MountStatus{Node: e.Node, Session: e.ID, State: "can't reach"}
 				if e.Fenced != 0 {
-					m.State = "cut off"
+					m.State, m.Evicted = "cut off", v.evicted(e.ID)
 				}
 				out = append(out, m)
 			}
 		}
 	}
 	return out
+}
+
+// evicted is the newest ask to evict session among the nodes read, as explain mount prints it.
+func (v *view) evicted(session uint64) string {
+	var newest *EvictAsk
+	var by uint32
+	for _, f := range v.read {
+		for i, a := range f.Evicted {
+			if a.Session == session && (newest == nil || a.AgeUs < newest.AgeUs) {
+				newest, by = &f.Evicted[i], f.Node.ID
+			}
+		}
+	}
+	if newest == nil {
+		return ""
+	}
+	s := fmt.Sprintf("session %d, asked by %s for group %d %s ago: %s", session, NodeName(by), newest.Group, us(newest.AgeUs), newest.Reason)
+	if newest.Inode != 0 {
+		s += fmt.Sprintf(" (inode %#x of volume %d)", newest.Inode, newest.Volume)
+	}
+	return s
 }
 
 func (v *view) fenced(session uint64) bool {

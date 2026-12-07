@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -345,6 +346,12 @@ func TestAnUnregisteredSessionIsEvictedAndTheGraceEndsAtItsFence(t *testing.T) {
 	if got := o.sv.Evictions(nil); len(got) != 1 || got[0] != 2 {
 		t.Fatalf("sessions %v evicted, want 2", got)
 	}
+	group := o.c.n[o.l].s.group
+	first := o.sv.EvictAsks()
+	if len(first) != 1 || first[0].Session != 2 || first[0].Group != group || first[0].Inode != 0 {
+		t.Fatalf("the facts' evictions asked %+v, want session 2 of group %d for its re-registration", first, group)
+	}
+	at := first[0].At
 	o.later(SessionLease / 2)
 	if got := o.sv.Evictions(nil); len(got) != 0 {
 		t.Fatalf("sessions %v evicted again within a lease", got)
@@ -352,6 +359,9 @@ func TestAnUnregisteredSessionIsEvictedAndTheGraceEndsAtItsFence(t *testing.T) {
 	o.later(SessionLease / 2)
 	if got := o.sv.Evictions(nil); len(got) != 1 || got[0] != 2 {
 		t.Fatalf("a lease after the ask, sessions %v evicted, want 2", got)
+	}
+	if got := o.sv.EvictAsks(); len(got) != 1 || got[0].At <= at {
+		t.Fatalf("the facts' evictions asked %+v after asking again, want one, newer than %d", got, at)
 	}
 	o.table(chunkstore.SessionTable{Version: 2, Acked: 1, Next: 3, Live: []uint64{1}, Nodes: []uint32{3}})
 	if o.freed() {
@@ -671,6 +681,9 @@ func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 		if got := o.sv.Evictions(nil); len(got) != 1 || got[0] != 2 {
 			t.Fatalf("sessions %v evicted, want 2, silent for recall_timeout", got)
 		}
+		if got := o.sv.EvictAsks(); len(got) != 1 || got[0].Session != 2 || got[0].Inode != regFile {
+			t.Fatalf("the facts' evictions asked %+v, want session 2 for its drain of inode %#x", got, regFile)
+		}
 		o.reg(RegDrained, 2)
 		if ps := o.purge(); len(ps) != 1 || ps[0].Inode != regFile || ps[0].Off != 3 {
 			t.Fatalf("once drained, the purger sent %+v, want the first chunk's punch from byte 3", ps)
@@ -845,5 +858,17 @@ func TestADrainOfASessionNewerThanTheOwnersTableReachesItsMount(t *testing.T) {
 		if got := o.sv.Evictions(nil); len(got) != 0 == !fenced {
 			t.Fatalf("with session 2 fenced %v, sessions %v evicted after recall_timeout", fenced, got)
 		}
+	}
+}
+
+// An owner asking again to evict a session it already asked to keeps that ask's place among those
+// kept, so the node's facts do not reorder each lease while sessions wait.
+func TestAnEvictionAskedAgainKeepsItsPlace(t *testing.T) {
+	var g registry
+	g.evict(EvictAsk{Session: 1, Group: 4, At: 1})
+	g.evict(EvictAsk{Session: 2, Group: 4, At: 2})
+	g.evict(EvictAsk{Session: 1, Group: 4, At: 3})
+	if want := []EvictAsk{{Session: 1, Group: 4, At: 3}, {Session: 2, Group: 4, At: 2}}; !slices.Equal(g.asked, want) {
+		t.Fatalf("asks kept %+v, want %+v", g.asked, want)
 	}
 }

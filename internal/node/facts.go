@@ -142,6 +142,13 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			}
 		}
 	}
+	for _, a := range d.sv.EvictAsks() {
+		e := ops.EvictAsk{Session: a.Session, Group: a.Group, Reason: "not re-registered with a new owner within a lease", AgeUs: ctx.Now - min(a.At, ctx.Now)}
+		if a.Inode != 0 {
+			e.Reason, e.Volume, e.Inode = "did not answer a purge's drain within recall_timeout", a.Volume, a.Inode
+		}
+		f.Evicted = append(f.Evicted, e)
+	}
 	f.Pairs = ops.AppendPairs(f.Pairs, d.cfg.Loop, d.cfg.Meta.Shard.Raft.Holder, d.cfg.Meta.Shard.Raft.Grantor, lease.Now(ctx))
 }
 

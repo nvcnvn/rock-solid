@@ -55,6 +55,8 @@ type Facts struct {
 	Pairs []Pair `json:"loop_pairs"`
 	// Loops are the node's event loops and their buffer pools.
 	Loops []Loop `json:"loops"`
+	// Evicted are the newest evictions the node's MetaStore owners asked of the control plane.
+	Evicted []EvictAsk `json:"evictions_asked"`
 }
 
 // Loop is one of the node's event loops and its buffer pool: its bytes, the bytes and buffers
@@ -583,6 +585,19 @@ type RemovedVoter struct {
 	Told       bool      `json:"told_to_delete"`
 }
 
+// EvictAsk is an eviction a MetaStore group's owner on the node asked of the control plane, AgeUs
+// ago, and why: its session did not re-register with the group's new owner within a lease, or its
+// mount did not answer a purge's drain of an inode within recall_timeout. A node keeps its newest
+// 16 per loop, from its start.
+type EvictAsk struct {
+	Session uint64    `json:"session"`
+	Group   uint64    `json:"group"`
+	Reason  string    `json:"reason" name:"no"`
+	Volume  uint32    `json:"volume,omitempty"`
+	Inode   uint64    `json:"inode,omitempty,string" name:"no"`
+	AgeUs   core.Tick `json:"age_us"`
+}
+
 // Eviction is a live session the leader evicts, as a lock's owner asked of a holder that stopped
 // answering it: the leader renews it no more, and fences it once its wait since its last renewal
 // passes on both of the leader's clocks, FenceInUs from the answer at the earliest. AskedBy is the
@@ -830,7 +845,7 @@ type Listed struct {
 	Kept  uint64 `json:"kept,string" name:"no"`
 }
 
-// Add appends p's parts that one loop answers: its disks, members, replicas, loops and links, a
+// Add appends p's parts that one loop answers: its disks, members, replicas, loops, evictions asked and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
 // loop's link at once, the newest break and close, and the longest hold and every loop's held
 // bytes, the sends lost summed with the newest's age and why, and its table if newer.
@@ -859,6 +874,7 @@ func (f *Facts) Add(p *Facts) {
 	f.Replicas = append(f.Replicas, p.Replicas...)
 	f.Pairs = append(f.Pairs, p.Pairs...)
 	f.Loops = append(f.Loops, p.Loops...)
+	f.Evicted = append(f.Evicted, p.Evicted...)
 	if p.Table.Epoch > f.Table.Epoch {
 		f.Table = p.Table
 	}
@@ -868,7 +884,7 @@ func (f *Facts) Add(p *Facts) {
 // hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Pairs: f.Pairs[:0], Loops: f.Loops[:0]}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Pairs: f.Pairs[:0], Loops: f.Loops[:0], Evicted: f.Evicted[:0]}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

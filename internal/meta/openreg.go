@@ -53,7 +53,7 @@ type openRow struct {
 // free Txns proposed, by token; the groups of the DropVolume Txns proposed, by token; the newest
 // session table;
 // the groups this replica owns, the asks for a table they and the drains made, the drains' ask not
-// yet answered, and the sessions to evict.
+// yet answered, the sessions to evict, and the newest evictions asked, for the node's facts.
 type registry struct {
 	rows    []openRow
 	index   map[openKey]int
@@ -70,6 +70,7 @@ type registry struct {
 	asks    uint64
 	fetch   uint64
 	evicts  []uint64
+	asked   []EvictAsk
 	drains  []drain
 	fs      FS
 	key     []byte
@@ -272,7 +273,7 @@ func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease cor
 	if ctx.Now-max(o.since, o.evicted) >= lease && s.raft.LeaseRead(ctx) {
 		o.evicted = ctx.Now
 		for _, w := range o.wait {
-			g.evicts = append(g.evicts, w.id)
+			g.evict(EvictAsk{Session: w.id, Group: o.group, At: ctx.Now})
 		}
 	}
 	if o.asked != 0 && ctx.Now-o.asked < ReclaimGap {
@@ -370,7 +371,7 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, recall core.Tick, acts
 		if now-max(d.since, d.evicted) >= recall {
 			d.evicted = now
 			for _, w := range d.wait {
-				g.evicts = append(g.evicts, w.session)
+				g.evict(EvictAsk{Session: w.session, Group: o.group, Volume: d.at.volume, Inode: d.at.inode, At: now})
 			}
 		}
 		if d.asked != 0 && now-d.asked < ReclaimGap {
@@ -544,6 +545,37 @@ func (sv *Server) FetchSessions() uint64 {
 	}
 	return 0
 }
+
+// EvictAsk is an eviction a group's owner asked of the control plane, at At: of a session it waited
+// on to re-register for a lease after taking the group, or, with Inode set, of one whose mount did
+// not answer a drain of that inode within recall_timeout.
+type EvictAsk struct {
+	Session, Group uint64
+	Volume         uint32
+	Inode          uint64
+	At             core.Tick
+}
+
+// maxAsked is how many evictions asked the registry keeps for the node's facts.
+const maxAsked = 16
+
+// evict queues an ask to evict a.Session and keeps a as the newest for its session and group, in
+// the place of the ask it repeats.
+func (g *registry) evict(a EvictAsk) {
+	g.evicts = append(g.evicts, a.Session)
+	if i := slices.IndexFunc(g.asked, func(b EvictAsk) bool { return b.Session == a.Session && b.Group == a.Group }); i >= 0 {
+		g.asked[i] = a
+		return
+	}
+	if len(g.asked) == maxAsked {
+		g.asked = slices.Delete(g.asked, 0, 1)
+	}
+	g.asked = append(g.asked, a)
+}
+
+// EvictAsks is the newest evictions this server asked of the control plane, the first asked
+// first; the slice is the server's own.
+func (sv *Server) EvictAsks() []EvictAsk { return sv.reg.asked }
 
 // Evictions appends to dst, and forgets, the sessions a grace period waited on for a lease, for
 // its host to ask the control plane to evict.

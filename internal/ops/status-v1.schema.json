@@ -507,6 +507,10 @@
     "mounts": {
       "items": {
         "properties": {
+          "evicted": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "locks": {
             "type": "string",
             "x-rock-solid-name": false

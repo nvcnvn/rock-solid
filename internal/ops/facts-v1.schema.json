@@ -697,6 +697,39 @@
       },
       "type": "array"
     },
+    "evictions_asked": {
+      "items": {
+        "properties": {
+          "age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "group": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inode": {
+            "pattern": "^[0-9]+$",
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "reason": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "session": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "volume": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "formatting": {
       "properties": {
         "bytes": {
