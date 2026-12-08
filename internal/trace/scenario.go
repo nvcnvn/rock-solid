@@ -86,7 +86,7 @@ func (s *Scenario) Add(node uint32, text []byte) (err error) {
 		if clock == nil {
 			return fmt.Errorf("node %d line %d: %w", node, line, errNoClock)
 		}
-		wall := int64(clock.Fields[2]) + int64(r.Tick) - int64(clock.Fields[0])
+		wall := wallOf(clock, &r)
 		switch peer := PeerID(r.Fields[0]).Node; {
 		case r.Name == EvResumed:
 			s.add(wall, Fault{Kind: FaultResume, Node: node})
