@@ -1,0 +1,8 @@
+5000000000 65535 output pass=0 Clock boot=5000000000 raw=5000000000 wall=1796652000000000 run=1007 stalled=0
+5210200000 1 event pass=100 LinkClosed peer=3.1 why=peer_closed errno=0
+5211000000 1 event pass=101 PeerLost peer=3.1
+7465100000 1 output pass=102 Adopt epoch=6
+7466000000 1 output pass=103 Ask pg=4294967296 interval=5
+7466500000 1 output pass=104 Decide pg=4294967296 interval=6
+7466600000 1 output pass=105 Activate pg=4294967296 interval=6
+8120000000 1 output pass=106 Reported pg=4294967296 interval=6

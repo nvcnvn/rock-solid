@@ -197,7 +197,9 @@
       "recorder": {
         "dir": "",
         "error": "",
-        "lines_lost": 0
+        "lines_lost": 0,
+        "keep_s": 0,
+        "keep_bytes": 0
       },
       "reports_to": 10,
       "session": {
@@ -406,7 +408,9 @@
       "recorder": {
         "dir": "",
         "error": "",
-        "lines_lost": 0
+        "lines_lost": 0,
+        "keep_s": 0,
+        "keep_bytes": 0
       },
       "reports_to": 0,
       "session": {
@@ -599,7 +603,9 @@
       "recorder": {
         "dir": "",
         "error": "",
-        "lines_lost": 0
+        "lines_lost": 0,
+        "keep_s": 0,
+        "keep_bytes": 0
       },
       "reports_to": 0,
       "session": {

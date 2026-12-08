@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -346,9 +347,13 @@ func redactFile(f bundleFile, red *ops.Redactor) ([]byte, uint64, error) {
 	return out, dropped, nil
 }
 
+// maxBundleEntry is the most bytes readBundle reads of an entry, as a crafted tar.gz could inflate
+// past memory.
+const maxBundleEntry = 1 << 30
+
 // readBundle is the files of the tar.gz at path that keep takes, every one for nil, by their path
-// in the bundle, a leading ./ trimmed.
-func readBundle(path string, keep func(name string) bool) (map[string][]byte, error) {
+// in the bundle, a leading ./ trimmed; it fails past most bytes of them.
+func readBundle(path string, keep func(name string) bool, most int64) (map[string][]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -359,6 +364,7 @@ func readBundle(path string, keep func(name string) bool) (map[string][]byte, er
 		return nil, err
 	}
 	files := map[string][]byte{}
+	var total int64
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
@@ -371,6 +377,9 @@ func readBundle(path string, keep func(name string) bool) (map[string][]byte, er
 		name := strings.TrimPrefix(h.Name, "./")
 		if keep != nil && !keep(name) {
 			continue
+		}
+		if total += h.Size; h.Size > maxBundleEntry || total > most {
+			return nil, fmt.Errorf("%s: %s is past the %d bytes an entry may hold, or the entries read past %d", path, name, maxBundleEntry, most)
 		}
 		if files[name], err = io.ReadAll(tr); err != nil {
 			return nil, err
@@ -428,7 +437,7 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		}
 		return ops.ExitUsage
 	}
-	files, err := readBundle(pos[0], nil)
+	files, err := readBundle(pos[0], nil, math.MaxInt64)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

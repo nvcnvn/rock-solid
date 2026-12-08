@@ -195,7 +195,9 @@ const (
 	// the process's run ID, and stalled, in ticks, how long the process or its loop 0 ran nothing, ending at
 	// most a recorder pass before it; 0 for no stall.
 	OutClock
-	// OutGap, a recorder finding records of the loop overwritten before it read them: lost.
+	// OutGap, records of the loop lost: lost. Its writers are a ring finding records overwritten
+	// before the recorder read them, a loop turning PeerLost records away past 64 a second, and, on
+	// the recorder's own loop, the recorder counting the lines of its writes that failed.
 	OutGap
 	// OutLeaseRates, a lease conformance run's clock rates for the node: raw slew; raw is CLOCK_MONOTONIC_RAW's rate in
 	// per mille of real time and slew CLOCK_BOOTTIME's in per mille of the raw rate, plus 1000.
@@ -597,6 +599,16 @@ func appendEnum(b []byte, names []string, v uint64) []byte {
 // ErrSyntax reports a trace line that is not a record's text form.
 var ErrSyntax = errors.New("malformed trace line")
 
+// UnknownNameError is Parse's error for a line whose name this release does not know, as a newer
+// release's line has; Parse returns the line's tick, loop and pass with it. It is an ErrSyntax.
+type UnknownNameError struct{ Name string }
+
+func (e *UnknownNameError) Error() string {
+	return fmt.Sprintf("%v: unknown name %q", ErrSyntax, e.Name)
+}
+
+func (e *UnknownNameError) Unwrap() error { return ErrSyntax }
+
 // Parse reads one line, without its newline, into a record, accepting only the form Append writes.
 func Parse(line []byte) (Record, error) {
 	var r Record
@@ -631,7 +643,7 @@ func Parse(line []byte) (Record, error) {
 	}
 	r.Name = lookupName(tok)
 	if r.Name == 0 {
-		return Record{}, fmt.Errorf("%w: unknown name %q", ErrSyntax, tok)
+		return r, &UnknownNameError{Name: string(tok)}
 	}
 	if r.Name.Kind() != kind {
 		return Record{}, fmt.Errorf("%w: %s is not a %s", ErrSyntax, r.Name, kind)

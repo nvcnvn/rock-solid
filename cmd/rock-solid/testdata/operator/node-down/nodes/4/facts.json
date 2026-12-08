@@ -107,7 +107,7 @@
  ],
  "evictions_asked": [
   {
-   "age_us": 11882777,
+   "age_us": 2329474,
    "group": 8,
    "reason": "not re-registered with a new owner within a lease",
    "session": 1
@@ -116,29 +116,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3796258,
+   "given_left_us": 3785126,
    "given_support": 1,
-   "held_left_us": 1983565,
+   "held_left_us": 2601262,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 39833,
+   "margin_ppm": 41591,
    "peer_loop": 1,
    "peer_node": 5,
-   "rate_bound_ppm": 1034833,
+   "rate_bound_ppm": 1036591,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3796258,
+   "given_left_us": 3785128,
    "given_support": 1,
-   "held_left_us": 1983565,
+   "held_left_us": 2601262,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 39833,
+   "margin_ppm": 41591,
    "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1034833,
+   "rate_bound_ppm": 1036591,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -149,10 +149,10 @@
    "held_left_us": 0,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 31648,
+   "margin_ppm": 29772,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 1026648,
+   "rate_bound_ppm": 1024772,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -205,7 +205,7 @@
    "pg": 0,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 1983565,
+   "read_lease_left_us": 2601262,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -227,7 +227,7 @@
    "pg": 2,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 1983565,
+   "read_lease_left_us": 2601262,
    "role": "primary",
    "short": 0,
    "state": "active",
@@ -271,7 +271,7 @@
    "pg": 4,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 1983565,
+   "read_lease_left_us": 2601262,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -293,7 +293,7 @@
    "pg": 6,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 1983565,
+   "read_lease_left_us": 2601262,
    "role": "primary",
    "short": 0,
    "state": "active",
@@ -325,7 +325,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 37885877,
+  "boottime_us": 38332574,
   "flags": null,
   "hosts": [
    {
@@ -355,7 +355,7 @@
    }
   ],
   "id": 4,
-  "monotonic_raw_us": 38697944,
+  "monotonic_raw_us": 38704779,
   "release": 1,
   "roles": [
    "storage",
@@ -368,6 +368,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [
@@ -411,8 +413,8 @@
   "grants": null,
   "id": 2,
   "incarnation": 1,
-  "lease_left_us": 8321349,
-  "renewal_age_us": 578552
+  "lease_left_us": 8858310,
+  "renewal_age_us": 41591
  },
  "table": {
   "epoch": 6,

@@ -70,7 +70,7 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		return nil, err
 	}
 	p.facts = facts{node: cfg.Node, flags: cfg.Flags, hosts: append(hostsOf(cfg.Ctls, true), hostsOf(cfg.Peers, false)...),
-		paths: append([]string{""}, cfg.Devices...), fill: p.fill, pg: p.pgFacts, recDir: cfg.Recorder.Dir, session: p.session}
+		paths: append([]string{""}, cfg.Devices...), fill: p.fill, pg: p.pgFacts, recorder: cfg.Recorder, session: p.session}
 	if cfg.Mount != 0 {
 		p.facts.mounts = []ops.Mount{{Volume: cfg.Mount, Path: cfg.MountPath}}
 	}

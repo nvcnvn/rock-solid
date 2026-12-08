@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -343,29 +343,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3963335,
+   "given_left_us": 3959216,
    "given_support": 1,
-   "held_left_us": 2420927,
+   "held_left_us": 2619169,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 984695,
+   "rate_bound_ppm": 986639,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3223028,
+   "given_left_us": 3142204,
    "given_support": 1,
-   "held_left_us": 2366423,
+   "held_left_us": 2540341,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 23626,
+   "margin_ppm": 29707,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1018626,
+   "rate_bound_ppm": 1024707,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -391,7 +391,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 40611307,
+  "boottime_us": 41440935,
   "flags": null,
   "hosts": [
    {
@@ -406,7 +406,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 39138814,
+  "monotonic_raw_us": 39115597,
   "release": 1,
   "roles": [
    "control-plane"
@@ -418,6 +418,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [

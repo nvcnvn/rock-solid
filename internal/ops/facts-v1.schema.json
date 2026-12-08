@@ -1729,6 +1729,14 @@
           "type": "string",
           "x-rock-solid-name": true
         },
+        "keep_bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keep_s": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "lines_lost": {
           "minimum": 0,
           "type": "integer"

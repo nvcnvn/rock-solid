@@ -4,7 +4,8 @@
 // d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, r Rebuild, it Item, v Violation,
 // cm MapSource, pl PoolState, pd PoolDisk; of explain's document x ExplainDoc, pm PGMember, src Source,
 // pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, hl DiskHealth, lf LogFill,
-// sg Segments and au AuditRecord. The test refuses ?., a document variable indexed with [ or destructured,
+// sg Segments and au AuditRecord; of the timeline's document tl Timeline, ev TimelineEvent, inc Incident
+// and rr RecorderReach. The test refuses ?., a document variable indexed with [ or destructured,
 // var.field.field, which it could not check, and explain's lines, the command line's text.
 const LEARN = document.body.dataset.learn, ACTIONS = document.body.dataset.actions === "true";
 const expanded = new Set();
@@ -201,6 +202,7 @@ function route() {
   const hash = decodeURIComponent(location.hash.slice(1));
   const [kind, name] = hash.split("/");
   if (hash.startsWith("rock-solid ")) { screen = null; openExplain(hash); }
+  else if (kind === "timeline") screen = { kind, window: WINDOWS.includes(name) ? name : "24h" };
   else screen = kind === "groups" || kind === "nodes" || kind === "volumes" ? { kind } : SCREENS.includes(kind) && name ? { kind, name } : null;
   if (!screen || xdoc && (xdoc.kind !== screen.kind || xdoc.name !== screen.name)) xdoc = null;
   window.scrollTo(0, 0);
@@ -478,6 +480,77 @@ function volumesScreen(st) {
       learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions"))];
 }
 
+// WINDOWS are the windows /api/timeline serves; tdoc is the newest timeline read and tdocAt when,
+// tbusy the window of the read in flight, "" for none, ttried the last read's window and start, and
+// terr why it failed.
+const WINDOWS = ["1h", "24h", "7d"];
+let tdoc = null, tdocAt = 0, tbusy = "", ttried = { window: "", at: 0 }, terr = "";
+// readTimeline reads the shown window's timeline, apart from the status poll: one read at a time,
+// again each minute or when the window changes, 10 s after a read that failed.
+function readTimeline() {
+  const w = screen && screen.kind === "timeline" ? screen.window : "";
+  if (!w || tbusy || w === ttried.window && Date.now() - ttried.at < 60000) return;
+  tbusy = w; ttried = { window: w, at: Date.now() };
+  fetch("/api/timeline?window=" + w).then(async (res) => { if (!res.ok) throw new Error(await res.text()); return res.json(); })
+    .then((t) => { tdoc = t; tdocAt = Date.now(); terr = ""; }, (e) => { terr = e.message; ttried.at -= 50000; })
+    .finally(() => { tbusy = ""; if (doc) render(doc); readTimeline(); });
+}
+// timelineRead says whether the timeline shown is being read again, or how old it is and why the last read failed.
+function timelineRead() {
+  const ago = (at) => Math.round((Date.now() - at) / 1000) + " s";
+  const stale = terr ? "stale since " + new Date(tdocAt).toLocaleTimeString([], { hour12: false }) + ": the last read failed: " + terr : "";
+  return tbusy ? "Reading the recorders again, for " + ago(ttried.at) + "; this read is " + ago(tdocAt) + " old." : stale || "Read " + ago(tdocAt) + " ago; read again each minute.";
+}
+const utc = (at) => at.slice(0, 23).replace("T", " ") + " UTC";
+const local = (at) => new Date(at).toLocaleString([], { hour12: false }) + " local";
+const evWho = (ev) => ev.source === "audit" ? "operator" : ev.source === "kubernetes" ? "Kubernetes" : nodeName(ev.node);
+function evRow(ev) {
+  return h("li", { class: "src-" + ev.source }, h("span", { class: "when" }, utc(ev.at), h("small", {}, local(ev.at))),
+    h("span", { class: "who" }, evWho(ev)), h("span", { class: "text" }, h("b", {}, ev.text), h("div", { class: "none" }, ev.meaning)));
+}
+
+// timelineAxis is one UTC axis over the window, a lane for each node's recorder, shaded from the
+// oldest record it holds, one for the operators' audit entries and one for Kubernetes, with each
+// event a mark and each incident a band.
+function timelineAxis(tl) {
+  const from = Date.parse(tl.from), span = Math.max(Date.parse(tl.until) - from, 1);
+  const pos = (at) => Math.max(0, Math.min(100, (Date.parse(at) - from) / span * 100));
+  const lane = (label, evs, since) => h("div", { class: "lane" }, h("span", { class: "label" }, label),
+    h("div", { class: "track" }, since ? h("span", { class: "reach", style: "left:" + pos(since) + "%" }) : null,
+      tl.incidents.map((inc) => h("span", { class: "band", style: "left:" + pos(inc.from) + "%;width:" + Math.max(pos(inc.until) - pos(inc.from), 0.5) + "%" })),
+      evs.map((ev) => h("span", { class: "mark src-" + ev.source, style: "left:" + pos(ev.at) + "%", title: utc(ev.at) + ": " + ev.text }))));
+  const mid = new Date(from + span / 2).toISOString();
+  return h("div", { class: "axis" },
+    tl.recorders.map((rr) => lane(nodeName(rr.node), tl.events.filter((ev) => ev.source === "recorder" && ev.node === rr.node), rr.since)),
+    lane("operator", tl.events.filter((ev) => ev.source === "audit"), tl.from),
+    lane("Kubernetes", tl.events.filter((ev) => ev.source === "kubernetes"), tl.from),
+    h("div", { class: "lane ticks" }, h("span", { class: "label" }), h("div", { class: "track" },
+      h("span", {}, utc(tl.from).slice(0, 16)), h("span", {}, utc(mid).slice(0, 16)), h("span", {}, utc(tl.until).slice(0, 16)))));
+}
+
+// timelineScreen is the timeline's document: the window's events on one UTC axis, its incidents
+// newest first told in steps, every event with what it means, how far back each source reaches,
+// and the support bundle that saves the window.
+function timelineScreen(tl) {
+  return [h("section", { class: "headline" }, back(), h("div", { class: "state" }, "Timeline"),
+      h("div", { class: "summary" }, plural(tl.events.length, "event") + " and " + plural(tl.incidents.length, "incident") + " from " + utc(tl.from) + " to " + utc(tl.until) + "."),
+      tl.older ? h("div", { class: "none" }, "The " + plural(tl.older, "older event") + " of the window are left out; a support bundle holds them.") : null,
+      h("div", { class: "next" }, WINDOWS.map((w) => h("a", { class: "cmd" + (w === tl.window ? " on" : ""), href: "#timeline/" + w }, "last " + w)),
+        h("span", { class: "none" }, "Times are UTC, with your browser's local time beside. " + timelineRead()))),
+    h("section", {}, h("h2", {}, "Axis"), timelineAxis(tl),
+      h("div", { class: "legend" }, h("span", { class: "src-recorder" }, h("i"), "recorder"), h("span", { class: "src-audit" }, h("i"), "operator command"),
+        h("span", { class: "src-kubernetes" }, h("i"), "Kubernetes"), tl.recorders.some((rr) => rr.since) ? h("span", { class: "reachkey" }, h("i"), "a recorder's reach") : null, h("span", { class: "bandkey" }, h("i"), "incident"))),
+    h("section", {}, h("h2", {}, "Incidents", h("span", { class: "none" }, String(tl.incidents.length))),
+      tl.incidents.length ? [...tl.incidents].reverse().map((inc) => h("div", { class: "incident" },
+        h("h3", {}, "Incident " + inc.number + ", " + utc(inc.from)), h("div", { class: "none" }, inc.text + "."),
+        h("ol", { class: "events" }, tl.events.filter((ev) => ev.incident === inc.number).map(evRow))))
+      : h("div", { class: "none" }, "No two events within " + "two minutes of each other in this window.")),
+    h("section", {}, h("h2", {}, "Every event", h("span", { class: "none" }, String(tl.events.length))),
+      tl.events.length ? h("ul", { class: "events" }, tl.events.map(evRow)) : h("div", { class: "none" }, "Nothing was kept in this window by a recorder, the audit log or Kubernetes: nothing kept, not nothing happened.")),
+    h("section", {}, h("h2", {}, "What each source reaches"), h("ul", { class: "plain" }, tl.recorders.map((rr) => h("li", {}, rr.text)), h("li", {}, tl.audit), h("li", {}, tl.kubernetes))),
+    h("section", {}, h("h2", {}, "Support bundle"), h("div", { class: "next" }, command(tl.bundle)), h("p", { class: "none" }, tl.redaction))];
+}
+
 // act is the node action the action panel holds, null while it is closed, with the command its
 // last good preview gave and whether a request is in flight.
 let act = null;
@@ -548,13 +621,14 @@ function overview(st) {
 function render(st) {
   const read = st.nodes.filter((n) => n.read).length, known = st.nodes.filter((n) => n.node !== 0).length;
   document.getElementById("meta").textContent = st.cluster + " · read at " + st.at + " · read " + read + " of " + known + " nodes" + (ACTIONS ? "" : " · actions off");
-  document.title = (screen ? (screen.name ? screen.kind + " " + screen.name : screen.kind) : st.state_name) + " · " + st.cluster + " · rock-solid";
+  document.title = (screen ? (screen.name || screen.window ? screen.kind + " " + (screen.name || screen.window) : screen.kind) : st.state_name) + " · " + st.cluster + " · rock-solid";
   const views = { pg: pgScreen, disk: diskScreen, group: groupScreen };
-  const body = !screen ? overview(st) : screen.kind === "groups" ? groupsScreen(st) : screen.kind === "nodes" ? nodesScreen(st) : screen.kind === "volumes" ? volumesScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
+  const body = !screen ? overview(st) : screen.kind === "timeline" ? (tdoc && tdoc.window === screen.window ? timelineScreen(tdoc) : [h("section", {}, back(), terr && !tbusy ? " The timeline was not read: " + terr : " reading the recorders, for " + Math.round((Date.now() - ttried.at) / 1000) + " s…")]) : screen.kind === "groups" ? groupsScreen(st) : screen.kind === "nodes" ? nodesScreen(st) : screen.kind === "volumes" ? volumesScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
   document.getElementById("main").replaceChildren(...body.filter(Boolean));
 }
 
 async function poll() {
+  readTimeline();
   try {
     const res = await fetch("/api/status");
     if (res.ok) {

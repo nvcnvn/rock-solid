@@ -46,10 +46,14 @@ type collector struct {
 	audited *ops.Audit
 	last    []ops.Read
 	// from are the directories of saved answers read in place of a cluster, oldest first, the
-	// next read taking the next, fromAt the time the last read's answers were saved.
-	from   []savedDir
-	fromAt time.Time
+	// next read taking the next, and fromDir the last read's.
+	from    []savedDir
+	fromDir savedDir
 }
+
+// maxSavedBundle is the most bytes of a support bundle's tar.gz the UI keeps in memory: the facts,
+// recorder trace files and Kubernetes events it reads over --from.
+const maxSavedBundle = 4 << 30
 
 // savedDir is a directory of saved answers and the modification time of its newest file.
 type savedDir struct {
@@ -99,7 +103,7 @@ func (c *collector) audit(at time.Time, reads []ops.Read) []ops.Violation {
 
 func (c *collector) now() time.Time {
 	if c.clock == nil && len(c.from) > 0 {
-		return c.fromAt
+		return c.fromDir.at
 	}
 	if c.clock == nil {
 		return time.Now()
@@ -121,7 +125,9 @@ func (c *collector) flags(fs *flag.FlagSet) {
 			d := savedDir{dir: dir}
 			if strings.HasSuffix(dir, ".tar.gz") {
 				var err error
-				if d.files, err = readBundle(dir, func(name string) bool { return name == "manifest.json" || path.Base(name) == "facts.json" }); err != nil {
+				if d.files, err = readBundle(dir, func(name string) bool {
+					return name == "manifest.json" || path.Base(name) == "facts.json" || timelineFile(name)
+				}, maxSavedBundle); err != nil {
 					return err
 				}
 			} else {
@@ -160,7 +166,7 @@ func (c *collector) saved() []ops.Read {
 	if len(c.from) > 1 {
 		c.from = c.from[1:]
 	}
-	c.fromAt = d.at
+	c.fromDir = d
 	if b, err := d.read("manifest.json"); err == nil {
 		return bundleReads(d, b)
 	}
@@ -387,7 +393,7 @@ func (c *collector) discover(k *ops.Kube) []ops.Read {
 		c.start = time.Unix(0, 0)
 		reads := c.saved()
 		for i := range reads {
-			reads[i].Sent, reads[i].Got = c.tick(c.fromAt), c.tick(c.fromAt)
+			reads[i].Sent, reads[i].Got = c.tick(c.fromDir.at), c.tick(c.fromDir.at)
 		}
 		return reads
 	}

@@ -21,13 +21,15 @@ type exporter struct {
 	mu       sync.Mutex
 	last     *ops.Status
 	at       time.Time
+	// dir is the saved answers last read over --from, its dir "" over a cluster.
+	dir savedDir
 }
 
 func (e *exporter) run() {
 	for {
 		st := e.c.collect()
 		e.mu.Lock()
-		e.last, e.at = st, e.c.now()
+		e.last, e.at, e.dir = st, e.c.now(), e.c.fromDir
 		e.mu.Unlock()
 		time.Sleep(e.interval)
 	}
