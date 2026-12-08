@@ -108,6 +108,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
+| `-o` | `text` | the output: text, or json, a rock-solid.io/explain/v1 document with the text's lines and the status object behind them |
 | `-timeout` | `3s` | how long to wait for each node |
 
 ## facts

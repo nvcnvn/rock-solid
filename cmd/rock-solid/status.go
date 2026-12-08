@@ -543,21 +543,28 @@ func changes(was, now *ops.Status) []string {
 	return out
 }
 
-// runExplain is `rock-solid explain pg|pool|mount|node|disk|group|volume <name> [flags]`.
+// runExplain is `rock-solid explain pg|pool|mount|node|disk|group|volume <name> [-o text|json] [flags]`.
 func runExplain(args []string, stdout, stderr io.Writer) int {
 	var c collector
 	fs := newFlagSet("explain", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.flags(fs)
+	out := fs.String("o", "text", "the output: text, or json, a rock-solid.io/explain/v1 document with the text's lines and the status object behind them")
 	pos, err := parseAnyOrder(fs, args)
-	if err != nil || len(pos) != 2 {
+	if err != nil || len(pos) != 2 || *out != "text" && *out != "json" {
 		if err == nil {
-			fmt.Fprintln(stderr, "usage: rock-solid explain pg|pool|mount|node|disk|group|volume <name> [flags]")
+			fmt.Fprintln(stderr, "usage: rock-solid explain pg|pool|mount|node|disk|group|volume <name> [-o text|json] [flags]")
 		}
 		return ops.ExitUsage
 	}
 	kind, name := pos[0], pos[1]
-	s, err := c.collectOnce().Explain(kind, name)
+	st := c.collectOnce()
+	s, err := st.Explain(kind, name)
+	if err == nil && *out == "json" {
+		d, _ := st.ExplainDoc(kind, name)
+		b, _ := json.MarshalIndent(d, "", "  ")
+		s = string(b) + "\n"
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		if errors.Is(err, ops.ErrExplain) && !slices.Contains([]string{"pg", "pool", "mount", "node", "disk", "group", "volume"}, kind) {

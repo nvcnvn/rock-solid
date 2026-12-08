@@ -627,6 +627,20 @@ func TestExplainGolden(t *testing.T) {
 		fmt.Fprintf(&b, "$ rock-solid explain %s %s\n%s", q[0], q[1], s)
 	}
 	golden(t, "explain.golden", b.Bytes())
+	var docs []*ExplainDoc
+	for _, q := range [][2]string{{"pg", "1.1"}, {"node", "node-2"}, {"node", "node-3"}, {"disk", "3"}, {"pool", "1"},
+		{"group", "2"}, {"group", "control-plane"}, {"mount", "web/web-0"}, {"volume", "web/shared"}} {
+		d, err := st.ExplainDoc(q[0], q[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs = append(docs, d)
+	}
+	j, err := json.MarshalIndent(docs, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "explain.json", append(j, '\n'))
 	if _, err := st.Explain("pg", "9.9"); !errors.Is(err, ErrExplain) {
 		t.Fatalf("explain of a PG the map lacks: %v", err)
 	}

@@ -1,0 +1,1287 @@
+{
+  "$id": "rock-solid.io/explain/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "cluster": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "disks": {
+      "items": {
+        "properties": {
+          "blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cause": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "damped": {
+            "type": "boolean"
+          },
+          "disk": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "down_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "drain": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "failing": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "fill_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "flaps": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "health": {
+            "properties": {
+              "checksum_error_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "checksum_errors": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "critical_warning": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "io_error_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "io_errors": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_rebuild_bytes_per_s": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "media_errors": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "media_errors_last_day": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "recovery_bytes_per_s": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "smart_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "smart_error": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "wear_percent": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "written_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "written_last_day_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "heard_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hold": {
+            "type": "boolean"
+          },
+          "hold_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "log_fill": {
+            "properties": {
+              "floor_index": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "floor_index_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_victim": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_victim_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "limit_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_victim": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "no_victim_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refused": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "refused_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "used_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "log_space": {
+            "properties": {
+              "decision_room": {
+                "type": "boolean"
+              },
+              "durable_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "free_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "full": {
+                "type": "boolean"
+              },
+              "lent_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "named_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "naming": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "newest_replay_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "persisting_missing_lists": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "queued_items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "replay_floor_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reserve_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stalled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "maintenance": {
+            "type": "boolean"
+          },
+          "maintenance_left_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mark": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "needed_by_pg": {
+            "type": "boolean"
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "normal": {
+            "type": "boolean"
+          },
+          "normal_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "refilled_elsewhere": {
+            "type": "boolean"
+          },
+          "replay_floor": {
+            "properties": {
+              "age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "cleaner_short": {
+                "type": "boolean"
+              },
+              "gated": {
+                "type": "boolean"
+              },
+              "held": {
+                "type": "boolean"
+              },
+              "lag_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pg": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "waiting_segments": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "waiting_slots": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "window_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "room_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slow_kept": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "group": {
+      "properties": {
+        "audit_log": {
+          "items": {
+            "properties": {
+              "args": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "at": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "command": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "note": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "operator": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "seq": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "control_plane": {
+          "type": "boolean"
+        },
+        "group": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "halted": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "health": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "leader": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "purge": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "replicas": {
+          "items": {
+            "properties": {
+              "commit": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "leader": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "term": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "voters": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "up": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "voter_changes": {
+          "items": {
+            "properties": {
+              "done": {
+                "type": "boolean"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string",
+                "x-rock-solid-name": true
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "voters": {
+          "items": {
+            "properties": {
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "kind": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "lines": {
+      "items": {
+        "type": "string",
+        "x-rock-solid-name": true
+      },
+      "type": "array"
+    },
+    "mounts": {
+      "items": {
+        "properties": {
+          "answered": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "answered_per_s": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "evicted": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "handles": {
+            "items": {
+              "properties": {
+                "fh": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inode": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "marks": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "locks": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "name": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldest_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldest_in_hand": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "ops": {
+            "items": {
+              "properties": {
+                "age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "fh": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "handle": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "inode": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "op": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "pending": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "session": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "step": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "pod": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "previous_fenced_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "previous_session": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "strict": {
+            "type": "boolean"
+          },
+          "volume": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "why": {
+            "type": "string",
+            "x-rock-solid-name": false
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string",
+      "x-rock-solid-name": true
+    },
+    "node": {
+      "properties": {
+        "addr": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "admin_port": {
+          "type": "boolean"
+        },
+        "answer_age_us": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "answered": {
+          "type": "boolean"
+        },
+        "build": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "cant_reach": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "ctl_voter": {
+          "properties": {
+            "asking": {
+              "type": "boolean"
+            },
+            "deletion_answered": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "deletion_durable": {
+              "type": "boolean"
+            },
+            "deletion_error": {
+              "type": "string",
+              "x-rock-solid-name": false
+            },
+            "deletion_round": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deletion_unheld": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "fenced": {
+              "type": "boolean"
+            },
+            "foreign_frames": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "named_no_log": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "removed": {
+              "type": "boolean"
+            },
+            "silent": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "devices": {
+          "items": {
+            "properties": {
+              "device": {
+                "pattern": "^[0-9]+$",
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "error": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "held_data": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "path": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "state": {
+                "type": "string",
+                "x-rock-solid-name": false
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "error": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "formatting": {
+          "properties": {
+            "bytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "bytes_written": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string",
+              "x-rock-solid-name": true
+            }
+          },
+          "type": "object"
+        },
+        "hosts": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "kubernetes": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "links": {
+          "items": {
+            "properties": {
+              "held_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "held_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_break_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_close": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "last_close_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_no_buffer_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_send_lost": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "last_send_lost_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lost_last_hour": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_buffer_closes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sends_lost": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "loop_port": {
+          "type": "boolean"
+        },
+        "loops": {
+          "items": {
+            "properties": {
+              "last_no_buffer_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_no_buffer_run_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "loop": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_buffer_closes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_largest_free_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_live_buffers": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_refused": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_used_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_wait_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_wait_from_loop": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool_wait_us": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "map_read": {
+          "type": "boolean"
+        },
+        "mark": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "name": {
+          "type": "string",
+          "x-rock-solid-name": true
+        },
+        "node": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "out_of_service": {
+          "type": "boolean"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "recorder": {
+          "properties": {
+            "dir": {
+              "type": "string",
+              "x-rock-solid-name": true
+            },
+            "error": {
+              "type": "string",
+              "x-rock-solid-name": true
+            },
+            "lines_lost": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "release": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reports_to": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "roles": {
+          "items": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "type": "array"
+        },
+        "session": {
+          "properties": {
+            "grants": {
+              "items": {
+                "properties": {
+                  "buffered_blocks": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "flushed_since_answer_blocks": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "grant_blocks": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pool": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "incarnation": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lease_left_us": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "renewal_age_us": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "unanswered_loops": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "pg": {
+      "properties": {
+        "clean": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "health": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "interval": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "known": {
+          "type": "boolean"
+        },
+        "members": {
+          "items": {
+            "properties": {
+              "answers_missing": {
+                "type": "boolean"
+              },
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "leaving": {
+                "type": "boolean"
+              },
+              "mark": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "short": {
+                "type": "boolean"
+              },
+              "unreached_at_peering": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "min_live": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peering_asked": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peering_persist": {
+          "type": "boolean"
+        },
+        "peering_waits": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "pg": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pool": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "recovering": {
+          "type": "boolean"
+        },
+        "replicas": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
+        "unfound": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "up": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "writes": {
+          "properties": {
+            "in_flight": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oldest_age_us": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oldest_held": {
+              "type": "boolean"
+            },
+            "oldest_waits": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "pool": {
+      "properties": {
+        "available_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "balanced_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "blocked": {
+          "items": {
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "pg": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stopped": {
+                "type": "boolean"
+              },
+              "unfound": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "cannot_reprotect": {
+          "type": "boolean"
+        },
+        "cannot_reprotect_copying_pgs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capacity_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disks": {
+          "items": {
+            "properties": {
+              "data_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "disk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "grant_gap_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "members": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reserve_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "domains": {
+          "items": {
+            "properties": {
+              "data_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "domain": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "full": {
+          "type": "boolean"
+        },
+        "grant_limit_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "held_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "near_full": {
+          "type": "boolean"
+        },
+        "not_ready_age_us": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "placement_stalls": {
+          "items": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "type": "array"
+        },
+        "pool": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "raw_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "reprotectable_blocks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stranded": {
+          "type": "boolean"
+        },
+        "stuck": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "unbalanced": {
+          "type": "boolean"
+        },
+        "unsized_disks": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "write_limit_percent": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "retired": {
+      "properties": {
+        "disk": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "node": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "successor": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "schema": {
+      "type": "string",
+      "x-rock-solid-name": false
+    }
+  },
+  "type": "object"
+}

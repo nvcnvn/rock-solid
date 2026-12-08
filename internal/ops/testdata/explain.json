@@ -1,0 +1,648 @@
+[
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "pg",
+    "name": "1.1",
+    "lines": [
+      "PG 1.1  1 of 3 clean copies, at risk",
+      "from     what its primary's last heartbeat told the leader",
+      "state    active, recovery under way; min_live 2, 2 members up",
+      "primary  acting: disk 2 (node-2), the first member up",
+      "copy                   mark         data          recovery source",
+      "disk 2 (node-2)        up, primary  clean         yes: up, holds every kept version clean",
+      "disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log",
+      "disk 1 (node-1)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it",
+      "raw      interval 2"
+    ],
+    "pg": {
+      "pool": 1,
+      "pg": 1,
+      "interval": 2,
+      "replicas": 3,
+      "min_live": 2,
+      "up": 2,
+      "clean": 1,
+      "known": true,
+      "from": "leader",
+      "state": "active",
+      "unfound": 0,
+      "recovering": true,
+      "health": 2,
+      "members": [
+        {
+          "disk": 2,
+          "node": 2,
+          "mark": "up",
+          "leaving": false,
+          "short": false,
+          "unreached_at_peering": false,
+          "answers_missing": false
+        },
+        {
+          "disk": 3,
+          "node": 3,
+          "mark": "down",
+          "leaving": false,
+          "short": false,
+          "unreached_at_peering": false,
+          "answers_missing": false
+        },
+        {
+          "disk": 1,
+          "node": 1,
+          "mark": "up",
+          "leaving": false,
+          "short": true,
+          "unreached_at_peering": false,
+          "answers_missing": false
+        }
+      ],
+      "peering_waits": [],
+      "peering_asked": 0,
+      "peering_persist": false
+    }
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "node",
+    "name": "node-2",
+    "lines": [
+      "node-2  up",
+      "report   can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port not accepting)",
+      "error    dial tcp 10.0.0.2:9400: i/o timeout",
+      "disk 2    up"
+    ],
+    "node": {
+      "node": 2,
+      "addr": "10.0.0.2:9400",
+      "name": "worker-2",
+      "release": 0,
+      "build": "",
+      "roles": [],
+      "read": false,
+      "mark": "up",
+      "kubernetes": "Ready",
+      "out_of_service": false,
+      "loop_port": true,
+      "admin_port": false,
+      "error": "dial tcp 10.0.0.2:9400: i/o timeout",
+      "unanswered_loops": [],
+      "answer_age_us": 0,
+      "answered": false,
+      "formatting": {
+        "path": "",
+        "bytes_written": 0,
+        "bytes": 0
+      },
+      "ctl_voter": {
+        "asking": false,
+        "silent": [],
+        "named_no_log": [],
+        "fenced": false,
+        "foreign_frames": 0,
+        "removed": false,
+        "deletion_round": 0,
+        "deletion_answered": [],
+        "deletion_unheld": [],
+        "deletion_durable": false,
+        "deletion_error": ""
+      },
+      "hosts": [],
+      "recorder": {
+        "dir": "",
+        "error": "",
+        "lines_lost": 0
+      },
+      "reports_to": 0,
+      "session": {
+        "id": 0,
+        "incarnation": 0,
+        "lease_left_us": 0,
+        "renewal_age_us": 0,
+        "grants": []
+      },
+      "loops": [],
+      "links": [],
+      "devices": [],
+      "map_read": true,
+      "cant_reach": "can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port not accepting)"
+    },
+    "disks": [
+      {
+        "disk": 2,
+        "node": 2,
+        "path": "",
+        "mark": "up",
+        "down_age_us": 0,
+        "heard_age_us": 400000,
+        "flaps": 0,
+        "drain": false,
+        "cause": "",
+        "damped": false,
+        "normal": false,
+        "normal_age_us": 0,
+        "needed_by_pg": false,
+        "refilled_elsewhere": false,
+        "slow_kept": false,
+        "maintenance": false,
+        "maintenance_left_us": 0,
+        "hold": false,
+        "hold_left_us": 0,
+        "failing": "",
+        "error": "",
+        "health": {
+          "critical_warning": 0,
+          "media_errors": 0,
+          "media_errors_last_day": 0,
+          "io_errors": 0,
+          "io_error_age_us": 0,
+          "checksum_errors": 0,
+          "checksum_error_age_us": 0,
+          "wear_percent": 0,
+          "written_bytes": 0,
+          "written_last_day_bytes": 0,
+          "recovery_bytes_per_s": 0,
+          "last_rebuild_bytes_per_s": 0,
+          "smart_error": "",
+          "smart_age_us": 0
+        },
+        "replay_floor": {
+          "held": false,
+          "gated": false,
+          "pool": 0,
+          "pg": 0,
+          "age_us": 0,
+          "lag_bytes": 0,
+          "waiting_segments": 0,
+          "waiting_slots": 0,
+          "cleaner_short": false,
+          "window_bytes": 0
+        },
+        "log_space": {
+          "free_segments": 0,
+          "reserve_segments": 0,
+          "lent_segments": 0,
+          "naming": "",
+          "stalled": false,
+          "persisting_missing_lists": 0,
+          "durable_lsn": 0,
+          "named_lsn": 0,
+          "replay_floor_lsn": 0,
+          "newest_replay_lsn": 0,
+          "full": false,
+          "decision_room": false,
+          "queued_items": 0
+        },
+        "blocks": 0,
+        "room_blocks": 0,
+        "fill_blocks": 0,
+        "log_fill": {
+          "used_blocks": 0,
+          "limit_blocks": 0,
+          "last_victim": 0,
+          "last_victim_age_us": 0,
+          "no_victim": "",
+          "no_victim_segments": 0,
+          "floor_index": "",
+          "floor_index_lsn": 0,
+          "refused": "",
+          "refused_age_us": 0
+        }
+      }
+    ]
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "node",
+    "name": "node-3",
+    "lines": [
+      "node-3  down",
+      "report   can't reach node-3, which the cluster map marks down (Kubernetes: no such node; loop port open, admin port not accepting)",
+      "error    dial tcp 10.0.0.3:9400: i/o timeout",
+      "disk 3    down"
+    ],
+    "node": {
+      "node": 3,
+      "addr": "10.0.0.3:9400",
+      "name": "",
+      "release": 0,
+      "build": "",
+      "roles": [],
+      "read": false,
+      "mark": "down",
+      "kubernetes": "no such node",
+      "out_of_service": false,
+      "loop_port": true,
+      "admin_port": false,
+      "error": "dial tcp 10.0.0.3:9400: i/o timeout",
+      "unanswered_loops": [],
+      "answer_age_us": 0,
+      "answered": false,
+      "formatting": {
+        "path": "",
+        "bytes_written": 0,
+        "bytes": 0
+      },
+      "ctl_voter": {
+        "asking": false,
+        "silent": [],
+        "named_no_log": [],
+        "fenced": false,
+        "foreign_frames": 0,
+        "removed": false,
+        "deletion_round": 0,
+        "deletion_answered": [],
+        "deletion_unheld": [],
+        "deletion_durable": false,
+        "deletion_error": ""
+      },
+      "hosts": [],
+      "recorder": {
+        "dir": "",
+        "error": "",
+        "lines_lost": 0
+      },
+      "reports_to": 0,
+      "session": {
+        "id": 0,
+        "incarnation": 0,
+        "lease_left_us": 0,
+        "renewal_age_us": 0,
+        "grants": []
+      },
+      "loops": [],
+      "links": [],
+      "devices": [],
+      "map_read": true,
+      "cant_reach": "can't reach node-3, which the cluster map marks down (Kubernetes: no such node; loop port open, admin port not accepting)"
+    },
+    "disks": [
+      {
+        "disk": 3,
+        "node": 3,
+        "path": "",
+        "mark": "down",
+        "down_age_us": 120000000,
+        "heard_age_us": 400000,
+        "flaps": 0,
+        "drain": false,
+        "cause": "",
+        "damped": false,
+        "normal": false,
+        "normal_age_us": 0,
+        "needed_by_pg": false,
+        "refilled_elsewhere": false,
+        "slow_kept": false,
+        "maintenance": false,
+        "maintenance_left_us": 0,
+        "hold": false,
+        "hold_left_us": 0,
+        "failing": "",
+        "error": "",
+        "health": {
+          "critical_warning": 0,
+          "media_errors": 0,
+          "media_errors_last_day": 0,
+          "io_errors": 0,
+          "io_error_age_us": 0,
+          "checksum_errors": 0,
+          "checksum_error_age_us": 0,
+          "wear_percent": 0,
+          "written_bytes": 0,
+          "written_last_day_bytes": 0,
+          "recovery_bytes_per_s": 0,
+          "last_rebuild_bytes_per_s": 0,
+          "smart_error": "",
+          "smart_age_us": 0
+        },
+        "replay_floor": {
+          "held": false,
+          "gated": false,
+          "pool": 0,
+          "pg": 0,
+          "age_us": 0,
+          "lag_bytes": 0,
+          "waiting_segments": 0,
+          "waiting_slots": 0,
+          "cleaner_short": false,
+          "window_bytes": 0
+        },
+        "log_space": {
+          "free_segments": 0,
+          "reserve_segments": 0,
+          "lent_segments": 0,
+          "naming": "",
+          "stalled": false,
+          "persisting_missing_lists": 0,
+          "durable_lsn": 0,
+          "named_lsn": 0,
+          "replay_floor_lsn": 0,
+          "newest_replay_lsn": 0,
+          "full": false,
+          "decision_room": false,
+          "queued_items": 0
+        },
+        "blocks": 0,
+        "room_blocks": 0,
+        "fill_blocks": 0,
+        "log_fill": {
+          "used_blocks": 0,
+          "limit_blocks": 0,
+          "last_victim": 0,
+          "last_victim_age_us": 0,
+          "no_victim": "",
+          "no_victim_segments": 0,
+          "floor_index": "",
+          "floor_index_lsn": 0,
+          "refused": "",
+          "refused_age_us": 0
+        }
+      }
+    ]
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "disk",
+    "name": "3",
+    "lines": [
+      "disk 3  down, on node-3",
+      "down     since 2026-11-28 14:04:30 UTC",
+      "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)",
+      "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
+      "next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns",
+      "pgs      1.0 1.1 1.2 1.3 1.4 1.5"
+    ],
+    "disks": [
+      {
+        "disk": 3,
+        "node": 3,
+        "path": "",
+        "mark": "down",
+        "down_age_us": 120000000,
+        "heard_age_us": 400000,
+        "flaps": 0,
+        "drain": false,
+        "cause": "",
+        "damped": false,
+        "normal": false,
+        "normal_age_us": 0,
+        "needed_by_pg": false,
+        "refilled_elsewhere": false,
+        "slow_kept": false,
+        "maintenance": false,
+        "maintenance_left_us": 0,
+        "hold": false,
+        "hold_left_us": 0,
+        "failing": "",
+        "error": "",
+        "health": {
+          "critical_warning": 0,
+          "media_errors": 0,
+          "media_errors_last_day": 0,
+          "io_errors": 0,
+          "io_error_age_us": 0,
+          "checksum_errors": 0,
+          "checksum_error_age_us": 0,
+          "wear_percent": 0,
+          "written_bytes": 0,
+          "written_last_day_bytes": 0,
+          "recovery_bytes_per_s": 0,
+          "last_rebuild_bytes_per_s": 0,
+          "smart_error": "",
+          "smart_age_us": 0
+        },
+        "replay_floor": {
+          "held": false,
+          "gated": false,
+          "pool": 0,
+          "pg": 0,
+          "age_us": 0,
+          "lag_bytes": 0,
+          "waiting_segments": 0,
+          "waiting_slots": 0,
+          "cleaner_short": false,
+          "window_bytes": 0
+        },
+        "log_space": {
+          "free_segments": 0,
+          "reserve_segments": 0,
+          "lent_segments": 0,
+          "naming": "",
+          "stalled": false,
+          "persisting_missing_lists": 0,
+          "durable_lsn": 0,
+          "named_lsn": 0,
+          "replay_floor_lsn": 0,
+          "newest_replay_lsn": 0,
+          "full": false,
+          "decision_room": false,
+          "queued_items": 0
+        },
+        "blocks": 0,
+        "room_blocks": 0,
+        "fill_blocks": 0,
+        "log_fill": {
+          "used_blocks": 0,
+          "limit_blocks": 0,
+          "last_victim": 0,
+          "last_victim_age_us": 0,
+          "no_victim": "",
+          "no_victim_segments": 0,
+          "floor_index": "",
+          "floor_index_lsn": 0,
+          "refused": "",
+          "refused_age_us": 0
+        }
+      }
+    ]
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "pool",
+    "name": "1",
+    "lines": [
+      "pool 1  no condition",
+      "balance  every disk within its fill margin",
+      "grants   at most 0.0 MiB in all"
+    ],
+    "pool": {
+      "pool": 1,
+      "ready": true,
+      "full": false,
+      "near_full": false,
+      "stuck": [],
+      "capacity_blocks": 3145728,
+      "held_blocks": 1048576,
+      "available_blocks": 2097152,
+      "blocked": [],
+      "unsized_disks": [],
+      "not_ready_age_us": 0,
+      "raw_blocks": 0,
+      "balanced_blocks": 0,
+      "reprotectable_blocks": 0,
+      "write_limit_percent": 0,
+      "stranded": false,
+      "unbalanced": false,
+      "cannot_reprotect": false,
+      "cannot_reprotect_copying_pgs": 0,
+      "grant_limit_blocks": 0,
+      "disks": [],
+      "domains": [],
+      "placement_stalls": []
+    }
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "group",
+    "name": "2",
+    "lines": [
+      "metadata group 2  short a voter: 2 of 3 up, degraded",
+      "voter    node-1 replica 1 on disk 1, leader, term 2, commit 10",
+      "voter    node-2 replica 2 on disk 2",
+      "voter    node-3 replica 3 on disk 3"
+    ],
+    "group": {
+      "group": 2,
+      "control_plane": false,
+      "voters": [
+        {
+          "id": 1,
+          "node": 1,
+          "disk": 1
+        },
+        {
+          "id": 2,
+          "node": 2,
+          "disk": 2
+        },
+        {
+          "id": 3,
+          "node": 3,
+          "disk": 3
+        }
+      ],
+      "replicas": [
+        {
+          "id": 1,
+          "node": 1,
+          "term": 2,
+          "commit": 10,
+          "leader": 1
+        }
+      ],
+      "up": 2,
+      "halted": 0,
+      "leader": 1,
+      "health": 1,
+      "text": "short a voter: 2 of 3 up",
+      "purge": "",
+      "voter_changes": [],
+      "audit_log": []
+    }
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "group",
+    "name": "control-plane",
+    "lines": [
+      "control-plane group  leader under its lease, healthy",
+      "voter    node-10 replica 1, leader"
+    ],
+    "group": {
+      "group": 1,
+      "control_plane": true,
+      "voters": [
+        {
+          "id": 1,
+          "node": 10,
+          "disk": 0
+        }
+      ],
+      "replicas": [],
+      "up": 1,
+      "halted": 0,
+      "leader": 1,
+      "health": 0,
+      "text": "leader under its lease",
+      "purge": "",
+      "voter_changes": [],
+      "audit_log": []
+    }
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "mount",
+    "name": "web/web-0",
+    "lines": [
+      "web/web-0's mount of volume web/shared on node-1  cut off",
+      "raw      session 8, volume 3, path /var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount"
+    ],
+    "mounts": [
+      {
+        "node": 1,
+        "volume": 3,
+        "name": "web/shared",
+        "pod": "web/web-0",
+        "path": "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount",
+        "session": 8,
+        "state": "cut off",
+        "session_age_us": 0,
+        "previous_session": 0,
+        "previous_fenced_age_us": 0,
+        "ops": [],
+        "handles": [],
+        "answered": 0,
+        "answered_per_s": 0,
+        "cache_us": 0,
+        "strict": false
+      }
+    ]
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "volume",
+    "name": "web/shared",
+    "lines": [
+      "web/web-0's mount of volume web/shared on node-1  cut off",
+      "raw      session 8, volume 3, path /var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount"
+    ],
+    "mounts": [
+      {
+        "node": 1,
+        "volume": 3,
+        "name": "web/shared",
+        "pod": "web/web-0",
+        "path": "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount",
+        "session": 8,
+        "state": "cut off",
+        "session_age_us": 0,
+        "previous_session": 0,
+        "previous_fenced_age_us": 0,
+        "ops": [],
+        "handles": [],
+        "answered": 0,
+        "answered_per_s": 0,
+        "cache_us": 0,
+        "strict": false
+      }
+    ]
+  }
+]

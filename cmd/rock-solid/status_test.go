@@ -347,3 +347,15 @@ func TestStatusReadsASupportBundlesTarGz(t *testing.T) {
 		t.Fatalf("status of the bundle's tar.gz:\n%s\nwant, as of the bundle unpacked:\n%s", got.String(), want.String())
 	}
 }
+
+// explain -o json gives the explain document: the text's lines and the status object behind them.
+func TestExplainPrintsADocument(t *testing.T) {
+	var out strings.Builder
+	if code := runExplain([]string{"group", "2", "-o", "json", "--from", "testdata/bundle-group2"}, &out, &out); code != 0 {
+		t.Fatalf("explain -o json exits %d:\n%s", code, out.String())
+	}
+	var d ops.ExplainDoc
+	if err := json.Unmarshal([]byte(out.String()), &d); err != nil || d.Schema != ops.ExplainV1 || d.Group == nil || d.Group.Group != 2 || !strings.HasPrefix(d.Lines[0], "metadata group 2") {
+		t.Fatalf("explain -o json: %v\n%s", err, out.String())
+	}
+}
