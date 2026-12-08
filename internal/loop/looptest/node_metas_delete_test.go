@@ -48,18 +48,26 @@ func TestADeleteRemovesItsReplicaForGood(t *testing.T) {
 
 // A replica a plan placed and the map dropped before its leader reached it holds only its boot
 // state and never learns its removal, so the control plane names it unreached: a delete removes it
-// and it leaves the manifest. The same delete naming a leading replica that never learned its
-// removal leaves that one running, as the leader's delete went on a report a peer's reaching it
+// and it leaves the manifest, as does one of a Boot voter, which reports its boot configuration,
+// before its group's first election. The same delete naming a leading replica that never learned
+// its removal leaves that one running, as the leader's delete went on a report a peer's reaching it
 // since makes stale.
 func TestAReplicaOfAGroupDroppedBeforeItsLeaderReachedItIsFreed(t *testing.T) {
 	nm := newNodeMetas(t)
-	dropped := uint64(nodeMetaGroup + 1)
-	nm.take(nm.placed(planOf(nodeMetaGroup, 1, 1), planOf(dropped, 1, 2)))
+	dropped, booted := uint64(nodeMetaGroup+1), uint64(nodeMetaGroup+2)
+	boot := meta.Group{ID: booted, LastID: 3, Boot: 3, Voters: []meta.Replica{{ID: 1, Disk: 2}, {ID: 2, Disk: 1}, {ID: 3, Disk: 3}}}
+	nm.take(nm.placed(planOf(nodeMetaGroup, 1, 1), planOf(dropped, 1, 2), boot))
+	if b := nm.m.d.Meta(booted); b == nil || b.Shard() == nil || len(b.Shard().Report(nil).Voters) != 3 {
+		t.Fatal("the Boot voter does not report its boot configuration")
+	}
 	nm.lead()
 	nm.send(4, 100)
-	nm.take(node.Output{Deletes: []meta.ReplicaRef{{Group: nodeMetaGroup, ID: 1}, {Group: dropped, ID: 2}}})
-	if nm.m.d.Meta(dropped) != nil {
-		t.Fatal("the unreached replica is hosted after its delete")
+	if term := nm.m.d.Meta(booted).Shard().Raft().Term(); term != 0 {
+		t.Fatalf("the Boot voter with no peer reached term %d", term)
+	}
+	nm.take(node.Output{Deletes: []meta.ReplicaRef{{Group: nodeMetaGroup, ID: 1}, {Group: dropped, ID: 2}, {Group: booted, ID: 2}}})
+	if nm.m.d.Meta(dropped) != nil || nm.m.d.Meta(booted) != nil {
+		t.Fatal("an unreached replica is hosted after its delete")
 	}
 	for nm.m.d.Removing() != 0 {
 		if !nm.s.Step() {
@@ -98,4 +106,37 @@ func TestADeleteRemovesAReachedReplicaThatLearnedItsRemoval(t *testing.T) {
 	})
 	tr.ds[f].taking.Deletes = []meta.ReplicaRef{{Group: trioGroup, ID: uint64(f) + 1}}
 	tr.until(func() bool { return tr.ds[f].d.Meta(trioGroup) == nil })
+}
+
+// A restart keeps a replica of a group the map dropped closed, whatever its term, taking no Txn,
+// vote or purge (TestARestartKeepsAReplicaOfAGroupTheMapDroppedClosed), until a delete names it:
+// the delete removes it, it leaves the manifest, and the next restart restores it no more, so its
+// blobs are dead.
+func TestADeleteRemovesAClosedReplicaOfADroppedGroup(t *testing.T) {
+	nm := newNodeMetas(t)
+	cfg := nm.replica()
+	if err := nm.m.d.AddMeta(cfg); err != nil {
+		t.Fatal(err)
+	}
+	nm.lead()
+	nm.send(20, 100)
+	nm.sd.Restart()
+	nm.start(nil)
+	if a := nm.m.d.Meta(nodeMetaGroup); a == nil || a.Shard() == nil || a.Shard().Raft().Term() == 0 {
+		t.Fatal("the restart did not restore the replica that led")
+	}
+	nm.take(node.Output{Deletes: []meta.ReplicaRef{{Group: nodeMetaGroup, ID: 1}}})
+	if nm.m.d.Meta(nodeMetaGroup) != nil || len(nm.m.d.Unmapped()) != 0 {
+		t.Fatalf("the closed replica is hosted after its delete: unmapped %v", nm.m.d.Unmapped())
+	}
+	for nm.m.d.Removing() != 0 {
+		if !nm.s.Step() {
+			t.Fatal("the closed replica never left the manifest")
+		}
+	}
+	nm.sd.Restart()
+	nm.start([]meta.RoundConfig{cfg})
+	if nm.m.d.Meta(nodeMetaGroup) != nil {
+		t.Fatal("a restart restored the deleted replica")
+	}
 }

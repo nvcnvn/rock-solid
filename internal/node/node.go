@@ -54,7 +54,8 @@ type Hand struct {
 // replicas; a placement table or delta to hand every replica, with SetTable or ApplyDelta; the
 // committed disk membership and the pools' grants outstanding to hand every device; whether the node moved to another
 // control-plane voter, Ctl, which every replica then reports to with SetAuthority; the metadata
-// replicas to delete, each of which its last report showed had learned its removal; and with the
+// replicas to delete, each of which its last report showed had learned its removal or held no
+// configuration, or of a group the newest shard map dropped; and with the
 // membership, Member, the shard map's plans, unless an answer carried a newer map before, for
 // Device.Plans.
 type Output struct {
@@ -158,13 +159,14 @@ type Node struct {
 	plant  struct{ keepRunning bool }
 	// metas are the metadata replicas as each device last reported them, reps their report, halts
 	// and haltRep those of them halted, dels a delete received, and mapV the newest shard map
-	// version received.
+	// version received and mapped its groups' IDs.
 	metas   []heldMeta
 	metaRep []meta.ReplicaReport
 	halts   []heldHalt
 	haltRep []meta.HaltReport
 	dels    []meta.ReplicaRef
 	mapV    uint64
+	mapped  []uint64
 	// sess is the client session, if the node holds one, startAt when its start request sent may go
 	// again, and beat and ans a heartbeat and an answer.
 	sess    *meta.SessionClient
@@ -504,7 +506,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		if n.dels, err = meta.DecodeDelete(ctx.Pool, &ev.Msg, n.dels); err == nil {
 			for _, d := range n.dels {
 				if slices.ContainsFunc(n.metas, func(h heldMeta) bool {
-					return h.rep.Group == d.Group && h.rep.ID == d.ID && (h.rep.Removed || len(h.rep.Voters) == 0)
+					return h.rep.Group == d.Group && h.rep.ID == d.ID && (h.rep.Removed || len(h.rep.Voters) == 0 || n.mapV != 0 && !slices.Contains(n.mapped, d.Group))
 				}) {
 					out.Deletes = append(out.Deletes, d)
 				}
@@ -537,7 +539,10 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			}
 			out.Disks, out.Epoch, out.Grants, out.Member = n.disks.Disks, n.disks.Epoch, n.disks.Grants, true
 			if n.disks.MapV >= n.mapV {
-				n.mapV, out.Plans = n.disks.MapV, n.disks.Plans
+				n.mapV, out.Plans, n.mapped = n.disks.MapV, n.disks.Plans, n.mapped[:0]
+				for _, g := range n.disks.Plans {
+					n.mapped = append(n.mapped, g.ID)
+				}
 			}
 			for i := range n.reps {
 				r := &n.reps[i]

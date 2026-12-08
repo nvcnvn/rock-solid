@@ -88,7 +88,7 @@ func ctlPlan(ids ...uint64) *ShardMap {
 	for _, id := range ids {
 		g.Voters = append(g.Voters, Replica{ID: id, Node: voterNode(id).Node})
 	}
-	return &ShardMap{Groups: []Group{g, {ID: 2, Start: PrefixEnd([]byte{SpaceCtl})}}}
+	return &ShardMap{Groups: []Group{g, {ID: hostGroup + 1, Start: PrefixEnd([]byte{SpaceCtl})}}}
 }
 
 // deleted reports whether host i stopped because the group's leader deleted its replica.
