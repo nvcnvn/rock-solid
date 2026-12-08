@@ -480,7 +480,8 @@ func (h *harness) reuseUnfloored() {
 }
 
 // A slot waiting to go back on a held write that a decision then drops is queued once and freed once: TakeFreed keeps
-// out of its list only the slots it adds itself, so dropSlot must not queue a slot already waiting.
+// out of its list only the slots it adds itself, so dropSlot must not queue a slot already waiting. Overwrites after
+// the drop move the replay floor past it, so a slot queued twice is freed twice and the log refuses the second.
 func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
 	h := newHarnessOn(t, testConfig(), slotGeometry)
 	a, b := chunk(2), chunk(3)
@@ -504,9 +505,11 @@ func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
 	}
 	h.sync(h.persist(0, 1, 4, []ChunkVersion{{Chunk: b, Version: 0}}))
 	h.settle()
+	for i := range 4 * int(slotGeometry.SegmentCount) {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(chunk(6), 0, core.BlocksPerChunk, MakeVersion(4, uint32(i+1)), byte(i)))
+	}
 	h.holds()
-	h.checkSlots()
-	restart(h)
 	h.checkSlots()
 }
 
