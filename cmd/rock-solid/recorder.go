@@ -136,41 +136,47 @@ func (r *recWriter) close() {
 // steady is a facts document with what moves while the cluster's state stays left out or made
 // coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
 // written, recovery rates, writes in flight, eviction asks', lost sends' and no_buffer closes' ages left out; I/O and oldest primary write ages and
-// member latencies in bands from 4 ms, sends lost and no_buffer closes in bands, log lags in bands from 64 entries, fill and held blocks in sixteenths. A document that does not decode is itself.
-// ponytail: no hysteresis, so a value that sits on a band's edge writes a document each minute.
-func steady(doc []byte) []byte {
-	var f ops.Facts
+// member latencies in bands from 4 ms, sends lost and no_buffer closes in bands, log lags in bands from 64 entries, fill and held blocks in sixteenths.
+// A value keeps the band last, the steady form of the document last written, gave it until it leaves that band by a
+// margin (stick), so a value on a band's edge does not write a document each minute. A document that does not decode is itself.
+func steady(doc, last []byte) []byte {
+	var f, was ops.Facts
 	if json.Unmarshal(doc, &f) != nil {
 		return doc
 	}
+	if json.Unmarshal(last, &was) != nil {
+		was = ops.Facts{}
+	}
 	f.Node.UptimeUs, f.Node.BootUs, f.Node.RawUs, f.Node.BuiltUs, f.Node.Wall = 0, 0, 0, 0, ""
 	for i := range f.Disks {
-		d := &f.Disks[i]
-		d.Fill, d.OldestIOUs = sixteenths(d.Fill, d.Blocks), core.Tick(band(uint64(d.OldestIOUs)>>12))
+		d, w := &f.Disks[i], at(was.Disks, i)
+		d.Fill = stick(w.Fill, d.Fill, d.Blocks/64, func(v uint64) uint64 { return sixteenths(v, d.Blocks) })
+		d.OldestIOUs = core.Tick(stickBand(uint64(w.OldestIOUs), uint64(d.OldestIOUs)>>12))
 		h := &d.Health
 		h.IOErrorAgeUs, h.ChecksumErrorAgeUs, h.WrittenBytes, h.WrittenDayBytes, h.RecoveryRate, h.SMARTAgeUs = 0, 0, 0, 0, 0, 0
 		for j := range d.MemberAckUs {
-			d.MemberAckUs[j].Us = core.Tick(band(uint64(d.MemberAckUs[j].Us) >> 12))
+			d.MemberAckUs[j].Us = core.Tick(stickBand(uint64(at(w.MemberAckUs, j).Us), uint64(d.MemberAckUs[j].Us)>>12))
 		}
 	}
 	for i := range f.Members {
 		m := &f.Members[i]
-		m.InFlight, m.Writes, m.OldestWriteHeld, m.OldestWriteWaits, m.OldestWriteAgeUs = 0, 0, false, nil, core.Tick(band(uint64(m.OldestWriteAgeUs)>>12))
+		m.InFlight, m.Writes, m.OldestWriteHeld, m.OldestWriteWaits = 0, 0, false, nil
+		m.OldestWriteAgeUs = core.Tick(stickBand(uint64(at(was.Members, i).OldestWriteAgeUs), uint64(m.OldestWriteAgeUs)>>12))
 	}
 	for i := range f.Links {
 		l := &f.Links[i]
-		l.SendsLost, l.SendLostAgeUs = band(l.SendsLost), 0
-		l.NoBuffer, l.NoBufferAgeUs = uint32(band(uint64(l.NoBuffer))), 0
+		l.SendsLost, l.SendLostAgeUs = stickBand(at(was.Links, i).SendsLost, l.SendsLost), 0
+		l.NoBuffer, l.NoBufferAgeUs = uint32(stickBand(uint64(at(was.Links, i).NoBuffer), uint64(l.NoBuffer))), 0
 	}
 	for i := range f.Evicted {
 		f.Evicted[i].AgeUs = 0
 	}
 	for i := range f.Replicas {
-		r := &f.Replicas[i]
+		r, w := &f.Replicas[i], at(was.Replicas, i)
 		for j := range r.Followers {
-			r.Followers[j].Match = band(lag(r.Commit, r.Followers[j].Match) >> 6)
+			r.Followers[j].Match = stickBand(at(w.Followers, j).Match, lag(r.Commit, r.Followers[j].Match)>>6)
 		}
-		r.Commit, r.Applied, r.HaltAgeUs = 0, band(lag(r.Commit, r.Applied)>>6), 0
+		r.Commit, r.Applied, r.HaltAgeUs = 0, stickBand(w.Applied, lag(r.Commit, r.Applied)>>6), 0
 	}
 	f.Session.LeaseLeftUs, f.Session.RenewalAgeUs = 0, 0
 	if f.Ctl != nil {
@@ -179,16 +185,42 @@ func steady(doc []byte) []byte {
 		}
 	}
 	if f.Leader != nil {
+		var wasPools []ops.PoolState
+		if was.Leader != nil {
+			wasPools = was.Leader.Pools
+		}
 		for i := range f.Leader.Disks {
 			f.Leader.Disks[i].HeardAgeUs, f.Leader.Disks[i].DownAgeUs = 0, 0
 		}
 		for i := range f.Leader.Pools {
-			p := &f.Leader.Pools[i]
-			p.Held, p.Available = sixteenths(p.Held, p.Capacity), sixteenths(p.Available, p.Capacity)
+			p, w := &f.Leader.Pools[i], at(wasPools, i)
+			of := func(v uint64) uint64 { return sixteenths(v, p.Capacity) }
+			p.Held, p.Available = stick(w.Held, p.Held, p.Capacity/64, of), stick(w.Available, p.Available, p.Capacity/64, of)
 		}
 	}
 	b, _ := json.Marshal(f)
 	return b
+}
+
+// stick is v's band by bandOf, or was, the band the last document written gave it, while v stays
+// within margin of was's range.
+func stick(was, v, margin uint64, bandOf func(uint64) uint64) uint64 {
+	if b := bandOf(v); b == was || bandOf(v-min(v, margin)) > was || bandOf(v+margin) < was {
+		return b
+	}
+	return was
+}
+
+// stickBand is stick for band, with a margin of a quarter of v.
+func stickBand(was, v uint64) uint64 { return stick(was, v, v/4, band) }
+
+// at is s[i], the zero value past s's end.
+func at[T any](s []T, i int) T {
+	var zero T
+	if i < len(s) {
+		return s[i]
+	}
+	return zero
 }
 
 // band is v's band, each four times as wide as the one below: 0 for 0, 1 for 1 to 3, 2 for 4 to 15.

@@ -311,6 +311,19 @@ func TestRecorderSnapshotsFactsOnASessionChange(t *testing.T) {
 	if !within(10*time.Second, func() bool { return snapshots() > was }) {
 		t.Fatalf("no facts written within 10 s of a session change: %d snapshots", was)
 	}
+	fs, _ := filepath.Glob(filepath.Join(rec, "*"+factsSuffix))
+	for _, f := range fs {
+		b, _ := os.ReadFile(f)
+		for l := range bytes.Lines(b) {
+			var doc ops.Facts
+			if err := json.Unmarshal(l, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if at, err := time.Parse(time.RFC3339Nano, doc.Node.Wall); err != nil || time.Since(at) > time.Minute {
+				t.Errorf("a .facts line read at wall %q (%v)", doc.Node.Wall, err)
+			}
+		}
+	}
 }
 
 // The recorder reads the node's session on loop 0 and never reads what a late loop 0 writes after

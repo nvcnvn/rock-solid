@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -117,7 +118,7 @@ func TestRecorderFactsSteady(t *testing.T) {
 		}
 		return b
 	}
-	base := steady(facts(func(*ops.Facts) {}))
+	base := steady(facts(func(*ops.Facts) {}), nil)
 	same := map[string]func(*ops.Facts){
 		"idle a minute on": func(f *ops.Facts) { f.Node.UptimeUs, f.Node.Wall = 60_000_005, "10:01" },
 		"steadily busy": func(f *ops.Facts) {
@@ -130,7 +131,7 @@ func TestRecorderFactsSteady(t *testing.T) {
 		},
 	}
 	for name, change := range same {
-		if k := steady(facts(change)); !bytes.Equal(k, base) {
+		if k := steady(facts(change), nil); !bytes.Equal(k, base) {
 			t.Errorf("%s: steady state %s, want %s", name, k, base)
 		}
 	}
@@ -147,8 +148,31 @@ func TestRecorderFactsSteady(t *testing.T) {
 		"a new leader":      func(f *ops.Facts) { f.Replicas[0].Leader = 5 },
 	}
 	for name, change := range changed {
-		if k := steady(facts(change)); bytes.Equal(k, base) {
+		if k := steady(facts(change), nil); bytes.Equal(k, base) {
 			t.Errorf("%s: steady state %s, the same as before it", name, k)
+		}
+	}
+}
+
+// A value on a band's edge keeps the band the last written document gave it, so it writes no
+// document each minute; one that leaves the band by more than the margin is a new steady state.
+func TestRecorderFactsSteadyKeepsABandOnItsEdge(t *testing.T) {
+	doc := func(ioUs core.Tick, fill uint64) []byte {
+		b, err := json.Marshal(ops.Facts{Disks: []ops.Disk{{Blocks: 1600, Fill: fill, OldestIOUs: ioUs}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	written := steady(doc(15<<12, 99), nil)
+	for _, edge := range [][]byte{doc(16<<12, 100), doc(18<<12, 104), doc(13<<12, 96)} {
+		if k := steady(edge, written); !bytes.Equal(k, written) {
+			t.Errorf("a value on its band's edge: steady state %s, want %s", k, written)
+		}
+	}
+	for _, left := range [][]byte{doc(24<<12, 99), doc(15<<12, 130)} {
+		if k := steady(left, written); bytes.Equal(k, written) {
+			t.Errorf("a value past the margin: steady state %s, the same as before it", k)
 		}
 	}
 }
