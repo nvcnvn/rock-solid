@@ -24,7 +24,8 @@ assumes you know Kubernetes, Helm and CSI.
   nodes can overshoot it by a few seconds' writes.
 - `flock` and `fcntl` locks hold across nodes, but a byte-range `fcntl` lock locks the whole file.
 - Use pool 1 for every StorageClass: a mount writes in pool 1 whatever its class says.
-- No port authenticates: the cluster network must be trusted.
+- No port authenticates: the cluster network must be trusted. Encrypt it with WireGuard under the
+  cluster ([Security](../concepts/security.md#what-exists-today)).
 - A mount survives a restart of its node's mounter pod, but deleting a node's `rs-csi-node` pod drops
   the descriptors it keeps, so after that a daemon crash or a mounter restart ends the node's mounts.
 
