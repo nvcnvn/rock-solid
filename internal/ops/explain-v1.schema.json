@@ -650,6 +650,10 @@
             "type": "string",
             "x-rock-solid-name": true
           },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "previous_fenced_age_us": {
             "minimum": 0,
             "type": "integer"
@@ -1059,6 +1063,61 @@
       },
       "type": "object"
     },
+    "now": {
+      "items": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "explain": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "rule": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "state": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state_name": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "peering_waited_disks": {
+      "items": {
+        "properties": {
+          "disk": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "log_full": {
+            "type": "boolean"
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "persisting_missing_lists": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "pg": {
       "properties": {
         "clean": {
@@ -1079,6 +1138,10 @@
         },
         "known": {
           "type": "boolean"
+        },
+        "lacking": {
+          "minimum": 0,
+          "type": "integer"
         },
         "members": {
           "items": {
@@ -1356,6 +1419,13 @@
         }
       },
       "type": "object"
+    },
+    "primary_has_no_address_for": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
     },
     "rejoin": {
       "type": "string",

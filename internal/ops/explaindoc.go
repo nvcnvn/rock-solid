@@ -18,7 +18,9 @@ const ExplainV1 = "rock-solid.io/explain/v1"
 // verdict; for a disk the PGs naming it, whether the PG of the gated write holding its replay floor
 // no longer names it, and, down, why the leader holds it down and what its return waits on; for a
 // node the sessions the leader evicts there; for a pool that its leader gives no raw size, so its
-// raw, usable, grant cap and fit figures are not known.
+// raw, usable, grant cap and fit figures are not known. Now and Coming are the items now and
+// coming up that name it; a PG's Mounts are those of its pool's volumes, PeeringWaited the disks its
+// peering waits on, and NoAddressFor the nodes of members its primary's node has no address for.
 type ExplainDoc struct {
 	Schema  string        `json:"schema" name:"no"`
 	Cluster string        `json:"cluster" name:"yes"`
@@ -34,15 +36,18 @@ type ExplainDoc struct {
 	Group   *GroupStatus  `json:"group,omitempty"`
 	Mounts  []MountStatus `json:"mounts,omitempty"`
 
-	Coming         []Item     `json:"coming_up,omitempty"`
-	ActingPrimary  uint32     `json:"acting_primary_disk,omitempty"`
-	Sources        []Source   `json:"sources,omitempty"`
-	PGs            []PGName   `json:"pgs,omitempty"`
-	FloorUnnamed   bool       `json:"floor_pg_no_longer_names_disk,omitempty"`
-	Cause          string     `json:"cause,omitempty" name:"no"`
-	Rejoin         string     `json:"rejoin,omitempty" name:"no"`
-	Evictions      []Eviction `json:"evictions,omitempty"`
-	FiguresUnknown bool       `json:"figures_unknown,omitempty"`
+	Now            []Item       `json:"now,omitempty"`
+	Coming         []Item       `json:"coming_up,omitempty"`
+	PeeringWaited  []WaitedDisk `json:"peering_waited_disks,omitempty"`
+	NoAddressFor   []uint32     `json:"primary_has_no_address_for,omitempty"`
+	ActingPrimary  uint32       `json:"acting_primary_disk,omitempty"`
+	Sources        []Source     `json:"sources,omitempty"`
+	PGs            []PGName     `json:"pgs,omitempty"`
+	FloorUnnamed   bool         `json:"floor_pg_no_longer_names_disk,omitempty"`
+	Cause          string       `json:"cause,omitempty" name:"no"`
+	Rejoin         string       `json:"rejoin,omitempty" name:"no"`
+	Evictions      []Eviction   `json:"evictions,omitempty"`
+	FiguresUnknown bool         `json:"figures_unknown,omitempty"`
 }
 
 // Source is whether a PG's member on Disk can be a recovery source: Verdict is yes, no, not yet,
@@ -74,11 +79,18 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			d.PG = p
 			if k := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" }); k >= 0 {
 				d.ActingPrimary = p.Members[k].Disk
+				if p.Health != Healthy {
+					d.NoAddressFor = st.noAddressFor(p.Members[k].Node, p.Members)
+				}
 			}
 			for _, m := range p.Members {
 				v, why, _ := strings.Cut(st.sourceText(p, m), ": ")
 				d.Sources = append(d.Sources, Source{Disk: m.Disk, Verdict: v, Why: why})
 			}
+			if p.State == "peering" && p.From == "primary" {
+				d.PeeringWaited = st.peeringWaited(p)
+			}
+			d.Mounts = st.poolMounts(p.Pool)
 		}
 	case "node":
 		if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool {
@@ -130,12 +142,28 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			}
 		}
 	}
+	for _, it := range st.Now {
+		if it.Explain == cmd {
+			d.Now = append(d.Now, it)
+		}
+	}
 	for _, it := range st.Coming {
 		if it.Explain == cmd {
 			d.Coming = append(d.Coming, it)
 		}
 	}
 	return d, nil
+}
+
+// poolMounts is the mounts of pool's volumes, as far as their nodes name the pool.
+func (st *Status) poolMounts(pool uint32) []MountStatus {
+	var out []MountStatus
+	for _, m := range st.Mounts {
+		if m.Pool == pool {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // pgsOf is the PGs with a member on disk.

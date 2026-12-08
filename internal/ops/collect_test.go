@@ -93,7 +93,7 @@ func newCluster(ctls int) *cluster {
 		if n == 1 {
 			f.Replicas[0].Followers = []Follower{{ID: 2, Match: 10, Live: true}, {ID: 3, Match: 10, Live: true}}
 			f.Session = Session{ID: 8, Incarnation: 1}
-			f.Mounts = []Mount{{Volume: 3, Path: "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount"}}
+			f.Mounts = []Mount{{Volume: 3, Pool: 1, Path: "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount"}}
 		}
 		c.facts = append(c.facts, f)
 	}
@@ -469,7 +469,8 @@ func TestAnUnnamedSeedIsNoNode(t *testing.T) {
 	}
 }
 
-// explain pg names the members' nodes the primary's node has no address for, and explain node the recorder.
+// explain pg names the members' nodes the primary's node has no address for, in its text and its
+// document, and explain node the recorder.
 func TestExplainNamesPeersAndRecorder(t *testing.T) {
 	c := newCluster(1)
 	c.node(10).Leader.Pools[0].Blocked = []Blocked{{PG: 0, Stopped: true}}
@@ -481,6 +482,9 @@ func TestExplainNamesPeersAndRecorder(t *testing.T) {
 	st := c.status()
 	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-1, which holds the primary's copy, has no address for node-2, node-3 in its -peers") {
 		t.Fatalf("%v:\n%s", err, s)
+	}
+	if d, _ := st.ExplainDoc("pg", "1.0"); !slices.Equal(d.NoAddressFor, []uint32{2, 3}) {
+		t.Fatalf("explain pg -o json names %v as the nodes its primary has no address for", d.NoAddressFor)
 	}
 	if s, err := st.Explain("pg", "1.1"); err != nil || strings.Contains(s, "peers") {
 		t.Fatalf("a healthy PG names peers: %v:\n%s", err, s)

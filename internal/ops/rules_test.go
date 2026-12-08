@@ -822,7 +822,8 @@ func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
 	}
 }
 
-// A peering primary waiting on a member whose log is full says so in status and explain pg, and
+// A peering primary waiting on a member whose log is full says so in status and explain pg, its
+// text and its document, and
 // explain disk shows that log's room: in logroom2 one disk that could not log a missing list held
 // up the peering of every PG it was a member of, and only the code showed why.
 func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
@@ -838,6 +839,9 @@ func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
 	}
 	if s, _ := st.Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full with 1 missing list to persist) to persist") {
 		t.Fatalf("explain pg:\n%s", s)
+	}
+	if d, _ := st.ExplainDoc("pg", "1.0"); !slices.Equal(d.PeeringWaited, []WaitedDisk{{Disk: 3, Node: 3, LogFull: true, Persisting: 1}}) {
+		t.Fatalf("explain pg -o json's peering wait: %+v", d.PeeringWaited)
 	}
 	m.PeerPersist, k.Space.Persisting = false, 2
 	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full with 2 missing lists to persist) to answer") {

@@ -10,7 +10,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
+// Mount is a volume the node mounts, its pool (0 before its volume record, and from a release
+// before it), and where; its state, one of starting, waiting for volume
 // record, mounted, refusing changes, attach failed and stopped (its release below the format
 // level); Error why it waits, refuses, failed or stopped; Locks "node-local until remount" for a
 // mount whose INIT left locks to its node's kernel; LocksRefused the times another session's lock
@@ -27,6 +28,7 @@ import (
 // whether the mount caches nothing, and CacheKnown that the node gives them (a release before does not).
 type Mount struct {
 	Volume       uint32   `json:"volume"`
+	Pool         uint32   `json:"pool,omitempty"`
 	Path         string   `json:"path" name:"yes"`
 	State        string   `json:"state,omitempty" name:"no"`
 	Error        string   `json:"error,omitempty" name:"no"`
@@ -57,7 +59,7 @@ const (
 	MaxMountLines = 32
 )
 
-// MountStatus is a mount: its node, volume and the pod from its publish path, its session, and
+// MountStatus is a mount: its node, volume, the volume's pool as Mount has it, and the pod from its publish path, its session, and
 // whether it works, is cut off (its session fenced), waits for its volume record, refuses changes
 // while a process relies on a lock its fence lost, failed to attach or stopped, with Why from its
 // node, or is on a node this collector cannot reach; Locks is its node's "node-local until
@@ -68,6 +70,7 @@ const (
 type MountStatus struct {
 	Node    uint32 `json:"node"`
 	Volume  uint32 `json:"volume"`
+	Pool    uint32 `json:"pool,omitempty"`
 	Name    string `json:"name" name:"yes"`
 	Pod     string `json:"pod" name:"yes"`
 	Path    string `json:"path" name:"yes"`
@@ -121,7 +124,7 @@ func (v *view) mounts() []MountStatus {
 	var out []MountStatus
 	for _, f := range v.read {
 		for _, m := range f.Mounts {
-			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Path: m.Path, Session: f.Session.ID, State: "working", Locks: m.Locks,
+			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Pool: m.Pool, Path: m.Path, Session: f.Session.ID, State: "working", Locks: m.Locks,
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
 				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown}

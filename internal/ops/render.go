@@ -256,8 +256,6 @@ func (st *Status) Text() string {
 	return b.String()
 }
 
-// peersLine names the nodes of members that node, which holds a PG's primary copy, has no address
-// for in its -peers, so it cannot reach their copies; "" when it has them all or was not read.
 // peeringLine is what PG p's peering primary waits on.
 func (st *Status) peeringLine(p *PGStatus) string {
 	if len(p.PeerWaits) == 0 {
@@ -268,17 +266,42 @@ func (st *Status) peeringLine(p *PGStatus) string {
 		step = "to persist its missing list"
 	}
 	var on []string
-	for _, d := range p.PeerWaits {
+	for _, w := range st.peeringWaited(p) {
 		node, full := "node unknown", ""
-		if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == d }); i >= 0 {
-			node = NodeName(st.Disks[i].Node)
-			if d := &st.Disks[i]; d.persistStuck() {
-				full = d.logFullText()
-			}
+		if w.Node != 0 {
+			node = NodeName(w.Node)
 		}
-		on = append(on, fmt.Sprintf("%s (disk %d%s)", node, d, full))
+		if w.LogFull {
+			full = logFullText(w.Persisting)
+		}
+		on = append(on, fmt.Sprintf("%s (disk %d%s)", node, w.Disk, full))
 	}
 	return fmt.Sprintf("peering  waits on %s %s (asked %d times)\n", strings.Join(on, ", "), step, p.PeerAsked)
+}
+
+// WaitedDisk is a disk a PG's peering waits on: its node, 0 when no disk read names it, and
+// whether its log is full while it persists missing lists, so it answers no peering request.
+type WaitedDisk struct {
+	Disk       uint32 `json:"disk"`
+	Node       uint32 `json:"node"`
+	LogFull    bool   `json:"log_full"`
+	Persisting uint32 `json:"persisting_missing_lists"`
+}
+
+// peeringWaited is the disks PG p's peering primary waits on.
+func (st *Status) peeringWaited(p *PGStatus) []WaitedDisk {
+	var out []WaitedDisk
+	for _, d := range p.PeerWaits {
+		w := WaitedDisk{Disk: d}
+		if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == d }); i >= 0 {
+			w.Node = st.Disks[i].Node
+			if k := &st.Disks[i]; k.persistStuck() {
+				w.LogFull, w.Persisting = true, k.Space.Persisting
+			}
+		}
+		out = append(out, w)
+	}
+	return out
 }
 
 // persistStuck reports a disk persisting missing lists while items wait for room in its log: until
@@ -286,9 +309,9 @@ func (st *Status) peeringLine(p *PGStatus) string {
 // member of, in either step.
 func (d *DiskStatus) persistStuck() bool { return d.Space.Stalled && d.Space.Persisting > 0 }
 
-// logFullText is how a peering wait names a disk persistStuck holds.
-func (d *DiskStatus) logFullText() string {
-	return fmt.Sprintf(", whose log is full with %s to persist", count(int(d.Space.Persisting), "missing list"))
+// logFullText is how a peering wait names a disk persistStuck holds with persisting missing lists.
+func logFullText(persisting uint32) string {
+	return fmt.Sprintf(", whose log is full with %s to persist", count(int(persisting), "missing list"))
 }
 
 // logFull names the first disk a PG among pgs peers with whose log has no room for the missing
@@ -301,28 +324,39 @@ func (st *Status) logFull(pgs []string) string {
 		for _, w := range p.PeerWaits {
 			if i := slices.IndexFunc(st.Disks, func(x DiskStatus) bool { return x.Disk == w }); i >= 0 && st.Disks[i].persistStuck() {
 				d := st.Disks[i]
-				return fmt.Sprintf("; peering waits on disk %d (%s)%s", d.Disk, NodeName(d.Node), d.logFullText())
+				return fmt.Sprintf("; peering waits on disk %d (%s)%s", d.Disk, NodeName(d.Node), logFullText(d.Space.Persisting))
 			}
 		}
 	}
 	return ""
 }
 
-func (st *Status) peersLine(node uint32, members []PGMember) string {
+// noAddressFor is the nodes of members that node, which holds a PG's primary copy, has no address
+// for in its -peers, so it cannot reach their copies; none when it has them all or was not read.
+func (st *Status) noAddressFor(node uint32, members []PGMember) []uint32 {
 	i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == node })
 	if i < 0 || !st.Nodes[i].Read {
-		return ""
+		return nil
 	}
-	var missing []string
+	var missing []uint32
 	for _, m := range members {
-		if m.Node != node && m.Node != 0 && !slices.Contains(st.Nodes[i].Hosts, m.Node) && !slices.Contains(missing, NodeName(m.Node)) {
-			missing = append(missing, NodeName(m.Node))
+		if m.Node != node && m.Node != 0 && !slices.Contains(st.Nodes[i].Hosts, m.Node) && !slices.Contains(missing, m.Node) {
+			missing = append(missing, m.Node)
 		}
 	}
-	if len(missing) == 0 {
+	return missing
+}
+
+// peersLine says which nodes noAddressFor names, "" for none.
+func (st *Status) peersLine(node uint32, members []PGMember) string {
+	var names []string
+	for _, n := range st.noAddressFor(node, members) {
+		names = append(names, NodeName(n))
+	}
+	if len(names) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("peers    %s, which holds the primary's copy, has no address for %s in its -peers, so it cannot reach their copies\n", NodeName(node), strings.Join(missing, ", "))
+	return fmt.Sprintf("peers    %s, which holds the primary's copy, has no address for %s in its -peers, so it cannot reach their copies\n", NodeName(node), strings.Join(names, ", "))
 }
 
 func (m MapSource) text() string {
@@ -390,6 +424,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if p.Unfound > 0 {
 			state += fmt.Sprintf(", %d unfound chunks", p.Unfound)
 		}
+		if p.Lacking > 0 {
+			state += fmt.Sprintf(", %s to recover", count(int(p.Lacking), "chunk copy"))
+		}
 		b.WriteString(fmt.Sprintf("state    %s; min_live %d, %d members up\n", state, p.MinLive, p.Up))
 		primary := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" })
 		if primary >= 0 {
@@ -425,6 +462,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if p.Health != Healthy && primary >= 0 {
 			b.WriteString(st.peersLine(p.Members[primary].Node, p.Members))
+		}
+		var serves []string
+		for _, m := range st.poolMounts(p.Pool) {
+			serves = append(serves, fmt.Sprintf("%s on %s", mountName(m), NodeName(m.Node)))
+		}
+		if len(serves) > 0 {
+			b.WriteString(fmt.Sprintf("serves   pool %d's volumes, mounted as %s\n", p.Pool, strings.Join(serves, ", ")))
 		}
 		b.WriteString(fmt.Sprintf("raw      interval %d\n", p.Interval))
 	case "node":

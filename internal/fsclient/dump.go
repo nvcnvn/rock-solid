@@ -321,7 +321,7 @@ func (g *Mount) roll(now core.Tick) {
 // and marked handles (Machine.fact), the requests it answered and their rate, the first
 // ops.MaxInHand lines of its dump, node-local locks, and, while it refuses changes, that state and why.
 func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
-	f.LocksRefused = g.LocksRefused()
+	f.LocksRefused, f.Pool = g.LocksRefused(), uint32(g.cfg.Pool)
 	if h := g.history; h.Took != 0 {
 		f.SessionAgeUs, f.Previous = now-min(h.Took, now), h.Previous
 		if h.Fenced != 0 {

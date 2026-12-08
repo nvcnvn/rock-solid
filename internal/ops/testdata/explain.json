@@ -8,12 +8,13 @@
     "lines": [
       "PG 1.1  1 of 3 clean copies, at risk",
       "from     what its primary's last heartbeat told the leader",
-      "state    active, recovery under way; min_live 2, 2 members up",
+      "state    active, recovery under way, 10 chunk copies to recover; min_live 2, 2 members up",
       "primary  acting: disk 2 (node-2), the first member up",
       "copy                   mark         data          recovery source",
       "disk 2 (node-2)        up, primary  clean         yes: up, holds every kept version clean",
       "disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log",
       "disk 1 (node-1)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it",
+      "serves   pool 1's volumes, mounted as web/web-0's mount of volume web/shared on node-1",
       "raw      interval 2"
     ],
     "pg": {
@@ -29,6 +30,7 @@
       "state": "active",
       "unfound": 0,
       "recovering": true,
+      "lacking": 10,
       "health": 2,
       "members": [
         {
@@ -63,6 +65,39 @@
       "peering_asked": 0,
       "peering_persist": false
     },
+    "mounts": [
+      {
+        "node": 1,
+        "volume": 3,
+        "pool": 1,
+        "name": "web/shared",
+        "pod": "web/web-0",
+        "path": "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount",
+        "session": 8,
+        "state": "cut off",
+        "session_age_us": 0,
+        "previous_session": 0,
+        "previous_fenced_age_us": 0,
+        "ops": [],
+        "handles": [],
+        "answered": 0,
+        "answered_per_s": 0,
+        "cache_us": 0,
+        "strict": false,
+        "answered_per_s_known": false,
+        "cache_known": false
+      }
+    ],
+    "now": [
+      {
+        "state": 2,
+        "state_name": "at risk",
+        "rule": "one_clean_copy",
+        "text": "1 PG with one clean copy of some chunk",
+        "explain": "rock-solid explain pg 1.1",
+        "action": "bring the down members back before anything else fails"
+      }
+    ],
     "acting_primary_disk": 2,
     "sources": [
       {
@@ -420,6 +455,16 @@
           "refused_age_us": 0
         }
       }
+    ],
+    "now": [
+      {
+        "state": 0,
+        "state_name": "healthy",
+        "rule": "node_unreached",
+        "text": "can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port not accepting)",
+        "explain": "rock-solid explain node node-2",
+        "action": "check the node's admin port"
+      }
     ]
   },
   {
@@ -570,6 +615,16 @@
           "refused": "",
           "refused_age_us": 0
         }
+      }
+    ],
+    "now": [
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "member_down",
+        "text": "node-3 is down in the cluster map",
+        "explain": "rock-solid explain node node-3",
+        "action": "bring the node back before its refill starts"
       }
     ]
   },
@@ -913,7 +968,17 @@
       "purge": "",
       "voter_changes": [],
       "audit_log": []
-    }
+    },
+    "now": [
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "group_short",
+        "text": "metadata group 2: short a voter: 2 of 3 up",
+        "explain": "rock-solid explain group 2",
+        "action": "bring a voter's node back"
+      }
+    ]
   },
   {
     "schema": "rock-solid.io/explain/v1",
@@ -960,6 +1025,7 @@
       {
         "node": 1,
         "volume": 3,
+        "pool": 1,
         "name": "web/shared",
         "pod": "web/web-0",
         "path": "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount",
@@ -977,6 +1043,16 @@
         "answered_per_s_known": false,
         "cache_known": false
       }
+    ],
+    "now": [
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "mount_cut_off",
+        "text": "web/web-0's mount of volume web/shared on node-1 is cut off",
+        "explain": "rock-solid explain mount web/web-0",
+        "action": "restart the pod, so its application reopens its files"
+      }
     ]
   },
   {
@@ -993,6 +1069,7 @@
       {
         "node": 1,
         "volume": 3,
+        "pool": 1,
         "name": "web/shared",
         "pod": "web/web-0",
         "path": "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount",

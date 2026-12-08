@@ -1530,6 +1530,10 @@
             "type": "string",
             "x-rock-solid-name": true
           },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "previous_fenced_age_us": {
             "minimum": 0,
             "type": "integer"

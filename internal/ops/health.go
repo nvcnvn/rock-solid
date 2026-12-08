@@ -211,20 +211,22 @@ type DiskStatus struct {
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
 // that count came from (its primary, the leader's last heartbeat from it, or none: unknown).
 type PGStatus struct {
-	Pool       uint32     `json:"pool"`
-	PG         uint32     `json:"pg"`
-	Interval   uint32     `json:"interval"`
-	Replicas   uint32     `json:"replicas"`
-	MinLive    uint32     `json:"min_live"`
-	Up         uint32     `json:"up"`
-	Clean      uint32     `json:"clean"`
-	Known      bool       `json:"known"`
-	From       string     `json:"from" name:"no"`
-	State      string     `json:"state" name:"no"`
-	Unfound    uint32     `json:"unfound"`
-	Recovering bool       `json:"recovering"`
-	Health     State      `json:"health"`
-	Members    []PGMember `json:"members"`
+	Pool       uint32 `json:"pool"`
+	PG         uint32 `json:"pg"`
+	Interval   uint32 `json:"interval"`
+	Replicas   uint32 `json:"replicas"`
+	MinLive    uint32 `json:"min_live"`
+	Up         uint32 `json:"up"`
+	Clean      uint32 `json:"clean"`
+	Known      bool   `json:"known"`
+	From       string `json:"from" name:"no"`
+	State      string `json:"state" name:"no"`
+	Unfound    uint32 `json:"unfound"`
+	Recovering bool   `json:"recovering"`
+	// Lacking is the chunk copies its members lack, as its primary or the leader last reported.
+	Lacking uint32     `json:"lacking"`
+	Health  State      `json:"health"`
+	Members []PGMember `json:"members"`
 	// PeerWaits, PeerAsked and PeerPersist are its peering primary's wait, as Member has them.
 	PeerWaits   []uint32 `json:"peering_waits"`
 	PeerAsked   uint32   `json:"peering_asked"`
@@ -669,7 +671,7 @@ func (v *view) pgs() []PGStatus {
 			s := PGStatus{Pool: p.Pool, PG: uint32(i), Interval: e.Interval, Replicas: uint32(p.Replicas), MinLive: uint32(p.MinLive)}
 			rep, from := v.report(p.Pool, uint32(i), e.Interval)
 			s.Writes = v.writes(p.Pool, uint32(i), e.Interval)
-			s.From, s.Known, s.Unfound = from, from != "" && rep.Active, rep.Unfound
+			s.From, s.Known, s.Unfound, s.Lacking = from, from != "" && rep.Active, rep.Unfound, rep.Lacking
 			stopped := !s.Known && v.stopped(p.Pool, uint32(i))
 			switch {
 			case stopped:
