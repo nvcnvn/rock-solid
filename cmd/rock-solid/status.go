@@ -54,6 +54,19 @@ type collector struct {
 type savedDir struct {
 	dir string
 	at  time.Time
+	// files are a support bundle's files by path, read from its tar.gz; nil for a directory.
+	files map[string][]byte
+}
+
+// read is the file at path name in d, a bundle's tar.gz or a directory.
+func (d savedDir) read(name string) ([]byte, error) {
+	if d.files == nil {
+		return os.ReadFile(filepath.Join(d.dir, name))
+	}
+	if b, ok := d.files[filepath.ToSlash(name)]; ok {
+		return b, nil
+	}
+	return nil, fmt.Errorf("%s holds no %s", d.dir, name)
 }
 
 func (c *collector) tick(t time.Time) core.Tick { return core.Tick(t.Sub(c.start) / time.Microsecond) }
@@ -101,21 +114,28 @@ func (c *collector) flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.port, "admin-port", "9400", "the admin port of a seed given without one")
 	fs.StringVar(&c.kubectl, "kubectl", "kubectl", "the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes")
 	fs.DurationVar(&c.timeout, "timeout", 3*time.Second, "how long to wait for each node")
-	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
+	fs.Func("from", "read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out", func(s string) error {
 		c.from = nil
 		for _, dir := range strings.Split(s, ",") {
 			d := savedDir{dir: dir}
-			ents, err := os.ReadDir(dir)
-			if err != nil {
-				return err
-			}
-			for _, e := range ents {
-				if info, err := e.Info(); err == nil && !e.IsDir() && !info.ModTime().Before(d.at) {
-					d.at = info.ModTime()
+			if strings.HasSuffix(dir, ".tar.gz") {
+				var err error
+				if d.files, err = readBundle(dir); err != nil {
+					return err
+				}
+			} else {
+				ents, err := os.ReadDir(dir)
+				if err != nil {
+					return err
+				}
+				for _, e := range ents {
+					if info, err := e.Info(); err == nil && !e.IsDir() && !info.ModTime().Before(d.at) {
+						d.at = info.ModTime()
+					}
 				}
 			}
 			var man ops.BundleManifest
-			if b, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err == nil && json.Unmarshal(b, &man) == nil {
+			if b, err := d.read("manifest.json"); err == nil && json.Unmarshal(b, &man) == nil {
 				if made, err := time.Parse(time.RFC3339, man.Made); err == nil {
 					d.at = made
 				}
@@ -140,8 +160,8 @@ func (c *collector) saved() []ops.Read {
 		c.from = c.from[1:]
 	}
 	c.fromAt = d.at
-	if b, err := os.ReadFile(filepath.Join(d.dir, "manifest.json")); err == nil {
-		return bundleReads(d.dir, b)
+	if b, err := d.read("manifest.json"); err == nil {
+		return bundleReads(d, b)
 	}
 	ents, err := os.ReadDir(d.dir)
 	if err != nil {
@@ -164,10 +184,10 @@ func (c *collector) saved() []ops.Read {
 	return reads
 }
 
-func bundleReads(dir string, manifest []byte) []ops.Read {
+func bundleReads(d savedDir, manifest []byte) []ops.Read {
 	var man ops.BundleManifest
 	if err := json.Unmarshal(manifest, &man); err != nil {
-		return []ops.Read{{Addr: filepath.Join(dir, "manifest.json"), Err: err.Error()}}
+		return []ops.Read{{Addr: filepath.Join(d.dir, "manifest.json"), Err: err.Error()}}
 	}
 	var reads []ops.Read
 	for _, n := range man.Nodes {
@@ -179,9 +199,8 @@ func bundleReads(dir string, manifest []byte) []ops.Read {
 			reads = append(reads, ops.Read{Addr: n.Addr, Node: n.Node, Err: fmt.Sprintf("the manifest's directory %q is outside the bundle", n.Dir)})
 			continue
 		}
-		p := filepath.Join(dir, n.Dir, "facts.json")
-		b, err := os.ReadFile(p)
-		reads = append(reads, savedRead(p, n.Node, b, err))
+		b, err := d.read(filepath.Join(n.Dir, "facts.json"))
+		reads = append(reads, savedRead(filepath.Join(d.dir, n.Dir, "facts.json"), n.Node, b, err))
 	}
 	return reads
 }

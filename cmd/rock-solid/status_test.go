@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -306,5 +308,42 @@ func TestUpgradeRefusesSavedAnswers(t *testing.T) {
 	code := runUpgrade([]string{"--from", dir, "--kubectl", "none", "--wait", "1ms", "--restart", "echo {id} >> " + marker}, &out, &errs)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatalf("upgrade over saved answers restarted a node and exits %d: %s%s", code, out.String(), errs.String())
+	}
+}
+
+// status, explain and facts read a support bundle's .tar.gz as they read it unpacked (bug124).
+func TestStatusReadsASupportBundlesTarGz(t *testing.T) {
+	const dir = "testdata/bundle-group2"
+	var files []bundleFile
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(dir, p)
+		files = append(files, bundleFile{path: filepath.ToSlash(rel), data: b})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var man ops.BundleManifest
+	m := slices.IndexFunc(files, func(f bundleFile) bool { return f.path == "manifest.json" })
+	if err := json.Unmarshal(files[m].data, &man); err != nil {
+		t.Fatal(err)
+	}
+	var tgz bytes.Buffer
+	if _, err := writeBundle(&tgz, &man, slices.Delete(files, m, m+1), nil, time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "bundle.tar.gz")
+	if err := os.WriteFile(p, tgz.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var want, got strings.Builder
+	runStatus([]string{"--from", dir}, &want, &want)
+	runStatus([]string{"--from", p}, &got, &got)
+	if got.String() != want.String() {
+		t.Fatalf("status of the bundle's tar.gz:\n%s\nwant, as of the bundle unpacked:\n%s", got.String(), want.String())
 	}
 }

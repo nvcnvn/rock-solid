@@ -90,7 +90,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-o` | `text` | the output: text or json |
@@ -105,7 +105,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-timeout` | `3s` | how long to wait for each node |
@@ -120,7 +120,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
 | `-diff` |  | print the disagreements between the node reports and the cluster map |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-o` | `text` | the output of --diff: text or json |
@@ -136,7 +136,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
 | `-explain` |  | a check to explain: what it holds, its property, when it reads unknown and what it found |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-o` | `text` | the output: text or json |
@@ -151,7 +151,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-interval` | `15s` | how often to read the cluster |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-listen` | `:9410` | the address /metrics is served on |
@@ -168,7 +168,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
 | `-ctl` |  | the control-plane group's voters the node actions go to, as node=host:port, comma-separated |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-group` | `1` | the control-plane group's ID |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-listen` | `127.0.0.1:9411` | the address to serve on, the host:port the browser names; given, the node actions are off unless --actions |
@@ -183,7 +183,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-no-redact` |  | keep names, for a private report |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
@@ -225,7 +225,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-o` | `text` | the output: text or json |
@@ -247,7 +247,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-end` |  | end the mark, the hold or the out-of-service fact |
 | `-for` |  | how long the maintenance mark or the hold lasts |
 | `-force` |  | take the maintenance mark although safe-to-stop answers no for a last clean copy or a fact not read; a group left without a majority is refused still |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-group` | `1` | the control-plane group's ID |
 | `-kube-node` |  | the node's Kubernetes name, where status shows none |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
@@ -394,7 +394,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-dry-run` |  | print the plan and change nothing |
 | `-export-to` |  | the directory the export before the first node goes to |
 | `-finalize` |  | raise the cluster's format level to this release |
-| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-group` | `1` | the control-plane group's ID, for --finalize |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
