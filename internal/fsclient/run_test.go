@@ -231,7 +231,7 @@ type fsRun struct {
 	// takes are, per client node, the times its daemon took a new session: a handle opened before
 	// one fails EIO after it. untaken are the times from each fence the replicas may have been
 	// handed before the daemon took its new session to that take, 0 until it did. aborts are the
-	// times its daemon crashed with no successor to take its mount: its processes and buffer die.
+	// times its daemon or node went down with no successor to take its mount: its processes and buffer die.
 	takes, aborts [clientNodes][]core.Tick
 	untaken       [clientNodes][][2]core.Tick
 	// gaps are, per name, the times from each of setup's unlinks of it being sent to its create's
@@ -581,8 +581,9 @@ func (r *fsRun) faults() {
 	if now >= r.rebootAt && now < rebootsEnd {
 		r.rebootAt = now + core.Tick(r.rng.Below(uint64(faultGap)))
 		if i := uint32(r.rng.Below(3)); r.s.Node(i).Up() && !r.steady(i) {
-			if daemonOf(i) >= 0 {
+			if k := daemonOf(i); k >= 0 {
 				r.crashed()
+				r.aborts[k] = append(r.aborts[k], now)
 			}
 			r.s.Reboot(i)
 		}
