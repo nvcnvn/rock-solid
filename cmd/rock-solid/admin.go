@@ -51,13 +51,13 @@ const adminUsage = `usage:
   rock-solid pg unpin <pool> <pg> -ctl node=host:port,...              unpin a PG`
 
 // runAdmin runs an operator's command line, args after the program's name, and returns its exit
-// code: 0 once the command took effect, 1 when the leader refused it or none answered, 2 for a
-// command line that does not parse.
+// code: 0 once the command took effect, 1 when the leader refused it or none answered,
+// ops.ExitUsage for a command line that does not parse.
 func runAdmin(args []string, stdout, stderr io.Writer) int {
 	a, cfg, err := parseAdmin(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, adminUsage)
-		return 2
+		return ops.ExitUsage
 	}
 	var unfound uint32
 	if a.Op == meta.AdminGiveUp {
@@ -262,7 +262,26 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	if err == nil && listed && a.Op != meta.AdminFailed {
 		err = errors.New("-o, -nodes and -admin-port are for disk failed only")
 	}
+	if err == nil {
+		words := pos[:2]
+		if a.Op == meta.AdminPool {
+			words = pos[:1]
+		}
+		a.Audit = auditOf(words, args)
+	}
 	return a, cfg, err
+}
+
+// auditOf is the audit entry of the command named by words, read now, args being its command line
+// from its first word, flags anywhere: the arguments are the line less the command's words.
+func auditOf(words, args []string) meta.AuditInfo {
+	rest := slices.Clone(args)
+	for _, w := range words {
+		if i := slices.Index(rest, w); i >= 0 {
+			rest = slices.Delete(rest, i, i+1)
+		}
+	}
+	return meta.AuditInfo{At: uint64(time.Now().Unix()), Command: strings.Join(words, " "), Args: strings.Join(rest, " "), Operator: operator("none")}
 }
 
 // diskOps are the commands on one disk, by name.

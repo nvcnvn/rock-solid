@@ -218,7 +218,7 @@ const exitDeleted = 3
 func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon, int, error) {
 	if len(args) == 0 {
 		usage(stderr)
-		return nil, 2, nil
+		return nil, ops.ExitUsage, nil
 	}
 	sub := ""
 	if len(args) > 1 {
@@ -273,7 +273,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon,
 		return nil, runHolder(args[1:], stderr), nil
 	}
 	usage(stderr)
-	return nil, 2, nil
+	return nil, ops.ExitUsage, nil
 }
 
 func exitStatus(err error) int {

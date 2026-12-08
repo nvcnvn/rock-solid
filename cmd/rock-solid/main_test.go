@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 func TestParseNodeRefusesABadConfiguration(t *testing.T) {
@@ -276,5 +279,35 @@ func TestTheMaxReplayBytesFitAQuarterOfTheDisk(t *testing.T) {
 	}
 	if err := replayFits(256<<20+1, 1<<30); err == nil {
 		t.Fatal("a max_replay_bytes above a quarter of the disk was taken")
+	}
+}
+
+// disk, pool and pg commands record the command, its arguments as typed and the operator in the
+// audit entry they send, whatever order the flags come in.
+func TestAdminCommandsFillTheirAuditEntry(t *testing.T) {
+	t.Setenv("USER", "ops")
+	host, _ := os.Hostname()
+	for args, want := range map[string]meta.AuditInfo{
+		"disk lost 5 -ctl 1=127.0.0.1:7000":              {Command: "disk lost", Args: "5 -ctl 1=127.0.0.1:7000"},
+		"-ctl 1=127.0.0.1:7000 disk drain 6":             {Command: "disk drain", Args: "-ctl 1=127.0.0.1:7000 6"},
+		"pool 2 -ctl 1=127.0.0.1:7000 -preset rep2":      {Command: "pool", Args: "2 -ctl 1=127.0.0.1:7000 -preset rep2"},
+		"pg pin 2 7 4,1 -ctl 1=127.0.0.1:7000":           {Command: "pg pin", Args: "2 7 4,1 -ctl 1=127.0.0.1:7000"},
+		"pg give-up 2 7 -timeout 5s -ctl 1=127.0.0.1:70": {Command: "pg give-up", Args: "2 7 -timeout 5s -ctl 1=127.0.0.1:70"},
+	} {
+		a, _, err := parseAdmin(strings.Fields(args))
+		if err != nil || a.Audit.Command != want.Command || a.Audit.Args != want.Args || a.Audit.Operator != "ops@"+host || a.Audit.At == 0 {
+			t.Errorf("%q: %v, audit %+v", args, err, a.Audit)
+		}
+	}
+}
+
+// A command line that does not parse, an unknown command's included, exits 64, sysexits.h's
+// EX_USAGE, as status documents, never a code status gives a cluster state.
+func TestABadCommandLineExitsUsage(t *testing.T) {
+	for _, args := range []string{"", "statsu", "disk drop 5 -ctl 1=127.0.0.1:7000", "pool -ctl 1=127.0.0.1:7000",
+		"volume create -pool x", "meta replace-voter", "node maintenance x -ctl 1=127.0.0.1:7000", "inspect", "inspect -x /dev/a", "csi -bogus"} {
+		if p, code, err := dispatch(strings.Fields(args), strings.NewReader(""), io.Discard, io.Discard); p != nil || err != nil || code != ops.ExitUsage {
+			t.Errorf("%q: exit %d, %v", args, code, err)
+		}
 	}
 }

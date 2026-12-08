@@ -17,6 +17,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 const metaUsage = `usage:
@@ -71,7 +72,7 @@ func runMeta(args []string, stdout, stderr io.Writer) int {
 	cfg, err := parseMeta(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, metaUsage)
-		return 2
+		return ops.ExitUsage
 	}
 	if cfg.Replace != 0 {
 		a := meta.Admin{Op: meta.AdminReplaceVoter, Node: cfg.Replace, Voter: meta.Replica{ID: uint64(cfg.With.Node), Node: cfg.With.Node}, Addr: cfg.With.Addr.String(),
