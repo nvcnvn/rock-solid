@@ -534,7 +534,8 @@ func (d *Device) fail(err error, out *DeviceOutput) {
 	switch {
 	case d.phase == formatting:
 		d.heldData = "no"
-	case errors.Is(err, disklog.ErrCopyOnly) || errors.Is(err, disklog.ErrCorrupt) || errors.Is(err, disklog.ErrBadVersion):
+	case errors.Is(err, disklog.ErrCopyOnly) || errors.Is(err, disklog.ErrCorrupt) || errors.Is(err, disklog.ErrBadVersion) ||
+		errors.As(err, new(*disklog.UnusableSuperblockError)):
 		d.heldData = "yes"
 	}
 	d.dropMetas()

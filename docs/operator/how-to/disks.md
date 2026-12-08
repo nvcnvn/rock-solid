@@ -35,9 +35,16 @@ held rock-solid data. Zeroing a drive destroys whatever it holds, so go by that 
 | Line ends | Means | Do |
 | --- | --- | --- |
 | `it never held rock-solid data` | The node found the drive blank and its format failed: the drive is too small, or a write failed | Fix the cause or take the drive off the node's devices; zeroing it loses nothing |
-| `it may have held rock-solid data` | The node found something other than a rock-solid superblock where the superblocks go (`disk holds no valid superblock but is not blank`), or could not open or read it: a partition table or filesystem on a drive you just gave it, a rock-solid disk whose superblocks were both damaged, or a wrong path | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A wrong path: fix it. Any other: a dead disk, below |
-| `it held rock-solid data`, after `unsupported format version` | A rock-solid disk written by a newer build | Start the node on a build at least as new; never zero it |
-| `it held rock-solid data` | A rock-solid disk whose log can't be opened (`log corrupt`, or block 0 damaged beside a valid copy), or one the control-plane leader refused (`its node opened it, and the control-plane leader refused its log`): declared lost, or from another cluster | A dead disk, below |
+| `it may have held rock-solid data` | The node found something other than a rock-solid superblock where the superblocks go (`disk holds no valid superblock but is not blank`), or could not open or read it: a partition table or filesystem on a drive you just gave it, a rock-solid disk whose superblocks were damaged past recognition, or a wrong path | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A wrong path: fix it. Any other: a dead disk, below |
+| `it held rock-solid data`, after `unsupported format version` | A rock-solid disk of another format version: written by a newer build, or by an older one this build no longer reads | Start the node on a build that reads it; never zero a drive the cluster still needs. To retire it, zero its first 64 MiB once `status` lists no unfound chunk |
+| `it held rock-solid data`, after `the device shrank since its format` | A rock-solid disk on a partition, logical volume or LUN made smaller since its format | Grow the device back to its size at format and restart the node; never zero it |
+| `it held rock-solid data`, after `which recovery never chooses between` | More than one superblock where the copy can sit, with block 0 unusable: a damaged copy beside a valid one, or a disk formatted again after a resize, which keeps the old format's copy | Put the device back to the size of its last format if you know it; no command picks between the copies yet, so otherwise a dead disk, below. Never zero it |
+| `it held rock-solid data` | A rock-solid disk whose log can't be opened (`log corrupt`, block 0 damaged beside a valid copy, or superblocks that hold rock-solid's mark but are damaged), or one the control-plane leader refused (`its node opened it, and the control-plane leader refused its log`): declared lost, or from another cluster | A dead disk, below |
+
+Never shrink a partition or logical volume that holds a rock-solid disk. One case is not caught: a device
+shrunk below the place of its superblock copy (up to 64 MiB in) whose first 4 KiB is also zeroed reads as
+blank, and its node formats it, destroying the log that growing the device back would have restored
+([Superblock repair](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/log-cleaning.md#superblock-repair)).
 
 A dead disk that held this cluster's data may hold the last clean copy of some chunks. Don't zero it:
 `rock-solid explain disk <id>` says what it holds and when its rebuild starts, and

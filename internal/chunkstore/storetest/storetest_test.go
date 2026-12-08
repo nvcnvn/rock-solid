@@ -182,8 +182,8 @@ func TestADeviceWithNoValidSuperblockIsLeftAsItWas(t *testing.T) {
 	}
 }
 
-// A device reported failed after recovery repaired block 0 from its valid copy, then failed a read,
-// differs from what it was only in block 0, now the copy's superblock.
+// A device reported failed after recovery repaired block 0 from its valid copy, then failed a read
+// past every place a copy can sit, differs from what it was only in block 0, now the copy's superblock.
 func TestAFailedDeviceIsWrittenOnlyByItsSuperblockRepair(t *testing.T) {
 	d := storetest.NewSimDisk(1)
 	r := storetest.NewRig(t, d, storetest.Config())
@@ -196,11 +196,11 @@ func TestAFailedDeviceIsWrittenOnlyByItsSuperblockRepair(t *testing.T) {
 	b0, rest := d.D.Read(0, 1), diskSum(d, 1)
 	d.Restart()
 	d.D.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {
-		return op.Kind == core.ActDiskRead && op.LBA > geo.SuperblockCopyLBA()
+		return op.Kind == core.ActDiskRead && op.LBA >= disklog.MaxSegmentBytes/core.BlockSize
 	}})
 	r, act, _ := storetest.StartRig(t, d, storetest.Config(), core.NewRand(1))
 	if act != chunkstore.StartFailed {
-		t.Fatalf("a device whose reads fail past its copy: %v, %v", act, r.S.Err())
+		t.Fatalf("a device whose reads fail past every copy place: %v, %v", act, r.S.Err())
 	}
 	if diskSum(d, 1) != rest {
 		t.Fatal("starting the device changed a block other than block 0")
