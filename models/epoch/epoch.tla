@@ -1,5 +1,5 @@
 ------------------------------- MODULE epoch -------------------------------
-\* The epoch change protocol of docs/design.md, "Epoch changes and failure
+\* The epoch change protocol of docs/design/epochs.md, "Epoch changes and failure
 \* detection": placement tables numbering each PG's intervals, requests checked
 \* against their PG's interval, peering across every interval since the last
 \* activated one, missing lists, versions merged on the version below them,
@@ -42,7 +42,7 @@ CONSTANTS
     TornLists,  \* TRUE: Peer may find members holding part of a later version (U)
     Bugs
 
-\* Lease constants of design.md "Lease time", in units of 10 ms and per mille.
+\* Lease constants of docs/design/epochs.md "Lease time", in units of 10 ms and per mille.
 Lease == 400          \* primary_lease, 4 s
 Drift == 10           \* lease_drift, 1%
 RateGap == 10         \* rate_gap, 100 ms
@@ -2368,7 +2368,8 @@ Freeze(n, kind) ==
 \* which ends the node's leases and draws a new run ID.
 \* After a stop in place, the messages queued for it arrive ahead of any
 \* request sent after them. The model leaves out a stop in place that no
-\* queued grantor message spans (design.md, open question on kvm-clock stops).
+\* queued grantor message spans (docs/design/roadmap.md, open question on kvm-clock
+\* stops).
 Thaw(n) ==
     /\ Clocks
     /\ frz[n] \in {"pause", "stop"}
@@ -3139,7 +3140,6 @@ MinLive1 == [p \in PGs |-> 1]
 MaintPG2 == [p \in PGs |-> p = 2]
 Mem3 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3>>]
 Mem3Wide == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3, 1>>]
-Mem4 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 4>>]
 Nodes3 == {1, 2, 3}
 Nodes4 == {1, 2, 3, 4}
 Exact == [n \in Nodes4 |-> {1000}]
@@ -3693,7 +3693,7 @@ HandoverHide == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "susp", "hide", 
 \* that suspend, with the lease rates and slews;
 HandoverHideClocks == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "susp", "hide"})
 
-\* a kvm-clock guest stopped in place, with no partition (design.md, open
+\* a kvm-clock guest stopped in place, with no partition (docs/design/roadmap.md, open
 \* question on kvm-clock stops);
 HandoverStop == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "stop", "fast"})
 \* a process restart;

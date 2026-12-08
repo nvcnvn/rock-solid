@@ -1,5 +1,5 @@
 -------------------------------- MODULE voters --------------------------------
-\* Voter replacement (docs/design.md, "Replica placement and replacement"): one Raft group's
+\* Voter replacement (docs/design/metastore-raft.md, "Replica placement and replacement"): one Raft group's
 \* log, terms and elections, its configurations as etcd-raft applies them, the replacement
 \* that joins as a learner, catches up and is swapped in for a dropped voter by one joint
 \* change that the leader then leaves, a leader the plan drops handing its leadership on,
