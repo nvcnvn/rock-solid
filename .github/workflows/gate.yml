@@ -33,10 +33,14 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       # sys2-gate keeps its own module and build caches, so the Actions cache would only fetch them again.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -46,6 +50,11 @@ jobs:
       - run: scripts/lint.sh --full
         env:
           MODEL_GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
+      - if: failure() || cancelled()
+        run: gh run cancel "$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   # go test by package: the two slowest alone, the next two together, the rest together.
   test:
@@ -57,8 +66,13 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -101,6 +115,11 @@ jobs:
           for seed in 2 3; do
             RS_CRASH_SEED=$seed go test -count=1 -run '^TestCrashOnARealDisk$' ./internal/driver/uring/
           done
+      - if: failure() || cancelled()
+        run: gh run cancel "$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   # scripts/seeds.sh in the units the changes job planned (scripts/gate-plan.sh --seeds), each job on
   # its runner. A Mac runner keeps its own Go caches.
@@ -114,8 +133,13 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -125,6 +149,11 @@ jobs:
       - run: ${RS_WRAP:-} scripts/seeds.sh
         env:
           UNITS: ${{ matrix.units }}
+      - if: failure() || cancelled()
+        run: gh run cancel "$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   # Whether conform runs, whether test and seeds do, the seeds jobs, and which earlier gate runs the
   # plan waits for.
@@ -257,16 +286,26 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.models) }}
     runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "17"
-      - run: |
-          status=0
-          # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
-          ${RS_WRAP:-} scripts/models.sh ci $CONFIGS | tee models.log || status=$?
+      # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+      - run: ${RS_WRAP:-} scripts/models.sh ci $CONFIGS | tee models.log
+        env:
+          CONFIGS: ${{ matrix.configs }}
+          CI_LIMIT: 2000
+      # The passes found before a failure, a timeout or the run's cancel are saved too: their keys hold all
+      # their inputs, and the gate run after a fix finds them cached.
+      - if: always()
+        run: |
           grep -E '^(ok|FAIL) ' models.log >>"$GITHUB_STEP_SUMMARY" || true
           i=0
           for c in $CONFIGS; do
@@ -274,35 +313,41 @@ jobs:
             grep "^ok   $c: " models.log >pass/$i/result || rm -r pass/$i
             i=$((i + 1))
           done
-          exit $status
         env:
           CONFIGS: ${{ matrix.configs }}
-          CI_LIMIT: 2000
       # One save per configuration a job may hold, the plan's 16.
-      - if: ${{ !cancelled() && hashFiles('pass/0/result') != '' }}
+      - if: ${{ always() && hashFiles('pass/0/result') != '' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pass/0
           key: ${{ fromJSON(matrix.keys)[0] }}
-      - { if: "!cancelled() && hashFiles('pass/1/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/1, key: "${{ fromJSON(matrix.keys)[1] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/2/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/2, key: "${{ fromJSON(matrix.keys)[2] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/3/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/3, key: "${{ fromJSON(matrix.keys)[3] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/4/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/4, key: "${{ fromJSON(matrix.keys)[4] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/5/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/5, key: "${{ fromJSON(matrix.keys)[5] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/6/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/6, key: "${{ fromJSON(matrix.keys)[6] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/7/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/7, key: "${{ fromJSON(matrix.keys)[7] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/8/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/8, key: "${{ fromJSON(matrix.keys)[8] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/9/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/9, key: "${{ fromJSON(matrix.keys)[9] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/10/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/10, key: "${{ fromJSON(matrix.keys)[10] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/11/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/11, key: "${{ fromJSON(matrix.keys)[11] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/12/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/12, key: "${{ fromJSON(matrix.keys)[12] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/13/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/13, key: "${{ fromJSON(matrix.keys)[13] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/14/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/14, key: "${{ fromJSON(matrix.keys)[14] }}" } }
-      - { if: "!cancelled() && hashFiles('pass/15/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/15, key: "${{ fromJSON(matrix.keys)[15] }}" } }
+      - { if: "always() && hashFiles('pass/1/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/1, key: "${{ fromJSON(matrix.keys)[1] }}" } }
+      - { if: "always() && hashFiles('pass/2/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/2, key: "${{ fromJSON(matrix.keys)[2] }}" } }
+      - { if: "always() && hashFiles('pass/3/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/3, key: "${{ fromJSON(matrix.keys)[3] }}" } }
+      - { if: "always() && hashFiles('pass/4/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/4, key: "${{ fromJSON(matrix.keys)[4] }}" } }
+      - { if: "always() && hashFiles('pass/5/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/5, key: "${{ fromJSON(matrix.keys)[5] }}" } }
+      - { if: "always() && hashFiles('pass/6/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/6, key: "${{ fromJSON(matrix.keys)[6] }}" } }
+      - { if: "always() && hashFiles('pass/7/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/7, key: "${{ fromJSON(matrix.keys)[7] }}" } }
+      - { if: "always() && hashFiles('pass/8/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/8, key: "${{ fromJSON(matrix.keys)[8] }}" } }
+      - { if: "always() && hashFiles('pass/9/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/9, key: "${{ fromJSON(matrix.keys)[9] }}" } }
+      - { if: "always() && hashFiles('pass/10/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/10, key: "${{ fromJSON(matrix.keys)[10] }}" } }
+      - { if: "always() && hashFiles('pass/11/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/11, key: "${{ fromJSON(matrix.keys)[11] }}" } }
+      - { if: "always() && hashFiles('pass/12/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/12, key: "${{ fromJSON(matrix.keys)[12] }}" } }
+      - { if: "always() && hashFiles('pass/13/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/13, key: "${{ fromJSON(matrix.keys)[13] }}" } }
+      - { if: "always() && hashFiles('pass/14/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/14, key: "${{ fromJSON(matrix.keys)[14] }}" } }
+      - { if: "always() && hashFiles('pass/15/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/15, key: "${{ fromJSON(matrix.keys)[15] }}" } }
+      - if: failure() || cancelled()
+        run: gh run cancel "$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   conform:
     needs: changes
     if: needs.changes.outputs.conform == 'true'
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/conform.yml
     with:
       scripted: true
