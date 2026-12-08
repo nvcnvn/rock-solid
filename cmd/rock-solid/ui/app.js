@@ -2,8 +2,10 @@
 // Each document field is read as var.field off a variable named for its type, which
 // TestPageReadsDocumentFields checks against the json tags of internal/ops: st Status, n NodeStatus,
 // d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, r Rebuild, it Item, v Violation,
-// cm MapSource, pl PoolState, pd PoolDisk. The test refuses ?., a document variable indexed with [ or
-// destructured, and var.field.field, which it could not check.
+// cm MapSource, pl PoolState, pd PoolDisk; of explain's document x ExplainDoc, pm PGMember, src Source,
+// pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, hl DiskHealth, lf LogFill and
+// sg Segments. The test refuses ?., a document variable indexed with [ or destructured,
+// var.field.field, which it could not check, and explain's lines, the command line's text.
 const LEARN = document.body.dataset.learn, ACTIONS = document.body.dataset.actions === "true";
 const expanded = new Set();
 let lastGood = 0, doc = null, drawerCmd = "";
@@ -21,7 +23,7 @@ function h(tag, attrs, ...kids) {
 const nodeName = (id) => "node-" + id;
 const learn = (post, anchor, text) => h("a", { class: "learn", href: LEARN + "blogs/" + post + "#" + anchor, target: "_blank", rel: "noreferrer" }, "Learn: " + text);
 const bytes = (b) => { const u = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + " " + u[i]; };
-const pct = (x) => (x < 10 ? x.toFixed(1) : Math.round(x)) + "%";
+const pct = (f) => (f < 10 ? f.toFixed(1) : Math.round(f)) + "%";
 
 // explainArgs is the kind and name of a `rock-solid explain <kind> <name>` command, null for another command.
 function explainArgs(cmd) {
@@ -37,17 +39,19 @@ async function showExplain() {
   at.textContent = res.headers.get("X-Read-At") ? "read at " + res.headers.get("X-Read-At") : "";
 }
 function openExplain(cmd) {
+  const a = explainArgs(cmd);
+  if (a && SCREENS.includes(a.kind)) { closeExplain(); location.hash = a.kind + "/" + encodeURIComponent(a.name); return; }
   drawerCmd = cmd;
   document.getElementById("drawer-cmd").textContent = cmd;
   document.getElementById("drawer-text").textContent = "";
   document.getElementById("drawer").classList.add("open");
-  history.replaceState(null, "", "/#" + encodeURIComponent(cmd));
+  if (!screen) history.replaceState(null, "", "/#" + encodeURIComponent(cmd));
   showExplain();
 }
 function closeExplain() {
   drawerCmd = "";
   document.getElementById("drawer").classList.remove("open");
-  history.replaceState(null, "", "/");
+  if (!screen && location.hash) history.replaceState(null, "", "/");
 }
 function command(cmd) {
   if (!cmd) return null;
@@ -55,20 +59,23 @@ function command(cmd) {
 }
 const explainLink = (cmd, text) => h("a", { onclick: () => openExplain(cmd), title: cmd }, text);
 
-function items(title, list) {
+// items lists list's items, each with its action and the command that explains it, unless that
+// is self, the screen showing them.
+function items(title, list, self) {
   return h("section", {}, h("h2", {}, title, h("span", { class: "none" }, String(list.length))),
     list.length === 0 ? h("div", { class: "none" }, "nothing") :
     h("ul", { class: "items" }, list.map((it) => h("li", { class: "s" + it.state },
-      h("span", { class: "badge" }, it.state_name), h("span", { class: "text" }, it.text), h("span", { class: "rule" }, it.rule), command(it.explain)))));
+      h("span", { class: "badge" }, it.state_name), h("span", { class: "text" }, it.text, it.action ? h("div", { class: "none" }, "→ " + it.action) : null),
+      h("span", { class: "rule" }, it.rule), command(it.explain !== self ? it.explain : null)))));
 }
 
 // tile is a count of things by state, the ones not fine named below with a link to their explain.
-function tile(title, segments, bad, learnLink) {
-  const total = segments.reduce((sum, x) => sum + x.n, 0), open = expanded.has(title), shown = open ? bad : bad.slice(0, 6);
-  return h("section", { class: "tile" }, h("h2", {}, title, learnLink),
+function tile(title, segments, bad, learnLink, href) {
+  const total = segments.reduce((sum, seg) => sum + seg.n, 0), open = expanded.has(title), shown = open ? bad : bad.slice(0, 6);
+  return h("section", { class: "tile" }, h("h2", {}, href ? h("a", { href }, title) : title, learnLink),
     h("div", { class: "total" }, total),
-    total ? h("div", { class: "bar" }, segments.filter((x) => x.n > 0).map((x) => h("span", { class: x.cls, style: "flex:" + x.n, title: x.n + " " + x.label }))) : null,
-    h("div", { class: "legend" }, segments.filter((x) => x.n > 0).map((x) => h("span", { class: x.cls }, h("i"), x.n + " " + x.label))),
+    total ? h("div", { class: "bar" }, segments.filter((seg) => seg.n > 0).map((seg) => h("span", { class: seg.cls, style: "flex:" + seg.n, title: seg.n + " " + seg.label }))) : null,
+    h("div", { class: "legend" }, segments.filter((seg) => seg.n > 0).map((seg) => h("span", { class: seg.cls }, h("i"), seg.n + " " + seg.label))),
     bad.length ? h("ul", { class: "bad" }, shown.map((b) => h("li", { class: b.cls }, explainLink(b.cmd, b.text))),
       bad.length > 6 ? h("li", {}, h("button", { class: "more", onclick: () => { open ? expanded.delete(title) : expanded.add(title); render(doc); } },
         open ? "show fewer" : "and " + (bad.length - 6) + " more")) : null) : null);
@@ -78,6 +85,9 @@ function count(list, classify) {
   for (const x of list) { const [cls, label] = classify(x); const k = cls + label; if (!segs.has(k)) segs.set(k, { cls, label, n: 0 }); segs.get(k).n++; }
   return [...segs.values()].sort((a, b) => a.cls.localeCompare(b.cls));
 }
+
+const diskState = (d) => d.mark !== "up" ? ["s3", d.mark] : d.failing ? ["s2", "failing"] : d.drain ? ["s1", "draining"] : d.maintenance ? ["s1", "maintenance"] : ["s0", "up"];
+const pgState = (p) => p.health === 3 ? ["s3", "unavailable"] : !p.known ? ["s5", "unknown"] : p.health === 2 ? ["s2", "at risk"] : p.health === 1 ? ["s1", "short"] : ["s0", "all copies"];
 
 // groupState names a metadata group's state: halted, without a majority of its voters up, short a voter, or healthy.
 function groupState(g) {
@@ -94,8 +104,6 @@ function tiles(st) {
   const nodeBad = nodes.filter((n) => n.mark && n.mark !== "up" || !n.read || n.out_of_service).map((n) => ({
     cls: n.mark === "down" ? "s3" : "s1", cmd: "rock-solid explain node " + nodeName(n.node),
     text: nodeName(n.node) + ": " + [n.mark && n.mark !== "up" ? n.mark + " in the cluster map" : "", n.out_of_service ? "out of service" : "", reach(n) ? reach(n)[1] : ""].filter(Boolean).join(", ") }));
-  const diskState = (d) => d.mark !== "up" ? ["s3", d.mark] : d.failing ? ["s2", "failing"] : d.drain ? ["s1", "draining"] : d.maintenance ? ["s1", "maintenance"] : ["s0", "up"];
-  const pgState = (p) => p.health === 3 ? ["s3", "unavailable"] : !p.known ? ["s5", "unknown"] : p.health === 2 ? ["s2", "at risk"] : p.health === 1 ? ["s1", "short"] : ["s0", "all copies"];
   const mountState = (m) => m.state === "working" ? ["s0", "working"] : m.state === "cut off" ? ["s3", "cut off"] : m.state === "can't reach" ? ["s5", "can't reach"] : ["s1", m.state];
   const pgs = [5, 4, 3, 2, 1, 0].flatMap((worst) => st.pgs.filter((p) => p.health === worst && pgState(p)[0] !== "s0"));
   return h("div", { class: "tiles" },
@@ -107,7 +115,7 @@ function tiles(st) {
       learn("02-chunks-and-placement.md", "placement-groups-hash-chunks-into-buckets", "placement groups")),
     tile("Metadata groups", count(st.groups, groupState), st.groups.filter((g) => groupState(g)[0] !== "s0").map((g) => ({ cls: groupState(g)[0], cmd: "rock-solid explain group " + g.group,
       text: (g.control_plane ? "control plane" : "group " + g.group) + ": " + groupState(g)[1] + ", " + g.up + " of " + g.voters.length + " voters up" })),
-      learn("08-the-metastore.md", "multi-raft-many-small-groups", "metadata groups")),
+      learn("08-the-metastore.md", "multi-raft-many-small-groups", "metadata groups"), "#groups"),
     tile("Mounts", count(st.mounts, mountState), st.mounts.filter((m) => m.state !== "working").map((m) => ({ cls: mountState(m)[0], cmd: "rock-solid explain mount " + (m.name || m.path),
       text: (m.pod || m.name || m.path) + " on " + nodeName(m.node) + ": " + m.state + (m.why ? " (" + m.why + ")" : "") })), learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions")));
 }
@@ -181,26 +189,212 @@ function clusterMap(st) {
         h("td", {}, n.kubernetes))))));
 }
 
-function render(st) {
-  const read = st.nodes.filter((n) => n.read).length, known = st.nodes.filter((n) => n.node !== 0).length;
-  document.getElementById("meta").textContent = st.cluster + " · read at " + st.at + " · read " + read + " of " + known + " nodes" + (ACTIONS ? "" : " · actions off");
-  document.title = st.state_name + " · " + st.cluster + " · rock-solid";
+// SCREENS are the explain kinds with a screen of their own; screen is the one shown, null for the
+// overview, and xdoc the newest explain document read for it.
+const SCREENS = ["pg", "disk", "group"];
+let screen = null, xdoc = null;
+
+function route() {
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const [kind, name] = hash.split("/");
+  if (hash.startsWith("rock-solid ")) { screen = null; openExplain(hash); }
+  else screen = kind === "groups" ? { kind } : SCREENS.includes(kind) && name ? { kind, name } : null;
+  if (!screen || xdoc && (xdoc.kind !== screen.kind || xdoc.name !== screen.name)) xdoc = null;
+  window.scrollTo(0, 0);
+  poll();
+}
+
+const back = () => h("a", { class: "back", href: "#" }, "← Overview");
+const screenLink = (kind, name, text) => h("a", { href: "#" + kind + "/" + encodeURIComponent(name) }, text);
+// fact is a number or verdict with what it means.
+const fact = (label, value, meaning) => h("div", { class: "fact" }, h("span", { class: "label" }, label), h("b", {}, value), h("span", { class: "meaning" }, meaning));
+const facts = (...rows) => h("div", { class: "facts" }, rows);
+function itemsOf(x) {
+  const self = "rock-solid explain " + x.kind + " " + x.name;
+  return h("div", { class: "cols" }, items("Now", x.now || [], self), items("What happens next", x.coming_up || [], self));
+}
+function title(cls, text, stateText, learnLink) {
+  return h("section", { class: "headline " + cls }, back(), h("div", { class: "state" }, text), h("div", { class: "summary" }, stateText), learnLink);
+}
+
+// pgScreen is `explain pg`'s document: what it serves, each copy, what it waits on and what comes next.
+function pgScreen(x) {
+  const p = x.pg;
+  if (!p) return [title("s5", "PG " + x.name, "no PG " + x.name + " in the cluster map")];
+  const [cls, state] = pgState(p);
+  const data = (pm) => !p.known ? ["s5", "unknown", "neither its primary nor the leader was read, so nothing says what it holds"]
+    : pm.mark !== "up" ? ["s3", "not serving", "its disk is " + pm.mark + "; it counts again once it is up and recovery has filled what it missed"]
+    : pm.short ? ["s1", "behind", "it lacks copies of some chunks, which recovery writes to it"]
+    : ["s0", "up to date", "it holds every chunk's newest version"];
+  const source = (disk) => (x.sources || []).find((src) => src.disk === disk);
+  const copies = h("section", {}, h("h2", {}, "Copies", h("span", { class: "none" }, p.clean + " of " + p.replicas + " clean")),
+    h("div", { class: "scroll" }, h("table", {}, h("tr", {}, ["disk", "node", "role", "data", "recovery source"].map((t) => h("th", {}, t))),
+      p.members.map((pm) => {
+        const [dcls, dtext, dwhy] = data(pm), src = source(pm.disk);
+        return h("tr", {}, h("td", {}, screenLink("disk", pm.disk, "disk " + pm.disk)), h("td", {}, explainLink("rock-solid explain node " + nodeName(pm.node), nodeName(pm.node))),
+          h("td", {}, pm.disk === x.acting_primary_disk ? "primary" : pm.leaving ? "leaving" : "copy", h("div", { class: "none" }, pm.mark)),
+          h("td", { class: dcls }, h("b", { class: "fg" }, dtext), h("div", { class: "none" }, dwhy)),
+          h("td", {}, src ? [h("b", {}, src.verdict), h("div", { class: "none" }, src.why)] : ""));
+      }))),
+    p.lacking ? h("p", {}, "Between them the members lack " + p.lacking + " chunk copies" + (p.recovering ? ", which recovery is writing now." : ".")) : null,
+    p.unfound ? h("p", { class: "s3 fg" }, p.unfound + " chunks are unfound: no up member holds them.") : null);
+  const waits = (x.peering_waited_disks || []).map((wd) => h("li", {}, screenLink("disk", wd.disk, "disk " + wd.disk), " on " + (wd.node ? nodeName(wd.node) : "a node not read"),
+    wd.log_full ? h("span", { class: "s3 fg" }, ": its log is full with " + wd.persisting_missing_lists + " missing lists to persist, so it answers no peering request until room frees") : ": has not answered"));
+  const noAddr = x.primary_has_no_address_for || [];
+  const serves = h("section", {}, h("h2", {}, "Serves"), x.mounts && x.mounts.length ? h("ul", { class: "plain" }, x.mounts.map((m) =>
+    h("li", {}, explainLink("rock-solid explain mount " + (m.pod || m.name || m.path), m.pod || m.name || "volume " + m.volume), " — volume " + (m.name || m.volume) + " on " + nodeName(m.node) + ", " + m.state)))
+    : h("div", { class: "none" }, "No mount names pool " + p.pool + ": its volumes are not mounted, or their nodes run a release before mounts name their pool. Every volume of pool " + p.pool + " keeps some of its chunks here."));
+  return [title(cls, "PG " + p.pool + "." + p.pg, state + ": " + (p.known ? p.clean + " of " + p.replicas + " copies clean" : "copies unknown") + ", " + p.state + (p.recovering ? ", recovering" : ""),
+      learn("02-chunks-and-placement.md", "placement-groups-hash-chunks-into-buckets", "placement groups")),
+    itemsOf(x), serves, copies,
+    waits.length ? h("section", {}, h("h2", {}, "Peering waits on"), h("ul", { class: "plain" }, waits), h("div", { class: "none" }, "The primary asked " + p.peering_asked + " times" + (p.peering_persist ? "; they owe it their persisted missing lists." : "; they owe it an answer."))) : null,
+    noAddr.length ? h("section", { class: "s3" }, h("h2", {}, "Unreachable members"), h("p", {}, "The primary's node has no address for " + noAddr.map(nodeName).join(", ") + " in its -peers, so it cannot reach their copies.")) : null,
+    h("details", { class: "raw" }, h("summary", {}, "Raw numbers"), facts(
+      fact("interval", p.interval, "the version of its member list, raised at each change"),
+      fact("replicas", p.replicas, "copies it keeps of each chunk"),
+      fact("min_live", p.min_live, "members that must be up for it to take writes"),
+      fact("up", p.up, "members up now"),
+      fact("clean", p.clean, "clean copies of its worst chunk"),
+      fact("lacking", p.lacking, "chunk copies its members lack"),
+      fact("unfound", p.unfound, "chunks no up member holds"),
+      fact("from", p.from || "none", "whose report these numbers are"),
+      fact("peering_asked", p.peering_asked, "times its peering primary asked the members it waits on")))];
+}
+
+// diskScreen is `explain disk`'s document: its health, what its loss costs, its space, wear and drain.
+function diskScreen(x) {
+  const d = (x.disks || [])[0];
+  if (!d) return [title("s5", "disk " + x.name, x.retired ? "retired: the record holds it gone" : "no disk " + x.name + " in the disk record"), x.retired ? h("section", {}, command("rock-solid explain disk " + x.name)) : null];
+  const [cls, state] = diskState(d), hl = d.health, lf = d.log_fill, sg = d.segments;
+  const share = (b) => d.blocks ? pct(100 * b / d.blocks) : "unknown";
+  const health = facts(
+    fact("cluster map", d.mark, d.mark === "up" ? "it serves its PGs" : "the leader holds it " + d.mark + (x.cause ? ": " + x.cause : "")),
+    x.rejoin ? fact("rejoins", x.rejoin, "what its return to the cluster map waits on") : null,
+    d.failing ? fact("failing", "yes", d.failing) : null,
+    d.error ? fact("store", "stopped", d.error) : null,
+    d.drain ? fact("drain", "under way", "its PG members are moving to other disks") : null,
+    d.maintenance ? fact("maintenance", "on", "an operator's mark: no refill while it lasts") : null,
+    fact("flaps", d.flaps, "times it was marked within flap_window; many mean an unstable disk or link"));
+  const pgsOf = (list) => list.map((pn, i) => [i ? ", " : "", screenLink("pg", pn.pool + "." + pn.pg, pn.pool + "." + pn.pg)]);
+  const one = x.pgs_left_one_copy_if_lost || [], pgs = x.pgs || [];
+  const lost = h("section", { class: one.length ? "s2" : "" }, h("h2", {}, "If it fails"),
+    one.length ? h("p", {}, h("b", { class: "fg" }, one.length + " PGs drop to one clean copy or none: "), pgsOf(one)) : h("p", {}, "Every PG it holds keeps two clean copies or more."),
+    h("div", { class: "none" }, pgs.length + " PGs have a member here: ", pgsOf(pgs)));
+  const tenths = sg.used_by_live_tenth, most = Math.max(1, ...tenths);
+  const unread = d.blocks ? null : h("div", { class: "none" }, "Not reported: its node was not read, so nothing says how full it is.");
+  const space = h("section", {}, h("h2", {}, "Space", learn("04-one-log-per-disk.md", "the-layout-superblock-segments-records", "blocks and segments")), unread || [
+    facts(
+      fact("fill", share(d.fill_blocks), d.fill_blocks + " of its " + d.blocks + " blocks hold live data"),
+      lf.limit_blocks ? fact("write limit", share(lf.limit_blocks), "it refuses writes that add data once its live blocks and grants reach " + lf.limit_blocks + " blocks") : null,
+      lf.used_blocks ? fact("segments in use", share(lf.used_blocks), "the blocks its used segments take, live data and garbage the cleaner has not freed yet") : null),
+    sg.used + sg.free ? [facts(
+      fact("free segments", sg.free, "empty segments, the reserve among them, ready for new writes"),
+      fact("used segments", sg.used, "segments holding records, live or not"),
+      sg.quarantined ? fact("quarantined", sg.quarantined, "segments set aside after a read error; never written again") : null,
+      fact("chunk-slot segments", sg.slot, "segments holding whole chunks written at once")),
+      h("div", { class: "hist", title: "used segments by live share" }, tenths.map((c, i) => h("div", { class: "col", title: c + " used segments " + i * 10 + "–" + (i + 1) * 10 + "% live" },
+        h("span", { style: "height:" + Math.round(100 * c / most) + "%" }), h("small", {}, i * 10 + "%")))),
+      h("div", { class: "none" }, "Used segments by the share of their blocks still live. The cleaner frees the emptiest first, so segments to the left cost little to clean.")]
+      : h("div", { class: "none" }, "Segment counts not reported: its node runs a release before them.")]);
+  const wear = h("section", {}, h("h2", {}, "Wear", learn("05-the-cleaner-and-free-space.md", "write-amplification-from-scratch", "write amplification")),
+    facts(
+      x.write_amplification ? fact("write amplification", x.write_amplification.toFixed(1) + " · " + x.write_amplification_verdict,
+        "blocks written per block of data since its store opened, " + x.write_amplification_why) : fact("write amplification", "not measured", "its log has written no data since its store opened, or its node runs a release before the counters"),
+      hl.smart_error ? fact("SMART", "unread", hl.smart_error) : !hl.smart_age_us ? fact("SMART", "not reported", "its node was not read, or reports no SMART log") :
+        fact("endurance used", hl.wear_percent + "%", "of the drive's rated endurance, as it reports it"),
+      hl.smart_age_us && !hl.smart_error ? fact("written last day", bytes(hl.written_last_day_bytes), "what the drive took in the last day; amplification multiplies the data written into this") : null,
+      hl.media_errors ? fact("media errors", hl.media_errors, hl.media_errors_last_day + " of them in the last day") : null));
+  const drain = h("section", {}, h("h2", {}, "Drain"), h("p", {}, "Draining moves every PG member off this disk before you remove it; its copies stay readable until each move is done."),
+    command("rock-solid disk drain " + d.disk));
+  return [title(cls, "disk " + d.disk, state + " on " + nodeName(d.node) + (d.path ? " · " + d.path : "")), itemsOf(x),
+    h("section", {}, h("h2", {}, "Health"), health), lost, space, wear, drain];
+}
+
+// groupRank orders metadata groups worst first: halted, then by health.
+const groupRank = (g) => g.halted > 0 ? 10 : g.health;
+const groupName = (g) => g.control_plane ? "control-plane" : String(g.group);
+
+// groupsScreen is `status`'s metadata groups, worst first.
+function groupsScreen(st) {
+  const gs = [...st.groups].sort((a, b) => groupRank(b) - groupRank(a)), short = gs.filter((g) => g.up < g.voters.length), noSpare = gs.filter((g) => !g.keeps_majority_losing_one_more);
+  const actionOf = (g) => st.now.filter((it) => it.explain === "rock-solid explain group " + groupName(g)).map((it) => it.action).filter(Boolean)[0];
+  return [h("section", { class: "headline " + (noSpare.length ? "s2" : "s0") }, back(), h("div", { class: "state" }, "Metadata groups"),
+      h("div", { class: "summary" }, gs.length + " groups, " + short.length + " short a voter. " + (noSpare.length ? "Metadata cannot lose one more node: " + noSpare.map((g) => "group " + groupName(g)).join(", ") + " would lose its majority." : "Metadata can lose one more node: every group keeps a majority of its voters.")),
+      learn("08-the-metastore.md", "what-metadata-is-and-why-it-is-not-chunk-data", "metadata groups against placement groups")),
+    h("section", {}, h("div", { class: "scroll" }, h("table", {}, h("tr", {}, ["group", "state", "voters up", "leader", "why"].map((t) => h("th", {}, t))),
+      gs.map((g) => {
+        const [cls, label] = groupState(g), action = actionOf(g);
+        return h("tr", {}, h("td", {}, screenLink("group", groupName(g), g.control_plane ? "control plane" : "group " + g.group)),
+          h("td", { class: cls }, h("b", { class: "fg" }, label)), h("td", {}, g.up + " of " + g.voters.length),
+          h("td", {}, g.leader ? "replica " + g.leader : h("span", { class: "s3 fg" }, "none")),
+          h("td", {}, g.text, action ? h("div", { class: "none" }, "Do: " + action) : null));
+      })))),
+    h("section", {}, h("h2", {}, "Words"), h("ul", { class: "plain" },
+      h("li", {}, h("b", {}, "Short a voter: "), "fewer voters up than placed; the group works while a majority is up."),
+      h("li", {}, h("b", {}, "Halted: "), "a replica stopped applying its log at an entry it could not apply. It serves nothing until the cause is fixed; its item says what to do."),
+      h("li", {}, h("b", {}, "No majority: "), "half its voters or more are down, so it commits nothing until they return or a restore brings it back.")))];
+}
+
+// groupScreen is `explain group`'s document: each voter's progress and what the group can lose.
+function groupScreen(x) {
+  const g = x.group;
+  if (!g) return [title("s5", "group " + x.name, "no group " + x.name)];
+  const [cls, label] = groupState(g), reps = g.replicas || [];
+  const progress = (gr) => !gr ? ["s5", "not read", "its node did not answer"] : gr.progress === "leader" ? ["s0", "leader", "commit " + gr.commit + ", term " + gr.term]
+    : gr.progress === "up to date" ? ["s0", "up to date", "it holds every entry the leader committed"]
+    : gr.progress === "catching up" ? ["s1", "catching up", gr.entries_behind + " entries behind the leader's commit"]
+    : ["s5", "unknown", "no leader read to compare with"];
+  const summary = label + ": " + g.up + " of " + g.voters.length + " voters up" + ((x.now || []).length ? "" : "; " + g.text);
+  return [title(cls, g.control_plane ? "control-plane group" : "metadata group " + g.group, summary,
+      learn("08-the-metastore.md", "what-metadata-is-and-why-it-is-not-chunk-data", "metadata groups against placement groups")),
+    itemsOf(x),
+    h("section", { class: g.keeps_majority_losing_one_more ? "" : "s2" }, h("h2", {}, "Can it lose one more voter?"),
+      h("p", {}, h("b", { class: "fg" }, g.keeps_majority_losing_one_more ? "Yes. " : "No. "), g.up + " of " + g.voters.length + " voters are up; " +
+        (g.keeps_majority_losing_one_more ? "a majority stays up if one more stops." : "one more stopping leaves it without a majority, so it would commit nothing.")),
+      g.halted ? h("p", { class: "s4 fg" }, g.halted + " replicas halted: they stopped applying the log at an entry they could not apply, and serve nothing until the cause is fixed.") : null),
+    h("section", {}, h("h2", {}, "Voters"), h("div", { class: "scroll" }, h("table", { class: "fit" }, h("tr", {}, ["node", "replica", "disk", "progress"].map((t) => h("th", {}, t))),
+      g.voters.map((vo) => {
+        const [pcls, ptext, pwhy] = progress(reps.find((gr) => gr.id === vo.id));
+        return h("tr", {}, h("td", {}, explainLink("rock-solid explain node " + nodeName(vo.node), nodeName(vo.node))), h("td", {}, vo.id || "unknown"),
+          h("td", {}, vo.disk ? screenLink("disk", vo.disk, "disk " + vo.disk) : ""), h("td", { class: pcls }, h("b", { class: "fg" }, ptext), h("div", { class: "none" }, pwhy)));
+      })))),
+    g.purge ? h("section", {}, h("h2", {}, "Purger"), h("p", {}, g.purge)) : null,
+    (g.voter_changes || []).length ? h("section", {}, h("h2", {}, "Voter changes"), h("ul", { class: "plain" }, g.voter_changes.map((vc) => h("li", {}, nodeName(vc.node) + ": " + vc.text + (vc.done ? " (done)" : ""))))) : null];
+}
+
+function overview(st) {
   const viol = st.violations.length ? h("section", { class: "s4" }, h("h2", {}, "Safety check failed"),
     h("ul", { class: "items" }, st.violations.map((v) => h("li", {}, h("span", { class: "rule" }, v.check), h("span", { class: "text" }, v.text))))) : null;
-  document.getElementById("main").replaceChildren(...[
+  return [
     h("section", { class: "headline s" + st.state }, h("div", { class: "state" }, st.state_name),
       h("div", { class: "summary" }, st.summary),
       st.action ? h("div", { class: "next" }, h("b", {}, "Next:"), command(st.action), st.rule ? h("span", { class: "rule" }, st.rule) : null) : null),
     viol,
     h("div", { class: "cols" }, items("Now", st.now), items("Coming up", st.coming_up)),
-    tiles(st), capacity(st), recovery(st), clusterMap(st)].filter(Boolean));
+    tiles(st), capacity(st), recovery(st), clusterMap(st)];
+}
+
+function render(st) {
+  const read = st.nodes.filter((n) => n.read).length, known = st.nodes.filter((n) => n.node !== 0).length;
+  document.getElementById("meta").textContent = st.cluster + " · read at " + st.at + " · read " + read + " of " + known + " nodes" + (ACTIONS ? "" : " · actions off");
+  document.title = (screen ? (screen.name ? screen.kind + " " + screen.name : screen.kind) : st.state_name) + " · " + st.cluster + " · rock-solid";
+  const views = { pg: pgScreen, disk: diskScreen, group: groupScreen };
+  const body = !screen ? overview(st) : screen.kind === "groups" ? groupsScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
+  document.getElementById("main").replaceChildren(...body.filter(Boolean));
 }
 
 async function poll() {
   try {
     const res = await fetch("/api/status");
-    if (res.ok) { doc = await res.json(); lastGood = Date.now(); render(doc); if (drawerCmd) showExplain(); }
-    else if (!doc) document.getElementById("meta").textContent = await res.text();
+    if (res.ok) {
+      doc = await res.json(); lastGood = Date.now();
+      const want = screen && screen.name ? screen : null;
+      if (want) {
+        const xr = await fetch("/api/explain?o=json&kind=" + encodeURIComponent(want.kind) + "&name=" + encodeURIComponent(want.name));
+        if (screen === want) xdoc = xr.ok ? await xr.json() : { kind: want.kind, name: want.name };
+      }
+      render(doc); if (drawerCmd) showExplain();
+    } else if (!doc) document.getElementById("meta").textContent = await res.text();
   } catch (e) { /* shown below as a stale read */ }
   const el = document.getElementById("poll"), age = (Date.now() - lastGood) / 1000;
   el.className = lastGood && age > 6 ? "stale" : "";
@@ -208,6 +402,6 @@ async function poll() {
 }
 document.getElementById("drawer-close").onclick = closeExplain;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeExplain(); });
-if (location.hash.length > 1) openExplain(decodeURIComponent(location.hash.slice(1)));
-poll();
+window.addEventListener("hashchange", route);
+route();
 setInterval(poll, 2000);

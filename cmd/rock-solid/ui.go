@@ -152,21 +152,27 @@ func (u *ui) status(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(statusJSON(st))
 }
 
-// explain serves `explain <kind> <name>`'s text of the newest read.
+// explain serves `explain <kind> <name>`'s text of the newest read, or with o=json its document.
 func (u *ui) explain(w http.ResponseWriter, r *http.Request) {
 	st := u.last()
 	if st == nil {
 		http.Error(w, "no read of the cluster yet", http.StatusServiceUnavailable)
 		return
 	}
-	s, err := st.Explain(r.URL.Query().Get("kind"), r.URL.Query().Get("name"))
+	q := r.URL.Query()
+	d, err := st.ExplainDoc(q.Get("kind"), q.Get("name"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Read-At", st.At)
-	_, _ = io.WriteString(w, s)
+	if q.Get("o") == "json" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(explainJSON(d))
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, strings.Join(d.Lines, "\n")+"\n")
 }
 
 // actionFlags are the flags a node action takes from the page, each with whether it takes a value;

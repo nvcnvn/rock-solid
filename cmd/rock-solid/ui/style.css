@@ -52,6 +52,7 @@ ul.items .text { flex: 1; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
 .scroll table { min-width: 640px; }
+.scroll table.fit { min-width: 0; }
 th { font-size: 12px; color: var(--muted); font-weight: 600; border-top: 0; }
 th.split, td.split { border-left: 2px solid var(--line); }
 .cap .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 13px; }
@@ -68,7 +69,28 @@ th.split, td.split { border-left: 2px solid var(--line); }
 #drawer .top code { flex: 1; }
 .s0 { --sc: var(--s0); --sbg: var(--s0-bg); } .s1 { --sc: var(--s1); --sbg: var(--s1-bg); } .s2 { --sc: var(--s2); --sbg: var(--s2-bg); }
 .s3 { --sc: var(--s3); --sbg: var(--s3-bg); } .s4 { --sc: var(--s4); --sbg: var(--s4-bg); } .s5 { --sc: var(--s5); --sbg: var(--s5-bg); }
+.back { display: inline-block; font-size: 13px; color: var(--muted); margin-bottom: 6px; text-decoration: none; }
+.back:hover { text-decoration: underline; }
+.headline > .learn { display: inline-block; margin-top: 6px; }
+h2 a { color: inherit; }
+ul.plain { margin: 0; padding-left: 18px; }
+ul.plain li { padding: 2px 0; }
+.facts { display: grid; grid-template-columns: minmax(9em, max-content) minmax(6em, max-content) 1fr; gap: 6px 14px; align-items: baseline; }
+.fact { display: contents; }
+.fact .label { color: var(--muted); font-size: 13px; }
+.fact .meaning { color: var(--muted); font-size: 12.5px; }
+.facts + .facts, .facts + .hist { margin-top: 12px; }
+.hist { display: flex; align-items: flex-end; gap: 4px; height: 90px; margin-bottom: 6px; }
+.hist .col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.hist .col span { width: 100%; min-height: 1px; background: var(--s0); border-radius: 3px 3px 0 0; }
+.hist .col small { font-size: 10.5px; color: var(--muted); }
+details.raw { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; }
+details.raw summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+details.raw .facts { margin-top: 10px; }
+td .none { font-size: 12.5px; }
 @media (max-width: 600px) {
+  .facts { grid-template-columns: max-content 1fr; }
+  .fact .meaning { grid-column: 1 / -1; margin: -4px 0 4px; }
   main { padding: 10px; gap: 10px; }
   header { padding: 8px 10px; }
   section, .card { padding: 12px; }

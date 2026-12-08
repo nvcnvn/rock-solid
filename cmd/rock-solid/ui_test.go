@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -269,24 +273,28 @@ func TestCapacityReadsDocumentFields(t *testing.T) {
 // docVars are the variables the page reads each document type off, as app.js's header names them.
 var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops.DiskStatus{}, "p": ops.PGStatus{}, "g": ops.GroupStatus{},
 	"m": ops.MountStatus{}, "c": ops.Capacity{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
-	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}}
+	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}, "x": ops.ExplainDoc{}, "pm": ops.PGMember{}, "src": ops.Source{}, "pn": ops.PGName{},
+	"wd": ops.WaitedDisk{}, "gr": ops.GroupReplica{}, "vo": ops.Voter{}, "vc": ops.VoterChange{}, "hl": ops.DiskHealth{}, "lf": ops.LogFill{},
+	"sg": ops.Segments{}}
 
-// Every field the page reads off a document is a field of that document's type in status -o json, so a
-// field renamed or dropped there fails here rather than as a blank on a screen. A read this cannot
-// check (optional chaining, indexing or destructuring a document variable, a field of a field) fails too.
+// Every field the page reads off a document is a field of that document's type in status -o json or
+// explain -o json, so a field renamed or dropped there fails here rather than as a blank on a screen.
+// A read this cannot check (optional chaining, indexing or destructuring a document variable, a
+// field of a field) fails too, and so does reading explain's lines, which are the command line's text.
 func TestPageReadsDocumentFields(t *testing.T) {
 	script := uiFile(t, "app.js")
 	code := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAllString(script, "")
-	for _, bad := range []*regexp.Regexp{regexp.MustCompile(`\?\.`), regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\s*\[`),
+	vars := strings.Join(slices.Sorted(maps.Keys(docVars)), "|")
+	for _, bad := range []*regexp.Regexp{regexp.MustCompile(`\?\.`), regexp.MustCompile(`\b(` + vars + `)\s*\[`),
 		regexp.MustCompile(`[}\]]\s*=\s*[\w.]+\s*[;,)\n]`), regexp.MustCompile(`\(\s*\{[^}]*\}\s*\)\s*=>`),
-		regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\.[a-z_]+\.(?:[a-z_]+\b(?:[^(\w]|$))`)} {
+		regexp.MustCompile(`\b(` + vars + `)\.[a-z_]+\.(?:[a-z_]+\b(?:[^(\w]|$))`), regexp.MustCompile(`\.lines\b`)} {
 		for _, m := range bad.FindAllString(code, -1) {
 			if !strings.HasSuffix(strings.TrimRight(m, " ;,)\n"), ".length") {
 				t.Errorf("app.js reads a document in a form the field check cannot follow: %q", m)
 			}
 		}
 	}
-	read := regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\.([a-z_]+)`).FindAllStringSubmatch(script, -1)
+	read := regexp.MustCompile(`\b(`+vars+`)\.([a-z_]+)`).FindAllStringSubmatch(code, -1)
 	seen := map[string]bool{}
 	for _, f := range read {
 		ty := reflect.TypeOf(docVars[f[1]])
@@ -295,13 +303,135 @@ func TestPageReadsDocumentFields(t *testing.T) {
 			found = found || strings.Split(ty.Field(i).Tag.Get("json"), ",")[0] == f[2]
 		}
 		if !found {
-			t.Errorf("the page reads %s.%s, which %s's status -o json does not hold", f[1], f[2], ty.Name())
+			t.Errorf("the page reads %s.%s, which %s's document does not hold", f[1], f[2], ty.Name())
 		}
 		seen[f[1]] = true
 	}
 	for name := range docVars {
 		if !seen[name] {
 			t.Errorf("the page reads nothing off %s: app.js's names and docVars have drifted apart", name)
+		}
+	}
+}
+
+// screenFunc is the body of app.js's function name.
+func screenFunc(t *testing.T, name string) string {
+	t.Helper()
+	script := uiFile(t, "app.js")
+	i := strings.Index(script, "function "+name+"(")
+	if i < 0 {
+		t.Fatalf("app.js has no %s", name)
+	}
+	body := script[i:]
+	return body[:strings.Index(body, "\n}\n")]
+}
+
+// screenDocs checks that the UI serves each named thing's explain document as `explain -o json`
+// gives it, over the saved answers of dirs, and returns the documents.
+func screenDocs(t *testing.T, kind string, names func(*ops.Status) []string, dirs ...string) []ops.ExplainDoc {
+	t.Helper()
+	var docs []ops.ExplainDoc
+	for _, dir := range dirs {
+		u := testUI(t, "--from", dir, "--kubectl", "none")
+		u.poll.last = u.poll.c.collect()
+		for _, name := range names(u.poll.last) {
+			var cli strings.Builder
+			runExplain([]string{kind, name, "--from", dir, "--kubectl", "none", "-o", "json"}, &cli, &cli)
+			w := u.get("GET", "/api/explain?o=json&kind="+kind+"&name="+url.QueryEscape(name))
+			if w.Code != http.StatusOK || w.Body.String() != cli.String() || w.Header().Get("Content-Type") != "application/json" {
+				t.Fatalf("%s: the UI's explain %s %s document is not the command's:\n%.400s\nnot\n%.400s", dir, kind, name, w.Body, cli.String())
+			}
+			var d ops.ExplainDoc
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+			docs = append(docs, d)
+		}
+	}
+	return docs
+}
+
+var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3"}
+
+// The PG screen renders `explain pg -o json`'s document, the UI's equal to the command's: the volumes
+// and pods it serves, each copy up to date or behind with its recovery source, what happens next,
+// what its peering waits on, the raw numbers behind a toggle and Learn on placement groups.
+func TestPGScreen(t *testing.T) {
+	docs := screenDocs(t, "pg", func(st *ops.Status) (out []string) {
+		for _, p := range st.PGs {
+			out = append(out, fmt.Sprintf("%d.%d", p.Pool, p.PG))
+		}
+		return out
+	}, screenFixtures...)
+	behind := false
+	for _, d := range docs {
+		if d.PG == nil || len(d.Sources) != len(d.PG.Members) {
+			t.Fatalf("explain pg %s: %+v", d.Name, d)
+		}
+		behind = behind || slices.ContainsFunc(d.PG.Members, func(m ops.PGMember) bool { return m.Short || m.Mark != "up" })
+	}
+	if !behind {
+		t.Errorf("no fixture's PG has a copy behind or down to render")
+	}
+	body := screenFunc(t, "pgScreen")
+	for _, want := range []string{"x.mounts", `"up to date"`, `"behind"`, "pm.short", "x.sources", "x.now", "itemsOf(x)", "x.peering_waited_disks", "wd.log_full",
+		"x.primary_has_no_address_for", `h("details"`, "Raw numbers", `"placement-groups-hash-chunks-into-buckets"`} {
+		if !strings.Contains(body, want) && !strings.Contains(screenFunc(t, "itemsOf"), want) {
+			t.Errorf("the PG screen lacks %s", want)
+		}
+	}
+}
+
+// The groups screen lists `status -o json`'s metadata groups worst first, a halted one first of
+// all, with the count short a replica and whether metadata can lose one more node; a group's screen
+// renders `explain group -o json`, each voter up to date or catching up.
+func TestGroupsScreen(t *testing.T) {
+	docs := screenDocs(t, "group", func(st *ops.Status) (out []string) {
+		for _, g := range st.Groups {
+			out = append(out, map[bool]string{true: "control-plane", false: strconv.FormatUint(g.Group, 10)}[g.Control])
+		}
+		return out
+	}, screenFixtures...)
+	lost := false
+	for _, d := range docs {
+		lost = lost || d.Group != nil && !d.Group.Spare
+	}
+	if !lost {
+		t.Errorf("no fixture's group lacks a spare voter to render")
+	}
+	if !regexp.MustCompile(`groupRank = \(g\) => g\.halted > 0 \? 10 : g\.health;`).MatchString(uiFile(t, "app.js")) ||
+		!strings.Contains(screenFunc(t, "groupsScreen"), "sort((a, b) => groupRank(b) - groupRank(a))") {
+		t.Errorf("the groups screen does not order halted groups first, then by health")
+	}
+	for name, wants := range map[string][]string{
+		"groupsScreen": {"g.up < g.voters.length", "g.keeps_majority_losing_one_more", "Halted: ", "it.action", `"what-metadata-is-and-why-it-is-not-chunk-data"`},
+		"groupScreen":  {`"up to date"`, `"catching up"`, "gr.entries_behind", "g.keeps_majority_losing_one_more", "g.halted", "itemsOf(x)"}} {
+		for _, want := range wants {
+			if !strings.Contains(screenFunc(t, name), want) {
+				t.Errorf("%s lacks %s", name, want)
+			}
+		}
+	}
+}
+
+// The disk screen renders `explain disk -o json`: its health, the PGs left with one copy if it
+// fails, its fill against write_limit, its segments by live share, write amplification with its
+// verdict, wear against its rating, the drain command and Learn on blocks and segments.
+func TestDiskScreen(t *testing.T) {
+	docs := screenDocs(t, "disk", func(st *ops.Status) (out []string) {
+		for _, d := range st.Disks {
+			out = append(out, strconv.Itoa(int(d.Disk)))
+		}
+		return out
+	}, screenFixtures...)
+	if len(docs) == 0 || !slices.ContainsFunc(docs, func(d ops.ExplainDoc) bool { return len(d.Disks) == 1 && d.Disks[0].Mark == "down" }) {
+		t.Errorf("no fixture's disk is down to render")
+	}
+	body := screenFunc(t, "diskScreen")
+	for _, want := range []string{"x.pgs_left_one_copy_if_lost", "lf.limit_blocks", "d.fill_blocks", "sg.used_by_live_tenth", "x.write_amplification_verdict",
+		"x.write_amplification_why", "hl.wear_percent", `"rock-solid disk drain "`, "x.cause", "x.rejoin", `"the-layout-superblock-segments-records"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the disk screen lacks %s", want)
 		}
 	}
 }

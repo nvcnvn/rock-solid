@@ -478,6 +478,12 @@ func statusJSON(st *ops.Status) []byte {
 	return append(b, '\n')
 }
 
+// explainJSON is `explain -o json`'s document d, which the UI serves too.
+func explainJSON(d *ops.ExplainDoc) []byte {
+	b, _ := json.MarshalIndent(d, "", "  ")
+	return append(b, '\n')
+}
+
 // parseAnyOrder parses args with flags before, between or after the arguments, and returns the arguments; a -- ends the flags.
 func parseAnyOrder(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
@@ -563,8 +569,7 @@ func runExplain(args []string, stdout, stderr io.Writer) int {
 	s, err := st.Explain(kind, name)
 	if err == nil && *out == "json" {
 		d, _ := st.ExplainDoc(kind, name)
-		b, _ := json.MarshalIndent(d, "", "  ")
-		s = string(b) + "\n"
+		s = string(explainJSON(d))
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)

@@ -57,8 +57,13 @@ verdict as a document (with `--watch`, one per line). Each command reads the nod
 `rock-solid ui` reads the cluster every 2 s, as `status --watch` does, and serves what `status -o json` holds
 as one page: the state with its margin, next deadline and action, Now and Coming up, nodes, disks, PGs,
 metadata groups and mounts by state, capacity, rebuilds, and the cluster map beside each node's own report.
-Each item and each node, disk or PG named opens `explain`'s answer for it. It finds the nodes with the same
-flags as `status`, so it runs wherever `status` does, a laptop included:
+A PG, a disk or a metadata group named opens its own screen, drawn from `explain -o json`'s document for
+it: a PG's copies, each up to date or behind, the mounts it serves and what happens next; a disk's health,
+the PGs left with one copy if it fails, its fill, segments, write amplification and wear, and its drain
+command; a group's voters, each up to date or catching up, and whether it can lose one more. The metadata
+groups tile opens every group, worst first, with whether metadata can lose one more node. Any other item
+or node opens `explain`'s answer for it. It finds the nodes with the same flags as `status`, so it runs
+wherever `status` does, a laptop included:
 
 ```sh
 rock-solid ui --nodes 10.0.0.1:9400 --kubectl none
