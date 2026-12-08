@@ -152,10 +152,10 @@ type plants struct {
 	// staleKept drops the whole stale check: attributes fetched before the machine's own change,
 	// or before a later request for the inode, are written as fetched.
 	staleKept bool
-	// readPastWrite sends a READ without waiting for the WRITEs of its bytes sent before it.
-	readPastWrite bool
+	// readPastWrite sends a READ without waiting for the WRITEs of its bytes sent before it,
+	// resentUnsorted serves the requests the kernel resent in the order it resent them, and
 	// lastingMissing takes a Read answered with an error that lasts as finding no key.
-	lastingMissing bool
+	readPastWrite, resentUnsorted, lastingMissing bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
 	// behind a release in flight, not until its registration is answered, fencedServed serves a
 	// handle of a session the mount has left, and handOutStale hands out a handle for an open

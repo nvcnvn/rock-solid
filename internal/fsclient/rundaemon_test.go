@@ -195,6 +195,9 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			d.h = lease.NewHolder(daemonLease)
 			d.renewLease()
 			d.leaseOut, _ = d.n.Clock().When(r.s.Time(), d.leaseEnd)
+			if old != nil {
+				d.dry()
+			}
 			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
 			d.g.m.plant, d.g.plant = r.plant, r.plant
 			// lastingMissing goes on the second mount only, whose opens' ENOENT the run may excuse.
@@ -687,7 +690,7 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 }
 
 // dry hands the mount every request the kernel queued, as the frontend reads the device dry
-// before a resume and a meta answer.
+// at an adoption, before a resume and a meta answer.
 func (d *daemon) dry() {
 	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
 		d.frames = append(d.frames, fr)

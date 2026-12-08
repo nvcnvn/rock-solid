@@ -556,3 +556,30 @@ func TestASuccessorCommitsALostFilesAttributesAtTheCloseThatFails(t *testing.T) 
 		t.Fatalf("after the close that took the lost writes' EIO the attributes are %+v, as before the overwrite", a)
 	}
 }
+
+// A resumed mount serves the requests the kernel resent in the order it first sent them, which
+// their uniques keep, not the order of its processing hash it resends them in (fuse_resend): a
+// READ sent after a WRITE of its bytes but resent before it still waits for it. resentUnsorted
+// serves them as resent.
+func TestAResumedMountServesResentRequestsInTheOrderFirstSent(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		resentInOrder(t, planted)
+	}
+}
+
+func resentInOrder(t *testing.T, planted bool) {
+	ctx, g, out, _ := resumedMount(t, plants{resentUnsorted: planted}, Handle{Fh: 3, Ino: 6})
+	for _, r := range []fuseproto.Request{
+		{Opcode: fuseproto.OpRead, Unique: 10 | fuseproto.UniqueResend, NodeID: 6, Fh: 3, Size: 4},
+		{Opcode: fuseproto.OpWrite, Unique: 8 | fuseproto.UniqueResend, NodeID: 6, Fh: 3, Size: 4, Data: []byte("new!")},
+	} {
+		if err := g.Request(ctx, 0, fuseproto.AppendRequest(nil, &r), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.Settled()
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	if behind := len(g.m.behind) == 1 && g.m.behind[0].req.Opcode == fuseproto.OpRead; len(g.waiting) != 0 || behind == planted {
+		t.Fatalf("planted %v: %d held, %d READs behind the WRITE resent after them", planted, len(g.waiting), len(g.m.behind))
+	}
+}

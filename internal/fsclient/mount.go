@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -230,10 +231,16 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 	g.replay(ctx)
 }
 
-// replay serves the requests held while the lease had lapsed or the volume's pool was unknown.
+// replay serves the requests held while the lease had lapsed or the volume's pool was unknown,
+// those the kernel resent first and in the order it first sent them, by unique: it resends them in
+// its processing hash's order (fuse_resend), so a READ could overtake the WRITE of its bytes it
+// must wait for (Machine.read).
 func (g *Mount) replay(ctx *core.Context) {
 	if g.cfg.Pool == 0 {
 		return
+	}
+	if !g.plant.resentUnsorted {
+		slices.SortStableFunc(g.waiting, func(a, b waitingFrame) int { return cmp.Compare(resentOrder(a.frame), resentOrder(b.frame)) })
 	}
 	for i := range g.waiting {
 		if err := g.Request(ctx, g.waiting[i].now, g.waiting[i].frame, g.out); err != nil {
@@ -247,10 +254,12 @@ func (g *Mount) replay(ctx *core.Context) {
 // before the session's first SetSession. Until Settled, the mount holds every request and answers
 // no drain, as while its lease has lapsed: its predecessor's chunk writes may still land, so none
 // of its files may close and no drain may count them done. It holds the requests until it has a
-// shard map too, as the kernel resends them at once. It numbers its handles from inc, a start time
-// in microseconds, above every handle the predecessor gave the kernel: each took an open's
-// registration, far longer than a microsecond, since the predecessor's own start. The machine
-// takes handles and locks, those the predecessor listed (Handles, Locks), as its own.
+// shard map too, as the kernel resends them at once, and serves those it resent in the order it
+// first sent them (replay); the caller reads them all before the first SetSession. It numbers its
+// handles from inc, a start time in microseconds, above every handle the predecessor gave the
+// kernel: each took an open's registration, far longer than a microsecond, since the
+// predecessor's own start. The machine takes handles and locks, those the predecessor listed
+// (Handles, Locks), as its own.
 func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle, locks []Lock) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
 	g.params, g.inited = p, true
@@ -303,6 +312,14 @@ func (g *Mount) Resumed(out *MountOutput) {
 			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 		}
 	}
+}
+
+// resentOrder is a held frame's unique if the kernel resent it, else past every unique.
+func resentOrder(frame []byte) uint64 {
+	if u := binary.LittleEndian.Uint64(frame[8:]); u&fuseproto.UniqueResend != 0 {
+		return u &^ fuseproto.UniqueResend
+	}
+	return 1<<64 - 1
 }
 
 // attrRequest reports whether frame asks for ino's attributes and was not resent: its header's
