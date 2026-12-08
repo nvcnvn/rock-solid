@@ -12,6 +12,9 @@
 \* long log: the spec terms of a follower's log a line observes are a prefix of the spec's, and
 \* a commit or applied index at most the spec's. The terms pin each entry an index counts.
 \*
+\* The code writes no line when a leader's round is durable: a Sync step comes between lines, taking
+\* none.
+\*
 \* TraceIncomplete is an invariant whose violation is the pass: the line counter passed the
 \* end. A run that finishes with no violation failed, and its search depth names the line no
 \* state could take.
@@ -80,9 +83,10 @@ Line(l) ==
 TraceInit == Init /\ line = 1
 
 TraceNext ==
-    /\ line <= Len(Trace)
-    /\ Line(Trace[line])
-    /\ line' = line + 1
+    \/ /\ line <= Len(Trace)
+       /\ Line(Trace[line])
+       /\ line' = line + 1
+    \/ \E r \in Replicas : Sync(r) /\ UNCHANGED line
 
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, line>>
 

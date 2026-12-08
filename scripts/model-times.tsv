@@ -288,6 +288,7 @@ sessions/neg-up-with-old-table.cfg	186
 sessions/neg-window-per-run.cfg	3
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
+voters/ci-drop-learner.cfg	188
 voters/ci-halt-live.cfg	12
 voters/ci-halt.cfg	815
 voters/ci-lease.cfg	311
@@ -295,13 +296,13 @@ voters/ci-leave-die-live.cfg	324
 voters/ci-leave.cfg	144
 voters/ci-live-moved.cfg	308
 voters/ci-live.cfg	12
-voters/ci-replace-crash-live.cfg	386
+voters/ci-replace-crash-live.cfg	551
 voters/ci-replace-live.cfg	109
 voters/ci-replace-rounds.cfg	111
 voters/ci-replace-twice.cfg	285
 voters/ci-replace-twice-live.cfg	419
 voters/ci-replace.cfg	432
-voters/ci-restart.cfg	510
+voters/ci-restart.cfg	524
 voters/ci-start-live-5.cfg	46
 voters/ci-start-live.cfg	1
 voters/ci-swap.cfg	737
@@ -328,6 +329,7 @@ voters/neg-no-support-ask.cfg	124
 voters/neg-notice-any-index.cfg	1
 voters/neg-notice-non-member.cfg	6
 voters/neg-one-at-a-time.cfg	13
+voters/neg-remove-first.cfg	2
 voters/neg-removed-applies-removal.cfg	46
 voters/neg-removed-deletes-at-once.cfg	6
 voters/neg-removed-keeps-lease.cfg	609

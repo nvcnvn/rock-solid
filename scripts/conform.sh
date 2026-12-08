@@ -232,9 +232,9 @@ coverage() {
 		END {
 			for (k in took) print "cover", k, took[k], "real,", stutter[k], "stutter,", traces[k] + 0, "traces"
 			if ("voters" in m) {
-				n = split("Replicate Fortify Commit Leave Apply Restart AskLeader AddLearner Swap Delete DeleteOnPlan Crash Halt Die " \
+				n = split("Replicate Fortify Commit Leave Apply Restart AskLeader AddLearner Swap Remove Delete DeleteOnPlan Crash Halt Die " \
 					"Notice Elect Transfer HandOffFails Lapse Wipe Start", a)
-				# Untaken, with why: DeleteOnPlan, enabled only with DeleteOnCommitted off; HandOffFails, which needs a
+				# Untaken, with why: Remove, as the traces have one plan; DeleteOnPlan, enabled only with DeleteOnCommitted off; HandOffFails, which needs a
 				# halted leader stepping down in the term its hand-off failed in, as the halted-silent plant baseline does;
 				# Wipe and Start, as the traces are of raftshard groups, which never lose a log, and start with every log
 				# made; the ask is CtlAsk in meta, which no trace records.
