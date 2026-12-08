@@ -365,6 +365,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 	var b strings.Builder
 	at, _ := time.Parse("2006-01-02 15:04:05 UTC", st.At)
 	ago := func(us int64) string { return Stamp(at.Add(-time.Duration(us) * time.Microsecond)) }
+	if name == "" {
+		return "", fmt.Errorf("%w: explain %s of an empty name", ErrExplain, kind)
+	}
 	switch kind {
 	case "pg":
 		pool, pg, ok := strings.Cut(name, ".")
@@ -441,7 +444,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		} else {
 			b.WriteString(fmt.Sprintf("report   %s\n", n.CantReach()))
 		}
-		if n.Error != "" {
+		if n.Error != "" && (n.Read || !strings.Contains(n.CantReach(), n.Error)) {
 			b.WriteString(fmt.Sprintf("error    %s\n", n.Error))
 		}
 		if len(n.Unanswered) > 0 {
@@ -550,8 +553,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if f.CleanerShort {
 				b.WriteString(", and the cleaner is short of clean_free")
 			}
-			if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == f.Pool && p.PG == f.PG }); f.Gated && i >= 0 &&
-				!slices.ContainsFunc(st.PGs[i].Members, func(m PGMember) bool { return m.Disk == d.Disk }) {
+			if st.floorUnnamed(&d) {
 				b.WriteString(fmt.Sprintf("; PG %d.%d no longer names this disk, so its store drops the write once the PG activates an interval without it", f.Pool, f.PG))
 			}
 			if d.Error != "" {
@@ -603,10 +605,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 		}
 		var pgs []string
-		for _, p := range st.PGs {
-			if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk }) {
-				pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
-			}
+		for _, p := range st.pgsOf(d.Disk) {
+			pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
 		}
 		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(strings.Join(pgs, " "), "none")))
 	case "pool":
@@ -638,7 +638,10 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString(fmt.Sprintf("held     %s, reprotectable %s; own data by failure domain: %s%s\n", mib(p.Held*core.BlockSize), mib(p.Reprotectable*core.BlockSize), strings.Join(own, ", "), p.reprotectHeld()))
 		}
-		if p.Ready {
+		switch {
+		case p.Ready && p.Raw == 0:
+			b.WriteString("figures  unknown: the leader runs a release that gives no raw size, so the grant cap, usable size and fit after losing the largest node are not known\n")
+		case p.Ready:
 			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit*core.BlockSize)))
 		}
 		for _, d := range p.Disks {
@@ -665,7 +668,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if g.Control {
 			title = "control-plane group"
 		}
-		b.WriteString(fmt.Sprintf("%s  %s, %s\n", title, g.Text, StateName(g.Health)))
+		b.WriteString(fmt.Sprintf("%s  %s\n", title, strings.Join(slices.Compact([]string{g.Text, StateName(g.Health)}), ", ")))
 		for _, v := range g.Voters {
 			b.WriteString("voter    " + NodeName(v.Node))
 			if v.ID != 0 {

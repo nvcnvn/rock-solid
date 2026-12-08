@@ -10,6 +10,53 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
+// Mount is a volume the node mounts, and where; its state, one of starting, waiting for volume
+// record, mounted, refusing changes, attach failed and stopped (its release below the format
+// level); Error why it waits, refuses, failed or stopped; Locks "node-local until remount" for a
+// mount whose INIT left locks to its node's kernel; LocksRefused the times another session's lock
+// refused one of its lock requests since the daemon started; SessionAgeUs how long ago it took its
+// session, Previous the session before it and PreviousFencedAgeUs how long ago it learned an owner
+// fenced that one (0 if it never did, as when it resumed it); and InHand,
+// while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
+// waits on, and each request in hand with the step it is at, the first MaxInHand lines, with
+// Oldest the request in hand the longest, a SETLKW waiting for its holder aside, with its step, and OldestAgeUs how long;
+// Ops its requests in hand and Handles its marked handles (MountOp, MountHandle); Answered the requests it answered
+// since it started and AnsweredPerSec their rate over the last whole 10 s window that ended within 20 s of the read,
+// so slow tells from stuck, once RateKnown (false until a window has passed, and from a release before it); CacheUs
+// how long the kernel may now cache attributes and directory entries (a file's own lookup is never cached), Strict
+// whether the mount caches nothing, and CacheKnown that the node gives them (a release before does not).
+type Mount struct {
+	Volume       uint32   `json:"volume"`
+	Path         string   `json:"path" name:"yes"`
+	State        string   `json:"state,omitempty" name:"no"`
+	Error        string   `json:"error,omitempty" name:"no"`
+	Locks        string   `json:"locks,omitempty" name:"no"`
+	LocksRefused uint64   `json:"locks_refused,omitempty" name:"no"`
+	InHand       []string `json:"in_hand,omitempty" name:"no"`
+
+	SessionAgeUs        core.Tick `json:"session_age_us,omitempty"`
+	Previous            uint64    `json:"previous_session,omitempty"`
+	PreviousFencedAgeUs core.Tick `json:"previous_fenced_age_us,omitempty"`
+	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
+	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
+
+	Ops            []MountOp     `json:"ops,omitempty"`
+	Handles        []MountHandle `json:"handles,omitempty"`
+	Answered       uint64        `json:"answered"`
+	AnsweredPerSec uint64        `json:"answered_per_s"`
+	CacheUs        core.Tick     `json:"cache_us"`
+	Strict         bool          `json:"strict"`
+	RateKnown      bool          `json:"answered_per_s_known"`
+	CacheKnown     bool          `json:"cache_known"`
+}
+
+// MaxInHand is the most lines of a mount's state its facts show, and MaxMountLines the most
+// requests in hand and marked handles.
+const (
+	MaxInHand     = 200
+	MaxMountLines = 32
+)
+
 // MountStatus is a mount: its node, volume and the pod from its publish path, its session, and
 // whether it works, is cut off (its session fenced), waits for its volume record, refuses changes
 // while a process relies on a lock its fence lost, failed to attach or stopped, with Why from its
@@ -42,6 +89,8 @@ type MountStatus struct {
 	AnsweredPerSec uint64        `json:"answered_per_s"`
 	CacheUs        core.Tick     `json:"cache_us"`
 	Strict         bool          `json:"strict"`
+	RateKnown      bool          `json:"answered_per_s_known"`
+	CacheKnown     bool          `json:"cache_known"`
 }
 
 // MountOp is a request a mount has in hand: its opcode, inode and handle, the step it is at
@@ -75,7 +124,7 @@ func (v *view) mounts() []MountStatus {
 			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Path: m.Path, Session: f.Session.ID, State: "working", Locks: m.Locks,
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
-				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict}
+				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown}
 			switch {
 			case v.fenced(f.Session.ID):
 				s.State = "cut off"
@@ -171,14 +220,20 @@ func mountArg(m MountStatus) string {
 // which a chunk call waits behind.
 func (st *Status) mountLines(m *MountStatus) string {
 	var b strings.Builder
-	if m.Answered != 0 {
-		b.WriteString(fmt.Sprintf("answers  %d a second lately, %d since it started\n", m.AnsweredPerSec, m.Answered))
+	switch {
+	case m.RateKnown:
+		b.WriteString(fmt.Sprintf("answers  %d a second over a 10 s window ended in the last 20 s, %d since it started\n", m.AnsweredPerSec, m.Answered))
+	case m.Answered != 0:
+		b.WriteString(fmt.Sprintf("answers  rate not measured yet, %d since it started\n", m.Answered))
 	}
 	switch {
+	case m.State != "working":
+	case !m.CacheKnown:
+		b.WriteString("cache    not reported: its node runs a release before cache times\n")
 	case m.Strict:
 		b.WriteString("cache    strict: the kernel caches no attribute or entry\n")
-	case m.State == "working":
-		b.WriteString(fmt.Sprintf("cache    attributes and directory entries for %s, a file's entry not at all\n", us(m.CacheUs)))
+	default:
+		b.WriteString(fmt.Sprintf("cache    attributes and directory entries for %s; a file's own lookup is never cached\n", us(m.CacheUs)))
 	}
 	for _, o := range m.Ops {
 		b.WriteString(fmt.Sprintf("op       %s inode %#x fh %d, step %s, %d answers awaited, in hand for %s, session %d", o.Op, o.Inode, o.Fh, o.Step, o.Pending, inHandFor(o.AgeUs), o.Session))

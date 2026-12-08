@@ -51,7 +51,7 @@ func TestExplainMountSaysWhoEvictedItsSessionAndWhy(t *testing.T) {
 func TestExplainMountListsRequestsHandlesAndRate(t *testing.T) {
 	c := newCluster(1)
 	m := &c.node(1).Mounts[0]
-	m.Answered, m.AnsweredPerSec, m.CacheUs = 9000, 0, 975_000
+	m.Answered, m.AnsweredPerSec, m.CacheUs, m.RateKnown, m.CacheKnown = 9000, 0, 975_000, true, true
 	m.Oldest, m.OldestAgeUs = "WRITE at step chunk", 40_000_000
 	m.Ops = []MountOp{{Op: "WRITE", Inode: 0x2a, Fh: 3, Step: "chunk", Pending: 2, AgeUs: 40_000_000, Session: 5, Handle: "adopted, unsynced"}}
 	m.Handles = []MountHandle{{Fh: 3, Inode: 0x2a, Marks: "adopted, unsynced"}, {Fh: 4, Inode: 0x2b, Marks: "lost"}}
@@ -59,14 +59,21 @@ func TestExplainMountListsRequestsHandlesAndRate(t *testing.T) {
 	st := c.status()
 	ex, err := st.Explain("mount", "3")
 	for _, want := range []string{
-		"\nanswers  0 a second lately, 9000 since it started\n",
-		"\ncache    attributes and directory entries for 975ms, a file's entry not at all\n",
+		"\nanswers  0 a second over a 10 s window ended in the last 20 s, 9000 since it started\n",
+		"\ncache    attributes and directory entries for 975ms; a file's own lookup is never cached\n",
 		"\nop       WRITE inode 0x2a fh 3, step chunk, 2 answers awaited, in hand for 40s, session 5, handle adopted, unsynced\n",
 		"\nhandle   fh 3 inode 0x2a: adopted, unsynced\nhandle   fh 4 inode 0x2b: lost\n",
 		"\nlink     to node-2: last closed 2s ago: no_buffer\n",
 	} {
 		if err != nil || !strings.Contains(ex, want) {
 			t.Errorf("explain mount lacks %q: %v\n%s", want, err, ex)
+		}
+	}
+	m.RateKnown, m.CacheKnown = false, false
+	ex, _ = c.status().Explain("mount", "3")
+	for _, want := range []string{"\nanswers  rate not measured yet, 9000 since it started\n", "\ncache    not reported: its node runs a release before cache times\n"} {
+		if !strings.Contains(ex, want) {
+			t.Errorf("explain mount of a rate not measured and a cache not reported lacks %q:\n%s", want, ex)
 		}
 	}
 	if text := st.Text(); !strings.Contains(text, " has had a WRITE at step chunk in hand for 40s\n") {

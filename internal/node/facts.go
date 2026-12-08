@@ -269,8 +269,10 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 }
 
 // CtlReport copies a control-plane voter's facts, keeping its copy of the cluster map between
-// answers: a follower decodes its applied ctl/ state again only once its applied index moves.
+// answers: a follower decodes its applied ctl/ state again only once its applied index moves, and
+// either reads its audit log again only once auditAt, the audit sequence its copy was read at, moves.
 type CtlReport struct {
+	auditAt uint64
 	ctl     ops.Ctl
 	leader  ops.Leader
 	gaps    []meta.DiskGap
@@ -300,14 +302,14 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	lead := h.Control()
 	switch {
 	case lead != nil:
-		committed(lead, sh.State(), &r.ctl)
+		committed(lead, sh.State(), &r.ctl, &r.auditAt)
 		r.held = false
 	case !r.held || r.applied != applied:
 		c, err := meta.NewControl(sh.State(), 0)
 		if err != nil {
 			return
 		}
-		committed(c, sh.State(), &r.ctl)
+		committed(c, sh.State(), &r.ctl, &r.auditAt)
 		r.held, r.applied = true, applied
 	}
 	k := &r.ctl
@@ -320,8 +322,8 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 }
 
 // committed copies c's committed state into k, reusing k's arrays, with the newest audit entries of state, which c leads or was loaded from,
-// read again only once another committed.
-func committed(c *meta.Control, state *meta.State, k *ops.Ctl) {
+// read again only once the next audit sequence moves from *auditAt, a failed read included.
+func committed(c *meta.Control, state *meta.State, k *ops.Ctl, auditAt *uint64) {
 	k.Format, k.MapV, k.Pools, k.Disks = c.Format(), c.ShardMapVersion(), k.Pools[:0], k.Disks[:0]
 	for _, p := range c.Pools() {
 		k.Pools = append(k.Pools, ops.Pool{Pool: uint32(p.ID), Replicas: uint32(p.Pool.Replicas), MinLive: uint32(p.Pool.MinLive), Data: uint32(p.Pool.Data),
@@ -339,8 +341,8 @@ func committed(c *meta.Control, state *meta.State, k *ops.Ctl) {
 	})
 	e := c.Export()
 	k.Export = ops.Export{At: e.At, Verified: e.Verified, LastVerified: e.LastVerified, Every: e.Every}
-	if n := len(k.AuditLog); n == 0 && c.AuditNext() != 0 || n > 0 && k.AuditLog[n-1].Seq+1 != c.AuditNext() {
-		k.AuditLog = k.AuditLog[:0]
+	if *auditAt != c.AuditNext() {
+		*auditAt, k.AuditLog = c.AuditNext(), k.AuditLog[:0]
 		audits, _ := c.AuditTail(state, ops.MaxAuditLog, nil)
 		for _, a := range audits {
 			k.AuditLog = append(k.AuditLog, ops.AuditRecord{Seq: a.Seq, At: a.At, Command: a.Command, Args: a.Args, Operator: a.Operator, Note: a.Note})

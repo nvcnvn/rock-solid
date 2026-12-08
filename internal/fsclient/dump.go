@@ -221,7 +221,7 @@ func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 			f.Handles = append(f.Handles, ops.MountHandle{Fh: fh, Inode: m.handles[fh].ino, Marks: mk})
 		}
 	}
-	f.CacheUs, f.Strict = m.cacheFor(), m.cfg.Strict
+	f.CacheUs, f.Strict, f.CacheKnown = m.cacheFor(), m.cfg.Strict, true
 }
 
 // waitsForHolder reports whether o is a SETLKW held out by a lock of this mount or refused by
@@ -299,6 +299,23 @@ func (g *Mount) NodeLocalLocks() bool {
 	return g.inited && g.params.Daemon.Flags&both != both
 }
 
+// roll closes the open rate window once rateWindow has passed since it opened, and opens the next
+// at now. Every count is made after a roll, so a window closed at now counted only answers within
+// its rateWindow, and one rolled past twice that counted none in the window just before now.
+func (g *Mount) roll(now core.Tick) {
+	switch {
+	case !g.rateOn:
+		g.rateOn = true
+	case now-g.rateAt < rateWindow:
+		return
+	case now-g.rateAt < 2*rateWindow:
+		g.perSec, g.rateKnown = (g.answered-g.rateN)*1_000_000/uint64(rateWindow), true
+	default:
+		g.perSec, g.rateKnown = 0, true
+	}
+	g.rateAt, g.rateN = now, g.answered
+}
+
 // Fact fills f, a node's facts of the mount at now, with what the mount itself knows: its session
 // history, the locks refused, its request in hand the longest with its step, its requests in hand
 // and marked handles (Machine.fact), the requests it answered and their rate, the first
@@ -317,13 +334,8 @@ func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 		}
 		g.m.fact(now, f)
 	}
-	if now-g.rateAt >= rateWindow {
-		if g.rateAt != 0 {
-			g.perSec = (g.answered - g.rateN) * 1_000_000 / uint64(now-g.rateAt)
-		}
-		g.rateAt, g.rateN = now, g.answered
-	}
-	f.Answered, f.AnsweredPerSec = g.answered, g.perSec
+	g.roll(now)
+	f.Answered, f.AnsweredPerSec, f.RateKnown = g.answered, g.perSec, g.rateKnown
 	for l := range strings.Lines(string(g.Dump(nil))) {
 		if len(f.InHand) == ops.MaxInHand {
 			break

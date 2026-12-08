@@ -106,6 +106,8 @@ type Status struct {
 	Rebuilds []Rebuild  `json:"rebuilds"`
 	// Retired are the disks the record holds gone, each with the disk its drive now reports as.
 	Retired []RetiredDisk `json:"retired_disks"`
+	// Evictions are the sessions the control-plane leader evicts, as it gave them.
+	Evictions []Eviction `json:"evictions"`
 	// Format is the committed format level; UpgradeInProgress reports an upgrade walk unfinished on
 	// this host or a node read on a release above the level, which finalize has yet to raise.
 	Format            uint32 `json:"format_level"`
@@ -119,16 +121,6 @@ type MapSource struct {
 	Node    uint32 `json:"node"`
 	Applied uint64 `json:"applied"`
 	Epoch   uint64 `json:"table_epoch"`
-}
-
-// Item is one thing behind the state, the rule it comes from with its action, and the command that explains it.
-type Item struct {
-	State   State  `json:"state"`
-	Name    string `json:"state_name" name:"no"`
-	Rule    string `json:"rule" name:"no"`
-	Text    string `json:"text" name:"yes"`
-	Explain string `json:"explain" name:"yes"`
-	Action  string `json:"action" name:"no"`
 }
 
 // NodeStatus is a node: whether this collector read it, the cluster map's mark of it, its
@@ -927,6 +919,7 @@ func (v *view) items(st *Status) {
 	slices.SortStableFunc(st.Now, func(a, b Item) int { return cmp.Compare(b.State, a.State) })
 	v.rebuildItems(st)
 	if v.leader != nil {
+		st.Evictions = v.leader.Evictions
 		for _, e := range v.leader.Evictions {
 			at := v.in.At.Add(us(e.FenceInUs))
 			text := fmt.Sprintf("session %d on %s is being evicted: the leader renews it no more and fences it at %s at the earliest", e.Session, NodeName(e.Node), Stamp(at))

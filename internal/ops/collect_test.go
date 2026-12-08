@@ -50,7 +50,7 @@ func newCluster(ctls int) *cluster {
 	k := &Ctl{Format: 7, Pools: []Pool{{Pool: 1, Replicas: 3, MinLive: 2, PGCount: 6}}, MapV: 3,
 		Sessions: SessionTable{Version: 4, Next: 9, Sessions: []SessionEntry{{ID: 8, Node: 1, Incarnation: 1}}},
 		Groups:   []Group{{Group: 1}, {Group: 2, Voters: []Voter{{1, 1, 1}, {2, 2, 2}, {3, 3, 3}}}}}
-	l := &Leader{Pools: []PoolState{{Pool: 1, Ready: true, Capacity: 3 << 20, Held: 1 << 20, Available: 2 << 20}}}
+	l := &Leader{Pools: []PoolState{{Pool: 1, Ready: true, Capacity: 3 << 20, Held: 1 << 20, Available: 2 << 20, Raw: 3 << 20, Balanced: 3 << 20}}}
 	for j := range uint32(6) {
 		var ms []TableMember
 		for k := range uint32(3) {
@@ -627,8 +627,13 @@ func TestExplainGolden(t *testing.T) {
 		fmt.Fprintf(&b, "$ rock-solid explain %s %s\n%s", q[0], q[1], s)
 	}
 	golden(t, "explain.golden", b.Bytes())
+	c := degraded()
+	c.node(10).Leader.Evictions = []Eviction{{Session: 9, Node: 1, FenceInUs: 4_000_000, AskedBy: 2, AgeUs: 2_000_000}}
+	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[0].Disk = 7
+	c.node(1).Disks[0].Floor = ReplayFloor{Held: true, Gated: true, Pool: 1, PG: 0, AgeUs: 1, LagBytes: 96 << 20, WindowBytes: 64 << 20}
+	st = c.status()
 	var docs []*ExplainDoc
-	for _, q := range [][2]string{{"pg", "1.1"}, {"node", "node-2"}, {"node", "node-3"}, {"disk", "3"}, {"pool", "1"},
+	for _, q := range [][2]string{{"pg", "1.1"}, {"node", "node-1"}, {"node", "node-2"}, {"node", "node-3"}, {"disk", "1"}, {"disk", "3"}, {"pool", "1"},
 		{"group", "2"}, {"group", "control-plane"}, {"mount", "web/web-0"}, {"volume", "web/shared"}} {
 		d, err := st.ExplainDoc(q[0], q[1])
 		if err != nil {

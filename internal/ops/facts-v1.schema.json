@@ -1427,6 +1427,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "answered_per_s_known": {
+            "type": "boolean"
+          },
+          "cache_known": {
+            "type": "boolean"
+          },
           "cache_us": {
             "minimum": 0,
             "type": "integer"

@@ -183,6 +183,9 @@ func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
 				t.Errorf("explain disk of a %s disk lacks %q or says sooner:\n%s", x.cause, want, s)
 			}
 		}
+		if d, _ := c.status().ExplainDoc("disk", "3"); d.Cause == "" || !strings.HasPrefix("rejoin   "+d.Rejoin, x.rejoin) {
+			t.Errorf("explain disk's document of a %s disk: cause %q, rejoin %q", x.cause, d.Cause, d.Rejoin)
+		}
 	}
 }
 
@@ -217,6 +220,9 @@ func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
 	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[0].Disk = 7
 	k.Floor.PG, k.Error = 0, "in doubt"
 	s, _ = c.status().Explain("disk", "1")
+	if d, _ := c.status().ExplainDoc("disk", "1"); !d.FloorUnnamed {
+		t.Errorf("explain disk's document misses that the floor's PG no longer names the disk")
+	}
 	for _, want := range []string{" no longer names this disk, so its store drops the write once the PG activates an interval without it", "; its store has stopped, so nothing drops the write until it opens again\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("explain disk lacks %q:\n%s", want, s)

@@ -62,7 +62,214 @@
       "peering_waits": [],
       "peering_asked": 0,
       "peering_persist": false
-    }
+    },
+    "acting_primary_disk": 2,
+    "sources": [
+      {
+        "disk": 2,
+        "verdict": "yes",
+        "why": "up, holds every kept version clean"
+      },
+      {
+        "disk": 3,
+        "verdict": "no",
+        "why": "down; recovery reads only up members and those down for a full log"
+      },
+      {
+        "disk": 1,
+        "verdict": "for what it holds",
+        "why": "not of the copies it lacks, which recovery writes to it"
+      }
+    ]
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "node",
+    "name": "node-1",
+    "lines": [
+      "node-1  up",
+      "report   read from 10.0.0.1:9400, release 7, roles storage",
+      "reports  to the control-plane voter on node-10",
+      "device   /dev/disk/by-id/nvme-1 open, disk 1",
+      "session  8, incarnation 1: lease 0s left, last renewal answered 0s ago",
+      "evicted  session 9 on node-1 is being evicted: the leader renews it no more and fences it at 2026-11-28 14:06:34 UTC at the earliest; node-2 asked at 2026-11-28 14:06:28 UTC",
+      "recorder off",
+      "disk 1    up /dev/disk/by-id/nvme-1"
+    ],
+    "node": {
+      "node": 1,
+      "addr": "10.0.0.1:9400",
+      "name": "worker-1",
+      "release": 7,
+      "build": "",
+      "roles": [
+        "storage"
+      ],
+      "read": true,
+      "mark": "up",
+      "kubernetes": "Ready",
+      "out_of_service": false,
+      "loop_port": true,
+      "admin_port": true,
+      "error": "",
+      "unanswered_loops": [],
+      "answer_age_us": 0,
+      "answered": false,
+      "formatting": {
+        "path": "",
+        "bytes_written": 0,
+        "bytes": 0
+      },
+      "ctl_voter": {
+        "asking": false,
+        "silent": [],
+        "named_no_log": [],
+        "fenced": false,
+        "foreign_frames": 0,
+        "removed": false,
+        "deletion_round": 0,
+        "deletion_answered": [],
+        "deletion_unheld": [],
+        "deletion_durable": false,
+        "deletion_error": ""
+      },
+      "hosts": [
+        1,
+        2,
+        3,
+        10
+      ],
+      "recorder": {
+        "dir": "",
+        "error": "",
+        "lines_lost": 0
+      },
+      "reports_to": 10,
+      "session": {
+        "id": 8,
+        "incarnation": 1,
+        "lease_left_us": 0,
+        "renewal_age_us": 0,
+        "grants": []
+      },
+      "loops": [],
+      "links": [],
+      "devices": [
+        {
+          "path": "/dev/disk/by-id/nvme-1",
+          "device": "0",
+          "disk": 1,
+          "state": "open",
+          "error": ""
+        }
+      ],
+      "map_read": true,
+      "cant_reach": ""
+    },
+    "disks": [
+      {
+        "disk": 1,
+        "node": 1,
+        "path": "/dev/disk/by-id/nvme-1",
+        "mark": "up",
+        "down_age_us": 0,
+        "heard_age_us": 400000,
+        "flaps": 0,
+        "drain": false,
+        "cause": "",
+        "damped": false,
+        "normal": false,
+        "normal_age_us": 0,
+        "needed_by_pg": false,
+        "refilled_elsewhere": false,
+        "slow_kept": false,
+        "maintenance": false,
+        "maintenance_left_us": 0,
+        "hold": false,
+        "hold_left_us": 0,
+        "failing": "",
+        "error": "",
+        "health": {
+          "critical_warning": 0,
+          "media_errors": 0,
+          "media_errors_last_day": 0,
+          "io_errors": 0,
+          "io_error_age_us": 0,
+          "checksum_errors": 0,
+          "checksum_error_age_us": 0,
+          "wear_percent": 0,
+          "written_bytes": 0,
+          "written_last_day_bytes": 0,
+          "recovery_bytes_per_s": 0,
+          "last_rebuild_bytes_per_s": 0,
+          "smart_error": "",
+          "smart_age_us": 0
+        },
+        "replay_floor": {
+          "held": true,
+          "gated": true,
+          "pool": 1,
+          "pg": 0,
+          "age_us": 1,
+          "lag_bytes": 100663296,
+          "waiting_segments": 0,
+          "waiting_slots": 0,
+          "cleaner_short": false,
+          "window_bytes": 67108864
+        },
+        "log_space": {
+          "free_segments": 0,
+          "reserve_segments": 0,
+          "lent_segments": 0,
+          "naming": "",
+          "stalled": false,
+          "persisting_missing_lists": 0,
+          "durable_lsn": 0,
+          "named_lsn": 0,
+          "replay_floor_lsn": 0,
+          "newest_replay_lsn": 0,
+          "full": false,
+          "decision_room": false,
+          "queued_items": 0
+        },
+        "blocks": 0,
+        "room_blocks": 0,
+        "fill_blocks": 0,
+        "log_fill": {
+          "used_blocks": 0,
+          "limit_blocks": 0,
+          "last_victim": 0,
+          "last_victim_age_us": 0,
+          "no_victim": "",
+          "no_victim_segments": 0,
+          "floor_index": "",
+          "floor_index_lsn": 0,
+          "refused": "",
+          "refused_age_us": 0
+        }
+      }
+    ],
+    "coming_up": [
+      {
+        "state": 0,
+        "state_name": "healthy",
+        "rule": "session_evicting",
+        "text": "session 9 on node-1 is being evicted: the leader renews it no more and fences it at 2026-11-28 14:06:34 UTC at the earliest; node-2 asked at 2026-11-28 14:06:28 UTC",
+        "explain": "rock-solid explain node node-1",
+        "action": "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"
+      }
+    ],
+    "evictions": [
+      {
+        "session": 9,
+        "node": 1,
+        "fence_in_us": 4000000,
+        "asked_by": 2,
+        "age_us": 2000000
+      }
+    ]
   },
   {
     "schema": "rock-solid.io/explain/v1",
@@ -371,6 +578,125 @@
     "cluster": "homelab",
     "at": "2026-11-28 14:06:30 UTC",
     "kind": "disk",
+    "name": "1",
+    "lines": [
+      "disk 1  up, on node-1 /dev/disk/by-id/nvme-1",
+      "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
+      "floor    replay floor held by an undecided gated write of PG 1.0, durable 1µs ago, 96.0 MiB of log past it against a 64.0 MiB replay window; 0 segments and 0 chunk slots wait on it; PG 1.0 no longer names this disk, so its store drops the write once the PG activates an interval without it",
+      "pgs      1.1 1.2 1.3 1.4 1.5"
+    ],
+    "disks": [
+      {
+        "disk": 1,
+        "node": 1,
+        "path": "/dev/disk/by-id/nvme-1",
+        "mark": "up",
+        "down_age_us": 0,
+        "heard_age_us": 400000,
+        "flaps": 0,
+        "drain": false,
+        "cause": "",
+        "damped": false,
+        "normal": false,
+        "normal_age_us": 0,
+        "needed_by_pg": false,
+        "refilled_elsewhere": false,
+        "slow_kept": false,
+        "maintenance": false,
+        "maintenance_left_us": 0,
+        "hold": false,
+        "hold_left_us": 0,
+        "failing": "",
+        "error": "",
+        "health": {
+          "critical_warning": 0,
+          "media_errors": 0,
+          "media_errors_last_day": 0,
+          "io_errors": 0,
+          "io_error_age_us": 0,
+          "checksum_errors": 0,
+          "checksum_error_age_us": 0,
+          "wear_percent": 0,
+          "written_bytes": 0,
+          "written_last_day_bytes": 0,
+          "recovery_bytes_per_s": 0,
+          "last_rebuild_bytes_per_s": 0,
+          "smart_error": "",
+          "smart_age_us": 0
+        },
+        "replay_floor": {
+          "held": true,
+          "gated": true,
+          "pool": 1,
+          "pg": 0,
+          "age_us": 1,
+          "lag_bytes": 100663296,
+          "waiting_segments": 0,
+          "waiting_slots": 0,
+          "cleaner_short": false,
+          "window_bytes": 67108864
+        },
+        "log_space": {
+          "free_segments": 0,
+          "reserve_segments": 0,
+          "lent_segments": 0,
+          "naming": "",
+          "stalled": false,
+          "persisting_missing_lists": 0,
+          "durable_lsn": 0,
+          "named_lsn": 0,
+          "replay_floor_lsn": 0,
+          "newest_replay_lsn": 0,
+          "full": false,
+          "decision_room": false,
+          "queued_items": 0
+        },
+        "blocks": 0,
+        "room_blocks": 0,
+        "fill_blocks": 0,
+        "log_fill": {
+          "used_blocks": 0,
+          "limit_blocks": 0,
+          "last_victim": 0,
+          "last_victim_age_us": 0,
+          "no_victim": "",
+          "no_victim_segments": 0,
+          "floor_index": "",
+          "floor_index_lsn": 0,
+          "refused": "",
+          "refused_age_us": 0
+        }
+      }
+    ],
+    "pgs": [
+      {
+        "pool": 1,
+        "pg": 1
+      },
+      {
+        "pool": 1,
+        "pg": 2
+      },
+      {
+        "pool": 1,
+        "pg": 3
+      },
+      {
+        "pool": 1,
+        "pg": 4
+      },
+      {
+        "pool": 1,
+        "pg": 5
+      }
+    ],
+    "floor_pg_no_longer_names_disk": true
+  },
+  {
+    "schema": "rock-solid.io/explain/v1",
+    "cluster": "homelab",
+    "at": "2026-11-28 14:06:30 UTC",
+    "kind": "disk",
     "name": "3",
     "lines": [
       "disk 3  down, on node-3",
@@ -462,7 +788,44 @@
           "refused_age_us": 0
         }
       }
-    ]
+    ],
+    "coming_up": [
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "rebuild_pending",
+        "text": "rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns",
+        "explain": "rock-solid explain disk 3",
+        "action": "bring the disk back before its rebuild starts"
+      }
+    ],
+    "pgs": [
+      {
+        "pool": 1,
+        "pg": 0
+      },
+      {
+        "pool": 1,
+        "pg": 1
+      },
+      {
+        "pool": 1,
+        "pg": 2
+      },
+      {
+        "pool": 1,
+        "pg": 3
+      },
+      {
+        "pool": 1,
+        "pg": 4
+      },
+      {
+        "pool": 1,
+        "pg": 5
+      }
+    ],
+    "cause": "not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)"
   },
   {
     "schema": "rock-solid.io/explain/v1",
@@ -487,8 +850,8 @@
       "blocked": [],
       "unsized_disks": [],
       "not_ready_age_us": 0,
-      "raw_blocks": 0,
-      "balanced_blocks": 0,
+      "raw_blocks": 3145728,
+      "balanced_blocks": 3145728,
       "reprotectable_blocks": 0,
       "write_limit_percent": 0,
       "stranded": false,
@@ -610,7 +973,9 @@
         "answered": 0,
         "answered_per_s": 0,
         "cache_us": 0,
-        "strict": false
+        "strict": false,
+        "answered_per_s_known": false,
+        "cache_known": false
       }
     ]
   },
@@ -641,7 +1006,9 @@
         "answered": 0,
         "answered_per_s": 0,
         "cache_us": 0,
-        "strict": false
+        "strict": false,
+        "answered_per_s_known": false,
+        "cache_known": false
       }
     ]
   }

@@ -2,13 +2,53 @@
   "$id": "rock-solid.io/explain/v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "acting_primary_disk": {
+      "minimum": 0,
+      "type": "integer"
+    },
     "at": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "cause": {
       "type": "string",
       "x-rock-solid-name": false
     },
     "cluster": {
       "type": "string",
       "x-rock-solid-name": true
+    },
+    "coming_up": {
+      "items": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "explain": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "rule": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "state": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state_name": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "text": {
+            "type": "string",
+            "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
     },
     "disks": {
       "items": {
@@ -308,6 +348,40 @@
       },
       "type": "array"
     },
+    "evictions": {
+      "items": {
+        "properties": {
+          "age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "asked_by": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fence_in_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "figures_unknown": {
+      "type": "boolean"
+    },
+    "floor_pg_no_longer_names_disk": {
+      "type": "boolean"
+    },
     "group": {
       "properties": {
         "audit_log": {
@@ -471,6 +545,12 @@
           "answered_per_s": {
             "minimum": 0,
             "type": "integer"
+          },
+          "answered_per_s_known": {
+            "type": "boolean"
+          },
+          "cache_known": {
+            "type": "boolean"
           },
           "cache_us": {
             "minimum": 0,
@@ -1103,6 +1183,22 @@
       },
       "type": "object"
     },
+    "pgs": {
+      "items": {
+        "properties": {
+          "pg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "pool": {
       "properties": {
         "available_blocks": {
@@ -1261,6 +1357,10 @@
       },
       "type": "object"
     },
+    "rejoin": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
     "retired": {
       "properties": {
         "disk": {
@@ -1281,6 +1381,26 @@
     "schema": {
       "type": "string",
       "x-rock-solid-name": false
+    },
+    "sources": {
+      "items": {
+        "properties": {
+          "disk": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verdict": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "why": {
+            "type": "string",
+            "x-rock-solid-name": false
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
     }
   },
   "type": "object"

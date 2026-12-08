@@ -157,6 +157,16 @@ func PoolFigures(ps *PoolState, pool uint32, f *chunkstore.Figures, c *chunkstor
 	}
 }
 
+// Item is one thing behind the state, the rule it comes from with its action, and the command that explains it.
+type Item struct {
+	State   State  `json:"state"`
+	Name    string `json:"state_name" name:"no"`
+	Rule    string `json:"rule" name:"no"`
+	Text    string `json:"text" name:"yes"`
+	Explain string `json:"explain" name:"yes"`
+	Action  string `json:"action" name:"no"`
+}
+
 // Capacity is a pool's capacity under operators' names, in bytes: raw is its disks' sizes, usable
 // its balanced figure, stored what it holds, free what it can still take, and whether what it holds
 // fits after losing its largest node or domain; writes that add data stop at WriteLimit percent of

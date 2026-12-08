@@ -135,8 +135,10 @@ func (r *recWriter) close() {
 
 // steady is a facts document with what moves while the cluster's state stays left out or made
 // coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
-// written, recovery rates, writes in flight, eviction asks', lost sends' and no_buffer closes' ages left out; I/O and oldest primary write ages and
-// member latencies in bands from 4 ms, sends lost and no_buffer closes in bands, log lags in bands from 64 entries, fill and held blocks in sixteenths.
+// written, recovery rates, writes in flight, log LSNs, eviction asks', lost sends' and no_buffer closes' ages, and a mount's
+// session ages, answer counts and rate, request ages and state dump (its lease clocks) left out; I/O, a mount's and the oldest primary write ages,
+// member latencies in bands from 4 ms, sends lost, no_buffer closes and queued log items in bands, log lags in bands from 64 entries,
+// fill and held blocks in sixteenths.
 // A value keeps the band last, the steady form of the document last written, gave it until it leaves that band by a
 // margin (stick), so a value on a band's edge does not write a document each minute. A document that does not decode is itself.
 func steady(doc, last []byte) []byte {
@@ -152,6 +154,9 @@ func steady(doc, last []byte) []byte {
 		d, w := &f.Disks[i], at(was.Disks, i)
 		d.Fill = stick(w.Fill, d.Fill, d.Blocks/64, func(v uint64) uint64 { return sixteenths(v, d.Blocks) })
 		d.OldestIOUs = core.Tick(stickBand(uint64(w.OldestIOUs), uint64(d.OldestIOUs)>>12))
+		s := &d.Space
+		s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN = 0, 0, 0, 0
+		s.Queued = uint32(stickBand(uint64(w.Space.Queued), uint64(s.Queued)))
 		h := &d.Health
 		h.IOErrorAgeUs, h.ChecksumErrorAgeUs, h.WrittenBytes, h.WrittenDayBytes, h.RecoveryRate, h.SMARTAgeUs = 0, 0, 0, 0, 0, 0
 		for j := range d.MemberAckUs {
@@ -167,6 +172,14 @@ func steady(doc, last []byte) []byte {
 		l := &f.Links[i]
 		l.SendsLost, l.SendLostAgeUs = stickBand(at(was.Links, i).SendsLost, l.SendsLost), 0
 		l.NoBuffer, l.NoBufferAgeUs = uint32(stickBand(uint64(at(was.Links, i).NoBuffer), uint64(l.NoBuffer))), 0
+	}
+	for i := range f.Mounts {
+		m := &f.Mounts[i]
+		m.SessionAgeUs, m.PreviousFencedAgeUs, m.Answered, m.AnsweredPerSec, m.InHand = 0, 0, 0, 0, nil
+		m.OldestAgeUs = core.Tick(stickBand(uint64(at(was.Mounts, i).OldestAgeUs), uint64(m.OldestAgeUs)>>12))
+		for j := range m.Ops {
+			m.Ops[j].AgeUs = 0
+		}
 	}
 	for i := range f.Evicted {
 		f.Evicted[i].AgeUs = 0

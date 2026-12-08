@@ -60,7 +60,9 @@ func (a *auditor) audit(earlier []ops.Read) (*ops.Audit, []ops.Read) {
 	k, _ := a.kube()
 	a.found = a.discover(k)
 	if len(a.from) > 0 {
-		return ops.NewAudit(a.cluster, a.now(), earlier, a.found, ops.AnswerAge), a.found
+		au := ops.NewAudit(a.cluster, a.now(), earlier, a.found, ops.AnswerAge)
+		au.Saved()
+		return au, a.found
 	}
 	now := a.pass(nil)
 	au := ops.NewAudit(a.cluster, a.now(), earlier, now, ops.AnswerAge)

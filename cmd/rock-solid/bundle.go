@@ -346,8 +346,9 @@ func redactFile(f bundleFile, red *ops.Redactor) ([]byte, uint64, error) {
 	return out, dropped, nil
 }
 
-// readBundle is every file of the tar.gz at path, by its path in the bundle.
-func readBundle(path string) (map[string][]byte, error) {
+// readBundle is the files of the tar.gz at path that keep takes, every one for nil, by their path
+// in the bundle, a leading ./ trimmed.
+func readBundle(path string, keep func(name string) bool) (map[string][]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -367,7 +368,11 @@ func readBundle(path string) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if files[h.Name], err = io.ReadAll(tr); err != nil {
+		name := strings.TrimPrefix(h.Name, "./")
+		if keep != nil && !keep(name) {
+			continue
+		}
+		if files[name], err = io.ReadAll(tr); err != nil {
 			return nil, err
 		}
 	}
@@ -423,7 +428,7 @@ func runDebug(args []string, stdout, stderr io.Writer) int {
 		}
 		return ops.ExitUsage
 	}
-	files, err := readBundle(pos[0])
+	files, err := readBundle(pos[0], nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

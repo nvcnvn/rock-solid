@@ -61,24 +61,25 @@ func TestAMountsFactsGiveItsAnswerRate(t *testing.T) {
 	for _, x := range []struct {
 		now           core.Tick
 		answered, per uint64
-	}{{10_000_000, 100, 0}, {15_000_000, 400, 0}, {20_000_000, 600, 50}, {35_000_000, 600, 0}} {
+		known         bool
+	}{{10_000_000, 100, 0, false}, {15_000_000, 400, 0, false}, {20_000_000, 600, 50, true}, {35_000_000, 900, 30, true}, {60_000_000, 900, 0, true}} {
 		g.answered = x.answered
 		g.Fact(x.now, &f)
-		if f.Answered != x.answered || f.AnsweredPerSec != x.per {
-			t.Fatalf("at %d with %d answered the facts give %d, %d a second, want %d a second", x.now, x.answered, f.Answered, f.AnsweredPerSec, x.per)
+		if f.Answered != x.answered || f.AnsweredPerSec != x.per || f.RateKnown != x.known {
+			t.Fatalf("at %d with %d answered the facts give %d, %d a second (known %v), want %d (known %v)", x.now, x.answered, f.Answered, f.AnsweredPerSec, f.RateKnown, x.per, x.known)
 		}
 	}
 }
 
-// A mount's first facts read after it answered requests must not give 0 a second: explain mount
-// prints "answers 0 a second lately" for a busy mount, which reads as stuck, the very thing the
-// rate is there to rule out, and answered_per_s 0 cannot be told from a measured 0.
+// A mount's first facts read after it answered requests must not give a measured 0 a second: a
+// busy mount would read as stuck, the very thing the rate is there to rule out. Its rate is unknown
+// until a whole window has passed.
 func TestAMountsFirstFactsReadGivesNoFalseZeroRate(t *testing.T) {
 	g := &Mount{}
 	var f ops.Mount
 	g.answered = 100
 	g.Fact(10_000_000, &f)
-	if f.Answered == 100 && f.AnsweredPerSec == 0 {
-		t.Fatalf("a mount that answered %d requests in 10 s reads %d a second at its first facts read", f.Answered, f.AnsweredPerSec)
+	if f.Answered != 100 || f.RateKnown {
+		t.Fatalf("a mount that answered %d requests reads %d a second, known %v, at its first facts read", f.Answered, f.AnsweredPerSec, f.RateKnown)
 	}
 }

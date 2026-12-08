@@ -119,6 +119,17 @@ type auditor struct {
 // oneRead is the summary's note on an audit with no earlier reads.
 const oneRead = "; one read, so the sequence checks compared only the leader's two reads"
 
+// rereadHint is the unknown sequence checks' hint, which an audit of saved answers drops.
+const rereadHint = "; --watch reads them again"
+
+// Saved marks au as an audit of saved answers: one read of each node, which nothing reads again.
+func (au *Audit) Saved() {
+	au.Summary = strings.Replace(au.Summary, oneRead, "; saved answers: one read of each node", 1)
+	for i := range au.Checks {
+		au.Checks[i].Why = strings.ReplaceAll(au.Checks[i].Why, rereadHint, "")
+	}
+}
+
 // finding gathers one check's violations, the nodes named, and why a part of it reads unknown.
 type finding struct {
 	name    string
@@ -609,7 +620,7 @@ func (a *auditor) pairs(c *finding, f func(x, y *Read)) {
 	all, compared := append(slices.Clip(a.earlier), a.now...), false
 	defer func() {
 		if !compared {
-			c.skip("no node was read twice within one run; --watch reads them again")
+			c.skip("no node was read twice within one run" + rereadHint)
 		}
 	}()
 	for i := range a.now {

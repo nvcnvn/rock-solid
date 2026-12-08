@@ -109,13 +109,14 @@ type Mount struct {
 	// read gave no pool.
 	asking  bool
 	missing string
-	// answered counts the requests the mount answered; rateAt, rateN and perSec are the facts' rate,
-	// answered a second between the two facts reads at least rateWindow apart that last rolled it.
+	// answered counts the requests the mount answered; perSec is their rate over the last whole
+	// rateWindow that ended (roll), once rateKnown; rateAt and rateN are the open window's start and count there.
 	answered, rateN, perSec uint64
 	rateAt                  core.Tick
+	rateOn, rateKnown       bool
 }
 
-// rateWindow is the shortest span a mount's answered rate is taken over.
+// rateWindow is the span a mount's answered rate is taken over.
 const rateWindow = core.Tick(10_000_000)
 
 // waitingFrame is a request frame read at wall-clock time now while the lease had lapsed.
@@ -648,6 +649,7 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		g.m.changed = false
 		state()
 	}
+	g.roll(ctx.Now)
 	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if binary.LittleEndian.Uint64(b[8:]) != 0 {
 			g.answered++

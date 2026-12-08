@@ -195,6 +195,18 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 	if f.Leader == nil || len(f.Leader.Pools) == 0 || len(f.Leader.Disks) == 0 || len(f.Leader.PGs) == 0 {
 		t.Fatalf("the leader's facts hold no soft state to copy: %+v", f.Leader)
 	}
+	c, disk := r.vs[l].h.Control(), f.Leader.Disks[0].Disk
+	for i, op := range []meta.AdminOp{meta.AdminDrain, meta.AdminUndrain} {
+		a := meta.Admin{Op: op, Disk: disk, Audit: meta.AuditInfo{At: 1, Command: "disk drain", Args: "1", Operator: "ops"}}
+		if err := c.Drain(disk, op == meta.AdminDrain); err != nil {
+			t.Fatal(err)
+		}
+		c.Audit(&a, chunkstore.Pool{}, "")
+		if !r.until(2*Interval, func() bool { fill(); return len(f.Ctl.AuditLog) > i }) {
+			t.Fatalf("command %d's audit entry never reached the leader's facts", i)
+		}
+	}
+	r.until(Interval, func() bool { return false })
 	if n := testing.AllocsPerRun(100, fill); n != 0 {
 		t.Fatalf("the leader's facts allocate %v times per answer", n)
 	}

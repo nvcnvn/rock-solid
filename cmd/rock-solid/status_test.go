@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -224,10 +227,10 @@ func TestExplainReadsADump(t *testing.T) {
 	if err := errors.Join(os.WriteFile(filepath.Join(last, "node-5.down"), []byte("paused at the snapshot\n"), 0o644), os.WriteFile(filepath.Join(last, "node-6.json"), []byte("{"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	for node, want := range map[string]string{"node-5": "error    paused at the snapshot\n", "node-6": "error    ops: rock-solid.io/facts/v1: unexpected end of JSON input"} {
+	for node, want := range map[string]string{"node-5": "paused at the snapshot", "node-6": "ops: rock-solid.io/facts/v1: unexpected end of JSON input"} {
 		out.Reset()
-		if runExplain([]string{"node", node, "--from", last}, &out, &out); !strings.Contains(out.String(), want) {
-			t.Fatalf("explain %s of a dump without its answer prints no %q:\n%s", node, want, out.String())
+		if runExplain([]string{"node", node, "--from", last}, &out, &out); strings.Count(out.String(), want) != 1 {
+			t.Fatalf("explain %s of a dump without its answer prints %q other than once:\n%s", node, want, out.String())
 		}
 	}
 	out.Reset()
@@ -333,6 +336,7 @@ func TestStatusReadsASupportBundlesTarGz(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tgz bytes.Buffer
+	manifest := files[m]
 	if _, err := writeBundle(&tgz, &man, slices.Delete(files, m, m+1), nil, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -340,11 +344,29 @@ func TestStatusReadsASupportBundlesTarGz(t *testing.T) {
 	if err := os.WriteFile(p, tgz.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var want, got strings.Builder
+	var dotted bytes.Buffer
+	gz := gzip.NewWriter(&dotted)
+	tw := tar.NewWriter(gz)
+	for _, f := range append(files, manifest) {
+		if tw.WriteHeader(&tar.Header{Name: "./" + f.path, Mode: 0o644, Size: int64(len(f.data))}) != nil || func() error { _, err := tw.Write(f.data); return err }() != nil {
+			t.Fatal("writing a tar.gz as tar -C dir . does")
+		}
+	}
+	if tw.Close() != nil || gz.Close() != nil {
+		t.Fatal("closing the tar.gz")
+	}
+	q := filepath.Join(t.TempDir(), "dotted.tar.gz")
+	if err := os.WriteFile(q, dotted.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var want strings.Builder
 	runStatus([]string{"--from", dir}, &want, &want)
-	runStatus([]string{"--from", p}, &got, &got)
-	if got.String() != want.String() {
-		t.Fatalf("status of the bundle's tar.gz:\n%s\nwant, as of the bundle unpacked:\n%s", got.String(), want.String())
+	for _, from := range []string{p, q} {
+		var got strings.Builder
+		runStatus([]string{"--from", from}, &got, &got)
+		if got.String() != want.String() {
+			t.Fatalf("status of %s:\n%s\nwant, as of the bundle unpacked:\n%s", from, got.String(), want.String())
+		}
 	}
 }
 
@@ -371,5 +393,16 @@ func TestStatusMarksCapacityFiguresALeaderLacksUnknown(t *testing.T) {
 	}
 	if c := st.Capacity[0]; !c.Unknown || c.FitsAfterLargest || c.Stored == 0 {
 		t.Fatalf("rep3's pool capacity %+v: want figures unknown, no fit verdict, what it stores", c)
+	}
+	out.Reset()
+	runExplain([]string{"pool", "1", "-o", "json", "--from", "testdata/rep3"}, &out, &out)
+	var d ops.ExplainDoc
+	if err := json.Unmarshal([]byte(out.String()), &d); err != nil || !d.FiguresUnknown || slices.ContainsFunc(d.Lines, func(l string) bool { return strings.HasPrefix(l, "grants ") }) {
+		t.Fatalf("explain pool 1 of rep3 gives its grant cap as a figure: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	runExplain([]string{"mount", strconv.Itoa(int(st.Mounts[0].Volume)), "--from", "testdata/rep3"}, &out, &out)
+	if !strings.Contains(out.String(), "\ncache    not reported: ") {
+		t.Fatalf("explain mount of rep3's older release gives a cache time:\n%s", out.String())
 	}
 }

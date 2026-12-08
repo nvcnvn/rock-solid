@@ -69,7 +69,7 @@ func TestAuditReadsTheLeaderAroundTheNodes(t *testing.T) {
 func TestAuditReadsSavedAnswers(t *testing.T) {
 	var out strings.Builder
 	runAudit([]string{"--from", "testdata/bundle-group2", "--timeout", "1s"}, &out, &out)
-	if strings.Contains(out.String(), "no node answered") || !strings.Contains(out.String(), "2026-12-05 10:41:20") {
+	if s := out.String(); strings.Contains(s, "no node answered") || !strings.Contains(s, "2026-12-05 10:41:20") || !strings.Contains(s, "; saved answers: one read of each node") || strings.Contains(s, "--watch") {
 		t.Fatalf("audit of a bundle:\n%s", out.String())
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -120,7 +121,7 @@ func (c *collector) flags(fs *flag.FlagSet) {
 			d := savedDir{dir: dir}
 			if strings.HasSuffix(dir, ".tar.gz") {
 				var err error
-				if d.files, err = readBundle(dir); err != nil {
+				if d.files, err = readBundle(dir, func(name string) bool { return name == "manifest.json" || path.Base(name) == "facts.json" }); err != nil {
 					return err
 				}
 			} else {

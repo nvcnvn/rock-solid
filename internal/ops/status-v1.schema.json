@@ -407,6 +407,34 @@
       },
       "type": "array"
     },
+    "evictions": {
+      "items": {
+        "properties": {
+          "age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "asked_by": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fence_in_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "format_level": {
       "minimum": 0,
       "type": "integer"
@@ -566,6 +594,12 @@
           "answered_per_s": {
             "minimum": 0,
             "type": "integer"
+          },
+          "answered_per_s_known": {
+            "type": "boolean"
+          },
+          "cache_known": {
+            "type": "boolean"
           },
           "cache_us": {
             "minimum": 0,

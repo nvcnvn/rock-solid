@@ -11,9 +11,14 @@ const ExplainV1 = "rock-solid.io/explain/v1"
 
 // ExplainDoc is what `rock-solid explain` says of one thing, for a reader that renders it: its
 // kind and name as asked, the status it was explained from (cluster and time), the text's lines as
-// the CLI prints them, title first, and the status object behind them: the PG, the node with its
-// disks, the disk or the disk the record holds gone, the pool, the group, or the mounts of a mount
-// or volume.
+// the CLI prints them, title first, the status object behind them (the PG, the node with its disks,
+// the disk or the disk the record holds gone, the pool, the group, or the mounts of a mount or
+// volume) and each verdict the text draws from other objects: the items coming up that name it;
+// for a PG its acting primary (its first member up, 0 for none) and each member's recovery-source
+// verdict; for a disk the PGs naming it, whether the PG of the gated write holding its replay floor
+// no longer names it, and, down, why the leader holds it down and what its return waits on; for a
+// node the sessions the leader evicts there; for a pool that its leader gives no raw size, so its
+// raw, usable, grant cap and fit figures are not known.
 type ExplainDoc struct {
 	Schema  string        `json:"schema" name:"no"`
 	Cluster string        `json:"cluster" name:"yes"`
@@ -28,6 +33,30 @@ type ExplainDoc struct {
 	Pool    *PoolState    `json:"pool,omitempty"`
 	Group   *GroupStatus  `json:"group,omitempty"`
 	Mounts  []MountStatus `json:"mounts,omitempty"`
+
+	Coming         []Item     `json:"coming_up,omitempty"`
+	ActingPrimary  uint32     `json:"acting_primary_disk,omitempty"`
+	Sources        []Source   `json:"sources,omitempty"`
+	PGs            []PGName   `json:"pgs,omitempty"`
+	FloorUnnamed   bool       `json:"floor_pg_no_longer_names_disk,omitempty"`
+	Cause          string     `json:"cause,omitempty" name:"no"`
+	Rejoin         string     `json:"rejoin,omitempty" name:"no"`
+	Evictions      []Eviction `json:"evictions,omitempty"`
+	FiguresUnknown bool       `json:"figures_unknown,omitempty"`
+}
+
+// Source is whether a PG's member on Disk can be a recovery source: Verdict is yes, no, not yet,
+// unknown, "for what it holds" or "for what it held clean at peering", and Why says why.
+type Source struct {
+	Disk    uint32 `json:"disk"`
+	Verdict string `json:"verdict" name:"no"`
+	Why     string `json:"why" name:"no"`
+}
+
+// PGName names a PG.
+type PGName struct {
+	Pool uint32 `json:"pool"`
+	PG   uint32 `json:"pg"`
 }
 
 // ExplainDoc is Explain's answer of kind and name as a document.
@@ -37,16 +66,30 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 		return nil, err
 	}
 	d := &ExplainDoc{Schema: ExplainV1, Cluster: st.Cluster, At: st.At, Kind: kind, Name: name, Lines: strings.Split(strings.TrimSuffix(text, "\n"), "\n")}
+	cmd := "rock-solid explain " + kind + " " + name
 	switch kind {
 	case "pg":
 		if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return strconv.Itoa(int(p.Pool))+"."+strconv.Itoa(int(p.PG)) == name }); i >= 0 {
-			d.PG = &st.PGs[i]
+			p := &st.PGs[i]
+			d.PG = p
+			if k := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" }); k >= 0 {
+				d.ActingPrimary = p.Members[k].Disk
+			}
+			for _, m := range p.Members {
+				v, why, _ := strings.Cut(st.sourceText(p, m), ": ")
+				d.Sources = append(d.Sources, Source{Disk: m.Disk, Verdict: v, Why: why})
+			}
 		}
 	case "node":
 		if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool {
 			return strconv.Itoa(int(n.Node)) == strings.TrimPrefix(name, "node-") || n.Addr == name
 		}); i >= 0 {
-			d.Node = &st.Nodes[i]
+			d.Node, cmd = &st.Nodes[i], explainNode(st.Nodes[i].Node)
+			for _, e := range st.Evictions {
+				if e.Node == d.Node.Node {
+					d.Evictions = append(d.Evictions, e)
+				}
+			}
 			for _, k := range st.Disks {
 				if k.Node == d.Node.Node {
 					d.Disks = append(d.Disks, k)
@@ -55,13 +98,24 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 		}
 	case "disk":
 		if i := slices.IndexFunc(st.Disks, func(k DiskStatus) bool { return strconv.Itoa(int(k.Disk)) == name }); i >= 0 {
-			d.Disks = st.Disks[i : i+1]
+			k := st.Disks[i]
+			d.Disks, d.PGs, d.FloorUnnamed = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k)
+			if k.Mark == "down" {
+				for l := range strings.Lines(k.rejoinText()) {
+					switch f, v, _ := strings.Cut(strings.TrimSuffix(l, "\n"), " "); f {
+					case "cause":
+						d.Cause = strings.TrimSpace(v)
+					case "rejoin":
+						d.Rejoin = strings.TrimSpace(v)
+					}
+				}
+			}
 		} else if r := slices.IndexFunc(st.Retired, func(k RetiredDisk) bool { return strconv.Itoa(int(k.Disk)) == name }); r >= 0 {
 			d.Retired = &st.Retired[r]
 		}
 	case "pool":
 		if i := slices.IndexFunc(st.Pools, func(p PoolState) bool { return strconv.Itoa(int(p.Pool)) == name }); i >= 0 {
-			d.Pool = &st.Pools[i]
+			d.Pool, d.FiguresUnknown = &st.Pools[i], st.Pools[i].Ready && st.Pools[i].Raw == 0
 		}
 	case "group":
 		if i := slices.IndexFunc(st.Groups, func(g GroupStatus) bool {
@@ -76,5 +130,29 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			}
 		}
 	}
+	for _, it := range st.Coming {
+		if it.Explain == cmd {
+			d.Coming = append(d.Coming, it)
+		}
+	}
 	return d, nil
+}
+
+// pgsOf is the PGs with a member on disk.
+func (st *Status) pgsOf(disk uint32) []PGName {
+	var out []PGName
+	for _, p := range st.PGs {
+		if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == disk }) {
+			out = append(out, PGName{p.Pool, p.PG})
+		}
+	}
+	return out
+}
+
+// floorUnnamed reports that the gated write holding d's replay floor is of a PG that no longer
+// names d, so d's store drops it once the PG activates an interval without it.
+func (st *Status) floorUnnamed(d *DiskStatus) bool {
+	f := d.Floor
+	i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == f.Pool && p.PG == f.PG })
+	return f.Held && f.Gated && i >= 0 && !slices.ContainsFunc(st.PGs[i].Members, func(m PGMember) bool { return m.Disk == d.Disk })
 }
