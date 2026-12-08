@@ -240,3 +240,16 @@ func TestExplainControlPlaneGroupPrintsTheAuditLog(t *testing.T) {
 		}
 	}
 }
+
+// status -o json says whether the cluster map was read and, for a node not read, the CLI's
+// sentence for why, so a JSON reader neither guesses what an empty mark means nor rewords it.
+func TestStatusJSONGivesMapReadAndCantReach(t *testing.T) {
+	st := degraded().status()
+	i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == 2 })
+	if n := st.Nodes[i]; !n.MapRead || n.Unreached == "" || n.Unreached != n.CantReach() {
+		t.Fatalf("node-2 unread: map_read %v, cant_reach %q", n.MapRead, n.Unreached)
+	}
+	if n := st.Nodes[slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == 1 })]; n.Unreached != "" {
+		t.Fatalf("node-1 read: cant_reach %q", n.Unreached)
+	}
+}
