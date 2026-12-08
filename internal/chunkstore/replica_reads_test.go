@@ -69,6 +69,11 @@ type readRun struct {
 	fill *filler
 	// sweep, when set, deletes the volume of a run whose writers are clients once they stopped.
 	sweep *volSweep
+	// oldTable, in a fence run whose writers are clients, puts the second on a client node of its
+	// own, holding the first's last table until a refusal asks for a newer one, holds the first's
+	// sends of its last 300 ms in its node's queues for 3 to 6 s, and makes every fault a cut of
+	// every running disk node for 6 to 9 s, as of a rack that still reaches the clients.
+	oldTable bool
 }
 
 // readVersion is a read's PG and chunk and, once answered OK, the version it returned.
@@ -175,7 +180,7 @@ func (r *readRun) pass(d int, acts []core.Action) {
 	}
 	for i := range acts {
 		a := &acts[i]
-		if a.Kind != core.ActNetSend || a.Peer != c.client || a.Msg.Len < headSize {
+		if a.Kind != core.ActNetSend || !c.isClient(a.Peer) || a.Msg.Len < headSize {
 			continue
 		}
 		data := 0
@@ -382,10 +387,19 @@ func (r *readRun) inject() {
 	}
 	r.faulted, r.kind = n, r.rng.Below(4)
 	r.until = now + 500_000 + core.Tick(r.rng.Below(5_500_000))
+	if r.oldTable {
+		r.kind, r.until = 0, now+6_000_000+core.Tick(r.rng.Below(3_000_000))
+	}
 	switch r.kind {
 	case 0:
 		r.cut = append(r.cut[:0], n)
-		if r.fence && r.rng.Chance(1, 2) {
+		if r.oldTable {
+			for m := range c.reps {
+				if m != n && c.s.Node(uint32(m)).Up() && !c.s.Node(uint32(m)).Paused() {
+					r.cut = append(r.cut, m)
+				}
+			}
+		} else if r.fence && r.rng.Chance(1, 2) {
 			if m := (n + 1 + int(r.rng.Below(uint64(len(c.reps)-1)))) % len(c.reps); c.s.Node(uint32(m)).Up() && !c.s.Node(uint32(m)).Paused() {
 				r.cut = append(r.cut, m)
 			}
