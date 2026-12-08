@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -197,4 +198,20 @@ func headingSlug(h string) string {
 		}
 	}
 	return b.String()
+}
+
+// Every field the capacity cards read off a pool is a field of status -o json's capacity entries.
+func TestCapacityReadsDocumentFields(t *testing.T) {
+	body := uiPage[strings.Index(uiPage, "function capacity("):]
+	body = body[:strings.Index(body, "\n}\n")]
+	fields := map[string]bool{}
+	ct := reflect.TypeOf(ops.Capacity{})
+	for i := 0; i < ct.NumField(); i++ {
+		fields[strings.Split(ct.Field(i).Tag.Get("json"), ",")[0]] = true
+	}
+	for _, m := range regexp.MustCompile(`\bc\.(\w+)`).FindAllStringSubmatch(body, -1) {
+		if !fields[m[1]] {
+			t.Errorf("the capacity card reads c.%s, which no capacity entry holds", m[1])
+		}
+	}
 }
