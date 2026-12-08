@@ -3,6 +3,7 @@ package disklog_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,19 @@ func (h *harness) wantSuperblockAt(lba core.LBA, want disklog.Superblock) {
 	if err != nil || sb != want {
 		h.t.Fatalf("superblock at LBA %d: %+v, %v; want %+v", lba, sb, err, want)
 	}
+}
+
+// scanned is the trace of a recovery on a 1 GiB disk that reads block 0 and every place a superblock copy can sit,
+// then the actions then formats with their IO IDs counting on.
+func scanned(then ...string) []string {
+	trace := []string{"read 0+1 io100"}
+	for b := disklog.MinSegmentBlocks; b <= disklog.MaxSegmentBytes/core.BlockSize; b *= 2 {
+		trace = append(trace, fmt.Sprintf("read %d+1 io%d", b-1, 100+len(trace)))
+	}
+	for _, a := range then {
+		trace = append(trace, fmt.Sprintf(a, 100+len(trace)))
+	}
+	return trace
 }
 
 // superblockTrace runs a recovery and returns its trace up to the first segment-header read.
@@ -34,7 +48,7 @@ func TestSuperblockCopyRepairsADamagedCopy(t *testing.T) {
 		flip  core.LBA
 		trace []string
 	}{
-		{"bit flip in block 0's log ID", 0, []string{"read 0+1 io100", "read 63+1 io101", "write 0+1 io102", "fsync io103", "read 64+2 io104"}},
+		{"bit flip in block 0's log ID", 0, scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d")},
 		{"bit flip in the copy's log ID", 63, []string{"read 0+1 io100", "read 63+1 io101", "write 63+1 io102", "fsync io103", "read 64+2 io104"}},
 	}
 	for _, c := range cases {
@@ -61,7 +75,7 @@ func TestSuperblockCopyRestoresAnUnreadableBlock0(t *testing.T) {
 	h.disk.Put(0, make([]byte, core.BlockSize))
 	h.disk.FailReads(0)
 	res, trace := superblockTrace(h.reopen())
-	if wantTrace := []string{"read 0+1 io100", "read 63+1 io101", "write 0+1 io102", "fsync io103", "read 64+2 io104"}; !slices.Equal(trace, wantTrace) {
+	if wantTrace := scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d"); !slices.Equal(trace, wantTrace) {
 		t.Fatalf("trace %q, want %q", trace, wantTrace)
 	}
 	h.wantLSNs(res, lsnRange(1, 2))
@@ -93,8 +107,8 @@ func TestSuperblockCopyNeverOverwritesAReusedBlock0(t *testing.T) {
 			if !errors.As(res.err, &co) || !errors.Is(res.err, disklog.ErrCopyOnly) || co.Copy != want || !errors.Is(co.Block0, c.block0) {
 				t.Fatalf("recovery: %v, want CopyOnly(%v, copy %+v)", res.err, c.block0, want)
 			}
-			if wantTrace := []string{"read 0+1 io100", "read 63+1 io101"}; !slices.Equal(trace, wantTrace) {
-				t.Fatalf("trace %q, want only the two superblock reads", trace)
+			if wantTrace := scanned(); !slices.Equal(trace, wantTrace) {
+				t.Fatalf("trace %q, want only block 0's and the copy places' reads", trace)
 			}
 			if !bytes.Equal(h.read(0, 1), block0) {
 				t.Fatal("block 0 was written")
@@ -243,7 +257,7 @@ func TestSuperblockCopyRestoresABlock0ClaimingMoreBlocksThanTheDisk(t *testing.T
 	}
 	h.disk.Put(0, b)
 	res, trace := superblockTrace(h.reopen())
-	if wantTrace := []string{"read 0+1 io100", "read 63+1 io101", "write 0+1 io102", "fsync io103", "read 64+2 io104"}; !slices.Equal(trace, wantTrace) {
+	if wantTrace := scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d"); !slices.Equal(trace, wantTrace) {
 		t.Fatalf("trace %q, want %q", trace, wantTrace)
 	}
 	h.wantLSNs(res, lsnRange(1, 2))
@@ -265,25 +279,17 @@ func TestAResizedDiskWithBlock0ZeroedIsNeverCalledBlank(t *testing.T) {
 		want    error
 	}{
 		{"grown, its copy where a smaller disk's is", 2 * gib / core.BlockSize, disklog.ErrCopyOnly},
-		{"shrunk below its log", gib / 2 / core.BlockSize, disklog.ErrUnrecognized},
-		{"shrunk below any geometry", 12, disklog.ErrUnrecognized},
+		{"shrunk below its log", gib / 2 / core.BlockSize, &disklog.UnusableSuperblockError{Reason: disklog.ReasonShrunk}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := formatted(t, gib, testConfig(0))
 			h.twoBlockWrites(2)
 			want := h.log.Superblock()
-			if c.resized < uint64(want.SuperblockCopyLBA())+1 {
-				b, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: testLogID, Geometry: disklog.Geometry{SegmentBlocks: 4, SegmentCount: 16}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				h.disk.Put(3, b)
-			}
 			h.disk.Put(0, make([]byte, core.BlockSize))
 			h.resized = c.resized
 			res := h.recover(disklog.ModeOpen)
-			if !errors.Is(res.err, c.want) {
+			if !errors.Is(res.err, c.want) && (res.err == nil || res.err.Error() != c.want.Error()) {
 				t.Fatalf("recovery: %v, want %v", res.err, c.want)
 			}
 			if co := (*disklog.CopyOnlyError)(nil); errors.As(res.err, &co) && co.Copy != want {
@@ -316,8 +322,8 @@ func TestTwoSuperblockCopiesAreNeverChosenBetween(t *testing.T) {
 	h.disk.FlipBit(0, 17, 0x04)
 	h.resized = 2 * gib / core.BlockSize
 	res := h.recover(disklog.ModeOpen)
-	if !errors.Is(res.err, disklog.ErrUnrecognized) {
-		t.Fatalf("recovery: %v, want Unrecognized", res.err)
+	if e := (*disklog.UnusableSuperblockError)(nil); !errors.As(res.err, &e) || e.Reason != disklog.ReasonRivalCopies {
+		t.Fatalf("recovery: %v, want Unrecognized for rival copies", res.err)
 	}
 	h.wantOnlyReads(res)
 }
@@ -370,27 +376,15 @@ func TestADamagedCopyWhereTheSizePutsItIsNeverPassedOverForAnotherPlacesCopy(t *
 	h.wantOnlyReads(res)
 }
 
-// A disk shrunk so its superblock copy sits past the device's new end, with block 0 zeroed, still
-// holds its log below the end and all of it once grown back: recovery must not call it blank.
-func TestAShrunkDiskWhoseCopyIsPastItsEndIsNeverCalledBlank(t *testing.T) {
-	for _, c := range []struct {
-		name          string
-		formatBytes   uint64
-		resizedBlocks uint64
-	}{
-		{"1 GiB to 128 KiB", gib, 32},
-		{"256 GiB to 32 MiB", 256 * gib, 32 << 20 / core.BlockSize},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := formatted(t, c.formatBytes, testConfig(0))
-			h.twoBlockWrites(2)
-			copyLBA := h.log.Superblock().SuperblockCopyLBA()
-			h.disk.Put(0, make([]byte, core.BlockSize))
-			h.resized = c.resizedBlocks
-			if res := h.recover(disklog.ModeOpen); errors.Is(res.err, disklog.ErrNotFormatted) {
-				t.Fatalf("recovery: %v, its log's copy at LBA %d past the end", res.err, copyLBA)
-			}
-		})
+// A disk shrunk below the place of its superblock copy, with block 0 zeroed, reads as blank: the limit "Superblock
+// repair" in docs/design/log-cleaning.md states, as nothing of the copy is left to find.
+func TestADiskShrunkBelowItsCopysPlaceReadsAsBlank(t *testing.T) {
+	h := formatted(t, gib, testConfig(0))
+	h.twoBlockWrites(2)
+	h.disk.Put(0, make([]byte, core.BlockSize))
+	h.resized = uint64(h.log.Superblock().SuperblockCopyLBA())
+	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, disklog.ErrNotFormatted) {
+		t.Fatalf("recovery: %v, want NotFormatted", res.err)
 	}
 }
 

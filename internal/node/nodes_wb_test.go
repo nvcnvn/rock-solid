@@ -707,7 +707,7 @@ func (w *wbRun) stuck() error {
 
 // wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed: one
 // shows each of wbCounts.short's counts on amd64 and on arm64, whose runs of a seed differ.
-const wbFirstSeed, wbSeeds = 0, 6
+const wbFirstSeed, wbSeeds = 8, 6
 
 // short names the counts that show nothing a write-back run's seeds should show together.
 func (c *wbCounts) short() []string {

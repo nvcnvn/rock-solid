@@ -197,7 +197,8 @@ func TestTwoStartsOverAFormatCutShortDrawDifferentLogIDs(t *testing.T) {
 
 // A failed device's facts say whether it ever held rock-solid data, so disk failed can tell an
 // operator which drive is safe to zero: no for a blank drive its format failed on, yes for one
-// whose log, superblock copy or superblock of a newer format version it read, unknown for one not blank with no superblock it can read.
+// whose log, superblock copy or any rock-solid superblock it read, unknown for one not blank with
+// no rock-solid superblock.
 func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
 	held := func(disk *sim.Disk, blocks uint64) ops.Disk {
 		r := newDevRun(t, disk)
@@ -221,12 +222,20 @@ func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
 		t.Errorf("a formatted drive whose block 0 is junk: %+v", k)
 	}
 	g, _ := disklog.GeometryFor(devBlocks * core.BlockSize)
-	newer := bytes.Clone(disk.Read(g.SuperblockCopyLBA(), 1))
+	orig := bytes.Clone(disk.Read(g.SuperblockCopyLBA(), 1))
+	newer := bytes.Clone(orig)
 	newer[8]++
 	disk.Put(0, newer)
 	disk.Put(g.SuperblockCopyLBA(), newer)
 	if k := held(disk, 0); k.State != "failed" || !strings.Contains(k.Error, disklog.ErrBadVersion.Error()) || k.HeldData != "yes" {
 		t.Errorf("a drive a newer format version wrote: %+v", k)
+	}
+	damaged := bytes.Clone(orig)
+	damaged[17] ^= 4
+	disk.Put(0, damaged)
+	disk.Put(g.SuperblockCopyLBA(), damaged)
+	if k := held(disk, 0); k.State != "failed" || !strings.Contains(k.Error, disklog.ReasonDamaged) || k.HeldData != "yes" {
+		t.Errorf("a drive whose superblocks are both damaged: %+v", k)
 	}
 	disk.Put(0, bytes.Repeat([]byte{0xa5}, core.BlockSize))
 	disk.Put(g.SuperblockCopyLBA(), bytes.Repeat([]byte{0xa5}, core.BlockSize))

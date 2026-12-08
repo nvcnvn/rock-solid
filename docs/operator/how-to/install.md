@@ -52,10 +52,13 @@ names), and optionally a ServiceMonitor and alert rules. Then pick one:
 - **Disks:** whole drives named by `/dev/disk/by-id/...`, never a `/dev/sdX` name, which can change
   across reboots. A storage node formats a drive only if its first 4 KiB and the place of its superblock
   copy (the last 4 KiB of its first segment, at most 64 MiB in) read as zeros, and no rock-solid
-  superblock sits where a drive of another size keeps its copy. A drive with a partition table or a
-  filesystem fails that check and is reported failed, never written. Data elsewhere on the drive is not
-  looked for, so name only drives you mean to give it, and zero their first 64 MiB. For a trial, a loop
-  device over a file will do (`fallocate -l 4G disk.img && losetup -f --show disk.img`).
+  superblock sits where a drive of another size keeps its copy. Never shrink a partition or logical
+  volume that holds a rock-solid disk: shrunk below its copy's place with its first 4 KiB also zeroed,
+  it reads as blank and is formatted, destroying the log that growing it back would have restored. A
+  drive with a partition table or a filesystem fails that check and is reported failed, never written.
+  Data elsewhere on the drive is not looked for, so name only drives you mean to give it, and zero their
+  first 64 MiB. For a trial, a loop device over a file will do (`fallocate -l 4G disk.img && losetup -f
+  --show disk.img`).
 - **Space in `/var/lib/rock-solid`** on each host and node: 1 GiB for a voter's log, and up to 2 GiB of
   flight-recorder files per daemon, each mount's daemon included (`-recorder-bytes`).
 - **Hosts** (Kubernetes nodes, in-cluster): three, each running a voter and one storage node: a pool's
