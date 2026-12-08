@@ -170,20 +170,11 @@ type NodeStatus struct {
 	Links []Link `json:"links"`
 	// Devices are its devices as it reports them.
 	Devices []DeviceStatus `json:"devices"`
-	mapRead bool
-	saved   bool
-}
-
-// DeviceStatus is a device of a storage node: its path and stable identity, its disk once its store
-// opened, its state (waiting, recovering, formatting, open or failed), why it failed or its store stopped, and
-// once failed whether it ever held rock-solid data, as Disk's HeldData says.
-type DeviceStatus struct {
-	Path     string `json:"path" name:"yes"`
-	Device   uint64 `json:"device,string" name:"yes"`
-	Disk     uint32 `json:"disk"`
-	State    string `json:"state" name:"no"`
-	Error    string `json:"error" name:"no"`
-	HeldData string `json:"held_data,omitempty" name:"no"`
+	// MapRead reports that a cluster map was read, so Mark "" means the map does not name the node;
+	// Unreached is why this collector has no report of it (CantReach), "" once read.
+	MapRead   bool   `json:"map_read"`
+	Unreached string `json:"cant_reach" name:"yes"`
+	saved     bool
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -411,6 +402,11 @@ func Assess(in *Input) *Status {
 	v := newView(in)
 	st := &Status{Schema: StatusV1, Cluster: in.Cluster, At: Stamp(in.At), Map: v.src, Violations: in.Violations}
 	st.Nodes = v.nodes()
+	for i := range st.Nodes {
+		if n := &st.Nodes[i]; !n.Read {
+			n.Unreached = n.CantReach()
+		}
+	}
 	st.Disks, st.Retired = v.disks(), v.retired()
 	st.PGs = v.pgs()
 	st.Groups = v.groups()
@@ -541,7 +537,7 @@ func (v *view) nodes() []NodeStatus {
 	slices.SortFunc(ns, func(a, b NodeStatus) int { return cmp.Compare(a.Node, b.Node) })
 	for i := range ns {
 		n := &ns[i]
-		n.Mark, n.mapRead = v.nodeMark(n.Node), v.ctl != nil
+		n.Mark, n.MapRead = v.nodeMark(n.Node), v.ctl != nil
 		n.saved = v.in.Saved
 		n.OutOfService = v.ctl != nil && slices.Contains(v.ctl.OutOfService, n.Node)
 		if v.in.Kube != nil {

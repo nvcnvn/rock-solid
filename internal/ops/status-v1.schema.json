@@ -719,6 +719,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "cant_reach": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
           "ctl_voter": {
             "properties": {
               "asking": {
@@ -955,6 +959,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "map_read": {
+            "type": "boolean"
           },
           "mark": {
             "type": "string",

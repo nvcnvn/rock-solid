@@ -37,7 +37,7 @@ func (n *NodeStatus) markText() string {
 	switch {
 	case n.Mark != "":
 		s = n.Mark
-	case n.mapRead:
+	case n.MapRead:
 		s = "no mark in the cluster map"
 	}
 	if n.OutOfService {
@@ -59,7 +59,7 @@ func (n *NodeStatus) CantReach() string {
 	}
 	if n.Mark != "" {
 		s += ", which the cluster map marks " + n.Mark
-	} else if n.mapRead {
+	} else if n.MapRead {
 		s += ", which holds no disk in the cluster map"
 	}
 	var kube string
@@ -745,10 +745,18 @@ func (st *Status) Explain(kind, name string) (string, error) {
 	return b.String(), nil
 }
 
-// rejoinText is the cause and rejoin lines of explain disk for a down disk: why the leader's
-// detector holds it down, and what its return waits on. The wait is the longer of flap_window
-// when flap damping holds it and slow_disk_window when it was stalled, failed or slow, counted
-// from the first of the heartbeats that have been normal since; a silent disk waits for the next.
+// DeviceStatus is a device of a storage node: its path and stable identity, its disk once its store
+// opened, its state (waiting, recovering, formatting, open or failed), why it failed or its store stopped, and
+// once failed whether it ever held rock-solid data, as Disk's HeldData says.
+type DeviceStatus struct {
+	Path     string `json:"path" name:"yes"`
+	Device   uint64 `json:"device,string" name:"yes"`
+	Disk     uint32 `json:"disk"`
+	State    string `json:"state" name:"no"`
+	Error    string `json:"error" name:"no"`
+	HeldData string `json:"held_data,omitempty" name:"no"`
+}
+
 // name is the device's path, else its identity.
 func (d *DeviceStatus) name() string {
 	if d.Path != "" {
@@ -849,6 +857,10 @@ func (d *DiskStatus) marksText(ago func(int64) string) string {
 // storeFull reports a disk whose store stopped for want of a free segment.
 func (d *DiskStatus) storeFull() bool { return d.Error == disklog.ErrNoSpace.Error() }
 
+// rejoinText is the cause and rejoin lines of explain disk for a down disk: why the leader's
+// detector holds it down, and what its return waits on. The wait is the longer of flap_window
+// when flap damping holds it and slow_disk_window when it was stalled, failed or slow, counted
+// from the first of the heartbeats that have been normal since; a silent disk waits for the next.
 func (d *DiskStatus) rejoinText() string {
 	var cause string
 	switch d.Cause {
