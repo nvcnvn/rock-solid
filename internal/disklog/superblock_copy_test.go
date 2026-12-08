@@ -349,3 +349,23 @@ func TestASuperblockOfAnotherFormatVersionSaysSo(t *testing.T) {
 		})
 	}
 }
+
+// Block 0 and the copy where the current size puts it both damaged (this format's magic, bad
+// checksum), and an older format's valid copy elsewhere: recovery has no way to tell the damaged
+// copy is not the live one, so it must not write the older copy over block 0.
+func TestADamagedCopyWhereTheSizePutsItIsNeverPassedOverForAnotherPlacesCopy(t *testing.T) {
+	h := formatted(t, 2*gib, testConfig(0))
+	h.twoBlockWrites(2)
+	stale, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: testLogID + 1, Geometry: disklog.Geometry{SegmentBlocks: 64, SegmentCount: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.disk.Put(63, stale)
+	h.disk.FlipBit(0, 17, 0x04)
+	h.disk.FlipBit(h.log.Superblock().SuperblockCopyLBA(), 17, 0x04)
+	res := h.recover(disklog.ModeOpen)
+	if !errors.Is(res.err, disklog.ErrUnrecognized) {
+		t.Fatalf("recovery: %v, want Unrecognized; trace %q", res.err, res.trace[:min(16, len(res.trace))])
+	}
+	h.wantOnlyReads(res)
+}
