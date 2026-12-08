@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,16 +34,13 @@ func testUI(t *testing.T, args ...string) *ui {
 	return u
 }
 
-// get is the UI's answer to method on path, with the token unless path holds one, at the UI's own Host.
+// get is the UI's answer to method on path at the UI's own Host, with the page's cookie unless path
+// gives a token; header names further headers, Host among them, as name, value pairs.
 func (u *ui) get(method, path string, header ...string) *httptest.ResponseRecorder {
-	if !strings.Contains(path, "token=") {
-		sep := "?"
-		if strings.Contains(path, "?") {
-			sep = "&"
-		}
-		path += sep + "token=" + u.token
-	}
 	r := httptest.NewRequest(method, "http://"+u.hosts[0]+path, nil)
+	if !strings.Contains(path, "token=") {
+		r.AddCookie(&http.Cookie{Name: u.cookie, Value: u.token})
+	}
 	for i := 0; i+1 < len(header); i += 2 {
 		if header[i] == "Host" {
 			r.Host = header[i+1]
@@ -55,6 +54,16 @@ func (u *ui) get(method, path string, header ...string) *httptest.ResponseRecord
 	w := httptest.NewRecorder()
 	u.handler().ServeHTTP(w, r)
 	return w
+}
+
+// uiFile is one of the page's embedded files.
+func uiFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := fs.ReadFile(uiFiles, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // The overview's document is `status -o json`'s and each item's explain is the command's text, read from the same saved answers.
@@ -105,7 +114,12 @@ func TestUIRejectsForeignOrigin(t *testing.T) {
 		{"its own document", "GET", "/api/status", nil, http.StatusOK},
 		{"localhost names the loopback UI too", "GET", "/api/status", []string{"Host", "localhost" + port}, http.StatusOK},
 		{"from its own origin", "GET", "/api/status", []string{"Origin", "http://" + u.hosts[0]}, http.StatusOK},
+		{"its script", "GET", "/app.js", nil, http.StatusOK},
+		{"the start URL", "GET", "/?token=" + u.token, nil, http.StatusSeeOther},
+		{"the token in the query, as curl gives it", "GET", "/api/status?token=" + u.token, nil, http.StatusOK},
 		{"no token", "GET", "/api/status?token=", nil, http.StatusForbidden},
+		{"no token for its script", "GET", "/app.js?token=", nil, http.StatusForbidden},
+		{"a wrong cookie", "GET", "/api/status", []string{"Cookie", u.cookie + "=" + strings.Repeat("0", len(u.token))}, http.StatusForbidden},
 		{"a wrong token", "GET", "/?token=" + strings.Repeat("0", len(u.token)), nil, http.StatusForbidden},
 		{"a name rebound to the UI's address", "GET", "/api/status", []string{"Host", "attacker.example" + port}, http.StatusForbidden},
 		{"another port", "GET", "/api/status", []string{"Host", "127.0.0.1:1"}, http.StatusForbidden},
@@ -120,9 +134,43 @@ func TestUIRejectsForeignOrigin(t *testing.T) {
 			t.Errorf("%s: %s %s answers %d, not %d: %s", c.why, c.method, c.path, w.Code, c.want, w.Body)
 		}
 	}
-	page := u.get("GET", "/").Body.String()
-	if !strings.Contains(page, `const TOKEN = "`+u.token+`",`) {
-		t.Errorf("the page does not hold its token")
+	start := u.get("GET", "/?token="+u.token)
+	c := start.Result().Cookies()
+	if loc := start.Header().Get("Location"); loc != "/" || len(c) != 1 || c[0].Name != u.cookie || c[0].Value != u.token || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
+		t.Errorf("the start URL sends the browser to %q with cookies %v, not to / with the token in an HttpOnly, SameSite=Strict cookie", loc, c)
+	}
+	for _, path := range []string{"/", "/app.js", "/api/status", "/api/explain?kind=pg&name=1.1"} {
+		w := u.get("GET", path)
+		if strings.Contains(w.Body.String(), u.token) || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Content-Security-Policy") != uiCSP {
+			t.Errorf("GET %s holds the token or lacks nosniff and the CSP: %v", path, w.Header())
+		}
+	}
+	if !strings.HasPrefix(uiCSP, "default-src 'self';") || strings.Contains(uiCSP, "unsafe") {
+		t.Errorf("the CSP %q lets the page run what it does not serve", uiCSP)
+	}
+	if page := uiFile(t, "index.html"); strings.Contains(page, "<script>") || strings.Contains(page, "<style>") || strings.Contains(page, "style=") {
+		t.Errorf("the page holds inline script or style, which its CSP refuses")
+	}
+}
+
+// An action from the page names the node action and its own flags alone: where it is sent and what
+// is read come from the UI's flags, so a holder of the URL cannot aim it at another host.
+func TestActionTakesNoCollectorFlags(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	u := testUI(t, "--kubectl", "none", "--ctl", "1=127.0.0.1:1")
+	for _, cmd := range []string{"node refill 3 --ctl 9=10.0.0.9:7000", "node refill 3 -ctl=9=10.0.0.9:7000", "node refill 3 --group 2",
+		"node refill 3 --from /tmp", "node refill 3 --nodes evil:9400", "node refill --ctl=9=10.0.0.9:7000 3", "node refill 3 --", "node refill 3 extra",
+		"node maintenance 3 --for", "node refill -3"} {
+		if w := u.get("POST", "/api/action?cmd="+url.QueryEscape(cmd)); w.Code != http.StatusBadRequest {
+			t.Errorf("%q: the action answers %d: %s", cmd, w.Code, w.Body)
+		}
+	}
+	args, err := actionArgs("node maintenance 3 --for 1h -force --kube-node=k3 --dry-run --yes")
+	if err != nil || strings.Join(args, " ") != "maintenance 3 --for 1h -force --kube-node=k3 --dry-run --yes" {
+		t.Fatalf("an action with its own flags gives %q, %v", args, err)
+	}
+	if !slices.Equal(u.actions[:4], []string{"--ctl", "1=127.0.0.1:1", "--group", "1"}) {
+		t.Fatalf("the UI's action flags %q are not its own --ctl and --group", u.actions)
 	}
 }
 
@@ -153,13 +201,13 @@ func TestListenWithoutActions(t *testing.T) {
 	}
 }
 
-var actionsOn = regexp.MustCompile(`ACTIONS = \s*true\b`)
+var actionsOn = regexp.MustCompile(`data-actions="true"`)
 
 var learnLink = regexp.MustCompile(`"(\d\d[\w-]*\.md)", "([\w-]+)"`)
 
 // Every Learn link the UI holds names a heading of its post, and opens it at the binary's release.
 func TestLearnAnchorsResolve(t *testing.T) {
-	links := learnLink.FindAllStringSubmatch(uiPage, -1)
+	links := learnLink.FindAllStringSubmatch(uiFile(t, "app.js"), -1)
 	if len(links) < 5 {
 		t.Fatalf("the UI holds %d Learn links", len(links))
 	}
@@ -202,7 +250,8 @@ func headingSlug(h string) string {
 
 // Every field the capacity cards read off a pool is a field of status -o json's capacity entries.
 func TestCapacityReadsDocumentFields(t *testing.T) {
-	body := uiPage[strings.Index(uiPage, "function capacity("):]
+	script := uiFile(t, "app.js")
+	body := script[strings.Index(script, "function capacity("):]
 	body = body[:strings.Index(body, "\n}\n")]
 	fields := map[string]bool{}
 	ct := reflect.TypeOf(ops.Capacity{})
@@ -212,6 +261,34 @@ func TestCapacityReadsDocumentFields(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\bc\.(\w+)`).FindAllStringSubmatch(body, -1) {
 		if !fields[m[1]] {
 			t.Errorf("the capacity card reads c.%s, which no capacity entry holds", m[1])
+		}
+	}
+}
+
+// docVars are the variables the page reads each document type off, as app.js's header names them.
+var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops.DiskStatus{}, "p": ops.PGStatus{}, "g": ops.GroupStatus{},
+	"m": ops.MountStatus{}, "c": ops.Capacity{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
+	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}}
+
+// Every field the page reads off a document is a field of that document's type in status -o json, so a
+// field renamed or dropped there fails here rather than as a blank on a screen.
+func TestPageReadsDocumentFields(t *testing.T) {
+	read := regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\.([a-z_]+)`).FindAllStringSubmatch(uiFile(t, "app.js"), -1)
+	seen := map[string]bool{}
+	for _, f := range read {
+		ty := reflect.TypeOf(docVars[f[1]])
+		found := false
+		for i := 0; i < ty.NumField(); i++ {
+			found = found || strings.Split(ty.Field(i).Tag.Get("json"), ",")[0] == f[2]
+		}
+		if !found {
+			t.Errorf("the page reads %s.%s, which %s's status -o json does not hold", f[1], f[2], ty.Name())
+		}
+		seen[f[1]] = true
+	}
+	for name := range docVars {
+		if !seen[name] {
+			t.Errorf("the page reads nothing off %s: app.js's names and docVars have drifted apart", name)
 		}
 	}
 }

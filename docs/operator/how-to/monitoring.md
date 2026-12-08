@@ -65,10 +65,12 @@ rock-solid ui --nodes 10.0.0.1:9400 --kubectl none
 ```
 
 It prints the URL to open, `http://127.0.0.1:9411/?token=...`, with a token drawn at each start: the page
-answers only with it, and only at its own address (`127.0.0.1` or `localhost` and its port). From another
+answers only with it, and only at its own address (`127.0.0.1` or `localhost` and its port). Opened, the
+page keeps the token in a cookie and drops it from the address bar, so a link you copy holds none. From another
 machine, forward the port (`ssh -L 9411:127.0.0.1:9411 <host>`) and open the printed URL. `--listen
 host:port` serves on another address, the one the browser will open (not `0.0.0.0`), and then serves no
-node action unless `--actions` is given: see [Security](../concepts/security.md). `--from` shows saved
+node action unless `--actions` is given: see [Security](../concepts/security.md). Node actions go to the voters
+`--ctl` names. `--from` shows saved
 answers or an unpacked support bundle, a directory every 2 s.
 
 ## Disk health
