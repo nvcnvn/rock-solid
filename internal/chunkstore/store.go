@@ -1981,7 +1981,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			out.Mail = s.raft.Mail(out.Mail)
 		}
 		s.gateHeld(ctx.Now)
-		s.freeSlots(true)
+		s.freeUnmapped()
 	case disklog.RecoveryFailed:
 		s.recoveryFailed(ctx, ev.Err)
 	}
