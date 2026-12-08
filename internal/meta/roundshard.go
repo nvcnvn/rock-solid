@@ -131,8 +131,8 @@ func (a *RoundShard) Shard() *Shard { return a.shard }
 // Storage is the replica's Raft storage.
 func (a *RoundShard) Storage() *raftshard.Storage { return a.st }
 
-// Err is why the replica stopped for good: its disk failed its round, or its runs or blobs do
-// not restore.
+// Err is why the replica stopped for good: its disk failed its round other than for room, or its
+// runs or blobs do not restore.
 func (a *RoundShard) Err() error { return a.err }
 
 func (a *RoundShard) writeBoot() {
@@ -266,12 +266,14 @@ func (a *RoundShard) Ready(items []disklog.Item) []disklog.Item {
 }
 
 // Durable implements loop.Shard: the replica takes its round, or starts once its boot round is
-// durable if a durable manifest names it; a round of its the log failed stops it, and one of Rounds' own a later Rewrite writes
-// again.
+// durable if a durable manifest names it; a round of its the log failed for room starts it again
+// (restart), any other it failed stops it, and one of Rounds' own a later Rewrite writes again.
 func (a *RoundShard) Durable(ctx *core.Context, err error, refs []disklog.BlobRef, out []core.Action) []core.Action {
 	round, err := a.rs.Durable(err, refs)
 	switch {
 	case round == 0:
+	case err != nil && a.restartable(round, err):
+		a.restart(ctx)
 	case err != nil:
 		a.fail(fmt.Errorf("meta: round %d of shard %d: %w", round, a.cfg.Owner, err))
 	case a.err != nil:
@@ -309,6 +311,24 @@ func (a *RoundShard) start(ctx *core.Context) {
 	}
 	a.shard, a.state = s, s.State()
 	s.Start(ctx, &a.out)
+}
+
+// restartable reports whether the replica may start again from its storage and state once the
+// log failed its round with err: a round of the running replica failed for room, which a later
+// round may find, before the state restored a snapshot its storage has yet to take.
+func (a *RoundShard) restartable(round uint64, err error) bool {
+	return errors.Is(err, disklog.ErrNoSpace) && a.err == nil && a.shard != nil && round < snapNameRound && !a.snapTaken
+}
+
+// restart starts the replica again on its storage, which holds every round told durable, and its
+// state, which applied only entries of those, as a process restart restores them: the messages
+// the failed round held never went out, and every Txn it holds is answered dropped. A snapshot
+// round that failed is forgotten, as its leader sends the snapshot again.
+func (a *RoundShard) restart(ctx *core.Context) {
+	a.shard.drop(&a.out)
+	a.state.endCheck()
+	a.shard, a.snap, a.snapRound = nil, raftpb.Snapshot{}, 0
+	a.start(ctx)
 }
 
 // ErrRemoved is why a replica taken off its loop by Remove stopped.

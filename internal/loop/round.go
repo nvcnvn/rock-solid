@@ -171,6 +171,8 @@ type Log struct {
 	// unburied are the Raft blobs reported dead while no log is served, which the next log served,
 	// the one recovery replayed them into, takes.
 	unburied []disklog.BlobRef
+	// drained are the tickets the store's stall failed, taken from the log to count.
+	drained []disklog.Ticket
 }
 
 // A handoff carries one loop's batches of records for one disk to its owner. The loop sends a
@@ -275,6 +277,9 @@ func (lg *Log) Serve(log *disklog.Log) {
 		panic(fmt.Sprintf("loop: disk %d served a log of commit depth %d and record cap %d, attached with %d and %d", lg.disk, log.CommitDepth(), log.MaxRecordBytes(), lg.depth, lg.maxRecord))
 	}
 	lg.log = log
+	if log != nil {
+		log.KeepDrained()
+	}
 	if log != nil && len(lg.unburied) > 0 {
 		lg.bury(lg.unburied)
 		lg.unburied = lg.unburied[:0]
@@ -769,12 +774,25 @@ func (lg *Log) drain(completion bool) {
 	}
 	completion = completion || len(lg.out.Events) > 0
 	lg.out.Reset()
+	lg.countDrained()
 	lg.progress()
 	for lg.lm != nil && (completion || lg.replied) {
 		completion, lg.replied = false, false
 		l.out = lg.lm.OnLog(&l.ctx, lg, nil, l.out[:0])
 		l.execute()
+		lg.countDrained()
 		lg.progress()
+	}
+}
+
+// countDrained counts the tickets the log's stall failed in its LogMachine's output, which only
+// the log keeps for the batches holding them.
+func (lg *Log) countDrained() {
+	if lg.log == nil {
+		return
+	}
+	if lg.drained = lg.log.TakeDrained(lg.drained[:0]); len(lg.drained) > 0 {
+		lg.count(&disklog.Event{Kind: disklog.Failed, Err: disklog.ErrNoSpace, Tickets: lg.drained})
 	}
 }
 
