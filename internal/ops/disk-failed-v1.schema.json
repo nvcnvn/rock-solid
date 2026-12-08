@@ -14,6 +14,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "held_data": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "node": {
             "minimum": 0,
             "type": "integer"

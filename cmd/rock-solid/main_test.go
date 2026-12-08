@@ -310,4 +310,9 @@ func TestABadCommandLineExitsUsage(t *testing.T) {
 			t.Errorf("%q: exit %d, %v", args, code, err)
 		}
 	}
+	for _, args := range []string{"ctl -bogus", "node -node 0"} {
+		if p, code, err := dispatch(strings.Fields(args), strings.NewReader(""), io.Discard, io.Discard); p != nil || err == nil || code != ops.ExitUsage {
+			t.Errorf("%q: exit %d, %v", args, code, err)
+		}
+	}
 }

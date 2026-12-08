@@ -29,17 +29,14 @@ and `explain pg` print as `disk <id>`. `$CTL` is set as in [Install on Kubernete
 $ rock-solid disk failed -ctl $CTL
 ```
 
-It lists each device a node left failed at start, with its path and the reason. Zeroing a drive destroys
-whatever it holds, so read the reason first: only the first one below can be a drive that never held this
-cluster's data.
+It lists each device a node left failed at start, with its path, the reason, and whether the drive ever
+held rock-solid data. Zeroing a drive destroys whatever it holds, so go by that last clause:
 
-| Reason | Means | Do |
+| Line ends | Means | Do |
 | --- | --- | --- |
-| `disk holds no valid superblock but is not blank` | Something other than a rock-solid log where the superblocks go: a partition table or filesystem on a drive you just gave it, or a rock-solid disk whose superblocks were damaged | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A drive that held this cluster's data: a dead disk, below |
-| `only the superblock copy is valid`, `log corrupt: ...` | A rock-solid disk whose log can't be opened | A dead disk, below |
-| `unsupported format version` | A rock-solid disk written by a newer build | Start the node on a build at least as new; never zero it |
-| `its node opened it, and the control-plane leader refused its log` | A rock-solid disk the cluster declared lost, or one from another cluster | Nothing of this cluster's is read from it again; zero it to reuse it only once `status` lists no unfound chunk |
-| An error opening the path | The path is wrong, or the daemon can't open it | Fix the path or the permissions; the drive is untouched |
+| `it never held rock-solid data` | The node found the drive blank and its format failed: the drive is too small, or a write failed | Fix the cause or take the drive off the node's devices; zeroing it loses nothing |
+| `it may have held rock-solid data` | The node found something other than a rock-solid superblock where the superblocks go (`disk holds no valid superblock but is not blank`), or could not open or read it: a partition table or filesystem on a drive you just gave it, a rock-solid disk whose superblocks were both damaged, or a wrong path | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A wrong path: fix it. Any other: a dead disk, below |
+| `it held rock-solid data` | A rock-solid disk whose log can't be opened (`log corrupt`, or block 0 damaged beside a valid copy), or one the control-plane leader refused (`its node opened it, and the control-plane leader refused its log`): declared lost, or from another cluster | A dead disk, below |
 
 A dead disk that held this cluster's data may hold the last clean copy of some chunks. Don't zero it:
 `rock-solid explain disk <id>` says what it holds and when its rebuild starts, and

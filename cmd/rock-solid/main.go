@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -195,7 +196,8 @@ func main() {
 		os.Exit(code)
 	}
 	if err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		os.Exit(cmp.Or(code, 1))
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -214,7 +216,8 @@ func main() {
 const exitDeleted = 3
 
 // dispatch runs the command args name and returns its exit code, or for a daemon's command the
-// daemon to run, or why it cannot start.
+// daemon to run, or why it cannot start with its exit code, ops.ExitUsage for a command line that
+// does not parse.
 func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon, int, error) {
 	if len(args) == 0 {
 		usage(stderr)
@@ -228,7 +231,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon,
 	case cmd == "ctl":
 		cfg, err := parseCtl(args[1:])
 		if err != nil {
-			return nil, 0, err
+			return nil, ops.ExitUsage, err
 		}
 		p, err := newCtl(cfg)
 		return p, 0, err
@@ -239,7 +242,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon,
 	case cmd == "node":
 		cfg, err := parseNode(args[1:])
 		if err != nil {
-			return nil, 0, err
+			return nil, ops.ExitUsage, err
 		}
 		p, err := newNode(cfg)
 		return p, 0, err
