@@ -927,6 +927,7 @@
     "name": "2",
     "lines": [
       "metadata group 2  short a voter: 2 of 3 up, degraded",
+      "spare    none: one more voter stopping leaves it without a majority",
       "voter    node-1 replica 1 on disk 1, leader, term 2, commit 10",
       "voter    node-2 replica 2 on disk 2",
       "voter    node-3 replica 3 on disk 3"
@@ -957,7 +958,9 @@
           "node": 1,
           "term": 2,
           "commit": 10,
-          "leader": 1
+          "leader": 1,
+          "progress": "leader",
+          "entries_behind": 0
         }
       ],
       "up": 2,
@@ -966,6 +969,7 @@
       "health": 1,
       "text": "short a voter: 2 of 3 up",
       "purge": "",
+      "keeps_majority_losing_one_more": false,
       "voter_changes": [],
       "audit_log": []
     },
@@ -988,6 +992,7 @@
     "name": "control-plane",
     "lines": [
       "control-plane group  leader under its lease, healthy",
+      "spare    none: one more voter stopping leaves it without a majority",
       "voter    node-10 replica 1, leader"
     ],
     "group": {
@@ -1007,6 +1012,7 @@
       "health": 0,
       "text": "leader under its lease",
       "purge": "",
+      "keeps_majority_losing_one_more": false,
       "voter_changes": [],
       "audit_log": []
     }

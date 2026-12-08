@@ -489,6 +489,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "keeps_majority_losing_one_more": {
+            "type": "boolean"
+          },
           "leader": {
             "minimum": 0,
             "type": "integer"
@@ -504,6 +507,10 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "entries_behind": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "id": {
                   "minimum": 0,
                   "type": "integer"
@@ -515,6 +522,10 @@
                 "node": {
                   "minimum": 0,
                   "type": "integer"
+                },
+                "progress": {
+                  "type": "string",
+                  "x-rock-solid-name": false
                 },
                 "term": {
                   "minimum": 0,

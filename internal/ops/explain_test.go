@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -101,9 +102,37 @@ func TestAnEvictionSaysWhoAskedAndWhen(t *testing.T) {
 func TestExplainGroupNamesEachReplicasAppliedConfiguration(t *testing.T) {
 	c := newCluster(1)
 	c.node(2).Replicas[0].Voters = []uint64{1, 2}
-	const want = "voter    node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, applied configuration's voters [1 2]\n"
+	const want = "voter    node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, applied configuration's voters [1 2], up to date\n"
 	if s, err := c.status().Explain("group", "2"); err != nil || !strings.Contains(s, want) {
 		t.Fatalf("explain group lacks %q: %v\n%s", want, err, s)
+	}
+}
+
+// Explain group says which replicas are up to date with the leader's commit and which catch up,
+// and whether the group keeps a majority if one more voter stops, in its text and its document.
+func TestExplainGroupSaysWhichReplicasCatchUp(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Replicas[0].Followers[0].Match = 7
+	st := c.status()
+	s, _ := st.Explain("group", "2")
+	for _, want := range []string{"spare    keeps a majority of its voters up if one more of them stops\n", "replica 1 on disk 1, leader,",
+		"node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, catching up: 3 entries behind the leader's commit\n",
+		"node-3 replica 3 on disk 3, term 2, commit 10, follows replica 1, up to date\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain group lacks %q:\n%s", want, s)
+		}
+	}
+	d, _ := st.ExplainDoc("group", "2")
+	var got []string
+	for _, r := range d.Group.Replicas {
+		got = append(got, fmt.Sprintf("%d %s %d", r.ID, r.Progress, r.Behind))
+	}
+	if !d.Group.Spare || !slices.Equal(got, []string{"1 leader 0", "2 catching up 3", "3 up to date 0"}) {
+		t.Errorf("explain group -o json: spare %v, replicas %q", d.Group.Spare, got)
+	}
+	c.down(3, 1)
+	if d, _ := c.status().ExplainDoc("group", "2"); d.Group.Spare {
+		t.Errorf("a group of three voters with one down keeps a majority if one more stops")
 	}
 }
 

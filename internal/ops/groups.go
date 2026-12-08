@@ -99,6 +99,9 @@ func (v *view) groups() []GroupStatus {
 				}
 			}
 		}
+		for i := range s.Replicas {
+			s.Replicas[i].progress(lead)
+		}
 		heard := func(id uint64) bool {
 			return lead == nil || id == lead.ID || slices.ContainsFunc(lead.Followers, func(fl Follower) bool { return fl.ID == id && fl.Live })
 		}
@@ -172,7 +175,47 @@ func (v *view) groups() []GroupStatus {
 		}
 		out = append(out, s)
 	}
+	for i := range out {
+		out[i].Spare = out[i].spare()
+	}
 	return out
+}
+
+// progress sets how far r is behind lead, the group's leader read, nil for none: the leader
+// itself, a follower whose acknowledged index reached the leader's commit index, one that has not,
+// with how many entries it lacks, or unknown with no leader read or one that names no such follower.
+func (r *GroupReplica) progress(lead *Replica) {
+	k := -1
+	if lead != nil {
+		k = slices.IndexFunc(lead.Followers, func(fl Follower) bool { return fl.ID == r.ID })
+	}
+	switch {
+	case lead != nil && r.ID == lead.ID:
+		r.Progress = "leader"
+	case k < 0:
+		r.Progress = "unknown"
+	case lead.Followers[k].Match >= lead.Commit:
+		r.Progress = "up to date"
+	default:
+		r.Progress, r.Behind = "catching up", lead.Commit-lead.Followers[k].Match
+	}
+}
+
+// spare reports that every half of g's configuration keeps a majority of its voters up after one
+// more of its up voters stops, as SafeToStop counts them.
+func (g *GroupStatus) spare() bool {
+	for _, half := range g.seats {
+		up := 0
+		for _, x := range half {
+			if x.up {
+				up++
+			}
+		}
+		if 2*(up-1) <= len(half) {
+			return false
+		}
+	}
+	return len(g.seats) > 0
 }
 
 // noLeader rates a metadata group whose voters read name no leader, read so for since: with a

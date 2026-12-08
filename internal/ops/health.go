@@ -262,6 +262,8 @@ type GroupStatus struct {
 	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
 	// whose leader this collector did not read.
 	Purge string `json:"purge" name:"no"`
+	// Spare reports that the group keeps a majority of its voters up after one more of them stops.
+	Spare bool `json:"keeps_majority_losing_one_more"`
 	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
 	VoterChanges []VoterChange `json:"voter_changes"`
 	// AuditLog is the control-plane group's newest audit entries, as its committed state holds them.
@@ -290,14 +292,17 @@ type VoterChange struct {
 func (g GroupStatus) Leaderless() bool { return g.leaderless }
 
 // GroupReplica is a replica of a metadata group as its node reported it: its term, commit index and
-// the leader it supports, 0 for none.
+// the leader it supports, 0 for none; and, as the group's leader read reports it, its Progress:
+// "leader", "up to date", "catching up" by Behind entries, or "unknown".
 type GroupReplica struct {
-	ID     uint64   `json:"id"`
-	Node   uint32   `json:"node"`
-	Term   uint64   `json:"term"`
-	Commit uint64   `json:"commit"`
-	Leader uint64   `json:"leader"`
-	Voters []uint64 `json:"voters,omitempty"`
+	ID       uint64   `json:"id"`
+	Node     uint32   `json:"node"`
+	Term     uint64   `json:"term"`
+	Commit   uint64   `json:"commit"`
+	Leader   uint64   `json:"leader"`
+	Voters   []uint64 `json:"voters,omitempty"`
+	Progress string   `json:"progress" name:"no"`
+	Behind   uint64   `json:"entries_behind"`
 }
 
 // view is the cluster map a status is computed from, beside the reads.

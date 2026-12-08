@@ -39,11 +39,13 @@ next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unle
 pgs      1.0 1.1 1.2 1.3 1.4 1.5
 $ rock-solid explain group 2
 metadata group 2  short a voter: 2 of 3 up, degraded
+spare    none: one more voter stopping leaves it without a majority
 voter    node-1 replica 1 on disk 1, leader, term 2, commit 10
 voter    node-2 replica 2 on disk 2
 voter    node-3 replica 3 on disk 3
 $ rock-solid explain group control-plane
 control-plane group  leader under its lease, healthy
+spare    none: one more voter stopping leaves it without a majority
 voter    node-10 replica 1, leader
 $ rock-solid explain mount web/web-0
 web/web-0's mount of volume web/shared on node-1  cut off

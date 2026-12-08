@@ -713,6 +713,11 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			title = "control-plane group"
 		}
 		b.WriteString(fmt.Sprintf("%s  %s\n", title, strings.Join(slices.Compact([]string{g.Text, StateName(g.Health)}), ", ")))
+		if g.Spare {
+			b.WriteString("spare    keeps a majority of its voters up if one more of them stops\n")
+		} else {
+			b.WriteString("spare    none: one more voter stopping leaves it without a majority\n")
+		}
 		for _, v := range g.Voters {
 			b.WriteString("voter    " + NodeName(v.Node))
 			if v.ID != 0 {
@@ -990,6 +995,12 @@ func replicaRead(r GroupReplica) string {
 	}
 	if len(r.Voters) > 0 {
 		read += fmt.Sprintf(", applied configuration's voters %v", r.Voters)
+	}
+	switch r.Progress {
+	case "up to date":
+		read += ", up to date"
+	case "catching up":
+		read += fmt.Sprintf(", catching up: %s behind the leader's commit", count(int(r.Behind), "entry"))
 	}
 	return read
 }
