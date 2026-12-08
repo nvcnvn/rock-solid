@@ -264,7 +264,8 @@ func (r *fsRun) closeToOpen() error {
 // what its own writes put there. A read or write a fault, a new session or a refused flush may
 // have cut since the write is not checked, nor a mapped read, nor the truncate run's, nor, writing
 // back, a read after a crash that aborted the mount the write went through, as its buffer died
-// with the processes that wrote it.
+// with the processes that wrote it, or after an adoption that resumed it, as the buffer died with
+// the predecessor.
 func (r *fsRun) ownWrites() error {
 	if r.truncating {
 		return nil
@@ -289,8 +290,8 @@ func (r *fsRun) ownWrites() error {
 			}
 			for _, w := range writes[k] {
 				if w.ino != ino || w.off > off || off+got > w.end || op.Invoke <= w.complete ||
-					r.faulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) ||
-					r.writeBack && within(r.aborts[k], w.invoke, op.Complete) {
+					r.readFaulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) ||
+					r.writeBack && (within(r.aborts[k], w.invoke, op.Complete) || within(r.adopt.resumed[k], w.invoke, op.Complete)) {
 					continue
 				}
 				if least < w.id || zero < off+got {

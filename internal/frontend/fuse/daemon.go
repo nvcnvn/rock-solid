@@ -160,10 +160,12 @@ func (d *Daemon) Attach(ctx *core.Context, dev Device) error {
 // Adopt makes dev, a mount a predecessor served and the holder gave back with st, read from memfd
 // state, the device the daemon serves, under incarnation inc of st's session, which the node
 // resumes too (fsclient.Mount.Resume). It refuses saved parameters other than its own with
-// fsclient.ErrParams, and writes FUSE_NOTIFY_RESEND before it returns, so before any read of the
-// device: the kernel requeues every request the predecessor read and never answered. Adopted, the
-// daemon keeps state as its own and writes on from st's Seq, so a crash before its first hold
-// leaves the holder its list, not the predecessor's; state is -1 for none.
+// fsclient.ErrParams, and writes FUSE_NOTIFY_RESEND before any read of the device: the kernel
+// requeues every request the predecessor read and never answered, ahead of the rest. It then reads
+// the device dry, so the mount holds every resent request before it serves one, and serves them in
+// the order the kernel first sent them (fsclient.Mount.Resume). Adopted, the daemon keeps state as
+// its own and writes on from st's Seq, so a crash before its first hold leaves the holder its list,
+// not the predecessor's; state is -1 for none.
 func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc uint64) error {
 	if err := fsclient.Adopt(&st.Params); err != nil {
 		return err
@@ -173,7 +175,11 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 	}
 	d.g.Resume(st.Session, inc, st.Params, st.Handles, st.Locks)
 	d.state, d.st.Seq = state, st.Seq
-	return dev.Write(fuseproto.AppendResend(nil))
+	if err := dev.Write(fuseproto.AppendResend(nil)); err != nil {
+		return err
+	}
+	_, err := d.serve(ctx, nil, -1)
+	return err
 }
 
 // Settled takes the node's word that the resumed session's older incarnations are fenced
