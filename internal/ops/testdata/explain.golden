@@ -8,6 +8,7 @@ disk 2 (node-2)        up, primary  clean         yes: up, holds every kept vers
 disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log
 disk 1 (node-1)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it
 serves   pool 1's volumes, mounted as web/web-0's mount of volume web/shared on node-1
+next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
 raw      interval 2
 $ rock-solid explain pg 1.0
 PG 1.0  2 of 3 clean copies, degraded
@@ -19,6 +20,7 @@ disk 1 (node-1)        up, primary  clean         yes: up, holds every kept vers
 disk 2 (node-2)        up, copy     clean         yes: up, holds every kept version clean
 disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log
 serves   pool 1's volumes, mounted as web/web-0's mount of volume web/shared on node-1
+next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
 raw      interval 2
 $ rock-solid explain node node-2
 node-2  up

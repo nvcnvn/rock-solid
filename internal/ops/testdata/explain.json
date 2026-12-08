@@ -15,6 +15,7 @@
       "disk 3 (node-3)        down, copy   -             no: down; recovery reads only up members and those down for a full log",
       "disk 1 (node-1)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it",
       "serves   pool 1's volumes, mounted as web/web-0's mount of volume web/shared on node-1",
+      "next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns",
       "raw      interval 2"
     ],
     "pg": {
@@ -96,6 +97,16 @@
         "text": "1 PG with one clean copy of some chunk",
         "explain": "rock-solid explain pg 1.1",
         "action": "bring the down members back before anything else fails"
+      }
+    ],
+    "coming_up": [
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "rebuild_pending",
+        "text": "rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns",
+        "explain": "rock-solid explain disk 3",
+        "action": "bring the disk back before its rebuild starts"
       }
     ],
     "acting_primary_disk": 2,

@@ -470,6 +470,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if len(serves) > 0 {
 			b.WriteString(fmt.Sprintf("serves   pool %d's volumes, mounted as %s\n", p.Pool, strings.Join(serves, ", ")))
 		}
+		for _, it := range st.pgComing(&p) {
+			b.WriteString(fmt.Sprintf("next     %s\n", it.Text))
+		}
 		b.WriteString(fmt.Sprintf("raw      interval %d\n", p.Interval))
 	case "node":
 		id := strings.TrimPrefix(name, "node-")

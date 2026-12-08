@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +20,7 @@ const ExplainV1 = "rock-solid.io/explain/v1"
 // no longer names it, and, down, why the leader holds it down and what its return waits on; for a
 // node the sessions the leader evicts there; for a pool that its leader gives no raw size, so its
 // raw, usable, grant cap and fit figures are not known. Now and Coming are the items now and
-// coming up that name it; a PG's Mounts are those of its pool's volumes, PeeringWaited the disks its
+// coming up that name it, for a PG those naming its members' disks too; a PG's Mounts are those of its pool's volumes, PeeringWaited the disks its
 // peering waits on, and NoAddressFor the nodes of members its primary's node has no address for; a
 // disk's OneCopyLeft the PGs left with one clean copy or none if it is lost, and its write
 // amplification with its verdict and why.
@@ -154,12 +155,28 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			d.Now = append(d.Now, it)
 		}
 	}
-	for _, it := range st.Coming {
-		if it.Explain == cmd {
-			d.Coming = append(d.Coming, it)
+	if d.PG != nil {
+		d.Coming = st.pgComing(d.PG)
+	} else {
+		for _, it := range st.Coming {
+			if it.Explain == cmd {
+				d.Coming = append(d.Coming, it)
+			}
 		}
 	}
 	return d, nil
+}
+
+// pgComing is the items coming up that name PG p or one of its members' disks, whose deadlines it waits on.
+func (st *Status) pgComing(p *PGStatus) []Item {
+	var out []Item
+	for _, it := range st.Coming {
+		if it.Explain == fmt.Sprintf("rock-solid explain pg %d.%d", p.Pool, p.PG) ||
+			slices.ContainsFunc(p.Members, func(m PGMember) bool { return it.Explain == fmt.Sprintf("rock-solid explain disk %d", m.Disk) }) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // poolMounts is the mounts of pool's volumes, as far as their nodes name the pool.
