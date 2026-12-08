@@ -160,3 +160,51 @@ func TestAFailoverKeepsAClassedPoolsPGs(t *testing.T) {
 		}
 	}
 }
+
+// A pool's disk_class changes under data, from ssd or from none: each member on a disk not of class
+// hdd, up and maybe the PG's only copy, leaves beside its replacement and goes only on a recovered
+// report, as a drain moves it, until every member is on a disk of class hdd.
+func TestADiskClassChangeMovesMembersOffBeforeDroppingThem(t *testing.T) {
+	for _, c := range []struct {
+		rep   int
+		class string
+	}{{1, "ssd"}, {3, ""}} {
+		rep := c.rep
+		t.Run(fmt.Sprint("rep", rep), func(t *testing.T) {
+			r := reportRun(t, c.class, "ssd", "ssd", "hdd", "hdd", "hdd")
+			if rep > 1 {
+				if err := r.ctl.SetPool(1, chunkstore.PoolSpec{Replicas: &rep}, r.in.Disks); err != nil {
+					t.Fatal(err)
+				}
+				r.recover()
+			}
+			if err := r.ctl.SetPool(1, chunkstore.PoolSpec{DiskClass: "hdd"}, r.in.Disks); err != nil {
+				t.Fatalf("the class change was refused: %v", err)
+			}
+			before := slices.Clone(r.ctl.Table().Pools[0].PGs)
+			for i := 0; ; i++ {
+				if i == 100 {
+					t.Fatalf("still moving after %d tables: %v", i, r.ctl.Table().Pools[0].PGs)
+				}
+				r.heal(true)
+				if !r.settle(r.inputs()) {
+					break
+				}
+				after := r.ctl.Table().Pools[0].PGs
+				for j, b := range before {
+					for _, m := range b.Members {
+						if !m.Leaving && !slices.ContainsFunc(after[j].Members, func(x chunkstore.Member) bool { return x.Disk == m.Disk }) {
+							t.Fatalf("PG %d: up member on disk %d deleted in one table: %v -> %v", j, m.Disk, b.Members, after[j].Members)
+						}
+					}
+				}
+				before = slices.Clone(after)
+			}
+			for j, e := range before {
+				if len(e.Members) != rep || slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk < 3 || m.Leaving }) {
+					t.Fatalf("PG %d settled on %v, not %d members of class hdd", j, e.Members, rep)
+				}
+			}
+		})
+	}
+}
