@@ -27,6 +27,24 @@ type clientNode struct {
 	ws  []*clientWriter
 	out ClientOutput
 	err error
+	// held is when the first writer's sends began to be held, 0 before; on is the node whose event
+	// route takes.
+	held core.Tick
+	on   uint32
+}
+
+// nodeClient is the run's client on a second client node, which routes its events to that node's
+// writers alone.
+type nodeClient struct {
+	*rclient
+	n    *clientNode
+	node uint32
+}
+
+func (k nodeClient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
+	k.n.on = k.node
+	defer func() { k.n.on = k.n.r.d.rcluster.client.Node }()
+	return k.rclient.OnEvent(ctx, ev, out)
 }
 
 // clientPart is the range of a file one request ID of a client names.
@@ -40,6 +58,7 @@ type clientPart struct {
 type clientWriter struct {
 	n        *clientNode
 	i        int
+	node     core.NodeID
 	cl       *Client
 	rng      *core.Rand
 	start    core.Tick
@@ -53,6 +72,7 @@ type clientWriter struct {
 	reissued bool
 	idle     core.Tick
 	given    uint64
+	want     uint64
 	tableAt  core.Tick
 	seen     uint64
 	// sw, when set, makes the writer node disk's sweeper of the run's volume, and swept says it reported.
@@ -63,17 +83,21 @@ type clientWriter struct {
 
 func newClientNode(r *readRun, first, second *incWriter) *clientNode {
 	c := r.d.rcluster
-	n := &clientNode{r: r}
+	n := &clientNode{r: r, on: c.client.Node}
 	for i, iw := range []*incWriter{first, second} {
-		w := &clientWriter{n: n, i: i, rng: iw.rng, start: iw.start, stop: iw.stop, ops: map[uint64]faultOp{}, left: map[uint64]uint32{}, parts: map[core.RequestID]clientPart{}, reissued: i == 0}
+		w := &clientWriter{n: n, i: i, node: c.client, rng: iw.rng, start: iw.start, stop: iw.stop, ops: map[uint64]faultOp{}, left: map[uint64]uint32{}, parts: map[core.RequestID]clientPart{}, reissued: i == 0}
 		w.cl = NewClient(ClientConfig{Session: iw.session, Incarnation: iw.inc, IDBase: core.RequestID(i+1) * clientIDSpan})
 		w.cl.plant = r.clientPlant
 		if x := c.hist; x != nil {
 			w.hist = x.clients
 			x.clients++
 		}
+		if i == 1 && r.oldTable {
+			c.s.AddNode(sim.DefaultClock, nil, func(sn *sim.Node) { c.client2 = sn.Start(nodeClient{c.cl, n, sn.ID()}, nil) })
+			w.node = c.client2
+		}
 		n.ws = append(n.ws, w)
-		c.s.Node(c.client.Node).AddActor(c.client, w)
+		c.s.Node(w.node.Node).AddActor(w.node, w)
 	}
 	c.cl.route = n.route
 	c.inv.Register(invClientAnswers, func() error { return n.err })
@@ -99,10 +123,11 @@ func (p detachPool) Free(b core.IOBuf) {
 func (w *clientWriter) call(ctx *core.Context, acts []core.Action, rp *Response, f func(ctx *core.Context, out *ClientOutput)) []core.Action {
 	c := w.n.r.d.rcluster
 	cctx := *ctx
-	cctx.Pool = detachPool{BufPool: ctx.Pool, s: c.s, node: c.client.Node}
+	cctx.Pool = detachPool{BufPool: ctx.Pool, s: c.s, node: w.node.Node}
 	out := &w.n.out
 	out.Reset()
 	f(&cctx, out)
+	w.want = max(w.want, out.Fetch)
 	for _, a := range out.Actions {
 		switch a.Kind {
 		case core.ActSetTimer:
@@ -172,6 +197,9 @@ func (w *clientWriter) answers(rp *Response, d Completion) error {
 func (n *clientNode) route(ctx *core.Context, ev *core.Event, out []core.Action) ([]core.Action, bool) {
 	now := n.r.d.s.Time()
 	for _, w := range n.ws {
+		if w.node.Node != n.on {
+			continue
+		}
 		switch ev.Kind {
 		case core.EvNetRecv:
 			id := core.RequestID(le.Uint64(ev.Msg.Body[2:]))
@@ -214,15 +242,30 @@ func (n *clientNode) tend() {
 		if e := c.table.Epoch; e > w.seen {
 			w.seen, w.tableAt = e, now+core.Tick(w.rng.Below(200_000))
 		}
-		if w.given < c.table.Epoch && now >= w.tableAt {
-			t := cloneTable(c.table)
+		next := &c.table
+		if w.i == 1 && n.r.oldTable && (w.given == 0 || w.want <= w.given) {
+			k := slices.IndexFunc(n.r.tables, func(t Table) bool { return t.Epoch == n.ws[0].given })
+			if w.given != 0 || k < 0 {
+				continue
+			}
+			next = &n.r.tables[k]
+		}
+		if w.given < next.Epoch && now >= w.tableAt {
+			t := cloneTable(*next)
 			w.given = t.Epoch
-			c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+			c.s.Node(w.node.Node).Call(w.node, func(ctx *core.Context, acts []core.Action) []core.Action {
 				for k, id := range c.ids {
 					w.cl.SetAddr(id, c.at(k))
 				}
 				return w.call(ctx, acts, nil, func(ctx *core.Context, o *ClientOutput) { w.cl.SetTable(ctx, t, o) })
 			})
+		}
+	}
+	if first := n.ws[0]; n.r.oldTable && n.held == 0 && now >= first.stop-300_000 {
+		n.held = now
+		d := 300_000 + core.Tick(n.r.rng.Below(2_700_000))
+		for k := range c.reps {
+			c.s.Queue(first.node.Node, uint32(k), d)
 		}
 	}
 	if second := n.ws[1]; !second.reissued && now >= second.start {
@@ -295,6 +338,22 @@ func TestChunkClientsWriteAcrossPrimaryChangesAndAFence(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		if err := runReadRun(t, seed, true, true, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
+// The fence run with the second writer, the lock's next holder, on a client node of its own and on
+// the first's last table until a refusal asks for a newer one, and the first's sends of its last
+// 300 ms held in its node's queues for 3 to 6 s, as a paused VM's socket holds them: a primary cut
+// off from the control plane, its disks marked down, so the fence acknowledged without it, orders
+// the next holder's write, then the fenced holder's late one unless it first fetches the table
+// the next holder's write names (the sessions model's FloorBeforeOrder).
+
+func TestChunkClientsNextHolderOnAnOldTable(t *testing.T) {
+	t.Parallel()
+	seeds.Run(t, 0, 100, func(seed uint64) {
+		if err := runReadRun(t, seed, true, true, &readPlant{set: func(r *readRun) { r.oldTable = true }}); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})

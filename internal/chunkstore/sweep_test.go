@@ -76,7 +76,7 @@ func (v *volSweep) sweeper(n *clientNode, disk int, inc uint64) *clientWriter {
 	i := len(n.ws)
 	sw := NewSweeper(testPool, 1, 0)
 	sw.plant = v.plant
-	w := &clientWriter{n: n, i: i, rng: n.r.rng.Fork(), start: c.s.Time(), stop: math.MaxInt64, ops: map[uint64]faultOp{}, left: map[uint64]uint32{},
+	w := &clientWriter{n: n, i: i, node: c.client, rng: n.r.rng.Fork(), start: c.s.Time(), stop: math.MaxInt64, ops: map[uint64]faultOp{}, left: map[uint64]uint32{},
 		parts: map[core.RequestID]clientPart{}, reissued: true, sw: sw, disk: disk}
 	w.cl = NewClient(ClientConfig{Session: SweeperSession(uint32(disk)), Incarnation: inc, IDBase: core.RequestID(i+1) * clientIDSpan})
 	if x := c.hist; x != nil {

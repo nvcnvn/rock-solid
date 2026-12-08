@@ -153,7 +153,7 @@ func (x *chunkHist) invoke(ctx *core.Context, client uint32, a *core.Action) {
 // may be pending and later dropped. An operation sent again completes at its first answer OK.
 func (x *chunkHist) reply(a *core.Action, data []byte) (int, [sim.OpWords]uint64, bool) {
 	var rp Response
-	if a.Peer != x.c.client || a.Msg.Len < headSize || DecodeResponse(a.Msg.Inline(), len(data), &rp) != nil {
+	if !x.c.isClient(a.Peer) || a.Msg.Len < headSize || DecodeResponse(a.Msg.Inline(), len(data), &rp) != nil {
 		return 0, [sim.OpWords]uint64{}, false
 	}
 	i, ok := x.byID[rp.ID]
@@ -175,7 +175,7 @@ func (x *chunkHist) reply(a *core.Action, data []byte) (int, [sim.OpWords]uint64
 func (x *chunkHist) ordered(r *Replica) {
 	for i := range r.vers {
 		v := &r.vers[i]
-		if v.ordered && !v.recover && v.client == x.c.client {
+		if v.ordered && !v.recover && x.c.isClient(v.client) {
 			if k, ok := x.byID[v.msgID]; ok && !slices.Contains(x.ops[k].versions, v.u.Version) {
 				x.ops[k].versions = append(x.ops[k].versions, v.u.Version)
 			}
