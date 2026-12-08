@@ -137,7 +137,7 @@ func TestAMountsHistoriesKeepTheirInvariantsWritingBack(t *testing.T) {
 
 // The write-back run's found seeds, kept as regression runs.
 func TestAMountsHistoriesKeepTheirInvariantsWritingBackOnTheirFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{98} {
+	for _, seed := range []uint64{98, 13027} {
 		r := newFSRun(t, seed, plants{})
 		r.writeBack = true
 		if err := r.run(); err != nil {
