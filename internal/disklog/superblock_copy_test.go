@@ -369,3 +369,46 @@ func TestADamagedCopyWhereTheSizePutsItIsNeverPassedOverForAnotherPlacesCopy(t *
 	}
 	h.wantOnlyReads(res)
 }
+
+// A disk shrunk so its superblock copy sits past the device's new end, with block 0 zeroed, still
+// holds its log below the end and all of it once grown back: recovery must not call it blank.
+func TestAShrunkDiskWhoseCopyIsPastItsEndIsNeverCalledBlank(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		formatBytes   uint64
+		resizedBlocks uint64
+	}{
+		{"1 GiB to 128 KiB", gib, 32},
+		{"256 GiB to 32 MiB", 256 * gib, 32 << 20 / core.BlockSize},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := formatted(t, c.formatBytes, testConfig(0))
+			h.twoBlockWrites(2)
+			copyLBA := h.log.Superblock().SuperblockCopyLBA()
+			h.disk.Put(0, make([]byte, core.BlockSize))
+			h.resized = c.resizedBlocks
+			if res := h.recover(disklog.ModeOpen); errors.Is(res.err, disklog.ErrNotFormatted) {
+				t.Fatalf("recovery: %v, its log's copy at LBA %d past the end", res.err, copyLBA)
+			}
+		})
+	}
+}
+
+// A disk holding two valid copies, an older format's where the current size puts it and the live
+// log's elsewhere, with block 0 damaged: the two are never chosen between.
+func TestAStaleCopyWhereTheSizePutsItIsNeverChosenOverAnother(t *testing.T) {
+	h := formatted(t, gib, testConfig(0))
+	h.twoBlockWrites(2)
+	stale, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: testLogID + 1, Geometry: disklog.Geometry{SegmentBlocks: 128, SegmentCount: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.disk.Put(127, stale)
+	h.disk.FlipBit(0, 17, 0x04)
+	h.resized = 2 * gib / core.BlockSize
+	res := h.recover(disklog.ModeOpen)
+	if !errors.Is(res.err, disklog.ErrUnrecognized) {
+		t.Fatalf("recovery: %v, want Unrecognized; trace %q", res.err, res.trace[:min(16, len(res.trace))])
+	}
+	h.wantOnlyReads(res)
+}
