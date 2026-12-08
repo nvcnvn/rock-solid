@@ -432,8 +432,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	print := func(st *ops.Status) {
 		switch {
 		case *out == "json":
-			b, _ := json.MarshalIndent(st, "", "  ")
-			fmt.Fprintf(stdout, "%s\n", b)
+			_, _ = stdout.Write(statusJSON(st))
 		case mounts:
 			fmt.Fprint(stdout, st.MountsText())
 		default:
@@ -451,6 +450,12 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	redraw(stdout, *out == "json", c.collect, text, func(st *ops.Status) string { return st.At }, changes)
 	return 0
+}
+
+// statusJSON is `status -o json`'s document of st, which the UI serves too.
+func statusJSON(st *ops.Status) []byte {
+	b, _ := json.MarshalIndent(st, "", "  ")
+	return append(b, '\n')
 }
 
 // parseAnyOrder parses args with flags before, between or after the arguments, and returns the arguments; a -- ends the flags.

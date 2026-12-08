@@ -26,6 +26,7 @@ var commands = []command{
 	{"facts", "[<node>]", "the disagreements between the node reports and the cluster map, or one node's report"},
 	{"audit", "", "check the node reports against the rules the protocol keeps"},
 	{"exporter", "", "serve the health state and rules as Prometheus metrics"},
+	{"ui", "", "serve the overview to the operator's browser, at the URL it prints"},
 	{"support-bundle", "", "write one tar.gz of every node's facts, rings and recorder files, names redacted"},
 	{"support-bundle token", "<name>", "print the token that replaced a name under a bundle's key"},
 	{"debug check", "<bundle>", "check a bundle's trace files against the rules a daemon's lines keep"},

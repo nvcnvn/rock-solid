@@ -176,7 +176,7 @@
 - **Remove when:** the node reads each block device's WWN or serial, refuses a drive with none or one shared with another device, and reports that as `OpenedDisk.Device`.
 
 ## Workaround: no admin authentication
-- **Where:** the operator name in `ctl/audit/` entries (`cmd/rock-solid`'s `operator`), and `rock-solid ui`'s `--actions` gate (to be built, [Actions](design/operator-tools.md#actions))
+- **Where:** the operator name in `ctl/audit/` entries (`cmd/rock-solid`'s `operator`), and `rock-solid ui`'s `--actions` gate (`newUI` in `cmd/rock-solid/ui.go`, [Actions](design/operator-tools.md#actions))
 - **Why:** v1 trusts the cluster network and no daemon port authenticates ([Goals](design/overview.md#goals)), so nothing can tell who sent a command. A UI bound off localhost therefore serves actions only when asked to, and the audit log records the name the operator's machine declares.
 - **Remove when:** daemons authenticate: then the UI's actions carry the operator's credential, the leader names the verified operator in each audit entry, and `--actions` goes.
 

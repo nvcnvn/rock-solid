@@ -13,7 +13,8 @@ import (
 )
 
 // exporter serves the collector's last verdicts on /metrics, read every interval in the background
-// as `status --watch` reads, so the control plane's time without a leader counts across reads.
+// as `status --watch` reads, so the control plane's time without a leader counts across reads; saved
+// answers too wait the interval, each read taking the next directory.
 type exporter struct {
 	c        collector
 	interval time.Duration
@@ -28,7 +29,7 @@ func (e *exporter) run() {
 		e.mu.Lock()
 		e.last, e.at = st, e.c.now()
 		e.mu.Unlock()
-		e.c.wait(e.interval)
+		time.Sleep(e.interval)
 	}
 }
 

@@ -158,6 +158,21 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-timeout` | `3s` | how long to wait for each node |
 
+## ui
+
+- `rock-solid ui`: serve the overview to the operator's browser, at the URL it prints
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-actions` |  | serve the node actions on the --listen address, to anyone there who holds the URL |
+| `-admin-port` | `9400` | the admin port of a seed given without one |
+| `-cluster` | `default` | the cluster's name, which names its saved node list |
+| `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles unpacked, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
+| `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
+| `-listen` | `127.0.0.1:9411` | the address to serve on, the host:port the browser names; given, the node actions are off unless --actions |
+| `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
+| `-timeout` | `3s` | how long to wait for each node |
+
 ## support-bundle
 
 - `rock-solid support-bundle`: write one tar.gz of every node's facts, rings and recorder files, names redacted

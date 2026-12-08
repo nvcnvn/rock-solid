@@ -256,6 +256,8 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon,
 		return nil, runStatus(args[1:], stdout, stderr), nil
 	case cmd == "exporter":
 		return nil, runExporter(args[1:], stderr), nil
+	case cmd == "ui":
+		return nil, runUI(args[1:], stdout, stderr), nil
 	case cmd == "audit":
 		return nil, runAudit(args[1:], stdout, stderr), nil
 	case cmd == "explain":

@@ -52,6 +52,25 @@ verdict as a document (with `--watch`, one per line). Each command reads the nod
 `ROCK_SOLID_NODES`, else the list it saved after its last full read, else the voter and storage pods
 `kubectl` finds. `--kubectl none` skips Kubernetes, for a cluster that runs without it.
 
+## In a browser
+
+`rock-solid ui` reads the cluster every 2 s, as `status --watch` does, and serves what `status -o json` holds
+as one page: the state with its margin, next deadline and action, Now and Coming up, nodes, disks, PGs,
+metadata groups and mounts by state, capacity, rebuilds, and the cluster map beside each node's own report.
+Each item and each node, disk or PG named opens `explain`'s answer for it. It finds the nodes with the same
+flags as `status`, so it runs wherever `status` does, a laptop included:
+
+```sh
+rock-solid ui --nodes 10.0.0.1:9400 --kubectl none
+```
+
+It prints the URL to open, `http://127.0.0.1:9411/?token=...`, with a token drawn at each start: the page
+answers only with it, and only at its own address (`127.0.0.1` or `localhost` and its port). From another
+machine, forward the port (`ssh -L 9411:127.0.0.1:9411 <host>`) and open the printed URL. `--listen
+host:port` serves on another address, the one the browser will open (not `0.0.0.0`), and then serves no
+node action unless `--actions` is given: see [Security](../concepts/security.md). `--from` shows saved
+answers or an unpacked support bundle, a directory every 2 s.
+
 ## Disk health
 
 A disk is *failing*, and `status` says so, while any of these holds: its NVMe critical warning is set
