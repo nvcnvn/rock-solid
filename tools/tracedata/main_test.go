@@ -245,3 +245,26 @@ func TestRunLetsACrashMapAPrimarysOwnCopyOfAnIntervalItLeft(t *testing.T) {
 		}
 	}
 }
+
+func TestRunMapsAOneSlotChangeToReplaceOnlyOnceTheOldDiskLeftThePool(t *testing.T) {
+	const pg = 7
+	table := func(epoch, iv, third uint64) []trace.Record {
+		return []trace.Record{rec(9, trace.OutTable, epoch), rec(9, trace.OutEntry, pg, iv, 1, 2),
+			rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 0, 0), rec(9, trace.OutMember, pg, third, 0, 0)}
+	}
+	for _, lost := range []bool{false, true} {
+		recs := table(1, 1, 3)
+		if lost {
+			recs = append(recs, rec(9, trace.OutLost, 3))
+		}
+		g := newGen()
+		g.run(append(recs, table(2, 2, 4)...))
+		want := `"refill"`
+		if lost {
+			want = `[k |-> "replace", p |-> 1, old |-> 3, new |-> 4]`
+		}
+		if len(g.plan) != 1 || !strings.Contains(g.plan[0], want) {
+			t.Errorf("disk 3 lost %v: plan %q, want %s", lost, g.plan, want)
+		}
+	}
+}
