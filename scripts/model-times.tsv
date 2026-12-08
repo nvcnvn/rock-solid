@@ -302,6 +302,7 @@ voters/ci-replace-rounds.cfg	111
 voters/ci-replace-twice.cfg	285
 voters/ci-replace-twice-live.cfg	419
 voters/ci-replace.cfg	432
+voters/ci-reset.cfg	12
 voters/ci-restart.cfg	524
 voters/ci-start-live-5.cfg	46
 voters/ci-start-live.cfg	1
@@ -334,5 +335,6 @@ voters/neg-removed-applies-removal.cfg	46
 voters/neg-removed-deletes-at-once.cfg	6
 voters/neg-removed-keeps-lease.cfg	609
 voters/neg-removed-uncounted.cfg	383
+voters/neg-reset-forgets-support.cfg	5
 voters/neg-restart-commit-at-base.cfg	12
 voters/neg-voter-first.cfg	8

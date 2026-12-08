@@ -35,7 +35,12 @@
 \* (DurableConfCommit). Each is a rule of its own: with DurableConfCommit the checks hold
 \* without NewestHardState, but a replica that took the leave restarts back across it without
 \* DurableConfCommit, and a replica that knew the joint entry committed back across both
-\* changes with neither. The log is never compacted, since no
+\* changes with neither. A reset restarts a running replica in place, as when the store fails
+\* its round for room: it loses what a crash loses, but its node runs on, so its grants hold and
+\* it keeps its support (ResetKeepsSupport). The code's restart takes the term back to the durable
+\* one; here every step that raises a term writes it, so the term stays. A term not yet durable
+\* holds no vote and no durable entry, so falling back from it is a replica that never heard it,
+\* and the support kept still bars any vote for another leader. The log is never compacted, since no
 \* step reads an entry at or below the base except as the base's configuration and last
 \* term, both kept.
 \*
@@ -107,6 +112,7 @@ CONSTANTS
     Stopped,        \* replicas down from the start, for good
     MaxTerm,        \* elections stop at this term
     MaxCrashes,     \* crashes of replicas, in all
+    MaxResets,      \* in-place restarts of running replicas, in all
     MaxHalts,       \* replicas that halt, in all
     MaxDeaths,      \* replicas that die, in all
     MaxWipes,       \* replicas whose log is lost, in all; with none, every replica starts
@@ -153,6 +159,8 @@ CONSTANTS
                         \* once it applied the joint configuration, whose incoming half is the plan)
     PlanVersions,       \* a leader acts on its plan only while its configuration names no replica
                         \* a newer plan added (FALSE: on any plan made so far)
+    ResetKeepsSupport,  \* a replica reset in place keeps the support its node granted (FALSE: it
+                        \* forgets it, while the leader still counts the grant)
     AddsFirst,          \* a leader removes a learner its plan dropped only once every replica the
                         \* plan names is a member, so a leader on an older plan finds the
                         \* configuration stale before anything is removed (FALSE: at once)
@@ -221,6 +229,7 @@ VARIABLES
     up,         \* per replica: it runs
     gone,       \* per replica: it deleted its state and sends nothing more
     crashes,    \* crashes so far
+    resets,     \* resets so far
     elected,    \* history: <<term, replica>> of every election won
     chosen,     \* history: the committed log, each entry [e, t] with the term it first committed in
     early,      \* history: replicas made voters before they held what they had to
@@ -239,7 +248,7 @@ VARIABLES
                 \* sent that a candidate has yet to count (late), the peers whose answer fenced
                 \* it (fenced), and the answers (Answer)
 
-vars == <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes,
+vars == <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
           elected, chosen, early, support, fort, hsCommit, synced, haltAt, out, dead, reported,
           heard, lost, nolog, ask>>
 
@@ -257,26 +266,29 @@ Live(r) == up[r] /\ ~gone[r]
 Leads(r) == Live(r) /\ leader[r] /\ (RemovedStaysVoter \/ ~out[r])
 Halted(r) == haltAt[r] # 0 /\ applied[r] >= haltAt[r]
 
-\* The Ready of each replica in S writes its hard state with commit index c. Once no crash is left nothing reads hsCommit, so it stays.
+\* A crash or reset is left: until then a replica's durable state is read.
+LossLeft == crashes < MaxCrashes \/ resets < MaxResets
+
+\* The Ready of each replica in S writes its hard state with commit index c. Once no crash or reset is left nothing reads hsCommit, so it stays.
 \* PassesConf(S, c) adds the replicas whose commit index c passes a configuration change.
 PassesConf(S, c) ==
     S \cup {r \in Replicas : DurableConfCommit /\ \E k \in commit[r] + 1 .. c[r] : IsConf(log'[r][k])}
 
 Persist(S, c) ==
-    hsCommit' = IF crashes < MaxCrashes
+    hsCommit' = IF LossLeft
                 THEN [r \in Replicas |-> IF r \in S THEN c[r] ELSE hsCommit[r]]
                 ELSE hsCommit
 \* The replicas of S finish a durable round, which holds every entry of their logs l: a round is
 \* durable only once every earlier one is. Once no crash is left nothing reads synced, so it stays,
 \* and a leader counts its own copy of every entry it holds.
-\* Only the replicas of Crashable crash: a configuration that names fewer checks fewer
+\* Only the replicas of Crashable crash or reset: a configuration that names fewer checks fewer
 \* interleavings, as a replica that never crashes loses nothing to a round made durable late.
 Crashable == Replicas
 SyncTo(S, l) ==
-    synced' = IF crashes < MaxCrashes
+    synced' = IF LossLeft
               THEN [r \in Replicas |-> IF r \in S \cap Crashable THEN Len(l[r]) ELSE synced[r]]
               ELSE synced
-Durable(r) == IF crashes < MaxCrashes /\ r \in Crashable THEN synced[r] ELSE Len(log[r])
+Durable(r) == IF LossLeft /\ r \in Crashable THEN synced[r] ELSE Len(log[r])
 
 \* Each replica x of a pair <<x, y>> in P acts on a message of y, and records y first. Once no
 \* log is left to lose, a start reads no record but one of a replica with no log, which only a
@@ -312,6 +324,7 @@ Init ==
     /\ up = [r \in Replicas |-> r \notin Stopped /\ MaxWipes = 0]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
+    /\ resets = 0
     /\ elected = {}
     /\ chosen = <<>>
     /\ early = {}
@@ -383,6 +396,7 @@ JointState(l, t) ==
     /\ up = [r \in Replicas |-> r \notin Stopped]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
+    /\ resets = 0
     /\ elected = {<<1, Kept>>, <<t, l>>}
     /\ chosen = [k \in 1 .. 3 |-> [e |-> JointLog[k], t |-> 1]]
     /\ early = {}
@@ -417,6 +431,7 @@ UnheardInit ==
     /\ up = [r \in Replicas |-> r \notin Stopped \cup U]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
+    /\ resets = 0
     /\ elected = {<<1, Kept>>}
     /\ chosen = [k \in 1 .. 3 |-> [e |-> JointLog[k], t |-> 1]]
     /\ early = {}
@@ -450,6 +465,7 @@ LeaveState(ap) ==
     /\ up = [r \in Replicas |-> r \notin Stopped]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
+    /\ resets = 0
     /\ elected = {<<1, Kept>>, <<2, Dropped>>}
     /\ chosen = [k \in 1 .. 5 |-> [e |-> LeaveLog[k], t |-> IF k <= 3 THEN 1 ELSE 2]]
     /\ early = {}
@@ -481,6 +497,7 @@ RunningInit ==
     /\ up = [r \in Replicas |-> r \in BaseVoters \ Stopped]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
+    /\ resets = 0
     /\ elected = {<<1, Kept>>}
     /\ chosen = <<[e |-> Entry(1, NoConf), t |-> 1]>>
     /\ early = {}
@@ -552,7 +569,7 @@ Run(i, Q, from) ==
     /\ SyncTo(V, log)
     /\ Hear(Both({i}, V \cup from) \cup {<<i, g>> : g \in G})
     /\ ask' = [g \in Replicas |-> IF g \in G THEN [ask[g] EXCEPT !.late = NoLate, !.fenced = {}] ELSE ask[g]]
-    /\ UNCHANGED <<commit, applied, up, gone, crashes, chosen, early, haltAt, out, dead, reported, lost,
+    /\ UNCHANGED <<commit, applied, up, gone, crashes, resets, chosen, early, haltAt, out, dead, reported, lost,
                    nolog>>
 
 Elect(i, Q) == Run(i, Q, {})
@@ -589,7 +606,7 @@ HandOffFails(l, i) ==
     /\ fort' = [fort EXCEPT ![l] = {}]
     /\ Persist({l, i}, commit)
     /\ SyncTo({l, i}, log)
-    /\ UNCHANGED <<log, commit, applied, up, gone, crashes, elected, chosen, early, haltAt, out,
+    /\ UNCHANGED <<log, commit, applied, up, gone, crashes, resets, elected, chosen, early, haltAt, out,
                    dead, reported, heard, lost, nolog, ask>>
 
 \* A leader asks the voters of its term for support, and each gives it: a grant to the
@@ -601,7 +618,7 @@ Fortify(i) ==
     /\ \E j \in F : support[j] # {i} \/ j \notin fort[i]
     /\ support' = [j \in Replicas |-> IF j \in F THEN {i} ELSE support[j]]
     /\ fort' = [fort EXCEPT ![i] = @ \cup F]
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes,
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
                    elected, chosen, early, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* j's node's grant to i's node lapses.
@@ -609,7 +626,7 @@ Lapse(j, i) ==
     /\ support[j] = {i} \/ j \in fort[i]
     /\ support' = [support EXCEPT ![j] = @ \ {i}]
     /\ fort' = [fort EXCEPT ![i] = @ \ {j}]
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes,
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
                    elected, chosen, early, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* The highest index a leader may commit given what each replica is known to hold: an entry
@@ -655,7 +672,7 @@ Replicate(i, j) ==
     /\ support' = [support EXCEPT ![j] = IF term[j] < term[i] THEN {} ELSE @]
     /\ fort' = [fort EXCEPT ![j] = {}]
     /\ Hear(Both({i}, {j}))
-    /\ UNCHANGED <<applied, up, gone, crashes, elected, chosen, early, haltAt, out, dead, reported, lost,
+    /\ UNCHANGED <<applied, up, gone, crashes, resets, elected, chosen, early, haltAt, out, dead, reported, lost,
                    nolog, ask>>
 
 \* The leader commits on an answer, and again when it applies a configuration that a
@@ -669,7 +686,7 @@ Commit(i) ==
     /\ log' = log
     /\ Persist(PassesConf({}, commit'), commit')
     /\ SyncTo(PassesConf({}, commit'), log)
-    /\ UNCHANGED <<term, leader, applied, match, up, gone, crashes, elected, early, support, fort,
+    /\ UNCHANGED <<term, leader, applied, match, up, gone, crashes, resets, elected, early, support, fort,
                    haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* A replica applies every entry it knows committed. One that applies its own removal learns
@@ -695,7 +712,7 @@ ApplyEntries(r) ==
     /\ out' = [out EXCEPT ![r] = @ \/ removal]
     /\ gone' = [gone EXCEPT ![r] = removal /\ ~RemovedWaitsForPlan]
     /\ reported' = IF RemovedWaitsForPlan /\ r \in CurPlan /\ Left(c) THEN reported \cup {r} ELSE reported
-    /\ UNCHANGED <<term, leader, log, commit, match, hbCommit, up, crashes, elected, chosen, early,
+    /\ UNCHANGED <<term, leader, log, commit, match, hbCommit, up, crashes, resets, elected, chosen, early,
                    support, fort, hsCommit, synced, dead, heard, lost, nolog, ask>>
 
 Apply(r) == ApplyEntries(r) /\ UNCHANGED haltAt
@@ -722,7 +739,7 @@ Propose(i, c, promoted) ==
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], c))]
     /\ match' = [match EXCEPT ![i][i] = Len(log[i]) + 1]
     /\ early' = early \cup {p \in promoted : ~CaughtUp(i, p)}
-    /\ UNCHANGED <<term, leader, commit, applied, hbCommit, up, gone, crashes, elected, chosen,
+    /\ UNCHANGED <<term, leader, commit, applied, hbCommit, up, gone, crashes, resets, elected, chosen,
                    support, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* A planned replica joins as a learner: as a voter it would join every quorum while it
@@ -779,7 +796,7 @@ Fence(i) ==
     /\ applied[i] > 0 /\ log[i][applied[i]].t = term[i]
     /\ log' = [log EXCEPT ![i] = Append(@, [Entry(term[i], NoConf) EXCEPT !.fen = f])]
     /\ match' = [match EXCEPT ![i][i] = Len(log[i]) + 1]
-    /\ UNCHANGED <<term, leader, commit, applied, hbCommit, up, gone, crashes, elected, chosen, early,
+    /\ UNCHANGED <<term, leader, commit, applied, hbCommit, up, gone, crashes, resets, elected, chosen, early,
                    support, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* A replica asks a peer whether it is still a member, or sends it a Raft message, and a
@@ -799,7 +816,7 @@ Notice(r, p) ==
     /\ gone' = [gone EXCEPT ![r] = ~RemovedWaitsForPlan]
     /\ leader' = [leader EXCEPT ![r] = @ /\ RemovedStaysVoter]
     /\ fort' = [fort EXCEPT ![r] = IF RemovedStaysVoter THEN @ ELSE {}]
-    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, crashes, elected, chosen, early, support,
+    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, crashes, resets, elected, chosen, early, support,
                    hsCommit, synced, haltAt, dead, reported, heard, lost, nolog, ask>>
 
 \* A follower that heard nothing from the leader it supports for an election timeout asks
@@ -811,7 +828,7 @@ AskLeader(r, l) ==
     /\ AskLeaderNode /\ Live(r) /\ support[r] = {l} /\ up[l]
     /\ out[l] \/ (HaltedGone /\ Halted(l) /\ ~leader[l])
     /\ support' = [support EXCEPT ![r] = {}]
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes,
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
                    elected, chosen, early, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* The voters whose hold on later starts p's applied entries ended: those a fence names and, with
@@ -846,7 +863,7 @@ Delete(r) ==
     /\ gone' = [gone EXCEPT ![r] = TRUE]
     /\ leader' = [leader EXCEPT ![r] = FALSE]
     /\ fort' = [fort EXCEPT ![r] = {}]
-    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, crashes, elected, chosen, early, support,
+    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, crashes, resets, elected, chosen, early, support,
                    hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* The shard map runs ahead of the group: the plan dropping a replica does not show that
@@ -857,7 +874,7 @@ DeleteOnPlan(r) ==
     /\ out' = [out EXCEPT ![r] = TRUE]
     /\ leader' = [leader EXCEPT ![r] = FALSE]
     /\ fort' = [fort EXCEPT ![r] = {}]
-    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, crashes, elected, chosen, early, support,
+    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, crashes, resets, elected, chosen, early, support,
                    hsCommit, synced, haltAt, dead, reported, heard, lost, nolog, ask>>
 
 \* The node stops: its grants lapse at once, its replica's leadership with them.
@@ -878,13 +895,13 @@ Crash(r) ==
     /\ log' = [log EXCEPT ![r] = SubSeq(@, 1, synced[r])]
     /\ commit' = [commit EXCEPT ![r] = Min({@, synced[r]})]
     /\ crashes' = crashes + 1
-    /\ UNCHANGED dead
+    /\ UNCHANGED <<dead, resets>>
 
 Die(r) ==
     /\ up[r] /\ Cardinality(dead) < MaxDeaths
     /\ Down(r)
     /\ dead' = dead \cup {r}
-    /\ UNCHANGED <<log, commit, crashes>>
+    /\ UNCHANGED <<log, commit, crashes, resets>>
 
 \* r's log is lost: its node stops, with no log to start from.
 Wipe(r) ==
@@ -909,7 +926,7 @@ Wipe(r) ==
     /\ heard' = [heard EXCEPT ![r] = {}]
     /\ ask' = [ask EXCEPT ![r] = [Idle EXCEPT
                   !.late = [on |-> TRUE, t |-> term[r], lt |-> LastTerm(log[r]), n |-> Len(log[r])]]]
-    /\ UNCHANGED <<crashes, elected, chosen, early, haltAt, dead, reported>>
+    /\ UNCHANGED <<crashes, resets, elected, chosen, early, haltAt, dead, reported>>
 
 \* The peers p names to r's ask: those it recorded, if it holds a log and is not deleted, but
 \* the ones it cleared other than r.
@@ -953,7 +970,7 @@ Answer(r, p) ==
                   ELSE [k EXCEPT !.fenced = fenced, !.fresh = IF roll THEN {} ELSE f,
                                  !.nl = IF roll THEN {} ELSE nl, !.me = me /\ ~roll,
                                  !.bad = bad /\ ~roll, !.prev = IF roll THEN nl ELSE @]]
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes,
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
                    elected, chosen, early, support, fort, hsCommit, synced, haltAt, out, dead, reported,
                    heard, lost, nolog>>
 
@@ -972,7 +989,7 @@ Start(r) ==
     /\ nolog' = nolog \ {r}
     /\ up' = [up EXCEPT ![r] = TRUE]
     /\ ask' = [ask EXCEPT ![r] = Idle]
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, gone, crashes, elected,
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, gone, crashes, resets, elected,
                    chosen, early, support, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost>>
 
 \* A leader's round that appends is durable: it holds every entry the leader appended, with the
@@ -980,10 +997,10 @@ Start(r) ==
 \* the step that changed it wrote. A follower's comes in the step that takes the append, as it
 \* answers only once durable.
 Sync(r) ==
-    /\ crashes < MaxCrashes /\ r \in Crashable /\ up[r] /\ synced[r] < Len(log[r])
+    /\ LossLeft /\ r \in Crashable /\ up[r] /\ synced[r] < Len(log[r])
     /\ synced' = [synced EXCEPT ![r] = Len(log[r])]
     /\ Persist(IF NewestHardState THEN {r} ELSE {}, commit)
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, elected,
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets, elected,
                    chosen, early, support, fort, haltAt, out, dead, reported, heard, lost, nolog, ask>>
 
 \* The replica restarts from a base at or below what its state machine applied, which a
@@ -1000,8 +1017,29 @@ Restart(r) ==
     /\ \E b \in 0 .. top, h \in hs :
           /\ applied' = [applied EXCEPT ![r] = b]
           /\ commit' = [commit EXCEPT ![r] = IF DurableCommit THEN Max({b, h}) ELSE b]
-    /\ UNCHANGED <<term, leader, log, match, hbCommit, gone, crashes, elected, chosen, early,
+    /\ UNCHANGED <<term, leader, log, match, hbCommit, gone, crashes, resets, elected, chosen, early,
                    support, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
+
+\* r restarts in place: it loses what a crash does and starts again as Restart does, while its node
+\* runs on, so it steps down but the grants to and from its node hold.
+Reset(r) ==
+    LET top == IF haltAt[r] = 0 THEN applied[r] ELSE Min({applied[r], haltAt[r] - 1})
+        c == Min({commit[r], synced[r]})
+        hs == hsCommit[r] .. IF NewestHardState THEN Max({hsCommit[r], c}) ELSE hsCommit[r]
+    IN
+    /\ Live(r) /\ resets < MaxResets /\ r \in Crashable
+    /\ resets' = resets + 1
+    /\ leader' = [leader EXCEPT ![r] = FALSE]
+    /\ match' = [match EXCEPT ![r] = NoMatch]
+    /\ hbCommit' = [hbCommit EXCEPT ![r] = 0]
+    /\ fort' = [fort EXCEPT ![r] = {}]
+    /\ support' = IF ResetKeepsSupport THEN support ELSE [support EXCEPT ![r] = {}]
+    /\ log' = [log EXCEPT ![r] = SubSeq(@, 1, synced[r])]
+    /\ \E b \in 0 .. top, h \in hs :
+          /\ applied' = [applied EXCEPT ![r] = b]
+          /\ commit' = [commit EXCEPT ![r] = IF DurableCommit THEN Max({b, h}) ELSE b]
+    /\ UNCHANGED <<term, up, gone, crashes, elected, chosen, early, hsCommit, synced, haltAt, out, dead,
+                   reported, heard, lost, nolog, ask>>
 
 LiveSteps ==
     \/ \E i, j \in Replicas : Replicate(i, j)
@@ -1016,7 +1054,7 @@ LiveSteps ==
 
 Next ==
     \/ LiveSteps
-    \/ \E r \in Replicas : DeleteOnPlan(r) \/ Crash(r) \/ Halt(r) \/ Die(r) \/ Wipe(r)
+    \/ \E r \in Replicas : DeleteOnPlan(r) \/ Crash(r) \/ Reset(r) \/ Halt(r) \/ Die(r) \/ Wipe(r)
     \/ \E r, p \in Replicas : Notice(r, p) \/ Answer(r, p)
     \/ \E i \in Replicas, Q \in SUBSET Replicas : Elect(i, Q)
     \/ \E l, i \in Replicas, Q \in SUBSET Replicas : Transfer(l, i, Q)

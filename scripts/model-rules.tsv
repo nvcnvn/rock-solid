@@ -212,6 +212,7 @@ voters/neg-conf-commit-not-durable	raftshard.noConfRound	TestAConfigurationChang
 voters/neg-hard-state-old	raftshard.oldHardState	TestRoundsThatLeaveTheCommitOfASwapBehindElectTwoLeaders
 voters/neg-stale-plan	raftshard.stalePlan	TestALeaderActingOnAStalePlanAddsBackARemovedReplica
 voters/neg-remove-first	open	A plant removing a dropped learner first
+voters/neg-reset-forgets-support	open	A plant restarting a replica in place that forgets its support
 voters/neg-joint-report-counts	meta.jointCounts	TestCountingJointReportsDeletesWhileAVoterAppliedOnlyTheJointConfiguration
 voters/neg-ask-newest	meta.newestAnswers	TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter
 voters/neg-lost-log-rejoins	meta.lostLogRejoins	TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders
