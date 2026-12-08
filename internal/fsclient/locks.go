@@ -136,20 +136,21 @@ func (w *lockOwner) overlaps(start, end uint64, mode byte) bool {
 	return slices.ContainsFunc(w.ranges, func(r lockRange) bool { return r.start <= end && r.end >= start && conflicts(r.mode, mode) })
 }
 
-// deadlock reports whether owner id waiting for bytes [start, end] in mode closes a cycle: an
-// owner it would wait for waits in a SETLKW, directly or through others, for a range id holds.
-// Linux answers a cycle of fcntl locks EDEADLK.
-func (fl *fileLocks) deadlock(id, start, end uint64, mode byte) bool {
+// deadlock reports whether owner id waiting for bytes [start, end] of fl in mode closes a cycle:
+// an owner it would wait for waits in a SETLKW on any file of fl's kind, directly or through
+// others, for a range id holds. Linux answers a cycle of fcntl locks EDEADLK, across files too.
+func (m *Machine) deadlock(fl *fileLocks, id, start, end uint64, mode byte) bool {
 	type want struct {
+		fl             *fileLocks
 		id, start, end uint64
 		mode           byte
 	}
-	todo, seen := []want{{id, start, end, mode}}, []uint64{id}
+	todo, seen := []want{{fl, id, start, end, mode}}, []uint64{id}
 	for len(todo) > 0 {
 		w := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		for _, o := range fl.owners {
-			if o.id == w.id || !o.overlaps(w.start, w.end, w.mode) {
+		for _, o := range w.fl.owners {
+			if o = w.fl.settled(o); o.id == w.id || !o.overlaps(w.start, w.end, w.mode) {
 				continue
 			}
 			if o.id == id {
@@ -159,14 +160,34 @@ func (fl *fileLocks) deadlock(id, start, end uint64, mode byte) bool {
 				continue
 			}
 			seen = append(seen, o.id)
-			for _, p := range fl.waiting {
-				if p.req.Opcode == fuseproto.OpSetlkw && p.req.LockOwner == o.id {
-					todo = append(todo, want{o.id, p.req.Lock.Start, p.req.Lock.End, lockMode(p.req.Lock.Type)})
+			for _, f := range m.locks {
+				if f.kind != fl.kind {
+					continue
+				}
+				for _, p := range f.waiting {
+					if p.req.Opcode == fuseproto.OpSetlkw && p.req.LockOwner == o.id {
+						todo = append(todo, want{f, o.id, p.req.Lock.Start, p.req.Lock.End, lockMode(p.req.Lock.Type)})
+					}
 				}
 			}
 		}
 	}
 	return false
+}
+
+// settled is owner o once its unlocks in flight on fl apply: a close's FLUSH is answered before
+// its unlock's Txn, and Linux frees the lock before close returns.
+func (fl *fileLocks) settled(o lockOwner) lockOwner {
+	for i := -1; i < len(fl.waiting); i++ {
+		p := fl.busy
+		if i >= 0 {
+			p = fl.waiting[i]
+		}
+		if p != nil && unlocking(p, fl, o.id) {
+			o.set(p.req.Lock.Start, p.req.Lock.End, 0)
+		}
+	}
+	return o
 }
 
 // after is owner id's ranges once r's lock applies, and need the key's mode then.
@@ -280,7 +301,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 				m.fail(o, EAGAIN, out)
 				return
 			}
-			if fl.deadlock(o.req.LockOwner, lk.Start, lk.End, mode) {
+			if m.deadlock(fl, o.req.LockOwner, lk.Start, lk.End, mode) {
 				m.fail(o, EDEADLK, out)
 				return
 			}

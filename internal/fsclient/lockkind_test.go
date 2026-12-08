@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -97,4 +98,65 @@ func TestAReleaseLeavesALockTakenThroughAnotherOpenFileAfterTheFlush(t *testing.
 	h.ok(relock)
 	h.ok(release)
 	h.errno(h.send(lk(fuseproto.OpSetlk, ino, b, 2, 0, 9, fuseproto.LockWrite, false)), EAGAIN)
+}
+
+// A cycle of SETLKWs through two files answers EDEADLK for the one closing it, as Linux finds
+// cycles across files (posix_locks_deadlock walks every blocked lock, not one file's).
+func TestACycleOfWaitsAcrossTwoFilesAnswersEDEADLK(t *testing.T) {
+	h := newMount(t, Config{})
+	f1, fh1 := h.create(meta.RootInode, "f1")
+	f2, fh2 := h.create(meta.RootInode, "f2")
+	h.ok(h.send(lk(fuseproto.OpSetlk, f1, fh1, 1, 0, 0, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, f2, fh2, 2, 0, 0, fuseproto.LockWrite, false)))
+	first := h.send(lk(fuseproto.OpSetlkw, f2, fh2, 1, 0, 0, fuseproto.LockWrite, false))
+	h.errno(h.send(lk(fuseproto.OpSetlkw, f1, fh1, 2, 0, 0, fuseproto.LockWrite, false)), EDEADLK)
+	h.ok(h.send(lk(fuseproto.OpSetlk, f2, fh2, 2, 0, 0, fuseproto.LockUnlock, false)))
+	h.ok(first)
+}
+
+// A close frees a process's fcntl locks of the file before close returns, as on Linux: its FLUSH
+// is answered while the unlock's Txn is still out, so a SETLKW the process sends next must not
+// count the range it let go. Owner 2, holding f1, waits for f2; owner 1 closes f2 and waits for
+// f1: no cycle.
+func TestAWaitAfterACloseCountsNoLockTheCloseFreed(t *testing.T) {
+	h := newMount(t, Config{})
+	f1, fh1 := h.create(meta.RootInode, "f1")
+	f2, fh2 := h.create(meta.RootInode, "f2")
+	h.ok(h.send(lk(fuseproto.OpSetlk, f2, fh2, 1, 0, 0, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, f1, fh1, 2, 0, 0, fuseproto.LockWrite, false)))
+	second := h.send(lk(fuseproto.OpSetlkw, f2, fh2, 2, 0, 0, fuseproto.LockWrite, false))
+	h.held = true
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: f2, Fh: fh2, LockOwner: 1, PID: 1}))
+	first := h.send(lk(fuseproto.OpSetlkw, f1, fh1, 1, 0, 0, fuseproto.LockWrite, false))
+	if slices.ContainsFunc(h.replies, func(b []byte) bool { return le.Uint64(b[8:]) == first }) {
+		h.errno(first, 0)
+	}
+	h.held = false
+	h.settle()
+	h.ok(second)
+	h.ok(h.send(lk(fuseproto.OpSetlk, f1, fh1, 2, 0, 0, fuseproto.LockUnlock, false)))
+	h.ok(first)
+}
+
+// The same through an explicit unlock from another thread of the owner: the unlock's Txn is out,
+// and the owner's range it frees closes no cycle.
+func TestAWaitBesideAnUnlockInFlightCountsNoLockItFrees(t *testing.T) {
+	h := newMount(t, Config{})
+	f1, fh1 := h.create(meta.RootInode, "f1")
+	f2, fh2 := h.create(meta.RootInode, "f2")
+	h.ok(h.send(lk(fuseproto.OpSetlk, f2, fh2, 1, 0, 0, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, f1, fh1, 2, 0, 0, fuseproto.LockWrite, false)))
+	h.held = true
+	unlock := h.send(lk(fuseproto.OpSetlk, f2, fh2, 1, 0, 0, fuseproto.LockUnlock, false))
+	second := h.send(lk(fuseproto.OpSetlkw, f2, fh2, 2, 0, 0, fuseproto.LockWrite, false))
+	first := h.send(lk(fuseproto.OpSetlkw, f1, fh1, 1, 0, 0, fuseproto.LockWrite, false))
+	if slices.ContainsFunc(h.replies, func(b []byte) bool { return le.Uint64(b[8:]) == first }) {
+		h.errno(first, 0)
+	}
+	h.held = false
+	h.settle()
+	h.ok(unlock)
+	h.ok(second)
+	h.ok(h.send(lk(fuseproto.OpSetlk, f1, fh1, 2, 0, 0, fuseproto.LockUnlock, false)))
+	h.ok(first)
 }
