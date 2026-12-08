@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -343,7 +343,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3125718,
+   "given_left_us": 3122767,
    "given_support": 1,
    "held_left_us": 2609838,
    "held_support": 1,
@@ -418,6 +418,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [

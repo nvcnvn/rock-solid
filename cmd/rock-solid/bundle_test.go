@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -181,7 +182,7 @@ func TestBundleCollectionRedacts(t *testing.T) {
 		if info, err := os.Stat(out + ".key"); err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("the key file over a 0644 one: %v %v", info.Mode(), err)
 		}
-		got, err := readBundle(out, nil)
+		got, err := readBundle(out, nil, math.MaxInt64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +229,7 @@ func bundled(t *testing.T, man ops.BundleManifest, files []bundleFile, red *ops.
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readBundle(path, nil)
+	got, err := readBundle(path, nil, math.MaxInt64)
 	if err != nil {
 		t.Fatal(err)
 	}

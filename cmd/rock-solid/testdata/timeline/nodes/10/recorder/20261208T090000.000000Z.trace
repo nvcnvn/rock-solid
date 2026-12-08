@@ -1,0 +1,2 @@
+900000000 65535 output pass=0 Clock boot=900000000 raw=900000000 wall=1796720400000000 run=10007 stalled=0
+1623500000 0 event pass=100 LinkClosed peer=1 why=timeout errno=0

@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -346,7 +346,7 @@
     "disk": 1,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 39585,
+    "heard_age_us": 824491,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -373,7 +373,7 @@
     "disk": 4,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 242448,
+    "heard_age_us": 101214,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -382,7 +382,7 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 39688,
+    "heard_age_us": 824600,
     "node": 4,
     "release": 1
    },
@@ -392,7 +392,7 @@
     "release": 1
    },
    {
-    "heard_age_us": 242555,
+    "heard_age_us": 101346,
     "node": 6,
     "release": 1
    }
@@ -551,7 +551,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3158198,
+   "given_left_us": 3155357,
    "given_support": 1,
    "held_left_us": 2082942,
    "held_support": 1,
@@ -626,6 +626,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [

@@ -1,0 +1,56 @@
+[
+ {
+  "kind": "Event",
+  "metadata": {
+   "name": "worker-1.18a1",
+   "namespace": "default"
+  },
+  "involvedObject": {
+   "kind": "Node",
+   "name": "worker-1",
+   "namespace": ""
+  },
+  "reason": "NodeNotReady",
+  "type": "Normal",
+  "firstTimestamp": "2026-12-08T09:12:45Z",
+  "lastTimestamp": "2026-12-08T09:12:45Z",
+  "eventTime": null,
+  "message": "Node worker-1 status is now: NodeNotReady"
+ },
+ {
+  "kind": "Event",
+  "metadata": {
+   "name": "web-0.18a2",
+   "namespace": "web"
+  },
+  "involvedObject": {
+   "kind": "Pod",
+   "name": "web-0",
+   "namespace": "web"
+  },
+  "reason": "NodeNotReady",
+  "type": "Warning",
+  "firstTimestamp": "2026-12-08T09:12:46Z",
+  "lastTimestamp": "2026-12-08T09:12:46Z",
+  "eventTime": null,
+  "message": "Node is not ready"
+ },
+ {
+  "kind": "Event",
+  "metadata": {
+   "name": "worker-3.17f0",
+   "namespace": "default"
+  },
+  "involvedObject": {
+   "kind": "Node",
+   "name": "worker-3",
+   "namespace": ""
+  },
+  "reason": "NodeNotReady",
+  "type": "Normal",
+  "firstTimestamp": "2026-12-07T14:03:52Z",
+  "lastTimestamp": "2026-12-07T14:03:52Z",
+  "eventTime": null,
+  "message": "Node worker-3 status is now: NodeNotReady"
+ }
+]

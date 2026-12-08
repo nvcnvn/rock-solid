@@ -87,9 +87,9 @@ type facts struct {
 	// session is the node's client session and whether it holds its lease, as one value that changes
 	// with either, read on loop 0; nil for a node without one.
 	session func(ctx *core.Context) uint64
-	// rings are each loop's trace rings, and recDir where the recorder writes, "" for nowhere.
-	rings  []*rings
-	recDir string
+	// rings are each loop's trace rings, and recorder the recorder's settings, its Dir "" for none.
+	rings    []*rings
+	recorder recorderConfig
 	// health is the recorder's state after its last write, nil before one.
 	health atomic.Pointer[ops.Recorder]
 
@@ -319,9 +319,12 @@ func (s *facts) facts() ([]byte, error) {
 	}
 	f.Node.Run, f.Node.UptimeUs, f.Node.BuiltUs, f.Node.Wall = s.run, s.now(), built, time.Now().UTC().Format(time.RFC3339Nano)
 	f.Node.Flags, f.Node.Hosts = s.flags, append(slices.Clip(s.hosts), f.Node.Hosts...)
-	f.Recorder.Dir = s.recDir
+	f.Recorder.Dir = s.recorder.Dir
 	if h := s.health.Load(); h != nil {
 		f.Recorder = *h
+	}
+	if f.Recorder.Dir != "" {
+		f.Recorder.KeepS, f.Recorder.KeepBytes = uint64(s.recorder.Keep/time.Second), uint64(s.recorder.Bytes)
 	}
 	for i := range s.parts {
 		if !slices.Contains(late, uint32(i)) {

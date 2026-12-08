@@ -7,7 +7,9 @@ import (
 )
 
 // Events from three nodes merge in wall-clock order by each node's clock lines, though their
-// boot times differ, and a node that restarted is placed by its new clock line.
+// boot times differ; a node that restarted is placed by its new clock line, and its restart is an
+// event there; a stand-still is an event at its start, and a record of a name this release does
+// not know keeps its place.
 func TestTimelineMerge(t *testing.T) {
 	const wall = 1764410000000000
 	recs := []Recording{
@@ -19,7 +21,9 @@ func TestTimelineMerge(t *testing.T) {
 			"20 65535 output pass=0 Clock boot=20 raw=20 wall=1764410000004000 run=4 stalled=0\n" +
 			"30 2 event pass=1 Resumed\n")},
 		{3, []byte("7 65535 output pass=0 Clock boot=7 raw=7 wall=1764410000000600 run=1 stalled=0\n" +
-			"107 2 event pass=1 Resumed\n")},
+			"107 2 event pass=1 Resumed\n" +
+			"300 65535 output pass=0 Clock boot=300 raw=300 wall=1764410000000900 run=1 stalled=50\n" +
+			"310 2 event pass=2 Future x=1\n")},
 	}
 	got, err := Merge(recs)
 	if err != nil {
@@ -30,8 +34,11 @@ func TestTimelineMerge(t *testing.T) {
 	for _, p := range got {
 		order, nodes = append(order, p.Wall-wall), append(nodes, p.Node)
 	}
-	if !slices.Equal(order, []int64{500, 700, 800, 4010, 8000}) || !slices.Equal(nodes, []uint32{1, 3, 2, 2, 1}) {
+	if !slices.Equal(order, []int64{500, 700, 800, 850, 910, 4000, 4010, 8000}) || !slices.Equal(nodes, []uint32{1, 3, 2, 3, 3, 2, 2, 1}) {
 		t.Fatalf("merged at %v from nodes %v", order, nodes)
+	}
+	if stall, unknown, restart := got[3], got[4], got[5]; stall.Record.Name != OutClock || stall.Restart || unknown.Unknown != "Future" || !restart.Restart {
+		t.Fatalf("the stall, the unknown name and the restart merged as %+v", got[3:6])
 	}
 	if _, err := Merge([]Recording{{1, []byte("1500 2 event pass=1 Resumed\n")}}); !errors.Is(err, errNoClock) {
 		t.Fatalf("a record before any clock line merged: %v", err)

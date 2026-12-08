@@ -74,7 +74,12 @@ mount with the pods on its node that use the claim, its state, p99 answer time a
 last 10 s, open handles, bytes in write-back buffers and the file handles whose next request fails. Pods,
 claims, sizes and volumes no node mounts come from Kubernetes' pods and persistent volumes, so without
 Kubernetes only mounted volumes show. A volume created before this release names no pool in its
-persistent volume, so until a node mounts it the screen says its pool is not known. An action says what it does, shows its command line, previews what the leader would change
+persistent volume, so until a node mounts it the screen says its pool is not known. The Timeline link
+opens the last hour, day or week on one UTC axis, with your local time beside: what each node's flight
+recorder kept (links lost, PGs peering again, new placement tables, restarts and stand-stills), the
+operators' commands from the audit log and Kubernetes' events, each with what it means, and the bursts of
+them told as incidents step by step. It says how far back each node's recorder reaches and gives the
+`support-bundle` command that saves the window, with what its redaction hides. An action says what it does, shows its command line, previews what the leader would change
 (or why it refuses), and runs only the previewed command; with no control-plane leader read the actions
 are disabled. Any other item or node opens `explain`'s answer for it. It finds the nodes with the same
 flags as `status`, so it runs wherever `status` does, a laptop included:
@@ -90,7 +95,8 @@ machine, forward the port (`ssh -L 9411:127.0.0.1:9411 <host>`) and open the pri
 host:port` serves on another address, the one the browser will open (not `0.0.0.0`), and then serves no
 node action unless `--actions` is given: see [Security](../concepts/security.md). Node actions go to the voters
 `--ctl` names, and are off without it. `--from` shows saved
-answers or an unpacked support bundle, a directory every 2 s.
+answers or a support bundle, a directory every 2 s; the timeline then reads the bundle's own recorder files
+and Kubernetes events.
 
 ## Disk health
 

@@ -1,0 +1,3 @@
+7200000000 65535 output pass=0 Clock boot=7200000000 raw=7200000000 wall=1796652000000000 run=2007 stalled=0
+7410400000 1 event pass=100 LinkClosed peer=3.1 why=peer_closed errno=0
+9665300000 1 output pass=101 Adopt epoch=6
