@@ -160,7 +160,9 @@ func PoolFigures(ps *PoolState, pool uint32, f *chunkstore.Figures, c *chunkstor
 // Capacity is a pool's capacity under operators' names, in bytes: raw is its disks' sizes, usable
 // its balanced figure, stored what it holds, free what it can still take, and whether what it holds
 // fits after losing its largest node or domain; writes that add data stop at WriteLimit percent of
-// a disk's size, and NearFull is raised 10 points below it.
+// a disk's size, and NearFull is raised 10 points below it. Unknown is set when the leader read
+// gives no raw size, as one of a release before these figures does: raw, usable, the fit and the
+// limits are then 0 and false, not figures.
 type Capacity struct {
 	Pool             uint32 `json:"pool"`
 	Raw              uint64 `json:"raw_bytes"`
@@ -170,6 +172,7 @@ type Capacity struct {
 	FitsAfterLargest bool   `json:"fits_after_losing_largest"`
 	WriteLimit       uint8  `json:"write_limit_percent"`
 	NearFull         uint8  `json:"near_full_percent"`
+	Unknown          bool   `json:"figures_unknown"`
 }
 
 func capacities(pools []PoolState) []Capacity {
@@ -178,8 +181,12 @@ func capacities(pools []PoolState) []Capacity {
 		if !p.Ready {
 			continue
 		}
-		out = append(out, Capacity{Pool: p.Pool, Raw: p.Raw * core.BlockSize, Usable: p.Balanced * core.BlockSize, Stored: p.Held * core.BlockSize,
-			Free: p.Available * core.BlockSize, FitsAfterLargest: !p.CannotReprotect, WriteLimit: p.WriteLimit, NearFull: p.WriteLimit - min(10, p.WriteLimit)})
+		c := Capacity{Pool: p.Pool, Raw: p.Raw * core.BlockSize, Usable: p.Balanced * core.BlockSize, Stored: p.Held * core.BlockSize,
+			Free: p.Available * core.BlockSize, FitsAfterLargest: !p.CannotReprotect, WriteLimit: p.WriteLimit, NearFull: p.WriteLimit - min(10, p.WriteLimit)}
+		if p.Raw == 0 {
+			c.FitsAfterLargest, c.Unknown = false, true
+		}
+		out = append(out, c)
 	}
 	return out
 }

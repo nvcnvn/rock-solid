@@ -359,3 +359,17 @@ func TestExplainPrintsADocument(t *testing.T) {
 		t.Fatalf("explain -o json: %v\n%s", err, out.String())
 	}
 }
+
+// A ready pool whose leader gives no raw size, as the rep3 fixture's older leader does, has its
+// capacity figures marked unknown, never a fit verdict over raw and usable sizes of 0.
+func TestStatusMarksCapacityFiguresALeaderLacksUnknown(t *testing.T) {
+	var out strings.Builder
+	runStatus([]string{"--from", "testdata/rep3", "-o", "json"}, &out, &out)
+	var st ops.Status
+	if err := json.Unmarshal([]byte(out.String()), &st); err != nil || len(st.Capacity) == 0 {
+		t.Fatalf("status -o json of rep3: %v\n%.400s", err, out.String())
+	}
+	if c := st.Capacity[0]; !c.Unknown || c.FitsAfterLargest || c.Stored == 0 {
+		t.Fatalf("rep3's pool capacity %+v: want figures unknown, no fit verdict, what it stores", c)
+	}
+}

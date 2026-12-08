@@ -13,6 +13,9 @@
     "capacity": {
       "items": {
         "properties": {
+          "figures_unknown": {
+            "type": "boolean"
+          },
           "fits_after_losing_largest": {
             "type": "boolean"
           },
