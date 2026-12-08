@@ -234,13 +234,13 @@
           "io_error_age_us": 0,
           "checksum_errors": 0,
           "checksum_error_age_us": 0,
-          "wear_percent": 0,
+          "wear_percent": 3,
           "written_bytes": 0,
-          "written_last_day_bytes": 0,
+          "written_last_day_bytes": 12884901888,
           "recovery_bytes_per_s": 0,
           "last_rebuild_bytes_per_s": 0,
           "smart_error": "",
-          "smart_age_us": 0
+          "smart_age_us": 1
         },
         "replay_floor": {
           "held": true,
@@ -283,6 +283,28 @@
           "floor_index_lsn": 0,
           "refused": "",
           "refused_age_us": 0
+        },
+        "segments": {
+          "free": 40,
+          "used": 20,
+          "quarantined": 0,
+          "slot": 2,
+          "used_by_live_tenth": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            2,
+            3,
+            2,
+            1,
+            2
+          ]
+        },
+        "log_writes": {
+          "data_blocks": 1000,
+          "disk_blocks": 4500
         }
       }
     ],
@@ -453,6 +475,28 @@
           "floor_index_lsn": 0,
           "refused": "",
           "refused_age_us": 0
+        },
+        "segments": {
+          "free": 0,
+          "used": 0,
+          "quarantined": 0,
+          "slot": 0,
+          "used_by_live_tenth": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "log_writes": {
+          "data_blocks": 0,
+          "disk_blocks": 0
         }
       }
     ],
@@ -614,6 +658,28 @@
           "floor_index_lsn": 0,
           "refused": "",
           "refused_age_us": 0
+        },
+        "segments": {
+          "free": 0,
+          "used": 0,
+          "quarantined": 0,
+          "slot": 0,
+          "used_by_live_tenth": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "log_writes": {
+          "data_blocks": 0,
+          "disk_blocks": 0
         }
       }
     ],
@@ -638,7 +704,11 @@
       "disk 1  up, on node-1 /dev/disk/by-id/nvme-1",
       "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
       "floor    replay floor held by an undecided gated write of PG 1.0, durable 1µs ago, 96.0 MiB of log past it against a 64.0 MiB replay window; 0 segments and 0 chunk slots wait on it; PG 1.0 no longer names this disk, so its store drops the write once the PG activates an interval without it",
-      "pgs      1.1 1.2 1.3 1.4 1.5"
+      "segments 40 free, 20 used, 0 quarantined, 2 of chunk slots; used by live share in tenths [1 0 2 3 4 2 3 2 1 2]",
+      "writes   amplification 4.5 since its store opened, the blocks it wrote over the data blocks it was given: moderate, as a disk about 80% full writes under random overwrites: the drive wears this many times faster than its data is written",
+      "wear     3% of its rated endurance used, 12.0 GiB written in the last day",
+      "pgs      1.1 1.2 1.3 1.4 1.5",
+      "if lost  PGs left with one clean copy or none: 1.2 1.3 1.4 1.5"
     ],
     "disks": [
       {
@@ -671,13 +741,13 @@
           "io_error_age_us": 0,
           "checksum_errors": 0,
           "checksum_error_age_us": 0,
-          "wear_percent": 0,
+          "wear_percent": 3,
           "written_bytes": 0,
-          "written_last_day_bytes": 0,
+          "written_last_day_bytes": 12884901888,
           "recovery_bytes_per_s": 0,
           "last_rebuild_bytes_per_s": 0,
           "smart_error": "",
-          "smart_age_us": 0
+          "smart_age_us": 1
         },
         "replay_floor": {
           "held": true,
@@ -720,9 +790,52 @@
           "floor_index_lsn": 0,
           "refused": "",
           "refused_age_us": 0
+        },
+        "segments": {
+          "free": 40,
+          "used": 20,
+          "quarantined": 0,
+          "slot": 2,
+          "used_by_live_tenth": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            2,
+            3,
+            2,
+            1,
+            2
+          ]
+        },
+        "log_writes": {
+          "data_blocks": 1000,
+          "disk_blocks": 4500
         }
       }
     ],
+    "pgs_left_one_copy_if_lost": [
+      {
+        "pool": 1,
+        "pg": 2
+      },
+      {
+        "pool": 1,
+        "pg": 3
+      },
+      {
+        "pool": 1,
+        "pg": 4
+      },
+      {
+        "pool": 1,
+        "pg": 5
+      }
+    ],
+    "write_amplification": 4.5,
+    "write_amplification_verdict": "moderate",
+    "write_amplification_why": "as a disk about 80% full writes under random overwrites: the drive wears this many times faster than its data is written",
     "pgs": [
       {
         "pool": 1,
@@ -759,7 +872,8 @@
       "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)",
       "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
       "next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns",
-      "pgs      1.0 1.1 1.2 1.3 1.4 1.5"
+      "pgs      1.0 1.1 1.2 1.3 1.4 1.5",
+      "if lost  every PG it holds keeps two clean copies or more"
     ],
     "disks": [
       {
@@ -841,6 +955,28 @@
           "floor_index_lsn": 0,
           "refused": "",
           "refused_age_us": 0
+        },
+        "segments": {
+          "free": 0,
+          "used": 0,
+          "quarantined": 0,
+          "slot": 0,
+          "used_by_live_tenth": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "log_writes": {
+          "data_blocks": 0,
+          "disk_blocks": 0
         }
       }
     ],

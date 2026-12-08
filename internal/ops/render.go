@@ -634,6 +634,15 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString(fmt.Sprintf("store    %s: %d segments free against a reserve of %d, the reserve segment lent to decisions %s\n", full, s.FreeSegments, s.ReserveSegments, lent))
 		}
 		b.WriteString(d.LogFill.text(d, ago))
+		if g := d.Segments; g.Used+g.Free > 0 {
+			b.WriteString(fmt.Sprintf("segments %d free, %d used, %d quarantined, %d of chunk slots; used by live share in tenths %v\n", g.Free, g.Used, g.Quarantined, g.Slot, g.LiveTenths))
+		}
+		if a, verdict, why := d.writeAmp(); a > 0 {
+			b.WriteString(fmt.Sprintf("writes   amplification %.1f since its store opened, the blocks it wrote over the data blocks it was given: %s, %s\n", a, verdict, why))
+		}
+		if h := d.Health; h.SMARTError == "" && h.SMARTAgeUs != 0 {
+			b.WriteString(fmt.Sprintf("wear     %d%% of its rated endurance used, %s written in the last day\n", h.WearPercent, gibOrMib(h.WrittenDayBytes)))
+		}
 		if d.Error != "" && d.Health.IOErrors+d.Health.ChecksumErrors > 0 {
 			b.WriteString(fmt.Sprintf("errors   %d I/O errors, %d checksum failures since it opened\n", d.Health.IOErrors, d.Health.ChecksumErrors))
 		}
@@ -653,6 +662,15 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
 		}
 		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(strings.Join(pgs, " "), "none")))
+		var one []string
+		for _, p := range st.oneCopyLeft(d.Disk) {
+			one = append(one, fmt.Sprintf("%d.%d", p.Pool, p.PG))
+		}
+		if len(one) > 0 {
+			b.WriteString("if lost  PGs left with one clean copy or none: " + strings.Join(one, " ") + "\n")
+		} else {
+			b.WriteString("if lost  every PG it holds keeps two clean copies or more\n")
+		}
 	case "pool":
 		i := slices.IndexFunc(st.Pools, func(p PoolState) bool { return strconv.Itoa(int(p.Pool)) == name })
 		if i < 0 {
@@ -890,6 +908,14 @@ func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
 }
 
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }
+
+// gibOrMib is bytes in GiB from 1 GiB up, else in MiB.
+func gibOrMib(bytes uint64) string {
+	if bytes >= 1<<30 {
+		return fmt.Sprintf("%.1f GiB", float64(bytes)/(1<<30))
+	}
+	return mib(bytes)
+}
 
 // marksText is the disk's flap damping, maintenance mark and hold with their deadlines, as a disk line ends.
 func (d *DiskStatus) marksText(ago func(int64) string) string {

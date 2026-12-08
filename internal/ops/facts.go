@@ -322,6 +322,26 @@ type Disk struct {
 	Floor          ReplayFloor `json:"replay_floor"`
 	Space          LogSpace    `json:"log_space"`
 	LogFill        LogFill     `json:"log_fill"`
+	Segments       Segments    `json:"segments"`
+	Writes         LogWrites   `json:"log_writes"`
+}
+
+// Segments is a disk log's segments by state, the reserve among the free, and its used ones by
+// live share: LiveTenths[i] counts those whose live blocks fill at least i tenths of a segment.
+type Segments struct {
+	Free        uint32     `json:"free"`
+	Used        uint32     `json:"used"`
+	Quarantined uint32     `json:"quarantined"`
+	Slot        uint32     `json:"slot"`
+	LiveTenths  [10]uint32 `json:"used_by_live_tenth"`
+}
+
+// LogWrites is the blocks a disk's log wrote since its store opened: Data those of ordinary items,
+// Disk every block it asked the disk to write, so Disk over Data is the cleaner's write
+// amplification, which drive wear is projected from.
+type LogWrites struct {
+	Data uint64 `json:"data_blocks"`
+	Disk uint64 `json:"disk_blocks"`
 }
 
 // LogFill is what filled a disk's log and what its cleaner and admission did about it: the blocks

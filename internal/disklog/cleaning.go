@@ -126,6 +126,33 @@ func (l *Log) LiveBlocks() uint64 {
 	return n
 }
 
+// SegmentCounts is a log's segments by state, the superblock's aside and the reserve among the
+// free, and its used ones by live share: LiveTenths[i] counts
+// those whose live blocks are at least i tenths of a segment's blocks past its header, the last
+// tenth holding the full ones too.
+type SegmentCounts struct {
+	Free, Used, Quarantined, Slot uint32
+	LiveTenths                    [10]uint32
+}
+
+// Segments is the log's SegmentCounts.
+func (l *Log) Segments() SegmentCounts {
+	c := SegmentCounts{Free: l.freeCount()}
+	data := uint64(l.sb.SegmentBlocks - 1)
+	for i := range l.usage {
+		switch u := &l.usage[i]; u.State {
+		case SegmentUsed:
+			c.Used++
+			c.LiveTenths[min(9, uint64(u.Live)*10/data)]++
+		case SegmentQuarantined:
+			c.Quarantined++
+		case SegmentSlot:
+			c.Slot++
+		}
+	}
+	return c
+}
+
 // Room is the live blocks a log of geometry g under cfg holds outside its reserve while its
 // cleaner can still free a segment, for an owner whose net-gain guard charges each moved block
 // extra bytes beside its copy: with ordinary items held at the reserve, every segment but the

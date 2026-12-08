@@ -262,6 +262,19 @@
             },
             "type": "object"
           },
+          "log_writes": {
+            "properties": {
+              "data_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "disk_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "maintenance": {
             "type": "boolean"
           },
@@ -339,6 +352,34 @@
           "room_blocks": {
             "minimum": 0,
             "type": "integer"
+          },
+          "segments": {
+            "properties": {
+              "free": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "quarantined": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slot": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "used": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "used_by_live_tenth": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
           },
           "slow_kept": {
             "type": "boolean"
@@ -1273,6 +1314,22 @@
       },
       "type": "array"
     },
+    "pgs_left_one_copy_if_lost": {
+      "items": {
+        "properties": {
+          "pg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "pool": {
       "properties": {
         "available_blocks": {
@@ -1482,6 +1539,17 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "write_amplification": {
+      "type": "number"
+    },
+    "write_amplification_verdict": {
+      "type": "string",
+      "x-rock-solid-name": false
+    },
+    "write_amplification_why": {
+      "type": "string",
+      "x-rock-solid-name": false
     }
   },
   "type": "object"

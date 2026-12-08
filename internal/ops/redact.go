@@ -97,7 +97,7 @@ func (r *Redactor) byType(v any, t reflect.Type, tag reflect.StructTag, dropped 
 			return x
 		}
 	case []any:
-		if t.Kind() == reflect.Slice {
+		if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 			for i := range x {
 				x[i] = r.byType(x[i], t.Elem(), tag, dropped)
 			}

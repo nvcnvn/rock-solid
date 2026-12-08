@@ -20,7 +20,9 @@ const ExplainV1 = "rock-solid.io/explain/v1"
 // node the sessions the leader evicts there; for a pool that its leader gives no raw size, so its
 // raw, usable, grant cap and fit figures are not known. Now and Coming are the items now and
 // coming up that name it; a PG's Mounts are those of its pool's volumes, PeeringWaited the disks its
-// peering waits on, and NoAddressFor the nodes of members its primary's node has no address for.
+// peering waits on, and NoAddressFor the nodes of members its primary's node has no address for; a
+// disk's OneCopyLeft the PGs left with one clean copy or none if it is lost, and its write
+// amplification with its verdict and why.
 type ExplainDoc struct {
 	Schema  string        `json:"schema" name:"no"`
 	Cluster string        `json:"cluster" name:"yes"`
@@ -36,6 +38,10 @@ type ExplainDoc struct {
 	Group   *GroupStatus  `json:"group,omitempty"`
 	Mounts  []MountStatus `json:"mounts,omitempty"`
 
+	OneCopyLeft    []PGName     `json:"pgs_left_one_copy_if_lost,omitempty"`
+	WriteAmp       float64      `json:"write_amplification,omitempty"`
+	WriteAmpIs     string       `json:"write_amplification_verdict,omitempty" name:"no"`
+	WriteAmpWhy    string       `json:"write_amplification_why,omitempty" name:"no"`
 	Now            []Item       `json:"now,omitempty"`
 	Coming         []Item       `json:"coming_up,omitempty"`
 	PeeringWaited  []WaitedDisk `json:"peering_waited_disks,omitempty"`
@@ -111,7 +117,8 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 	case "disk":
 		if i := slices.IndexFunc(st.Disks, func(k DiskStatus) bool { return strconv.Itoa(int(k.Disk)) == name }); i >= 0 {
 			k := st.Disks[i]
-			d.Disks, d.PGs, d.FloorUnnamed = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k)
+			d.Disks, d.PGs, d.FloorUnnamed, d.OneCopyLeft = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k), st.oneCopyLeft(k.Disk)
+			d.WriteAmp, d.WriteAmpIs, d.WriteAmpWhy = k.writeAmp()
 			if k.Mark == "down" {
 				for l := range strings.Lines(k.rejoinText()) {
 					switch f, v, _ := strings.Cut(strings.TrimSuffix(l, "\n"), " "); f {
@@ -175,6 +182,35 @@ func (st *Status) pgsOf(disk uint32) []PGName {
 		}
 	}
 	return out
+}
+
+// oneCopyLeft is the PGs left with one clean copy of some chunk, or none, if disk is lost: those
+// whose copies are known and whose member on it is up and lacks none.
+func (st *Status) oneCopyLeft(disk uint32) []PGName {
+	var out []PGName
+	for _, p := range st.PGs {
+		if p.Known && p.Clean <= 2 && slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == disk && m.Mark == "up" && !m.Short }) {
+			out = append(out, PGName{p.Pool, p.PG})
+		}
+	}
+	return out
+}
+
+// writeAmp is d's write amplification since its store opened, with its verdict and why, set
+// against the cleaner's figures in "Fill sets drive wear" (docs/design/capacity.md); 0 before its
+// log wrote data.
+func (d *DiskStatus) writeAmp() (float64, string, string) {
+	if d.Writes.Data == 0 {
+		return 0, "", ""
+	}
+	a := float64(d.Writes.Disk) / float64(d.Writes.Data)
+	switch {
+	case a < 3:
+		return a, "low", "as a disk under about 77% full writes under random overwrites"
+	case a < 5:
+		return a, "moderate", "as a disk about 80% full writes under random overwrites: the drive wears this many times faster than its data is written"
+	}
+	return a, "high", "as a disk near 90% full writes under random overwrites: a pool write_limit of 80% cuts its writes by about three fifths"
 }
 
 // floorUnnamed reports that the gated write holding d's replay floor is of a PG that no longer

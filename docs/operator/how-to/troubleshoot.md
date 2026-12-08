@@ -85,6 +85,7 @@ rejoin   at its next normal heartbeat
 heard    2026-12-01 09:00:16 UTC, 1 marks within flap_window
 next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
 pgs      1.1 1.2 1.3 1.5 1.6 1.7
+if lost  every PG it holds keeps two clean copies or more
 ```
 
 A down disk is not a lost one. The cluster waits `refill_after` (10 minutes) for it to come back, since a

@@ -607,6 +607,9 @@ func degraded() *cluster {
 	c.short(1, 2)
 	c.unread = append(c.unread, 2)
 	c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4
+	k := &c.node(1).Disks[0]
+	k.Segments, k.Writes = Segments{Free: 40, Used: 20, Slot: 2, LiveTenths: [10]uint32{1, 0, 2, 3, 4, 2, 3, 2, 1, 2}}, LogWrites{Data: 1000, Disk: 4500}
+	k.Health.SMARTAgeUs, k.Health.WearPercent, k.Health.WrittenDayBytes = 1, 3, 12<<30
 	c.kube = &Kube{Nodes: []KubeNode{{Name: "worker-1", Ready: "True", Addrs: []string{"10.0.0.1"}}, {Name: "worker-2", Ready: "True", Addrs: []string{"10.0.0.2"}}},
 		Pods:    []KubePod{{Namespace: "web", Name: "web-0", UID: "uid-web-0", Node: "worker-1"}},
 		Volumes: []KubeVolume{{Name: "pvc-3", Handle: "3", Claim: "web/shared"}}}

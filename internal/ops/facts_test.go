@@ -38,9 +38,11 @@ func schemaOf(t reflect.Type, tag reflect.StructTag, path string) (map[string]an
 		return map[string]any{"type": "boolean"}, nil
 	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return map[string]any{"type": "integer", "minimum": 0}, nil
+	case reflect.Float64:
+		return map[string]any{"type": "number"}, nil
 	case reflect.Pointer:
 		return schemaOf(t.Elem(), tag, path)
-	case reflect.Slice:
+	case reflect.Slice, reflect.Array:
 		items, err := schemaOf(t.Elem(), tag, path+"[]")
 		if err != nil {
 			return nil, err

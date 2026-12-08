@@ -206,6 +206,9 @@ type DiskStatus struct {
 	Room    uint64      `json:"room_blocks"`
 	Fill    uint64      `json:"fill_blocks"`
 	LogFill LogFill     `json:"log_fill"`
+	// Segments and Writes are its log's segments and writes, as Disk has them.
+	Segments Segments  `json:"segments"`
+	Writes   LogWrites `json:"log_writes"`
 }
 
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
@@ -629,7 +632,7 @@ func (v *view) disks() []DiskStatus {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
 					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
-					s.Blocks, s.Room, s.Fill, s.LogFill = k.Blocks, k.Room, k.Fill, k.LogFill
+					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
 				}
 			}
 		}

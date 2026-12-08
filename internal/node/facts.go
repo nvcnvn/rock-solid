@@ -64,7 +64,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	}
 	if d.st != nil {
 		if l := d.st.Log(); l != nil {
-			k.Reserve = l.ReserveBlocks()
+			sc, w := l.Segments(), l.Writes()
+			k.Reserve, k.Writes = l.ReserveBlocks(), ops.LogWrites{Data: w.Data, Disk: w.Disk}
+			k.Segments = ops.Segments{Free: sc.Free, Used: sc.Used, Quarantined: sc.Quarantined, Slot: sc.Slot, LiveTenths: sc.LiveTenths}
 		}
 		k.OldestIOUs = d.st.Oldest(ctx.Now, ctx.Stood)
 		if err := d.st.Err(); err != nil {

@@ -37,6 +37,7 @@ cause    not known: no leader was read, or the one read does not hold the disk d
 heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window
 next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
 pgs      1.0 1.1 1.2 1.3 1.4 1.5
+if lost  every PG it holds keeps two clean copies or more
 $ rock-solid explain group 2
 metadata group 2  short a voter: 2 of 3 up, degraded
 spare    none: one more voter stopping leaves it without a majority

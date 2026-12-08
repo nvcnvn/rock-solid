@@ -643,6 +643,19 @@
             },
             "type": "object"
           },
+          "log_writes": {
+            "properties": {
+              "data_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "disk_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "loop": {
             "minimum": 0,
             "type": "integer"
@@ -725,6 +738,34 @@
             "pattern": "^[0-9]+$",
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "segments": {
+            "properties": {
+              "free": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "quarantined": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slot": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "used": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "used_by_live_tenth": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
           },
           "session_table_version": {
             "minimum": 0,
