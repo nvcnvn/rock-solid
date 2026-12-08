@@ -282,7 +282,9 @@ func (g *gen) classify(epoch uint64, changed []uint64, next map[uint64]*entry) {
 			} else {
 				g.planned(fmt.Sprintf(`[k |-> "drop", p |-> %d]`, p))
 			}
-		case slices.Equal(la, lb) && len(a) == len(b) && differs(a, b) == 1:
+		// A one-slot change is a replace only of a member whose disk left the pool; one of a disk
+		// still in it, up or down, falls to refill, whose rule refuses a member gone while its disk is.
+		case slices.Equal(la, lb) && len(a) == len(b) && differs(a, b) == 1 && g.outOfPool[g.disk(a[slices.IndexFunc(a, func(d uint64) bool { return !slices.Contains(b, d) })])]:
 			j := slices.IndexFunc(a, func(d uint64) bool { return !slices.Contains(b, d) })
 			g.planned(fmt.Sprintf(`[k |-> "replace", p |-> %d, old |-> %d, new |-> %d]`, p, g.disk(a[j]), g.disk(b[j])))
 		case len(a) >= 2 && len(a) == len(b) && a[0] == b[1] && a[1] == b[0] && slices.Equal(a[2:], b[2:]) && kept:
