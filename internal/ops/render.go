@@ -563,6 +563,17 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString("\n")
 		}
+		if s := d.Space; s.ReserveSegments != 0 && (s.Full || d.Cause == "full" || d.storeFull()) {
+			full := "full: a PG's decision has no room"
+			if !s.Full {
+				full = "not full by its own facts"
+			}
+			lent := "free"
+			if s.LentSegments > 0 {
+				lent = "in use"
+			}
+			b.WriteString(fmt.Sprintf("store    %s: %d segments free against a reserve of %d, the reserve segment lent to decisions %s\n", full, s.FreeSegments, s.ReserveSegments, lent))
+		}
 		b.WriteString(d.LogFill.text(d, ago))
 		if d.Error != "" && d.Health.IOErrors+d.Health.ChecksumErrors > 0 {
 			b.WriteString(fmt.Sprintf("errors   %d I/O errors, %d checksum failures since it opened\n", d.Health.IOErrors, d.Health.ChecksumErrors))
@@ -814,6 +825,9 @@ func (d *DiskStatus) marksText(ago func(int64) string) string {
 	return s
 }
 
+// storeFull reports a disk whose store stopped for want of a free segment.
+func (d *DiskStatus) storeFull() bool { return d.Error == disklog.ErrNoSpace.Error() }
+
 func (d *DiskStatus) rejoinText() string {
 	var cause string
 	switch d.Cause {
@@ -823,7 +837,7 @@ func (d *DiskStatus) rejoinText() string {
 		cause = "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full"
 	case "failed":
 		cause = "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
-		if d.Error == disklog.ErrNoSpace.Error() {
+		if d.storeFull() {
 			cause = "its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)"
 		}
 	case "inherited":
@@ -833,6 +847,9 @@ func (d *DiskStatus) rejoinText() string {
 	}
 	if d.Damped {
 		cause += fmt.Sprintf("; flap damping holds it down too, after %d marks within flap_window", d.Flaps)
+	}
+	if d.storeFull() {
+		return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, "once a restart of its node opens its store with room and its heartbeats are normal; nothing frees its log while it is stopped: free space on it or add a disk to the pool")
 	}
 	if d.Cause == "full" {
 		return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, "once its heartbeats stop saying full, as a failed disk; nothing frees its log for it: free space on it or add a disk to the pool, and do not declare it lost, as it still serves recovery reads")

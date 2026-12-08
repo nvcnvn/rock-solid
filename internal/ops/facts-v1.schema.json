@@ -559,6 +559,9 @@
           },
           "log_space": {
             "properties": {
+              "decision_room": {
+                "type": "boolean"
+              },
               "durable_lsn": {
                 "minimum": 0,
                 "type": "integer"
@@ -566,6 +569,9 @@
               "free_segments": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "full": {
+                "type": "boolean"
               },
               "lent_segments": {
                 "minimum": 0,

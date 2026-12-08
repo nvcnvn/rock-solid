@@ -163,3 +163,25 @@ func TestStatusItemsShowTheirRulesAction(t *testing.T) {
 		}
 	}
 }
+
+// Explain disk of a full disk gives the store's side, whether it is full and the decision room
+// (free segments against the reserve, the segment lent to decisions), and its rejoin line never
+// says "sooner": no PG's need brings back a disk with no room for a decision.
+func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
+	c := degraded()
+	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Space = LogSpace{FreeSegments: 8, ReserveSegments: 8, LentSegments: 1, Full: true}
+	for _, x := range []struct{ cause, err, rejoin string }{
+		{"full", "", "rejoin   once its heartbeats stop saying full"},
+		{"failed", "no free segment", "rejoin   once a restart of its node opens its store with room"},
+	} {
+		c.node(10).Leader.Disks[2].Cause, c.node(10).Leader.Disks[2].Needed, k.Error = x.cause, true, x.err
+		s, _ := c.status().Explain("disk", "3")
+		for _, want := range []string{x.rejoin, "store    full: a PG's decision has no room: 8 segments free against a reserve of 8, the reserve segment lent to decisions in use\n"} {
+			if !strings.Contains(s, want) || strings.Contains(s, "sooner") {
+				t.Errorf("explain disk of a %s disk lacks %q or says sooner:\n%s", x.cause, want, s)
+			}
+		}
+	}
+}

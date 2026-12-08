@@ -351,7 +351,8 @@ type LogFill struct {
 // rounds for room once nothing is left to lend), whether items wait for room, the missing lists its
 // store is persisting, and its LSNs: the newest durable record, the manifest a durable segment header
 // names, which a restart loads, and the replay points of the oldest manifest a restart may load,
-// below which the cleaner may take a segment, and of the newest durable one.
+// below which the cleaner may take a segment, and of the newest durable one; Full while the store
+// is full (chunkstore.Store.Full), and DecisionRoom while a PG's decision may open a segment.
 type LogSpace struct {
 	FreeSegments    uint32 `json:"free_segments"`
 	ReserveSegments uint32 `json:"reserve_segments"`
@@ -363,6 +364,8 @@ type LogSpace struct {
 	NamedLSN        uint64 `json:"named_lsn"`
 	FloorLSN        uint64 `json:"replay_floor_lsn"`
 	NewestReplayLSN uint64 `json:"newest_replay_lsn"`
+	Full            bool   `json:"full"`
+	DecisionRoom    bool   `json:"decision_room"`
 }
 
 // ReplayFloor is what holds a disk's replay floor and what waits on it: the oldest write durable
