@@ -41,3 +41,29 @@ func TestTheCloseToOpenCheckExcusesOnlyTheWritesAFailedFsyncMayHaveLost(t *testi
 		}
 	}
 }
+
+// Close-to-open promises nothing to a handle opened before another node's write: with no open
+// between, as SQLite's multiplex VFS keeps every chunk file of a database open, the handle reads
+// its node's pages until the node's attributes of the file time out, a second in Tier 1, and at
+// once only when they are never cached (strict). A lock revalidates only the file it locks, so the
+// lock the VFS takes on its first chunk file leaves the others stale (#128).
+func TestAHandleOpenAcrossAnotherNodesWriteReadsItsNodesPagesUntilTheirAttributesTimeOut(t *testing.T) {
+	for _, c := range []struct {
+		attrTTL uint64
+		wait    core.Tick
+		fresh   bool
+	}{{1, 0, false}, {1, 1_000_001, true}, {0, 0, true}} {
+		m := newMounts(t, 1, 2, func(d *daemon) { tier1(d); d.attrTTL = c.attrTTL })
+		m.file("f", words(1, 0, sim.PageSize))
+		a, b := m.proc(0), m.proc(1)
+		m.do(a, func() { a.Open("f", oRDWR) })
+		m.do(b, func() { b.Open("f", oRDONLY) })
+		m.do(b, func() { b.Read(0, 8) })
+		m.do(a, func() { a.Write(0, words(2, 0, sim.PageSize)) })
+		m.do(a, a.Fsync)
+		m.s.Advance(m.s.Time() + c.wait)
+		if got := m.do(b, func() { b.Read(0, 8) }); (got == string(words(2, 0, 8))) != c.fresh {
+			t.Errorf("attribute timeout %d s, read %d µs after the fsync: got %x, want the fsync's bytes %v", c.attrTTL, c.wait, got, c.fresh)
+		}
+	}
+}

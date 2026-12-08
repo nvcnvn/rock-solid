@@ -284,15 +284,16 @@ func TestACloseReleasesItsOwnersLocks(t *testing.T) {
 }
 
 // A lock that gives the session its key drops the kernel's pages and attributes of the file, as
-// another node may have written it since the kernel read them; one taken under the key held drops
-// nothing.
+// another node may have written it since the kernel read them, and of no other file open on the
+// node (#128); one taken under the key held drops nothing.
 func TestALockTakingTheKeyDropsTheKernelsCacheOfTheFile(t *testing.T) {
 	h := newMount(t, Config{})
+	chunk, _ := h.create(meta.RootInode, "db001")
 	ino, fh := h.create(meta.RootInode, "db")
 	h.replies = nil
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 0, fuseproto.LockRead, false)))
-	if !h.invalidated(ino) {
-		t.Fatal("a lock taking the key left the kernel's cache of the file")
+	if !h.invalidated(ino) || h.invalidated(chunk) {
+		t.Fatalf("a lock taking the key dropped the kernel's cache of the file %v, of another open file %v", h.invalidated(ino), h.invalidated(chunk))
 	}
 	h.replies = nil
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, 0, fuseproto.LockRead, false)))
