@@ -77,6 +77,8 @@ type harness struct {
 	plant func(*disklog.Recovery)
 	// poolBytes, when set, sizes the pool of every recovery the harness starts.
 	poolBytes int
+	// resized, when set, is the size in blocks recovery is told the disk has, as of a device resized since its format.
+	resized uint64
 	// oracle, when set, is handed every round the log writes and every LSN it reports durable.
 	oracle oracleFeed
 	// opened is each segment's open sequence, from the write that opened it.

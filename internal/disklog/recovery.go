@@ -22,31 +22,11 @@ const (
 )
 
 var (
-	// ErrNotFormatted reports a disk whose block 0 and superblock copy both read as zeros, as never written.
-	ErrNotFormatted = errors.New("disk holds no superblock and was never written")
-	// ErrUnrecognized reports a disk with no valid superblock whose block 0 or copy holds something, which only an operator may format.
-	ErrUnrecognized = errors.New("disk holds no valid superblock but is not blank")
-	// ErrCopyOnly matches any CopyOnlyError with errors.Is.
-	ErrCopyOnly = errors.New("only the superblock copy is valid")
 	// ErrCorrupt matches any CorruptError with errors.Is.
 	ErrCorrupt = errors.New("log corrupt")
 	// ErrRecovering reports a recovery call made at the wrong step.
 	ErrRecovering = errors.New("recovery is not at that step")
 )
-
-// CopyOnlyError reports a block 0 of zeros or another format next to a valid copy, which only an operator may restore.
-type CopyOnlyError struct {
-	Block0 error
-	Copy   Superblock
-}
-
-// Error names why block 0 failed and where the copy is.
-func (e *CopyOnlyError) Error() string {
-	return fmt.Sprintf("block 0 is not a superblock (%v) but the copy at LBA %d is valid", e.Block0, e.Copy.SuperblockCopyLBA())
-}
-
-// Is lets errors.Is match ErrCopyOnly.
-func (e *CopyOnlyError) Is(target error) bool { return target == ErrCopyOnly }
 
 // CorruptError reports a missing or damaged record that more records follow than rounds can be in flight, or that a durable manifest relies on.
 type CorruptError struct {
@@ -204,6 +184,7 @@ type Recovery struct {
 	b0Err   error
 	b0Blank bool
 	copyLBA core.LBA
+	search  copyScan
 
 	maxHeader uint32
 	hdrBufs   []core.IOBuf
@@ -416,83 +397,6 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case ioEraseSync:
 		r.finish(out)
 	}
-}
-
-func (r *Recovery) onBlock0(ctx *core.Context, derr core.DiskError, out *Output) {
-	r.b0Err, r.b0Blank = nil, false
-	if derr != core.DiskOK {
-		r.b0Err = derr
-	} else if sb, err := DecodeSuperblock(ctx.Pool.Bytes(r.hdrBufs[0])); err != nil {
-		r.b0Err, r.b0Blank = err, isZero(ctx.Pool.Bytes(r.hdrBufs[0])[:core.BlockSize])
-	} else if sb.DiskBlocks() > r.diskBlocks {
-		r.b0Err = ErrMalformed
-	} else {
-		r.b0 = sb
-	}
-	if r.b0Err == nil {
-		r.copyLBA = r.b0.SuperblockCopyLBA()
-	} else {
-		geo, err := GeometryFor(r.diskBlocks * core.BlockSize)
-		if err != nil {
-			r.failNoSuperblock(ctx, true, nil, out)
-			return
-		}
-		r.copyLBA = geo.SuperblockCopyLBA()
-	}
-	r.issue(ioCopy, 0, core.Action{Kind: core.ActDiskRead, LBA: r.copyLBA, Buf: r.win[0].buf, Len: core.BlockSize}, out)
-}
-
-func (r *Recovery) failNoSuperblock(ctx *core.Context, copyBlank bool, copyErr error, out *Output) {
-	var derr core.DiskError
-	switch {
-	case r.b0Blank && copyBlank:
-		r.fail(ctx, ErrNotFormatted, out)
-	case errors.As(r.b0Err, &derr) || errors.As(copyErr, &derr):
-		r.fail(ctx, derr, out)
-	default:
-		r.fail(ctx, ErrUnrecognized, out)
-	}
-}
-
-// onCopy applies the table of "Superblock repair" in docs/design/log-cleaning.md.
-func (r *Recovery) onCopy(ctx *core.Context, derr core.DiskError, out *Output) {
-	cp, cerr, blank := Superblock{}, error(derr), false
-	if derr == core.DiskOK {
-		blank = isZero(ctx.Pool.Bytes(r.win[0].buf)[:core.BlockSize])
-		cp, cerr = DecodeSuperblock(ctx.Pool.Bytes(r.win[0].buf))
-		if cerr == nil && (cp.SuperblockCopyLBA() != r.copyLBA || cp.DiskBlocks() > r.diskBlocks) {
-			cerr = ErrMalformed
-		}
-	}
-	var derr0 core.DiskError
-	switch {
-	case r.b0Err == nil:
-		r.sb = r.b0
-		if cerr != nil || cp != r.b0 {
-			r.repair(ctx, r.copyLBA, out)
-			return
-		}
-		r.startHeaders(ctx, out)
-	case errors.As(r.b0Err, &derr0) || errors.Is(r.b0Err, ErrBadChecksum) || errors.Is(r.b0Err, ErrMalformed):
-		if cerr != nil {
-			r.failNoSuperblock(ctx, false, cerr, out)
-			return
-		}
-		r.sb = cp
-		r.repair(ctx, r.sb.SuperblockLBA(), out)
-	case cerr == nil:
-		r.fail(ctx, &CopyOnlyError{Block0: r.b0Err, Copy: cp}, out)
-	default:
-		r.failNoSuperblock(ctx, blank, cerr, out)
-	}
-}
-
-func (r *Recovery) repair(ctx *core.Context, lba core.LBA, out *Output) {
-	if _, err := AppendSuperblock(ctx.Pool.Bytes(r.hdrBufs[0])[:0], r.sb); err != nil {
-		panic(fmt.Sprintf("disklog: a decoded superblock does not encode: %v", err))
-	}
-	r.issue(ioRepair, 0, core.Action{Kind: core.ActDiskWrite, LBA: lba, Buf: r.hdrBufs[0], Len: core.BlockSize}, out)
-	r.issue(ioRepairSync, 0, core.Action{Kind: core.ActDiskFsync, Linked: true}, out)
 }
 
 func (r *Recovery) startHeaders(ctx *core.Context, out *Output) {

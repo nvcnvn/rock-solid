@@ -490,7 +490,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 			res.err = ev.Err
 		}
 	}
-	rec, err := disklog.Recover(&h.ctx, h.cfg, h.disk.Blocks(), mode, firstIO, &h.out)
+	rec, err := disklog.Recover(&h.ctx, h.cfg, cmp.Or(h.resized, h.disk.Blocks()), mode, firstIO, &h.out)
 	if err != nil {
 		h.t.Fatalf("recover: %v", err)
 	}

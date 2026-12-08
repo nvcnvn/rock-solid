@@ -249,3 +249,103 @@ func TestSuperblockCopyRestoresABlock0ClaimingMoreBlocksThanTheDisk(t *testing.T
 	h.wantLSNs(res, lsnRange(1, 2))
 	h.wantSuperblockAt(0, want)
 }
+
+func (h *harness) wantOnlyReads(res *recovered) {
+	h.t.Helper()
+	if i := slices.IndexFunc(res.trace, func(s string) bool { return !strings.HasPrefix(s, "read ") }); i >= 0 {
+		h.t.Fatalf("recovery sent %q", res.trace[i])
+	}
+}
+
+func TestAResizedDiskWithBlock0ZeroedIsNeverCalledBlank(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		resized uint64
+		want    error
+	}{
+		{"grown, its copy where a smaller disk's is", 2 * gib / core.BlockSize, disklog.ErrCopyOnly},
+		{"shrunk below its log", gib / 2 / core.BlockSize, disklog.ErrUnrecognized},
+		{"shrunk below any geometry", 12, disklog.ErrUnrecognized},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := formatted(t, gib, testConfig(0))
+			h.twoBlockWrites(2)
+			want := h.log.Superblock()
+			if c.resized < uint64(want.SuperblockCopyLBA())+1 {
+				b, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: testLogID, Geometry: disklog.Geometry{SegmentBlocks: 4, SegmentCount: 16}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.disk.Put(3, b)
+			}
+			h.disk.Put(0, make([]byte, core.BlockSize))
+			h.resized = c.resized
+			res := h.recover(disklog.ModeOpen)
+			if !errors.Is(res.err, c.want) {
+				t.Fatalf("recovery: %v, want %v", res.err, c.want)
+			}
+			if co := (*disklog.CopyOnlyError)(nil); errors.As(res.err, &co) && co.Copy != want {
+				t.Fatalf("copy %+v, want %+v", co.Copy, want)
+			}
+			h.wantOnlyReads(res)
+		})
+	}
+}
+
+func TestSuperblockCopyOnAGrownDiskRestoresADamagedBlock0(t *testing.T) {
+	h := formatted(t, gib, testConfig(0))
+	h.twoBlockWrites(2)
+	want := h.log.Superblock()
+	h.disk.FlipBit(0, 17, 0x04)
+	h.resized = 2 * gib / core.BlockSize
+	res := h.reopen()
+	h.wantLSNs(res, lsnRange(1, 2))
+	h.wantSuperblockAt(0, want)
+}
+
+func TestTwoSuperblockCopiesAreNeverChosenBetween(t *testing.T) {
+	h := formatted(t, gib, testConfig(0))
+	h.twoBlockWrites(2)
+	stale, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: testLogID + 1, Geometry: disklog.Geometry{SegmentBlocks: 32, SegmentCount: 8192}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.disk.Put(31, stale)
+	h.disk.FlipBit(0, 17, 0x04)
+	h.resized = 2 * gib / core.BlockSize
+	res := h.recover(disklog.ModeOpen)
+	if !errors.Is(res.err, disklog.ErrUnrecognized) {
+		t.Fatalf("recovery: %v, want Unrecognized", res.err)
+	}
+	h.wantOnlyReads(res)
+}
+
+func TestASuperblockOfAnotherFormatVersionSaysSo(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		damage func(h *harness)
+	}{
+		{"block 0 and the copy", func(h *harness) {
+			h.disk.FlipBit(0, 8, 2)
+			h.disk.FlipBit(63, 8, 2)
+		}},
+		{"block 0, the copy zeros", func(h *harness) {
+			h.disk.FlipBit(0, 8, 2)
+			h.disk.Put(63, make([]byte, core.BlockSize))
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := formatted(t, gib, testConfig(0))
+			c.damage(h)
+			res := h.recover(disklog.ModeOpen)
+			if !errors.Is(res.err, disklog.ErrBadVersion) {
+				t.Fatalf("recovery: %v, want ErrBadVersion", res.err)
+			}
+			h.wantOnlyReads(res)
+		})
+	}
+}

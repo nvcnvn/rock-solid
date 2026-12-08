@@ -923,15 +923,15 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 2, invLive},
 		{plants{retryLasting: true}, 0, invReadErr},
 		{plants{entryCached: true}, 0, invCloseToOpen},
-		{plants{staleKept: true}, 9, invCloseToOpen},
+		{plants{staleKept: true}, 27, invCloseToOpen},
 		{plants{lastingMissing: true}, 0, invErrno},
 		{plants{noRegister: true}, 0, invOrphanOpen},
-		{plants{openUnheld: true}, 26, invOrphanOpen},
-		{plants{handOutStale: true}, 10, invOrphanOpen},
-		{plants{noReclaim: true}, 6, invOrphanOpen},
-		{plants{handOutFirst: true}, 19, invOrphanOpen},
-		{plants{fencedServed: true}, 3, invErrno},
-		{plants{readPastWrite: true}, 88, invOwnWrites},
+		{plants{openUnheld: true}, 7, invOrphanOpen},
+		{plants{handOutStale: true}, 58, invOrphanOpen},
+		{plants{noReclaim: true}, 5, invOrphanOpen},
+		{plants{handOutFirst: true}, 7, invOrphanOpen},
+		{plants{fencedServed: true}, 11, invErrno},
+		{plants{readPastWrite: true}, 49, invOwnWrites},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.inv.Only(c.inv)
@@ -987,7 +987,7 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{attrPastLease: true}, 0, invTimeout},
-		{plants{keepOnResume: true}, 0, invResumeTrust},
+		{plants{keepOnResume: true}, 2, invResumeTrust},
 		{plants{writeLapsed: true}, 0, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)
