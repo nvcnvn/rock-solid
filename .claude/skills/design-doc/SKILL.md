@@ -24,7 +24,15 @@ The rules in [CLAUDE.md](../../../CLAUDE.md) ("Documents", "Tech debt") apply. T
 
 ## What docs hold
 
-Docs say what the spec and code can't. Keep decisions and why, with the alternatives rejected; contracts in plain words (what must hold); a map into specs, packages and settings; operating facts (budgets, how to run, open questions, tech debt). Leave out restated spec actions or code steps, field-by-field layouts the code's types state, trace-mapping rules, per-test evidence (seeds, catch rates, counts), state counts and timings, and discrepancy tables: the code, the spec and commit messages hold those. A measured number stays only as a decision's reason, named with its spike, or in a record kept on purpose under `docs/benchmarks/`.
+Docs say what the spec and code can't. A design page holds, for its topic:
+
+1. **The happy path** of each operation, as a short sequence a newcomer follows in one read (a mermaid sequence or numbered steps).
+2. **The promises** in plain words: what is guaranteed, to whom, under which failures.
+3. **Each failure class and the mechanism that handles it**, one line each, pointing at the spec property and config that check it (crash, partition, clock slew, lost disk, paused client…). The doc names the class; the spec proves it.
+4. **Decisions and why**, with the alternatives rejected.
+5. **A map** into specs, packages and settings, and operating facts (budgets, how to run, open questions, tech debt).
+
+A paragraph is at the right level if it stays true after a spec refactor that keeps the protocol. Fault interleavings ("both members lose their control-plane link, then the paused holder…") live only in the TLA+ spec and Go tests, never in prose; a failure class no spec checks yet keeps its one line, marked as unchecked. Leave out restated spec actions or code steps, field-by-field layouts the code's types state, trace-mapping rules, per-test evidence (seeds, catch rates, counts), state counts and timings, and discrepancy tables: the code, the spec and commit messages hold those. A measured number stays only as a decision's reason, named with its spike, or in a record kept on purpose under `docs/benchmarks/`.
 
 ## Editing the design
 
