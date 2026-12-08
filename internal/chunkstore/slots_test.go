@@ -378,3 +378,95 @@ func TestFreeingTheNextSlotBreaksSlotsAndReads(t *testing.T) {
 		t.Log(err)
 	}
 }
+
+// wantChunk fails unless every byte of chunk c reads v.
+func (h *harness) wantChunk(c core.ChunkID, v byte) {
+	h.t.Helper()
+	got := h.readNow(c, 0, core.ChunkSize)
+	for i, b := range got {
+		if b != v {
+			h.t.Fatalf("%v byte %d is %#x, want %#x", c, i, b, v)
+		}
+	}
+}
+
+// A held whole-chunk slot write stays pinned across two restarts while other whole chunks take and free slots.
+func TestAHeldSlotWriteKeepsItsSlotAcrossRestartsAndReuse(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	a := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(2, 1), 0xaa))
+	h.inv.Off(invReplay)
+	for r := range 2 {
+		restart(h)
+		for i := range 30 {
+			h.tick(200_000_000)
+			h.sync(h.write(chunk(10+uint32(i%5)), 0, fill(core.ChunkSize, byte(r*30+i)), 0))
+		}
+	}
+	restart(h)
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(a, MakeVersion(2, 1))
+	h.settle()
+	h.wantChunk(a, 0xaa)
+	h.checkSlots()
+}
+
+// Many member overwrites of one chunk, the newest held at restart, restarts twice; then the decision keeps the newest.
+func TestTheNewestHeldOverwriteReadsBackAfterRestarts(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	a := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	n := 90
+	for i := range n {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	for i := range 20 {
+		h.tick(200_000_000)
+		h.sync(h.write(chunk(20+uint32(i%3)), 0, fill(core.ChunkSize, byte(0x80+i)), 0))
+	}
+	restart(h)
+	for i := range 20 {
+		h.tick(200_000_000)
+		h.sync(h.write(chunk(30+uint32(i%3)), 0, fill(core.ChunkSize, byte(0x40+i)), 0))
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(a, MakeVersion(2, uint32(n)))
+	h.settle()
+	h.wantChunk(a, byte(n-1))
+	for i := 17; i < 20; i++ {
+		h.wantChunk(chunk(20+uint32(i%3)), byte(0x80+i))
+		h.wantChunk(chunk(30+uint32(i%3)), byte(0x40+i))
+	}
+	h.checkSlots()
+	restart(h)
+	h.wantChunk(a, byte(n-1))
+	h.checkSlots()
+}
+
+// An index rebuild while a held whole-chunk slot write waits for its decision keeps its slot.
+func TestAHeldSlotWriteKeepsItsSlotAcrossARebuild(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	a := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	for i := range 20 {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+	}
+	h.inv.Off(invReplay)
+	h.inv.Off(invRebuild)
+	restart(h)
+	h.rebuild()
+	for i := range 30 {
+		h.tick(200_000_000)
+		h.sync(h.write(chunk(10+uint32(i%5)), 0, fill(core.ChunkSize, byte(i)), 0))
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(a, MakeVersion(2, 20))
+	h.settle()
+	h.wantChunk(a, 19)
+	h.checkSlots()
+}

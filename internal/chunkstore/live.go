@@ -326,7 +326,7 @@ func (s *Store) CheckSlots() error {
 }
 
 // freeUnmapped frees, once a restart's replay ends, each chunk slot in use that no map refers to and no held write names,
-// with those replay queued: a slot freed once the replay floor passed the write that emptied it is in use in the segment
+// skipping those already queued: a slot freed once the replay floor passed the write that emptied it is in use in the segment
 // table of the manifest that moved the floor, and replay, which starts past that write, never empties it again.
 func (s *Store) freeUnmapped() {
 	n := len(s.freed)
