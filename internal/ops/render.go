@@ -712,6 +712,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				if m.Oldest != "" {
 					b.WriteString(fmt.Sprintf("oldest   %s, in hand for %s\n", m.Oldest, inHandFor(m.OldestAgeUs)))
 				}
+				b.WriteString(st.mountLines(&m))
 				b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
 			}
 		}

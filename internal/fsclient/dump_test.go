@@ -1,9 +1,13 @@
 package fsclient
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // A read's line names the slot of the request it answers, or the group a reclaim re-registers in:
@@ -15,5 +19,53 @@ func TestADumpedReadNamesItsSlotOrItsReclaimGroup(t *testing.T) {
 	}
 	if got, want := string(g.appendRead(nil, &sentRead{group: 3, rd: meta.Read{Reg: meta.RegReopen, Session: 4, Term: 1}})), "token 0 reclaim group 3 reg reopen session 4 term 1 start \"\"\n"; got != want {
 		t.Fatalf("a reclaim's read dumps as %q, want %q", got, want)
+	}
+}
+
+// The mount's facts list each request in hand with its step and its handle's marks, and the
+// handles a successor adopted, telling a handle that lost writes (lost) from one whose file holds
+// writes a crash would lose (unsynced), which the dump's Lost mixed (bug124).
+func TestAMountsFactsListRequestsInHandAndMarkedHandles(t *testing.T) {
+	h := newMount(t, Config{Size: 1 << 30})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Lost: true}, {Fh: fh + 1, Ino: ino}}, &h.out)
+	h.held = true
+	h.ctx.Now = 5
+	h.send(fuseproto.Request{Opcode: fuseproto.OpStatfs, NodeID: meta.RootInode})
+	var f ops.Mount
+	h.m.fact(105, &f)
+	want := []ops.MountHandle{{Fh: fh, Inode: ino, Marks: "adopted, lost"}, {Fh: fh + 1, Inode: ino, Marks: "adopted"}}
+	if !slices.Equal(f.Handles, want) {
+		t.Errorf("handles %+v, want %+v", f.Handles, want)
+	}
+	if len(f.Ops) == 0 || f.Ops[0].Op != "STATFS" || f.Ops[0].AgeUs != 100 || f.Ops[0].Step == "" {
+		t.Errorf("requests in hand %+v, want the STATFS, 100 µs in hand", f.Ops)
+	}
+	h.m.handles[fh].lost = 0
+	h.m.nodes[ino].wb.buf = core.IOBuf{Slot: 1, Gen: 1}
+	if got := h.m.marks(fh); got != "adopted, unsynced" {
+		t.Errorf("a handle whose file holds buffered writes is marked %q, want adopted, unsynced", got)
+	}
+	h.m.nodes[ino].wb.buf = core.NoBuf
+}
+
+// A mount's facts give the requests it answered a second, between the two reads at least
+// rateWindow apart that last rolled it, so a slow mount tells from a stuck one in one read.
+func TestAMountsFactsGiveItsAnswerRate(t *testing.T) {
+	g := &Mount{}
+	var f ops.Mount
+	for _, x := range []struct {
+		now           core.Tick
+		answered, per uint64
+	}{{10_000_000, 100, 0}, {15_000_000, 400, 0}, {20_000_000, 600, 50}, {35_000_000, 600, 0}} {
+		g.answered = x.answered
+		g.Fact(x.now, &f)
+		if f.Answered != x.answered || f.AnsweredPerSec != x.per {
+			t.Fatalf("at %d with %d answered the facts give %d, %d a second, want %d a second", x.now, x.answered, f.Answered, f.AnsweredPerSec, x.per)
+		}
 	}
 }

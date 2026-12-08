@@ -75,7 +75,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			continue
 		}
 		if a.Fenced {
-			m.handles[a.Fh] = &handle{ino: a.Ino, file: true, open: a.Open}
+			m.handles[a.Fh] = &handle{ino: a.Ino, file: true, open: a.Open, adopted: true}
 			m.files = append(m.files, a.Fh)
 			continue
 		}
@@ -84,7 +84,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true

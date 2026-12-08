@@ -307,10 +307,10 @@ type handle struct {
 	// lost, as by a failed flush or a predecessor that gave the kernel the handle while its file
 	// had writes no commit carried, which its next FLUSH or FSYNC fails with. open is the unique
 	// of the request that handed it out (Handle.Open), failed that of the request that took its
-	// errno (Handle.Failed). unheld is set once the machine releases it itself (Handle.Unheld).
-	file, unheld bool
-	lost         fuseproto.Errno
-	open, failed uint64
+	// errno (Handle.Failed); unheld once the machine releases it (Handle.Unheld); adopted from a predecessor.
+	file, unheld, adopted bool
+	lost                  fuseproto.Errno
+	open, failed          uint64
 	// count is the entries a directory handle returned, the last of its own names last, empty
 	// while it returned only "." and "..".
 	count uint64

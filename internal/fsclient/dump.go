@@ -28,6 +28,7 @@ func (g *Mount) Dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, " dead "...), g.dead, 10)
 	b = strconv.AppendUint(append(b, " fenced "...), g.fenced, 10)
 	b = strconv.AppendUint(append(b, " lease-until "...), uint64(g.until), 10)
+	b = strconv.AppendInt(append(b, " waiting "...), int64(len(g.waiting)), 10)
 	b = append(b, '\n')
 	for _, tok := range slices.Sorted(maps.Keys(g.reads)) {
 		b = g.appendRead(append(b, "  read sent "...), g.reads[tok])
@@ -125,7 +126,12 @@ func (m *Machine) Dump(b []byte) []byte {
 		b = append(b, '\n')
 	}
 	for _, h := range m.Handles(nil) {
+		unsynced := h.Lost && m.handles[h.Fh] != nil && m.handles[h.Fh].lost == 0
+		h.Lost = h.Lost && !unsynced
 		b = appendHandle(append(b, "  handle "...), &h)
+		if unsynced {
+			b = append(b, " Unsynced"...)
+		}
 		b = strconv.AppendUint(append(b, " session "...), m.handleSession(h.Fh), 10)
 		b = append(b, '\n')
 	}
@@ -139,32 +145,83 @@ func (m *Machine) Dump(b []byte) []byte {
 	return b
 }
 
-// Oldest names the request in hand the longest and when the machine took it (Machine.Oldest);
-// "" before the kernel's INIT made the machine.
-func (g *Mount) Oldest() (string, core.Tick) {
-	if g.m == nil {
-		return "", 0
-	}
-	return g.m.Oldest()
-}
-
 // Oldest names the request in hand the longest, the kernel's or the machine's own, and when the
 // machine took it; "" when none is. A SETLKW waiting for its holder is skipped: it waits by design
 // for as long as the holder holds, often hours.
 func (m *Machine) Oldest() (string, core.Tick) {
+	if old := m.longest(); old != nil {
+		return string(appendOpcode(nil, old.req.Opcode)), old.since
+	}
+	return "", 0
+}
+
+func (m *Machine) longest() *op {
 	var old *op
 	for _, o := range m.ops {
-		if m.waitsForHolder(o) {
-			continue
-		}
-		if old == nil || o.since < old.since {
+		if !m.waitsForHolder(o) && (old == nil || o.since < old.since) {
 			old = o
 		}
 	}
-	if old == nil {
-		return "", 0
+	return old
+}
+
+// stepNames name the steps of a WRITE and of a CREATE that opens a name another node made.
+var stepNames = map[int]string{writeReread: "reread", writeRaise: "raise", writeChunk: "chunk", writeLanded: "landed",
+	writePurge: "purge", writeFlush: "flush", writeQuota: "quota", createOpen: "open", createFetch: "fetch",
+	createOpened: "opened", createRegistered: "registered", createReplayed: "replayed"}
+
+// stepName is o's step by name where it has one, else by number.
+func stepName(o *op) string {
+	switch {
+	case o.req.Opcode == opDrain && o.step == drainWrites:
+		return "writes"
+	case o.req.Opcode == opDrain && o.step == drainAnswer:
+		return "answer"
+	case stepNames[o.step] != "":
+		return stepNames[o.step]
 	}
-	return string(appendOpcode(nil, old.req.Opcode)), old.since
+	return strconv.Itoa(o.step)
+}
+
+// marks is how handle fh stands as operators read it: adopted from a predecessor, fenced (of a
+// session the mount left, failing every request), lost (its next FLUSH or FSYNC fails EIO for
+// writes acknowledged and lost), unsynced (its file holds acknowledged writes a crash would lose)
+// or unheld (released, its deregistration unanswered); "" for none of these.
+func (m *Machine) marks(fh uint64) string {
+	h := m.handles[fh]
+	if h == nil {
+		return ""
+	}
+	var marks []string
+	n, fenced := m.nodes[h.ino], h.session != m.cfg.Session
+	for _, k := range []struct {
+		on   bool
+		mark string
+	}{{h.adopted, "adopted"}, {fenced, "fenced"}, {!fenced && h.lost != 0, "lost"},
+		{!fenced && h.lost == 0 && n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf), "unsynced"}, {h.unheld, "unheld"}} {
+		if k.on {
+			marks = append(marks, k.mark)
+		}
+	}
+	return strings.Join(marks, ", ")
+}
+
+// fact fills f's requests in hand, oldest first, and the handles with a mark, at most
+// ops.MaxMountLines of each, and its cache time.
+func (m *Machine) fact(now core.Tick, f *ops.Mount) {
+	for _, o := range m.ops {
+		if len(f.Ops) == ops.MaxMountLines {
+			break
+		}
+		f.Ops = append(f.Ops, ops.MountOp{Op: string(appendOpcode(nil, o.req.Opcode)), Inode: o.req.NodeID, Fh: o.req.Fh, Step: stepName(o),
+			Pending: uint32(o.pending), AgeUs: now - min(o.since, now), Session: o.mreq.Session, Handle: m.marks(o.req.Fh)})
+	}
+	for _, fh := range m.files {
+		if mk := m.marks(fh); mk != "" && len(f.Handles) < ops.MaxMountLines {
+			f.Handles = append(f.Handles, ops.MountHandle{Fh: fh, Inode: m.handles[fh].ino, Marks: mk})
+		}
+	}
+	f.CacheUs, f.Strict = m.cacheFor(), m.cfg.Strict
 }
 
 // waitsForHolder reports whether o is a SETLKW held out by a lock of this mount or refused by
@@ -243,8 +300,9 @@ func (g *Mount) NodeLocalLocks() bool {
 }
 
 // Fact fills f, a node's facts of the mount at now, with what the mount itself knows: its session
-// history, the locks refused, its request in hand the longest and the first ops.MaxInHand lines of
-// its dump, node-local locks, and, while it refuses changes, that state and why.
+// history, the locks refused, its request in hand the longest with its step, its requests in hand
+// and marked handles (Machine.fact), the requests it answered and their rate, the first
+// ops.MaxInHand lines of its dump, node-local locks, and, while it refuses changes, that state and why.
 func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 	f.LocksRefused = g.LocksRefused()
 	if h := g.history; h.Took != 0 {
@@ -253,9 +311,19 @@ func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 			f.PreviousFencedAgeUs = now - min(h.Fenced, now)
 		}
 	}
-	if op, since := g.Oldest(); op != "" {
-		f.Oldest, f.OldestAgeUs = op, now-min(since, now)
+	if g.m != nil {
+		if o := g.m.longest(); o != nil {
+			f.Oldest, f.OldestAgeUs = string(appendOpcode(nil, o.req.Opcode))+" at step "+stepName(o), now-min(o.since, now)
+		}
+		g.m.fact(now, f)
 	}
+	if now-g.rateAt >= rateWindow {
+		if g.rateAt != 0 {
+			g.perSec = (g.answered - g.rateN) * 1_000_000 / uint64(now-g.rateAt)
+		}
+		g.rateAt, g.rateN = now, g.answered
+	}
+	f.Answered, f.AnsweredPerSec = g.answered, g.perSec
 	for l := range strings.Lines(string(g.Dump(nil))) {
 		if len(f.InHand) == ops.MaxInHand {
 			break

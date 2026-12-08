@@ -517,9 +517,42 @@
     "mounts": {
       "items": {
         "properties": {
+          "answered": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "answered_per_s": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "evicted": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "handles": {
+            "items": {
+              "properties": {
+                "fh": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inode": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "marks": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "locks": {
             "type": "string",
@@ -540,6 +573,47 @@
           "oldest_in_hand": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "ops": {
+            "items": {
+              "properties": {
+                "age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "fh": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "handle": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "inode": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "op": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "pending": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "session": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "step": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "path": {
             "type": "string",
@@ -568,6 +642,9 @@
           "state": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "strict": {
+            "type": "boolean"
           },
           "volume": {
             "minimum": 0,

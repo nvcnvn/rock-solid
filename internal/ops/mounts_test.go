@@ -43,3 +43,33 @@ func TestExplainMountSaysWhoEvictedItsSessionAndWhy(t *testing.T) {
 		t.Fatalf("explain mount: %v\n%s", err, ex)
 	}
 }
+
+// explain mount lists each request in hand with its step and its handle's marks, the handles a
+// successor adopted or marked lost, the mount's answer rate and cache time, and, for a request in
+// hand past SlowInHand, the node's links that were held or closed: in sqlitesuite and bug124 only
+// the facts' in_hand lines showed these, and a lost handle read the same as one with data in hand.
+func TestExplainMountListsRequestsHandlesAndRate(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Mounts[0]
+	m.Answered, m.AnsweredPerSec, m.CacheUs = 9000, 0, 975_000
+	m.Oldest, m.OldestAgeUs = "WRITE at step chunk", 40_000_000
+	m.Ops = []MountOp{{Op: "WRITE", Inode: 0x2a, Fh: 3, Step: "chunk", Pending: 2, AgeUs: 40_000_000, Session: 5, Handle: "adopted, unsynced"}}
+	m.Handles = []MountHandle{{Fh: 3, Inode: 0x2a, Marks: "adopted, unsynced"}, {Fh: 4, Inode: 0x2b, Marks: "lost"}}
+	c.node(1).Links = []Link{{Node: 2, LastClose: "no_buffer", LastCloseAgeUs: 2_000_000}}
+	st := c.status()
+	ex, err := st.Explain("mount", "3")
+	for _, want := range []string{
+		"\nanswers  0 a second lately, 9000 since it started\n",
+		"\ncache    attributes and directory entries for 975ms, a file's entry not at all\n",
+		"\nop       WRITE inode 0x2a fh 3, step chunk, 2 answers awaited, in hand for 40s, session 5, handle adopted, unsynced\n",
+		"\nhandle   fh 3 inode 0x2a: adopted, unsynced\nhandle   fh 4 inode 0x2b: lost\n",
+		"\nlink     to node-2: last closed 2s ago: no_buffer\n",
+	} {
+		if err != nil || !strings.Contains(ex, want) {
+			t.Errorf("explain mount lacks %q: %v\n%s", want, err, ex)
+		}
+	}
+	if text := st.Text(); !strings.Contains(text, " has had a WRITE at step chunk in hand for 40s\n") {
+		t.Errorf("status of a stuck write does not name its step:\n%s", text)
+	}
+}

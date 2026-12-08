@@ -830,7 +830,11 @@ func (g *Grant) Budget() uint64 { return (1 + chunkstore.ReuseBudget) * g.Grant 
 // fenced that one (0 if it never did, as when it resumed it); and InHand,
 // while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
 // waits on, and each request in hand with the step it is at, the first MaxInHand lines, with
-// Oldest the request in hand the longest, a SETLKW waiting for its holder aside, and OldestAgeUs how long.
+// Oldest the request in hand the longest, a SETLKW waiting for its holder aside, with its step, and OldestAgeUs how long;
+// Ops its requests in hand and Handles its marked handles (MountOp, MountHandle); Answered the requests it answered
+// since it started and AnsweredPerSec their rate between the last two facts reads at least 10 s apart, so slow tells
+// from stuck; CacheUs how long the kernel may now cache attributes and directory entries (a file's entry is never
+// cached), and Strict whether the mount caches nothing.
 type Mount struct {
 	Volume       uint32   `json:"volume"`
 	Path         string   `json:"path" name:"yes"`
@@ -845,10 +849,21 @@ type Mount struct {
 	PreviousFencedAgeUs core.Tick `json:"previous_fenced_age_us,omitempty"`
 	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
 	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
+
+	Ops            []MountOp     `json:"ops,omitempty"`
+	Handles        []MountHandle `json:"handles,omitempty"`
+	Answered       uint64        `json:"answered"`
+	AnsweredPerSec uint64        `json:"answered_per_s"`
+	CacheUs        core.Tick     `json:"cache_us"`
+	Strict         bool          `json:"strict"`
 }
 
-// MaxInHand is the most lines of a mount's state its facts show.
-const MaxInHand = 200
+// MaxInHand is the most lines of a mount's state its facts show, and MaxMountLines the most
+// requests in hand and marked handles.
+const (
+	MaxInHand     = 200
+	MaxMountLines = 32
+)
 
 // PGFacts is the node's answer on /facts/pg/<pool>.<pg>: its members of the PG and, as primary, up to chunkstore.MaxReportUnfound unfound chunks.
 type PGFacts struct {
