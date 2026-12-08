@@ -47,12 +47,12 @@ jobs:
         env:
           MODEL_GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
 
-  # go test by package: the two slowest alone, the rest together.
+  # go test by package: the two slowest alone, the next two together, the rest together.
   test:
     strategy:
       fail-fast: false
       matrix:
-        pkgs: [./internal/chunkstore, ./cmd/rock-solid, rest]
+        pkgs: [./internal/chunkstore, ./cmd/rock-solid, ./internal/lsm ./internal/fsclient, rest]
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -90,7 +90,7 @@ jobs:
           GOMEMLIMIT: 6GiB
         run: |
           pkgs=$PKGS
-          [ "$pkgs" != rest ] || pkgs=$(go list ./... | grep -vxF "$(go list ./internal/chunkstore ./cmd/rock-solid)")
+          [ "$pkgs" != rest ] || pkgs=$(go list ./... | grep -vxF "$(go list $(sed -nE 's/^ +pkgs: \[(.*), rest\]$/\1/p' .github/workflows/gate.yml | tr ',' ' '))")
           go test -p 3 -parallel 4 -timeout 30m $pkgs
       - if: matrix.pkgs == './cmd/rock-solid'
         run: go test -race -count=1 -run '^(TestRingsLeaveALateLoopsDump|TestRecorderLeavesALateLoopsSession)$' ./cmd/rock-solid
@@ -102,28 +102,32 @@ jobs:
             RS_CRASH_SEED=$seed go test -count=1 -run '^TestCrashOnARealDisk$' ./internal/driver/uring/
           done
 
-  # scripts/seeds.sh in parts: each job runs its contiguous part of every test's seeds.
+  # scripts/seeds.sh in the units the changes job planned (scripts/gate-plan.sh --seeds), each job on
+  # its runner. A Mac runner keeps its own Go caches.
   seeds:
+    name: seeds (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        include: ${{ fromJSON(needs.changes.outputs.seeds) }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: ${{ matrix.runner == 'hosted' }}
           cache-dependency-path: go.sum
-      - run: scripts/seeds.sh
+      # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+      - run: ${RS_WRAP:-} scripts/seeds.sh
         env:
-          SHARD: ${{ strategy.job-index }}
-          SHARDS: ${{ strategy.job-total }}
+          UNITS: ${{ matrix.units }}
 
-  # Whether conform runs, whether test and seeds do, and which earlier gate runs the plan waits for.
+  # Whether conform runs, whether test and seeds do, the seeds jobs, and which earlier gate runs the
+  # plan waits for.
   # Except on a pull request, changes, plan, lint and gate run on the SYS-2's sys2-gate runner, so none
   # waits for one of the account's hosted runners; a pull request's run hosted, as a fork's code must
   # not reach the SYS-2.
@@ -136,6 +140,7 @@ jobs:
       conform: ${{ steps.conform.outputs.conform }}
       code: ${{ steps.conform.outputs.code }}
       earlier: ${{ steps.earlier.outputs.runs }}
+      seeds: ${{ steps.seeds.outputs.jobs }}
     steps:
       # A gate comes before the seed sweep: end a sweep run not yet down to its record job, which records
       # its range incomplete, as an agent's try run does (tryrun.sh). The sweep starts none while a gate runs.
@@ -184,6 +189,17 @@ jobs:
           EVENT: ${{ github.event_name }}
           RECHECK: ${{ inputs.recheck }}
         run: echo "runs=$(scripts/gate-plan.sh --earlier)" >>"$GITHUB_OUTPUT"
+      - id: seeds
+        if: steps.conform.outputs.code == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
+          CONFORM: ${{ steps.conform.outputs.conform }}
+        run: |
+          jobs=$(scripts/gate-plan.sh --seeds)
+          echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
 
   # Waits while an earlier gate run checks a model configuration this one has at the same cache key
   # (scripts/gate-plan.sh --wait), so the plan finds its pass cached rather than check it again. Hosted,
@@ -207,7 +223,7 @@ jobs:
   # Lists the model jobs (scripts/gate-plan.sh). A pull request's passes go to its own cache scope, which
   # the plan doesn't read.
   plan:
-    needs: wait
+    needs: [changes, wait]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
@@ -224,6 +240,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           RECHECK: ${{ inputs.recheck }}
+          SEEDS: ${{ needs.changes.outputs.seeds }}
         run: |
           jobs=$(scripts/gate-plan.sh)
           echo "models=$jobs" >>"$GITHUB_OUTPUT"

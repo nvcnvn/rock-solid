@@ -30,11 +30,12 @@ RS_GATE_NO_LINUX=1 expect bc531d7 "the same with RS_GATE_NO_LINUX=1" "go-test se
 # The gate's model plan (scripts/gate-plan.sh) on this tree, with gh, systemctl and date stubbed:
 # gh lists the cached passes in $XDG_CACHE_HOME/passed, the runs in runs-<status>.json (gate runs in
 # gate-runs-<status>.json) and a run's
-# jobs in jobs-<id>.json, through the plan's own filters; systemctl answers SYS2_UP, date says NOW.
+# jobs in jobs-<id>.json, through the plan's own filters; systemctl answers SYS2_UP, date says NOW, or 1000300 for +%s.
 mkdir -p "$XDG_CACHE_HOME/bin"
 cat >"$XDG_CACHE_HOME/bin/gh" <<'EOF'
 #!/bin/bash
 [ "$1" != cache ] || exec cat "$XDG_CACHE_HOME/passed"
+[ "$1 $2" != "run view" ] || exec cat "$XDG_CACHE_HOME/log"
 f= g= q=.
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -48,7 +49,7 @@ done
 [ ! -f "$f" ] || jq -r "$q" "$f"
 EOF
 printf '#!/bin/sh\n[ "$SYS2_UP" = yes ]\n' >"$XDG_CACHE_HOME/bin/systemctl"
-printf '#!/bin/sh\necho "$NOW"\n' >"$XDG_CACHE_HOME/bin/date"
+printf '#!/bin/sh\ncase "$*" in *%%s) echo 1000300 ;; *) echo "$NOW" ;; esac\n' >"$XDG_CACHE_HOME/bin/date"
 chmod +x "$XDG_CACHE_HOME"/bin/*
 : >"$XDG_CACHE_HOME/passed"
 configs=$(cd models && ls -- */ci*.cfg */neg-*.cfg | grep -c .)
@@ -56,25 +57,75 @@ configs=$(cd models && ls -- */ci*.cfg */neg-*.cfg | grep -c .)
 plan() {
 	local what=$1 want=$2 got
 	shift 2
-	jobs=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh)
+	jobs=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh)
 	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$jobs")
 	[ "$got" = "$want" ] || { echo "gate-branch-test: plan, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
 	[ "$(jq '[.[].configs | split(" ")[]] | length' <<<"$jobs")" = "$configs" ] || { echo "gate-branch-test: plan, $what: not every configuration once" >&2; exit 1; }
 }
 plan "a pull request" "hosted" EVENT=pull_request
 plan "the Mac down" "hosted sys2" MAC_RUNNERS=
+plan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 plan "sys2's service down" "hosted rs-mac" SYS2_UP=no
 plan "the hour before the nightly conform" "hosted rs-mac" NOW=0300
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
+# --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
+# so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
+# request, nor a part of internal/node; with conform, the gate's hosted jobs stay within 20.
+seedsplan() {
+	local what=$1 want=$2 got
+	shift 2
+	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh --seeds)
+	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$seeds")
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
+	got=$(jq -r '.[].units' <<<"$seeds" | awk '{ split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
+		END { for (t in k) { n = split(k[t], a, " "); ok = 1; for (i = 1; i <= n; i++) ok = ok && a[i] == n && seen[t " " (i - 1) "/" n] == 1; print t, (ok ? "once" : "not once") } }' | sort)
+	got=$(diff <(echo "$got") <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1, $2, "once" }' | sort) | grep '^[<>]' | head -3) || true
+	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: not every seed once: $got" >&2; exit 1; }
+}
+seedsplan "a pull request" "hosted" EVENT=pull_request
+seedsplan "the Mac down" "hosted" MAC_RUNNERS=
+seedsplan "the Mac's heartbeat 10 minutes old" "hosted" MAC_RUNNERS=2@999700
+seedsplan "the Mac up, with conform" "hosted rs-mac" CONFORM=true
+[ "$(jq -r '.[] | select(.runner == "rs-mac") | .units' <<<"$seeds" | grep -c '^internal/node ')" = 0 ] ||
+	{ echo "gate-branch-test: --seeds: a part of internal/node, slow on macOS, on rs-mac" >&2; exit 1; }
+[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
+	$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
+	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
+# --seed-times: a test's parts in the log, a Mac part at 3 times, scaled to all its parts; other rows kept.
+printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)
+[ "$(grep -c . <<<"$got")" = "$(grep -c . scripts/seed-times.tsv)" ] && grep -qx $'internal/core\tTestPoolIsFirstFit\t25' <<<"$got" &&
+	[ "$(grep -v TestPoolIsFirstFit <<<"$got")" = "$(grep -v TestPoolIsFirstFit scripts/seed-times.tsv)" ] ||
+	{ echo "gate-branch-test: --seed-times: not 25 s for TestPoolIsFirstFit and every other row kept" >&2; exit 1; }
+# conform.yml's gate matrix: the scripted traces once, sweep parts holding seeds 0 to 39 once each, and
+# the plants parts resend, slow, rest1 and rest2, where each primary-change plant is in exactly one part.
+matrix=$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | sed "s/^[^']*'//; s/'$//")
+[ "$(jq '[.[] | select(.mode == "sweep" and .part == "scripted")] | length' <<<"$matrix")" = 1 ] &&
+	[ "$(jq '[.[] | select(.mode == "sweep" and .part != "scripted") | .part | split("-") | map(tonumber) | range(.[0]; .[1] + 1)] | sort == [range(40)]' <<<"$matrix")" = true ] &&
+	[ "$(jq -r '[.[] | select(.mode == "plants") | .part] | sort | join(" ")' <<<"$matrix")" = "resend rest1 rest2 slow" ] ||
+	{ echo "gate-branch-test: conform.yml's gate matrix: not the scripted traces, seeds 0 to 39 once and the plants' four parts: $matrix" >&2; exit 1; }
+eval "$(sed -n -e '/^rplants=/p' -e '/^pslow=/p' -e '/^baseline() /p' -e '/^mine() {/,/^}/p' scripts/conform.sh)"
+for plant in $(sed -n 's/^	{"\([a-zA-Z]*\)", func(r \*primaryRun).*/\1/p' internal/chunkstore/conform_test.go); do
+	parts=
+	for part in resend slow rest1 rest2; do ! mine "$plant" || parts+=" $part"; done
+	[ "$(wc -w <<<"$parts")" -eq 1 ] || { echo "gate-branch-test: conform.sh plants: $plant is in parts:$parts" >&2; exit 1; }
+done
+plan "the Mac running seeds jobs" "hosted rs-mac sys2" SEEDS="$seeds"
+[ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$jobs")" -lt "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$idle")" ] ||
+	{ echo "gate-branch-test: plan, the Mac running seeds jobs: as many model jobs on rs-mac as with the Mac idle" >&2; exit 1; }
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
-# runner, so it shares no cache key; a try run, 5; gate runs 7, on the commit before the last spec change, and 8,
+# runner, so it shares no cache key; a try run, 5; gate runs 7, on this tree with one spec changed, and 8,
 # on this tree. This run is 6, or 9 after the gates.
 jq -n '[range(500) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-3.json"
 echo '{"jobs": []}' | tee "$XDG_CACHE_HOME/jobs-4.json" "$XDG_CACHE_HOME/jobs-7.json" >"$XDG_CACHE_HOME/jobs-8.json"
+# Run 7's commit, unreferenced, is HEAD with a line added to one spec, so it shares every other key.
+old=$(export GIT_INDEX_FILE=$XDG_CACHE_HOME/index GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t && git read-tree HEAD && spec=models/epoch/epoch.tla &&
+	git update-index --cacheinfo "100644,$({ git show "HEAD:$spec" && echo '\* changed'; } | git hash-object -w --stdin),$spec" &&
+	git commit-tree "$(git write-tree)" -p HEAD -m "gate-branch-test: a spec changed")
 jq -n --arg pin "$(git rev-parse "$(git log -1 --format=%H -G'^(version|sha256)=' -- scripts/models.sh)^")" \
-	--arg old "$(git rev-parse "$(git log -1 --format=%H -- 'models/*/*.tla')^")" --arg new "$(git rev-parse HEAD)" '[
+	--arg old "$old" --arg new "$(git rev-parse HEAD)" '[
 	{databaseId: 3, workflowName: "sweep", event: "schedule", headSha: "0"}, {databaseId: 4, workflowName: "gate", event: "push", headSha: $pin},
 	{databaseId: 5, workflowName: "try", event: "workflow_dispatch", headSha: "0"},
 	{databaseId: 7, workflowName: "gate", event: "push", headSha: $old}, {databaseId: 8, workflowName: "gate", event: "push", headSha: $new}]' \
@@ -85,11 +136,11 @@ jq -n '[range(20) | {status: "queued", labels: ["ubuntu-latest"]}] + [range(4) |
 	+ [{status: "in_progress", labels: ["self-hosted", "sys2"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
 plan "every runner 300 s back, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$jobs" = "$idle" ] || { echo "gate-branch-test: plan, every runner 300 s back: not the plan of an idle GitHub" >&2; exit 1; }
-[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 0 sys2 0" ] ||
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 0 sys2 0" ] ||
 	{ echo "gate-branch-test: --self-hosted with 4 rs-mac and 1 sys2 jobs busy: not \"rs-mac 0 sys2 0\"" >&2; exit 1; }
 # 12-07: 93 hosted jobs queued or running elsewhere give the self-hosted runners more.
 jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 2 sys2 1" ] ||
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 2 sys2 1" ] ||
 	{ echo "gate-branch-test: --self-hosted with no self-hosted job busy: not \"rs-mac 2 sys2 1\"" >&2; exit 1; }
 plan "a crowded GitHub, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$jobs")" -gt "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$idle")" ] ||
