@@ -176,3 +176,20 @@ func TestRecorderFactsSteadyKeepsABandOnItsEdge(t *testing.T) {
 		}
 	}
 }
+
+// A mount answering requests, as kubelet's volume stats keep one doing, changes only its counters
+// and ages between two reads of one state; steady must leave them out, or a node with a mount
+// writes a facts snapshot each minute.
+func TestRecorderFactsSteadyLeavesOutAMountsCountersAndAges(t *testing.T) {
+	doc := func(age core.Tick, answered uint64) []byte {
+		b, err := json.Marshal(ops.Facts{Mounts: []ops.Mount{{Volume: 3, State: "mounted", SessionAgeUs: age, Answered: answered, AnsweredPerSec: answered / 60}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	written := steady(doc(60_000_000, 600), nil)
+	if k := steady(doc(120_000_000, 1200), written); !bytes.Equal(k, written) {
+		t.Errorf("a mount a minute later, in the same state: steady state %s, want %s", k, written)
+	}
+}
