@@ -39,22 +39,42 @@ func sweep(t *testing.T, args ...string) string {
 	return out.String()
 }
 
-func TestSweepRangesDoNotOverlap(t *testing.T) {
+// A range is swept again, at the head of a later commit, until a row of it passes or failed on a test
+// an open issue tracks; never twice at one commit, and the lanes never share a range.
+func TestARangeIsSweptAgainUntilItPassesOrItsFailureIsKnown(t *testing.T) {
 	dir := t.TempDir()
 	ledger := filepath.Join(dir, "ledger.tsv")
 	pass := writePart(t, filepath.Join(dir, "pass"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "60 4 0", "")
 	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 0/1 of 300 seeds\n", "60 4 1", "")
 	cancelled := filepath.Join(dir, "cancelled")
-	commits := []string{"aaa", "bbb", "aaa", "aaa", "ccc", "bbb", "aaa"}
-	parts := [][]string{{pass}, {fail}, {fail}, {cancelled}, {pass}, {pass}, {pass, pass}}
-	for i, c := range commits {
-		lane := []string{"next", ledger}
-		if i%2 == 1 {
-			lane = []string{"next", "-night", ledger}
-		}
-		k := strings.TrimSpace(sweep(t, lane...))
-		sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", c, "-range", k, "-jobs", strconv.Itoa(len(parts[i])), "-run", "u"}, parts[i]...)...)
+	const n = nightBase
+	steps := []struct {
+		night  bool
+		commit string
+		parts  []string
+		want   int
+	}{
+		{false, "aaa", []string{pass}, 1},
+		{true, "bbb", []string{fail}, n},
+		{false, "aaa", []string{fail}, 2},
+		{true, "aaa", []string{cancelled}, n},   // failed at bbb: swept again
+		{false, "ccc", []string{pass}, 2},       // failed at aaa: swept again
+		{true, "bbb", []string{pass}, n + 1},    // range n ran at bbb
+		{false, "aaa", []string{pass, pass}, 3}, // ranges 1 and 2 passed
 	}
+	for _, s := range steps {
+		args := []string{"next", "-commit", s.commit, ledger}
+		if s.night {
+			args = append([]string{"next", "-night"}, args[1:]...)
+		}
+		k, err := strconv.Atoi(strings.TrimSpace(sweep(t, args...)))
+		if err != nil || k != s.want {
+			t.Fatalf("sweep %v picked %d (%v), not %d", args, k, err, s.want)
+		}
+		sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", s.commit, "-range", strconv.Itoa(k),
+			"-jobs", strconv.Itoa(len(s.parts)), "-run", "u"}, s.parts...)...)
+	}
+	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", "3", "-jobs", "2", "-run", "u", pass, pass)
 	f, err := os.Open(ledger)
 	if err != nil {
 		t.Fatal(err)
@@ -64,31 +84,71 @@ func TestSweepRangesDoNotOverlap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != len(commits) {
-		t.Fatalf("the ledger holds %d ranges, not %d", len(rows), len(commits))
+	if len(rows) != len(steps) {
+		t.Fatalf("the ledger holds %d rows, not %d: a range recorded twice at one commit adds no row", len(rows), len(steps))
 	}
-	for _, n := range []int{4, 300, 20000} {
-		swept := map[int]int{}
-		for i, r := range rows {
-			if r.rng < 1 {
-				t.Fatalf("range %d of %s is the gate's range 0", r.rng, r.commit)
-			}
-			for s := r.rng * n; s < (r.rng+1)*n; s++ {
-				if j, ok := swept[s]; ok {
-					t.Fatalf("sweeps %d and %d both ran seed %d of a test of %d seeds", j, i, s, n)
-				}
-				swept[s] = i
-			}
+	for _, c := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"next", "-commit", "ddd", ledger}, 4},
+		{[]string{"next", "-night", "-commit", "ddd", ledger}, n},
+		{[]string{"next", "-night", "-commit", "ddd", "-known", "TestY,TestX", ledger}, n + 2},
+		{[]string{"next", "-night", "-commit", "aaa", ledger}, n + 2},
+		{[]string{"next", filepath.Join(dir, "none.tsv")}, 1},
+	} {
+		if got := sweep(t, c.args...); got != fmt.Sprintf("%d\n", c.want) {
+			t.Fatalf("sweep %v is %q, not %d", c.args, got, c.want)
 		}
 	}
-	if got := sweep(t, "next", ledger); got != "5\n" {
-		t.Fatalf("next after four hosted ranges and three night ones is %q, not 5", got)
+}
+
+// seeds.sh under KEEP_GOING runs every test of a part past a failing one: each failing test is
+// recorded and gets its own issue, with its own replay, replay count, dump and log.
+func TestEveryFailingTestOfAPartIsRecorded(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	log := `    a_test.go:1: replay: go test ./internal/a -run '^TestA$' -seed 11
+    a_test.go:1: replay: go test ./internal/a -run '^TestA$' -seed 12
+A-ONLY
+FAIL internal/a TestA over part 0/2 of 100 seeds
+ok internal/x TestX: part 0/2 of 300 seeds in 1 s
+    b_test.go:1: replay: go test ./internal/b -run '^TestB$' -seed 22
+rock-solid status --from /tmp/TestB-22/t000001.000000
+B-ONLY
+FAIL internal/b TestB over part 0/2 of 100 seeds
+ok internal/y TestY: part 0/2 of 40 seeds in 1 s
+part 0/2 of 540 seeds in 3 s
+`
+	part := writePart(t, filepath.Join(dir, "sweep-part-0"), log, "60 4 1", "$ rock-solid status --from /tmp/TestB-22/t000001.000000\nNOT ENOUGH READ\n", "TestA 2\nTestB 1\n")
+	out := sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "0123456789abcdef", "-range", "3", "-jobs", "1", "-run", "u", part)
+	issues := strings.Split(out, "gh issue create")
+	if len(issues) != 3 {
+		t.Fatalf("two failing tests opened %d issues:\n%s", len(issues)-1, out)
 	}
-	if got, want := sweep(t, "next", "-night", ledger), fmt.Sprintf("%d\n", nightBase+3); got != want {
-		t.Fatalf("next -night after three night ranges is %q, not %q", got, want)
+	a, b := issues[1], issues[2]
+	for _, c := range []struct {
+		issue, has, lacks string
+	}{
+		{a, "-seed 11", "-seed 22"},
+		{a, "failed both times", "1 of 2"},
+		{a, "A-ONLY", "B-ONLY"},
+		{a, "TestA", "NOT ENOUGH READ"},
+		{b, "-seed 22", "-seed 11"},
+		{b, "it failed 1 of 2 times", "both times"},
+		{b, "B-ONLY", "A-ONLY"},
+		{b, "NOT ENOUGH READ", "TestA"},
+	} {
+		if !strings.Contains(c.issue, c.has) || strings.Contains(c.issue, c.lacks) {
+			t.Fatalf("an issue should hold %q and not %q:\n%s", c.has, c.lacks, c.issue)
+		}
 	}
-	if got := sweep(t, "next", filepath.Join(dir, "none.tsv")); got != "1\n" {
-		t.Fatalf("next with no ledger is %q, not 1", got)
+	got, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\t3\t170\t1\t4.0\tfail\tTestA@11,TestB@22\n"; !strings.HasSuffix(string(got), want) {
+		t.Fatalf("the ledger is\n%s\nwant a line ending %q", got, want)
 	}
 }
 
@@ -106,8 +166,8 @@ FAIL internal/node TestPlanted over part 1/3 of 300 seeds
 	}
 	parts := []string{
 		writePart(t, filepath.Join(dir, "sweep-part-0"), "ok internal/sim/toy TestToy: part 0/3 of 10000 seeds in 9 s\nok internal/node TestPlanted: part 0/3 of 300 seeds in 9 s\n", "600 4 0", ""),
-		writePart(t, filepath.Join(dir, "sweep-part-1"), failing(1234), "600 4 1", "$ rock-solid status --from /tmp/TestPlanted-1234/t000020.000000\nNOT ENOUGH READ\n", "2"),
-		writePart(t, filepath.Join(dir, "sweep-part-2"), failing(1250), "600 4 1", "", "1"),
+		writePart(t, filepath.Join(dir, "sweep-part-1"), failing(1234), "600 4 1", "$ rock-solid status --from /tmp/TestPlanted-1234/t000020.000000\nNOT ENOUGH READ\n", "TestPlanted 2\n"),
+		writePart(t, filepath.Join(dir, "sweep-part-2"), failing(1250), "600 4 1", "", "TestPlanted 1\n"),
 	}
 	out := sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", "0123456789abcdef", "-range", "3", "-jobs", "3", "-run", "https://example.invalid/run/1"}, parts...)...)
 	if n := strings.Count(out, "gh issue create"); n != 1 {
@@ -290,5 +350,46 @@ func TestRecordingAFleetChunkTwiceAddsOneRow(t *testing.T) {
 	}
 	if len(rows) != 1 {
 		t.Fatalf("recording one chunk twice left %d rows for its units", len(rows))
+	}
+}
+
+// A row settles its range only when every failing test of it is tracked: a range that failed on a
+// known test and on one whose issue is closed is swept again.
+func TestARangeWithAnUntrackedFailureIsSweptAgain(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), "ledger.tsv")
+	row := "2026-12-08T00:00:00Z\taaa\t1\t100\t2\t1.0\tfail\tTestA@1,TestB@2\n"
+	if err := os.WriteFile(ledger, []byte(row), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := sweep(t, "next", "-commit", "bbb", "-known", "TestA", ledger); got != "1\n" {
+		t.Fatalf("range 1 failed on TestB, which no open issue tracks, yet next picked %q", got)
+	}
+}
+
+// A range cut short is swept again even when a part that finished failed on a known test: the
+// parts cut short never ran.
+func TestARangeCutShortBesideAKnownFailureIsSweptAgain(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 0/2 of 300 seeds\n", "60 4 1", "")
+	cancelled := filepath.Join(dir, "cancelled")
+	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", "1", "-jobs", "2", "-run", "u", fail, cancelled)
+	if got := sweep(t, "next", "-commit", "bbb", "-known", "TestX", ledger); got != "1\n" {
+		t.Fatalf("range 1's second part was cut short, yet next picked %q", got)
+	}
+}
+
+// A run that dies past a failing test, as a later build failure ends it, keeps both failures.
+func TestARunThatDiesPastAFailureRecordsBoth(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	part := writePart(t, filepath.Join(dir, "p"), "FAIL internal/a TestA over 100 seeds\n# internal/b\nb.go:1: undefined: x\n", "60 4 1", "")
+	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", "1", "-jobs", "1", "-run", "u", part)
+	got, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\tfail\tTestA@?,?@?\n"; !strings.HasSuffix(string(got), want) {
+		t.Fatalf("the ledger is\n%s\nwant a line ending %q", got, want)
 	}
 }

@@ -1,6 +1,7 @@
-# The seed sweep: every half hour, scripts/seeds.sh over the next fresh range of seeds at the head of main
-# (SEEDS_RANGE, the k-th range of each test's own count), split across at most 6 hosted jobs, recorded in
-# ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
+# The seed sweep: every half hour, scripts/seeds.sh over a range of seeds at the head of main (SEEDS_RANGE,
+# the k-th range of each test's own count; scripts/sweep-next.sh: one failed or cut short before, else
+# the next fresh one), every test of it past a failing one, split across at most 6 hosted jobs, recorded
+# in ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
 # command and facts dump. scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
 # runs: it starts no part while a gate or try run whose latest attempt started in the last 2 hours is
 # queued or in progress, a new gate's plan cancels it, and so does a try run that finds too few hosted
@@ -30,6 +31,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
     outputs:
       range: ${{ steps.plan.outputs.range }}
       parts: ${{ steps.plan.outputs.parts }}
@@ -54,8 +56,7 @@ jobs:
               exit 0
             fi
           done
-          git fetch -q origin sweep-ledger && git show FETCH_HEAD:ledger.tsv >ledger.tsv || : >ledger.tsv
-          range=$(go run ./tools/sweep next ledger.tsv)
+          range=$(scripts/sweep-next.sh)
           echo "range $range at $GITHUB_SHA in $MAX_JOBS jobs"
           echo "range=$range" >>"$GITHUB_OUTPUT"
           echo "parts=[$(seq 0 $((MAX_JOBS - 1)) | paste -s -d, -)]" >>"$GITHUB_OUTPUT"

@@ -2,7 +2,10 @@
 // one line per range of seeds swept, on the branch sweep-ledger. Range k is seeds k*n to k*n+n-1 of
 // every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the gate's.
 //
-//	sweep next [-night] ledger.tsv          the next range to sweep, at any commit, in the hosted or night lane
+//	sweep next [-night] [-commit sha] [-known test,...] ledger.tsv
+//	                                        the range to sweep at commit in the hosted or night lane: the
+//	                                        lowest one failed or cut short and not swept at commit, whose
+//	                                        failing tests no open issue tracks (known), else a fresh one
 //	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
 //	                                        the fleet lane's next chunk for n cores and about m minutes:
 //	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
@@ -15,8 +18,8 @@
 //	sweep rate < ledger.tsv                 seed-hours and new failing tests per ISO week
 //
 // A part is the directory one sweep job wrote: seeds.log, the output of scripts/seeds.sh; meta,
-// "<seconds> <cpus> <exit status>"; and, when a failing node run left a facts dump, status.txt,
-// its rock-solid status --from output.
+// "<seconds> <cpus> <exit status>"; replayed, "<test> <failed replays of 2>" per failing test; and,
+// when a failing node run left a facts dump, status.txt, its rock-solid status --from output.
 package main
 
 import (
@@ -120,16 +123,33 @@ func lane(rng int) int {
 	return 0
 }
 
-// next is one past every range the ledger holds in the lane, whatever its commit, and never 0, the
-// gate's: a seed replays the same run until its package or a dependency changes, so a range is never rerun.
-func next(rows []row, night bool) int {
-	k := 1
+// next is the lane's lowest range that no row settles and none swept at commit, else one past every
+// range its rows hold; never 0, the gate's. A row settles its range when it passed, or every part
+// finished and an open issue tracks every test it failed on (known): swept again, it would fail there
+// again. A seed replays the same run until its package or a dependency changes, so a range is never
+// swept twice at one commit.
+func next(rows []row, night bool, commit string, known map[string]bool) int {
+	base := 1
 	if night {
-		k = nightBase
+		base = nightBase
 	}
+	k := base
+	settled := map[int]bool{}
 	for _, r := range rows {
-		if lane(r.rng) == lane(k) && r.rng >= k {
-			k = r.rng + 1
+		if lane(r.rng) != lane(base) || r.rng < base {
+			continue
+		}
+		k = max(k, r.rng+1)
+		if r.result == "ok" || r.commit == commit || r.result == "fail" && !slices.ContainsFunc(r.failures, func(f string) bool {
+			t, _, _ := strings.Cut(f, "@")
+			return !known[t]
+		}) {
+			settled[r.rng] = true
+		}
+	}
+	for rng := base; rng < k; rng++ {
+		if !settled[rng] {
+			return rng
 		}
 	}
 	return k
@@ -203,6 +223,7 @@ func fleetSeeds(rng, units int) (seedsRange, shard, shards int) {
 var (
 	okLine     = regexp.MustCompile(`^ok \S+ \S+: (?:part (\d+)/(\d+) of )?(\d+) seeds`)
 	failLine   = regexp.MustCompile(`^FAIL (\S+) (\S+) over`)
+	totalLine  = regexp.MustCompile(`^(?:part \d+/\d+ of )?\d+ seeds in \d+ s$`)
 	replayLine = regexp.MustCompile(`replay: (go test .* -seed (\d+).*)$`)
 )
 
@@ -224,9 +245,11 @@ func readRegular(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// part reads one job's directory: the seeds it finished, its CPU minutes and its failure, if any.
-// A job that left no meta did not finish.
-func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err error) {
+// part reads one job's directory: the seeds it finished, its CPU minutes and its failing tests. A
+// failing test's replay and log are those printed since the test before it; the dump, the first in the
+// log, goes with the test it was printed for; a run that died past its last FAIL line, or before any,
+// adds a failing test "?". A job that left no meta did not finish.
+func part(dir string) (seeds int64, cpuMin float64, fs []*failure, done bool, err error) {
 	meta, err := readRegular(filepath.Join(dir, "meta"))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil, false, nil
@@ -244,8 +267,9 @@ func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err e
 		return 0, 0, nil, false, err
 	}
 	lines := strings.Split(strings.TrimRight(string(log), "\n"), "\n")
-	var replay, seed string
-	for _, l := range lines {
+	f := &failure{}
+	from, dumped := 0, -1
+	for i, l := range lines {
 		if m := okLine.FindStringSubmatch(l); m != nil {
 			n, _ := strconv.ParseInt(m[3], 10, 64)
 			if m[1] != "" {
@@ -254,32 +278,47 @@ func part(dir string) (seeds int64, cpuMin float64, f *failure, done bool, err e
 				n = n*(i+1)/k - n*i/k
 			}
 			seeds += n
+			f, from = &failure{}, i+1
 		}
-		if m := replayLine.FindStringSubmatch(l); m != nil && replay == "" {
-			replay, seed = m[1], m[2]
+		if m := replayLine.FindStringSubmatch(l); m != nil && f.replay == "" {
+			f.replay, f.seed = m[1], m[2]
 		}
-		if m := failLine.FindStringSubmatch(l); m != nil && f == nil {
-			f = &failure{pkg: m[1], test: m[2]}
+		if dumped < 0 && strings.Contains(l, "rock-solid status --from ") {
+			dumped = len(fs)
+		}
+		if m := failLine.FindStringSubmatch(l); m != nil {
+			f.pkg, f.test = m[1], m[2]
+			f.tail = strings.Join(lines[max(from, i-39):i+1], "\n")
+			fs = append(fs, f)
+			f, from = &failure{}, i+1
 		}
 	}
 	if status == 0 {
 		return seeds, cpuMin, nil, true, nil
 	}
-	if f == nil {
-		f = &failure{test: "?"}
+	if last := lines[len(lines)-1]; len(fs) == 0 || !totalLine.MatchString(last) && !failLine.MatchString(last) {
+		f.test = "?"
+		f.tail = strings.Join(lines[max(0, len(lines)-40):], "\n")
+		fs = append(fs, f)
 	}
-	f.replay, f.seed, f.part = replay, seed, filepath.Base(dir)
-	if f.seed == "" {
-		f.seed = "?"
+	replayed := map[string]string{}
+	if r, err := readRegular(filepath.Join(dir, "replayed")); err == nil {
+		for _, l := range strings.Split(string(r), "\n") {
+			if t, n, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
+				replayed[t] = n
+			}
+		}
+	}
+	for _, f := range fs {
+		f.part, f.replayed = filepath.Base(dir), replayed[f.test]
+		if f.seed == "" {
+			f.seed = "?"
+		}
 	}
 	if st, err := readRegular(filepath.Join(dir, "status.txt")); err == nil {
-		f.status = string(st)
+		fs[min(max(dumped, 0), len(fs)-1)].status = string(st)
 	}
-	if r, err := readRegular(filepath.Join(dir, "replayed")); err == nil {
-		f.replayed = strings.TrimSpace(string(r))
-	}
-	f.tail = strings.Join(lines[max(0, len(lines)-40):], "\n")
-	return seeds, cpuMin, f, true, nil
+	return seeds, cpuMin, fs, true, nil
 }
 
 type recordArgs struct {
@@ -294,7 +333,7 @@ type recordArgs struct {
 // record appends the range's line to the ledger before it touches an issue, so a range is never
 // swept twice whatever gh does.
 func record(a recordArgs) error {
-	if held, err := recorded(a.ledger, a.rng, max(a.units, 1)); err != nil || held {
+	if held, err := recorded(a.ledger, a.commit, a.rng, max(a.units, 1)); err != nil || held {
 		if held {
 			fmt.Fprintf(a.out, "the ledger already holds range %d\n", a.rng)
 		}
@@ -307,7 +346,7 @@ func record(a recordArgs) error {
 	var fails []*failure
 	finished := 0
 	for _, d := range a.parts {
-		s, c, f, done, err := part(d)
+		s, c, fs, done, err := part(d)
 		if err != nil {
 			return err
 		}
@@ -316,16 +355,16 @@ func record(a recordArgs) error {
 		}
 		r.seeds += s
 		r.cpuMin += c
-		if f != nil {
+		for _, f := range fs {
 			fails = append(fails, f)
 			r.failures = append(r.failures, f.test+"@"+f.seed)
 		}
 	}
 	switch {
-	case len(fails) > 0:
-		r.result = "fail"
 	case finished < a.jobs:
 		r.result = "incomplete"
+	case len(fails) > 0:
+		r.result = "fail"
 	}
 	if err := appendLine(a.ledger, r.String()); err != nil {
 		return err
@@ -349,10 +388,10 @@ func record(a recordArgs) error {
 	return nil
 }
 
-// recorded reports whether a row of the ledger already holds range rng, or for the fleet lane any of
-// the units rng to rng+units-1, so a retried record neither counts its seed-hours twice nor comments
-// its issues again.
-func recorded(ledger string, rng, units int) (bool, error) {
+// recorded reports whether a row of the ledger already holds range rng at commit, or for the fleet lane
+// any of the units rng to rng+units-1 at any commit, so a retried record neither counts its
+// seed-hours twice nor comments its issues again.
+func recorded(ledger, commit string, rng, units int) (bool, error) {
 	f, err := os.Open(ledger)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -369,6 +408,8 @@ func recorded(ledger string, rng, units int) (bool, error) {
 		n := 1
 		if lane(r.rng) == 2 {
 			n = r.jobs
+		} else if r.commit != commit {
+			continue
 		}
 		if r.rng < rng+units && rng < r.rng+n {
 			return true, nil
@@ -507,6 +548,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "next":
 		fl := flag.NewFlagSet("next", flag.ContinueOnError)
 		night := fl.Bool("night", false, "the night lane")
+		commit := fl.String("commit", "", "the commit to sweep at")
+		known := fl.String("known", "", "the tests open issues track, test,...")
 		fleet := fl.Bool("fleet", false, "the fleet lane")
 		cores := fl.Int("cores", 0, "the fleet chunk's cores")
 		minutes := fl.Float64("minutes", 15, "the fleet chunk's minutes")
@@ -515,7 +558,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return err
 		}
 		if fl.NArg() != 1 || *night && *fleet || *fleet && *cores < 1 {
-			return errors.New("usage: sweep next [-night | -fleet -cores n [-minutes m] [-busy range:units,...]] ledger.tsv")
+			return errors.New("usage: sweep next [-night] [-commit sha] [-known test,...] ledger.tsv, or sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv")
 		}
 		b, err := os.ReadFile(fl.Arg(0))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -526,7 +569,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return err
 		}
 		if !*fleet {
-			fmt.Fprintln(stdout, next(rows, *night))
+			knownTests := map[string]bool{}
+			for _, t := range strings.Split(*known, ",") {
+				knownTests[t] = t != ""
+			}
+			fmt.Fprintln(stdout, next(rows, *night, *commit, knownTests))
 			return nil
 		}
 		var busy [][2]int
