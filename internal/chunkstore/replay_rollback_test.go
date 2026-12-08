@@ -511,6 +511,30 @@ func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
 	}
 	h.holds()
 	h.checkSlots()
+	restart(h)
+	h.settleChunk(chunk(6), MakeVersion(4, uint32(4*slotGeometry.SegmentCount)))
+	h.checkSlots()
+}
+
+// A member's whole-chunk overwrites free each emptied slot once the replay floor passes the write that emptied it, after
+// the checkpoint that moved the floor froze its segment table with the slot in use. A restart loads that table and
+// replays nothing that empties the slot again, so the store frees every slot in use that no map refers to and no held
+// write names, or the slot stays in use for good.
+func TestSlotsFreedOnceTheFloorPassedThemStayFreeAfterARestart(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	h.inv.Off(invReads)
+	h.sync(h.persist(0, 1, 2, nil))
+	n := 90
+	for i := range n {
+		h.tick(200_000_000)
+		h.sync(h.memberWrite(chunk(2), 0, core.BlocksPerChunk, MakeVersion(2, uint32(i+1)), byte(i)))
+	}
+	h.checkSlots()
+	h.inv.Off(invReplay)
+	restart(h)
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(chunk(2), MakeVersion(2, uint32(n)))
+	h.checkSlots()
 }
 
 // A checkpoint frozen before a gated write is mapped replays from before the write, which replay then holds until a
