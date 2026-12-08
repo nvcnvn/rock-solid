@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -579,29 +580,32 @@ func TestAnExLeaderDropsItsOpens(t *testing.T) {
 	}
 }
 
-// Closing a fenced session's opens takes time linear in them: five times the opens take well under
-// twenty-five times as long.
+// Closing a fenced session's opens takes time linear in them: closing 50,000 costs about what
+// registering them did, where a scan per close costs fifty times that. Each close is timed right
+// after its registrations, at the same size and the same moment's load, so a busy or small-cached
+// machine slows both alike.
 func TestClosingAFencedSessionsOpensIsLinear(t *testing.T) {
-	cost := func(n int) time.Duration {
-		best := time.Duration(math.MaxInt64)
-		for range 3 {
-			sv := NewServer()
-			sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}}, 0)
-			for i := range n {
-				sv.reg.insert(openRow{openKey: openKey{inodeAt{1, 1, uint64(i)}, opener{1, 1}}})
-			}
-			start := time.Now()
-			sv.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 2}, 0)
-			best = min(best, time.Since(start))
-			if len(sv.reg.rows) != 0 || len(sv.reg.frees) != n {
-				t.Fatalf("%d opens left and %d orphans to look at, want 0 and %d", len(sv.reg.rows), len(sv.reg.frees), n)
-			}
+	const n = 50_000
+	ratio := math.Inf(1)
+	for range 5 {
+		sv := NewServer()
+		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}}, 0)
+		runtime.GC()
+		start := time.Now()
+		for i := range n {
+			sv.reg.insert(openRow{openKey: openKey{inodeAt{1, 1, uint64(i)}, opener{1, 1}}})
 		}
-		return best
+		insert := time.Since(start)
+		runtime.GC()
+		start = time.Now()
+		sv.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 2}, 0)
+		ratio = min(ratio, float64(time.Since(start))/float64(insert))
+		if len(sv.reg.rows) != 0 || len(sv.reg.frees) != n {
+			t.Fatalf("%d opens left and %d orphans to look at, want 0 and %d", len(sv.reg.rows), len(sv.reg.frees), n)
+		}
 	}
-	small, large := cost(10_000), cost(50_000)
-	if large > 12*small {
-		t.Fatalf("closing 10,000 opens took %v and 50,000 took %v", small, large)
+	if ratio > 8 {
+		t.Fatalf("closing %d opens took %.1f times as long as registering them", n, ratio)
 	}
 }
 
