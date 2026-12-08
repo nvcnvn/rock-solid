@@ -64,7 +64,9 @@ type Facts struct {
 // loop started, each a request it could not meet: a batch buffer a send fell back from, a held
 // link's retry, a frame dropped or a write refused; and the oldest batch of records another loop
 // handed its disk that waits for room in the pool to be copied in, its loop, the bytes it needs
-// and how long it has waited, 0 for none.
+// and how long it has waited, 0 for none; and the connections its driver closed for no_buffer
+// while each link's closes came within the hour of each other, the newest's age and the pool run
+// its frame waited for.
 type Loop struct {
 	Loop        uint32    `json:"loop"`
 	PoolBytes   uint64    `json:"pool_bytes"`
@@ -75,6 +77,9 @@ type Loop struct {
 	WaitFrom    uint32    `json:"pool_wait_from_loop"`
 	WaitBytes   uint64    `json:"pool_wait_bytes"`
 	WaitUs      core.Tick `json:"pool_wait_us"`
+	NoBuffer    uint32    `json:"no_buffer_closes"`
+	NoBufferUs  core.Tick `json:"last_no_buffer_age_us"`
+	NoBufferRun uint64    `json:"last_no_buffer_run_bytes"`
 }
 
 // AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
@@ -85,6 +90,12 @@ func AppendLoop(dst []Loop, loop uint32, p core.BufPool) []Loop {
 	}
 	u := r.Use()
 	return append(dst, Loop{Loop: loop, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used), Live: uint64(u.Live), LargestFree: uint64(u.LargestFree), Refused: uint64(u.Refused)})
+}
+
+// Starved reports a loop whose driver closed a link for no_buffer twice, the last within age, for
+// a frame its largest free run still cannot take: a run short for a moment only holds a link.
+func (l *Loop) Starved(age core.Tick) bool {
+	return l.NoBuffer >= 2 && l.NoBufferUs < age && l.LargestFree < l.NoBufferRun
 }
 
 // Full reports a pool past nine tenths used, at which a large frame or batch buffer may already
@@ -98,6 +109,9 @@ func (l *Loop) Text() string {
 		mib(l.Used), mib(l.PoolBytes), l.Live, l.LargestFree>>10, l.Refused)
 	if l.WaitUs > 0 {
 		t += fmt.Sprintf("; loop %d's batch of %d KiB has waited %s for room", l.WaitFrom, l.WaitBytes>>10, us(l.WaitUs))
+	}
+	if l.NoBuffer > 0 {
+		t += fmt.Sprintf("; its links closed %d times for want of a buffer, the last %s ago, for a frame of %d KiB", l.NoBuffer, us(l.NoBufferUs), l.NoBufferRun>>10)
 	}
 	return t
 }
@@ -153,7 +167,8 @@ func AppendPairs(dst []Pair, loop uint32, h *lease.Holder, g *lease.Grantor, t l
 // an end or error of the socket (peer_closed, reset, timeout, error with its errno) or a limit of
 // the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced); and while one of its
 // loops' connections is held for a pool buffer, the longest such hold so far and the bytes the held
-// connections keep waiting on the Go heap; and the sends its loops lost for want of a connection
+// connections keep waiting on the Go heap; and the connections its loops closed for no_buffer while
+// those closes came within the hour of each other, and the newest one's age; and the sends its loops lost for want of a connection
 // since the node started, the newest within the hour, its age and why: the last dial's errno
 // name, the dialer's error such as "no address for 3:0", hello_not_queued when the connection took no
 // hello, or dial_backoff while it waits to dial again.
@@ -165,6 +180,8 @@ type Link struct {
 	LastCloseAgeUs core.Tick `json:"last_close_age_us"`
 	HeldUs         core.Tick `json:"held_us"`
 	HeldBytes      uint64    `json:"held_bytes"`
+	NoBuffer       uint32    `json:"no_buffer_closes"`
+	NoBufferAgeUs  core.Tick `json:"last_no_buffer_age_us"`
 	SendsLost      uint64    `json:"sends_lost"`
 	SendLostAgeUs  core.Tick `json:"last_send_lost_age_us"`
 	SendLost       string    `json:"last_send_lost" name:"no"`
@@ -857,7 +874,7 @@ type Listed struct {
 // Add appends p's parts that one loop answers: its disks, members, replicas, loops, evictions asked and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
 // loop's link at once, the newest break and close, and the longest hold and every loop's held
-// bytes, the sends lost summed with the newest's age and why, and its table if newer.
+// bytes, the no_buffer closes summed with the newest's age, the sends lost summed with the newest's age and why, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
@@ -870,6 +887,10 @@ func (f *Facts) Add(p *Facts) {
 				k.LastClose, k.LastCloseAgeUs = l.LastClose, l.LastCloseAgeUs
 			}
 			k.HeldUs, k.HeldBytes = max(k.HeldUs, l.HeldUs), k.HeldBytes+l.HeldBytes
+			if l.NoBuffer > 0 && (k.NoBuffer == 0 || l.NoBufferAgeUs < k.NoBufferAgeUs) {
+				k.NoBufferAgeUs = l.NoBufferAgeUs
+			}
+			k.NoBuffer += l.NoBuffer
 			if l.SendsLost > 0 && (k.SendsLost == 0 || l.SendLostAgeUs < k.SendLostAgeUs) {
 				k.SendLost, k.SendLostAgeUs = l.SendLost, l.SendLostAgeUs
 			}

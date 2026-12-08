@@ -27,7 +27,8 @@ const (
 	// slewed 22.6% slow (8 s × 1.226 < 10 s).
 	holdRetry = core.Tick(10_000)
 	holdLimit = core.PeerTimeout * 8 / 10
-	// maxHeld bounds the bytes all of a driver's held connections keep on the Go heap.
+	// maxHeld bounds the bytes all of a driver's held connections keep on the Go heap, but for one
+	// larger frame held alone.
 	maxHeld = 4 << 20
 	// maxQueued is the bytes queued on one connection at which a send ends it, so it holds at most
 	// that and one frame: above the loop's default 16 MiB queue cap and one pass's 4 MiB of client
@@ -62,7 +63,7 @@ type Driver struct {
 	// breaks are when a connection this side dialed broke after its peer's hello, once the peer
 	// named the same incarnation again, the newest maxBreaks within breakWindow, oldest first.
 	breaks []linkBreak
-	// closes are each peer loop's connection's last close, why and when.
+	// closes are each peer loop's connection's last close, why and when, and its no_buffer closes.
 	closes []linkClose
 	cfg    Config
 	rand   *core.Rand
@@ -117,11 +118,13 @@ type conn struct {
 	dialed bool
 	dec    decoder
 	// held is set while c waits for a buffer, since heldAt: stash is what was read but not yet
-	// decoded, over the frames sent since that are not yet in a pool buffer.
+	// decoded, over the frames sent since that are not yet in a pool buffer, and need the run it
+	// waits for.
 	held   bool
 	heldAt core.Tick
 	stash  []byte
 	over   []byte
+	need   int
 }
 
 // New makes a driver; set L before the loop's first pass.
@@ -251,6 +254,7 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 			d.fail(c, trace.CloseBadFrame)
 			return
 		case err != nil:
+			cs.need = cs.dec.need()
 			if d.hold(c, in) {
 				d.conns[c.Slot()].stash = append(stash[:0], in...)
 			} else {
@@ -331,7 +335,7 @@ func (d *Driver) named(c loop.ConnID) {
 	d.rehello(p, inc)
 	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt, p.from = c, true, false, true, inc, 0, 0, d.conns[c.Slot()].from
 	if replace {
-		d.closing(id, trace.CloseReplaced, 0)
+		d.closing(id, trace.CloseReplaced, 0, 0)
 		d.L.Close(old)
 		d.conns[old.Slot()].dec.reset(d.L.Context().Pool)
 		d.conns[old.Slot()] = conn{peer: -1}
@@ -379,7 +383,7 @@ func (d *Driver) closed(c loop.ConnID, deliver bool, why trace.Close, errno unix
 		return
 	}
 	cs.dec.reset(d.L.Context().Pool)
-	i := cs.peer
+	i, need := cs.peer, cs.need
 	*cs = conn{peer: -1}
 	if i < 0 {
 		return
@@ -389,7 +393,7 @@ func (d *Driver) closed(c loop.ConnID, deliver bool, why trace.Close, errno unix
 		return
 	}
 	if p.dialed || why.Own() {
-		d.closing(p.id, why, errno)
+		d.closing(p.id, why, errno, need)
 	}
 	if p.dialed && p.known && why != trace.CloseNoBuffer && why != trace.CloseTooBig && why != trace.CloseQueueFull {
 		p.broken, p.brokeAt = true, d.L.Context().Now
@@ -407,24 +411,36 @@ func (d *Driver) closed(c loop.ConnID, deliver bool, why trace.Close, errno unix
 	d.lose(i)
 }
 
-// linkClose is a peer loop's connection's last close: why, its errno and when.
+// linkClose is a peer loop's connection's last close: why, its errno and when; and its closes for
+// no_buffer while its closes came within breakWindow of each other, when the last was and the
+// pool run its frame waited for.
 type linkClose struct {
-	peer  core.NodeID
-	why   trace.Close
-	errno unix.Errno
-	at    core.Tick
+	peer    core.NodeID
+	why     trace.Close
+	errno   unix.Errno
+	at      core.Tick
+	noBufs  uint32
+	noBufAt core.Tick
+	need    int
 }
 
 // closing records the close of peer's connection, in the recorder too, keeping the newest
-// maxBreaks peers' within breakWindow.
-func (d *Driver) closing(peer core.NodeID, why trace.Close, errno unix.Errno) {
+// maxBreaks peers' within breakWindow; a no_buffer close's frame waited for a run of need bytes.
+func (d *Driver) closing(peer core.NodeID, why trace.Close, errno unix.Errno, need int) {
 	now := d.L.Context().Now
 	d.L.Note(trace.Record{Name: trace.EvLinkClosed, Fields: [trace.MaxFields]uint64{trace.Peer(peer), uint64(why), uint64(errno)}})
+	next := linkClose{peer: peer, why: why, errno: errno, at: now}
+	if i := slices.IndexFunc(d.closes, func(c linkClose) bool { return c.peer == peer && now-c.at <= breakWindow }); i >= 0 {
+		next.noBufs, next.noBufAt, next.need = d.closes[i].noBufs, d.closes[i].noBufAt, d.closes[i].need
+	}
+	if why == trace.CloseNoBuffer {
+		next.noBufs, next.noBufAt, next.need = next.noBufs+1, now, need
+	}
 	d.closes = slices.DeleteFunc(d.closes, func(c linkClose) bool { return c.peer == peer || now-c.at > breakWindow })
 	if len(d.closes) == maxBreaks {
 		d.closes = slices.Delete(d.closes, 0, 1)
 	}
-	d.closes = append(d.closes, linkClose{peer, why, errno, now})
+	d.closes = append(d.closes, next)
 }
 
 // breakWindow is how far back Breaks counts.
@@ -462,8 +478,10 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 // age of the newest break, Broke; and the newest close the driver recorded within the hour of a
 // connection to one of them, why, its errno and its age, Why CloseNone for none; and while a
 // connection to it is held for a buffer, how long it has been, Held, and the bytes it keeps on the
-// Go heap meanwhile, HeldBytes; and the sends its loops lost for want of a connection since the
-// driver started, SendsLost, the newest's age, SendLostAge, and why the last dial failed.
+// Go heap meanwhile, HeldBytes; and its connections this side closed for no_buffer while their
+// closes came within the hour of each other, NoBuffer, and the newest's age, NoBufferAge; and the
+// sends its loops lost for want of a connection since the driver started, SendsLost, the newest's
+// age, SendLostAge, and why the last dial failed.
 type Link struct {
 	Node      uint32
 	Lost      uint32
@@ -473,6 +491,9 @@ type Link struct {
 	Age       core.Tick
 	Held      core.Tick
 	HeldBytes int
+
+	NoBuffer    uint32
+	NoBufferAge core.Tick
 
 	SendsLost   uint64
 	SendLostAge core.Tick
@@ -501,6 +522,22 @@ func (l *Link) SendLostWhy() string {
 	return l.DialErr.Error()
 }
 
+// Starved is the loop's closes for no_buffer, summed over its peer loops whose closes came within
+// the hour of each other, the newest's age and the pool run its frame waited for, n 0 for none.
+func (d *Driver) Starved() (n uint32, age core.Tick, need int) {
+	now := d.L.Context().Now
+	for _, c := range d.closes {
+		if now-c.at > breakWindow || c.noBufs == 0 {
+			continue
+		}
+		if n == 0 || now-c.noBufAt < age {
+			age, need = now-c.noBufAt, c.need
+		}
+		n += c.noBufs
+	}
+	return n, age, need
+}
+
 // Links calls f with each peer node whose link broke or closed, or lost a send, within the last
 // hour, or is held now. A break
 // counts only once the peer loop answers again under the same incarnation, so a node that
@@ -525,9 +562,14 @@ func (d *Driver) Links(f func(Link)) {
 	}
 	for _, c := range d.closes {
 		if age := now - c.at; age <= breakWindow {
-			if l := at(c.peer.Node); l.Why == trace.CloseNone || age < l.Age {
+			l := at(c.peer.Node)
+			if l.Why == trace.CloseNone || age < l.Age {
 				l.Why, l.Errno, l.Age = c.why, c.errno, age
 			}
+			if c.noBufs != 0 && (l.NoBuffer == 0 || now-c.noBufAt < l.NoBufferAge) {
+				l.NoBufferAge = now - c.noBufAt
+			}
+			l.NoBuffer += c.noBufs
 		}
 	}
 	for i := range d.conns {
@@ -722,7 +764,7 @@ func (d *Driver) send(c loop.ConnID, kind byte, inline, data []byte) bool {
 			pool.Free(b)
 		}
 	}
-	if d.heldBytes()+n > maxHeld || !d.hold(c, nil) {
+	if cs.need = n; !d.admits(n) || !d.hold(c, nil) {
 		return d.refuse(c, trace.CloseNoBuffer)
 	}
 	k := len(cs.over)
@@ -733,18 +775,25 @@ func (d *Driver) send(c loop.ConnID, kind byte, inline, data []byte) bool {
 
 // hold keeps c, which the pool has no buffer for, unread until the loop reads it again in
 // holdRetry, with rest of what it read not yet decoded. It reports false, for c to close, once c
-// has been held for holdLimit or rest would pass maxHeld.
+// has been held for holdLimit or the heap may not keep rest.
 func (d *Driver) hold(c loop.ConnID, rest []byte) bool {
 	cs := d.conn(c)
 	now := d.L.Context().Now
 	if !cs.held {
 		cs.held, cs.heldAt = true, now
 	}
-	if now-cs.heldAt >= holdLimit || d.heldBytes()+len(rest) > maxHeld {
+	if now-cs.heldAt >= holdLimit || len(rest) > 0 && !d.admits(len(rest)) {
 		return false
 	}
 	d.L.Pause(c, now+holdRetry)
 	return true
+}
+
+// admits reports whether the held connections may keep n bytes more on the Go heap: up to
+// maxHeld, or one frame larger alone, as a chunk write's frame is.
+func (d *Driver) admits(n int) bool {
+	h := d.heldBytes()
+	return h == 0 || h+n <= maxHeld
 }
 
 // heldBytes is what the held connections keep on the Go heap.
@@ -774,7 +823,7 @@ func (d *Driver) unload(c loop.ConnID) bool {
 			}
 		}
 		cs.over = over[:copy(over, cs.over)]
-		if !d.hold(c, nil) {
+		if cs.need = core.BlockSize; !d.hold(c, nil) {
 			d.fail(c, trace.CloseNoBuffer)
 		}
 		return false

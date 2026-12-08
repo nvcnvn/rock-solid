@@ -1120,6 +1120,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "last_no_buffer_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "last_send_lost": {
             "type": "string",
             "x-rock-solid-name": false
@@ -1129,6 +1133,10 @@
             "type": "integer"
           },
           "lost_last_hour": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "no_buffer_closes": {
             "minimum": 0,
             "type": "integer"
           },
@@ -1203,7 +1211,19 @@
     "loops": {
       "items": {
         "properties": {
+          "last_no_buffer_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_no_buffer_run_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "loop": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "no_buffer_closes": {
             "minimum": 0,
             "type": "integer"
           },

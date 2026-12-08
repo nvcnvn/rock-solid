@@ -192,6 +192,9 @@ func (d *decoder) header(pool core.BufPool) error {
 	return nil
 }
 
+// need is the data bytes of the frame whose header d holds.
+func (d *decoder) need() int { return int(binary.LittleEndian.Uint32(d.head[4:])) }
+
 // reset discards a partial frame, freeing its data buffer.
 func (d *decoder) reset(pool core.BufPool) {
 	if d.data != core.NoBuf {

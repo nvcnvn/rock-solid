@@ -60,7 +60,7 @@ var Rules = []Rule{
 	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: stop every pod that mounts it on that node, or run rock-solid mount again"},
 	{"mixed_releases", Degraded, "each node's build, outside an upgrade", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"older_spec", Healthy, "each daemon pod's controller-revision-hash against the newest ControllerRevision its DaemonSet owns", "#daemon-restart-and-upgrade", "delete the pod when its node may restart, or run rock-solid upgrade"},
-	{"buffer_pool_full", Degraded, "each loop's buffer pool use", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them"},
+	{"buffer_pool_full", Degraded, "each loop's buffer pool use and its links' closes for want of a buffer", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them; a mount node's restart fails the write-back it buffers"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour, when each last broke, and why each last closed", "#roadmap-and-open-questions", "check the network between the two nodes"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
@@ -348,7 +348,7 @@ func (v *view) ruleItems(st *Status) {
 		for _, l := range f.Loops {
 			// ponytail: one read past nine tenths fires it, so a burst can; a duration once a loop
 			// tracks how long its pool has been that full.
-			if l.Full() {
+			if l.Full() || l.Starved(linkHeld) {
 				st.Now = append(st.Now, item("buffer_pool_full", fmt.Sprintf("loop %d on %s: %s", l.Loop, NodeName(f.Node.ID), l.Text()), explainNode(f.Node.ID)))
 			}
 		}

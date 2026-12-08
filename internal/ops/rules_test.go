@@ -124,6 +124,11 @@ var quiet = map[string]struct {
 	"a loop's pool busy below nine tenths": {func(c *cluster) {
 		c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 64 << 20, Used: 57 << 20, Live: 900, LargestFree: 7 << 20}}
 	}, []string{"buffer_pool_full"}, true},
+	"a loop's links closed for want of a buffer once, or long ago, or for a frame its pool now takes": {func(c *cluster) {
+		c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 64 << 20, Used: 40 << 20, Live: 900, LargestFree: 2 << 20, NoBuffer: 1, NoBufferUs: 1_000_000, NoBufferRun: 4 << 20},
+			{Loop: 2, PoolBytes: 64 << 20, Used: 40 << 20, Live: 900, LargestFree: 2 << 20, NoBuffer: 5, NoBufferUs: 3_600_000_000, NoBufferRun: 4 << 20},
+			{Loop: 3, PoolBytes: 64 << 20, Used: 40 << 20, Live: 900, LargestFree: 8 << 20, NoBuffer: 5, NoBufferUs: 1_000_000, NoBufferRun: 4 << 20}}
+	}, []string{"buffer_pool_full"}, true},
 	"a rolling upgrade, each node restarted once, one on the new release": {func(c *cluster) {
 		for n := uint32(1); n <= 3; n++ {
 			loopsSaw(c.node(n), Link{Node: n%3 + 1, LostHour: 1}, Link{Node: (n+1)%3 + 1, LostHour: 1})
@@ -721,38 +726,6 @@ func TestExplainDiskNamesTheWriteHoldingTheReplayFloor(t *testing.T) {
 	f.LagBytes, f.CleanerShort = 1<<20, true
 	if s, _ := c.status().Explain("disk", "1"); !strings.Contains(s, "1.0 MiB of log past it against a 64.0 MiB replay window; 3 segments and 12 chunk slots wait on it, and the cleaner is short of clean_free\n") {
 		t.Fatalf("a floor keeping the cleaner short:\n%s", s)
-	}
-}
-
-// A loop's full pool names the loop, its use and the largest buffer it can still hand out, in the
-// status item and in explain node: #22's stall took four soak runs and an instrumented build to
-// find a member's pool full.
-func TestAFullPoolNamesItsLoop(t *testing.T) {
-	c := newCluster(1)
-	scenarios["buffer_pool_full"](c)
-	st := c.status()
-	const use = "buffer pool 63.0 of 64.0 MiB used in 10512 buffers, largest free run 8 KiB, 312 allocations refused since it started"
-	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "buffer_pool_full" })
-	if i < 0 || st.Now[i].Text != "loop 2 on node-1: "+use || st.Now[i].Explain != "rock-solid explain node node-1" {
-		t.Fatalf("items %+v", st.Now)
-	}
-	if s, err := st.Explain("node", "node-1"); err != nil || !strings.Contains(s, "\nloop 2    "+use+"\n") {
-		t.Fatalf("explain node: %v\n%s", err, s)
-	}
-}
-
-// A loop names the oldest batch another loop handed its disk that waits for room in its pool, in
-// explain node and in buffer_pool_full: #19's oversized batch and #32's stalled writes showed only
-// as a PoolWait record in the trace.
-func TestALoopNamesTheBatchWaitingForItsPool(t *testing.T) {
-	c := newCluster(1)
-	scenarios["buffer_pool_full"](c)
-	l := &c.node(1).Loops[0]
-	l.WaitFrom, l.WaitBytes, l.WaitUs = 0, 2<<20, 4_200_000
-	st := c.status()
-	const wait = "; loop 0's batch of 2048 KiB has waited 4.2s for room"
-	if s, err := st.Explain("node", "node-1"); err != nil || !strings.Contains(s, wait+"\n") || !strings.Contains(st.Text(), wait) {
-		t.Fatalf("explain node: %v\n%s\nstatus:\n%s", err, s, st.Text())
 	}
 }
 

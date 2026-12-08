@@ -32,7 +32,8 @@ const partWait = 5 * time.Second
 func links(td *tcp.Driver, f *ops.Facts) {
 	if td != nil {
 		td.Links(func(l tcp.Link) {
-			k := ops.Link{Node: l.Node, LostHour: l.Lost, LastBreakAgeUs: l.Broke, HeldUs: l.Held, HeldBytes: uint64(l.HeldBytes)}
+			k := ops.Link{Node: l.Node, LostHour: l.Lost, LastBreakAgeUs: l.Broke, HeldUs: l.Held, HeldBytes: uint64(l.HeldBytes),
+				NoBuffer: l.NoBuffer, NoBufferAgeUs: l.NoBufferAge}
 			if l.Why != trace.CloseNone {
 				k.LastClose, k.LastCloseAgeUs = l.Reason(), l.Age
 			}
@@ -44,11 +45,19 @@ func links(td *tcp.Driver, f *ops.Facts) {
 	}
 }
 
-// poolWait adds to loop i's facts in f the oldest batch waiting for room in l's pool at now.
-func poolWait(l *loop.Loop, i uint32, now core.Tick, f *ops.Facts) {
-	w, ok := l.PoolWait(now)
-	if j := slices.IndexFunc(f.Loops, func(x ops.Loop) bool { return x.Loop == i }); ok && j >= 0 {
+// poolWait adds to loop i's facts in f the oldest batch waiting for room in l's pool at now, and
+// td's closes for want of a buffer.
+func poolWait(l *loop.Loop, td *tcp.Driver, i uint32, now core.Tick, f *ops.Facts) {
+	j := slices.IndexFunc(f.Loops, func(x ops.Loop) bool { return x.Loop == i })
+	if j < 0 {
+		return
+	}
+	if w, ok := l.PoolWait(now); ok {
 		f.Loops[j].WaitFrom, f.Loops[j].WaitBytes, f.Loops[j].WaitUs = uint32(w.From), w.Bytes, max(w.Age, 1)
+	}
+	if td != nil {
+		n, age, run := td.Starved()
+		f.Loops[j].NoBuffer, f.Loops[j].NoBufferUs, f.Loops[j].NoBufferRun = n, age, uint64(run)
 	}
 }
 

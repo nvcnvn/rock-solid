@@ -105,7 +105,7 @@ func (p *storageNode) session(ctx *core.Context) uint64 {
 
 func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	links(p.loops[i].td, f)
-	defer poolWait(p.loops[i].l, uint32(i), ctx.Now, f)
+	defer poolWait(p.loops[i].l, p.loops[i].td, uint32(i), ctx.Now, f)
 	if i == 0 {
 		p.nm.nl.N.Facts(ctx, f)
 		if p.nm.mnt != nil {

@@ -162,26 +162,30 @@ func TestASendAsksThePoolOnlyForItsFrameWhenShort(t *testing.T) {
 	release(a.pool, held[8:])
 }
 
-// A link held for want of a buffer for holdLimit closes, for no_buffer.
+// A link held for want of a buffer for holdLimit closes, for no_buffer, and the link counts each
+// such close: #124's frame no buffer fitted closed its link every few seconds with no other trace.
 func TestALinkHeldTooLongCloses(t *testing.T) {
 	r := newRig(t, 2, 1<<20)
 	a, b := r.nodes[0], r.nodes[1]
-	r.reach(a, b)
-	held := fill(a.pool)
-	a.send(b.id, "m", nil, true)
-	a.fire()
-	r.step(20)
-	start := r.s.Time()
-	for len(a.m.lost) == 0 && r.s.Time()-start <= holdLimit {
-		r.retry()
+	for i := range 2 {
+		r.reach(a, b)
+		held := fill(a.pool)
+		a.send(b.id, "m", nil, true)
+		a.fire()
+		r.step(20)
+		start := r.s.Time()
+		for len(a.m.lost) == i && r.s.Time()-start <= holdLimit {
+			r.retry()
+		}
+		if len(a.m.lost) != i+1 || r.s.Time()-start < holdLimit {
+			t.Fatalf("lost %v after %d of hold", a.m.lost, r.s.Time()-start)
+		}
+		release(a.pool, held)
 	}
-	if len(a.m.lost) != 1 || r.s.Time()-start < holdLimit {
-		t.Fatalf("lost %v after %d of hold", a.m.lost, r.s.Time()-start)
+	r.retry()
+	if l := link(a.d, b.id.Node); l.Why != trace.CloseNoBuffer || l.NoBuffer != 2 || l.NoBufferAge != holdRetry {
+		t.Fatalf("a's link to b closed for %q, %d times for no_buffer, the last %d ago", l.Reason(), l.NoBuffer, l.NoBufferAge)
 	}
-	if l := link(a.d, b.id.Node); l.Why != trace.CloseNoBuffer {
-		t.Fatalf("a's link to b closed for %q", l.Reason())
-	}
-	release(a.pool, held)
 }
 
 // The pool's refusal leaves a frame's header in the decoder and the bytes after it unconsumed, so
@@ -266,4 +270,42 @@ func TestAPartialUnloadKeepsOrder(t *testing.T) {
 			t.Fatalf("message %d's data differs", i)
 		}
 	}
+}
+
+// nobuf-review: a chunk write's frame (4 MiB of data and its head) that the sender's pool has no
+// run for is held like any other frame, as modularity.md's "A short pool holds a link back" says,
+// rather than closing its link at once: its frame is over maxHeld, so the heap cannot keep it, and
+// a mount whose pool is pinned by the very flushes that wait on the frame closes the link on every
+// resend, with no hold to wait out a short pool.
+func TestAChunkWritesFrameIsHeldWhenTheSendersPoolIsShort(t *testing.T) {
+	r := newRig(t, 2, 16<<20)
+	a, b := r.nodes[0], r.nodes[1]
+	r.reach(a, b)
+	a.send(b.id, "w", bytes.Repeat([]byte{7}, core.ChunkSize), false)
+	held := append([]core.IOBuf{a.m.sends[0].Msg.Buf}, fill(a.pool)...)
+	a.fire()
+	r.step(20)
+	if len(a.m.lost) != 0 || a.links() != 1 {
+		t.Fatalf("a chunk write's frame with a's pool short: lost %v, a holds %d links, closed for %q", a.m.lost, a.links(), func() string { l := link(a.d, b.id.Node); return l.Reason() }())
+	}
+	release(a.pool, held)
+}
+
+// A receiver that closes a link for want of a run for a frame's data records the run it lacked,
+// which status compares with the loop's largest free run: #124's frame was a chunk write's 4 MiB.
+func TestAReceiverRecordsTheRunAFrameLacked(t *testing.T) {
+	r := newRig(t, 2, 1<<20)
+	a, b := r.nodes[0], r.nodes[1]
+	r.reach(a, b)
+	held := fill(b.pool)
+	a.send(b.id, "w", bytes.Repeat([]byte{7}, 64<<10), true)
+	a.fire()
+	r.step(20)
+	for range holdLimit/holdRetry + 2 {
+		r.retry()
+	}
+	if n, _, need := b.d.Starved(); n != 1 || need != 64<<10 {
+		t.Fatalf("b closed %d links for want of a buffer, the last lacking %d bytes", n, need)
+	}
+	release(b.pool, held)
 }
