@@ -29,6 +29,11 @@ What holds today, and what does not. The design behind each line is linked; this
 
 ## What does not, yet
 
+- **A file kept open does not see another node's writes at once:** a read through a handle opened before
+  another node's write may return the bytes its node cached, for up to the attribute timeout (1 s), until
+  the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
+  file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
+  ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
 - **No upgrades across builds:** daemons of different builds can't talk to each other; a new build means
   stopping everything ([Upgrade](../how-to/upgrade.md)).
 - **No authentication or encryption** between daemons or on the admin port: anyone who reaches a port can
