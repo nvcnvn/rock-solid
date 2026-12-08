@@ -44,13 +44,16 @@
     "used_blocks": 64
    },
    "log_space": {
+    "decision_room": true,
     "durable_lsn": 14,
     "free_segments": 4091,
+    "full": false,
     "lent_segments": 0,
     "named_lsn": 10,
     "naming": "",
     "newest_replay_lsn": 2,
     "persisting_missing_lists": 0,
+    "queued_items": 0,
     "replay_floor_lsn": 2,
     "reserve_segments": 774,
     "stalled": false

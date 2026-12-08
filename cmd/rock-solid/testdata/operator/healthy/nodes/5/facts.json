@@ -44,13 +44,16 @@
     "used_blocks": 64
    },
    "log_space": {
+    "decision_room": true,
     "durable_lsn": 17,
     "free_segments": 4091,
+    "full": false,
     "lent_segments": 0,
     "named_lsn": 11,
     "naming": "",
     "newest_replay_lsn": 2,
     "persisting_missing_lists": 0,
+    "queued_items": 0,
     "replay_floor_lsn": 2,
     "reserve_segments": 774,
     "stalled": false
@@ -116,13 +119,16 @@
     "used_blocks": 16
    },
    "log_space": {
+    "decision_room": true,
     "durable_lsn": 4,
     "free_segments": 4094,
+    "full": false,
     "lent_segments": 0,
     "named_lsn": 0,
     "naming": "",
     "newest_replay_lsn": 0,
     "persisting_missing_lists": 0,
+    "queued_items": 0,
     "replay_floor_lsn": 0,
     "reserve_segments": 774,
     "stalled": false

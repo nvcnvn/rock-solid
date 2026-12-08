@@ -6,6 +6,7 @@
   "table_epoch": 4
  },
  "ctl": {
+  "audit_log": null,
   "disk_record": [
    {
     "class": "ssd",
