@@ -1,6 +1,6 @@
 # rock-solid design
 
-rock-solid is distributed storage in Go for small Kubernetes clusters, with ReadWriteMany shared filesystems first and block volumes and S3 after. Its core is two parts, the ChunkStore for data and the MetaStore for metadata, under protocol frontends and over pluggable I/O drivers. This directory is its design: how each part works, every decision with what forced it and what it costs, and the alternatives weighed. Each file holds one topic, and each fact lives in the one file that owns it; the others link there.
+rock-solid is distributed storage in Go for small Kubernetes clusters, with ReadWriteMany shared filesystems first and block volumes and S3 after. Its core is two parts, the ChunkStore for data and the MetaStore for metadata, under protocol frontends and over pluggable I/O drivers. This directory is its design: how each part works, every decision with what forced it and what it costs, and the alternatives weighed. Each file holds one topic, and each fact lives in the one file that owns it; the others link there. A page gives, for its topic, the happy path of each operation, the promises in plain words, each failure class with the spec property that checks it, the decisions with the alternatives rejected, and a map into specs, code and settings; fault interleavings live in the TLA+ specs and Go tests, not in prose ([the standard](../../.claude/skills/design-doc/SKILL.md#what-docs-hold)).
 
 Read [Overview](overview.md) first: the goals, where rock-solid sits among other systems, and the architecture in one picture. Then the layers bottom up: the data layer from [Data layer: ChunkStore](chunkstore.md) to [Freeing space](freeing-space.md), the metadata layer from [Metadata layer: MetaStore](metastore.md), and the frontends from [File frontend: RWX filesystem](file-frontend.md). [Operating the cluster](operating.md), [Metadata exports and safe operations](safe-operations.md) and [Operator tools](operator-tools.md) are the operator's view (the [install guide](../operator/how-to/install.md) sets a cluster up), [Modularity](modularity.md) the shape of the code, and [Testing strategy](testing.md) to [Consistency checks, real clusters and CI](testing-clusters.md) how it is tested. The [alternatives](alternatives.md) tables gather every decision in one place, the [roadmap](roadmap.md) orders the work into phases with its open questions, and [Spikes and studies](spikes.md) lists what each experiment decided. The [build checklist](../checklist/README.md) breaks the roadmap's phases 1 to 7 into reviewable items.
 
@@ -14,11 +14,11 @@ The files in reading order, each with its sections:
   - [Goals](overview.md#goals): Target user · Product goals, in priority order · Performance targets · Learning goals · Non-goals for v1
   - [Landscape and positioning](overview.md#landscape-and-positioning): Takeaways
   - [Strategy](overview.md#strategy): Principles
-  - [Architecture overview](overview.md#architecture-overview)
+  - [Architecture overview](overview.md#architecture-overview): A file write, end to end · What holds when something fails
 - [Data layer: ChunkStore](chunkstore.md)
   - Deterministic chunk IDs · Versions · Reads see only acknowledged writes · Single order per chunk, and every write applied once · Byte ranges become whole blocks at the primary · Punch · The primary's write path · A failed version ends the interval · Admission against `write_limit` · Sends, reconnects and held writes · The chunk client · Tables reach a primary as deltas · Operations on one disk · Fencing · Integrity · Placement groups · Placement table · A move adds the new member before it removes the old one · Pins and drains · Targets and margins
 - [Epoch changes and failure detection](epochs.md)
-  - Requests are checked against their PG's interval · Writes: the new primary peers before it accepts writes · Which versions survive · Recovery · Restarts · A disk is its log · An operator's give-up · Reads: the old primary's read lease runs out first · Lease time: two clocks, each side taking the safe one · Failure detection · Down is not gone · A refilled member stays a source · A member on a full disk moves before the report · A refill member counts at once · A write to a chunk a member lists · Flap damping · Hung disks · Fail-slow
+  - Happy paths · Promises · Intervals · Peering · Recovery · Writes to a listed chunk · Recovery's pace · Restarts · A disk is its log · An operator's give-up · Read leases · Lease time · Failure detection · Down is not gone · A disk whose log is full · Failure classes · Map
 - [Wire messages](wire-messages.md)
 - [On-disk format](on-disk-format.md)
 - [The LSM tree](lsm-tree.md)
@@ -44,9 +44,9 @@ The files in reading order, each with its sections:
 - [File frontend: RWX filesystem](file-frontend.md)
   - [Client design](file-frontend.md#client-design): Write path · Modification time · Space grants · Errors after acknowledgment · Read path · Namespace operations
 - [Cache coherence tiers](cache-coherence.md)
-  - Tier 1: close-to-open · Tier 2: the per-file cache mode switch · Entering WriteShared · While WriteShared · Leaving WriteShared
+  - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
 - [Sessions and fencing](sessions.md)
-  - The control plane owns every session · Each side counts the lease on its own clocks · A bound above 2 counts as 2
+  - Happy paths · Promises · The control plane owns every session · Counting the lease · How a session ends · Why it is safe, and how long it takes · Failure classes · Map
 - [Kubernetes, restarts and costs of the file frontend](file-frontend-ops.md)
   - [Kubernetes integration for RWX](file-frontend-ops.md#kubernetes-integration-for-rwx)
   - [Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)
@@ -63,8 +63,9 @@ The files in reading order, each with its sections:
   - [Health states](operating.md#health-states)
   - [Alerts and capacity](operating.md#alerts-and-capacity): One rule set · No automatic drain · Capacity in usable terms · Rebuilds
 - [Metadata exports and safe operations](safe-operations.md)
-  - [Metadata exports](safe-operations.md#metadata-exports): One index per group, read in steps · Its own format · An export counts only once verified · Restore finds the data again
-  - [Safe operations](safe-operations.md#safe-operations): Rolling upgrade · Planned maintenance · Safe to stop
+  - [Metadata exports](safe-operations.md#metadata-exports): Happy paths · Promises · One index per group, read in steps · Its own format · An export counts only once verified · Restore replaces the data groups and keeps the control plane · Nothing of the old groups' replicas runs again · Chunks need no list in the export
+  - [Safe operations](safe-operations.md#safe-operations): Happy path · Promises · Rolling upgrade · Planned maintenance · Safe to stop · Advisory, with a recorded override
+  - [Failure classes](safe-operations.md#failure-classes) · [Map](safe-operations.md#map)
 - [Automation and overrides](automation.md)
 - [Operator tools](operator-tools.md)
   - [The auditor](operator-tools.md#the-auditor)
