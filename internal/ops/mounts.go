@@ -172,23 +172,23 @@ func mountArg(m MountStatus) string {
 func (st *Status) mountLines(m *MountStatus) string {
 	var b strings.Builder
 	if m.Answered != 0 {
-		fmt.Fprintf(&b, "answers  %d a second lately, %d since it started\n", m.AnsweredPerSec, m.Answered)
+		b.WriteString(fmt.Sprintf("answers  %d a second lately, %d since it started\n", m.AnsweredPerSec, m.Answered))
 	}
 	switch {
 	case m.Strict:
 		b.WriteString("cache    strict: the kernel caches no attribute or entry\n")
 	case m.State == "working":
-		fmt.Fprintf(&b, "cache    attributes and directory entries for %s, a file's entry not at all\n", us(m.CacheUs))
+		b.WriteString(fmt.Sprintf("cache    attributes and directory entries for %s, a file's entry not at all\n", us(m.CacheUs)))
 	}
 	for _, o := range m.Ops {
-		fmt.Fprintf(&b, "op       %s inode %#x fh %d, step %s, %d answers awaited, in hand for %s, session %d", o.Op, o.Inode, o.Fh, o.Step, o.Pending, inHandFor(o.AgeUs), o.Session)
+		b.WriteString(fmt.Sprintf("op       %s inode %#x fh %d, step %s, %d answers awaited, in hand for %s, session %d", o.Op, o.Inode, o.Fh, o.Step, o.Pending, inHandFor(o.AgeUs), o.Session))
 		if o.Handle != "" {
 			b.WriteString(", handle " + o.Handle)
 		}
 		b.WriteString("\n")
 	}
 	for _, h := range m.Handles {
-		fmt.Fprintf(&b, "handle   fh %d inode %#x: %s\n", h.Fh, h.Inode, h.Marks)
+		b.WriteString(fmt.Sprintf("handle   fh %d inode %#x: %s\n", h.Fh, h.Inode, h.Marks))
 	}
 	if m.OldestAgeUs < SlowInHand {
 		return b.String()
@@ -196,7 +196,7 @@ func (st *Status) mountLines(m *MountStatus) string {
 	if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == m.Node }); i >= 0 {
 		for _, l := range st.Nodes[i].Links {
 			if t := strings.Join(slices.DeleteFunc([]string{l.Held(), l.Closed()}, func(s string) bool { return s == "" }), ", "); t != "" {
-				fmt.Fprintf(&b, "link     to %s: %s\n", NodeName(l.Node), t)
+				b.WriteString(fmt.Sprintf("link     to %s: %s\n", NodeName(l.Node), t))
 			}
 		}
 	}
