@@ -42,6 +42,33 @@ func TestAStallWithEverySegmentPastTheReplayFloorCheckpointsAndGoesOn(t *testing
 	}
 }
 
+// A checkpoint failed before the stall, and the stall makes nothing durable that would end the
+// wait a failed checkpoint sets (retryAfter): the stall's one checkpoint per floor target still
+// begins, or every segment past the floor stays uncleanable and the writes fail with NoSpace.
+func TestAStallAfterAFailedCheckpointStillCheckpoints(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, stallConfig(), stallGeo)
+	r := core.NewRand(7)
+	began := 0
+	for i := range int(stallGeo.SegmentCount * stallGeo.SegmentBlocks) {
+		data := make([]byte, core.BlockSize)
+		r.Fill(data)
+		h.s.retryAfter = !h.s.checkpointing
+		was := h.s.stallFor
+		id := h.write(chunk(1+uint32(r.Below(2))), uint32(r.Below(16))*core.BlockSize, data, 0)
+		h.settle()
+		if err := h.reply(id).Err; err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+		if h.s.stallFor != was {
+			began++
+		}
+	}
+	if began == 0 {
+		t.Fatal("no stall began a checkpoint")
+	}
+}
+
 // Writes of new blocks fill the disk with segments the cleaner would gain nothing from, past the
 // replay floor or not, so the stall begins no checkpoint and fails writes with NoSpace.
 func TestAStallACheckpointCannotCureBeginsNoCheckpoint(t *testing.T) {
