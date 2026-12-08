@@ -412,3 +412,23 @@ func TestAStaleCopyWhereTheSizePutsItIsNeverChosenOverAnother(t *testing.T) {
 	}
 	h.wantOnlyReads(res)
 }
+
+// A device shrunk below its copy's place keeps a valid block 0 claiming more blocks than the device: with an older
+// format's valid copy at a smaller place still inside, recovery must not write that copy over the live block 0, or
+// growing the device back opens the older log.
+func TestAShrunkDisksLiveBlock0IsNeverWrittenOverWithAnOlderCopy(t *testing.T) {
+	h := formatted(t, gib, testConfig(0))
+	h.twoBlockWrites(2)
+	live := h.read(0, 1)
+	stale, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: testLogID + 1, Geometry: disklog.Geometry{SegmentBlocks: 4, SegmentCount: 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.disk.Put(3, stale)
+	h.resized = 32
+	res := h.recover(disklog.ModeOpen)
+	if res.err == nil || !bytes.Equal(h.read(0, 1), live) {
+		t.Fatalf("recovery: %v, block 0 rewritten %v; trace %q", res.err, !bytes.Equal(h.read(0, 1), live), res.trace[:min(12, len(res.trace))])
+	}
+	h.wantOnlyReads(res)
+}
