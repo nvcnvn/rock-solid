@@ -36,6 +36,7 @@ held rock-solid data. Zeroing a drive destroys whatever it holds, so go by that 
 | --- | --- | --- |
 | `it never held rock-solid data` | The node found the drive blank and its format failed: the drive is too small, or a write failed | Fix the cause or take the drive off the node's devices; zeroing it loses nothing |
 | `it may have held rock-solid data` | The node found something other than a rock-solid superblock where the superblocks go (`disk holds no valid superblock but is not blank`), or could not open or read it: a partition table or filesystem on a drive you just gave it, a rock-solid disk whose superblocks were both damaged, or a wrong path | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A wrong path: fix it. Any other: a dead disk, below |
+| `it held rock-solid data`, after `unsupported format version` | A rock-solid disk written by a newer build | Start the node on a build at least as new; never zero it |
 | `it held rock-solid data` | A rock-solid disk whose log can't be opened (`log corrupt`, or block 0 damaged beside a valid copy), or one the control-plane leader refused (`its node opened it, and the control-plane leader refused its log`): declared lost, or from another cluster | A dead disk, below |
 
 A dead disk that held this cluster's data may hold the last clean copy of some chunks. Don't zero it:

@@ -50,11 +50,12 @@ names), and optionally a ServiceMonitor and alert rules. Then pick one:
   the oldest on which a mount outlives its daemon. io_uring enabled (`sysctl kernel.io_uring_disabled`
   is 0), and `/dev/fuse` on every node that mounts (`modprobe fuse`).
 - **Disks:** whole drives named by `/dev/disk/by-id/...`, never a `/dev/sdX` name, which can change
-  across reboots. A storage node formats a drive only if the first 4 KiB and the 4 KiB below 64 MiB,
-  where its superblocks go, read as zeros. A drive with a partition table or a filesystem fails that
-  check and is reported failed, never written. Data elsewhere on the drive is not looked for, so name
-  only drives you mean to give it, and zero their first 64 MiB. For a trial, a loop device over a
-  file will do (`fallocate -l 4G disk.img && losetup -f --show disk.img`).
+  across reboots. A storage node formats a drive only if its first 4 KiB and the place of its superblock
+  copy (the last 4 KiB of its first segment, at most 64 MiB in) read as zeros, and no rock-solid
+  superblock sits where a drive of another size keeps its copy. A drive with a partition table or a
+  filesystem fails that check and is reported failed, never written. Data elsewhere on the drive is not
+  looked for, so name only drives you mean to give it, and zero their first 64 MiB. For a trial, a loop
+  device over a file will do (`fallocate -l 4G disk.img && losetup -f --show disk.img`).
 - **Space in `/var/lib/rock-solid`** on each host and node: 1 GiB for a voter's log, and up to 2 GiB of
   flight-recorder files per daemon, each mount's daemon included (`-recorder-bytes`).
 - **Hosts** (Kubernetes nodes, in-cluster): three, each running a voter and one storage node: a pool's
