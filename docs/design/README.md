@@ -87,8 +87,11 @@ The files in reading order, each with its sections:
 - [The testing fleet](testing-fleet.md)
   - How it works · Operating it · Next: the gate on the fleet
 - [Alternatives considered](alternatives.md)
-- [Alternatives considered: runtime, disks and leases](alternatives-runtime.md)
-- [Alternatives considered: keys, log and operations](alternatives-storage.md)
+  - Product and architecture · File frontend · Cache coherence and open files · Sessions and fencing · Block, snapshots and S3 · MetaStore and Raft
+- [Alternatives considered: placement, recovery and the disk log](alternatives-storage.md)
+  - Placement and capacity · Writes, versions and peering · Recovery and give-ups · Failure detection and disks · The disk log · The cleaner · The LSM tree and the chunk index
+- [Alternatives considered: runtime, leases, testing and operations](alternatives-runtime.md)
+  - Runtime and network · Leases and clocks · Testing · Operations and upgrades
 - [Roadmap and open questions](roadmap.md)
   - Open questions
 - [Learning project](learning-project.md)
