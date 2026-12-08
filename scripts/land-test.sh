@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs scripts/land.sh --check against a throwaway origin, with gh and sleep faked through PATH: a required
-# run missing on the commit is dispatched once, and never while the gate's own run is missing.
+# run missing on the commit is dispatched once, and never while the gate's own run is missing; the
+# workflows required are those of the gate commit; a run passes only on what its jobs did.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -9,7 +10,10 @@ mkdir "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/bash
 case "$1 $2" in
-"run list") cat "$FAKE/runs" ;;
+"run list") awk -F'\t' -v OFS='\t' 'NF {print $0, $1}' "$FAKE/runs" ;;
+"run view")
+	if [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
+	else printf '1\t%s\tsuccess\n' "$3"; fi ;;
 "workflow run")
 	echo "$*" >>"$FAKE/dispatched"
 	if [[ -z ${FAKE_IGNORE:-} ]]; then printf '%s\tcompleted\tsuccess\n' "$3" >>"$FAKE/runs"; fi ;;
@@ -27,10 +31,10 @@ git config user.name test && git config user.email test@example.com
 mkdir -p .github/workflows internal/node
 cp "$repo"/.github/workflows/{gate,posix,maelstrom,getting-started}.yml .github/workflows/
 git add . && git commit -q -m main && git remote add origin "$tmp/origin.git" && git push -q origin main
-git checkout -q -b change && echo x >internal/node/x.go && git add . && git commit -q -m change
-git push -q origin change:gate/t && git checkout -q main
-git checkout -q -b cli && mkdir cmd && echo x >cmd/x.go && git add . && git commit -q -m cli
-git push -q origin cli:gate/u && git checkout -q main
+# branch NAME: commits the files written since main on a branch of main, pushed as gate/NAME.
+branch() { git checkout -q -b "$1" main && git add . && git commit -q -m "$1" && git push -q origin "$1:gate/$1" && git checkout -q main; }
+echo x >internal/node/x.go && branch t
+mkdir -p cmd && echo x >cmd/x.go && branch u
 
 # expect WANT RUNS DISPATCHES MESSAGE: with RUNS on the commit, land.sh --check of gate/$gate (default t)
 # exits WANT, dispatches DISPATCHES workflows and prints MESSAGE.
@@ -38,6 +42,9 @@ expect() {
 	local got=0 out
 	printf '%b' "$2" >"$tmp/runs"
 	: >"$tmp/dispatched"
+	rm -f "$tmp"/jobs-*
+	printf '%b' "${gatejobs:-$goodjobs}" >"$tmp/jobs-gate"
+	[[ -z ${posixjobs:-} ]] || printf '%b' "$posixjobs" >"$tmp/jobs-posix"
 	out=$("$repo"/scripts/land.sh --check "${gate:-t}" 2>&1) || got=$?
 	if [[ $got != "$1" || $(wc -l <"$tmp/dispatched") -ne $3 ]] || ! grep -q -F -- "$4" <<<"$out"; then
 		echo "land-test: exit $got, $(wc -l <"$tmp/dispatched") dispatched, want $1, $3 and \"$4\": $out" >&2
@@ -46,6 +53,7 @@ expect() {
 }
 
 ok='gate\tcompleted\tsuccess\n'
+goodjobs='1\tchanges\tsuccess\n2\twait\tskipped\n3\tplan\tsuccess\n4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tsuccess\n6\tgate\tsuccess\n'
 expect 0 "${ok}posix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "would land"
 expect 0 "$ok" 2 "would land"
 grep -q -F "workflow run posix --ref gate/t" "$tmp/dispatched"
@@ -55,10 +63,23 @@ expect 1 "${ok}posix\tcompleted\tfailure\ngetting-started\tcompleted\tsuccess\n"
 gate=u expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
 FAKE_IGNORE=1 gate=u expect 1 "$ok" 1 "getting-started is missing"
 
-# Push branches and paths are read as lists on one line or several, quoted or not.
+# A gate run whose conclusion is success passes only on its jobs: lint, plan and the gate job passed.
+all="${ok}posix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n"
+head='1\tchanges\tsuccess\n2\twait\tskipped\n3\tplan\tsuccess\n'
+gatejobs="${head}4\tlint\tskipped\n5\tmodels (a/ci.cfg)\tsuccess\n6\tgate\tsuccess\n" expect 1 "$all" 0 "gate's job lint is not success"
+gatejobs="${head}4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tcancelled\n6\tgate\tsuccess\n" expect 1 "$all" 0 "gate's job models (a/ci.cfg) is cancelled"
+skipped="${head}4\tlint\tsuccess\n5\tmodels (\${{ matrix.name }})\tskipped\n"
+gatejobs="${skipped}6\tgate\tsuccess\n" expect 0 "$all" 0 "would land"
+gatejobs="${skipped}6\tgate\tfailure\n" expect 1 "$all" 0 "gate's job gate is failure"
+posixjobs='1\tposix\tskipped\n' expect 1 "$all" 0 "posix ran no job"
+
+# The workflows required are the gate commit's, read as lists on one line or several, quoted or not.
 printf 'name: q\non:\n  push:\n    branches:\n      - main\n      - "gate/**"\n    paths: ["cmd/**"]\n' >.github/workflows/q.yml
-FAKE_IGNORE=1 gate=u expect 1 "${ok}getting-started\tcompleted\tsuccess\n" 1 "q is missing"
+mkdir -p cmd && echo x >cmd/x.go && branch q
+FAKE_IGNORE=1 gate=q expect 1 "${ok}getting-started\tcompleted\tsuccess\n" 1 "q is missing"
 printf 'name: m\non:\n  push:\n    branches: [main]\n    paths: [cmd/**]\n' >.github/workflows/m.yml
-gate=u expect 0 "${ok}getting-started\tcompleted\tsuccess\nq\tcompleted\tsuccess\n" 0 "would land"
+mkdir -p cmd && echo x >cmd/x.go && branch m
+gate=m expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
 printf 'name: b\non:\n  push:\n    branches: gate/**\n    paths: [cmd/**]\n' >.github/workflows/b.yml
-gate=u expect 1 "$ok" 0 "b.yml: its push's branches is not a list land.sh reads"
+branch b
+gate=b expect 1 "$ok" 0 "b.yml: its push's branches is not a list land.sh reads"

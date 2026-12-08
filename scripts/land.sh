@@ -1,8 +1,9 @@
 #!/bin/bash
 # Lands gate/<name> on main: the only way a change reaches main. It waits for every workflow run on
-# the branch's exact commit, and lands only when the gate workflow and each workflow whose push
-# branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
-# getting-started) passed on that commit; a push filter it can't read stops it. A required run that
+# the branch's exact commit, and lands only when the gate workflow and each workflow of that commit
+# whose push branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
+# getting-started) passed on it: by the jobs as well as the run's conclusion, as a skipped job passes
+# a run. A push filter it can't read stops it. A required run that
 # is missing, as when the push's new commits touched none of its paths, is dispatched on the branch
 # once. Then it fast-forwards main, which must be an ancestor, and pushes it.
 #   scripts/land.sh [--check] <name>
@@ -25,11 +26,12 @@ git merge-base --is-ancestor origin/main "$sha" || {
 }
 
 required=(gate)
-for wf in .github/workflows/*.yml; do
-	paths=$(python3 - "$wf" <<-'EOF'
+for wf in $(git ls-tree --name-only "$sha" .github/workflows/ | grep '\.yml$'); do
+	text=$(git show "$sha:$wf")
+	paths=$(python3 - "$wf" "$text" <<-'EOF'
 		import re, sys
 		wf = sys.argv[1]
-		lines = open(wf).read().splitlines()
+		lines = sys.argv[2].splitlines()
 		on = push = False
 		got = {}
 		for i, l in enumerate(lines):
@@ -59,13 +61,13 @@ for wf in .github/workflows/*.yml; do
 	[[ -z $paths ]] && continue
 	specs=()
 	while read -r p; do specs+=(":(glob)$p"); done <<<"$paths"
-	git diff --quiet "origin/main...$sha" -- "${specs[@]}" || required+=("$(sed -n 's/^name: *//p' "$wf" | head -1)")
+	git diff --quiet "origin/main...$sha" -- "${specs[@]}" || required+=("$(sed -n 's/^name: *//p' <<<"$text" | head -1)")
 done
 echo "land.sh: gate/$name at ${sha:0:8} needs: ${required[*]}"
 
 runs() {
 	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion \
-		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion] | @tsv'
+		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion, .databaseId] | @tsv'
 }
 # GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
 # commits were pushed before under another name starts no path-filtered workflow.
@@ -94,9 +96,27 @@ for w in "${required[@]}"; do
 	c=$(awk -F'\t' -v w="$w" '$1 == w {print $3}' <<<"$table")
 	[[ $c == success ]] || { echo "land.sh: $w is ${c:-missing} on ${sha:0:8}" >&2; fail=1; }
 done
-while IFS=$'\t' read -r w _ c; do
+while IFS=$'\t' read -r w _ c _; do
 	[[ -n $w && $c != success && $c != skipped ]] && { echo "land.sh: $w is $c on ${sha:0:8}" >&2; fail=1; }
 done <<<"$table"
+[[ -z $fail ]] || exit 1
+
+# A run's conclusion passes skipped jobs, so a job left out by mistake reads as a pass: each required
+# run needs a job that passed and none that failed or was cancelled, and the gate run needs its
+# changes, plan, lint and gate jobs passed (the gate job fails when planned model jobs did not pass).
+for w in "${required[@]}"; do
+	id=$(awk -F'\t' -v w="$w" '$1 == w {print $4}' <<<"$table")
+	jobs=$(gh run view "$id" --json jobs --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv')
+	awk -F'\t' '$3 == "success" {found=1} END {exit !found}' <<<"$jobs" || { echo "land.sh: $w ran no job on ${sha:0:8}" >&2; fail=1; }
+	while IFS=$'\t' read -r _ job c; do
+		[[ $c == success || $c == skipped ]] || { echo "land.sh: $w's job $job is $c on ${sha:0:8}" >&2; fail=1; }
+	done <<<"$jobs"
+	[[ $w == gate ]] || continue
+	for job in changes plan lint gate; do
+		awk -F'\t' -v j="$job" '$2 == j && $3 == "success" {found=1} END {exit !found}' <<<"$jobs" ||
+			{ echo "land.sh: gate's job $job is not success on ${sha:0:8}" >&2; fail=1; }
+	done
+done
 [[ -z $fail ]] || exit 1
 [[ -n $check ]] && { echo "land.sh: gate/$name would land"; exit 0; }
 
