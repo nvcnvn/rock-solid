@@ -171,6 +171,8 @@ type Log struct {
 	// unburied are the Raft blobs reported dead while no log is served, which the next log served,
 	// the one recovery replayed them into, takes.
 	unburied []disklog.BlobRef
+	// drained are the tickets the store's stall failed, taken from the log to count.
+	drained []disklog.Ticket
 }
 
 // A handoff carries one loop's batches of records for one disk to its owner. The loop sends a
@@ -211,17 +213,19 @@ type handoff struct {
 }
 
 // A slot is a batch in flight: its shards, where each one's records end, and the producer's
-// buffers the owner copied, and which records are Raft blobs; and the outcome and the records' places, which the owner writes
-// before it counts the batch durable.
+// buffers the owner copied, and which records are Raft blobs; and each record's outcome and place,
+// which the owner writes before it counts the batch durable, and the record each of the batch's
+// tickets is.
 type slot struct {
 	shards []ShardID
 	ends   []int
 	bufs   []core.IOBuf
 	raft   []bool
-	err    error
 	// over is how many of the last shards failed with ErrBatchOverPool, holding no records.
 	over int
 	refs []disklog.BlobRef
+	errs []error
+	at   []int
 }
 
 type batch struct {
@@ -229,7 +233,8 @@ type batch struct {
 	seq        uint64
 	first, end disklog.Ticket
 	left       int
-	err        error
+	// landed is one past the last ticket the log made durable, short the first it failed for room.
+	landed, short disklog.Ticket
 }
 
 // A shard taken off its loop keeps gone, one past the last batch that may hold its records,
@@ -274,7 +279,13 @@ func (lg *Log) Serve(log *disklog.Log) {
 	if log != nil && (log.CommitDepth() != lg.depth || log.MaxRecordBytes() != lg.maxRecord) {
 		panic(fmt.Sprintf("loop: disk %d served a log of commit depth %d and record cap %d, attached with %d and %d", lg.disk, log.CommitDepth(), log.MaxRecordBytes(), lg.depth, lg.maxRecord))
 	}
+	if lg.log != nil && lg.log != log {
+		lg.log.KeepDrained(false)
+	}
 	lg.log = log
+	if log != nil {
+		log.KeepDrained(true)
+	}
 	if log != nil && len(lg.unburied) > 0 {
 		lg.bury(lg.unburied)
 		lg.unburied = lg.unburied[:0]
@@ -642,10 +653,10 @@ func (lg *Log) take(h *handoff) bool {
 	}
 	h.starved = false
 	lg.log.Hold()
-	b := batch{h: h, seq: h.recv, first: ^disklog.Ticket(0)}
+	b := batch{h: h, seq: h.recv, first: ^disklog.Ticket(0), short: ^disklog.Ticket(0)}
 	h.recv++
 	l.record(trace.Record{Name: trace.EvTake, Fields: [trace.MaxFields]uint64{uint64(h.from.cfg.ID), uint64(lg.disk), uint64(len(h.items)), h.recv}})
-	s.refs = s.refs[:0]
+	s.refs, s.errs, s.at = s.refs[:0], s.errs[:0], s.at[:0]
 	c := 0
 	for i := range h.items {
 		it := h.items[i]
@@ -654,16 +665,16 @@ func (lg *Log) take(h *handoff) bool {
 			c++
 		}
 		t, err := lg.log.Submit(ctx, disklog.Hot, it, &lg.out)
+		s.refs, s.errs = append(s.refs, disklog.BlobRef{}), append(s.errs, err)
 		if err != nil {
 			if it.Buf != core.NoBuf && !it.Keep {
 				ctx.Pool.Free(it.Buf)
 			}
-			b.err = err
 			continue
 		}
 		b.first, b.end = min(b.first, t), t+1
 		b.left++
-		s.refs = append(s.refs, disklog.BlobRef{})
+		s.at = append(s.at, i)
 	}
 	lg.batches = append(lg.batches, b)
 	return true
@@ -769,44 +780,15 @@ func (lg *Log) drain(completion bool) {
 	}
 	completion = completion || len(lg.out.Events) > 0
 	lg.out.Reset()
+	lg.countDrained()
 	lg.progress()
 	for lg.lm != nil && (completion || lg.replied) {
 		completion, lg.replied = false, false
 		l.out = lg.lm.OnLog(&l.ctx, lg, nil, l.out[:0])
 		l.execute()
+		lg.countDrained()
 		lg.progress()
 	}
-}
-
-// count counts the outcome of ev against the batches holding its tickets, and reports whether
-// they held every ticket ev names.
-func (lg *Log) count(ev *disklog.Event) bool {
-	var err error
-	switch ev.Kind {
-	case disklog.Durable:
-	case disklog.Failed, disklog.InDoubt:
-		err = ev.Err
-	default:
-		return false
-	}
-	all := true
-	for k, t := range ev.Tickets {
-		held := false
-		for j := lg.head; j < len(lg.batches); j++ {
-			if b := &lg.batches[j]; t >= b.first && t < b.end {
-				b.left--
-				if err != nil {
-					b.err = err
-				} else if b.err == nil {
-					b.h.slots[b.seq%uint64(len(b.h.slots))].refs[t-b.first] = disklog.BlobRef{Segment: ev.Segment, Block: ev.Block, LSN: ev.LSN, Entry: uint16(k)}
-				}
-				held = true
-				break
-			}
-		}
-		all = all && (held || t == disklog.NoTicket)
-	}
-	return all
 }
 
 // progress publishes each batch now in a round as taken, and each batch whose records all
@@ -822,9 +804,7 @@ func (lg *Log) progress() {
 	}
 	for ; lg.head < lg.taken && lg.batches[lg.head].left == 0; lg.head++ {
 		b := &lg.batches[lg.head]
-		s := &b.h.slots[b.seq%uint64(len(b.h.slots))]
 		b.h.lsn = lg.log.DurableLSN()
-		s.err = b.err
 		b.h.durable.Store(b.seq + 1)
 		lg.wake(b.h)
 	}
@@ -861,19 +841,11 @@ func (l *Loop) noticed(h *handoff) {
 		s := &h.slots[h.noticed%uint64(len(h.slots))]
 		from := 0
 		for k, id := range s.shards {
-			var refs []disklog.BlobRef
-			if s.err == nil {
-				refs = s.refs[from:s.ends[k]]
-			}
-			raft := s.raft[from:s.ends[k]]
+			refs, raft, err := s.outcome(k, from)
 			from = s.ends[k]
 			if l.shards[id].s == nil {
 				l.buryRemoved(id, refs, raft)
 				continue
-			}
-			err := s.err
-			if k >= len(s.shards)-s.over {
-				err, refs = ErrBatchOverPool, nil
 			}
 			l.out = l.shards[id].s.Durable(&l.ctx, err, refs, l.out[:0])
 			l.execute()

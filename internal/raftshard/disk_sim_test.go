@@ -18,6 +18,8 @@ const (
 	// diskCrashes is how many crashes a disk run makes, simOwner the owner its shard's blobs carry.
 	diskCrashes = 3
 	simOwner    = 1
+	// failOdds is one in how many rounds a run that fails rounds fails.
+	failOdds = 40
 )
 
 // simGeometry is a disk of 128 segments of 1 MiB.
@@ -37,6 +39,11 @@ type diskRun struct {
 	// skipReplay plants a restart that replays nothing, dropVote one that forgets its vote.
 	skipReplay, dropVote bool
 	lost, forgot         error
+	// failRounds fails a round before it lands, as a stall fails it for room, at most diskCrashes
+	// times, and starts its replica again on its storage, as meta's RoundShard does; restarts
+	// counts them.
+	failRounds bool
+	restarts   int
 }
 
 // bootDisk formats the replica's disk on its first boot and recovers it on a restart, reporting
@@ -125,6 +132,9 @@ func (r *simReplica) flushDisk(ctx *core.Context, acts []core.Action) []core.Act
 			panic(fmt.Sprintf("replica %d: %v", r.id, err))
 		}
 	}
+	if r.out.Flush != 0 && r.c.disk.failRounds && r.c.disk.restarts < diskCrashes && r.c.rng.Chance(1, failOdds) {
+		r.restart(ctx)
+	}
 	if r.out.Flush != 0 {
 		n := len(r.lout.Events)
 		if err := r.host.Write(ctx, simOwner, r.out.Flush, &r.out.Round, &r.lout); err != nil {
@@ -137,6 +147,16 @@ func (r *simReplica) flushDisk(ctx *core.Context, acts []core.Action) []core.Act
 	acts = append(acts, r.lout.Actions...)
 	r.lout.Reset()
 	return acts
+}
+
+// restart starts the replica again on its storage, which lacks the round in flight: the messages
+// held for it never go out.
+func (r *simReplica) restart(ctx *core.Context) {
+	r.c.disk.restarts++
+	r.out.Flush, r.out.Round, r.flight = 0, Round{}, 0
+	old := r.s
+	r.start(ctx)
+	r.s.Restarted(old)
 }
 
 // recovered swaps in the storage a restart's replay rebuilt, which must hold every committed entry
@@ -229,6 +249,34 @@ func TestCommittedEntriesSurviveCrashesOnTheDiskLog(t *testing.T) {
 	if seeds.Default() && unreported == 0 {
 		t.Error("no restart in 20 seeds replayed a round its shard was never told was durable")
 	}
+}
+
+// A round failed before it lands, as a stall fails a round for room, starts its replica again on
+// its storage, beside the crashes: every entry a replica applied stays held by a majority, and
+// applied entries agree.
+func TestCommittedEntriesSurviveRoundsFailedForRoom(t *testing.T) {
+	restarts := 0
+	seeds.Run(t, 0, 20, func(seed uint64) {
+		c := newDiskCluster(seed, &diskRun{failRounds: true}).run(t, seed)
+		if !c.done {
+			t.Fatalf("seed %d: %d crashes and %d restarts, no value proposed after the last applied", seed, c.disk.crashes, c.disk.restarts)
+		}
+		restarts += c.disk.restarts
+	})
+	if seeds.Default() && restarts == 0 {
+		t.Error("no round failed in 20 seeds")
+	}
+}
+
+// A restart in place that forgets the fortification its replica gave lets two followers that
+// restart in turn elect a leader while the one they fortified still reads on its lease.
+func TestARestartThatForgetsItsSupportBreaksAnInvariant(t *testing.T) {
+	for seed := range uint64(600) {
+		if newCluster(seed, plants{restartForgetsSupport: true}, faultSettings(), nil, &diskRun{failRounds: true}).breaks(t, seed, invOneLeaseReader) {
+			return
+		}
+	}
+	t.Fatal("600 seeds restarting replicas that forget their support broke no invariant")
 }
 
 func TestARestartThatReplaysNothingLosesCommittedEntries(t *testing.T) {

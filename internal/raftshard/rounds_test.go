@@ -521,3 +521,47 @@ func TestRoundsAreFullAtTheShareTheOwnerMailed(t *testing.T) {
 		t.Fatal("a full shard that applied a new commit asked for no checkpoint")
 	}
 }
+
+// TestRoundsForgetAReplicaRoundTheLogFails checks a replica's round the log fails, as one the
+// store's stall fails for room, leaves nothing behind once the replica starts again, its round
+// numbers from 1: the shard retains none of its entry bytes, and a snapshot round in the runs
+// that failed holds ReplayLSN no longer after a later round of the same number is durable.
+func TestRoundsForgetAReplicaRoundTheLogFails(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	rs := NewRounds(3, NewStorage(), 600)
+	fail := func(rd *Round) {
+		t.Helper()
+		rs.Write(1, rd)
+		items, err := rs.Ready(pool, nil)
+		if err != nil || len(items) == 0 {
+			t.Fatalf("Ready gave %d blobs: %v", len(items), err)
+		}
+		for _, it := range items {
+			pool.Free(it.Buf)
+		}
+		if round, err := rs.Durable(disklog.ErrNoSpace, nil); round != 1 || !errors.Is(err, disklog.ErrNoSpace) {
+			t.Fatalf("Durable gave round %d, %v", round, err)
+		}
+	}
+	fail(&Round{Entries: entries(1, 4, 1, 100), HardState: raftpb.HardState{Term: 1, Vote: 1}})
+	if got := rs.Retained(); got != 0 {
+		t.Fatalf("the shard retains %d bytes of a round the log failed", got)
+	}
+	fail(&Round{Snapshot: raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 5, Term: 1}}, Runs: true})
+	rs.Write(1, &Round{HardState: raftpb.HardState{Term: 1, Vote: 1}})
+	items, err := rs.Ready(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lsn uint64
+	var refs []disklog.BlobRef
+	for _, b := range landed(pool, items, &lsn) {
+		refs = append(refs, b.ref)
+	}
+	if round, err := rs.Durable(nil, refs); round != 1 || err != nil {
+		t.Fatalf("Durable gave round %d, %v", round, err)
+	}
+	if _, ok := rs.ReplayLSN(); !ok {
+		t.Fatal("a failed snapshot round in the runs holds ReplayLSN")
+	}
+}

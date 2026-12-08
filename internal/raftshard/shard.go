@@ -459,9 +459,9 @@ func (s *Shard) lapse(ctx *core.Context) {
 	s.lapseAt = ctx.Now + LapseCampaignMin + core.Tick(s.rng.Uint64N(uint64(LapseCampaignMax-LapseCampaignMin)+1))
 }
 
-// supports reports whether this follower supports a leader of its term: its node's grant to the leader's node runs in the support epoch it fortified the leader under.
+// supports reports whether this follower supports a leader of its term, or of a later one its restart in place took it back from: its node's grant to the leader's node runs in the support epoch it fortified the leader under.
 func (s *Shard) supports(st *raft.BasicStatus, t lease.Time) bool {
-	if s.support.term == 0 || s.support.term != st.Term {
+	if s.support.term == 0 || s.support.term < st.Term {
 		return false
 	}
 	sup, ok := s.cfg.Grantor.Supporting(s.lead, t)

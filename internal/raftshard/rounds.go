@@ -137,7 +137,9 @@ func (r *Rounds) rewriteItems(pool core.BufPool, items []disklog.Item) ([]disklo
 // Durable takes the places of the blobs in flight, in Ready order, or the error the log failed
 // them with, and returns the replica's round they end, which the replica is then told durable, or
 // 0 for blobs of Rounds' own; Rounds' own failing drops their round, which a later Rewrite writes
-// again. With nothing in flight, or after Delete, it is a broken invariant of the caller.
+// again, and the replica's failing forgets its round, as the replica starts again without it
+// (meta's RoundShard). With nothing in flight, or after Delete, it is a broken invariant of the
+// caller.
 func (r *Rounds) Durable(err error, refs []disklog.BlobRef) (uint64, error) {
 	if r.out == 0 && !r.owning || r.deleted {
 		panic(fmt.Sprintf("raftshard: Durable with round %d in flight, own blobs %v, deleted %v", r.out, r.owning, r.deleted))
@@ -157,6 +159,10 @@ func (r *Rounds) Durable(err error, refs []disklog.BlobRef) (uint64, error) {
 	round := r.out
 	r.out = 0
 	if err != nil {
+		r.hd.flying -= r.bytes
+		if round == r.runs {
+			r.runs = 0
+		}
 		return round, err
 	}
 	if round != r.runs {
