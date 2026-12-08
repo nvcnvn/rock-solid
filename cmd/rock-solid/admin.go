@@ -322,19 +322,19 @@ type poolSettings struct {
 func poolFlags(fs *flag.FlagSet) *poolSettings {
 	p := &poolSettings{
 		preset:        fs.String("preset", "", "start from a preset pool: none, rep2 or rep3"),
-		replicas:      fs.Int("replicas", 0, "replicas"),
-		minLive:       fs.Int("min-live", 0, "min_live"),
-		data:          fs.Int("data", 0, "data"),
-		parity:        fs.Int("parity", 0, "parity"),
-		maxPerDomain:  fs.Int("max-per-domain", 0, "max_per_domain"),
-		writeLim:      fs.Int("write-limit", 0, "write_limit, in percent"),
-		pgCount:       fs.Uint("pg-count", 0, "pg_count"),
-		encodeOnWrite: fs.Bool("encode-on-write", false, "encode_on_write"),
-		overcommit:    fs.Bool("overcommit", true, "overcommit"),
-		sealed:        fs.String("sealed", "", "sealed: replicated or ec"),
-		domain:        fs.String("failure-domain", "", "failure_domain: node or disk"),
-		locality:      fs.String("locality", "", "locality: node or spread"),
-		class:         fs.String("disk-class", "", "disk_class"),
+		replicas:      fs.Int("replicas", 0, "replicas: copies of each chunk (default 3)"),
+		minLive:       fs.Int("min-live", 0, "min_live: fewest up copies a PG takes writes and reads with (default the copies, at most 2)"),
+		data:          fs.Int("data", 0, "data: erasure coding's data shards; refused, not built yet"),
+		parity:        fs.Int("parity", 0, "parity: erasure coding's parity shards; refused, not built yet"),
+		maxPerDomain:  fs.Int("max-per-domain", 0, "max_per_domain: copies of a chunk one failure domain may hold (default 1)"),
+		writeLim:      fs.Int("write-limit", 0, "write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size)"),
+		pgCount:       fs.Uint("pg-count", 0, "pg_count: placement groups the pool's data is spread over (default by disk count)"),
+		encodeOnWrite: fs.Bool("encode-on-write", false, "encode_on_write: erasure coding at write time; refused, not built yet"),
+		overcommit:    fs.Bool("overcommit", true, "overcommit: admit volumes whose sizes add up past the pool's capacity"),
+		sealed:        fs.String("sealed", "", "sealed: how idle data is kept, replicated; ec is refused, not built yet"),
+		domain:        fs.String("failure-domain", "", "failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node)"),
+		locality:      fs.String("locality", "", "locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread)"),
+		class:         fs.String("disk-class", "", "disk_class: use only disks of this class, a storage node's -class"),
 	}
 	p.names = map[string]bool{}
 	fs.VisitAll(func(f *flag.Flag) {

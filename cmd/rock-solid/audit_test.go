@@ -63,3 +63,13 @@ func TestAuditReadsTheLeaderAroundTheNodes(t *testing.T) {
 		t.Errorf("--watch with --explain exits %d", code)
 	}
 }
+
+// audit --from checks saved answers as status and explain read them: it read the cluster's live
+// ports instead, so every check said no node answered (opsdocs).
+func TestAuditReadsSavedAnswers(t *testing.T) {
+	var out strings.Builder
+	runAudit([]string{"--from", "testdata/bundle-group2", "--timeout", "1s"}, &out, &out)
+	if strings.Contains(out.String(), "no node answered") || !strings.Contains(out.String(), "2026-12-05 10:41:20") {
+		t.Fatalf("audit of a bundle:\n%s", out.String())
+	}
+}

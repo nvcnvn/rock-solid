@@ -54,10 +54,14 @@ func (a *auditor) pass(named []uint32) []ops.Read {
 }
 
 // audit reads the cluster and checks it against earlier reads, reading the nodes a failure names
-// again before it stands, and returns the audit with the reads the next should compare with.
+// again before it stands, and returns the audit with the reads the next should compare with. Saved
+// answers (--from) are one read of each node, checked as they are.
 func (a *auditor) audit(earlier []ops.Read) (*ops.Audit, []ops.Read) {
 	k, _ := a.kube()
 	a.found = a.discover(k)
+	if len(a.from) > 0 {
+		return ops.NewAudit(a.cluster, a.now(), earlier, a.found, ops.AnswerAge), a.found
+	}
 	now := a.pass(nil)
 	au := ops.NewAudit(a.cluster, a.now(), earlier, now, ops.AnswerAge)
 	if named := au.Named(); len(named) > 0 {

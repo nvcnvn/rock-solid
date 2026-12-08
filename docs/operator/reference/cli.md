@@ -267,24 +267,24 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | disk failed: the admin port of the voters' hosts and of a -nodes address given without one |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
-| `-data` |  | data |
-| `-disk-class` |  | disk_class |
-| `-encode-on-write` |  | encode_on_write |
-| `-failure-domain` |  | failure_domain: node or disk |
+| `-data` |  | data: erasure coding's data shards; refused, not built yet |
+| `-disk-class` |  | disk_class: use only disks of this class, a storage node's -class |
+| `-encode-on-write` |  | encode_on_write: erasure coding at write time; refused, not built yet |
+| `-failure-domain` |  | failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node) |
 | `-group` | `1` | the control-plane group's ID |
-| `-locality` |  | locality: node or spread |
-| `-max-per-domain` |  | max_per_domain |
-| `-min-live` |  | min_live |
+| `-locality` |  | locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread) |
+| `-max-per-domain` |  | max_per_domain: copies of a chunk one failure domain may hold (default 1) |
+| `-min-live` |  | min_live: fewest up copies a PG takes writes and reads with (default the copies, at most 2) |
 | `-nodes` |  | disk failed: comma-separated admin addresses to read the nodes' facts from, in place of ROCK_SOLID_NODES and the saved list |
 | `-o` | `text` | disk failed's output: text or json |
-| `-overcommit` | `true` | overcommit |
-| `-parity` |  | parity |
-| `-pg-count` |  | pg_count |
+| `-overcommit` | `true` | overcommit: admit volumes whose sizes add up past the pool's capacity |
+| `-parity` |  | parity: erasure coding's parity shards; refused, not built yet |
+| `-pg-count` |  | pg_count: placement groups the pool's data is spread over (default by disk count) |
 | `-preset` |  | start from a preset pool: none, rep2 or rep3 |
-| `-replicas` |  | replicas |
-| `-sealed` |  | sealed: replicated or ec |
+| `-replicas` |  | replicas: copies of each chunk (default 3) |
+| `-sealed` |  | sealed: how idle data is kept, replicated; ec is refused, not built yet |
 | `-timeout` | `30s` | how long to keep trying the voters |
-| `-write-limit` |  | write_limit, in percent |
+| `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
 
 ## pool
 
@@ -294,24 +294,24 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | disk failed: the admin port of the voters' hosts and of a -nodes address given without one |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
-| `-data` |  | data |
-| `-disk-class` |  | disk_class |
-| `-encode-on-write` |  | encode_on_write |
-| `-failure-domain` |  | failure_domain: node or disk |
+| `-data` |  | data: erasure coding's data shards; refused, not built yet |
+| `-disk-class` |  | disk_class: use only disks of this class, a storage node's -class |
+| `-encode-on-write` |  | encode_on_write: erasure coding at write time; refused, not built yet |
+| `-failure-domain` |  | failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node) |
 | `-group` | `1` | the control-plane group's ID |
-| `-locality` |  | locality: node or spread |
-| `-max-per-domain` |  | max_per_domain |
-| `-min-live` |  | min_live |
+| `-locality` |  | locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread) |
+| `-max-per-domain` |  | max_per_domain: copies of a chunk one failure domain may hold (default 1) |
+| `-min-live` |  | min_live: fewest up copies a PG takes writes and reads with (default the copies, at most 2) |
 | `-nodes` |  | disk failed: comma-separated admin addresses to read the nodes' facts from, in place of ROCK_SOLID_NODES and the saved list |
 | `-o` | `text` | disk failed's output: text or json |
-| `-overcommit` | `true` | overcommit |
-| `-parity` |  | parity |
-| `-pg-count` |  | pg_count |
+| `-overcommit` | `true` | overcommit: admit volumes whose sizes add up past the pool's capacity |
+| `-parity` |  | parity: erasure coding's parity shards; refused, not built yet |
+| `-pg-count` |  | pg_count: placement groups the pool's data is spread over (default by disk count) |
 | `-preset` |  | start from a preset pool: none, rep2 or rep3 |
-| `-replicas` |  | replicas |
-| `-sealed` |  | sealed: replicated or ec |
+| `-replicas` |  | replicas: copies of each chunk (default 3) |
+| `-sealed` |  | sealed: how idle data is kept, replicated; ec is refused, not built yet |
 | `-timeout` | `30s` | how long to keep trying the voters |
-| `-write-limit` |  | write_limit, in percent |
+| `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
 
 ## pg give-up, pg edit, pg pin, pg unpin
 
@@ -324,24 +324,24 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | disk failed: the admin port of the voters' hosts and of a -nodes address given without one |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
-| `-data` |  | data |
-| `-disk-class` |  | disk_class |
-| `-encode-on-write` |  | encode_on_write |
-| `-failure-domain` |  | failure_domain: node or disk |
+| `-data` |  | data: erasure coding's data shards; refused, not built yet |
+| `-disk-class` |  | disk_class: use only disks of this class, a storage node's -class |
+| `-encode-on-write` |  | encode_on_write: erasure coding at write time; refused, not built yet |
+| `-failure-domain` |  | failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node) |
 | `-group` | `1` | the control-plane group's ID |
-| `-locality` |  | locality: node or spread |
-| `-max-per-domain` |  | max_per_domain |
-| `-min-live` |  | min_live |
+| `-locality` |  | locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread) |
+| `-max-per-domain` |  | max_per_domain: copies of a chunk one failure domain may hold (default 1) |
+| `-min-live` |  | min_live: fewest up copies a PG takes writes and reads with (default the copies, at most 2) |
 | `-nodes` |  | disk failed: comma-separated admin addresses to read the nodes' facts from, in place of ROCK_SOLID_NODES and the saved list |
 | `-o` | `text` | disk failed's output: text or json |
-| `-overcommit` | `true` | overcommit |
-| `-parity` |  | parity |
-| `-pg-count` |  | pg_count |
+| `-overcommit` | `true` | overcommit: admit volumes whose sizes add up past the pool's capacity |
+| `-parity` |  | parity: erasure coding's parity shards; refused, not built yet |
+| `-pg-count` |  | pg_count: placement groups the pool's data is spread over (default by disk count) |
 | `-preset` |  | start from a preset pool: none, rep2 or rep3 |
-| `-replicas` |  | replicas |
-| `-sealed` |  | sealed: replicated or ec |
+| `-replicas` |  | replicas: copies of each chunk (default 3) |
+| `-sealed` |  | sealed: how idle data is kept, replicated; ec is refused, not built yet |
 | `-timeout` | `30s` | how long to keep trying the voters |
-| `-write-limit` |  | write_limit, in percent |
+| `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
 
 ## volume create, volume show, volume list
 

@@ -348,7 +348,12 @@ func TestOperatorPoolSettings(t *testing.T) {
 	fs := flag.NewFlagSet("pool", flag.ContinueOnError)
 	poolFlags(fs)
 	var want []string
-	fs.VisitAll(func(f *flag.Flag) { want = append(want, f.Name) })
+	fs.VisitAll(func(f *flag.Flag) {
+		want = append(want, f.Name)
+		if !strings.Contains(f.Usage, ": ") {
+			t.Errorf("-%s's help %q gives no meaning (opsdocs)", f.Name, f.Usage)
+		}
+	})
 	p, err := chunkstore.NewPool(chunkstore.PoolSpec{}, 3)
 	if err != nil {
 		t.Fatal(err)
