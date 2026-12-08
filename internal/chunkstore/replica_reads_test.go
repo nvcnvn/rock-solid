@@ -698,7 +698,6 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 		for n := range c.reps {
 			c.reps[n].Store().SetSessions(c.sessions)
 		}
-		d.det.Lags = func(node uint32) bool { return c.reps[node].Store().Sessions().Version < c.sessions.Version }
 		c.inv.Register(invFencedWrite, func() error { return r.fenceErr })
 	}
 	c.inv.Register(order, func() error {

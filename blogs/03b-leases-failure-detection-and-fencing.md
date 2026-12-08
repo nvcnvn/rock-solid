@@ -503,8 +503,12 @@ fence or been marked down.*
 
 A storage node that was marked down instead of acknowledging cannot finish an old write either:
 marking it down started a new interval of each of its PGs, and once their new primaries have peered,
-no write tagged with an earlier interval completes. It is marked up again only once its heartbeat
-reports the current session table. The session table has its own version, separate from the
+no write tagged with an earlier interval completes. A whole PG can be cut off from the control plane
+and still reach clients, though, so every client write also names a *floor*: the acknowledged
+session-table version its node held when it sent it. A primary orders no write before its own store
+holds the floor's version, fetching the table first, and by then it refuses the fenced client's late
+write. So the lock's next holder, writing on an old placement table to a store that was only marked
+down, still lands after the fence. The session table has its own version, separate from the
 placement table, so a fence never waits behind a rebalance. The fenced client starts a new session,
 unless an operator has marked its node *out of service* so that Kubernetes can move its pods
 elsewhere: the leader then refuses the node any new session, so pods it still runs cannot write

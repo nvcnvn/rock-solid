@@ -308,12 +308,11 @@ func (c *Control) resume(t lease.Time) {
 // an eviction fenced at once, a leader lease that starts no count over, so a new leader counts
 // from its first step, which can come before the old leader's last renewal, a fenced session's
 // locks released at its fence's commit, and an acknowledged version that counts only the nodes
-// this leader heard from or waits for nodes whose disks are marked down, a disk marked up
-// while its node holds an older table, and a raised incarnation named once its version commits,
+// this leader heard from or waits for nodes whose disks are marked down, and a raised incarnation named once its version commits,
 // not once it is acknowledged.
 type sessionPlants struct {
 	deadWaitLease, countOnOwnClock, answerWithoutLease, evictAtOnce, noFullLease bool
-	releaseOnCommit, ackReachableOnly, ackWaitsDown, upWithOldTable              bool
+	releaseOnCommit, ackReachableOnly, ackWaitsDown                              bool
 	answerOnCommit                                                               bool
 	// lostNoReset is voldel's: a disk declared lost starts no new round of a volume's sweeps.
 	lostNoReset bool
