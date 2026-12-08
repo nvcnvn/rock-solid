@@ -37,12 +37,18 @@ func frameLen(inline, data int) int { return headerLen + inline + data }
 // putFrame writes a frame of kind carrying inline and data at the start of dst, which holds
 // frameLen of them, and returns its length.
 func putFrame(dst []byte, kind byte, inline, data []byte) int {
+	n := putHead(dst, kind, inline, data)
+	return n + copy(dst[n:], data)
+}
+
+// putHead writes the header and inline bytes of a frame of kind carrying inline and data at the
+// start of dst, the data to follow them, and returns their length.
+func putHead(dst []byte, kind byte, inline, data []byte) int {
 	dst[0], dst[1] = version, kind
 	binary.LittleEndian.PutUint16(dst[2:], uint16(len(inline)))
 	binary.LittleEndian.PutUint32(dst[4:], uint32(len(data)))
 	n := headerLen + copy(dst[headerLen:], inline)
-	n += copy(dst[n:], data)
-	crc := core.CRC32CUpdate(core.CRC32C(dst[:8]), dst[headerLen:n])
+	crc := core.CRC32CUpdate(core.CRC32CUpdate(core.CRC32C(dst[:8]), dst[headerLen:n]), data)
 	core.PutCRC32C(dst[8:], crc)
 	return n
 }

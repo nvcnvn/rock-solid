@@ -168,8 +168,9 @@ func fastestCollection() time.Duration {
 	return best
 }
 
-// poolBlockBytes is the size of core.Pool's entry per block: its generation and run.
-const poolBlockBytes = 8
+// poolBlockBytes is the size of core.Pool's entry per block: its generation, run, references kept
+// and whether its owner freed it.
+const poolBlockBytes = 16
 
 func TestHeapStaysFlatWhileSlabsFill(t *testing.T) {
 	const half = 512 << 20

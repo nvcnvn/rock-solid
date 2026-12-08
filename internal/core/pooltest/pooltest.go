@@ -31,6 +31,7 @@ func Run(t *testing.T, newPool func(t *testing.T, capacity, maxLive int) Pool) {
 		{"AllocZeroedZeros", zeroed},
 		{"LiveLimit", liveLimit},
 		{"FreedAndStaleHandlesPanic", freedAndStale},
+		{"AKeptBufferOutlivesItsFree", keptOutlivesFree},
 		{"ExhaustionIsAnOrdinaryOutcome", exhaustion},
 	}
 	for _, c := range cases {
@@ -180,6 +181,42 @@ func freedAndStale(t *testing.T, newPool func(int, int) Pool) {
 	}
 	if msg := MustPanic(t, func() { p.Bytes(core.IOBuf{Slot: 9, Gen: 1}) }); !strings.Contains(msg, "slot 9") {
 		t.Fatalf("out of range: %q", msg)
+	}
+}
+
+func keptOutlivesFree(t *testing.T, newPool func(int, int) Pool) {
+	p := newPool(core.BlockSize, 0)
+	b := mustAlloc(t, p, core.BlockSize)
+	p.Bytes(b)[0] = 7
+	p.Keep(b)
+	p.Keep(b)
+	p.Free(b)
+	if msg := MustPanic(t, func() { p.Free(b) }); !strings.Contains(msg, "freed") {
+		t.Fatalf("a second Free of a kept buffer: %q", msg)
+	}
+	p.Release(b)
+	if p.Live() != 1 || p.Bytes(b)[0] != 7 {
+		t.Fatalf("kept once more: live %d, byte %d", p.Live(), p.Bytes(b)[0])
+	}
+	if _, err := p.Alloc(1); err == nil {
+		t.Fatal("a kept buffer's blocks were handed out")
+	}
+	p.Release(b)
+	if p.Live() != 0 || p.Used() != 0 {
+		t.Fatalf("released: live %d used %d", p.Live(), p.Used())
+	}
+	if msg := MustPanic(t, func() { p.Release(b) }); !strings.Contains(msg, "freed") {
+		t.Fatalf("Release of a freed buffer: %q", msg)
+	}
+	kept := mustAlloc(t, p, core.BlockSize)
+	if msg := MustPanic(t, func() { p.Release(kept) }); !strings.Contains(msg, "nothing keeps") {
+		t.Fatalf("Release of a buffer never kept: %q", msg)
+	}
+	p.Keep(kept)
+	p.Release(kept)
+	p.Free(kept)
+	if p.Live() != 0 {
+		t.Fatalf("kept and released before its Free: live %d", p.Live())
 	}
 }
 

@@ -53,8 +53,14 @@ type BufPool interface {
 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
 	// neither frees nor touches until the job comes back, while the loop allocates and frees others.
 	Bytes(b IOBuf) []byte
-	// Free returns a buffer; freeing twice or freeing a stale handle is a fatal error.
+	// Free returns a buffer; freeing twice or freeing a stale handle is a fatal error. A buffer a
+	// driver keeps goes back once the driver releases it.
 	Free(b IOBuf)
+	// Keep takes a driver's reference on a buffer it reads after the action that named it, so the
+	// owner's Free returns the buffer only once Release drops the reference.
+	Keep(b IOBuf)
+	// Release drops a reference Keep took.
+	Release(b IOBuf)
 	// LargestFree is the most bytes one Alloc can take now, a walk of the pool, off the data path.
 	LargestFree() int
 }
