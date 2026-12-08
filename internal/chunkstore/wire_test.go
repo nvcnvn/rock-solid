@@ -38,6 +38,9 @@ func wireCases() []wireCase {
 		if k == KindReplicaWrite || k == KindReplicaPunch {
 			u.Request = 4
 		}
+		if k == KindWrite || k == KindPunch {
+			u.Floor = 8
+		}
 		return u
 	}
 	return []wireCase{

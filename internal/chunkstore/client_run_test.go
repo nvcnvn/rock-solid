@@ -269,6 +269,9 @@ func (n *clientNode) tend() {
 		}
 	}
 	if second := n.ws[1]; !second.reissued && now >= second.start {
+		// The run commits each session table as acknowledged by every store at once, so its
+		// version is the acknowledged one production's floor names.
+		second.cl.SetFloor(c.sessions.Version)
 		second.reissued = true
 		first := n.ws[0]
 		for _, tok := range slices.Sorted(maps.Keys(first.ops)) {
@@ -378,6 +381,16 @@ func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testin
 // an ID it never heard answered. A refusal taken as final, and a refused write completed OK and
 // sent again (each 27 of 30), tell the caller what no final answer said, and a write sent again
 // after its final answer completes twice (30 of 30).
+// Planted, a primary that orders a write whose floor is above its store's session table (the
+// sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 59.
+func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
+	t.Parallel()
+	err := runReadRun(t, 59, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }})
+	if err == nil || !strings.Contains(err.Error(), invLockOrder) {
+		t.Fatalf("seed 59: %v", err)
+	}
+}
+
 func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 	t.Parallel()
 	for _, p := range []struct {

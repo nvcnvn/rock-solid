@@ -116,6 +116,7 @@ sessions/neg-window-per-run	meta.windowPerNode	TestPlantedClientSessionBugs
 sessions/neg-start-out-of-service	meta.acceptOutStart	TestOutOfServiceRefusesStarts
 sessions/neg-start-no-fact-check	meta.startNoFactCheck	TestOutOfServiceRefusesStarts
 sessions/neg-fact-no-head-check	meta.factNoHeadCheck	TestOutOfServiceFailsOnRacingStart
+sessions/neg-floor-skipped	chunkstore.belowFloor	TestPlantedBelowFloorBreaksTheLockOrder
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
@@ -134,6 +135,7 @@ purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChu
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unlink-open	meta.unlinkOpen	TestPlantedRegistryBugsFreeAnOpenOrphan
+purge/neg-punch-no-floor	open	A purger's punch names its session-table floor
 recall/neg-ack-any-recall	open	Cache modes at the owner
 recall/neg-ack-before-size	open	Write-shared I/O
 recall/neg-answer-early	open	Cache modes under the seeded run
