@@ -1,3 +1,4 @@
+# configuration	seconds of TLC with 4 workers, from a hosted gate runner's log or the M4 Pro (about 3 times faster); gate-plan.sh packs model jobs by it and counts an unlisted configuration as 600
 compare/ci.cfg	26
 compare/ci-five.cfg	37
 compare/ci-release.cfg	3

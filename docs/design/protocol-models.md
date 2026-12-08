@@ -33,7 +33,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | 13 `RemovalKeepsCopies` | `invRemoval` |
 | | 14 `ReadsAcked`, `ReadsMapped` | `invReads`, `invReadVersion`, `invLinearizable` |
 | | 15 `IntervalEnds` | `invAsks` |
-| | 16 `AllAnswered` | `invOneReply` |
+| | 16 `AllAnswered`, `AllAnsweredOrBound` | `invOneReply`; the second excuses a PG held by a full disk, which no seeded run fills |
 | | 17 `AckedOnMinLive` | `invAckCopies` |
 | | 18 `NoStranded` | `invStranded` |
 | | 19 `PrimarySource` | `invHasSource` |
@@ -43,15 +43,20 @@ When each run happens in CI is under **Continuous integration** below.
 | | 23 `GiveUpOnlyLost` | `invOnlyLost` |
 | | 24 `AppliedOnce` | `invAppliedOnce`, and the chunk history check (`TestAResentWriteIsAppliedOnce`) |
 | | 25 `StaleOnlyHeard` | `invStaleOnlyHeard` |
+| | 26 `FoundRecovered` | `invRecovered`; for a source down only because its log is full, the full-member tests (`TestPlantedFullDiskBugsBreakTheRun`), as no seeded run fills a disk |
+| | `FullLateServes` | None: no seeded run fills a disk; the full-member tests in `replica_full_test.go` (`TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound`) |
+| | `IdsLogged` | None: conformance compares the store's resend table with the spec's at each `resends` line of an epoch trace |
 | Sessions and fencing | `NoFenceWhileLeased` | `meta`'s `invSessionLease` |
 | | `NoFencedWriteApplied` | `chunkstore`'s `invFencedWrite` |
 | | `LockOrder` | `chunkstore`'s `invLockOrder`, and `meta`'s on the leader side |
 | | `AtMostOneHolder` | `meta`'s `invOneHolder` |
 | | `NoSpuriousTrip` | `meta`'s `invNoTrip` |
 | | `FenceReleasedInTime`, `CrashedClientReleased` | `meta`'s `invLocksFree` |
+| | `NoWriteAfterOutOfService` | None: no seeded run takes a node out of service; `meta`'s `TestOutOfServiceRefusesStarts` and `TestOutOfServiceFailsOnRacingStart` |
 | Cache-mode recall | `NoStaleReadWriteShared` | None yet: phase 7 (Tier 2) registers it |
 | | `CloseToOpen` | None needed: the consistency checker checks close-to-open on every history, and `fsclient`'s `invCloseToOpen` on its runs |
 | | `AppendsKept`, `NoAppendZeros`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
+| | `ReadsOwnWrites` | `fsclient`'s `invOwnWrites` |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
 | | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
@@ -59,9 +64,8 @@ When each run happens in CI is under **Continuous integration** below.
 | | `PurgeSettles` | `fsclient`'s `invSettled`, which bounds it once faults heal |
 | Replica comparison | `VerdictsJust`, `Settled`, `MarkersChecked` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
-| Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded` | None yet: no seeded run changes releases; **Format level in the simulator** registers them |
+| Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | None yet: no seeded run changes releases; **Format level in the simulator** registers them |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
-| | `StaysGone` | None yet: **Volume writers refused** stops the volume's writers before the sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |
@@ -71,6 +75,10 @@ When each run happens in CI is under **Continuous integration** below.
 | | `SwapCommits` | None: the voter replacement tests time the swap |
 | | `ReportsHold` | None: `TestALeaderThatCrashesAfterCommittingTheLeaveRestartsWithItCommitted` |
 | | `NewLeader` | `invNewLeader` |
+| | `NoneReAdded` | None: `raftshard`'s `TestALeaderOnAStalePlanAddsBackNoRemovedReplica` |
+| | `RemovedDeleted` | None: `meta`'s `TestCtlDeletedVoterIsCommittedDeleted` and `TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost` |
+| | `AllStart` | None: `meta`'s `TestCtlNewClusterVotersAllStart` |
+| | `FencedStayDown`, `NewStarts` | None: `meta`'s `TestCtlFencedVoterRefusesItself` and `TestCtlFencedVoterIsFencedAndANewVoterStarts` |
 | | None: no spec step of a halted replica takes an append or a vote | `invHaltedStill` |
 
 What no model checks, and what does instead:
@@ -88,7 +96,7 @@ Some rules and properties of the epoch model have no negative configuration, and
 - A primary asks for the next interval only once nothing of the PG waits (`AskNext`). Removing it leaves every `ci-faults` property passing, since a version a request came too soon for is settled by peering like any other; what the rule saves is refusing clients whose write would have completed, which no property states.
 - A member that logged a version in part is left off the list by its newest whole version. The model's logs hold whole versions, so `ci-tears` draws such members (`U`) only for their say in the keep rule; that the member holds the part gated, after a crash or a failed write, and drops it as it settles rests on the store (`TestAMemberLeftOffUnderAPartNoCrashLeftReadsTheKeptVersion`, and the plant `settleTorn` in `TestSettleTornMapsADroppedVersion`), and that listing it leaves a chunk unfound on the replica plant `listTorn` (`TestListTornLeavesTheKeptVersionUnfound`).
 - Such a member gives way to a version an up member holds clean (the `U` case of `Kept`). Removing it leaves every `ci-tears` property passing, since the member left off is a source of the older version peering then keeps; what the rule saves is dropping a version other members hold clean and recovering them from the torn member alone, which no property states (`TestAMemberHoldingAVersionInPartDoesNotVetoIt`).
-- Properties 3, 8 and 9 have no negative configuration of their own, since the only rules whose removal breaks them are the ones they restate.
+- Properties 3 and 9, and 8's `ImageRecoveryKept`, have no negative configuration of their own, since the only rules whose removal breaks them are the ones they restate. 8's `MergesOnKept` has three (`neg-merge-on-dropped`, `neg-recover-from-listed`, `neg-recover-no-source`).
 
 **From spec to code.** The aim of this layer is to know that the code runs a protocol TLC has checked. New bugs are welcome, but they are not what it is measured by. That splits into two questions, with two checks:
 
