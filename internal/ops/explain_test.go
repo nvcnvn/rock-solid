@@ -304,3 +304,15 @@ func TestOneCopyLeftNamesAPGAlreadyAtOneCleanCopy(t *testing.T) {
 		}
 	}
 }
+
+// The control-plane group's document gives each voter read its progress, as a metadata group's
+// does: with none, the group screen says every voter of a read, healthy control plane "not read:
+// its node did not answer".
+func TestControlPlaneGroupGivesEachVotersProgress(t *testing.T) {
+	d, _ := newCluster(1).status().ExplainDoc("group", "control-plane")
+	for _, vo := range d.Group.Voters {
+		if !slices.ContainsFunc(d.Group.Replicas, func(r GroupReplica) bool { return r.ID == vo.ID && r.Progress != "" && r.Progress != "unknown" }) {
+			t.Errorf("control-plane voter %d on node %d has no replica with its progress: %+v", vo.ID, vo.Node, d.Group.Replicas)
+		}
+	}
+}
