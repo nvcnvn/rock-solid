@@ -202,3 +202,24 @@ func TestExplainDiskSaysItIsKeptUpSlowAndItsQueue(t *testing.T) {
 		}
 	}
 }
+
+// Explain disk's floor line says when the gated write's PG no longer names the disk, which drops
+// the write at its next activated interval, and when the store has stopped, which drops nothing
+// (recrate B4).
+func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
+	c := newCluster(1)
+	k := &c.node(1).Disks[0]
+	k.Floor = ReplayFloor{Held: true, Gated: true, Pool: 1, PG: 9, AgeUs: 1, LagBytes: 96 << 20, WindowBytes: 64 << 20}
+	s, _ := c.status().Explain("disk", "1")
+	if strings.Contains(s, "no longer names") {
+		t.Fatalf("a floor held for a PG not in the map:\n%s", s)
+	}
+	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[0].Disk = 7
+	k.Floor.PG, k.Error = 0, "in doubt"
+	s, _ = c.status().Explain("disk", "1")
+	for _, want := range []string{" no longer names this disk, so its store drops the write once the PG activates an interval without it", "; its store has stopped, so nothing drops the write until it opens again\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain disk lacks %q:\n%s", want, s)
+		}
+	}
+}

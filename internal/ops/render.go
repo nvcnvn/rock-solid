@@ -550,6 +550,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if f.CleanerShort {
 				b.WriteString(", and the cleaner is short of clean_free")
 			}
+			if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == f.Pool && p.PG == f.PG }); f.Gated && i >= 0 &&
+				!slices.ContainsFunc(st.PGs[i].Members, func(m PGMember) bool { return m.Disk == d.Disk }) {
+				b.WriteString(fmt.Sprintf("; PG %d.%d no longer names this disk, so its store drops the write once the PG activates an interval without it", f.Pool, f.PG))
+			}
+			if d.Error != "" {
+				b.WriteString("; its store has stopped, so nothing drops the write until it opens again")
+			}
 			b.WriteString("\n")
 		}
 		if s := d.Space; s.ReserveSegments != 0 {
