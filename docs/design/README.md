@@ -93,7 +93,7 @@ The files in reading order, each with its sections:
 - [Alternatives considered: runtime, leases, testing and operations](alternatives-runtime.md)
   - Runtime and network · Leases and clocks · Testing · Operations and upgrades
 - [Roadmap and open questions](roadmap.md)
-  - Open questions
+  - Phases · Open questions: Safety and availability · Performance and defaults · Operating
 - [Learning project](learning-project.md)
   - Done-when checkpoints
 - [Spikes and studies](spikes.md)
