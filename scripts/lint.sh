@@ -1,7 +1,7 @@
 #!/bin/bash
-# Runs the model gate, the file size limits, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the file size limits, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
-# with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, land, the
+# with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the
 # plants analyzer, gate-branch's plan and the SQLite helper, the ops test that reads the design and the operator pages' tests, run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
@@ -16,6 +16,7 @@ esac
 
 scripts/model-gate.sh
 scripts/sizes.sh
+scripts/dep-paths.sh --check
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
 for f in scripts/*.sh; do bash -n "$f"; done
@@ -41,6 +42,7 @@ script_test() {
 }
 script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
 script_test sizes-test.sh 'scripts/sizes*'
+script_test dep-paths-test.sh 'scripts/dep-paths*'
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'

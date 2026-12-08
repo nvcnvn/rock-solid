@@ -1,5 +1,5 @@
 #!/bin/bash
-# Spec conformance: runs the simulator's conformance traces and has TLC 1.7.4 check each is a behavior
+# Spec conformance: runs the simulator's conformance traces and has the TLC scripts/models.sh pins check each is a behavior
 # of its model ("From spec to code" in docs/design.md): a trace named voters-* of models/voters/voters.tla,
 # any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
 # workflow for a change to a path in scripts/conform-paths.
@@ -38,8 +38,7 @@ cd "$(dirname "$0")/.."
 # peaks at 2.4 GB on the M4 Pro; at two it peaks at 0.6 GB and takes no longer.
 export GOFLAGS="${GOFLAGS:+$GOFLAGS }-parallel=2"
 
-version=1.7.4
-jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$version.jar
+jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar
 [ -f "$jar" ] || scripts/models.sh fetch
 end=
 [ -z "${DEADLINE:-}" ] || end=$(($(date +%s) + DEADLINE))

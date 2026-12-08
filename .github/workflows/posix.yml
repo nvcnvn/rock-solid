@@ -1,5 +1,6 @@
 # The POSIX and fsx suites (scripts/posix.sh) over real FUSE mounts on a hosted runner: nightly, on
-# demand, and on a push to a gate branch that changes the mount's code. Not part of the gate.
+# demand, and on a push to a gate branch that changes what the daemon builds from (scripts/dep-paths.sh writes the
+# paths). Not part of the gate.
 name: posix
 
 on:
@@ -9,12 +10,27 @@ on:
   push:
     branches: [gate/**]
     paths:
-      - cmd/rock-solid/mount*.go
-      - internal/frontend/**
+      - cmd/rock-solid/**
+      - internal/chunkstore/**
+      - internal/core/**
+      - internal/csi/**
+      - internal/disklog/**
+      - internal/driver/tcp/**
+      - internal/driver/uring/**
+      - internal/frontend/fuse/**
       - internal/fsclient/**
       - internal/fuseproto/**
+      - internal/lease/**
+      - internal/loop/**
+      - internal/lsm/**
       - internal/meta/**
       - internal/node/**
+      - internal/ops/**
+      - internal/raftshard/**
+      - internal/trace/**
+      - third_party/raft/**
+      - go.mod
+      - go.sum
       - scripts/posix*
       - .github/workflows/posix.yml
 

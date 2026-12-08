@@ -1,12 +1,42 @@
+# scripts/maelstrom.sh on a hosted runner: nightly, on demand, and on a push or pull request that changes what
+# tools/maelstrom builds from (scripts/dep-paths.sh writes the paths).
 name: maelstrom
 
 on:
+  schedule:
+    - cron: "7 2 * * *"
   workflow_dispatch:
   push:
     branches: [gate/**]
-    paths: [internal/raftshard/**, internal/lease/**, internal/core/**, third_party/raft/**, tools/maelstrom/**, scripts/maelstrom.sh, go.mod, go.sum, .github/workflows/maelstrom.yml]
+    paths:
+      - internal/core/**
+      - internal/disklog/**
+      - internal/fuseproto/**
+      - internal/lease/**
+      - internal/raftshard/**
+      - internal/sim/**
+      - internal/trace/**
+      - third_party/raft/**
+      - tools/maelstrom/**
+      - go.mod
+      - go.sum
+      - scripts/maelstrom.sh
+      - .github/workflows/maelstrom.yml
   pull_request:
-    paths: [internal/raftshard/**, internal/lease/**, internal/core/**, third_party/raft/**, tools/maelstrom/**, scripts/maelstrom.sh, go.mod, go.sum, .github/workflows/maelstrom.yml]
+    paths:
+      - internal/core/**
+      - internal/disklog/**
+      - internal/fuseproto/**
+      - internal/lease/**
+      - internal/raftshard/**
+      - internal/sim/**
+      - internal/trace/**
+      - third_party/raft/**
+      - tools/maelstrom/**
+      - go.mod
+      - go.sum
+      - scripts/maelstrom.sh
+      - .github/workflows/maelstrom.yml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

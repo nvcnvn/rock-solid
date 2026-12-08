@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ $# -ge 1 ] || { echo "usage: $0 <model> [pathcost-*.cfg ...]" >&2; exit 2; }
 scripts/models.sh fetch
-jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar
+jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar
 model=${1#models/}
 shift
 cfgs=${*:-$(cd "models/$model" && ls pathcost-*.cfg)}

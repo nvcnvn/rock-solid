@@ -44,7 +44,7 @@ mkdir -p "$out"
 [ "$out" -ef "models/$m" ] || cp "models/$m/$m.tla" "$out/"
 mod=near_$name cfg=near-$name.cfg
 
-jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar
+jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar
 # The behavior TLC printed for the check: each state's conjuncts of the model's variables, the trace
 # spec's own dropped, as $work/near-states/<k>.
 tvars=" $(sed -n 's/^VARIABLES* //p' "models/$m/trace_$t.tla" | tr ',' ' ') "

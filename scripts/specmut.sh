@@ -11,6 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ $# -ge 1 ] || { echo "usage: $0 <model> [cfg ...]" >&2; exit 2; }
 scripts/models.sh fetch
+jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar
 model=${1#models/}
 shift
 # The binary runs in place of this script, so a signal to its PID reaches specmut, which stops its
@@ -19,5 +20,5 @@ tmp=${TMPDIR:-/tmp}
 find "$tmp" -maxdepth 1 -name 'specmut-bin.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 bin=$(mktemp -d "$tmp/specmut-bin.XXXXXX")/specmut
 go build -o "$bin" ./tools/specmut
-exec "$bin" -jar "${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar" \
+exec "$bin" -jar "$jar" \
 	-jobs "${JOBS:-1}" -workers "${WORKERS:-1}" -heap "${HEAP:-2g}" -limit "${LIMIT:-600}" -part "${PART:-1/1}" "models/$model" "$@"

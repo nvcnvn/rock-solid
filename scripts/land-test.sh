@@ -34,7 +34,7 @@ git add . && git commit -q -m main && git remote add origin "$tmp/origin.git" &&
 # branch NAME: commits the files written since main on a branch of main, pushed as gate/NAME.
 branch() { git checkout -q -b "$1" main && git add . && git commit -q -m "$1" && git push -q origin "$1:gate/$1" && git checkout -q main; }
 echo x >internal/node/x.go && branch t
-mkdir -p cmd && echo x >cmd/x.go && branch u
+mkdir -p cmd docs/operator && echo x >cmd/x.go && echo x >docs/operator/getting-started.md && branch u
 
 # expect WANT RUNS DISPATCHES MESSAGE: with RUNS on the commit, land.sh --check of gate/$gate (default t)
 # exits WANT, dispatches DISPATCHES workflows and prints MESSAGE.
