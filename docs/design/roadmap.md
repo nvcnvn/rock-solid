@@ -1,6 +1,6 @@
 # Roadmap and open questions
 
-Build order puts the simulator before any real driver and ships RWX file storage as the first usable product. Each phase ends with something that runs and is tested. Phases 1 to 7 are broken into reviewable components, with their state and tests, in the [build checklist](../checklist/README.md).
+Build order puts the simulator before any real driver and ships RWX file storage as the first usable product. Each phase ends with something that runs and is tested. Phases 1 to 7 are broken into reviewable components, with their state and tests, in the [build checklist](../checklist/README.md); their nice-to-have items, which the first usable product does without, wait in [Later](../checklist/later.md#later-nice-to-have).
 
 1. **Sans-IO core and simulator.** The Go module with its lint and sans-IO analyzer; a single-node ChunkStore with the per-disk log, extent index, partial blocks merged into whole ones, punch, its cleaner and the LSM index; the simulated disk with the full fault model; the invariant checker.
 2. **Protocol models.** TLA+ models, checked with TLC, of epoch changes (per-PG intervals, peering, restarts, primary read leases and Raft leader fortification on the same loop-pair leases), sessions and fencing, cache-mode recalls, and purges, before the real protocols. Epoch changes are one spec with configurations weighted towards leases or peering, since its central property needs both. Later protocols get their models in the phases that build them.

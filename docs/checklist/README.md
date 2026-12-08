@@ -2,7 +2,7 @@
 
 Phases 1 to 5 of the [roadmap](../design/roadmap.md#roadmap-and-open-questions) produce nothing a user can run; phase 6, the file frontend, is the first usable product. This list breaks phases 1 to 7 into building blocks that can each be reviewed on their own. An item is a **component** (a state machine or driver), a **lib** (a dependency or a shared encoding) or a **test** (a suite, harness or measurement). Each one names its package under `internal/` and what must hold before it is reviewed. The design lives in [docs/design/](../design/README.md); items link to it rather than restate it. Each item ends with its test plan: what its tests must show, by test name. An item's open question is settled in the design before the item is reviewed.
 
-Items are in build order within a phase. An item can start once the items it uses are reviewed.
+Items are in build order within a phase. An item can start once the items it uses are reviewed. Phase 6 is the minimum usable product, so an open item of phases 1 to 6 stays in its phase when it bears on correctness, data safety, stability, performance, a feature the roadmap promises (the web UI among them) or the runs that prove it works; test-harness polish, fleet tooling, extra views and second ways to do what works wait in [Later](later.md), which no phase waits for.
 
 **Every item, before review**
 
@@ -48,3 +48,5 @@ One file per phase, or per part of a long one, in build order:
   - File system test runs
 - [Phase 7: Tier 2 cache coherence](phase-7.md)
   - Cache modes · Real mounts and SMB · Seeing it work
+- [Later: nice to have](later.md)
+  - Phase 1 · Phase 4 · Phase 6
