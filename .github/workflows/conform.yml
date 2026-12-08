@@ -48,8 +48,8 @@ env:
   DEADLINE: "19200"
 
 jobs:
-  # A gate's run takes five hosted runners side by side: the sweep in two halves of seeds and the
-  # plants in conform.sh's three parts. A hosted runner's traces take about 1.6 times the SYS-2's. A nightly run, hours long, stays on the
+  # A gate's run takes eight hosted runners side by side: the scripted traces, the sweep in three
+  # parts of seeds and the plants in four of conform.sh's parts. A hosted runner's traces take about 1.6 times the SYS-2's. A nightly run, hours long, stays on the
   # SYS-2, never for a pull request: a fork's code must not run on it. It keeps its Go cache on its own disk.
   traces:
     if: inputs.scripted || github.event_name != 'pull_request'
@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.scripted && '[{"mode":"sweep","part":"0"},{"mode":"sweep","part":"20"},{"mode":"plants","part":"slow"},{"mode":"plants","part":"rest"},{"mode":"plants","part":"resend"}]' || '[{"mode":"sweep","part":""},{"mode":"plants","part":""}]') }}
+        include: ${{ fromJSON(inputs.scripted && '[{"mode":"sweep","part":"scripted"},{"mode":"sweep","part":"0-12"},{"mode":"sweep","part":"13-25"},{"mode":"sweep","part":"26-39"},{"mode":"plants","part":"slow"},{"mode":"plants","part":"rest1"},{"mode":"plants","part":"rest2"},{"mode":"plants","part":"resend"}]' || '[{"mode":"sweep","part":""},{"mode":"plants","part":""}]') }}
     runs-on: ${{ inputs.scripted && 'ubuntu-latest' || fromJSON('["self-hosted", "sys2"]') }}
     timeout-minutes: 340
     steps:
@@ -76,14 +76,16 @@ jobs:
           INPUT_FIRST: ${{ inputs.first }}
           SCRIPTED: ${{ inputs.scripted }}
           PART: ${{ matrix.part }}
-        # The gate runs seeds 0 to 39, 20 from PART in each sweep job, and the scripted traces, which take
-        # no seed, in the first job only; a nightly run sweeps new ones. Go's regexp has no lookahead, so
-        # the second job's pattern spells out "TestConform but not TestConformSc".
+        # The gate runs the scripted traces, which take no seed, in a job of their own, and seeds 0 to 39
+        # in parts, PART naming the first and last seed; a nightly run sweeps new ones. Go's regexp has
+        # no lookahead, so the parts' pattern spells out "TestConform but not TestConformSc".
         run: |
           if [ "$SCRIPTED" = true ]; then
-            conform=TestConform
-            [ "$PART" = 0 ] || conform='^TestConform([^S]|S[^c])'
-            printf 'first=%s\ncount=20\nrun=%s|%s\n' "$PART" "$conform" "$RUN" >>"$GITHUB_OUTPUT"
+            if [ "$PART" = scripted ]; then
+              printf 'first=0\ncount=1\nrun=^TestConformSc\n' >>"$GITHUB_OUTPUT"
+            else
+              printf 'first=%s\ncount=%s\nrun=^TestConform([^S]|S[^c])|%s\n' "${PART%-*}" $((${PART#*-} - ${PART%-*} + 1)) "$RUN" >>"$GITHUB_OUTPUT"
+            fi
             exit
           fi
           first=$INPUT_FIRST
