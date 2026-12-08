@@ -367,8 +367,8 @@ type LogSpace struct {
 
 // ReplayFloor is what holds a disk's replay floor and what waits on it: the oldest write durable
 // but not mapped, as a gated write its PG has not decided is, past which no checkpoint moves the
-// floor (Held, whether gated, its PG and age), the log bytes made durable since it, which a restart
-// replays (since the store opened, for a write replay held), the segments and chunk slots the
+// floor (Held, whether gated, its PG and age), the log bytes the store's own writes made durable
+// since it, relogs and cleaning aside (since the store opened, for a write replay held), the segments and chunk slots the
 // cleaner keeps for the floor, whether the store is short of clean_free while they wait, and the
 // disk's replay window, max_replay_bytes.
 type ReplayFloor struct {
