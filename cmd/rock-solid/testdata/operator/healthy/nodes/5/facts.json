@@ -25,6 +25,7 @@
     "recovery_bytes_per_s": 0,
     "smart_age_us": 0,
     "smart_error": "",
+    "temperature_kelvin": 0,
     "wear_percent": 0,
     "written_bytes": 0,
     "written_last_day_bytes": 0
@@ -122,6 +123,7 @@
     "recovery_bytes_per_s": 0,
     "smart_age_us": 0,
     "smart_error": "",
+    "temperature_kelvin": 0,
     "wear_percent": 0,
     "written_bytes": 0,
     "written_last_day_bytes": 0

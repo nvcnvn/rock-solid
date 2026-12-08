@@ -424,10 +424,12 @@ type DiskHealth struct {
 	ChecksumErrors     uint32    `json:"checksum_errors"`
 	ChecksumErrorAgeUs core.Tick `json:"checksum_error_age_us"`
 	WearPercent        uint8     `json:"wear_percent"`
-	WrittenBytes       uint64    `json:"written_bytes"`
-	WrittenDayBytes    uint64    `json:"written_last_day_bytes"`
-	RecoveryRate       uint64    `json:"recovery_bytes_per_s"`
-	LastRebuildRate    uint64    `json:"last_rebuild_bytes_per_s"`
+	// TemperatureK is the drive's composite temperature in kelvin at its last SMART read, 0 before one.
+	TemperatureK    uint16 `json:"temperature_kelvin"`
+	WrittenBytes    uint64 `json:"written_bytes"`
+	WrittenDayBytes uint64 `json:"written_last_day_bytes"`
+	RecoveryRate    uint64 `json:"recovery_bytes_per_s"`
+	LastRebuildRate uint64 `json:"last_rebuild_bytes_per_s"`
 
 	// SMARTError is why the last SMART read failed, "" when it did not: not NVMe, no
 	// CAP_SYS_ADMIN, the controller's NVMe status, a timeout, or not read yet. The SMART fields

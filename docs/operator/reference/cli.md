@@ -168,7 +168,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-actions` |  | serve the node actions on the --listen address, to anyone there who holds the URL |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-ctl` |  | the control-plane group's voters the node actions go to, as node=host:port, comma-separated |
+| `-ctl` |  | the control-plane group's voters the node actions go to, as node=host:port, comma-separated; without it the actions are off |
 | `-from` |  | read the node answers saved in these comma-separated `dirs` in place of a cluster, each file one node's GET /facts answer, read at the newest file's modification time, a node-<id>.down file saying why that node has none, or support bundles, unpacked or as their .tar.gz, read at the time their manifest says they were made; each read takes the next directory by that time, the last read again once they run out |
 | `-group` | `1` | the control-plane group's ID |
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |

@@ -151,3 +151,22 @@ func TestDryRunSendsThePreviewAlone(t *testing.T) {
 		t.Fatalf("exit %d, sent %+v, printed %s%s", code, sent, out.String(), errs.String())
 	}
 }
+
+// -dry-run wins over -yes in any order: the UI's preview appends -dry-run after whatever the page's
+// fields hold, so a "for" field holding "1h -yes" still sends only the preview.
+func TestDryRunWinsOverYes(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := savedVoter(t, true)
+	for _, args := range [][]string{{"maintenance", "3", "-for", "1h", "-yes", "-dry-run"}, {"refill", "3", "-dry-run", "-yes"}} {
+		var sent []bool
+		n := nodeAct{send: func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
+			sent = append(sent, a.DryRun)
+			return meta.AdminAnswer{Preview: &chunkstore.Delta{}}, nil
+		}}
+		var out, errs strings.Builder
+		code := n.run(append(args, "-ctl", "1=127.0.0.1:1", "-from", dir, "-kubectl", "none"), strings.NewReader(""), &out, &errs)
+		if code != 0 || len(sent) != 1 || !sent[0] {
+			t.Errorf("%v exits %d, sent %v (dry run each): %s%s", args, code, sent, out.String(), errs.String())
+		}
+	}
+}

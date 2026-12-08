@@ -30,19 +30,21 @@ const (
 	smartFile = "smart.json"
 )
 
-// smartLog is what the failing predicate and the wear forecast read of an NVMe SMART / Health
-// Information log page: the critical warning, the percentage used, data units written in bytes and
-// media errors.
+// smartLog is what the failing predicate, the wear forecast and the nodes screen read of an NVMe
+// SMART / Health Information log page: the critical warning, the percentage used, the composite
+// temperature in kelvin, data units written in bytes and media errors.
 type smartLog struct {
 	warning, wear  uint8
+	kelvin         uint16
 	written, media uint64
 }
 
 // parseSMART decodes log page 02h (NVMe base specification, "SMART / Health Information"): byte 0
-// critical warning, byte 5 percentage used, bytes 48-63 data units written in thousands of 512-byte
-// units, bytes 160-175 media and data integrity errors; the counters' high halves are left out.
+// critical warning, bytes 1-2 composite temperature, byte 5 percentage used, bytes 48-63 data units
+// written in thousands of 512-byte units, bytes 160-175 media and data integrity errors; the
+// counters' high halves are left out.
 func parseSMART(b *[512]byte) smartLog {
-	return smartLog{warning: b[0], wear: b[5], written: binary.LittleEndian.Uint64(b[48:]) * 512_000, media: binary.LittleEndian.Uint64(b[160:])}
+	return smartLog{warning: b[0], wear: b[5], kelvin: binary.LittleEndian.Uint16(b[1:]), written: binary.LittleEndian.Uint64(b[48:]) * 512_000, media: binary.LittleEndian.Uint64(b[160:])}
 }
 
 // nvmeAdminCmd is struct nvme_admin_cmd of <linux/nvme_ioctl.h>.
@@ -220,7 +222,7 @@ func (s *smart) sample(path string, page *[512]byte, now time.Time) {
 		r.health.SMARTError = smartError(err)
 		return
 	}
-	h := ops.DiskHealth{CriticalWarning: l.warning, WearPercent: l.wear, WrittenBytes: l.written, MediaErrors: l.media}
+	h := ops.DiskHealth{CriticalWarning: l.warning, WearPercent: l.wear, TemperatureK: l.kelvin, WrittenBytes: l.written, MediaErrors: l.media}
 	ss := s.samples[key]
 	grew := len(ss) == 0 || now.Sub(ss[len(ss)-1].At) >= time.Hour
 	if grew {
@@ -280,7 +282,7 @@ func (s *smart) fill(path string, now time.Time, h *ops.DiskHealth) {
 		return
 	}
 	h.CriticalWarning, h.WearPercent, h.WrittenBytes, h.MediaErrors = r.health.CriticalWarning, r.health.WearPercent, r.health.WrittenBytes, r.health.MediaErrors
-	h.MediaErrorsDay, h.WrittenDayBytes, h.SMARTError = r.health.MediaErrorsDay, r.health.WrittenDayBytes, r.health.SMARTError
+	h.MediaErrorsDay, h.WrittenDayBytes, h.SMARTError, h.TemperatureK = r.health.MediaErrorsDay, r.health.WrittenDayBytes, r.health.SMARTError, r.health.TemperatureK
 	if !r.at.IsZero() {
 		h.SMARTAgeUs = core.Tick(now.Sub(r.at) / time.Microsecond)
 	} else if h.SMARTError == "" {

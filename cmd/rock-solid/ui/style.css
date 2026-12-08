@@ -62,11 +62,13 @@ th.split, td.split { border-left: 2px solid var(--line); }
 .capline b { font-size: 13px; min-width: 4ch; text-align: right; }
 .capbar { flex: 1; position: relative; height: 14px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .capbar span { position: absolute; inset: 0 auto 0 0; background: var(--s0); }
-#drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100%); background: var(--panel); border-left: 1px solid var(--line);
+#drawer, #act { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100%); background: var(--panel); border-left: 1px solid var(--line);
   box-shadow: -8px 0 24px rgba(0,0,0,.15); padding: 16px 20px; overflow: auto; display: none; }
-#drawer.open { display: block; }
-#drawer pre { white-space: pre; overflow-x: auto; font: 12.5px/1.5 ui-monospace, Menlo, monospace; }
-#drawer .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+#drawer.open, #act.open { display: block; }
+#act label { display: inline-block; margin-right: 12px; }
+#act input[type=text], #act input:not([type]) { background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font: inherit; }
+#drawer pre, #act pre { white-space: pre; overflow-x: auto; font: 12.5px/1.5 ui-monospace, Menlo, monospace; }
+#drawer .top, #act .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 #drawer .top code { flex: 1; }
 .s0 { --sc: var(--s0); --sbg: var(--s0-bg); } .s1 { --sc: var(--s1); --sbg: var(--s1-bg); } .s2 { --sc: var(--s2); --sbg: var(--s2-bg); }
 .s3 { --sc: var(--s3); --sbg: var(--s3-bg); } .s4 { --sc: var(--s4); --sbg: var(--s4-bg); } .s5 { --sc: var(--s5); --sbg: var(--s5-bg); }
@@ -102,3 +104,8 @@ td .none { font-size: 12.5px; }
 }
 main > *, .cols > * { min-width: 0; }
 .headline ul.why { margin: -4px 0 10px; }
+#act pre { white-space: pre-wrap; }
+.scroll td:first-child { white-space: nowrap; }
+td.acts button { margin: 0 4px 4px 0; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.nowrap { white-space: nowrap; }

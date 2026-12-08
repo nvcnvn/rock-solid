@@ -19,9 +19,10 @@ import (
 func TestSMARTGrowthOverADay(t *testing.T) {
 	var page [512]byte
 	page[0], page[5] = 0x04, 7
+	binary.LittleEndian.PutUint16(page[1:], 311)
 	binary.LittleEndian.PutUint64(page[48:], 3)
 	binary.LittleEndian.PutUint64(page[160:], 9)
-	if l := parseSMART(&page); l != (smartLog{warning: 4, wear: 7, written: 1_536_000, media: 9}) {
+	if l := parseSMART(&page); l != (smartLog{warning: 4, wear: 7, kelvin: 311, written: 1_536_000, media: 9}) {
 		t.Fatalf("decoded %+v", l)
 	}
 	dir := t.TempDir()

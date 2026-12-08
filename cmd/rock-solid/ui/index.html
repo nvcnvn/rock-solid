@@ -11,6 +11,12 @@
 <header><b>rock-solid</b><span class="meta" id="meta">reading the cluster…</span><span id="poll"></span></header>
 <main id="main"></main>
 <aside id="drawer" aria-label="explain"><div class="top"><code id="drawer-cmd"></code><span class="none" id="drawer-at"></span><button class="cmd" id="drawer-close">Close</button></div><pre id="drawer-text"></pre></aside>
+<aside id="act" class="panel" aria-label="node action"><div class="top"><b id="act-title"></b><button class="cmd" id="act-cancel">Cancel</button></div>
+<p id="act-what"></p>
+<p><label id="act-for-row">for <input id="act-for" value="1h" size="6"></label> <label id="act-force-row"><input type="checkbox" id="act-force"> -force: take the mark although safe-to-stop says no</label></p>
+<p><code id="act-cmd"></code></p>
+<div class="top"><button class="cmd" id="act-preview">Preview</button><button class="cmd" id="act-run" disabled>Run it</button><span class="none">Run takes the preview's command, and only after it.</span></div>
+<pre id="act-out"></pre></aside>
 <script src="/app.js"></script>
 </body>
 </html>

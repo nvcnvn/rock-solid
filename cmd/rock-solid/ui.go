@@ -235,7 +235,7 @@ func newUI(args []string, stderr io.Writer) (*ui, string, int) {
 	u.poll.c.flags(fs)
 	listen := fs.String("listen", "127.0.0.1:9411", "the address to serve on, the host:port the browser names; given, the node actions are off unless --actions")
 	actions := fs.Bool("actions", false, "serve the node actions on the --listen address, to anyone there who holds the URL")
-	ctls := fs.String("ctl", "", "the control-plane group's voters the node actions go to, as node=host:port, comma-separated")
+	ctls := fs.String("ctl", "", "the control-plane group's voters the node actions go to, as node=host:port, comma-separated; without it the actions are off")
 	group := fs.Uint64("group", 1, "the control-plane group's ID")
 	if err := fs.Parse(args); err != nil {
 		return nil, "", ops.ExitUsage
@@ -253,7 +253,9 @@ func newUI(args []string, stderr io.Writer) (*ui, string, int) {
 	}
 	listenSet := false
 	fs.Visit(func(f *flag.Flag) { listenSet = listenSet || f.Name == "listen" })
-	if (!listenSet || *actions) && len(u.poll.c.from) == 0 {
+	if (!listenSet || *actions) && len(u.poll.c.from) == 0 && *ctls == "" {
+		fmt.Fprintln(stderr, "rock-solid ui: node actions off: no --ctl names the control-plane voters to send them to")
+	} else if (!listenSet || *actions) && len(u.poll.c.from) == 0 {
 		c := &u.poll.c
 		u.actions = []string{"--ctl", *ctls, "--group", strconv.FormatUint(*group, 10),
 			"--cluster", c.cluster, "--nodes", c.nodes, "--admin-port", c.port, "--kubectl", c.kubectl, "--timeout", c.timeout.String()}

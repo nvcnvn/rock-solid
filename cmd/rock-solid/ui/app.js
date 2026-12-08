@@ -3,8 +3,8 @@
 // TestPageReadsDocumentFields checks against the json tags of internal/ops: st Status, n NodeStatus,
 // d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, r Rebuild, it Item, v Violation,
 // cm MapSource, pl PoolState, pd PoolDisk; of explain's document x ExplainDoc, pm PGMember, src Source,
-// pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, hl DiskHealth, lf LogFill and
-// sg Segments. The test refuses ?., a document variable indexed with [ or destructured,
+// pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, hl DiskHealth, lf LogFill,
+// sg Segments and au AuditRecord. The test refuses ?., a document variable indexed with [ or destructured,
 // var.field.field, which it could not check, and explain's lines, the command line's text.
 const LEARN = document.body.dataset.learn, ACTIONS = document.body.dataset.actions === "true";
 const expanded = new Set();
@@ -108,9 +108,9 @@ function tiles(st) {
   const mountState = (m) => m.state === "working" ? ["s0", "working"] : m.state === "cut off" ? ["s3", "cut off"] : m.state === "can't reach" ? ["s5", "can't reach"] : ["s1", m.state];
   const pgs = [5, 4, 3, 2, 1, 0].flatMap((worst) => st.pgs.filter((p) => p.health === worst && pgState(p)[0] !== "s0"));
   return h("div", { class: "tiles" },
-    tile("Nodes", count(nodes, (n) => reach(n) || (n.mark === "down" ? ["s3", "down"] : ["s0", "read"])), nodeBad, learn("03b-leases-failure-detection-and-fencing.md", "4-failure-detection", "failure detection")),
+    tile("Nodes", count(nodes, (n) => reach(n) || (n.mark === "down" ? ["s3", "down"] : ["s0", "read"])), nodeBad, learn("03b-leases-failure-detection-and-fencing.md", "4-failure-detection", "failure detection"), "#nodes"),
     tile("Disks", count(st.disks, diskState), st.disks.filter((d) => diskState(d)[0] !== "s0").map((d) => ({ cls: diskState(d)[0], cmd: "rock-solid explain disk " + d.disk,
-      text: "disk " + d.disk + " on " + nodeName(d.node) + ": " + d.concerns.join("; ") + (d.cause ? " (" + d.cause + ")" : "") }))),
+      text: "disk " + d.disk + " on " + nodeName(d.node) + ": " + d.concerns.join("; ") + (d.cause ? " (" + d.cause + ")" : "") })), null, "#nodes"),
     tile("Placement groups", count(st.pgs, pgState), pgs.map((p) => ({ cls: pgState(p)[0], cmd: "rock-solid explain pg " + p.pool + "." + p.pg,
       text: "PG " + p.pool + "." + p.pg + ": " + (p.known ? p.clean + " of " + p.replicas + " clean" : "copies unknown") + (p.recovering ? ", recovering" : "") })),
       learn("02-chunks-and-placement.md", "placement-groups-hash-chunks-into-buckets", "placement groups")),
@@ -199,7 +199,7 @@ function route() {
   const hash = decodeURIComponent(location.hash.slice(1));
   const [kind, name] = hash.split("/");
   if (hash.startsWith("rock-solid ")) { screen = null; openExplain(hash); }
-  else screen = kind === "groups" ? { kind } : SCREENS.includes(kind) && name ? { kind, name } : null;
+  else screen = kind === "groups" || kind === "nodes" ? { kind } : SCREENS.includes(kind) && name ? { kind, name } : null;
   if (!screen || xdoc && (xdoc.kind !== screen.kind || xdoc.name !== screen.name)) xdoc = null;
   window.scrollTo(0, 0);
   poll();
@@ -280,14 +280,15 @@ function diskScreen(x) {
   const pgsOf = (list) => list.map((pn, i) => [i ? ", " : "", screenLink("pg", pn.pool + "." + pn.pg, pn.pool + "." + pn.pg)]);
   const one = x.pgs_left_one_copy_if_lost || [], unknown = x.pgs_copies_unknown || [], pgs = x.pgs || [], down = d.mark === "down";
   const rebuild = (x.coming_up || []).find((it) => it.rule === "rebuild_pending");
-  const lost = h("section", { class: one.length ? "s2" : "" }, h("h2", {}, down ? "While it is down" : "If it fails"),
+  const lost = h("section", {}, h("h2", {}, down ? "While it is down" : "If it fails"),
     down && pgs.length ? h("p", {}, "Its copies are unavailable, so " + (pgs.length === 1 ? "the PG with a member here is" : "the " + pgs.length + " PGs with a member here are each") + " short a copy" + (rebuild ? "; " + rebuild.text + "." : ".")) : null,
-    one.length ? h("p", {}, h("b", { class: "fg" }, plural(one.length, "PG") + (down ? " at one clean copy or none: " : " left with one clean copy or none if it fails: ")), pgsOf(one)) : null,
-    unknown.length ? h("p", {}, h("b", { class: "fg" }, "Copies not known for " + plural(unknown.length, "PG") + ": "), pgsOf(unknown), ", as no active primary's report gives them.") : null,
+    one.length ? h("p", {}, h("b", {}, plural(one.length, "PG") + (down ? " at one clean copy or none: " : " left with one clean copy or none if it fails: ")), pgsOf(one)) : null,
+    unknown.length ? h("p", {}, h("b", {}, "Copies not known for " + plural(unknown.length, "PG") + ": "), pgsOf(unknown), ", as no active primary's report gives them.") : null,
     !down && !one.length && !unknown.length ? h("p", {}, "Every PG it holds keeps two clean copies or more.") : null,
     h("div", { class: "none" }, pgs.length ? [plural(pgs.length, "PG") + " with a member here: ", pgsOf(pgs)] : "No PG has a member here."));
   const tenths = sg.used_by_live_tenth, most = Math.max(1, ...tenths);
-  const unread = d.blocks ? null : h("div", { class: "none" }, "Not reported: its node was not read, so nothing says how full it is.");
+  const unread = d.not_reported_by_its_node ? h("div", { class: "none" }, "Not reported: its node was not read, or its report does not name it, so nothing says how full it is.")
+    : d.blocks ? null : h("div", { class: "none" }, "Its node reports no size for it yet.");
   const space = h("section", {}, h("h2", {}, "Space", learn("04-one-log-per-disk.md", "the-layout-superblock-segments-records", "blocks and segments")), unread || [
     facts(
       fact("fill", share(d.fill_blocks), d.fill_blocks + " of its " + d.blocks + " blocks hold live data"),
@@ -306,9 +307,11 @@ function diskScreen(x) {
     facts(
       x.write_amplification ? fact("write amplification", x.write_amplification.toFixed(1) + " · " + x.write_amplification_verdict,
         "blocks written per block of data since its store opened, " + x.write_amplification_why) : fact("write amplification", "not measured", "its log has written no data since its store opened, or its node runs a release before the counters"),
-      hl.smart_error ? fact("SMART", "unread", hl.smart_error) : !hl.smart_age_us ? fact("SMART", "not reported", "its node was not read, or reports no SMART log") :
+      d.not_reported_by_its_node ? fact("SMART", "not reported", "its node was not read, or its report does not name it") : hl.smart_error ? fact("SMART", "unread", hl.smart_error) :
         fact("endurance used", hl.wear_percent + "%", "of the drive's rated endurance, as it reports it"),
-      hl.smart_age_us && !hl.smart_error ? fact("written last day", bytes(hl.written_last_day_bytes), "what the drive took in the last day; amplification multiplies the data written into this") : null,
+      !d.not_reported_by_its_node && !hl.smart_error && hl.temperature_kelvin ? fact("temperature", (hl.temperature_kelvin - 273) + " °C",
+        d.over_temperature ? "outside the drive's thresholds, by its own warning: check its cooling" : "within the drive's thresholds") : null,
+      !d.not_reported_by_its_node && !hl.smart_error ? fact("written last day", bytes(hl.written_last_day_bytes), "what the drive took in the last day; amplification multiplies the data written into this") : null,
       hl.media_errors ? fact("media errors", hl.media_errors, hl.media_errors_last_day + " of them in the last day") : null));
   const drain = h("section", {}, h("h2", {}, "Drain"), h("p", {}, down ? "Draining moves every PG member off this disk before you remove it; while it is down, each move rebuilds from the PG's other copies."
     : "Draining moves every PG member off this disk before you remove it; its copies stay readable until each move is done."),
@@ -372,6 +375,125 @@ function groupScreen(x) {
     (g.voter_changes || []).length ? h("section", {}, h("h2", {}, "Voter changes"), h("ul", { class: "plain" }, g.voter_changes.map((vc) => h("li", {}, nodeName(vc.node) + ": " + vc.text + (vc.done ? " (done)" : ""))))) : null];
 }
 
+// nodesScreen is `status`'s nodes and disks: each node's cluster map mark, Kubernetes status and
+// this UI's reach apart, its release, errors and actions; each disk's verdict, errors, latency and SMART.
+function nodesScreen(st) {
+  const g = st.groups.find((g) => g.control_plane), nodes = st.nodes.filter((n) => n.node !== 0);
+  const noLeader = !g || !g.leader;
+  const why = !ACTIONS ? "Actions are off: this UI runs over saved answers, without --ctl, or with --listen and no --actions."
+    : noLeader ? "Actions are disabled: no control-plane leader was read, so nothing would commit them." : "";
+  const disks = (n) => st.disks.filter((d) => d.node === n.node);
+  const actions = (n) => {
+    if (!ACTIONS) return null;
+    const ds = disks(n), maint = ds.some((d) => d.maintenance), held = ds.some((d) => d.hold);
+    const btn = (action, end, text) => h("button", { class: "cmd", disabled: noLeader, title: noLeader ? why : "preview, then run, rock-solid node " + action + " " + n.node,
+      onclick: () => openAction(n.node, action, end) }, text);
+    return [maint ? btn("maintenance", true, "end maintenance") : btn("maintenance", false, "maintenance…"),
+      held ? btn("hold", true, "end hold") : btn("hold", false, "hold refills…"), btn("refill", false, "refill now"),
+      n.out_of_service ? btn("out-of-service", true, "end out of service") : btn("out-of-service", false, "out of service")];
+  };
+  const reach = (n) => n.read ? h("span", {}, "read", n.answer_age_us > 1e6 ? h("div", { class: "none" }, "its answer was " + Math.round(n.answer_age_us / 1e6) + " s old") : null)
+    : h("span", { class: "s3 fg" }, n.answered ? "answer unreadable" : "can't reach", h("div", { class: "none" }, n.cant_reach || n.error));
+  const nodeRows = nodes.map((n) => h("tr", {},
+    h("td", {}, explainLink("rock-solid explain node " + nodeName(n.node), nodeName(n.node)), h("div", { class: "none" }, (n.roles || []).join(", "))),
+    h("td", {}, reach(n)),
+    h("td", { class: n.mark === "down" ? "s3" : "" }, n.mark ? h("b", { class: n.mark === "down" ? "fg" : "" }, n.mark) : h("span", { class: "none" }, "no disks in it"),
+      n.out_of_service ? h("div", { class: "none" }, "out of service: the leader refuses its sessions") : null),
+    h("td", {}, n.kubernetes || h("span", { class: "none" }, "not read")),
+    h("td", { class: "nowrap" }, n.release ? "release " + n.release : h("span", { class: "none" }, "unknown"), n.build ? h("div", { class: "none" }, n.build) : null),
+    h("td", {}, n.read && n.error ? n.error : "", (n.unanswered_loops || []).length ? h("div", { class: "s1 fg" }, "loops " + n.unanswered_loops.join(", ") + " did not answer") : null),
+    ACTIONS ? h("td", { class: "acts" }, actions(n)) : null));
+  const smart = (d) => {
+    const hl = d.health;
+    if (d.not_reported_by_its_node) return h("span", { class: "none" }, "not reported");
+    if (hl.smart_error) return h("span", { class: "none" }, "unread: " + hl.smart_error);
+    return [hl.wear_percent + "% worn", hl.temperature_kelvin ? h("div", { class: d.over_temperature ? "s2 fg" : "none" },
+      (hl.temperature_kelvin - 273) + " °C, " + (d.over_temperature ? "outside the drive's thresholds, by its own warning" : "within the drive's thresholds")) : null];
+  };
+  const errors = (d) => {
+    const hl = d.health, list = [hl.io_errors ? plural(hl.io_errors, "I/O error") : "", hl.checksum_errors ? plural(hl.checksum_errors, "checksum failure") : "",
+      hl.media_errors ? plural(hl.media_errors, "media error") : ""].filter(Boolean);
+    if (d.not_reported_by_its_node) return h("span", { class: "none" }, "not reported");
+    return !list.length ? h("span", { class: "none" }, "none") : h("span", { class: d.failing ? "s2 fg" : "", title: d.failing ? "failing: " + d.failing : "none recent enough to make it failing" }, list.join(", "));
+  };
+  const diskRows = st.disks.map((d) => h("tr", {},
+    h("td", {}, screenLink("disk", d.disk, "disk " + d.disk), h("div", { class: "none" }, nodeName(d.node))),
+    h("td", { class: "s" + d.state }, h("b", { class: "fg" }, d.state_name), d.concerns.map((w) => h("div", { class: "none" }, w))),
+    h("td", {}, d.mark, d.drain ? h("div", { class: "none" }, "draining") : null),
+    h("td", {}, d.not_reported_by_its_node ? h("span", { class: "none" }, "not reported") : d.blocks ? pct(100 * d.fill_blocks / d.blocks) : ""),
+    h("td", {}, d.member_ack_p99_us ? (d.member_ack_p99_us / 1000).toFixed(1) + " ms" : h("span", { class: "none" }, "none reported")),
+    h("td", {}, errors(d)), h("td", {}, smart(d))));
+  const log = g ? [...g.audit_log].reverse() : [];
+  return [h("section", { class: "headline" }, back(), h("div", { class: "state" }, "Nodes and disks"),
+      h("div", { class: "summary" }, plural(nodes.length, "node") + ", " + nodes.filter((n) => n.read).length + " read by this UI; " + plural(st.disks.length, "disk") + "."),
+      why ? h("div", { class: "none" }, why) : null),
+    h("section", {}, h("h2", {}, "Nodes"), h("div", { class: "scroll" }, h("table", {},
+      h("tr", {}, ["node", "this UI's read", "cluster map", "Kubernetes", "release", "errors"].map((t) => h("th", {}, t)), ACTIONS ? h("th", {}, "actions") : null), nodeRows)),
+      h("div", { class: "none" }, "The cluster map's mark is the leader's, Kubernetes' the node's Ready condition, and this UI's read whether it reached the node's admin port: three views that can disagree.")),
+    h("section", {}, h("h2", {}, "Disks"), h("div", { class: "scroll" }, h("table", {},
+      h("tr", {}, ["disk", "state", "cluster map", "fill", "ack p99", "errors", "SMART"].map((t) => h("th", {}, t))), diskRows)),
+      h("div", { class: "none" }, "Fill is its live blocks against its size; ack p99 the slowest 99th-percentile time a PG primary reports for its acknowledgments; errors its store's I/O errors and checksum failures since it opened and the drive's media errors; SMART the drive's rated endurance used and its temperature.")),
+    h("section", {}, h("h2", {}, "Audit log", h("span", { class: "none" }, String(log.length))), log.length ? h("div", { class: "scroll" }, h("table", { class: "fit" },
+      h("tr", {}, ["#", "at (UTC)", "by", "command"].map((t) => h("th", {}, t))),
+      log.map((au) => h("tr", {}, h("td", {}, au.seq), h("td", {}, new Date(au.at * 1000).toISOString().slice(0, 19).replace("T", " ")), h("td", {}, au.operator || "unnamed"),
+        h("td", {}, au.command + " " + au.args, au.note ? h("div", { class: "none" }, au.note) : null))))) : h("div", { class: "none" }, "No action recorded, or no control-plane voter read."))];
+}
+
+// act is the node action the action panel holds, null while it is closed, with the command its
+// last good preview gave and whether a request is in flight.
+let act = null;
+// ACTION_WHAT says what each action does, by name and whether it ends one, as docs/operator/how-to/nodes.md says.
+const ACTION_WHAT = {
+  "maintenance": "Before a planned stop: keeps the node's copies from being rebuilt elsewhere while it is away, and lets its PGs keep taking writes on the copies left. Refused when stopping it is not safe (a last clean copy, a group's majority), unless -force; a group's majority is never forced.",
+  "maintenance-end": "Ends the maintenance mark once the node is back; otherwise it ends at its deadline.",
+  "hold": "For a down node coming back later than refill_after: holds the rebuild of its copies elsewhere until then.",
+  "hold-end": "Ends the hold: the down node's copies are rebuilt elsewhere from refill_after on, as usual.",
+  "refill": "For a down node gone for good: rebuilds its copies on other disks now rather than waiting. The old copies stay as sources until the new ones are complete.",
+  "out-of-service": "For a node that is off with every disk down, whose pods Kubernetes keeps: fences its sessions, then taints it so Kubernetes moves its pods (Longhorn's node eviction).",
+  "out-of-service-end": "Removes the taint and the fact once the node is back and Ready.",
+};
+const ACT = (id) => document.getElementById("act-" + id);
+function actCmd() {
+  const timed = act.action === "maintenance" || act.action === "hold";
+  return "node " + act.action + " " + act.node + (act.end ? " -end" : timed ? " -for " + ACT("for").value.trim() : "") + (ACT("force").checked ? " -force" : "");
+}
+function openAction(node, action, end) {
+  act = { node, action, end, previewed: "", busy: false };
+  ACT("title").textContent = (end ? "end " : "") + action + " on " + nodeName(node);
+  ACT("what").textContent = ACTION_WHAT[action + (end ? "-end" : "")];
+  ACT("for-row").hidden = end || !(action === "maintenance" || action === "hold");
+  ACT("force-row").hidden = end || action !== "maintenance";
+  ACT("force").checked = false;
+  ACT("out").textContent = "Preview first: the leader says what would change, or why it refuses.";
+  ACT("out").className = "";
+  showActCmd();
+  document.getElementById("act").classList.add("open");
+}
+function showActCmd() {
+  ACT("cmd").textContent = "rock-solid " + actCmd();
+  ACT("run").disabled = act.busy || act.previewed !== actCmd();
+  ACT("preview").disabled = ACT("cancel").disabled = act.busy;
+}
+function closeAction() { if (act && act.busy) return; act = null; document.getElementById("act").classList.remove("open"); }
+async function sendAction(extra) {
+  const cmd = actCmd(), out = ACT("out"), mine = act;
+  out.textContent = "asking the leader…"; out.className = "";
+  act.busy = true; showActCmd();
+  let ans;
+  try {
+    const res = await fetch("/api/action", { method: "POST", body: new URLSearchParams({ cmd: cmd + extra }) });
+    ans = res.ok ? await res.json() : { code: res.status, output: await res.text() };
+  } catch (e) { ans = { code: -1, output: "no answer from rock-solid ui: " + e }; }
+  mine.busy = false;
+  if (act !== mine) return;
+  if (actCmd() !== cmd) { out.textContent = "The command changed while the leader answered: preview it again."; showActCmd(); return; }
+  out.textContent = (ans.code === 0 ? "" : "refused or failed, exit " + ans.code + ":\n") + ans.output;
+  out.className = ans.code === 0 ? "" : "s3 fg";
+  act.previewed = extra === " -dry-run" && ans.code === 0 ? cmd : "";
+  if (extra === " -yes" && ans.code === 0) out.textContent += "\nIts audit entry shows in the audit log once the next read holds it.";
+  showActCmd();
+}
+
 function overview(st) {
   const viol = st.violations.length ? h("section", { class: "s4" }, h("h2", {}, "Safety check failed"),
     h("ul", { class: "items" }, st.violations.map((v) => h("li", {}, h("span", { class: "rule" }, v.check), h("span", { class: "text" }, v.text))))) : null;
@@ -389,7 +511,7 @@ function render(st) {
   document.getElementById("meta").textContent = st.cluster + " · read at " + st.at + " · read " + read + " of " + known + " nodes" + (ACTIONS ? "" : " · actions off");
   document.title = (screen ? (screen.name ? screen.kind + " " + screen.name : screen.kind) : st.state_name) + " · " + st.cluster + " · rock-solid";
   const views = { pg: pgScreen, disk: diskScreen, group: groupScreen };
-  const body = !screen ? overview(st) : screen.kind === "groups" ? groupsScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
+  const body = !screen ? overview(st) : screen.kind === "groups" ? groupsScreen(st) : screen.kind === "nodes" ? nodesScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
   document.getElementById("main").replaceChildren(...body.filter(Boolean));
 }
 
@@ -411,7 +533,12 @@ async function poll() {
   el.textContent = !lastGood ? "" : age > 6 ? "no answer from rock-solid ui for " + Math.round(age) + " s: the page shows an old read" : "updates every 2 s";
 }
 document.getElementById("drawer-close").onclick = closeExplain;
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeExplain(); });
+ACT("cancel").onclick = closeAction;
+ACT("preview").onclick = () => sendAction(" -dry-run");
+ACT("run").onclick = () => sendAction(" -yes");
+ACT("for").oninput = showActCmd;
+ACT("force").onchange = showActCmd;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeExplain(); closeAction(); } });
 window.addEventListener("hashchange", route);
 route();
 setInterval(poll, 2000);

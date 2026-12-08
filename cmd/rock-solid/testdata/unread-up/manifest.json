@@ -1,0 +1,52 @@
+{
+ "schema": "rock-solid.io/support-bundle/v1",
+ "since": "2026-12-01T09:00:18Z",
+ "made": "2026-12-01T09:00:18Z",
+ "redacted": false,
+ "dropped": 0,
+ "nodes": [
+  {
+   "addr": "10.0.0.1:9400",
+   "node": 1,
+   "dir": "nodes/1/",
+   "error": "",
+   "unanswered_loops": null
+  },
+  {
+   "addr": "10.0.0.2:9400",
+   "node": 2,
+   "dir": "nodes/2/",
+   "error": "",
+   "unanswered_loops": null
+  },
+  {
+   "addr": "10.0.0.3:9400",
+   "node": 3,
+   "dir": "nodes/3/",
+   "error": "",
+   "unanswered_loops": null
+  },
+  {
+   "addr": "10.0.0.4:9400",
+   "node": 4,
+   "dir": "nodes/4/",
+   "error": "",
+   "unanswered_loops": null
+  },
+  {
+   "addr": "10.0.0.5:9400",
+   "node": 5,
+   "dir": "nodes/5/",
+   "error": "",
+   "unanswered_loops": null
+  },
+  {
+   "addr": "10.0.0.6:9400",
+   "node": 6,
+   "dir": "",
+   "error": "dial tcp 10.0.0.6:9400: i/o timeout",
+   "unanswered_loops": null
+  }
+ ],
+ "kubectl_errors": null
+}

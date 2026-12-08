@@ -59,7 +59,12 @@
    "run": "0",
    "table_epoch": 0,
    "session_table_version": 0,
-   "member_ack_p99": null,
+   "member_ack_p99": [
+    {
+     "disk": 1,
+     "us": 9200
+    }
+   ],
    "health": {
     "critical_warning": 0,
     "media_errors": 0,

@@ -58,13 +58,20 @@ verdict as a document (with `--watch`, one per line). Each command reads the nod
 as one page: the state with its margin, next deadline and action, Now and Coming up, nodes, disks, PGs,
 metadata groups and mounts by state, capacity, rebuilds, and the cluster map beside each node's own report.
 A PG, a disk or a metadata group named opens its own screen, drawn from `explain -o json`'s document for
-it: a PG's copies, each up to date or behind, the mounts it serves and what happens next; a disk's health,
-the PGs left with one copy if it fails (while it is down, the PGs short now and when the rebuild starts),
-its fill, segments, write amplification and wear, and its drain command; a group's voters, each up to
-date, catching up or cut off from the leader, and whether it can lose one more. The metadata
-groups tile opens every group, worst first, with whether metadata can lose one more node. Any other item
-or node opens `explain`'s answer for it. It finds the nodes with the same flags as `status`, so it runs
-wherever `status` does, a laptop included:
+it: a PG's copies, each up to date or behind, the mounts it serves and what happens next; a disk's state
+with why it is not healthy (down, failing, near or at its write limit, not reported by its node, wearing
+fast, near or past its rated endurance, outside its temperature thresholds, draining, or a PG its loss
+would leave with fewer clean copies than its pool keeps), the PGs left with one copy if it fails (while it is
+down, the PGs short now and when the rebuild starts), its fill, segments, write amplification and wear, and
+its drain command; a group's voters, each up to date, catching up or cut off from the leader, and whether it
+can lose one more node. The metadata groups tile opens every group, worst first, with whether metadata can
+lose one more node. The nodes and disks tiles open a screen of both: each node's cluster map mark,
+Kubernetes status and whether the UI read it, apart, since they can disagree, its release and errors, and
+its node actions; each disk's state, fill, acknowledgment latency, errors, SMART wear and temperature, and
+the audit log's newest entries. An action says what it does, shows its command line, previews what the leader would change
+(or why it refuses), and runs only the previewed command; with no control-plane leader read the actions
+are disabled. Any other item or node opens `explain`'s answer for it. It finds the nodes with the same
+flags as `status`, so it runs wherever `status` does, a laptop included:
 
 ```sh
 rock-solid ui --nodes 10.0.0.1:9400 --kubectl none
@@ -76,7 +83,7 @@ page keeps the token in a cookie and drops it from the address bar, so a link yo
 machine, forward the port (`ssh -L 9411:127.0.0.1:9411 <host>`) and open the printed URL. `--listen
 host:port` serves on another address, the one the browser will open (not `0.0.0.0`), and then serves no
 node action unless `--actions` is given: see [Security](../concepts/security.md). Node actions go to the voters
-`--ctl` names. `--from` shows saved
+`--ctl` names, and are off without it. `--from` shows saved
 answers or an unpacked support bundle, a directory every 2 s.
 
 ## Disk health

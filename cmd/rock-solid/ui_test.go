@@ -106,7 +106,7 @@ func TestScreensReadCommandDocuments(t *testing.T) {
 // A request without the token, naming another Host or sent from another origin is refused, and so
 // is a state change by GET or a read by POST.
 func TestUIRejectsForeignOrigin(t *testing.T) {
-	u := testUI(t, "--kubectl", "none")
+	u := testUI(t, "--kubectl", "none", "--ctl", "1=127.0.0.1:1")
 	u.poll.last = &ops.Status{Schema: ops.StatusV1}
 	port := strings.TrimPrefix(u.hosts[0], "127.0.0.1")
 	for _, c := range []struct {
@@ -186,9 +186,10 @@ func TestListenWithoutActions(t *testing.T) {
 		args []string
 		want int
 	}{
-		{nil, http.StatusBadRequest},
-		{[]string{"--listen", "127.0.0.1:9411"}, http.StatusNotFound},
-		{[]string{"--listen", "127.0.0.1:9411", "--actions"}, http.StatusBadRequest},
+		{[]string{"--ctl", "1=127.0.0.1:9401"}, http.StatusBadRequest},
+		{nil, http.StatusNotFound},
+		{[]string{"--listen", "127.0.0.1:9411", "--ctl", "1=127.0.0.1:9401"}, http.StatusNotFound},
+		{[]string{"--listen", "127.0.0.1:9411", "--actions", "--ctl", "1=127.0.0.1:9401"}, http.StatusBadRequest},
 		{[]string{"--from", "testdata/operator/healthy"}, http.StatusNotFound},
 	} {
 		u := testUI(t, append(c.args, "--kubectl", "none")...)
@@ -275,7 +276,7 @@ var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops
 	"m": ops.MountStatus{}, "c": ops.Capacity{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
 	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}, "x": ops.ExplainDoc{}, "pm": ops.PGMember{}, "src": ops.Source{}, "pn": ops.PGName{},
 	"wd": ops.WaitedDisk{}, "gr": ops.GroupReplica{}, "vo": ops.Voter{}, "vc": ops.VoterChange{}, "hl": ops.DiskHealth{}, "lf": ops.LogFill{},
-	"sg": ops.Segments{}}
+	"sg": ops.Segments{}, "au": ops.AuditRecord{}}
 
 // Every field the page reads off a document is a field of that document's type in status -o json or
 // explain -o json, so a field renamed or dropped there fails here rather than as a blank on a screen.
@@ -287,14 +288,14 @@ func TestPageReadsDocumentFields(t *testing.T) {
 	vars := strings.Join(slices.Sorted(maps.Keys(docVars)), "|")
 	for _, bad := range []*regexp.Regexp{regexp.MustCompile(`\?\.`), regexp.MustCompile(`\b(` + vars + `)\s*\[`),
 		regexp.MustCompile(`[}\]]\s*=\s*[\w.]+\s*[;,)\n]`), regexp.MustCompile(`\(\s*\{[^}]*\}\s*\)\s*=>`),
-		regexp.MustCompile(`\b(` + vars + `)\.[a-z_]+\.(?:[a-z_]+\b(?:[^(\w]|$))`), regexp.MustCompile(`\.lines\b`)} {
+		regexp.MustCompile(`\b(` + vars + `)\.[a-z0-9_]+\.(?:[a-z0-9_]+\b(?:[^(\w]|$))`), regexp.MustCompile(`\.lines\b`)} {
 		for _, m := range bad.FindAllString(code, -1) {
 			if !strings.HasSuffix(strings.TrimRight(m, " ;,)\n"), ".length") {
 				t.Errorf("app.js reads a document in a form the field check cannot follow: %q", m)
 			}
 		}
 	}
-	read := regexp.MustCompile(`\b(`+vars+`)\.([a-z_]+)`).FindAllStringSubmatch(code, -1)
+	read := regexp.MustCompile(`\b(`+vars+`)\.([a-z0-9_]+)`).FindAllStringSubmatch(code, -1)
 	seen := map[string]bool{}
 	for _, f := range read {
 		ty := reflect.TypeOf(docVars[f[1]])
@@ -353,8 +354,10 @@ func screenDocs(t *testing.T, kind string, names func(*ops.Status) []string, dir
 
 // screenFixtures are the saved answers the screens are checked over; screens is rep3 with node-1 serving a
 // mount that names its pool, its PG 1.3 peering and waiting on disk 3, and its disk filled near its write
-// limit with segments and write amplification reported.
-var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3", "testdata/screens"}
+// limit with segments and write amplification reported; rep2 is rep3 as a healthy rep2 pool, and
+// unread-up is operator/healthy with node-6, which the map still marks up, not read.
+var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3", "testdata/screens",
+	"testdata/rep2", "testdata/unread-up"}
 
 // The PG screen renders `explain pg -o json`'s document, the UI's equal to the command's: the volumes
 // and pods it serves, each copy up to date or behind with its recovery source, what happens next,
@@ -442,5 +445,78 @@ func TestDiskScreen(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the disk screen lacks %s", want)
 		}
+	}
+}
+
+// The nodes screen renders `status -o json`'s nodes and disks: the cluster map's mark, Kubernetes
+// and this UI's read apart, release and errors; each disk's verdict, fill, acknowledgment latency,
+// errors, SMART wear and temperature, a row to its screen; the node actions and the audit log.
+func TestNodesScreen(t *testing.T) {
+	var down, unread, latency, temperature, audit bool
+	for _, dir := range screenFixtures {
+		u := testUI(t, "--from", dir, "--kubectl", "none")
+		u.poll.last = u.poll.c.collect()
+		var st ops.Status
+		if err := json.Unmarshal(u.get("GET", "/api/status").Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range st.Nodes {
+			down, unread = down || n.Mark == "down", unread || !n.Read
+		}
+		for _, d := range st.Disks {
+			latency, temperature = latency || d.AckP99Us > 0, temperature || d.Health.TemperatureK > 0
+			unreadUp := slices.ContainsFunc(st.Nodes, func(n ops.NodeStatus) bool { return n.Node == d.Node && !n.Read }) && d.Mark == "up"
+			if dir == "testdata/rep2" && d.State != ops.Healthy || unreadUp && d.State == ops.Healthy {
+				t.Errorf("%s: disk %d %s %q: a rep2 pool's clean disk is healthy, an up disk on a node not read is not", dir, d.Disk, d.StateName, d.Concerns)
+			}
+		}
+		for _, g := range st.Groups {
+			audit = audit || g.Control && len(g.AuditLog) > 0
+		}
+	}
+	if !down || !unread || !latency || !temperature || !audit {
+		t.Errorf("the fixtures lack a node down %v, a node unread %v, a disk's latency %v, its temperature %v or an audit entry %v to render", down, unread, latency, temperature, audit)
+	}
+	body := screenFunc(t, "nodesScreen")
+	for _, want := range []string{"n.mark", "n.kubernetes", "n.read", "n.cant_reach", "n.release", "n.build", "n.error", "n.unanswered_loops",
+		"d.state_name", "d.concerns", "d.member_ack_p99_us", "d.not_reported_by_its_node", "d.over_temperature", "d.failing", "hl.io_errors", "hl.checksum_errors", "hl.media_errors", "hl.wear_percent", "hl.temperature_kelvin",
+		`screenLink("disk"`, "openAction(n.node", `"maintenance"`, `"hold"`, `"refill"`, `"out-of-service"`, "g.audit_log", "au.operator"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("nodesScreen lacks %s", want)
+		}
+	}
+	if !regexp.MustCompile(`if \(!ACTIONS\) return null;`).MatchString(body) {
+		t.Errorf("nodesScreen offers actions while they are off")
+	}
+	for _, want := range []string{`" -dry-run"`, `" -yes"`, `"/api/action"`, "closeAction"} {
+		if !strings.Contains(uiFile(t, "app.js"), want) {
+			t.Errorf("the action panel lacks %s: preview, run after it, and cancel", want)
+		}
+	}
+}
+
+// Without a control-plane leader the nodes screen disables its actions, and an action sent anyway
+// is refused by the command line it runs, before anything is sent.
+func TestActionsDisabledWithoutLeader(t *testing.T) {
+	body := screenFunc(t, "nodesScreen")
+	if !strings.Contains(body, `const g = st.groups.find((g) => g.control_plane)`) || !strings.Contains(body, "const noLeader = !g || !g.leader;") ||
+		!strings.Contains(body, "disabled: noLeader") {
+		t.Errorf("nodesScreen does not disable its actions on the control-plane group's leader")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := ln.Addr().String()
+	ln.Close()
+	u := testUI(t, "--nodes", closed, "--kubectl", "none", "--timeout", "1s", "--ctl", "1="+closed)
+	w := u.get("POST", "/api/action?cmd="+url.QueryEscape("node maintenance 1 -for 1h -dry-run"))
+	var an struct {
+		Code   int    `json:"code"`
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &an); err != nil || an.Code != 1 || !strings.Contains(an.Output, "no control-plane leader") {
+		t.Errorf("an action with no leader answers %d %v: %+v", w.Code, err, an)
 	}
 }

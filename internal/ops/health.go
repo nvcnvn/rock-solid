@@ -218,6 +218,8 @@ type DiskStatus struct {
 	// OverTemperature is the drive's own warning that it is outside its temperature thresholds,
 	// critical warning bit 1 of its SMART log.
 	OverTemperature bool `json:"over_temperature"`
+	// AckP99Us is the slowest 99th-percentile acknowledgment time a PG primary reports of it, 0 while none does.
+	AckP99Us core.Tick `json:"member_ack_p99_us"`
 	// State is the disk's verdict, the worst of its Concerns, each why it is not healthy.
 	State     State    `json:"state"`
 	StateName string   `json:"state_name" name:"no"`
@@ -594,6 +596,15 @@ func (v *view) disks() []DiskStatus {
 					s.Unreported = false
 					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
+				}
+			}
+		}
+		for _, f := range v.read {
+			for _, k := range f.Disks {
+				for _, l := range k.MemberAckUs {
+					if l.Disk == d.Disk {
+						s.AckP99Us = max(s.AckP99Us, l.Us)
+					}
 				}
 			}
 		}

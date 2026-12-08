@@ -203,6 +203,10 @@
                 "type": "string",
                 "x-rock-solid-name": false
               },
+              "temperature_kelvin": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "wear_percent": {
                 "minimum": 0,
                 "type": "integer"
@@ -351,6 +355,10 @@
           "mark": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "member_ack_p99_us": {
+            "minimum": 0,
+            "type": "integer"
           },
           "needed_by_pg": {
             "type": "boolean"

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // Explain pg says of each member whether recovery can read from it and why: an up member of the
@@ -416,6 +417,20 @@ func TestExplainGroupWithoutMajoritySaysSoAlready(t *testing.T) {
 	d, _ := st.ExplainDoc("group", "2")
 	if s, _ := st.Explain("group", "2"); d.Group == nil || !d.Group.NoMajority || !strings.Contains(s, "spare    none: it has no majority of its voters up already\n") {
 		t.Fatalf("group 2 with 1 of 3 voters up:\n%s", s)
+	}
+}
+
+// A disk's acknowledgment latency is the slowest any primary reports of it, since each primary
+// measures only the writes it sends.
+func TestDiskAckP99IsTheSlowestReport(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Disks[0].MemberAckUs = []Latency{{2, 300}, {3, 50}}
+	c.node(3).Disks[0].MemberAckUs = []Latency{{2, 900}}
+	st := c.status()
+	for _, d := range st.Disks {
+		if want := map[uint32]core.Tick{1: 0, 2: 900, 3: 50}[d.Disk]; d.AckP99Us != want {
+			t.Errorf("disk %d: member_ack_p99_us %d, want %d", d.Disk, d.AckP99Us, want)
+		}
 	}
 }
 

@@ -516,6 +516,10 @@
                 "type": "string",
                 "x-rock-solid-name": false
               },
+              "temperature_kelvin": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "wear_percent": {
                 "minimum": 0,
                 "type": "integer"

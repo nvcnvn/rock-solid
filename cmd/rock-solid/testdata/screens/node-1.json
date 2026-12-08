@@ -59,7 +59,16 @@
    "run": "0",
    "table_epoch": 0,
    "session_table_version": 0,
-   "member_ack_p99": null,
+   "member_ack_p99": [
+    {
+     "disk": 2,
+     "us": 1800
+    },
+    {
+     "disk": 3,
+     "us": 2400
+    }
+   ],
    "health": {
     "critical_warning": 0,
     "media_errors": 0,
@@ -74,7 +83,8 @@
     "recovery_bytes_per_s": 0,
     "last_rebuild_bytes_per_s": 0,
     "smart_error": "",
-    "smart_age_us": 30000000
+    "smart_age_us": 30000000,
+    "temperature_kelvin": 318
    },
    "index_runs": 0,
    "cleaner_passes_waiting": 0,

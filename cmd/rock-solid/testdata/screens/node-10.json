@@ -315,7 +315,25 @@
    "verified": false,
    "last_verified_at": 0,
    "every_s": 0
-  }
+  },
+  "audit_log": [
+   {
+    "seq": 1,
+    "at": 1796716800,
+    "command": "node maintenance",
+    "args": "2 -for 1h",
+    "operator": "alice",
+    "note": ""
+   },
+   {
+    "seq": 2,
+    "at": 1796720400,
+    "command": "node maintenance",
+    "args": "2 -end",
+    "operator": "alice",
+    "note": ""
+   }
+  ]
  },
  "leader": {
   "disks": [
