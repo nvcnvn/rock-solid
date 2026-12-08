@@ -19,9 +19,13 @@ type Pool struct {
 	held      []IOBuf
 }
 
+// poolBlock is a buffer's first block: its generation and run, the references Keep took on it
+// and not yet released, and whether its owner freed it while one was left.
 type poolBlock struct {
-	gen uint32
-	run uint32
+	gen   uint32
+	run   uint32
+	kept  uint32
+	freed bool
 }
 
 // NewPool hands out the whole blocks of regions, each at least a block and every one but the last
@@ -120,9 +124,38 @@ func (p *Pool) Bytes(b IOBuf) []byte {
 	return p.regions[r][off : off+int(s.run)*BlockSize]
 }
 
-// Free returns the buffer to the pool, unless it is quarantined.
+// Free returns the buffer to the pool, unless it is quarantined, or once Release drops the last
+// reference Keep took on it.
 func (p *Pool) Free(b IOBuf) {
 	s := p.slot(b)
+	switch {
+	case s.freed:
+		panic(fmt.Sprintf("pool: freeing a freed buffer: slot %d generation %d", b.Slot, b.Gen))
+	case s.kept > 0:
+		s.freed = true
+		return
+	}
+	p.free(b, s)
+}
+
+// Keep takes a reference on b, which keeps its blocks out of the pool past its owner's Free until
+// Release drops it.
+func (p *Pool) Keep(b IOBuf) { p.slot(b).kept++ }
+
+// Release drops a reference Keep took on b, returning b to the pool if it was the last one and b's
+// owner freed it.
+func (p *Pool) Release(b IOBuf) {
+	s := p.slot(b)
+	if s.kept == 0 {
+		panic(fmt.Sprintf("pool: releasing buffer slot %d generation %d, which nothing keeps", b.Slot, b.Gen))
+	}
+	if s.kept--; s.kept == 0 && s.freed {
+		s.freed = false
+		p.free(b, s)
+	}
+}
+
+func (p *Pool) free(b IOBuf, s *poolBlock) {
 	p.live--
 	if slices.Contains(p.held, b) {
 		s.gen++
@@ -161,7 +194,7 @@ func (p *Pool) slot(b IOBuf) *poolBlock {
 
 // Valid reports whether b is a buffer handed out and not freed.
 func (p *Pool) Valid(b IOBuf) bool {
-	return b.Gen != 0 && int(b.Slot) < len(p.blocks) && p.blocks[b.Slot].gen == b.Gen && p.blocks[b.Slot].run != 0
+	return b.Gen != 0 && int(b.Slot) < len(p.blocks) && p.blocks[b.Slot].gen == b.Gen && p.blocks[b.Slot].run != 0 && !p.blocks[b.Slot].freed
 }
 
 // Used is the bytes handed out.

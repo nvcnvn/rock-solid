@@ -34,7 +34,8 @@ func (c *conn) end(id core.NodeID) int {
 }
 
 // Detach copies node id's buffer b into every send of it still in the network, so the node may
-// free b while a send of it is on its way, as a client sending a request again does.
+// free b while a send of it is on its way, as a client that sent a request again does on the first
+// answer to either send; a real driver keeps (Pool.Keep) a buffer it has still to write.
 func (s *Scheduler) Detach(id uint32, b core.IOBuf) {
 	n := s.nodes[id]
 	for i := range s.items {
