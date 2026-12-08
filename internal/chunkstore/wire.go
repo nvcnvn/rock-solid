@@ -152,6 +152,9 @@ type Update struct {
 	// it as Request.
 	Oldest  uint64
 	Request uint64
+	// Floor is the session-table version a client's write or punch names: its primary orders it only
+	// once its store holds that version or a newer one.
+	Floor uint64
 }
 
 // Read asks for a chunk's committed bytes, or for version At when HasAt; with Recover (KindRecoverRead), a primary asks a member for the whole chunk's live image as a recovery buffer.
@@ -430,7 +433,7 @@ func AppendUpdate(dst []byte, u *Update) []byte {
 	case KindReplicaWrite, KindReplicaPunch:
 		dst = le.AppendUint64(le.AppendUint64(dst, u.Request), u.Oldest)
 	default:
-		dst = le.AppendUint64(dst, u.Oldest)
+		dst = le.AppendUint64(le.AppendUint64(dst, u.Oldest), u.Floor)
 	}
 	return dst
 }
@@ -446,14 +449,14 @@ func DecodeUpdate(b []byte, data int, u *Update) error {
 	u.Snapshot, u.Shard, u.Term, u.Version = r.u64(), r.u64(), r.u64(), r.u64()
 	flags := r.u8()
 	u.HasExpect, u.Granted, u.Expect = flags&expectFlag != 0, flags&grantedFlag != 0, r.u64()
-	u.Source, u.Request, u.Oldest = 0, 0, 0
+	u.Source, u.Request, u.Oldest, u.Floor = 0, 0, 0, 0
 	switch r.kind {
 	case KindRecover:
 		u.Source = r.u32()
 	case KindReplicaWrite, KindReplicaPunch:
 		u.Request, u.Oldest = r.u64(), r.u64()
 	default:
-		u.Oldest = r.u64()
+		u.Oldest, u.Floor = r.u64(), r.u64()
 	}
 	if flags&^(expectFlag|grantedFlag) != 0 || !validVersion(u.Expect) || !u.HasExpect && u.Expect != 0 || u.Granted && u.Kind != KindWrite ||
 		(u.Oldest > uint64(u.ID) || uint64(u.ID)-u.Oldest > RequestWindow) && (u.Kind == KindWrite || u.Kind == KindPunch) || u.Oldest > u.Request && (u.Kind == KindReplicaWrite || u.Kind == KindReplicaPunch) {

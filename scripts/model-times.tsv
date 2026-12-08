@@ -215,6 +215,7 @@ purge/neg-no-incarnation-fence.cfg	3
 purge/neg-orphan-in-grace.cfg	2
 purge/neg-overwrite-entry.cfg	5
 purge/neg-progress-before-punch.cfg	7
+purge/neg-punch-no-floor.cfg	1
 purge/neg-purger-no-lease.cfg	7
 purge/neg-purger-no-term.cfg	2
 purge/neg-raise-after-write.cfg	1
@@ -265,10 +266,10 @@ recall/neg-writer-keeps-attrs.cfg	1
 recall/neg-writer-no-mtime.cfg	19
 sessions/ci-evict.cfg	52
 sessions/ci-faults.cfg	75
-sessions/ci-fence.cfg	305
+sessions/ci-fence.cfg	436
 sessions/ci-lease.cfg	213
 sessions/ci-rates.cfg	157
-sessions/neg-ack-reachable-only.cfg	29
+sessions/neg-ack-reachable-only.cfg	484
 sessions/neg-ack-waits-down.cfg	1
 sessions/neg-answer-without-lease.cfg	6
 sessions/neg-check-on-arrival.cfg	1
@@ -277,6 +278,7 @@ sessions/neg-count-on-own-clock.cfg	8
 sessions/neg-dead-wait-lease.cfg	4
 sessions/neg-evict-at-once.cfg	3
 sessions/neg-fixed-step-check.cfg	6
+sessions/neg-floor-skipped.cfg	45
 sessions/neg-ignore-resumed.cfg	6
 sessions/neg-no-drift.cfg	7
 sessions/neg-no-full-lease.cfg	5

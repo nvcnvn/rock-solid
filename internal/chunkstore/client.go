@@ -131,6 +131,7 @@ type Client struct {
 	spent   []core.IOBuf
 	spentAt core.Tick
 	frame   []byte
+	floor   uint64
 	plant   clientPlants
 }
 
@@ -177,6 +178,10 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 	c.writes, c.queued, c.reads = c.writes[:0], c.queued[:0], c.reads[:0]
 	c.reap(ctx, true)
 }
+
+// SetFloor raises the session-table version every write and punch the client sends names as its
+// floor: the newest acknowledged version its node holds, which no primary orders a write below.
+func (c *Client) SetFloor(v uint64) { c.floor = max(c.floor, v) }
 
 // SetTable adopts t if it is newer than the client's table, sending at once what waited for it, what
 // has not gone yet and what went to a primary the table no longer names.
@@ -454,7 +459,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 		c.frame = AppendRead(c.frame[:0], &Read{ID: op.id, PG: f, Chunk: op.chunk, Off: op.off, Len: op.n})
 	} else {
 		u := Update{Kind: op.kind, ID: op.id, PG: f, Session: c.cfg.Session, Incarnation: c.cfg.Incarnation,
-			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, Oldest: uint64(c.oldest(op))}
+			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, Oldest: uint64(c.oldest(op)), Floor: c.floor}
 		if c.cfg.Session >= purgerSessions && op.kind == KindPunch {
 			u.Shard, u.Term = c.cfg.Session&^purgerSessions, c.cfg.Incarnation
 		}
