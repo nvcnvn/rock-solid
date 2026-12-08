@@ -118,7 +118,7 @@ func TestAStopOutlastingTheFaultsEndsBeforeTheQuietTime(t *testing.T) {
 // With 622581ce's leading session handoff planted back, a resume hands the mount the lease its
 // clocks showed before the stop.
 func TestAPlantedLeadingSessionHandoffFailsTheResumeRun(t *testing.T) {
-	_, err := runResumed(t, 1, procPlants{resumeSession: true})
+	_, err := runResumed(t, 3, procPlants{resumeSession: true})
 	if err == nil || !strings.Contains(err.Error(), invWbResumed) {
 		t.Fatalf("a resume's leading session handoff fails no seed for its rule: %v", err)
 	}
