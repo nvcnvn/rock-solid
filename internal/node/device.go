@@ -168,7 +168,7 @@ type Device struct {
 	// unmapped are the replicas a restart restored of a group Metas has no settings for, as the
 	// shard map no longer names it: hosted with no peers, so the store keeps their runs and
 	// checkpoints, but closed, taking no timer and no Raft message, so none votes, appends or
-	// leads; what dropped the group deletes them.
+	// leads, until a delete removes them.
 	unmapped []disklog.Replica
 	ph       purgeHost
 	sw       sweepHost
@@ -663,7 +663,9 @@ func (d *Device) Delta(ctx *core.Context, dl *chunkstore.Delta, out *DeviceOutpu
 
 // Take hands the device what the node's machine output, o, holds for it: the voter it moved to,
 // the membership, the metadata replicas to delete, the plans, the session tables for this device,
-// and a placement table or delta. Each membership has the device report its MetaStore replicas.
+// and a placement table or delta. Each membership has the device report its MetaStore replicas. A
+// delete removes a closed replica whatever its term: a committed map dropped its group, whose ID no
+// map names again.
 func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 	if o.Moved {
 		d.Authority(ctx, o.Ctl, out)
@@ -672,8 +674,9 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 		d.Disks(ctx, o.Disks, o.Epoch, o.Grants, out)
 	}
 	for _, r := range o.Deletes {
-		if a := d.Meta(r.Group); a != nil && a.ReplicaID() == r.ID && deletable(a) && d.RemoveMeta(ctx, r.Group, out) == nil {
+		if a := d.Meta(r.Group); a != nil && a.ReplicaID() == r.ID && (d.closed(d.groups[r.Group]) || deletable(a)) && d.RemoveMeta(ctx, r.Group, out) == nil {
 			d.deleted = append(d.deleted, r)
+			d.unmapped = slices.DeleteFunc(d.unmapped, func(u disklog.Replica) bool { return u.Group == r.Group })
 		}
 	}
 	if o.Member {
@@ -694,8 +697,8 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 	}
 }
 
-// deletable reports whether a replica a delete names may go now: it learned its removal, or no peer
-// reached it yet, its term still 0, so it never took an entry or cast a vote. A delete for an
+// deletable reports whether a running replica a delete names may go now: it learned its removal, or
+// no peer reached it yet, its term still 0, so it never took an entry or cast a vote. A delete for an
 // unreached replica was sent on a report that a peer reaching it since makes stale. One not started
 // yet, whose term is unknown, waits for a later delete.
 func deletable(a *meta.RoundShard) bool {

@@ -194,13 +194,15 @@ func (c *group) conf(i int) raftpb.ConfState {
 	return cs
 }
 
-// A replica no leader reached reports no configuration and never learns its removal. Once the map
-// no longer holds its group, the leader names it for deletion, its node checking it is still
-// unreached; one the plan alone dropped is kept, as it may still be a learner of the committed
-// configuration, which no report shows, as is a planned one, one holding a configuration, and a
+// A replica no leader reached reports no configuration and never learns its removal, nor does any
+// replica of a group the map dropped, a Boot voter at term 0 reporting its boot configuration
+// included. Once the map no longer holds its group, the leader names each for deletion, its device
+// checking it is still unreached or closed; one the plan alone dropped is kept, as it may still be
+// a learner of the committed configuration, which no report shows, as is a planned one and a
 // control-plane voter, whose deletion goes by its records.
 func TestAReplicaNoLeaderReachedIsDeletedOnceTheMapDropsItsGroup(t *testing.T) {
 	c := deleting(1, 2, 4)
+	c.topGroup = 9
 	reps := []ReplicaReport{{Group: 5, ID: 3}, {Group: 5, ID: 4}, {Group: 9, ID: 2}, {Group: 9, ID: 7, ConfIndex: 2, Voters: []uint64{6, 7}}}
 	if err := c.Heartbeat(1, &NodeReport{Node: 3, Replicas: reps}, &ControlOutput{}); err != nil {
 		t.Fatal(err)
@@ -209,8 +211,8 @@ func TestAReplicaNoLeaderReachedIsDeletedOnceTheMapDropsItsGroup(t *testing.T) {
 	if d := deletes(c, false); len(d) != 0 {
 		t.Fatalf("a leader without its lease deletes %v", d)
 	}
-	if d := deletes(c, true); !slices.Equal(d, []ReplicaRef{{Group: 9, ID: 2}}) {
-		t.Fatalf("the leader deletes %v, want the unreached replica of the group the map dropped", d)
+	if d := deletes(c, true); !slices.Equal(d, []ReplicaRef{{Group: 9, ID: 2}, {Group: 9, ID: 7}}) {
+		t.Fatalf("the leader deletes %v, want both replicas of the group the map dropped", d)
 	}
 	if d := c.Deletes(6, true, nil); len(d) != 0 {
 		t.Fatalf("an unreached control-plane voter is deleted: %v", d)

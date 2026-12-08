@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -163,6 +164,18 @@ func (r *restoreRun) restore(path string) string {
 	}
 	r.t.Logf("the restore said:\n%s", said.String())
 	r.out = out
+	if !within(60*time.Second, func() bool {
+		return onCtl(r.t, r.pc, func(_ *core.Context, c *meta.Control) bool {
+			if c == nil {
+				return false
+			}
+			reps, restored := c.Reported(2), c.ShardMap().Groups[1].ID
+			return slices.ContainsFunc(reps, func(rp meta.ReplicaReport) bool { return rp.Group == restored }) &&
+				!slices.ContainsFunc(reps, func(rp meta.ReplicaReport) bool { return rp.Group == dataGroup })
+		})
+	}) {
+		r.t.Fatalf("the node never hosted the restored group's replica alone; it said:\n%s", out.String())
+	}
 	return said.String()
 }
 

@@ -22,6 +22,8 @@ var (
 	ErrRanges = errors.New("meta: bad shard map ranges")
 	// ErrReplicaIDs reports a shard map that reuses a replica ID or plans voters without a fresh one.
 	ErrReplicaIDs = errors.New("meta: shard map reuses a replica ID")
+	// ErrGroupID reports a shard map naming a new group at or below the highest group ID a committed map held.
+	ErrGroupID = errors.New("meta: shard map names a new group at or below the highest group ID a committed map held")
 	// ErrTokenInFlight reports a Txn handed a router under the token of one still in flight.
 	ErrTokenInFlight = errors.New("meta: token in flight")
 	// ErrGroupGone reports a Txn or Read held for an election whose group left the shard map; it was never proposed or served, so it may be routed again.

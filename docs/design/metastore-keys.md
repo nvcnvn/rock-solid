@@ -16,6 +16,7 @@ Continues [Metadata layer: MetaStore](metastore.md#metadata-layer-metastore).
 | `ctl/session/{0}` | The session table's head: the next session ID, the table's version and its acknowledged version |
 | `ctl/session/{id}` | The session's node, its newest incarnation and the version that committed it, and the version that fenced it, 0 while it is live |
 | `ctl/shardmap/` | The shard map's version |
+| `ctl/shardmap/top` | The highest group ID a committed map held, which no later map names again; absent in older state, where the map's own IDs stand in |
 | `ctl/shardmap/{group}` | The group's range start, the last replica ID handed out in it, and its voters |
 | `ctl/node/{node}` | Present while the node is [out of service](operator-tools.md#actions) |
 | `ctl/audit/{seq}` | One operator command that committed: the time the command line read, the command, its arguments and the operator's self-declared name ([Audit log](operator-tools.md#actions)) |

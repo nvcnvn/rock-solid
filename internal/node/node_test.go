@@ -631,35 +631,6 @@ func TestTheDiskMembershipIsHandedOn(t *testing.T) {
 	}
 }
 
-// The heartbeat carries the metadata replicas each device last reported, and a delete from the
-// voter the node talks to reaches the loop only for a replica that report showed had learned its
-// removal or held no configuration, as one no leader reached.
-func TestADeleteReachesOnlyAReplicaThatLearnedItsRemovalOrHeldNoConfiguration(t *testing.T) {
-	r := newRun(t, 1)
-	reps := []meta.ReplicaReport{{Group: 5, ID: 3, ConfIndex: 4, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}, {Group: 5, ID: 7, ConfIndex: 4, Voters: []uint64{7}}, {Group: 6, ID: 3}}
-	r.n.Replicas(1, reps[2:])
-	r.n.Replicas(2, reps[:1])
-	r.n.Replicas(1, reps[1:])
-	reps[0].Voters[0] = 9
-	if nr := r.report(); len(nr.Replicas) != 3 || nr.Replicas[0].Voters[0] != 1 || !nr.Replicas[0].Removed || nr.Replicas[1].ConfIndex != 4 {
-		t.Fatalf("the heartbeat reports %+v", nr.Replicas)
-	}
-	del := func(pool core.BufPool, m *core.Msg) error {
-		return meta.EncodeDelete(pool, group, []meta.ReplicaRef{{Group: 5, ID: 3}, {Group: 5, ID: 7}, {Group: 6, ID: 3}, {Group: 5, ID: 9}}, m)
-	}
-	r.from(core.NodeID{Node: 5}, del)
-	if len(r.out.Deletes) != 0 {
-		t.Fatalf("took a delete from a node that is no voter: %v", r.out.Deletes)
-	}
-	r.from(ctl, del)
-	if !slices.Equal(r.out.Deletes, []meta.ReplicaRef{{Group: 5, ID: 3}, {Group: 6, ID: 3}}) {
-		t.Fatalf("handed the loop deletes %v, want replica 3 of groups 5 and 6", r.out.Deletes)
-	}
-	if r.ctx.Pool.(*sim.Pool).Live() != 0 {
-		t.Fatal("a buffer left")
-	}
-}
-
 // A membership, even an empty one, is handed on, with its shard map's plans unless an answer
 // carried a newer map before, so a stale plan that still names a replica a later map dropped, and
 // a delete then removed, never places it again; a clone keeps the plans and the deletes once the next messages overwrite the

@@ -295,11 +295,13 @@ func (c *Control) VoterReport(now core.Tick, node, release uint32, reps []Replic
 
 // Deletes appends to dst each replica that node, or the control-plane voter on node, last
 // reported having learned its removal and whose group's plan, its shard-map entry, no longer names
-// it, once that plan is complete; and each replica of storage node node that last reported no
-// configuration, as one no leader reached, which never learns its removal, once the map no longer
-// holds its group: a leased leader's map holds every committed one. One its group's plan alone
-// dropped is kept, as a report names no learners, so it may still be a learner of the group's
-// committed configuration. It appends nothing unless leased: the leader holds its lease.
+// it, once that plan is complete; and each replica of storage node node whose group a committed map
+// dropped, which never learns its removal: a leased leader's map holds every committed one, and no
+// map names a dropped group's ID again. A group above every ID a committed map held was never
+// dropped here (a control plane that lost its state, or another cluster's), and its replicas are
+// kept. One its group's plan alone dropped is kept, as a report names no learners, so it may still
+// be a learner of the group's committed configuration. It appends nothing unless leased: the
+// leader holds its lease.
 func (c *Control) Deletes(node uint32, leased bool, dst []ReplicaRef) []ReplicaRef {
 	if !leased {
 		return dst
@@ -312,10 +314,11 @@ func (c *Control) Deletes(node uint32, leased bool, dst []ReplicaRef) []ReplicaR
 	return dst
 }
 
-func (c *Control) deletes(reps []ReplicaReport, unreached bool, dst []ReplicaRef) []ReplicaRef {
+func (c *Control) deletes(reps []ReplicaReport, storage bool, dst []ReplicaRef) []ReplicaRef {
+	top := c.highestGroup()
 	for _, r := range reps {
 		g, ok := c.group(r.Group)
-		if !ok && unreached && len(r.Voters) == 0 || ok && r.Removed && !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.ID == r.ID }) && c.complete(g) {
+		if !ok && storage && r.Group <= top || ok && r.Removed && !slices.ContainsFunc(g.Voters, func(v Replica) bool { return v.ID == r.ID }) && c.complete(g) {
 			dst = append(dst, ReplicaRef{Group: r.Group, ID: r.ID})
 		}
 	}

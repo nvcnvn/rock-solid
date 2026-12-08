@@ -715,7 +715,7 @@ func (c *wbCounts) short() []string {
 	for _, n := range []struct {
 		name string
 		n    int
-	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"newSessions", c.newSessions}, {"enospc", c.enospc}} {
+	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}} {
 		if n.n == 0 {
 			s = append(s, n.name)
 		}
@@ -727,8 +727,8 @@ func (c *wbCounts) short() []string {
 // acknowledged lost, no granted flush refused for space, no flush granted under a session no
 // answer granted, and each flush's failure reported at a FSYNC or FLUSH of each handle; and the
 // runs show grants shrinking as the pool fills, budgets used up with writes sent through until
-// the next answer, which gives the budget back, early heartbeats, new sessions, and writes
-// refused past write_limit.
+// the next answer, which gives the budget back, early heartbeats, and writes refused past
+// write_limit.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
 	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {

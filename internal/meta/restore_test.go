@@ -1,6 +1,8 @@
 package meta
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,5 +51,36 @@ func TestARestoreReplacesEveryDataGroupOnceNoNodeReports(t *testing.T) {
 	}
 	if g := r.h.Control().ShardMap().Groups[1]; len(g.Voters) != 1 || g.Voters[0].Node != 2 || g.Boot != 1 {
 		t.Fatalf("once node 2 reports again the new group is %+v", g)
+	}
+}
+
+// A map that drops the highest group keeps its ID as held, so a restore, by the leader that
+// dropped it or the next, numbers its new groups past it, and no later map names it again: a node
+// may still hold a replica of the dropped group.
+func TestARestoreAfterTheHighestGroupWasDroppedHandsOutAnIDAboveIt(t *testing.T) {
+	r := newCtlRun(t)
+	three := twoGroups()
+	three.Groups = append(three.Groups, Group{ID: 3, Start: []byte{SpaceFS}})
+	if err := r.ctl.SetShardMap(three); err != nil {
+		t.Fatal(err)
+	}
+	r.step(&ControlInputs{Now: r.now})
+	two := &ShardMap{Groups: slices.Clone(r.ctl.ShardMap().Groups[:2])}
+	if err := r.ctl.SetShardMap(two); err != nil {
+		t.Fatal(err)
+	}
+	r.step(&ControlInputs{Now: r.now})
+	two.Groups = append(slices.Clone(r.ctl.ShardMap().Groups), Group{ID: 3, Start: []byte{SpaceFS}})
+	if err := r.ctl.SetShardMap(two); !errors.Is(err, ErrGroupID) {
+		t.Fatalf("a map naming the dropped group 3 again was answered %v", err)
+	}
+	r.ctl = r.load(r.l)
+	top, err := r.ctl.RestoreGroups()
+	if err != nil || top != 3 {
+		t.Fatalf("the restore answered %d, %v; want the dropped group's 3", top, err)
+	}
+	r.step(&ControlInputs{Now: r.now})
+	if gs := r.ctl.ShardMap().Groups; len(gs) != 2 || gs[1].ID != 4 {
+		t.Fatalf("the map after the restore is %+v, want group 2 replaced by group 4", gs)
 	}
 }

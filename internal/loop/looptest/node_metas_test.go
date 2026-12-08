@@ -762,8 +762,8 @@ func TestARestartRestoresTheReplicasItsDiskHolds(t *testing.T) {
 }
 
 // A restart whose disk holds a replica of a group the shard map no longer names serves: the device
-// keeps the replica closed, taking no tick or Raft message, so never leading, and deletes nothing, so a restart whose map names the
-// group again restores every Txn it answered.
+// keeps the replica closed, taking no tick or Raft message, so never leading, and deletes nothing
+// unasked, so a restart whose settings name the group again restores every Txn it answered.
 func TestARestartKeepsAReplicaOfAGroupTheMapDroppedClosed(t *testing.T) {
 	nm := newNodeMetas(t)
 	cfg := nm.replica()
