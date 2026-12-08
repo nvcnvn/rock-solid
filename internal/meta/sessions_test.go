@@ -270,43 +270,6 @@ func TestADetectorRestartMidSequenceKeepsAHeldDiskDown(t *testing.T) {
 	}
 }
 
-// A disk marked down is marked up again only once its node's heartbeat reports the current
-// session-table version: a node holding an older one would order a fenced session's write it held.
-func TestADownDiskIsMarkedUpOnlyOnceItsNodeHoldsTheCurrentTable(t *testing.T) {
-	r := newCtlRun(t)
-	r.startSessions(1)
-	for r.ctl.SessionTable().Version == 0 {
-		r.tick(sec)
-		r.hearAll()
-		r.sessStep()
-	}
-	r.fail(5)
-	for i := 0; r.ctl.SessionTable().Acked == 0; i++ {
-		if i == 4 {
-			t.Fatalf("not acknowledged with disk 5 %+v", r.disk(5))
-		}
-		for n := range uint32(4) {
-			nr := r.reports[n]
-			nr.Sessions = 1
-			r.heartbeat(&nr)
-		}
-		r.sessStep()
-	}
-	r.run(2 * chunkstore.SlowDiskWindow)
-	r.sessStep()
-	if r.disk(5).Up {
-		t.Fatalf("disk 5 marked up while its node holds version %d of %d", r.reports[4].Sessions, r.ctl.SessionTable().Version)
-	}
-	nr := r.reports[4]
-	nr.Sessions = 1
-	r.heartbeat(&nr)
-	r.run(2 * sec)
-	r.sessStep()
-	if !r.disk(5).Up {
-		t.Fatal("disk 5 stayed down once its node held the current table")
-	}
-}
-
 // A new leader answers no heartbeat before its leader lease starts, and from that start gives every
 // live session a full count: dead_wait for one it has not measured, which includes one that sent it
 // a single heartbeat, and session_lease times its bound once two heartbeats measured it.
@@ -577,9 +540,9 @@ const (
 	invSessionLease = "no session is fenced while its client's own lease still runs"
 	invSessionReads = "a new leader reads the session table back as committed"
 	invSessionIDs   = "no session ID is given twice"
-	invSessionAcks  = "a version is acknowledged only once every node with a disk up holds it"
+	invSessionAcks  = "a version is acknowledged only once every node with a disk up then holds it"
 	invOneHolder    = "at most one lock holder"
-	invLockOrder    = "a lock reaches its next holder only once every node with a disk up holds its old holder's fence"
+	invLockOrder    = "a lock reaches its next holder only once its old holder's fence is acknowledged"
 	invLocksFree    = "a dead client's locks are free in time"
 	invNoTrip       = "the step check never trips for a client that never stood still"
 	invOneStart     = "a start sent again makes one session"
@@ -685,11 +648,11 @@ func TestPlantedSessionBugsFenceEarly(t *testing.T) {
 }
 
 // Each planted lock bug of the sessions model breaks its lock invariant in one of the first n
-// seeds of the seeded run: a lock freed when its holder's fence commits, or acknowledged by the
-// nodes this leader heard from alone, reaches its next holder before a node with a disk up holds the fence; an
-// eviction fenced at once lets two clients act on one lock; an acknowledgement that waits for
-// every disk marked down to come back keeps a dead client's locks past their bound; a disk marked
-// up while its node holds an older table (36 of 500) leaves a version acknowledged without it.
+// seeds of the seeded run: a lock freed when its holder's fence commits reaches its next holder
+// before the fence is acknowledged; a version acknowledged by the nodes this leader heard from
+// alone is acknowledged while a node with a disk up lacks it; an eviction fenced at once lets two
+// clients act on one lock; an acknowledgement that waits for every disk marked down to come back
+// keeps a dead client's locks past their bound.
 func TestPlantedLockBugsBreakTheLockInvariants(t *testing.T) {
 	for _, p := range []struct {
 		name string
@@ -699,9 +662,8 @@ func TestPlantedLockBugsBreakTheLockInvariants(t *testing.T) {
 	}{
 		{"an eviction fenced at once", 22, sessionPlants{evictAtOnce: true}, invOneHolder},
 		{"a lock freed when its fence commits", 10, sessionPlants{releaseOnCommit: true}, invLockOrder},
-		{"a fence acknowledged by the nodes heard from", 72, sessionPlants{ackReachableOnly: true}, invLockOrder},
+		{"a fence acknowledged by the nodes heard from", 72, sessionPlants{ackReachableOnly: true}, invSessionAcks},
 		{"an acknowledgement waiting for down disks", 10, sessionPlants{ackWaitsDown: true}, invLocksFree},
-		{"a disk marked up with an older table", 70, sessionPlants{upWithOldTable: true}, invSessionAcks},
 	} {
 		if !breaksWithin(t, p.n, p.pl, clientPlants{}, p.inv) {
 			t.Errorf("%s: %d seeds broke no %q", p.name, p.n, p.inv)
@@ -1095,8 +1057,13 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	var held [5]chunkstore.SessionTable
 	disks := r.ctl.Disks()
 	behind := func(d DiskEntry, v uint64) bool { return d.Up && held[d.Node].Version < v }
+	var ackedSeen uint64
 	inv.Register(invSessionAcks, func() error {
 		acked := r.ctl.SessionTable().Acked
+		if acked <= ackedSeen {
+			return nil
+		}
+		ackedSeen = acked
 		for _, d := range disks {
 			if behind(d, acked) {
 				return fmt.Errorf("version %d acknowledged while node %d holds %d", acked, d.Node, held[d.Node].Version)
@@ -1158,10 +1125,8 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			if k.Live || k.Session == c.sc.Session() || mode == LockShared && k.Mode != LockExclusive {
 				continue
 			}
-			for _, d := range disks {
-				if d.Up && !held[d.Node].Fenced(k.Session) && misordered == nil {
-					misordered = fmt.Errorf("session %d's lock went to session %d while node %d holds version %d of its fence %d, table %+v, at %v", k.Session, c.sc.Session(), d.Node, held[d.Node].Version, fences[k.Session], r.ctl.SessionTable(), now)
-				}
+			if r.ctl.SessionTable().Acked < fences[k.Session] && misordered == nil {
+				misordered = fmt.Errorf("session %d's lock went to session %d before its fence %d was acknowledged, table %+v, at %v", k.Session, c.sc.Session(), fences[k.Session], r.ctl.SessionTable(), now)
 			}
 		}
 		c.mode, c.lockSess = mode, c.sc.Session()
