@@ -155,6 +155,7 @@ type cleaner struct {
 	pieces    []disklog.BlobRef
 	items     []disklog.Item
 	tickets   []disklog.Ticket
+	relog     relog
 	// noVictim, when set, sees each time the store fails the items waiting for room for want of
 	// a victim, before it fails them, as the test of that invariant does.
 	noVictim func()
@@ -204,6 +205,7 @@ func (s *Store) cleanWorkers() int {
 // that frees nothing, as after finding no victim, it starts none until the durable LSN moves or a
 // lane opens a segment. It reports whether the cleaner has a victim: whether a pass is still running.
 func (s *Store) clean(ctx *core.Context) bool {
+	s.relogHeld(ctx)
 	before := s.cl.stats.Passes
 	for s.cleanRound(ctx) {
 	}
@@ -569,11 +571,15 @@ func (s *Store) cleanRead(ctx *core.Context, p *cleanPass, r, pc int, lba core.L
 	return true
 }
 
-func (s *Store) cleanReadsOut() int { return len(s.cl.reads) - len(s.cl.freeReads) }
+func (s *Store) cleanReadsOut() int { return len(s.cl.reads) - len(s.cl.freeReads) + s.cl.relog.reads }
 
 // cleanReadDone takes a completed read: the victim's segment header gives its records' open
 // sequence, a record header lists the record's live pieces, and a piece's data waits for Run.
 func (s *Store) cleanReadDone(ctx *core.Context, i int, derr core.DiskError) {
+	if i&relogIOBit != 0 {
+		s.relogReadDone(ctx, derr)
+		return
+	}
 	rd := s.cl.reads[i]
 	s.cl.reads[i] = cleanRead{}
 	s.cl.freeReads = append(s.cl.freeReads, i)
@@ -684,6 +690,9 @@ func (s *Store) sendCopies(ctx *core.Context, p *cleanPass) {
 // copyResolved takes a copy item the log resolved: durable, it applies as replay would, wherever a
 // map still stores the copied blocks at their source; failed, it leaves its victim used.
 func (s *Store) copyResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
+	if s.relogResolved(t, ev, i) {
+		return true
+	}
 	live := s.cl.sent[s.cl.sentHead:]
 	k, ok := slices.BinarySearchFunc(live, t, func(c cleanSent, t disklog.Ticket) int { return cmp.Compare(c.ticket, t) })
 	if !ok || live[k].pass == nil {
@@ -738,6 +747,7 @@ func (s *Store) resetCleaner(ctx *core.Context) {
 		}
 	}
 	s.cl.passes, s.cl.sent, s.cl.sentHead, s.cl.tried = nil, s.cl.sent[:0], 0, false
+	s.cl.relog.slot, s.cl.relog.lsn, s.cl.relog.sent, s.cl.relog.next, s.cl.relog.bytes = 0, 0, false, 0, 0
 }
 
 // Room is the live blocks the store's log holds outside its reserve while its cleaner can still

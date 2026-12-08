@@ -2001,7 +2001,7 @@ func (s *Store) replay(ev *disklog.Event) error {
 			if e.Kind == disklog.EntryWriter {
 				s.ix.trim(e, s.ix.watermark(e.Pool, e.Chunk, uint32(e.Length), e.Session, e.Incarnation))
 			}
-			s.held = append(s.held, item{entry: *e, state: itemDurable, lba: ev.LBA, headerBlocks: ev.HeaderBlocks, payload: ev.Payloads[i], lsn: ev.LSN})
+			s.hold(item{entry: *e, state: itemDurable, lba: ev.LBA, headerBlocks: ev.HeaderBlocks, payload: ev.Payloads[i], lsn: ev.LSN})
 			continue
 		}
 		if e.Kind == disklog.EntryRecovered {
@@ -2030,7 +2030,7 @@ func (s *Store) replay(ev *disklog.Event) error {
 // gates reports whether replay holds entry e back: a write, punch or writer of an interval at or past the
 // newest decision the disk persisted for a PG holding its chunk, at any PG count.
 func (s *Store) gates(e *disklog.Entry) bool {
-	if e.Kind != disklog.EntryWrite && e.Kind != disklog.EntryPunch && e.Kind != disklog.EntrySlot && e.Kind != disklog.EntryWriter || s.plant.mapOnReplay {
+	if !heldKind(e.Kind) || s.plant.mapOnReplay {
 		return false
 	}
 	// ponytail: up to 32 index lookups per replayed entry; cache per PG if replay time matters.
@@ -2169,7 +2169,7 @@ func (s *Store) durable(ctx *core.Context, ev *disklog.Event, out *Output) {
 			continue
 		}
 		it := &s.ops[si.op].items[si.item]
-		it.entry, it.state, it.lba, it.headerBlocks, it.payload, it.lsn, it.at, it.pos = ev.Entries[i], itemDurable, ev.LBA, ev.HeaderBlocks, ev.Payloads[i], ev.LSN, ctx.Now, s.log.DurableBytes()
+		it.entry, it.state, it.lba, it.headerBlocks, it.payload, it.lsn, it.at, it.pos = ev.Entries[i], itemDurable, ev.LBA, ev.HeaderBlocks, ev.Payloads[i], ev.LSN, ctx.Now, s.writtenBytes()
 		if s.ops[si.op].kind == opPersist {
 			s.persisted(ctx, si.op, nil, out)
 			continue

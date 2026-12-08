@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"cmp"
 	"slices"
 	"testing"
 
@@ -229,8 +230,9 @@ func TestThePrimarysEntryForItsDroppedWriteCarriesTheImageFlag(t *testing.T) {
 	}
 }
 
-// After a restart, the versions replay holds gated keep the replay point before their records and their segments from the
-// cleaner, until a decision settles them, a whole one and one a crash tore alike; mapped, they count live where they lie.
+// After a restart, the versions replay holds gated keep the replay point before their records, as logged again once they
+// lag a replay window, and their segments from the cleaner, until a decision settles them, a whole one and one a crash
+// tore alike; mapped, they count live where they lie.
 func TestReplayGatedVersionsKeepTheirSegmentsAndTheReplayPoint(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, cleanConfig())
@@ -253,23 +255,22 @@ func TestReplayGatedVersionsKeepTheirSegmentsAndTheReplayPoint(t *testing.T) {
 	if got := chunksOf(h.s.Unsettled(nil)); !slices.Contains(got, whole) || !slices.Contains(got, torn) {
 		t.Fatalf("replay left %v gated", got)
 	}
-	var segs []uint32
-	oldest := uint64(0)
-	for _, r := range h.records {
-		if r.lost || !slices.ContainsFunc(r.entries, func(e disklog.Entry) bool { return e.Chunk == whole || e.Chunk == torn }) {
-			continue
-		}
-		segs = append(segs, r.segment)
-		if oldest == 0 {
-			oldest = r.lsn
-		}
-	}
 	for i := range 300 {
 		id := h.write(chunk(1), 0, fill(64*core.BlockSize, byte(i)), 0)
 		h.settle()
 		h.ok(id)
 	}
 	h.clean(1000)
+	var segs []uint32
+	oldest := uint64(0)
+	for _, o := range h.s.ops {
+		for _, it := range o.items {
+			if o.req.Gated && it.state == itemDurable {
+				segs = append(segs, uint32(uint64(it.lba)/uint64(h.s.sb.SegmentBlocks)))
+				oldest = cmp.Or(min(oldest, it.lsn), it.lsn)
+			}
+		}
+	}
 	if got := h.s.replayPoint(); got >= oldest {
 		t.Fatalf("replay point %d past the gated record at LSN %d", got, oldest)
 	}
