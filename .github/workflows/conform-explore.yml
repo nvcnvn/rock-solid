@@ -12,7 +12,11 @@ permissions:
   contents: read
 
 jobs:
+  # conform.yml's job asks for actions: write (it cancels a gate's run), which a caller must grant.
   explore:
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/conform.yml
     with:
       explore: true

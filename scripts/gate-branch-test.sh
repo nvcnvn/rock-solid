@@ -266,4 +266,25 @@ bad=$(awk '/^  [a-z-]+:$/ { j = substr($1, 1, length($1) - 1) }
 	function skips(j,   n, i, a) { if (j in cond) return 1; n = split(needs[j], a, ","); for (i = 1; i <= n; i++) if (skips(a[i])) return 1; return 0 }
 	END { for (j in needs) { n = split(needs[j], a, ","); for (i = 1; i <= n; i++) if (skips(a[i]) && cond[j] !~ /always\(\)|cancelled\(\)|failure\(\)/) print j } }' .github/workflows/gate.yml)
 [ -z "$bad" ] || { echo "gate-branch-test: gate.yml jobs skipped whenever a job they need in turn is: $bad" >&2; exit 1; }
+# A failed gate stops: each check job's last step, on its failure or cancel (a timeout cancels a job), cancels the
+# run, so its other jobs free their runners at once, and the job's token may cancel.
+cancellers() {
+	awk '/^  [a-z-]+:$/ { j = substr($1, 1, length($1) - 1) } /^      - / { s[j] = "" } /^      actions: write$/ { w[j] = 1 }
+		j != "" { s[j] = s[j] $0 "\t" }
+		END { for (j in s) if (w[j] && s[j] ~ /^      - if: \(?failure\(\) \|\| cancelled\(\)[^\t]*\t *run: gh run cancel "\$GITHUB_RUN_ID"\t/) print j }' "$1" | sort | paste -s -d ' ' -
+}
+got="$(cancellers .github/workflows/gate.yml); $(cancellers .github/workflows/conform.yml)"
+[ "$got" = "lint models seeds test; traces" ] ||
+	{ echo "gate-branch-test: jobs whose failure cancels the gate: \"$got\", want \"lint models seeds test; traces\"" >&2; exit 1; }
+# conform.yml's jobs run in their caller's run on the caller's token, which a called job can narrow but never widen:
+# a caller that grants less than a job asks for fails to start ("The nested job ... is requesting 'actions: write',
+# but is only allowed 'actions: none'"), as conform-explore would every Tuesday and Friday.
+for f in $(grep -l 'uses: ./.github/workflows/conform.yml' .github/workflows/*.yml); do
+	! grep -q '^ *actions: write$' .github/workflows/conform.yml || grep -q '^ *actions: write$' "$f" ||
+		{ echo "gate-branch-test: $f calls conform.yml, whose job asks for actions: write, without granting it" >&2; exit 1; }
+done
+# The cancel keeps the passes the model jobs found: the step that writes them and all 16 saves run always().
+got=$(awk '/^  [a-z-]+:$/ { m = $1 == "models:" } m && /cancelled\(\) && hashFiles/ { c++ } m && /always\(\) && hashFiles\(.pass\// { a++ }
+	m && /^      - if: always\(\)$/ { p++ } END { print c + 0, a + 0, p + 0 }' .github/workflows/gate.yml)
+[ "$got" = "0 16 1" ] || { echo "gate-branch-test: models' passes not saved on a cancel (cancelled-only saves, always() saves, always() pass step): $got" >&2; exit 1; }
 echo "gate-branch-test: ok"
