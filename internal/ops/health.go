@@ -213,6 +213,15 @@ type DiskStatus struct {
 	// Segments and Writes are its log's segments and writes, as Disk has them.
 	Segments Segments  `json:"segments"`
 	Writes   LogWrites `json:"log_writes"`
+	// Unreported is set while no read report of its node names it, so its fill, errors and SMART are not known.
+	Unreported bool `json:"not_reported_by_its_node"`
+	// OverTemperature is the drive's own warning that it is outside its temperature thresholds,
+	// critical warning bit 1 of its SMART log.
+	OverTemperature bool `json:"over_temperature"`
+	// State is the disk's verdict, the worst of its Concerns, each why it is not healthy.
+	State     State    `json:"state"`
+	StateName string   `json:"state_name" name:"no"`
+	Concerns  []string `json:"concerns" name:"no"`
 }
 
 // PGStatus is a PG: its members, its clean copies of its worst chunk against replicas, and where
@@ -358,6 +367,9 @@ func Assess(in *Input) *Status {
 	st.Disks, st.Retired = v.disks(), v.retired()
 	st.PGs = v.pgs()
 	st.Groups = v.groups()
+	for i := range st.Disks {
+		st.diskVerdict(&st.Disks[i])
+	}
 	st.GroupsShort, st.GroupsNoSpare = metaVerdict(st.Groups)
 	st.Mounts = v.mounts()
 	st.UpgradeInProgress = in.Upgrading
@@ -575,15 +587,17 @@ func (v *view) disks() []DiskStatus {
 				}
 			}
 		}
+		s.Unreported = true
 		if f := v.facts(d.Node); f != nil {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
+					s.Unreported = false
 					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
 				}
 			}
 		}
-		s.Failing = Failing(&s.Health, ld)
+		s.Failing, s.OverTemperature = Failing(&s.Health, ld), s.Health.CriticalWarning&temperatureWarning != 0
 		if s.Error != "" {
 			s.Failing = "its store stopped: " + s.Error
 		}

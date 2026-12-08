@@ -316,7 +316,14 @@
         "log_writes": {
           "data_blocks": 1000,
           "disk_blocks": 4500
-        }
+        },
+        "not_reported_by_its_node": false,
+        "over_temperature": false,
+        "state": 1,
+        "state_name": "degraded",
+        "concerns": [
+          "if it fails, 5 PGs left with one clean copy or none: 1.1 1.2 1.3 1.4 1.5"
+        ]
       }
     ],
     "coming_up": [
@@ -508,7 +515,15 @@
         "log_writes": {
           "data_blocks": 0,
           "disk_blocks": 0
-        }
+        },
+        "not_reported_by_its_node": true,
+        "over_temperature": false,
+        "state": 1,
+        "state_name": "degraded",
+        "concerns": [
+          "not reported by its node: its fill, errors and SMART are not known",
+          "if it fails, 6 PGs left with one clean copy or none: 1.0 1.1 1.2 1.3 1.4 1.5"
+        ]
       }
     ],
     "now": [
@@ -691,7 +706,14 @@
         "log_writes": {
           "data_blocks": 0,
           "disk_blocks": 0
-        }
+        },
+        "not_reported_by_its_node": true,
+        "over_temperature": false,
+        "state": 3,
+        "state_name": "unavailable",
+        "concerns": [
+          "down in the cluster map"
+        ]
       }
     ],
     "now": [
@@ -713,6 +735,7 @@
     "name": "1",
     "lines": [
       "disk 1  up, on node-1 /dev/disk/by-id/nvme-1",
+      "state    degraded: if it fails, 5 PGs left with one clean copy or none: 1.1 1.2 1.3 1.4 1.5",
       "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
       "floor    replay floor held by an undecided gated write of PG 1.0, durable 1µs ago, 96.0 MiB of log past it against a 64.0 MiB replay window; 0 segments and 0 chunk slots wait on it; PG 1.0 no longer names this disk, so its store drops the write once the PG activates an interval without it",
       "segments 40 free, 20 used, 0 quarantined, 2 of chunk slots; used by live share: 1 0-10%, 2 20-30%, 3 30-40%, 4 40-50%, 2 50-60%, 3 60-70%, 2 70-80%, 1 80-90%, 2 90-100%",
@@ -823,7 +846,14 @@
         "log_writes": {
           "data_blocks": 1000,
           "disk_blocks": 4500
-        }
+        },
+        "not_reported_by_its_node": false,
+        "over_temperature": false,
+        "state": 1,
+        "state_name": "degraded",
+        "concerns": [
+          "if it fails, 5 PGs left with one clean copy or none: 1.1 1.2 1.3 1.4 1.5"
+        ]
       }
     ],
     "pgs_left_one_copy_if_lost": [
@@ -883,6 +913,7 @@
     "name": "3",
     "lines": [
       "disk 3  down, on node-3",
+      "state    unavailable: down in the cluster map",
       "down     since 2026-11-28 14:04:30 UTC",
       "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)",
       "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
@@ -992,7 +1023,14 @@
         "log_writes": {
           "data_blocks": 0,
           "disk_blocks": 0
-        }
+        },
+        "not_reported_by_its_node": true,
+        "over_temperature": false,
+        "state": 3,
+        "state_name": "unavailable",
+        "concerns": [
+          "down in the cluster map"
+        ]
       }
     ],
     "pgs_left_one_copy_if_lost": [
@@ -1084,7 +1122,7 @@
     "name": "2",
     "lines": [
       "metadata group 2  short a voter: 2 of 3 up, degraded",
-      "spare    none: one more voter stopping leaves it without a majority",
+      "spare    none: one more node holding a voter stopping leaves it without a majority",
       "voter    node-1 replica 1 on disk 1, leader, term 2, commit 10",
       "voter    node-2 replica 2 on disk 2",
       "voter    node-3 replica 3 on disk 3"
@@ -1127,6 +1165,7 @@
       "text": "short a voter: 2 of 3 up",
       "purge": "",
       "keeps_majority_losing_one_more": false,
+      "no_majority": false,
       "voter_changes": [],
       "audit_log": []
     },
@@ -1149,7 +1188,7 @@
     "name": "control-plane",
     "lines": [
       "control-plane group  leader under its lease, healthy",
-      "spare    none: one more voter stopping leaves it without a majority",
+      "spare    none: one more node holding a voter stopping leaves it without a majority",
       "voter    node-10 replica 1, leader, term 4, commit 0"
     ],
     "group": {
@@ -1180,6 +1219,7 @@
       "text": "leader under its lease",
       "purge": "",
       "keeps_majority_losing_one_more": false,
+      "no_majority": false,
       "voter_changes": [],
       "audit_log": []
     }

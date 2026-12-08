@@ -218,15 +218,9 @@ func pgNames(pgs []PGName) string {
 // is those whose copies no report gives, never counted safe.
 func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 	for _, p := range st.PGs {
-		i := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Disk == disk })
-		if i < 0 {
-			continue
-		}
-		off := p.Clean
-		if m := p.Members[i]; m.Mark == "up" && !m.Short && off > 0 {
-			off--
-		}
+		off, on := cleanOff(&p, disk)
 		switch {
+		case !on:
 		case !p.Known:
 			unknown = append(unknown, PGName{p.Pool, p.PG})
 		case off <= 1:
@@ -234,6 +228,112 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 		}
 	}
 	return one, unknown
+}
+
+// diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the
+// same fact rates it: not up (Unavailable, as it serves nothing); failing (failing_disk, Degraded, or
+// failing_needed, AtRisk, while a degraded PG or group keeps a copy on it); at its write limit, which
+// makes its pool full (pool_full, Unavailable), or within 10 points of it (near_full, Degraded); not
+// reported by its node, so nothing above can be told (Degraded); write amplification "high" once its
+// data written reaches a tenth of its size, so a near-empty or just-opened store's headers and
+// manifests do not count; past its rated endurance, or reaching it within a year (wear); outside
+// its temperature thresholds by the drive's own warning; drained or in maintenance (maintenance);
+// and, while up, PGs its loss leaves with fewer clean copies than their pool keeps after one loss,
+// at most two, or whose copies no report gives (pg_unknown).
+func (st *Status) diskVerdict(d *DiskStatus) {
+	d.State, d.Concerns = Healthy, nil
+	raise := func(s State, text string) { d.State, d.Concerns = max(d.State, s), append(d.Concerns, text) }
+	up := d.Mark == "up"
+	if !up {
+		raise(Unavailable, d.Mark+" in the cluster map")
+	}
+	if d.Failing != "" {
+		s := Degraded
+		if up && st.keepsNeededCopy(d.Disk) {
+			s = AtRisk
+		}
+		raise(s, "failing: "+d.Failing)
+	}
+	if up && d.Unreported {
+		raise(Degraded, "not reported by its node: its fill, errors and SMART are not known")
+	}
+	if d.Blocks > 0 && d.LogFill.LimitBlocks > 0 {
+		fill, limit := 100*float64(d.Fill)/float64(d.Blocks), 100*float64(d.LogFill.LimitBlocks)/float64(d.Blocks)
+		switch {
+		case d.Fill >= d.LogFill.LimitBlocks:
+			raise(Unavailable, fmt.Sprintf("full: %.0f%% live, at its %.0f%% write limit, so its pool refuses writes that add data", fill, limit))
+		case fill >= limit-10:
+			raise(Degraded, fmt.Sprintf("near full: %.0f%% live against its %.0f%% write limit", fill, limit))
+		}
+	}
+	if a, verdict, _ := d.writeAmp(); verdict == "high" && d.Blocks > 0 && d.Writes.Data >= d.Blocks/10 {
+		raise(Degraded, fmt.Sprintf("wears fast: write amplification %.1f", a))
+	}
+	if h := &d.Health; h.WearPercent >= 100 {
+		raise(Degraded, fmt.Sprintf("past its rated endurance: %d%% used", h.WearPercent))
+	} else if days, ok := WearDays(h); ok && days < 365 {
+		raise(Degraded, fmt.Sprintf("reaches its wear rating in %d days", days))
+	}
+	if d.OverTemperature {
+		raise(Degraded, "outside its temperature thresholds, by the drive's own warning")
+	}
+	if d.Drain {
+		raise(Degraded, "draining")
+	}
+	if d.Maintenance {
+		raise(Degraded, "in maintenance")
+	}
+	if !up {
+		d.StateName = StateName(d.State)
+		return
+	}
+	var short []PGName
+	for _, p := range st.PGs {
+		if off, on := cleanOff(&p, d.Disk); on && p.Known && off < min(max(p.Replicas, 1)-1, 2) {
+			short = append(short, PGName{p.Pool, p.PG})
+		}
+	}
+	if len(short) > 0 {
+		raise(Degraded, fmt.Sprintf("if it fails, %s left with one clean copy or none: %s", count(len(short), "PG"), pgNames(short)))
+	}
+	if _, unknown := st.oneCopyLeft(d.Disk); len(unknown) > 0 {
+		raise(Degraded, fmt.Sprintf("no report gives the copies of %s: %s", count(len(unknown), "PG"), pgNames(unknown)))
+	}
+	d.StateName = StateName(d.State)
+}
+
+// keepsNeededCopy reports that a degraded PG keeps a clean copy on disk, or a degraded group a
+// voter, the failing_needed predicate.
+func (st *Status) keepsNeededCopy(disk uint32) bool {
+	for i := range st.PGs {
+		if p := &st.PGs[i]; slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == disk && p.needsCopyOn(m) }) {
+			return true
+		}
+	}
+	for _, g := range st.Groups {
+		if g.Health == Degraded && slices.ContainsFunc(g.Voters, func(vt Voter) bool { return vt.Disk == disk }) {
+			return true
+		}
+	}
+	return false
+}
+
+// needsCopyOn reports that p, degraded with its copies known, keeps a copy on m, up, clean and staying.
+func (p *PGStatus) needsCopyOn(m PGMember) bool {
+	return p.Health == Degraded && p.Known && m.Mark == "up" && !m.Short && !m.Leaving
+}
+
+// cleanOff is p's clean copies off disk, and whether p has a member there.
+func cleanOff(p *PGStatus, disk uint32) (uint32, bool) {
+	i := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Disk == disk })
+	if i < 0 {
+		return 0, false
+	}
+	off := p.Clean
+	if m := p.Members[i]; m.Mark == "up" && !m.Short && off > 0 {
+		off--
+	}
+	return off, true
 }
 
 // writeAmp is d's write amplification since its store opened, with its verdict and why: the cost

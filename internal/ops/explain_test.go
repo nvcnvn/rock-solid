@@ -115,7 +115,7 @@ func TestExplainGroupSaysWhichReplicasCatchUp(t *testing.T) {
 	c.node(1).Replicas[0].Followers[0].Match = 7
 	st := c.status()
 	s, _ := st.Explain("group", "2")
-	for _, want := range []string{"spare    keeps a majority of its voters up if one more of them stops\n", "replica 1 on disk 1, leader,",
+	for _, want := range []string{"spare    keeps a majority of its voters up if one more node holding one of them stops\n", "replica 1 on disk 1, leader,",
 		"node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, catching up: 3 entries behind the leader's commit\n",
 		"node-3 replica 3 on disk 3, term 2, commit 10, follows replica 1, up to date\n"} {
 		if !strings.Contains(s, want) {
@@ -366,6 +366,119 @@ func TestWriteAmpAdvisesFromTheDisksFillAndLimit(t *testing.T) {
 		_, verdict, why := d.writeAmp()
 		if verdict != tc.verdict || !strings.Contains(why, tc.want) || strings.Contains(why, "write_limit") != tc.advice {
 			t.Errorf("fill %d, limit %d, amplification %.1f: %s, %s", tc.fill, tc.limit, float64(tc.disk)/1000, verdict, why)
+		}
+	}
+}
+
+// A disk's verdict weighs its fill against its write limit, how fast it wears and what its loss
+// leaves, not only its mark: an up disk 86% full of a 90% limit, at write amplification 6, whose
+// loss leaves a PG with one clean copy, is not healthy.
+func TestDiskVerdictWeighsFillWearAndIfLost(t *testing.T) {
+	members := func(clean uint32) PGStatus {
+		return PGStatus{Pool: 1, PG: 0, Replicas: 3, Clean: clean, Known: true, Health: map[bool]State{true: Degraded}[clean < 3],
+			Members: []PGMember{{Disk: 1, Mark: "up"}, {Disk: 2, Mark: "up"}, {Disk: 3, Mark: "up"}}}
+	}
+	for _, tc := range []struct {
+		name  string
+		disk  DiskStatus
+		clean uint32
+		state State
+		want  []string
+	}{
+		{"healthy", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 50, LogFill: LogFill{LimitBlocks: 90}}, 3, Healthy, nil},
+		{"screens disk 1", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 86, LogFill: LogFill{LimitBlocks: 90}, Writes: LogWrites{Data: 10, Disk: 61}}, 2, Degraded,
+			[]string{"near full: 86% live against its 90% write limit", "wears fast: write amplification 6.1", "if it fails, 1 PG left with one clean copy or none: 1.0"}},
+		{"full", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 90, LogFill: LogFill{LimitBlocks: 90}}, 3, Unavailable,
+			[]string{"full: 90% live, at its 90% write limit, so its pool refuses writes that add data"}},
+		{"high amplification on little data", DiskStatus{Disk: 1, Mark: "up", Blocks: 1000, Writes: LogWrites{Data: 99, Disk: 990}}, 3, Healthy, nil},
+		{"too hot", DiskStatus{Disk: 1, Mark: "up", OverTemperature: true}, 3, Degraded, []string{"outside its temperature thresholds, by the drive's own warning"}},
+		{"failing, a short PG keeps its copy", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, 2, AtRisk, []string{"failing: 3 media errors in the last day", "if it fails, 1 PG left with one clean copy or none: 1.0"}},
+		{"wearing out", DiskStatus{Disk: 1, Mark: "up", Health: DiskHealth{WearPercent: 90, WrittenBytes: 90, WrittenDayBytes: 1}}, 3, Degraded, []string{"reaches its wear rating in 10 days"}},
+		{"failing", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, 3, Degraded, []string{"failing: 3 media errors in the last day"}},
+		{"down", DiskStatus{Disk: 1, Mark: "down"}, 2, Unavailable, []string{"down in the cluster map"}},
+	} {
+		st := &Status{PGs: []PGStatus{members(tc.clean)}}
+		d := tc.disk
+		st.diskVerdict(&d)
+		if d.State != tc.state || d.StateName != StateName(tc.state) || !slices.Equal(d.Concerns, tc.want) {
+			t.Errorf("%s: %s (%d) %q, want %s %q", tc.name, d.StateName, d.State, d.Concerns, StateName(tc.state), tc.want)
+		}
+	}
+}
+
+// A group already without a majority says so, rather than that one more stopping would leave it
+// without one.
+func TestExplainGroupWithoutMajoritySaysSoAlready(t *testing.T) {
+	c := newCluster(1)
+	v := c.node(10).Ctl.Groups[1].Voters
+	v[1].Disk, v[2].Disk = 8, 9
+	st := c.status()
+	d, _ := st.ExplainDoc("group", "2")
+	if s, _ := st.Explain("group", "2"); d.Group == nil || !d.Group.NoMajority || !strings.Contains(s, "spare    none: it has no majority of its voters up already\n") {
+		t.Fatalf("group 2 with 1 of 3 voters up:\n%s", s)
+	}
+}
+
+// A disk is not unhealthy for holding the copies its pool keeps: under rep2 every disk's loss
+// leaves its PGs one clean copy, and under none, none, while every copy is clean.
+func TestDiskVerdictTakesThePoolsCopiesAsHealthy(t *testing.T) {
+	for _, replicas := range []uint32{1, 2} {
+		p := PGStatus{Pool: 1, PG: 0, Replicas: replicas, Clean: replicas, Known: true}
+		for disk := range replicas {
+			p.Members = append(p.Members, PGMember{Disk: disk + 1, Mark: "up"})
+		}
+		st := &Status{PGs: []PGStatus{p}}
+		d := DiskStatus{Disk: 1, Mark: "up"}
+		st.diskVerdict(&d)
+		if d.State != Healthy {
+			t.Errorf("replicas %d, every copy clean: disk 1 %s %q", replicas, d.StateName, d.Concerns)
+		}
+	}
+}
+
+// An up disk whose node this collector did not read has no fill, errors or SMART behind its
+// verdict, so it is not called healthy.
+func TestDiskVerdictOnAnUnreadNodeIsNotHealthy(t *testing.T) {
+	c := newCluster(1)
+	c.unread = []uint32{3}
+	for _, d := range c.status().Disks {
+		if d.Disk == 3 && d.State == Healthy {
+			t.Errorf("disk 3 on unread node-3: %s %q", d.StateName, d.Concerns)
+		}
+	}
+}
+
+// A drive past its rated endurance is not healthy, whether or not it was written in the last day.
+func TestDiskVerdictPastItsWearRatingIsNotHealthy(t *testing.T) {
+	for _, h := range []DiskHealth{{WearPercent: 100, WrittenBytes: 1 << 40}, {WearPercent: 104, WrittenBytes: 1 << 40, WrittenDayBytes: 1 << 30}} {
+		st := &Status{}
+		d := DiskStatus{Disk: 1, Mark: "up", Health: h}
+		st.diskVerdict(&d)
+		if d.State == Healthy || slices.ContainsFunc(d.Concerns, func(c string) bool { return strings.Contains(c, "in 0 days") }) {
+			t.Errorf("wear %d%%, %d B written in the last day: %s %q", h.WearPercent, h.WrittenDayBytes, d.StateName, d.Concerns)
+		}
+	}
+}
+
+// A disk's verdict rates a fact as the rule that fires on it does: a failing disk is degraded
+// (failing_disk), at risk only where a degraded PG needs its copy (failing_needed), and a disk at
+// its write limit makes its pool Full, unavailable for writes that add data (pool_full).
+func TestDiskVerdictRatesAsTheRulesDo(t *testing.T) {
+	healthy := PGStatus{Pool: 1, PG: 0, Replicas: 3, Clean: 3, Known: true,
+		Members: []PGMember{{Disk: 1, Mark: "up"}, {Disk: 2, Mark: "up"}, {Disk: 3, Mark: "up"}}}
+	for _, tc := range []struct {
+		name string
+		disk DiskStatus
+		want State
+	}{
+		{"failing", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, Degraded},
+		{"full", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 90, LogFill: LogFill{LimitBlocks: 90}}, Unavailable},
+	} {
+		st := &Status{PGs: []PGStatus{healthy}}
+		d := tc.disk
+		st.diskVerdict(&d)
+		if d.State != tc.want {
+			t.Errorf("%s: %s %q, want %s", tc.name, d.StateName, d.Concerns, StateName(tc.want))
 		}
 	}
 }

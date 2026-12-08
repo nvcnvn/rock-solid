@@ -464,6 +464,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		d := st.Disks[i]
 		b.WriteString(fmt.Sprintf("%s\n", strings.TrimSpace(fmt.Sprintf("disk %d  %s, on %s %s", d.Disk, d.Mark, NodeName(d.Node), d.Path))))
+		b.WriteString(strings.TrimSuffix(fmt.Sprintf("state    %s: %s", d.StateName, strings.Join(d.Concerns, "; ")), ": ") + "\n")
 		if d.Mark == "down" {
 			b.WriteString(fmt.Sprintf("down     since %s\n", ago(int64(d.DownAgeUs))))
 			b.WriteString(d.rejoinText())
@@ -633,10 +634,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			title = "control-plane group"
 		}
 		b.WriteString(fmt.Sprintf("%s  %s\n", title, strings.Join(slices.Compact([]string{g.Text, StateName(g.Health)}), ", ")))
-		if g.Spare {
-			b.WriteString("spare    keeps a majority of its voters up if one more of them stops\n")
-		} else {
-			b.WriteString("spare    none: one more voter stopping leaves it without a majority\n")
+		switch {
+		case g.Spare:
+			b.WriteString("spare    keeps a majority of its voters up if one more node holding one of them stops\n")
+		case g.NoMajority:
+			b.WriteString("spare    none: it has no majority of its voters up already\n")
+		default:
+			b.WriteString("spare    none: one more node holding a voter stopping leaves it without a majority\n")
 		}
 		for _, v := range g.Voters {
 			b.WriteString("voter    " + NodeName(v.Node))

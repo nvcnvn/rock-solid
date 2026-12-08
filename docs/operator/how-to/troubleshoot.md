@@ -80,6 +80,7 @@ fills it in when the disk returns.
 ```console
 $ rock-solid explain disk 4
 disk 4  down, on node-6
+state    unavailable: down in the cluster map
 down     since 2026-12-01 09:00:21 UTC
 cause    silent: no heartbeat for node_down_after, or no answer to a probe
 rejoin   at its next normal heartbeat

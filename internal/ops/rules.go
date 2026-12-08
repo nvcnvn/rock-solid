@@ -303,11 +303,8 @@ func (v *view) ruleItems(st *Status) {
 		st.Now = append(st.Now, item("failing_disk", fmt.Sprintf("disk %d (%s) is failing: %s", d.Disk, NodeName(d.Node), d.Failing), explainDisk(d.Disk)))
 	}
 	for _, p := range st.PGs {
-		if p.Health != Degraded || !p.Known {
-			continue
-		}
 		for _, m := range p.Members {
-			if failing[m.Disk] && m.Mark == "up" && !m.Short && !m.Leaving {
+			if failing[m.Disk] && p.needsCopyOn(m) {
 				st.Now = append(st.Now, item("failing_needed", fmt.Sprintf("PG %d.%d, short of copies, keeps one on failing disk %d", p.Pool, p.PG, m.Disk), fmt.Sprintf("rock-solid explain pg %d.%d", p.Pool, p.PG)))
 				break
 			}

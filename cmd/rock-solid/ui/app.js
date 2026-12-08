@@ -23,6 +23,7 @@ function h(tag, attrs, ...kids) {
 const nodeName = (id) => "node-" + id;
 const learn = (post, anchor, text) => h("a", { class: "learn", href: LEARN + "blogs/" + post + "#" + anchor, target: "_blank", rel: "noreferrer" }, "Learn: " + text);
 const bytes = (b) => { const u = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + " " + u[i]; };
+const plural = (k, what) => k + " " + what + (k === 1 ? "" : "s");
 const pct = (f) => (f < 10 ? f.toFixed(1) : Math.round(f)) + "%";
 
 // explainArgs is the kind and name of a `rock-solid explain <kind> <name>` command, null for another command.
@@ -86,13 +87,13 @@ function count(list, classify) {
   return [...segs.values()].sort((a, b) => a.cls.localeCompare(b.cls));
 }
 
-const diskState = (d) => d.mark !== "up" ? ["s3", d.mark] : d.failing ? ["s2", "failing"] : d.drain ? ["s1", "draining"] : d.maintenance ? ["s1", "maintenance"] : ["s0", "up"];
+const diskState = (d) => ["s" + d.state, d.state_name];
 const pgState = (p) => p.health === 3 ? ["s3", "unavailable"] : !p.known ? ["s5", "unknown"] : p.health === 2 ? ["s2", "at risk"] : p.health === 1 ? ["s1", "short"] : ["s0", "all copies"];
 
 // groupState names a metadata group's state: halted, without a majority of its voters up, short a voter, or healthy.
 function groupState(g) {
   if (g.halted > 0) return ["s4", "halted"];
-  if (g.health >= 3 && 2 * g.up <= g.voters.length) return ["s3", "no majority"];
+  if (g.no_majority) return ["s3", "no majority"];
   if (g.health >= 3) return ["s3", "unavailable"];
   if (g.health > 0) return ["s" + g.health, "short a voter"];
   return ["s0", "healthy"];
@@ -109,7 +110,7 @@ function tiles(st) {
   return h("div", { class: "tiles" },
     tile("Nodes", count(nodes, (n) => reach(n) || (n.mark === "down" ? ["s3", "down"] : ["s0", "read"])), nodeBad, learn("03b-leases-failure-detection-and-fencing.md", "4-failure-detection", "failure detection")),
     tile("Disks", count(st.disks, diskState), st.disks.filter((d) => diskState(d)[0] !== "s0").map((d) => ({ cls: diskState(d)[0], cmd: "rock-solid explain disk " + d.disk,
-      text: "disk " + d.disk + " on " + nodeName(d.node) + ": " + diskState(d)[1] + (d.cause ? " (" + d.cause + ")" : "") }))),
+      text: "disk " + d.disk + " on " + nodeName(d.node) + ": " + d.concerns.join("; ") + (d.cause ? " (" + d.cause + ")" : "") }))),
     tile("Placement groups", count(st.pgs, pgState), pgs.map((p) => ({ cls: pgState(p)[0], cmd: "rock-solid explain pg " + p.pool + "." + p.pg,
       text: "PG " + p.pool + "." + p.pg + ": " + (p.known ? p.clean + " of " + p.replicas + " clean" : "copies unknown") + (p.recovering ? ", recovering" : "") })),
       learn("02-chunks-and-placement.md", "placement-groups-hash-chunks-into-buckets", "placement groups")),
@@ -213,8 +214,9 @@ function itemsOf(x) {
   const self = "rock-solid explain " + x.kind + " " + x.name;
   return h("div", { class: "cols" }, items("Now", x.now || [], self), items("What happens next", x.coming_up || [], self));
 }
-function title(cls, text, stateText, learnLink) {
-  return h("section", { class: "headline " + cls }, back(), h("div", { class: "state" }, text), h("div", { class: "summary" }, stateText), learnLink);
+function title(cls, text, stateText, learnLink, why) {
+  return h("section", { class: "headline " + cls }, back(), h("div", { class: "state" }, text), h("div", { class: "summary" }, stateText),
+    why && why.length ? h("ul", { class: "plain why" }, why.map((w) => h("li", {}, w))) : null, learnLink);
 }
 
 // pgScreen is `explain pg`'s document: what it serves, each copy, what it waits on and what comes next.
@@ -279,11 +281,11 @@ function diskScreen(x) {
   const one = x.pgs_left_one_copy_if_lost || [], unknown = x.pgs_copies_unknown || [], pgs = x.pgs || [], down = d.mark === "down";
   const rebuild = (x.coming_up || []).find((it) => it.rule === "rebuild_pending");
   const lost = h("section", { class: one.length ? "s2" : "" }, h("h2", {}, down ? "While it is down" : "If it fails"),
-    down && pgs.length ? h("p", {}, "Its copies are unavailable, so the " + pgs.length + " PGs with a member here are each short a copy" + (rebuild ? "; " + rebuild.text + "." : ".")) : null,
-    one.length ? h("p", {}, h("b", { class: "fg" }, one.length + (down ? " PGs are at one clean copy or none: " : " PGs drop to one clean copy or none: ")), pgsOf(one)) : null,
-    unknown.length ? h("p", {}, h("b", { class: "fg" }, unknown.length + " PGs' copies are not known: "), pgsOf(unknown), ", as no active primary's report gives them.") : null,
+    down && pgs.length ? h("p", {}, "Its copies are unavailable, so " + (pgs.length === 1 ? "the PG with a member here is" : "the " + pgs.length + " PGs with a member here are each") + " short a copy" + (rebuild ? "; " + rebuild.text + "." : ".")) : null,
+    one.length ? h("p", {}, h("b", { class: "fg" }, plural(one.length, "PG") + (down ? " at one clean copy or none: " : " left with one clean copy or none if it fails: ")), pgsOf(one)) : null,
+    unknown.length ? h("p", {}, h("b", { class: "fg" }, "Copies not known for " + plural(unknown.length, "PG") + ": "), pgsOf(unknown), ", as no active primary's report gives them.") : null,
     !down && !one.length && !unknown.length ? h("p", {}, "Every PG it holds keeps two clean copies or more.") : null,
-    h("div", { class: "none" }, pgs.length ? [pgs.length + " PGs have a member here: ", pgsOf(pgs)] : "No PG has a member here."));
+    h("div", { class: "none" }, pgs.length ? [plural(pgs.length, "PG") + " with a member here: ", pgsOf(pgs)] : "No PG has a member here."));
   const tenths = sg.used_by_live_tenth, most = Math.max(1, ...tenths);
   const unread = d.blocks ? null : h("div", { class: "none" }, "Not reported: its node was not read, so nothing says how full it is.");
   const space = h("section", {}, h("h2", {}, "Space", learn("04-one-log-per-disk.md", "the-layout-superblock-segments-records", "blocks and segments")), unread || [
@@ -311,7 +313,7 @@ function diskScreen(x) {
   const drain = h("section", {}, h("h2", {}, "Drain"), h("p", {}, down ? "Draining moves every PG member off this disk before you remove it; while it is down, each move rebuilds from the PG's other copies."
     : "Draining moves every PG member off this disk before you remove it; its copies stay readable until each move is done."),
     command("rock-solid disk drain " + d.disk));
-  return [title(cls, "disk " + d.disk, state + " on " + nodeName(d.node) + (d.path ? " · " + d.path : "")), itemsOf(x),
+  return [title(cls, "disk " + d.disk, state + " · " + d.mark + " on " + nodeName(d.node) + (d.path ? " · " + d.path : ""), null, d.concerns), itemsOf(x),
     h("section", {}, h("h2", {}, "Health"), health), lost, space, wear, drain];
 }
 
@@ -324,7 +326,7 @@ function groupsScreen(st) {
   const gs = [...st.groups].sort((a, b) => groupRank(b) - groupRank(a)), noSpare = st.groups_losing_majority_if_one_more_node_stops;
   const actionOf = (g) => st.now.filter((it) => it.explain === "rock-solid explain group " + groupName(g)).map((it) => it.action).filter(Boolean)[0];
   return [h("section", { class: "headline " + (noSpare.length ? "s2" : "s0") }, back(), h("div", { class: "state" }, "Metadata groups"),
-      h("div", { class: "summary" }, gs.length + " groups, " + st.groups_short_a_voter + " short a voter. " + (noSpare.length ? "Metadata cannot lose one more node: " + noSpare.join(", ") + " would lose its majority." : "Metadata can lose one more node: every group keeps a majority of its voters.")),
+      h("div", { class: "summary" }, plural(gs.length, "group") + ", " + st.groups_short_a_voter + " short a voter. " + (noSpare.length ? "Metadata cannot lose one more node: " + noSpare.join(", ") + " would lose its majority." : "Metadata can lose one more node: every group keeps a majority of its voters.")),
       learn("08-the-metastore.md", "what-metadata-is-and-why-it-is-not-chunk-data", "metadata groups against placement groups")),
     h("section", {}, h("div", { class: "scroll" }, h("table", {}, h("tr", {}, ["group", "state", "voters up", "leader", "why"].map((t) => h("th", {}, t))),
       gs.map((g) => {
@@ -354,9 +356,11 @@ function groupScreen(x) {
   return [title(cls, g.control_plane ? "control-plane group" : "metadata group " + g.group, summary,
       learn("08-the-metastore.md", "what-metadata-is-and-why-it-is-not-chunk-data", "metadata groups against placement groups")),
     itemsOf(x),
-    h("section", { class: g.keeps_majority_losing_one_more ? "" : "s2" }, h("h2", {}, "Can it lose one more voter?"),
+    h("section", { class: g.keeps_majority_losing_one_more ? "" : g.no_majority ? "s3" : "s2" }, h("h2", {}, "Can it lose one more node?"),
       h("p", {}, h("b", { class: "fg" }, g.keeps_majority_losing_one_more ? "Yes. " : "No. "), g.up + " of " + g.voters.length + " voters are up; " +
-        (g.keeps_majority_losing_one_more ? "a majority stays up if one more stops." : "one more stopping leaves it without a majority, so it would commit nothing.")),
+        (g.keeps_majority_losing_one_more ? "a majority stays up if one more node holding a voter stops."
+          : g.no_majority ? "it has no majority already, so it commits nothing until its voters return."
+          : "one more node holding a voter stopping leaves it without a majority, so it would commit nothing.")),
       g.halted ? h("p", { class: "s4 fg" }, g.halted + " replicas halted: they stopped applying the log at an entry they could not apply, and serve nothing until the cause is fixed.") : null),
     h("section", {}, h("h2", {}, "Voters"), h("div", { class: "scroll" }, h("table", { class: "fit" }, h("tr", {}, ["node", "replica", "disk", "progress"].map((t) => h("th", {}, t))),
       g.voters.map((vo) => {

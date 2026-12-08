@@ -23,8 +23,10 @@ type GroupStatus struct {
 	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
 	// whose leader this collector did not read.
 	Purge string `json:"purge" name:"no"`
-	// Spare reports that the group keeps a majority of its voters up after one more of them stops.
-	Spare bool `json:"keeps_majority_losing_one_more"`
+	// Spare reports that the group keeps a majority of its voters up after one more node holding one
+	// of them stops, and NoMajority that half its voters or more are down or halted now.
+	Spare      bool `json:"keeps_majority_losing_one_more"`
+	NoMajority bool `json:"no_majority"`
 	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
 	VoterChanges []VoterChange `json:"voter_changes"`
 	// AuditLog is the control-plane group's newest audit entries, as its committed state holds them.
@@ -75,7 +77,7 @@ func (s *GroupStatus) rate(n, live uint32, causes []string) {
 	case n == 0:
 		s.Health, s.Text = Degraded, "no voter placed yet: no node that holds metadata has joined"
 	case 2*live <= n:
-		s.Health, s.Text = Unavailable, fmt.Sprintf("%d of %d voters up", live, n)
+		s.Health, s.Text, s.NoMajority = Unavailable, fmt.Sprintf("%d of %d voters up", live, n), true
 		if s.Halted > 0 {
 			s.Text += " and not halted"
 		}

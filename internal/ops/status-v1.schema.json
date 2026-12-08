@@ -120,6 +120,13 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "concerns": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": false
+            },
+            "type": "array"
+          },
           "damped": {
             "type": "boolean"
           },
@@ -359,6 +366,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "not_reported_by_its_node": {
+            "type": "boolean"
+          },
+          "over_temperature": {
+            "type": "boolean"
+          },
           "path": {
             "type": "string",
             "x-rock-solid-name": true
@@ -442,6 +455,14 @@
           },
           "slow_kept": {
             "type": "boolean"
+          },
+          "state": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state_name": {
+            "type": "string",
+            "x-rock-solid-name": false
           }
         },
         "type": "object"
@@ -536,6 +557,9 @@
           "leader": {
             "minimum": 0,
             "type": "integer"
+          },
+          "no_majority": {
+            "type": "boolean"
           },
           "purge": {
             "type": "string",
