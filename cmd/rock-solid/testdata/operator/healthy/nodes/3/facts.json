@@ -342,7 +342,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3126032,
+   "given_left_us": 3125718,
    "given_support": 1,
    "held_left_us": 2609838,
    "held_support": 1,
@@ -372,7 +372,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,

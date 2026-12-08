@@ -345,7 +345,7 @@
     "disk": 1,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 39727,
+    "heard_age_us": 39585,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -372,7 +372,7 @@
     "disk": 4,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 242424,
+    "heard_age_us": 242448,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -381,7 +381,7 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 39827,
+    "heard_age_us": 39688,
     "node": 4,
     "release": 1
    },
@@ -391,7 +391,7 @@
     "release": 1
    },
    {
-    "heard_age_us": 242532,
+    "heard_age_us": 242555,
     "node": 6,
     "release": 1
    }
@@ -550,7 +550,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3158500,
+   "given_left_us": 3158198,
    "given_support": 1,
    "held_left_us": 2082942,
    "held_support": 1,
@@ -580,7 +580,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,

@@ -342,29 +342,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3961534,
+   "given_left_us": 3963335,
    "given_support": 1,
-   "held_left_us": 2638340,
+   "held_left_us": 2420927,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 986646,
+   "rate_bound_ppm": 984695,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3183020,
+   "given_left_us": 3223028,
    "given_support": 1,
-   "held_left_us": 2576092,
+   "held_left_us": 2366423,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 25562,
+   "margin_ppm": 23626,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1020562,
+   "rate_bound_ppm": 1018626,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -372,7 +372,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
@@ -387,7 +390,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 41421763,
+  "boottime_us": 40611307,
   "flags": null,
   "hosts": [
    {
@@ -402,7 +405,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 39113211,
+  "monotonic_raw_us": 39138814,
   "release": 1,
   "roles": [
    "control-plane"

@@ -155,7 +155,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3102349,
+   "given_left_us": 3102481,
    "given_support": 1,
    "held_left_us": 2677103,
    "held_support": 1,
@@ -169,7 +169,7 @@
    "widened": false
   },
   {
-   "given_left_us": 3869484,
+   "given_left_us": 3869462,
    "given_support": 1,
    "held_left_us": 2677103,
    "held_support": 1,
@@ -177,7 +177,7 @@
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 991712,
+   "rate_bound_ppm": 991716,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -197,7 +197,7 @@
    "widened": false
   },
   {
-   "given_left_us": 3102349,
+   "given_left_us": 3102481,
    "given_support": 1,
    "held_left_us": 2677102,
    "held_support": 1,
@@ -233,7 +233,7 @@
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 991712,
+   "rate_bound_ppm": 991716,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -241,7 +241,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 30806016,
    "pool_live_buffers": 4,
@@ -252,7 +255,10 @@
    "pool_wait_us": 0
   },
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 1,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 30806016,
    "pool_live_buffers": 4,
@@ -263,7 +269,10 @@
    "pool_wait_us": 0
   },
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 2,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 30806016,
    "pool_live_buffers": 4,

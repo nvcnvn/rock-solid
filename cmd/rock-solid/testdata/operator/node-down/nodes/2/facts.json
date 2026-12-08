@@ -345,7 +345,7 @@
     "disk": 1,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 1048400,
+    "heard_age_us": 1046667,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -354,7 +354,7 @@
     "disk": 2,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 894375,
+    "heard_age_us": 345549,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -363,7 +363,7 @@
     "disk": 3,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 894375,
+    "heard_age_us": 345549,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -371,9 +371,9 @@
    {
     "cause": "silent",
     "disk": 4,
-    "down_age_us": 11437015,
+    "down_age_us": 11437130,
     "flaps": 1,
-    "heard_age_us": 16437015,
+    "heard_age_us": 16437131,
     "mark": "down",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -382,12 +382,12 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 1048518,
+    "heard_age_us": 1046788,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 894484,
+    "heard_age_us": 345657,
     "node": 5,
     "release": 1
    }
@@ -546,15 +546,15 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3707167,
+   "given_left_us": 3470229,
    "given_support": 1,
-   "held_left_us": 2883927,
+   "held_left_us": 2872995,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 18736,
+   "margin_ppm": 21446,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 1013736,
+   "rate_bound_ppm": 1016446,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -562,7 +562,7 @@
   {
    "given_left_us": 3194730,
    "given_support": 1,
-   "held_left_us": 2801315,
+   "held_left_us": 2801223,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 39389,
@@ -576,7 +576,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
@@ -591,7 +594,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 41413651,
+  "boottime_us": 41413743,
   "flags": null,
   "hosts": [
    {
@@ -606,7 +609,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 38676753,
+  "monotonic_raw_us": 38676838,
   "release": 1,
   "roles": [
    "control-plane"

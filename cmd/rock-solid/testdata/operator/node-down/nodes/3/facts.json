@@ -342,7 +342,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3697101,
+   "given_left_us": 3452018,
    "given_support": 1,
    "held_left_us": 2126998,
    "held_support": 1,
@@ -350,13 +350,13 @@
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 979635,
+   "rate_bound_ppm": 981576,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3960781,
+   "given_left_us": 3960693,
    "given_support": 1,
    "held_left_us": 2126998,
    "held_support": 1,
@@ -364,7 +364,7 @@
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 966626,
+   "rate_bound_ppm": 966618,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -372,7 +372,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,

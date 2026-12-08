@@ -344,7 +344,7 @@
   {
    "given_left_us": 3208779,
    "given_support": 1,
-   "held_left_us": 2037527,
+   "held_left_us": 2036495,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
@@ -358,7 +358,7 @@
   {
    "given_left_us": 3658647,
    "given_support": 1,
-   "held_left_us": 1954859,
+   "held_left_us": 1953827,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 30667,
@@ -372,7 +372,10 @@
  ],
  "loops": [
   {
+   "last_no_buffer_age_us": 0,
+   "last_no_buffer_run_bytes": 0,
    "loop": 0,
+   "no_buffer_closes": 0,
    "pool_bytes": 33554432,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
@@ -387,7 +390,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 25022575,
+  "boottime_us": 25023607,
   "flags": null,
   "hosts": [
    {
