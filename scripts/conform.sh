@@ -19,10 +19,11 @@
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants
 #   scripts/conform.sh plants lease     the lease plants alone
-#   scripts/conform.sh plants resend|slow|rest
-#                                       a third of the plants, as the gate's three jobs run them: the
-#                                       resend plants; the primary-change plants of pslow, then the voter
-#                                       and lease plants; the other primary-change plants
+#   scripts/conform.sh plants resend|slow|rest|rest1|rest2
+#                                       a part of the plants: the resend plants; the primary-change
+#                                       plants of pslow, then the voter and lease plants; the other
+#                                       primary-change plants, or those of them named before "o" (rest1)
+#                                       or from it (rest2), as the gate's four jobs run them
 # Each trace is one light TLC process with its own directory: one worker, HEAP (default 2g), TLC_SECONDS
 # (default 400). JOBS (default 1) of them run at once, and the lines print in order when all are done.
 # DEADLINE=seconds ends the run that long after it starts: a trace still unchecked then gives no verdict,
@@ -322,6 +323,8 @@ mine() {
 	resend) [ "$kind" = resend ] ;;
 	slow) [ $slow = yes ] ;;
 	rest) [ "$kind" = primaries ] && [ $slow = no ] ;;
+	rest1) [ "$kind" = primaries ] && [ $slow = no ] && [[ $1 < o ]] ;;
+	rest2) [ "$kind" = primaries ] && [ $slow = no ] && ! [[ $1 < o ]] ;;
 	esac
 }
 
@@ -399,7 +402,7 @@ if [ "${1:-}" = plants ]; then
 	"") tests='TestPlantsKeepTraces|TestConformResendSeeds|TestResendPlantsKeepTraces' kinds="primaries resend" ;;
 	resend) tests='TestConformResendSeeds|TestResendPlantsKeepTraces' kinds=resend ;;
 	slow) tests=TestPlantsKeepTraces kinds=primaries want=${PLANTS:-$pslow} ;;
-	rest) tests=TestPlantsKeepTraces kinds=primaries ;;
+	rest | rest1 | rest2) tests=TestPlantsKeepTraces kinds=primaries ;;
 	*)
 		echo "conform.sh: no plants part $part" >&2
 		exit 2
@@ -479,10 +482,11 @@ if [ "${1:-}" = plants ]; then
 			echo "$plant: caught, rejected on $rejected of the $fired seeds it fired on"
 		fi
 	done
-	if [ "$part" = resend ] || [ "$part" = rest ]; then
+	case $part in resend | rest | rest1 | rest2)
 		! late || failed=1
 		exit $failed
-	fi
+		;;
+	esac
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/raftshard -run '^TestVoterPlantsKeepTraces$'
 	go build -o "$tmp/votersdata" ./tools/votersdata

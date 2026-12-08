@@ -67,14 +67,43 @@ plan "sys2's service down" "hosted rs-mac" SYS2_UP=no
 plan "the hour before the nightly conform" "hosted rs-mac" NOW=0300
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
+# --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
+# so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
+# request, nor a part of internal/node; with conform, the gate's hosted jobs stay within 20.
+seedsplan() {
+	local what=$1 want=$2 got
+	shift 2
+	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh --seeds)
+	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$seeds")
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
+	got=$(jq -r '.[].units' <<<"$seeds" | awk '{ split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
+		END { for (t in k) { n = split(k[t], a, " "); ok = 1; for (i = 1; i <= n; i++) ok = ok && a[i] == n && seen[t " " (i - 1) "/" n] == 1; print t, (ok ? "once" : "not once") } }' | sort)
+	got=$(diff <(echo "$got") <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1, $2, "once" }' | sort) | grep '^[<>]' | head -3) || true
+	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: not every seed once: $got" >&2; exit 1; }
+}
+seedsplan "a pull request" "hosted" EVENT=pull_request
+seedsplan "the Mac down" "hosted" MAC_RUNNERS=
+seedsplan "the Mac up, with conform" "hosted rs-mac" CONFORM=true
+[ "$(jq -r '.[] | select(.runner == "rs-mac") | .units' <<<"$seeds" | grep -c '^internal/node ')" = 0 ] ||
+	{ echo "gate-branch-test: --seeds: a part of internal/node, slow on macOS, on rs-mac" >&2; exit 1; }
+[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
+	$(grep -o "inputs.scripted && '[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
+	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
+plan "the Mac running seeds jobs" "hosted rs-mac sys2" SEEDS="$seeds"
+[ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$jobs")" -lt "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$idle")" ] ||
+	{ echo "gate-branch-test: plan, the Mac running seeds jobs: as many model jobs on rs-mac as with the Mac idle" >&2; exit 1; }
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
-# runner, so it shares no cache key; a try run, 5; gate runs 7, on the commit before the last spec change, and 8,
+# runner, so it shares no cache key; a try run, 5; gate runs 7, on this tree with one spec changed, and 8,
 # on this tree. This run is 6, or 9 after the gates.
 jq -n '[range(500) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-3.json"
 echo '{"jobs": []}' | tee "$XDG_CACHE_HOME/jobs-4.json" "$XDG_CACHE_HOME/jobs-7.json" >"$XDG_CACHE_HOME/jobs-8.json"
+# Run 7's commit, unreferenced, is HEAD with a line added to one spec, so it shares every other key.
+old=$(export GIT_INDEX_FILE=$XDG_CACHE_HOME/index GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t && git read-tree HEAD && spec=models/epoch/epoch.tla &&
+	git update-index --cacheinfo "100644,$({ git show "HEAD:$spec" && echo '\* changed'; } | git hash-object -w --stdin),$spec" &&
+	git commit-tree "$(git write-tree)" -p HEAD -m "gate-branch-test: a spec changed")
 jq -n --arg pin "$(git rev-parse "$(git log -1 --format=%H -G'^(version|sha256)=' -- scripts/models.sh)^")" \
-	--arg old "$(git rev-parse "$(git log -1 --format=%H -- 'models/*/*.tla')^")" --arg new "$(git rev-parse HEAD)" '[
+	--arg old "$old" --arg new "$(git rev-parse HEAD)" '[
 	{databaseId: 3, workflowName: "sweep", event: "schedule", headSha: "0"}, {databaseId: 4, workflowName: "gate", event: "push", headSha: $pin},
 	{databaseId: 5, workflowName: "try", event: "workflow_dispatch", headSha: "0"},
 	{databaseId: 7, workflowName: "gate", event: "push", headSha: $old}, {databaseId: 8, workflowName: "gate", event: "push", headSha: $new}]' \
