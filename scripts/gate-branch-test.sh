@@ -132,6 +132,27 @@ done
 plan "the Mac running seeds jobs" "hosted rs-mac sys2" SEEDS="$seeds"
 [ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$jobs")" -lt "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$idle")" ] ||
 	{ echo "gate-branch-test: plan, the Mac running seeds jobs: as many model jobs on rs-mac as with the Mac idle" >&2; exit 1; }
+# The heartbeat's ":F", the Mac ledger's cpu free of other work, counts one runner per 4 cpu, a runner's job's booking.
+seedsplan "the Mac's ledger with 5 cpu free" "hosted rs-mac sys2" MAC_RUNNERS=2@1000000:5
+[ "$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")" -lt "$idlemac" ] ||
+	{ echo "gate-branch-test: --seeds, the Mac's ledger with 5 cpu free: as many parts on rs-mac as with it idle" >&2; exit 1; }
+seedsplan "the Mac's ledger with 3 cpu free" "hosted sys2" MAC_RUNNERS=2@1000000:3
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000:5 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 1 sys2 1" ] ||
+	{ echo "gate-branch-test: --self-hosted with the Mac's ledger 5 cpu free: not \"rs-mac 1 sys2 1\"" >&2; exit 1; }
+# mac-runners.sh's heartbeat: the fleet ends its Mac chunk once any request waits in the Mac's ledger (tools/fleet's
+# yield), so a runner's job gets the fleet's cores within a minute and they count free; another session's do not.
+hb=$XDG_CACHE_HOME/hb
+mkdir -p "$hb/home/.claude/bin" "$hb/bin"
+printf '%s\n' '#!/bin/sh' 'cat <<L' 'capacity 12 cpu 52 GB; running 12 cpu 18 GB; free 0 cpu 34 GB' \
+	'  running     4 cpu     6 GB    27m  pid 29815  the-farm: m4-shelf gate' \
+	'  running     8 cpu    12 GB     0m  pid 39848  rock-solid fleet: range 1073741832 part 2/8' 'L' >"$hb/home/.claude/bin/res"
+printf '#!/bin/sh\nexit 0\n' >"$hb/bin/pgrep"
+printf '#!/bin/sh\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -PIPE $PPID\n' >"$hb/bin/gh"
+printf '#!/bin/sh\nkill -PIPE $PPID\n' >"$hb/bin/sleep"
+chmod +x "$hb/home/.claude/bin/res" "$hb"/bin/*
+env HOME="$hb/home" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh heartbeat || true
+[ "$(sed 's/.*://' "$hb/out")" = 8 ] ||
+	{ echo "gate-branch-test: mac-runners.sh heartbeat, the fleet holding 8 of 12 cpu and an agent 4: \"$(cat "$hb/out")\", want 8 free" >&2; exit 1; }
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
 # runner, so it shares no cache key; a try run, 5; gate runs 7, on this tree with one spec changed, and 8,
