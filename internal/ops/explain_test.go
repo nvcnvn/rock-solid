@@ -121,7 +121,7 @@ func TestExplainDiskSaysWhatFilledAStoppedLog(t *testing.T) {
 	s, _ := c.status().Explain("disk", "3")
 	for _, want := range []string{
 		"cause    its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)\n",
-		"fill     8423 live blocks; its used segments hold 62384 of its 65536; write_limit refuses writes from 9830; room 19455 outside the reserve\n",
+		"fill     8423 live blocks; its used segments hold 62384 of its 65536; write_limit refuses writes once its live blocks and its share of the pool's grants reach 9830, not its used segments; room 19455 outside the reserve\n",
 		"cleaner  no victim: 3895 segments past the replay floor; the newest checkpoint's lowest replay point is replica 2 of group 8's, LSN 0\n",
 		"admit    last failed writes for want of a free segment at ",
 	} {

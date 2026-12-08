@@ -326,7 +326,8 @@ type Disk struct {
 
 // LogFill is what filled a disk's log and what its cleaner and admission did about it: the blocks
 // its used segments hold, against its live blocks (fill_blocks), and ⌊its blocks × the strictest
-// write_limit of a pool with a member on it⌋, 0 while it holds none; the first victim of the
+// write_limit of a pool with a member on it⌋, 0 while it holds none, which admission compares with
+// fill_blocks plus the disk's share of the pool's grants, never with used_blocks; the first victim of the
 // cleaner's last pass and its age, 0 for none since the store opened; while no pass runs, room is
 // short and no segment is a candidate, the reason that keeps the most segments from the cleaner (as
 // inspect's cleaner view names it), with their count; the index with the lowest replay point in the

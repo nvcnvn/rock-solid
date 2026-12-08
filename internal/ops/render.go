@@ -787,7 +787,7 @@ func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
 	}
 	s := fmt.Sprintf("fill     %d live blocks; its used segments hold %d of its %d", d.Fill, f.UsedBlocks, d.Blocks)
 	if f.LimitBlocks != 0 {
-		s += fmt.Sprintf("; write_limit refuses writes from %d", f.LimitBlocks)
+		s += fmt.Sprintf("; write_limit refuses writes once its live blocks and its share of the pool's grants reach %d, not its used segments", f.LimitBlocks)
 	}
 	s += fmt.Sprintf("; room %d outside the reserve\n", d.Room)
 	switch {
