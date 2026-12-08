@@ -48,6 +48,8 @@ type ui struct {
 	learn string
 	// actions are the flags an action's command line gets from the UI's own, nil while actions are off.
 	actions []string
+	// reads are the timeline documents being read.
+	reads timelineReads
 }
 
 // learnBase is the posts' root in the repository at the commit or release tag build names (a
@@ -73,6 +75,7 @@ func (u *ui) handler() http.Handler {
 	mux.HandleFunc("GET /{$}", u.page)
 	mux.HandleFunc("GET /api/status", u.status)
 	mux.HandleFunc("GET /api/explain", u.explain)
+	mux.HandleFunc("GET /api/timeline", u.timeline)
 	mux.Handle("GET /app.js", http.FileServerFS(uiFiles))
 	mux.Handle("GET /style.css", http.FileServerFS(uiFiles))
 	if u.actions != nil {

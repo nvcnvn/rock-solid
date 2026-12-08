@@ -109,41 +109,41 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3111344,
+   "given_left_us": 3450760,
    "given_support": 1,
-   "held_left_us": 2830699,
+   "held_left_us": 1830866,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 974394,
+   "rate_bound_ppm": 975791,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3719947,
+   "given_left_us": 3772986,
    "given_support": 1,
-   "held_left_us": 2816963,
+   "held_left_us": 1818470,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 13434,
-   "peer_loop": 1,
+   "margin_ppm": 13099,
+   "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1008434,
+   "rate_bound_ppm": 1008099,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3719947,
+   "given_left_us": 3772986,
    "given_support": 1,
    "held_left_us": 0,
    "held_support": 0,
    "loop": 1,
    "margin_ppm": 0,
-   "peer_loop": 2,
+   "peer_loop": 1,
    "peer_node": 5,
    "rate_bound_ppm": 0,
    "shortest_round_trip_us": 0,
@@ -318,7 +318,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 24229507,
+  "boottime_us": 24077758,
   "flags": null,
   "hosts": [
    {
@@ -348,7 +348,7 @@
    }
   ],
   "id": 6,
-  "monotonic_raw_us": 24229733,
+  "monotonic_raw_us": 24229566,
   "release": 1,
   "roles": [
    "storage"
@@ -360,6 +360,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [

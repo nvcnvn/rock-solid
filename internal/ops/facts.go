@@ -204,11 +204,15 @@ func (l *Link) Held() string {
 }
 
 // Recorder is the flight recorder: its directory, "" while it is off, its last write's error, ""
-// once a write succeeds, and the lines its failed writes lost since the process started.
+// once a write succeeds, the lines its failed writes lost since the process started, and how
+// long and how many bytes of files it keeps (-recorder-keep, -recorder-bytes), 0 from a release
+// before it said so.
 type Recorder struct {
 	Dir       string `json:"dir" name:"yes"`
 	Error     string `json:"error" name:"yes"`
 	LinesLost uint64 `json:"lines_lost"`
+	KeepS     uint64 `json:"keep_s"`
+	KeepBytes uint64 `json:"keep_bytes"`
 }
 
 // CtlVoter is a control-plane voter's state outside its replica. Asking is set while it has no log and

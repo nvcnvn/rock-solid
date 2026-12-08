@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -343,29 +343,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3452018,
+   "given_left_us": 3677983,
    "given_support": 1,
-   "held_left_us": 2126998,
+   "held_left_us": 2081825,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 981576,
+   "rate_bound_ppm": 976103,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3960693,
+   "given_left_us": 3958250,
    "given_support": 1,
-   "held_left_us": 2126998,
+   "held_left_us": 2081825,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 966618,
+   "rate_bound_ppm": 962866,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -391,7 +391,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 39933105,
+  "boottime_us": 39978278,
   "flags": null,
   "hosts": [
    {
@@ -406,7 +406,7 @@
    }
   ],
   "id": 3,
-  "monotonic_raw_us": 39933331,
+  "monotonic_raw_us": 39978504,
   "release": 1,
   "roles": [
    "control-plane"
@@ -418,6 +418,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [

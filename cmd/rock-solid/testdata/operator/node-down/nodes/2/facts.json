@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -346,7 +346,7 @@
     "disk": 1,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 1046667,
+    "heard_age_us": 360138,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -355,7 +355,7 @@
     "disk": 2,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 345549,
+    "heard_age_us": 338062,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -364,7 +364,7 @@
     "disk": 3,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 345549,
+    "heard_age_us": 338062,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -372,9 +372,9 @@
    {
     "cause": "silent",
     "disk": 4,
-    "down_age_us": 11437130,
+    "down_age_us": 11298278,
     "flaps": 1,
-    "heard_age_us": 16437131,
+    "heard_age_us": 16298278,
     "mark": "down",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -383,12 +383,12 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 1046788,
+    "heard_age_us": 360138,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 345657,
+    "heard_age_us": 338172,
     "node": 5,
     "release": 1
    }
@@ -547,29 +547,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3470229,
+   "given_left_us": 3689947,
    "given_support": 1,
-   "held_left_us": 2872995,
+   "held_left_us": 2881418,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 21446,
+   "margin_ppm": 18745,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 1016446,
+   "rate_bound_ppm": 1013745,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3194730,
+   "given_left_us": 3154500,
    "given_support": 1,
-   "held_left_us": 2801223,
+   "held_left_us": 2782002,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 39389,
+   "margin_ppm": 43599,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1034389,
+   "rate_bound_ppm": 1038599,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -595,7 +595,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 41413743,
+  "boottime_us": 41416124,
   "flags": null,
   "hosts": [
    {
@@ -610,7 +610,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 38676838,
+  "monotonic_raw_us": 38679036,
   "release": 1,
   "roles": [
    "control-plane"
@@ -622,6 +622,8 @@
  "recorder": {
   "dir": "",
   "error": "",
+  "keep_bytes": 0,
+  "keep_s": 0,
   "lines_lost": 0
  },
  "replicas": [

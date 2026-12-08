@@ -218,11 +218,11 @@ func (s *facts) serveRings(w http.ResponseWriter) {
 
 // serveRecorder answers GET /recorder, the recorder's files as JSON, and /recorder/<name>, one of them.
 func (s *facts) serveRecorder(w http.ResponseWriter, r *http.Request) {
-	if s.recDir == "" {
+	if s.recorder.Dir == "" {
 		http.Error(w, "the node runs with no -recorder", http.StatusNotFound)
 		return
 	}
-	fs, err := recFiles(s.recDir, time.Now())
+	fs, err := recFiles(s.recorder.Dir, time.Now())
 	if err != nil && !os.IsNotExist(err) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
@@ -233,7 +233,7 @@ func (s *facts) serveRecorder(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(append([]recFile{}, fs...))
 	case one && slices.ContainsFunc(fs, func(f recFile) bool { return f.Name == name }):
-		http.ServeFile(w, r, filepath.Join(s.recDir, name))
+		http.ServeFile(w, r, filepath.Join(s.recorder.Dir, name))
 	default:
 		http.NotFound(w, r)
 	}

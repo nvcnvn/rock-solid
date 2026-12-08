@@ -276,7 +276,8 @@ var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops
 	"m": ops.MountStatus{}, "c": ops.Capacity{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
 	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}, "x": ops.ExplainDoc{}, "pm": ops.PGMember{}, "src": ops.Source{}, "pn": ops.PGName{},
 	"wd": ops.WaitedDisk{}, "gr": ops.GroupReplica{}, "vo": ops.Voter{}, "vc": ops.VoterChange{}, "hl": ops.DiskHealth{}, "lf": ops.LogFill{},
-	"sg": ops.Segments{}, "au": ops.AuditRecord{}, "vl": ops.VolumeStatus{}}
+	"sg": ops.Segments{}, "au": ops.AuditRecord{}, "vl": ops.VolumeStatus{},
+	"tl": ops.Timeline{}, "ev": ops.TimelineEvent{}, "inc": ops.Incident{}, "rr": ops.RecorderReach{}}
 
 // Every field the page reads off a document is a field of that document's type in status -o json or
 // explain -o json, so a field renamed or dropped there fails here rather than as a blank on a screen.
@@ -357,9 +358,11 @@ func screenDocs(t *testing.T, kind string, names func(*ops.Status) []string, dir
 // limit with segments and write amplification reported; rep2 is rep3 as a healthy rep2 pool,
 // unread-up is operator/healthy with node-6, which the map still marks up, not read, and volumes is
 // screens with Kubernetes' answers saved beside it, node-1's mount of web/shared cut off with lost
-// writes, node-2's working, and db/data not mounted.
+// writes, node-2's working, and db/data not mounted; timeline is volumes as an unredacted support bundle
+// with three nodes' recorder files, two audit entries and Kubernetes' events: node-1 cut off from its
+// peers in the last hour, and node-3 in maintenance and PG 1.0 peering again the day before.
 var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3", "testdata/screens",
-	"testdata/rep2", "testdata/unread-up", "testdata/volumes"}
+	"testdata/rep2", "testdata/unread-up", "testdata/volumes", "testdata/timeline"}
 
 // The PG screen renders `explain pg -o json`'s document, the UI's equal to the command's: the volumes
 // and pods it serves, each copy up to date or behind with its recovery source, what happens next,
