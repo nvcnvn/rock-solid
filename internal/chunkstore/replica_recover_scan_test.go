@@ -30,3 +30,27 @@ func TestNextWithItsOneTargetBusyTakesNoWalk(t *testing.T) {
 		t.Fatalf("200 calls of next with its one target busy: %v over 1,000 chunks, %v over 100,000", small, big)
 	}
 }
+
+// A lead lacking two members, with a copy running onto one of them, walks its chunks once to find
+// none it can start, and not again on every event until a copy ends or a retry: after a two-disk
+// loss the copies onto one disk alone keep that place busy (stack117 review F3).
+func TestNextWithOneOfTwoTargetsBusyWalksOnce(t *testing.T) {
+	per := func(n int) time.Duration {
+		l := lead{todo: make([]recoverChunk, n)}
+		for j := range l.todo {
+			l.todo[j] = recoverChunk{chunk: core.ChunkID{Volume: 1, Inode: 7, Index: uint32(j)}, targets: 1<<1 | 1<<2}
+		}
+		l.listed[1], l.listed[2] = n, n
+		start := time.Now()
+		for range 200 {
+			if j, _ := l.next(1 << 2); j >= 0 {
+				t.Fatalf("chunk %d starts onto a busy target", j)
+			}
+		}
+		return time.Since(start)
+	}
+	small, big := per(1_000), per(100_000)
+	if big > 10*small+time.Millisecond {
+		t.Fatalf("200 calls of next with one of two targets busy: %v over 1,000 chunks, %v over 100,000", small, big)
+	}
+}

@@ -64,7 +64,7 @@ type recovery struct {
 // the missing lists it had the members persist and its own copy, which lacks the kept version where
 // a merge on it waits, and starts tracking the blocks the interval's writes cover in each.
 func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
-	l.todo, l.cursor, l.listed, l.reported, l.urgent = l.todo[:0], 0, [maxMembers]int{}, false, l.urgent[:0]
+	l.todo, l.cursor, l.listed, l.reported, l.urgent, l.dry = l.todo[:0], 0, [maxMembers]int{}, false, l.urgent[:0], false
 	slot := func(disk uint32) int {
 		return slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == disk })
 	}
@@ -155,10 +155,11 @@ func (l *lead) next(busy uint8) (j int, urgent bool) {
 		}
 		k++
 	}
-	if l.roomless || l.lacking()&^l.full&^busy == 0 {
+	if l.roomless || l.lacking()&^l.full&^busy == 0 || l.dry && busy&l.dryBusy == l.dryBusy {
 		return -1, false
 	}
-	for j := max(l.cursor, l.scan); j < len(l.todo); j++ {
+	from := max(l.cursor, l.scan)
+	for j := from; j < len(l.todo); j++ {
 		switch t := &l.todo[j]; {
 		case t.targets == 0:
 			if j == l.cursor {
@@ -167,6 +168,9 @@ func (l *lead) next(busy uint8) (j int, urgent bool) {
 		case !t.busy && !t.wait && l.copyable(t, busy):
 			return j, false
 		}
+	}
+	if from <= l.cursor {
+		l.dry, l.dryBusy = true, busy
 	}
 	return -1, false
 }
@@ -410,7 +414,7 @@ func (r *Replica) copyFill(ctx *core.Context, disk uint32) uint64 {
 // roomFreed lets the leads a target without room stopped look for copies again.
 func (r *Replica) roomFreed() {
 	for i := range r.leads {
-		r.leads[i].roomless, r.leads[i].full = false, 0
+		r.leads[i].roomless, r.leads[i].full, r.leads[i].dry = false, 0, false
 	}
 }
 
