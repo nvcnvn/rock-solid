@@ -266,7 +266,7 @@ recall/neg-writer-keeps-attrs.cfg	1
 recall/neg-writer-no-mtime.cfg	19
 sessions/ci-evict.cfg	52
 sessions/ci-faults.cfg	75
-sessions/ci-fence.cfg	436
+sessions/ci-fence.cfg	496
 sessions/ci-lease.cfg	213
 sessions/ci-rates.cfg	157
 sessions/neg-ack-reachable-only.cfg	484
