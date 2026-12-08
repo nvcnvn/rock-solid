@@ -288,3 +288,19 @@ func TestStatusJSONGivesMapReadAndCantReach(t *testing.T) {
 		t.Fatalf("node-1 read: cant_reach %q", n.Unreached)
 	}
 }
+
+// A disk's "if lost" names every PG it holds that is left with one clean copy or none once it is
+// gone, not only those whose clean copy it is: in the golden cluster PG 1.1 keeps one clean copy,
+// on disk 2, so losing disk 3 (down) or disk 1 (short) leaves it with one.
+func TestOneCopyLeftNamesAPGAlreadyAtOneCleanCopy(t *testing.T) {
+	st := degraded().status()
+	for _, disk := range []string{"1", "2", "3"} {
+		d, _ := st.ExplainDoc("disk", disk)
+		if !slices.Contains(d.OneCopyLeft, PGName{1, 1}) {
+			t.Errorf("explain disk %s: pgs_left_one_copy_if_lost %v lacks 1.1, which has one clean copy", disk, d.OneCopyLeft)
+		}
+		if s, _ := st.Explain("disk", disk); strings.Contains(s, "keeps two clean copies or more") {
+			t.Errorf("explain disk %s says every PG keeps two clean copies while PG 1.1 has one:\n%s", disk, s)
+		}
+	}
+}
