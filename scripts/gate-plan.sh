@@ -16,7 +16,9 @@
 # would end it first: one per idle rs-mac runner (by --self-hosted's rules), as a hosted one's 4
 # processes at 3 times their speed but given no part of internal/node, whose seeded tests run much
 # slower on macOS than on a hosted runner, and as many hosted ones as take about 600 s each, at
-# most 20 less the gate's test jobs and, with CONFORM=true, its conform jobs.
+# most 20 less the gate's test jobs and, with CONFORM=true, its conform jobs. A hosted job starts
+# behind the hosted jobs other runs have queued or running, 300 s each over the 20 runners less the
+# nightly models' jobs, while the Mac takes parts the whole time, so a backed-up account gives it more.
 # gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs, in
 # C's collation: each test's parts' seconds, a Mac part's at 3 times, scaled to all its parts; a test the
 # log lacks keeps its row.
@@ -92,8 +94,8 @@ passed= api=up
 [ "${RECHECK:-}" = true ] || [ "${1:-}" = --self-hosted ] || [ "${1:-}" = --seeds ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
 	-q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key') || passed= api=down
 
-# sys2 is also the nightly conform runner: it takes nothing while a conform run is queued or running,
-# nor in the hour before its cron, as one starting after this plan could hold its jobs for hours.
+# sys2 is also the conform and conform-explore runner: it takes nothing while a run of either is queued or
+# running, nor in the hour before either's cron, as one starting after this plan could hold its jobs for hours.
 mac=0 sys2=0 busy=
 if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	mac=0
@@ -101,20 +103,30 @@ if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	# 2 minutes while their listeners live: a Mac asleep or gone 10 minutes gets no job, which would wait 24 h.
 	[[ ${MAC_RUNNERS:-} == *@* ]] && (($(date -u +%s) - ${MAC_RUNNERS#*@} < 600)) && mac=${MAC_RUNNERS%@*}
 	if [ "${SYS2_ONLINE:-}" = yes ] || systemctl is-active --quiet "actions.runner.${GH_REPO/\//-}.sys2" 2>/dev/null; then sys2=1; fi
-	if read -r cm ch < <(sed -nE 's/^ *- cron: "([0-9]+) ([0-9]+) .*/\1 \2/p' .github/workflows/conform.yml); then
-		now=$(date -u +%H%M)
-		(((ch * 60 + cm - 10#${now:0:2} * 60 - 10#${now:2} + 1440) % 1440 >= 60)) || sys2=0
-	fi
-	runs=$(gh run list --workflow conform.yml --limit 20 --json status -q '.[] | select(.status != "completed") | .status') || sys2=0
-	[ -z "${runs:-}" ] || sys2=0
+	# A cron's day of week is * or a list of days, 0 or 7 Sunday.
+	now=$(date -u +%H%M) dow=$(date -u +%w)
+	while read -r cm ch cd; do
+		[ "$cd" != '*' ] || cd=0,1,2,3,4,5,6
+		for d in ${cd//,/ }; do
+			(((d * 1440 + ch * 60 + cm - dow * 1440 - 10#${now:0:2} * 60 - 10#${now:2} + 10080) % 10080 >= 60)) || sys2=0
+		done
+	done < <(sed -nE 's/^ *- cron: "([0-9]+) ([0-9]+) [^ ]+ [^ ]+ ([^ "]+)".*/\1 \2 \3/p' .github/workflows/conform.yml .github/workflows/conform-explore.yml 2>/dev/null)
+	for w in conform.yml conform-explore.yml; do
+		runs=$(gh run list --workflow $w --limit 20 --json status -q '.[] | select(.status != "completed") | .status') || sys2=0
+		[ -z "${runs:-}" ] || sys2=0
+	done
 	me=${GITHUB_RUN_ID:-0}
 	q='.[] | [.databaseId, .workflowName] | @tsv'
 	others=$(gh run list --status queued --limit 100 --json databaseId,workflowName -q "$q" &&
 		gh run list --status in_progress --limit 100 --json databaseId,workflowName -q "$q") || mac=0 sys2=0 others=
 	while IFS=$'\t' read -r id workflow; do
 		[ -n "$id" ] && [ "$id" != "$me" ] && [ "$workflow" != sweep ] || continue
-		labels=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" -q '.jobs[] | select(.status != "completed")
-			| if any(.labels[]; . == "self-hosted") then .labels[] | select(. == "rs-mac" or . == "sys2") else "hosted" end') ||
+		# A models job holds its runner for hours, and its queued hosted ones but plan wait on its max-parallel, not for a runner.
+		sel='select(.status != "completed")'
+		[ "$workflow" != models ] || sel='select(.status == "in_progress" or (.status != "completed" and (.name == "plan" or any(.labels[]; . == "self-hosted"))))'
+		labels=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" -q ".jobs[] | $sel"'
+			| if any(.labels[]; . == "self-hosted") then .labels[] | select(. == "rs-mac" or . == "sys2")
+			  else "hosted", (select(.status != "in_progress") | "queued") end') ||
 			{ mac=0 sys2=0; break; }
 		[ "$workflow" != models ] || labels=$(sed 's/^hosted$/nightly/' <<<"$labels")
 		busy+=$labels$'\n'
@@ -127,19 +139,25 @@ if [ "${1:-}" = --self-hosted ]; then
 fi
 if [ "${1:-}" = --seeds ]; then
 	m=$((mac - $(grep -cx rs-mac <<<"$busy" || true)))
+	h=$(grep -cx hosted <<<"$busy" || true) n=$(grep -cx nightly <<<"$busy" || true) q=$(grep -cx queued <<<"$busy" || true)
+	# Running hosted jobs delay ours only while no runner is free, which a queued one shows.
+	wait=$((q > 0 ? h * 300 / (n < 20 ? 20 - n : 1) : 0))
 	fixed=$(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .)
 	[ "${CONFORM:-}" != true ] || fixed=$((fixed + $(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .)))
+	# A Mac job is planned at most 900 s, the --minutes 15 its runner's RS_WRAP books in the Mac's ledger: its
+	# 60-minute timeout also covers its wait there (12-08: up to 11.5 minutes), and 12-08's ran up to 2.25 times their plan.
 	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3' | while read -r pkg test n; do
 		printf '%s %s %s %s\n' "$pkg" "$test" "$n" "$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)"
-	done | jq -Rnc --argjson mac $((m > 0 ? m : 0)) --argjson fixed "$fixed" '
+	done | jq -Rnc --argjson mac $((m > 0 ? m : 0)) --argjson fixed "$fixed" --argjson wait "$wait" '
 		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | if . == "" then 600 else tonumber end)}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
 			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)", secs: ($t.secs / $k), mac: ($t.pkg != "internal/node")}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
-		| ([1, ([(($total - $mac * 12 * 600) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
-		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: 12, load: 0, units: []}] + [range($hosted) | {runner: "hosted", rate: 4, load: 0, units: []}];
-			(to_entries | map(select(.value.runner == "hosted" or $u.mac)) | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
+		| ([1, ([(($total - $mac * 12 * ([600 + $wait, 900] | min)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
+		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: 12, load: 0, units: []}] + [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
+			(to_entries | map(select(.value.runner == "hosted" or ($u.mac and .value.load + $u.secs <= 12 * 900)))
+				| min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
 			| .[$i].load += $u.secs | .[$i].units += [$u.unit])
 		| map(select(.units != [])) | to_entries
 		| map({name: "\(.key + 1)\(if .value.runner == "hosted" then "" else " \(.value.runner)" end)", runner: .value.runner, units: (.value.units | join("\n"))})'

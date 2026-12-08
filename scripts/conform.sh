@@ -33,6 +33,15 @@
 # negative configuration's, for scripts/triage-test.sh.
 # A run ends with what its passing traces covered: "cover" rows of each action taken and the actions no
 # trace took, and each trace's rows stay in its directory's cover file.
+# A failure the run accepts, a seeded trace's or a plant's, is listed in `expected` below: "<trace or plant>: <its
+# FAIL line's start>|<issue>, why". The run prints it as an expected failure, any other failure fails it, and a
+# listed trace or plant that passes is printed for its entry to be removed. A trace that times out is listed by
+# "no verdict after", so that a TLC crash ("no verdict: TLC exited") still fails.
+
+# expected: the failures of the nightly window on main, seeds 0 to 299 of the gate's RUN and the plants on 0 to 39.
+expected=(
+	"listerVetoes: fired on none|#131, since the primary-change run slews its clocks; TestListerVetoesLeavesNoMemberASource still scripts the rule"
+)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Many of chunkstore's TestConform* tests are parallel: at go test's default of one per core, the run
@@ -43,6 +52,24 @@ jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//
 [ -f "$jar" ] || scripts/models.sh fetch
 end=
 [ -z "${DEADLINE:-}" ] || end=$(($(date +%s) + DEADLINE))
+
+# excused prints and succeeds when FAIL line $2 of trace or plant $1 is listed in expected.
+excused() {
+	local x
+	for x in ${expected[@]+"${expected[@]}"}; do
+		if [[ ${x%%:*} == "$1" && $2 == "FAIL ${x%%|*}"* ]]; then
+			echo "expected failure: $x"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# passed prints each entry of expected that lists trace or plant $1, which passed, for its removal.
+passed() {
+	local x
+	for x in ${expected[@]+"${expected[@]}"}; do [ "${x%%:*}" != "$1" ] || echo "listed as expected to fail, passed: $x"; done
+}
 
 # late reports, with a FAIL line, whether the deadline cut or skipped a trace's check.
 late() {
@@ -470,15 +497,18 @@ if [ "${1:-}" = plants ]; then
 			esac
 		done
 		if [ $fired -eq 0 ] && [ "${FIRST:-0}" -eq 0 ] && [ "${COUNT:-10}" -ge 40 ]; then
-			echo "FAIL $plant: fired on none of seeds 0 to 39, where the record has it fire"
-			failed=1
+			l="FAIL $plant: fired on none of seeds 0 to 39, where the record has it fire"
+			echo "$l"
+			excused "$plant" "$l" || failed=1
 		elif [ $fired -eq 0 ]; then
 			echo "$plant: no evidence, fired on none of these seeds"
 		elif [ $rejected -eq 0 ]; then
-			echo "FAIL $plant: fired on $fired seeds and rejected on none, a plant expected rejected"
-			failed=1
+			l="FAIL $plant: fired on $fired seeds and rejected on none, a plant expected rejected"
+			echo "$l"
+			excused "$plant" "$l" || failed=1
 		else
 			echo "$plant: caught, rejected on $rejected of the $fired seeds it fired on"
+			passed "$plant"
 		fi
 	done
 	case $part in resend | rest | rest1 | rest2)
@@ -556,9 +586,14 @@ go build -o "$tmp/leasedata" ./tools/leasedata
 each plain "$@"
 failed=0
 for f in "$@"; do
-	line=$tmp/check/$(basename "$f" .trace)/line
+	name=$(basename "$f" .trace)
+	line=$tmp/check/$name/line
 	cat "$line"
-	grep -q '^ok' "$line" || failed=1
+	if grep -q '^ok' "$line"; then
+		passed "$name"
+	else
+		excused "$name" "$(head -1 "$line")" || failed=1
+	fi
 done
 coverage "$@"
 ! late || failed=1

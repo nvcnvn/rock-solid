@@ -4,7 +4,7 @@ name: maelstrom
 
 on:
   schedule:
-    - cron: "7 2 * * *"
+    - cron: "37 20 * * *"
   workflow_dispatch:
   push:
     branches: [gate/**]

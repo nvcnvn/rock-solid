@@ -1,12 +1,12 @@
 # SQLite's Tcl suite on a mount (scripts/posix.sh sqlite and sqlitefull) on hosted runners: `sqlite`
-# nightly, `sqlitefull` weekly in six shards side by side, each well inside a job's 6 h. On a schedule or
+# nightly, `sqlitefull` weekly in six shards, two at a time, each well inside a job's 6 h. On a schedule or
 # on demand only. Not part of the gate.
 name: sqlite
 
 on:
   schedule:
-    - cron: "41 1 * * *"
-    - cron: "11 4 * * 6"
+    - cron: "7 20 * * *"
+    - cron: "17 19 * * 5"
   workflow_dispatch:
     inputs:
       suite:
@@ -28,7 +28,7 @@ defaults:
 
 jobs:
   sqlite:
-    if: github.event.schedule == '41 1 * * *' || inputs.suite == 'sqlite'
+    if: github.event.schedule == '7 20 * * *' || inputs.suite == 'sqlite'
     runs-on: ubuntu-latest
     timeout-minutes: 170
     steps:
@@ -49,11 +49,13 @@ jobs:
           path: ${{ runner.temp }}/posix/kept.*
 
   sqlitefull:
-    if: github.event.schedule == '11 4 * * 6' || inputs.suite == 'sqlitefull'
+    if: github.event.schedule == '17 19 * * 5' || inputs.suite == 'sqlitefull'
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    # Two shards at a time, so with the nightly models' 6 at most 8 of the 20 hosted runners go to background work.
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:

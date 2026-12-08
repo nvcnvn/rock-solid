@@ -5,7 +5,7 @@ name: posix
 
 on:
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "47 18 * * *"
   workflow_dispatch:
   push:
     branches: [gate/**]

@@ -6,7 +6,7 @@ run-name: ${{ inputs.sha && format('models {0} {1}', inputs.branch, inputs.sha) 
 # from main with the commit it pushed to branch, so a change to this file reaches every branch once it lands).
 on:
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "17 18 * * *"
   workflow_dispatch:
     inputs:
       config:
@@ -61,11 +61,15 @@ jobs:
           fi
           echo "deep=$(jq -Rnc '[inputs]' <<<"$deep")" >>"$GITHUB_OUTPUT"
 
+  # Hosted runners take no preemption: a gate pushed after a nightly starts waits for its jobs to end, so
+  # sim and deep together hold at most 6 of the 20 (one hour of sim each, deep up to 5.5 hours: about
+  # 8 hours of sim and 12 of deep a night, inside the day before the next night's run cancels this one).
   sim:
     needs: plan
     if: inputs.config == ''
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         model: ${{ fromJSON(needs.plan.outputs.models) }}
     runs-on: ubuntu-latest
@@ -89,6 +93,7 @@ jobs:
     needs: plan
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
         config: ${{ fromJSON(needs.plan.outputs.deep) }}
     runs-on: ubuntu-latest

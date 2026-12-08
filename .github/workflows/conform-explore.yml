@@ -1,0 +1,18 @@
+# Conformance on fresh seeds: the nightly's sweep over a window of COUNT seeds past its fixed one, which moves
+# with the date, twice a week on the SYS-2. A failure here is a new finding, a discrepancy to settle (#54); it
+# is red under this workflow's name, so conform.yml's nightly stays the regression signal.
+name: conform-explore
+
+on:
+  schedule:
+    - cron: "47 19 * * 2,5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    uses: ./.github/workflows/conform.yml
+    with:
+      explore: true
