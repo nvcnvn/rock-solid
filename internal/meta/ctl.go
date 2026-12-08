@@ -83,6 +83,8 @@ type ctlState struct {
 	auditLo, auditHi uint64
 	export           ExportRecord
 	voterSets        voterSets
+	// topGroup is the highest group ID a committed map held, as its topGroupName key records.
+	topGroup uint64
 }
 
 // Control is the control-plane leader's machine beside its group: it commits pools, placement
@@ -324,13 +326,17 @@ func poolInputs(cp PoolRecord, disks []chunkstore.Disk) chunkstore.PoolInputs {
 	return pin
 }
 
-// SetShardMap stages m, whose ranges CheckRanges accepts and whose replica IDs are fresh, in place of the shard map.
+// SetShardMap stages m, whose ranges CheckRanges accepts, whose replica IDs are fresh and each of whose new groups is under an ID past every one a committed map held, in place of the shard map.
 func (c *Control) SetShardMap(m *ShardMap) error {
 	if err := m.CheckRanges(); err != nil {
 		return err
 	}
 	for i := range m.Groups {
-		if old, ok := c.group(m.Groups[i].ID); !m.Groups[i].freshAfter(old, ok) {
+		old, ok := c.group(m.Groups[i].ID)
+		if !ok && m.Groups[i].ID <= c.highestGroup() {
+			return ErrGroupID
+		}
+		if !m.Groups[i].freshAfter(old, ok) {
 			return ErrReplicaIDs
 		}
 	}
@@ -436,27 +442,11 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		g.Voters = slices.Clone(g.Voters)
 		n.smap.Groups = slices.Insert(n.smap.Groups, 0, g)
 	}
-	n.smapV = c.smapV
 	n.disks, n.diskV, n.format, n.sess = c.diskView(live, in.Now), c.diskV, max(c.format, c.stagedFormat), c.sess
 	n.out, n.auditLo, n.auditHi, n.export = c.out, c.auditLo, c.auditHi, c.export
-	var ops []Op
-	for _, g := range n.smap.Groups {
-		if old, ok := c.group(g.ID); !ok || !bytes.Equal(appendGroup(nil, old), appendGroup(nil, &g)) {
-			p.plans = append(p.plans, g)
-			if ops, err = putSplit(ops, groupKey(g.ID), appendGroup(nil, &g), groupLen(old)); err != nil {
-				return err
-			}
-		}
-	}
-	for _, g := range c.smap.Groups {
-		if !slices.ContainsFunc(n.smap.Groups, func(o Group) bool { return o.ID == g.ID }) {
-			k := groupKey(g.ID)
-			ops = append(ops, DeleteRange(k, PrefixEnd(k)))
-		}
-	}
-	if len(ops) > 0 {
-		n.smapV++
-		ops = append(ops, Put(ctlKey(CtlShardMap, nil), bigEndian.AppendUint64(nil, n.smapV)))
+	ops, err := c.mapOps(nil, n, p)
+	if err != nil {
+		return err
 	}
 	ops = c.voterOps(c.exportOps(ops, n), n)
 	pre, diskV := len(ops), n.diskV
@@ -923,6 +913,8 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			switch {
 			case len(name) == 0 && len(v) == 8:
 				s.smapV = bigEndian.Uint64(v)
+			case string(name) == topGroupName && len(v) == 8:
+				s.topGroup = bigEndian.Uint64(v)
 			case len(name) == 8:
 				var gv []byte
 				var err error

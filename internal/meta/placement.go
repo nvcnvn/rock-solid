@@ -215,3 +215,47 @@ func (s *ctlState) group(id uint64) (*Group, bool) {
 	}
 	return &s.smap.Groups[i], true
 }
+
+// topGroupName names, under the shard map's tag, the highest group ID a committed map held, so no
+// later map names a dropped group's ID again: a node may still hold a replica of that group.
+const topGroupName = "top"
+
+// highestGroup is the highest group ID a committed map held.
+func (s *ctlState) highestGroup() uint64 {
+	top := s.topGroup
+	for _, g := range s.smap.Groups {
+		top = max(top, g.ID)
+	}
+	return top
+}
+
+// mapOps appends to ops the writes that take the committed shard map to n's, each entry it changes
+// a plan of p, with the map's next version and highest group ID once anything changes.
+func (c *Control) mapOps(ops []Op, n *ctlState, p *commit) ([]Op, error) {
+	pre := len(ops)
+	var err error
+	for _, g := range n.smap.Groups {
+		if old, ok := c.group(g.ID); !ok || !bytes.Equal(appendGroup(nil, old), appendGroup(nil, &g)) {
+			p.plans = append(p.plans, g)
+			if ops, err = putSplit(ops, groupKey(g.ID), appendGroup(nil, &g), groupLen(old)); err != nil {
+				return ops, err
+			}
+		}
+	}
+	for _, g := range c.smap.Groups {
+		if !slices.ContainsFunc(n.smap.Groups, func(o Group) bool { return o.ID == g.ID }) {
+			k := groupKey(g.ID)
+			ops = append(ops, DeleteRange(k, PrefixEnd(k)))
+		}
+	}
+	n.smapV, n.topGroup = c.smapV, c.topGroup
+	if len(ops) == pre {
+		return ops, nil
+	}
+	n.smapV++
+	ops = append(ops, Put(ctlKey(CtlShardMap, nil), bigEndian.AppendUint64(nil, n.smapV)))
+	if n.topGroup = max(c.highestGroup(), n.highestGroup()); n.topGroup != c.topGroup {
+		ops = append(ops, Put(ctlKey(CtlShardMap, []byte(topGroupName)), bigEndian.AppendUint64(nil, n.topGroup)))
+	}
+	return ops, nil
+}
