@@ -50,6 +50,7 @@ type Mount struct {
 	m       *Machine
 	mc      *meta.Client
 	cl      *chunkstore.Client
+	floor   uint64
 	session uint64
 	table   chunkstore.Table
 	disks   []meta.DiskAddr
@@ -460,6 +461,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		inc = g.resumedInc
 	}
 	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: inc, IDBase: base})
+	g.cl.SetFloor(g.floor)
 	g.setAddrs()
 	if g.table.Epoch != 0 {
 		t := g.table

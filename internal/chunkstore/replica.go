@@ -491,10 +491,10 @@ type replicaPlants struct {
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
 	// primary, not when the store orders it; reorderAfterOther keeps a lead's term across intervals
 	// another primary led, so its held writes are ordered again; memberNoFence has a member take a
-	// replicated write without checking its session.
-	fenceOnArrival    bool
-	reorderAfterOther bool
-	memberNoFence     bool
+	// replicated write without checking its session; belowFloor orders a write below its floor.
+	fenceOnArrival            bool
+	reorderAfterOther         bool
+	memberNoFence, belowFloor bool
 	// admitPastLimit orders a plain write that adds live data past a member's write_limit.
 	admitPastLimit bool
 	// commitOnOwnLog commits a version once the primary's own log holds it, before its members do;
@@ -1248,9 +1248,9 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		return
 	}
 	r.askFloor(out)
-	if f := r.st.Sessions(); f.Newer(u.Session) && r.parkSessions(ctx, ev, PoolChunk{u.PG.PG.Pool, u.Chunk}, u.Version, out) {
+	if f := r.st.Sessions(); (f.Newer(u.Session) || u.Floor > f.Version && !r.plant.belowFloor) && r.parkSessions(ctx, ev, PoolChunk{u.PG.PG.Pool, u.Chunk}, u.Version, out) {
 		return
-	} else if f.Newer(u.Session) || f.Fenced(u.Session) {
+	} else if f.Newer(u.Session) || u.Floor > f.Version && !r.plant.belowFloor || f.Fenced(u.Session) {
 		freeBuf(ctx, ev.Msg.Buf)
 		r.reply(ctx, ev.Peer, u.ID, r.refusal(u.PG.PG), out)
 		return
