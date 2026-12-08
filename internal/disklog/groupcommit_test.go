@@ -257,6 +257,8 @@ func TestFullSegmentRollsAndFullDiskFails(t *testing.T) {
 	h.close()
 }
 
+// TestNoSpaceFailsTheStreamsWholeQueue fails the whole hot queue behind a head with no room, and
+// keeps the tickets for TakeDrained once KeepDrained asked, as the round driver does.
 func TestNoSpaceFailsTheStreamsWholeQueue(t *testing.T) {
 	h := formatted(t, 16*core.BlockSize, testConfig(0))
 	h.victim = true
@@ -269,9 +271,13 @@ func TestNoSpaceFailsTheStreamsWholeQueue(t *testing.T) {
 	behind := h.submit(disklog.Hot, h.write(4, 1, 4))
 	h.wantTrace("write 4+4 io104", "fsync io105", "write 8+4 io106", "fsync io107", "write 12+3 io108", "fsync io109")
 	h.run()
+	h.log.KeepDrained(true)
 	h.log.FailStalled(&h.ctx, &h.out)
 	h.absorb()
 	h.wantTrace("write 4+4 io104", "fsync io105", "write 8+4 io106", "fsync io107", "write 12+3 io108", "fsync io109")
+	if kept := h.log.TakeDrained(nil); !slices.Equal(kept, []disklog.Ticket{head, fits, behind}) || len(h.log.TakeDrained(nil)) != 0 {
+		t.Fatalf("the log kept %v of the tickets it failed for room, for the round driver", kept)
+	}
 	durable, failed := h.eventsOf(disklog.Durable), h.eventsOf(disklog.Failed)
 	if len(durable) != 3 || !slices.Equal(durable[2].Tickets, []disklog.Ticket{last}) {
 		t.Fatalf("durable %+v", durable)

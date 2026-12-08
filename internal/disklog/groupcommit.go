@@ -545,7 +545,7 @@ type Log struct {
 	lent      uint32
 	pinnedLSN uint64
 	slots     slotTable
-
+	drained   drainedTickets
 	lanes     []lane
 	cpNoSpace bool
 	last      int
@@ -878,7 +878,7 @@ func (l *Log) FailStalled(ctx *core.Context, out *Output) {
 				out.tickets = l.drain(ctx, &l.lanes[laneHot+laneSlot-i].q, out.tickets)
 				slices.Sort(out.tickets[ts:])
 			}
-			out.emitTickets(Failed, ErrNoSpace, ts)
+			l.failDrained(out, ts)
 		}
 		l.startRounds(ctx, out)
 	}
