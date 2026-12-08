@@ -286,7 +286,6 @@ sessions/neg-peering-skipped.cfg	484
 sessions/neg-release-on-commit.cfg	6
 sessions/neg-replica-no-check.cfg	1
 sessions/neg-two-holders.cfg	2
-sessions/neg-up-with-old-table.cfg	186
 sessions/neg-window-per-run.cfg	3
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21

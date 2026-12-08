@@ -52,7 +52,6 @@ CONSTANTS
     ReleaseOnAck,           \* owners release a fenced session's lock at its acknowledgment
     CheckWhenOrdered,       \* a primary checks the fence when it orders a write, not on arrival
     ReplicaChecks,          \* a replica checks the fence on replicated writes
-    UpNeedsCurrent,         \* a node is marked up only once it holds the current version
     PeeringStops,           \* a new interval activates only once its earlier ones are stopped
     AckNeedsEveryNode,      \* the acknowledged version waits for every node not marked down
     DownCountsAsAck,        \* a node marked down counts as acknowledged
@@ -559,11 +558,11 @@ MarkDown(s) ==
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, unreach,
                    activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
 
-\* A down node whose heartbeat reports the current session-table version is marked up, in
-\* a new interval.
+\* A down node heard from again is marked up, in a new interval, whatever session-table
+\* version it holds: FloorBeforeOrder keeps a next lock holder's writes from being ordered
+\* there before it holds the version that freed the lock.
 MarkUp(s) ==
     /\ Active /\ reach[s] /\ s \in down /\ intv < MaxIntv
-    /\ UpNeedsCurrent => nver[s] = tver
     /\ down' = down \ {s}
     /\ intv' = intv + 1
     /\ liveAt' = [liveAt EXCEPT ![intv + 1] = Storage \ (down \ {s})]

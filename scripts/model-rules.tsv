@@ -105,7 +105,6 @@ sessions/neg-late-unlock	fsclient.lockNoWriter	TestPlantedLockBugsFailTheLockRun
 sessions/neg-stale-lock-write	fsclient.leftForgotten	TestPlantedLockBugsFailTheLockRun
 sessions/neg-check-on-arrival	chunkstore.fenceOnArrival	TestPlantedReadBugsBreakTheReadRun
 sessions/neg-replica-no-check	chunkstore.memberNoFence	TestPlantedReadBugsBreakTheReadRun
-sessions/neg-up-with-old-table	meta.upWithOldTable	TestPlantedLockBugsBreakTheLockInvariants
 sessions/neg-peering-skipped	chunkstore.stopPreviousOnly,lastActivatedOnly	TestPlantedBugsBreakTheirTraces
 sessions/neg-ack-reachable-only	meta.ackReachableOnly	TestPlantedLockBugsBreakTheLockInvariants
 sessions/neg-ack-waits-down	meta.ackWaitsDown	TestPlantedLockBugsBreakTheLockInvariants
