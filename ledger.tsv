@@ -243,3 +243,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-08T13:26:56Z	cedd2475228416da6dc9bc741205d3418e64c205	1073742334	5628	2	17.3	fail	TestNoSessionIsFencedWhileItsClientsLeaseRuns@2147483663978
 2026-12-08T14:16:28Z	abb5ec1a88db7d1afb0bb4de44f774486eae18f1	5	90165	6	302.9	incomplete	TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles@222,TestWriteAdmissionHoldsAt90And95PercentFull@22,TestTheMountsLapseRunKeepsItsInvariants@860,TestAMountsHistoriesKeepTheirInvariantsCopying@864,TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther@884
 2026-12-08T17:23:07Z	8745f1701ae53d24d2132d232ae401421115e0e6	1073742352	11255	4	48.2	ok	-
+2026-12-08T18:31:54Z	dee9b9d21ed103d6a9e3a772f9687d55aa046c92	1073742356	11422	4	41.5	ok	-
