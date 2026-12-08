@@ -15,6 +15,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 	"golang.org/x/sys/unix"
 )
@@ -67,7 +68,7 @@ func newRing(t testing.TB, poolBytes int, entries uint32) (*Ring, *loop.Pool) {
 	t.Cleanup(func() { _ = pool.Close() })
 	r, err := New(pool, entries)
 	if errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOSYS) {
-		t.Skipf("io_uring is not allowed here: %v", err)
+		testenv.Skip(t, "io_uring is not allowed here: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)

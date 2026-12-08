@@ -22,6 +22,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 const (
@@ -167,7 +168,7 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 	case base0 == "":
 		t.Skip("RS_FUSE_DIR names no directory to mount under")
 	case os.Geteuid() != 0:
-		t.Skip("mounting with allow_other needs root")
+		testenv.Skip(t, "mounting with allow_other needs root")
 	}
 	var stopped atomic.Bool
 	var wg sync.WaitGroup

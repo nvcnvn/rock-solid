@@ -26,6 +26,15 @@ expect() {
 }
 
 expect 0 "the tree as written" ""
+# posix runs the kernel tests of cmd/rock-solid and internal/frontend/fuse through scripts/fuse-review.sh.
+for d in $(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go list -deps -test -f '{{if not .Standard}}{{.Dir}}{{end}}' ./cmd/rock-solid ./internal/frontend/fuse | sed -n "s#^$PWD/##p" | sort -u); do
+	covered=
+	for g in $(sed -n 's#^      - \(.*\)/\*\*$#\1#p' .github/workflows/posix.yml); do
+		case $d/ in "$g"/*) covered=1 ;; esac
+	done
+	[ -n "$covered" ] || { echo "dep-paths-test: posix's kernel tests compile $d, which is not in its paths" >&2; exit 1; }
+done
+grep -qx '      - scripts/fuse-review.sh' .github/workflows/posix.yml || { echo "dep-paths-test: posix runs scripts/fuse-review.sh, which is not in its paths" >&2; exit 1; }
 printf 'package main\n\nimport _ "%s/internal/loop"\n' "$mod" >tools/maelstrom/plant.go
 expect 1 "maelstrom imports loop" "+      - internal/loop/**"
 printf '//go:build linux\n\npackage main\n\nimport _ "%s/internal/lsm"\n' "$mod" >tools/maelstrom/plant_linux.go

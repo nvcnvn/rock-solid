@@ -8,7 +8,7 @@
 - Run `scripts/seeds.sh` before a change goes to review: every seeded test over its per-commit seeds.
   A failure prints the command that replays it.
 - Everything but `cmd/` and `tools/` lives under `internal/`. Packages there are sans-IO, except
-  `loop`, `driver/…`, `frontend/…` and `csi` (see `docs/design/modularity.md`).
+  `loop`, `driver/…`, `frontend/…`, `csi` and the test-only helper `testenv` (see `docs/design/modularity.md`).
 - In a sans-IO package: no goroutine, channel, `select`, `sync` or `sync/atomic`; no clock, `os`,
   `net`, `syscall` or `unsafe`; no `range` over a map. Time comes from `ctx.Now` (`CLOCK_BOOTTIME`)
   and `ctx.Raw` (`CLOCK_MONOTONIC_RAW`), randomness from a seeded `math/rand/v2` source the machine

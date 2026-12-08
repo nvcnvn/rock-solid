@@ -6,8 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 const tiny = `---- MODULE tiny ----
@@ -30,11 +33,30 @@ Next == Step \/ \E k \in {1} : Jump /\ k = 1
 ====
 `
 
-func TestMutantsAreTheGuardsOfEachAction(t *testing.T) {
-	jar := filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/tla2tools-1.7.4.jar")
-	if _, err := os.Stat(jar); err != nil {
-		t.Skip("no TLC jar; scripts/models.sh fetch downloads it")
+// fetchJar runs scripts/models.sh fetch once, which downloads the TLC jar if it is not cached.
+var fetchJar = sync.OnceValues(func() ([]byte, error) {
+	return exec.Command("../../scripts/models.sh", "fetch").CombinedOutput()
+})
+
+// tlcJar is the TLC jar scripts/models.sh runs, fetched by it if missing; the test needs java.
+func tlcJar(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("java"); err != nil {
+		testenv.Skip(t, "no java to run TLC: %v", err)
 	}
+	cache := os.Getenv("XDG_CACHE_HOME")
+	if cache == "" {
+		cache = filepath.Join(os.Getenv("HOME"), ".cache")
+	}
+	jar := filepath.Join(cache, "rock-solid/tla2tools-1.7.4.jar")
+	if out, err := fetchJar(); err != nil {
+		testenv.Skip(t, "no TLC jar: scripts/models.sh fetch: %v\n%s", err, out)
+	}
+	return jar
+}
+
+func TestMutantsAreTheGuardsOfEachAction(t *testing.T) {
+	jar := tlcJar(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "tiny.tla"), []byte(tiny), 0o644); err != nil {
 		t.Fatal(err)
@@ -138,10 +160,7 @@ Next == Step
 `
 
 func TestConstantLevelGuardsAreNotMutated(t *testing.T) {
-	jar := filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/tla2tools-1.7.4.jar")
-	if _, err := os.Stat(jar); err != nil {
-		t.Skip("no TLC jar; scripts/models.sh fetch downloads it")
-	}
+	jar := tlcJar(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "switches.tla"), []byte(switches), 0o644); err != nil {
 		t.Fatal(err)
@@ -166,10 +185,7 @@ func TestConstantLevelGuardsAreNotMutated(t *testing.T) {
 }
 
 func TestACachedVerdictDoesNotOutliveItsConfiguration(t *testing.T) {
-	jar := filepath.Join(os.Getenv("HOME"), ".cache/rock-solid/tla2tools-1.7.4.jar")
-	if _, err := os.Stat(jar); err != nil {
-		t.Skip("no TLC jar; scripts/models.sh fetch downloads it")
-	}
+	jar := tlcJar(t)
 	const text = "---- MODULE counter ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x < 3 /\\ x' = x + 1\nSmall == x < 10\nTiny == x < 2\n====\n"
 	r := &runner{jar: jar, heap: "1g", cache: t.TempDir(), module: "counter", workers: 1, stop: context.Background(),
 		files: map[string]string{"c.cfg": "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\nINVARIANT Small\n"}}
@@ -180,4 +196,19 @@ func TestACachedVerdictDoesNotOutliveItsConfiguration(t *testing.T) {
 	if res, err := r.run(text, "c", time.Minute); err != nil || res.Verdict != "KILLED" {
 		t.Fatalf("x < 2 after the configuration changed: %+v %v", res, err)
 	}
+}
+
+func TestTheTLCTestsSkipWithoutJavaOutsideCI(t *testing.T) {
+	t.Setenv("CI", "")
+	bin := t.TempDir()
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if e.Name() != "java" {
+				_ = os.Symlink(filepath.Join(d, e.Name()), filepath.Join(bin, e.Name()))
+			}
+		}
+	}
+	t.Setenv("PATH", bin)
+	t.Run("guards", TestMutantsAreTheGuardsOfEachAction)
 }

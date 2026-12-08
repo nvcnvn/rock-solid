@@ -15,17 +15,18 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 // mountDir is a fresh directory to mount on under $RS_FUSE_DIR, as root, unmounted at the end; the
-// test skips without both, since a mount with allow_other needs root.
+// test skips without RS_FUSE_DIR, and given it, needs root, as a mount with allow_other does.
 func mountDir(t *testing.T) string {
 	base := os.Getenv("RS_FUSE_DIR")
 	switch {
 	case base == "":
 		t.Skip("RS_FUSE_DIR names no directory to mount under")
 	case os.Geteuid() != 0:
-		t.Skip("mounting with allow_other needs root")
+		testenv.Skip(t, "mounting with allow_other needs root")
 	}
 	dir, err := os.MkdirTemp(base, "mnt")
 	if err != nil {

@@ -94,4 +94,9 @@ jobs:
           esac
           echo "part $SHARD of $SHARDS: $*"
           # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
-          ${RS_WRAP:-} env "$@"
+          if [[ ${!i:-} != go || " $* " != *" -run"* ]]; then
+            ${RS_WRAP:-} env "$@"
+            exit
+          fi
+          # go test passes when -run matches no test of a package; such a run fails here.
+          ${RS_WRAP:-} env "$@" 2>&1 | awk '/no tests to run/ { n = 1 } { print; fflush() } END { if (n) print "a package has no test the -run filter names"; exit n }'

@@ -23,6 +23,7 @@ var dataPathPackages = []string{
 
 var uncheckedPackages = []string{
 	"internal/csi",
+	"internal/testenv",
 }
 
 const noLogs = "record a trace event instead of a free-form log"

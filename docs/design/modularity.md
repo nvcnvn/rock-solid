@@ -20,7 +20,7 @@ Each machine's output type holds its actions plus what it asks of its host, such
 - **Protocol logic lives in the core**, even when only one frontend uses it today: who may cache, when to recall, what is fenced. A frontend only translates between FUSE, ublk or S3 requests and events and actions.
 - **Tested by feeding events.** Unit tests feed events and assert on the returned actions, with no mocks. A new machine registers its invariants with the simulator's checker in the same change, and a new protocol is modeled in TLA+ before it is written ([Testing strategy](testing.md#testing-strategy)).
 
-A `go vet` analyzer, `tools/sansio`, enforces the deterministic rules in every sans-IO package: everything under `internal/` except `loop`, `driver/…`, `frontend/…` and `csi` ([package layout](#package-layout)). Test files may read their `testdata`. The loop and driver packages get a narrower rule set of their own ([Runtime in Go](#runtime-in-go)).
+A `go vet` analyzer, `tools/sansio`, enforces the deterministic rules in every sans-IO package: everything under `internal/` except `loop`, `driver/…`, `frontend/…`, `csi` and `testenv` ([package layout](#package-layout)). Test files may read their `testdata`. The loop and driver packages get a narrower rule set of their own ([Runtime in Go](#runtime-in-go)).
 
 A driver executes `Action`s and feeds back `Event`s. Chunk data, Raft logs and indexes all live in the [disk log](on-disk-format.md#on-disk-format), so the disk driver is the only code that touches storage:
 
@@ -176,6 +176,7 @@ One Go module, `github.com/nvcnvn/rock-solid`, with everything but the binary an
 | `internal/driver/uring`, `…/tcp`, `…/spdk`, `…/rdma` | One package per backend; SPDK uses cgo behind a build tag, RDMA loads `libibverbs` at run time | No |
 | `internal/frontend/fuse`, `…/ublk`, `…/s3` | Protocol adapters onto the core | No |
 | `internal/csi` | Kubernetes CSI driver | No |
+| `internal/testenv` | A test's skip for want of what the machine should provide, a failure under CI | No |
 | `cmd/rock-solid` | The single binary that wires the drivers and frontends picked by flags | No |
 | `tools/sansio` | The `go vet` analyzer for sans-IO packages, with a narrower rule set for the loop and driver packages | No |
 | `tools/maelstrom` | The Raft shard as a Maelstrom node, for the `lin-kv` workload | No |

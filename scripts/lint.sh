@@ -47,14 +47,25 @@ script_test sqlite-test.sh 'scripts/sqlite*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' .github/workflows/gate.yml
+# go_tests PKG TEST...: runs the named tests of PKG, failing unless each of them ran and passed.
+go_tests() {
+	local pkg=$1 out t
+	shift
+	[ $# -gt 0 ] || { echo "lint: no test of $pkg named" >&2; return 1; }
+	out=$(go test -count=1 -v -run "^($(IFS='|'; echo "$*"))\$" "$pkg" 2>&1) || { echo "$out" >&2; return 1; }
+	for t; do
+		grep -q "^--- PASS: $t " <<<"$out" || { echo "lint: $pkg has no test $t, or it did not pass" >&2; return 1; }
+	done
+}
 # The one Go test that reads the design, which the gate's test jobs skip for a change of documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/design/*' docs/design.md; then
-	go test -count=1 -run '^TestRuleReasonsResolve$' ./internal/ops >/dev/null
+	go_tests ./internal/ops TestRuleReasonsResolve
 fi
-# The operator pages' tests: the generated CLI reference and every command the pages show, run against the
-# fixture where marked. The gate's test jobs skip them for a change of documents only.
+# The operator pages' tests, every test of cmd/rock-solid/docs_test.go: the generated CLI reference and every
+# command the pages show, run against the fixture where marked. The gate's test jobs skip them for a change of
+# documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/operator/*' 'cmd/*' 'internal/ops/*'; then
-	out=$(go test -count=1 -run '^(TestCLIReference|TestOperator.*)$' ./cmd/rock-solid 2>&1) || { echo "$out" >&2; exit 1; }
+	go_tests ./cmd/rock-solid $(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T) {$/\1/p' cmd/rock-solid/docs_test.go)
 fi
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
@@ -111,6 +122,9 @@ status=0
 case $status in
 0) ;;
 3) exit 3 ;;
-*) echo "govulncheck could not run (exit $status); skipping the vulnerability check" >&2 ;;
+*)
+	echo "govulncheck could not run (exit $status)" >&2
+	[ "${CI:-}" != true ] || exit 1
+	echo "skipping the vulnerability check outside CI" >&2 ;;
 esac
 "$go_licenses" check ./... --allowed_licenses="$ALLOWED_LICENSES"

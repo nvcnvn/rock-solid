@@ -24,7 +24,13 @@ why() {
 		cut -c1-200 | grep . || echo "no message"
 }
 same() { [[ $(sed -E 's/[0-9]+/#/g' <<<"$1") == "$(sed -E 's/[0-9]+/#/g' <<<"$2")" ]]; }
-replay() { (cd "$1" && go test -count=1 "$pkg" -run "^$test\$" -seed "$seed" >"$2" 2>&1) && echo pass || echo fail; }
+replay() {
+	if (cd "$1" && go test -count=1 "$pkg" -run "^$test\$" -seed "$seed" >"$2" 2>&1); then
+		grep -q 'no tests to run' "$2" && echo "fail (no such test)" || echo pass
+	else
+		echo fail
+	fi
+}
 
 r1=$(replay "$tmp/at" "$tmp/at1") r2=$(replay "$tmp/at" "$tmp/at2")
 want=$(why "$tmp/at1")

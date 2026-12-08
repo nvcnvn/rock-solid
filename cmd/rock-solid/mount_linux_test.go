@@ -19,6 +19,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 // mounted reports whether dir is a mount point in this process's namespace.
@@ -47,7 +48,7 @@ func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 	case base0 == "":
 		t.Skip("RS_FUSE_DIR names no directory to mount under")
 	case os.Geteuid() != 0:
-		t.Skip("mounting with allow_other needs root")
+		testenv.Skip(t, "mounting with allow_other needs root")
 	}
 	mnt, err := os.MkdirTemp(base0, "mnt")
 	if err != nil {
@@ -153,7 +154,7 @@ func TestAMountNobodyServesLeavesNothingMounted(t *testing.T) {
 	case base == "":
 		t.Skip("RS_FUSE_DIR names no directory to mount under")
 	case os.Geteuid() != 0:
-		t.Skip("mounting with allow_other needs root")
+		testenv.Skip(t, "mounting with allow_other needs root")
 	}
 	mnt, err := os.MkdirTemp(base, "mnt")
 	if err != nil {

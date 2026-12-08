@@ -1,6 +1,6 @@
-# The POSIX and fsx suites (scripts/posix.sh) over real FUSE mounts on a hosted runner: nightly, on
-# demand, and on a push to a gate branch that changes what the daemon builds from (scripts/dep-paths.sh writes the
-# paths). Not part of the gate.
+# The kernel FUSE tests (scripts/fuse-review.sh kernel) and the POSIX and fsx suites (scripts/posix.sh) over real
+# FUSE mounts on a hosted runner: nightly, on demand, and on a push to a gate branch that changes what the daemon
+# builds from (scripts/dep-paths.sh writes the paths). Not part of the gate.
 name: posix
 
 on:
@@ -27,10 +27,13 @@ on:
       - internal/node/**
       - internal/ops/**
       - internal/raftshard/**
+      - internal/sim/**
+      - internal/testenv/**
       - internal/trace/**
       - third_party/raft/**
       - go.mod
       - go.sum
+      - scripts/fuse-review.sh
       - scripts/posix*
       - .github/workflows/posix.yml
 
@@ -60,8 +63,12 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev \
             libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc
+      - run: scripts/fuse-review.sh kernel
+        env:
+          RS_FUSE_BASE: ${{ runner.temp }}/fuse
       # A nightly run takes a new fsx seed; posix.sh prints it, and FSX_SEED replays it.
-      - run: scripts/posix.sh
+      - if: "!cancelled()"
+        run: scripts/posix.sh
         env:
           RS_POSIX_BASE: ${{ runner.temp }}/posix
           FSX_SEED: ${{ github.event_name == 'schedule' && github.run_number || '' }}

@@ -31,6 +31,7 @@ func TestClassify(t *testing.T) {
 		"github.com/nvcnvn/rock-solid/internal/core.test":                                              unchecked,
 		"github.com/nvcnvn/rock-solid/internal/csi":                                                    unchecked,
 		"github.com/nvcnvn/rock-solid/internal/csi/grpc":                                               unchecked,
+		"github.com/nvcnvn/rock-solid/internal/testenv":                                                unchecked,
 		"github.com/nvcnvn/rock-solid/cmd/rock-solid":                                                  unchecked,
 		"github.com/nvcnvn/rock-solid/tools/sansio":                                                    unchecked,
 		"github.com/other/internal/core":                                                               unchecked,
