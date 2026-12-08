@@ -69,3 +69,16 @@ func TestAMountsFactsGiveItsAnswerRate(t *testing.T) {
 		}
 	}
 }
+
+// A mount's first facts read after it answered requests must not give 0 a second: explain mount
+// prints "answers 0 a second lately" for a busy mount, which reads as stuck, the very thing the
+// rate is there to rule out, and answered_per_s 0 cannot be told from a measured 0.
+func TestAMountsFirstFactsReadGivesNoFalseZeroRate(t *testing.T) {
+	g := &Mount{}
+	var f ops.Mount
+	g.answered = 100
+	g.Fact(10_000_000, &f)
+	if f.Answered == 100 && f.AnsweredPerSec == 0 {
+		t.Fatalf("a mount that answered %d requests in 10 s reads %d a second at its first facts read", f.Answered, f.AnsweredPerSec)
+	}
+}
