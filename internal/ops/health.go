@@ -186,6 +186,9 @@ type DiskStatus struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	Flaps      uint32    `json:"flaps"`
 	Drain      bool      `json:"drain"`
+	// ClassDrain is why the disk drains with no operator's drain: its class is not that of a pool
+	// whose members the committed table has on it, so placement moves them off.
+	ClassDrain string `json:"class_drain" name:"no"`
 	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow), "full" (its log is full), "silent"
 	// (no heartbeat or probe answer) or "inherited" (down before this leader took over, held as failed), "" while
 	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept, as LeaderDisk says.
@@ -580,6 +583,12 @@ func (v *view) disks() []DiskStatus {
 		if !d.Up {
 			s.Mark = "down"
 		}
+		for _, p := range v.ctl.Pools {
+			if p.DiskClass != "" && p.DiskClass != d.Class && v.holds(p.Pool, d.Disk) {
+				s.ClassDrain = fmt.Sprintf("its class %q is not pool %d's %q", d.Class, p.Pool, p.DiskClass)
+				break
+			}
+		}
 		var ld *LeaderDisk
 		if v.leader != nil {
 			for i, l := range v.leader.Disks {
@@ -619,6 +628,18 @@ func (v *view) disks() []DiskStatus {
 		ds = append(ds, s)
 	}
 	return ds
+}
+
+// holds reports whether the table has a member of pool on disk.
+func (v *view) holds(pool, disk uint32) bool {
+	for _, p := range v.table.Pools {
+		if p.Pool == pool && slices.ContainsFunc(p.PGs, func(e PG) bool {
+			return slices.ContainsFunc(e.Members, func(m TableMember) bool { return m.Disk == disk })
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // report is what the PG's primary says of it, else what its last heartbeat told the leader.

@@ -37,7 +37,7 @@ named. A preset sets the copies and `min_live` together.
 | write_limit | `-write-limit` | by disk size | Percent fill past which writes that add data are refused, above 10; `NearFull` warns 10 points below |
 | pg_count | `-pg-count` | by disk count | Placement groups the pool's data is spread over |
 | overcommit | `-overcommit` | true | Admit volumes whose sizes add up past the pool's capacity |
-| disk_class | `-disk-class` | | Use only disks of this class (a storage node's `-class`, `ssd` by default) |
+| disk_class | `-disk-class` | | Use only disks of this class (a storage node's `-class`, `ssd` by default). Changed on a pool holding data, the disks of other classes drain: their members move off, copy first, and `disk remove` then takes an emptied one with no `disk drain` while no pool uses its class |
 | locality | `-locality` | `node` for 1 copy, else `spread` | `node` keeps a one-copy pool's data on the writing node |
 | sealed | `-sealed` | `replicated` | How idle data is kept; `ec` is refused: erasure coding is not built yet |
 | data, parity | `-data`, `-parity` | | Erasure coding's shards; refused, not built yet |

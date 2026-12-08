@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,13 @@ func TestStallsSayWhyEachMoveIsRefused(t *testing.T) {
 	in.Disks[3].Mark = MarkUp
 	if got := new(StallScratch).Stalls(pt, in, 0); len(got) != 2 || got[1] != "disk 3 holds 0 members, target 4.0 ± 1.0; from disks 0, 1: pinned for 6 PGs, failure domain full for 2 PGs; from disk 2: pinned for 6 PGs, movable for 2 PGs" {
 		t.Fatalf("with six PGs pinned, stalls\n%q", got)
+	}
+	in.Pool.DiskClass = "hdd"
+	for i := range in.Disks {
+		in.Disks[i].Class = "hdd"
+	}
+	in.Disks[2].Class, in.Disks[2].Drain = "ssd", true
+	if got := new(StallScratch).Stalls(pt, in, 0); len(got) == 0 || !strings.HasPrefix(got[0], `disk 2 holds 8 members, target 0.0 ± 1.0, draining as its class "ssd" is not the pool's "hdd";`) {
+		t.Fatalf("with disk 2 of class ssd in a pool of class hdd, stalls\n%q", got)
 	}
 }

@@ -326,12 +326,50 @@ func (c *Control) Preview(now core.Tick, a *Admin, disks []chunkstore.Disk) (chu
 	return chunkstore.MakeDelta(&c.table, &t), nil
 }
 
+// poolInputs is pool cp's placement inputs over disks: those of its disk_class, and, draining, those
+// of another class that hold a member of it in the committed table, so that a change of disk_class
+// moves each member off as a drain does, never deleting a copy in the table that adds its
+// replacement.
+func (c *Control) poolInputs(cp PoolRecord, disks []chunkstore.Disk) chunkstore.PoolInputs {
+	pin := chunkstore.PoolInputs{ID: cp.ID, Pool: cp.Pool}
+	var pgs []chunkstore.PGEntry
+	if j, ok := c.tablePool(cp.ID); ok && !c.plant.replaceUp {
+		pgs = c.table.Pools[j].PGs
+	}
+	other := func(d chunkstore.Disk) bool { return cp.Pool.DiskClass != "" && d.Class != cp.Pool.DiskClass }
+	n := 0
+	for _, d := range disks {
+		if other(d) {
+			n = max(n, int(d.ID)+1)
+		}
+	}
+	// Indexed by disk ID: the record numbers disks from 1 as they join, so n is about the disk count.
+	held := make([]bool, n)
+	for i := 0; i < len(pgs) && n > 0; i++ {
+		for _, m := range pgs[i].Members {
+			if int(m.Disk) < n {
+				held[m.Disk] = true
+			}
+		}
+	}
+	for _, d := range disks {
+		if other(d) {
+			if !held[d.ID] {
+				continue
+			}
+			d.Drain = true
+		}
+		pin.Disks = append(pin.Disks, d)
+	}
+	return pin
+}
+
 // place is the table Next computes from the committed one over ds, with the staged pools.
 func (c *Control) place(now core.Tick, ds []chunkstore.Disk) chunkstore.Table {
 	pools := c.nextPools()
 	pin := make([]chunkstore.PoolInputs, len(pools))
 	for i, cp := range pools {
-		pin[i] = poolInputs(cp, ds)
+		pin[i] = c.poolInputs(cp, ds)
 		pin[i].Stuck = c.stuckPGs(cp.ID)
 	}
 	t, _, _ := chunkstore.Next(&c.table, &chunkstore.Inputs{Now: now, Pools: pin})
@@ -351,7 +389,7 @@ func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 		if !ok {
 			continue
 		}
-		pin := poolInputs(cp, ds)
+		pin := c.poolInputs(cp, ds)
 		if pg, none := chunkstore.NoDestination(&c.table.Pools[j], &pin, id, c.now); none {
 			return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(core.PGID{Pool: cp.ID, Index: pg}))
 		}

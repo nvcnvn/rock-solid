@@ -41,7 +41,7 @@ const adminUsage = `usage:
   rock-solid disk lost <disk> -ctl node=host:port,...      declare a down disk lost for good
   rock-solid disk drain <disk> -ctl node=host:port,...     move every PG member off a disk
   rock-solid disk undrain <disk> -ctl node=host:port,...   end a disk's drain
-  rock-solid disk remove <disk> -ctl node=host:port,...    remove a drained disk
+  rock-solid disk remove <disk> -ctl node=host:port,...    remove a drained disk, or an empty one no pool takes
   rock-solid disk failed -ctl node=host:port,... [-o text|json] [-nodes admin addrs] [-admin-port port]
                                                            list the devices nodes left failed at start, with each one's path and reason
   rock-solid pool <pool> -ctl node=host:port,... [settings] create or change a pool

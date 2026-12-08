@@ -61,6 +61,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "class_drain": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "concerns": {
             "items": {
               "type": "string",

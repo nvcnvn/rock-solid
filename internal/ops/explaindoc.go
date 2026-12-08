@@ -237,9 +237,10 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 // reported by its node, so nothing above can be told (Degraded); write amplification "high" once its
 // data written reaches a tenth of its size, so a near-empty or just-opened store's headers and
 // manifests do not count; past its rated endurance, or reaching it within a year (wear); outside
-// its temperature thresholds by the drive's own warning; drained or in maintenance (maintenance);
-// and, while up, PGs its loss leaves with fewer clean copies than their pool keeps after one loss,
-// at most two, or whose copies no report gives (pg_unknown).
+// its temperature thresholds by the drive's own warning; drained, by an operator or as its class is
+// not its pool's, or in maintenance (maintenance); and, while up, PGs its loss leaves with fewer
+// clean copies than their pool keeps after one loss, at most two, or whose copies no report gives
+// (pg_unknown).
 func (st *Status) diskVerdict(d *DiskStatus) {
 	d.State, d.Concerns = Healthy, nil
 	raise := func(s State, text string) { d.State, d.Concerns = max(d.State, s), append(d.Concerns, text) }
@@ -277,8 +278,8 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	if d.OverTemperature {
 		raise(Degraded, "outside its temperature thresholds, by the drive's own warning")
 	}
-	if d.Drain {
-		raise(Degraded, "draining")
+	if d.Drain || d.ClassDrain != "" {
+		raise(Degraded, strings.TrimSuffix("draining: "+d.ClassDrain, ": "))
 	}
 	if d.Maintenance {
 		raise(Degraded, "in maintenance")

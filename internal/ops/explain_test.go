@@ -497,3 +497,21 @@ func TestDiskVerdictRatesAsTheRulesDo(t *testing.T) {
 		}
 	}
 }
+
+// A disk whose class its pool's disk_class change left out drains with no operator's drain, and its
+// verdict and screen say so, naming both classes, rather than "target 0" with no reason.
+func TestADiskOfAnotherClassSaysItDrainsForIt(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Pools[0].DiskClass, k.Disks[2].Class = "ssd", "hdd"
+	st := c.status()
+	why := `its class "hdd" is not pool 1's "ssd"`
+	for _, d := range st.Disks {
+		if want := map[bool]string{true: why}[d.Disk == 3]; d.ClassDrain != want || d.Drain || d.Disk == 3 && !slices.Contains(d.Concerns, "draining: "+why) {
+			t.Errorf("disk %d: class_drain %q, drain %v, concerns %q", d.Disk, d.ClassDrain, d.Drain, d.Concerns)
+		}
+	}
+	if s, _ := st.Explain("disk", "3"); !strings.Contains(s, "drain    under way: "+why+"\n") {
+		t.Errorf("explain disk 3:\n%s", s)
+	}
+}
