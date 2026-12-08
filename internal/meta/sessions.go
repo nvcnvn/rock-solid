@@ -330,6 +330,10 @@ type sessionPlants struct {
 	bootEveryLeader, finalizeSkipsVoters bool
 	// noFence is the voters model's neg-fence-wedge: the leader never fences a voter.
 	noFence bool
+	// replaceUp is the epoch model's neg-replace-up: a disk no longer of its pool's disk_class
+	// leaves the pool's inputs, so refill deletes its members, up, in the table that adds their
+	// replacements.
+	replaceUp bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.

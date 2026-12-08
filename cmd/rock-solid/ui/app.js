@@ -188,7 +188,7 @@ function clusterMap(st) {
         h("td", {}, n.node ? explainLink("rock-solid explain node " + nodeName(n.node), nodeName(n.node)) : n.addr),
         h("td", {}, (n.roles || []).join(", ")),
         h("td", { class: "split" + (n.mark === "down" ? " s3" : "") }, h("span", { class: n.mark === "down" ? "fg" : "" }, (n.mark || "no mark") + (n.out_of_service ? ", out of service" : ""))),
-        h("td", {}, disks(n).map((d, i) => [i ? ", " : "", explainLink("rock-solid explain disk " + d.disk, "disk " + d.disk + " " + d.mark + (d.drain ? " draining" : ""))])),
+        h("td", {}, disks(n).map((d, i) => [i ? ", " : "", explainLink("rock-solid explain disk " + d.disk, "disk " + d.disk + " " + d.mark + (d.drain || d.class_drain ? " draining" : ""))])),
         h("td", { class: "split" }, report(n)),
         h("td", {}, n.kubernetes))))));
 }
@@ -278,7 +278,7 @@ function diskScreen(x) {
     x.rejoin ? fact("rejoins", x.rejoin, "what its return to the cluster map waits on") : null,
     d.failing ? fact("failing", "yes", d.failing) : null,
     d.error ? fact("store", "stopped", d.error) : null,
-    d.drain ? fact("drain", "under way", "its PG members are moving to other disks") : null,
+    d.drain || d.class_drain ? fact("drain", "under way", d.class_drain || "its PG members are moving to other disks") : null,
     d.maintenance ? fact("maintenance", "on", "an operator's mark: no refill while it lasts") : null,
     fact("flaps", d.flaps, "times it was marked within flap_window; many mean an unstable disk or link"));
   const pgsOf = (list) => list.map((pn, i) => [i ? ", " : "", screenLink("pg", pn.pool + "." + pn.pg, pn.pool + "." + pn.pg)]);
@@ -317,9 +317,13 @@ function diskScreen(x) {
         d.over_temperature ? "outside the drive's thresholds, by its own warning: check its cooling" : "within the drive's thresholds") : null,
       !d.not_reported_by_its_node && !hl.smart_error ? fact("written last day", bytes(hl.written_last_day_bytes), "what the drive took in the last day; amplification multiplies the data written into this") : null,
       hl.media_errors ? fact("media errors", hl.media_errors, hl.media_errors_last_day + " of them in the last day") : null));
-  const drain = h("section", {}, h("h2", {}, "Drain"), h("p", {}, down ? "Draining moves every PG member off this disk before you remove it; while it is down, each move rebuilds from the PG's other copies."
-    : "Draining moves every PG member off this disk before you remove it; its copies stay readable until each move is done."),
-    command("rock-solid disk drain " + d.disk));
+  const remove = command("rock-solid disk remove " + d.disk), drainIt = command("rock-solid disk drain " + d.disk);
+  const drain = h("section", {}, h("h2", {}, "Drain"),
+    d.class_drain ? [h("p", {}, "It drains on its own, as " + d.class_drain + ". Once no PG has a member here, remove it."), remove]
+      : !pgs.length && d.drain ? [h("p", {}, "Drained: no PG has a member here. Remove it."), remove]
+      : !pgs.length ? [h("p", {}, "No PG has a member here. If no pool takes its class, remove it as it is; otherwise drain it first, so that nothing is placed here again."), remove, drainIt]
+      : [h("p", {}, down ? "Draining moves every PG member off this disk before you remove it; while it is down, each move rebuilds from the PG's other copies."
+        : "Draining moves every PG member off this disk before you remove it; its copies stay readable until each move is done."), drainIt]);
   return [title(cls, "disk " + d.disk, state + " · " + d.mark + " on " + nodeName(d.node) + (d.path ? " · " + d.path : ""), null, d.concerns), itemsOf(x),
     h("section", {}, h("h2", {}, "Health"), health), lost, space, wear, drain];
 }
@@ -423,7 +427,7 @@ function nodesScreen(st) {
   const diskRows = st.disks.map((d) => h("tr", {},
     h("td", {}, screenLink("disk", d.disk, "disk " + d.disk), h("div", { class: "none" }, nodeName(d.node))),
     h("td", { class: "s" + d.state }, h("b", { class: "fg" }, d.state_name), d.concerns.map((w) => h("div", { class: "none" }, w))),
-    h("td", {}, d.mark, d.drain ? h("div", { class: "none" }, "draining") : null),
+    h("td", {}, d.mark, d.drain || d.class_drain ? h("div", { class: "none" }, "draining") : null),
     h("td", {}, d.not_reported_by_its_node ? h("span", { class: "none" }, "not reported") : d.blocks ? pct(100 * d.fill_blocks / d.blocks) : ""),
     h("td", {}, d.member_ack_p99_us ? (d.member_ack_p99_us / 1000).toFixed(1) + " ms" : h("span", { class: "none" }, "none reported")),
     h("td", {}, errors(d)), h("td", {}, smart(d))));

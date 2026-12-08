@@ -259,7 +259,7 @@ func (c *Control) SetPool(id core.PoolID, spec chunkstore.PoolSpec, disks []chun
 		_, err = p.CheckLayout(disks)
 	}
 	if err == nil && (!ok || p.PGCount != c.pools[i].Pool.PGCount || p.Replicas != c.pools[i].Pool.Replicas || p.MinLive != c.pools[i].Pool.MinLive) {
-		err = fits(PoolRecord{id, p}, disks, &c.table)
+		err = c.fits(PoolRecord{id, p}, disks, &c.table)
 	}
 	if err != nil {
 		return err
@@ -291,8 +291,8 @@ func keep(spec chunkstore.PoolSpec, p chunkstore.Pool) chunkstore.PoolSpec {
 // fits reports ErrTooLarge when pool cp's first table from prev, its creation, split or settings
 // change, beside a disk-record entry of every disk, as when every down mark commits with it, is more
 // than one Txn holds, since a table holds a pool whose head changes whole.
-func fits(cp PoolRecord, disks []chunkstore.Disk, prev *chunkstore.Table) error {
-	t, _, _ := chunkstore.Next(prev, &chunkstore.Inputs{Pools: []chunkstore.PoolInputs{poolInputs(cp, disks)}})
+func (c *Control) fits(cp PoolRecord, disks []chunkstore.Disk, prev *chunkstore.Table) error {
+	t, _, _ := chunkstore.Next(prev, &chunkstore.Inputs{Pools: []chunkstore.PoolInputs{c.poolInputs(cp, disks)}})
 	var old []chunkstore.PGEntry
 	if i := slices.IndexFunc(prev.Pools, func(p chunkstore.PoolTable) bool { return p.ID == cp.ID }); i >= 0 {
 		old = prev.Pools[i].PGs
@@ -314,16 +314,6 @@ func fits(cp PoolRecord, disks []chunkstore.Disk, prev *chunkstore.Table) error 
 		err = ErrTooLarge
 	}
 	return err
-}
-
-func poolInputs(cp PoolRecord, disks []chunkstore.Disk) chunkstore.PoolInputs {
-	pin := chunkstore.PoolInputs{ID: cp.ID, Pool: cp.Pool}
-	for _, d := range disks {
-		if cp.Pool.DiskClass == "" || d.Class == cp.Pool.DiskClass {
-			pin.Disks = append(pin.Disks, d)
-		}
-	}
-	return pin
 }
 
 // SetShardMap stages m, whose ranges CheckRanges accepts, whose replica IDs are fresh and each
@@ -421,7 +411,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	pin := make([]chunkstore.PoolInputs, len(n.pools))
 	ds := c.poolDisks(in.Disks)
 	for i, cp := range n.pools {
-		pin[i] = poolInputs(cp, ds)
+		pin[i] = c.poolInputs(cp, ds)
 		pin[i].Stuck = c.stuckPGs(cp.ID)
 	}
 	c.pin = pin

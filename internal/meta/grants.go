@@ -597,7 +597,7 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			continue
 		}
 		pt := &c.table.Pools[j]
-		disks := poolInputs(cp, ds).Disks
+		disks := c.poolInputs(cp, ds).Disks
 		for k := range disks {
 			disks[k].Slots = 0
 		}

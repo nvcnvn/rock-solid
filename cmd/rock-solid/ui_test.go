@@ -446,7 +446,7 @@ func TestDiskScreen(t *testing.T) {
 	}
 	body := screenFunc(t, "diskScreen")
 	for _, want := range []string{"x.pgs_left_one_copy_if_lost", "x.pgs_copies_unknown", `"rebuild_pending"`, `"While it is down"`, "lf.limit_blocks", "d.fill_blocks", "sg.used_by_live_tenth", "x.write_amplification_verdict",
-		"x.write_amplification_why", "hl.wear_percent", `"rock-solid disk drain "`, "x.cause", "x.rejoin", `"the-layout-superblock-segments-records"`} {
+		"x.write_amplification_why", "hl.wear_percent", `"rock-solid disk drain "`, `"rock-solid disk remove "`, "d.class_drain", "x.cause", "x.rejoin", `"the-layout-superblock-segments-records"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the disk screen lacks %s", want)
 		}

@@ -71,6 +71,30 @@ func TestADiskDownCanBeDeclaredLost(t *testing.T) {
 	}
 }
 
+// A removal undone before it commits gives the disk back its log, unless a new log joined on its device meanwhile.
+func TestARemovalRestoredKeepsALaterLogOnItsDevice(t *testing.T) {
+	var r DiskRecord
+	a, _ := r.Report(1, 0, 0xa, "")
+	b, _ := r.Report(1, 1, 0xb, "")
+	if err := r.Remove(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Remove(b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Report(1, 1, 0xb2, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.Restore(a)
+	r.Restore(b)
+	if d := r.Disks()[a-1]; d.Gone {
+		t.Fatalf("a restored removal keeps the disk gone: %+v", d)
+	}
+	if d := r.Disks()[b-1]; !d.Gone {
+		t.Fatalf("a restored removal brought back a log its device replaced: %+v", d)
+	}
+}
+
 // A device whose block 0 and copy both read as zeros is formatted under a new log ID, drawn again
 // at each start; one that opened is reported; anything else is reported failed and never written.
 func TestADeviceIsFormattedOnlyWhenBothSuperblocksAreZeros(t *testing.T) {

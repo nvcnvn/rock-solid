@@ -2,9 +2,11 @@ package ops
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -495,5 +497,61 @@ func TestDiskVerdictRatesAsTheRulesDo(t *testing.T) {
 		if d.State != tc.want {
 			t.Errorf("%s: %s %q, want %s", tc.name, d.StateName, d.Concerns, StateName(tc.want))
 		}
+	}
+}
+
+// A disk whose class its pool's disk_class change left out drains with no operator's drain, and its
+// verdict and screen say so, naming both classes, rather than "target 0" with no reason.
+func TestADiskOfAnotherClassSaysItDrainsForIt(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Pools[0].DiskClass, k.Disks[2].Class = "ssd", "hdd"
+	st := c.status()
+	why := `its class "hdd" is not pool 1's "ssd"`
+	for _, d := range st.Disks {
+		if want := map[bool]string{true: why}[d.Disk == 3]; d.ClassDrain != want || d.Drain || d.Disk == 3 && !slices.Contains(d.Concerns, "draining: "+why) {
+			t.Errorf("disk %d: class_drain %q, drain %v, concerns %q", d.Disk, d.ClassDrain, d.Drain, d.Concerns)
+		}
+	}
+	if s, _ := st.Explain("disk", "3"); !strings.Contains(s, "drain    under way: "+why+"\n") {
+		t.Errorf("explain disk 3:\n%s", s)
+	}
+}
+
+// A status build's disks beside 200 disks of a class no pool takes cost about one pass over the
+// classed pool's table, not one per disk.
+func TestDisksPassAClassedPoolsTableOnce(t *testing.T) {
+	const n, pgs = 200, 16384
+	k := &Ctl{Pools: []Pool{{Pool: 1, DiskClass: "ssd"}}, Table: Table{Pools: []PoolTable{{Pool: 1, PGs: make([]PG, pgs)}}}}
+	for i := range k.Table.Pools[0].PGs {
+		for j := range 3 {
+			k.Table.Pools[0].PGs[i].Members = append(k.Table.Pools[0].PGs[i].Members, TableMember{Disk: uint32((i+j)%n + 1)})
+		}
+	}
+	for i := range 2 * n {
+		k.Disks = append(k.Disks, RecordedDisk{Disk: uint32(i + 1), Up: true, Class: map[bool]string{true: "ssd", false: "hdd"}[i < n]})
+	}
+	v := &view{ctl: k, table: &k.Table}
+	ratio := math.Inf(1)
+	for range 5 {
+		start := time.Now()
+		on := 0
+		for _, e := range k.Table.Pools[0].PGs {
+			for _, m := range e.Members {
+				if m.Disk == 2*n {
+					on++
+				}
+			}
+		}
+		pass := time.Since(start)
+		start = time.Now()
+		ds := v.disks()
+		ratio = min(ratio, float64(time.Since(start))/float64(pass))
+		if on != 0 || len(ds) != 2*n || ds[2*n-1].ClassDrain != "" {
+			t.Fatalf("%d members on an hdd disk, %d disks, the last %+v", on, len(ds), ds[2*n-1])
+		}
+	}
+	if ratio > 8 {
+		t.Fatalf("the disks beside %d disks of another class took %.0f times one pass over the pool's table", n, ratio)
 	}
 }

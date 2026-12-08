@@ -186,6 +186,9 @@ type DiskStatus struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	Flaps      uint32    `json:"flaps"`
 	Drain      bool      `json:"drain"`
+	// ClassDrain is why the disk drains with no operator's drain: its class is not that of a pool
+	// whose members the committed table has on it, so placement moves them off.
+	ClassDrain string `json:"class_drain" name:"no"`
 	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow), "full" (its log is full), "silent"
 	// (no heartbeat or probe answer) or "inherited" (down before this leader took over, held as failed), "" while
 	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept, as LeaderDisk says.
@@ -571,6 +574,7 @@ func (v *view) disks() []DiskStatus {
 		return nil
 	}
 	var ds []DiskStatus
+	why := v.classDrains()
 	for _, d := range v.ctl.Disks {
 		if d.Gone {
 			continue
@@ -579,6 +583,9 @@ func (v *view) disks() []DiskStatus {
 			Maintenance: d.Maintenance, MaintenanceLeftUs: d.MaintenanceLeftUs, Hold: d.Hold, HoldLeftUs: d.HoldLeftUs}
 		if !d.Up {
 			s.Mark = "down"
+		}
+		if int(d.Disk) < len(why) {
+			s.ClassDrain = why[d.Disk]
 		}
 		var ld *LeaderDisk
 		if v.leader != nil {
@@ -619,6 +626,40 @@ func (v *view) disks() []DiskStatus {
 		ds = append(ds, s)
 	}
 	return ds
+}
+
+// classDrains is, indexed by disk ID, why each disk drains for the first pool of another class it
+// holds a member of, in one pass over each classed pool's table.
+func (v *view) classDrains() []string {
+	n := 0
+	for _, d := range v.ctl.Disks {
+		n = max(n, int(d.Disk)+1)
+	}
+	class, why, other := make([]string, n), make([]string, n), make([]bool, n)
+	for _, d := range v.ctl.Disks {
+		class[d.Disk] = d.Class
+	}
+	for _, p := range v.ctl.Pools {
+		if p.DiskClass == "" {
+			continue
+		}
+		for i := range other {
+			other[i] = class[i] != p.DiskClass
+		}
+		for _, t := range v.table.Pools {
+			if t.Pool != p.Pool {
+				continue
+			}
+			for _, e := range t.PGs {
+				for _, m := range e.Members {
+					if int(m.Disk) < n && other[m.Disk] && why[m.Disk] == "" {
+						why[m.Disk] = fmt.Sprintf("its class %q is not pool %d's %q", class[m.Disk], p.Pool, p.DiskClass)
+					}
+				}
+			}
+		}
+	}
+	return why
 }
 
 // report is what the PG's primary says of it, else what its last heartbeat told the leader.

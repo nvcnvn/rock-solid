@@ -77,14 +77,18 @@ func TestAPoolCommandIsAnsweredOnceItCommits(t *testing.T) {
 }
 
 // Commands the leader refuses are answered at once with why: a declaration for an up disk and for
-// an unknown one, a removal of a disk not drained, a pool the pool rules refuse, a reserved pool ID
-// and a command that does not decode.
+// an unknown one, a removal of a disk not drained that a pool takes, a pool the pool rules refuse, a
+// reserved pool ID and a command that does not decode.
 func TestARefusedCommandIsAnsweredWithItsReason(t *testing.T) {
 	r := newHostRun(t)
 	r.lead()
 	r.report(&NodeReport{Node: 2, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}}})
 	r.run(StepInterval * 3)
-	r.answers()
+	r.admin(100, Admin{Op: AdminPool, Pool: 1, Spec: spec(1, 8)})
+	r.run(StepInterval * 5)
+	if got := r.answers(); len(got[100]) != 1 || got[100][0].Refused != "" {
+		t.Fatalf("pool 1 answered %+v", got)
+	}
 	data := 4
 	for i, c := range []struct {
 		a    Admin
@@ -112,7 +116,7 @@ func TestARefusedCommandIsAnsweredWithItsReason(t *testing.T) {
 	if got := r.answers(); len(got[99]) != 1 || got[99][0].Refused == "" {
 		t.Fatalf("a malformed command answered %+v", got)
 	}
-	if len(r.h.Control().Pools()) != 0 || r.h.Control().Disks()[0].Gone {
+	if len(r.h.Control().Pools()) != 1 || r.h.Control().Disks()[0].Gone {
 		t.Fatal("a refused command took effect")
 	}
 }

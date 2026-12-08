@@ -65,7 +65,7 @@ Settings, defaults and creation rules are `internal/chunkstore/pool.go`.
 | `locality` | `node` with one copy, `spread` otherwise | Keep each volume on one node, or spread it over every disk |
 | `overcommit` | On | Let volume sizes add up to more than the pool holds |
 | `write_limit` | Per disk by segment size: 90% on disks of 128 GiB and up, 85% from 64 GiB, 80% from 32 GiB, 65% from 16 GiB, lower below, always under the disk's room | Disk fill past which writes that add data are refused; see [Volume size and capacity](capacity.md#volume-size-and-capacity) |
-| `disk_class` | Any | Only disks of one class, such as NVMe. A disk's class is the one its node reports when the disk joins the [disk record](epochs.md#epoch-changes-and-failure-detection), committed with its entry |
+| `disk_class` | Any | Only disks of one class, such as NVMe. A disk's class is the one its node reports when the disk joins the [disk record](epochs.md#epoch-changes-and-failure-detection), committed with its entry. A change drains the disks of other classes that hold the pool's members: each member moves off as a [drain](chunkstore.md) moves it, never swapped out in one table. An emptied disk of a class no pool takes is removed with no drain, as no placement can use it |
 | `pg_count` | The smallest power of two that gives each disk at least 100 members | Power of two; see [placement groups](chunkstore.md#data-layer-chunkstore) |
 
 **Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed. A preset sets `min_live` to its default with the copies, so a pool changes from any preset to any other, and one set to a preset again loses a `min_live` set by hand.

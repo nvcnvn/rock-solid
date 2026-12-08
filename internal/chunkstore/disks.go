@@ -119,5 +119,14 @@ func (r *DiskRecord) Remove(id uint32) error {
 	return nil
 }
 
+// Restore undoes Lost or Remove of disk id before it commits: its log is not gone, unless a later disk joined on its device, which Report would have marked it gone for. Up stays as Remove left it; the caller sets it.
+func (r *DiskRecord) Restore(id uint32) {
+	if id < 1 || int(id) > len(r.disks) {
+		return
+	}
+	d := &r.disks[id-1]
+	d.Gone = slices.ContainsFunc(r.disks[id:], func(n RecordedDisk) bool { return n.Node == d.Node && n.Device == d.Device })
+}
+
 // Disks is every disk recorded, by ID; the caller must not change it.
 func (r *DiskRecord) Disks() []RecordedDisk { return r.disks }

@@ -23,11 +23,12 @@ const maxStalls = 8
 
 // Stalls says why balance leaves disks of the pool in, whose PGs t holds, outside their fill
 // margins at now, one line per such disk, up to maxStalls: its members against its target and
-// margin, and for each other disk why no member moves between the two, as balance and move judge
-// it: a destination down, taking no members, at its log reserve or at its margin's top, a source
-// at its margin's bottom or with no up member, or per PG it holds, pinned, not recovered or moving,
-// already on the destination, or the destination's failure domain full; "movable" counts the PGs
-// the next table may move. Nil while every disk is within its margin.
+// margin, that it drains when its class is not the pool's, and for each other disk why no member
+// moves between the two, as balance and move judge it: a destination down, taking no members, at
+// its log reserve or at its margin's top, a source at its margin's bottom or with no up member, or
+// per PG it holds, pinned, not recovered or moving, already on the destination, or the
+// destination's failure domain full; "movable" counts the PGs the next table may move. Nil while
+// every disk is within its margin.
 func (s *StallScratch) Stalls(t *PoolTable, in *PoolInputs, now core.Tick) []string {
 	pl := &s.pl
 	*pl = placer{pool: in.Pool, now: now, disks: append(pl.disks[:0], in.Disks...), base: t.PGs, entries: t.PGs, load: zeroed(pl.load, len(in.Disks))}
@@ -57,6 +58,9 @@ func (s *StallScratch) Stalls(t *PoolTable, in *PoolInputs, now core.Tick) []str
 			return append(out, "more disks are outside their margins")
 		}
 		line := fmt.Sprintf("disk %d holds %d members, target %.1f ± %.1f", d.ID, pl.load[k], t, margin(t))
+		if c := in.Pool.DiskClass; c != "" && d.Class != c {
+			line += fmt.Sprintf(", draining as its class %q is not the pool's %q", d.Class, c)
+		}
 		way := "to"
 		if !above {
 			way = "from"

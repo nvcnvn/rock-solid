@@ -472,8 +472,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.HeardAgeUs != 0 || d.Mark == "up" {
 			b.WriteString(fmt.Sprintf("heard    %s, %d marks within flap_window\n", ago(int64(d.HeardAgeUs)), d.Flaps))
 		}
-		if d.Drain {
-			b.WriteString("drain    under way\n")
+		if d.Drain || d.ClassDrain != "" {
+			b.WriteString(strings.TrimSuffix("drain    under way: "+d.ClassDrain, ": ") + "\n")
 		}
 		if d.Maintenance {
 			b.WriteString(fmt.Sprintf("maint    until %s, or node maintenance -end\n", ago(-int64(d.MaintenanceLeftUs))))

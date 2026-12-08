@@ -31,7 +31,8 @@ var ErrOldRelease = errors.New("meta: the cluster's format level is above this r
 // gone, or a declaration or removal of one it has not committed.
 var ErrUnknownDisk = errors.New("meta: unknown disk")
 
-// ErrNotDrained reports an operator's removal of a disk whose drain has not committed or that a PG still names.
+// ErrNotDrained reports an operator's removal of a disk that a pool may place on and whose drain has not
+// committed, or that a PG still names.
 var ErrNotDrained = errors.New("meta: disk not drained")
 
 // OpenedDisk is a disk a node opened: the drive's stable identity, the log ID its superblock
@@ -497,10 +498,11 @@ func (c *Control) Drain(id uint32, on bool) error {
 // hold not marked down. It has committed once Disks shows the disk gone.
 func (c *Control) Lost(now core.Tick, id uint32) error { return c.stageExit(now, diskExit{id, false}) }
 
-// Remove takes an operator's removal at now of disk id, drained, which the next Step commits as
-// Lost does a declaration. ErrUnknownDisk for a disk the record has not committed; ErrNotDrained
-// unless its drain has committed and no PG of the committed table names it, in its members, leaving
-// ones included, or in an interval since its last activated one.
+// Remove takes an operator's removal at now of disk id, drained or of a class no pool takes, which
+// the next Step commits as Lost does a declaration. ErrUnknownDisk for a disk the record has not
+// committed; ErrNotDrained unless its drain has committed or no pool, staged ones included, takes its
+// class, and no PG of the committed table names it, in its members, leaving ones included, or in an
+// interval since its last activated one.
 func (c *Control) Remove(now core.Tick, id uint32) error { return c.stageExit(now, diskExit{id, true}) }
 
 var (
@@ -634,7 +636,8 @@ func (c *Control) exit(x diskExit) error {
 		return nil
 	}
 	if x.remove {
-		if !c.disks[x.id-1].Drain {
+		d := c.disks[x.id-1]
+		if !d.Drain && slices.ContainsFunc(c.nextPools(), func(p PoolRecord) bool { return p.Pool.DiskClass == "" || p.Pool.DiskClass == d.Class }) {
 			return ErrNotDrained
 		}
 		if n := naming(&c.table, x.id, true); n > 0 {
@@ -670,7 +673,8 @@ func naming(t *chunkstore.Table, id uint32, past bool) int {
 }
 
 // reapply applies again each staged declaration and removal, which a reload of the record drops,
-// and drops those the committed state now refuses, returning their errors; it does the same with
+// and drops those the committed state now refuses, undoing them in the record, so a refused one
+// never commits, and returning their errors; it does the same with
 // the staged give-ups, dropping those committed, and returns the others' records.
 func (c *Control) reapply() ([]chunkstore.PGGiveUp, error) {
 	var errs []error
@@ -685,13 +689,23 @@ func (c *Control) reapply() ([]chunkstore.PGGiveUp, error) {
 		}
 		return err != nil || done
 	})
+	var dropped []uint32
 	c.exits = slices.DeleteFunc(c.exits, func(x diskExit) bool {
 		err := c.exit(x)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("meta: disk %d: %w", x.id, err))
+			dropped = append(dropped, x.id)
 		}
 		return err != nil
 	})
+	for _, id := range dropped {
+		if !slices.ContainsFunc(c.exits, func(x diskExit) bool { return x.id == id }) {
+			c.rec.Restore(id)
+			if m, _ := c.det.Mark(id); m == chunkstore.MarkUp {
+				c.rec.Up(id)
+			}
+		}
+	}
 	return gs, errors.Join(errs...)
 }
 

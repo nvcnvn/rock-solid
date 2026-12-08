@@ -260,7 +260,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 
 - `rock-solid disk drain <disk>`: move every PG member off a disk
 - `rock-solid disk undrain <disk>`: end a disk's drain
-- `rock-solid disk remove <disk>`: remove a drained disk
+- `rock-solid disk remove <disk>`: remove a drained disk, or an empty one no pool takes
 - `rock-solid disk lost <disk>`: declare a down disk lost for good
 - `rock-solid disk failed`: list the devices nodes left failed at start, with each one's path and reason
 
