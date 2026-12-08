@@ -1,0 +1,222 @@
+package chunkstore
+
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// relogIOBit marks the reads of a held item logged again, among the cleaner's IO IDs.
+const relogIOBit = 1 << 61
+
+// relog is the held item the store logs again, one at a time: its entry and LSN, which find it
+// among the pending ops, the reads of its record header and blocks, the slot it pins while a slot
+// write's header goes out, and once sent, its ticket. An lsn of 0 is none. The store looks for the
+// next only once the log's durable bytes reach next, a quarter window after it last looked or a
+// relog failed, at once after one landed: the look scans every op.
+type relog struct {
+	entry     disklog.Entry
+	lsn       uint64
+	hdr, data core.IOBuf
+	reads     int
+	failed    bool
+	slot      core.LBA
+	ticket    disklog.Ticket
+	sent      bool
+	next      uint64
+}
+
+// relogHeld begins logging again the oldest durable item of a gated write or punch not yet mapped
+// nor dropped once it lags the log by a replay window, so the replay floor it holds can pass its
+// first record. Replay holds the new record as it held the first, and keeps only the newer of the
+// two (hold). A decision the store logged after the first record settles the item at replay
+// before the new one would be read, so none is logged once the index holds a decision past the
+// item's interval, or while a persist is in flight: the new record must come before any decision
+// that settles it, and the hot lane it shares with decisions keeps that order.
+func (s *Store) relogHeld(ctx *core.Context) {
+	rl := &s.cl.relog
+	if rl.lsn != 0 || rl.reads > 0 || s.phase != serving || len(s.persists) > 0 || s.log.DurableBytes() < rl.next {
+		return
+	}
+	rl.next = s.log.DurableBytes() + s.cfg.Log.MaxReplayBytes/4
+	it := s.oldestHeld()
+	if it == nil || s.log.DurableBytes()-min(it.pos, s.log.DurableBytes()) < s.cfg.Log.MaxReplayBytes || !s.gates(&it.entry) {
+		return
+	}
+	*rl = relog{entry: it.entry, lsn: it.lsn, next: rl.next}
+	switch it.entry.Kind {
+	case disklog.EntryWrite:
+		s.relogRead(ctx, &rl.data, it.lba+core.LBA(it.headerBlocks)+core.LBA(it.payload/core.BlockSize), uint32(it.entry.Count), 0)
+	case disklog.EntrySlot:
+		rl.slot = s.ix.slotLBA(&it.entry)
+		s.pinned[rl.slot]++
+	default:
+		s.sendRelog(ctx)
+		return
+	}
+	s.relogRead(ctx, &rl.hdr, it.lba, it.headerBlocks, 1)
+	if rl.reads == 0 {
+		s.endRelog(ctx)
+	}
+}
+
+// oldestHeld is the durable item with the oldest LSN of a gated op neither mapped nor dropped
+// whose entries replay all holds, nil for none. A recovery's op also logs its recovered and resend
+// entries, and a write's a freeze, which replay applies where it reads them rather than holding
+// them: logged again, they would apply twice or out of place, so their ops keep the floor.
+func (s *Store) oldestHeld() *item {
+	var held *item
+	for i := range s.ops {
+		o := &s.ops[i]
+		if o.kind == opRead || o.kind == 0 || !o.req.Gated || o.dropped || slices.ContainsFunc(o.items, func(it item) bool { return !heldKind(it.entry.Kind) }) {
+			continue
+		}
+		for j := range o.items {
+			if it := &o.items[j]; it.state == itemDurable && (held == nil || it.lsn < held.lsn) {
+				held = it
+			}
+		}
+	}
+	return held
+}
+
+// heldItem is the held item relog names, nil once it is mapped, dropped or failed.
+func (s *Store) heldItem() *item {
+	rl := &s.cl.relog
+	for i := range s.ops {
+		o := &s.ops[i]
+		if o.kind == opRead || o.kind == 0 || !o.req.Gated || o.dropped {
+			continue
+		}
+		if j := slices.IndexFunc(o.items, func(it item) bool { return it.state == itemDurable && it.lsn == rl.lsn && it.entry == rl.entry }); j >= 0 {
+			return &o.items[j]
+		}
+	}
+	return nil
+}
+
+// relogRead reads blocks blocks at lba into a new buffer at *buf, as part part of the relog;
+// with no buffer the relog fails.
+func (s *Store) relogRead(ctx *core.Context, buf *core.IOBuf, lba core.LBA, blocks uint32, part uint64) {
+	b, err := ctx.Pool.Alloc(int(blocks) * core.BlockSize)
+	if err != nil {
+		s.cl.relog.failed = true
+		return
+	}
+	*buf = b
+	s.cl.relog.reads++
+	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: core.IOID(cleanIOBit | relogIOBit | part), LBA: lba, Buf: b, Len: uint64(blocks) * core.BlockSize})
+}
+
+// relogReadDone takes a completed read of the relog; once both are in, it sends the new record.
+func (s *Store) relogReadDone(ctx *core.Context, derr core.DiskError) {
+	rl := &s.cl.relog
+	rl.reads--
+	if derr != core.DiskOK {
+		s.ioErrs.add(ctx.Now)
+		rl.failed = true
+	}
+	if rl.reads > 0 {
+		return
+	}
+	if rl.failed || rl.lsn == 0 || s.phase != serving {
+		s.endRelog(ctx)
+		return
+	}
+	s.sendRelog(ctx)
+}
+
+// sendRelog logs the held item again, with the checksums its first record holds, if it is still
+// held and no decision has come since.
+func (s *Store) sendRelog(ctx *core.Context) {
+	rl := &s.cl.relog
+	it := s.heldItem()
+	if it == nil || len(s.persists) > 0 || !s.gates(&it.entry) {
+		s.endRelog(ctx)
+		return
+	}
+	var crcs []uint32
+	if rl.hdr != core.NoBuf {
+		hdr := ctx.Pool.Bytes(rl.hdr)[:it.headerBlocks*core.BlockSize]
+		offset := uint32(uint64(it.lba) % uint64(s.sb.SegmentBlocks))
+		segment, index, _ := s.sb.SlotOf(rl.slot)
+		crcs = make([]uint32, it.entry.Count)
+		for k := range crcs {
+			var err error
+			if it.entry.Kind == disklog.EntrySlot {
+				crcs[k], _, err = disklog.SlotBlockCRC(hdr, s.sb.LogID, offset, segment, index, uint16(k))
+			} else {
+				crcs[k], _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(it.payload/core.BlockSize)+uint32(k))
+			}
+			if err != nil {
+				s.endRelog(ctx)
+				return
+			}
+		}
+	}
+	t, err := s.log.Relog(ctx, disklog.Item{Entry: it.entry, Buf: rl.data, CRCs: crcs}, &s.lout)
+	if err != nil {
+		s.endRelog(ctx)
+		return
+	}
+	rl.data, rl.ticket, rl.sent = core.NoBuf, t, true
+	s.freeRelogBufs(ctx)
+}
+
+// relogResolved takes the relog's record once the log resolves it, reporting whether ticket t was
+// it: durable as entry i of ev, the item, if still held, is held there from now on, its blocks
+// out of the live count as the first record's are; one no longer held leaves the new record's
+// blocks uncounted, as no map will refer to them.
+func (s *Store) relogResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
+	rl := &s.cl.relog
+	if !rl.sent || t != rl.ticket {
+		return false
+	}
+	if i >= 0 {
+		moved := item{entry: ev.Entries[i], lba: ev.LBA}
+		if it := s.heldItem(); it != nil {
+			it.lba, it.headerBlocks, it.payload, it.lsn, it.pos = ev.LBA, ev.HeaderBlocks, ev.Payloads[i], ev.LSN, s.log.DurableBytes()
+		}
+		s.unmappedLive(&moved, -1)
+		rl.next = 0
+	}
+	s.endRelog(nil)
+	return true
+}
+
+// endRelog ends the relog, unpinning its slot, and frees its buffers once no read of them is out.
+func (s *Store) endRelog(ctx *core.Context) {
+	rl := &s.cl.relog
+	if rl.slot != 0 {
+		s.unpin(rl.slot)
+	}
+	rl.slot, rl.lsn, rl.sent = 0, 0, false
+	if ctx != nil && rl.reads == 0 {
+		s.freeRelogBufs(ctx)
+	}
+}
+
+func (s *Store) freeRelogBufs(ctx *core.Context) {
+	rl := &s.cl.relog
+	for _, b := range []*core.IOBuf{&rl.hdr, &rl.data} {
+		if *b != core.NoBuf {
+			ctx.Pool.Free(*b)
+			*b = core.NoBuf
+		}
+	}
+}
+
+// hold holds a replayed write, punch or writer back for a decision. One logged again replaces the
+// copy held from its earlier record, so replay keeps one copy of a version.
+func (s *Store) hold(it item) {
+	if k := slices.IndexFunc(s.held, func(h item) bool { return h.entry == it.entry }); k >= 0 {
+		s.held[k] = it
+		return
+	}
+	s.held = append(s.held, it)
+}
+
+func heldKind(k disklog.EntryKind) bool {
+	return k == disklog.EntryWrite || k == disklog.EntryPunch || k == disklog.EntrySlot || k == disklog.EntryWriter
+}

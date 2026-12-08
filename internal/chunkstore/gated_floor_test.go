@@ -1,0 +1,147 @@
+package chunkstore
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// A gated write its PG never decides held the replay floor at its LSN, so the cleaner could free
+// nothing written after it and overwrites of other chunks failed with NoSpace once the disk had
+// filled. Re-logged once it lags a replay window, it lets the floor pass; a restart still holds it
+// undecided, and the next decision maps it.
+func TestAnUndecidedGatedWriteDoesNotStallTheCleanerIntoNoSpace(t *testing.T) {
+	t.Parallel()
+	geo := disklog.Geometry{SegmentBlocks: 64, SegmentCount: 96}
+	cfg := testConfig()
+	cfg.Log.MaxReplayBytes = 8 * uint64(geo.SegmentBlocks) * core.BlockSize
+	cfg.Log.CompactionStepBytes = core.BlockSize
+	cfg.Log.NoReserve, cfg.Log.Reserve = false, cfg.formulaReserve(geo.SegmentBlocks)
+	cfg.CleanFree = 4
+	h := newHarnessOn(t, cfg, geo)
+	h.inv.Off(invReads)
+	z := chunk(3)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.gated(z, 0, fill(2*core.BlockSize, 0x5a), 2)
+	h.settle()
+	v := h.s.Newest(testPool, z)
+	r := core.NewRand(7)
+	const n = 4
+	for i := range int(geo.SegmentCount*geo.SegmentBlocks) / (n + 1) * 4 {
+		data := make([]byte, n*core.BlockSize)
+		r.Fill(data)
+		id := h.write(chunk(1+uint32(r.Below(2))), uint32(r.Below(16))*n*core.BlockSize, data, 0)
+		h.settle()
+		if err := h.reply(id).Err; err != nil {
+			t.Fatalf("write %d with the gated write undecided: %v", i, err)
+		}
+	}
+	if f := h.s.ReplayFloor(); !f.Held || !f.Gated || f.LagBytes >= 2*f.WindowBytes {
+		t.Fatalf("replay floor %+v: the gated write lags past two windows", f)
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	if g := h.s.Gated(testPool, 1); g[0] != 1 {
+		t.Fatalf("after the restart PG 0 holds %v gated writes, want 1", g)
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(z, v)
+	if got := h.readNow(z, 0, 2*core.BlockSize); !bytes.Equal(got, fill(2*core.BlockSize, 0x5a)) {
+		t.Fatalf("the decided write reads %x", got[:8])
+	}
+}
+
+// A member's slot write that replay holds is logged again by its header alone, once it lags a
+// replay window: a restart before the floor passes the first header replays both and holds one
+// copy, its slot pinned once, and the decision maps the chunk from its slot.
+func TestAHeldSlotWriteIsLoggedAgainByItsHeader(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.Log.MaxReplayBytes = 256 * core.BlockSize
+	h := newHarnessOn(t, cfg, slotGeometry)
+	h.inv.Off(invReads)
+	h.inv.Off(invReplay)
+	z := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	v := MakeVersion(2, 1)
+	h.sync(h.memberWrite(z, 0, core.BlocksPerChunk, v, 0x5a))
+	restart(h)
+	first := h.s.oldestHeld()
+	if first == nil || first.entry.Kind != disklog.EntrySlot {
+		t.Fatalf("replay holds %+v, not the slot write", first)
+	}
+	at := first.lsn
+	for i := 0; h.s.oldestHeld().lsn == at; i++ {
+		if i == 200 {
+			t.Fatal("the held slot write was never logged again")
+		}
+		h.sync(h.write(chunk(1), 0, fill(4*core.BlockSize, byte(i)), 0))
+	}
+	again := h.s.oldestHeld().lsn
+	if floor := h.s.Log().ReplayFloor(); floor >= at {
+		t.Fatalf("the replay floor %d passed the first header at LSN %d", floor, at)
+	}
+	restart(h)
+	held := h.s.oldestHeld()
+	if held == nil || held.lsn != again || len(h.s.Unsettled(nil)) != 1 {
+		t.Fatalf("replay holds %+v, want the header logged again at LSN %d alone", held, again)
+	}
+	for _, o := range h.s.ops {
+		if o.req.Gated && len(o.items) != 1 {
+			t.Fatalf("the held op has %d items", len(o.items))
+		}
+	}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(z, v)
+	if got := h.readNow(z, 0, core.ChunkSize); !bytes.Equal(got, fill(core.ChunkSize, 0x5a)) {
+		t.Fatalf("the decided slot write reads %x", got[:8])
+	}
+	h.checkSlots()
+}
+
+// PG 0's primary, on a small disk, logs a gated write that its members, cut off, never take, and
+// they are marked down: below min_live, PG 0 never decides it. The disk's other PG takes three
+// disks' worth of writes, its log re-logging the held write so the cleaner keeps freeing room.
+func TestAGatedWriteOfAPGBelowMinLiveDoesNotStallTheCleaner(t *testing.T) {
+	t.Parallel()
+	p := PoolTable{ID: testPool, Replicas: 3, MinLive: 2}
+	for i := range uint32(4) {
+		ms := []Member{{Disk: 1}, {Disk: 4}, {Disk: 5}}
+		if i == 0 {
+			ms = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}}
+		}
+		p.PGs = append(p.PGs, PGEntry{Members: ms, Interval: 1})
+	}
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := disklog.Geometry{SegmentBlocks: smallSegmentBlocks, SegmentCount: smallDiskSegments}
+	c := newRClusterOnDisks(t, Table{Epoch: 1, Pools: []PoolTable{p}}, sim.New(1, sim.DefaultSettings()), faultConfig(smallMember), small, geo)
+	st := c.reps[c.node(1)].Store()
+	c.s.Partition(uint32(c.node(1)), uint32(c.node(2)), false)
+	c.s.Partition(uint32(c.node(1)), uint32(c.node(3)), false)
+	c.write(pg0, chunkIn(pg0, 4, 0), 0, fill(core.BlockSize, 0x5a))
+	c.runFor(100_000)
+	c.publish(c.next(func(t *Table) {
+		mark(t, pg0, 2, MarkDown)
+		mark(t, pg0, 3, MarkDown)
+	}), true)
+	if g := st.Gated(testPool, 4); g[0] != 1 {
+		t.Fatalf("disk 1 holds %v gated writes, want PG 0's one", g)
+	}
+	pg1 := core.PGID{Pool: testPool, Index: 1}
+	for i := range 3 * smallDiskSegments * smallSegmentBlocks / fullWriteBlocks {
+		w := c.write(pg1, chunkIn(pg1, 4, 0), uint32(i%fullWrites)*fullWriteBlocks*core.BlockSize, fill(fullWriteBlocks*core.BlockSize, byte(i)))
+		c.until(w)
+		if rp := c.reply(w); rp.Status != StatusOK {
+			t.Fatalf("write %d to PG 1 with PG 0 below min_live: %+v", i, rp)
+		}
+	}
+	if f := st.ReplayFloor(); !f.Gated || f.LagBytes >= 2*f.WindowBytes || st.Gated(testPool, 4)[0] != 1 {
+		t.Fatalf("disk 1's replay floor %+v", f)
+	}
+}

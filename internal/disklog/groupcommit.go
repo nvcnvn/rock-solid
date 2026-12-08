@@ -1,7 +1,6 @@
 package disklog
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -567,6 +566,7 @@ type Log struct {
 	wantSnap                  bool
 
 	crcs     []uint32
+	slotCRCs []uint32
 	checkImg []byte
 	checkEnt []Entry
 
@@ -1587,7 +1587,7 @@ func (l *Log) drain(ctx *core.Context, q *queue, tickets []Ticket) []Ticket {
 		if it.buf != core.NoBuf && !it.keep {
 			ctx.Pool.Free(it.buf)
 		}
-		if it.entry.Kind == EntrySlot {
+		if it.entry.Kind == EntrySlot && it.buf != core.NoBuf {
 			l.untake(&it.entry)
 		}
 	}
@@ -1804,7 +1804,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 	r.keepBufs = r.keepBufs[:0]
 	r.vec = append(r.vec[:0], core.IOVec{Buf: r.head, Len: headLen})
 	r.slotVec = r.slotVec[:0]
-	l.crcs = l.crcs[:0]
+	l.crcs, l.slotCRCs = l.crcs[:0], l.slotCRCs[:0]
 	var slotAt core.LBA
 	var writeOff, blobOff uint64
 	for i := range items {
@@ -1818,6 +1818,10 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 			} else {
 				r.payloads = append(r.payloads, blobOff)
 			}
+			if it.entry.Kind == EntrySlot && it.buf == core.NoBuf {
+				l.slotCRCs = append(l.slotCRCs, it.crcs...)
+				continue
+			}
 			if it.keep {
 				r.keepBufs = append(r.keepBufs, it.buf)
 			} else {
@@ -1826,6 +1830,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 			v := core.IOVec{Buf: it.buf, Len: uint32(it.entry.Count) * core.BlockSize}
 			if it.entry.Kind == EntrySlot {
 				r.slotVec, slotAt = append(r.slotVec, v), l.sb.SlotLBA(it.entry.Segment, it.entry.Slot)
+				l.slotCRCs = appendBlockCRCs(l.slotCRCs, ctx.Pool.Bytes(it.buf)[:v.Len])
 				continue
 			}
 			writeOff += uint64(it.entry.Count) * core.BlockSize
@@ -1851,9 +1856,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 		r.vec = append(r.vec, core.IOVec{Buf: r.tail, Len: tailBlocks * core.BlockSize})
 		l.crcs = appendBlockCRCs(l.crcs, ctx.Pool.Bytes(r.tail)[:tailBlocks*core.BlockSize])
 	}
-	for _, v := range r.slotVec {
-		l.crcs = appendBlockCRCs(l.crcs, ctx.Pool.Bytes(v.Buf)[:v.Len])
-	}
+	l.crcs = append(l.crcs, l.slotCRCs...)
 
 	rec := Record{Place: Place{LogID: l.sb.LogID, Seq: t.seq, Offset: t.offset}, LSN: l.nextLSN, Durable: l.durableLSN}
 	img := ctx.Pool.Bytes(r.head)[:0]
@@ -1967,59 +1970,6 @@ func appendBlockCRCs(crcs []uint32, b []byte) []uint32 {
 		crcs = append(crcs, core.CRC32C(b[i:i+core.BlockSize]))
 	}
 	return crcs
-}
-
-func (l *Log) check(ctx *core.Context, t target, rec Record, r *round, items []queued) {
-	slots := 0
-	for i := range items {
-		if items[i].entry.Kind == EntrySlot {
-			slots++
-		}
-	}
-	if t.lane == laneSlot && (len(items) != 1 || slots != 1) || t.lane != laneSlot && slots > 0 {
-		panic(fmt.Sprintf("disklog: decode check: LSN %d on lane %d holds %d entries, %d of them slot writes; a slot write goes alone to the slot lane", rec.LSN, t.lane, len(items), slots))
-	}
-	img := l.checkImg[:0]
-	for _, v := range r.vec {
-		img = append(img, ctx.Pool.Bytes(v.Buf)[:v.Len]...)
-	}
-	l.checkImg = img
-	if t.roll {
-		h, err := DecodeSegmentHeader(img)
-		if err != nil || h != l.segmentHeader(t) {
-			panic(fmt.Sprintf("disklog: decode check: segment header decodes to %+v, %v; want %+v", h, err, l.segmentHeader(t)))
-		}
-		img = img[core.BlockSize:]
-	}
-	d, err := DecodeRecord(img, rec.Place, l.sb.SegmentBlocks-t.offset, l.checkEnt[:0])
-	l.checkEnt = d.Entries[:0]
-	if err != nil {
-		panic(fmt.Sprintf("disklog: decode check: LSN %d does not decode: %v", rec.LSN, err))
-	}
-	if d.Record != rec || len(d.Entries) != len(items) || uint64(len(img)) != d.Layout.Blocks()*core.BlockSize {
-		panic(fmt.Sprintf("disklog: decode check: LSN %d decodes as %+v with %d entries in %d blocks; want %+v with %d in %d bytes", rec.LSN, d.Record, len(d.Entries), d.Layout.Blocks(), rec, len(items), len(img)))
-	}
-	for i := range items {
-		it := &items[i]
-		if d.Entries[i] != it.entry {
-			panic(fmt.Sprintf("disklog: decode check: LSN %d entry %d decodes as %+v; want %+v", rec.LSN, i, d.Entries[i], it.entry))
-		}
-		if off := PayloadOffset(d.Entries, i); r.payloads[i] != off {
-			panic(fmt.Sprintf("disklog: decode check: LSN %d entry %d reported at offset %d; it decodes at %d", rec.LSN, i, r.payloads[i], off))
-		}
-		if it.entry.Kind == EntrySlot {
-			data := ctx.Pool.Bytes(it.buf)
-			for b := range uint16(core.BlocksPerChunk) {
-				if core.CRC32C(data[int(b)*core.BlockSize:][:core.BlockSize]) != d.SlotCRC(i, b) {
-					panic(fmt.Sprintf("disklog: decode check: LSN %d entry %d slot block %d checksum differs", rec.LSN, i, b))
-				}
-			}
-			continue
-		}
-		if !bytes.Equal(d.Payload(i), it.payload(ctx.Pool)) {
-			panic(fmt.Sprintf("disklog: decode check: LSN %d entry %d payload differs", rec.LSN, i))
-		}
-	}
 }
 
 // MaxRecordBytes is max_group_commit_bytes, the most a round writes.
