@@ -650,7 +650,7 @@ func TestADiskWhoseStoreStoppedShowsItsError(t *testing.T) {
 }
 
 // usedDrive is a device its node refused at start, as one holding a filesystem is.
-var usedDrive = Disk{Loop: 2, Path: "/dev/disk/by-id/nvme-used", Device: 9, State: "failed", Error: "disk holds no valid superblock but is not blank"}
+var usedDrive = Disk{Loop: 2, Path: "/dev/disk/by-id/nvme-used", Device: 9, State: "failed", Error: "disk holds no valid superblock but is not blank", HeldData: "unknown"}
 
 // A device its node failed at start is a "now" item naming its node, path and reason, so an
 // install that names a used drive says which and why from status alone.
@@ -659,15 +659,15 @@ func TestStatusFailedDeviceIsNow(t *testing.T) {
 	scenarios["failed_device"](c)
 	st := c.status()
 	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "failed_device" })
-	if i < 0 || st.Now[i].Text != "node-1: device /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank" ||
+	if i < 0 || st.Now[i].Text != "node-1: device /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank; it may have held rock-solid data" ||
 		st.Now[i].Explain != "rock-solid explain node node-1" || !strings.Contains(st.Text(), st.Now[i].Text) {
 		t.Fatalf("items %+v\n%s", st.Now, st.Text())
 	}
 }
 
 // disk failed gives each device the leader lists failed its path and reason from its node's facts,
-// in text and JSON; a device its node opened is one the leader refused, and one whose node was not
-// read says so.
+// and whether it ever held rock-solid data, in text and JSON; a device its node opened is one the
+// leader refused, which did, and one whose node was not read says so.
 func TestDiskFailedNamesPathAndReason(t *testing.T) {
 	c := newCluster(1)
 	scenarios["failed_device"](c)
@@ -675,17 +675,22 @@ func TestDiskFailedNamesPathAndReason(t *testing.T) {
 	for _, f := range c.facts {
 		reads = append(reads, Read{Node: f.Node.ID, Facts: f})
 	}
-	d := DiskFailed{Devices: []FailedDevice{{Node: 1, Device: 9}, {Node: 2, Device: 2}, {Node: 5, Device: 7}}}
+	c.node(1).Disks = append(c.node(1).Disks, Disk{Loop: 3, Path: "/dev/disk/by-id/nvme-small", Device: 10, State: "failed", Error: "disk too small", HeldData: "no"},
+		Disk{Loop: 4, Path: "/dev/disk/by-id/nvme-torn", Device: 11, State: "failed", Error: "log corrupt at LSN 9", HeldData: "yes"})
+	d := DiskFailed{Devices: []FailedDevice{{Node: 1, Device: 9}, {Node: 1, Device: 10}, {Node: 1, Device: 11}, {Node: 2, Device: 2}, {Node: 5, Device: 7}}}
 	c.node(2).Disks[0].Device = 2
 	d.Describe(reads)
-	const want = "node-1: device /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank\n" +
-		"node-2: device /dev/disk/by-id/nvme-2 failed: its node opened it, and the control-plane leader refused its log\n" +
+	const want = "node-1: device /dev/disk/by-id/nvme-used failed: disk holds no valid superblock but is not blank; it may have held rock-solid data\n" +
+		"node-1: device /dev/disk/by-id/nvme-small failed: disk too small; it never held rock-solid data\n" +
+		"node-1: device /dev/disk/by-id/nvme-torn failed: log corrupt at LSN 9; it held rock-solid data\n" +
+		"node-2: device /dev/disk/by-id/nvme-2 failed: its node opened it, and the control-plane leader refused its log; it held rock-solid data\n" +
 		"node-5: device 0x7 failed: its node's facts, which give its path and why, were not read: give its admin address in -nodes\n"
 	if got := d.Text(); got != want {
 		t.Fatalf("disk failed:\n%s", got)
 	}
 	b, err := json.Marshal(&d)
-	if err != nil || !strings.Contains(string(b), `{"node":1,"device":"9","read":true,"path":"/dev/disk/by-id/nvme-used","state":"failed","error":"disk holds no valid superblock but is not blank"}`) ||
+	if err != nil || !strings.Contains(string(b), `{"node":1,"device":"9","read":true,"path":"/dev/disk/by-id/nvme-used","state":"failed","error":"disk holds no valid superblock but is not blank","held_data":"unknown"}`) ||
+		!strings.Contains(string(b), `"device":"7","read":false,"path":"","state":"","error":"","held_data":"unknown"}`) || !strings.Contains(string(b), `"state":"open","error":"","held_data":"yes"}`) ||
 		!strings.Contains(string(b), `"schema":"`+DiskFailedV1+`"`) {
 		t.Fatalf("%v: %s", err, b)
 	}

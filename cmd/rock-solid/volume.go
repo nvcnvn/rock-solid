@@ -17,6 +17,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"go.etcd.io/raft/v3"
 )
 
@@ -46,7 +47,7 @@ func runVolume(args []string, stdout, stderr io.Writer) int {
 	cfg, err := parseVolume(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, volumeUsage)
-		return 2
+		return ops.ExitUsage
 	}
 	if cfg.Show != 0 || cfg.ShowName != "" || cfg.List {
 		if err := showVolumes(cfg, stdout); err != nil {

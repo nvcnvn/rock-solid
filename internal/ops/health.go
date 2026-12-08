@@ -174,13 +174,15 @@ type NodeStatus struct {
 }
 
 // DeviceStatus is a device of a storage node: its path and stable identity, its disk once its store
-// opened, its state (waiting, recovering, formatting, open or failed), and why it failed or its store stopped.
+// opened, its state (waiting, recovering, formatting, open or failed), why it failed or its store stopped, and
+// once failed whether it ever held rock-solid data, as Disk's HeldData says.
 type DeviceStatus struct {
-	Path   string `json:"path" name:"yes"`
-	Device uint64 `json:"device,string" name:"yes"`
-	Disk   uint32 `json:"disk"`
-	State  string `json:"state" name:"no"`
-	Error  string `json:"error" name:"no"`
+	Path     string `json:"path" name:"yes"`
+	Device   uint64 `json:"device,string" name:"yes"`
+	Disk     uint32 `json:"disk"`
+	State    string `json:"state" name:"no"`
+	Error    string `json:"error" name:"no"`
+	HeldData string `json:"held_data,omitempty" name:"no"`
 }
 
 // DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
@@ -508,7 +510,7 @@ func (v *view) nodes() []NodeStatus {
 				n.CtlVoter = *f.CtlVoter
 			}
 			for _, k := range f.Disks {
-				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error})
+				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error, HeldData: k.HeldData})
 			}
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {

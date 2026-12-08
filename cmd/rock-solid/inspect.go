@@ -31,11 +31,11 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	pool := fs.Uint("pool", 1, "the pool whose PGs on the disk to list")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return ops.ExitUsage
 	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "usage: rock-solid inspect [-pool N] /dev/disk/by-id/<id>")
-		return 2
+		return ops.ExitUsage
 	}
 	in, err := inspect(fs.Arg(0), uint32(*pool))
 	if err != nil {
