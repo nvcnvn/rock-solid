@@ -107,7 +107,7 @@ func keys[V any](m map[string]V) []string {
 func renderCLI(tree []*cliCommand) []byte {
 	var b bytes.Buffer
 	b.WriteString("# Command line\n\n<!-- Generated from cmd/rock-solid by TestCLIReference: edit the commands and their flags there, then\n     go test ./cmd/rock-solid -run TestCLIReference -update -->\n\n")
-	b.WriteString("Every command, the flags its parser takes and their defaults. `rock-solid` alone lists the commands, and\n`rock-solid <command> -h` its flags. Commands under one heading share a parser: each takes only the flags\nits own usage names, and refuses the others.\n")
+	b.WriteString("Every command, the flags its parser takes and their defaults. `rock-solid` alone lists the commands, and\n`rock-solid <command> -h` its flags. Commands under one heading share a parser: each takes only the flags\nits own usage names, and refuses the others. A command line that does not parse, an unknown command\nincluded, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Health states](health.md)).\n")
 	var groups [][]*cliCommand
 	sig := func(c *cliCommand) string {
 		var n []string

@@ -195,6 +195,38 @@ func TestTwoStartsOverAFormatCutShortDrawDifferentLogIDs(t *testing.T) {
 	}
 }
 
+// A failed device's facts say whether it ever held rock-solid data, so disk failed can tell an
+// operator which drive is safe to zero: no for a blank drive its format failed on, yes for one
+// whose log or superblock copy it read, unknown for one not blank with no superblock it can read.
+func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
+	held := func(disk *sim.Disk, blocks uint64) ops.Disk {
+		r := newDevRun(t, disk)
+		r.blocks = blocks
+		r.start(1)
+		r.settle()
+		var f ops.Facts
+		r.d.Facts(&r.ctx, &f)
+		r.pagesBack()
+		return f.Disks[0]
+	}
+	if k := held(sim.NewDisk(devBlocks), 64); k.State != "failed" || k.HeldData != "no" {
+		t.Errorf("a blank drive too small to format: %+v", k)
+	}
+	disk := sim.NewDisk(devBlocks)
+	if k := held(disk, 0); k.State != "open" || k.HeldData != "" {
+		t.Fatalf("a blank drive: %+v", k)
+	}
+	disk.Put(0, bytes.Repeat([]byte{0xa5}, core.BlockSize))
+	if k := held(disk, 0); k.State != "failed" || !strings.Contains(k.Error, "copy") || k.HeldData != "yes" {
+		t.Errorf("a formatted drive whose block 0 is junk: %+v", k)
+	}
+	g, _ := disklog.GeometryFor(devBlocks * core.BlockSize)
+	disk.Put(g.SuperblockCopyLBA(), bytes.Repeat([]byte{0xa5}, core.BlockSize))
+	if k := held(disk, 0); k.State != "failed" || k.HeldData != "unknown" {
+		t.Errorf("a drive with junk in both superblocks: %+v", k)
+	}
+}
+
 // A device with no valid superblock that is not blank is reported failed, with why in its facts,
 // and left as it was.
 func TestADeviceWithNoValidSuperblockFailsUntouched(t *testing.T) {

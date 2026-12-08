@@ -123,8 +123,10 @@ type Device struct {
 	// purges holds the purger facts Facts hands out, one per metadata group, so a call allocates none.
 	purges []ops.PurgeFacts
 	phase  devicePhase
-	// startErr is why its start failed, nil while it has not.
+	// startErr is why its start failed, nil while it has not, and heldData whether it ever held
+	// rock-solid data, as ops.Disk's HeldData says.
 	startErr error
+	heldData string
 	st       *chunkstore.Store
 	rep      *chunkstore.Replica
 	log      uint64
@@ -528,7 +530,13 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 }
 
 func (d *Device) fail(err error, out *DeviceOutput) {
-	d.startErr = err
+	d.startErr, d.heldData = err, "unknown"
+	switch {
+	case d.phase == formatting:
+		d.heldData = "no"
+	case errors.Is(err, disklog.ErrCopyOnly) || errors.Is(err, disklog.ErrCorrupt):
+		d.heldData = "yes"
+	}
 	d.dropMetas()
 	d.closeStore()
 	d.phase, out.Failed = failed, true

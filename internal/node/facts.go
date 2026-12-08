@@ -60,7 +60,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		Room: d.opened.Blocks - d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
 	f.Loops = ops.AppendLoop(f.Loops, d.cfg.Loop, ctx.Pool)
 	if d.startErr != nil {
-		k.Error = d.startErr.Error()
+		k.Error, k.HeldData = d.startErr.Error(), d.heldData
 	}
 	if d.st != nil {
 		if l := d.st.Log(); l != nil {

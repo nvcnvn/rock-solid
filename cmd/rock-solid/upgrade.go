@@ -399,7 +399,7 @@ func finalizeFormat(c *collector, ctls string, group uint64) error {
 	if err != nil {
 		return err
 	}
-	an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminFinalize, Level: release, Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade --finalize"}}, nil)
+	an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminFinalize, Level: release, Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade --finalize", Operator: operator(c.kubectl)}}, nil)
 	if err == nil && an.Refused != "" {
 		err = errors.New(an.Refused)
 	}

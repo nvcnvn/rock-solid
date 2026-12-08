@@ -112,7 +112,7 @@ func runCSI(args []string, stderr io.Writer) int {
 	cfg, err := parseCSI(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, csiUsage)
-		return 2
+		return ops.ExitUsage
 	}
 	switch cfg.Mode {
 	case "mounter":

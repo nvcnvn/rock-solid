@@ -44,7 +44,7 @@ type nodeAct struct {
 
 // runNodeAction runs `rock-solid node <action> <node> [flags]`, args from the action on, and
 // returns its exit code: 0 once the leader committed it, 1 when it was refused, not confirmed or
-// not answered, 2 for a command line that does not parse.
+// not answered, ops.ExitUsage for a command line that does not parse.
 func runNodeAction(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	send := func(cfg adminConfig, a *meta.Admin) (meta.AdminAnswer, error) { return sendAdmin(cfg, a, nil) }
 	return nodeAct{send: send}.run(args, stdin, stdout, stderr)
@@ -90,7 +90,7 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	}()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, nodeUsage)
-		return 2
+		return ops.ExitUsage
 	}
 	line := "rock-solid node " + strings.Join(args, " ")
 	logged := func(what string) {

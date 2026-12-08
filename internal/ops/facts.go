@@ -312,6 +312,9 @@ type Disk struct {
 
 	// Error is why the disk's store stopped, "" while it serves or opens.
 	Error string `json:"error,omitempty" name:"no"`
+	// HeldData is, once its start failed, whether the device ever held rock-solid data: no for a
+	// blank device its format failed on, yes once its node read its superblock or log, else unknown.
+	HeldData string `json:"held_data,omitempty" name:"no"`
 
 	IndexRuns      uint32      `json:"index_runs"`
 	CleanerWaiting uint32      `json:"cleaner_passes_waiting"`

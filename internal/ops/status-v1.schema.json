@@ -666,6 +666,10 @@
                   "type": "string",
                   "x-rock-solid-name": false
                 },
+                "held_data": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
                 "path": {
                   "type": "string",
                   "x-rock-solid-name": true

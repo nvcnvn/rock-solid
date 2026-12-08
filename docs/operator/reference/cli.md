@@ -5,7 +5,8 @@
 
 Every command, the flags its parser takes and their defaults. `rock-solid` alone lists the commands, and
 `rock-solid <command> -h` its flags. Commands under one heading share a parser: each takes only the flags
-its own usage names, and refuses the others.
+its own usage names, and refuses the others. A command line that does not parse, an unknown command
+included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Health states](health.md)).
 
 ## ctl
 
