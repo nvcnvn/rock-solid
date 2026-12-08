@@ -1,5 +1,5 @@
 -------------------------------- MODULE recall --------------------------------
-\* Tier 2 cache coherence for one file (docs/design.md, Cache coherence tiers): the
+\* Tier 2 cache coherence for one file (docs/design/cache-coherence.md): the
 \* inode owner's open registry and cache modes, recalls and their acknowledgments, each
 \* node's daemon (write-back buffer, what it last learned of the mode) and kernel (page
 \* cache, attribute cache, cached and direct-I/O handles), the file's stored bytes and

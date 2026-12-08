@@ -501,11 +501,8 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		o.step = 0
 		m.commit(o, out)
-	case writeChunk:
-		n.zeroAt, n.zeroEnd, o.step = 0, 0, 2
-		m.commit(o, out)
 	case 0:
-		if n == nil || !n.wrote && n.zeroEnd == 0 && !m.fenced(&o.req) {
+		if n == nil || !n.wrote && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
 		}
@@ -535,11 +532,6 @@ func (m *Machine) commit(o *op, out *Output) {
 			}
 		}
 		if o.step = 2; !m.flush(o, n, out) {
-			return
-		}
-		if n.zeroEnd > n.zeroAt {
-			o.step = writeChunk
-			m.chunks(o, ChunkCall{Off: n.zeroAt, Data: make([]byte, n.zeroEnd-n.zeroAt)}, out)
 			return
 		}
 		a := n.attr

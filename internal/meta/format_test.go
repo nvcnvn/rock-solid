@@ -11,10 +11,10 @@ import (
 )
 
 // The first leader commits its release as the format level and no later leader changes it;
-// finalize raises it to the release asking only within the leader's own release. Each of the
-// format model's planted rules breaks its part.
+// finalize raises it to the release asking only within the leader's own release. The format
+// model's planted first-leader rule breaks it.
 func TestPlantedFormatBugsBreakTheLevel(t *testing.T) {
-	for _, plant := range []string{"", "bootEveryLeader", "finalizeAboveOwn"} {
+	for _, plant := range []string{"", "bootEveryLeader"} {
 		t.Run(plant, func(t *testing.T) {
 			broke := false
 			r, in := poolRun(t)
@@ -36,7 +36,6 @@ func TestPlantedFormatBugsBreakTheLevel(t *testing.T) {
 			r.settle(in)
 			broke = broke || r.ctl.Format() != 3
 
-			r.ctl.plant.finalizeAboveOwn = plant == "finalizeAboveOwn"
 			err := r.ctl.Finalize(5, 4)
 			broke = broke || !errors.Is(err, ErrFormatLevel)
 

@@ -324,11 +324,10 @@ type sessionPlants struct {
 	// a start from a node out of service, a start's Txn does not check the node's fact, and a
 	// fact's Txn does not check the session table's head.
 	acceptOutStart, startNoFactCheck, factNoHeadCheck bool
-	// bootEveryLeader, finalizeAboveOwn and finalizeSkipsVoters are the format model's
-	// neg-boot-every-leader, neg-finalize-above-own and neg-finalize-strands-voter: each leader
-	// commits its release as the level, finalize takes a level above the leader's release, or one
-	// above a control-plane voter's.
-	bootEveryLeader, finalizeAboveOwn, finalizeSkipsVoters bool
+	// bootEveryLeader and finalizeSkipsVoters are the format model's neg-boot-every-leader and
+	// neg-finalize-strands-voter: each leader commits its release as the level, or finalize takes
+	// a level above a control-plane voter's release.
+	bootEveryLeader, finalizeSkipsVoters bool
 	// noFence is the voters model's neg-fence-wedge: the leader never fences a voter.
 	noFence bool
 }

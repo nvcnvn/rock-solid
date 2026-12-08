@@ -445,12 +445,6 @@ func (m *Machine) setattr(o *op, out *Output) {
 		m.change(n)
 		if cut {
 			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
-			switch s := n.attr.Size; {
-			case m.plant.daemonPunch:
-				n.zeroAt, n.zeroEnd = s, min((s/core.ChunkSize+1)*core.ChunkSize, s+64<<10)
-			case m.plant.tailInMemory && s%core.BlockSize != 0:
-				n.zeroAt, n.zeroEnd = s, (s/core.BlockSize+1)*core.BlockSize
-			}
 		}
 		switch {
 		case o.trunc:

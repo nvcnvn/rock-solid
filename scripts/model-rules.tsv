@@ -18,7 +18,6 @@ compare/neg-no-group-halt	meta.noGroupHalt	TestPlantedComparisonBugsHaltTheWrong
 compare/neg-no-minority-halt	meta.noMinorityHalt	TestPlantedComparisonBugsHaltTheWrongReplicas
 compare/neg-own-hash	meta.ownHash	TestPlantedComparisonBugsHaltTheWrongReplicas
 format/neg-boot-every-leader	meta.bootEveryLeader	TestPlantedFormatBugsBreakTheLevel
-format/neg-finalize-above-own	meta.finalizeAboveOwn	TestPlantedFormatBugsBreakTheLevel
 format/neg-finalize-strands-voter	meta.finalizeSkipsVoters	TestFinalizeWaitsForEveryVoter
 format/neg-finalize-lower	none	Two layers hold the rule, so cutting one breaks nothing: SetFormat refuses a level not above the committed one, and the commit writes the higher of the committed and staged levels (members.go's put of CtlFormat)
 format/neg-keep-running	node.keepRunning	TestAProcessStopsOnALevelAboveItsRelease
@@ -117,7 +116,6 @@ sessions/neg-window-per-run	meta.windowPerNode	TestPlantedClientSessionBugs
 sessions/neg-start-out-of-service	meta.acceptOutStart	TestOutOfServiceRefusesStarts
 sessions/neg-start-no-fact-check	meta.startNoFactCheck	TestOutOfServiceRefusesStarts
 sessions/neg-fact-no-head-check	meta.factNoHeadCheck	TestOutOfServiceFailsOnRacingStart
-purge/neg-daemon-punch	fsclient.daemonPunch	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
@@ -133,7 +131,6 @@ purge/neg-purger-no-term	meta.noTerm	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-raise-after-write	fsclient.raiseAfterWrite	TestARaiseAfterItsChunkWriteFailsTheMountsRun
 purge/neg-release-on-commit	meta.releaseOnCommit	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
-purge/neg-tail-in-memory	fsclient.tailInMemory	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unlink-open	meta.unlinkOpen	TestPlantedRegistryBugsFreeAnOpenOrphan

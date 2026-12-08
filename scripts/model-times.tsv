@@ -191,7 +191,6 @@ epoch/neg-write-on-lister-maint.cfg	4
 epoch/neg-write-on-unfound.cfg	16
 format/ci.cfg	314
 format/neg-boot-every-leader.cfg	1
-format/neg-finalize-above-own.cfg	1
 format/neg-finalize-lower.cfg	1
 format/neg-finalize-strands-voter.cfg	1
 format/neg-keep-running.cfg	1
@@ -204,7 +203,6 @@ purge/ci-fence.cfg	257
 purge/ci-list.cfg	142
 purge/ci-orphan.cfg	1
 purge/ci-write.cfg	130
-purge/neg-daemon-punch.cfg	5
 purge/neg-extend-over-purge.cfg	5
 purge/neg-grace-by-time.cfg	2
 purge/neg-handle-on-first-answer.cfg	3
@@ -220,7 +218,6 @@ purge/neg-purger-no-term.cfg	2
 purge/neg-raise-after-write.cfg	1
 purge/neg-release-on-commit.cfg	3
 purge/neg-skip-partial-block.cfg	3
-purge/neg-tail-in-memory.cfg	1
 purge/neg-trunc-at-chunk.cfg	1
 purge/neg-unchecked-removal.cfg	12
 purge/neg-unlink-open.cfg	1

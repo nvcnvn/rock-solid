@@ -168,11 +168,9 @@ type plants struct {
 	// two seeds of the truncate run found other bugs.
 	keepOnResume, txnLapsed, writeLapsed bool
 	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
-	// (neg-no-cut), extendOverPurge extends a file without waiting for its purge
-	// (neg-extend-over-purge), and daemonPunch and tailInMemory have the truncating node zero the
-	// rest of the new size's chunk (neg-daemon-punch), or of its block (neg-tail-in-memory, with
-	// the purger's first punch from the next block), by a write at its next commit.
-	noCut, extendOverPurge, daemonPunch, tailInMemory bool
+	// (neg-no-cut), and extendOverPurge extends a file without waiting for its purge
+	// (neg-extend-over-purge).
+	noCut, extendOverPurge bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	noDrain bool
 	// noIncFence serves a resumed session before its incarnation is acknowledged
@@ -290,8 +288,6 @@ type node struct {
 	// file's purge entry absent: while cleared is not past lowered, an extension waits for the
 	// purge a truncate the node took may have left pending.
 	lowered, cleared uint64
-	// zeroAt and zeroEnd are the bytes a planted truncate zeroes at the node's next commit.
-	zeroAt, zeroEnd uint64
 	// xattrs are the heads of the xattrs read with its attributes, held in xbuf until xUntil;
 	// xall says they are all of them.
 	xattrs []meta.KV

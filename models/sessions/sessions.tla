@@ -1,5 +1,5 @@
 ------------------------------- MODULE sessions -------------------------------
-\* Sessions and fencing (docs/design.md): client sessions renewed on heartbeats to the
+\* Sessions and fencing (docs/design/sessions.md): client sessions renewed on heartbeats to the
 \* control-plane leader and expired on its clock, leader leases and failover, the client's
 \* rate bound per leader node and run and its step check, the leader's measurement of its
 \* own rate over each client's, fences batched into session table versions that storage
@@ -120,7 +120,6 @@ vars == <<fage, cl, rate, run, rose, term, lnode, holding, stalled, timer, meas,
           req, rep, tver, fencedAt, acked, incs, nver, nint, reach, down, unreach, intv, liveAt,
           activated, actd, ctr, app, writes, lockHolder, lockGen, budget, ops, hist>>
 
-clientVars == <<cl>>
 leaderVars == <<rate, run, rose, term, lnode, holding, stalled, timer, meas, evicting>>
 tableVars == <<tver, fencedAt, acked, incs, fage, ops>>
 storageVars == <<nver, nint, reach, down, unreach, intv, liveAt, activated, actd, ctr, app>>
@@ -776,8 +775,6 @@ FairSpec ==
     /\ WF_vars(Tick) /\ WF_vars(FenceDue) /\ WF_vars(AckCommit) /\ WF_vars(Wake)
     /\ \A n \in Leaders : WF_vars(Elect(n))
     /\ \A s \in Storage : WF_vars(ApplyTable(s)) /\ WF_vars(MarkDown(s)) /\ WF_vars(Heal(s))
-
-ClientSymmetry == Permutations(Clients)
 
 -----------------------------------------------------------------------------
 \* Properties.

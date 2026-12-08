@@ -313,7 +313,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
-		if n := m.nodes[o.req.NodeID]; o.lmode < fl.key && !o.committed && n != nil && (n.wrote || n.zeroEnd != 0) {
+		if n := m.nodes[o.req.NodeID]; o.lmode < fl.key && !o.committed && n != nil && n.wrote {
 			o.committed = true
 			m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: o.req.NodeID, Fh: o.req.Fh}, o.now, out)
 			if !m.lock(o, n) {

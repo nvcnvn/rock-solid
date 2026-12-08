@@ -710,7 +710,7 @@ func (c *Control) SetFormat(level uint32) error {
 // does; a level above own, the leader's release, is refused, as the leader cannot read the kinds
 // it allows.
 func (c *Control) Finalize(level, own uint32) error {
-	if level > own && !c.plant.finalizeAboveOwn {
+	if level > own {
 		return fmt.Errorf("%w: level %d is above this leader's release %d", ErrFormatLevel, level, own)
 	}
 	return c.SetFormat(level)

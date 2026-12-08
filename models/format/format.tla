@@ -23,7 +23,8 @@
 \* applied a level above its release stops, as it could not read what the level allows, so
 \* finalize also waits for every voter of the applied configuration to run at or above the level:
 \* without that, a walk that upgraded the leader and finalized stops the voters it did not reach,
-\* and with a majority of them the group. The leader's view of the voters' releases is their
+\* and with a majority of them the group. As the leader is a voter, the rule also keeps the level
+\* within the leader's own release. The leader's view of the voters' releases is their
 \* reports; the spec reads the releases themselves, as a voter restarted between its report and the
 \* commit stops as a node does, which is availability again. A cluster's voters start on one
 \* release, and a voter restarts on another only once the level is committed.
@@ -42,7 +43,6 @@ CONSTANTS
     StopAbove,      \* a node that learns a level above its release stops
     BootOnce,       \* only the first leader writes its release as the level
     CtlRefuses,     \* a control-plane voter below the committed level never leads
-    FinalizeOwn,    \* finalize raises the level to at most the leader's own release
     FinalizeVoters, \* finalize raises the level to at most every voter's release
     Raise,          \* finalize only raises the level
     HaltUnknown     \* a replica halts at a kind above its release
@@ -150,7 +150,6 @@ MarkDown(n) ==
 Finalize(l) ==
     /\ ctlRel # 0 /\ level # 0
     /\ Raise => l > level
-    /\ FinalizeOwn => l <= ctlRel
     /\ FinalizeVoters => \A v \in Voters : vrel[v] >= l
     /\ \A n \in Nodes : (up[n] => heard[n] # 0) /\ (heard[n] # 0 => heard[n] >= l)
     /\ level' = l

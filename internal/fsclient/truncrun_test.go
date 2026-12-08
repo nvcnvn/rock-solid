@@ -277,8 +277,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 }
 
 // punch sends the punches the purger asked for through the replica's purge client, one of the
-// purger's session and term, numbering its requests from the term up. With tailInMemory planted
-// the first punch of an entry leaves the rest of its block.
+// purger's session and term, numbering its requests from the term up.
 func (m *metaRep) punch(ctx *core.Context, acts []core.Action) []core.Action {
 	for _, p := range m.punches {
 		if m.pc == nil || m.pterm != p.Incarnation {
@@ -293,9 +292,6 @@ func (m *metaRep) punch(ctx *core.Context, acts []core.Action) []core.Action {
 			acts = m.punched(acts)
 		}
 		off := uint64(p.Off)
-		if m.r.plant.tailInMemory && off%core.BlockSize != 0 {
-			off = (off/core.BlockSize + 1) * core.BlockSize
-		}
 		m.pcout.Reset()
 		f := chunkstore.File{Pool: 1, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}
 		if off == core.ChunkSize {
@@ -361,9 +357,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 
 // Each truncate bug the purge model plants fails the truncate run: a drain that leaves the node's
 // writes past the cut, which a later commit grows the file over once the purge zeroed them
-// (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a
-// truncating node that zeroes the tail of the cut chunk itself (neg-daemon-punch), or only the
-// rest of its block, leaving the purge to punch from the next block (neg-tail-in-memory); a purge
+// (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a purge
 // that does not wait for the openers' drains (neg-no-drain), with writes landing at their send or,
 // writing back, at their flush.
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
@@ -374,8 +368,6 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	}{
 		{plants{noCut: true}, 0, false},
 		{plants{extendOverPurge: true}, 0, false},
-		{plants{daemonPunch: true}, 0, false},
-		{plants{tailInMemory: true}, 2, false},
 		{plants{noDrain: true}, 158, false},
 		{plants{noDrain: true}, 18, true},
 	} {

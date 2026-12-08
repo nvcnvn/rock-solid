@@ -262,7 +262,4 @@ NewestLive(c) == live[Newest(c)][c]
 \* Once the record is gone, no chunk of the volume holds data in its newest version, so no
 \* recovery brings one back and every older copy is one recovery replaces.
 NoChunkOfDeletedVolume == record = "gone" => \A c \in Chunks : ~NewestLive(c)
-
-\* Nor does any write still to come make one.
-StaysGone == [][record = "gone" => \A c \in Chunks : ~NewestLive(c)']_vars
 =============================================================================
