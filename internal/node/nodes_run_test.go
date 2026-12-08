@@ -104,6 +104,8 @@ type nodesRun struct {
 	// reports true for: the scheduler never sees it.
 	sent func(dm *devMachine, a *core.Action)
 	hold func(dm *devMachine, a *core.Action) bool
+	// begin, if set, sees each device as a step of its loop begins.
+	begin func(dm *devMachine)
 	// take, if set, sees and may change what a node mails each of its devices.
 	take func(dm *devMachine, o *Output)
 	// pools is how many pools setup places on the disks, from runPool up, each of pgs PGs.

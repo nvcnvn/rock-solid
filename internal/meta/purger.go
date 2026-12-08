@@ -30,14 +30,14 @@ const (
 
 // PurgePunch is a punch a purger asks its host to send, under Token: chunk Index of a volume's
 // inode in Pool, its volume's record's, zeroed from byte Off of the chunk to its end, which
-// deletes the chunk when Off is 0. It carries the purger's chunkstore.PurgerSession and its Raft
-// term as the incarnation.
+// deletes the chunk when Off is 0. It carries the purger's chunkstore.PurgerSession, its Raft
+// term as the incarnation, and as its Floor the acknowledged session-table version the server holds.
 type PurgePunch struct {
-	Token, Session, Incarnation uint64
-	Pool                        core.PoolID
-	Volume                      uint32
-	Inode                       uint64
-	Index, Off                  uint32
+	Token, Session, Incarnation, Floor uint64
+	Pool                               core.PoolID
+	Volume                             uint32
+	Inode                              uint64
+	Index, Off                         uint32
 }
 
 // purger is a group's purger in term: the run of entries it read and their volume's pool, the
@@ -75,10 +75,11 @@ type runEntry struct {
 // (neg-progress-before-punch), punches that carry no term (neg-purger-no-term), punches sent once
 // the lease lapsed (neg-purger-no-lease), a run removed without its checks
 // (neg-unchecked-removal), a first punch that leaves the rest of its partial block
-// (neg-skip-partial-block), and an entry run before the file's drain ended (neg-no-drain);
-// truncAtChunk is FS's, for the runs that build truncates.
+// (neg-skip-partial-block), an entry run before the file's drain ended (neg-no-drain), and punches
+// that name no session-table floor (neg-punch-no-floor); truncAtChunk is FS's, for the runs that
+// build truncates.
 type purgePlants struct {
-	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, truncAtChunk bool
+	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, truncAtChunk bool
 }
 
 // PlantNoDrain plants neg-no-drain, for the runs of other packages that build a server.
@@ -87,7 +88,8 @@ func (sv *Server) PlantNoDrain() { sv.pplant.noDrain = true }
 // Purge runs the purger of s's group, if s leads it, proposing its Txns on s as Serve does into
 // out, and appends to dst the punches it sends, which its host hands Punched once answered. Its
 // host calls it after each call into s or the server. It reads the lists and sends only while s
-// may serve a lease read, so a newer term's purger starts only once every punch of this one left.
+// may serve a lease read, so a newer term's purger starts only once every punch of this one left,
+// and once the server holds a session table fetched in the term.
 func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePunch) []PurgePunch {
 	return sv.purge(ctx, s, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) }, dst)
 }
@@ -136,6 +138,11 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		}
 		return dst
 	}
+	// An entry may exist because an earlier term's owner acted on an acknowledgment that counted a
+	// store marked down; a session table fetched in this term acknowledges at least that version.
+	if o := sv.reg.own(s); (o == nil || o.ask != 0) && !sv.pplant.noFloor {
+		return dst
+	}
 	lease := s.raft.LeaseRead(ctx)
 	if len(p.run) == 0 && (ctx.Now < p.idle || !lease || !sv.scanPurges(ctx, s, p)) || !lease && !sv.pplant.noLease {
 		return dst
@@ -171,6 +178,9 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 			Volume: k.volume, Inode: binary.BigEndian.Uint64(e.key[len(e.key)-8:]), Index: uint32(c), Off: off}
 		if sv.pplant.noTerm {
 			pp.Incarnation = 1
+		}
+		if !sv.pplant.noFloor {
+			pp.Floor = sv.reg.sess.Acked
 		}
 		dst = append(dst, pp)
 		p.flight = append(p.flight, pp.Token)

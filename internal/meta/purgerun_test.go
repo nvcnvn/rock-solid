@@ -753,7 +753,7 @@ func TestAPurgerSendsNoPunchOnceItsLeaseLapsed(t *testing.T) {
 		sv.window, sv.pplant.noLease = 1, plant
 		ctx := c.ctx(l)
 		var out Output
-		ps := sv.Purge(&ctx, c.n[l].s, &out, nil)
+		ps := purgeHeld(&ctx, sv, c.n[l].s, &out)
 		if len(ps) != 1 || ps[0].Index != 0 {
 			t.Fatalf("plant %v: the purger under its lease sent %+v", plant, ps)
 		}
@@ -786,7 +786,7 @@ func TestAPurgerPassesOverAnEntryThatDoesNotDecode(t *testing.T) {
 	c.settle()
 	sv := NewServer()
 	var ps []PurgePunch
-	c.call(l, func(ctx *core.Context, out *Output) { ps = sv.Purge(ctx, c.n[l].s, out, nil) })
+	c.call(l, func(ctx *core.Context, out *Output) { ps = purgeHeld(ctx, sv, c.n[l].s, out) })
 	if len(ps) != 1 || ps[0].Inode != 1<<SeqBits|4 || sv.BadPurges != 1 {
 		t.Fatalf("the purger sent %+v, counted %d bad entries", ps, sv.BadPurges)
 	}

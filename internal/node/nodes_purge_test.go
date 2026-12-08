@@ -30,7 +30,7 @@ const (
 	fsGroup    = 20
 	purgeFiles = 8
 	fileChunks = 4
-	invPunch   = "a purger's punch leaves a device only under its term's lease"
+	invPunch   = "a purger's punch leaves a device only under its term's lease, naming the acknowledged session-table version it was made under"
 	invPurged  = "every purge entry is consumed and its chunks freed"
 )
 
@@ -47,6 +47,8 @@ type purgeRun struct {
 	token   uint64
 	sentAt  core.Tick
 	punches int
+	// floored counts the punches that named a session-table floor above 0.
+	floored int
 	// failovers counts the filesystem group's leaders seen after the first.
 	failovers int
 	lastLead  *meta.RoundShard
@@ -54,6 +56,19 @@ type purgeRun struct {
 	cutAt                        core.Tick
 	cutTerm, underCut            uint64
 	punchErr, purgeErr, storeErr error
+	// made is each device's acknowledged session-table version and its purge clients' last
+	// request IDs as its loop's step began: a punch with a higher ID was made in the step.
+	made map[*devMachine]*punchMark
+}
+
+type punchMark struct {
+	acked uint64
+	last  []purgeLast
+}
+
+type purgeLast struct {
+	group, term uint64
+	id          core.RequestID
 }
 
 func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
@@ -64,7 +79,7 @@ func newPurgeRunOf(t testing.TB, seed uint64, p purgePlants, d runDisk) *purgeRu
 	r := &purgeRun{nodesRun: newNodesRunOf(t, seed, loopPlants{purge: p}, d), vols: 1}
 	r.inv.Record(invPunch, &r.punchErr)
 	r.inv.Record(invPurged, &r.purgeErr)
-	r.sent = r.checkPunch
+	r.sent, r.begin, r.made = r.checkPunch, r.mark, map[*devMachine]*punchMark{}
 	n := r.s.AddNode(runClock, nil, func(n *sim.Node) {
 		r.mount = n.Start(sim.MachineFunc(r.onMount), nil)
 	})
@@ -72,8 +87,26 @@ func newPurgeRunOf(t testing.TB, seed uint64, p purgePlants, d runDisk) *purgeRu
 	return r
 }
 
+// mark records dm's acknowledged version and its purge clients' last request IDs.
+func (r *purgeRun) mark(dm *devMachine) {
+	m := r.made[dm]
+	if m == nil {
+		m = &punchMark{}
+		r.made[dm] = m
+	}
+	m.acked, m.last = 0, m.last[:0]
+	if d := dm.dl.D; d != nil {
+		m.acked = d.sess.Acked
+		for _, c := range d.ph.clients {
+			m.last = append(m.last, purgeLast{c.group, c.term, c.cl.LastID()})
+		}
+	}
+}
+
 // checkPunch records a purger's punch sent while its device's replica of the shard does not lead
-// the punch's term under its lease.
+// the punch's term under its lease, or one made in this step naming a floor below the
+// acknowledged version its device held as the step began. A resend names the floor its punch was
+// made under, as the purge model's punch keeps the acknowledgments it was sent under.
 func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 	var u chunkstore.Update
 	if k, err := chunkstore.Peek(a.Msg.Inline()); err != nil || k != chunkstore.KindPunch || chunkstore.DecodeUpdate(a.Msg.Inline(), 0, &u) != nil ||
@@ -92,6 +125,14 @@ func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 		sh.Shard().Raft().LeaseRead(dm.l.Context())
 	if !ok && r.punchErr == nil {
 		r.punchErr = fmt.Errorf("at %d device %#x sent a punch of shard %d's term %d to %+v without that term's lease", r.s.Time(), dm.dl.Cfg.Device, u.Shard, u.Term, a.Peer)
+	}
+	if u.Floor > 0 {
+		r.floored++
+	}
+	m := r.made[dm]
+	i := slices.IndexFunc(m.last, func(l purgeLast) bool { return l.group == u.Shard && l.term == u.Term })
+	if (i < 0 || u.ID > m.last[i].id) && u.Floor < m.acked && r.punchErr == nil {
+		r.punchErr = fmt.Errorf("at %d device %#x made a punch naming floor %d below its acknowledged version %d", r.s.Time(), dm.dl.Cfg.Device, u.Floor, m.acked)
 	}
 }
 
@@ -297,7 +338,10 @@ func (r *purgeRun) finish(n int) error {
 		r.purgeErr = fmt.Errorf("at %d purge entries left %v, stores %v, unsettled %q", r.s.Time(), !r.purged(), r.storeErr, r.unsettled())
 		return r.inv.Check()
 	}
-	r.t.Logf("purged at %d after %d failovers, %d punches over the network", r.s.Time(), r.failovers, r.punches)
+	r.t.Logf("purged at %d after %d failovers, %d punches over the network, %d naming a floor", r.s.Time(), r.failovers, r.punches, r.floored)
+	if r.punches > 0 && r.floored == 0 && r.punchErr == nil {
+		r.punchErr = fmt.Errorf("none of %d punches named a session-table floor", r.punches)
+	}
 	return r.inv.Check()
 }
 
@@ -655,5 +699,13 @@ func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
 	}
 	if leaders != 1 || others == 0 {
 		t.Fatalf("%d leaders and %d other replicas of group %d reported", leaders, others, fsGroup)
+	}
+}
+
+// Seed 4: a punch made under acknowledged version 1 is resent after the device holds version 2,
+// still naming 1, the floor its purger gave it.
+func TestAPurgersResentPunchKeepsTheFloorItWasMadeUnder(t *testing.T) {
+	if err := runPurge(t, 4, purgePlants{}); err != nil {
+		t.Fatal(err)
 	}
 }

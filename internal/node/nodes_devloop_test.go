@@ -99,6 +99,7 @@ func (a *devActor) Next(_ *core.Context, out []core.Action) []core.Action {
 }
 
 func (dm *devMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	dm.began()
 	dm.dl.Out.Reset()
 	for len(dm.mail) > 0 {
 		f := dm.mail[0]
@@ -112,6 +113,7 @@ func (dm *devMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 }
 
 func (dm *devMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
+	dm.began()
 	dm.dl.Out.Reset()
 	dm.dl.OnLog(ctx, ev)
 	return dm.done(acts)
@@ -128,6 +130,12 @@ func (dm *devMachine) resumed(log *disklog.Log) {
 }
 
 func (dm *devMachine) OnReply(_ *loop.Log, r loop.Reply) { dm.dl.OnReply(r) }
+
+func (dm *devMachine) began() {
+	if b := dm.sr.r.begin; b != nil {
+		b(dm)
+	}
+}
 
 // done serves the loop the store's log and mails the node what the device output for it.
 func (dm *devMachine) done(acts []core.Action) []core.Action {
