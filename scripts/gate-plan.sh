@@ -101,9 +101,14 @@ passed= api=up
 mac=0 sys2=0 busy=
 if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	mac=0
-	# MAC_RUNNERS is "N@epoch", the Mac's runner count and the heartbeat scripts/mac-runners.sh refreshes every
-	# 2 minutes while their listeners live: a Mac asleep or gone 10 minutes gets no job, which would wait 24 h.
-	[[ ${MAC_RUNNERS:-} == *@* ]] && (($(date -u +%s) - ${MAC_RUNNERS#*@} < 600)) && mac=${MAC_RUNNERS%@*}
+	# MAC_RUNNERS is "N@epoch:F", the Mac's runner count, the heartbeat scripts/mac-runners.sh refreshes every
+	# 2 minutes while their listeners live, and the cpu its ledger has free of all but the runners' and the
+	# fleet's jobs: a Mac asleep or gone 10 minutes gets no job, which would wait 24 h, and a runner's job books
+	# 4 cpu there, so the plan counts one runner per 4 free, as agents' runs holding the cores would hold a job
+	# planned for an idle Mac. With no ":F" every runner counts.
+	at=${MAC_RUNNERS:-} at=${at#*@}
+	[[ ${MAC_RUNNERS:-} == *@* ]] && (($(date -u +%s) - ${at%:*} < 600)) && mac=${MAC_RUNNERS%%@*}
+	[[ $at != *:* ]] || mac=$((mac < ${at#*:} / 4 ? mac : ${at#*:} / 4))
 	if [ "${SYS2_ONLINE:-}" = yes ] || systemctl is-active --quiet "actions.runner.${GH_REPO/\//-}.sys2" 2>/dev/null; then sys2=1; fi
 	# A cron's day of week is * or a list of days, 0 or 7 Sunday.
 	now=$(date -u +%H%M) dow=$(date -u +%w)
