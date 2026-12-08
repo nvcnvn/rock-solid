@@ -9,7 +9,9 @@
 # UNITS, lines of "package test i/k" as scripts/gate-plan.sh --seeds plans them, runs instead each
 # unit, the i-th of k contiguous parts of that test's seeds, in a process of its own, JOBS at a time
 # in the order given, so no process waits for another test's slowest part.
-# A failing seed prints its replay command and, for an ops test, its reduced case.
+# A failing seed prints its replay command and, for an ops test, its reduced case. Over the list (not
+# UNITS) the run stops at the first failing test, or with KEEP_GOING=1 runs every test and fails at
+# the end.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -166,6 +168,7 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 total=0
 start=$SECONDS
+status=0
 
 while read -r pkg test count; do
 	[ -n "$pkg" ] || continue
@@ -198,13 +201,16 @@ while read -r pkg test count; do
 	fi
 	if [ $failed -ne 0 ]; then
 		echo "FAIL $pkg $test over $part$n seeds" >&2
-		exit 1
+		[ -n "${KEEP_GOING:-}" ] || exit 1
+		status=1
+		continue
 	fi
 	echo "ok $pkg $test: $part$n seeds in $((SECONDS - began)) s"
 	total=$((total + n))
 done <<<"$tests"
-if [ "$only" != "  " ] && [ $total -eq 0 ]; then
+if [ "$only" != "  " ] && [ $total -eq 0 ] && [ $status -eq 0 ]; then
 	echo "no seeded test named$only" >&2
 	exit 1
 fi
 echo "$part$total seeds in $((SECONDS - start)) s"
+exit $status

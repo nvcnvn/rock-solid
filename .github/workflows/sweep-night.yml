@@ -1,10 +1,10 @@
-# The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges (tools/sweep next
+# The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges (scripts/sweep-next.sh
 # -night) on a lent self-hosted runner labelled `night`, online at night or whenever its owner starts
 # it, and switched off at any time. A run is queued every half hour around the clock, so the runner
 # finds work whenever it comes online. Nothing waits on it: a run queued while it is off is replaced by the next,
-# and a range a run did not finish, cut off or cancelled for an agent's run, is never recorded, so it is
-# swept again from its first seed. Its rows join the hosted
-# sweep's in ledger.tsv; JOBS is sized from the runner's free memory when the run starts.
+# and a range a run did not finish, cut off or cancelled for an agent's run, is recorded incomplete or
+# not at all, and swept again from its first seed at a later commit. Its rows join the hosted sweep's
+# in ledger.tsv; JOBS is sized from the runner's free memory when the run starts.
 name: sweep-night
 
 on:
@@ -29,6 +29,9 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, night]
     timeout-minutes: 420
+    permissions:
+      contents: read
+      issues: read
     outputs:
       range: ${{ steps.plan.outputs.range }}
     steps:
@@ -41,9 +44,11 @@ jobs:
           go-version-file: go.mod
           cache: false
       - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch -q origin sweep-ledger && git show FETCH_HEAD:ledger.tsv >ledger.tsv || : >ledger.tsv
-          echo "range=$(go run ./tools/sweep next -night ledger.tsv)" >>"$GITHUB_OUTPUT"
+          range=$(scripts/sweep-next.sh -night)
+          echo "range=$range" >>"$GITHUB_OUTPUT"
       - env:
           SEEDS_RANGE: ${{ steps.plan.outputs.range }}
         run: |
