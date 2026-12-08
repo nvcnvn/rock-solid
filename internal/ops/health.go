@@ -121,13 +121,14 @@ type MapSource struct {
 	Epoch   uint64 `json:"table_epoch"`
 }
 
-// Item is one thing behind the state, the rule it comes from, and the command that explains it.
+// Item is one thing behind the state, the rule it comes from with its action, and the command that explains it.
 type Item struct {
 	State   State  `json:"state"`
 	Name    string `json:"state_name" name:"no"`
 	Rule    string `json:"rule" name:"no"`
 	Text    string `json:"text" name:"yes"`
 	Explain string `json:"explain" name:"yes"`
+	Action  string `json:"action" name:"no"`
 }
 
 // NodeStatus is a node: whether this collector read it, the cluster map's mark of it, its

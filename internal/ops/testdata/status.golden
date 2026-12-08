@@ -5,20 +5,20 @@ One more failure can lose acknowledged writes. 1 PG with one clean copy of some 
 → next: rock-solid explain pg 1.1
 now
   ■ 1 PG with one clean copy of some chunk · one_clean_copy
-      → rock-solid explain pg 1.1
+      → bring the down members back before anything else fails · rock-solid explain pg 1.1
   ■ 5 PGs with fewer clean copies than they should have · pg_short
-      → rock-solid explain pg 1.0
+      → wait for recovery · rock-solid explain pg 1.0
   ■ metadata group 2: short a voter: 2 of 3 up · group_short
-      → rock-solid explain group 2
+      → bring a voter's node back · rock-solid explain group 2
   ■ node-3 is down in the cluster map · member_down
-      → rock-solid explain node node-3
+      → bring the node back before its refill starts · rock-solid explain node node-3
   ■ web/web-0's mount of volume web/shared on node-1 is cut off · mount_cut_off
-      → rock-solid explain mount web/web-0
+      → restart the pod, so its application reopens its files · rock-solid explain mount web/web-0
   ■ can't reach node-2, which the cluster map marks up (Kubernetes: Ready; loop port open, admin port not accepting) · node_unreached
-      → rock-solid explain node node-2
+      → check the node's admin port · rock-solid explain node node-2
 coming up
   ■ rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns · rebuild_pending
-      → rock-solid explain disk 3
+      → bring the disk back before its rebuild starts · rock-solid explain disk 3
 nodes     2 up, node-3 down (cluster map); can't reach node-2, node-3
 pgs       6: 0 with all copies, 5 short, 1 at risk, 0 unavailable, 0 unknown; 1 recovering
 groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease

@@ -535,7 +535,7 @@ func TestExplainNodeSaysHowOldItsAnswerWas(t *testing.T) {
 func TestStatusSaysFlapDampingHoldsADownNode(t *testing.T) {
 	cl := degraded()
 	cl.node(10).Leader.Disks[2].Damped = true
-	want := "■ node-3 is down in the cluster map; flap damping holds disk 3 down until its heartbeats have been normal for flap_window · member_down\n      → rock-solid explain disk 3"
+	want := "■ node-3 is down in the cluster map; flap damping holds disk 3 down until its heartbeats have been normal for flap_window · member_down\n      → bring the node back before its refill starts · rock-solid explain disk 3"
 	if got := cl.status().Text(); !strings.Contains(got, want) {
 		t.Errorf("status says\n%s\nwant it to hold\n%s", got, want)
 	}

@@ -137,9 +137,11 @@ func (st *Status) Text() string {
 		}
 		for _, it := range its {
 			b.WriteString(fmt.Sprintf("  ■ %s · %s\n", it.Text, it.Rule))
+			b.WriteString("      → " + it.Action)
 			if it.Explain != "" {
-				b.WriteString(fmt.Sprintf("      → %s\n", it.Explain))
+				b.WriteString(" · " + it.Explain)
 			}
+			b.WriteString("\n")
 		}
 	}
 	items("now", st.Now)

@@ -120,7 +120,7 @@ Data is safe: of the PGs known, every chunk has two clean copies or the one its 
 → next: rock-solid explain group 2
 now
   ■ metadata group 2: 1 of 3 voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata · group_short
-      → rock-solid explain group 2
+      → bring a voter's node back · rock-solid explain group 2
 coming up
   nothing
 nodes     1 up
@@ -131,8 +131,8 @@ map       the leading voter node-1's, applied index 13, table 7
 ```
 
 `status` reads every daemon's admin port directly, sets each report beside the cluster map, and prints
-one state with the sentence behind it, the items under **now** and **coming up**, each with the command
-that explains it, and a summary. Its exit code is the state (here 1, Degraded). The file's metadata lives
+one state with the sentence behind it, the items under **now** and **coming up**, each with what to do and the
+command that explains it, and a summary. Its exit code is the state (here 1, Degraded). The file's metadata lives
 in a metadata group, replicated by three voters on three nodes that hold metadata; with one storage node it
 has one, so this cluster reads **DEGRADED**. That is expected here: on three storage nodes the same steps
 read **HEALTHY**. `--nodes` names where

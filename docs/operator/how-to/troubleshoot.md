@@ -23,14 +23,14 @@ Data is safe: of the PGs known, every chunk has two clean copies or the one its 
 → next: rock-solid explain pg 1.1
 now
   ■ 6 PGs with fewer clean copies than they should have · pg_short
-      → rock-solid explain pg 1.1
+      → wait for recovery · rock-solid explain pg 1.1
   ■ metadata group 8: short a voter: 2 of 3 up · group_short
-      → rock-solid explain group 8
+      → bring a voter's node back · rock-solid explain group 8
   ■ node-6 is down in the cluster map · member_down
-      → rock-solid explain node node-6
+      → bring the node back before its refill starts · rock-solid explain node node-6
 coming up
   ■ rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns · rebuild_pending
-      → rock-solid explain disk 4
+      → bring the disk back before its rebuild starts · rock-solid explain disk 4
 nodes     2 up, node-6 down (cluster map); can't reach node-6
 pgs       8: 2 with all copies, 6 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
 groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease

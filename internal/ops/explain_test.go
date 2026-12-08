@@ -150,3 +150,16 @@ func TestExplainNodeCountsSendsLostWithNoConnection(t *testing.T) {
 		t.Fatalf("explain node: %v\n%s", err, s)
 	}
 }
+
+// Every status item shows its rule's action beside its explain command, not only the first
+// item's command on the "next" line.
+func TestStatusItemsShowTheirRulesAction(t *testing.T) {
+	s := degraded().status()
+	text := s.Text()
+	for _, it := range append(s.Now, s.Coming...) {
+		want := "      → " + RuleByID(it.Rule).Action + " · " + it.Explain + "\n"
+		if it.Action != RuleByID(it.Rule).Action || !strings.Contains(text, "· "+it.Rule+"\n"+want) {
+			t.Errorf("item %s lacks its rule's action %q:\n%s", it.Rule, want, text)
+		}
+	}
+}

@@ -91,7 +91,7 @@ func RuleByID(id string) *Rule {
 // item is an item of rule id.
 func item(id, text, explain string) Item {
 	r := RuleByID(id)
-	return Item{State: r.Raises, Name: StateName(r.Raises), Rule: id, Text: text, Explain: explain}
+	return Item{State: r.Raises, Name: StateName(r.Raises), Rule: id, Text: text, Explain: explain, Action: r.Action}
 }
 
 // temperatureWarning is the critical warning's temperature bit: a drive too hot or too cold, which

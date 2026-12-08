@@ -77,6 +77,10 @@
     "coming_up": {
       "items": {
         "properties": {
+          "action": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "explain": {
             "type": "string",
             "x-rock-solid-name": true
@@ -940,6 +944,10 @@
     "now": {
       "items": {
         "properties": {
+          "action": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "explain": {
             "type": "string",
             "x-rock-solid-name": true
