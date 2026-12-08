@@ -3,8 +3,18 @@ package meta
 import (
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
+
+// purgeHeld is sv.Purge once sv holds a session table fetched in the term.
+func purgeHeld(ctx *core.Context, sv *Server, s *Shard, out *Output) []PurgePunch {
+	sv.reg.own(s)
+	if ask := sv.FetchSessions(); ask != 0 {
+		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 1}, ask)
+	}
+	return sv.Purge(ctx, s, out, nil)
+}
 
 // putRecord puts volume vol's record, in pool.
 func putRecord(vol uint32, pool core.PoolID) Op {
@@ -35,7 +45,7 @@ func TestAPurgerPassesOverAVolumeWithNoRecord(t *testing.T) {
 	sv := NewServer()
 	for range 20 {
 		var ps []PurgePunch
-		c.call(l, func(ctx *core.Context, out *Output) { ps = sv.Purge(ctx, c.n[l].s, out, nil) })
+		c.call(l, func(ctx *core.Context, out *Output) { ps = purgeHeld(ctx, sv, c.n[l].s, out) })
 		for _, p := range ps {
 			if p.Volume == 2 {
 				if p.Pool != 2 {
@@ -53,4 +63,41 @@ func TestAPurgerPassesOverAVolumeWithNoRecord(t *testing.T) {
 		c.settle()
 	}
 	t.Fatal("the purger never reached volume 2's entry past volume 1's, which has no record")
+}
+
+// A purge entry an earlier owner wrote may exist only because it acted on an acknowledgment that
+// counted a store marked down, which still orders a fenced session's late write: the group's new
+// purger sends no punch before it holds a session table fetched in its term, and each punch names
+// that table's acknowledged version as its floor. Planted (noFloor), the purger punches at once
+// under floor 0, which such a store orders ahead of the late write (the purge model's
+// neg-punch-no-floor).
+func TestAPurgersPunchNamesItsServersAcknowledgedVersion(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		c := newGroup(t, 3, false)
+		c.renewLeases()
+		l := c.elect()
+		c.heartbeat()
+		key := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: 1 << SeqBits, Tag: SlotPurge, ID: 1<<SeqBits | 3})
+		c.txn(l, Txn{Ops: []Op{putRecord(1, 1), Put(key, AppendPurge(nil, Purge{Start: 0, End: 1}))}}, 1)
+		c.settle()
+		sv := NewServer()
+		sv.pplant.noFloor = plant
+		var ps []PurgePunch
+		c.call(l, func(ctx *core.Context, out *Output) { ps = sv.Purge(ctx, c.n[l].s, out, nil) })
+		if plant {
+			if len(ps) != 1 || ps[0].Floor != 0 {
+				t.Fatalf("planted, the purger sent %+v before its term's table", ps)
+			}
+			continue
+		}
+		ask := sv.FetchSessions()
+		if len(ps) != 0 || ask == 0 {
+			t.Fatalf("the purger sent %+v before its term's table, asking %d", ps, ask)
+		}
+		sv.SetSessions(&chunkstore.SessionTable{Version: 7, Acked: 6, Next: 1}, ask)
+		c.call(l, func(ctx *core.Context, out *Output) { ps = sv.Purge(ctx, c.n[l].s, out, nil) })
+		if len(ps) != 1 || ps[0].Floor != 6 {
+			t.Fatalf("with a table acknowledging version 6 the purger sent %+v", ps)
+		}
+	}
 }

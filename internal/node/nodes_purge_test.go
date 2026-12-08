@@ -30,7 +30,7 @@ const (
 	fsGroup    = 20
 	purgeFiles = 8
 	fileChunks = 4
-	invPunch   = "a purger's punch leaves a device only under its term's lease"
+	invPunch   = "a purger's punch leaves a device only under its term's lease, naming its acknowledged session-table version"
 	invPurged  = "every purge entry is consumed and its chunks freed"
 )
 
@@ -47,6 +47,8 @@ type purgeRun struct {
 	token   uint64
 	sentAt  core.Tick
 	punches int
+	// floored counts the punches that named a session-table floor above 0.
+	floored int
 	// failovers counts the filesystem group's leaders seen after the first.
 	failovers int
 	lastLead  *meta.RoundShard
@@ -73,7 +75,7 @@ func newPurgeRunOf(t testing.TB, seed uint64, p purgePlants, d runDisk) *purgeRu
 }
 
 // checkPunch records a purger's punch sent while its device's replica of the shard does not lead
-// the punch's term under its lease.
+// the punch's term under its lease, or naming a floor below the acknowledged version its device holds.
 func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 	var u chunkstore.Update
 	if k, err := chunkstore.Peek(a.Msg.Inline()); err != nil || k != chunkstore.KindPunch || chunkstore.DecodeUpdate(a.Msg.Inline(), 0, &u) != nil ||
@@ -92,6 +94,12 @@ func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 		sh.Shard().Raft().LeaseRead(dm.l.Context())
 	if !ok && r.punchErr == nil {
 		r.punchErr = fmt.Errorf("at %d device %#x sent a punch of shard %d's term %d to %+v without that term's lease", r.s.Time(), dm.dl.Cfg.Device, u.Shard, u.Term, a.Peer)
+	}
+	if u.Floor > 0 {
+		r.floored++
+	}
+	if dm.dl.D != nil && u.Floor < dm.dl.D.sess.Acked && r.punchErr == nil {
+		r.punchErr = fmt.Errorf("at %d device %#x sent a punch naming floor %d below its acknowledged version %d", r.s.Time(), dm.dl.Cfg.Device, u.Floor, dm.dl.D.sess.Acked)
 	}
 }
 
@@ -297,7 +305,10 @@ func (r *purgeRun) finish(n int) error {
 		r.purgeErr = fmt.Errorf("at %d purge entries left %v, stores %v, unsettled %q", r.s.Time(), !r.purged(), r.storeErr, r.unsettled())
 		return r.inv.Check()
 	}
-	r.t.Logf("purged at %d after %d failovers, %d punches over the network", r.s.Time(), r.failovers, r.punches)
+	r.t.Logf("purged at %d after %d failovers, %d punches over the network, %d naming a floor", r.s.Time(), r.failovers, r.punches, r.floored)
+	if r.punches > 0 && r.floored == 0 && r.punchErr == nil {
+		r.punchErr = fmt.Errorf("none of %d punches named a session-table floor", r.punches)
+	}
 	return r.inv.Check()
 }
 
