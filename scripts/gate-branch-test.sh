@@ -58,7 +58,7 @@ configs=$(cd models && ls -- */ci*.cfg */neg-*.cfg | grep -c .)
 plan() {
 	local what=$1 want=$2 got
 	shift 2
-	jobs=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh)
+	jobs=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh)
 	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$jobs")
 	[ "$got" = "$want" ] || { echo "gate-branch-test: plan, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
 	[ "$(jq '[.[].configs | split(" ")[]] | length' <<<"$jobs")" = "$configs" ] || { echo "gate-branch-test: plan, $what: not every configuration once" >&2; exit 1; }
@@ -67,6 +67,9 @@ plan "a pull request" "hosted" EVENT=pull_request
 plan "the Mac down" "hosted sys2" MAC_RUNNERS=
 plan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 plan "sys2's service down" "hosted rs-mac" SYS2_UP=no
+# A sys2 job yields work.slice to the box's other work: a load over 4 leaves it under 4 of the slice's 8 threads.
+plan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
+plan "the box's load at 4" "hosted rs-mac sys2" SYS2_LOAD=4
 plan "the hour before the nightly conform" "hosted rs-mac" NOW=1700
 plan "a minute past the nightly conform's cron" "hosted rs-mac sys2" NOW=1748
 # conform-explore fires Wednesday and Saturday at 02:47 +07, Tuesday and Friday at 19:47 UTC.
@@ -87,7 +90,7 @@ idle=$jobs
 seedsplan() {
 	local what=$1 want=$2 got
 	shift 2
-	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh --seeds)
+	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh --seeds)
 	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$seeds")
 	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
 	got=$(jq -r '.[].units' <<<"$seeds" | awk '{ split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
@@ -96,15 +99,16 @@ seedsplan() {
 	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: not every seed once: $got" >&2; exit 1; }
 }
 seedsplan "a pull request" "hosted" EVENT=pull_request
-seedsplan "the Mac down" "hosted" MAC_RUNNERS=
-seedsplan "the Mac's heartbeat 10 minutes old" "hosted" MAC_RUNNERS=2@999700
-seedsplan "the Mac up, with conform" "hosted rs-mac" CONFORM=true
+seedsplan "the Mac down" "hosted sys2" MAC_RUNNERS=
+seedsplan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
+seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
+seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
 [ "$(jq -r '.[] | select(.runner == "rs-mac") | .units' <<<"$seeds" | grep -c '^internal/node ')" = 0 ] ||
 	{ echo "gate-branch-test: --seeds: a part of internal/node, slow on macOS, on rs-mac" >&2; exit 1; }
 [ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
 	$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
-seedsplan "the Mac up" "hosted rs-mac"
+seedsplan "the Mac up" "hosted rs-mac sys2"
 idleseeds=$seeds idlemac=$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")
 # --seed-times: a test's parts in the log, a Mac part at 3 times, scaled to all its parts; other rows kept.
 printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
@@ -150,25 +154,30 @@ jq -n '[range(20) | {status: "queued", labels: ["ubuntu-latest"]}] + [range(4) |
 	+ [{status: "in_progress", labels: ["self-hosted", "sys2"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
 plan "every runner 300 s back, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$jobs" = "$idle" ] || { echo "gate-branch-test: plan, every runner 300 s back: not the plan of an idle GitHub" >&2; exit 1; }
-[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 0 sys2 0" ] ||
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 0 sys2 0" ] ||
 	{ echo "gate-branch-test: --self-hosted with 4 rs-mac and 1 sys2 jobs busy: not \"rs-mac 0 sys2 0\"" >&2; exit 1; }
 # 12-07: 93 hosted jobs queued or running elsewhere give the self-hosted runners more.
 jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 2 sys2 1" ] ||
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 2 sys2 1" ] ||
 	{ echo "gate-branch-test: --self-hosted with no self-hosted job busy: not \"rs-mac 2 sys2 1\"" >&2; exit 1; }
 plan "a crowded GitHub, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$jobs")" -gt "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$idle")" ] ||
 	{ echo "gate-branch-test: plan, a crowded GitHub: no more self-hosted jobs than with GitHub idle" >&2; exit 1; }
 # 12-08: the Macs ended their parts in 12 to 30 minutes and idled while 7 or 8 hosted seeds jobs queued for hours.
-seedsplan "a crowded GitHub" "hosted rs-mac" GITHUB_RUN_ID=6
+seedsplan "a crowded GitHub" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")" -gt "$idlemac" ] ||
 	{ echo "gate-branch-test: --seeds, a crowded GitHub: no more parts on rs-mac than with GitHub idle" >&2; exit 1; }
+# While GitHub is backed up each Mac runner takes jobs of at most 900 s one after another, rather than one and
+# then idle while the gate's hosted seeds jobs queue, and sys2 takes some too (the runners above).
+[ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$seeds")" -gt 2 ] ||
+	{ echo "gate-branch-test: --seeds, a crowded GitHub: no more rs-mac jobs than its 2 runners" >&2; exit 1; }
 # A Mac seeds job has 60 minutes, its wait in the Mac's ledger included (12-08: up to 11.5 minutes), and 12-08's took
 # up to 2.25 times their plan: however crowded GitHub is, no Mac job is planned past the 900 s its runner books there.
 cp "$XDG_CACHE_HOME/jobs-5.json" "$XDG_CACHE_HOME/saved-jobs"
 jq -n '[range(110) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+# Two Macs and sys2 end every part before a hosted job would start.
 for m in 1 2; do
-	seedsplan "110 hosted jobs elsewhere, $m Mac runners" "hosted rs-mac" GITHUB_RUN_ID=6 MAC_RUNNERS=$m@1000000
+	seedsplan "110 hosted jobs elsewhere, $m Mac runners" "$([ $m = 2 ] || echo "hosted ")rs-mac sys2" GITHUB_RUN_ID=6 MAC_RUNNERS=$m@1000000
 	longest=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1, $2 }' | while read -r p t; do
 		echo "$p $t $(awk -v p="$p" -v t="$t" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)"
 	done | jq -Rn --argjson seeds "$seeds" '[inputs | split(" ") | {key: "\(.[0]) \(.[1])", value: (.[2] | if . == "" then 600 else tonumber end)}]
@@ -180,7 +189,7 @@ for m in 1 2; do
 done
 # 10 hosted jobs running and none queued leave 10 runners free: the plan of an idle GitHub.
 jq -n '[range(10) | {status: "in_progress", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-seedsplan "10 hosted jobs running elsewhere" "hosted rs-mac" GITHUB_RUN_ID=6
+seedsplan "10 hosted jobs running elsewhere" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$seeds" = "$idleseeds" ] || { echo "gate-branch-test: --seeds, 10 hosted jobs running and runners free: not the plan of an idle GitHub" >&2; exit 1; }
 cp "$XDG_CACHE_HOME/saved-jobs" "$XDG_CACHE_HOME/jobs-5.json"
 # A nightly models run's hosted jobs past its max-parallel wait on it, not for a runner: only its 5 running count,
@@ -191,7 +200,7 @@ jq -n '[range(20) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' 
 jq '. + [{databaseId: 10, workflowName: "models", event: "schedule", headSha: "0"}]' "$XDG_CACHE_HOME/saved-runs" >"$XDG_CACHE_HOME/runs-in_progress.json"
 for q in 0 38; do
 	jq -n --argjson q $q '[range(5) | {status: "in_progress", labels: ["ubuntu-latest"]}] + [range($q) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-10.json"
-	seedsplan "a nightly with $q jobs queued" "hosted rs-mac" GITHUB_RUN_ID=6
+	seedsplan "a nightly with $q jobs queued" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 	eval "nightly$q=\$seeds"
 done
 [ "$nightly0" = "$nightly38" ] || { echo "gate-branch-test: --seeds: a nightly's queued models jobs counted as holding runners" >&2; exit 1; }
