@@ -67,6 +67,29 @@ plan "sys2's service down" "hosted rs-mac" SYS2_UP=no
 plan "the hour before the nightly conform" "hosted rs-mac" NOW=0300
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
+# --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
+# so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
+# request; with conform, the gate's hosted jobs stay within 20.
+seedsplan() {
+	local what=$1 want=$2 got
+	shift 2
+	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2 SYS2_UP=yes NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh --seeds)
+	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$seeds")
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
+	got=$(jq -r '.[].units' <<<"$seeds" | awk '{ split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
+		END { for (t in k) { n = split(k[t], a, " "); ok = 1; for (i = 1; i <= n; i++) ok = ok && a[i] == n && seen[t " " (i - 1) "/" n] == 1; print t, (ok ? "once" : "not once") } }' | sort)
+	got=$(diff <(echo "$got") <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1, $2, "once" }' | sort) | grep '^[<>]' | head -3) || true
+	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: not every seed once: $got" >&2; exit 1; }
+}
+seedsplan "a pull request" "hosted" EVENT=pull_request
+seedsplan "the Mac down" "hosted" MAC_RUNNERS=
+seedsplan "the Mac up, with conform" "hosted rs-mac" CONFORM=true
+[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
+	$(grep -o "inputs.scripted && '[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
+	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
+plan "the Mac running seeds jobs" "hosted rs-mac sys2" SEEDS="$seeds"
+[ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$jobs")" -lt "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$idle")" ] ||
+	{ echo "gate-branch-test: plan, the Mac running seeds jobs: as many model jobs on rs-mac as with the Mac idle" >&2; exit 1; }
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
 # runner, so it shares no cache key; a try run, 5; gate runs 7, on the commit before the last spec change, and 8,
