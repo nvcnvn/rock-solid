@@ -435,16 +435,18 @@ MarkDisk(d, to) ==
     /\ UNCHANGED <<reqIv, reports, recd>>
 
 \* A refill replaces a member with another disk in one table only once the
-\* disk is gone. A member merely down may hold the last copy of a version, so
-\* its refill is an Add, which keeps it as a leaving member. An up member
-\* replaced stands for an operator's edit, which the model lets take any member
-\* but a leaving one: that stays until a recovered report removes it, however
-\* long it is down, or its disk is gone. With RefillSoleHolder a refill deletes
-\* a member merely down.
+\* disk is gone. A member down, up or in maintenance may hold the last copy of
+\* a version, so its refill or move is an Add, which keeps it as a leaving
+\* member until a recovered report removes it, however long it is down, or its
+\* disk is gone. With RefillSoleHolder a refill deletes a member merely down;
+\* with ReplaceUp a member up or in maintenance goes in the table that adds its
+\* replacement.
 Replace(p, old, new) ==
     /\ old \in Mem(p, Cur(p))
     /\ old \notin ivs[p][Cur(p)].lv
-    /\ St(p, Cur(p), old) # "down" \/ dnode[old] = 0 \/ Bug("RefillSoleHolder")
+    /\ \/ dnode[old] = 0
+       \/ St(p, Cur(p), old) = "down" /\ Bug("RefillSoleHolder")
+       \/ St(p, Cur(p), old) # "down" /\ Bug("ReplaceUp")
     /\ new \notin Mem(p, Cur(p))
     /\ dnode[new] # 0
     /\ LET m == ivs[p][Cur(p)].mem
@@ -3204,12 +3206,15 @@ Reformatted == Plan(<<Repl(1, 3, 4)>>, Partial, {"format"})
 MaintKeepsPrimary == Plan(<<Mark(3, "maint"), Mark(3, "up")>>, Session, {"die"})
 \* PG 2's primary in maintenance: the primary moves to 3 and back.
 PrimaryAway == Plan(<<Mark(2, "maint"), Mark(2, "up")>>, Session, {"die"})
-\* A replica replaced under a primary that stays, then the primary replaced.
-ReplicaThenPrimary == Plan(<<Repl(2, 3, 1), Repl(2, 2, 3)>>, Session, {})
-\* The primary replaced, then the other member in maintenance.
-PrimaryThenMaint == Plan(<<Repl(2, 2, 1), Mark(3, "maint")>>, Session, {})
-\* A replica replaced, then the primary in maintenance.
-ReplicaThenMaint == Plan(<<Repl(2, 3, 1), Mark(2, "maint")>>, Session, {"restart"})
+\* A replica moved under a primary that stays, then the primary moved to the
+\* replica's old disk, which leads from the table that adds it: live in
+\* interval 1, not in the interval before.
+ReplicaThenPrimary == Plan(<<AddM(2, 3, 1), RemoveM(2), Tab(2, <<3, 1, 2>>, <<"up", "up", "up">>, {2})>>, Session, {})
+\* The primary moved to an empty disk, which leads from the table that adds it,
+\* then the other member in maintenance.
+PrimaryThenMaint == Plan(<<Tab(2, <<1, 3, 2>>, <<"up", "up", "up">>, {2}), Mark(3, "maint")>>, Session, {})
+\* A replica moved, then the primary in maintenance, so the new disk leads.
+ReplicaThenMaint == Plan(<<Tab(2, <<2, 1, 3>>, <<"up", "up", "up">>, {3}), Mark(2, "maint")>>, Session, {"restart"})
 \* A primary restart with no membership change, and the daemon's successor.
 Restarted == Plan(<<>>, Session, {"restart", "die"})
 \* PG 2 below min_live while its primary stays, then the primary moved away.
@@ -3234,6 +3239,9 @@ LonePlans == {LoneCopy}
 \* and a member that lists its chunk.
 LoneSwap == Plan(<<Mark(3, "down"), Repl(2, 3, 1), Mark(2, "down"), Repl(2, 2, 3)>>, Partial2, {})
 StrandPlans == {LoneSwap}
+\* neg-replace-up: PG 2's member 3 in maintenance, W acknowledged on primary 2
+\* alone, then 2, up, replaced by empty disk 1.
+ReplaceUpPlans == {Plan(<<Mark(3, "maint"), Repl(2, 2, 1)>>, <<Partial2[1]>>, {})}
 \* ci-refills: a member refilled and removed; the other member down while it
 \* leaves and back; or the leaving member back in that member's place.
 RefillDone == Plan(<<Mark(3, "down"), AddM(2, 3, 1), RemoveM(2)>>, Partial2, {})
@@ -3342,9 +3350,10 @@ GiveUpStoppedPlans == WithFlags({Plan(TwoLost, Partial2, {})}, {"past"})
 \* maintenance, and then moves the primary to node 4 with node 1 in maintenance.
 GiveUpFoundPlans == {Plan(<<GiveUpM(2)>>, <<Partial2[1]>>, {})}
 GiveUpCandidatePlans == {Plan(<<TwoLost[1], GiveUpM(2)>>, <<Partial2[1]>>, {})}
-\* neg-give-up-not-stopped replaces up disk 3 by node 1 and gives up the new
-\* interval before it activates, while disks 2 and 3 hold W1.
-GiveUpNotStoppedPlans == {Plan(<<Repl(2, 3, 1), GiveUpM(2)>>, <<Partial2[1]>>, {})}
+\* neg-give-up-not-stopped moves disk 3 to node 1, removes it, and gives up the
+\* new interval before it activates, while disk 3, named by the last activated
+\* interval, holds W1.
+GiveUpNotStoppedPlans == {Plan(<<AddM(2, 3, 1), RemoveM(2), GiveUpM(2)>>, <<Partial2[1]>>, {})}
 \* ci-giveup-two-chunks: TwoLost with W1 on chunk 2 and a write to chunk 1, both
 \* chunks in PG 2, so an unfound give-up of one must keep the other.
 ChunksInPG2 == [c \in Chunks2 |-> 2]
@@ -3459,17 +3468,30 @@ WholeRangePlans == {Plan(<<Mark(1, "down")>>, <<Resend[1], [Resend[1] EXCEPT !.c
 \* the member refusal, neg-resend-recovery-ids the member made primary, and
 \* neg-resend-no-watermark and neg-resend-trim-on-answer TrimPlans.
 
-\* ci-peering checks the plans with membership changes alone, but one;
+\* ci-peering and ci-peering-primary check the plans with membership changes
+\* alone, but one, split by whether a replica or the primary changes first;
 \* ci-restarts-at1..3 those with a restart or a format, under which a decision
 \* can stop short of activation (CanStall), and ci-restarts-moved that one,
 \* DownBackMoved, at 1.5 million states the largest by far.
-PeerPlans ==
-    {RemovedAndBack, PrimaryBack, MaintKeepsPrimary, PrimaryAway, ReplicaThenPrimary,
-     PrimaryThenMaint, BelowMinLive, MaintMerges, LateReport}
+PeerPlansReplica ==
+    {RemovedAndBack, MaintKeepsPrimary, ReplicaThenPrimary, BelowMinLive, MaintMerges, LateReport}
+PeerPlansPrimary == {PrimaryBack, PrimaryAway, PrimaryThenMaint}
+PeerPlans == PeerPlansReplica \cup PeerPlansPrimary
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
 \* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
+\* At step 2 ReplicaThenMaint, whose moved replica stays a leaving member, is
+\* past the budget alone, so ci-restarts-at2 checks it with node 1 restarting
+\* and ci-restarts-at2-maint with node 2 or 3: with one fault at most, a
+\* behavior restarts one node or none, so the parts cover it all.
 RestartPlansMoved == {DownBackMoved}
 RestartPlansStill == WithFlags(RestartPlans \ RestartPlansMoved, {"late"})
+RestartPlansMaint == WithFlags({ReplicaThenMaint}, {"late"})
+RestartPlansAt2 == (RestartPlansStill \ RestartPlansMaint) \cup WithFlags(RestartPlansMaint, {"aimed1"})
+RestartPlansAt2Maint == WithFlags(RestartPlansMaint, {"aimed"}) \cup WithFlags(RestartPlansMaint, {"stop2"})
+\* neg-report-before-activate: ReplicaThenMaint with no restart. The decision
+\* of the interval that adds disk 1 stalls once the maintenance table follows
+\* it, so the new member never gets the kept write's list.
+ReportBeforeActivatePlans == {[ReplicaThenMaint EXCEPT !.f = {}]}
 \* DownBackMoved with node 2 restarted once and two whole writes to chunk 1's
 \* one block, the second once the first is acknowledged: disk 2, recovered
 \* under a version of its interval that disk 3 lacks, restarts and becomes
@@ -3490,9 +3512,13 @@ LeftDownPlans == {Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), Remov
 LeftBackPlans == {[Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), RemoveM(2),
                           Tab(2, <<2, 1, 3>>, <<"up", "up", "up">>, {})>>, <<Partial2[1]>>, {"restart", "stop2"})
                      EXCEPT !.k = 2]}
-\* neg-settle-left-early: a replica restarted and replaced, then the primary in
-\* maintenance, so the replaced replica answers peering of the next interval.
-ReplicaThenMaintPlans == {ReplicaThenMaint}
+\* neg-settle-left-early: a replica restarted and swapped out in one table
+\* (ReplaceUp), then the primary in maintenance, so the swapped-out replica
+\* answers peering of the next interval. A replica leaves the current interval
+\* while an earlier one names it only by such a swap: moved by Add and Remove,
+\* it leaves only once the new member recovered, and TLC finds no write lost
+\* to an early settle then (the same plan with AddM and RemoveM passes).
+SwapThenMaintPlans == {Plan(<<Repl(2, 3, 1), Mark(2, "maint")>>, Session, {"restart"})}
 
 \* ci-tears lists any member Entry leaves off, on a plan that peers twice over
 \* a member's list, and whose later table stops some members persisting at the
@@ -3582,12 +3608,14 @@ OwnFailMaint == Plan(<<Mark(2, "maint"), Mark(2, "up")>>, Partial2, {"ownfail"})
 \* A primary with a pending version moves away and back, skipping the table
 \* between, and its peering drops the version.
 RotBack == Plan(<<Rot(2), Rot(2)>>, Session, {})
-\* PG 2's primary replaced while its other member's disk is formatted, so that
-\* a peering message for the old disk ID reaches the node.
-FormatAtPeering == Plan(<<Repl(2, 2, 1)>>, Session, {"format"})
-\* The same, then the formatted member replaced by its new disk: recovery of
-\* the new primary reads from a disk ID its node no longer has.
-FormatAtRecovery == Plan(<<Repl(2, 2, 1), Repl(2, 3, 4)>>, Session, {"format"})
+\* PG 2's primary moved to an empty disk, which leads from the table that adds
+\* it, while its other member's disk is formatted, so that a peering message
+\* for the old disk ID reaches the node.
+FormatAtPeering == Plan(<<Tab(2, <<1, 3, 2>>, <<"up", "up", "up">>, {2})>>, Session, {"format"})
+\* The same, then the old primary removed and the formatted member replaced by
+\* its new disk: recovery of the new primary reads from a disk ID its node no
+\* longer has.
+FormatAtRecovery == Plan(<<Tab(2, <<1, 3, 2>>, <<"up", "up", "up">>, {2}), RemoveM(2), Repl(2, 3, 4)>>, Session, {"format"})
 \* Writes taken at min_live 1 with a member down; the member returns, min_live
 \* rises to 2, and the primary moves to the returned member, which alone an
 \* interval judged by the new min_live would ask.
@@ -3625,12 +3653,21 @@ FillSourcePlans == {Plan(<<>>, TwoWhole, {"fill", "aimed"})}
 \* FillSourcePlans with a restart of node 1 after: replay gates what disk 1
 \* never settled.
 FillSourceRestartPlans == {[Plan(<<>>, TwoWhole, {"fill", "restart", "aimed1"}) EXCEPT !.k = 2]}
-\* ci-faults and ci-faults-more split FaultPlans, each under the 300 s budget:
-\* MinLiveRaised fits only with PG 2 alone, and deep-faults-more checks it with both.
+\* ci-faults, ci-faults-own-maint and ci-faults-more split FaultPlans, each
+\* within the budget: OwnFailMaint alone has about as many states as the rest,
+\* and MinLiveRaised fits only with PG 2 alone (deep-faults-more checks it with
+\* both).
 FaultPlansFail == WithFlags({MemberFails, MemberFails3, FailRestart, OwnFails, RefusedOwnFails, FailMoved, OwnFailMoved,
-                             FailDown, OwnFailDown, FailMaint, OwnFailMaint, RotBack, FormatAtPeering, FormatAtRecovery}, {"past", "late"})
+                             FailDown, OwnFailDown, FailMaint, RotBack, FormatAtPeering, FormatAtRecovery}, {"past", "late"})
+FaultPlansOwnMaint == WithFlags({OwnFailMaint}, {"past", "late"})
 FaultPlansMore == {MinLiveRaised}
-FaultPlans == FaultPlansFail \cup FaultPlansMore
+FaultPlans == FaultPlansFail \cup FaultPlansOwnMaint \cup FaultPlansMore
+\* neg-recovery-read-old-disk checks FormatAtRecovery alone, whose old primary
+\* stays a leaving member until its recovered report.
+RecoveryOldDiskPlans == WithFlags({FormatAtRecovery}, {"past", "late"})
+\* ci-faults-own-restart: a primary's own log fails a version, then the node
+\* restarts with no memory of it.
+OwnRestartPlans == WithFlags({[Plan(<<>>, Partial2, {"ownfail", "restart"}) EXCEPT !.k = 2]}, {"past", "late"})
 
 \* ci-leases: PG 2's primary is node 2, whose CLOCK_BOOTTIME runs at its raw
 \* rate or 22.6% slow; node 3, its only grantor, runs 4% slow or fast, with
@@ -3680,10 +3717,12 @@ HandoverReboot == [Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "reboot", "cu
 HandoverCut == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "cut", "heal", "exact"})
 \* messages delayed any time.
 HandoverSlow == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "slow", "exact"})
-\* Interval 2 of PG 2 replaces 3 with 1 under primary 2, which serves reads
-\* under 1's grant; interval 3 puts 1 in maintenance; interval 4 moves the
-\* primary to 3, which was live in interval 1 but not in 2 or 3.
-Maintenance == Plan(<<Repl(2, 3, 1), Mark(1, "maint"), Repl(2, 2, 3)>>, <<>>, {"isolate2", "exact"})
+\* Interval 2 of PG 2 adds 1 under primary 2, 3 leaving; interval 3 puts 3 in
+\* maintenance, so 2 serves reads under 1's grant; interval 4 puts 2 and 1 in
+\* maintenance and 3 back up, so the primary moves to 3, which was not up in
+\* interval 3.
+Maintenance == Plan(<<AddM(2, 3, 1), Mark(3, "maint"),
+                      Tab(2, <<2, 3, 1>>, <<"maint", "up", "maint">>, {3})>>, <<>>, {"isolate2", "exact"})
 \* The Raft group, node 1 its leader in term 1 at the start and node 3 fast,
 \* with leader transfer;
 RaftTransfer == [Plan(<<>>, <<>>, {"raft", "transfer", "fast"}) EXCEPT !.t = 300]
