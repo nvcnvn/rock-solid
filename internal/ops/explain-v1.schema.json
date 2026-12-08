@@ -1314,6 +1314,22 @@
       },
       "type": "array"
     },
+    "pgs_copies_unknown": {
+      "items": {
+        "properties": {
+          "pg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "pgs_left_one_copy_if_lost": {
       "items": {
         "properties": {

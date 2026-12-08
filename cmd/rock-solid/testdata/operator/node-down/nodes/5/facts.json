@@ -58,6 +58,10 @@
     "reserve_segments": 774,
     "stalled": false
    },
+   "log_writes": {
+    "data_blocks": 10,
+    "disk_blocks": 37
+   },
    "loop": 1,
    "member_ack_p99": null,
    "oldest_io_age_us": 0,
@@ -77,6 +81,24 @@
    "reserve_blocks": 12384,
    "room_blocks": 16575,
    "run": "10261280837379863515",
+   "segments": {
+    "free": 4091,
+    "quarantined": 0,
+    "slot": 0,
+    "used": 4,
+    "used_by_live_tenth": [
+     2,
+     0,
+     2,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
    "session_table_version": 1,
    "state": "open",
    "table_epoch": 6
@@ -133,6 +155,10 @@
     "reserve_segments": 774,
     "stalled": false
    },
+   "log_writes": {
+    "data_blocks": 0,
+    "disk_blocks": 7
+   },
    "loop": 2,
    "member_ack_p99": null,
    "oldest_io_age_us": 0,
@@ -152,6 +178,24 @@
    "reserve_blocks": 12384,
    "room_blocks": 16575,
    "run": "14656110484598081090",
+   "segments": {
+    "free": 4094,
+    "quarantined": 0,
+    "slot": 0,
+    "used": 1,
+    "used_by_live_tenth": [
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
    "session_table_version": 1,
    "state": "open",
    "table_epoch": 6

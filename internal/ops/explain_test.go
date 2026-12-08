@@ -136,6 +136,38 @@ func TestExplainGroupSaysWhichReplicasCatchUp(t *testing.T) {
 	}
 }
 
+// A follower its leader does not hear is cut off, not catching up, however far behind it is.
+func TestExplainGroupSaysAFollowerNotHeardIsCutOff(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Replicas[0].Followers[0].Match, c.node(1).Replicas[0].Followers[0].Live = 7, false
+	st := c.status()
+	d, _ := st.ExplainDoc("group", "2")
+	if r := d.Group.Replicas[1]; r.Progress != "cut off" || r.Behind != 3 {
+		t.Errorf("a follower not heard: %+v", r)
+	}
+	if s, _ := st.Explain("group", "2"); !strings.Contains(s, "replica 2 on disk 2, term 2, commit 10, follows replica 1, cut off: the leader does not hear it, 3 entries behind its commit\n") {
+		t.Errorf("explain group:\n%s", s)
+	}
+}
+
+// Status says how many groups are short a voter and which lose their majority if one more node
+// stops: a group with two voters on one node does, though one more voter stopping leaves it two.
+func TestStatusNamesGroupsLosingMajorityWithOneMoreNode(t *testing.T) {
+	c := newCluster(3)
+	if st := c.status(); st.GroupsShort != 0 || len(st.GroupsNoSpare) != 0 {
+		t.Fatalf("healthy: %d short, no spare %q", st.GroupsShort, st.GroupsNoSpare)
+	}
+	c.node(10).Ctl.Groups[1].Voters[2].Node = 1
+	if st := c.status(); !slices.Equal(st.GroupsNoSpare, []string{"metadata group 2"}) {
+		t.Errorf("two voters on node-1: no spare %q", st.GroupsNoSpare)
+	}
+	c = newCluster(3)
+	c.down(3, 1)
+	if st := c.status(); st.GroupsShort != 1 || !slices.Equal(st.GroupsNoSpare, []string{"metadata group 2"}) {
+		t.Errorf("disk 3 down: %d short, no spare %q", st.GroupsShort, st.GroupsNoSpare)
+	}
+}
+
 // Explain disk says what filled a log its store stopped on, and its cause says the log is full: in
 // #108 a store stopped for no free segment read as a stalled disk, and only the code showed that
 // its cleaner had nothing to take while one replica held the replay floor at 0.
@@ -313,6 +345,27 @@ func TestControlPlaneGroupGivesEachVotersProgress(t *testing.T) {
 	for _, vo := range d.Group.Voters {
 		if !slices.ContainsFunc(d.Group.Replicas, func(r GroupReplica) bool { return r.ID == vo.ID && r.Progress != "" && r.Progress != "unknown" }) {
 			t.Errorf("control-plane voter %d on node %d has no replica with its progress: %+v", vo.ID, vo.Node, d.Group.Replicas)
+		}
+	}
+}
+
+// Write amplification's verdict says what fill its figure matches, the disk's fill now, and advises
+// write_limit 80% only for a disk whose limit lets it fill past that.
+func TestWriteAmpAdvisesFromTheDisksFillAndLimit(t *testing.T) {
+	for _, tc := range []struct {
+		fill, limit, disk uint64
+		verdict, want     string
+		advice            bool
+	}{
+		{0, 20, 5400, "high", "past about 81% full (11.4 at 90%): the drive wears that many times faster than its data is written; it is 0% full now", false},
+		{88, 90, 11000, "high", "; it is 88% full now and its write limit lets it reach 90%: a pool write_limit of 80% keeps it under about 4.5", true},
+		{78, 80, 4500, "moderate", "between about 77% and 81% full", false},
+		{50, 90, 2000, "low", "under about 77% full; it is 50% full now", false},
+	} {
+		d := DiskStatus{Blocks: 100, Fill: tc.fill, LogFill: LogFill{LimitBlocks: tc.limit}, Writes: LogWrites{Data: 1000, Disk: tc.disk}}
+		_, verdict, why := d.writeAmp()
+		if verdict != tc.verdict || !strings.Contains(why, tc.want) || strings.Contains(why, "write_limit") != tc.advice {
+			t.Errorf("fill %d, limit %d, amplification %.1f: %s, %s", tc.fill, tc.limit, float64(tc.disk)/1000, verdict, why)
 		}
 	}
 }

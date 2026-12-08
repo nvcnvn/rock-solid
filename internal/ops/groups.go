@@ -8,6 +8,64 @@ import (
 	"time"
 )
 
+// GroupStatus is a metadata group, or the control-plane group: its voters, how many are up and
+// halted, the leader its replicas support, 0 for none, and each replica read.
+type GroupStatus struct {
+	Group    uint64         `json:"group"`
+	Control  bool           `json:"control_plane"`
+	Voters   []Voter        `json:"voters"`
+	Replicas []GroupReplica `json:"replicas"`
+	Up       uint32         `json:"up"`
+	Halted   uint32         `json:"halted"`
+	Leader   uint64         `json:"leader"`
+	Health   State          `json:"health"`
+	Text     string         `json:"text" name:"yes"`
+	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
+	// whose leader this collector did not read.
+	Purge string `json:"purge" name:"no"`
+	// Spare reports that the group keeps a majority of its voters up after one more of them stops.
+	Spare bool `json:"keeps_majority_losing_one_more"`
+	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
+	VoterChanges []VoterChange `json:"voter_changes"`
+	// AuditLog is the control-plane group's newest audit entries, as its committed state holds them.
+	AuditLog []AuditRecord `json:"audit_log"`
+	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
+	// lost its majority for good.
+	purgeBad, lost bool
+	// seats are the voters of each half of its configuration, one half unless joint, as a stop counts them.
+	seats [][]seat
+	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
+	// and electing whether that alone keeps it from Healthy, within a failover's budget.
+	leaderless, electing bool
+}
+
+// VoterChange is a control-plane voter's replacement or deletion: its node, whether it is done, and
+// what it waits on.
+type VoterChange struct {
+	Node uint32 `json:"node"`
+	Done bool   `json:"done"`
+	Text string `json:"text" name:"yes"`
+}
+
+// Leaderless reports whether a metadata group's voters read name no leader while a majority of
+// them is up: a collector reads it again after a failover to tell an election from a group that
+// never elects.
+func (g GroupStatus) Leaderless() bool { return g.leaderless }
+
+// GroupReplica is a replica of a group as its node reported it: its term, commit index and the
+// leader it supports, 0 for none; and, as the group's leader read reports it, its Progress:
+// "leader", "cut off", "up to date", "catching up" or "unknown", and the committed entries it lacks.
+type GroupReplica struct {
+	ID       uint64   `json:"id"`
+	Node     uint32   `json:"node"`
+	Term     uint64   `json:"term"`
+	Commit   uint64   `json:"commit"`
+	Leader   uint64   `json:"leader"`
+	Voters   []uint64 `json:"voters,omitempty"`
+	Progress string   `json:"progress" name:"no"`
+	Behind   uint64   `json:"entries_behind"`
+}
+
 // groupVoters is meta.Voters, the voters the leader places in every metadata group.
 const groupVoters = 3
 
@@ -182,8 +240,9 @@ func (v *view) groups() []GroupStatus {
 }
 
 // progress sets how far r is behind lead, the group's leader read, nil for none: the leader
-// itself, a follower whose acknowledged index reached the leader's commit index, one that has not,
-// with how many entries it lacks, or unknown with no leader read or one that names no such follower.
+// itself, a follower the leader does not hear (cut off), one whose acknowledged index reached the
+// leader's commit index, one that has not, or unknown with no leader read or one that names no such
+// follower; Behind is how many committed entries a follower lacks.
 func (r *GroupReplica) progress(lead *Replica) {
 	k := -1
 	if lead != nil {
@@ -194,28 +253,53 @@ func (r *GroupReplica) progress(lead *Replica) {
 		r.Progress = "leader"
 	case k < 0:
 		r.Progress = "unknown"
+		return
+	case !lead.Followers[k].Live:
+		r.Progress = "cut off"
 	case lead.Followers[k].Match >= lead.Commit:
 		r.Progress = "up to date"
 	default:
-		r.Progress, r.Behind = "catching up", lead.Commit-lead.Followers[k].Match
+		r.Progress = "catching up"
+	}
+	if k >= 0 && lead.Followers[k].Match < lead.Commit {
+		r.Behind = lead.Commit - lead.Followers[k].Match
 	}
 }
 
-// spare reports that every half of g's configuration keeps a majority of its voters up after one
-// more of its up voters stops, as SafeToStop counts them.
+// spare reports that every half of g's configuration keeps a majority of its voters up after any one
+// more node holding one of its voters stops, as SafeToStop counts them.
 func (g *GroupStatus) spare() bool {
 	for _, half := range g.seats {
-		up := 0
 		for _, x := range half {
-			if x.up {
-				up++
+			for _, h := range g.seats {
+				up := 0
+				for _, y := range h {
+					if y.up && y.node != x.node {
+						up++
+					}
+				}
+				if 2*up <= len(h) {
+					return false
+				}
 			}
-		}
-		if 2*(up-1) <= len(half) {
-			return false
 		}
 	}
 	return len(g.seats) > 0
+}
+
+// metaVerdict is how many of gs are short a voter, fewer up than placed, and the names of those
+// that lose their majority if one more node stops: none means metadata can lose one more node.
+func metaVerdict(gs []GroupStatus) (short uint32, noSpare []string) {
+	noSpare = []string{}
+	for _, g := range gs {
+		if g.Up < uint32(len(g.Voters)) {
+			short++
+		}
+		if !g.Spare {
+			noSpare = append(noSpare, groupName(g))
+		}
+	}
+	return short, noSpare
 }
 
 // noLeader rates a metadata group whose voters read name no leader, read so for since: with a
@@ -264,6 +348,7 @@ func (v *view) controlGroup() GroupStatus {
 		if len(f.Replicas) > 0 {
 			r := f.Replicas[0]
 			s.Group = r.Group
+			s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters})
 			if i := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.Node == f.Node.ID }); i >= 0 {
 				s.Voters[i].ID = r.ID
 			}
@@ -288,6 +373,9 @@ func (v *view) controlGroup() GroupStatus {
 		}
 	}
 	slices.SortFunc(s.Voters, func(a, b Voter) int { return cmp.Compare(a.Node, b.Node) })
+	for i := range s.Replicas {
+		s.Replicas[i].progress(lead)
+	}
 	var answered []seat
 	for _, vt := range s.Voters {
 		answered = append(answered, seat{vt.ID, vt.Node, slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == vt.Node && slices.Contains(f.Node.Roles, "control-plane") })})

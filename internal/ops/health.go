@@ -108,6 +108,10 @@ type Status struct {
 	Retired []RetiredDisk `json:"retired_disks"`
 	// Evictions are the sessions the control-plane leader evicts, as it gave them.
 	Evictions []Eviction `json:"evictions"`
+	// GroupsShort is how many groups have fewer voters up than placed, and GroupsNoSpare the groups
+	// that lose their majority if one more node stops: none means metadata can lose one more node.
+	GroupsShort   uint32   `json:"groups_short_a_voter"`
+	GroupsNoSpare []string `json:"groups_losing_majority_if_one_more_node_stops" name:"no"`
 	// Format is the committed format level; UpgradeInProgress reports an upgrade walk unfinished on
 	// this host or a node read on a release above the level, which finalize has yet to raise.
 	Format            uint32 `json:"format_level"`
@@ -250,64 +254,6 @@ type PGMember struct {
 	Gone      bool `json:"answers_missing"`
 }
 
-// GroupStatus is a metadata group, or the control-plane group: its voters, how many are up and
-// halted, the leader its replicas support, 0 for none, and each replica of a metadata group read.
-type GroupStatus struct {
-	Group    uint64         `json:"group"`
-	Control  bool           `json:"control_plane"`
-	Voters   []Voter        `json:"voters"`
-	Replicas []GroupReplica `json:"replicas"`
-	Up       uint32         `json:"up"`
-	Halted   uint32         `json:"halted"`
-	Leader   uint64         `json:"leader"`
-	Health   State          `json:"health"`
-	Text     string         `json:"text" name:"yes"`
-	// Purge is the state of the group's purger on its leader's node, "" for the control-plane group and for a group
-	// whose leader this collector did not read.
-	Purge string `json:"purge" name:"no"`
-	// Spare reports that the group keeps a majority of its voters up after one more of them stops.
-	Spare bool `json:"keeps_majority_losing_one_more"`
-	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
-	VoterChanges []VoterChange `json:"voter_changes"`
-	// AuditLog is the control-plane group's newest audit entries, as its committed state holds them.
-	AuditLog []AuditRecord `json:"audit_log"`
-	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
-	// lost its majority for good.
-	purgeBad, lost bool
-	// seats are the voters of each half of its configuration, one half unless joint, as a stop counts them.
-	seats [][]seat
-	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
-	// and electing whether that alone keeps it from Healthy, within a failover's budget.
-	leaderless, electing bool
-}
-
-// VoterChange is a control-plane voter's replacement or deletion: its node, whether it is done, and
-// what it waits on.
-type VoterChange struct {
-	Node uint32 `json:"node"`
-	Done bool   `json:"done"`
-	Text string `json:"text" name:"yes"`
-}
-
-// Leaderless reports whether a metadata group's voters read name no leader while a majority of
-// them is up: a collector reads it again after a failover to tell an election from a group that
-// never elects.
-func (g GroupStatus) Leaderless() bool { return g.leaderless }
-
-// GroupReplica is a replica of a metadata group as its node reported it: its term, commit index and
-// the leader it supports, 0 for none; and, as the group's leader read reports it, its Progress:
-// "leader", "up to date", "catching up" by Behind entries, or "unknown".
-type GroupReplica struct {
-	ID       uint64   `json:"id"`
-	Node     uint32   `json:"node"`
-	Term     uint64   `json:"term"`
-	Commit   uint64   `json:"commit"`
-	Leader   uint64   `json:"leader"`
-	Voters   []uint64 `json:"voters,omitempty"`
-	Progress string   `json:"progress" name:"no"`
-	Behind   uint64   `json:"entries_behind"`
-}
-
 // view is the cluster map a status is computed from, beside the reads.
 type view struct {
 	in     *Input
@@ -412,6 +358,7 @@ func Assess(in *Input) *Status {
 	st.Disks, st.Retired = v.disks(), v.retired()
 	st.PGs = v.pgs()
 	st.Groups = v.groups()
+	st.GroupsShort, st.GroupsNoSpare = metaVerdict(st.Groups)
 	st.Mounts = v.mounts()
 	st.UpgradeInProgress = in.Upgrading
 	if v.ctl != nil {

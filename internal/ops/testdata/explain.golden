@@ -39,7 +39,7 @@ cause    not known: no leader was read, or the one read does not hold the disk d
 heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window
 next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
 pgs      1.0 1.1 1.2 1.3 1.4 1.5
-if lost  every PG it holds keeps two clean copies or more
+if lost  PGs left with one clean copy or none: 1.1
 $ rock-solid explain group 2
 metadata group 2  short a voter: 2 of 3 up, degraded
 spare    none: one more voter stopping leaves it without a majority
@@ -49,7 +49,7 @@ voter    node-3 replica 3 on disk 3
 $ rock-solid explain group control-plane
 control-plane group  leader under its lease, healthy
 spare    none: one more voter stopping leaves it without a majority
-voter    node-10 replica 1, leader
+voter    node-10 replica 1, leader, term 4, commit 0
 $ rock-solid explain mount web/web-0
 web/web-0's mount of volume web/shared on node-1  cut off
 raw      session 8, volume 3, path /var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount

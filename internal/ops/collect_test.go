@@ -74,7 +74,7 @@ func newCluster(ctls int) *cluster {
 	for i := range ctls {
 		id := uint64(i + 1)
 		f := &Facts{Schema: FactsV1, Node: Node{ID: uint32(10 + i), Release: 7, Roles: []string{"control-plane"}, Hosts: hosts},
-			Replicas: []Replica{{Group: 1, ID: id, Leader: 1, Lease: i == 0, Applied: 120 - id}}, Ctl: k}
+			Replicas: []Replica{{Group: 1, ID: id, Term: 4, Leader: 1, Lease: i == 0, Applied: 120 - id}}, Ctl: k}
 		if i == 0 {
 			f.Leader, f.Replicas[0].Followers = l, followers
 		}

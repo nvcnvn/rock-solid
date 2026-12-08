@@ -1,0 +1,366 @@
+{
+ "schema": "rock-solid.io/facts/v1",
+ "node": {
+  "id": 1,
+  "release": 7,
+  "roles": [
+   "storage"
+  ],
+  "run": "0",
+  "uptime_us": 0,
+  "boottime_us": 0,
+  "monotonic_raw_us": 0,
+  "answer_built_us": 0,
+  "wall": "",
+  "flags": null,
+  "hosts": [
+   {
+    "node": 1,
+    "addr": "10.0.0.1:7000",
+    "ctl": false
+   },
+   {
+    "node": 2,
+    "addr": "10.0.0.2:7000",
+    "ctl": false
+   },
+   {
+    "node": 3,
+    "addr": "10.0.0.3:7000",
+    "ctl": false
+   },
+   {
+    "node": 10,
+    "addr": "10.0.0.10:7100",
+    "ctl": true
+   }
+  ]
+ },
+ "cluster_map": {
+  "table_epoch": 7,
+  "session_table_version": 4,
+  "shard_map_version": 3,
+  "format_level": 7,
+  "reports_to": 10
+ },
+ "disks": [
+  {
+   "loop": 0,
+   "path": "/dev/disk/by-id/nvme-1",
+   "device": "0",
+   "state": "open",
+   "disk": 1,
+   "log": "0",
+   "blocks": 1000000,
+   "reserve_blocks": 0,
+   "room_blocks": 120000,
+   "fill_blocks": 860000,
+   "oldest_io_age_us": 0,
+   "run": "0",
+   "table_epoch": 0,
+   "session_table_version": 0,
+   "member_ack_p99": null,
+   "health": {
+    "critical_warning": 0,
+    "media_errors": 0,
+    "media_errors_last_day": 0,
+    "io_errors": 0,
+    "io_error_age_us": 0,
+    "checksum_errors": 0,
+    "checksum_error_age_us": 0,
+    "wear_percent": 7,
+    "written_bytes": 95000000000000,
+    "written_last_day_bytes": 210000000000,
+    "recovery_bytes_per_s": 0,
+    "last_rebuild_bytes_per_s": 0,
+    "smart_error": "",
+    "smart_age_us": 30000000
+   },
+   "index_runs": 0,
+   "cleaner_passes_waiting": 0,
+   "header_cache_blocks": 0,
+   "replay_floor": {
+    "held": false,
+    "gated": false,
+    "pool": 0,
+    "pg": 0,
+    "age_us": 0,
+    "lag_bytes": 0,
+    "waiting_segments": 0,
+    "waiting_slots": 0,
+    "cleaner_short": false,
+    "window_bytes": 0
+   },
+   "log_space": {
+    "free_segments": 0,
+    "reserve_segments": 0,
+    "lent_segments": 0,
+    "naming": "",
+    "stalled": false,
+    "persisting_missing_lists": 0,
+    "durable_lsn": 0,
+    "named_lsn": 0,
+    "replay_floor_lsn": 0,
+    "newest_replay_lsn": 0
+   },
+   "log_fill": {
+    "used_blocks": 940000,
+    "limit_blocks": 900000
+   },
+   "segments": {
+    "free": 9,
+    "used": 112,
+    "quarantined": 1,
+    "slot": 4,
+    "used_by_live_tenth": [
+     2,
+     1,
+     3,
+     4,
+     6,
+     9,
+     14,
+     22,
+     31,
+     20
+    ]
+   },
+   "log_writes": {
+    "data_blocks": 100000,
+    "disk_blocks": 610000
+   }
+  }
+ ],
+ "members": [
+  {
+   "disk": 1,
+   "pool": 1,
+   "pg": 0,
+   "interval": 2,
+   "role": "primary",
+   "active": true,
+   "unfound": 0,
+   "lacking": 20,
+   "in_flight_writes": 0,
+   "decided": 0,
+   "activated": 0,
+   "state": "active",
+   "short": 3,
+   "read_lease_left_us": 0,
+   "peering_asked": 0,
+   "peering_persist": false
+  },
+  {
+   "disk": 1,
+   "pool": 1,
+   "pg": 3,
+   "interval": 2,
+   "role": "primary",
+   "active": false,
+   "unfound": 0,
+   "lacking": 0,
+   "in_flight_writes": 0,
+   "decided": 0,
+   "activated": 0,
+   "state": "peering",
+   "short": 0,
+   "read_lease_left_us": 0,
+   "peering_asked": 4,
+   "peering_persist": false,
+   "peering_waits": [
+    3
+   ]
+  }
+ ],
+ "replicas": [
+  {
+   "group": 2,
+   "id": 1,
+   "loop": 0,
+   "term": 2,
+   "leader": 1,
+   "commit": 10,
+   "applied": 10,
+   "leader_lease": false,
+   "followers": [
+    {
+     "id": 2,
+     "match": 10,
+     "live": true
+    },
+    {
+     "id": 3,
+     "match": 10,
+     "live": true
+    }
+   ]
+  }
+ ],
+ "session": {
+  "id": 8,
+  "incarnation": 1,
+  "lease_left_us": 0,
+  "renewal_age_us": 0,
+  "grants": null
+ },
+ "mounts": [
+  {
+   "volume": 3,
+   "path": "/var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount",
+   "pool": 1
+  }
+ ],
+ "table": {
+  "epoch": 7,
+  "pools": [
+   {
+    "pool": 1,
+    "replicas": 3,
+    "min_live": 2,
+    "pgs": [
+     {
+      "interval": 2,
+      "activated": 2,
+      "recovered": false,
+      "members": [
+       {
+        "disk": 1,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 2,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 3,
+        "mark": "up",
+        "leaving": false
+       }
+      ]
+     },
+     {
+      "interval": 2,
+      "activated": 2,
+      "recovered": true,
+      "members": [
+       {
+        "disk": 2,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 3,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 1,
+        "mark": "up",
+        "leaving": false
+       }
+      ]
+     },
+     {
+      "interval": 2,
+      "activated": 2,
+      "recovered": true,
+      "members": [
+       {
+        "disk": 3,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 1,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 2,
+        "mark": "up",
+        "leaving": false
+       }
+      ]
+     },
+     {
+      "interval": 2,
+      "activated": 2,
+      "recovered": true,
+      "members": [
+       {
+        "disk": 1,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 2,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 3,
+        "mark": "up",
+        "leaving": false
+       }
+      ]
+     },
+     {
+      "interval": 2,
+      "activated": 2,
+      "recovered": true,
+      "members": [
+       {
+        "disk": 2,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 3,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 1,
+        "mark": "up",
+        "leaving": false
+       }
+      ]
+     },
+     {
+      "interval": 2,
+      "activated": 2,
+      "recovered": true,
+      "members": [
+       {
+        "disk": 3,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 1,
+        "mark": "up",
+        "leaving": false
+       },
+       {
+        "disk": 2,
+        "mark": "up",
+        "leaving": false
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "recorder": {
+  "dir": "",
+  "error": "",
+  "lines_lost": 0
+ },
+ "unanswered_loops": null,
+ "links": null,
+ "loop_pairs": null,
+ "loops": null
+}

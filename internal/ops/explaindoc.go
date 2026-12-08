@@ -22,7 +22,8 @@ const ExplainV1 = "rock-solid.io/explain/v1"
 // raw, usable, grant cap and fit figures are not known. Now and Coming are the items now and
 // coming up that name it, for a PG those naming its members' disks too; a PG's Mounts are those of its pool's volumes, PeeringWaited the disks its
 // peering waits on, and NoAddressFor the nodes of members its primary's node has no address for; a
-// disk's OneCopyLeft the PGs left with one clean copy or none if it is lost, and its write
+// disk's OneCopyLeft the PGs left with one clean copy or none if it is lost, CopiesUnknown those
+// whose copies no report gives, and its write
 // amplification with its verdict and why.
 type ExplainDoc struct {
 	Schema  string        `json:"schema" name:"no"`
@@ -40,6 +41,7 @@ type ExplainDoc struct {
 	Mounts  []MountStatus `json:"mounts,omitempty"`
 
 	OneCopyLeft    []PGName     `json:"pgs_left_one_copy_if_lost,omitempty"`
+	CopiesUnknown  []PGName     `json:"pgs_copies_unknown,omitempty"`
 	WriteAmp       float64      `json:"write_amplification,omitempty"`
 	WriteAmpIs     string       `json:"write_amplification_verdict,omitempty" name:"no"`
 	WriteAmpWhy    string       `json:"write_amplification_why,omitempty" name:"no"`
@@ -118,7 +120,8 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 	case "disk":
 		if i := slices.IndexFunc(st.Disks, func(k DiskStatus) bool { return strconv.Itoa(int(k.Disk)) == name }); i >= 0 {
 			k := st.Disks[i]
-			d.Disks, d.PGs, d.FloorUnnamed, d.OneCopyLeft = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k), st.oneCopyLeft(k.Disk)
+			d.Disks, d.PGs, d.FloorUnnamed = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k)
+			d.OneCopyLeft, d.CopiesUnknown = st.oneCopyLeft(k.Disk)
 			d.WriteAmp, d.WriteAmpIs, d.WriteAmpWhy = k.writeAmp()
 			if k.Mark == "down" {
 				for l := range strings.Lines(k.rejoinText()) {
@@ -201,33 +204,61 @@ func (st *Status) pgsOf(disk uint32) []PGName {
 	return out
 }
 
-// oneCopyLeft is the PGs left with one clean copy of some chunk, or none, if disk is lost: those
-// whose copies are known and whose member on it is up and lacks none.
-func (st *Status) oneCopyLeft(disk uint32) []PGName {
-	var out []PGName
-	for _, p := range st.PGs {
-		if p.Known && p.Clean <= 2 && slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == disk && m.Mark == "up" && !m.Short }) {
-			out = append(out, PGName{p.Pool, p.PG})
-		}
+// pgNames is pgs as pool.pg, space-separated.
+func pgNames(pgs []PGName) string {
+	s := make([]string, len(pgs))
+	for i, p := range pgs {
+		s[i] = fmt.Sprintf("%d.%d", p.Pool, p.PG)
 	}
-	return out
+	return strings.Join(s, " ")
 }
 
-// writeAmp is d's write amplification since its store opened, with its verdict and why, set
-// against the cleaner's figures in "Fill sets drive wear" (docs/design/capacity.md); 0 before its
-// log wrote data.
+// oneCopyLeft is the PGs with a member on disk left with one clean copy of some chunk, or none,
+// if disk is lost: those with at most one clean copy off it, whatever its own copy's state. Unknown
+// is those whose copies no report gives, never counted safe.
+func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
+	for _, p := range st.PGs {
+		i := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Disk == disk })
+		if i < 0 {
+			continue
+		}
+		off := p.Clean
+		if m := p.Members[i]; m.Mark == "up" && !m.Short && off > 0 {
+			off--
+		}
+		switch {
+		case !p.Known:
+			unknown = append(unknown, PGName{p.Pool, p.PG})
+		case off <= 1:
+			one = append(one, PGName{p.Pool, p.PG})
+		}
+	}
+	return one, unknown
+}
+
+// writeAmp is d's write amplification since its store opened, with its verdict and why: the cost
+// of uniform random overwrites at each fill in "Fill sets drive wear" (docs/design/capacity.md),
+// beside d's fill now and, past 80%, its write limit; 0 before its log wrote data.
 func (d *DiskStatus) writeAmp() (float64, string, string) {
 	if d.Writes.Data == 0 {
 		return 0, "", ""
 	}
 	a := float64(d.Writes.Disk) / float64(d.Writes.Data)
+	verdict, why := "low", "under 3, what uniform random overwrites cost a disk under about 77% full"
 	switch {
-	case a < 3:
-		return a, "low", "as a disk under about 77% full writes under random overwrites"
-	case a < 5:
-		return a, "moderate", "as a disk about 80% full writes under random overwrites: the drive wears this many times faster than its data is written"
+	case a >= 5:
+		verdict, why = "high", "5 or more, what uniform random overwrites cost a disk past about 81% full (11.4 at 90%): the drive wears that many times faster than its data is written"
+	case a >= 3:
+		verdict, why = "moderate", "3 to 5, what uniform random overwrites cost a disk between about 77% and 81% full: the drive wears that many times faster than its data is written"
 	}
-	return a, "high", "as a disk near 90% full writes under random overwrites: a pool write_limit of 80% cuts its writes by about three fifths"
+	if d.Blocks == 0 {
+		return a, verdict, why
+	}
+	why += fmt.Sprintf("; it is %.0f%% full now", 100*float64(d.Fill)/float64(d.Blocks))
+	if l := 100 * float64(d.LogFill.LimitBlocks) / float64(d.Blocks); a >= 3 && l > 80 {
+		why += fmt.Sprintf(" and its write limit lets it reach %.0f%%: a pool write_limit of 80%% keeps it under about 4.5", l)
+	}
+	return a, verdict, why
 }
 
 // floorUnnamed reports that the gated write holding d's replay floor is of a PG that no longer

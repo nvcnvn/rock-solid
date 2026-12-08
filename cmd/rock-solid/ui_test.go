@@ -351,7 +351,10 @@ func screenDocs(t *testing.T, kind string, names func(*ops.Status) []string, dir
 	return docs
 }
 
-var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3"}
+// screenFixtures are the saved answers the screens are checked over; screens is rep3 with node-1 serving a
+// mount that names its pool, its PG 1.3 peering and waiting on disk 3, and its disk filled near its write
+// limit with segments and write amplification reported.
+var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3", "testdata/screens"}
 
 // The PG screen renders `explain pg -o json`'s document, the UI's equal to the command's: the volumes
 // and pods it serves, each copy up to date or behind with its recovery source, what happens next,
@@ -363,15 +366,16 @@ func TestPGScreen(t *testing.T) {
 		}
 		return out
 	}, screenFixtures...)
-	behind := false
+	behind, serves, waits := false, false, false
 	for _, d := range docs {
 		if d.PG == nil || len(d.Sources) != len(d.PG.Members) {
 			t.Fatalf("explain pg %s: %+v", d.Name, d)
 		}
 		behind = behind || slices.ContainsFunc(d.PG.Members, func(m ops.PGMember) bool { return m.Short || m.Mark != "up" })
+		serves, waits = serves || len(d.Mounts) > 0, waits || len(d.PeeringWaited) > 0
 	}
-	if !behind {
-		t.Errorf("no fixture's PG has a copy behind or down to render")
+	if !behind || !serves || !waits {
+		t.Errorf("no fixture's PG to render with a copy behind or down (%v), serving a mount (%v) or with a peering wait (%v)", behind, serves, waits)
 	}
 	body := screenFunc(t, "pgScreen")
 	for _, want := range []string{"x.mounts", `"up to date"`, `"behind"`, "pm.short", "x.sources", "x.now", "itemsOf(x)", "x.peering_waited_disks", "wd.log_full",
@@ -383,8 +387,8 @@ func TestPGScreen(t *testing.T) {
 }
 
 // The groups screen lists `status -o json`'s metadata groups worst first, a halted one first of
-// all, with the count short a replica and whether metadata can lose one more node; a group's screen
-// renders `explain group -o json`, each voter up to date or catching up.
+// all, with status's count short a voter and the groups that lose their majority if one more node
+// stops; a group's screen renders `explain group -o json`, each voter up to date, catching up or cut off.
 func TestGroupsScreen(t *testing.T) {
 	docs := screenDocs(t, "group", func(st *ops.Status) (out []string) {
 		for _, g := range st.Groups {
@@ -404,8 +408,8 @@ func TestGroupsScreen(t *testing.T) {
 		t.Errorf("the groups screen does not order halted groups first, then by health")
 	}
 	for name, wants := range map[string][]string{
-		"groupsScreen": {"g.up < g.voters.length", "g.keeps_majority_losing_one_more", "Halted: ", "it.action", `"what-metadata-is-and-why-it-is-not-chunk-data"`},
-		"groupScreen":  {`"up to date"`, `"catching up"`, "gr.entries_behind", "g.keeps_majority_losing_one_more", "g.halted", "itemsOf(x)"}} {
+		"groupsScreen": {"st.groups_short_a_voter", "st.groups_losing_majority_if_one_more_node_stops", "Halted: ", "it.action", `"what-metadata-is-and-why-it-is-not-chunk-data"`},
+		"groupScreen":  {`"up to date"`, `"catching up"`, `"cut off"`, "gr.entries_behind", "g.keeps_majority_losing_one_more", "g.halted", "itemsOf(x)"}} {
 		for _, want := range wants {
 			if !strings.Contains(screenFunc(t, name), want) {
 				t.Errorf("%s lacks %s", name, want)
@@ -415,7 +419,7 @@ func TestGroupsScreen(t *testing.T) {
 }
 
 // The disk screen renders `explain disk -o json`: its health, the PGs left with one copy if it
-// fails, its fill against write_limit, its segments by live share, write amplification with its
+// fails or whose copies are unknown, while down what is short now and when its rebuild starts, its fill against write_limit, its segments by live share, write amplification with its
 // verdict, wear against its rating, the drain command and Learn on blocks and segments.
 func TestDiskScreen(t *testing.T) {
 	docs := screenDocs(t, "disk", func(st *ops.Status) (out []string) {
@@ -427,8 +431,13 @@ func TestDiskScreen(t *testing.T) {
 	if len(docs) == 0 || !slices.ContainsFunc(docs, func(d ops.ExplainDoc) bool { return len(d.Disks) == 1 && d.Disks[0].Mark == "down" }) {
 		t.Errorf("no fixture's disk is down to render")
 	}
+	if !slices.ContainsFunc(docs, func(d ops.ExplainDoc) bool {
+		return d.WriteAmp > 0 && d.Disks[0].Segments.Used > 0 && d.Disks[0].LogFill.LimitBlocks > 0
+	}) {
+		t.Errorf("no fixture's disk has segments, write amplification and a write limit to render")
+	}
 	body := screenFunc(t, "diskScreen")
-	for _, want := range []string{"x.pgs_left_one_copy_if_lost", "lf.limit_blocks", "d.fill_blocks", "sg.used_by_live_tenth", "x.write_amplification_verdict",
+	for _, want := range []string{"x.pgs_left_one_copy_if_lost", "x.pgs_copies_unknown", `"rebuild_pending"`, `"While it is down"`, "lf.limit_blocks", "d.fill_blocks", "sg.used_by_live_tenth", "x.write_amplification_verdict",
 		"x.write_amplification_why", "hl.wear_percent", `"rock-solid disk drain "`, "x.cause", "x.rejoin", `"the-layout-superblock-segments-records"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the disk screen lacks %s", want)

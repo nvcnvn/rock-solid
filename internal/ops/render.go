@@ -535,7 +535,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		b.WriteString(d.LogFill.text(d, ago))
 		if g := d.Segments; g.Used+g.Free > 0 {
-			b.WriteString(fmt.Sprintf("segments %d free, %d used, %d quarantined, %d of chunk slots; used by live share in tenths %v\n", g.Free, g.Used, g.Quarantined, g.Slot, g.LiveTenths))
+			var tenths []string
+			for i, n := range g.LiveTenths {
+				if n > 0 {
+					tenths = append(tenths, fmt.Sprintf("%d %d-%d%%", n, 10*i, 10*i+10))
+				}
+			}
+			b.WriteString(fmt.Sprintf("segments %d free, %d used, %d quarantined, %d of chunk slots; used by live share: %s\n", g.Free, g.Used, g.Quarantined, g.Slot, cmp.Or(strings.Join(tenths, ", "), "none")))
 		}
 		if a, verdict, why := d.writeAmp(); a > 0 {
 			b.WriteString(fmt.Sprintf("writes   amplification %.1f since its store opened, the blocks it wrote over the data blocks it was given: %s, %s\n", a, verdict, why))
@@ -557,20 +563,16 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString(fmt.Sprintf("next     %s\n", it.Text))
 			}
 		}
-		var pgs []string
-		for _, p := range st.pgsOf(d.Disk) {
-			pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
-		}
-		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(strings.Join(pgs, " "), "none")))
-		var one []string
-		for _, p := range st.oneCopyLeft(d.Disk) {
-			one = append(one, fmt.Sprintf("%d.%d", p.Pool, p.PG))
-		}
+		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(pgNames(st.pgsOf(d.Disk)), "none")))
+		one, unknown := st.oneCopyLeft(d.Disk)
+		var lost []string
 		if len(one) > 0 {
-			b.WriteString("if lost  PGs left with one clean copy or none: " + strings.Join(one, " ") + "\n")
-		} else {
-			b.WriteString("if lost  every PG it holds keeps two clean copies or more\n")
+			lost = append(lost, "PGs left with one clean copy or none: "+pgNames(one))
 		}
+		if len(unknown) > 0 {
+			lost = append(lost, "PGs whose copies no report gives: "+pgNames(unknown))
+		}
+		b.WriteString("if lost  " + cmp.Or(strings.Join(lost, "; "), "every PG it holds keeps two clean copies or more") + "\n")
 	case "pool":
 		i := slices.IndexFunc(st.Pools, func(p PoolState) bool { return strconv.Itoa(int(p.Pool)) == name })
 		if i < 0 {
@@ -927,6 +929,8 @@ func replicaRead(r GroupReplica) string {
 		read += ", up to date"
 	case "catching up":
 		read += fmt.Sprintf(", catching up: %s behind the leader's commit", count(int(r.Behind), "entry"))
+	case "cut off":
+		read += fmt.Sprintf(", cut off: the leader does not hear it, %s behind its commit", count(int(r.Behind), "entry"))
 	}
 	return read
 }

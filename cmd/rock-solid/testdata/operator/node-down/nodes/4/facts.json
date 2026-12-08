@@ -58,6 +58,10 @@
     "reserve_segments": 774,
     "stalled": false
    },
+   "log_writes": {
+    "data_blocks": 12,
+    "disk_blocks": 36
+   },
    "loop": 1,
    "member_ack_p99": null,
    "oldest_io_age_us": 0,
@@ -77,6 +81,24 @@
    "reserve_blocks": 12384,
    "room_blocks": 16575,
    "run": "15202674499495877767",
+   "segments": {
+    "free": 4091,
+    "quarantined": 0,
+    "slot": 0,
+    "used": 4,
+    "used_by_live_tenth": [
+     2,
+     1,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
    "session_table_version": 1,
    "state": "open",
    "table_epoch": 6

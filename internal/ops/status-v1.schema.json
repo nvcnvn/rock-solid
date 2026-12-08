@@ -636,6 +636,17 @@
       },
       "type": "array"
     },
+    "groups_losing_majority_if_one_more_node_stops": {
+      "items": {
+        "type": "string",
+        "x-rock-solid-name": false
+      },
+      "type": "array"
+    },
+    "groups_short_a_voter": {
+      "minimum": 0,
+      "type": "integer"
+    },
     "mounts": {
       "items": {
         "properties": {
