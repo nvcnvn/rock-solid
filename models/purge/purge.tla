@@ -40,7 +40,9 @@ CONSTANTS
     MergeEntries,           \* a new purge range for an inode is merged with its pending one
     CheckedRemoval,         \* the purger's range removal checks each entry and each gap
     DrainBeforePurge,       \* the purger waits for chunk writes sent under an older size
-    ProgressAfterPunch      \* the purger records progress only once its punches completed
+    ProgressAfterPunch,     \* the purger records progress only once its punches completed
+    PunchFloor              \* a primary orders a punch only once it holds every acknowledged
+                            \* session-table version
 
 ChunkBytes == BlockBytes * ChunkBlocks
 FileBytes == ChunkBytes * Chunks
@@ -80,7 +82,8 @@ VARIABLES
                         \* a re-registration marked, as the owner that sent it may have failed
     reg,                \* the owner's open registry: inode -> nodes
     grace, rereg,       \* the owner's grace period, and who re-registered in it
-    fence,              \* node -> "live", "committed", "applied" (by storage) or "acked"
+    fence,              \* node -> "live", "committed", "applied" (by storage) or "acked", or
+                        \* "down": acknowledged by a down mark before the storage node applied it
     inc,                \* node -> "ok", or "fencing" while a crashed daemon's writes may land
     purger,             \* the purger: [on, term, read, run, done, step, out]
     budget,             \* operations and faults left
@@ -142,6 +145,7 @@ Exposes(d, i, lo, hi) ==
     \E b \in Bytes : InRange(b, lo, hi) /\ d[i][b] = 1 /\ (ghost.cut[i][b] \/ ghost.junk[i][b])
 
 Live(n) == fence[n] = "live"
+Acked(n) == fence[n] \in {"acked", "down"}
 Ready(n) == Live(n) /\ inc[n] = "ok"
 
 \* A write whose chunk write returned claims the size up to its byte until a commit, which is
@@ -243,6 +247,8 @@ Raise(w) ==
 \* The chunk write reaches its primary, which rejects it once its storage node applied
 \* the session's fence. A write already sent outlives its daemon's crash. A write inside
 \* the size is acknowledged here; one that finds the file cut below it lands past the size.
+\* One that lands once the fence is acknowledged is answered after the session's lease
+\* ended, so its daemon fails it.
 Land(w) ==
     /\ w \in writes /\ w.st = "land"
     /\ IF fence[w.n] \in {"applied", "acked"}
@@ -251,7 +257,7 @@ Land(w) ==
             /\ exists' = [exists EXCEPT ![w.i][ChunkOf(w.b)] = TRUE]
             /\ ghost' = [ghost EXCEPT !.cut[w.i][w.b] = FALSE,
                                       !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i],
-                                      !.acked[w.i][w.b] = ~w.ext /\ ~w.dead /\ w.b < size[w.i]]
+                                      !.acked[w.i][w.b] = ~w.ext /\ ~w.dead /\ w.b < size[w.i] /\ ~Acked(w.n)]
             /\ writes' = Advance(w, AfterLand(w))
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, seen, entry, punches, opens, opening,
                    reg, grace, rereg, fence, inc, purger, budget, flags>>
@@ -341,7 +347,10 @@ FreeOrphan(i) ==
 \* Sessions, the owner and crashes.
 
 \* The control plane commits a fence of n's session (its lease has run out, so n issues
-\* nothing new), storage nodes apply it, and it is committed as acknowledged.
+\* nothing new), storage nodes apply it, and it is committed as acknowledged. A storage node
+\* cut off from the control plane is marked down, which counts as its acknowledgment, and
+\* applies the fence once it reaches the control plane again; meanwhile it still takes the
+\* session's writes.
 FenceCommit(n) ==
     /\ fence[n] = "live" /\ budget.f > 0
     /\ fence' = [fence EXCEPT ![n] = "committed"]
@@ -351,8 +360,8 @@ FenceCommit(n) ==
                    punches, opens, opening, grace, rereg, inc, purger, ghost, flags>>
 
 FenceApply(n) ==
-    /\ fence[n] = "committed"
-    /\ fence' = [fence EXCEPT ![n] = "applied"]
+    /\ fence[n] \in {"committed", "down"}
+    /\ fence' = [fence EXCEPT ![n] = IF @ = "committed" THEN "applied" ELSE "acked"]
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, grace, rereg, inc, purger, budget, ghost, flags>>
 
@@ -360,12 +369,13 @@ FenceApply(n) ==
 \* transaction it sent before its lease ended can still commit: a router holds one for an
 \* election and sends it again on its own timer.
 FenceAck(n) ==
-    /\ fence[n] = "applied"
-    /\ fence' = [fence EXCEPT ![n] = "acked"]
+    /\ fence[n] \in {"applied", "committed"}
+    /\ fence' = [fence EXCEPT ![n] = IF @ = "applied" THEN "acked" ELSE "down"]
     /\ reg' = [i \in Inodes |-> reg[i] \ {n}]
     /\ opens' = [opens EXCEPT ![n] = {}]
     /\ opening' = [opening EXCEPT ![n] = [i \in Inodes |-> "no"]]
-    /\ writes' = {w \in writes : w.n # n \/ w.st \in {"raise", "size"}}
+    /\ writes' = IF fence[n] = "applied" THEN {w \in writes : w.n # n \/ w.st \in {"raise", "size"}}
+                 ELSE writes
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    grace, rereg, inc, purger, budget, ghost, flags>>
 
@@ -393,7 +403,7 @@ Reregister(n) ==
 \* The grace period ends once every session in the table re-registered or left it.
 EndGrace ==
     /\ grace
-    /\ GraceUntilReregistered => \A n \in Nodes : n \in rereg \/ fence[n] = "acked"
+    /\ GraceUntilReregistered => \A n \in Nodes : n \in rereg \/ Acked(n)
     /\ grace' = FALSE
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, rereg, fence, inc, purger, budget, ghost, flags>>
@@ -401,7 +411,7 @@ EndGrace ==
 \* A daemon crash loses the writes it had not yet sent. Its chunk writes already sent can still
 \* land. Its successor resumes the session and the open handles under a new incarnation.
 CrashDaemon(n) ==
-    /\ budget.c > 0 /\ fence[n] # "acked"
+    /\ budget.c > 0 /\ ~Acked(n)
     /\ writes' = {w \in writes : w.n # n} \cup
                  {[w EXCEPT !.dead = TRUE] : w \in {x \in writes : x.n = n /\ x.st = "land"}}
     /\ inc' = [inc EXCEPT ![n] = IF IncarnationFence THEN "fencing" ELSE "ok"]
@@ -440,7 +450,7 @@ Scan ==
                                           !.done = {}, !.step = 0, !.out = 0]
              /\ writes' = IF CutAtDrain
                           THEN {w \in writes : ~(w.i \in run /\ w.st = "size" /\ w.b >= size[w.i]
-                                                 /\ fence[w.n] # "acked")}
+                                                 /\ ~Acked(w.n))}
                           ELSE writes
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
@@ -455,7 +465,8 @@ PurgeSend ==
        IN IF purger.step < NPunches(en)
           THEN /\ purger.out < PurgeWindow
                /\ punches' = punches \cup {[i |-> i, c |-> ChunkOf(en[1]) + purger.step,
-                                            lo |-> PunchFrom(en, purger.step), term |-> purger.term]}
+                                            lo |-> PunchFrom(en, purger.step), term |-> purger.term,
+                                            fl |-> {n \in Nodes : Acked(n)}]}
                /\ purger' = [purger EXCEPT !.step = @ + 1, !.out = @ + 1]
           ELSE /\ purger.out = 0
                /\ purger' = [purger EXCEPT !.done = @ \cup {i}, !.step = 0]
@@ -463,17 +474,20 @@ PurgeSend ==
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
-\* A punch reaches its primary, which rejects it if it has seen a newer purger term.
+\* A punch reaches its primary, which rejects it if it has seen a newer purger term. It
+\* fetches the session table first if it lacks a fence acknowledged when the punch was sent.
 PunchLand(p) ==
     /\ p \in punches
     /\ punches' = punches \ {p}
+    /\ fence' = IF PunchFloor THEN [n \in Nodes |-> IF n \in p.fl /\ fence[n] = "down" THEN "acked" ELSE fence[n]]
+                ELSE fence
     /\ IF PurgerTermFence /\ p.term < seen[p.i][p.c]
        THEN UNCHANGED <<data, exists, seen, flags>>
        ELSE /\ ApplyPunch(p.i, p.c, p.lo)
             /\ seen' = [seen EXCEPT ![p.i][p.c] = Max(@, p.term)]
     /\ purger' = IF purger.on /\ p.term = purger.term THEN [purger EXCEPT !.out = @ - 1] ELSE purger
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, entry, writes, opens, opening, reg,
-                   grace, rereg, fence, inc, budget, ghost>>
+                   grace, rereg, inc, budget, ghost>>
 
 \* Through a long entry it records progress: the entry, checked to still hold what it read,
 \* is rewritten to start at the next chunk to punch, so a successor resumes there. A failed
@@ -572,7 +586,7 @@ TypeOK ==
     /\ size \in [Inodes -> 0 .. FileBytes]
     /\ allocEnd \in [Inodes -> 0 .. Chunks]
     /\ data \in [Inodes -> [Bytes -> {0, 1}]]
-    /\ fence \in [Nodes -> {"live", "committed", "applied", "acked"}]
+    /\ fence \in [Nodes -> {"live", "committed", "applied", "acked", "down"}]
     /\ inc \in [Nodes -> {"ok", "fencing"}]
     /\ opening \in [Nodes -> [Inodes -> {"no", "sent", "answer", "changed"}]]
 

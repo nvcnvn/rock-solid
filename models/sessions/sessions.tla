@@ -52,7 +52,6 @@ CONSTANTS
     ReleaseOnAck,           \* owners release a fenced session's lock at its acknowledgment
     CheckWhenOrdered,       \* a primary checks the fence when it orders a write, not on arrival
     ReplicaChecks,          \* a replica checks the fence on replicated writes
-    UpNeedsCurrent,         \* a node is marked up only once it holds the current version
     PeeringStops,           \* a new interval activates only once its earlier ones are stopped
     AckNeedsEveryNode,      \* the acknowledged version waits for every node not marked down
     DownCountsAsAck,        \* a node marked down counts as acknowledged
@@ -66,8 +65,10 @@ CONSTANTS
                             \* acknowledged (FALSE: once it commits)
     UnlockChecksInc,        \* an unlock deletes the lock key only if the key names the
                             \* incarnation that sent it
-    RefuseWhileStale        \* a node's sessions write nothing while an application relies
+    RefuseWhileStale,       \* a node's sessions write nothing while an application relies
                             \* on a lock of a session the node left
+    FloorBeforeOrder        \* a primary orders a write only once it holds the session-table
+                            \* version acknowledged when the writer took its lock
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -151,7 +152,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, floor |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -556,11 +557,11 @@ MarkDown(s) ==
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, unreach,
                    activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
 
-\* A down node whose heartbeat reports the current session-table version is marked up, in
-\* a new interval.
+\* A down node heard from again is marked up, in a new interval, whatever session-table
+\* version it holds: FloorBeforeOrder keeps a next lock holder's writes from being ordered
+\* there before it holds the version that freed the lock.
 MarkUp(s) ==
     /\ Active /\ reach[s] /\ s \in down /\ intv < MaxIntv
-    /\ UpNeedsCurrent => nver[s] = tver
     /\ down' = down \ {s}
     /\ intv' = intv + 1
     /\ liveAt' = [liveAt EXCEPT ![intv + 1] = Storage \ (down \ {s})]
@@ -588,18 +589,20 @@ SameNode(c, d) == c \in OnNode <=> d \in OnNode
 Stale(c) == {cl[d].stale : d \in {d \in Clients : SameNode(c, d)}} \ {0}
 
 \* A client holding the lock, or the node's application still relying on a fenced session's
-\* lock, under the client's lease writes through the primary of the PG's current interval,
-\* tagged with that interval, and late if its node is out of service. While such an
+\* lock, under the client's lease writes through the primary of whichever interval since the
+\* last activated one its placement table shows, tagged with that interval and with the
+\* session-table floor of its lock, and late if its node is out of service. While such an
 \* application relies on one the client writes nothing.
 Write(c) ==
     /\ Acting(c) /\ Leased(c) /\ cl[c].inflight < MaxInFlight
-    /\ budget.w > 0 /\ Primary(intv) # 0
+    /\ budget.w > 0
     /\ ~(RefuseWhileStale /\ Stale(c) # {})
-    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0} :
+    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0}, j \in activated .. intv :
+       /\ Primary(j) # 0
        /\ budget' = [budget EXCEPT !.w = @ - 1]
-       /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> g, tag |-> intv,
-                                  at |-> Primary(intv), st |-> "net", v |-> <<0, 0>>, acks |-> {},
-                                  base |-> {}, inc |-> cl[c].inc,
+       /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> g, tag |-> j,
+                                  at |-> Primary(j), st |-> "net", v |-> <<0, 0>>, acks |-> {},
+                                  base |-> {}, inc |-> cl[c].inc, floor |-> cl[c].floor,
                                   late |-> ops.fact /\ c \in OnNode]}
     /\ cl' = [cl EXCEPT ![c].inflight = @ + 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, hist>>
@@ -629,7 +632,8 @@ Held(w, acks) == liveAt[w.tag] \ {w.at} \subseteq acks
 
 \* The primary orders a queued write in the interval it itself activated, checking the fence
 \* then, and applies it. A write it held across an interval change is ordered again only if
-\* no other primary led the PG since; otherwise it is refused.
+\* no other primary led the PG since; otherwise it is refused. It orders none whose floor is
+\* above the session-table version it holds: it fetches the table first.
 Order(w) ==
     /\ w \in writes /\ w.st = "queued"
     /\ LET p == w.at
@@ -641,6 +645,7 @@ Order(w) ==
            w2 == [w EXCEPT !.tag = k, !.v = <<k, ctr[k] + 1>>,
                            !.base = UNION {app[s] : s \in Storage}]
        IN /\ Primary(k) = p /\ actd[p] = k
+          /\ FloorBeforeOrder => nver[p] >= w.floor
           /\ IF other \/ fenced
              THEN writes' = (writes \ {w}) \cup {[w EXCEPT !.st = "ended"]}
                   /\ UNCHANGED <<ctr, app, hist>>
@@ -689,14 +694,15 @@ Answered(w) ==
 
 \* The owner grants the lock to the next client once the holder's session has left the
 \* table (with the rule off, once its fence commits); the next holder deletes the old key, and
-\* its own names its incarnation. A lock has two holders, and one more for each restart.
+\* its own names its incarnation. The acknowledged version it saw is its writes' floor. A
+\* lock has two holders, and one more for each restart.
 Grant(c) ==
     /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c) /\ lockGen < 2 + MaxRestarts
     /\ \/ lockHolder = 0
        \/ lockHolder # 0 /\ IF ReleaseOnAck THEN LeftTable(lockHolder) ELSE ~Live(lockHolder)
     /\ lockHolder' = c
     /\ lockGen' = lockGen + 1
-    /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc]
+    /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].floor = acked]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, budget, hist>>
 
 -----------------------------------------------------------------------------
@@ -797,10 +803,12 @@ NoFencedWriteApplied == ~hist.fencedApplied
 \* completed write of a newer one. It is an order, not "no lock is granted while a primary
 \* would still accept the fenced holder's writes", which is stronger than the design gives:
 \* when every live member of the old holder's interval is cut off from the control plane,
-\* all are marked down and the lock moves, while those members can still complete the old
-\* holder's queued write among themselves. That write is ordered before the next holder's,
-\* since the next interval activates only once a member of the old one has adopted it, so
-\* peering finds the write.
+\* all are marked down, the fence is acknowledged without them and the lock moves, while
+\* those members can still complete the old holder's queued write among themselves. The
+\* next holder's write goes to a newer interval, which activates only once a member of the
+\* old one has adopted it, so peering finds the old write; or, on an older placement table,
+\* to such a member, which orders it only once it holds the fence and so refuses the old
+\* write from then on.
 LockOrder == ~hist.misordered
 
 \* At most one client holds the lock and may act on it.

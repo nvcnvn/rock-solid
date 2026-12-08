@@ -268,10 +268,10 @@ recall/neg-writer-keeps-attrs.cfg	1
 recall/neg-writer-no-mtime.cfg	19
 sessions/ci-evict.cfg	52
 sessions/ci-faults.cfg	75
-sessions/ci-fence.cfg	305
+sessions/ci-fence.cfg	496
 sessions/ci-lease.cfg	213
 sessions/ci-rates.cfg	157
-sessions/neg-ack-reachable-only.cfg	29
+sessions/neg-ack-reachable-only.cfg	330
 sessions/neg-ack-waits-down.cfg	1
 sessions/neg-answer-without-lease.cfg	6
 sessions/neg-check-on-arrival.cfg	1
@@ -283,11 +283,10 @@ sessions/neg-fixed-step-check.cfg	6
 sessions/neg-ignore-resumed.cfg	6
 sessions/neg-no-drift.cfg	7
 sessions/neg-no-full-lease.cfg	5
-sessions/neg-peering-skipped.cfg	484
+sessions/neg-peering-skipped.cfg	466
 sessions/neg-release-on-commit.cfg	6
 sessions/neg-replica-no-check.cfg	1
 sessions/neg-two-holders.cfg	2
-sessions/neg-up-with-old-table.cfg	186
 sessions/neg-window-per-run.cfg	3
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
