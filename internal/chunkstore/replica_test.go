@@ -31,8 +31,10 @@ type rcluster struct {
 	// sessions is the newest session table, which a replica's store holds from its start.
 	sessions SessionTable
 	client   core.NodeID
-	cl       *rclient
-	nextID   core.RequestID
+	// client2, when set, is a second client node's.
+	client2 core.NodeID
+	cl      *rclient
+	nextID  core.RequestID
 	// fetch is the newest table epoch each replica asked for, and whole whether it asked for the whole table.
 	fetch   []uint64
 	whole   []bool
@@ -728,6 +730,11 @@ func TestAPurgersPunchFromItsClientIsFencedByItsTerm(t *testing.T) {
 	if rp := punch(3); rp.Status == StatusOK {
 		t.Fatalf("term 3's punch after term 4's answered %+v", rp)
 	}
+}
+
+// isClient reports whether id is a client node's.
+func (c *rcluster) isClient(id core.NodeID) bool {
+	return id == c.client || c.client2 != (core.NodeID{}) && id == c.client2
 }
 
 // at is the address of node k's replica, or of no loop for an index no replica has.
