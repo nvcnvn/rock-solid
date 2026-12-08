@@ -1,8 +1,9 @@
 "use strict";
-// Each document field is read off a variable named for its type, which TestPageReadsDocumentFields
-// checks against the json tags of internal/ops: st Status, n NodeStatus, d DiskStatus, p PGStatus,
-// g GroupStatus, m MountStatus, c Capacity, r Rebuild, it Item, v Violation, cm MapSource,
-// pl PoolState, pd PoolDisk.
+// Each document field is read as var.field off a variable named for its type, which
+// TestPageReadsDocumentFields checks against the json tags of internal/ops: st Status, n NodeStatus,
+// d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, r Rebuild, it Item, v Violation,
+// cm MapSource, pl PoolState, pd PoolDisk. The test refuses ?., a document variable indexed with [ or
+// destructured, and var.field.field, which it could not check.
 const LEARN = document.body.dataset.learn, ACTIONS = document.body.dataset.actions === "true";
 const expanded = new Set();
 let lastGood = 0, doc = null, drawerCmd = "";
@@ -96,7 +97,7 @@ function tiles(st) {
   const diskState = (d) => d.mark !== "up" ? ["s3", d.mark] : d.failing ? ["s2", "failing"] : d.drain ? ["s1", "draining"] : d.maintenance ? ["s1", "maintenance"] : ["s0", "up"];
   const pgState = (p) => p.health === 3 ? ["s3", "unavailable"] : !p.known ? ["s5", "unknown"] : p.health === 2 ? ["s2", "at risk"] : p.health === 1 ? ["s1", "short"] : ["s0", "all copies"];
   const mountState = (m) => m.state === "working" ? ["s0", "working"] : m.state === "cut off" ? ["s3", "cut off"] : m.state === "can't reach" ? ["s5", "can't reach"] : ["s1", m.state];
-  const pgs = st.pgs.filter((p) => pgState(p)[0] !== "s0").sort((a, b) => b.health - a.health);
+  const pgs = [5, 4, 3, 2, 1, 0].flatMap((worst) => st.pgs.filter((p) => p.health === worst && pgState(p)[0] !== "s0"));
   return h("div", { class: "tiles" },
     tile("Nodes", count(nodes, (n) => reach(n) || (n.mark === "down" ? ["s3", "down"] : ["s0", "read"])), nodeBad, learn("03b-leases-failure-detection-and-fencing.md", "4-failure-detection", "failure detection")),
     tile("Disks", count(st.disks, diskState), st.disks.filter((d) => diskState(d)[0] !== "s0").map((d) => ({ cls: diskState(d)[0], cmd: "rock-solid explain disk " + d.disk,
@@ -128,6 +129,9 @@ function capacity(st) {
     h("div", { class: "tiles" }, st.capacity.map((c) => {
       const used = c.usable_bytes ? Math.min(100, 100 * c.stored_bytes / c.usable_bytes) : 0, full = fullest(st, c.pool);
       const overhead = c.usable_bytes ? c.raw_bytes * c.write_limit_percent / 100 / c.usable_bytes : 0;
+      if (!c.raw_bytes) return h("div", { class: "card" }, h("b", {}, "Pool " + c.pool),
+        h("div", { class: "row" }, h("span", {}, "stored " + bytes(c.stored_bytes)), h("span", {}, "free " + bytes(c.free_bytes))),
+        h("div", { class: "why" }, "Capacity unknown: the pool reports no raw size, so neither its usable size nor whether it fits after losing the largest node can be told."));
       return h("div", { class: "card" }, h("b", {}, "Pool " + c.pool),
         h("div", { class: "capline" }, h("div", { class: "capbar", title: pct(used) + " of usable stored" }, h("span", { style: "width:" + used + "%" })), h("b", {}, pct(used))),
         h("div", { class: "row" }, h("span", {}, "stored " + bytes(c.stored_bytes) + " of " + bytes(c.usable_bytes) + " usable"), h("span", {}, "free " + bytes(c.free_bytes))),

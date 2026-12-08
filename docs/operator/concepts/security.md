@@ -22,7 +22,8 @@ rock-solid trusts the network it runs on. Plan for that.
   `volume create` writes to a metadata group, not the control plane, and records no entry.
 - **The web UI's URL is its only key.** `rock-solid ui` binds `127.0.0.1` and answers only requests that
   carry the token in the URL it printed, which the page then keeps in a cookie its scripts cannot read, so
-  other users of the machine and other pages in your browser get nothing. With `--listen` on another address, anyone who reaches it and holds the URL reads the cluster's
+  other users of the machine and other pages in your browser get nothing. Browsers do not keep cookies
+  apart by port, so another web service on the same host that your browser visits receives the cookie too. With `--listen` on another address, anyone who reaches it and holds the URL reads the cluster's
   state; `--actions` lets them run the node actions too, so give it only on a network as trusted as the
   admin ports.
 - **The daemons run as root** in privileged pods with `hostNetwork`: a storage node opens raw drives, and a

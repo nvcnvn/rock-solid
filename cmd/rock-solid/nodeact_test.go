@@ -102,7 +102,7 @@ esac
 		}
 		return code, steps
 	}
-	if code, steps := run("False"); code != 0 || strings.Join(steps, "|") != `kubectl get node worker-3 -o jsonpath={.status.conditions[?(@.type=="Ready")].status}|preview|send|kubectl taint nodes worker-3 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute --overwrite` {
+	if code, steps := run("False"); code != 0 || strings.Join(steps, "|") != `kubectl get node -o jsonpath={.status.conditions[?(@.type=="Ready")].status} -- worker-3|preview|send|kubectl taint nodes --overwrite -- worker-3 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute` {
 		t.Fatalf("NotReady: exit %d after %q", code, steps)
 	}
 	if a := sent[0]; a.Op != meta.AdminOutOfService || a.Node != 3 || a.End || a.Audit.Command != "node out-of-service" || a.Audit.Operator != "ops-user" || !strings.HasPrefix(a.Audit.Args, "3 -yes") {
@@ -124,7 +124,7 @@ esac
 		t.Fatalf("a send not answered: exit %d after %q", code, steps)
 	}
 	sendErr = nil
-	if code, steps := run("True", "-end"); code != 0 || len(steps) != 4 || steps[2] != "send" || steps[3] != "kubectl taint nodes worker-3 node.kubernetes.io/out-of-service-" {
+	if code, steps := run("True", "-end"); code != 0 || len(steps) != 4 || steps[2] != "send" || steps[3] != "kubectl taint nodes -- worker-3 node.kubernetes.io/out-of-service-" {
 		t.Fatalf("--end: exit %d after %q", code, steps)
 	}
 	if !sent[len(sent)-1].End {

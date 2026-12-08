@@ -160,7 +160,8 @@ func TestActionTakesNoCollectorFlags(t *testing.T) {
 	u := testUI(t, "--kubectl", "none", "--ctl", "1=127.0.0.1:1")
 	for _, cmd := range []string{"node refill 3 --ctl 9=10.0.0.9:7000", "node refill 3 -ctl=9=10.0.0.9:7000", "node refill 3 --group 2",
 		"node refill 3 --from /tmp", "node refill 3 --nodes evil:9400", "node refill --ctl=9=10.0.0.9:7000 3", "node refill 3 --", "node refill 3 extra",
-		"node maintenance 3 --for", "node refill -3"} {
+		"node maintenance 3 --for", "node refill -3", "node out-of-service 3 --kube-node=--server=http://x", "node out-of-service 3 --kube-node --kubeconfig=x",
+		"node out-of-service 3 -kube-node -x"} {
 		if w := u.get("POST", "/api/action?cmd="+url.QueryEscape(cmd)); w.Code != http.StatusBadRequest {
 			t.Errorf("%q: the action answers %d: %s", cmd, w.Code, w.Body)
 		}
@@ -271,9 +272,21 @@ var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops
 	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}}
 
 // Every field the page reads off a document is a field of that document's type in status -o json, so a
-// field renamed or dropped there fails here rather than as a blank on a screen.
+// field renamed or dropped there fails here rather than as a blank on a screen. A read this cannot
+// check (optional chaining, indexing or destructuring a document variable, a field of a field) fails too.
 func TestPageReadsDocumentFields(t *testing.T) {
-	read := regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\.([a-z_]+)`).FindAllStringSubmatch(uiFile(t, "app.js"), -1)
+	script := uiFile(t, "app.js")
+	code := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAllString(script, "")
+	for _, bad := range []*regexp.Regexp{regexp.MustCompile(`\?\.`), regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\s*\[`),
+		regexp.MustCompile(`[}\]]\s*=\s*[\w.]+\s*[;,)\n]`), regexp.MustCompile(`\(\s*\{[^}]*\}\s*\)\s*=>`),
+		regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\.[a-z_]+\.(?:[a-z_]+\b(?:[^(\w]|$))`)} {
+		for _, m := range bad.FindAllString(code, -1) {
+			if !strings.HasSuffix(strings.TrimRight(m, " ;,)\n"), ".length") {
+				t.Errorf("app.js reads a document in a form the field check cannot follow: %q", m)
+			}
+		}
+	}
+	read := regexp.MustCompile(`\b(st|n|d|p|g|m|c|r|it|v|cm|pl|pd)\.([a-z_]+)`).FindAllStringSubmatch(script, -1)
 	seen := map[string]bool{}
 	for _, f := range read {
 		ty := reflect.TypeOf(docVars[f[1]])

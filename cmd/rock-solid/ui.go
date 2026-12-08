@@ -185,7 +185,7 @@ func actionArgs(cmd string) ([]string, error) {
 	}
 	args := slices.Clone(words[1:3])
 	for i := 3; i < len(words); i++ {
-		name, _, valued := strings.Cut(strings.TrimLeft(words[i], "-"), "=")
+		name, value, valued := strings.Cut(strings.TrimLeft(words[i], "-"), "=")
 		takes, ok := actionFlags[name]
 		if !ok || !strings.HasPrefix(words[i], "-") || takes && !valued && i+1 == len(words) {
 			return nil, fmt.Errorf("%q: an action from the UI takes -for, -end, -force, -yes, -dry-run and -kube-node alone", words[i])
@@ -193,7 +193,11 @@ func actionArgs(cmd string) ([]string, error) {
 		args = append(args, words[i])
 		if takes && !valued {
 			i++
-			args = append(args, words[i])
+			value = words[i]
+			args = append(args, value)
+		}
+		if takes && strings.HasPrefix(value, "-") {
+			return nil, fmt.Errorf("-%s %q: a value from the UI does not start with -", name, value)
 		}
 	}
 	return args, nil

@@ -191,9 +191,9 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	}
 	_, _ = fmt.Fprintf(stdout, "node %d: %s %s\n", a.Node, args[0], map[bool]string{false: "committed", true: "ended"}[a.End])
 	if kube {
-		taint := []string{"taint", "nodes", name, outOfServiceTaint + "=nodeshutdown:NoExecute", "--overwrite"}
+		taint := []string{"taint", "nodes", "--overwrite", "--", name, outOfServiceTaint + "=nodeshutdown:NoExecute"}
 		if a.End {
-			taint = []string{"taint", "nodes", name, outOfServiceTaint + "-"}
+			taint = []string{"taint", "nodes", "--", name, outOfServiceTaint + "-"}
 		}
 		if err := kubectl(c.kubectl, taint...); err != nil && !(a.End && strings.Contains(err.Error(), "not found")) {
 			return fail(fmt.Errorf("the leader committed it, but kubectl %s failed, so run the command again: %w", strings.Join(taint, " "), err))
@@ -294,7 +294,7 @@ func kubectl(bin string, args ...string) error {
 
 // kubeReady is the status of Kubernetes node name's Ready condition: True, False or Unknown.
 func kubeReady(bin, name string) (string, error) {
-	return kubectlOut(bin, "get", "node", name, "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`)
+	return kubectlOut(bin, "get", "node", "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`, "--", name)
 }
 
 // operator is the operator's self-declared name: the kubectl context's user, else the local user and host.
