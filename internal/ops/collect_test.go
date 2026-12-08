@@ -612,7 +612,7 @@ func degraded() *cluster {
 	k.Health.SMARTAgeUs, k.Health.WearPercent, k.Health.WrittenDayBytes = 1, 3, 12<<30
 	c.kube = &Kube{Nodes: []KubeNode{{Name: "worker-1", Ready: "True", Addrs: []string{"10.0.0.1"}}, {Name: "worker-2", Ready: "True", Addrs: []string{"10.0.0.2"}}},
 		Pods:    []KubePod{{Namespace: "web", Name: "web-0", UID: "uid-web-0", Node: "worker-1"}},
-		Volumes: []KubeVolume{{Name: "pvc-3", Handle: "3", Claim: "web/shared"}}}
+		Volumes: []KubeVolume{{Name: "pvc-3", Handle: "3", Volume: 3, Claim: "web/shared"}}}
 	return c
 }
 
@@ -744,7 +744,7 @@ func FuzzDecodeSaved(f *testing.F) {
 func FuzzDecodeKube(f *testing.F) {
 	f.Add([]byte(`{"items":[{"metadata":{"name":"w1"},"status":{"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"address":"10.0.0.1"}]}}]}`),
 		[]byte(`{"items":[{"metadata":{"namespace":"web","name":"web-0","uid":"u","labels":{"app.kubernetes.io/name":"rock-solid"}},"spec":{"nodeName":"w1"},"status":{"hostIP":"10.0.0.1"}}]}`),
-		[]byte(`{"items":[{"metadata":{"name":"pvc-3"},"spec":{"csi":{"volumeHandle":"3"},"claimRef":{"namespace":"web","name":"shared"}}}]}`))
+		[]byte(`{"items":[{"metadata":{"name":"pvc-3"},"spec":{"csi":{"driver":"csi.rock-solid.io","volumeHandle":"3","volumeAttributes":{"pool":"2"}},"capacity":{"storage":"10Gi"},"claimRef":{"namespace":"web","name":"shared"}}}]}`))
 	f.Fuzz(func(t *testing.T, nodes, pods, pvs []byte) {
 		k, err := DecodeKube(nodes, pods, pvs)
 		if err != nil {

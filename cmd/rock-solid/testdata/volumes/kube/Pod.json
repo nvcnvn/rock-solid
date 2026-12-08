@@ -1,0 +1,92 @@
+{
+ "items": [
+  {
+   "metadata": {
+    "namespace": "web",
+    "name": "web-0",
+    "uid": "uid-web-0"
+   },
+   "spec": {
+    "nodeName": "worker-1",
+    "volumes": [
+     {
+      "name": "data",
+      "persistentVolumeClaim": {
+       "claimName": "shared"
+      }
+     }
+    ]
+   },
+   "status": {
+    "hostIP": "10.0.0.1",
+    "phase": "Running"
+   }
+  },
+  {
+   "metadata": {
+    "namespace": "web",
+    "name": "web-1",
+    "uid": "uid-web-1"
+   },
+   "spec": {
+    "nodeName": "worker-2",
+    "volumes": [
+     {
+      "name": "data",
+      "persistentVolumeClaim": {
+       "claimName": "shared"
+      }
+     }
+    ]
+   },
+   "status": {
+    "hostIP": "10.0.0.2",
+    "phase": "Running"
+   }
+  },
+  {
+   "metadata": {
+    "namespace": "db",
+    "name": "db-0",
+    "uid": "uid-db-0"
+   },
+   "spec": {
+    "nodeName": "worker-3",
+    "volumes": [
+     {
+      "name": "data",
+      "persistentVolumeClaim": {
+       "claimName": "data"
+      }
+     }
+    ]
+   },
+   "status": {
+    "hostIP": "10.0.0.3",
+    "phase": "Running"
+   }
+  },
+  {
+   "metadata": {
+    "namespace": "web",
+    "name": "web-old",
+    "uid": "uid-web-old"
+   },
+   "spec": {
+    "nodeName": "worker-2",
+    "volumes": [
+     {
+      "name": "data",
+      "persistentVolumeClaim": {
+       "claimName": "shared"
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Succeeded",
+    "hostIP": "10.0.0.2"
+   }
+  }
+ ]
+}

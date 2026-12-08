@@ -29,6 +29,9 @@ func TestAMountsFactsListRequestsInHandAndMarkedHandles(t *testing.T) {
 	h := newMount(t, Config{Size: 1 << 30})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if h.m.lat.N < 2 {
+		t.Errorf("the machine counted %d latencies of its CREATE and FLUSH", h.m.lat.N)
+	}
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
@@ -44,6 +47,9 @@ func TestAMountsFactsListRequestsInHandAndMarkedHandles(t *testing.T) {
 	}
 	if len(f.Ops) == 0 || f.Ops[0].Op != "STATFS" || f.Ops[0].AgeUs != 100 || f.Ops[0].Step == "" {
 		t.Errorf("requests in hand %+v, want the STATFS, 100 µs in hand", f.Ops)
+	}
+	if f.OpenHandles != 2 || f.PendingErrors != 1 {
+		t.Errorf("%d handles open, %d whose next request fails; want 2 and the lost one", f.OpenHandles, f.PendingErrors)
 	}
 	h.m.handles[fh].lost = 0
 	h.m.nodes[ino].wb.buf = core.IOBuf{Slot: 1, Gen: 1}
@@ -67,6 +73,29 @@ func TestAMountsFactsGiveItsAnswerRate(t *testing.T) {
 		g.Fact(x.now, &f)
 		if f.Answered != x.answered || f.AnsweredPerSec != x.per || f.RateKnown != x.known {
 			t.Fatalf("at %d with %d answered the facts give %d, %d a second (known %v), want %d (known %v)", x.now, x.answered, f.Answered, f.AnsweredPerSec, f.RateKnown, x.per, x.known)
+		}
+	}
+}
+
+// A mount's facts give the latencies of the requests it finished in the window its rate covers,
+// none once a window passed with no read to close it.
+func TestAMountsFactsGiveTheLatenciesOfItsRateWindow(t *testing.T) {
+	g := &Mount{m: &Machine{}}
+	var f ops.Mount
+	g.Fact(10_000_000, &f)
+	for range 99 {
+		g.m.lat.Add(100)
+	}
+	g.m.lat.Add(50_000)
+	for _, x := range []struct {
+		now  core.Tick
+		want []ops.LatencyCount
+	}{{15_000_000, nil}, {20_000_000, []ops.LatencyCount{{FloorUs: core.LatFloor(core.LatBucket(100)), Count: 99}, {FloorUs: core.LatFloor(core.LatBucket(50_000)), Count: 1}}},
+		{45_000_000, nil}} {
+		f = ops.Mount{}
+		g.Fact(x.now, &f)
+		if !slices.Equal(f.Latency, x.want) {
+			t.Fatalf("at %d the facts give latencies %v, want %v", x.now, f.Latency, x.want)
 		}
 	}
 }

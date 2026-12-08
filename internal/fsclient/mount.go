@@ -110,8 +110,10 @@ type Mount struct {
 	asking  bool
 	missing string
 	// answered counts the requests the mount answered; perSec is their rate over the last whole
-	// rateWindow that ended (roll), once rateKnown; rateAt and rateN are the open window's start and count there.
+	// rateWindow that ended (roll), once rateKnown; rateAt and rateN are the open window's start and count there,
+	// and lat the latencies of the requests the machine finished in that last whole window.
 	answered, rateN, perSec uint64
+	lat                     core.LatHist
 	rateAt                  core.Tick
 	rateOn, rateKnown       bool
 }

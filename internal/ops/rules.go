@@ -57,6 +57,7 @@ var Rules = []Rule{
 	{"mount_waiting", Degraded, "each mount's state in its node's facts", "#file-frontend-rwx-filesystem", "see why: the volume's record cannot be read, or the volume is deleting or was never made; reach its shard, or stop what mounts it, or create the volume"},
 	{"mount_attach_failed", Degraded, "each mount's attach error in its node's facts", "#file-frontend-rwx-filesystem", "see why, fix it on the node, then run rock-solid mount again"},
 	{"mount_refusing_changes", Degraded, "the locks each mount's processes took under a session it left", "#sessions-and-fencing", "have the process named unlock or close the file, or restart its pod: its lock was lost to the fence, and another node may hold it"},
+	{"mount_stopped", Degraded, "each mount's state in its node's facts", "#daemon-restart-and-upgrade", "upgrade the node to a release at or above the cluster's format level, with rock-solid upgrade"},
 	{"mount_locks_local", Degraded, "the lock flags each mount's INIT negotiated", "#cache-coherence-tiers", "mount the volume again: stop every pod that mounts it on that node, or run rock-solid mount again"},
 	{"mixed_releases", Degraded, "each node's build, outside an upgrade", "#daemon-restart-and-upgrade", "finish the upgrade with rock-solid upgrade"},
 	{"older_spec", Healthy, "each daemon pod's controller-revision-hash against the newest ControllerRevision its DaemonSet owns", "#daemon-restart-and-upgrade", "delete the pod when its node may restart, or run rock-solid upgrade"},
@@ -373,8 +374,8 @@ func (v *view) ruleItems(st *Status) {
 				st.Now = append(st.Now, item(id, fmt.Sprintf("pool %d %s", p.Pool, what), fmt.Sprintf("rock-solid explain pool %d", p.Pool)))
 			}
 		}
-		cond(p.NearFull, "near_full", "is near full: writes that add data stop 10 points above")
-		cond(len(p.Stuck) > 0, "stuck", fmt.Sprintf("is stuck: PGs %v copied nothing for %s", p.Stuck, time.Duration(chunkstore.StuckAfter)*time.Microsecond))
+		cond(p.NearFull, "near_full", nearFullWhat)
+		cond(len(p.Stuck) > 0, "stuck", stuckWhat(p.Stuck))
 		cond(p.CannotReprotect, "cannot_reprotect", "cannot reprotect: what it holds does not fit after losing its largest node"+p.reprotectHeld())
 		cond(p.Unbalanced, "unbalanced", "is unbalanced: a disk fills before the pool holds 90% of its usable capacity")
 		cond(p.Stranded, "stranded", "strands capacity its failure-domain rule cannot use")
@@ -384,6 +385,16 @@ func (v *view) ruleItems(st *Status) {
 			st.Coming = append(st.Coming, item("wear", fmt.Sprintf("disk %d (%s) reaches its wear rating in %d days at its writes of the last day", d.Disk, NodeName(d.Node), days), explainDisk(d.Disk)))
 		}
 	}
+}
+
+// What status and a volume's verdict say of a pool, after its number, for pool_full, near_full and stuck.
+const (
+	poolFullWhat = "is full: its writes stop"
+	nearFullWhat = "is near full: writes that add data stop 10 points above"
+)
+
+func stuckWhat(pgs []uint32) string {
+	return fmt.Sprintf("is stuck: PGs %v copied nothing for %s", pgs, time.Duration(chunkstore.StuckAfter)*time.Microsecond)
 }
 
 func explainDisk(d uint32) string {

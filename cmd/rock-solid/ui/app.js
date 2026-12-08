@@ -105,7 +105,7 @@ function tiles(st) {
   const nodeBad = nodes.filter((n) => n.mark && n.mark !== "up" || !n.read || n.out_of_service).map((n) => ({
     cls: n.mark === "down" ? "s3" : "s1", cmd: "rock-solid explain node " + nodeName(n.node),
     text: nodeName(n.node) + ": " + [n.mark && n.mark !== "up" ? n.mark + " in the cluster map" : "", n.out_of_service ? "out of service" : "", reach(n) ? reach(n)[1] : ""].filter(Boolean).join(", ") }));
-  const mountState = (m) => m.state === "working" ? ["s0", "working"] : m.state === "cut off" ? ["s3", "cut off"] : m.state === "can't reach" ? ["s5", "can't reach"] : ["s1", m.state];
+  const mountState = (m) => ["s" + m.health, m.state];
   const pgs = [5, 4, 3, 2, 1, 0].flatMap((worst) => st.pgs.filter((p) => p.health === worst && pgState(p)[0] !== "s0"));
   return h("div", { class: "tiles" },
     tile("Nodes", count(nodes, (n) => reach(n) || (n.mark === "down" ? ["s3", "down"] : ["s0", "read"])), nodeBad, learn("03b-leases-failure-detection-and-fencing.md", "4-failure-detection", "failure detection"), "#nodes"),
@@ -117,8 +117,10 @@ function tiles(st) {
     tile("Metadata groups", count(st.groups, groupState), st.groups.filter((g) => groupState(g)[0] !== "s0").map((g) => ({ cls: groupState(g)[0], cmd: "rock-solid explain group " + g.group,
       text: (g.control_plane ? "control plane" : "group " + g.group) + ": " + groupState(g)[1] + ", " + g.up + " of " + g.voters.length + " voters up" })),
       learn("08-the-metastore.md", "multi-raft-many-small-groups", "metadata groups"), "#groups"),
-    tile("Mounts", count(st.mounts, mountState), st.mounts.filter((m) => m.state !== "working").map((m) => ({ cls: mountState(m)[0], cmd: "rock-solid explain mount " + (m.name || m.path),
-      text: (m.pod || m.name || m.path) + " on " + nodeName(m.node) + ": " + m.state + (m.why ? " (" + m.why + ")" : "") })), learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions")));
+    tile("Mounts", count(st.mounts, mountState), st.mounts.filter((m) => m.health > 0).map((m) => ({ cls: mountState(m)[0], cmd: "rock-solid explain mount " + (m.pod || m.volume),
+      text: (m.pod || m.name || m.path) + " on " + nodeName(m.node) + ": " + m.state + (m.why ? " (" + m.why + ")" : "") })), learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions"), "#volumes"),
+    tile("Volumes", count(st.volumes, (vl) => ["s" + vl.state, vl.state_name]), st.volumes.filter((vl) => vl.state > 0).map((vl) => ({ cls: "s" + vl.state, cmd: vl.mounts ? "rock-solid explain volume " + (vl.claim || vl.volume) : vl.pool ? "rock-solid explain pool " + vl.pool : "rock-solid status",
+      text: (vl.claim || "volume " + vl.volume) + ": " + vl.concerns.join("; ") })), null, "#volumes"));
 }
 
 // fullest is a pool's fullest disk and its fill, the share of its size its live blocks take, null when no disk reports one.
@@ -199,7 +201,7 @@ function route() {
   const hash = decodeURIComponent(location.hash.slice(1));
   const [kind, name] = hash.split("/");
   if (hash.startsWith("rock-solid ")) { screen = null; openExplain(hash); }
-  else screen = kind === "groups" || kind === "nodes" ? { kind } : SCREENS.includes(kind) && name ? { kind, name } : null;
+  else screen = kind === "groups" || kind === "nodes" || kind === "volumes" ? { kind } : SCREENS.includes(kind) && name ? { kind, name } : null;
   if (!screen || xdoc && (xdoc.kind !== screen.kind || xdoc.name !== screen.name)) xdoc = null;
   window.scrollTo(0, 0);
   poll();
@@ -244,7 +246,7 @@ function pgScreen(x) {
     wd.log_full ? h("span", { class: "s3 fg" }, ": its log is full with " + wd.persisting_missing_lists + " missing lists to persist, so it answers no peering request until room frees") : ": has not answered"));
   const noAddr = x.primary_has_no_address_for || [];
   const serves = h("section", {}, h("h2", {}, "Serves"), x.mounts && x.mounts.length ? h("ul", { class: "plain" }, x.mounts.map((m) =>
-    h("li", {}, explainLink("rock-solid explain mount " + (m.pod || m.name || m.path), m.pod || m.name || "volume " + m.volume), " — volume " + (m.name || m.volume) + " on " + nodeName(m.node) + ", " + m.state)))
+    h("li", {}, explainLink("rock-solid explain mount " + (m.pod || m.volume), m.pod || m.name || "volume " + m.volume), " — volume " + (m.name || m.volume) + " on " + nodeName(m.node) + ", " + m.state)))
     : h("div", { class: "none" }, "No mount names pool " + p.pool + ": its volumes are not mounted, or their nodes run a release before mounts name their pool. Every volume of pool " + p.pool + " keeps some of its chunks here."));
   return [title(cls, "PG " + p.pool + "." + p.pg, state + ": " + (p.known ? p.clean + " of " + p.replicas + " copies clean" : "copies unknown") + ", " + p.state + (p.recovering ? ", recovering" : ""),
       learn("02-chunks-and-placement.md", "placement-groups-hash-chunks-into-buckets", "placement groups")),
@@ -439,6 +441,43 @@ function nodesScreen(st) {
         h("td", {}, au.command + " " + au.args, au.note ? h("div", { class: "none" }, au.note) : null))))) : h("div", { class: "none" }, "No action recorded, or no control-plane voter read."))];
 }
 
+const ms = (us) => us >= 1000 ? (us / 1000).toFixed(1) + " ms" : us + " µs";
+const mountRate = (m) => m.answered_per_s_known ? m.answered_per_s + " req/s" : h("span", { class: "none" }, "not measured yet");
+const mountP99 = (m) => m.latency_requests ? h("span", { title: "over " + plural(m.latency_requests, "request") }, ms(m.latency_p99_us)) : h("span", { class: "none" }, "none finished");
+const mountClass = (m) => m.health ? "s" + m.health : "";
+
+// volumesScreen is status's volumes, each with its verdict, size and pool's free bytes, and their
+// mounts: pods and node, state, latency, throughput and the files each holds open.
+function volumesScreen(st) {
+  const mounts = (vl) => st.mounts.filter((m) => m.volume === vl.volume);
+  const volRows = st.volumes.map((vl) => h("tr", {},
+    h("td", {}, vl.mounts ? explainLink("rock-solid explain volume " + (vl.claim || vl.volume), h("b", {}, vl.claim || "volume " + vl.volume)) : h("b", {}, vl.claim || "volume " + vl.volume), h("div", { class: "none" }, "volume " + vl.volume + (vl.pool ? ", pool " + vl.pool : ""))),
+    h("td", { class: "s" + vl.state }, h("b", { class: "fg" }, vl.state_name), vl.concerns.map((w) => h("div", { class: "none" }, w))),
+    h("td", {}, vl.size_bytes ? bytes(vl.size_bytes) : h("span", { class: "none" }, "unknown")),
+    h("td", {}, vl.pool_free_known ? bytes(vl.pool_free_bytes) : h("span", { class: "none" }, "unknown")),
+    h("td", {}, vl.mounts ? mounts(vl).map((m) => h("div", { class: mountClass(m) ? mountClass(m) + " fg" : "" }, (m.pods.length ? m.pods.join(", ") : m.pod || "no pod known") + " on " + nodeName(m.node))) : h("span", { class: "none" }, "not mounted")),
+    h("td", {}, vl.mounts ? (vl.latency_p99_us ? ms(vl.latency_p99_us) : h("span", { class: "none" }, "none finished")) : ""),
+    h("td", {}, vl.mounts ? vl.answered_per_s + " req/s" : "")));
+  const mountRows = st.mounts.map((m) => h("tr", {},
+    h("td", {}, m.name || (m.volume ? "volume " + m.volume : h("span", { class: "none" }, "unknown"))),
+    h("td", {}, m.pods.length ? m.pods.map((p) => h("div", {}, p)) : m.pod || h("span", { class: "none" }, "none known"), h("div", { class: "none" }, nodeName(m.node))),
+    h("td", { class: mountClass(m) }, explainLink("rock-solid explain mount " + (m.pod || m.volume), h("b", { class: mountClass(m) ? "fg" : "" }, m.state)), m.why ? h("div", { class: "none" }, m.why) : null),
+    h("td", {}, mountP99(m)), h("td", {}, mountRate(m)),
+    h("td", {}, m.state === "can't reach" ? h("span", { class: "none" }, "not read") : [plural(m.open_handles, "handle") + " open", h("div", { class: "none" }, bytes(m.buffered_bytes) + " buffered"),
+      m.pending_errors ? h("div", { class: "s1 fg" }, plural(m.pending_errors, "file handle") + " failing") : null])));
+  const unlisted = st.kubernetes_read ? "Volumes no node mounts come from Kubernetes' persistent volumes of this driver; outside Kubernetes only mounted volumes show."
+    : "Kubernetes was not read, so only mounted volumes show: an unmounted volume is listed by its persistent volume alone.";
+  return [h("section", { class: "headline" }, back(), h("div", { class: "state" }, "Volumes"),
+      h("div", { class: "summary" }, plural(st.volumes.length, "volume") + ", " + plural(st.mounts.length, "mount") + "."), h("div", { class: "none" }, unlisted)),
+    h("section", {}, h("h2", {}, "Volumes"), st.volumes.length ? h("div", { class: "scroll" }, h("table", {},
+      h("tr", {}, ["volume", "state", "size", "pool free", "mounted by", "p99", "throughput"].map((t) => h("th", {}, t))), volRows)) : h("div", { class: "none" }, "No volume."),
+      h("div", { class: "none" }, "State is the worst of its pool's PGs and of its mounts. Size is its persistent volume's; pool free what its pool can still take, shared by every volume in it. p99 is the slowest of its mounts' 99th-percentile answer times and throughput the requests they answered a second, both over each mount's last 10 s window.")),
+    h("section", {}, h("h2", {}, "Mounts"), st.mounts.length ? h("div", { class: "scroll" }, h("table", {},
+      h("tr", {}, ["volume", "pods and node", "state", "p99", "throughput", "files"].map((t) => h("th", {}, t))), mountRows)) : h("div", { class: "none" }, "No node mounts a volume."),
+      h("div", { class: "none" }, "A mount is a node's one daemon for a volume, which every pod on that node using the volume shares. Files are its open handles, the bytes its write-back buffers hold and the file handles whose next request fails (writes lost or its session fenced), which the application must reopen."),
+      learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions"))];
+}
+
 // act is the node action the action panel holds, null while it is closed, with the command its
 // last good preview gave and whether a request is in flight.
 let act = null;
@@ -511,7 +550,7 @@ function render(st) {
   document.getElementById("meta").textContent = st.cluster + " · read at " + st.at + " · read " + read + " of " + known + " nodes" + (ACTIONS ? "" : " · actions off");
   document.title = (screen ? (screen.name ? screen.kind + " " + screen.name : screen.kind) : st.state_name) + " · " + st.cluster + " · rock-solid";
   const views = { pg: pgScreen, disk: diskScreen, group: groupScreen };
-  const body = !screen ? overview(st) : screen.kind === "groups" ? groupsScreen(st) : screen.kind === "nodes" ? nodesScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
+  const body = !screen ? overview(st) : screen.kind === "groups" ? groupsScreen(st) : screen.kind === "nodes" ? nodesScreen(st) : screen.kind === "volumes" ? volumesScreen(st) : xdoc ? views[screen.kind](xdoc) : [h("section", {}, back(), " reading…")];
   document.getElementById("main").replaceChildren(...body.filter(Boolean));
 }
 

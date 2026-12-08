@@ -65,7 +65,8 @@ func (c *Controller) ControllerGetCapabilities(context.Context, *csi.ControllerG
 }
 
 // CreateVolume makes a filesystem volume under the request's name, or answers the volume that
-// name already has if its record matches.
+// name already has if its record matches, with its pool in the volume's attributes, where the
+// operator's status reads it off the persistent volume.
 func (c *Controller) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
 	if req.GetName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "no name")
@@ -84,7 +85,8 @@ func (c *Controller) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequ
 	if err != nil {
 		return nil, err
 	}
-	return &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: strconv.FormatUint(uint64(id), 10), CapacityBytes: int64(rec.Size)}}, nil
+	return &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: strconv.FormatUint(uint64(id), 10), CapacityBytes: int64(rec.Size),
+		VolumeContext: map[string]string{ParamPool: strconv.FormatUint(uint64(rec.Pool), 10)}}}, nil
 }
 
 // record is the volume record a create's parameters and capacity range ask for.

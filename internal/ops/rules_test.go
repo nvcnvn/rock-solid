@@ -77,6 +77,10 @@ var scenarios = map[string]func(c *cluster){
 		m := &c.node(1).Mounts[0]
 		m.State, m.Error = "refusing changes", "pid 5 relies on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file"
 	},
+	"mount_stopped": func(c *cluster) {
+		m := &c.node(1).Mounts[0]
+		m.State, m.Error = "stopped", "meta: the cluster's format level is above this release"
+	},
 	"mount_locks_local": func(c *cluster) { c.node(1).Mounts[0].Locks = "node-local until remount" },
 	"mixed_releases":    func(c *cluster) { c.node(1).Node.Build, c.node(2).Node.Build = "v1.0.1", "v1.0.0" },
 	"lossy_link":        func(c *cluster) { c.node(1).Links = []Link{{Node: 2, LostHour: 3}} },

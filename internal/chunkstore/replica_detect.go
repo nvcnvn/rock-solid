@@ -1,8 +1,6 @@
 package chunkstore
 
 import (
-	"math/bits"
-
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
@@ -15,43 +13,6 @@ const ReportTimer core.TimerID = 0x72707274
 
 // WaitTimer is the timer on which a primary looks for members that kept it waiting past member_timeout.
 const WaitTimer core.TimerID = 0x77616974
-
-// latBuckets is the acknowledgment-latency histogram's buckets: 2 per octave of microseconds, up to 2^34.
-const latBuckets = 68
-
-// latHist is the acknowledgments a member disk gave since the last report, by latency bucket.
-type latHist struct {
-	n    uint32
-	hist [latBuckets]uint32
-}
-
-func latBucket(t core.Tick) int {
-	v := uint64(min(t, 1<<34-1))
-	if v < 4 {
-		return int(v)
-	}
-	e := bits.Len64(v) - 2
-	return e*2 + int(v>>e)
-}
-
-func latFloor(i int) core.Tick {
-	if i < 4 {
-		return core.Tick(i)
-	}
-	return core.Tick(uint64(i%2+2) << (i/2 - 1))
-}
-
-// p99 is the lower bound of the bucket holding the 99th percentile.
-func (m *latHist) p99() core.Tick {
-	rank := (99*uint64(m.n) + 99) / 100
-	var sum uint64
-	for i, c := range m.hist {
-		if sum += uint64(c); sum >= rank {
-			return latFloor(i)
-		}
-	}
-	return latFloor(latBuckets - 1)
-}
 
 // SetAuthority has the replica heartbeat the control plane at addr every RetryAfter, from now on, with its disk's state and, as a primary, its members' acknowledgment latencies, and report to it every member that keeps it waiting past member_timeout.
 func (r *Replica) SetAuthority(ctx *core.Context, addr core.NodeID, out *ReplicaOutput) {
@@ -175,9 +136,9 @@ func (r *Replica) report(ctx *core.Context, out *ReplicaOutput) {
 	rp.ID, rp.Disks, rp.Latencies = core.RequestID(r.reportID), append(rp.Disks[:0], r.diskState(ctx)), rp.Latencies[:0]
 	rp.Leads = r.leadStates(rp.Leads[:0])
 	for id := range r.disks {
-		if m := &r.disks[id].lat; m.n > 0 {
-			rp.Latencies = append(rp.Latencies, Latency{Disk: uint32(id), Latency: m.p99()})
-			*m = latHist{}
+		if m := &r.disks[id].lat; m.N > 0 {
+			rp.Latencies = append(rp.Latencies, Latency{Disk: uint32(id), Latency: m.P99()})
+			*m = core.LatHist{}
 		}
 	}
 	r.frame = AppendReport(r.frame[:0], rp)
@@ -197,9 +158,7 @@ func (r *Replica) probe(ctx *core.Context, peer core.NodeID, p *Probe, out *Repl
 // noteAck records how long a member disk took to acknowledge a version.
 func (r *Replica) noteAck(disk uint32, took core.Tick) {
 	if r.reporting {
-		m := &r.disk(disk).lat
-		m.n++
-		m.hist[latBucket(took)]++
+		r.disk(disk).lat.Add(took)
 	}
 }
 

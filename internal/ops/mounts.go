@@ -25,7 +25,10 @@ import (
 // since it started and AnsweredPerSec their rate over the last whole 10 s window that ended within 20 s of the read,
 // so slow tells from stuck, once RateKnown (false until a window has passed, and from a release before it); CacheUs
 // how long the kernel may now cache attributes and directory entries (a file's own lookup is never cached), Strict
-// whether the mount caches nothing, and CacheKnown that the node gives them (a release before does not).
+// whether the mount caches nothing, and CacheKnown that the node gives them (a release before does not); OpenHandles
+// its file and directory handles, BufferedBytes the pool bytes its write-back buffers hold, PendingErrors its file
+// handles whose next request fails (fenced, or lost: MountHandle), and Latency the times it took to answer the
+// requests it finished in the same window as AnsweredPerSec, by bucket of half an octave (core.LatHist).
 type Mount struct {
 	Volume       uint32   `json:"volume"`
 	Pool         uint32   `json:"pool,omitempty"`
@@ -50,6 +53,17 @@ type Mount struct {
 	Strict         bool          `json:"strict"`
 	RateKnown      bool          `json:"answered_per_s_known"`
 	CacheKnown     bool          `json:"cache_known"`
+
+	OpenHandles   uint32         `json:"open_handles"`
+	BufferedBytes uint64         `json:"buffered_bytes"`
+	PendingErrors uint32         `json:"pending_errors"`
+	Latency       []LatencyCount `json:"latency_us"`
+}
+
+// LatencyCount is the requests answered in a latency bucket, by its lower bound.
+type LatencyCount struct {
+	FloorUs core.Tick `json:"floor_us"`
+	Count   uint32    `json:"count"`
 }
 
 // MaxInHand is the most lines of a mount's state its facts show, and MaxMountLines the most
@@ -94,6 +108,14 @@ type MountStatus struct {
 	Strict         bool          `json:"strict"`
 	RateKnown      bool          `json:"answered_per_s_known"`
 	CacheKnown     bool          `json:"cache_known"`
+
+	Pods            []string  `json:"pods" name:"yes"`
+	OpenHandles     uint32    `json:"open_handles"`
+	BufferedBytes   uint64    `json:"buffered_bytes"`
+	PendingErrors   uint32    `json:"pending_errors"`
+	LatencyP99Us    core.Tick `json:"latency_p99_us"`
+	LatencyRequests uint32    `json:"latency_requests"`
+	Health          State     `json:"health"`
 }
 
 // MountOp is a request a mount has in hand: its opcode, inode and handle, the step it is at
@@ -120,14 +142,20 @@ type MountHandle struct {
 	Marks string `json:"marks" name:"no"`
 }
 
-func (v *view) mounts() []MountStatus {
+func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 	var out []MountStatus
 	for _, f := range v.read {
+		kubeNode := ""
+		if i := slices.IndexFunc(nodes, func(n NodeStatus) bool { return n.Node == f.Node.ID }); i >= 0 {
+			kubeNode = nodes[i].Name
+		}
 		for _, m := range f.Mounts {
 			s := MountStatus{Node: f.Node.ID, Volume: m.Volume, Pool: m.Pool, Path: m.Path, Session: f.Session.ID, State: "working", Locks: m.Locks,
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
-				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown}
+				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown,
+				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors}
+			s.LatencyP99Us, s.LatencyRequests = p99(m.Latency)
 			switch {
 			case v.fenced(f.Session.ID):
 				s.State = "cut off"
@@ -146,26 +174,88 @@ func (v *view) mounts() []MountStatus {
 					}
 				}
 				for _, pv := range k.Volumes {
-					if pv.Handle == strconv.FormatUint(uint64(m.Volume), 10) {
+					if pv.Volume == m.Volume && pv.Volume != 0 {
 						s.Name = pv.Claim
 					}
 				}
+				for _, p := range k.Pods {
+					if s.Name != "" && kubeNode != "" && p.Node == kubeNode && p.Phase != "Succeeded" && p.Phase != "Failed" && slices.Contains(p.Claims, s.Name) {
+						s.Pods = append(s.Pods, p.Namespace+"/"+p.Name)
+					}
+				}
+				if s.Pod == "" && len(s.Pods) == 1 {
+					s.Pod = s.Pods[0]
+				}
 			}
+			s.Health = mountHealth(s)
 			out = append(out, s)
 		}
 	}
 	if v.ctl != nil {
 		for _, e := range v.ctl.Sessions.Sessions {
 			if v.facts(e.Node) == nil {
-				m := MountStatus{Node: e.Node, Session: e.ID, State: "can't reach"}
+				m := MountStatus{Node: e.Node, Session: e.ID, State: "can't reach", Pods: []string{}}
 				if e.Fenced != 0 {
 					m.State, m.Evicted = "cut off", v.evicted(e.ID)
 				}
+				m.Health = mountHealth(m)
 				out = append(out, m)
 			}
 		}
 	}
 	return out
+}
+
+// p99 is the 99th percentile of the counts' latencies, at its bucket's lower bound, and how many they count.
+func p99(counts []LatencyCount) (core.Tick, uint32) {
+	var n, sum uint32
+	for _, c := range counts {
+		n += c.Count
+	}
+	for _, c := range counts {
+		if sum += c.Count; uint64(sum)*100 >= 99*uint64(n) {
+			return c.FloorUs, n
+		}
+	}
+	return 0, 0
+}
+
+// mountRules are the rules m raises, with what an item says of it after its name and node.
+func mountRules(m MountStatus) []struct{ id, what string } {
+	var out []struct{ id, what string }
+	add := func(id, what string) { out = append(out, struct{ id, what string }{id, what}) }
+	switch m.State {
+	case "cut off":
+		add("mount_cut_off", "is cut off")
+	case "waiting for volume record":
+		add("mount_waiting", "waits for its volume record: "+m.Why)
+	case "refusing changes":
+		add("mount_refusing_changes", "refuses changes: "+m.Why)
+	case "attach failed":
+		add("mount_attach_failed", "failed to attach: "+m.Why)
+	case "stopped":
+		add("mount_stopped", "is stopped: "+m.Why)
+	}
+	if m.Locks != "" {
+		add("mount_locks_local", "takes locks on its node only, until it is mounted again")
+	}
+	return out
+}
+
+// mountHealth is the worst state m's rules raise, Degraded while file handles of it fail, and
+// NotEnoughRead for a mount on a node this collector cannot reach.
+func mountHealth(m MountStatus) State {
+	var s State
+	for _, f := range mountRules(m) {
+		s = max(s, RuleByID(f.id).Raises)
+	}
+	switch {
+	case m.State == "can't reach":
+		return NotEnoughRead
+	case m.PendingErrors > 0:
+		s = max(s, Degraded)
+	}
+	return s
 }
 
 // evicted is the newest ask to evict session among the nodes read, as explain mount prints it.
@@ -237,6 +327,12 @@ func (st *Status) mountLines(m *MountStatus) string {
 		b.WriteString("cache    strict: the kernel caches no attribute or entry\n")
 	default:
 		b.WriteString(fmt.Sprintf("cache    attributes and directory entries for %s; a file's own lookup is never cached\n", us(m.CacheUs)))
+	}
+	if m.State != "can't reach" {
+		b.WriteString(fmt.Sprintf("files    %s open, %s in write-back buffers, %s whose next request fails\n", count(int(m.OpenHandles), "handle"), gibOrMib(m.BufferedBytes), count(int(m.PendingErrors), "file handle")))
+	}
+	if m.LatencyRequests > 0 {
+		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))
 	}
 	for _, o := range m.Ops {
 		b.WriteString(fmt.Sprintf("op       %s inode %#x fh %d, step %s, %d answers awaited, in hand for %s, session %d", o.Op, o.Inode, o.Fh, o.Step, o.Pending, inHandFor(o.AgeUs), o.Session))

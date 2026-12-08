@@ -7,7 +7,6 @@ package fsclient
 import (
 	"encoding/binary"
 	"errors"
-	"slices"
 
 	"go.etcd.io/raft/v3"
 
@@ -235,8 +234,10 @@ type Machine struct {
 	parked []*op
 	// behind are the READs waiting for WRITEs of their bytes sent before them.
 	behind []*op
-	// tick is the call in hand's ctx.Now.
+	// tick is the call in hand's ctx.Now, and lat the latencies of the kernel's requests finished in
+	// the mount's open rate window.
 	tick core.Tick
+	lat  core.LatHist
 	// wbBytes is the pool bytes the files' write-back buffers hold.
 	wbBytes int
 	use     usage
@@ -436,18 +437,6 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
 }
 
-// asksAttr reports an attribute request for ino in hand that the kernel sent with no attributes
-// of ino given with a timeout since: it found the ones it held expired, and holds no newer. A
-// resent request does not count: the predecessor that read it may have given ino's attributes
-// since, which only it knew.
-func (m *Machine) asksAttr(ino uint64) bool {
-	n := m.nodes[ino]
-	return slices.ContainsFunc(m.ops, func(o *op) bool {
-		return (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.req.NodeID == ino &&
-			o.req.Unique&fuseproto.UniqueResend == 0 && (n == nil || n.given < o.seq)
-	})
-}
-
 // Pending is the requests in hand.
 func (m *Machine) Pending() int { return len(m.ops) }
 
@@ -502,6 +491,9 @@ func (m *Machine) newOp() *op {
 
 // done ends o; its reply is already out.
 func (m *Machine) done(o *op) {
+	if o.req.Opcode < opDrain {
+		m.lat.Add(m.tick - min(o.since, m.tick))
+	}
 	for i, p := range m.ops {
 		if p == o {
 			m.ops = append(m.ops[:i], m.ops[i+1:]...)

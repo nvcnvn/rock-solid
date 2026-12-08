@@ -657,38 +657,6 @@ func TestTwoSlowDisksKeepMinLive(t *testing.T) {
 	}
 }
 
-// The primary reports each member's 99th-percentile acknowledgment latency from buckets of half an octave, at the bucket's lower bound.
-func TestLatencyBuckets(t *testing.T) {
-	prev := -1
-	for v := core.Tick(0); v < 1<<20; v += 1 + v/64 {
-		b := latBucket(v)
-		if b < prev || b >= latBuckets || latFloor(b) > v || v-latFloor(b) > latFloor(b)/2 {
-			t.Fatalf("latency %d: bucket %d, floor %d, after %d", v, b, latFloor(b), prev)
-		}
-		prev = b
-	}
-	if latBucket(1<<40) != latBuckets-1 {
-		t.Fatal("a latency past the last bucket")
-	}
-	var m latHist
-	for i := range 1000 {
-		took := core.Tick(100)
-		if i%100 == 0 {
-			took = 50_000
-		}
-		m.hist[latBucket(took)]++
-		m.n++
-	}
-	if got := m.p99(); got != latFloor(latBucket(100)) {
-		t.Fatalf("p99 of 1000 with 10 slow: %d", got)
-	}
-	m.hist[latBucket(50_000)]++
-	m.n++
-	if got := m.p99(); got != latFloor(latBucket(50_000)) {
-		t.Fatalf("p99 of 1001 with 11 slow: %d", got)
-	}
-}
-
 // A heartbeat whose pools count more than its disk's fill, as a counting bug would leave them, still keeps the disk up.
 func TestAHeartbeatWithPoolsPastItsFillKeepsItsDiskUp(t *testing.T) {
 	h := newDetector(t, 3, rep3Pool, sec)

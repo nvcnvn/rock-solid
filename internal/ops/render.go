@@ -713,7 +713,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 		}
 		if !found {
-			return "", fmt.Errorf("%w: no %s %s", ErrExplain, kind, name)
+			return "", fmt.Errorf("%w: no %s %s: %s", ErrExplain, kind, name,
+				map[string]string{"mount": "explain mount takes a pod as namespace/name or a volume number", "volume": "explain volume takes a mounted volume's claim as namespace/name or its number"}[kind])
 		}
 	default:
 		return "", fmt.Errorf("%w: explain pg|pool|mount|node|disk|group|volume, not %q", ErrExplain, kind)

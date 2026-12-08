@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -274,16 +276,26 @@ type KubeNode struct {
 }
 
 // KubePod is a pod: its namespace, name, UID, node and host IP, its app label, and the DaemonSet
-// that owns it, "" for none, with the controller-revision-hash of the spec it runs.
+// that owns it, "" for none, with the controller-revision-hash of the spec it runs; Claims the
+// persistent volume claims it mounts, as namespace/name, a generic ephemeral volume's by the name
+// Kubernetes gives it (pod-volume), and Phase its status.phase.
 type KubePod struct {
 	Namespace, Name, UID, Node, HostIP, App string
-	DaemonSet, Revision                     string
+	DaemonSet, Revision, Phase              string
+	Claims                                  []string
 }
 
-// KubeVolume is a persistent volume: its name, its CSI volume handle and its claim as namespace/name.
+// KubeVolume is a persistent volume: its name, its CSI volume handle and its claim as
+// namespace/name; Volume its handle as this cluster's volume, 0 for another driver's, Size its
+// capacity in bytes (0 when unreadable) and Pool the pool its volume attributes name, 0 for none.
 type KubeVolume struct {
 	Name, Handle, Claim string
+	Volume, Pool        uint32
+	Size                uint64
 }
+
+// CSIDriver is the CSI driver's name (internal/csi.Name), which names this cluster's persistent volumes.
+const CSIDriver = "csi.rock-solid.io"
 
 type kubeList struct {
 	Items []struct {
@@ -300,14 +312,27 @@ type kubeList struct {
 		Spec struct {
 			NodeName string `json:"nodeName"`
 			CSI      struct {
-				Handle string `json:"volumeHandle"`
+				Driver     string            `json:"driver"`
+				Handle     string            `json:"volumeHandle"`
+				Attributes map[string]string `json:"volumeAttributes"`
 			} `json:"csi"`
+			Capacity struct {
+				Storage string `json:"storage"`
+			} `json:"capacity"`
+			Volumes []struct {
+				Name  string `json:"name"`
+				Claim struct {
+					Name string `json:"claimName"`
+				} `json:"persistentVolumeClaim"`
+				Ephemeral *struct{} `json:"ephemeral"`
+			} `json:"volumes"`
 			ClaimRef struct {
 				Namespace string `json:"namespace"`
 				Name      string `json:"name"`
 			} `json:"claimRef"`
 		} `json:"spec"`
 		Status struct {
+			Phase      string `json:"phase"`
 			HostIP     string `json:"hostIP"`
 			Conditions []struct {
 				Type   string `json:"type"`
@@ -347,22 +372,57 @@ func DecodeKube(nodes, pods, pvs []byte) (*Kube, error) {
 	}
 	for _, it := range ls[1].Items {
 		p := KubePod{Namespace: it.Metadata.Namespace, Name: it.Metadata.Name, UID: it.Metadata.UID,
-			Node: it.Spec.NodeName, HostIP: it.Status.HostIP, App: it.Metadata.Labels["app.kubernetes.io/name"], Revision: it.Metadata.Labels[revisionHash]}
+			Node: it.Spec.NodeName, HostIP: it.Status.HostIP, Phase: it.Status.Phase, App: it.Metadata.Labels["app.kubernetes.io/name"], Revision: it.Metadata.Labels[revisionHash]}
 		for _, o := range it.Metadata.Owners {
 			if o.Kind == "DaemonSet" {
 				p.DaemonSet = o.Name
 			}
 		}
+		for _, v := range it.Spec.Volumes {
+			switch {
+			case v.Claim.Name != "":
+				p.Claims = append(p.Claims, p.Namespace+"/"+v.Claim.Name)
+			case v.Ephemeral != nil:
+				p.Claims = append(p.Claims, p.Namespace+"/"+p.Name+"-"+v.Name)
+			}
+		}
 		k.Pods = append(k.Pods, p)
 	}
 	for _, it := range ls[2].Items {
-		v := KubeVolume{Name: it.Metadata.Name, Handle: it.Spec.CSI.Handle}
+		v := KubeVolume{Name: it.Metadata.Name, Handle: it.Spec.CSI.Handle, Size: quantity(it.Spec.Capacity.Storage)}
+		if id, err := strconv.ParseUint(v.Handle, 10, 32); err == nil && it.Spec.CSI.Driver == CSIDriver {
+			v.Volume = uint32(id)
+			if p, err := strconv.ParseUint(it.Spec.CSI.Attributes["pool"], 10, 32); err == nil {
+				v.Pool = uint32(p)
+			}
+		}
 		if it.Spec.ClaimRef.Name != "" {
 			v.Claim = it.Spec.ClaimRef.Namespace + "/" + it.Spec.ClaimRef.Name
 		}
 		k.Volumes = append(k.Volumes, v)
 	}
 	return k, nil
+}
+
+// quantity is a Kubernetes quantity of bytes, such as 10Gi or 500M, 0 when it is not a whole number of bytes.
+func quantity(q string) uint64 {
+	mult := uint64(1)
+	for i, suffix := range []string{"Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "k", "M", "G", "T", "P", "E"} {
+		if n, ok := strings.CutSuffix(q, suffix); ok {
+			q = n
+			if i < 6 {
+				mult = 1 << (10 * (i + 1))
+			} else {
+				mult = uint64(math.Pow10(3 * (i - 5)))
+			}
+			break
+		}
+	}
+	n, err := strconv.ParseUint(q, 10, 64)
+	if err != nil || n > math.MaxUint64/mult {
+		return 0
+	}
+	return n * mult
 }
 
 // Hosts is the host IPs of the daemon's storage and voter pods, seeds while the API answers; a

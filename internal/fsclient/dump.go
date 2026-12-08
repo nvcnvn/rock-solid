@@ -207,7 +207,8 @@ func (m *Machine) marks(fh uint64) string {
 }
 
 // fact fills f's requests in hand, oldest first, and the handles with a mark, at most
-// ops.MaxMountLines of each, and its cache time.
+// ops.MaxMountLines of each, its cache time, its handles, the bytes its write-back buffers hold and
+// the file handles whose next request fails: fenced, or lost (marks).
 func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 	for _, o := range m.ops {
 		if len(f.Ops) == ops.MaxMountLines {
@@ -222,6 +223,12 @@ func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 		}
 	}
 	f.CacheUs, f.Strict, f.CacheKnown = m.cacheFor(), m.cfg.Strict, true
+	f.OpenHandles, f.BufferedBytes = uint32(len(m.handles)), uint64(m.wbBytes)
+	for _, fh := range m.files {
+		if h := m.handles[fh]; h != nil && (h.lost != 0 || h.session != m.cfg.Session) {
+			f.PendingErrors++
+		}
+	}
 }
 
 // waitsForHolder reports whether o is a SETLKW held out by a lock of this mount or refused by
@@ -310,15 +317,22 @@ func (g *Mount) roll(now core.Tick) {
 		return
 	case now-g.rateAt < 2*rateWindow:
 		g.perSec, g.rateKnown = (g.answered-g.rateN)*1_000_000/uint64(rateWindow), true
+		g.lat = core.LatHist{}
+		if g.m != nil {
+			g.lat = g.m.lat
+		}
 	default:
-		g.perSec, g.rateKnown = 0, true
+		g.perSec, g.rateKnown, g.lat = 0, true, core.LatHist{}
 	}
 	g.rateAt, g.rateN = now, g.answered
+	if g.m != nil {
+		g.m.lat = core.LatHist{}
+	}
 }
 
 // Fact fills f, a node's facts of the mount at now, with what the mount itself knows: its session
 // history, the locks refused, its request in hand the longest with its step, its requests in hand
-// and marked handles (Machine.fact), the requests it answered and their rate, the first
+// and marked handles (Machine.fact), the requests it answered and their rate and latencies, the first
 // ops.MaxInHand lines of its dump, node-local locks, and, while it refuses changes, that state and why.
 func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 	f.LocksRefused, f.Pool = g.LocksRefused(), uint32(g.cfg.Pool)
@@ -336,6 +350,11 @@ func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 	}
 	g.roll(now)
 	f.Answered, f.AnsweredPerSec, f.RateKnown = g.answered, g.perSec, g.rateKnown
+	for i, c := range g.lat.Hist {
+		if c != 0 {
+			f.Latency = append(f.Latency, ops.LatencyCount{FloorUs: core.LatFloor(i), Count: c})
+		}
+	}
 	for l := range strings.Lines(string(g.Dump(nil))) {
 		if len(f.InHand) == ops.MaxInHand {
 			break

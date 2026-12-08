@@ -276,7 +276,7 @@ var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops
 	"m": ops.MountStatus{}, "c": ops.Capacity{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
 	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}, "x": ops.ExplainDoc{}, "pm": ops.PGMember{}, "src": ops.Source{}, "pn": ops.PGName{},
 	"wd": ops.WaitedDisk{}, "gr": ops.GroupReplica{}, "vo": ops.Voter{}, "vc": ops.VoterChange{}, "hl": ops.DiskHealth{}, "lf": ops.LogFill{},
-	"sg": ops.Segments{}, "au": ops.AuditRecord{}}
+	"sg": ops.Segments{}, "au": ops.AuditRecord{}, "vl": ops.VolumeStatus{}}
 
 // Every field the page reads off a document is a field of that document's type in status -o json or
 // explain -o json, so a field renamed or dropped there fails here rather than as a blank on a screen.
@@ -354,10 +354,12 @@ func screenDocs(t *testing.T, kind string, names func(*ops.Status) []string, dir
 
 // screenFixtures are the saved answers the screens are checked over; screens is rep3 with node-1 serving a
 // mount that names its pool, its PG 1.3 peering and waiting on disk 3, and its disk filled near its write
-// limit with segments and write amplification reported; rep2 is rep3 as a healthy rep2 pool, and
-// unread-up is operator/healthy with node-6, which the map still marks up, not read.
+// limit with segments and write amplification reported; rep2 is rep3 as a healthy rep2 pool,
+// unread-up is operator/healthy with node-6, which the map still marks up, not read, and volumes is
+// screens with Kubernetes' answers saved beside it, node-1's mount of web/shared cut off with lost
+// writes, node-2's working, and db/data not mounted.
 var screenFixtures = []string{"testdata/operator/healthy", "testdata/operator/node-down", "testdata/bundle-group2", "testdata/rep3", "testdata/screens",
-	"testdata/rep2", "testdata/unread-up"}
+	"testdata/rep2", "testdata/unread-up", "testdata/volumes"}
 
 // The PG screen renders `explain pg -o json`'s document, the UI's equal to the command's: the volumes
 // and pods it serves, each copy up to date or behind with its recovery source, what happens next,
@@ -495,6 +497,51 @@ func TestNodesScreen(t *testing.T) {
 	}
 }
 
+// The volumes screen renders `status -o json`'s volumes and mounts: each volume's claim, size,
+// pool's free bytes and verdict from its pool's PGs and its mounts, and each mount's pods and
+// node, state, p99 latency, throughput, open handles, buffered bytes and failing handles; a
+// cut-off mount names its pod and its failed writes, and a volume no node mounts shows.
+func TestVolumesScreen(t *testing.T) {
+	var cutOff, unmounted bool
+	for _, dir := range screenFixtures {
+		u := testUI(t, "--from", dir, "--kubectl", "none")
+		u.poll.last = u.poll.c.collect()
+		var st ops.Status
+		if err := json.Unmarshal(u.get("GET", "/api/status").Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range st.Volumes {
+			unmounted = unmounted || v.Mounts == 0 && v.Claim != "" && v.Size > 0
+			if v.Mounts > 0 && slices.ContainsFunc(st.Mounts, func(m ops.MountStatus) bool { return m.Volume == v.Volume && m.State == "cut off" }) && v.State == ops.Healthy {
+				t.Errorf("%s: volume %d has a cut-off mount and reads healthy", dir, v.Volume)
+			}
+		}
+		for _, m := range st.Mounts {
+			if m.State == "cut off" && m.Pod != "" && m.PendingErrors > 0 && m.LatencyRequests > 0 {
+				i := slices.IndexFunc(st.Volumes, func(v ops.VolumeStatus) bool { return v.Volume == m.Volume })
+				cutOff = i >= 0 && slices.ContainsFunc(st.Volumes[i].Concerns, func(c string) bool {
+					return strings.Contains(c, m.Pod+"'s mount on "+ops.NodeName(m.Node)+" is cut off")
+				}) && slices.ContainsFunc(st.Volumes[i].Concerns, func(c string) bool { return strings.Contains(c, "whose next request fails") })
+			}
+		}
+	}
+	if !cutOff || !unmounted {
+		t.Errorf("the fixtures lack a cut-off mount naming its pod and failed writes in its volume's verdict (%v) or a volume no node mounts (%v)", cutOff, unmounted)
+	}
+	body := screenFunc(t, "volumesScreen")
+	for _, want := range []string{"vl.claim", "vl.size_bytes", "vl.pool_free_bytes", "vl.state_name", "vl.concerns", "vl.latency_p99_us", "vl.answered_per_s",
+		"m.pods", "m.state", "m.why", "mountP99(m)", "mountRate(m)", "m.open_handles", "m.buffered_bytes", "m.pending_errors", "st.kubernetes_read", "rock-solid explain mount "} {
+		if !strings.Contains(body, want) {
+			t.Errorf("volumesScreen lacks %s", want)
+		}
+	}
+	for _, want := range []string{"m.latency_p99_us", "m.latency_requests", "m.answered_per_s_known"} {
+		if !strings.Contains(uiFile(t, "app.js"), want) {
+			t.Errorf("the volumes screen lacks %s", want)
+		}
+	}
+}
+
 // Without a control-plane leader the nodes screen disables its actions, and an action sent anyway
 // is refused by the command line it runs, before anything is sent.
 func TestActionsDisabledWithoutLeader(t *testing.T) {
@@ -518,5 +565,38 @@ func TestActionsDisabledWithoutLeader(t *testing.T) {
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &an); err != nil || an.Code != 1 || !strings.Contains(an.Output, "no control-plane leader") {
 		t.Errorf("an action with no leader answers %d %v: %+v", w.Code, err, an)
+	}
+}
+
+// Each mount row of the volumes screen opens explain mount with the name the page builds for it,
+// and that name must find the mount, with or without Kubernetes' pods to name it by.
+func TestVolumesScreenMountLinksResolve(t *testing.T) {
+	const link = `explainLink("rock-solid explain mount " + (`
+	body := screenFunc(t, "volumesScreen")
+	i := strings.Index(body, link)
+	if i < 0 {
+		t.Fatal("volumesScreen has no explain mount link")
+	}
+	expr := body[i+len(link):]
+	expr = expr[:strings.Index(expr, ")")]
+	for _, dir := range screenFixtures {
+		u := testUI(t, "--from", dir, "--kubectl", "none")
+		u.poll.last = u.poll.c.collect()
+		for _, m := range u.poll.last.Mounts {
+			b, _ := json.Marshal(m)
+			var fields map[string]any
+			_ = json.Unmarshal(b, &fields)
+			name := ""
+			for _, term := range strings.Split(expr, "||") {
+				if v := fields[strings.TrimPrefix(strings.TrimSpace(term), "m.")]; v != nil && v != "" && v != float64(0) {
+					name = fmt.Sprint(v)
+					break
+				}
+			}
+			w := u.get("GET", "/api/explain?kind=mount&name="+url.QueryEscape(name))
+			if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "nothing to explain") {
+				t.Errorf("%s: the mount of volume %d on node-%d links to explain mount %q, which answers %d %s", dir, m.Volume, m.Node, name, w.Code, w.Body)
+			}
+		}
 	}
 }

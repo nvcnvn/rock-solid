@@ -679,6 +679,9 @@
       "minimum": 0,
       "type": "integer"
     },
+    "kubernetes_read": {
+      "type": "boolean"
+    },
     "mounts": {
       "items": {
         "properties": {
@@ -692,6 +695,10 @@
           },
           "answered_per_s_known": {
             "type": "boolean"
+          },
+          "buffered_bytes": {
+            "minimum": 0,
+            "type": "integer"
           },
           "cache_known": {
             "type": "boolean"
@@ -725,6 +732,18 @@
             },
             "type": "array"
           },
+          "health": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latency_p99_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latency_requests": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "locks": {
             "type": "string",
             "x-rock-solid-name": false
@@ -744,6 +763,10 @@
           "oldest_in_hand": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "open_handles": {
+            "minimum": 0,
+            "type": "integer"
           },
           "ops": {
             "items": {
@@ -790,9 +813,20 @@
             "type": "string",
             "x-rock-solid-name": true
           },
+          "pending_errors": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "pod": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "pods": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": true
+            },
+            "type": "array"
           },
           "pool": {
             "minimum": 0,
@@ -1642,6 +1676,64 @@
           "text": {
             "type": "string",
             "x-rock-solid-name": true
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "volumes": {
+      "items": {
+        "properties": {
+          "answered_per_s": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "claim": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
+          "concerns": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": true
+            },
+            "type": "array"
+          },
+          "latency_p99_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mounts": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_free_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool_free_known": {
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state_name": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "volume": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"

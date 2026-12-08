@@ -319,7 +319,7 @@ type diskInfo struct {
 	// copied is the live blocks the disk summed afresh for the last recovery write it acknowledged, at copiedAt.
 	copied   uint64
 	copiedAt core.Tick
-	lat      latHist
+	lat      core.LatHist
 	waited   core.Tick
 }
 

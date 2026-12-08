@@ -633,6 +633,10 @@
           "answered_per_s_known": {
             "type": "boolean"
           },
+          "buffered_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "cache_known": {
             "type": "boolean"
           },
@@ -665,6 +669,18 @@
             },
             "type": "array"
           },
+          "health": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latency_p99_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latency_requests": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "locks": {
             "type": "string",
             "x-rock-solid-name": false
@@ -684,6 +700,10 @@
           "oldest_in_hand": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "open_handles": {
+            "minimum": 0,
+            "type": "integer"
           },
           "ops": {
             "items": {
@@ -730,9 +750,20 @@
             "type": "string",
             "x-rock-solid-name": true
           },
+          "pending_errors": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "pod": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "pods": {
+            "items": {
+              "type": "string",
+              "x-rock-solid-name": true
+            },
+            "type": "array"
           },
           "pool": {
             "minimum": 0,

@@ -2,6 +2,7 @@ package csi
 
 import (
 	"context"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"strings"
 	"testing"
 	"time"
@@ -99,9 +100,12 @@ func TestCreateVolumeByNameAnswersOneVolume(t *testing.T) {
 // The caseIndex parameter makes a record that keeps case-folded names; an unknown parameter, a
 // missing pool and a block capability are refused.
 func TestCreateVolumeParameters(t *testing.T) {
+	if Name != ops.CSIDriver {
+		t.Fatalf("the driver's name %q is not the one status reads persistent volumes by, %q", Name, ops.CSIDriver)
+	}
 	c, cl := newController(t)
-	if _, err := create(c, "smb", 1<<30, map[string]string{ParamPool: "1", ParamCaseIndex: "true"}); err != nil {
-		t.Fatal(err)
+	if r, err := create(c, "smb", 1<<30, map[string]string{ParamPool: "1", ParamCaseIndex: "true"}); err != nil || r.GetVolume().GetVolumeContext()[ParamPool] != "1" {
+		t.Fatalf("the volume's attributes %v name no pool 1: %v", r.GetVolume().GetVolumeContext(), err)
 	}
 	f := meta.FS{Volume: 1}
 	if err := f.ReadVolume(); err != nil {

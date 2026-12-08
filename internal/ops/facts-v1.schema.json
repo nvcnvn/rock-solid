@@ -1475,6 +1475,10 @@
           "answered_per_s_known": {
             "type": "boolean"
           },
+          "buffered_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "cache_known": {
             "type": "boolean"
           },
@@ -1514,6 +1518,22 @@
             },
             "type": "array"
           },
+          "latency_us": {
+            "items": {
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "floor_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "locks": {
             "type": "string",
             "x-rock-solid-name": false
@@ -1529,6 +1549,10 @@
           "oldest_in_hand": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "open_handles": {
+            "minimum": 0,
+            "type": "integer"
           },
           "ops": {
             "items": {
@@ -1574,6 +1598,10 @@
           "path": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "pending_errors": {
+            "minimum": 0,
+            "type": "integer"
           },
           "pool": {
             "minimum": 0,

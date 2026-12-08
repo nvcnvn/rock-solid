@@ -373,7 +373,7 @@ func TestAHungMemberIsMarkedDownOnItsPrimarysReport(t *testing.T) {
 	if _, ok := d.cl.replies[id]; !ok {
 		t.Fatal("the write waiting on the hung member got no reply")
 	}
-	if d.reps[d.primary(pg0)].disk(member).lat.n > 0 {
+	if d.reps[d.primary(pg0)].disk(member).lat.N > 0 {
 		t.Fatal("a member that never acknowledged has a latency")
 	}
 }

@@ -103,7 +103,10 @@ type Status struct {
 	// Rule is the rule of the first item now, the one Action and the summary name.
 	Rule     string     `json:"rule" name:"no"`
 	Capacity []Capacity `json:"capacity"`
-	Rebuilds []Rebuild  `json:"rebuilds"`
+	// Volumes are the volumes mounted or, while Kubernetes was read (KubeRead), named by a persistent volume.
+	Volumes  []VolumeStatus `json:"volumes"`
+	KubeRead bool           `json:"kubernetes_read"`
+	Rebuilds []Rebuild      `json:"rebuilds"`
 	// Retired are the disks the record holds gone, each with the disk its drive now reports as.
 	Retired []RetiredDisk `json:"retired_disks"`
 	// Evictions are the sessions the control-plane leader evicts, as it gave them.
@@ -373,7 +376,7 @@ func Assess(in *Input) *Status {
 		st.diskVerdict(&st.Disks[i])
 	}
 	st.GroupsShort, st.GroupsNoSpare = metaVerdict(st.Groups)
-	st.Mounts = v.mounts()
+	st.Mounts = v.mounts(st.Nodes)
 	st.UpgradeInProgress = in.Upgrading
 	if v.ctl != nil {
 		st.Sessions, st.Format = v.ctl.Sessions.Sessions, v.ctl.Format
@@ -384,6 +387,7 @@ func Assess(in *Input) *Status {
 	}
 	v.items(st)
 	st.Capacity = capacities(st.Pools)
+	st.Volumes, st.KubeRead = volumes(st, in.Kube), in.Kube != nil
 	st.Rebuilds = v.rebuilds(st)
 	for _, it := range st.Now {
 		st.State = max(st.State, it.State)
@@ -505,7 +509,7 @@ func (v *view) nodes() []NodeStatus {
 		n.OutOfService = v.ctl != nil && slices.Contains(v.ctl.OutOfService, n.Node)
 		if v.in.Kube != nil {
 			n.Kube = "no such node"
-			host, _, _ := splitPort(n.Addr)
+			host := v.host(*n)
 			for _, k := range v.in.Kube.Nodes {
 				if host != "" && slices.Contains(k.Addrs, host) {
 					n.Name, n.Kube = k.Name, map[string]string{"True": "Ready", "False": "NotReady"}[k.Ready]
@@ -718,41 +722,21 @@ const notReadyGrace = core.Tick(10_000_000)
 func NodeName(id uint32) string { return fmt.Sprintf("node-%d", id) }
 
 func (v *view) items(st *Status) {
-	var unknown, peering, short, risk, riskUnknown, below, stopped, unfound []string
-	for _, p := range st.PGs {
-		name := fmt.Sprintf("%d.%d", p.Pool, p.PG)
-		switch {
-		case p.Up < p.MinLive:
-			below = append(below, name)
-		case p.State == "stopped":
-			stopped = append(stopped, name)
-		case p.Known && p.Unfound > 0:
-			unfound = append(unfound, name)
-		case p.Health == AtRisk && !p.Known:
-			riskUnknown = append(riskUnknown, name)
-		case p.State == "unknown":
-			unknown = append(unknown, name)
-		case p.State == "peering":
-			peering = append(peering, name)
-		case p.Health == AtRisk:
-			risk = append(risk, name)
-		case p.Health == Degraded:
-			short = append(short, name)
+	for _, r := range pgRules {
+		var pgs []string
+		for i := range st.PGs {
+			if p := &st.PGs[i]; pgRule(p) == r {
+				pgs = append(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG))
+			}
 		}
-	}
-	pgItem := func(id string, pgs []string, what string) {
 		if len(pgs) > 0 {
-			st.Now = append(st.Now, item(id, fmt.Sprintf("%s %s", count(len(pgs), "PG"), what), "rock-solid explain pg "+pgs[0]))
+			what := r.what
+			if r.id == "pg_peering" {
+				what += st.logFull(pgs)
+			}
+			st.Now = append(st.Now, item(r.id, fmt.Sprintf("%s %s", count(len(pgs), "PG"), what), "rock-solid explain pg "+pgs[0]))
 		}
 	}
-	pgItem("pg_unavailable", below, "below min_live: their writes stop")
-	pgItem("pg_unavailable", stopped, "stopped: no active primary serves their current interval")
-	pgItem("unfound", unfound, "with unfound chunks")
-	pgItem("one_clean_copy", risk, "with one clean copy of some chunk")
-	pgItem("one_clean_copy", riskUnknown, "with one member up, their copies unknown")
-	pgItem("pg_short", short, "with fewer clean copies than they should have")
-	pgItem("pg_peering", peering, "peering"+st.logFull(peering))
-	pgItem("pg_unknown", unknown, "unknown: neither their primary nor the leader was read")
 	st.stuckWrites()
 	for _, g := range st.Groups {
 		id := "group_short"
@@ -856,7 +840,7 @@ func (v *view) items(st *Status) {
 	var unsized []uint32
 	for _, p := range st.Pools {
 		if p.Full {
-			st.Now = append(st.Now, item("pool_full", fmt.Sprintf("pool %d is full: its writes stop", p.Pool), ""))
+			st.Now = append(st.Now, item("pool_full", fmt.Sprintf("pool %d %s", p.Pool, poolFullWhat), ""))
 		}
 		if !p.Ready {
 			if p.NotReadyUs < notReadyGrace {
@@ -883,18 +867,8 @@ func (v *view) items(st *Status) {
 		}
 	}
 	for _, m := range st.Mounts {
-		switch m.State {
-		case "cut off":
-			st.Now = append(st.Now, item("mount_cut_off", fmt.Sprintf("%s on %s is cut off", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
-		case "waiting for volume record":
-			st.Now = append(st.Now, item("mount_waiting", fmt.Sprintf("%s on %s waits for its volume record: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
-		case "refusing changes":
-			st.Now = append(st.Now, item("mount_refusing_changes", fmt.Sprintf("%s on %s refuses changes: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
-		case "attach failed":
-			st.Now = append(st.Now, item("mount_attach_failed", fmt.Sprintf("%s on %s failed to attach: %s", mountName(m), NodeName(m.Node), m.Why), "rock-solid explain mount "+mountArg(m)))
-		}
-		if m.Locks != "" {
-			st.Now = append(st.Now, item("mount_locks_local", fmt.Sprintf("%s on %s takes locks on its node only, until it is mounted again", mountName(m), NodeName(m.Node)), "rock-solid explain mount "+mountArg(m)))
+		for _, f := range mountRules(m) {
+			st.Now = append(st.Now, item(f.id, fmt.Sprintf("%s on %s %s", mountName(m), NodeName(m.Node), f.what), "rock-solid explain mount "+mountArg(m)))
 		}
 	}
 	v.ruleItems(st)

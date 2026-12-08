@@ -234,10 +234,23 @@ func (c *collector) savedPath() string {
 }
 
 // kube is what kubectl gives, or nil and why: with --kubectl none, without kubectl or with the
-// API down.
+// API down. Over saved answers it is what kubectl gave of nodes, pods and persistent volumes,
+// saved beside them as kube/Node.json, kube/Pod.json and kube/PersistentVolume.json, when all three are.
 func (c *collector) kube() (*ops.Kube, string) {
 	if len(c.from) > 0 {
-		return nil, "read from saved answers, not a cluster"
+		var out [3][]byte
+		for i, kind := range []string{"Node", "Pod", "PersistentVolume"} {
+			b, err := c.from[0].read("kube/" + kind + ".json")
+			if err != nil {
+				return nil, "read from saved answers, not a cluster"
+			}
+			out[i] = b
+		}
+		k, err := ops.DecodeKube(out[0], out[1], out[2])
+		if err != nil {
+			return nil, "saved Kubernetes answers unread (" + err.Error() + ")"
+		}
+		return k, ""
 	}
 	if c.kubectl == "none" {
 		return nil, "not on Kubernetes"

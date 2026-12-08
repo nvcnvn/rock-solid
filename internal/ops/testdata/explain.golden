@@ -53,7 +53,9 @@ spare    none: one more node holding a voter stopping leaves it without a majori
 voter    node-10 replica 1, leader, term 4, commit 0
 $ rock-solid explain mount web/web-0
 web/web-0's mount of volume web/shared on node-1  cut off
+files    0 handles open, 0.0 MiB in write-back buffers, 0 file handles whose next request fails
 raw      session 8, volume 3, path /var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount
 $ rock-solid explain volume web/shared
 web/web-0's mount of volume web/shared on node-1  cut off
+files    0 handles open, 0.0 MiB in write-back buffers, 0 file handles whose next request fails
 raw      session 8, volume 3, path /var/lib/kubelet/pods/uid-web-0/volumes/kubernetes.io~csi/pvc-3/mount

@@ -68,7 +68,13 @@ can lose one more node. The metadata groups tile opens every group, worst first,
 lose one more node. The nodes and disks tiles open a screen of both: each node's cluster map mark,
 Kubernetes status and whether the UI read it, apart, since they can disagree, its release and errors, and
 its node actions; each disk's state, fill, acknowledgment latency, errors, SMART wear and temperature, and
-the audit log's newest entries. An action says what it does, shows its command line, previews what the leader would change
+the audit log's newest entries. The mounts and volumes tiles open the volumes screen: each volume's
+claim, size, its pool's free bytes and its state, the worst of its pool's PGs and of its mounts, then each
+mount with the pods on its node that use the claim, its state, p99 answer time and requests a second over its
+last 10 s, open handles, bytes in write-back buffers and the file handles whose next request fails. Pods,
+claims, sizes and volumes no node mounts come from Kubernetes' pods and persistent volumes, so without
+Kubernetes only mounted volumes show. A volume created before this release names no pool in its
+persistent volume, so until a node mounts it the screen says its pool is not known. An action says what it does, shows its command line, previews what the leader would change
 (or why it refuses), and runs only the previewed command; with no control-plane leader read the actions
 are disabled. Any other item or node opens `explain`'s answer for it. It finds the nodes with the same
 flags as `status`, so it runs wherever `status` does, a laptop included:

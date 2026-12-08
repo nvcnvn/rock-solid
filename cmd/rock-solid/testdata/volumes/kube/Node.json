@@ -1,0 +1,61 @@
+{
+ "items": [
+  {
+   "metadata": {
+    "name": "worker-1"
+   },
+   "status": {
+    "conditions": [
+     {
+      "type": "Ready",
+      "status": "True",
+      "lastTransitionTime": "2026-11-28T10:00:00Z"
+     }
+    ],
+    "addresses": [
+     {
+      "address": "10.0.0.1"
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "worker-2"
+   },
+   "status": {
+    "conditions": [
+     {
+      "type": "Ready",
+      "status": "True",
+      "lastTransitionTime": "2026-11-28T10:00:00Z"
+     }
+    ],
+    "addresses": [
+     {
+      "address": "10.0.0.2"
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "worker-3"
+   },
+   "status": {
+    "conditions": [
+     {
+      "type": "Ready",
+      "status": "True",
+      "lastTransitionTime": "2026-11-28T10:00:00Z"
+     }
+    ],
+    "addresses": [
+     {
+      "address": "10.0.0.3"
+     }
+    ]
+   }
+  }
+ ]
+}

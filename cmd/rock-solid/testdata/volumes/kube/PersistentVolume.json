@@ -1,0 +1,46 @@
+{
+ "items": [
+  {
+   "metadata": {
+    "name": "pvc-3"
+   },
+   "spec": {
+    "csi": {
+     "driver": "csi.rock-solid.io",
+     "volumeHandle": "3",
+     "volumeAttributes": {
+      "pool": "1"
+     }
+    },
+    "capacity": {
+     "storage": "10Gi"
+    },
+    "claimRef": {
+     "namespace": "web",
+     "name": "shared"
+    }
+   }
+  },
+  {
+   "metadata": {
+    "name": "pvc-7"
+   },
+   "spec": {
+    "csi": {
+     "driver": "csi.rock-solid.io",
+     "volumeHandle": "7",
+     "volumeAttributes": {
+      "pool": "1"
+     }
+    },
+    "capacity": {
+     "storage": "5Gi"
+    },
+    "claimRef": {
+     "namespace": "db",
+     "name": "data"
+    }
+   }
+  }
+ ]
+}
