@@ -159,3 +159,34 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 	}
 	return false
 }
+
+// AuditEntry is a committed audit entry: its sequence number, the time the command line read, in
+// Unix seconds, the command, its arguments, the operator and the leader's note.
+type AuditEntry struct {
+	Seq, At                       uint64
+	Command, Args, Operator, Note string
+}
+
+// AuditNext is the sequence number the next audit entry takes, 0 before the first.
+func (c *Control) AuditNext() uint64 { return c.auditHi }
+
+// AuditTail appends to dst the newest n committed audit entries of st, which c was loaded from or
+// leads, oldest first; an entry that does not decode is skipped.
+func (c *Control) AuditTail(st *State, n uint64, dst []AuditEntry) ([]AuditEntry, error) {
+	var r ScanResult
+	if err := st.Scan(auditKey(max(c.auditLo, c.auditHi-min(n, c.auditHi))), auditKey(c.auditHi), int(n)+1, &r); err != nil {
+		return dst, err
+	}
+	for _, kv := range r.KVs {
+		if len(kv.Key) != 10 {
+			continue
+		}
+		d := decoder{b: kv.Value}
+		e := AuditEntry{Seq: bigEndian.Uint64(kv.Key[2:]), At: d.uvarint()}
+		e.Command, e.Args, e.Operator, e.Note = string(d.bytes()), string(d.bytes()), string(d.bytes()), string(d.bytes())
+		if !d.bad {
+			dst = append(dst, e)
+		}
+	}
+	return dst, nil
+}

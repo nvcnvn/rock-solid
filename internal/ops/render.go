@@ -697,6 +697,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		for _, c := range g.VoterChanges {
 			b.WriteString("voters   " + c.Text + "\n")
 		}
+		for _, a := range g.AuditLog {
+			b.WriteString(fmt.Sprintf("audit    %d at %s by %s: %s", a.Seq, Stamp(time.Unix(int64(a.At), 0)), cmp.Or(a.Operator, "an unnamed operator"), strings.TrimSpace(a.Command+" "+a.Args)))
+			if a.Note != "" {
+				b.WriteString("; " + a.Note)
+			}
+			b.WriteString("\n")
+		}
 	case "mount", "volume":
 		found := false
 		for _, m := range st.Mounts {

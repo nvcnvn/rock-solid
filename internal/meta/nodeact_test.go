@@ -582,6 +582,9 @@ func TestAuditEntryWithCommit(t *testing.T) {
 	if len(seqs) != 1 || !bytes.Equal(vs[0], want) {
 		t.Fatalf("entries %v %q after the commit", seqs, vs)
 	}
+	if got, err := r.ctl.AuditTail(r.c.n[r.l].s.State(), 16, nil); err != nil || !slices.Equal(got, []AuditEntry{{Seq: seqs[0], At: 7, Command: "disk lost", Args: "1", Operator: "ops"}}) {
+		t.Fatalf("the audit tail reads %+v (%v)", got, err)
+	}
 	undrain := Admin{Op: AdminUndrain, Disk: 4}
 	r.ctl.Audit(&undrain, chunkstore.Pool{}, "")
 	r.settle(in)
@@ -602,6 +605,9 @@ func TestAuditEntryWithCommit(t *testing.T) {
 	}
 	if seqs, _ := r.audits(); len(seqs) != MaxAudit || seqs[0] != 2 || seqs[len(seqs)-1] != MaxAudit+1 {
 		t.Fatalf("%d entries from %d to %d", len(seqs), seqs[0], seqs[len(seqs)-1])
+	}
+	if got, err := r.ctl.AuditTail(r.c.n[r.l].s.State(), 2, nil); err != nil || len(got) != 2 || got[0].Seq != MaxAudit || got[1].Seq != MaxAudit+1 || got[1].At != MaxAudit {
+		t.Fatalf("the newest two entries read %+v (%v)", got, err)
 	}
 	r.failover()
 	a := Admin{Op: AdminUndrain, Disk: 4, Audit: AuditInfo{At: 9}}

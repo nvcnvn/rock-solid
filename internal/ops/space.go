@@ -15,10 +15,7 @@ func SpaceOf(st *chunkstore.Store) LogSpace {
 	r := l.Space()
 	s := LogSpace{FreeSegments: r.Free, ReserveSegments: r.Reserve, LentSegments: r.Lent, Stalled: r.Stalled,
 		Persisting: uint32(st.Persisting()), DurableLSN: l.DurableLSN(), NamedLSN: l.NamedLSN(),
-		FloorLSN: l.ReplayFloor(), NewestReplayLSN: l.NewestReplay(), Full: st.Full(), DecisionRoom: l.DecisionRoom()}
-	for _, ln := range l.Lanes(nil) {
-		s.Queued += uint32(ln.Queued)
-	}
+		FloorLSN: l.ReplayFloor(), NewestReplayLSN: l.NewestReplay(), Full: st.Full(), DecisionRoom: l.DecisionRoom(), Queued: uint32(l.Queued())}
 	switch {
 	case r.Strict:
 		s.Naming = "strict"

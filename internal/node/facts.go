@@ -300,14 +300,14 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	lead := h.Control()
 	switch {
 	case lead != nil:
-		committed(lead, &r.ctl)
+		committed(lead, sh.State(), &r.ctl)
 		r.held = false
 	case !r.held || r.applied != applied:
 		c, err := meta.NewControl(sh.State(), 0)
 		if err != nil {
 			return
 		}
-		committed(c, &r.ctl)
+		committed(c, sh.State(), &r.ctl)
 		r.held, r.applied = true, applied
 	}
 	k := &r.ctl
@@ -319,8 +319,9 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	}
 }
 
-// committed copies c's committed state into k, reusing k's arrays.
-func committed(c *meta.Control, k *ops.Ctl) {
+// committed copies c's committed state into k, reusing k's arrays, with the newest audit entries of state, which c leads or was loaded from,
+// read again only once another committed.
+func committed(c *meta.Control, state *meta.State, k *ops.Ctl) {
 	k.Format, k.MapV, k.Pools, k.Disks = c.Format(), c.ShardMapVersion(), k.Pools[:0], k.Disks[:0]
 	for _, p := range c.Pools() {
 		k.Pools = append(k.Pools, ops.Pool{Pool: uint32(p.ID), Replicas: uint32(p.Pool.Replicas), MinLive: uint32(p.Pool.MinLive), Data: uint32(p.Pool.Data),
@@ -338,6 +339,13 @@ func committed(c *meta.Control, k *ops.Ctl) {
 	})
 	e := c.Export()
 	k.Export = ops.Export{At: e.At, Verified: e.Verified, LastVerified: e.LastVerified, Every: e.Every}
+	if n := len(k.AuditLog); n == 0 && c.AuditNext() != 0 || n > 0 && k.AuditLog[n-1].Seq+1 != c.AuditNext() {
+		k.AuditLog = k.AuditLog[:0]
+		audits, _ := c.AuditTail(state, ops.MaxAuditLog, nil)
+		for _, a := range audits {
+			k.AuditLog = append(k.AuditLog, ops.AuditRecord{Seq: a.Seq, At: a.At, Command: a.Command, Args: a.Args, Operator: a.Operator, Note: a.Note})
+		}
+	}
 	st := c.SessionTable()
 	k.Sessions = ops.SessionTable{Version: st.Version, Acked: st.Acked, Next: st.Next, Sessions: k.Sessions.Sessions[:0]}
 	for _, e := range st.Sessions {

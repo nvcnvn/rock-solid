@@ -223,3 +223,20 @@ func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
 		}
 	}
 }
+
+// explain group control-plane prints the newest audit entries, which no command decoded before
+// (auditlog).
+func TestExplainControlPlaneGroupPrintsTheAuditLog(t *testing.T) {
+	c := newCluster(1)
+	c.node(10).Ctl.AuditLog = []AuditRecord{{Seq: 4, At: 1765188000, Command: "node maintenance", Args: "node-3 --for 1h", Operator: "alice"},
+		{Seq: 5, At: 1765188060, Command: "disk lost", Args: "3", Note: "forced past: the last clean copy of 2 chunks"}}
+	s, err := c.status().Explain("group", "control-plane")
+	for _, want := range []string{
+		"\naudit    4 at 2025-12-08 10:00:00 UTC by alice: node maintenance node-3 --for 1h\n",
+		"\naudit    5 at 2025-12-08 10:01:00 UTC by an unnamed operator: disk lost 3; forced past: the last clean copy of 2 chunks\n",
+	} {
+		if err != nil || !strings.Contains(s, want) {
+			t.Errorf("explain group control-plane lacks %q: %v\n%s", want, err, s)
+		}
+	}
+}

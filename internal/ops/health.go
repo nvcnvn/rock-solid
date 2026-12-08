@@ -279,6 +279,8 @@ type GroupStatus struct {
 	Purge string `json:"purge" name:"no"`
 	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
 	VoterChanges []VoterChange `json:"voter_changes"`
+	// AuditLog is the control-plane group's newest audit entries, as its committed state holds them.
+	AuditLog []AuditRecord `json:"audit_log"`
 	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
 	// lost its majority for good.
 	purgeBad, lost bool

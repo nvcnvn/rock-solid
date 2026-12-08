@@ -37,6 +37,38 @@
     },
     "ctl": {
       "properties": {
+        "audit_log": {
+          "items": {
+            "properties": {
+              "args": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "at": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "command": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "note": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "operator": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "seq": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "disk_record": {
           "items": {
             "properties": {

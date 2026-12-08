@@ -233,6 +233,7 @@ func (v *view) controlGroup() GroupStatus {
 		}
 	}
 	if v.ctl != nil {
+		s.AuditLog = v.ctl.AuditLog
 		for _, g := range v.ctl.Groups {
 			for _, vt := range g.Voters {
 				if i := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.Node == vt.Node }); g.Group == s.Group && i >= 0 {
@@ -539,4 +540,19 @@ func (v *view) half(group uint64, ids []uint64, seats []seat, heard func(uint64)
 		out = append(out, st)
 	}
 	return out
+}
+
+// MaxAuditLog is the most audit entries a control-plane voter's facts carry.
+const MaxAuditLog = 16
+
+// AuditRecord is an operator command the control plane committed: its sequence number, when the
+// command line ran, in Unix seconds, the command, its arguments, the operator and the leader's note, such as the
+// refusals a forced command overrode.
+type AuditRecord struct {
+	Seq      uint64 `json:"seq"`
+	At       uint64 `json:"at"`
+	Command  string `json:"command" name:"no"`
+	Args     string `json:"args" name:"yes"`
+	Operator string `json:"operator" name:"yes"`
+	Note     string `json:"note" name:"yes"`
 }

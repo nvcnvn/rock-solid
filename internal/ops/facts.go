@@ -518,6 +518,8 @@ type Ctl struct {
 	VotersFenced  []uint32 `json:"voters_fenced"`
 	VotersDeleted []uint32 `json:"voters_deleted"`
 	VoterAddrs    []Host   `json:"voter_addrs"`
+	// AuditLog is the newest MaxAuditLog entries of the audit log, oldest first.
+	AuditLog []AuditRecord `json:"audit_log"`
 }
 
 // Export is the newest metadata export the control plane recorded: when it was taken and when the
