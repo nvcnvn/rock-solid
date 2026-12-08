@@ -198,13 +198,14 @@ type DiskStatus struct {
 	Drain      bool      `json:"drain"`
 	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow), "full" (its log is full), "silent"
 	// (no heartbeat or probe answer) or "inherited" (down before this leader took over, held as failed), "" while
-	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, as LeaderDisk says.
+	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept, as LeaderDisk says.
 	Cause       string    `json:"cause" name:"no"`
 	Damped      bool      `json:"damped"`
 	Normal      bool      `json:"normal"`
 	NormalAgeUs core.Tick `json:"normal_age_us"`
 	Needed      bool      `json:"needed_by_pg"`
 	Refilled    bool      `json:"refilled_elsewhere"`
+	SlowKept    bool      `json:"slow_kept"`
 	// Maintenance and Hold are an operator's mark and hold the disk record holds, each with its time left.
 	Maintenance       bool      `json:"maintenance"`
 	MaintenanceLeftUs core.Tick `json:"maintenance_left_us"`
@@ -619,7 +620,7 @@ func (v *view) disks() []DiskStatus {
 			for i, l := range v.leader.Disks {
 				if l.Disk == d.Disk {
 					ld = &v.leader.Disks[i]
-					s.HeardAgeUs, s.Flaps = l.HeardAgeUs, l.Flaps
+					s.HeardAgeUs, s.Flaps, s.SlowKept = l.HeardAgeUs, l.Flaps, l.SlowKept
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
 						s.Cause, s.Damped, s.Normal, s.NormalAgeUs, s.Needed, s.Refilled = l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Needed, l.Refilled

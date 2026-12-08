@@ -185,3 +185,20 @@ func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
 		}
 	}
 }
+
+// Explain disk says a disk is kept up though slow and how many items wait on its log's lanes: in
+// bug38fix2 a write waiting behind a slow member's queue showed nowhere.
+func TestExplainDiskSaysItIsKeptUpSlowAndItsQueue(t *testing.T) {
+	c := degraded()
+	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
+	ld := &c.node(10).Leader.Disks[2]
+	ld.Mark, ld.Cause, ld.SlowKept = "up", "", true
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Space = LogSpace{FreeSegments: 90, ReserveSegments: 8, Queued: 41}
+	s, _ := c.status().Explain("disk", "3")
+	for _, want := range []string{"\nslow     kept up though slower than slow_disk_factor", "; 41 items queued on its lanes\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain disk lacks %q:\n%s", want, s)
+		}
+	}
+}

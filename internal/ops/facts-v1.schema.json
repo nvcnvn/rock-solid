@@ -593,6 +593,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "queued_items": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "replay_floor_lsn": {
                 "minimum": 0,
                 "type": "integer"
@@ -803,6 +807,9 @@
                 "type": "boolean"
               },
               "slow_in_flap_window": {
+                "type": "boolean"
+              },
+              "slow_kept": {
                 "type": "boolean"
               },
               "stalled_in_flap_window": {

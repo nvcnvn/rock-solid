@@ -536,6 +536,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
 		}
+		if d.SlowKept {
+			b.WriteString("slow     kept up though slower than slow_disk_factor times its pool's median for slow_disk_window: marking it down would leave a PG below min_live, so writes wait on it\n")
+		}
 		if f := d.Floor; f.Held && (f.WindowBytes != 0 && f.LagBytes >= f.WindowBytes || f.CleanerShort) {
 			what := "an unmapped write"
 			if f.Gated {
@@ -554,6 +557,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				s.FreeSegments, s.ReserveSegments, s.LentSegments, s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN))
 			if s.Naming != "" {
 				b.WriteString(fmt.Sprintf("; naming the newest manifest (%s)", s.Naming))
+			}
+			if s.Queued > 0 {
+				b.WriteString(fmt.Sprintf("; %d items queued on its lanes", s.Queued))
 			}
 			if s.Stalled {
 				b.WriteString("; items wait for room")

@@ -353,7 +353,8 @@ type LogFill struct {
 // store is persisting, and its LSNs: the newest durable record, the manifest a durable segment header
 // names, which a restart loads, and the replay points of the oldest manifest a restart may load,
 // below which the cleaner may take a segment, and of the newest durable one; Full while the store
-// is full (chunkstore.Store.Full), and DecisionRoom while a PG's decision may open a segment.
+// is full (chunkstore.Store.Full), DecisionRoom while a PG's decision may open a segment, and Queued
+// the items queued on its lanes, which a write waits behind.
 type LogSpace struct {
 	FreeSegments    uint32 `json:"free_segments"`
 	ReserveSegments uint32 `json:"reserve_segments"`
@@ -367,6 +368,7 @@ type LogSpace struct {
 	NewestReplayLSN uint64 `json:"newest_replay_lsn"`
 	Full            bool   `json:"full"`
 	DecisionRoom    bool   `json:"decision_room"`
+	Queued          uint32 `json:"queued_items"`
 }
 
 // ReplayFloor is what holds a disk's replay floor and what waits on it: the oldest write durable
@@ -674,6 +676,8 @@ type LeaderDisk struct {
 	// keeps flap damping from lifting all the same.
 	Needed   bool `json:"needed_by_pg,omitempty"`
 	Refilled bool `json:"refilled_elsewhere,omitempty"`
+	// SlowKept is set while the disk has been slow for slow_disk_window and stays up, as marking it down would leave a PG below min_live.
+	SlowKept bool `json:"slow_kept,omitempty"`
 }
 
 // LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.

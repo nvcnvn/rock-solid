@@ -300,6 +300,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "queued_items": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "replay_floor_lsn": {
                 "minimum": 0,
                 "type": "integer"
@@ -391,6 +395,9 @@
           "room_blocks": {
             "minimum": 0,
             "type": "integer"
+          },
+          "slow_kept": {
+            "type": "boolean"
           }
         },
         "type": "object"

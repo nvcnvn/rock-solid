@@ -410,6 +410,7 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 				}
 			}
 			ld.Stalled, ld.Slow = det.Marked(d.ID, now)
+			ld.SlowKept = slices.Contains(det.Slow(), d.ID)
 			l.Disks = append(l.Disks, ld)
 		})
 	}
