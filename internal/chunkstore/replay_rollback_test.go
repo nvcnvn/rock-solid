@@ -522,7 +522,6 @@ func TestASlotWaitingOnADroppedHeldWriteIsFreedOnce(t *testing.T) {
 // write names, or the slot stays in use for good.
 func TestSlotsFreedOnceTheFloorPassedThemStayFreeAfterARestart(t *testing.T) {
 	h := newHarnessOn(t, testConfig(), slotGeometry)
-	h.inv.Off(invReads)
 	h.sync(h.persist(0, 1, 2, nil))
 	n := 90
 	for i := range n {

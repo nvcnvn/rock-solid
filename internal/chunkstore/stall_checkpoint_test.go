@@ -43,8 +43,9 @@ func TestAStallWithEverySegmentPastTheReplayFloorCheckpointsAndGoesOn(t *testing
 }
 
 // A checkpoint failed before the stall, and the stall makes nothing durable that would end the
-// wait a failed checkpoint sets (retryAfter): the stall's one checkpoint per floor target still
-// begins, or every segment past the floor stays uncleanable and the writes fail with NoSpace.
+// wait a failed checkpoint sets (retryAfter, set by hand before each write here rather than by
+// failing one): the stall's one checkpoint per floor target still begins, or every segment past
+// the floor stays uncleanable and the writes fail with NoSpace.
 func TestAStallAfterAFailedCheckpointStillCheckpoints(t *testing.T) {
 	t.Parallel()
 	h := newHarnessOn(t, stallConfig(), stallGeo)

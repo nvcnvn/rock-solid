@@ -131,23 +131,23 @@ type lead struct {
 	kept    []keptChunk
 	held    []heldMsg
 	// asking is set once a chunk of the PG spent its counter or a version failed, which ends the interval: the primary orders nothing more in it and asks for the next once none of its versions is pending, setting asked. spent counts the held writes the store refused for a spent counter, which go ahead of those held since.
-	asking bool
-	asked  bool
-	spent  int
+	asking, asked bool
+	spent         int
 	// todo is the chunks the decision left a member lacking, in chunk order, done before cursor, and
 	// scan where a pass of recoverWork goes on looking; listed counts, by place in the interval's
 	// members, the chunks each still lacks; reported is set once the interval was reported recovered;
 	// urgent holds the places in todo of the chunks clients wait on, which recovery takes first.
-	todo     []recoverChunk
-	cursor   int
-	scan     int
-	listed   [maxMembers]int
-	reported bool
-	urgent   []int
+	todo         []recoverChunk
+	cursor, scan int
+	listed       [maxMembers]int
+	reported     bool
+	urgent       []int
 	// roomless is set once a chunk's copy found a target without room for it, and holds the lead's
 	// chunks no client write waits on until something that can free room happens; full is the
 	// places of the leaving members such a copy found without room, which those copies leave out
-	// meanwhile rather than wait for, since the recovered report waits for no leaving member. dry is set once a walk from the cursor found no chunk to start with the places dryBusy busy, so none walks again while they stay busy, until a copy ends or a retry.
+	// meanwhile rather than wait for, since the recovered report waits for no leaving member.
+	// dry is set once a walk from the cursor found no chunk to start with the places dryBusy
+	// busy, so none walks again while they stay busy, until a copy ends or a retry.
 	roomless, dry bool
 	full          uint8
 	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, and silent those a read failed at since the last retry.
