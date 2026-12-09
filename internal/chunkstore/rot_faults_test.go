@@ -278,3 +278,13 @@ func TestTheScrubRepairsABadBlockOfAListedChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Regression (seed 414 of the rot run): a member's base fetch asks the third member, then the
+// table moves to a new interval whose member order puts the one member holding the block whole
+// first; the fetch's count of members tried skips it, and the member lists the block lost.
+func TestABaseFetchAcrossATableChangeListsNothingItDidNotAsk(t *testing.T) {
+	t.Parallel()
+	if err := runRot(t, 414); err != nil {
+		t.Fatal(err)
+	}
+}
