@@ -916,29 +916,30 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
 		seed uint64
+		n    int
 		inv  string
 	}{
-		{plants{noIDBase: true}, 0, invIDs},
-		{plants{noAbandon: true}, 1, invLive},
-		{plants{dropRefused: true}, 1, invLive},
-		{plants{retryLasting: true}, 0, invReadErr},
-		{plants{entryCached: true}, 0, invCloseToOpen},
-		{plants{staleKept: true}, 126, invCloseToOpen},
-		{plants{lastingMissing: true}, 0, invErrno},
-		{plants{noRegister: true}, 0, invOrphanOpen},
-		{plants{openUnheld: true}, 20, invOrphanOpen},
-		{plants{handOutStale: true}, 7, invOrphanOpen},
-		{plants{noReclaim: true}, 0, invOrphanOpen},
-		{plants{handOutFirst: true}, 28, invOrphanOpen},
-		{plants{fencedServed: true}, 7, invErrno},
-		{plants{readPastWrite: true}, 246, invOwnWrites},
+		{plants{noIDBase: true}, 0, seeds.For(58, 59), invIDs},
+		{plants{noAbandon: true}, 1, seeds.For(33, 59), invLive},
+		{plants{dropRefused: true}, 1, seeds.For(20, 59), invLive},
+		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
+		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
+		{plants{staleKept: true}, 126, seeds.For(8, 300), invCloseToOpen},
+		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
+		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
+		{plants{openUnheld: true}, 20, seeds.For(6, 59), invOrphanOpen},
+		{plants{handOutStale: true}, 7, seeds.For(11, 300), invOrphanOpen},
+		{plants{noReclaim: true}, 0, seeds.For(8, 59), invOrphanOpen},
+		{plants{handOutFirst: true}, 28, seeds.For(9, 59), invOrphanOpen},
+		{plants{fencedServed: true}, 7, seeds.For(17, 59), invErrno},
+		{plants{readPastWrite: true}, 246, seeds.For(5, 300), invOwnWrites},
 	} {
-		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
 			r.inv.Only(c.inv)
-			return broke(r.run(), c.inv)
+			return breaks(r.run(), c.inv)
 		}) {
-			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, c.inv)
+			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, c.inv)
 		}
 	}
 }
@@ -976,19 +977,20 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
 		seed uint64
+		n    int
 		inv  string
 	}{
-		{plants{attrPastLease: true}, 0, invTimeout},
-		{plants{keepOnResume: true}, 2, invResumeTrust},
-		{plants{writeLapsed: true}, 2, invLapsedWrite},
+		{plants{attrPastLease: true}, 0, seeds.For(59, 59), invTimeout},
+		{plants{keepOnResume: true}, 2, seeds.For(34, 59), invResumeTrust},
+		{plants{writeLapsed: true}, 2, seeds.For(50, 59), invLapsedWrite},
 	} {
-		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
 			r.lapsing = true
 			r.inv.Only(c.inv)
-			return broke(r.run(), c.inv)
+			return breaks(r.run(), c.inv)
 		}) {
-			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, c.inv)
+			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, c.inv)
 		}
 	}
 }

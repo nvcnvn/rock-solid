@@ -723,23 +723,26 @@ func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
 	for _, p := range []struct {
 		name  string
 		seed  uint64
+		n     int
 		plant loopPlants
 		inv   string
 	}{
-		{"a table handed before the start dropped", 0, loopPlants{dropPreStartTable: true}, invStart},
-		{"the first voter kept past a move", 0, loopPlants{keepFirstVoter: true}, invAuthority},
+		{"a table handed before the start dropped", 0, seeds.For(60, 60), loopPlants{dropPreStartTable: true}, invStart},
+		{"the first voter kept past a move", 0, seeds.For(60, 60), loopPlants{keepFirstVoter: true}, invAuthority},
 	} {
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runNodes(t, seed, p.plant), p.inv) }) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
+		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runNodes(t, seed, p.plant), p.inv) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, p.inv)
 		}
 	}
 }
 
-// plantSeeds is how many seeds from its first a planted run scans for one that catches its plant.
-const plantSeeds = 40
+// plantBudget is the package's scans' seeds past their first, at 1 to 2 s a seed on a hosted runner.
+var plantBudget = seeds.Budget{Seeds: 400}
 
-// broke reports whether err is a failure of invariant inv.
-func broke(err error, inv string) bool { return err != nil && strings.Contains(err.Error(), inv) }
+// breaks reports whether err, a run's, is a failure of invariant inv, and err.
+func breaks(err error, inv string) (bool, error) {
+	return err != nil && strings.Contains(err.Error(), inv), err
+}
 
 // A leader stopped with its connections open, every storage node whose first voter follows
 // restarted meanwhile: a follower that has not yet heard of the stop names the stopped leader, and the

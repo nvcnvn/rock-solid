@@ -619,41 +619,41 @@ func TestPlantedLeaseBugsBreakThePair(t *testing.T) {
 	for _, p := range []struct {
 		name     string
 		seed     uint64
+		n        int
 		want     string
 		pl       plants
 		noResume bool
 	}{
-		{"no resume margin", 28, outlasts, plants{}, true},
-		{"holder on the slower clock", 6, outlasts, plants{slowerClock: true}, true},
-		{"grantor on the faster clock", 8, outlasts, plants{fasterClock: true}, true},
-		{"lease before the bound", 21, outlasts, plants{beforeBound: true}, true},
-		{"lease before the bound, half-drift step check", 6, outlasts, plants{beforeBound: true, halfStep: true}, true},
-		{"widened only past twice the drift", 9, outlasts, plants{widenLate: true}, true},
-		{"exact margin", 1056, outlasts, plants{marginExact: true}, true},
-		{"no window per run", 6, outlasts, plants{noRunWindow: true}, false},
-		{"no end on Resumed", 31, outlasts, plants{noResumedEnd: true}, true},
-		{"no step check", 1, outlasts, plants{noStepCheck: true}, false},
-		{"step check on grants only", 1, outlasts, plants{stepOnGrantsOnly: true}, false},
-		{"no restart wait", 2, outlasts, plants{noRestartWait: true}, false},
-		{"half-drift step check", 3, trips, plants{halfStep: true}, false},
-		{"step check before the bound", 265, trips, plants{checkBeforeBound: true}, false},
+		{"no resume margin", 28, seeds.For(81, 19999), outlasts, plants{}, true},
+		{"holder on the slower clock", 6, seeds.For(3388, 19999), outlasts, plants{slowerClock: true}, true},
+		{"grantor on the faster clock", 8, seeds.For(3750, 19999), outlasts, plants{fasterClock: true}, true},
+		{"lease before the bound", 21, seeds.For(87, 19999), outlasts, plants{beforeBound: true}, true},
+		{"lease before the bound, half-drift step check", 6, seeds.For(535, 19999), outlasts, plants{beforeBound: true, halfStep: true}, true},
+		{"widened only past twice the drift", 9, seeds.For(774, 19999), outlasts, plants{widenLate: true}, true},
+		{"exact margin", 1056, seeds.For(7, 19999), outlasts, plants{marginExact: true}, true},
+		{"no window per run", 6, seeds.For(329, 19999), outlasts, plants{noRunWindow: true}, false},
+		{"no end on Resumed", 31, seeds.For(212, 19999), outlasts, plants{noResumedEnd: true}, true},
+		{"no step check", 1, seeds.For(2248, 19999), outlasts, plants{noStepCheck: true}, false},
+		{"step check on grants only", 1, seeds.For(2239, 19999), outlasts, plants{stepOnGrantsOnly: true}, false},
+		{"no restart wait", 2, seeds.For(2634, 19999), outlasts, plants{noRestartWait: true}, false},
+		{"half-drift step check", 3, seeds.For(1000, 19999), trips, plants{halfStep: true}, false},
+		{"step check before the bound", 265, seeds.For(51, 19999), trips, plants{checkBeforeBound: true}, false},
 	} {
 		c := cfg
 		if p.noResume {
 			c.Resume = 0
 		}
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) {
 			err := runPair(seed, p.pl, c)
-			return err != nil && strings.Contains(err.Error(), p.want)
+			return err != nil && strings.Contains(err.Error(), p.want), err
 		}) {
-			t.Errorf("%s: no seed of %d from %d %s", p.name, plantSeeds, p.seed, p.want)
+			t.Errorf("%s: no seed of %d from %d %s", p.name, p.n, p.seed, p.want)
 		}
 	}
 }
 
-// plantSeeds is how many seeds from its first a planted pair run scans for one that catches its
-// plant: 3 / the rarest plant's rate (the exact margin's, 3 of 5,000), as a pair run takes well under a millisecond.
-const plantSeeds = 5000
+// plantBudget is the package's scans' seeds past their first: a pair run takes 1 to 3 ms.
+var plantBudget = seeds.Budget{Seeds: 30000}
 
 // keptAcrossRunTrace is the trace of a lease kept across a grantor's new run ID, which the pair run, stopping one side at a time, never reaches: the holder stops in place 1 s after its lease formed while the grantor's heartbeats are lost; the grantor resumes with a new run ID at 2 s and heartbeats once more, its grant ends, and the holder continues at 5 s with only that heartbeat queued.
 func keptAcrossRunTrace(pl plants) error {

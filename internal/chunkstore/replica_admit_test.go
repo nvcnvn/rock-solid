@@ -435,9 +435,10 @@ func TestWritesPassTheWriteLimitOnlyWhereAdmitted(t *testing.T) {
 // The planted primary that orders plain writes past a member's write_limit breaks each invariant, checked alone, at seed 0: the versions it orders past the limit, and the room each disk had below it, which correct runs pass by at most limitRoom blocks and the plant by more.
 func TestPlantedLimitBugBreaksTheLimitRun(t *testing.T) {
 	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, inv := range []string{invWriteLimit, invLimitRoom} {
-		if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool { return broke(runLimit(t, seed, inv), inv) }) {
-			t.Errorf("no seed of %d from 0 broke %q", plantSeeds, inv)
+		if n := seeds.For(99, 99); !seeds.Catch(t, &budget, 0, n, func(seed uint64) (bool, error) { return breaks(runLimit(t, seed, inv), inv) }) {
+			t.Errorf("no seed of %d from 0 broke %q", n, inv)
 		}
 	}
 }

@@ -270,22 +270,24 @@ func TestGiveUpRunSeed6031ARemovedDisksCopyIsNotLost(t *testing.T) {
 // seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
 // (1 of 40).
 func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	defer func() { plantGiveUp = placementPlants{} }()
 	for _, tc := range []struct {
 		name string
 		seed uint64
+		n    int
 		bug  placementPlants
 	}{
-		{"found", 0, placementPlants{giveUpFound: true}},
-		{"candidate", 10, placementPlants{giveUpWithCandidate: true}},
-		{"not stopped", 13, placementPlants{giveUpNotStopped: true}},
+		{"found", 0, seeds.For(99, 99), placementPlants{giveUpFound: true}},
+		{"candidate", 10, seeds.For(1, 100), placementPlants{giveUpWithCandidate: true}},
+		{"not stopped", 13, seeds.For(1, 99), placementPlants{giveUpNotStopped: true}},
 	} {
 		plantGiveUp = tc.bug
-		if !seeds.Catch(t, tc.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &budget, tc.seed, tc.n, func(seed uint64) (bool, error) {
 			_, err := giveUpRun(t, seed)
-			return broke(err, invOnlyLost)
+			return breaks(err, invOnlyLost)
 		}) {
-			t.Errorf("%s: no seed of %d from %d broke %q", tc.name, plantSeeds, tc.seed, invOnlyLost)
+			t.Errorf("%s: no seed of %d from %d broke %q", tc.name, tc.n, tc.seed, invOnlyLost)
 		}
 	}
 }

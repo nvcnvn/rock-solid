@@ -5,6 +5,7 @@ package seeds
 import (
 	"flag"
 	"fmt"
+	"math"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -97,20 +98,54 @@ func Replay(t testing.TB, seed uint64) string {
 	return cmd
 }
 
+// Budget is the seeds a package's plant scans may run past their first seeds, together, so that a
+// change hiding every plant fails each scan after about one run rather than past the package's
+// timeout.
+type Budget struct{ Seeds int }
+
+// For is how many seeds a scan takes to catch, 999 times in 1,000, a plant measured catching at
+// caught of seeds seeds; the rate is taken as caught of seeds + 1, so a plant that caught at every
+// seed measured still gets a seed to spare.
+func For(caught, seeds int) int {
+	return int(math.Ceil(math.Log(0.001) / math.Log1p(-float64(caught)/float64(seeds+1))))
+}
+
 // Catch reports whether caught, a run with a planted bug, catches it at one of the n seeds from
-// first, stopping at the first that does. A plant's first seed is the one that caught it when its
-// test was written; a change to the runs' draws, such as more reads at a disk's start, moves the
-// seed that catches it, and the scan follows rather than failing. A catch past first is logged, to
-// move first there.
-func Catch(t testing.TB, first uint64, n int, caught func(seed uint64) bool) bool {
+// first, stopping at the first that does; caught returns the run's error too. A plant's first seed
+// is the one that caught it when its test was written; a change to the runs' draws, such as more
+// reads at a disk's start, moves the seed that catches it, and the scan follows rather than failing.
+// Each seed past first takes one from b, and once b is spent a scan runs first alone. A catch past
+// first is logged, to move first there; a scan that catches nothing logs first's error.
+func Catch(t testing.TB, b *Budget, first uint64, n int, caught func(seed uint64) (bool, error)) bool {
 	t.Helper()
-	for seed := first; seed < first+uint64(n); seed++ {
-		if caught(seed) {
-			if seed != first {
-				t.Logf("caught at seed %d, %d past its first seed %d", seed, seed-first, first)
+	var firstErr error
+	for i := range uint64(n) {
+		if i > 0 && b.Seeds == 0 {
+			t.Logf("seed %d %s; the package's scan budget ran out at seed %d of %d", first, ended(firstErr), first+i, n)
+			return false
+		}
+		if i > 0 {
+			b.Seeds--
+		}
+		ok, err := caught(first + i)
+		if ok {
+			if i > 0 {
+				t.Logf("caught at seed %d, %d past its first seed %d", first+i, i, first)
 			}
 			return true
 		}
+		if i == 0 {
+			firstErr = err
+		}
 	}
+	t.Logf("seed %d %s; no seed of %d caught the plant", first, ended(firstErr), n)
 	return false
+}
+
+// ended says how a run that missed its plant ended.
+func ended(err error) string {
+	if err == nil {
+		return "passed"
+	}
+	return "failed: " + err.Error()
 }

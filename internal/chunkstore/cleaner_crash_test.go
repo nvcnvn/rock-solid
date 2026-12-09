@@ -235,11 +235,12 @@ func TestCleanerCrashSeedsFailWritesBeforeTheirEventMakesAVictim(t *testing.T) {
 // writes waiting for room while an older pass still copies, as at seed 12, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 	t.Parallel()
-	if !seeds.Catch(t, 12, plantSeeds, func(seed uint64) bool {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 12, n, func(seed uint64) (bool, error) {
 		_, err := cleanerCrash(t, seed, plants{newPassOnly: true})
-		return violationOf(err) == invNoSpace
+		return violationOf(err) == invNoSpace, err
 	}) {
-		t.Fatalf("no seed of %d from 12 broke %q", plantSeeds, invNoSpace)
+		t.Fatalf("no seed of %d from 12 broke %q", n, invNoSpace)
 	}
 }
 
@@ -251,22 +252,24 @@ func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 // only as a corrupt log, at seeds 34 and 0.
 func TestPlantedLogBugsBreakNamed(t *testing.T) {
 	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		name  string
 		plant disklog.Plants
 		seed  uint64
+		n     int
 	}{
-		{"PiecesDeadAtOnce", disklog.Plants{PiecesDeadAtOnce: true}, 0},
-		{"CleanableIgnoresReplay", disklog.Plants{CleanableIgnoresReplay: true}, 6},
-		{"LiveChainNewestOnly", disklog.Plants{LiveChainNewestOnly: true}, 0},
-		{"RecoveryForgetsNewest", disklog.Plants{RecoveryForgetsNewest: true}, 1},
+		{"PiecesDeadAtOnce", disklog.Plants{PiecesDeadAtOnce: true}, 0, seeds.For(50, 99)},
+		{"CleanableIgnoresReplay", disklog.Plants{CleanableIgnoresReplay: true}, 6, seeds.For(39, 99)},
+		{"LiveChainNewestOnly", disklog.Plants{LiveChainNewestOnly: true}, 0, seeds.For(44, 99)},
+		{"RecoveryForgetsNewest", disklog.Plants{RecoveryForgetsNewest: true}, 1, seeds.For(18, 99)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 				_, _, err := cleanerCrashLog(t, seed, plants{}, c.plant, nil)
-				return violationOf(err) == invNamed
+				return violationOf(err) == invNamed, err
 			}) {
-				t.Fatalf("no seed of %d from %d broke %q", plantSeeds, c.seed, invNamed)
+				t.Fatalf("no seed of %d from %d broke %q", c.n, c.seed, invNamed)
 			}
 		})
 	}
@@ -277,11 +280,12 @@ func TestPlantedLogBugsBreakNamed(t *testing.T) {
 // rewrites write a segment or more, and invRewrite, counting the blocks they wrote, names it at
 // seed 47, the only one of the first 120 it names.
 func TestARewriteChargedBelowWhatItWritesBreaksRewrite(t *testing.T) {
-	if !seeds.Catch(t, 47, plantSeeds, func(seed uint64) bool {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(1, 99); !seeds.Catch(t, &budget, 47, n, func(seed uint64) (bool, error) {
 		_, err := cleanerCrash(t, seed, plants{rewriteNoSteps: true})
-		return violationOf(err) == invRewrite
+		return violationOf(err) == invRewrite, err
 	}) {
-		t.Fatalf("no seed of %d from 47 broke %q", plantSeeds, invRewrite)
+		t.Fatalf("no seed of %d from 47 broke %q", n, invRewrite)
 	}
 }
 

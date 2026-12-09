@@ -155,20 +155,21 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
 		seed uint64
+		n    int
 		inv  string
 	}{
-		{plants{lossToOwnOnly: true}, 0, invLossReported},
-		{plants{lossToAll: true}, 0, invErrno},
-		{plants{lossKept: true}, 0, invErrno},
-		{plants{flushDropped: true}, 0, invErrno},
+		{plants{lossToOwnOnly: true}, 0, seeds.For(48, 59), invLossReported},
+		{plants{lossToAll: true}, 0, seeds.For(42, 59), invErrno},
+		{plants{lossKept: true}, 0, seeds.For(39, 59), invErrno},
+		{plants{flushDropped: true}, 0, seeds.For(28, 59), invErrno},
 	} {
-		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
 			r.writeBack = true
 			r.inv.Only(c.inv)
-			return broke(r.run(), c.inv)
+			return breaks(r.run(), c.inv)
 		}) {
-			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, c.inv)
+			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, c.inv)
 		}
 	}
 }
@@ -177,13 +178,13 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 // lost, fails the mounts' run: the writer's failed fsync reports the refused flush's loss, not
 // this one's, so its clean close after covers this write. Seed 3 reads it back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheMountsRun(t *testing.T) {
-	if !seeds.Catch(t, 3, plantSeeds, func(seed uint64) bool {
+	if n := seeds.For(25, 59); !seeds.Catch(t, &plantBudget, 3, n, func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{})
 		r.writeBack, r.zeroOwed = true, true
 		r.inv.Only(invCloseToOpen)
-		return broke(r.run(), invCloseToOpen)
+		return breaks(r.run(), invCloseToOpen)
 	}) {
-		t.Errorf("no seed of %d from 3 broke %q", plantSeeds, invCloseToOpen)
+		t.Errorf("no seed of %d from 3 broke %q", n, invCloseToOpen)
 	}
 }
 

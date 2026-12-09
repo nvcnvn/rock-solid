@@ -390,10 +390,11 @@ func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testin
 // sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 59.
 func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
 	t.Parallel()
-	if !seeds.Catch(t, 59, plantSeeds, func(seed uint64) bool {
-		return broke(runReadRun(t, seed, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }}), invLockOrder)
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(3, 99); !seeds.Catch(t, &budget, 59, n, func(seed uint64) (bool, error) {
+		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }}), invLockOrder)
 	}) {
-		t.Fatalf("no seed of %d from 59 broke %q", plantSeeds, invLockOrder)
+		t.Fatalf("no seed of %d from 59 broke %q", n, invLockOrder)
 	}
 }
 
@@ -401,10 +402,11 @@ func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
 // sessions model's neg-read-floor-skipped) breaks the lock read of the old-table run at seed 88.
 func TestPlantedReadBelowFloorBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
-	if !seeds.Catch(t, 88, plantSeeds, func(seed uint64) bool {
-		return broke(runReadRun(t, seed, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.readBelowFloor = true, true }}), invLockRead)
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(3, 99); !seeds.Catch(t, &budget, 88, n, func(seed uint64) (bool, error) {
+		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.readBelowFloor = true, true }}), invLockRead)
 	}) {
-		t.Fatalf("no seed of %d from 88 broke %q", plantSeeds, invLockRead)
+		t.Fatalf("no seed of %d from 88 broke %q", n, invLockRead)
 	}
 }
 
@@ -429,22 +431,24 @@ func TestChunkClientsRunSeedsAReadMissesAFencedWriteThatThenCommits(t *testing.T
 // after its final answer completes twice (30 of 30).
 func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
 		name  string
 		seed  uint64
+		n     int
 		plant clientPlants
 		inv   string
 	}{
-		{"a write sent again under a new ID", 23, clientPlants{resendNewID: true}, invStaleOnlyHeard},
-		{"a refusal taken as final", 0, clientPlants{refusedFinal: true}, invClientAnswers},
-		{"a write naming its own ID as the oldest", 0, clientPlants{oldestOwn: true}, invStaleOnlyHeard},
-		{"a refused write completed OK", 0, clientPlants{refusedOK: true}, invClientAnswers},
-		{"a write sent again after its final answer", 0, clientPlants{keepAnswered: true}, invClientAnswers},
+		{"a write sent again under a new ID", 23, seeds.For(6, 99), clientPlants{resendNewID: true}, invStaleOnlyHeard},
+		{"a refusal taken as final", 0, seeds.For(94, 99), clientPlants{refusedFinal: true}, invClientAnswers},
+		{"a write naming its own ID as the oldest", 0, seeds.For(76, 99), clientPlants{oldestOwn: true}, invStaleOnlyHeard},
+		{"a refused write completed OK", 0, seeds.For(94, 99), clientPlants{refusedOK: true}, invClientAnswers},
+		{"a write sent again after its final answer", 0, seeds.For(99, 99), clientPlants{keepAnswered: true}, invClientAnswers},
 	} {
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
-			return broke(runReadRun(t, seed, true, true, &readPlant{inv: p.inv, set: func(r *readRun) { r.clientPlant = p.plant }}), p.inv)
+		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
+			return breaks(runReadRun(t, seed, true, true, &readPlant{inv: p.inv, set: func(r *readRun) { r.clientPlant = p.plant }}), p.inv)
 		}) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, p.inv)
 		}
 	}
 }

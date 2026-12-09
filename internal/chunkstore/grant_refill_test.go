@@ -341,15 +341,21 @@ func TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup(t *testing.T) {
 // 0 holds a granted flush, and an admission that leaves out the grants passes write_limit.
 func TestPlantedGrantRoomBugsBreakTheRefillRun(t *testing.T) {
 	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, name := range slices.Sorted(maps.Keys(grantPlants)) {
 		plant := grantPlants[name]
-		if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool { return broke(runGrantRoom(t, seed, plant, invGrantedLands), invGrantedLands) }) {
-			t.Errorf("%s: no seed of %d from 0 broke %q", name, plantSeeds, invGrantedLands)
+		n := map[string]int{"copy past the grants": seeds.For(97, 99), "reserve reported 0": seeds.For(61, 99)}[name]
+		if !seeds.Catch(t, &budget, 0, n, func(seed uint64) (bool, error) {
+			return breaks(runGrantRoom(t, seed, plant, invGrantedLands), invGrantedLands)
+		}) {
+			t.Errorf("%s: no seed of %d from 0 broke %q", name, n, invGrantedLands)
 		}
 	}
 	uncounted := func(a *authority, c *rcluster) { plantAll(c, func(p *replicaPlants) { p.grantsUncounted = true }) }
-	if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool { return broke(runGrantRoom(t, seed, uncounted, invWriteLimit), invWriteLimit) }) {
-		t.Errorf("grants uncounted: no seed of %d from 0 broke %q", plantSeeds, invWriteLimit)
+	if n := seeds.For(85, 99); !seeds.Catch(t, &budget, 0, n, func(seed uint64) (bool, error) {
+		return breaks(runGrantRoom(t, seed, uncounted, invWriteLimit), invWriteLimit)
+	}) {
+		t.Errorf("grants uncounted: no seed of %d from 0 broke %q", n, invWriteLimit)
 	}
 }
 

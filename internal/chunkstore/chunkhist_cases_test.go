@@ -116,26 +116,28 @@ func TestTheChunkModel(t *testing.T) {
 // with other bytes that a read sees once that member leads.
 func TestPlantedBugsBreakChunkHistories(t *testing.T) {
 	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
 		name string
 		seed uint64
+		n    int
 		run  func(seed uint64) error
 	}{
-		{"commit on the primary's own log", 0, func(seed uint64) error {
+		{"commit on the primary's own log", 0, seeds.For(87, 99), func(seed uint64) error {
 			return runReads(t, seed, &readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.commitOnOwnLog = true }})
 		}},
-		{"no lease check", 12, func(seed uint64) error {
+		{"no lease check", 12, seeds.For(9, 99), func(seed uint64) error {
 			return runReads(t, seed, &readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noLeaseCheck = true }})
 		}},
-		{"M2", 0, func(seed uint64) error {
+		{"M2", 0, seeds.For(99, 99), func(seed uint64) error {
 			return replicatedSubBlocks{clients: 1, pipeline: 4, writes: 8, maxLen: 300, span: core.BlockSize, mergeCommitted: true}.run(t, seed)
 		}},
-		{"M7", 35, func(seed uint64) error {
+		{"M7", 35, seeds.For(10, 99), func(seed uint64) error {
 			return runPrimaries(t, seed, &peerPlant{invLinearizable, func(r *primaryRun) { r.c.storePlants.settleSubset = true }})
 		}},
 	} {
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(p.run(seed), invLinearizable) }) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, invLinearizable)
+		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(p.run(seed), invLinearizable) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, invLinearizable)
 		}
 	}
 }

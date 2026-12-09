@@ -208,29 +208,30 @@ func haltVoter(r *nodesRun, off int, plant bool) {
 	}
 }
 
-// auditPlants are each check's planted bug, each set through its package's setter, and the first
-// seed whose run the auditor confirms it on.
+// auditPlants are each check's planted bug, each set through its package's setter, the first seed
+// whose run the auditor confirms it on, and the seeds its scan takes.
 var auditPlants = []struct {
 	check, plant string
 	seed         uint64
+	n            int
 	disk         runDisk
 	set          func(r *nodesRun)
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 160, runDisk{}, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 160, seeds.For(1, 220), runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
 			}
 		})
 	}},
-	{"NoFenceWhileLeased", "meta evictAtOnce", 2, runDisk{}, func(r *nodesRun) {
+	{"NoFenceWhileLeased", "meta evictAtOnce", 2, seeds.For(35, 60), runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {
 				c.PlantEvictAtOnce()
 			}
 		})
 	}},
-	{"NamedHalted", "meta applyPastHalt", 0, compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }},
+	{"NamedHalted", "meta applyPastHalt", 0, seeds.For(60, 60), compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }},
 }
 
 // A leader or a follower halted by a comparison reports its state machine's applied index, short
@@ -262,16 +263,16 @@ func TestAuditorQuietOnAHaltedReplica(t *testing.T) {
 // others say in --explain why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
 	for _, p := range auditPlants {
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) {
 			r, a := newAuditRun(t, seed, loopPlants{}, p.disk)
 			p.set(r)
 			err := r.run()
 			if err != nil {
 				t.Logf("%s at seed %d: the planted run ended with %v, as a plant may", p.plant, seed, err)
 			}
-			return slices.Contains(a.confirmed, p.check)
+			return slices.Contains(a.confirmed, p.check), err
 		}) {
-			t.Errorf("%s: the auditor confirmed no %s in %d seeds from %d", p.plant, p.check, plantSeeds, p.seed)
+			t.Errorf("%s: the auditor confirmed no %s in %d seeds from %d", p.plant, p.check, p.n, p.seed)
 		}
 	}
 }

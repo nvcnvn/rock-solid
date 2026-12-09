@@ -88,11 +88,40 @@ func TestAShardWithNoSeedSkipsTheTest(t *testing.T) {
 
 func TestCatchStopsAtTheFirstSeedThatCatches(t *testing.T) {
 	var ran []uint64
-	if !Catch(t, 3, 10, func(seed uint64) bool { ran = append(ran, seed); return seed == 5 }) || !slices.Equal(ran, []uint64{3, 4, 5}) {
-		t.Fatalf("ran %v", ran)
+	at := func(want uint64) func(uint64) (bool, error) {
+		return func(seed uint64) (bool, error) { ran = append(ran, seed); return seed == want, nil }
+	}
+	b := Budget{Seeds: 100}
+	if !Catch(t, &b, 3, 10, at(5)) || !slices.Equal(ran, []uint64{3, 4, 5}) || b.Seeds != 98 {
+		t.Fatalf("ran %v, budget left %d", ran, b.Seeds)
 	}
 	ran = nil
-	if Catch(t, 3, 4, func(seed uint64) bool { ran = append(ran, seed); return seed == 7 }) || !slices.Equal(ran, []uint64{3, 4, 5, 6}) {
+	if Catch(t, &b, 3, 4, at(7)) || !slices.Equal(ran, []uint64{3, 4, 5, 6}) {
 		t.Fatalf("ran %v past the range, or caught", ran)
+	}
+}
+
+// Once the budget is spent, a scan runs its first seed alone: a plant still caught there passes,
+// and one that is not fails without scanning on.
+func TestASpentBudgetLeavesEachScanItsFirstSeed(t *testing.T) {
+	var ran []uint64
+	at := func(want uint64) func(uint64) (bool, error) {
+		return func(seed uint64) (bool, error) { ran = append(ran, seed); return seed == want, nil }
+	}
+	b := Budget{Seeds: 2}
+	if Catch(t, &b, 0, 10, at(5)) || !slices.Equal(ran, []uint64{0, 1, 2}) || b.Seeds != 0 {
+		t.Fatalf("ran %v, budget left %d", ran, b.Seeds)
+	}
+	ran = nil
+	if !Catch(t, &b, 7, 10, at(7)) || Catch(t, &b, 7, 10, at(8)) || !slices.Equal(ran, []uint64{7, 7}) {
+		t.Fatalf("ran %v with the budget spent", ran)
+	}
+}
+
+func TestForCatchesNineHundredNinetyNineTimesInAThousand(t *testing.T) {
+	for _, c := range []struct{ caught, seeds, want int }{{60, 60, 2}, {1, 2, 18}, {1, 100, 695}, {3, 5000, 11512}} {
+		if got := For(c.caught, c.seeds); got != c.want {
+			t.Errorf("For(%d, %d) = %d, want %d", c.caught, c.seeds, got, c.want)
+		}
 	}
 }

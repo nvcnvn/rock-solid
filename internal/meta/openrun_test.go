@@ -742,23 +742,25 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 	for _, c := range []struct {
 		p    regPlants
 		seed uint64
+		n    int
 	}{
-		{regPlants{unlinkOpen: true}, 1},
-		{regPlants{releaseOnCommit: true}, 3},
-		{regPlants{orphanInGrace: true}, 2},
-		{regPlants{graceByTime: true}, 12},
+		{regPlants{unlinkOpen: true}, 1, seeds.For(99, 99)},
+		{regPlants{releaseOnCommit: true}, 3, seeds.For(91, 99)},
+		{regPlants{orphanInGrace: true}, 2, seeds.For(45, 99)},
+		{regPlants{graceByTime: true}, 12, seeds.For(10, 99)},
 	} {
-		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
 			var v *sim.Violation
-			return errors.As(newOpenRun(t, seed, c.p, slewedClocks).run(), &v) && v.Name == invOrphanOpen
+			err := newOpenRun(t, seed, c.p, slewedClocks).run()
+			return errors.As(err, &v) && v.Name == invOrphanOpen, err
 		}) {
-			t.Errorf("plant %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, invOrphanOpen)
+			t.Errorf("plant %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, invOrphanOpen)
 		}
 	}
 }
 
-// plantSeeds is how many seeds from its first a planted run scans for one that catches its plant.
-const plantSeeds = 40
+// plantBudget is the package's scans' seeds past their first.
+var plantBudget = seeds.Budget{Seeds: 3000}
 
 // No owner evicts a running client's session while the old owner's node is cut off from every
 // other node past core.PeerTimeout, as the soak's partition of storage node 4 for 19 s cut off

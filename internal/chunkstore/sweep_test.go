@@ -237,10 +237,11 @@ func TestSweepRunSeed13246DampedDiskSweepsOnItsReturn(t *testing.T) {
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
-	if !seeds.Catch(t, 16, plantSeeds, func(seed uint64) bool {
-		return broke(runSweepRun(t, seed, sweepPlants{sweptOnSend: true}), invVolumeSwept)
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 16, n, func(seed uint64) (bool, error) {
+		return breaks(runSweepRun(t, seed, sweepPlants{sweptOnSend: true}), invVolumeSwept)
 	}) {
-		t.Fatalf("the planted sweep broke no %q in %d seeds from 16", invVolumeSwept, plantSeeds)
+		t.Fatalf("the planted sweep broke no %q in %d seeds from 16", invVolumeSwept, n)
 	}
 }
 
@@ -250,16 +251,20 @@ func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 // listing is still unanswered, which lands behind it (seed 37).
 func TestPlantedListingBugsLeaveAChunk(t *testing.T) {
 	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
 		name string
 		seed uint64
+		n    int
 		plants
 	}{
-		{"writes of a listed volume ordered", 0, plants{writeAfterDeleting: true}},
-		{"listing acknowledged at once", 37, plants{ackBeforeAnswered: true}},
+		{"writes of a listed volume ordered", 0, seeds.For(99, 99), plants{writeAfterDeleting: true}},
+		{"listing acknowledged at once", 37, seeds.For(1, 100), plants{ackBeforeAnswered: true}},
 	} {
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runDeleteRun(t, seed, sweepPlants{}, p.plants), invVolumeSwept) }) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, invVolumeSwept)
+		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
+			return breaks(runDeleteRun(t, seed, sweepPlants{}, p.plants), invVolumeSwept)
+		}) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, invVolumeSwept)
 		}
 	}
 }

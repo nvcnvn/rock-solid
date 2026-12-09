@@ -551,14 +551,15 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 	for _, p := range []struct {
 		name  string
 		seed  uint64
+		n     int
 		plant purgePlants
 		inv   string
 	}{
-		{"a term's client kept past its lease", 0, purgePlants{keepClient: true}, invPunch},
-		{"a dropped punch answered OK", 0, purgePlants{droppedOK: true}, invPurged},
+		{"a term's client kept past its lease", 0, seeds.For(51, 60), purgePlants{keepClient: true}, invPunch},
+		{"a dropped punch answered OK", 0, seeds.For(41, 60), purgePlants{droppedOK: true}, invPurged},
 	} {
-		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runPurge(t, seed, p.plant), p.inv) }) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
+		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runPurge(t, seed, p.plant), p.inv) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, p.inv)
 		}
 	}
 }

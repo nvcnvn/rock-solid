@@ -379,11 +379,12 @@ func TestAClonedDiskIsRefused(t *testing.T) {
 
 // A record that takes the clone as a new disk has its log up under two disk IDs.
 func TestPlantedCloneJoinsBreaksTheDiskIDs(t *testing.T) {
-	if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(49, 99); !seeds.Catch(t, &budget, 0, n, func(seed uint64) (bool, error) {
 		_, err := cloneRun(t, seed, true)
-		return broke(err, invDiskIDs)
+		return breaks(err, invDiskIDs)
 	}) {
-		t.Fatalf("a record taking the clone broke no %q in %d seeds from 0", invDiskIDs, plantSeeds)
+		t.Fatalf("a record taking the clone broke no %q in %d seeds from 0", invDiskIDs, n)
 	}
 }
 

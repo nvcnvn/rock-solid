@@ -114,13 +114,14 @@ func (r *fsRun) dumpAt() {
 // plantedRun is the failure of the first seed from 698 of the write-back adoption run with the
 // handle of a failed resent OPEN kept, which no process holds; and the handle the failure names.
 func plantedRun(t *testing.T) (v *sim.Violation, handle string) {
-	if !seeds.Catch(t, 698, plantSeeds, func(seed uint64) bool {
+	if n := seeds.For(1, 763); !seeds.Catch(t, &plantBudget, 698, n, func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{failedOpenKept: true})
 		r.adopting, r.writeBack = true, true
 		r.inv.Only(invAdopted)
-		return errors.As(r.run(), &v)
+		err := r.run()
+		return errors.As(err, &v), err
 	}) {
-		t.Fatalf("no seed of %d from 698 broke %q", plantSeeds, invAdopted)
+		t.Fatalf("no seed of %d from 698 broke %q", n, invAdopted)
 	}
 	_, after, ok := strings.Cut(v.Err.Error(), "holds handle ")
 	fh, _, ok2 := strings.Cut(after, ",")

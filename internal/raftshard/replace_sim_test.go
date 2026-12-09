@@ -639,17 +639,19 @@ func TestAConfigurationChangeAppliedBeforeItsCommitIsDurableIsForgotten(t *testi
 	t.Fatal("5 seeds whose replicas apply configuration changes before their commit is durable broke no durable-commit invariant")
 }
 
-// plantBreaks fails t unless a run of cluster from seed breaks inv with p planted, within 40 seeds,
+// plantBudget is the package's scans' seeds past their first.
+var plantBudget = seeds.Budget{Seeds: 1000}
+
+// plantBreaks fails t unless a run of cluster from seed breaks inv with p planted, within n seeds,
 // and that seed's run finishes with it off.
-func plantBreaks(t *testing.T, seed uint64, inv string, p plants, cluster func(uint64, plants) *simCluster) {
+func plantBreaks(t *testing.T, seed uint64, n int, inv string, p plants, cluster func(uint64, plants) *simCluster) {
 	t.Helper()
-	const n = 40
-	if !seeds.Catch(t, seed, n, func(s uint64) bool {
+	if !seeds.Catch(t, &plantBudget, seed, n, func(s uint64) (bool, error) {
 		if !cluster(s, p).breaks(t, s, inv) {
-			return false
+			return false, nil
 		}
 		seed = s
-		return true
+		return true, nil
 	}) {
 		t.Fatalf("%d seeds from %d: the planted run kept %q", n, seed, inv)
 	}
@@ -666,20 +668,20 @@ func replaceCluster(seed uint64, p plants) *simCluster {
 // The voter model's neg-delete-on-plan: a replica that deletes its state as soon as the shard
 // map's plan drops it does so before any change of the group commits.
 func TestAReplicaDeletedOnItsPlanBreaksTheInvariant(t *testing.T) {
-	plantBreaks(t, 0, invOnlyRemoved, plants{deletesOnPlan: true}, replaceCluster)
+	plantBreaks(t, 0, seeds.For(99, 99), invOnlyRemoved, plants{deletesOnPlan: true}, replaceCluster)
 }
 
 // The voter model's neg-notice-any-index: a replica takes the removal notice of a peer that
 // applied less than it, as the fourth replica, which applied nothing yet, answers an old voter's
 // ask a second into the run.
 func TestANoticeFromAPeerBehindBreaksTheInvariant(t *testing.T) {
-	plantBreaks(t, 0, invOnlyRemoved, plants{noticeAnyIndex: true}, replaceCluster)
+	plantBreaks(t, 0, seeds.For(99, 99), invOnlyRemoved, plants{noticeAnyIndex: true}, replaceCluster)
 }
 
 // The voter model's neg-notice-non-member: a replica asks and takes a removal notice while its own
 // applied configuration lacks it, as the fourth replica does before its addition reaches it.
 func TestANoticeToANonMemberBreaksTheInvariant(t *testing.T) {
-	plantBreaks(t, 0, invOnlyRemoved, plants{noticeNonMember: true}, replaceCluster)
+	plantBreaks(t, 0, seeds.For(99, 99), invOnlyRemoved, plants{noticeNonMember: true}, replaceCluster)
 }
 
 // The voter model's neg-campaign-unapplied: a voter the regress fault restarts tells etcd-raft
@@ -687,14 +689,14 @@ func TestANoticeToANonMemberBreaksTheInvariant(t *testing.T) {
 // with the joint one it knows committed unapplied, and wins the term the fourth replica won on
 // the replaced replica's vote.
 func TestACampaignWithAConfigurationChangeUnappliedElectsTwoLeaders(t *testing.T) {
-	plantBreaks(t, 0, invOneLeader, plants{campaignUnapplied: true}, regressCluster)
+	plantBreaks(t, 0, seeds.For(92, 99), invOneLeader, plants{campaignUnapplied: true}, regressCluster)
 }
 
 // The voter model's neg-joint-one-half: a replica that applies the swap's changes one by one counts
 // the incoming half alone; under the split fault the old voter, which applied only the learner's
 // addition, wins on the replaced replica's vote the term the fourth replica won on the leader's.
 func TestAJointConfigurationCountingOneHalfElectsTwoLeaders(t *testing.T) {
-	plantBreaks(t, 0, invOneLeader, plants{jointOneHalf: true}, splitCluster)
+	plantBreaks(t, 0, seeds.For(44, 99), invOneLeader, plants{jointOneHalf: true}, splitCluster)
 }
 
 // The voter model's neg-one-at-a-time: a leader that proposes the swap and the leave behind the
@@ -702,7 +704,7 @@ func TestAJointConfigurationCountingOneHalfElectsTwoLeaders(t *testing.T) {
 // fault the old voter, which applied none, wins on the replaced replica's vote the term the
 // fourth replica won on the leader's.
 func TestAChangeProposedBeforeThePreviousAppliedElectsTwoLeaders(t *testing.T) {
-	plantBreaks(t, 0, invOneLeader, plants{oneAtATime: true}, splitCluster)
+	plantBreaks(t, 0, seeds.For(47, 99), invOneLeader, plants{oneAtATime: true}, splitCluster)
 }
 
 // haltCluster is wedgeCluster with the wedge fault's leader halting instead of standing still.
@@ -715,7 +717,7 @@ func haltCluster(seed uint64, p plants) *simCluster {
 // The voter model's neg-halted-keeps-leading: a halted leader that never hands its leadership on
 // keeps leading, its followers supporting it, so no replica that has not halted leads again.
 func TestAHaltedLeaderThatKeepsLeadingLeavesNoLeader(t *testing.T) {
-	plantBreaks(t, 1, invNewLeader, plants{haltedKeepsLeading: true}, haltCluster)
+	plantBreaks(t, 1, seeds.For(31, 99), invNewLeader, plants{haltedKeepsLeading: true}, haltCluster)
 }
 
 // The voter model's neg-restart-commit-at-base: a restart that starts etcd-raft at its base's
@@ -723,5 +725,5 @@ func TestAHaltedLeaderThatKeepsLeadingLeavesNoLeader(t *testing.T) {
 // the configuration before the swap, wins on the replaced replica's vote the term the fourth
 // replica won.
 func TestARestartAtItsBasesCommitElectsTwoLeaders(t *testing.T) {
-	plantBreaks(t, 0, invOneLeader, plants{restartCommitAtBase: true}, regressCluster)
+	plantBreaks(t, 0, seeds.For(92, 99), invOneLeader, plants{restartCommitAtBase: true}, regressCluster)
 }

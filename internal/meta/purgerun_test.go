@@ -720,21 +720,22 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		p    purgePlants
 		over bool
 		seed uint64
+		n    int
 		lost string
 	}{
-		{purgePlants{}, true, 1, "of deleted inode"},
-		{purgePlants{progressBeforePunch: true}, false, 1, "of deleted inode"},
-		{purgePlants{noTerm: true}, false, 107, "before its unlink"},
-		{purgePlants{uncheckedRemoval: true}, false, 5, "of deleted inode"},
-		{purgePlants{skipPartialBlock: true}, false, 3, "want 0x0"},
-		{purgePlants{truncAtChunk: true}, false, 2, "want 0x0"},
+		{purgePlants{}, true, 1, seeds.For(82, 99), "of deleted inode"},
+		{purgePlants{progressBeforePunch: true}, false, 1, seeds.For(9, 99), "of deleted inode"},
+		{purgePlants{noTerm: true}, false, 107, seeds.For(2, 500), "before its unlink"},
+		{purgePlants{uncheckedRemoval: true}, false, 5, seeds.For(20, 99), "of deleted inode"},
+		{purgePlants{skipPartialBlock: true}, false, 3, seeds.For(78, 99), "want 0x0"},
+		{purgePlants{truncAtChunk: true}, false, 2, seeds.For(72, 99), "want 0x0"},
 	} {
-		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
 			var v *sim.Violation
 			err := newPurgeRun(t, seed, c.p, c.over, slewedClocks).run()
-			return errors.As(err, &v) && v.Name == invPurged && strings.Contains(err.Error(), c.lost)
+			return errors.As(err, &v) && v.Name == invPurged && strings.Contains(err.Error(), c.lost), err
 		}) {
-			t.Errorf("plant %+v, overwrite %v: no seed of %d from %d lost %q", c.p, c.over, plantSeeds, c.seed, c.lost)
+			t.Errorf("plant %+v, overwrite %v: no seed of %d from %d lost %q", c.p, c.over, c.n, c.seed, c.lost)
 		}
 	}
 }

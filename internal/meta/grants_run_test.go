@@ -416,11 +416,11 @@ func TestPlantedGrantBugsOverrun(t *testing.T) {
 	if err := lapseRun(t, grantPlants{dropLapsed: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
 		t.Errorf("no lapsed count, lapse while others ask: %v", err)
 	}
-	if !seeds.Catch(t, 16, plantSeeds, func(seed uint64) bool {
+	if n := seeds.For(5, 99); !seeds.Catch(t, &plantBudget, 16, n, func(seed uint64) (bool, error) {
 		err := grantsRun(t, seed, true, 1, grantPlants{unheardZero: true}, grantClientPlants{})
-		return err != nil && strings.Contains(err.Error(), invGrantRoom)
+		return err != nil && strings.Contains(err.Error(), invGrantRoom), err
 	}) {
-		t.Errorf("no failover count broke nothing in %d seeds from 16 of the tight run", plantSeeds)
+		t.Errorf("no failover count broke nothing in %d seeds from 16 of the tight run", n)
 	}
 	if !grantRoomBreaksWithin(t, 6, 1, grantPlants{noGapCap: true}, grantClientPlants{}) {
 		t.Error("grants capped by half of available only broke nothing in 6 seeds of the tight run")
@@ -458,13 +458,17 @@ func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		seed uint64
+		n    int
 		dp   grantClientPlants
-	}{{"window from the reply", 81, grantClientPlants{fromReply: true}}, {"floor reused", 109, grantClientPlants{floorReused: true}}} {
-		if !seeds.Catch(t, c.seed, 300, func(seed uint64) bool {
+	}{
+		{"window from the reply", 81, seeds.For(15, 1000), grantClientPlants{fromReply: true}},
+		{"floor reused", 109, seeds.For(19, 1000), grantClientPlants{floorReused: true}},
+	} {
+		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
 			err := grantsRun(t, seed, true, 2, grantPlants{}, c.dp, invGrantRoom)
-			return err != nil && strings.Contains(err.Error(), invGrantRoom)
+			return err != nil && strings.Contains(err.Error(), invGrantRoom), err
 		}) {
-			t.Errorf("%s broke nothing in 300 seeds from %d of the tight run with two pools", c.name, c.seed)
+			t.Errorf("%s broke nothing in %d seeds from %d of the tight run with two pools", c.name, c.n, c.seed)
 		}
 	}
 }
