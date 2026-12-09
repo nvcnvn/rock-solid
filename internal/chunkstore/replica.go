@@ -220,6 +220,8 @@ type version struct {
 	// write shares with the chunk's write before it and which is 0 for one that leaves it absent.
 	recover bool
 	ordered bool
+	// sessions is the store's session-table version when it ordered the version.
+	sessions uint64
 }
 
 // Replica runs a disk's store as a member of the PGs the placement table puts on it: primary of those it leads, ordering client writes, fanning them out and committing them once every live member holds them, and a replica of the rest.
@@ -235,9 +237,11 @@ type Replica struct {
 	reqs   []storeReq
 	vers   []version
 	parked []parkedMsg
-	dups   []dup
-	failed []failedVer
-	bases  []baseFetch
+	// settling is the reads that wait for versions of their chunk ordered below their floor.
+	settling []parkedMsg
+	dups     []dup
+	failed   []failedVer
+	bases    []baseFetch
 	// lost is the peers a PeerLost left with writes to send again, which new writes to them wait behind.
 	lost      []core.NodeID
 	unsettled []core.ChunkID
@@ -491,10 +495,12 @@ type replicaPlants struct {
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
 	// primary, not when the store orders it; reorderAfterOther keeps a lead's term across intervals
 	// another primary led, so its held writes are ordered again; memberNoFence has a member take a
-	// replicated write without checking its session; belowFloor orders a write below its floor.
-	fenceOnArrival            bool
-	reorderAfterOther         bool
-	memberNoFence, belowFloor bool
+	// replicated write without checking its session; belowFloor and readBelowFloor order a write
+	// and serve a read below its floor; readUnsettled serves a read while a version ordered below
+	// its floor waits to commit.
+	fenceOnArrival                                           bool
+	reorderAfterOther                                        bool
+	memberNoFence, belowFloor, readBelowFloor, readUnsettled bool
 	// admitPastLimit orders a plain write that adds live data past a member's write_limit.
 	admitPastLimit bool
 	// commitOnOwnLog commits a version once the primary's own log holds it, before its members do;
@@ -763,54 +769,6 @@ func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput
 		}
 	}
 	r.dropRecoveries(old)
-}
-
-// unpark takes again each parked message the replica's tables are now new enough for; one that
-// waited on the session table and still does parks again.
-func (r *Replica) unpark(ctx *core.Context, out *ReplicaOutput) {
-	parked := r.parked
-	r.parked = nil
-	for _, p := range parked {
-		if p.epoch > r.table.Epoch {
-			r.parked = append(r.parked, p)
-			continue
-		}
-		ev := core.Event{Kind: core.EvNetRecv, Peer: p.peer, Msg: p.msg}
-		r.unparked = p.ask
-		r.recv(ctx, &ev, out)
-	}
-	r.unparked = 0
-}
-
-// parkSessions keeps ev, a write to chunk k at version from a session newer than the store's session
-// table or a recovery read at a store holding none, until the replica holds a table that knows it, a
-// member's resent write replacing its copy. It reports false, for the caller to refuse ev, once a
-// table read since it first waited has answered, or when maxSessionWaits messages already wait.
-func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, k PoolChunk, version uint64, out *ReplicaOutput) bool {
-	if r.unparked != 0 && r.unparked <= r.answered {
-		return false
-	}
-	i := -1
-	if version != 0 {
-		i = slices.IndexFunc(r.parked, func(p parkedMsg) bool { return p.ask != 0 && p.chunk == k && p.version == version })
-	}
-	p := parkedMsg{ask: r.unparked, chunk: k, version: version, peer: ev.Peer, msg: ev.Msg}
-	switch {
-	case i >= 0:
-		p.ask = r.parked[i].ask
-		freeBuf(ctx, r.parked[i].msg.Buf)
-		r.parked[i] = p
-	case r.sessionWaits() >= maxSessionWaits:
-		return false
-	default:
-		if p.ask == 0 {
-			r.sessionAsk++
-			p.ask = r.sessionAsk
-		}
-		r.parked = append(r.parked, p)
-	}
-	r.wantSessions, out.FetchSessions = true, r.sessionAsk
-	return true
 }
 
 // pgImage is the image of PG pg that this process's last decision of it found: the chunks whose copy on this disk is the
@@ -1185,20 +1143,6 @@ func (r *Replica) refusal(pg core.PGID) Response {
 	return rp
 }
 
-// park keeps a message tagged with a newer table than the replica holds until it has one at least as new as the
-// sender's; a retry of a request parked from the same peer replaces its copy, so retries hold one buffer.
-func (r *Replica) park(ctx *core.Context, ev *core.Event, epoch uint64, out *ReplicaOutput) {
-	frame, _ := Frame(ctx.Pool, &ev.Msg)
-	p := parkedMsg{epoch: epoch, kind: Kind(frame[1]), id: core.RequestID(le.Uint64(frame[2:])), peer: ev.Peer, msg: ev.Msg}
-	if i := slices.IndexFunc(r.parked, func(q parkedMsg) bool { return q.ask == 0 && q.peer == p.peer && q.kind == p.kind && q.id == p.id }); i >= 0 {
-		freeBuf(ctx, r.parked[i].msg.Buf)
-		r.parked[i] = p
-	} else {
-		r.parked = append(r.parked, p)
-	}
-	r.fetch(epoch, false, out)
-}
-
 // clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. A write sent again while held is dropped, as its held copy is answered under the same request ID: each copy keeps a pool buffer the recovery may need. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
 func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) {
 	if r.plant.fenceOnArrival && !r.replaying && u.Session != 0 && u.Incarnation < r.st.sessions[u.Session] {
@@ -1416,22 +1360,7 @@ func (r *Replica) unready() uint64 {
 	return 1
 }
 
-// failedVer is a version of a chunk a member failed to log, after which it refuses the chunk's later versions in that interval.
-type failedVer struct {
-	pg      core.PGID
-	chunk   core.ChunkID
-	version uint64
-	// unready is the trace field of the refusal that failed the version, which the later refusals it causes carry.
-	unready uint64
-}
-
-func (r *Replica) noteFailed(f failedVer) {
-	if !slices.ContainsFunc(r.failed, func(g failedVer) bool { return g.pg == f.pg && g.chunk == f.chunk && g.version == f.version }) {
-		r.failed = append(r.failed, f)
-	}
-}
-
-// read serves a client's read at the PG's primary while it may serve reads, a read of a frozen version at any member, and at a member a base its primary fetches, the blocks at the version the primary's index names; it reports whether it parked the read for a newer table.
+// read serves a client's read at the PG's primary while it may serve reads, once its store holds the read's floor and every version of the chunk it ordered below that floor has committed or failed, a read of a frozen version at any member, and at a member a base its primary fetches, the blocks at the version the primary's index names; it reports whether it parked the read for a newer table.
 func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) (parked bool) {
 	if rd.Recover {
 		return r.recoveryAsked(ctx, ev, rd, out)
@@ -1441,10 +1370,14 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		r.park(ctx, ev, rd.PG.Epoch, out)
 		return true
 	}
+	below := rd.Floor > r.st.Sessions().Version && !r.plant.readBelowFloor
+	if below && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
+		return true
+	}
 	i := r.lead(rd.PG.PG)
 	primary := e != nil && i >= 0 && r.leads[i].serving && rd.PG.Interval >= r.leads[i].since && rd.PG.Interval <= r.leads[i].interval && r.readable(ctx, p, e)
 	base := e != nil && rd.HasAt && rd.PG.Interval == e.Interval && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk != r.cfg.Disk && r.addr(m.Disk) == ev.Peer })
-	if e == nil || i >= 0 && !primary {
+	if below || e == nil || i >= 0 && !primary {
 		rp := r.refusal(rd.PG.PG)
 		rp.Kind = KindReadReply
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
@@ -1454,6 +1387,9 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		rp := Response{Kind: KindReadReply, Status: StatusUnfound}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
+	}
+	if primary && r.settleFirst(ctx, ev, rd) {
+		return true
 	}
 	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk, base: base})
 	r.st.Read(ctx, Request{ID: id, Pool: rd.PG.PG.Pool, Chunk: rd.Chunk, Off: rd.Off, Len: rd.Len, HasVer: rd.HasAt, Ver: rd.At, FrozenOnly: !primary && !base, Base: base, Gated: primary && !base}, &r.sout)
@@ -1494,7 +1430,7 @@ func (r *Replica) versionOf(req uint64) int {
 func (r *Replica) ordered(ctx *core.Context, o Reply, out *ReplicaOutput) {
 	i := r.versionOf(o.ID)
 	v := &r.vers[i]
-	v.u.Version, v.buf, v.ordered = o.Version, o.Buf, true
+	v.u.Version, v.buf, v.ordered, v.sessions = o.Version, o.Buf, true, r.st.Sessions().Version
 	if !v.recover {
 		out.note(trace.OutOrder, uint64(v.msgID), v.u.Chunk.Hash(), o.Version, v.u.Session<<32|v.u.Incarnation, 0)
 	} else if r.recoveryTarget(v, r.cfg.Disk) {

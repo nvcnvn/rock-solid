@@ -13,7 +13,7 @@ go_limit=1000
 allowed='
 docs/glossary.md 84402
 internal/chunkstore/store.go 2606
-internal/chunkstore/replica.go 1968
+internal/chunkstore/replica.go 1904
 internal/disklog/groupcommit.go 1976
 internal/disklog/recovery.go 1374
 internal/meta/sessions_test.go 1423

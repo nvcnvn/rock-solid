@@ -179,8 +179,8 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 	c.reap(ctx, true)
 }
 
-// SetFloor raises the session-table version every write and punch the client sends names as its
-// floor: the newest acknowledged version its node holds, which no primary orders a write below.
+// SetFloor raises the session-table version every read, write and punch the client sends names as
+// its floor: the newest acknowledged version its node holds, below which no primary serves them.
 func (c *Client) SetFloor(v uint64) { c.floor = max(c.floor, v) }
 
 // SetTable adopts t if it is newer than the client's table, sending at once what waited for it, what
@@ -456,7 +456,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 	}
 	f := PGFields{Epoch: c.table.Epoch, PG: pg, Interval: e.Interval}
 	if op.kind == KindRead {
-		c.frame = AppendRead(c.frame[:0], &Read{ID: op.id, PG: f, Chunk: op.chunk, Off: op.off, Len: op.n})
+		c.frame = AppendRead(c.frame[:0], &Read{ID: op.id, PG: f, Chunk: op.chunk, Off: op.off, Len: op.n, Floor: c.floor})
 	} else {
 		u := Update{Kind: op.kind, ID: op.id, PG: f, Session: c.cfg.Session, Incarnation: c.cfg.Incarnation,
 			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, Oldest: uint64(c.oldest(op)), Floor: c.floor}

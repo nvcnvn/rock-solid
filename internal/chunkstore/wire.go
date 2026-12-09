@@ -167,6 +167,9 @@ type Read struct {
 	HasAt   bool
 	At      uint64
 	Recover bool
+	// Floor is the session-table version a client's read names, as its writes do: its primary
+	// serves it only once its store holds that version or a newer one.
+	Floor uint64
 }
 
 // Response answers an Update or a Read; a refusal names the refuser's table epoch and the PG's interval in it.
@@ -499,7 +502,11 @@ func AppendRead(dst []byte, rd *Read) []byte {
 	dst = appendPG(appendHead(dst, k, rd.ID), &rd.PG)
 	dst = rd.Chunk.AppendTo(dst)
 	dst = le.AppendUint32(le.AppendUint32(dst, rd.Off), rd.Len)
-	return le.AppendUint64(appendBool(dst, rd.HasAt), rd.At)
+	dst = le.AppendUint64(appendBool(dst, rd.HasAt), rd.At)
+	if !rd.Recover {
+		dst = le.AppendUint64(dst, rd.Floor)
+	}
+	return dst
 }
 
 // DecodeRead decodes a read frame.
@@ -510,6 +517,10 @@ func DecodeRead(b []byte, data int, rd *Read) error {
 	rd.Chunk = r.chunk()
 	rd.Off, rd.Len = r.u32(), r.u32()
 	rd.HasAt, rd.At = r.optional()
+	rd.Floor = 0
+	if !rd.Recover {
+		rd.Floor = r.u64()
+	}
 	if !validRange(rd.Off, rd.Len) || rd.Recover && (rd.Off != 0 || rd.Len != core.ChunkSize || rd.HasAt) {
 		r.bad = true
 	}

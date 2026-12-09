@@ -30,7 +30,7 @@ func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
 	r.drainStore(ctx, out)
 	r.peerWork(ctx, out)
 	r.recoverWork(ctx, out)
-	for len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
+	for r.retakeSettled(ctx, out) || len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
 		r.drainStore(ctx, out)
 		r.peerWork(ctx, out)
 		r.recoverWork(ctx, out)
@@ -108,4 +108,19 @@ func (r *Replica) endFailedIntervals() {
 // failedInStore reports whether the store failed request id in what it said since the last drain.
 func (r *Replica) failedInStore(id uint64) bool {
 	return slices.ContainsFunc(r.sout.Logged, func(g Reply) bool { return g.ID == id && g.Err != nil })
+}
+
+// failedVer is a version of a chunk a member failed to log, after which it refuses the chunk's later versions in that interval.
+type failedVer struct {
+	pg      core.PGID
+	chunk   core.ChunkID
+	version uint64
+	// unready is the trace field of the refusal that failed the version, which the later refusals it causes carry.
+	unready uint64
+}
+
+func (r *Replica) noteFailed(f failedVer) {
+	if !slices.ContainsFunc(r.failed, func(g failedVer) bool { return g.pg == f.pg && g.chunk == f.chunk && g.version == f.version }) {
+		r.failed = append(r.failed, f)
+	}
 }

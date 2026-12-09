@@ -387,12 +387,6 @@ func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testin
 	}
 }
 
-// Planted in the clients of the run, a write sent again under a new request ID (1 of the first 30
-// seeds) and a write naming its own ID as the oldest outstanding (26 of 30) each have a primary
-// answer a write stale before its client heard a final answer to it: the client has named as final
-// an ID it never heard answered. A refusal taken as final, and a refused write completed OK and
-// sent again (each 27 of 30), tell the caller what no final answer said, and a write sent again
-// after its final answer completes twice (30 of 30).
 // Planted, a primary that orders a write whose floor is above its store's session table (the
 // sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 59.
 func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
@@ -403,6 +397,46 @@ func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
 	}
 }
 
+// Planted, a primary that serves a read whose floor is above its store's session table (the
+// sessions model's neg-read-floor-skipped) breaks the lock read of the old-table run at seed 88.
+func TestPlantedReadBelowFloorBreaksTheLockRead(t *testing.T) {
+	t.Parallel()
+	err := runReadRun(t, 88, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.readBelowFloor = true, true }})
+	if err == nil || !strings.Contains(err.Error(), invLockRead) {
+		t.Fatalf("seed 88: %v", err)
+	}
+}
+
+// Planted, a primary that serves a read while a version of its chunk ordered below the read's floor
+// waits to commit (the sessions model's neg-read-settle-skipped) breaks the lock read of the fence run
+// at seed 209.
+func TestPlantedReadUnsettledBreaksTheLockRead(t *testing.T) {
+	t.Parallel()
+	err := runReadRun(t, 209, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.d.replicaPlants.readUnsettled = true }})
+	if err == nil || !strings.Contains(err.Error(), invLockRead) {
+		t.Fatalf("seed 209: %v", err)
+	}
+}
+
+// Seed 464 of the old-table run and seed 209 of the fence run (review readfloor, blocker B1): node
+// 0, its store holding the fence and a session 1 write ordered before it still waiting for its
+// members, answers the next holder's read with the version below, then acknowledges the write.
+func TestChunkClientsRunSeedsAReadMissesAFencedWriteThatThenCommits(t *testing.T) {
+	t.Parallel()
+	if err := runReadRun(t, 464, true, true, &readPlant{set: func(r *readRun) { r.oldTable = true }}); err != nil {
+		t.Errorf("old-table run, seed 464: %v", err)
+	}
+	if err := runReadRun(t, 209, true, true, nil); err != nil {
+		t.Errorf("fence run, seed 209: %v", err)
+	}
+}
+
+// Planted in the clients of the run, a write sent again under a new request ID (1 of the first 30
+// seeds) and a write naming its own ID as the oldest outstanding (26 of 30) each have a primary
+// answer a write stale before its client heard a final answer to it: the client has named as final
+// an ID it never heard answered. A refusal taken as final, and a refused write completed OK and
+// sent again (each 27 of 30), tell the caller what no final answer said, and a write sent again
+// after its final answer completes twice (30 of 30).
 func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 	t.Parallel()
 	for _, p := range []struct {
