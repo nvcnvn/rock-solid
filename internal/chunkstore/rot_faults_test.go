@@ -257,3 +257,14 @@ func TestAPrimaryWithAnUnfoundChunkIsNoProofABlockIsLost(t *testing.T) {
 		}
 	}
 }
+
+// Regression (seed 96 of the rot run): a block of a member recovery refilled fails its read, so
+// its record header is unread and the member takes another's copy only under its own version, the
+// chunk's, which the members that took the writes label with the write's: the copy stays bad, and
+// recovery, whose only source the member is, never ends.
+func TestAnUnreadableBlockOfARefilledMemberIsRepaired(t *testing.T) {
+	t.Parallel()
+	if err := runRot(t, 96); err != nil {
+		t.Fatal(err)
+	}
+}
