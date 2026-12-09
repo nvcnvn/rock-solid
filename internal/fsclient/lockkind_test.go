@@ -160,3 +160,140 @@ func TestAWaitBesideAnUnlockInFlightCountsNoLockItFrees(t *testing.T) {
 	h.ok(h.send(lk(fuseproto.OpSetlk, f1, fh1, 2, 0, 0, fuseproto.LockUnlock, false)))
 	h.ok(first)
 }
+
+// Two shared flocks of one mount, each an open file's, converting to exclusive both get through in
+// turn, as on Linux, where a conversion drops the old lock before it waits: keeping it would make
+// the second converter close a cycle.
+func TestTwoSharedFlocksOfOneMountConvertingGetThroughInTurn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	fhs := []uint64{fh, h.open(ino).Fh}
+	for i, fh := range fhs {
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, uint64(i+1), 0, wholeFile, fuseproto.LockRead, true)))
+	}
+	var waits []uint64
+	for i, fh := range fhs {
+		waits = append(waits, h.send(lk(fuseproto.OpSetlkw, ino, fh, uint64(i+1), 0, wholeFile, fuseproto.LockWrite, true)))
+	}
+	first := slices.IndexFunc(waits, h.replied)
+	if first < 0 || h.replied(waits[1-first]) {
+		t.Fatalf("two shared flocks converting: answered %v and %v, want one", h.replied(waits[0]), h.replied(waits[1]))
+	}
+	h.ok(waits[first])
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[first], uint64(first+1), 0, wholeFile, fuseproto.LockUnlock, true)))
+	h.ok(waits[1-first])
+}
+
+// The same on two nodes, where each node's shared key refused the other's conversion until a
+// signal: a conversion that must wait weakens the key its dropped flock held.
+func TestTwoSharedFlocksOfTwoNodesConvertingGetThroughInTurn(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, afh := a.create(meta.RootInode, "f")
+	b := otherNode(a)
+	ms, fhs := []*mount{a, b}, []uint64{afh, b.open(ino).Fh}
+	var waits []uint64
+	for i, m := range ms {
+		m.ok(m.send(lk(fuseproto.OpSetlk, ino, fhs[i], uint64(i+1), 0, wholeFile, fuseproto.LockRead, true)))
+	}
+	for i, m := range ms {
+		m.held = true
+		waits = append(waits, m.send(lk(fuseproto.OpSetlkw, ino, fhs[i], uint64(i+1), 0, wholeFile, fuseproto.LockWrite, true)))
+		m.settle()
+	}
+	for range 3 {
+		a.pollOnce()
+		b.pollOnce()
+	}
+	first := slices.IndexFunc([]bool{a.replied(waits[0]), b.replied(waits[1])}, func(r bool) bool { return r })
+	if first < 0 || ms[1-first].replied(waits[1-first]) {
+		t.Fatalf("two nodes' shared flocks converting: answered %v and %v, want one", a.replied(waits[0]), b.replied(waits[1]))
+	}
+	w, l := ms[first], ms[1-first]
+	w.ok(waits[first])
+	w.held = false
+	w.ok(w.send(lk(fuseproto.OpSetlk, ino, fhs[first], uint64(first+1), 0, wholeFile, fuseproto.LockUnlock, true)))
+	for range 3 {
+		l.pollOnce()
+	}
+	l.ok(waits[1-first])
+}
+
+func (h *mount) replied(u uint64) bool {
+	return slices.ContainsFunc(h.replies, func(b []byte) bool { return le.Uint64(b[8:]) == u })
+}
+
+// A downgrade from an exclusive flock commits the writes made under it before the key weakens,
+// also when the daemon dies while the commit is in flight: the successor serving the kernel's
+// resent downgrade commits them, so the file's mtime changes and another node's kernel, taking the
+// lock, drops its pages of the file.
+func TestAFlockDowngradeCutShortByARestartCommitsItsWrites(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	before := h.attr(ino).Mtime
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.ok(h.write(ino, fh, 0, []byte("world")))
+	h.held = true
+	down := lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true)
+	down.Unique = h.send(down)
+	h.held = false
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	h.ok(h.resend(down))
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, true)))
+	if h.attr(ino).Mtime == before {
+		t.Fatal("another node shares the flock before the writes made under it are committed")
+	}
+}
+
+// A flock conversion that dropped its owner's shared lock and is interrupted while it waits behind
+// the successor's settling of the key, which counted the dropped lock, leaves no key: another
+// node then takes the file exclusive.
+func TestAnInterruptedConversionBehindTheSettlingLeavesNoKey(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true)))
+	h.held = true
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	up := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: up})
+	h.errno(up, EINTR)
+	h.held = false
+	h.settle()
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, true)))
+}
+
+// A downgrade of an exclusive flock is never refused, as on Linux, which swaps the lock under the
+// file's lock list's spinlock: another open file's exclusive flock asked meanwhile, while the
+// downgrade commits the writes made under it, is refused instead.
+func TestAFlockDowngradeCommittingItsWritesIsNotOvertaken(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	fh2 := h.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.ok(h.write(ino, fh, 0, []byte("hello")))
+	h.held = true
+	down := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true))
+	other := h.send(lk(fuseproto.OpSetlk, ino, fh2, 2, 0, wholeFile, fuseproto.LockWrite, true))
+	h.held = false
+	h.settle()
+	h.ok(down)
+	h.errno(other, EAGAIN)
+}
+
+// A flock upgrade refused under LOCK_NB leaves its open file no lock, as on Linux: once the other
+// shared holder lets go, a third open file takes the file exclusive.
+func TestARefusedFlockUpgradeLeavesNoLock(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	fhs := []uint64{fh, h.open(ino).Fh, h.open(ino).Fh}
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[0], 1, 0, wholeFile, fuseproto.LockRead, true)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[1], 2, 0, wholeFile, fuseproto.LockRead, true)))
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fhs[0], 1, 0, wholeFile, fuseproto.LockWrite, true)), EAGAIN)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[1], 2, 0, wholeFile, fuseproto.LockUnlock, true)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[2], 3, 0, wholeFile, fuseproto.LockWrite, true)))
+}

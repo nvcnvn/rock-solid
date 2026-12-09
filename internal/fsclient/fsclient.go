@@ -402,12 +402,14 @@ type op struct {
 	flushed                uint64
 	flushErr               fuseproto.Errno
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
-	// kernel interrupts it, and committed once it committed the file's writes before weakening it;
+	// kernel interrupts it, committed once it committed the file's writes before weakening it, and
+	// dropped once it dropped its owner's flock until the key settles;
 	// lpoll is how long a SETLKW held out by another session waits to read the keys again.
 	lmode     byte
 	lsess     uint64
 	intr      bool
 	committed bool
+	dropped   bool
 	lpoll     core.Tick
 }
 
@@ -628,6 +630,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	o.lost = m.lost(r)
 	if r.Opcode == fuseproto.OpFlush {
 		m.unlockOwner(r.NodeID, r.LockOwner, 0, out)
+	}
+	if r.Opcode == fuseproto.OpSetlk || r.Opcode == fuseproto.OpSetlkw {
+		o.dropped = m.dropFlock(r)
 	}
 	if r.Opcode == fuseproto.OpRelease {
 		m.unlockOpenFile(r.NodeID, r.Fh, out)

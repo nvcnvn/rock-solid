@@ -365,6 +365,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 {
 			m.locksRefused++
+			m.weaken(o, fl, out)
 		}
 		switch {
 		case errors.Is(err, meta.ErrLocked) && lockMode(o.req.Lock.Type) == 0:
@@ -485,8 +486,49 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 	}
 	fl.waiting = slices.DeleteFunc(fl.waiting, func(p *op) bool { return p == o })
 	m.wake(fl, out)
+	m.weaken(o, fl, out)
 	if len(fl.owners) == 0 && fl.key == 0 && fl.busy == nil && len(fl.waiting) == 0 && !slices.ContainsFunc(m.ops, func(p *op) bool { return p != o && locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
 		m.locks = slices.DeleteFunc(m.locks, func(f *fileLocks) bool { return f == fl })
+	}
+}
+
+// dropFlock forgets the flock r's owner holds of r's file when r upgrades it, as Linux drops a
+// flock before it converts it, and reports whether it did: two shared holders converting to
+// exclusive both get through in turn, where keeping the old lock while one waits makes a cycle.
+// A downgrade keeps its lock, as its owner was the only holder and it commits the writes made
+// under the exclusive one.
+// The key keeps the old mode until r's Txn changes it, so a conversion nothing holds out stays one
+// Txn, or until weaken settles it.
+func (m *Machine) dropFlock(r *fuseproto.Request) bool {
+	fl := m.fileLocks(r.NodeID, meta.LockFlock, false)
+	if lockKind(r) == 0 || lockMode(r.Lock.Type) == 0 || fl == nil {
+		return false
+	}
+	i := fl.owner(r.LockOwner)
+	if i < 0 || fl.owners[i].mode() >= lockMode(r.Lock.Type) {
+		return false
+	}
+	fl.owners = slices.Delete(fl.owners, i, i+1)
+	m.changed = true
+	return true
+}
+
+// weaken settles fl's key to what its owners hold once o, a conversion that dropped its owner's
+// flock, is refused by another session's key or ends: the other node's converter would otherwise
+// wait on the dropped mode. A request changing the key meanwhile may have counted the dropped
+// flock, so the settling waits behind it. One held out by an owner of the mount needs none, as
+// that owner holds the dropped mode too.
+func (m *Machine) weaken(o *op, fl *fileLocks, out *Output) {
+	if !o.dropped {
+		return
+	}
+	o.dropped = false
+	var need byte
+	for _, w := range fl.owners {
+		need = max(need, w.mode())
+	}
+	if need < fl.key || fl.busy != nil && fl.busy != o {
+		m.lockOp(fl.ino, 0, fl.kind, out)
 	}
 }
 

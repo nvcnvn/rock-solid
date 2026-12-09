@@ -360,6 +360,10 @@ func (r *lockRun) ask(o *runOwner) {
 	case fuseproto.OpFlush, fuseproto.OpRelease:
 		o.modes = [2]byte{}
 	case fuseproto.OpSetlk, fuseproto.OpSetlkw:
+		// Linux drops a flock before it upgrades it.
+		if o.flock && lockMode(req.Lock.Type) > o.modes[0] {
+			o.modes = [2]byte{}
+		}
 		o.set(req.Lock.Start, req.Lock.End, lockMode(req.Lock.Type), true)
 	}
 	n.h.unique += 2
