@@ -770,8 +770,10 @@ func (d *daemon) reply(frame []byte) {
 		case err != nil && !errors.Is(err, sim.ErrNoInode):
 			panic(fmt.Sprintf("the mount refused a reply: %v", err))
 		}
-		if t, left := d.mount.Longest(), d.h.Left(leaseGrantor, lease.Now(d.ctx)); t > left && d.r.timeoutErr == nil {
-			d.r.timeoutErr = fmt.Errorf("daemon %d gave a timeout of %d µs with %d µs of its lease left", d.k, t, left)
+		// The kernel counts the timeout in jiffies, at CLOCK_BOOTTIME's slewed rate, at its slowest
+		// bootSlowest thousandths of the raw clock's, which may be the one that ends the lease.
+		if t, left := d.mount.Longest(), d.h.Left(leaseGrantor, lease.Now(d.ctx)); t*1000/bootSlowest > left && d.r.timeoutErr == nil {
+			d.r.timeoutErr = fmt.Errorf("daemon %d gave a timeout of %d µs, up to %d µs of its raw clock, with %d µs of its lease left", d.k, t, t*1000/bootSlowest, left)
 		}
 		return
 	}

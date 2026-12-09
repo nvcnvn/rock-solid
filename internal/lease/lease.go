@@ -346,7 +346,7 @@ func (h *Holder) end(p *held, t Time) core.Tick {
 	return min(p.csB+left, t.Boot+sub(p.cs+left, t.Raw))
 }
 
-// Left is the time left of the lease from g at t, on the clock that ends it first, or 0 when none runs.
+// Left is the ticks left of the lease from g at t on whichever clock ends it first, or 0 when none runs: raw ticks taken as boot ticks, so no bound for a deadline counted on one clock.
 func (h *Holder) Left(g core.NodeID, t Time) core.Tick {
 	i, ok := slices.BinarySearchFunc(h.peers, g, func(x held, g core.NodeID) int { return compareNode(x.peer, g) })
 	if !ok || !h.valid(&h.peers[i], t) {

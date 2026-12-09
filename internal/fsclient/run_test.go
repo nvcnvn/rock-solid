@@ -920,18 +920,18 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	}{
 		{plants{noIDBase: true}, 0, invIDs},
 		{plants{noAbandon: true}, 1, invLive},
-		{plants{dropRefused: true}, 2, invLive},
+		{plants{dropRefused: true}, 1, invLive},
 		{plants{retryLasting: true}, 0, invReadErr},
 		{plants{entryCached: true}, 0, invCloseToOpen},
-		{plants{staleKept: true}, 27, invCloseToOpen},
+		{plants{staleKept: true}, 126, invCloseToOpen},
 		{plants{lastingMissing: true}, 0, invErrno},
 		{plants{noRegister: true}, 0, invOrphanOpen},
-		{plants{openUnheld: true}, 7, invOrphanOpen},
-		{plants{handOutStale: true}, 58, invOrphanOpen},
-		{plants{noReclaim: true}, 5, invOrphanOpen},
-		{plants{handOutFirst: true}, 7, invOrphanOpen},
-		{plants{fencedServed: true}, 11, invErrno},
-		{plants{readPastWrite: true}, 49, invOwnWrites},
+		{plants{openUnheld: true}, 20, invOrphanOpen},
+		{plants{handOutStale: true}, 7, invOrphanOpen},
+		{plants{noReclaim: true}, 0, invOrphanOpen},
+		{plants{handOutFirst: true}, 28, invOrphanOpen},
+		{plants{fencedServed: true}, 7, invErrno},
+		{plants{readPastWrite: true}, 246, invOwnWrites},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.inv.Only(c.inv)
@@ -988,7 +988,7 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 	}{
 		{plants{attrPastLease: true}, 0, invTimeout},
 		{plants{keepOnResume: true}, 2, invResumeTrust},
-		{plants{writeLapsed: true}, 0, invLapsedWrite},
+		{plants{writeLapsed: true}, 2, invLapsedWrite},
 	} {
 		r := newFSRun(t, c.seed, c.p)
 		r.lapsing = true
