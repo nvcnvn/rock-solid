@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -218,7 +219,7 @@ func TestABlockAMemberDownMayHoldIsNotCountedLost(t *testing.T) {
 // Regression (seeds 2 and 754 of TestReplicatedWritesSurviveFaults): a repair logged a bad block of
 // a chunk slot as a copy entry, which moved the block out of the slot and left the slot in use with
 // no map naming it as one. A slot's bad block is left in place: the scrub finds it and moves nothing.
-func TestABadBlockInAChunkSlotIsLeftInItsSlot(t *testing.T) {
+func TestABadBlockInAChunkSlotIsRepaired(t *testing.T) {
 	t.Parallel()
 	set := sim.DefaultSettings()
 	set.PoolBytes = 64 << 20
@@ -230,28 +231,53 @@ func TestABadBlockInAChunkSlotIsLeftInItsSlot(t *testing.T) {
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, core.BlocksPerChunk, 0xaa)
 	m := (c.primary(pg0) + 1) % 3
-	e, _ := c.reps[m].Store().Index().Lookup(testPool, ch, 5)
-	if _, inSlot := c.reps[m].Store().Index().slotOf(e); !inSlot {
+	st := c.reps[m].Store()
+	e, _ := st.Index().Lookup(testPool, ch, 5)
+	slot, inSlot := st.Index().slotOf(e)
+	if !inSlot {
 		t.Fatalf("the member's whole-chunk write took no slot: %+v", e)
 	}
+	c.writeWhole(pg0, ch, 0, 5, 0xbb)
+	c.writeWhole(pg0, ch, 6, core.BlocksPerChunk-6, 0xbb)
 	bad := c.rotAt(m, ch, 5, 0)
 	c.runFor(10_000_000)
 	c.settle()
-	if at := c.storedAt(m, ch, 5); at != bad {
-		t.Fatalf("the slot's block moved to %d", at)
-	}
-	if err := c.reps[m].Store().CheckSlots(); err != nil {
-		t.Fatal(err)
-	}
-	if sc := c.reps[m].Store().ScrubStats(); sc.Passes == 0 {
+	if sc := st.ScrubStats(); sc.Passes == 0 {
 		t.Fatalf("the scrub made no pass: %+v", sc)
 	}
-	if lost := c.reps[m].Store().Unrepaired(); len(lost) != 0 {
-		t.Fatalf("a slot block another member gave counts lost: %+v", lost)
+	if at := c.storedAt(m, ch, 5); at == bad || at == 0 || st.RepairStats().Repaired == 0 {
+		t.Fatalf("the slot's block is stored at %d, bad at %d: %+v", at, bad, st.RepairStats())
 	}
+	if got := c.diskBlock(m, ch, 5); !bytes.Equal(got, bytes.Repeat([]byte{0xaa}, core.BlockSize)) {
+		t.Fatalf("the repaired block holds % x...", got[:8])
+	}
+	if err := st.Index().Check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CheckSlots(); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(st.Log().SlotsInUse(nil), slot) {
+		t.Fatalf("slot %d, emptied by the repair, is still in use", slot)
+	}
+}
+
+func TestABadBlockInAChunkSlotNoMemberHoldsIsListed(t *testing.T) {
+	t.Parallel()
+	set := sim.DefaultSettings()
+	set.PoolBytes = 64 << 20
+	edit := func(cfg *Config) {
+		faultConfig(slotDisks)(cfg)
+		scrubbing(4_000_000)(cfg)
+	}
+	c := newRClusterOnDisks(t, rtable(4, 2), sim.New(1, set), edit, slotSeedGeometry)
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, core.BlocksPerChunk, 0xaa)
+	m := (c.primary(pg0) + 1) % 3
+	var bad core.LBA
 	for d := range 3 {
-		if d != m {
-			c.rotAt(d, ch, 5, 0)
+		if at := c.rotAt(d, ch, 5, 0); d == m {
+			bad = at
 		}
 	}
 	c.runFor(10_000_000)
@@ -259,10 +285,11 @@ func TestABadBlockInAChunkSlotIsLeftInItsSlot(t *testing.T) {
 	if lost := c.reps[m].Store().Unrepaired(); len(lost) != 1 || lost[0].Block != 5 || lost[0].LBA != bad {
 		t.Fatalf("a slot block no member holds whole: unrepaired %+v", lost)
 	}
+	if err := c.reps[m].Store().CheckSlots(); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// A refilled member's block whose read fails with an I/O error is repaired by the checksum its
-// record header gives, though the members that took the writes hold it under another version.
 func TestAnUnreadableBlockRecoveryWroteIsRepaired(t *testing.T) {
 	t.Parallel()
 	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(20_000_000))
