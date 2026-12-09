@@ -310,3 +310,54 @@ func (c *rcluster) floorRead(ch core.ChunkID, floor uint64, to int) (Response, b
 	}
 	return rp, c.cl.data[rd.ID][0]
 }
+
+// Liveness of the floor-read refusal (readfloor check 2, item 2): a primary whose interval ended over
+// a failed version refuses a floor read for as long as no next interval comes, keeps asking for one
+// meanwhile, and answers the read once the next interval activates.
+func TestAFloorReadRefusedWhileAskingIsAnsweredInTheNextInterval(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.until(c.write(pg0, ch, 0, []byte{1}))
+	c.settle()
+	p := c.primary(pg0)
+	c.s.Node(2).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
+	w := c.write(pg0, ch, 0, []byte{2})
+	c.runFor(100_000)
+	if rp := c.reply(w); rp.Status != StatusRefused {
+		t.Fatalf("write answered %+v", rp)
+	}
+	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
+	read := func() Response {
+		c.nextID++
+		rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
+		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+			a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
+			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
+			return append(acts, a)
+		})
+		c.until(rd.ID)
+		return c.reply(rd.ID)
+	}
+	c.asks = nil
+	for range 30 {
+		if rp := read(); rp.Status != StatusRefused {
+			t.Fatalf("a floor read while the primary asks: %+v", rp)
+		}
+		c.runFor(1_000_000)
+	}
+	asks := 0
+	for _, a := range c.asks {
+		if a.PG == pg0 && a.Interval == 1 {
+			asks++
+		}
+	}
+	if asks < 2 {
+		t.Fatalf("the primary asked for interval 1's successor %d times in 30 s", asks)
+	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	c.settle()
+	if rp := read(); rp.Status != StatusOK {
+		t.Fatalf("a floor read in the next interval: %+v", rp)
+	}
+}
