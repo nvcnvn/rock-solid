@@ -14,13 +14,14 @@ type RepairStats struct {
 	Repaired, Unrepaired uint64
 }
 
-// UnrepairedBlock is a block of a chunk's live map whose copy here is bad and that no other member
+// UnrepairedBlock is a block of a chunk's live map, or of its frozen map at version Map, whose copy here is bad and that no other member
 // could give: each was asked and answered with a bad copy of its own or one that is not the block.
 type UnrepairedBlock struct {
 	Pool    core.PoolID
 	Chunk   core.ChunkID
 	Block   uint16
 	Version uint64
+	Map     uint64
 	LBA     core.LBA
 }
 
@@ -95,12 +96,12 @@ func (s *Store) RepairStats() RepairStats {
 }
 
 // Unrepaired is the blocks a fetch found bad here and no member could give, in the order found,
-// while the live map stores each where and at the version it was found: a repair, a write, a punch
+// while the map it was found in stores each where and at the version it was found: a repair, a write, a punch
 // or a delete of the chunk clears one, and a restart all, which the scrub's next pass finds again.
 // The caller does not keep it.
 func (s *Store) Unrepaired() []UnrepairedBlock {
 	s.rep.lost = slices.DeleteFunc(s.rep.lost, func(u UnrepairedBlock) bool {
-		e, _ := s.ix.Lookup(u.Pool, u.Chunk, u.Block)
+		e, _ := s.ix.lookup(u.Pool, u.Chunk, u.Map, u.Block)
 		return e.Version != u.Version || e.BlockLBA(u.Block) != u.LBA
 	})
 	return s.rep.lost
@@ -108,7 +109,7 @@ func (s *Store) Unrepaired() []UnrepairedBlock {
 
 // noteLost lists f's block as unrepaired, or no longer.
 func (r *repairs) noteLost(f BaseFetch, lost bool) {
-	u := UnrepairedBlock{Pool: f.Pool, Chunk: f.Chunk, Block: f.Block, Version: f.Version, LBA: f.LBA}
+	u := UnrepairedBlock{Pool: f.Pool, Chunk: f.Chunk, Block: f.Block, Version: f.Version, Map: f.Map, LBA: f.LBA}
 	switch i := slices.Index(r.lost, u); {
 	case lost && i < 0 && len(r.lost) < MaxUnrepaired:
 		r.lost = append(r.lost, u)
@@ -175,7 +176,7 @@ func (s *Store) repair(f *fetch, o *op, out *Output) bool {
 	}
 	wait := o.req.Gated && !o.req.Recover && o.err == nil
 	for _, b := range s.rep.bad {
-		bf := BaseFetch{Pool: o.req.Pool, Chunk: o.req.Chunk, Block: f.first + b.k, Version: f.version, LBA: f.lba + core.LBA(b.k), Sum: b.sum, Summed: b.summed}
+		bf := BaseFetch{Pool: o.req.Pool, Chunk: o.req.Chunk, Block: f.first + b.k, Version: f.version, Map: f.mapVer, LBA: f.lba + core.LBA(b.k), Sum: b.sum, Summed: b.summed}
 		if wait {
 			bf.ID = o.req.ID
 			o.remote++
@@ -188,15 +189,22 @@ func (s *Store) repair(f *fetch, o *op, out *Output) bool {
 	return wait
 }
 
-// baseReadable is nil when a base read r asks for one block the live map holds. Whatever version
-// holds it: a member that recovery refilled labels each block with the chunk's version, one that
-// took the writes with the write's, so the asker, not the label, decides whether the bytes are its.
-func (s *Store) baseReadable(r Request) error {
+// baseReadable is the map a base read r reads its one block from: the frozen map at r.Ver when it
+// stores the block, as members freeze alike, else the live map at whatever version holds it. A
+// member that recovery refilled labels each block with the chunk's version, one that took the
+// writes with the write's, so the asker, not the label, decides whether the bytes are its.
+func (s *Store) baseReadable(r Request) (uint64, error) {
 	first, last := spanOf(r.Off, r.Len)
-	if _, ok := s.ix.Lookup(r.Pool, r.Chunk, first); !ok || first != last {
-		return ErrNoVersion
+	if first != last {
+		return 0, ErrNoVersion
 	}
-	return nil
+	if e, ok := s.ix.lookup(r.Pool, r.Chunk, r.Ver, first); r.Ver != 0 && ok && e.LBA != 0 {
+		return r.Ver, nil
+	}
+	if _, ok := s.ix.Lookup(r.Pool, r.Chunk, first); !ok {
+		return 0, ErrNoVersion
+	}
+	return 0, nil
 }
 
 // accepts reports whether a member's copy of f's block, which the member holds at version, is the
@@ -298,5 +306,50 @@ func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool 
 		s.freeSlots(false)
 	}
 	s.rep.stats.Repaired++
+	return true
+}
+
+// askBase sends the next up member of the PG whose loop it knows a read of the base block, at the frozen map's version when the bad copy was a frozen map's, or fails the fetch once none is left to ask: after a member's refusal, a copy that is not the block the fetch lost, or a lost connection.
+func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
+	f := &r.bases[i]
+	e := f.entry(&r.table)
+	for e != nil && f.tried < len(e.Members) {
+		m := e.Members[f.tried]
+		f.tried++
+		if m.Mark != MarkUp || m.Disk == r.cfg.Disk || !r.reachable(m.Disk) {
+			f.unsure = f.unsure || m.Disk != r.cfg.Disk
+			continue
+		}
+		rd := Read{ID: f.rid, PG: PGFields{Epoch: r.table.Epoch, PG: f.pg, Interval: e.Interval}, Chunk: f.Chunk,
+			Off: uint32(f.Block) * core.BlockSize, Len: core.BlockSize, HasAt: true, At: f.Version}
+		if f.Map != 0 {
+			rd.At = f.Map
+		}
+		r.frame = AppendRead(r.frame[:0], &rd)
+		a := core.Action{Kind: core.ActNetSend, Peer: r.addr(m.Disk)}
+		a.Msg.Len = uint16(copy(a.Msg.Body[:], r.frame))
+		out.Actions = append(out.Actions, a)
+		f.asked = a.Peer
+		return
+	}
+	bf, err := f.BaseFetch, f.failure(e == nil)
+	r.bases = slices.Delete(r.bases, i, i+1)
+	r.st.SupplyBase(ctx, bf, core.NoBuf, err, &r.sout)
+}
+
+// baseReply takes a member's answer to a base fetch, reporting whether it was one; it takes buf.
+func (r *Replica) baseReply(ctx *core.Context, rp *Response, buf core.IOBuf, out *ReplicaOutput) bool {
+	i := slices.IndexFunc(r.bases, func(f baseFetch) bool { return f.rid == rp.ID })
+	if i < 0 {
+		return false
+	}
+	if !r.bases[i].answered(ctx, rp, buf) {
+		freeBuf(ctx, buf)
+		r.askBase(ctx, i, out)
+		return true
+	}
+	bf := r.bases[i].BaseFetch
+	r.bases = slices.Delete(r.bases, i, i+1)
+	r.st.SupplyBase(ctx, bf, buf, nil, &r.sout)
 	return true
 }

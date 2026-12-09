@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -24,7 +25,7 @@ type ScrubStats struct {
 	PassEnded core.Tick
 }
 
-// scrub reads every chunk's live map in key order from start, at, the chunk key it reads next,
+// scrub reads every chunk's maps in key order from start, at, the chunk key it reads next,
 // wrapping once past the last; one chunk at a time, op while busy. credit is in block-ticks: a
 // tick earns the live blocks times the tick, a chunk read costs its blocks times the period.
 type scrub struct {
@@ -33,7 +34,15 @@ type scrub struct {
 	op                            int32
 	credit                        int64
 	exts                          []Extent
+	runs                          []scrubRun
+	vers                          []uint64
 	stats                         ScrubStats
+}
+
+// scrubRun is blocks of a chunk's map at version m, 0 the live map, that the scrub reads.
+type scrubRun struct {
+	e Extent
+	m uint64
 }
 
 // ScrubStats is the scrub's progress.
@@ -126,16 +135,21 @@ func (s *Store) passEnded(ctx *core.Context) {
 	sc.stats.Blocks, sc.stats.PassEnded = 0, ctx.Now
 }
 
-// startScrub reads chunk c's live map, reporting whether the scrub may go on to the next chunk
+// startScrub reads chunk c's live map and the blocks of its frozen maps stored nowhere the live
+// map or an earlier frozen one stores them, reporting whether the scrub may go on to the next chunk
 // now: it read nothing, the chunk holding no block on the disk.
 func (s *Store) startScrub(ctx *core.Context, c PoolChunk) bool {
 	sc := &s.scrub
-	sc.exts = s.ix.overlapping(sc.exts[:0], c.Pool, c.Chunk, 0, 0, core.BlocksPerChunk)
-	first, end, blocks := core.BlocksPerChunk, 0, 0
-	for _, e := range sc.exts {
-		if e.LBA != 0 {
-			first, end, blocks = min(first, int(e.First)), max(end, e.end()), blocks+int(e.Count)
+	sc.runs = s.scrubRuns(sc.runs[:0], c, 0)
+	sc.vers = s.ix.frozen(sc.vers[:0], c.Pool, c.Chunk)
+	for i := 0; i < len(sc.vers); i += 2 {
+		if v := sc.vers[i]; v != 0 {
+			sc.runs = s.scrubRuns(sc.runs, c, v)
 		}
+	}
+	first, end, blocks := core.BlocksPerChunk, 0, 0
+	for _, r := range sc.runs {
+		first, end, blocks = min(first, int(r.e.First)), max(end, r.e.end()), blocks+int(r.e.Count)
 	}
 	if blocks == 0 {
 		return true
@@ -149,11 +163,8 @@ func (s *Store) startScrub(ctx *core.Context, c PoolChunk) bool {
 	sc.op, sc.busy = oi, true
 	sc.credit -= int64(blocks) * int64(s.cfg.ScrubPeriod)
 	sc.stats.Blocks += uint64(blocks)
-	for _, e := range sc.exts {
-		if e.LBA == 0 {
-			continue
-		}
-		if err := s.startFetch(ctx, oi, e.First, e.Count, e); err != nil {
+	for _, r := range sc.runs {
+		if err := s.startFetch(ctx, oi, r.e.First, r.e.Count, r.e, r.m); err != nil {
 			s.ops[oi].err = err
 			break
 		}
@@ -164,6 +175,34 @@ func (s *Store) startScrub(ctx *core.Context, c PoolChunk) bool {
 		sc.busy = false
 	}
 	return false
+}
+
+// scrubRuns appends the runs of chunk c's map at version m whose blocks no run in runs already
+// reads at the same LBA, as a frozen map shares the blocks not written since its freeze.
+func (s *Store) scrubRuns(runs []scrubRun, c PoolChunk, m uint64) []scrubRun {
+	sc := &s.scrub
+	sc.exts = s.ix.overlapping(sc.exts[:0], c.Pool, c.Chunk, m, 0, core.BlocksPerChunk)
+	n := len(runs)
+	for _, e := range sc.exts {
+		if e.LBA == 0 {
+			continue
+		}
+		lo := int(e.First)
+		for b := int(e.First); b <= e.end(); b++ {
+			if b < e.end() && !slices.ContainsFunc(runs[:n], func(r scrubRun) bool {
+				return int(r.e.First) <= b && b < r.e.end() && r.e.BlockLBA(uint16(b)) == e.BlockLBA(uint16(b))
+			}) {
+				continue
+			}
+			if lo < b {
+				run := e.shifted(uint16(lo))
+				run.Count = uint16(b - lo)
+				runs = append(runs, scrubRun{run, m})
+			}
+			lo = b + 1
+		}
+	}
+	return runs
 }
 
 // scrubbed ends the scrub's chunk read and goes on.

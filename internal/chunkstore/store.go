@@ -129,13 +129,14 @@ type Reply struct {
 	Err     error
 }
 
-// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed.
+// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed; Map is the frozen map's version the copy was read from, 0 for the live map.
 type BaseFetch struct {
 	ID      uint64
 	Pool    core.PoolID
 	Chunk   core.ChunkID
 	Block   uint16
 	Version uint64
+	Map     uint64
 	LBA     core.LBA
 	Sum     uint32
 	Summed  bool
@@ -237,22 +238,6 @@ type sentItem struct {
 	ticket disklog.Ticket
 	op     int32
 	item   int32
-}
-
-type fetch struct {
-	op      int32
-	first   uint16
-	n       uint16
-	version uint64
-	lba     core.LBA
-	header  core.LBA
-	data    core.IOBuf
-	hdr     core.IOBuf
-	hdrLen  uint32
-	waiting int
-	err     error
-	// hdrFailed is set once the read of the record header failed, leaving no checksum to repair by.
-	hdrFailed bool
 }
 
 type flushWait struct {
@@ -868,7 +853,7 @@ func (s *Store) startBases(ctx *core.Context, oi int32) bool {
 		src, ext, read := s.base(ctx, cs, b)
 		switch {
 		case read:
-			if err := s.startFetch(ctx, oi, b, 1, ext); err != nil {
+			if err := s.startFetch(ctx, oi, b, 1, ext, 0); err != nil {
 				o.err = err
 				return o.reads > 0
 			}
@@ -1214,7 +1199,7 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 		ch, _ := s.ix.Chunk(pool, r.Chunk)
 		o.version = ch.Version
 	} else if r.Base {
-		e, _ := s.ix.Lookup(pool, r.Chunk, first)
+		e, _ := s.ix.lookup(pool, r.Chunk, mapVer, first)
 		o.version = e.Version
 	}
 	for b := int(first); b <= int(last) && !zeros; {
@@ -1224,7 +1209,7 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 			continue
 		}
 		n := min(e.end(), int(last)+1) - b
-		if err := s.startFetch(ctx, oi, uint16(b), uint16(n), e); err != nil {
+		if err := s.startFetch(ctx, oi, uint16(b), uint16(n), e, mapVer); err != nil {
 			s.ops[oi].err = err
 			break
 		}
@@ -1241,7 +1226,8 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 func (s *Store) readable(r Request, committed uint64) (mapVer uint64, zeros bool, err error) {
 	switch {
 	case r.Base:
-		return 0, false, s.baseReadable(r)
+		mapVer, err = s.baseReadable(r)
+		return mapVer, false, err
 	case r.FrozenOnly && (!r.HasVer || r.Ver == 0):
 	case !r.FrozenOnly && (!r.HasVer || r.Ver == committed):
 		return 0, false, nil

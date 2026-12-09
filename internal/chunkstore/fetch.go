@@ -7,10 +7,28 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
+type fetch struct {
+	op      int32
+	first   uint16
+	n       uint16
+	version uint64
+	mapVer  uint64
+	lba     core.LBA
+	header  core.LBA
+	data    core.IOBuf
+	hdr     core.IOBuf
+	hdrLen  uint32
+	waiting int
+	err     error
+	// hdrFailed is set once the read of the record header failed, leaving no checksum to repair by.
+	hdrFailed bool
+}
+
 // DefaultHeaderCache is the record header cache of a store: 1,024 headers, 4 MiB per disk.
 const DefaultHeaderCache = 1024
 
-func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Extent) error {
+// startFetch reads blocks [first, first+n) of extent e of map version mapVer, 0 the live map, for op oi.
+func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Extent, mapVer uint64) error {
 	data, err := ctx.Pool.Alloc(int(n) * core.BlockSize)
 	if err != nil {
 		return err
@@ -28,7 +46,7 @@ func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Exten
 		s.fetches = append(s.fetches, fetch{})
 		fi = int32(len(s.fetches) - 1)
 	}
-	s.fetches[fi] = fetch{op: oi, first: first, n: n, version: e.Version, lba: e.BlockLBA(first), header: e.Header, data: data, hdr: hdr, hdrLen: 1, waiting: 2}
+	s.fetches[fi] = fetch{op: oi, first: first, n: n, version: e.Version, mapVer: mapVer, lba: e.BlockLBA(first), header: e.Header, data: data, hdr: hdr, hdrLen: 1, waiting: 2}
 	s.ops[oi].reads++
 	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 0), LBA: e.BlockLBA(first), Buf: data, Len: uint64(n) * core.BlockSize})
 	if k := s.kept(e.Header); k >= 0 {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // supplyGood hands the store another member's copy of f's block, good.
@@ -98,5 +99,98 @@ func TestARepairEmptyingASlotWaitsForAReadInFlight(t *testing.T) {
 	h.indexHolds()
 	if slices.Contains(h.slotsInUse(), slot) {
 		t.Fatalf("slot %d is still in use once the read ended", slot)
+	}
+}
+
+// A repair of the last block of a chunk slot that only a snapshot's frozen map still holds moves
+// it out of the frozen map, frees the slot, and the snapshot reads the block's bytes, before and
+// after a crash.
+func TestARepairOfASlotBlockOnlyAFrozenMapHoldsFreesTheSlot(t *testing.T) {
+	h, slot, data := slotBlockFive(t, 5)
+	ix := h.s.Index()
+	frozen, ok := ix.FrozenAt(testPool, chunkC, 1)
+	e, _ := ix.lookup(testPool, chunkC, frozen, 5)
+	if at, inSlot := ix.slotOf(e); !ok || !inSlot || at != slot || ix.Live(slot) != 1 {
+		t.Fatalf("frozen %d %v: block 5 at %+v, slot count %d", frozen, ok, e, ix.Live(slot))
+	}
+	want := data[5*core.BlockSize:][:core.BlockSize]
+	h.supplyGood(BaseFetch{Pool: testPool, Chunk: chunkC, Block: 5, Version: e.Version, Map: frozen, LBA: e.BlockLBA(5)}, want)
+	if n, _ := ix.lookup(testPool, chunkC, frozen, 5); n.BlockLBA(5) == e.BlockLBA(5) || h.s.RepairStats().Repaired != 1 {
+		t.Fatalf("the frozen map's block 5 stays at %d: %+v", n.BlockLBA(5), h.s.RepairStats())
+	}
+	h.indexHolds()
+	if slices.Contains(h.slotsInUse(), slot) {
+		t.Fatalf("slot %d is still in use", slot)
+	}
+	if got := h.block(chunkC, 5, 1); !bytes.Equal(got, want) {
+		t.Fatalf("the snapshot reads % x...", got[:8])
+	}
+	h.disk.Crash(func(int, core.LBA) bool { return true })
+	h.recoverStore(disklog.ModeOpen)
+	h.indexHolds()
+	if slices.Contains(h.slotsInUse(), slot) {
+		t.Fatalf("slot %d is in use after the restart", slot)
+	}
+	if got := h.block(chunkC, 5, 1); !bytes.Equal(got, want) {
+		t.Fatalf("after the restart the snapshot reads % x...", got[:8])
+	}
+}
+
+// The scrub reads a frozen map's block only where no map read before stores it: a snapshot of
+// eight blocks with one overwritten since adds that one block to the chunk's read.
+func TestTheScrubReadsOnlyAFrozenMapsOwnBlocks(t *testing.T) {
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(0))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 8, 4)
+	w := c.update(c.pgFields(pg0), ch, 5*core.BlockSize, bytes.Repeat([]byte{9}, core.BlockSize), 0, func(u *Update) { u.Snapshot = 1 })
+	c.settle()
+	if rp := c.reply(w); rp.Status != StatusOK {
+		t.Fatalf("the write after the snapshot answered %+v", rp)
+	}
+	st := c.reps[0].Store()
+	frozen, _ := st.Index().FrozenAt(testPool, ch, 1)
+	old, _ := st.Index().lookup(testPool, ch, frozen, 5)
+	pc := PoolChunk{testPool, ch}
+	runs := st.scrubRuns(nil, pc, 0)
+	live := len(runs)
+	runs = st.scrubRuns(runs, pc, frozen)
+	blocks := 0
+	for _, r := range runs {
+		blocks += int(r.e.Count)
+	}
+	if blocks != 9 || len(runs) != live+1 || runs[live].m != frozen || runs[live].e.First != 5 || runs[live].e.Count != 1 || runs[live].e.BlockLBA(5) != old.BlockLBA(5) {
+		t.Fatalf("runs %+v, %d blocks", runs, blocks)
+	}
+}
+
+// A block only a snapshot holds, its version older than the frozen map's, is fetched at the
+// frozen map's version: a member asked at the block's own version has no map there and answers
+// from its live map, whose newer bytes the asker refuses.
+func TestTheScrubFetchesASnapshotsBlockAtItsMapsVersion(t *testing.T) {
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(20_000_000))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 8, 4)
+	c.writeWhole(pg0, ch, 3, 1, 6)
+	w := c.update(c.pgFields(pg0), ch, 5*core.BlockSize, bytes.Repeat([]byte{9}, core.BlockSize), 0, func(u *Update) { u.Snapshot = 1 })
+	c.settle()
+	if rp := c.reply(w); rp.Status != StatusOK {
+		t.Fatalf("the write after the snapshot answered %+v", rp)
+	}
+	m := (c.primary(pg0) + 1) % 3
+	st := c.reps[m].Store()
+	frozen, _ := st.Index().FrozenAt(testPool, ch, 1)
+	old, _ := st.Index().lookup(testPool, ch, frozen, 5)
+	if old.LBA == 0 || old.Version == frozen {
+		t.Fatalf("block 5 of frozen map %d is %+v", frozen, old)
+	}
+	bad := old.BlockLBA(5)
+	c.s.Node(uint32(m)).Disk(0).FlipBit(bad, 100, 1)
+	c.runFor(25_000_000)
+	e, _ := st.Index().lookup(testPool, ch, frozen, 5)
+	if e.BlockLBA(5) == bad || st.RepairStats().Repaired != 1 {
+		t.Fatalf("the snapshot's rotten block is still stored at %d; scrub %+v, repair %+v, unrepaired %+v", e.BlockLBA(5), st.ScrubStats(), st.RepairStats(), st.Unrepaired())
+	}
+	if got := c.s.Node(uint32(m)).Disk(0).Read(e.BlockLBA(5), 1); !bytes.Equal(got, bytes.Repeat([]byte{4}, core.BlockSize)) {
+		t.Fatalf("the repaired block holds % x...", got[:8])
 	}
 }

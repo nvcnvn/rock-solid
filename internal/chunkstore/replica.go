@@ -1170,48 +1170,6 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 	freeBuf(ctx, buf)
 }
 
-// askBase sends the next up member of the PG whose loop it knows a read of the base block, or fails the fetch once none is left to ask: after a member's refusal, a copy that is not the block the fetch lost, or a lost connection.
-func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
-	f := &r.bases[i]
-	e := f.entry(&r.table)
-	for e != nil && f.tried < len(e.Members) {
-		m := e.Members[f.tried]
-		f.tried++
-		if m.Mark != MarkUp || m.Disk == r.cfg.Disk || !r.reachable(m.Disk) {
-			f.unsure = f.unsure || m.Disk != r.cfg.Disk
-			continue
-		}
-		rd := Read{ID: f.rid, PG: PGFields{Epoch: r.table.Epoch, PG: f.pg, Interval: e.Interval}, Chunk: f.Chunk,
-			Off: uint32(f.Block) * core.BlockSize, Len: core.BlockSize, HasAt: true, At: f.Version}
-		r.frame = AppendRead(r.frame[:0], &rd)
-		a := core.Action{Kind: core.ActNetSend, Peer: r.addr(m.Disk)}
-		a.Msg.Len = uint16(copy(a.Msg.Body[:], r.frame))
-		out.Actions = append(out.Actions, a)
-		f.asked = a.Peer
-		return
-	}
-	bf, err := f.BaseFetch, f.failure(e == nil)
-	r.bases = slices.Delete(r.bases, i, i+1)
-	r.st.SupplyBase(ctx, bf, core.NoBuf, err, &r.sout)
-}
-
-// baseReply takes a member's answer to a base fetch, reporting whether it was one; it takes buf.
-func (r *Replica) baseReply(ctx *core.Context, rp *Response, buf core.IOBuf, out *ReplicaOutput) bool {
-	i := slices.IndexFunc(r.bases, func(f baseFetch) bool { return f.rid == rp.ID })
-	if i < 0 {
-		return false
-	}
-	if !r.bases[i].answered(ctx, rp, buf) {
-		freeBuf(ctx, buf)
-		r.askBase(ctx, i, out)
-		return true
-	}
-	bf := r.bases[i].BaseFetch
-	r.bases = slices.Delete(r.bases, i, i+1)
-	r.st.SupplyBase(ctx, bf, buf, nil, &r.sout)
-	return true
-}
-
 func freeBuf(ctx *core.Context, b core.IOBuf) {
 	if b != core.NoBuf {
 		ctx.Pool.Free(b)

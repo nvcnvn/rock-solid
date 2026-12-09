@@ -327,7 +327,7 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 		if e.LBA == 0 {
 			continue
 		}
-		if err := s.startFetch(ctx, oi, e.First, e.Count, e); err != nil {
+		if err := s.startFetch(ctx, oi, e.First, e.Count, e, 0); err != nil {
 			return err
 		}
 	}
