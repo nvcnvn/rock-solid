@@ -1492,7 +1492,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
 	}
-	if primary && r.leads[i].isUnfound(rd.Chunk) {
+	if primary && !base && r.leads[i].isUnfound(rd.Chunk) {
 		rp := Response{Kind: KindReadReply, Status: StatusUnfound}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
