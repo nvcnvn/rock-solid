@@ -258,3 +258,80 @@ func TestABadBlockInAChunkSlotIsLeftInItsSlot(t *testing.T) {
 		t.Fatalf("a slot block no member holds whole: unrepaired %+v", lost)
 	}
 }
+
+// A refilled member's block whose read fails with an I/O error is repaired by the checksum its
+// record header gives, though the members that took the writes hold it under another version.
+func TestAnUnreadableBlockRecoveryWroteIsRepaired(t *testing.T) {
+	t.Parallel()
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(20_000_000))
+	a := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, a, 0, 1, 5)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	c.writeWhole(pg0, a, 1, 1, 6)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkUp) }), true)
+	c.runFor(RetryAfter)
+	c.settle()
+	if x := c.listed(2, a); x.ListedIn != 0 {
+		t.Fatalf("disk 3 still lists the chunk: %+v", x)
+	}
+	e2, _ := c.reps[2].Store().Index().Lookup(testPool, a, 0)
+	e0, _ := c.reps[0].Store().Index().Lookup(testPool, a, 0)
+	if e0.Version == e2.Version {
+		t.Fatalf("block 0 is at version %#x on both disk 1 and refilled disk 3", e0.Version)
+	}
+	bad := c.rotAt(2, a, 0, sim.FailIO)
+	c.runFor(45_000_000)
+	st := c.reps[2].Store()
+	if at := c.storedAt(2, a, 0); at == bad || st.RepairStats().Unrepaired != 0 {
+		t.Fatalf("the refilled member's unreadable block is still stored at %d: repair %+v, scrub %+v", at, st.RepairStats(), st.ScrubStats())
+	}
+	c.blockIs(2, a, 0, 5)
+}
+
+// A block whose record header cannot be read is repaired from a member holding it at its version.
+func TestABlockWithAnUnreadableHeaderIsRepaired(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	p := c.primary(pg0)
+	e, _ := c.reps[p].Store().Index().Lookup(testPool, ch, 2)
+	bad := e.BlockLBA(2)
+	c.s.Node(uint32(p)).Disk(0).StickyBad(e.Header, e.Header, sim.FailIO)
+	if got := c.readNow(pg0, ch, 2*core.BlockSize, core.BlockSize); !bytes.Equal(got, bytes.Repeat([]byte{0xaa}, core.BlockSize)) {
+		t.Fatalf("the read of a block with an unreadable header answered % x...", got[:8])
+	}
+	c.settle()
+	if at := c.storedAt(p, ch, 2); at == bad || at == 0 {
+		t.Fatalf("the block is still stored at %d", at)
+	}
+}
+
+// An unreadable block of a whole-chunk write in a chunk slot, its record header longer than one
+// block, is fetched from another member by the header's checksum.
+func TestAnUnreadableBlockInAChunkSlotIsFetched(t *testing.T) {
+	t.Parallel()
+	set := sim.DefaultSettings()
+	set.PoolBytes = 64 << 20
+	edit := func(cfg *Config) {
+		faultConfig(slotDisks)(cfg)
+		scrubbing(4_000_000)(cfg)
+	}
+	c := newRClusterOnDisks(t, rtable(4, 2), sim.New(1, set), edit, slotSeedGeometry)
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, core.BlocksPerChunk, 0xaa)
+	m := (c.primary(pg0) + 1) % 3
+	c.rotAt(m, ch, 5, sim.FailIO)
+	c.runFor(10_000_000)
+	c.settle()
+	st := c.reps[m].Store()
+	if sc := st.ScrubStats(); sc.Passes == 0 {
+		t.Fatalf("the scrub made no pass: %+v", sc)
+	}
+	if io, _ := st.Errors(); io.N == 0 {
+		t.Fatalf("the scrub never read the unreadable block: %+v", st.ScrubStats())
+	}
+	if lost := st.Unrepaired(); len(lost) != 0 {
+		t.Fatalf("a slot block another member gave counts lost: %+v", lost)
+	}
+}
