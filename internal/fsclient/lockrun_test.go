@@ -616,16 +616,22 @@ func (r *lockRun) heal() error {
 	return errors.New("the healed run never went quiet: " + strings.Join(left, ", "))
 }
 
-// Odd seeds lock byte ranges, so fcntl owners of one node hold disjoint bytes beside each other,
-// and each owner takes flocks or fcntl locks as its seed draws.
+// newMixedLockRun is the lock run whose owners take flocks or fcntl locks as the seed draws, and
+// whose odd seeds lock byte ranges, so fcntl owners of one node hold disjoint bytes beside each
+// other.
+func newMixedLockRun(t *testing.T, seed uint64) *lockRun {
+	r := newLockRun(t, seed, plants{})
+	r.takeFlocks(seed)
+	if seed%2 == 1 {
+		r.ranges = rand.New(rand.NewPCG(seed, 0x5a9e))
+	}
+	return r
+}
+
 func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	var grants, blocked, flocks, deadlocks, fences, restarts, resent, interrupts, crashes int
 	seeds.Run(t, 1, 50, func(seed uint64) {
-		r := newLockRun(t, seed, plants{})
-		r.takeFlocks(seed)
-		if seed%2 == 1 {
-			r.ranges = rand.New(rand.NewPCG(seed, 0x5a9e))
-		}
+		r := newMixedLockRun(t, seed)
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -687,10 +693,18 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 // the state was written again only once a lock was granted, so its successor never settled the
 // key the Txn put. 1308, 1737: a successor of a session fenced unknown to it answered an unlock
 // EAGAIN, as the key its other owners needed was taken, and kept the lock as left once it learnt.
+// Mixed 1239, 1650: a successor answered EINTR to the interrupted resend of a SETLKW its
+// predecessor had granted and kept the lock, which the process, told it never got it, kept as left
+// past the fence without relying on it.
 func TestTheLockRunsFoundSeeds(t *testing.T) {
 	for _, seed := range []uint64{474, 89, 1308, 1737} {
 		if err := newLockRun(t, seed, plants{}).run(); err != nil {
 			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+	for _, seed := range []uint64{1239, 1650} {
+		if err := newMixedLockRun(t, seed).run(); err != nil {
+			t.Errorf("mixed seed %d: %v", seed, err)
 		}
 	}
 }
