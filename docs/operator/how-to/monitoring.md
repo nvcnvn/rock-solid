@@ -62,8 +62,9 @@ it: a PG's copies, each up to date or behind, the mounts it serves and what happ
 never worse than the overview's on the same facts, with each concern: down, failing, near or at its
 write limit, past its rated endurance, outside its temperature thresholds, in maintenance, or a PG its loss
 would leave with fewer clean copies than its pool keeps, and, only informing, not reported by its node,
-wearing fast, reaching its rated endurance within a year, or draining, the PGs left with one copy if it fails (while it is
-down, the PGs short now and when the rebuild starts), its fill, segments, write amplification and wear, and
+wearing fast, reaching its rated endurance within a year, or draining (a healthy disk its node did not
+report shows grey, healthy as far as reported), the status items behind those concerns, the PGs left with
+one copy if it fails (while it is down, the PGs short now and when the rebuild starts), its fill, segments, write amplification and wear, and
 its drain command; a group's voters, each up to date, catching up or cut off from the leader, and whether it
 can lose one more node. The metadata groups tile opens every group, worst first, with whether metadata can
 lose one more node. The nodes and disks tiles open a screen of both: each node's cluster map mark,

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -79,3 +80,30 @@ func TestNoDiskIsBetterThanItsItem(t *testing.T) {
 }
 
 func strconvU(d uint32) string { return strings.TrimPrefix(explainDisk(d), "rock-solid explain disk ") }
+
+// A disk whose PG no report gives is rated as pg_unknown rates that PG.
+func TestDiskOfAnUnknownPGIsDegraded(t *testing.T) {
+	c := newCluster(1)
+	scenarios["pg_unknown"](c)
+	for _, d := range c.status().Disks {
+		if d.Disk == 2 && (d.State != Degraded || !slices.ContainsFunc(d.Concerns, func(s string) bool { return strings.HasPrefix(s, "no report gives the copies") })) {
+			t.Errorf("disk 2 beside unknown PGs: %s %q", d.StateName, d.Concerns)
+		}
+	}
+}
+
+// A disk's document lists the items behind its concerns: those naming its PGs, its pools and its
+// node, besides those naming it.
+func TestDiskDocumentListsTheItemsBehindItsConcerns(t *testing.T) {
+	c := newCluster(1)
+	c.short(0, 1)
+	c.node(10).Leader.Pools[0].NearFull = true
+	d, _ := c.status().ExplainDoc("disk", "1")
+	var rules []string
+	for _, it := range d.Now {
+		rules = append(rules, it.Rule)
+	}
+	if !slices.Contains(rules, "pg_short") || !slices.Contains(rules, "near_full") {
+		t.Errorf("explain disk 1 beside a short PG 1.0 and a near-full pool lists %q", rules)
+	}
+}

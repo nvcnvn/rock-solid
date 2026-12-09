@@ -375,6 +375,9 @@ func Assess(in *Input) *Status {
 	st.Disks, st.Retired = v.disks(), v.retired()
 	st.PGs = v.pgs()
 	st.Groups = v.groups()
+	if v.leader != nil {
+		st.Pools = v.leader.Pools
+	}
 	for i := range st.Disks {
 		st.diskVerdict(&st.Disks[i])
 	}
@@ -384,9 +387,6 @@ func Assess(in *Input) *Status {
 	if v.ctl != nil {
 		st.Sessions, st.Format = v.ctl.Sessions.Sessions, v.ctl.Format
 		st.UpgradeInProgress = st.UpgradeInProgress || st.Format != 0 && slices.ContainsFunc(st.Nodes, func(n NodeStatus) bool { return n.Release > st.Format })
-	}
-	if v.leader != nil {
-		st.Pools = v.leader.Pools
 	}
 	v.items(st)
 	st.Capacity = capacities(st.Pools)
@@ -556,17 +556,10 @@ func (v *view) nodeMark(node uint32) string {
 	return "up"
 }
 
+// inMaint reports that the disk record holds a disk of node in maintenance, the operator's mark
+// the table's member marks follow, so a disk's verdict and the maintenance rule read one fact.
 func (v *view) inMaint(node uint32) bool {
-	for _, p := range v.table.Pools {
-		for _, g := range p.PGs {
-			for _, m := range g.Members {
-				if m.Mark == "maintenance" && v.diskNode(m.Disk) == node {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool { return d.Node == node && !d.Gone && d.Maintenance })
 }
 
 func (v *view) disks() []DiskStatus {
@@ -871,6 +864,11 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item(rule, text, explainNode(n.Node)))
 		case len(n.Unanswered) > 0:
 			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
+		}
+	}
+	for _, d := range st.Disks {
+		if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == d.Node }); d.Mark == "down" && (i < 0 || st.Nodes[i].Mark != "down") {
+			st.Now = append(st.Now, item("member_down", fmt.Sprintf("disk %d (%s) is down in the cluster map", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
 		}
 	}
 	for _, r := range v.in.Reads {

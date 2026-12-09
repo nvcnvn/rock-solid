@@ -154,7 +154,7 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 		}
 	}
 	for _, it := range st.Now {
-		if it.Explain == cmd {
+		if it.Explain == cmd || kind == "disk" && len(d.Disks) == 1 && st.aboutDisk(&d.Disks[0], it) {
 			d.Now = append(d.Now, it)
 		}
 	}
@@ -168,6 +168,19 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 		}
 	}
 	return d, nil
+}
+
+// aboutDisk reports that item it names disk k's node, a PG with a member on k or a pool holding k,
+// so the disk's document lists the items behind its concerns.
+func (st *Status) aboutDisk(k *DiskStatus, it Item) bool {
+	if it.Explain == explainNode(k.Node) {
+		return true
+	}
+	if slices.ContainsFunc(st.pgsOf(k.Disk), func(p PGName) bool { return it.Explain == fmt.Sprintf("rock-solid explain pg %d.%d", p.Pool, p.PG) }) {
+		return true
+	}
+	pool, ok := strings.CutPrefix(it.Explain, "rock-solid explain pool ")
+	return ok && st.poolHas(k.Disk, func(p *PoolState) bool { return strconv.Itoa(int(p.Pool)) == pool })
 }
 
 // pgComing is the items coming up that name PG p or one of its members' disks, whose deadlines it waits on.
@@ -231,18 +244,20 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 }
 
 // diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the
-// same fact rates it, so no disk reads worse than status on the same facts: down in the cluster
-// map (member_down); holding blocks no copy can give (unrepaired_block); failing (failing_disk, or
-// failing_needed while a degraded PG or group keeps a copy on it); at its write limit, which makes
-// its pool full (pool_full), or within 10 points of it (near_full); not reported by its node, so
-// nothing below can be told (node_unreached); write amplification "high" once its data written
-// reaches a tenth of its size, so a near-empty or just-opened store's headers and manifests do not
-// count, or reaching its rated endurance within a year (wear, a forecast, so they only inform);
-// past its rated endurance (worn_out); outside its temperature thresholds by the drive's own warning (over_temperature); in
-// maintenance (maintenance); and, while up, PGs its loss leaves with fewer clean copies than their
-// pool keeps after one loss, at most two (pg_short, as they are short already), or whose copies
-// no report gives (pg_unknown). Draining, by an operator or as its class is not its pool's, only
-// informs, as no rule raises a move.
+// same fact rates it, so no disk reads worse than status on the same facts, nor better than an
+// item naming it: down in the cluster map (member_down); holding blocks no copy can give
+// (unrepaired_block); failing (failing_disk, or failing_needed while a degraded PG or group keeps
+// a copy on it); its size unknown to the leader (disk_unsized); at its write limit or within 10
+// points of it, rated by its pool's condition as the leader counts it (pool_full, near_full), and
+// only informing before the leader has raised one; not reported by its node, so nothing below can
+// be told (node_unreached); write amplification "high" once its data written reaches a tenth of
+// its size, so a near-empty or just-opened store's headers and manifests do not count, or
+// reaching its rated endurance within a year (wear, a forecast, so both only inform); past its
+// rated endurance (worn_out); outside its temperature thresholds by the drive's own warning
+// (over_temperature); in maintenance on the disk record (maintenance); and, while up, PGs its loss
+// leaves with fewer clean copies than their pool keeps after one loss, at most two (pg_short, as
+// they are short already), or whose copies no report gives (pg_unknown). Draining, by an operator
+// or as its class is not its pool's, only informs, as no rule raises a move.
 func (st *Status) diskVerdict(d *DiskStatus) {
 	d.State, d.Concerns = Healthy, nil
 	raise := func(rule, text string) {
@@ -268,13 +283,24 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	if up && d.Unreported {
 		raise("node_unreached", "not reported by its node: its fill, errors and SMART are not known")
 	}
+	if st.poolHas(d.Disk, func(p *PoolState) bool { return slices.Contains(p.Unsized, d.Disk) }) {
+		raise("disk_unsized", "size unknown to the leader: its node has not reported to it")
+	}
 	if d.Blocks > 0 && d.LogFill.LimitBlocks > 0 {
 		fill, limit := 100*float64(d.Fill)/float64(d.Blocks), 100*float64(d.LogFill.LimitBlocks)/float64(d.Blocks)
+		// The disk's own fill names it; its pool's condition, as the leader counts it, rates it.
+		fullRule, nearRule := "", ""
+		if st.poolHas(d.Disk, func(p *PoolState) bool { return p.NearFull || p.Full }) {
+			fullRule, nearRule = "near_full", "near_full"
+		}
+		if st.poolHas(d.Disk, func(p *PoolState) bool { return p.Full }) {
+			fullRule = "pool_full"
+		}
 		switch {
 		case d.Fill >= d.LogFill.LimitBlocks:
-			raise("pool_full", fmt.Sprintf("full: %.0f%% live, at its %.0f%% write limit, so its pool refuses writes that add data", fill, limit))
+			raise(fullRule, fmt.Sprintf("full: %.0f%% live, at its %.0f%% write limit, so its pool refuses writes that add data", fill, limit))
 		case fill >= limit-10:
-			raise("near_full", fmt.Sprintf("near full: %.0f%% live against its %.0f%% write limit", fill, limit))
+			raise(nearRule, fmt.Sprintf("near full: %.0f%% live against its %.0f%% write limit", fill, limit))
 		}
 	}
 	if a, verdict, _ := d.writeAmp(); verdict == "high" && d.Blocks > 0 && d.Writes.Data >= d.Blocks/10 {
@@ -311,6 +337,21 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 		raise("pg_unknown", fmt.Sprintf("no report gives the copies of %s: %s", count(len(unknown), "PG"), pgNames(unknown)))
 	}
 	d.StateName = StateName(d.State)
+}
+
+// poolHas reports that a pool holding disk, among its disks or by a PG member there, meets cond.
+func (st *Status) poolHas(disk uint32, cond func(*PoolState) bool) bool {
+	for i := range st.Pools {
+		p := &st.Pools[i]
+		holds := slices.Contains(p.Unsized, disk) || slices.ContainsFunc(p.Disks, func(d PoolDisk) bool { return d.Disk == disk }) ||
+			slices.ContainsFunc(st.PGs, func(g PGStatus) bool {
+				return g.Pool == p.Pool && slices.ContainsFunc(g.Members, func(m PGMember) bool { return m.Disk == disk })
+			})
+		if holds && cond(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // keepsNeededCopy reports that a degraded PG keeps a clean copy on disk, or a degraded group a
