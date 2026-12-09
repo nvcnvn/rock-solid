@@ -639,7 +639,7 @@ func TestDiskFactsGiveTheReplayFloorAndWhatWaitsOnIt(t *testing.T) {
 	h.commit(b, h.s.Newest(testPool, b))
 	h.settle()
 	f := h.s.ReplayFloor()
-	if !f.Held || !f.Gated || f.Pool != testPool || f.Chunk != a || f.At < before || f.At > h.ctx.Now || f.LagBytes < core.ChunkSize || f.Slots != 1 {
+	if !f.Held || !f.Gated || f.Pool != testPool || f.Chunk != a || f.At < before || f.At > h.ctx.Now || f.LagBytes < core.BlockSize || f.Slots != 1 {
 		t.Fatalf("an undecided gated write under a slot emptied past it: %+v", f)
 	}
 	h.commit(a, h.s.Newest(testPool, a))

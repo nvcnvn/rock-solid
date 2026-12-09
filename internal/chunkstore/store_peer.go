@@ -138,9 +138,7 @@ func (s *Store) gateFailed(o *op, out *Output) {
 	for j := range o.items {
 		if it := &o.items[j]; it.state == itemDurable {
 			s.unmappedLive(it, -1)
-			if it.entry.Kind == disklog.EntrySlot {
-				s.pinned[s.ix.slotLBA(&it.entry)]++
-			}
+			s.pinSlot(it)
 		}
 	}
 }

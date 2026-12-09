@@ -407,7 +407,7 @@ type Store struct {
 	loading map[disklog.BlobRef]*loadingRun
 	pieceOf map[disklog.BlobRef]disklog.BlobRef
 	freed   []core.LBA
-	// pinned counts, for each chunk slot, the slot writes replay held that wait in a gated op for a
+	// pinned counts, for each chunk slot, the durable slot writes that wait in a gated op for a commit or a
 	// decision: the slot stays in use while any does.
 	pinned map[core.LBA]int32
 	// overwrote is, for each segment, the LSN of the newest write replay holds whose mapping took
@@ -1079,7 +1079,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	count := last - first + 1
-	if count <= s.maxWrite || count == core.BlocksPerChunk && s.log.SlotAvailable() && !o.req.Gated {
+	if count <= s.maxWrite || count == core.BlocksPerChunk && s.log.SlotAvailable() {
 		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, first, count), buf: o.req.Buf})
 		o.req.Buf = core.NoBuf
 		return nil
@@ -1978,9 +1978,7 @@ func (s *Store) gateHeld(now core.Tick) {
 			o.kind = opPunch
 		}
 		o.items = append(o.items, *it)
-		if it.entry.Kind == disklog.EntrySlot {
-			s.pinned[s.ix.slotLBA(&it.entry)]++
-		}
+		s.pinSlot(it)
 		if it.entry.Last {
 			o.torn = false
 		}
@@ -2043,6 +2041,7 @@ func (s *Store) durable(ctx *core.Context, ev *disklog.Event, out *Output) {
 		}
 		if s.ops[si.op].req.Gated {
 			s.unmappedLive(it, -1)
+			s.pinSlot(it)
 			if s.plant.writerAtLog && it.entry.Kind == disklog.EntryWriter {
 				whole := *it
 				whole.entry.Last = true

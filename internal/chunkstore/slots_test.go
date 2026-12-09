@@ -69,6 +69,39 @@ func TestWholeChunkWriteGoesToASlot(t *testing.T) {
 	}
 }
 
+// A primary's own copy of a whole chunk, gated until its members hold it, takes a chunk slot as a
+// member's copy does; the commit maps it there, and a restart holds it there until a decision.
+func TestAGatedWholeChunkWriteGoesToASlot(t *testing.T) {
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	h.inv.Off(invReads)
+	data := pattern(1, core.ChunkSize)
+	h.sync(h.persist(0, 1, 2, nil))
+	mark := len(h.records)
+	h.gated(chunkC, 0, data, 2)
+	h.settle()
+	v := h.s.Newest(testPool, chunkC)
+	if got := h.logged(mark, chunkC); !slices.Equal(got, []string{fmt.Sprintf("slot 0 of 2 v%#x", v)}) {
+		t.Fatalf("logged %q", got)
+	}
+	h.commit(chunkC, v)
+	h.settle()
+	slot := slotGeometry.SlotLBA(2, 0)
+	h.wantSlots(slot)
+	if got := h.readNow(chunkC, 0, core.ChunkSize); !bytes.Equal(got, data) {
+		t.Fatalf("byte %d differs", firstDiff(got, data))
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	h.holds()
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(chunkC, v)
+	h.wantSlots(slot)
+	if got := h.readNow(chunkC, 0, core.ChunkSize); !bytes.Equal(got, data) {
+		t.Fatalf("after a restart byte %d differs", firstDiff(got, data))
+	}
+	h.holds()
+}
+
 // A partial write of a chunk in a slot goes to the log and trims the slot's extent; the slot
 // stays in use while any block of it is live, and a punch of the whole chunk frees it, its
 // segment's last, which is TRIMmed once a round begun after the free is durable.

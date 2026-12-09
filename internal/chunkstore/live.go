@@ -207,6 +207,13 @@ func (s *Store) unmappedLive(it *item, sign int) {
 	}
 }
 
+// pinSlot keeps the chunk slot of a durable slot write in a gated op in use until the op ends.
+func (s *Store) pinSlot(it *item) {
+	if it.entry.Kind == disklog.EntrySlot {
+		s.pinned[s.ix.slotLBA(&it.entry)]++
+	}
+}
+
 // reportLive hands the log's usage table the changes to record counts the index made.
 func (s *Store) reportLive() {
 	s.changes = s.ix.TakeChanges(s.changes[:0])
