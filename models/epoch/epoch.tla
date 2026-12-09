@@ -114,6 +114,10 @@ VARIABLES
               \* failed, in memory only
     ids,      \* [Disk -> SUBSET [c, v, w]]: the disk's resend table, the write each version it logged took
     wm,       \* [Disk -> SUBSET 1..Len(Writes)]: the writes at or below their session's trimmed watermark
+    rot,      \* [Disk -> SUBSET [c, b, v, w]]: block b of chunk c, whose record at version v on the disk
+              \* holds the bytes of version w, 0 for none readable (read repair)
+    fix,      \* [Disk -> SUBSET [c, b, v, w]]: answers in flight to the disk's read repair of its bad copy
+              \* of block b at v, each a member's copy, w's bytes, that the asker took
     \* Primaries
     pr,       \* [Node -> [PG -> [iv, act, srv, since, ask]]]; ask: the interval ended under it
     pv,       \* [Node -> [Chunk -> Nat]]: newest version a primary ordered
@@ -150,7 +154,7 @@ VARIABLES
     rterm, rlead, fort, fby, xfer, xto, xt
 
 ctlVars == <<tbl, ivs, reqIv, reports, recd, plan, step>>
-nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, ids, wm>>
+nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, ids, wm, rot, fix>>
 priVars == <<pr, pv, pin, known, sf, cf, dec, act>>
 dataVars == <<rm, vers, ackd, wst, sends, dmn, bad, pend, refd, ownw>>
 leaseVars == <<gr, hl, rw>>
@@ -341,6 +345,8 @@ Init ==
     /\ failed = [d \in Disk |-> {}]
     /\ ids = [d \in Disk |-> {}]
     /\ wm = [d \in Disk |-> {}]
+    /\ rot = [d \in Disk |-> {}]
+    /\ fix = [d \in Disk |-> {}]
     /\ pr = [n \in Node |-> [p \in PG |->
               IF InitMem[p][1] = n THEN [NoPr EXCEPT !.iv = 1, !.act = TRUE, !.srv = TRUE, !.since = 1]
               ELSE NoPr]]
@@ -654,7 +660,7 @@ Lost(d) ==
     /\ dnode[d] # 0
     /\ \A p \in PG : d \in Mem(p, Cur(p)) => St(p, Cur(p), d) = "down"
     /\ dnode' = [dnode EXCEPT ![d] = 0]
-    /\ UNCHANGED <<ids, wm, tbl, ivs, reqIv, reports, recd, plan, ep, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv,
+    /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, reqIv, reports, recd, plan, ep, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv,
                    miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 LostPlanned ==
@@ -740,7 +746,7 @@ Adopt(n, e) ==
           /\ imf' = [imf EXCEPT ![d] = @ \ W]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
-    /\ UNCHANGED <<wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, mrecv,
+    /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, mrecv,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad, ownw, leaseVars, clockVars, raftVars>>
 
 -----------------------------------------------------------------------------
@@ -921,6 +927,17 @@ GatedOn(n, d, c) ==
     {r.v : r \in {x \in pend \cup refd : x.n = n /\ x.c = c}}
     \cup {g.v : g \in {y \in gat[d] : y.c = c /\ y.v \in dlog[d][c]}}
 Gated(n, c) == GatedOn(n, ddisk[n], c)
+
+\* What a disk's map holds of c for read repair: what its index maps, gated
+\* versions aside, as Served counts it. A recovery write maps its image under
+\* the version it was logged under (rcv), so a block the disk holds from it
+\* carries that label, not the version of the write that wrote the block.
+MapOf(d, c) == (dlog[d][c] \ Uncopied(d, c)) \ GatedOn(dnode[d], d, c)
+Label(d, c, b) ==
+    LET v == Content(c, MapOf(d, c))[b]
+    IN IF IvOfV(v) < rcv[d][c].k THEN rcv[d][c].v ELSE v
+\* Whether d's copy of block b, as the versions S give it, is bad.
+Damaged(d, c, b, S) == \E e \in rot[d] : e.c = c /\ e.b = b /\ e.w = 0 /\ e.v = Content(c, S)[b]
 
 \* The newest of the gated versions G that Store.Settle keeps for the kept
 \* version K: at or below K, in K's interval. One of an earlier interval is
@@ -1136,7 +1153,7 @@ PeerOn(n, p, J, P, U) ==
                                THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], img |-> img]}
                                ELSE mrecv[d]]
                /\ Activated(n, p, k, K, lists)
-               /\ UNCHANGED <<miss, persIv, drp, rdrp, ldrp, imf, gat>>
+               /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ldrp, imf, gat>>
           ELSE IF CanStall(n, p, k)
           THEN /\ PersistAll(P, p, k, lists, img, FALSE)
                /\ reports' = IF Bug("ReportBeforeActivate") THEN reports \cup {Rep(n, p, k)}
@@ -1145,7 +1162,7 @@ PeerOn(n, p, J, P, U) ==
           ELSE /\ PersistAll(P, p, k, lists, img, TRUE)
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
-       /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
+       /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
                       dlog, rcv, failed, pin, known, sf, cf, rm, vers, sends, dmn, rw, clockVars, raftVars>>
 
 Peer(n, p) ==
@@ -1171,7 +1188,7 @@ Activate(n, p) ==
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
        /\ dec' = (dec \ {TheDec(n, p, k)}) \cup {[TheDec(n, p, k) EXCEPT !.ol = OwnListed(PrimDisk(p, k), lists)]}
-       /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
+       /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
                       dlog, rcv, mrecv, failed, pv, pin, known, sf, cf, rm, vers, sends, dmn, bad, leaseVars,
                       clockVars, raftVars>>
 
@@ -1192,7 +1209,7 @@ Persist(d) ==
                                    \cup {c \in x.img : d = PrimDisk(x.p, x.k) /\ x.ent[c] # NoMiss}]
        /\ gat' = [gat EXCEPT ![d] = {g \in @ : ChunkPG[g.c] # x.p}]
        /\ mrecv' = [mrecv EXCEPT ![d] = mrecv[d] \ {x}]
-       /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, failed, priVars,
+       /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, failed, priVars,
                       dataVars, leaseVars, clockVars, raftVars>>
 
 \* A disk's log runs out of room for good, the reserve segment lent to
@@ -1206,7 +1223,7 @@ Fill(d) ==
     /\ dnode[d] # 0
     /\ Fault("fill")
     /\ full' = full \cup {d}
-    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf,
                    mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR, slew, runId,
                    frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
@@ -1353,6 +1370,10 @@ FullLate(n, p, c, d) ==
        /\ dec' = (dec \ {x}) \cup {[x EXCEPT !.unf = @ \ {c}]}
        /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, pin, known, sf, cf, act, dataVars, leaseVars, clockVars, raftVars>>
 
+\* A recovery write logs its copies of the chunk's versions of intervals before
+\* k afresh: a bad copy of one is gone.
+Rewritten(d, c, k) == rot' = [rot EXCEPT ![d] = {e \in @ : e.c # c \/ IvOfV(e.v) >= k}]
+
 RecoverFrom(n, p, c, d, m, rv) ==
     LET k == IvAt(n, p)
         K == miss[d][c]
@@ -1397,7 +1418,8 @@ RecoverFrom(n, p, c, d, m, rv) ==
        /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat, failed,
+       /\ Rewritten(d, c, k)
+       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat, failed,
                       pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 Recover(n, p, c, d) ==
@@ -1449,7 +1471,7 @@ RecoverLate(n, c, x) ==
        /\ dlog' = [dlog EXCEPT ![d][c] = {v \in @ : IvOfV(v) >= x.k}]
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c # c \/ g.v \in dlog'[d][c]}]
        /\ miss' = IF persIv[d][x.p] <= x.k THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp,
+       /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp,
                       ldrp, imf, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether the primary's next activated decision of its run after x keeps
@@ -1484,7 +1506,8 @@ CopyMaps(n, c, x, v, s) ==
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ CarryFence(s, d)
-       /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat,
+       /\ Rewritten(d, c, x.k)
+       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, imf, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* A copy that CopyKept maps at that decision's activation: the disk stays
@@ -1644,7 +1667,7 @@ ApplyFence(n) ==
     /\ sf' = sf \cup {n}
     /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : g.w # 1}]
     /\ wm' = [wm EXCEPT ![ddisk[n]] = @ \ {1}]
-    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
                    gat, failed, pr, pv, pin, known, cf, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether a held or fenced write must be refused when it is ordered. One on an
@@ -1700,6 +1723,9 @@ LoseAnswer(r) ==
 \* min_live copies as Copies counts them.
 \* A write sent again whose identity the primary's resend table knows is not
 \* ordered (Reanswer); NoResendTable orders it again.
+\* A partial write is not merged on a bad copy of its block (read repair
+\* replaces it first); MergeOnRot merges it, the new version's block then
+\* holding no version's bytes.
 Order(n, x) ==
     LET w == Writes[x.w]
         c == w.c
@@ -1727,6 +1753,9 @@ Order(n, x) ==
                 ELSE \/ Bug("NoDegradedHold")
                      \/ Bug("WriteOnLister") /\ Cardinality(Copies(p, k, miss, c)) >= MinLiveOf(p, k)
        /\ Cnt(v) <= MaxCounter
+       /\ w.whole \/ ~Damaged(own, c, w.blk, Held(own, c) \ y.gone[c]) \/ Bug("MergeOnRot")
+       /\ rot' = IF w.whole \/ ~Damaged(own, c, w.blk, Held(own, c) \ y.gone[c]) THEN rot
+                 ELSE [rot EXCEPT ![own] = @ \cup {[c |-> c, b |-> w.blk, v |-> v, w |-> on]}]
        /\ pin' = [pin EXCEPT ![n] = @ \ {x}]
        /\ pv' = [pv EXCEPT ![n][c] = v]
        /\ vers' = vers \cup {r}
@@ -1736,7 +1765,7 @@ Order(n, x) ==
                           d \in UpIn(p, k) \ {own}}
        /\ pend' = pend \cup {r}
        /\ ownw' = ownw \cup {r}
-       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
+       /\ UNCHANGED <<fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
                       pr, known, sf, cf, dec, act, ackd, wst, sends, dmn, bad, refd, leaseVars, clockVars, raftVars>>
 
 \* A write sent again that an earlier attempt took effect for is answered with
@@ -1810,7 +1839,7 @@ Trim(d, i) ==
        ELSE /\ i \notin wm[d]
             /\ wm' = [wm EXCEPT ![d] = @ \cup {i}]
     /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w # i}]
-    /\ UNCHANGED <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv,
                    gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The primary refuses a write it may not order; the client retries.
@@ -1854,7 +1883,7 @@ Deliver(m) ==
        /\ dlog' = logs
        /\ ids' = AddIds(d, m.c, m.v, r.w)
        /\ bad' = IF IvAt(dnode[d], m.p) > m.iv THEN bad \cup {"late"} ELSE bad
-       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
+       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
                       priVars, rm, vers, ackd, wst, sends, dmn, pend, refd, ownw, leaseVars, clockVars, raftVars>>
 
 \* The primary's own record of a version it ordered becomes durable, in the run
@@ -1879,7 +1908,7 @@ RefusalHeard(m) ==
              /\ refd' = refd \cup out
        /\ pr' = IF r \in pend /\ pr[m.from][m.p].iv = m.iv
                 THEN [pr EXCEPT ![m.from][m.p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat,
+       /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -1998,7 +2027,7 @@ OwnFail(n, r) ==
        /\ refd' = refd \ {r}
        /\ ownw' = ownw \ {r}
        /\ pr' = IF Leads(n, p) THEN [pr EXCEPT ![n][p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, failed,
+       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, failed,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -2312,7 +2341,7 @@ Isolate(n) ==
     /\ "isolate2" \in plan.f
     /\ stale = {}
     /\ stale' = {n}
-    /\ UNCHANGED <<ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv, gat, failed,
                    priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 Taint(n) ==[h \in Node |-> [g \in Node |-> dirty[h][g] \/ h = n \/ g = n]]
@@ -2475,7 +2504,7 @@ Restart(n) ==
                   ELSE [hl[h] EXCEPT ![n].has = @ /\ ~waited]]
     /\ rstAt' = [rstAt EXCEPT ![n] = [r |-> raw[n], b |-> boot[n]]]
     /\ dirty' = Taint(n)
-    /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, dlog, rcv, miss, persIv, imf,
+    /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, dlog, rcv, miss, persIv, imf,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, raw, boot, rawR, bootR, slew, frz, suspAt, rq, gm, hbm,
                    lastAsk, lastHb, net, arrived, hs, rterm, xto, xt>>
@@ -2502,7 +2531,7 @@ Reboot(n) ==
     /\ dirty' = Taint(n)
     /\ frz' = [frz EXCEPT ![n] = "boot"]
     /\ suspAt' = [suspAt EXCEPT ![n] = now]
-    /\ UNCHANGED <<ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, dlog, rcv, miss, persIv, imf,
+    /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, dlog, rcv, miss, persIv, imf,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, slew, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    hs, rterm, xto, xt>>
@@ -2536,13 +2565,13 @@ Format(n) ==
             /\ ldrp' = [ldrp EXCEPT ![d] = {}]
             /\ imf' = [imf EXCEPT ![d] = {}]
             /\ mrecv' = [mrecv EXCEPT ![d] = {}]
-            /\ UNCHANGED <<dnode, ddisk, dhost>>
+            /\ UNCHANGED <<rot, fix, dnode, ddisk, dhost>>
        ELSE LET x == Cardinality(Node) + fmts + 1 IN
             /\ dnode' = [dnode EXCEPT ![x] = n, ![ddisk[n]] = 0]
             /\ ddisk' = [ddisk EXCEPT ![n] = x]
             /\ dhost' = [dhost EXCEPT ![x] = n]
-            /\ UNCHANGED <<dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv>>
-    /\ UNCHANGED <<ids, wm, ctlVars, ep, full, stale, run, rsIv, gat, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
+            /\ UNCHANGED <<rot, fix, dlog, rcv, miss, persIv, drp, rdrp, ldrp, imf, mrecv>>
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, full, stale, run, rsIv, gat, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                    slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    dirty, hs, raftVars>>
 
@@ -2643,6 +2672,72 @@ EndTransfer(n) ==
 
 -----------------------------------------------------------------------------
 
+\* Read repair and scrub (docs/design/chunkstore.md). A disk's copy of a
+\* block rots: every read of it fails, by checksum or I/O error, so it serves
+\* no read and no merge (Order) until a member's copy replaces it, or a
+\* recovery write logs its version afresh (Rewritten). Recovery reads a
+\* source's bad copy as its version's bytes: wider than the store, whose read
+\* of it fails, so no property loses by it. The disk's replica asks another up member of its PG's interval
+\* (Fetch), which serves the block its map holds, at whatever version, unless
+\* it lists the chunk, holds a bad copy too, or is in another interval. The
+\* asker takes a copy whose bytes are its bad copy's, as the checksum its record
+\* header gives tells, or, the header unsound, one under its own label; it maps
+\* the copy only where its map still holds the block at the bad copy's version
+\* (Mend). A repair writes no record of a version and changes no map, so it is
+\* a stutter of the protocol (RepairStutters), and every copy it writes holds
+\* its version's bytes (RightBytes).
+\* RepairAnyVersion takes any member's copy; RepairLate maps it over whatever
+\* version the disk holds the block at once the answer comes, as a copy entry
+\* whose source LBA a newer version reused would.
+notRepair == <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp,
+               ldrp, imf, mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
+               slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
+
+RotBlock(d, c, b) ==
+    LET v == Content(c, MapOf(d, c))[b]
+    IN /\ dnode[d] # 0
+       /\ v # 0
+       /\ ~Damaged(d, c, b, MapOf(d, c))
+       /\ Fault("rot")
+       /\ rot' = [rot EXCEPT ![d] = @ \cup {[c |-> c, b |-> b, v |-> v, w |-> 0]}]
+       /\ UNCHANGED <<notRepair, fix>>
+
+Fetch(d, m, c, b) ==
+    LET p == ChunkPG[c]
+        n == dnode[d]
+        v == Content(c, MapOf(d, c))[b]
+        w == Content(c, MapOf(m, c))[b]
+    IN /\ n # 0
+       /\ Running(n)
+       /\ Damaged(d, c, b, MapOf(d, c))
+       /\ d \in Mem(p, IvAt(n, p))
+       /\ m \in UpIn(p, IvAt(n, p)) \ {d}
+       /\ dnode[m] # 0
+       /\ Running(dnode[m])
+       /\ IvAt(dnode[m], p) = IvAt(n, p)
+       /\ miss[m][c] = NoMiss
+       /\ w # 0
+       /\ ~Damaged(m, c, b, MapOf(m, c))
+       /\ w = v \/ Label(m, c, b) = Label(d, c, b) \/ Bug("RepairAnyVersion")
+       /\ fix' = [fix EXCEPT ![d] = @ \cup {[c |-> c, b |-> b, v |-> v, w |-> w]}]
+       /\ UNCHANGED <<notRepair, rot, faults>>
+
+Mend(d, e) ==
+    LET cur == Content(e.c, MapOf(d, e.c))[e.b]
+        at == IF Bug("RepairLate") THEN cur ELSE e.v
+    IN /\ e \in fix[d]
+       /\ fix' = [fix EXCEPT ![d] = @ \ {e}]
+       /\ rot' = IF cur # at \/ cur = 0 THEN rot
+                 ELSE [rot EXCEPT ![d] = {x \in @ : x.c # e.c \/ x.b # e.b \/ x.v # at}
+                                         \cup IF e.w = at THEN {} ELSE {[e EXCEPT !.v = at]}]
+       /\ UNCHANGED <<notRepair, faults>>
+
+Repair ==
+    /\ "rot" \in plan.f
+    /\ \E d \in Disk :
+         \/ \E m \in Disk, c \in Chunk : \E b \in 1..Blocks[c] : Fetch(d, m, c, b)
+         \/ \E e \in fix[d] : Mend(d, e)
+
 \* Steps that follow from the state: with two clocks per node they happen
 \* before time passes, so that time multiplies only the choices below.
 Protocol ==
@@ -2663,6 +2758,7 @@ Protocol ==
     \/ \E r \in pend : Answer(r)
     \/ \E n, v \in Node : ~rlead[v] /\ Fortify(n, v)
     \/ \E n \in Node : BootUp(n)
+    \/ Repair
 
 \* Choices: membership changes, faults, elections and transfers, and an old
 \* leader hearing of a newer term, which a message may bring late. With two
@@ -2674,6 +2770,7 @@ Choices ==
     \/ GiveUpPlanned
     \/ Die
     \/ \E d \in Disk : Fill(d)
+    \/ "rot" \in plan.f /\ \E d \in Disk, c \in Chunk : \E b \in 1..Blocks[c] : RotBlock(d, c, b)
     \/ \E n \in Node : ApplyFence(n)
     \/ \E n \in Node : Isolate(n)
     \/ \E m \in rm : MemberFail(m) \/ GoneRefuses(m)
@@ -3126,6 +3223,14 @@ FullLateServes ==
 \* exactly when the disk holds its version (Held), the set conformance
 \* compares with the store's table.
 IdsLogged == \A d \in Disk : \A g \in ids[d] : g.v \in dlog[d][g.c]
+
+\* 27. Read repair changes no member's map: a step that fetches or maps a
+\* member's copy leaves every variable of the protocol as it was, so each
+\* member holds each block at the version it did; and every copy a disk holds
+\* is its version's bytes or unreadable, never another version's. Together:
+\* what a read returns, (chunk, block) to (version, bytes), is the protocol's.
+RepairStutters == [][fix' # fix => UNCHANGED <<notRepair, faults>>]_vars
+RightBytes == \A d \in Disk : \A e \in rot[d] : e.w = 0
 -----------------------------------------------------------------------------
 \* Configurations: the .cfg files substitute these for the constants. PG 1 is
 \* in a rep3 pool with min_live 2; PG 2 in a rep2 pool with min_live 2 that
@@ -3653,6 +3758,19 @@ FillSourcePlans == {Plan(<<>>, TwoWhole, {"fill", "aimed"})}
 \* FillSourcePlans with a restart of node 1 after: replay gates what disk 1
 \* never settled.
 FillSourceRestartPlans == {[Plan(<<>>, TwoWhole, {"fill", "restart", "aimed1"}) EXCEPT !.k = 2]}
+\* Read repair: up to two copies of a block rot, around two writes to it, with
+\* a restart or with member 3 down and back, so a repair can race a newer
+\* write, a restart and a recovery, and a member listing the chunk is asked.
+\* RotRefillPlans rots copies once recovery refilled a member under its own
+\* label: a block it holds from the image is under another version than on the
+\* member that took the write. Its partial writes go to block 1, block 1 again
+\* and block 2, so a block has two versions and one copy's content matches
+\* another's under a label that differs.
+RotPlans == {[x EXCEPT !.k = 2] : x \in {Plan(<<>>, TwoWhole, {"rot", "restart"}),
+                                           Plan(<<Mark(3, "down"), Mark(3, "up")>>, TwoWhole, {"rot"})}}
+RotRefillPlans ==
+    LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
+    IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}
 \* ci-faults, ci-faults-own-maint and ci-faults-more split FaultPlans, each
 \* within the budget: OwnFailMaint alone has about as many states as the rest,
 \* and MinLiveRaised fits only with PG 2 alone (deep-faults-more checks it with
