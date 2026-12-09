@@ -301,6 +301,9 @@ func TestAMisdirectedRecordIsMissingAtItsPlaceAndAMismatchAtTheOther(t *testing.
 	}
 }
 
+// A misdirected round's record lands on a chunk block of record 2, which replays with that block
+// bad, as rot, for the read that finds it to repair; the round's own record, named durable by no
+// header, is lost with the tail. Over a segment header it is damage there.
 func TestBlocksAMisdirectedWriteOverwritesAreDamage(t *testing.T) {
 	t.Run("a record's data block", func(t *testing.T) {
 		h := formatted(t, gib, testConfig(0))
@@ -312,8 +315,8 @@ func TestBlocksAMisdirectedWriteOverwritesAreDamage(t *testing.T) {
 		if err := h.decodeAt(second.LBA, 3, h.segmentSeq(1), second.Block); !errors.Is(err, disklog.ErrBadChecksum) {
 			t.Fatalf("record 2 with a data block overwritten: %v", err)
 		}
-		wantCorrupt(t, h.recover(disklog.ModeOpen), 2)
-		wantCorrupt(t, h.recover(disklog.ModeRebuild), 2)
+		h.wantLSNs(h.recover(disklog.ModeOpen), lsnRange(1, 4))
+		h.wantLSNs(h.recover(disklog.ModeRebuild), lsnRange(1, 4))
 	})
 	t.Run("a segment header", func(t *testing.T) {
 		h := formatted(t, 1<<16*core.BlockSize, testConfig(0))

@@ -675,10 +675,24 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 type DecodedRecord struct {
 	RecordHeader
 	Data []byte
+	// rot marks a chunk block of the record that failed its checksum or its read, which only
+	// recovery's decode leaves for the read that finds the block to repair; unread, one that
+	// failed its read, which recovery excuses only in a record a later header vouches for.
+	rot, unread bool
 }
 
 // DecodeRecord decodes the record at the start of img as DecodeHeader does and checks every data block's checksum.
 func DecodeRecord(img []byte, at Place, blocksLeft uint32, entries []Entry) (DecodedRecord, error) {
+	d, err := decodeRotten(img, at, blocksLeft, entries)
+	if err == nil && d.rot {
+		return DecodedRecord{}, ErrBadChecksum
+	}
+	return d, err
+}
+
+// decodeRotten is DecodeRecord where a chunk block that fails its checksum sets rot instead of
+// failing the decode; a blob block that fails fails it.
+func decodeRotten(img []byte, at Place, blocksLeft uint32, entries []Entry) (DecodedRecord, error) {
 	h, err := DecodeHeader(img, at, blocksLeft, entries)
 	if err != nil {
 		return DecodedRecord{}, err
@@ -688,14 +702,29 @@ func DecodeRecord(img []byte, at Place, blocksLeft uint32, entries []Entry) (Dec
 	if uint64(len(img)) < total {
 		return DecodedRecord{}, ErrTruncated
 	}
-	data := img[hlen:total]
+	d := DecodedRecord{RecordHeader: h, Data: img[hlen:total]}
+	writes := h.writeBlocks()
 	for i := range int(h.Layout.DataBlocks) {
-		block := data[i*core.BlockSize : (i+1)*core.BlockSize]
-		if core.CRC32C(block) != h.DataCRC(i) {
+		if core.CRC32C(d.Data[i*core.BlockSize:(i+1)*core.BlockSize]) == h.DataCRC(i) {
+			continue
+		}
+		if uint32(i) >= writes {
 			return DecodedRecord{}, ErrBadChecksum
 		}
+		d.rot = true
 	}
-	return DecodedRecord{RecordHeader: h, Data: data}, nil
+	return d, nil
+}
+
+// writeBlocks counts the record's chunk blocks, which come first among its data blocks.
+func (h *RecordHeader) writeBlocks() uint32 {
+	var n uint32
+	for i := range h.Entries {
+		if h.Entries[i].HasBlocks() {
+			n += uint32(h.Entries[i].Count)
+		}
+	}
+	return n
 }
 
 // Payload is entry i's bytes sliced from the image: a write's or copy's blocks or a blob's bytes, empty for any other entry.

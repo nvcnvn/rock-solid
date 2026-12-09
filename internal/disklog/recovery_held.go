@@ -1,0 +1,166 @@
+package disklog
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// heldRecord is a record replay copied out of its lane's window to read past it: a record that
+// may be one of the rounds in flight, whose slot writes or a chunk block of which do not check,
+// or one that follows such a record.
+type heldRecord struct {
+	d       DecodedRecord
+	seg     uint32
+	block   uint32
+	merge   bool
+	checked int
+}
+
+// unsure reports a record next in the chain whose data may not have landed: it writes slots or
+// has a bad chunk block, and no header found so far names it durable or lies commit_depth or
+// more LSNs past it, so its round may have been in flight. A slot freed after its record is
+// held until a header names that record durable, so its data is never checked against a later
+// write.
+func (r *Recovery) unsure(d *DecodedRecord) bool {
+	lsn := d.Record.LSN
+	return !r.gapped && lsn == r.expected && (d.Layout.SlotBlocks > 0 || d.rot) && lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
+}
+
+// hold copies a lane's head out of the lane's window, so the lane reads on.
+func (r *Recovery) hold(x *laneScan, merge bool) {
+	img := slices.Clone(x.headImg)
+	place := Place{LogID: r.sb.LogID, Seq: r.segs[x.headSeg].seq, Offset: x.headBlock}
+	d, err := decodeRotten(img, place, r.sb.SegmentBlocks-x.headBlock, nil)
+	if err != nil {
+		panic(fmt.Sprintf("disklog: a record that decoded in its window does not decode copied: %v", err))
+	}
+	d.rot, d.unread = x.head.rot, x.head.unread
+	r.held = append(r.held, heldRecord{d: d, seg: x.headSeg, block: x.headBlock, merge: merge})
+	x.hasHead = false
+}
+
+// checkSlots reads each slot a held record writes and checks every block against its checksum;
+// a record with a bad chunk block, which no header named durable, is torn.
+func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) readState {
+	if h.d.rot {
+		return readBad
+	}
+	w := len(r.lanes)
+	if !r.window(ctx, w, out) {
+		return readPending
+	}
+	for ; h.checked < len(h.d.Entries); h.checked++ {
+		e := &h.d.Entries[h.checked]
+		if e.Kind != EntrySlot {
+			continue
+		}
+		pos := uint32(e.Slot) * core.BlocksPerChunk
+		img, ok := r.need(ctx, w, e.Segment, pos, core.BlocksPerChunk, out)
+		if !ok {
+			return readPending
+		}
+		for b := range uint16(core.BlocksPerChunk) {
+			if core.CRC32C(img[int(b)*core.BlockSize:][:core.BlockSize]) != h.d.SlotCRC(h.checked, b) {
+				return readBad
+			}
+		}
+	}
+	return readOK
+}
+
+// split reads a replay window whose read failed again a block at a time, so that one bad block
+// fails only itself. A block whose own read fails reads as zeros, which no record header
+// decodes as, and is kept in unread until replay finds it among a record's data blocks; one
+// it never finds there may hide a record, and fails recovery.
+func (r *Recovery) split(ctx *core.Context, w int, err core.DiskError, out *Output) {
+	for len(r.one) <= w {
+		r.one = append(r.one, core.NoBuf)
+	}
+	if r.one[w] == core.NoBuf {
+		buf, aerr := ctx.Pool.Alloc(core.BlockSize)
+		if aerr != nil {
+			r.fail(ctx, err, out)
+			return
+		}
+		r.one[w] = buf
+	}
+	r.win[w].next = 0
+	r.readOne(w, out)
+}
+
+func (r *Recovery) readOne(w int, out *Output) {
+	win := &r.win[w]
+	r.issue(ioBlock, w, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(win.seg, win.start+win.next), Buf: r.one[w], Len: core.BlockSize}, out)
+}
+
+func (r *Recovery) onBlock(ctx *core.Context, w int, err core.DiskError, out *Output) {
+	win := &r.win[w]
+	dst := ctx.Pool.Bytes(win.buf)[win.next*core.BlockSize:][:core.BlockSize]
+	if err == core.DiskOK {
+		copy(dst, ctx.Pool.Bytes(r.one[w]))
+	} else {
+		clear(dst)
+		if lba := r.sb.LBA(win.seg, win.start+win.next); !slices.Contains(r.unread, lba) {
+			r.unread = append(r.unread, lba)
+		}
+		if r.unreadErr == nil {
+			r.unreadErr = err
+		}
+	}
+	if win.next++; win.next < win.n {
+		r.readOne(w, out)
+		return
+	}
+	win.busy, win.valid = false, true
+	r.pump(ctx, out)
+}
+
+// unreadIn drops the blocks from first to before end of seg whose own read failed, reporting
+// whether there were any.
+func (r *Recovery) unreadIn(seg, first, end uint32) bool {
+	lo, hi := r.sb.LBA(seg, first), r.sb.LBA(seg, end)
+	n := len(r.unread)
+	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool { return l >= lo && l < hi })
+	return len(r.unread) < n
+}
+
+// claim judges the data blocks of the record at pos of seg whose own read failed as blocks
+// that fail their checksum: a chunk block's makes the record rot, a blob block's fails its
+// decode. Either marks the record unread.
+func (r *Recovery) claim(d *DecodedRecord, seg, pos, headerBlocks, writes, blocks uint32, err error) error {
+	if len(r.unread) == 0 {
+		return err
+	}
+	data := pos + headerBlocks
+	chunk := r.unreadIn(seg, data, data+writes)
+	blob := r.unreadIn(seg, data+writes, pos+blocks)
+	d.unread = chunk || blob
+	if chunk && err == nil {
+		d.rot = true
+	}
+	if blob {
+		return ErrBadChecksum
+	}
+	return err
+}
+
+// dropsUnread reports whether the log ends before a record a block of which failed its read.
+// No header past it vouched for it, but it may have been acknowledged before the block went
+// bad: dropping it would have this member report never having had its writes, and peering roll
+// the PG back to that report. Recovery fails on the read error instead, as for any read error.
+func (r *Recovery) dropsUnread() bool {
+	return slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
+}
+
+// slotsValid reports whether every slot a record writes is one the geometry has, outside the
+// record's own segment.
+func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
+	for i := range d.Entries {
+		if e := &d.Entries[i]; e.Kind == EntrySlot && (e.Segment >= r.sb.SegmentCount || e.Segment == seg || e.Slot >= r.sb.SlotsPerSegment()) {
+			return false
+		}
+	}
+	return true
+}

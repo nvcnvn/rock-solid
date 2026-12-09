@@ -97,6 +97,7 @@ type foundHeader struct {
 	block   uint32
 	lsn     uint64
 	repeat  bool
+	unread  bool
 }
 
 type window struct {
@@ -107,6 +108,8 @@ type window struct {
 	n     uint32
 	busy  bool
 	valid bool
+	// next is the block a window read again a block at a time reads next.
+	next uint32
 }
 
 type tailRecord struct {
@@ -131,17 +134,6 @@ type laneScan struct {
 	tail      []tailRecord
 }
 
-// heldRecord is a record replay copied out of its lane's window to read past it: a record with
-// slot writes that may be one of the rounds in flight, whose slot data it checks before
-// delivering it, or one that follows such a record.
-type heldRecord struct {
-	d       DecodedRecord
-	seg     uint32
-	block   uint32
-	merge   bool
-	checked int
-}
-
 type ioKind uint8
 
 const (
@@ -153,6 +145,7 @@ const (
 	ioWindow
 	ioErase
 	ioEraseSync
+	ioBlock
 )
 
 type pendingIO struct {
@@ -192,6 +185,7 @@ type Recovery struct {
 	nextSeg   uint32
 	hdrsDone  uint32
 	win       []window
+	one       []core.IOBuf
 	scratch   []Entry
 
 	segs   []segInfo
@@ -231,6 +225,8 @@ type Recovery struct {
 	heldBytes   uint64
 	replayed    uint64
 	held        []heldRecord
+	unread      []core.LBA
+	unreadErr   error
 
 	durable     uint64
 	erase       []foundHeader
@@ -288,6 +284,12 @@ func (r *Recovery) release(ctx *core.Context) {
 		if r.win[i].buf != core.NoBuf {
 			ctx.Pool.Free(r.win[i].buf)
 			r.win[i].buf = core.NoBuf
+		}
+	}
+	for i, b := range r.one {
+		if b != core.NoBuf {
+			ctx.Pool.Free(b)
+			r.one[i] = core.NoBuf
 		}
 	}
 }
@@ -375,6 +377,13 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	case ioCopy:
 		r.onCopy(ctx, ev.Err, out)
+		return
+	case ioBlock:
+		r.onBlock(ctx, p.slot, ev.Err, out)
+		return
+	}
+	if ev.Err != core.DiskOK && p.kind == ioWindow && r.phase == recReplay {
+		r.split(ctx, p.slot, ev.Err, out)
 		return
 	}
 	if ev.Err != core.DiskOK {
@@ -748,7 +757,7 @@ func (r *Recovery) readRecord(ctx *core.Context, seg, block uint32, out *Output)
 	if img, ok = r.need(ctx, 0, seg, block, uint32(h.Layout.Blocks()), out); !ok {
 		return DecodedRecord{}, readPending
 	}
-	d, err := DecodeRecord(img, place, left, r.scratch[:0])
+	d, err := decodeRotten(img, place, left, r.scratch[:0])
 	if err != nil {
 		return DecodedRecord{}, readBad
 	}
@@ -1032,51 +1041,6 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 	}
 }
 
-// unsure reports a record next in the chain whose slot writes may not have landed: no header
-// found so far names it durable or lies commit_depth or more LSNs past it, so its round may
-// have been in flight. A slot freed after its record is held until a header names that record
-// durable, so its data is never checked against a later write.
-func (r *Recovery) unsure(d *DecodedRecord) bool {
-	lsn := d.Record.LSN
-	return !r.gapped && lsn == r.expected && d.Layout.SlotBlocks > 0 && lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
-}
-
-// hold copies a lane's head out of the lane's window, so the lane reads on.
-func (r *Recovery) hold(x *laneScan, merge bool) {
-	img := slices.Clone(x.headImg)
-	place := Place{LogID: r.sb.LogID, Seq: r.segs[x.headSeg].seq, Offset: x.headBlock}
-	d, err := DecodeRecord(img, place, r.sb.SegmentBlocks-x.headBlock, nil)
-	if err != nil {
-		panic(fmt.Sprintf("disklog: a record that decoded in its window does not decode copied: %v", err))
-	}
-	r.held = append(r.held, heldRecord{d: d, seg: x.headSeg, block: x.headBlock, merge: merge})
-	x.hasHead = false
-}
-
-// checkSlots reads each slot a held record writes and checks every block against its checksum.
-func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) readState {
-	w := len(r.lanes)
-	if !r.window(ctx, w, out) {
-		return readPending
-	}
-	for ; h.checked < len(h.d.Entries); h.checked++ {
-		e := &h.d.Entries[h.checked]
-		if e.Kind != EntrySlot {
-			continue
-		}
-		img, ok := r.need(ctx, w, e.Segment, uint32(e.Slot)*core.BlocksPerChunk, core.BlocksPerChunk, out)
-		if !ok {
-			return readPending
-		}
-		for b := range uint16(core.BlocksPerChunk) {
-			if core.CRC32C(img[int(b)*core.BlockSize:][:core.BlockSize]) != h.d.SlotCRC(h.checked, b) {
-				return readBad
-			}
-		}
-	}
-	return readOK
-}
-
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
@@ -1100,8 +1064,8 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.expected = lsn + 1
 		return
 	}
-	r.gapped = true
-	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn})
+	r.gapped = !r.pastGaps
+	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, unread: d.unread})
 }
 
 // advance searches the rest of a segment after a block that holds no valid record, so damage
@@ -1152,17 +1116,18 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if img, ok = r.need(ctx, s, seg, pos, n, out); !ok {
 			return
 		}
-		d, err := DecodeRecord(img, place, left, st.ents[:0])
+		d, err := decodeRotten(img, place, left, st.ents[:0])
 		if err == nil && !r.slotsValid(&d, seg) {
 			err = ErrMalformed
 		}
+		err = r.claim(&d, seg, pos, h.Layout.HeaderBlocks, h.writeBlocks(), n, err)
 		lsn := h.Record.LSN
 		r.maxKnown = max(r.maxKnown, lsn)
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
 		st.pos = pos + n
 		switch {
 		case err != nil || lsn <= st.lastLSN:
-			r.found = append(r.found, foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil})
+			r.found = append(r.found, foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread})
 		case lsn <= r.minReplay:
 			st.lastLSN = lsn
 		default:
@@ -1170,17 +1135,6 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			st.head, st.headSeg, st.headBlock, st.hasHead, st.headImg = d, seg, pos, true, img[:n*core.BlockSize]
 		}
 	}
-}
-
-// slotsValid reports whether every slot a record writes is one the geometry has, outside the
-// record's own segment.
-func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
-	for i := range d.Entries {
-		if e := &d.Entries[i]; e.Kind == EntrySlot && (e.Segment >= r.sb.SegmentCount || e.Segment == seg || e.Slot >= r.sb.SlotsPerSegment()) {
-			return false
-		}
-	}
-	return true
 }
 
 func (r *Recovery) deliver(d *DecodedRecord, seg, block uint32, out *Output) {
@@ -1232,6 +1186,10 @@ func (r *Recovery) count(d *DecodedRecord, seg uint32) {
 // rounds that can be in flight, and no durable manifest lies past it; the manifest's LSN is past every LSN its usage table lists, so
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+	if len(r.unread) > 0 {
+		r.fail(ctx, r.unreadErr, out)
+		return
+	}
 	var damaged, repeated uint64
 	for _, f := range r.found {
 		info := &r.segs[f.segment]
@@ -1262,6 +1220,10 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.durable = g - 1
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
+	}
+	if r.dropsUnread() {
+		r.fail(ctx, r.unreadErr, out)
+		return
 	}
 	for _, f := range r.found {
 		if info := &r.segs[f.segment]; f.lsn > r.durable && info.state == segSlot {

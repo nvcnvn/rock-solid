@@ -152,9 +152,10 @@ recover open: LSNs 1-1, durable 1
 index: 2 blocks, chunk 0 block 0 does not read back, as the oracle expects at LSN 1
   chunk 0 blocks 0-1 v1 pool 1 at 66-67
 
-# Damage in a middle record is corruption, not truncation, and open and rebuild agree: record 2's
-# header XORed with 0x5A (RocksDB ErrorJoinsRecords), and one flipped bit in record 3's header or
-# data, or in record 4's header, the last but one, of 5 records (PAR, FAST 2018).
+# Damage in a middle record's header is corruption, not truncation, and open and rebuild agree:
+# record 2's header XORed with 0x5A (RocksDB ErrorJoinsRecords), and one flipped bit in record 3's
+# header or in record 4's, the last but one, of 5 records (PAR, FAST 2018). A flipped bit in
+# record 3's chunk data, which later headers name durable, is rot: the record replays.
 run
 write hot 0 0 2 1
 write hot 1 0 2 2
@@ -191,8 +192,8 @@ flip 72 100 0x80
 recover open
 recover rebuild
 ----
-recover open: Corrupt(LSN 3)
-recover rebuild: Corrupt(LSN 3)
+recover open: LSNs 1-5, durable 5
+recover rebuild: LSNs 1-5, durable 5
 
 run
 write hot 0 0 2 1
