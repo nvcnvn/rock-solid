@@ -7,8 +7,11 @@ import (
 	"slices"
 	"testing"
 
+	"go.etcd.io/raft/v3/raftpb"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
 // smallDisk is a disk of 16 segments of 256 KiB, which the crash run's Txns fill several times over.
@@ -308,5 +311,79 @@ func TestACutOffLeaderRewritesItsEntriesAndKeepsThemAcrossACrash(t *testing.T) {
 		if got[i].Index != want[i].Index || got[i].Term != want[i].Term || !bytes.Equal(got[i].Data, want[i].Data) {
 			t.Fatalf("after the crash entry %d is at term %d, before it at term %d", want[i].Index, got[i].Term, want[i].Term)
 		}
+	}
+}
+
+// A voter's peer records change many times, each change a new entry of the whole set; once a
+// checkpoint passes them the records owner holds the newest entry alone, and a restart loads it.
+func TestCtlVoterRecordsKeepOnlyTheNewestEntry(t *testing.T) {
+	r := compactingRun(t, 0)
+	h := r.hs[0]
+	for n := range uint32(300) {
+		r.do(0, func(ctx *core.Context, out *CtlHostOutput) {
+			p := h.recs.peer(100 + n%7)
+			p.log, p.heard, p.ver = uint64(n)+8, true, 0
+			h.fail(h.writeRecords(ctx), out)
+		})
+		r.run(StepInterval)
+	}
+	want := slices.Clone(h.recs.peers)
+	cut := h.disk.Log.DurableLSN()
+	val := make([]byte, 1000)
+	for k := uint64(2); h.disk.Log.ReplayFloor() <= cut; k++ {
+		if k == 2000 {
+			t.Fatalf("the replay floor stayed at %d, behind the records at %d", h.disk.Log.ReplayFloor(), cut)
+		}
+		r.ask(0, k, &Txn{Ops: []Op{Put(attr(1, 2, k), val)}})
+	}
+	r.restart(0)
+	st := r.hs[0].recs.st
+	first, _ := st.FirstIndex()
+	last, _ := st.LastIndex()
+	if last+1-first != 1 {
+		t.Fatalf("the records owner holds %d entries after a checkpoint", last+1-first)
+	}
+	got := r.hs[0].recs.peers
+	if len(got) != len(want) {
+		t.Fatalf("after a restart the records are %+v, before it %+v", got, want)
+	}
+	for i := range want {
+		if got[i].node != want[i].node || got[i].log != want[i].log || got[i].heard != want[i].heard || got[i].deleted != want[i].deleted {
+			t.Fatalf("after a restart the records are %+v, before it %+v", got, want)
+		}
+	}
+}
+
+// A log an older release wrote holds one records entry per version at increasing indexes: a
+// restart loads the last, and the next version, written at index 1, replaces them all.
+func TestCtlVoterRecordsOfAnOlderReleaseLoad(t *testing.T) {
+	r := compactingRun(t, 0)
+	h := r.hs[0]
+	set := func(log uint64) []byte {
+		return append(le.AppendUint64(le.AppendUint32(nil, 100), log), recordHeard)
+	}
+	for ver := uint64(1); ver <= 3; ver++ {
+		r.do(0, func(ctx *core.Context, out *CtlHostOutput) {
+			rs := &h.recs
+			rs.ent[0] = raftpb.Entry{Index: ver, Term: 1, Data: set(10 + ver)}
+			rs.st.Append(rs.ent[:])
+			rs.round = raftshard.Round{Entries: rs.ent[:], HardState: raftpb.HardState{Term: 1}}
+			h.fail(h.disk.Write(ctx, recordsOwner, ver, &rs.round, &h.lout), out)
+		})
+		r.run(StepInterval)
+	}
+	r.restart(0)
+	h = r.hs[0]
+	if p := h.recs.peers; len(p) != 1 || p[0].log != 13 || h.recs.durable != 3 {
+		t.Fatalf("an older release's records load as %+v at version %d", p, h.recs.durable)
+	}
+	r.do(0, func(ctx *core.Context, out *CtlHostOutput) {
+		h.recs.peer(100).log, h.recs.peer(100).ver = 20, 0
+		h.fail(h.writeRecords(ctx), out)
+	})
+	r.run(StepInterval)
+	r.restart(0)
+	if p := r.hs[0].recs.peers; len(p) != 1 || p[0].log != 20 || r.hs[0].recs.durable != 4 {
+		t.Fatalf("the records written over an older release's load as %+v at version %d", p, r.hs[0].recs.durable)
 	}
 }

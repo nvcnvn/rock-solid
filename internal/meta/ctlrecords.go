@@ -12,8 +12,10 @@ import (
 
 // A voter records each peer's log durably before it acts on the peer's first message under it,
 // and drops any message under another log (LostLogFenced in models/voters). Its records go to its
-// disk log as entries of an owner of their own, each entry the whole set, the newest one current;
-// a hard state of term 1 and commit 0 keeps every entry in a checkpoint's rewrite.
+// disk log as entries of an owner of their own, each the whole set at index 1 with its version for
+// term, so each replaces the one before; a hard state of term 1 and commit 0 keeps that entry in a
+// checkpoint's rewrite, which leaves every older round dead. A log an older release wrote holds
+// one entry per version at increasing indexes, the last one current.
 const recordsOwner = 2
 
 // peerRecordBytes is a record's encoding: node, log ID, flags (recordHeard, recordDeleted).
@@ -66,17 +68,21 @@ func (r *records) peer(node uint32) *peerLog {
 
 func (p *peerLog) durableIn(r *records) bool { return p.ver != 0 && p.ver <= r.durable }
 
-// load takes the newest entry a restart replayed.
+// load takes the newest entry a restart replayed, its version the highest of the entries' terms
+// and indexes.
 func (r *records) load() error {
 	last, _ := r.st.LastIndex()
 	if last == 0 {
 		return nil
 	}
-	ents, err := r.st.Entries(last, last+1, math.MaxUint64)
+	ents, err := r.st.Entries(1, last+1, math.MaxUint64)
 	if err != nil {
 		return err
 	}
-	b := ents[0].Data
+	for _, e := range ents {
+		last = max(last, e.Term)
+	}
+	b := ents[len(ents)-1].Data
 	if len(b)%peerRecordBytes != 0 {
 		return raftshard.ErrBadRound
 	}
@@ -98,8 +104,7 @@ func (h *CtlHost) writeRecords(ctx *core.Context) error {
 	if r.flight || !slices.ContainsFunc(r.peers, func(p peerLog) bool { return p.ver == 0 }) {
 		return nil
 	}
-	last, _ := r.st.LastIndex()
-	ver := last + 1
+	ver := r.durable + 1
 	data := make([]byte, 0, peerRecordBytes*len(r.peers))
 	for i := range r.peers {
 		p := &r.peers[i]
@@ -115,7 +120,7 @@ func (h *CtlHost) writeRecords(ctx *core.Context) error {
 		}
 		data = append(le.AppendUint64(le.AppendUint32(data, p.node), p.log), flags)
 	}
-	r.ent[0] = raftpb.Entry{Index: ver, Term: 1, Data: data}
+	r.ent[0] = raftpb.Entry{Index: 1, Term: ver, Data: data}
 	r.st.Append(r.ent[:])
 	r.round = raftshard.Round{Entries: r.ent[:], HardState: raftpb.HardState{Term: 1}}
 	r.flight = true
