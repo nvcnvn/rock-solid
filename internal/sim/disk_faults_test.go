@@ -394,3 +394,39 @@ func TestDiskTrim(t *testing.T) {
 		t.Fatalf("trim past the end: %+v", ev)
 	}
 }
+
+// A sticky bad region fails or damages every read of its blocks, again and again, until each block is written; a block written is sound and the rest stay bad.
+func TestAStickyBadRegionHoldsUntilWritten(t *testing.T) {
+	t.Parallel()
+	for _, effect := range []FaultEffect{FailIO, DamageRead} {
+		p := NewPool(1<<20, 0)
+		d := NewDiskWith(64, DiskSettings{Seed: 3, Latency: DefaultDiskLatency})
+		d.Put(10, filled(7, 4))
+		d.StickyBad(11, 12, effect)
+		read := func(lba core.LBA, n int) ([]byte, core.DiskError) {
+			a := readAction(t, p, 1, lba, n)
+			ev := d.Execute(p, &a)
+			return p.Bytes(a.Buf)[:n*core.BlockSize], ev.Err
+		}
+		for range 3 {
+			got, err := read(10, 4)
+			switch {
+			case effect == FailIO && err != core.DiskIO:
+				t.Fatalf("a read over the region: %v", err)
+			case effect == DamageRead && (err != core.DiskOK || bytes.Equal(got, filled(7, 4)) || !bytes.Equal(got[:core.BlockSize], filled(7, 1)) || !bytes.Equal(got[3*core.BlockSize:], filled(7, 1))):
+				t.Fatalf("a read over the damaging region: %v, damage outside it or none", err)
+			}
+		}
+		if got, err := read(13, 1); err != core.DiskOK || !bytes.Equal(got, filled(7, 1)) {
+			t.Fatalf("a read past the region: %v", err)
+		}
+		w := writeAction(t, p, 2, 11, filled(9, 1))
+		d.Execute(p, &w)
+		if got, err := read(11, 1); err != core.DiskOK || !bytes.Equal(got, filled(9, 1)) {
+			t.Fatalf("a read of the block written: %v", err)
+		}
+		if got, err := read(12, 1); err == core.DiskOK && bytes.Equal(got, filled(7, 1)) {
+			t.Fatal("the block not written read sound")
+		}
+	}
+}

@@ -57,6 +57,8 @@ type Disk struct {
 	unflushed   []blockWrite
 	faults      []Fault
 	misdirected []MisdirectedWrite
+	// bad is the sticky bad blocks and what a read of each does, until a write lands on it.
+	bad map[core.LBA]FaultEffect
 }
 
 // viewBlock is what reads see of a block whose view differs from its durable content: ok false
@@ -203,6 +205,7 @@ func NewDiskWith(blocks uint64, s DiskSettings) *Disk {
 		rand:     root.Fork(),
 		durable:  map[core.LBA][]byte{},
 		ahead:    map[core.LBA]viewBlock{},
+		bad:      map[core.LBA]FaultEffect{},
 	}
 }
 
@@ -292,7 +295,7 @@ func (d *Disk) read(pool core.BufPool, a *core.Action, op DiskOp) core.DiskError
 	}
 	dst := pool.Bytes(a.Buf)[:a.Len]
 	f := d.fault(op)
-	if f != nil && f.Effect == FailIO {
+	if f != nil && f.Effect == FailIO || d.badRead(a.LBA, op.Blocks, FailIO) {
 		d.rand.Fill(dst)
 		return core.DiskIO
 	}
@@ -300,6 +303,9 @@ func (d *Disk) read(pool core.BufPool, a *core.Action, op DiskOp) core.DiskError
 		blk := dst[i*core.BlockSize : (i+1)*core.BlockSize]
 		src, _ := d.view(a.LBA + core.LBA(i))
 		clear(blk[copy(blk, src):])
+		if d.badRead(a.LBA+core.LBA(i), 1, DamageRead) {
+			blk[d.rand.Below(core.BlockSize)] ^= byte(d.rand.Range(1, 255))
+		}
 	}
 	if f != nil && f.Effect == DamageRead {
 		dst[d.rand.Below(a.Len)] ^= byte(d.rand.Range(1, 255))
@@ -320,6 +326,9 @@ func (d *Disk) write(pool core.BufPool, a *core.Action, op DiskOp) core.DiskErro
 	failed := f != nil && f.Effect == FailIO
 	for i := 0; i < len(img); i += core.BlockSize {
 		d.stage(at+core.LBA(i/core.BlockSize), compact(img[i:i+core.BlockSize]), failed)
+		if !failed {
+			delete(d.bad, at+core.LBA(i/core.BlockSize))
+		}
 	}
 	if failed {
 		return core.DiskIO
@@ -609,4 +618,36 @@ func (d *Disk) FailReads(lbas ...core.LBA) {
 		ps[i] = OnBlocks(lba, lba)
 	}
 	d.Inject(Fault{Effect: FailIO, When: And(OnKind(core.ActDiskRead), Or(ps...))})
+}
+
+// StickyBad makes blocks first to last inclusive bad until a write lands on each, as a drive's
+// unreadable or decaying sectors are until it remaps them on write: every read touching one fails
+// with DiskIO (effect FailIO) or returns its bytes with one damaged (DamageRead).
+func (d *Disk) StickyBad(first, last core.LBA, effect FaultEffect) {
+	if !d.inRange(first, uint64(last-first)+1) || effect != FailIO && effect != DamageRead {
+		panic(fmt.Sprintf("sim: sticky bad blocks %d-%d, effect %d", first, last, effect))
+	}
+	for lba := first; lba <= last; lba++ {
+		d.bad[lba] = effect
+	}
+}
+
+// StickyBadLeft is how many blocks from first to last inclusive are still bad.
+func (d *Disk) StickyBadLeft(first, last core.LBA) int {
+	n := 0
+	for lba := first; lba <= last; lba++ {
+		if _, ok := d.bad[lba]; ok {
+			n++
+		}
+	}
+	return n
+}
+
+func (d *Disk) badRead(lba core.LBA, n uint64, effect FaultEffect) bool {
+	for i := range n {
+		if e, ok := d.bad[lba+core.LBA(i)]; ok && e == effect {
+			return true
+		}
+	}
+	return false
 }
