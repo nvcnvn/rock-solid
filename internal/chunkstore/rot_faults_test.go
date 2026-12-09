@@ -268,3 +268,13 @@ func TestAnUnreadableBlockOfARefilledMemberIsRepaired(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Regression (seed 589 of the rot run): two members list a chunk left unfound, its recovery
+// waiting, and one has a bad copy of a block of it the third holds whole; the scrub skipped
+// listed chunks, so the copy stayed bad.
+func TestTheScrubRepairsABadBlockOfAListedChunk(t *testing.T) {
+	t.Parallel()
+	if err := runRot(t, 589); err != nil {
+		t.Fatal(err)
+	}
+}
