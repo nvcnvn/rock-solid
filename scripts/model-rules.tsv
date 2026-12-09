@@ -76,6 +76,11 @@ epoch/neg-recover-no-source	chunkstore.clearNoSource	TestPlantedPeeringBugsBreak
 epoch/neg-refill-sole-holder	chunkstore.refillSoleHolder	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-remove-before-recovered	chunkstore.removeOnActivation	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-reorder-after-other-primary	chunkstore.reorderAfterOther	TestPlantedBugsBreakTheirTraces
+epoch/neg-repair-any-version	open	Read repair's model rules have plants
+epoch/neg-repair-late	open	Read repair's model rules have plants
+epoch/neg-repair-merge-on-rot	open	Read repair's model rules have plants
+epoch/neg-repair-refill-any-version	open	Read repair's model rules have plants
+epoch/neg-repair-refill-late	open	Read repair's model rules have plants
 epoch/neg-replace-up	meta.replaceUp	TestPlantedReplaceUpDeletesAnUpMember
 epoch/neg-report-before-activate	chunkstore.reportDecided	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-restart-no-ask	chunkstore.neverAsk	TestPlantedPeeringBugsBreakTheFaultRun

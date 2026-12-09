@@ -78,6 +78,8 @@ epoch/ci-restarts-at2-maint.cfg	383
 epoch/ci-restarts-at2.cfg	287
 epoch/ci-restarts-at3.cfg	309
 epoch/ci-restarts-moved.cfg	394
+epoch/ci-rot-refill.cfg	86
+epoch/ci-rot.cfg	119
 epoch/ci-sources-lister-one.cfg	597
 epoch/ci-sources-lister.cfg	147
 epoch/ci-sources-move.cfg	175
@@ -163,6 +165,11 @@ epoch/neg-recovery-read-old-disk.cfg	16
 epoch/neg-refill-sole-holder.cfg	42
 epoch/neg-remove-before-recovered.cfg	5
 epoch/neg-reorder-after-other-primary.cfg	631
+epoch/neg-repair-any-version.cfg	3
+epoch/neg-repair-late.cfg	3
+epoch/neg-repair-merge-on-rot.cfg	1
+epoch/neg-repair-refill-any-version.cfg	1
+epoch/neg-repair-refill-late.cfg	2
 epoch/neg-replace-up.cfg	1
 epoch/neg-replay-clears-later-list.cfg	173
 epoch/neg-replay-forgets-drops.cfg	541
