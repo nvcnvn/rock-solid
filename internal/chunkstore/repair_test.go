@@ -212,3 +212,36 @@ func TestABlockAMemberDownMayHoldIsNotCountedLost(t *testing.T) {
 		t.Fatalf("a block the down member was not asked for counts lost: %+v", lost)
 	}
 }
+
+// Regression (seeds 2 and 754 of TestReplicatedWritesSurviveFaults): a repair logged a bad block of
+// a chunk slot as a copy entry, which moved the block out of the slot and left the slot in use with
+// no map naming it as one. A slot's bad block is left in place: the scrub finds it and moves nothing.
+func TestABadBlockInAChunkSlotIsLeftInItsSlot(t *testing.T) {
+	t.Parallel()
+	set := sim.DefaultSettings()
+	set.PoolBytes = 64 << 20
+	edit := func(cfg *Config) {
+		faultConfig(slotDisks)(cfg)
+		scrubbing(4_000_000)(cfg)
+	}
+	c := newRClusterOnDisks(t, rtable(4, 2), sim.New(1, set), edit, slotSeedGeometry)
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, core.BlocksPerChunk, 0xaa)
+	m := (c.primary(pg0) + 1) % 3
+	e, _ := c.reps[m].Store().Index().Lookup(testPool, ch, 5)
+	if _, inSlot := c.reps[m].Store().Index().slotOf(e); !inSlot {
+		t.Fatalf("the member's whole-chunk write took no slot: %+v", e)
+	}
+	bad := c.rotAt(m, ch, 5, 0)
+	c.runFor(10_000_000)
+	c.settle()
+	if at := c.storedAt(m, ch, 5); at != bad {
+		t.Fatalf("the slot's block moved to %d", at)
+	}
+	if err := c.reps[m].Store().CheckSlots(); err != nil {
+		t.Fatal(err)
+	}
+	if sc := c.reps[m].Store().ScrubStats(); sc.Passes == 0 {
+		t.Fatalf("the scrub made no pass: %+v", sc)
+	}
+}
