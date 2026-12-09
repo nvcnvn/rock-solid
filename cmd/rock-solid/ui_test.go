@@ -484,7 +484,7 @@ func TestNodesScreen(t *testing.T) {
 	}
 	body := screenFunc(t, "nodesScreen")
 	for _, want := range []string{"n.mark", "n.kubernetes", "n.read", "n.cant_reach", "n.release", "n.build", "n.error", "n.unanswered_loops",
-		"d.state_name", "d.concerns", "d.member_ack_p99_us", "d.not_reported_by_its_node", "d.over_temperature", "d.failing", "hl.io_errors", "hl.checksum_errors", "hl.media_errors", "hl.wear_percent", "hl.temperature_kelvin",
+		"diskState(d)", "d.concerns", "d.member_ack_p99_us", "d.not_reported_by_its_node", "d.over_temperature", "d.failing", "hl.io_errors", "hl.checksum_errors", "hl.media_errors", "hl.wear_percent", "hl.temperature_kelvin",
 		`screenLink("disk"`, "openAction(n.node", `"maintenance"`, `"hold"`, `"refill"`, `"out-of-service"`, "g.audit_log", "au.operator"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("nodesScreen lacks %s", want)

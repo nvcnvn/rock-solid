@@ -393,6 +393,8 @@ func TestDiskVerdictWeighsFillWearAndIfLost(t *testing.T) {
 			[]string{"near full: 86% live against its 90% write limit", "wears fast: write amplification 6.1", "if it fails, 1 PG left with one clean copy or none: 1.0"}},
 		{"full", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 90, LogFill: LogFill{LimitBlocks: 90}}, 3, Unavailable,
 			[]string{"full: 90% live, at its 90% write limit, so its pool refuses writes that add data"}},
+		{"near full", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 86, LogFill: LogFill{LimitBlocks: 90}}, 3, Degraded, []string{"near full: 86% live against its 90% write limit"}},
+		{"in maintenance", DiskStatus{Disk: 1, Mark: "up", Maintenance: true}, 3, Degraded, []string{"in maintenance"}},
 		{"high amplification on little data", DiskStatus{Disk: 1, Mark: "up", Blocks: 1000, Writes: LogWrites{Data: 99, Disk: 990}}, 3, Healthy, nil},
 		{"too hot", DiskStatus{Disk: 1, Mark: "up", OverTemperature: true}, 3, Degraded, []string{"outside its temperature thresholds, by the drive's own warning"}},
 		{"failing, a short PG keeps its copy", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, 2, AtRisk, []string{"failing: 3 media errors in the last day", "if it fails, 1 PG left with one clean copy or none: 1.0"}},
@@ -400,7 +402,7 @@ func TestDiskVerdictWeighsFillWearAndIfLost(t *testing.T) {
 		{"failing", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, 3, Degraded, []string{"failing: 3 media errors in the last day"}},
 		{"down", DiskStatus{Disk: 1, Mark: "down"}, 2, Degraded, []string{"down in the cluster map"}},
 	} {
-		st := &Status{PGs: []PGStatus{members(tc.clean)}}
+		st := &Status{PGs: []PGStatus{members(tc.clean)}, Pools: []PoolState{{Pool: 1, NearFull: true, Full: tc.name == "full"}}}
 		d := tc.disk
 		st.diskVerdict(&d)
 		if d.State != tc.state || d.StateName != StateName(tc.state) || !slices.Equal(d.Concerns, tc.want) {
@@ -504,7 +506,7 @@ func TestDiskVerdictPastItsWearRatingIsNotHealthy(t *testing.T) {
 
 // A disk's verdict rates a fact as the rule that fires on it does: a failing disk is degraded
 // (failing_disk), at risk only where a degraded PG needs its copy (failing_needed), and a disk at
-// its write limit makes its pool Full, unavailable for writes that add data (pool_full).
+// its write limit, once its pool is Full, unavailable for writes that add data (pool_full).
 func TestDiskVerdictRatesAsTheRulesDo(t *testing.T) {
 	healthy := PGStatus{Pool: 1, PG: 0, Replicas: 3, Clean: 3, Known: true,
 		Members: []PGMember{{Disk: 1, Mark: "up"}, {Disk: 2, Mark: "up"}, {Disk: 3, Mark: "up"}}}
@@ -516,7 +518,7 @@ func TestDiskVerdictRatesAsTheRulesDo(t *testing.T) {
 		{"failing", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, Degraded},
 		{"full", DiskStatus{Disk: 1, Mark: "up", Blocks: 100, Fill: 90, LogFill: LogFill{LimitBlocks: 90}}, Unavailable},
 	} {
-		st := &Status{PGs: []PGStatus{healthy}}
+		st := &Status{PGs: []PGStatus{healthy}, Pools: []PoolState{{Pool: 1, Full: true}}}
 		d := tc.disk
 		st.diskVerdict(&d)
 		if d.State != tc.want {

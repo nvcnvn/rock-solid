@@ -88,7 +88,8 @@ function count(list, classify) {
   return [...segs.values()].sort((a, b) => a.cls.localeCompare(b.cls));
 }
 
-const diskState = (d) => ["s" + d.state, d.state_name];
+// diskState is a disk's verdict; a healthy one its node did not report shows grey, as nothing says it is healthy but the leader.
+const diskState = (d) => !d.state && d.not_reported_by_its_node ? ["s5", "healthy as far as reported"] : ["s" + d.state, d.state_name];
 const pgState = (p) => p.health === 3 ? ["s3", "unavailable"] : !p.known ? ["s5", "unknown"] : p.health === 2 ? ["s2", "at risk"] : p.health === 1 ? ["s1", "short"] : ["s0", "all copies"];
 
 // groupState names a metadata group's state: halted, without a majority of its voters up, short a voter, or healthy.
@@ -427,7 +428,7 @@ function nodesScreen(st) {
   };
   const diskRows = st.disks.map((d) => h("tr", {},
     h("td", {}, screenLink("disk", d.disk, "disk " + d.disk), h("div", { class: "none" }, nodeName(d.node))),
-    h("td", { class: "s" + d.state }, h("b", { class: "fg" }, d.state_name), d.concerns.map((w) => h("div", { class: "none" }, w))),
+    h("td", { class: diskState(d)[0] }, h("b", { class: "fg" }, diskState(d)[1]), d.concerns.map((w) => h("div", { class: "none" }, w))),
     h("td", {}, d.mark, d.drain || d.class_drain ? h("div", { class: "none" }, "draining") : null),
     h("td", {}, d.not_reported_by_its_node ? h("span", { class: "none" }, "not reported") : d.blocks ? pct(100 * d.fill_blocks / d.blocks) : h("span", { class: "none" }, "no size reported")),
     h("td", {}, d.member_ack_p99_us ? (d.member_ack_p99_us / 1000).toFixed(1) + " ms" : h("span", { class: "none" }, "none reported")),

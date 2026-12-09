@@ -930,6 +930,16 @@
     "write_amplification": 4.5,
     "write_amplification_verdict": "moderate",
     "write_amplification_why": "3 to 5, what uniform random overwrites cost a disk between about 77% and 81% full: the drive wears that many times faster than its data is written",
+    "now": [
+      {
+        "state": 2,
+        "state_name": "at risk",
+        "rule": "one_clean_copy",
+        "text": "1 PG with one clean copy of some chunk",
+        "explain": "rock-solid explain pg 1.1",
+        "action": "bring the down members back before anything else fails"
+      }
+    ],
     "pgs": [
       {
         "pool": 1,
@@ -1095,6 +1105,32 @@
       {
         "pool": 1,
         "pg": 1
+      }
+    ],
+    "now": [
+      {
+        "state": 2,
+        "state_name": "at risk",
+        "rule": "one_clean_copy",
+        "text": "1 PG with one clean copy of some chunk",
+        "explain": "rock-solid explain pg 1.1",
+        "action": "bring the down members back before anything else fails"
+      },
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "pg_short",
+        "text": "5 PGs with fewer clean copies than they should have",
+        "explain": "rock-solid explain pg 1.0",
+        "action": "wait for recovery"
+      },
+      {
+        "state": 1,
+        "state_name": "degraded",
+        "rule": "member_down",
+        "text": "node-3 is down in the cluster map",
+        "explain": "rock-solid explain node node-3",
+        "action": "bring the node back before its refill starts"
       }
     ],
     "coming_up": [

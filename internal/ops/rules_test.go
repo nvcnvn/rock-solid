@@ -37,6 +37,7 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"group_short": func(c *cluster) { c.down(3, 0) },
 	"maintenance": func(c *cluster) {
+		c.node(10).Ctl.Disks[0].Maintenance = true
 		for _, g := range c.node(10).Ctl.Table.Pools[0].PGs {
 			for i := range g.Members {
 				if g.Members[i].Disk == 1 {
