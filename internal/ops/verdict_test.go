@@ -1,6 +1,9 @@
 package ops
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // emptyDisk adds disk 4 on node 1, up, holding no PG member.
 func emptyDisk(c *cluster) {
@@ -40,3 +43,39 @@ func TestNoDiskDownOrInMaintenanceIsWorseThanItsCluster(t *testing.T) {
 		})
 	}
 }
+
+// The disk a near-full concern names reads no worse than the cluster while the leader's figures,
+// read apart from the node's, have not raised NearFull yet.
+func TestNearFullDiskWaitsForThePool(t *testing.T) {
+	c := newCluster(1)
+	d := &c.node(1).Disks[0]
+	d.Blocks, d.Fill, d.LogFill.LimitBlocks = 1000, 860, 950
+	st := c.status()
+	for _, d := range st.Disks {
+		if d.State > st.State {
+			t.Errorf("disk %d is %s (%q) while status is %s", d.Disk, d.StateName, d.Concerns, st.Name)
+		}
+	}
+}
+
+// The other side of one severity per fact: a disk an item names is at least that item's state.
+func TestNoDiskIsBetterThanItsItem(t *testing.T) {
+	for id, set := range scenarios {
+		c := newCluster(1)
+		set(c)
+		st := c.status()
+		for _, it := range append(st.Now, st.Coming...) {
+			n, ok := strings.CutPrefix(it.Explain, "rock-solid explain disk ")
+			if !ok {
+				continue
+			}
+			for _, d := range st.Disks {
+				if n == strconvU(d.Disk) && d.State < it.State {
+					t.Errorf("rule %s: disk %d is %s (%q) while its item %s is %s", id, d.Disk, d.StateName, d.Concerns, it.Rule, it.Name)
+				}
+			}
+		}
+	}
+}
+
+func strconvU(d uint32) string { return strings.TrimPrefix(explainDisk(d), "rock-solid explain disk ") }
