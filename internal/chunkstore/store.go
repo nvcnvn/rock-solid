@@ -251,6 +251,8 @@ type fetch struct {
 	hdrLen  uint32
 	waiting int
 	err     error
+	// hdrFailed is set once the read of the record header failed, leaving no checksum to repair by.
+	hdrFailed bool
 }
 
 type flushWait struct {
@@ -1673,7 +1675,7 @@ func (s *Store) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	}
 	s.completed(ev.IO)
 	if ev.IO&fetchIOBit != 0 {
-		s.fetchDone(ctx, int32(uint64(ev.IO)&^fetchIOBit>>1), ev.Err, out)
+		s.fetchDone(ctx, int32(uint64(ev.IO)&^fetchIOBit>>1), uint64(ev.IO)&1, ev.Err, out)
 	} else if ev.IO&cleanIOBit != 0 {
 		s.cleanReadDone(ctx, int(uint64(ev.IO)&^cleanIOBit), ev.Err)
 	} else if s.rec != nil {
@@ -1693,68 +1695,6 @@ func (s *Store) OnLog(ctx *core.Context, ev *disklog.Event, out *Output) {
 		return
 	}
 	s.pump(ctx, out)
-}
-
-func (s *Store) fetchDone(ctx *core.Context, fi int32, derr core.DiskError, out *Output) {
-	f := &s.fetches[fi]
-	if derr != core.DiskOK && f.err == nil {
-		f.err = derr
-		s.ioErrs.add(ctx.Now)
-	}
-	if f.waiting--; f.waiting > 0 {
-		return
-	}
-	if f.err == nil {
-		f.err = s.verify(ctx, fi)
-		if f.waiting > 0 {
-			return
-		}
-		if errors.Is(f.err, disklog.ErrBadChecksum) {
-			s.sumErrs.add(ctx.Now)
-		}
-	}
-	if f.err == nil {
-		s.keep(ctx, f)
-	}
-	oi := f.op
-	o := &s.ops[oi]
-	remote := s.repair(f, o, out)
-	if f.err != nil && o.err == nil && !remote {
-		o.err = f.err
-	}
-	if f.err == nil || remote {
-		s.deliver(ctx, f, o)
-	}
-	ctx.Pool.Free(f.data)
-	ctx.Pool.Free(f.hdr)
-	f.lba = 0
-	s.freeFetch = append(s.freeFetch, fi)
-	if len(s.freed) > 0 && s.rec == nil {
-		s.freeSlots(false)
-	}
-	if remote {
-		return
-	}
-	if o.reads--; o.reads > 0 {
-		return
-	}
-	if o.kind == opRead {
-		s.finishRead(ctx, oi, out)
-		return
-	}
-	s.orderWaiting(ctx, o.chunk, out)
-}
-
-func (s *Store) rereadHeader(ctx *core.Context, fi int32, blocks uint32) error {
-	f := &s.fetches[fi]
-	hdr, err := ctx.Pool.Alloc(int(blocks) * core.BlockSize)
-	if err != nil {
-		return err
-	}
-	ctx.Pool.Free(f.hdr)
-	f.hdr, f.hdrLen, f.waiting = hdr, blocks, 1
-	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 1), LBA: f.header, Buf: hdr, Len: uint64(blocks) * core.BlockSize})
-	return nil
 }
 
 func (s *Store) deliver(ctx *core.Context, f *fetch, o *op) {

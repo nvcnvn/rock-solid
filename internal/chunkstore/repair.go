@@ -105,7 +105,10 @@ func (r *repairs) noteLost(f BaseFetch, lost bool) {
 	}
 }
 
-func (s *Store) verify(ctx *core.Context, fi int32) error {
+// verify checks fetch fi's data against the checksums its record header gives, and lists in
+// s.rep.bad each block that fails, with its checksum when the header is sound. After a failed
+// data read every block is listed.
+func (s *Store) verify(ctx *core.Context, fi int32, failed bool) error {
 	f := &s.fetches[fi]
 	s.rep.bad = s.rep.bad[:0]
 	offset := uint32(uint64(f.header) % uint64(s.sb.SegmentBlocks))
@@ -131,9 +134,10 @@ func (s *Store) verify(ctx *core.Context, fi int32) error {
 			return err
 		}
 		if err != nil {
+			s.rep.bad = s.rep.bad[:0]
 			return err
 		}
-		if core.CRC32C(data[int(k)*core.BlockSize:][:core.BlockSize]) != crc {
+		if failed || core.CRC32C(data[int(k)*core.BlockSize:][:core.BlockSize]) != crc {
 			s.rep.bad = append(s.rep.bad, badBlock{k: k, sum: crc, summed: true})
 		}
 	}
@@ -154,8 +158,7 @@ func (s *Store) repair(f *fetch, o *op, out *Output) bool {
 	if !checksum && !errors.Is(f.err, core.DiskIO) || o.req.Base || len(s.rep.bad) == 0 && checksum {
 		return false
 	}
-	if !checksum {
-		s.rep.bad = s.rep.bad[:0]
+	if !checksum && len(s.rep.bad) == 0 {
 		for k := range f.n {
 			s.rep.bad = append(s.rep.bad, badBlock{k: k})
 		}

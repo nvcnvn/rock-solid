@@ -1,6 +1,8 @@
 package chunkstore
 
 import (
+	"errors"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
@@ -92,4 +94,80 @@ func (s *Store) free(ctx *core.Context, seg uint32) error {
 
 func fetchIO(fi int32, part uint64) core.IOID {
 	return core.IOID(fetchIOBit | uint64(fi)<<1 | part)
+}
+
+// fetchDone takes the completion of part of fetch fi, 0 its data and 1 its record header. A data
+// read that fails still has its header read, so the checksums it gives decide which member's copy
+// repairs each block, as after a checksum failure.
+func (s *Store) fetchDone(ctx *core.Context, fi int32, part uint64, derr core.DiskError, out *Output) {
+	f := &s.fetches[fi]
+	if derr != core.DiskOK {
+		if f.err == nil {
+			f.err = derr
+			s.ioErrs.add(ctx.Now)
+		}
+		f.hdrFailed = f.hdrFailed || part == 1
+	}
+	if f.waiting--; f.waiting > 0 {
+		return
+	}
+	switch {
+	case f.err == nil:
+		f.err = s.verify(ctx, fi, false)
+		if f.waiting > 0 {
+			return
+		}
+		if errors.Is(f.err, disklog.ErrBadChecksum) {
+			s.sumErrs.add(ctx.Now)
+		}
+	case f.hdrFailed:
+		s.rep.bad = s.rep.bad[:0]
+	default:
+		_ = s.verify(ctx, fi, true)
+		if f.waiting > 0 {
+			return
+		}
+	}
+	if f.err == nil {
+		s.keep(ctx, f)
+	}
+	oi := f.op
+	o := &s.ops[oi]
+	remote := s.repair(f, o, out)
+	if f.err != nil && o.err == nil && !remote {
+		o.err = f.err
+	}
+	if f.err == nil || remote {
+		s.deliver(ctx, f, o)
+	}
+	ctx.Pool.Free(f.data)
+	ctx.Pool.Free(f.hdr)
+	f.lba = 0
+	s.freeFetch = append(s.freeFetch, fi)
+	if len(s.freed) > 0 && s.rec == nil {
+		s.freeSlots(false)
+	}
+	if remote {
+		return
+	}
+	if o.reads--; o.reads > 0 {
+		return
+	}
+	if o.kind == opRead {
+		s.finishRead(ctx, oi, out)
+		return
+	}
+	s.orderWaiting(ctx, o.chunk, out)
+}
+
+func (s *Store) rereadHeader(ctx *core.Context, fi int32, blocks uint32) error {
+	f := &s.fetches[fi]
+	hdr, err := ctx.Pool.Alloc(int(blocks) * core.BlockSize)
+	if err != nil {
+		return err
+	}
+	ctx.Pool.Free(f.hdr)
+	f.hdr, f.hdrLen, f.waiting = hdr, blocks, 1
+	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 1), LBA: f.header, Buf: hdr, Len: uint64(blocks) * core.BlockSize})
+	return nil
 }
