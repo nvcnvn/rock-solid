@@ -34,6 +34,14 @@ which is where it is slowest against a local filesystem.
   full when its fullest disk is: keep the disks of a pool about the same size. `status` and
   `explain pool` report raw, usable, stored and free, and whether the pool still fits after losing its
   largest node.
+- **Deleted data** leaves the pool's stored and free figures and its disks' fill as soon as the delete
+  is made, but the disk segments it took come free only when the disk gets round to them: a whole 4 MiB
+  chunk's slot once the disk has logged about `max_replay_bytes` (64 MiB) more of other writes, or at
+  once when the disk runs short of free segments, and its segment once all 16 of its slots have; a
+  segment of smaller writes when the cleaner takes it, which it does only once the disk is short. So a nearly empty disk shows its segments in use
+  long after a delete; the fill is what `write_limit` counts. A disk's `facts` count the chunk slots
+  waiting in `replay_floor.waiting_slots`
+  ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/on-disk-format.md#chunk-slots)).
 - **Memory:** `-memory <MiB>` (`memory` in a chart storage node's entry) bounds a daemon: the Go heap is
   held at the budget less the buffers mapped outside it. 0, the default, sets no bound.
 - **Local disk:** 1 GiB per voter for its log, and up to 2 GiB of flight-recorder files per daemon under

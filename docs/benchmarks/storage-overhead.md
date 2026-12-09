@@ -75,10 +75,17 @@ What the data sets cost, read off the table:
 - **A delete** frees nothing on a disk this empty: the cleaner keeps `clean_free` segments free and has thousands,
   so the deleted half stays as dead blocks in segments of every live share (`explain disk`'s histogram).
 
-In `rep3`, the two disks that did not hold the volume's MetaStore replica took each 1 MiB-written chunk whole into
-chunk slots (128 slot segments each, 8 GiB, and 3 used segments), and the third wrote its copy into its log, as
-the one-copy pool did on every disk; the random overwrites of (ii) opened 16 more slot segments a disk, back to 128
-by (iii). After (iv) the slot segments still numbered 128 a disk although each disk's live blocks fell by 4 GiB:
-no slot segment came free within the 40 s settle. That is why `rep3`'s occupied rises less than three times the
-one-copy pool's at (iii) and its du rises past its occupied, since the freed slot segments' blocks stay allocated
-in the files.
+In `rep3`, two disks took each 1 MiB-written chunk whole into chunk slots (128 slot segments each, 8 GiB,
+and 3 used segments), and the third wrote its copy into its log, as the one-copy pool did on every disk.
+The third was the primary of every PG: with three equal disks, placement's ties go to the lowest disk ID,
+so it heads every PG, and at this commit a primary wrote its own copy, gated until the members held
+theirs, to the log rather than a slot; in a one-copy pool every disk is its PGs' primary. A primary's copy
+takes a slot from 2026-12-10, so a later entry should show slot segments on all three disks and in the
+one-copy pool. The random overwrites of (ii) opened 16 more slot segments a disk, back to 128 by (iii).
+After (iv) the slot segments still numbered 128 a disk although each disk's live blocks fell by 4 GiB: a
+slot a delete empties waits for the replay floor to pass the delete, which on a disk with room takes about
+`max_replay_bytes` (64 MiB) more log records, and the deletes logged a few MiB
+([Chunk slots](../design/on-disk-format.md#chunk-slots)); (iii)'s 100,000 files logged enough, which is
+what freed (ii)'s 16. That is why `rep3`'s occupied rises less than three times the one-copy pool's at
+(iii) and its du rises past its occupied, since the freed slot segments' blocks stay allocated in the
+files.
