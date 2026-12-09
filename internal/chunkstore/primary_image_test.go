@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // imageAfterLoss is rep2 with no restart and no move: Y reaches the primary alone as the interval ends, so the next peering
@@ -117,5 +119,56 @@ func TestAnUpMemberUnderAnotherPrimaryCarriesNoImage(t *testing.T) {
 	}
 	if v, ok := c.reps[n].imaged(pg0, ch); ok {
 		t.Fatalf("disk %d, an up member under disk %d, carries an image of %v at %#x", p, m, ch, v)
+	}
+}
+
+// rep2, min_live 2: v1 and then v2 are acknowledged on both members; v3 reaches the primary alone and the member crashes with
+// v2's block rotted, so it reports v2 in doubt over v1. The next peering keeps v2: the primary drops its own gated v3 and
+// lists the chunk under the image flag, holding v2 whole, the member lists it for v2. Before recovery an edit puts the member
+// first, both up. The old primary, listed only for its own dropped write and holding v2 whole, is v2's source.
+func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
+	t.Parallel()
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	if rp, ok := r.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("v2 answered %+v %v", rp, ok)
+	}
+	c.settle()
+	ms := r.members()
+	p, m := ms[0].Disk, ms[1].Disk
+	pn, mn := c.node(p), c.node(m)
+	v2 := c.newest(pn, ch)
+	r.recovery(false)
+	c.rotAt(mn, ch, 0, sim.DamageRead)
+	c.s.Partition(uint32(pn), uint32(mn), true)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, core.BlockSize))
+	c.runFor(5_000)
+	c.s.Crash(uint32(mn), func(int, int, core.LBA) bool { return false })
+	c.s.Heal(uint32(pn), uint32(mn))
+	c.s.Restart(uint32(mn))
+	r.tick(10_000_000)
+	if l := c.listed(pn, ch); l.Listed != v2 || !l.Image || l.Whole != v2 {
+		t.Fatalf("primary %+v: the shape needs it listing %#x for its dropped write under the image flag", l, v2)
+	}
+	if l := c.listed(mn, ch); l.Listed != v2 || l.Whole == v2 {
+		t.Fatalf("member %+v: the shape needs it listing %#x and lacking it", l, v2)
+	}
+	r.a.edits = []Edit{{PG: pg0, Disks: []uint32{m, p}}}
+	r.tick(10_000_000)
+	if ms := r.members(); ms[0].Disk != m || ms[1].Disk != p || ms[1].Mark != MarkUp || ms[0].Mark != MarkUp {
+		t.Fatalf("members %v: the shape needs disk %d primary and disk %d an up member", ms, m, p)
+	}
+	r.recovery(true)
+	r.tick(30_000_000)
+	if rp, data := r.read(ch); rp.Status != StatusOK || len(data) == 0 || data[0] != 0x22 {
+		t.Fatalf("acknowledged v2 reads %+v % x", rp, data[:min(len(data), 4)])
 	}
 }
