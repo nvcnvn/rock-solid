@@ -3,6 +3,7 @@ package fsclient
 import (
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -24,5 +25,23 @@ func TestALockWaitingAcrossASessionChangeLeavesNoKeyAtItsClose(t *testing.T) {
 	h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 2})
 	if ks := lockKeys(h, ino); len(ks) != 0 {
 		t.Fatalf("the waiting lock answered %d under the new session, and its close left keys %+v", errno, ks)
+	}
+}
+
+// A flock downgrade weakens its owner's lock though the session lost its key, as an unlock lets
+// go: refused, the mount would keep the exclusive lock the process gave up, as left once it learns
+// of the fence, with no process relying on it.
+func TestAFlockDowngradeWeakensThoughTheSessionLostItsKey(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	b := otherNode(h)
+	b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 9, Live: []uint64{8}})
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true)))
+	h.m.SetSession(9, &h.out)
+	h.serve()
+	if len(h.m.leftLocks) != 1 || h.m.leftLocks[0].Mode != meta.LockFlock|meta.LockShared {
+		t.Fatalf("left locks %+v", h.m.leftLocks)
 	}
 }
