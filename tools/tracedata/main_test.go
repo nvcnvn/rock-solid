@@ -268,3 +268,24 @@ func TestRunMapsAOneSlotChangeToReplaceOnlyOnceTheOldDiskLeftThePool(t *testing.
 		}
 	}
 }
+
+func TestRunMapsARepairsCopyToARepairedLine(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),
+		rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 0, 0),
+		rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutOrder, 1, c, v, 1),
+		rec(1, trace.OutRepaired, c, 0, v, v), rec(1, trace.OutRepaired, c, 0, v, 1<<32|2)}
+	g := newGen()
+	g.run(recs)
+	var got []string
+	for _, l := range g.lines {
+		if strings.Contains(l, `"repaired"`) {
+			got = append(got, l)
+		}
+	}
+	want := []string{`[k |-> "repaired", n |-> 2, c |-> 1, v |-> 1048577, at |-> 1048577]`,
+		`[k |-> "repaired", n |-> 2, c |-> 1, v |-> 1048577, at |-> 1048578]`}
+	if !slices.Equal(got, want) {
+		t.Errorf("repaired lines %q, want %q", got, want)
+	}
+}

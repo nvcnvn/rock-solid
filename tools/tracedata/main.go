@@ -761,6 +761,9 @@ func (g *gen) run(recs []trace.Record) {
 		case trace.OutFullRead:
 			// A recovery read from a full member finding a chunk the primary left unfound is the spec's FullLate.
 			g.line(`k |-> "fullread", n |-> %d, c |-> %d, d |-> %d`, n, g.chunk(r.Fields[0]), g.disk(r.Fields[1]))
+		case trace.OutRepaired:
+			// A read repair's copy is a stutter: it holds the bytes of the version the map stores the block at.
+			g.line(`k |-> "repaired", n |-> %d, c |-> %d, v |-> %s, at |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[2]), ver(r.Fields[3]))
 		case trace.OutFull:
 			// The store turning Full is the disk's log filling, the spec's Fill.
 			g.full[g.specDisk(n)] = true

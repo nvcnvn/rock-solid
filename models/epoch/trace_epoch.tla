@@ -195,6 +195,17 @@ Took(n, w, fenceable) ==
         H == {y \in S : y.hold # 0}
     IN IF H = {} THEN S ELSE {y \in H : \A z \in H : y.hold <= z.hold}
 
+\* A read repair's copy (Mend) is a stutter: no version of any disk changes. It
+\* holds the bytes of the version the disk's map stores the block at, one the
+\* spec's disk holds (a recovery's label included), or it mapped nothing. A
+\* copy of another version's bytes, a repair that changed what a read returns,
+\* has no step. Blocks are not compared: the trace takes a write as its first
+\* block.
+RepairedMaps(l) ==
+    \/ l.at = 0
+    \/ /\ l.at = l.v
+       /\ l.v \in MapOf(ddisk[l.n], l.c) \cup {rcv[ddisk[l.n]][l.c].v}
+
 Line(l) ==
     \/ /\ l.k = "table"
        /\ \A r \in Range(l.rows) : RowMatches(r)
@@ -252,6 +263,9 @@ Line(l) ==
           THEN FullLate(l.n, ChunkPG[l.c], l.c, l.d)
           ELSE /\ l.d \in FullSources(l.n, ChunkPG[l.c], l.c)
                /\ UNCHANGED vars
+    \/ /\ l.k = "repaired"
+       /\ RepairedMaps(l)
+       /\ UNCHANGED vars
     \/ /\ l.k = "mayfail"
        /\ \/ UNCHANGED vars
           \/ /\ LostAbove(l)

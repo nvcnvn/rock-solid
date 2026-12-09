@@ -224,6 +224,10 @@ const (
 	// OutFullRead, a primary's recovery read from a member down for a full log serving the kept version of a
 	// chunk it left unfound, which finds the chunk: chunk disk.
 	OutFullRead
+	// OutRepaired, a read repair's copy of a bad block durable on the disk: chunk block, version the version of the
+	// copy's bytes, the bad copy's, and mapped the version the live map stores the block at in the copy, 0 when it
+	// mapped nothing.
+	OutRepaired
 	numNames
 )
 
@@ -375,6 +379,7 @@ var schemas = [numNames]schema{
 	OutOwnFail:        {"OwnFail", KindOutput, []field{fChunk, fVer}},
 	OutFull:           {"Full", KindOutput, nil},
 	OutFullRead:       {"FullRead", KindOutput, []field{fChunk, fDisk}},
+	OutRepaired:       {"Repaired", KindOutput, []field{fChunk, {"block", typeNum}, fVer, {"mapped", typeNum}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
