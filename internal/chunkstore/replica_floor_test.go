@@ -232,3 +232,52 @@ func TestAReadAtItsFloorDoesNotWaitForAWriteOrderedAtIt(t *testing.T) {
 		t.Fatalf("a read at floor 9 beside a write ordered at 9 and held: write answered %v, read answered %v %+v", written, ok, rp)
 	}
 }
+
+// As readAroundAFailedWrite, but the next holder reads while interval 2, which keeps the primary,
+// peers: the primary is no longer asking, and keeps serving across the interval change, though
+// peering has yet to decide 1.2 (readfloor check 2).
+func TestNoFailedWriteAppearsAfterAReadAtItsFloorWhileTheNextIntervalPeers(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.until(c.write(pg0, ch, 0, []byte{1}))
+	c.settle()
+	p := c.primary(pg0)
+	c.s.Queue(1, uint32(p), 2_000_000)
+	c.s.Node(2).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
+	w := c.write(pg0, ch, 0, []byte{2})
+	c.runFor(100_000)
+	if rp := c.reply(w); rp.Status != StatusRefused || c.newest(p, ch) != MakeVersion(1, 2) || c.newest(1, ch) != MakeVersion(1, 2) {
+		t.Fatalf("the fenced holder's write answered %+v, the primary holding %#x and disk 2 %#x", rp, c.newest(p, ch), c.newest(1, ch))
+	}
+	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
+	read := func() (Response, byte) {
+		c.nextID++
+		rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
+		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+			a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
+			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
+			return append(acts, a)
+		})
+		c.until(rd.ID)
+		rp := c.reply(rd.ID)
+		if rp.Status != StatusOK {
+			return rp, 0
+		}
+		return rp, c.cl.data[rd.ID][0]
+	}
+	c.s.Queue(1, uint32(p), 5_000_000)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), false)
+	c.runFor(100_000)
+	l := c.reps[p].leads[c.reps[p].lead(pg0)]
+	t.Logf("primary %d in interval %d: active %v serving %v asking %v", p, l.interval, l.active, l.serving, l.asking)
+	first, b1 := read()
+	c.s.Queue(1, uint32(p), 0)
+	c.untilActive()
+	c.settle()
+	second, b2 := read()
+	t.Logf("first %+v byte %d, second %+v byte %d", first, b1, second, b2)
+	if first.Status == StatusOK && second.Status == StatusOK && b1 != b2 {
+		t.Fatalf("the next holder read %#x (byte %d) at its floor while interval 2 peered, then %#x (byte %d) with no write of its own", first.Version, b1, second.Version, b2)
+	}
+}
