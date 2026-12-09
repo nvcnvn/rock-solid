@@ -207,7 +207,7 @@ func (p *replica) move(t *testing.T, chunks, blocks int) {
 	header := p.moveLBA
 	to := header + 1
 	p.moveLBA += 2
-	if p.ix.Move(1, c, b, 1, from, to, header) > 0 {
+	if p.ix.Move(1, c, e.Version, b, 1, from, to, header) > 0 {
 		p.origin[to] = p.originOf(from)
 		p.moves++
 	}

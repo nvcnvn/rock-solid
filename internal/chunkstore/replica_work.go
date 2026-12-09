@@ -55,8 +55,13 @@ func (r *Replica) drainStore(ctx *core.Context, out *ReplicaOutput) {
 		for ; b < len(r.sout.Bases); b++ {
 			r.nextID++
 			f := baseFetch{BaseFetch: r.sout.Bases[b], rid: core.RequestID(r.nextID)}
+			if f.ID == 0 && slices.ContainsFunc(r.bases, func(g baseFetch) bool { return g.ID == 0 && g.LBA == f.LBA }) {
+				continue
+			}
 			if i, ok := r.reqIndex(f.ID); ok {
 				f.pg = r.reqs[i].pg
+			} else if f.pg, ok = r.pgOf(PoolChunk{f.Pool, f.Chunk}); !ok {
+				continue
 			}
 			r.bases = append(r.bases, f)
 			r.askBase(ctx, len(r.bases)-1, out)

@@ -1,0 +1,214 @@
+package chunkstore
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// rotAt makes block b of ch bad on disk d with effect, returning the LBA it was stored at.
+func (c *rcluster) rotAt(d int, ch core.ChunkID, b uint16, effect sim.FaultEffect) core.LBA {
+	c.t.Helper()
+	e, ok := c.reps[d].Store().Index().Lookup(testPool, ch, b)
+	if !ok || e.LBA == 0 {
+		c.t.Fatalf("disk %d maps no block %d", d+1, b)
+	}
+	lba := e.BlockLBA(b)
+	if effect == 0 {
+		c.s.Node(uint32(d)).Disk(0).FlipBit(lba, 100, 1)
+	} else {
+		c.s.Node(uint32(d)).Disk(0).StickyBad(lba, lba, effect)
+	}
+	return lba
+}
+
+// storedAt is the LBA disk d's live map stores block b of ch at.
+func (c *rcluster) storedAt(d int, ch core.ChunkID, b uint16) core.LBA {
+	e, _ := c.reps[d].Store().Index().Lookup(testPool, ch, b)
+	return e.BlockLBA(b)
+}
+
+func TestARottenBlockIsReadFromAMemberAndRewritten(t *testing.T) {
+	t.Parallel()
+	for _, effect := range []sim.FaultEffect{0, sim.DamageRead} {
+		c := newRCluster(t, rtable(4, 2))
+		ch := chunkIn(pg0, 4, 0)
+		c.writeWhole(pg0, ch, 2, 1, 0xaa)
+		p := c.primary(pg0)
+		bad := c.rotAt(p, ch, 2, effect)
+		if got := c.readNow(pg0, ch, 2*core.BlockSize, core.BlockSize); !bytes.Equal(got, bytes.Repeat([]byte{0xaa}, core.BlockSize)) {
+			t.Fatalf("effect %d: the read of the rotten block answered % x...", effect, got[:8])
+		}
+		c.settle()
+		if at := c.storedAt(p, ch, 2); at == bad || at == 0 {
+			t.Fatalf("effect %d: the block is still stored at %d", effect, at)
+		}
+		if got := c.diskBlock(p, ch, 2); !bytes.Equal(got, bytes.Repeat([]byte{0xaa}, core.BlockSize)) {
+			t.Fatalf("effect %d: the rewritten block holds % x...", effect, got[:8])
+		}
+		st := c.reps[p].Store()
+		_, before := st.Errors()
+		c.readNow(pg0, ch, 2*core.BlockSize, core.BlockSize)
+		if _, after := st.Errors(); after.N != before.N || st.RepairStats().Repaired != 1 {
+			t.Fatalf("effect %d: checksum failures %d then %d, %+v", effect, before.N, after.N, st.RepairStats())
+		}
+	}
+}
+
+func TestAnUnreadableBlockIsRepaired(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 4, 0xaa)
+	p := c.primary(pg0)
+	bad := c.rotAt(p, ch, 1, sim.FailIO)
+	if got := c.readNow(pg0, ch, 0, 4*core.BlockSize); !bytes.Equal(got, bytes.Repeat([]byte{0xaa}, 4*core.BlockSize)) {
+		t.Fatal("the read over the unreadable block answered other bytes")
+	}
+	c.settle()
+	if at := c.storedAt(p, ch, 1); at == bad || at == 0 {
+		t.Fatalf("the block is still stored at %d", at)
+	}
+	if st := c.reps[p].Store(); st.RepairStats().Repaired != 4 {
+		t.Fatalf("repaired %+v; an I/O error leaves each block of its read to repair", st.RepairStats())
+	}
+}
+
+// A repair whose copy comes back after a newer write mapped the block leaves the newer version.
+func TestARepairLosesToANewerWrite(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	p := c.primary(pg0)
+	old, oldVer := c.storedAt(p, ch, 2), c.newest(p, ch)
+	c.writeWhole(pg0, ch, 2, 1, 0xbb)
+	c.call(p, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		buf, _ := ctx.Pool.AllocZeroed(core.BlockSize)
+		copy(ctx.Pool.Bytes(buf), bytes.Repeat([]byte{0xaa}, core.BlockSize))
+		r.st.SupplyBase(ctx, BaseFetch{Pool: testPool, Chunk: ch, Block: 2, Version: oldVer, LBA: old}, buf, nil, &r.sout)
+		r.drain(ctx, out)
+	})
+	c.settle()
+	if st := c.reps[p].Store(); len(st.rep.sent) != 0 {
+		t.Fatalf("the repair's copy is still in the log's hands: %d", len(st.rep.sent))
+	}
+	if got := c.diskBlock(p, ch, 2); !bytes.Equal(got, bytes.Repeat([]byte{0xbb}, core.BlockSize)) {
+		t.Fatalf("the block holds % x... after a late repair", got[:8])
+	}
+	if e, _ := c.reps[p].Store().Index().Lookup(testPool, ch, 2); e.Version == oldVer {
+		t.Fatal("the live map went back to the old version")
+	}
+}
+
+// A repair's fetch holds nothing on the disk while a member answers, and a base fetch has no
+// deadline: the bad block can be overwritten, its segment cleaned, freed and reused, and a later
+// version of the same block logged at the same LBA before the copy comes back. The copy entry then
+// names a source the live map stores again, under a newer version, and must leave it: the test
+// hands the store that late answer, the fetch of the first version naming the LBA the second is at.
+func TestARepairOfAnOldVersionLeavesANewerOneStoredAtItsLBA(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	p := c.primary(pg0)
+	oldVer := c.newest(p, ch)
+	c.writeWhole(pg0, ch, 2, 1, 0xbb)
+	at := c.storedAt(p, ch, 2)
+	c.call(p, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		buf, _ := ctx.Pool.AllocZeroed(core.BlockSize)
+		copy(ctx.Pool.Bytes(buf), bytes.Repeat([]byte{0xaa}, core.BlockSize))
+		r.st.SupplyBase(ctx, BaseFetch{Pool: testPool, Chunk: ch, Block: 2, Version: oldVer, LBA: at}, buf, nil, &r.sout)
+		r.drain(ctx, out)
+	})
+	c.settle()
+	if e, _ := c.reps[p].Store().Index().Lookup(testPool, ch, 2); e.Version == oldVer || e.BlockLBA(2) != at {
+		t.Errorf("the live map stores the block as %+v, was at %d", e, at)
+	}
+	if got := c.readNow(pg0, ch, 2*core.BlockSize, core.BlockSize); !bytes.Equal(got, bytes.Repeat([]byte{0xbb}, core.BlockSize)) {
+		t.Fatalf("the acknowledged write reads back % x... after a late repair of the version below it", got[:8])
+	}
+}
+
+// Recovery writes a chunk's image onto a returning or new member under one version, the chunk's,
+// while the members that took the writes hold each block under the version that wrote it: a bad
+// block on the refilled member is repaired from a clean one, which holds its bytes at another label.
+func TestABadBlockRecoveryWroteIsRepaired(t *testing.T) {
+	t.Parallel()
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(20_000_000))
+	a := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, a, 0, 1, 5)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	c.writeWhole(pg0, a, 1, 1, 6)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkUp) }), true)
+	c.runFor(RetryAfter)
+	c.settle()
+	if x := c.listed(2, a); x.ListedIn != 0 {
+		t.Fatalf("disk 3 still lists the chunk: %+v", x)
+	}
+	c.blockIs(2, a, 0, 5)
+	e2, _ := c.reps[2].Store().Index().Lookup(testPool, a, 0)
+	e0, _ := c.reps[0].Store().Index().Lookup(testPool, a, 0)
+	t.Logf("block 0 is at version %#x on disk 1 and %#x on refilled disk 3", e0.Version, e2.Version)
+	bad := c.rotAt(2, a, 0, 0)
+	c.runFor(45_000_000)
+	st := c.reps[2].Store()
+	if at := c.storedAt(2, a, 0); at == bad || st.RepairStats().Unrepaired != 0 {
+		t.Fatalf("the refilled member's rotten block is still stored at %d: repair %+v, scrub %+v", at, st.RepairStats(), st.ScrubStats())
+	}
+	c.blockIs(2, a, 0, 5)
+}
+
+func TestABlockNoMemberHoldsStaysUnrepaired(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	for d := range 3 {
+		c.rotAt(d, ch, 2, 0)
+	}
+	p := c.primary(pg0)
+	id := c.read(pg0, ch, 2*core.BlockSize, core.BlockSize, p)
+	c.until(id)
+	if rp := c.reply(id); rp.Status == StatusOK {
+		t.Fatalf("a block no member holds whole answered %+v", rp)
+	}
+	c.settle()
+	st := c.reps[p].Store()
+	e, _ := st.Index().Lookup(testPool, ch, 2)
+	want := UnrepairedBlock{Pool: testPool, Chunk: ch, Block: 2, Version: e.Version, LBA: e.BlockLBA(2)}
+	if lost := st.Unrepaired(); len(lost) != 1 || lost[0] != want || st.RepairStats().Repaired != 0 {
+		t.Fatalf("unrepaired %+v, want %+v; %+v", lost, want, st.RepairStats())
+	}
+	c.writeWhole(pg0, ch, 2, 1, 0xbb)
+	if lost := st.Unrepaired(); len(lost) != 0 {
+		t.Fatalf("an overwritten block is still unrepaired: %+v", lost)
+	}
+}
+
+// A member that was not asked may hold the block whole, so a fetch that skipped one proves nothing lost.
+func TestABlockAMemberDownMayHoldIsNotCountedLost(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	p := c.primary(pg0)
+	down := (p + 1) % 3
+	c.publish(c.next(func(t *Table) { mark(t, pg0, uint32(down+1), MarkDown) }), true)
+	for d := range 3 {
+		if d != down {
+			c.rotAt(d, ch, 2, 0)
+		}
+	}
+	id := c.read(pg0, ch, 2*core.BlockSize, core.BlockSize, p)
+	c.until(id)
+	if rp := c.reply(id); rp.Status == StatusOK {
+		t.Fatalf("a block no up member holds whole answered %+v", rp)
+	}
+	c.settle()
+	if lost := c.reps[p].Store().Unrepaired(); len(lost) != 0 {
+		t.Fatalf("a block the down member was not asked for counts lost: %+v", lost)
+	}
+}

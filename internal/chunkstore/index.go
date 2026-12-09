@@ -345,7 +345,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 			x.insert(e.Pool, e.Chunk, Extent{First: e.First, Count: e.Count, Version: e.Version, LBA: lba, Header: ev.LBA}, e.Last)
 		case disklog.EntryCopy:
 			lba := ev.LBA + core.LBA(ev.HeaderBlocks) + core.LBA(ev.Payloads[i]/core.BlockSize)
-			x.move(e.Pool, e.Chunk, e.First, e.Count, e.Source, lba, ev.LBA)
+			x.move(e.Pool, e.Chunk, e.Version, e.First, e.Count, e.Source, lba, ev.LBA)
 			x.note(ev.LBA, -int(e.Count))
 		case disklog.EntrySlot:
 			x.insert(e.Pool, e.Chunk, Extent{First: e.First, Count: e.Count, Version: e.Version, LBA: x.slotLBA(e), Header: ev.LBA}, e.Last)
@@ -1104,14 +1104,14 @@ func (x *Index) Extents(dst []Extent, pool core.PoolID, c core.ChunkID, version 
 	return x.overlapping(dst, pool, c, version, 0, core.BlocksPerChunk)
 }
 
-// Move repoints, in every map, live or frozen, the blocks of [first, first+count) still stored where the cleaner read them, from on, to its copy at to in the record at header, and returns how many maps it changed.
-func (x *Index) Move(pool core.PoolID, c core.ChunkID, first, count uint16, from, to, header core.LBA) int {
-	maps, _ := x.move(pool, c, first, count, from, to, header)
+// Move repoints, in every map, live or frozen, the blocks of [first, first+count) of the given version still stored where they were read from, from on, to their copy at to in the record at header, and returns how many maps it changed.
+func (x *Index) Move(pool core.PoolID, c core.ChunkID, version uint64, first, count uint16, from, to, header core.LBA) int {
+	maps, _ := x.move(pool, c, version, first, count, from, to, header)
 	return maps
 }
 
 // move is Move, also returning the blocks it moved summed over the maps.
-func (x *Index) move(pool core.PoolID, c core.ChunkID, first, count uint16, from, to, header core.LBA) (maps, blocks int) {
+func (x *Index) move(pool core.PoolID, c core.ChunkID, version uint64, first, count uint16, from, to, header core.LBA) (maps, blocks int) {
 	if count == 0 {
 		return 0, 0
 	}
@@ -1126,7 +1126,7 @@ func (x *Index) move(pool core.PoolID, c core.ChunkID, first, count uint16, from
 		changed := false
 		for _, e := range x.exts {
 			lo, hi := max(int(e.First), int(first)), min(e.end(), end)
-			if e.LBA == 0 || e.BlockLBA(uint16(lo)) != from+core.LBA(lo-int(first)) {
+			if e.LBA == 0 || e.Version != version || e.BlockLBA(uint16(lo)) != from+core.LBA(lo-int(first)) {
 				continue
 			}
 			if int(e.First) < lo {

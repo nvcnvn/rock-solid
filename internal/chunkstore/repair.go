@@ -1,0 +1,284 @@
+package chunkstore
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// RepairStats is read repair's work: blocks rewritten from another member's copy since the store
+// opened, and the blocks Unrepaired lists.
+type RepairStats struct {
+	Repaired, Unrepaired uint64
+}
+
+// UnrepairedBlock is a block of a chunk's live map whose copy here is bad and that no other member
+// could give: each was asked and answered with a bad copy of its own or one that is not the block.
+type UnrepairedBlock struct {
+	Pool    core.PoolID
+	Chunk   core.ChunkID
+	Block   uint16
+	Version uint64
+	LBA     core.LBA
+}
+
+// MaxUnrepaired bounds the blocks Unrepaired lists; past it, more are lost than it says.
+const MaxUnrepaired = 4096
+
+// errNoCopy ends a base fetch every other member was asked for and none could give.
+var errNoCopy = errors.New("chunkstore: no member holds a good copy of the block")
+
+// repairs is read repair's state: the bad blocks of the fetch being verified, with the checksum
+// their record header gives when it is sound, the copies sent to the log, and the blocks lost here.
+type repairs struct {
+	bad   []badBlock
+	sent  []disklog.Ticket
+	lost  []UnrepairedBlock
+	stats RepairStats
+}
+
+// baseFetch is a block the replica asks the PG's other members for in turn, from member tried,
+// under read ID rid, of the loop at asked; unsure once a member was skipped, lost or refused for a
+// reason but a bad copy of its own, or sent a copy at another version or that cannot be told from
+// the block, so the fetch's end does not prove the block lost.
+type baseFetch struct {
+	BaseFetch
+	pg     core.PGID
+	tried  int
+	rid    core.RequestID
+	asked  core.NodeID
+	unsure bool
+}
+
+// answered takes a member's answer to f, reporting whether buf is the block f lost.
+func (f *baseFetch) answered(ctx *core.Context, rp *Response, buf core.IOBuf) bool {
+	if rp.Status == StatusOK && f.accepts(ctx, rp.Version, buf) {
+		return true
+	}
+	f.unsure = f.unsure || rp.Status != StatusUnfound && (rp.Status != StatusOK || !f.Summed || rp.Version != f.Version)
+	return false
+}
+
+// failure is the error f ends with once no member is left to ask, gone when its PG left the table.
+func (f *baseFetch) failure(gone bool) error {
+	if f.unsure || gone {
+		return disklog.ErrBadChecksum
+	}
+	return errNoCopy
+}
+
+type badBlock struct {
+	k      uint16
+	sum    uint32
+	summed bool
+}
+
+// RepairStats is read repair's counts.
+func (s *Store) RepairStats() RepairStats {
+	st := s.rep.stats
+	st.Unrepaired = uint64(len(s.Unrepaired()))
+	return st
+}
+
+// Unrepaired is the blocks a fetch found bad here and no member could give, in the order found,
+// while the live map stores each where and at the version it was found: a repair, a write, a punch
+// or a delete of the chunk clears one, and a restart all, which the scrub's next pass finds again.
+// The caller does not keep it.
+func (s *Store) Unrepaired() []UnrepairedBlock {
+	s.rep.lost = slices.DeleteFunc(s.rep.lost, func(u UnrepairedBlock) bool {
+		e, _ := s.ix.Lookup(u.Pool, u.Chunk, u.Block)
+		return e.Version != u.Version || e.BlockLBA(u.Block) != u.LBA
+	})
+	return s.rep.lost
+}
+
+// noteLost lists f's block as unrepaired, or no longer.
+func (r *repairs) noteLost(f BaseFetch, lost bool) {
+	u := UnrepairedBlock{Pool: f.Pool, Chunk: f.Chunk, Block: f.Block, Version: f.Version, LBA: f.LBA}
+	switch i := slices.Index(r.lost, u); {
+	case lost && i < 0 && len(r.lost) < MaxUnrepaired:
+		r.lost = append(r.lost, u)
+	case !lost && i >= 0:
+		r.lost = slices.Delete(r.lost, i, i+1)
+	}
+}
+
+func (s *Store) verify(ctx *core.Context, fi int32) error {
+	f := &s.fetches[fi]
+	s.rep.bad = s.rep.bad[:0]
+	offset := uint32(uint64(f.header) % uint64(s.sb.SegmentBlocks))
+	hdr, data := ctx.Pool.Bytes(f.hdr)[:f.hdrLen*core.BlockSize], ctx.Pool.Bytes(f.data)
+	_, hb, err := disklog.BlockCRC(hdr, s.sb.LogID, offset, 0)
+	if errors.Is(err, disklog.ErrTruncated) && hb > f.hdrLen {
+		return s.rereadHeader(ctx, fi, hb)
+	}
+	slot, inSlot := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header})
+	segment, index, _ := s.sb.SlotOf(slot)
+	for k := range f.n {
+		var crc uint32
+		if inSlot {
+			crc, _, err = disklog.SlotBlockCRC(hdr, s.sb.LogID, offset, segment, index, f.first+k)
+		} else {
+			crc, _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(uint64(f.lba)+uint64(k)-uint64(f.header)-uint64(hb)))
+		}
+		if errors.Is(err, disklog.ErrBadChecksum) {
+			s.rep.bad = s.rep.bad[:0]
+			for k := range f.n {
+				s.rep.bad = append(s.rep.bad, badBlock{k: k})
+			}
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if core.CRC32C(data[int(k)*core.BlockSize:][:core.BlockSize]) != crc {
+			s.rep.bad = append(s.rep.bad, badBlock{k: k, sum: crc, summed: true})
+		}
+	}
+	if len(s.rep.bad) > 0 {
+		return disklog.ErrBadChecksum
+	}
+	return nil
+}
+
+// repair asks the caller for each bad block of fetch f, which failed its checksum or its read,
+// from another member, and reports whether op o waits for them: a primary's gated write or client
+// read whose earlier fetches all succeeded. A read served for another member asks for nothing, so
+// members whose copies are all bad never ask one another in turn.
+func (s *Store) repair(f *fetch, o *op, out *Output) bool {
+	checksum := errors.Is(f.err, disklog.ErrBadChecksum)
+	if !checksum && !errors.Is(f.err, core.DiskIO) || o.req.Base || len(s.rep.bad) == 0 && checksum {
+		return false
+	}
+	if !checksum {
+		s.rep.bad = s.rep.bad[:0]
+		for k := range f.n {
+			s.rep.bad = append(s.rep.bad, badBlock{k: k})
+		}
+	}
+	wait := o.req.Gated && !o.req.Recover && o.err == nil
+	for _, b := range s.rep.bad {
+		bf := BaseFetch{Pool: o.req.Pool, Chunk: o.req.Chunk, Block: f.first + b.k, Version: f.version, LBA: f.lba + core.LBA(b.k), Sum: b.sum, Summed: b.summed}
+		if wait {
+			bf.ID = o.req.ID
+			o.remote++
+		}
+		out.Bases = append(out.Bases, bf)
+	}
+	if wait {
+		o.reads += len(s.rep.bad) - 1
+	}
+	return wait
+}
+
+// baseReadable is nil when a base read r asks for one block the live map holds. Whatever version
+// holds it: a member that recovery refilled labels each block with the chunk's version, one that
+// took the writes with the write's, so the asker, not the label, decides whether the bytes are its.
+func (s *Store) baseReadable(r Request) error {
+	first, last := spanOf(r.Off, r.Len)
+	if _, ok := s.ix.Lookup(r.Pool, r.Chunk, first); !ok || first != last {
+		return ErrNoVersion
+	}
+	return nil
+}
+
+// accepts reports whether a member's copy of f's block, which the member holds at version, is the
+// one f lost: one checksum the bad block's record header gives, or, with none, the same version.
+func (f *BaseFetch) accepts(ctx *core.Context, version uint64, buf core.IOBuf) bool {
+	if buf == core.NoBuf || len(ctx.Pool.Bytes(buf)) < core.BlockSize {
+		return false
+	}
+	if f.Summed {
+		return core.CRC32C(ctx.Pool.Bytes(buf)[:core.BlockSize]) == f.Sum
+	}
+	return version == f.Version
+}
+
+// SupplyBase takes another member's copy of base fetch f's block in buf, which the store takes, or
+// err when no member could send it. It hands the block to the op waiting on f.ID, if any, or fails
+// that op with ErrBadChecksum, and logs a good copy as a copy entry whose source is the bad block,
+// which maps it only where a map still stores the block there at f's version.
+func (s *Store) SupplyBase(ctx *core.Context, f BaseFetch, buf core.IOBuf, err error, out *Output) {
+	defer s.pump(ctx, out)
+	good := err == nil && buf != core.NoBuf && len(ctx.Pool.Bytes(buf)) >= core.BlockSize
+	for oi := range s.ops {
+		o := &s.ops[oi]
+		if f.ID == 0 || o.kind == 0 || o.req.ID != f.ID || o.remote == 0 {
+			continue
+		}
+		o.remote--
+		if good {
+			s.deliver(ctx, &fetch{first: f.Block, n: 1, data: buf}, o)
+		} else if o.err == nil {
+			o.err = disklog.ErrBadChecksum
+		}
+		if o.reads--; o.reads > 0 {
+			break
+		}
+		if o.kind == opRead {
+			s.finishRead(ctx, int32(oi), out)
+		} else {
+			s.orderWaiting(ctx, o.chunk, out)
+		}
+		break
+	}
+	if good || errors.Is(err, errNoCopy) {
+		s.rep.noteLost(f, !good)
+	}
+	if good {
+		s.rewrite(ctx, f, buf)
+		return
+	}
+	if buf != core.NoBuf {
+		ctx.Pool.Free(buf)
+	}
+}
+
+// rewrite logs block f.Block of buf as the cleaner's copy of its bad block at f.LBA.
+func (s *Store) rewrite(ctx *core.Context, f BaseFetch, buf core.IOBuf) {
+	b, err := ctx.Pool.Alloc(core.BlockSize)
+	if err == nil {
+		copy(ctx.Pool.Bytes(b), ctx.Pool.Bytes(buf)[:core.BlockSize])
+	}
+	ctx.Pool.Free(buf)
+	if err != nil {
+		return
+	}
+	sum := f.Sum
+	if !f.Summed {
+		sum = core.CRC32C(ctx.Pool.Bytes(b))
+	}
+	it := []disklog.Item{{Entry: disklog.CopyEntry(f.Pool, f.Chunk, f.Version, f.Block, 1, f.LBA), Buf: b, CRCs: []uint32{sum}}}
+	var t []disklog.Ticket
+	if s.phase == serving {
+		t, _ = s.log.Copy(ctx, it, nil, &s.lout)
+	}
+	if len(t) == 0 {
+		ctx.Pool.Free(b)
+		return
+	}
+	s.rep.sent = append(s.rep.sent, t[0])
+}
+
+// repairResolved takes a repair's copy the log resolved, reporting whether ticket t was one:
+// durable as entry i of ev, it applies as replay would.
+func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
+	k := slices.Index(s.rep.sent, t)
+	if k < 0 {
+		return false
+	}
+	s.rep.sent = slices.Delete(s.rep.sent, k, k+1)
+	if ev.Kind != disklog.Durable || i < 0 {
+		return true
+	}
+	s.entry[0], s.payload[0] = ev.Entries[i], ev.Payloads[i]
+	s.apply = disklog.Event{Kind: disklog.Durable, LSN: ev.LSN, LBA: ev.LBA, HeaderBlocks: ev.HeaderBlocks, Entries: s.entry[:], Payloads: s.payload[:]}
+	if err := s.ix.Apply(&s.apply); err != nil {
+		panic("chunkstore: the index refused a repair's copy: " + err.Error())
+	}
+	s.reportLive()
+	s.rep.stats.Repaired++
+	return true
+}

@@ -59,7 +59,7 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		return nil, err
 	}
 	for i, path := range cfg.Devices {
-		store := chunkstore.Config{Log: disklog.DefaultConfig(), MergeCache: chunkstore.DefaultMergeCache, HeaderCache: chunkstore.DefaultHeaderCache}
+		store := chunkstore.Config{Log: disklog.DefaultConfig(), MergeCache: chunkstore.DefaultMergeCache, HeaderCache: chunkstore.DefaultHeaderCache, ScrubPeriod: chunkstore.DefaultScrubPeriod}
 		dm := &deviceMachine{p: p, dl: node.DeviceLoop{Cfg: node.DeviceConfig{Device: deviceID(path), Class: cfg.Class, Loop: uint32(i + 1), Store: store,
 			Seed: rand.Uint64(), Group: cfg.Group, Ctl: p.nm.nl.Cfg.Ctls[0]}}}
 		if err := p.add(dm, path); err != nil {

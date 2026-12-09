@@ -238,7 +238,7 @@ func TestAbsentFreezeScenarios(t *testing.T) {
 		t.Fatalf("frozen versions and epochs %v, want the absent version first: [0 1 2 2]", got)
 	}
 
-	if n := x.Move(1, c, 3, 1, 104, 501, 500); n != 2 {
+	if n := x.Move(1, c, 1, 3, 1, 104, 501, 500); n != 2 {
 		t.Fatalf("move of block 3 changed %d maps, want the live map and v2", n)
 	}
 	if e, ok := readAt(3, 1); ok {
@@ -264,7 +264,7 @@ func TestAbsentFreezeScenarios(t *testing.T) {
 	for _, ev := range log {
 		apply(t, rebuilt, ev)
 	}
-	if n := rebuilt.Move(1, c, 3, 1, 104, 501, 500); n != 2 || !slices.Equal(dumpIndex(rebuilt), dumpIndex(x)) {
+	if n := rebuilt.Move(1, c, 1, 3, 1, 104, 501, 500); n != 2 || !slices.Equal(dumpIndex(rebuilt), dumpIndex(x)) {
 		t.Fatalf("rebuilding from the records gives another index (move changed %d maps)", n)
 	}
 }

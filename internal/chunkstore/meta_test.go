@@ -66,7 +66,7 @@ func metaSetNamed(name string) (metaSet, bool) {
 
 // metaArgs is how many arguments each op that is not structural takes.
 var metaArgs = map[string]int{
-	"write": 5, "punch": 5, "freeze": 4, "move": 5, "release": 2,
+	"write": 5, "punch": 5, "freeze": 4, "move": 6, "release": 2,
 	"lookup": 3, "at": 4, "chunk": 1, "frozenat": 2, "live": 1, "check": 0,
 }
 
@@ -217,7 +217,7 @@ func (m *chunkModel) Do(o metamorphic.Op) string {
 		}
 	case "move":
 		ch := m.chunk(o.Uint(0))
-		b, from, to, header := o.Int(1), o.Uint(2), o.Uint(3), o.Uint(4)
+		b, version, from, to, header := o.Int(1), o.Uint(2), o.Uint(3), o.Uint(4), o.Uint(5)
 		maps := []*[metaBlocks]metaBlock{}
 		for i := range ch.frozen {
 			if ch.frozen[i].version != 0 {
@@ -229,7 +229,7 @@ func (m *chunkModel) Do(o metamorphic.Op) string {
 		}
 		moved := 0
 		for _, mp := range maps {
-			if blk := &mp[b]; blk.set && blk.lba != 0 && blk.lba == from {
+			if blk := &mp[b]; blk.set && blk.lba != 0 && blk.version == version && blk.lba == from {
 				blk.lba, blk.header = to, header
 				moved++
 			}
@@ -362,14 +362,14 @@ func genMetaOps(seed uint64, n int) []metamorphic.Op {
 			}
 			add(metamorphic.Op{Kind: "release", Args: []string{i(c), u(vs[r.IntN(len(vs))])}})
 		case "move":
-			from := ch.live[first].lba
+			src := ch.live[first]
 			if len(ch.frozen) > 0 && r.IntN(3) == 0 {
-				from = ch.frozen[r.IntN(len(ch.frozen))].blocks[first].lba
+				src = ch.frozen[r.IntN(len(ch.frozen))].blocks[first]
 			}
-			if from == 0 {
+			if src.lba == 0 {
 				continue
 			}
-			add(metamorphic.Op{Kind: "move", Args: []string{i(c), i(first), u(from), u(lba + 1), u(lba)}})
+			add(metamorphic.Op{Kind: "move", Args: []string{i(c), i(first), u(src.version), u(src.lba), u(lba + 1), u(lba)}})
 			headers = append(headers, lba)
 			lba += 2
 		case "lookup":
@@ -448,7 +448,7 @@ func applyMetaOp(x *Index, o metamorphic.Op) string {
 	case "release":
 		x.Release(1, metaChunkID(o), o.Uint(1))
 	case "move":
-		n := x.Move(1, metaChunkID(o), uint16(o.Int(1)), 1, core.LBA(o.Uint(2)), core.LBA(o.Uint(3)), core.LBA(o.Uint(4)))
+		n := x.Move(1, metaChunkID(o), o.Uint(2), uint16(o.Int(1)), 1, core.LBA(o.Uint(3)), core.LBA(o.Uint(4)), core.LBA(o.Uint(5)))
 		return "moved " + strconv.Itoa(n)
 	}
 	if err != nil {

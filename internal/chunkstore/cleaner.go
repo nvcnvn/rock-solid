@@ -690,7 +690,7 @@ func (s *Store) sendCopies(ctx *core.Context, p *cleanPass) {
 // copyResolved takes a copy item the log resolved: durable, it applies as replay would, wherever a
 // map still stores the copied blocks at their source; failed, it leaves its victim used.
 func (s *Store) copyResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
-	if s.relogResolved(t, ev, i) {
+	if s.relogResolved(t, ev, i) || s.repairResolved(t, ev, i) {
 		return true
 	}
 	live := s.cl.sent[s.cl.sentHead:]

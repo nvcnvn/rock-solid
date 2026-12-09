@@ -60,6 +60,8 @@ type Config struct {
 	// HeaderCache is how many one-block record headers the store keeps, so that a read of a block
 	// whose header it kept issues no read of the header; 0 keeps none.
 	HeaderCache int
+	// ScrubPeriod is scrub_period, how long the scrub takes to read every live block; 0 runs none.
+	ScrubPeriod core.Tick
 	// Pages is where the index's tree takes its page slabs; nil takes them from the Go heap.
 	Pages lsm.Pages
 	// Replicas takes each Raft replica the manifest a restart loads names, with the owner its
@@ -94,7 +96,7 @@ type Request struct {
 	Gated bool
 	// FrozenOnly makes a read serve only a version a snapshot froze.
 	FrozenOnly bool
-	// Base makes a read serve its blocks of the live map only while they are at version Ver, as a primary fetches a base whose own copy failed its checksum.
+	// Base makes a read serve one block of the live map at whatever version it holds, which the reply names, for a member whose own copy failed.
 	Base bool
 	// Session and Incarnation name the client process a write or punch came from; a member's
 	// replicated write, at the Version its primary ordered, is checked against the session table alone.
@@ -127,12 +129,16 @@ type Reply struct {
 	Err     error
 }
 
-// BaseFetch asks the caller for block Block of a chunk at version Version from another member: the store's copy of a gated write's base failed its checksum, and request ID waits for SupplyBase.
+// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed.
 type BaseFetch struct {
 	ID      uint64
+	Pool    core.PoolID
 	Chunk   core.ChunkID
 	Block   uint16
 	Version uint64
+	LBA     core.LBA
+	Sum     uint32
+	Summed  bool
 }
 
 // Output is the actions and replies of calls into the store, reused by the caller: Bases asks for gated writes' bases from other members; Ordered hands over each gated write's or punch's merged blocks as it is ordered (a write's whole blocks, a punch's merged edge blocks, none for a punch without them) in a buffer the caller frees, and Logged answers it once its records are durable or have failed; Mail is what a restart's replay sends the shards on the round driver, for the caller to hand each one's loop; Rebuilt reports that the index started a rebuild, after which the store holds what a restart would.
@@ -437,8 +443,10 @@ type Store struct {
 	payload [1]uint64
 	changes []LiveChange
 
-	cl  cleaner
-	adm admission
+	cl    cleaner
+	adm   admission
+	rep   repairs
+	scrub scrub
 	// sessions is the newest incarnation seen of each client session.
 	sessions map[uint64]uint64
 	fence    SessionTable
@@ -973,30 +981,6 @@ func (s *Store) remember(ctx *core.Context, o *op) {
 	}
 }
 
-// SupplyBase hands the op waiting on request id the base block b another member sent, in buf, which the store frees, or fails it with ErrBadChecksum when no member could send it.
-func (s *Store) SupplyBase(ctx *core.Context, id uint64, b uint16, buf core.IOBuf, err error, out *Output) {
-	defer s.pump(ctx, out)
-	for oi := range s.ops {
-		o := &s.ops[oi]
-		if o.kind == 0 || o.kind == opRead || o.req.ID != id || o.remote == 0 {
-			continue
-		}
-		o.remote--
-		if err == nil && buf != core.NoBuf && len(ctx.Pool.Bytes(buf)) >= core.BlockSize {
-			s.deliver(ctx, &fetch{first: b, n: 1, data: buf}, o)
-		} else if o.err == nil {
-			o.err = disklog.ErrBadChecksum
-		}
-		if o.reads--; o.reads == 0 {
-			s.orderWaiting(ctx, o.chunk, out)
-		}
-		break
-	}
-	if buf != core.NoBuf {
-		ctx.Pool.Free(buf)
-	}
-}
-
 func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 	o := &s.ops[oi]
 	ci := o.chunk
@@ -1227,6 +1211,9 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 	if !r.HasVer {
 		ch, _ := s.ix.Chunk(pool, r.Chunk)
 		o.version = ch.Version
+	} else if r.Base {
+		e, _ := s.ix.Lookup(pool, r.Chunk, first)
+		o.version = e.Version
 	}
 	for b := int(first); b <= int(last) && !zeros; {
 		e, ok := s.ix.lookup(pool, r.Chunk, mapVer, uint16(b))
@@ -1252,13 +1239,7 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 func (s *Store) readable(r Request, committed uint64) (mapVer uint64, zeros bool, err error) {
 	switch {
 	case r.Base:
-		first, last := spanOf(r.Off, r.Len)
-		for b := first; b <= last; b++ {
-			if e, ok := s.ix.Lookup(r.Pool, r.Chunk, b); !ok || e.Version != r.Ver {
-				return 0, false, ErrNoVersion
-			}
-		}
-		return 0, false, nil
+		return 0, false, s.baseReadable(r)
 	case r.FrozenOnly && (!r.HasVer || r.Ver == 0):
 	case !r.FrozenOnly && (!r.HasVer || r.Ver == committed):
 		return 0, false, nil
@@ -1274,6 +1255,10 @@ func (s *Store) readable(r Request, committed uint64) (mapVer uint64, zeros bool
 
 func (s *Store) finishRead(ctx *core.Context, oi int32, out *Output) {
 	o := &s.ops[oi]
+	if s.scrub.busy && s.scrub.op == oi {
+		s.scrubbed(ctx, out)
+		return
+	}
 	r := Reply{ID: o.req.ID, Version: o.version, Buf: o.buf, Err: o.err}
 	if o.err != nil {
 		if o.buf != core.NoBuf {
@@ -1673,6 +1658,11 @@ func (s *Store) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		s.pump(ctx, out)
 		return
 	}
+	if ev.Kind == core.EvTimer && ev.Timer == ScrubTimer {
+		s.scrubTick(ctx, out)
+		s.pump(ctx, out)
+		return
+	}
 	if ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer && s.log != nil {
 		s.log.OnEvent(ctx, ev, &s.lout)
 		s.pump(ctx, out)
@@ -1728,15 +1718,11 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, derr core.DiskError, out 
 	}
 	oi := f.op
 	o := &s.ops[oi]
-	remote := errors.Is(f.err, disklog.ErrBadChecksum) && o.kind != opRead && o.req.Gated && o.err == nil
-	if remote {
-		o.remote++
-		out.Bases = append(out.Bases, BaseFetch{ID: o.req.ID, Chunk: s.chunks[o.chunk].id, Block: f.first, Version: f.version})
-	}
+	remote := s.repair(f, o, out)
 	if f.err != nil && o.err == nil && !remote {
 		o.err = f.err
 	}
-	if f.err == nil {
+	if f.err == nil || remote {
 		s.deliver(ctx, f, o)
 	}
 	ctx.Pool.Free(f.data)
@@ -1757,33 +1743,6 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, derr core.DiskError, out 
 		return
 	}
 	s.orderWaiting(ctx, o.chunk, out)
-}
-
-func (s *Store) verify(ctx *core.Context, fi int32) error {
-	f := &s.fetches[fi]
-	offset := uint32(uint64(f.header) % uint64(s.sb.SegmentBlocks))
-	hdr, data := ctx.Pool.Bytes(f.hdr)[:f.hdrLen*core.BlockSize], ctx.Pool.Bytes(f.data)
-	_, hb, err := disklog.BlockCRC(hdr, s.sb.LogID, offset, 0)
-	if errors.Is(err, disklog.ErrTruncated) && hb > f.hdrLen {
-		return s.rereadHeader(ctx, fi, hb)
-	}
-	slot, inSlot := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header})
-	segment, index, _ := s.sb.SlotOf(slot)
-	for k := range uint64(f.n) {
-		var crc uint32
-		if inSlot {
-			crc, _, err = disklog.SlotBlockCRC(hdr, s.sb.LogID, offset, segment, index, f.first+uint16(k))
-		} else {
-			crc, _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(uint64(f.lba)+k-uint64(f.header)-uint64(hb)))
-		}
-		if err != nil {
-			return err
-		}
-		if core.CRC32C(data[k*core.BlockSize:][:core.BlockSize]) != crc {
-			return disklog.ErrBadChecksum
-		}
-	}
-	return nil
 }
 
 func (s *Store) rereadHeader(ctx *core.Context, fi int32, blocks uint32) error {
@@ -1855,6 +1814,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		}
 		victim := s.clean(ctx)
 		s.admitHeld(ctx, out)
+		s.armScrub(ctx)
 		s.full = s.full && !s.log.DecisionRoom()
 		if s.log.Stalled() && (!victim || s.log.CopiesStalled() || s.plant.noSpaceWithVictim) && !s.stallCured(ctx, victim, out) {
 			s.failStalled(ctx)

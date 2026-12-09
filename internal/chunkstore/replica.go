@@ -187,12 +187,12 @@ type storeReq struct {
 	pg    core.PGID
 	chunk core.ChunkID
 	// version is the version a member's write or punch was handed, and recover marks a recovery
-	// write, whose version is the chunk's write before it, or a recovery read; source is the disk a recovery write's
+	// write, whose version is the chunk's write before it, or a recovery read, base another member's base read; source is the disk a recovery write's
 	// image came from, and interval the interval it was ordered in.
-	version  uint64
-	recover  bool
-	source   uint32
-	interval uint32
+	version       uint64
+	recover, base bool
+	source        uint32
+	interval      uint32
 }
 
 // version is a client write or punch the primary took in interval at at and fans out at sentAt once its store orders it: the members that must hold it, those that do, and those whose latest send, numbered in sends, has neither a reply nor a PeerLost yet; done once its client is answered.
@@ -1170,7 +1170,7 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 	freeBuf(ctx, buf)
 }
 
-// askBase sends the next up member of the PG whose loop it knows a read of the base block at its version, or fails the write once none is left to ask: after a member's refusal or a lost connection to it.
+// askBase sends the next up member of the PG whose loop it knows a read of the base block, or fails the fetch once none is left to ask: after a member's refusal, a copy that is not the block the fetch lost, or a lost connection.
 func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 	f := &r.bases[i]
 	_, e := r.table.entry(f.pg)
@@ -1178,6 +1178,7 @@ func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 		m := e.Members[f.tried]
 		f.tried++
 		if m.Mark != MarkUp || m.Disk == r.cfg.Disk || !r.reachable(m.Disk) {
+			f.unsure = f.unsure || m.Disk != r.cfg.Disk
 			continue
 		}
 		rd := Read{ID: f.rid, PG: PGFields{Epoch: r.table.Epoch, PG: f.pg, Interval: e.Interval}, Chunk: f.Chunk,
@@ -1189,9 +1190,9 @@ func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 		f.asked = a.Peer
 		return
 	}
-	id, b := f.ID, f.Block
+	bf, err := f.BaseFetch, f.failure(e == nil)
 	r.bases = slices.Delete(r.bases, i, i+1)
-	r.st.SupplyBase(ctx, id, b, core.NoBuf, disklog.ErrBadChecksum, &r.sout)
+	r.st.SupplyBase(ctx, bf, core.NoBuf, err, &r.sout)
 }
 
 // baseReply takes a member's answer to a base fetch, reporting whether it was one; it takes buf.
@@ -1200,14 +1201,14 @@ func (r *Replica) baseReply(ctx *core.Context, rp *Response, buf core.IOBuf, out
 	if i < 0 {
 		return false
 	}
-	if rp.Status != StatusOK {
+	if !r.bases[i].answered(ctx, rp, buf) {
 		freeBuf(ctx, buf)
 		r.askBase(ctx, i, out)
 		return true
 	}
-	id, b := r.bases[i].ID, r.bases[i].Block
+	bf := r.bases[i].BaseFetch
 	r.bases = slices.Delete(r.bases, i, i+1)
-	r.st.SupplyBase(ctx, id, b, buf, nil, &r.sout)
+	r.st.SupplyBase(ctx, bf, buf, nil, &r.sout)
 	return true
 }
 
@@ -1440,15 +1441,6 @@ func (r *Replica) sameMembersAt(e *PGEntry, k uint32) bool {
 	return i >= 0 && slices.EqualFunc(e.Past[i].Members, e.Members, func(a, b Member) bool { return a.Disk == b.Disk })
 }
 
-// baseFetch is a base block the primary asks another member for, tried from member tried of the PG, under read ID rid, of the loop at asked.
-type baseFetch struct {
-	BaseFetch
-	pg    core.PGID
-	tried int
-	rid   core.RequestID
-	asked core.NodeID
-}
-
 // dup is a write sent again to a member, or by a client to the primary, while its first copy, store request orig, is in flight; it is answered as that copy is.
 type dup struct {
 	orig  uint64
@@ -1493,11 +1485,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 	}
 	i := r.lead(rd.PG.PG)
 	primary := e != nil && i >= 0 && r.leads[i].serving && rd.PG.Interval >= r.leads[i].since && rd.PG.Interval <= r.leads[i].interval && r.readable(ctx, p, e)
-	base := false
-	if e != nil && i < 0 && rd.HasAt && rd.PG.Interval == e.Interval {
-		d, ok := e.primary()
-		base = ok && r.addr(d) == ev.Peer
-	}
+	base := e != nil && rd.HasAt && rd.PG.Interval == e.Interval && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk != r.cfg.Disk && r.addr(m.Disk) == ev.Peer })
 	if e == nil || i >= 0 && !primary {
 		rp := r.refusal(rd.PG.PG)
 		rp.Kind = KindReadReply
@@ -1509,8 +1497,8 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
 	}
-	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk})
-	r.st.Read(ctx, Request{ID: id, Pool: rd.PG.PG.Pool, Chunk: rd.Chunk, Off: rd.Off, Len: rd.Len, HasVer: rd.HasAt, Ver: rd.At, FrozenOnly: !primary && !base, Base: base}, &r.sout)
+	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk, base: base})
+	r.st.Read(ctx, Request{ID: id, Pool: rd.PG.PG.Pool, Chunk: rd.Chunk, Off: rd.Off, Len: rd.Len, HasVer: rd.HasAt, Ver: rd.At, FrozenOnly: !primary && !base, Base: base, Gated: primary && !base}, &r.sout)
 	return false
 }
 
@@ -1758,7 +1746,7 @@ func (r *Replica) dropWaiting(ctx *core.Context, out *ReplicaOutput) {
 		for j := len(r.bases) - 1; j >= 0; j-- {
 			if f := r.bases[j]; f.ID == v.req {
 				r.bases = slices.Delete(r.bases, j, j+1)
-				r.st.SupplyBase(ctx, f.ID, f.Block, core.NoBuf, ErrDropped, &r.sout)
+				r.st.SupplyBase(ctx, f.BaseFetch, core.NoBuf, ErrDropped, &r.sout)
 			}
 		}
 		r.answerClient(ctx, v, r.refusal(v.u.PG.PG), out)
@@ -1841,7 +1829,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		resp := Response{Kind: KindReadReply, Version: rp.Version}
 		r.urgeListed(q.pg, q.chunk, rp.Err)
 		switch {
-		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum):
+		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum), q.base && (errors.Is(rp.Err, disklog.ErrBadChecksum) || errors.Is(rp.Err, core.DiskIO)):
 			resp.Status, resp.Version = StatusUnfound, 0
 		case rp.Err != nil:
 			ref := r.refusal(q.pg)
@@ -1902,6 +1890,7 @@ func (r *Replica) peerLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutp
 	r.recoverLost(ctx, peer, out)
 	for i := len(r.bases) - 1; i >= 0; i-- {
 		if r.bases[i].asked == peer {
+			r.bases[i].unsure = true
 			r.askBase(ctx, i, out)
 		}
 	}

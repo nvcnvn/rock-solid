@@ -189,7 +189,7 @@ func TestIndexScenarios(t *testing.T) {
 		t.Fatal("rebuilding from the records in LSN order gives another index")
 	}
 
-	if n := x.Move(1, chunk(7), 5, 1, 103, 501, 500); n != 2 {
+	if n := x.Move(1, chunk(7), 2, 5, 1, 103, 501, 500); n != 2 {
 		t.Fatalf("move of block 5 changed %d maps, want the live and frozen one sharing it: 2", n)
 	}
 	if e, _ := x.Lookup(1, chunk(7), 5); e.BlockLBA(5) != 501 || e.Header != 500 {
@@ -198,7 +198,7 @@ func TestIndexScenarios(t *testing.T) {
 	if e, _ := x.LookupAt(1, chunk(7), 5, 1); e.BlockLBA(5) != 501 {
 		t.Fatalf("frozen block 5 stayed: %+v", e)
 	}
-	if n := x.Move(1, chunk(7), 5, 1, 103, 601, 600); n != 0 || x.Live(100) != 0 {
+	if n := x.Move(1, chunk(7), 2, 5, 1, 103, 601, 600); n != 0 || x.Live(100) != 0 {
 		t.Fatalf("a stale move changed %d maps; record 100 refers to %d blocks", n, x.Live(100))
 	}
 	if err := x.Check(); err != nil {
@@ -210,7 +210,7 @@ func TestMoves(t *testing.T) {
 	x := newIndex(t)
 	apply(t, x, record(100, disklog.WriteEntry(1, chunk(7), 1, 0, 4)))
 	apply(t, x, record(200, disklog.FreezeEntry(1, chunk(7), 1, 1), disklog.WriteEntry(1, chunk(7), 2, 3, 1)))
-	if n := x.Move(1, chunk(7), 1, 2, 102, 301, 300); n != 2 {
+	if n := x.Move(1, chunk(7), 1, 1, 2, 102, 301, 300); n != 2 {
 		t.Fatalf("move shared by the live and frozen map changed %d maps", n)
 	}
 	want := []Extent{{0, 1, 1, 101, 100}, {1, 2, 1, 301, 300}, {3, 1, 2, 201, 200}}
@@ -220,14 +220,14 @@ func TestMoves(t *testing.T) {
 	if x.Live(100) != 1+2 || x.Live(300) != 4 {
 		t.Fatalf("live counts 100: %d, 300: %d", x.Live(100), x.Live(300))
 	}
-	if n := x.Move(1, chunk(7), 1, 2, 102, 401, 400); n != 0 {
+	if n := x.Move(1, chunk(7), 1, 1, 2, 102, 401, 400); n != 0 {
 		t.Fatalf("a move from a location no map points at changed %d maps", n)
 	}
-	if n := x.Move(1, chunk(7), 3, 1, 201, 401, 400); n != 1 {
+	if n := x.Move(1, chunk(7), 2, 3, 1, 201, 401, 400); n != 1 {
 		t.Fatalf("a move of a block only the live map holds changed %d maps", n)
 	}
 	apply(t, x, record(500, disklog.WriteEntry(1, chunk(7), 3, 0, 1)))
-	if n := x.Move(1, chunk(7), 0, 1, 101, 601, 600); n != 1 {
+	if n := x.Move(1, chunk(7), 1, 0, 1, 101, 601, 600); n != 1 {
 		t.Fatalf("a move after a write replaced the live block changed %d maps, want the frozen one", n)
 	}
 	if err := x.Check(); err != nil {
@@ -342,10 +342,11 @@ func TestIndexMatchesModel(t *testing.T) {
 			lba += core.LBA(1 + int(count))
 			if r.IntN(4) == 0 {
 				b := uint16(r.IntN(blocks))
-				from := live[c][b].lba
+				src := live[c][b]
 				if r.IntN(3) == 0 && len(frozen[c]) > 0 {
-					from = frozen[c][r.IntN(len(frozen[c]))].state[b].lba
+					src = frozen[c][r.IntN(len(frozen[c]))].state[b]
 				}
+				from := src.lba
 				if from == 0 {
 					continue
 				}
@@ -362,7 +363,7 @@ func TestIndexMatchesModel(t *testing.T) {
 						want++
 					}
 				}
-				if n := x.Move(1, chunk(c), b, 1, core.LBA(from), core.LBA(to), lba); n != want {
+				if n := x.Move(1, chunk(c), src.version, b, 1, core.LBA(from), core.LBA(to), lba); n != want {
 					t.Fatalf("trial %d: move of chunk %d block %d changed %d maps, want %d", trial, c, b, n, want)
 				}
 				if err := x.Check(); err != nil {
@@ -429,7 +430,7 @@ func TestPoolsLiveMatchMaps(t *testing.T) {
 				}
 			case 2:
 				if e, ok := x.Lookup(pool, c, first); ok && e.LBA != 0 {
-					x.Move(pool, c, first, 1, e.BlockLBA(first), lba+1, lba)
+					x.Move(pool, c, e.Version, first, 1, e.BlockLBA(first), lba+1, lba)
 				}
 			case 3:
 				apply(t, x, record(lba, disklog.PunchEntry(pool, c, ch.Version+1, first, count)))
