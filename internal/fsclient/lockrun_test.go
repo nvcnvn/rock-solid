@@ -640,7 +640,9 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	})
 	t.Logf("%d grants, %d of them blocking and %d flocks, %d EDEADLK, %d fences, %d restarts (%d before a state write) resending %d requests, %d interrupts",
 		grants, blocked, flocks, deadlocks, fences, restarts, crashes, resent, interrupts)
-	if seeds.Default() && (grants < 500 || blocked < 100 || flocks < 100 || deadlocks < 1 || fences < 20 || restarts < 20 || crashes < 20 || resent < 10 || interrupts < 20) {
+	// About one seed in sixteen draws an EDEADLK, so its floor stays 1; a deadlock's own answer is
+	// TestBlockingLocksInACycleAnswerEDEADLK's.
+	if seeds.Default() && (grants < 1250 || blocked < 250 || flocks < 250 || deadlocks < 1 || fences < 50 || restarts < 50 || crashes < 50 || resent < 25 || interrupts < 50) {
 		t.Fatal("the run's faults came too seldom")
 	}
 }

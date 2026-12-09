@@ -429,10 +429,11 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 		n.wrote = false
 		m.unbuffer(n)
 	}
-	if session != m.cfg.Session {
-		m.dropLocks()
-	}
+	left := session != m.cfg.Session
 	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
+	if left {
+		m.dropLocks(out)
+	}
 }
 
 // Pending is the requests in hand.

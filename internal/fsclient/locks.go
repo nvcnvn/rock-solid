@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"slices"
 
@@ -214,11 +215,25 @@ func (fl *fileLocks) weakens(r *fuseproto.Request) bool {
 		return true
 	}
 	i := fl.owner(r.LockOwner)
-	// ponytail: one held range must cover r's bytes; a weakening across adjacent ranges is
-	// refused as before. Merge the owner's ranges first if that ever matters.
-	return i >= 0 && slices.ContainsFunc(fl.owners[i].ranges, func(h lockRange) bool {
-		return h.start <= r.Lock.Start && h.end >= r.Lock.End && h.mode >= mode
-	})
+	if i < 0 {
+		return false
+	}
+	held := slices.Clone(fl.owners[i].ranges)
+	slices.SortFunc(held, func(a, b lockRange) int { return cmp.Compare(a.start, b.start) })
+	next := r.Lock.Start
+	for _, h := range held {
+		if h.end < next {
+			continue
+		}
+		if h.start > next || h.mode < mode {
+			return false
+		}
+		if h.end >= r.Lock.End {
+			return true
+		}
+		next = h.end + 1
+	}
+	return false
 }
 
 // SetSessions takes the newest session table the node holds, which says whose lock keys are free;
@@ -382,7 +397,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		default:
 			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer())
 		}
-		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 {
+		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 && !fl.weakens(&o.req) {
 			m.locksRefused++
 			m.weaken(o, fl, out)
 		}
@@ -636,8 +651,8 @@ func (m *Machine) ownRequest(r fuseproto.Request, now int64, out *Output) {
 // dropLocks forgets every lock of a session the mount left: its keys are free once its fence is
 // acknowledged, and a request in flight under it fails. It keeps each owner's ranges as left, but
 // those an unlock in flight lets go of, the kernel's or the mount's own, as its letting go came
-// first.
-func (m *Machine) dropLocks() {
+// first. A request waiting on a file then starts over, which fails it through its left handle.
+func (m *Machine) dropLocks(out *Output) {
 	for _, fl := range m.locks {
 		for _, w := range fl.owners {
 			for _, o := range m.ops {
@@ -652,6 +667,9 @@ func (m *Machine) dropLocks() {
 			}
 		}
 		fl.owners, fl.key, fl.foreign = nil, 0, false
+	}
+	for _, fl := range slices.Clone(m.locks) {
+		m.wake(fl, out)
 	}
 }
 
