@@ -538,12 +538,32 @@ func TestForgetDoubtRollsAnAcknowledgedWriteBack(t *testing.T) {
 // primary is down or once it is back.
 func TestAVersionInDoubtWhoseWholeHolderIsDownIsNotDropped(t *testing.T) {
 	t.Parallel()
+	if err := wholeHolderDown(t, replicaPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With doubtReachedOnly, peering without the primary finds v2 whole on no reached member and drops it.
+func TestDoubtReachedOnlyDropsAVersionItsDownHolderHolds(t *testing.T) {
+	t.Parallel()
+	if err := wholeHolderDown(t, replicaPlants{doubtReachedOnly: true}); err == nil {
+		t.Fatal("the planted bug kept the version in doubt")
+	}
+}
+
+// wholeHolderDown rots the secondary's copy of acknowledged v2 and restarts it while the primary, v2's other whole copy,
+// is down, then brings the primary back, and reports a read that answers other than v2 once it may.
+func wholeHolderDown(t *testing.T, plants replicaPlants) error {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
 	c := r.c
+	c.replicaPlants = plants
+	for _, rep := range c.reps {
+		rep.plant = plants
+	}
 	a := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
 	c.settle()
@@ -571,11 +591,12 @@ func TestAVersionInDoubtWhoseWholeHolderIsDownIsNotDropped(t *testing.T) {
 	}
 	r.tick(DegradedRefillAfter + 10_000_000)
 	if rp, data := r.read(a); rp.Status == StatusOK && data[0] != 0xcc {
-		t.Fatalf("with the primary down, acknowledged v2 reads as % x...", data[:4])
+		return fmt.Errorf("with the primary down, acknowledged v2 reads as % x...", data[:4])
 	}
 	r.back(p)
 	r.tick(60_000_000)
 	if rp, data := r.read(a); rp.Status != StatusOK || data[0] != 0xcc {
-		t.Fatalf("with the primary back, acknowledged v2 reads as % x... (status %d)", data[:min(4, len(data))], rp.Status)
+		return fmt.Errorf("with the primary back, acknowledged v2 reads as % x... (status %d)", data[:min(4, len(data))], rp.Status)
 	}
+	return nil
 }

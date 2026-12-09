@@ -893,7 +893,9 @@ Reply(d, c) ==
 \* member up in its interval and none holds it, or a later one, whole, as a
 \* crash tearing it on every member leaves it; a member it did not reach may
 \* hold it whole, so it is kept and unfound until that member answers.
-\* ForgetDoubt counts a version in doubt as absent. Two cases keep
+\* ForgetDoubt counts a version in doubt as absent; DoubtReachedOnly drops one
+\* no reached member holds whole though a member up in its interval was not
+\* reached. Two cases keep
 \* a version such a member lacks, as dropping it would leave a source listing the
 \* chunk: a reached member up in k holds the version clean, its newest, listing
 \* nothing and not in U, and the member lacking it lists the chunk, or is in U,
@@ -910,7 +912,7 @@ Kept(p, L, J, c, k, U) ==
         listed == {r[d].list : d \in J} \ {NoMiss, 0}
         doubts == IF Bug("ForgetDoubt") THEN {}
                   ELSE {u \in {r[d].doubt : d \in J} \ {0} :
-                          ~(UpIn(p, IvOfV(u)) \subseteq J) \/ \E d \in J : r[d].whole >= u}
+                          ~(UpIn(p, IvOfV(u)) \subseteq J \/ Bug("DoubtReachedOnly")) \/ \E d \in J : r[d].whole >= u}
         holds(d, v) == r[d].whole >= v \/ r[d].list >= v \/ (r[d].doubt >= v /\ ~Bug("ForgetDoubt"))
         keep(v) == \/ \A d \in J \cap UpIn(p, IvOfV(v)) : holds(d, v)
                    \/ /\ ~Bug("ListerVetoes")
