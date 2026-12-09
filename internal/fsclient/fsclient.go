@@ -188,8 +188,8 @@ type plants struct {
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
-	// session the mount left.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten bool
+	// session the mount left, and flockReleaseLost lets go of no flock at its open file's RELEASE.
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
@@ -632,7 +632,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	if r.Opcode == fuseproto.OpRelease {
 		m.unlockOpenFile(r.NodeID, r.Fh, out)
 	}
-	if r.Opcode == fuseproto.OpRelease && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 {
+	if r.Opcode == fuseproto.OpRelease && r.OpFlags&fuseproto.ReleaseFlockUnlock != 0 && !m.plant.flockReleaseLost {
 		m.unlockOwner(r.NodeID, r.LockOwner, meta.LockFlock, out)
 	}
 	if r.Opcode == fuseproto.OpWrite {
