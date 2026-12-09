@@ -1,0 +1,78 @@
+package disklog_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// The last record writes a slot in a segment an earlier durable record's slot already holds,
+// so the scan after replay skips that segment and does not read the slot again: the slot block
+// that fails its read in checkSlots is the only read that sees it, and recovery fails on it
+// rather than end the log before an acknowledged record.
+func TestAnUnreadableSlotBlockInASlotSegmentFailsRecovery(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.put(disklog.Hot, h.write(1, 1, 1))
+	h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
+	h.put(disklog.Hot, h.whole(3, 3, chunkData(3, 3)))
+	h.wantSlots(h.geo.SlotLBA(2, 0), h.geo.SlotLBA(2, 1))
+	d := h.eventsOf(disklog.Durable)
+	if len(d) == 0 || d[len(d)-1].LSN != 3 {
+		t.Fatalf("durable events %+v, want the last at LSN 3", d)
+	}
+	bad := h.geo.SlotLBA(2, 1) + 500
+	h.disk.StickyBad(bad, bad, sim.FailIO)
+	h.crashLanding()
+	res := h.recover(disklog.ModeOpen)
+	if res.err == nil && res.durable < 3 {
+		t.Fatalf("recovery ended the log at LSN %d with no error; LSN 3 was acknowledged", res.durable)
+	}
+	if res.err != nil && !errors.Is(res.err, core.DiskIO) {
+		t.Fatalf("recovery: %v, want Disk(Io)", res.err)
+	}
+}
+
+// At depth 2 records 4 and 5 are acknowledged from one batch of rounds in flight; record 5 names
+// 3 durable. A chunk block of record 3, which record 4 names durable, that fails its read is rot
+// and replays; one of record 4, which no header vouches for, fails recovery rather than drop it.
+func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lsn  uint64
+	}{{"vouched", 3}, {"in the window", 4}} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := testConfig(0)
+			cfg.CommitDepth = 2
+			h := formatted(t, gib, cfg)
+			h.twoBlockWrites(3)
+			h.submit(disklog.Hot, h.chunkWrite(3, 0, 2, 4))
+			h.submit(disklog.Hot, h.chunkWrite(4, 0, 2, 5))
+			h.run()
+			if hdr, err := h.headerAt(77); err != nil || hdr.Record.LSN != 5 || hdr.Record.Durable != 3 {
+				t.Fatalf("header at 77: %+v %v", hdr.Record, err)
+			}
+			var bad core.LBA
+			for _, e := range h.eventsOf(disklog.Durable) {
+				if e.LSN == c.lsn {
+					bad = e.LBA + core.LBA(e.HeaderBlocks)
+				}
+			}
+			h.disk.StickyBad(bad, bad, sim.FailIO)
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if c.lsn == 3 {
+				if res.err != nil {
+					t.Fatal(res.err)
+				}
+				h.wantLSNs(res, lsnRange(1, 5))
+				return
+			}
+			if !errors.Is(res.err, core.DiskIO) {
+				t.Fatalf("recovery: %v, durable %d; want Disk(Io)", res.err, res.durable)
+			}
+		})
+	}
+}

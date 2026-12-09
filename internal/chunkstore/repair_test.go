@@ -2,9 +2,11 @@ package chunkstore
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -333,5 +335,89 @@ func TestAnUnreadableBlockInAChunkSlotIsFetched(t *testing.T) {
 	}
 	if lost := st.Unrepaired(); len(lost) != 0 {
 		t.Fatalf("a slot block another member gave counts lost: %+v", lost)
+	}
+}
+
+// Regression (finding E of the rot run): a member's block that went bad under a record logged
+// since the last checkpoint made replay take the record as lost, so the member's store failed
+// to open at its restart, losing the disk for one bad sector. The record replays and the scrub
+// repairs the block from another member.
+func TestABadBlockInTheReplayRangeIsRepairedAfterARestart(t *testing.T) {
+	t.Parallel()
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, effect := range []sim.FaultEffect{sim.FailIO, sim.DamageRead} {
+		r := seededSoleRunOn(t, 1, 3, 3, sim.DefaultSettings(), geo, scrubbing(20_000_000))
+		c := r.c
+		a, b := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+		c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, 4*core.BlockSize)))
+		c.until(c.write(pg0, b, 0, bytes.Repeat([]byte{0xbb}, core.BlockSize)))
+		c.settle()
+		m := c.node(r.members()[1].Disk)
+		bad := c.rotAt(m, a, 1, effect)
+		c.s.CrashRandom(uint32(m))
+		c.s.Restart(uint32(m))
+		r.tick(45_000_000)
+		st := c.reps[m].Store()
+		if at := c.storedAt(m, a, 1); at == bad || at == 0 || st.RepairStats().Unrepaired != 0 {
+			t.Fatalf("effect %d: the block is stored at %d (bad %d): repair %+v, store %v", effect, at, bad, st.RepairStats(), st.Err())
+		}
+		c.blockIs(m, a, 1, 0xaa)
+	}
+}
+
+// lastRecordGoesBad writes v1 then v2 of a one-block chunk on a rep-2 PG, makes block 0 of v2
+// bad with effect on the secondary, whose last record v2's is, crashes it with nothing in flight and restarts it. With otherDown the primary
+// is then lost and declared. It fails the test if a read answers v1's bytes or, the primary
+// up, the primary no longer holds v2.
+func lastRecordGoesBad(t *testing.T, effect sim.FaultEffect, otherDown bool) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	a := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	p, s := ms[0].Disk, ms[1].Disk
+	ns := c.node(s)
+	id := c.write(pg0, a, 0, bytes.Repeat([]byte{0xcc}, core.BlockSize))
+	if rp, ok := r.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("v2 answered %+v %v", rp, ok)
+	}
+	v := c.newest(c.node(p), a)
+	c.rotAt(ns, a, 0, effect)
+	c.s.Crash(uint32(ns), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(ns))
+	r.tick(5_000_000)
+	if otherDown {
+		r.lose(p)
+		r.tick(2_000_000)
+		r.declare(t, p)
+		r.tick(DegradedRefillAfter + 10_000_000)
+	} else {
+		r.tick(30_000_000)
+		if got := c.newest(c.node(p), a); got < v {
+			t.Errorf("the primary rolled acknowledged v2 (%d) back to %d", v, got)
+		}
+	}
+	if rp, data := r.read(a); rp.Status == StatusOK && data[0] != 0xcc {
+		t.Fatalf("acknowledged v2 reads as % x... (status %d)", data[:4], rp.Status)
+	}
+}
+
+// The secondary's last record, acknowledged v2, has a block that fails its read at the restart.
+// No header vouches for the record, so the member's recovery fails on the read error rather than
+// drop it as a torn tail and report v1, which would make the primary roll v2 back.
+func TestAnUnreadableBlockInAnAcknowledgedLastRecordLosesNoWrite(t *testing.T) {
+	t.Parallel()
+	for _, otherDown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other down %v", otherDown), func(t *testing.T) {
+			lastRecordGoesBad(t, sim.FailIO, otherDown)
+		})
 	}
 }
