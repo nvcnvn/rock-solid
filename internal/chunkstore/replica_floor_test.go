@@ -185,26 +185,11 @@ func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {
 		t.Fatalf("the fenced holder's write answered %+v, the primary holding %#x and disk 2 %#x", rp, c.newest(p, ch), c.newest(1, ch))
 	}
 	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
-	read := func() (Response, byte) {
-		c.nextID++
-		rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
-		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-			a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
-			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
-			return append(acts, a)
-		})
-		c.until(rd.ID)
-		rp := c.reply(rd.ID)
-		if rp.Status != StatusOK {
-			return rp, 0
-		}
-		return rp, c.cl.data[rd.ID][0]
-	}
-	first, b1 := read()
+	first, b1 := c.floorRead(ch, 9, p)
 	c.s.Queue(1, uint32(p), 0)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
 	c.settle()
-	second, b2 := read()
+	second, b2 := c.floorRead(ch, 9, p)
 	if first.Status == StatusOK && second.Status == StatusOK && b1 != b2 {
 		return fmt.Errorf("the next holder read %#x (byte %d) at its floor, then %#x (byte %d) with no write of its own", first.Version, b1, second.Version, b2)
 	}
@@ -261,34 +246,48 @@ func TestNoFailedWriteAppearsAfterAReadAtItsFloorWhileTheNextIntervalPeers(t *te
 		t.Fatalf("the fenced holder's write answered %+v, the primary holding %#x and disk 2 %#x", rp, c.newest(p, ch), c.newest(1, ch))
 	}
 	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
-	read := func() (Response, byte) {
-		c.nextID++
-		rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
-		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-			a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
-			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
-			return append(acts, a)
-		})
-		c.until(rd.ID)
-		rp := c.reply(rd.ID)
-		if rp.Status != StatusOK {
-			return rp, 0
-		}
-		return rp, c.cl.data[rd.ID][0]
-	}
 	c.s.Queue(1, uint32(p), 5_000_000)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), false)
 	c.runFor(100_000)
 	l := c.reps[p].leads[c.reps[p].lead(pg0)]
 	t.Logf("primary %d in interval %d: active %v serving %v asking %v", p, l.interval, l.active, l.serving, l.asking)
-	first, b1 := read()
+	first, b1 := c.floorRead(ch, 9, p)
 	c.s.Queue(1, uint32(p), 0)
 	c.untilActive()
 	c.settle()
-	second, b2 := read()
+	second, b2 := c.floorRead(ch, 9, p)
 	t.Logf("first %+v byte %d, second %+v byte %d", first, b1, second, b2)
 	if first.Status == StatusOK && second.Status == StatusOK && b1 != b2 {
 		t.Fatalf("the next holder read %#x (byte %d) at its floor while interval 2 peered, then %#x (byte %d) with no write of its own", first.Version, b1, second.Version, b2)
+	}
+}
+
+// A primary refuses a read naming a floor from the moment a version fails, before it asks for the
+// next interval, which waits here for another chunk's version still pending at disk 2, and serves a
+// read naming no floor meanwhile.
+func TestAFloorReadIsRefusedFromTheFailureNotFromTheAsk(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch, other := chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)
+	c.until(c.write(pg0, ch, 0, []byte{1}))
+	c.settle()
+	p := c.primary(pg0)
+	c.s.Queue(1, uint32(p), 2_000_000)
+	c.write(pg0, other, 0, []byte{1})
+	c.runFor(100_000)
+	c.s.Node(2).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
+	w := c.write(pg0, ch, 0, []byte{2})
+	c.runFor(100_000)
+	l := c.reps[p].leads[c.reps[p].lead(pg0)]
+	if rp := c.reply(w); rp.Status != StatusRefused || !l.asking || l.asked {
+		t.Fatalf("the write answered %+v; the primary asking %v, asked %v", rp, l.asking, l.asked)
+	}
+	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
+	if rp, _ := c.floorRead(ch, 9, p); rp.Status != StatusRefused {
+		t.Fatalf("a floor read after the failure, before the ask: %+v", rp)
+	}
+	if rp, _ := c.floorRead(ch, 0, p); rp.Status != StatusOK {
+		t.Fatalf("a read naming no floor after the failure: %+v", rp)
 	}
 }
 
@@ -328,20 +327,9 @@ func TestAFloorReadRefusedWhileAskingIsAnsweredInTheNextInterval(t *testing.T) {
 		t.Fatalf("write answered %+v", rp)
 	}
 	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
-	read := func() Response {
-		c.nextID++
-		rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
-		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-			a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
-			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
-			return append(acts, a)
-		})
-		c.until(rd.ID)
-		return c.reply(rd.ID)
-	}
 	c.asks = nil
 	for range 30 {
-		if rp := read(); rp.Status != StatusRefused {
+		if rp, _ := c.floorRead(ch, 9, p); rp.Status != StatusRefused {
 			t.Fatalf("a floor read while the primary asks: %+v", rp)
 		}
 		c.runFor(1_000_000)
@@ -357,7 +345,7 @@ func TestAFloorReadRefusedWhileAskingIsAnsweredInTheNextInterval(t *testing.T) {
 	}
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
 	c.settle()
-	if rp := read(); rp.Status != StatusOK {
+	if rp, _ := c.floorRead(ch, 9, p); rp.Status != StatusOK {
 		t.Fatalf("a floor read in the next interval: %+v", rp)
 	}
 }
