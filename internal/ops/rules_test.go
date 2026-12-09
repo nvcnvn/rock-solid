@@ -45,8 +45,9 @@ var scenarios = map[string]func(c *cluster){
 			}
 		}
 	},
-	"halted_replica": func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
-	"failing_disk":   func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"halted_replica":   func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
+	"failing_disk":     func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"over_temperature": func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = temperatureWarning },
 	"unrepaired_block": func(c *cluster) {
 		h := &c.node(1).Disks[0].Health
 		h.Unrepaired, h.UnrepairedChunks = 2, []Chunk{{Volume: 1, Inode: 7, Index: 0}}
@@ -116,6 +117,7 @@ var scenarios = map[string]func(c *cluster){
 	"purge_stalled": func(c *cluster) {
 		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 90_000_000}
 	},
+	"worn_out": func(c *cluster) { c.node(1).Disks[0].Health = DiskHealth{WearPercent: 100, WrittenBytes: 2 << 40} },
 	"wear": func(c *cluster) {
 		c.node(1).Disks[0].Health = DiskHealth{WearPercent: 50, WrittenBytes: 2 << 40, WrittenDayBytes: 1 << 40}
 	},

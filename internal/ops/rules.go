@@ -47,6 +47,7 @@ var Rules = []Rule{
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if it never held rock-solid data and is meant for the cluster, zero its first 64 MiB and restart the node; if it held or may have, treat it as a dead disk, zeroing it only once no PG needs it; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
+	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
 	{"cannot_reprotect", Degraded, "the pool's held and reprotectable figures", "#volume-size-and-capacity", "add capacity to the largest failure domain's peers"},
@@ -78,6 +79,7 @@ var Rules = []Rule{
 	{"session_evicting", Healthy, "the sessions the control-plane leader evicts and the time left before each is fenced", "#sessions-and-fencing", "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"},
 	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
 	{"purge_stalled", Degraded, "each led metadata group's purger: whether it runs and how long it has held entries without finishing one", "#freeing-space", "find why the purger's leader finishes none: a mount that does not answer its drain, a PG refusing punches, or no purger"},
+	{"worn_out", Degraded, "each disk's wear against its rating, as the drive reports it", "#volume-size-and-capacity", "replace the disk: drain it, then remove it"},
 	{"wear", Healthy, "each disk's wear and what was written to it in the last day", "#volume-size-and-capacity", "plan the disk's replacement"},
 }
 
@@ -301,6 +303,9 @@ func (v *view) ruleItems(st *Status) {
 		if d.Health.Unrepaired > 0 {
 			st.Now = append(st.Now, item("unrepaired_block", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), unrepaired(&d.Health)), explainDisk(d.Disk)))
 		}
+		if d.OverTemperature {
+			st.Now = append(st.Now, item("over_temperature", fmt.Sprintf("disk %d (%s) is outside its temperature thresholds, by the drive's own warning", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
+		}
 		if d.Failing == "" {
 			continue
 		}
@@ -385,7 +390,9 @@ func (v *view) ruleItems(st *Status) {
 		cond(p.Stranded, "stranded", "strands capacity its failure-domain rule cannot use")
 	}
 	for _, d := range st.Disks {
-		if days, ok := WearDays(&d.Health); ok && days < 365 {
+		if d.Health.WearPercent >= 100 {
+			st.Now = append(st.Now, item("worn_out", fmt.Sprintf("disk %d (%s) is past its rated endurance: %d%% used", d.Disk, NodeName(d.Node), d.Health.WearPercent), explainDisk(d.Disk)))
+		} else if days, ok := WearDays(&d.Health); ok && days < 365 {
 			st.Coming = append(st.Coming, item("wear", fmt.Sprintf("disk %d (%s) reaches its wear rating in %d days at its writes of the last day", d.Disk, NodeName(d.Node), days), explainDisk(d.Disk)))
 		}
 	}

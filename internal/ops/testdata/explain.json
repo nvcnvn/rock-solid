@@ -749,8 +749,8 @@
         "not_reported_by_its_node": true,
         "over_temperature": false,
         "member_ack_p99_us": 0,
-        "state": 3,
-        "state_name": "unavailable",
+        "state": 1,
+        "state_name": "degraded",
         "concerns": [
           "down in the cluster map"
         ]
@@ -962,7 +962,7 @@
     "name": "3",
     "lines": [
       "disk 3  down, on node-3",
-      "state    unavailable: down in the cluster map",
+      "state    degraded: down in the cluster map",
       "down     since 2026-11-28 14:04:30 UTC",
       "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)",
       "heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window",
@@ -1084,8 +1084,8 @@
         "not_reported_by_its_node": true,
         "over_temperature": false,
         "member_ack_p99_us": 0,
-        "state": 3,
-        "state_name": "unavailable",
+        "state": 1,
+        "state_name": "degraded",
         "concerns": [
           "down in the cluster map"
         ]
