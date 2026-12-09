@@ -220,3 +220,14 @@ func TestRotAmongFaultsIsRepairedOrTrulyLost(t *testing.T) {
 		}
 	})
 }
+
+// Regression (seed 110 of the rot run): a member whose copy of a block went bad asks the others,
+// which list the chunk, lacking a later version of another block, and so refuse the read with
+// ErrMissing though they hold the block whole: the copy stays bad for good, and while its member
+// is recovery's only source the chunk never recovers.
+func TestABadBlockIsRepairedFromAMemberListingItsChunk(t *testing.T) {
+	t.Parallel()
+	if err := runRot(t, 110); err != nil {
+		t.Fatal(err)
+	}
+}
