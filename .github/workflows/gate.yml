@@ -130,7 +130,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.seeds) }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.seeds != '[]'
     runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
@@ -196,7 +196,8 @@ jobs:
           base=$BASE
           git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git merge-base origin/main HEAD)
           [ "$base" != "$(git rev-parse HEAD)" ] || base=HEAD^
-          changed=$(git diff --name-only "$base" HEAD)
+          changed=$(git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD)
+          echo "$changed" >"$RUNNER_TEMP/changed"
           code=false
           while read -r f; do
             case $f in
@@ -218,6 +219,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           RECHECK: ${{ inputs.recheck }}
         run: echo "runs=$(scripts/gate-plan.sh --earlier)" >>"$GITHUB_OUTPUT"
+      # The seeds plan runs go list to find the seeded packages the change reaches.
+      - if: steps.conform.outputs.code == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.event_name == 'pull_request' }}
+          cache-dependency-path: go.sum
       - id: seeds
         if: steps.conform.outputs.code == 'true'
         env:
@@ -226,6 +234,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           CONFORM: ${{ steps.conform.outputs.conform }}
+          CHANGED_FILE: ${{ runner.temp }}/changed
         run: |
           jobs=$(scripts/gate-plan.sh --seeds)
           echo "jobs=$jobs" >>"$GITHUB_OUTPUT"

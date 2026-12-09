@@ -9,11 +9,12 @@
 //	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
 //	                                        the fleet lane's next chunk for n cores and about m minutes:
 //	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
-//	sweep record [-dry-run] [-units u] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
+//	sweep record [-dry-run] [-units u] [-note text] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
 //	                                        appends the range's line (a fleet chunk's with its units in
 //	                                        the jobs column), and opens an issue per failing
-//	                                        test, labelled needs-triage, or comments on the one open
-//	                                        for it at that commit;
+//	                                        test, labelled needs-triage, with note in its body, or
+//	                                        comments on the one open for it at that commit; range 0
+//	                                        is seeds-main.yml's full run of the gate's seeds on main;
 //	                                        -dry-run prints the gh commands and bodies instead
 //	sweep rate < ledger.tsv                 seed-hours and new failing tests per ISO week
 //
@@ -323,6 +324,7 @@ func part(dir string) (seeds int64, cpuMin float64, fs []*failure, done bool, er
 
 type recordArgs struct {
 	ledger, commit, run string
+	note                string
 	rng, jobs, units    int
 	parts               []string
 	dryRun              bool
@@ -449,6 +451,9 @@ func issue(a recordArgs, test string, fs []*failure) error {
 		run = "[run](" + run + ")"
 	}
 	fmt.Fprintf(&b, "The seed sweep's range %d at %s failed `%s` in `%s` (%s).\n", a.rng, a.commit, test, fs[0].pkg, run)
+	if a.note != "" {
+		fmt.Fprintf(&b, "\n%s\n", a.note)
+	}
 	for _, f := range fs {
 		fmt.Fprintf(&b, "\n### %s, seed %s\n\n", f.part, f.seed)
 		if f.replay != "" {
@@ -599,11 +604,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		fl.IntVar(&a.jobs, "jobs", 0, "the jobs the range was split across")
 		fl.BoolVar(&a.dryRun, "dry-run", false, "print the issues instead of calling gh")
 		fl.IntVar(&a.units, "units", 0, "a fleet chunk's units, written in place of -jobs")
+		fl.StringVar(&a.note, "note", "", "a paragraph each issue's body adds after its first line")
 		if err := fl.Parse(args[1:]); err != nil {
 			return err
 		}
-		if a.ledger == "" || a.commit == "" || a.rng < 1 || a.jobs < 1 {
-			return errors.New("record needs -ledger, -commit, -range of at least 1 and -jobs")
+		if a.ledger == "" || a.commit == "" || a.rng < 0 || a.jobs < 1 {
+			return errors.New("record needs -ledger, -commit, -range of at least 0 and -jobs")
 		}
 		a.parts = fl.Args()
 		return record(a)

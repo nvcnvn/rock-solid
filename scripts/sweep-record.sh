@@ -2,7 +2,8 @@
 # Records a swept range in ledger.tsv on the branch sweep-ledger and opens or comments its issues
 # (tools/sweep record), from the workflow run in GITHUB_*, or the run SWEEP_RUN names (tools/fleet).
 #   sweep-record.sh range jobs part-dir...
-# SWEEP_FLAGS adds flags to tools/sweep record; with -dry-run among them the row is not pushed.
+# SWEEP_FLAGS adds flags to tools/sweep record; with -dry-run among them the row is not pushed. SWEEP_NOTE,
+# a paragraph, goes into each issue's body.
 # The hosted and night lanes record at any time, so a rejected push takes the ledger again and adds
 # the same row to it; the issues are opened once.
 set -uo pipefail
@@ -14,7 +15,7 @@ else
 	git worktree add -q --orphan -b sweep-ledger ledger
 fi
 status=0
-go run ./tools/sweep record ${SWEEP_FLAGS:-} -ledger ledger/ledger.tsv -commit "$GITHUB_SHA" -range "$range" -jobs "$jobs" \
+go run ./tools/sweep record ${SWEEP_FLAGS:-} ${SWEEP_NOTE:+-note "$SWEEP_NOTE"} -ledger ledger/ledger.tsv -commit "$GITHUB_SHA" -range "$range" -jobs "$jobs" \
 	-run "${SWEEP_RUN:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}" "$@" || status=$?
 row=$(tail -n 1 ledger/ledger.tsv)
 echo "$row"

@@ -110,6 +110,55 @@ seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
 seedsplan "the Mac up" "hosted rs-mac sys2"
 idleseeds=$seeds idlemac=$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")
+# --seeds with CHANGED_FILE: only the seeded packages the change reaches, and every one on a change it can't classify.
+# reachplan WHAT PACKAGES PATH...: the plan for a change of PATHs runs exactly PACKAGES' seeded tests ("all": the list's).
+every=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1 }' | sort -u | paste -s -d ' ' -)
+reachplan() {
+	local what=$1 want=$2 got
+	shift 2
+	printf '%s\n' "$@" >"$XDG_CACHE_HOME/changed"
+	[ "$want" != all ] || want=$every
+	got=$(env PATH="${PATH_FIRST:-}$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r \
+		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: packages \"$got\", want \"$want\"" >&2; exit 1; }
+}
+reachplan "a change to the toy simulator" "internal/sim internal/sim/toy" internal/sim/toy/toy.go
+reachplan "a change no seeded test's binary holds" "" tools/specmut/main.go
+reachplan "a file cmd/rock-solid embeds" "cmd/rock-solid" cmd/rock-solid/ui/app.js
+reachplan "a file under docs/operator, which cmd/rock-solid's tests read" "cmd/rock-solid" docs/operator/x.md
+reachplan "cmd/rock-solid's testdata, which internal/node's tests read" "cmd/rock-solid internal/node" cmd/rock-solid/testdata/operator/x.json
+reachplan "a design page" "" docs/design/x.md
+reachplan "a root .md file, a script and a workflow" "" README.md scripts/lint.sh .github/workflows/sweep.yml
+for f in go.mod go.sum scripts/seeds.sh .github/workflows/gate.yml scripts/gate-plan.sh; do
+	reachplan "$f changed" all "$f" internal/sim/toy/toy.go
+done
+reachplan "a .go file outside every package" all internal/nowhere/x.go
+reachplan "a file under internal/ no package embeds or keeps in testdata" all internal/ops/status-v1.schema.json
+reachplan "an empty change list" all ""
+# A path the plan can't classify reaches every package: git quotes a name with a byte past ASCII, so it ends in a quote
+# and starts with one; go.work replaces a dependency or sets a godebug for every test binary, as go.mod does.
+reachplan "a .go file whose name git quotes" all '"internal/core/\303\251.go"'
+reachplan "go.work changed" all go.work
+reachplan "go.work.sum changed" all go.work.sum
+mkdir -p "$XDG_CACHE_HOME/nogo"
+printf '#!/bin/sh\nexit 1\n' >"$XDG_CACHE_HOME/nogo/go"
+chmod +x "$XDG_CACHE_HOME/nogo/go"
+PATH_FIRST=$XDG_CACHE_HOME/nogo: reachplan "go list failing" all internal/sim/toy/toy.go
+# A change that deletes a seeded package's last test file leaves it no test binary in go list's output, and a test
+# on seeds.sh's list that no longer exists: its seeds job must run and fail. This go lists as if internal/sim/toy had
+# no test file.
+mkdir -p "$XDG_CACHE_HOME/notest"
+cat >"$XDG_CACHE_HOME/notest/go" <<GO
+#!/bin/sh
+[ "\$1 \$2" = "list -json" ] || exec $(command -v go) "\$@"
+$(command -v go) "\$@" | jq -c 'select(.ImportPath | contains("internal/sim/toy.test") | not)'
+GO
+chmod +x "$XDG_CACHE_HOME/notest/go"
+echo internal/sim/toy/toy_test.go >"$XDG_CACHE_HOME/changed"
+got=$(env PATH="$XDG_CACHE_HOME/notest:$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r \
+	CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
+[[ " $got " == *" internal/sim/toy "* ]] ||
+	{ echo "gate-branch-test: --seeds, a seeded package left with no test file: packages \"$got\" lack internal/sim/toy" >&2; exit 1; }
 # --seed-times: a test's parts in the log, a Mac part at 3 times, scaled to all its parts; other rows kept.
 printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)

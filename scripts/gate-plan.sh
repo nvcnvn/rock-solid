@@ -22,6 +22,7 @@
 # each over the 20 runners less the nightly models' jobs, while the self-hosted runners take parts the
 # whole time, so a backed-up account gives them more: a hosted runner's parts are one job, and a
 # self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds.
+# Only the tests of the packages reached() keeps for the change in CHANGED_FILE; [] when none is reached.
 # gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs, in
 # C's collation: each test's parts' seconds, a Mac part's at 3 times, scaled to all its parts; a test the
 # log lacks keeps its row.
@@ -55,6 +56,52 @@ keys() {
 		sum=$(cat "$1/models/${c%%/*}"/*.tla "$1/models/$c" "$1/scripts/models.sh" | sha256sum)
 		printf '%s\tmodels-ci-%s-%s\n' "$c" "${c/\//-}" "${sum%% *}"
 	done
+}
+
+# reached: the packages of scripts/seeds.sh's list that the change in CHANGED_FILE (one path a line) can reach, or
+# "all". A package is reached when its test binary, built for Linux or macOS (go list -test -deps), holds a package
+# whose files changed: a .go file in its directory, a file under its testdata, or one it or its tests embed; or when
+# a changed path is under one its own files name by a "../" literal (cmd/rock-solid's tests read docs/operator).
+# Every package is reached when the change touches go.mod or go.sum, seeds.sh, gate.yml or this script, a .go file
+# outside every package, a file under internal/, cmd/, tools/ or third_party/ that no package embeds or keeps in
+# its testdata, or any other path not under docs/, blogs/, models/, scripts/, charts/ or .github/ and not a root
+# .md file (go.work, a name git quotes); when a seeded package has no test binary; and when CHANGED_FILE is unset
+# or empty or go list fails.
+reached() {
+	local changed reads lists p seeded
+	changed=$(cat "${CHANGED_FILE:-/dev/null}" 2>/dev/null) || true
+	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/seeds\.sh|scripts/gate-plan\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
+		echo all
+		return
+	fi
+	seeded=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1 }' | sort -u)
+	reads=$(for p in $seeded; do
+		grep -ho '"\.\./[^"]*"' "$p"/*.go 2>/dev/null | tr -d '"' | sed "s|^|$p/|" || true
+	done | jq -Rn '[inputs | select(. != "")]')
+	lists=$(GOOS=linux go list -json -deps -test ./... && GOOS=darwin go list -json -deps -test ./...) || { echo all; return; }
+	jq -rn --arg mod "$(go list -m)/" --arg root "$PWD/" --arg changed "$changed" --arg seeded "$seeded" --argjson reads "$reads" '
+		def norm: reduce (split("/")[]) as $s ([]; if $s == ".." then .[:-1] elif $s == "." or $s == "" then . else . + [$s] end) | join("/");
+		[inputs] as $all
+		| [$all[] | select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not))
+			| {dir: (.Dir | ltrimstr($root)), ip: .ImportPath, emb: ((.EmbedFiles // []) + (.TestEmbedFiles // []) + (.XTestEmbedFiles // []))}] as $pkgs
+		| ($pkgs | map({key: .dir, value: .ip}) | from_entries) as $bydir
+		| [$changed | split("\n")[] | select(. != "") | . as $f
+			| test("^(docs|blogs|models|scripts|charts|\\.github)/|^[^/]*\\.md$") as $inert
+			| (if test("/testdata/") then sub("/testdata/.*"; "") else (split("/") | .[:-1] | join("/")) end) as $d
+			| if test("/testdata/") then ($bydir[$d] // (if $inert then empty else "ALL" end))
+			  elif endswith(".go") then ($bydir[$d] // "ALL")
+			  elif test("^(internal|cmd|tools|third_party)/") then ([$pkgs[] | select(.dir + "/" + .emb[] == $f) | .ip] | if . == [] then "ALL" else .[] end)
+			  elif $inert then empty
+			  else "ALL" end] as $direct
+		| [$all[] | select(.ImportPath | endswith(".test")) | {key: (.ImportPath | rtrimstr(".test")), value: [.Deps[] | sub(" .*"; "")]}]
+		| group_by(.key) | map({key: .[0].key, value: (map(.value[]) + [.[0].key])}) | from_entries as $deps
+		| ($seeded | split("\n") | map(select(. != ""))) as $seededs
+		| if any($direct[]; . == "ALL") or any($seededs[]; $deps[$mod + .] == null) then "all"
+		  else ($changed | split("\n") | map(select(. != ""))) as $files
+			| $seededs[] | . as $s
+			| select(any($deps[$mod + $s][]?; . as $d | any($direct[]; . == $d))
+				or any($reads[] | select(startswith($s + "/")) | norm; . as $r | any($files[]; . == $r or startswith($r + "/"))))
+		  end' <<<"$lists"
 }
 
 case ${1:-} in
@@ -159,7 +206,10 @@ if [ "${1:-}" = --seeds ]; then
 	# A self-hosted job is planned at most 900 s, the --minutes 15 a Mac runner's RS_WRAP books in the Mac's ledger:
 	# its 60-minute timeout also covers its wait there (12-08: up to 11.5 minutes), and 12-08's ran up to 2.25 times
 	# their plan. A runner given more takes its jobs one after another.
-	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3' | while read -r pkg test n; do
+	keep=$(reached | paste -s -d ' ' -)
+	echo "seeded packages the change reaches: ${keep:-none}" >>"$summary"
+	[ -n "$keep" ] || { echo '[]'; exit 0; }
+	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
 		printf '%s %s %s %s\n' "$pkg" "$test" "$n" "$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)"
 	done | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
 		--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" '

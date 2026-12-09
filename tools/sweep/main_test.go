@@ -195,6 +195,21 @@ FAIL internal/node TestPlanted over part 1/3 of 300 seeds
 	}
 }
 
+// seeds-main.yml records its full run of the gate's seeds at main as range 0, and its issue names the landings.
+func TestAFullRunOfTheGatesSeedsRecordsRangeZeroAndItsLandings(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	part := writePart(t, filepath.Join(dir, "full-part-0"), "--- FAIL: TestPlanted (2.00s)\n    seeds.go:62: replay: go test ./internal/node -run '^TestPlanted$' -seed 7\nFAIL\nFAIL internal/node TestPlanted over part 0/1 of 300 seeds\n", "600 4 1", "", "TestPlanted 2\n")
+	out := sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "0123456789abcdef", "-range", "0", "-jobs", "1", "-run", "u",
+		"-note", "10 landings in aaaa..0123456789abcdef", part)
+	if !strings.Contains(out, "range 0 at 0123456789abcdef") || !strings.Contains(out, "10 landings in aaaa..0123456789abcdef") {
+		t.Fatalf("the issue does not name range 0 and its landings:\n%s", out)
+	}
+	if b, _ := os.ReadFile(ledger); !strings.Contains(string(b), "\t0123456789abcdef\t0\t") {
+		t.Fatalf("the ledger holds no range 0 row:\n%s", b)
+	}
+}
+
 func TestRateCountsATestsFirstFailureOnce(t *testing.T) {
 	ledger := header + `
 2026-12-01T00:00:00Z	a	1	1000	3	3000.0	fail	TestA@5

@@ -1,0 +1,104 @@
+# The gate's own seeds (range 0) over every seeded test at main's tip, as the gate runs only the seeded
+# packages a change reaches (docs/design/testing-clusters.md): every half hour, the plan runs it when
+# scripts/seeds-full-due.sh says it is due, after 10 landings since the last full run, or after one in an
+# empty window. It runs in 6 hosted jobs, recorded as range 0 in the sweep's ledger (tools/sweep), which
+# also holds the last full run's commit; a failing test opens an issue naming the landings it covers. No
+# gate, sweep or preempt.py cancels it.
+name: seeds-main
+
+on:
+  schedule:
+    - cron: "26,56 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: seeds-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      why: ${{ steps.due.outputs.why }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$RUNNER_TEMP/ledger.tsv"; else : >"$RUNNER_TEMP/ledger.tsv"; fi
+          why=$(scripts/seeds-full-due.sh "$RUNNER_TEMP/ledger.tsv")
+          echo "${why:-not due}"
+          echo "why=$why" >>"$GITHUB_OUTPUT"
+
+  seeds:
+    needs: plan
+    if: needs.plan.outputs.why != ''
+    name: full (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The newest Go cache a gate saved, restored but never saved, as sweep.yml does.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-Linux-x64-ubuntu
+          restore-keys: setup-go-Linux-x64-ubuntu
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - env:
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: scripts/sweep-part.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: full-part-${{ matrix.part }}
+          path: out/
+          retention-days: 30
+
+  record:
+    needs: [plan, seeds]
+    if: always() && needs.plan.outputs.why != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # A part with no artifact counts as unfinished, and the run as incomplete: due again after the next landing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: full-part-*
+          path: parts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SWEEP_NOTE: "The full run of the gate's seeds on main (${{ needs.plan.outputs.why }}): a test failing here broke in that range of landings."
+        run: scripts/sweep-record.sh 0 6 parts/full-part-{0..5}
