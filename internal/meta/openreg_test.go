@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"runtime/debug"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -581,32 +583,42 @@ func TestAnExLeaderDropsItsOpens(t *testing.T) {
 }
 
 // Closing a fenced session's opens takes time linear in them: closing 50,000 costs about what
-// registering them did, where a scan per close costs fifty times that. Each close is timed right
-// after its registrations, at the same size and the same moment's load, so a busy or small-cached
-// machine slows both alike.
+// registering them did, where a scan per close costs fifty times that. Each close is measured
+// right after its registrations, at the same size, in the process's CPU time with the collector
+// off, so a busy runner that deschedules the test, or a collection landing in one phase, moves
+// neither; a count of steps would not see a scan inside a library call such as slices.Contains.
 func TestClosingAFencedSessionsOpensIsLinear(t *testing.T) {
 	const n = 50_000
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	ratio := math.Inf(1)
 	for range 5 {
 		sv := NewServer()
 		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}}, 0)
 		runtime.GC()
-		start := time.Now()
+		start := cpuTime(t)
 		for i := range n {
 			sv.reg.insert(openRow{openKey: openKey{inodeAt{1, 1, uint64(i)}, opener{1, 1}}})
 		}
-		insert := time.Since(start)
-		runtime.GC()
-		start = time.Now()
+		insert := cpuTime(t) - start
+		start = cpuTime(t)
 		sv.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 2}, 0)
-		ratio = min(ratio, float64(time.Since(start))/float64(insert))
+		ratio = min(ratio, float64(cpuTime(t)-start)/float64(max(insert, time.Microsecond)))
 		if len(sv.reg.rows) != 0 || len(sv.reg.frees) != n {
 			t.Fatalf("%d opens left and %d orphans to look at, want 0 and %d", len(sv.reg.rows), len(sv.reg.frees), n)
 		}
 	}
 	if ratio > 8 {
-		t.Fatalf("closing %d opens took %.1f times as long as registering them", n, ratio)
+		t.Fatalf("closing %d opens took %.1f times the CPU registering them did", n, ratio)
 	}
+}
+
+// cpuTime is the CPU time the process has used, user and system.
+func cpuTime(t *testing.T) time.Duration {
+	var u syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
 // A replica on the round driver that has not started its shard frees nothing and keeps the
