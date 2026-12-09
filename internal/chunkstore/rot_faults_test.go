@@ -231,3 +231,29 @@ func TestABadBlockIsRepairedFromAMemberListingItsChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A primary answers a member's read for a block with StatusUnfound while its lead holds the
+// chunk unfound, which the member takes as the primary's copy being bad too: with the third
+// member's copy bad, the member lists the block lost though the primary holds it whole (seed 170
+// of the rot run found it).
+func TestAPrimaryWithAnUnfoundChunkIsNoProofABlockIsLost(t *testing.T) {
+	t.Parallel()
+	const period = core.Tick(10_000_000)
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	p := c.primary(pg0)
+	x, _ := c.reps[p].Store().Index().Chunk(testPool, ch)
+	l := &c.reps[p].leads[c.reps[p].lead(pg0)]
+	l.kept = append(l.kept, keptChunk{chunk: ch, kept: x.Version, unfound: true})
+	slices.SortFunc(l.kept, func(a, b keptChunk) int { return compareChunk(a.chunk, b.chunk) })
+	for _, m := range []int{(p + 1) % 3, (p + 2) % 3} {
+		c.rotAt(m, ch, 2, sim.DamageRead)
+	}
+	c.runFor(period + period/5)
+	for _, m := range []int{(p + 1) % 3, (p + 2) % 3} {
+		if lost := c.reps[m].Store().Unrepaired(); len(lost) > 0 {
+			t.Fatalf("disk %d lists %+v lost, and the primary holds it whole", m+1, lost)
+		}
+	}
+}
