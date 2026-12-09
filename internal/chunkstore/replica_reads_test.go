@@ -21,6 +21,7 @@ const (
 	invReadMissing = "a read of a chunk some live member holds is never answered missing while min_live holds"
 	invFencedWrite = "no fenced session's write is applied"
 	invLockOrder   = "every write of a fenced lock holder that completes is ordered before every write of the next holder"
+	invLockRead    = "no write of a fenced lock holder is first acknowledged after a read of the next holder returned a lower version"
 	// The epoch change model's AppliedOnce and StaleOnlyHeard as a client sees them.
 	invAppliedOnce    = "a write sent again under its request ID is answered OK under one version"
 	invStaleOnlyHeard = "a write is answered stale only once its client heard a final answer to it"
@@ -63,6 +64,12 @@ type readRun struct {
 	// reqSession is the session of each write a primary took, and verSession of each it ordered.
 	reqSession map[opKey]uint64
 	verSession map[chunkVersion]uint64
+	// nextReads is each read of the lock's next holder by its request ID, lowRead the lowest
+	// version such a read of each chunk was answered OK with, and readErr the first session 1
+	// write first acknowledged above it after it was answered.
+	nextReads map[core.RequestID]core.ChunkID
+	lowRead   map[core.ChunkID]uint64
+	readErr   error
 	// clientPlant is planted in the chunk clients of a run whose writers are clients.
 	clientPlant clientPlants
 	// fill, set in a seed that drew a small disk, fills it under the writers' session.
@@ -202,7 +209,16 @@ func (r *readRun) pass(d int, acts []core.Action) {
 			continue
 		}
 		if w, ok := r.writes[rp.ID]; ok && rp.Kind == KindReply {
-			r.acked[chunkVersion{w.chunk, rp.Version}] = true
+			k := chunkVersion{w.chunk, rp.Version}
+			if low, read := r.lowRead[w.chunk]; read && !r.acked[k] && (rp.ID&^readIDs)/clientIDSpan == 1 && low < rp.Version && r.readErr == nil {
+				r.readErr = fmt.Errorf("%s: node %d first acknowledges session 1's write %d of %v as %#x after the next holder read %#x", invLockRead, d, rp.ID, w.chunk, rp.Version, low)
+			}
+			r.acked[k] = true
+		}
+		if ch, ok := r.nextReads[rp.ID]; ok && rp.Kind == KindReadReply {
+			if low, ok := r.lowRead[ch]; !ok || rp.Version < low {
+				r.lowRead[ch] = rp.Version
+			}
 		}
 		if ch, ok := r.sweep.punch(rp.ID); ok && rp.Kind == KindReply {
 			r.acked[chunkVersion{ch, rp.Version}] = true
@@ -661,7 +677,8 @@ func runReadsWith(t *testing.T, seed uint64, fence bool, plant *readPlant) error
 func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant) error {
 	set := noisy()
 	r := &readRun{rng: core.NewRand(seed ^ 0x4ead), reads: map[core.RequestID]readVersion{}, writes: map[core.RequestID]incWrite{}, acked: map[chunkVersion]bool{}, faulted: -1,
-		fence: fence, applied: map[*Store]map[uint64]bool{}, reqSession: map[opKey]uint64{}, verSession: map[chunkVersion]uint64{}}
+		fence: fence, applied: map[*Store]map[uint64]bool{}, reqSession: map[opKey]uint64{}, verSession: map[chunkVersion]uint64{},
+		nextReads: map[core.RequestID]core.ChunkID{}, lowRead: map[core.ChunkID]uint64{}}
 	r.returns = r.rng.Chance(1, 2)
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
@@ -699,6 +716,7 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 			c.reps[n].Store().SetSessions(c.sessions)
 		}
 		c.inv.Register(invFencedWrite, func() error { return r.fenceErr })
+		c.inv.Register(invLockRead, func() error { return r.readErr })
 	}
 	c.inv.Register(order, func() error {
 		if !r.ended {

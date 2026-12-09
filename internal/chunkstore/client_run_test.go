@@ -149,6 +149,9 @@ func (w *clientWriter) call(ctx *core.Context, acts []core.Action, rp *Response,
 			case KindRead:
 				if DecodeRead(a.Msg.Inline(), 0, &rd) == nil {
 					w.parts[rd.ID] = clientPart{off: uint64(rd.Chunk.Index)*core.ChunkSize + uint64(rd.Off), n: rd.Len}
+					if w.i == 1 {
+						w.n.r.nextReads[rd.ID] = rd.Chunk
+					}
 				}
 			}
 			c.hist.invoke(ctx, w.hist, &a)
@@ -277,6 +280,13 @@ func (n *clientNode) tend() {
 		for _, tok := range slices.Sorted(maps.Keys(first.ops)) {
 			second.reissue = append(second.reissue, first.ops[tok])
 		}
+		if n.r.oldTable {
+			reads := make([]faultOp, 0, 2*len(second.reissue))
+			for _, op := range second.reissue {
+				reads = append(reads, faultOp{c: op.c, off: op.off, n: op.n})
+			}
+			second.reissue = append(reads, second.reissue...)
+		}
 	}
 }
 
@@ -296,6 +306,7 @@ func (w *clientWriter) Next(ctx *core.Context, acts []core.Action) []core.Action
 	read := false
 	if len(w.reissue) > 0 {
 		op, w.reissue = w.reissue[0], w.reissue[1:]
+		read = op.data == nil
 	} else {
 		pg := core.PGID{Pool: testPool, Index: uint32(w.rng.Below(4))}
 		op = faultOp{c: chunkIn(pg, 4, uint32(w.rng.Below(2))), off: uint32(w.rng.Below(4)) * core.BlockSize, n: core.BlockSize}
@@ -347,11 +358,12 @@ func TestChunkClientsWriteAcrossPrimaryChangesAndAFence(t *testing.T) {
 }
 
 // The fence run with the second writer, the lock's next holder, on a client node of its own and on
-// the first's last table until a refusal asks for a newer one, and the first's sends of its last
-// 300 ms held in its node's queues for 3 to 6 s, as a paused VM's socket holds them: a primary cut
-// off from the control plane, its disks marked down, so the fence acknowledged without it, orders
-// the next holder's write, then the fenced holder's late one unless it first fetches the table
-// the next holder's write names (the sessions model's FloorBeforeOrder).
+// the first's last table until a refusal asks for a newer one, reading first what the first left
+// unanswered, and the first's sends of its last 300 ms held in its node's queues for 3 to 6 s, as a
+// paused VM's socket holds them: a primary cut off from the control plane, its disks marked down,
+// so the fence acknowledged without it, serves the next holder's read or orders its write, then
+// the fenced holder's late write, unless it first fetches the table the next holder's read or
+// write names (the sessions model's FloorBeforeRead and FloorBeforeOrder).
 
 func TestChunkClientsNextHolderOnAnOldTable(t *testing.T) {
 	t.Parallel()
