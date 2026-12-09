@@ -231,7 +231,8 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 }
 
 // diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the
-// same fact rates it: not up (Unavailable, as it serves nothing); failing (failing_disk, Degraded, or
+// same fact rates it: not up (Unavailable, as it serves nothing); holding blocks no copy can give
+// (unrepaired_block, AtRisk); failing (failing_disk, Degraded, or
 // failing_needed, AtRisk, while a degraded PG or group keeps a copy on it); at its write limit, which
 // makes its pool full (pool_full, Unavailable), or within 10 points of it (near_full, Degraded); not
 // reported by its node, so nothing above can be told (Degraded); write amplification "high" once its
@@ -247,6 +248,9 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	up := d.Mark == "up"
 	if !up {
 		raise(Unavailable, d.Mark+" in the cluster map")
+	}
+	if d.Health.Unrepaired > 0 {
+		raise(AtRisk, unrepaired(&d.Health))
 	}
 	if d.Failing != "" {
 		s := Degraded

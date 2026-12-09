@@ -553,6 +553,15 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.Error != "" && d.Health.IOErrors+d.Health.ChecksumErrors > 0 {
 			b.WriteString(fmt.Sprintf("errors   %d I/O errors, %d checksum failures since it opened\n", d.Health.IOErrors, d.Health.ChecksumErrors))
 		}
+		if h := d.Health; h.Repaired > 0 {
+			b.WriteString(fmt.Sprintf("repairs  %d bad blocks rewritten from another member's copy since it opened\n", h.Repaired))
+		}
+		switch h := d.Health; {
+		case h.ScrubPasses > 0:
+			b.WriteString(fmt.Sprintf("scrub    %d whole passes since it opened, the last ended at %s; %d blocks read in this pass\n", h.ScrubPasses, ago(int64(h.ScrubAgeUs)), h.ScrubBlocks))
+		case h.ScrubBlocks > 0:
+			b.WriteString(fmt.Sprintf("scrub    first pass since it opened: %d blocks read\n", h.ScrubBlocks))
+		}
 		switch {
 		case d.Health.SMARTError != "" && d.Health.SMARTAgeUs != 0:
 			b.WriteString(fmt.Sprintf("smart    last read failed: %s; counters read %s\n", d.Health.SMARTError, ago(int64(d.Health.SMARTAgeUs))))

@@ -34,6 +34,7 @@ var Rules = []Rule{
 	{"one_clean_copy", AtRisk, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "bring the down members back before anything else fails"},
 	{"export_failed", AtRisk, "the newest metadata export's verdict, which the control plane records", "#metadata-exports", "read the findings in the export's .failed file; if they name damage, rock-solid meta restore -from the newest verified export, losing every change since it; a later verified export clears this"},
 	{"export_overdue", AtRisk, "the newest metadata export's time and how often its exporter runs, which the control plane records", "#metadata-exports", "see why the export job fails: its last Job's log, or run rock-solid meta export by hand"},
+	{"unrepaired_block", AtRisk, "the blocks a disk's node reports bad on it that every other member of their PG was asked for and answered with a bad copy too, or another content", "#read-repair-and-scrub", "the blocks' data is lost: restore the files of the inodes named from a backup, or write them again, which clears this"},
 	{"failing_needed", AtRisk, "the failing predicate over the disks of degraded PGs' up members and degraded groups' voters", "#alerts-and-capacity", "bring the down members back, then drain the failing disk"},
 	{"member_down", Degraded, "the disk record's down marks", "#epoch-changes-and-failure-detection", "bring the node back before its refill starts"},
 	{"pg_short", Degraded, "each PG's clean copies, from its primary or the leader's last heartbeat from it", "#epoch-changes-and-failure-detection", "wait for recovery"},
@@ -297,6 +298,9 @@ func (v *view) ruleItems(st *Status) {
 	}
 	failing := map[uint32]bool{}
 	for _, d := range st.Disks {
+		if d.Health.Unrepaired > 0 {
+			st.Now = append(st.Now, item("unrepaired_block", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), unrepaired(&d.Health)), explainDisk(d.Disk)))
+		}
 		if d.Failing == "" {
 			continue
 		}
@@ -395,6 +399,22 @@ const (
 
 func stuckWhat(pgs []uint32) string {
 	return fmt.Sprintf("is stuck: PGs %v copied nothing for %s", pgs, time.Duration(chunkstore.StuckAfter)*time.Microsecond)
+}
+
+// unrepaired says how many blocks no copy can give the disk holds, and in which chunks.
+func unrepaired(h *DiskHealth) string {
+	names := make([]string, len(h.UnrepairedChunks))
+	for i, c := range h.UnrepairedChunks {
+		names[i] = fmt.Sprintf("chunk %d of inode %#x of volume %d", c.Index, c.Inode, c.Volume)
+	}
+	more, orMore := "", ""
+	if len(names) == MaxUnrepairedChunks {
+		more = ", and maybe more"
+	}
+	if h.Unrepaired >= chunkstore.MaxUnrepaired {
+		orMore = " or more"
+	}
+	return fmt.Sprintf("holds %d%s blocks no copy can give, in %s%s", h.Unrepaired, orMore, strings.Join(names, ", "), more)
 }
 
 func explainDisk(d uint32) string {

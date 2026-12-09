@@ -106,3 +106,19 @@ checksum error in the last hour, or the cluster marked it stalled or slow recent
 `CAP_SYS_ADMIN`; `explain disk` says when a read failed and why. A failing disk raises an alert and a
 recommended [drain](disks.md#drain-and-remove-a-disk), never an automatic one. `status`'s **coming up**
 also warns a year ahead of a disk reaching its rated wear at its current writes per day.
+
+A block that fails its checksum or its read is fetched from another copy whenever anything reads it, and
+rewritten on the disk, except a block of a whole-chunk write kept in a chunk slot, which stays bad on the
+disk until it is overwritten. Each disk's scrub reads every block it holds once a week, so rot in data
+nobody reads is found too. The scrub reads about 14 MB/s on a full 8 TiB disk, one chunk at a time, and
+pauses while the disk is short of free segments. `explain disk` gives the blocks repaired since the daemon
+started, the scrub's whole passes, when the last one ended and how far the current one has read. A
+repaired block still counts as a checksum or I/O error, so the disk shows as failing for the hour after.
+
+A block whose every other copy was read and found bad too, or holding other data, is lost: `status` shows
+its disk as at risk and names the chunks (volume, inode and chunk index) that hold such blocks, and a read
+of one fails with `EIO`. Restore the files of those inodes from a backup, or write the data again; a
+write over a lost block clears it. A block whose other copies sit on disks that are down or unreachable
+is not counted lost: the next read or scrub pass tries it again. The daemon forgets lost blocks when it
+restarts, and the scrub's next pass finds them again
+([Read repair and scrub](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/chunkstore.md#read-repair-and-scrub)).

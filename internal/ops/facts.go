@@ -427,7 +427,20 @@ type DiskHealth struct {
 	IOErrorAgeUs       core.Tick `json:"io_error_age_us"`
 	ChecksumErrors     uint32    `json:"checksum_errors"`
 	ChecksumErrorAgeUs core.Tick `json:"checksum_error_age_us"`
-	WearPercent        uint8     `json:"wear_percent"`
+	// Repaired is the blocks read repair rewrote from another member's copy since the store opened.
+	// Unrepaired is the blocks bad on the disk that no other member could give, each asked and
+	// holding a bad copy too or another content: data lost, until written again; only blocks a read
+	// or the scrub found since the store opened. UnrepairedChunks names the first
+	// MaxUnrepairedChunks chunks they are in.
+	Repaired         uint64  `json:"repaired_blocks"`
+	Unrepaired       uint64  `json:"unrepaired_blocks"`
+	UnrepairedChunks []Chunk `json:"unrepaired_chunks"`
+	// ScrubPasses is the scrub's whole passes since the store opened, ScrubBlocks the blocks read in
+	// its current pass, and ScrubAgeUs the age of its last whole pass, 0 before one.
+	ScrubPasses uint32    `json:"scrub_passes"`
+	ScrubBlocks uint64    `json:"scrub_pass_blocks"`
+	ScrubAgeUs  core.Tick `json:"scrub_age_us"`
+	WearPercent uint8     `json:"wear_percent"`
 	// TemperatureK is the drive's composite temperature in kelvin at its last SMART read, 0 before one.
 	TemperatureK    uint16 `json:"temperature_kelvin"`
 	WrittenBytes    uint64 `json:"written_bytes"`
@@ -865,6 +878,9 @@ type PGFacts struct {
 	// Unanswered are the loops that did not answer within the node's wait.
 	Unanswered []uint32 `json:"unanswered_loops"`
 }
+
+// MaxUnrepairedChunks is how many chunks holding unrepaired blocks a disk's facts name.
+const MaxUnrepairedChunks = 16
 
 // Chunk names a chunk by volume, inode and index.
 type Chunk struct {

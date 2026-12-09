@@ -140,6 +140,22 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "repaired_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "scrub_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "scrub_pass_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "scrub_passes": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "smart_age_us": {
                 "minimum": 0,
                 "type": "integer"
@@ -151,6 +167,31 @@
               "temperature_kelvin": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "unrepaired_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unrepaired_chunks": {
+                "items": {
+                  "properties": {
+                    "index": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "inode": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string",
+                      "x-rock-solid-name": false
+                    },
+                    "volume": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
               },
               "wear_percent": {
                 "minimum": 0,

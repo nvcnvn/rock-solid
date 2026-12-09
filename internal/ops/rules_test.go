@@ -47,7 +47,11 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"halted_replica": func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
 	"failing_disk":   func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
-	"failed_device":  func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
+	"unrepaired_block": func(c *cluster) {
+		h := &c.node(1).Disks[0].Health
+		h.Unrepaired, h.UnrepairedChunks = 2, []Chunk{{Volume: 1, Inode: 7, Index: 0}}
+	},
+	"failed_device": func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
 	"export_failed": func(c *cluster) {
 		c.node(10).Ctl.Export = Export{At: 1795835820, LastVerified: 1795749420, Every: 86400}
 	},

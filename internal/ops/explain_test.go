@@ -555,3 +555,24 @@ func TestDisksPassAClassedPoolsTableOnce(t *testing.T) {
 		t.Fatalf("the disks beside %d disks of another class took %.0f times one pass over the pool's table", n, ratio)
 	}
 }
+
+// Explain disk gives read repair's counts, the blocks no copy can give and the scrub's progress, and no line before it has anything to say.
+func TestExplainDiskGivesRepairsAndTheScrubsProgress(t *testing.T) {
+	c := newCluster(1)
+	if s, _ := c.status().Explain("disk", "1"); strings.Contains(s, "\nrepairs ") || strings.Contains(s, "\nscrub ") {
+		t.Fatalf("a disk with no repair or scrub:\n%s", s)
+	}
+	k := &c.node(1).Disks[0]
+	k.Health.Repaired, k.Health.Unrepaired, k.Health.ScrubPasses, k.Health.ScrubBlocks, k.Health.ScrubAgeUs = 3, 2, 2, 4096, 1
+	k.Health.UnrepairedChunks = []Chunk{{Volume: 1, Inode: 7, Index: 0}}
+	s, _ := c.status().Explain("disk", "1")
+	for _, want := range []string{"\nrepairs  3 bad blocks rewritten from another member's copy since it opened\n", "holds 2 blocks no copy can give, in chunk 0 of inode 0x7 of volume 1", "\nscrub    2 whole passes since it opened, the last ended at ", "; 4096 blocks read in this pass\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain disk lacks %q:\n%s", want, s)
+		}
+	}
+	k.Health.Unrepaired = chunkstore.MaxUnrepaired
+	if s, _ := c.status().Explain("disk", "1"); !strings.Contains(s, "holds 4096 or more blocks no copy can give") {
+		t.Errorf("explain disk at the list's cap:\n%s", s)
+	}
+}

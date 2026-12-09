@@ -109,6 +109,17 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if sum.N > 0 {
 			k.Health.ChecksumErrorAgeUs = ctx.Now - min(sum.Last, ctx.Now)
 		}
+		rs, sc := d.st.RepairStats(), d.st.ScrubStats()
+		k.Health.Repaired, k.Health.Unrepaired, k.Health.ScrubPasses, k.Health.ScrubBlocks = rs.Repaired, rs.Unrepaired, sc.Passes, sc.Blocks
+		for _, u := range d.st.Unrepaired() {
+			c := ops.Chunk{Volume: uint32(u.Chunk.Volume), Inode: uint64(u.Chunk.Inode), Index: u.Chunk.Index}
+			if len(k.Health.UnrepairedChunks) < ops.MaxUnrepairedChunks && !slices.Contains(k.Health.UnrepairedChunks, c) {
+				k.Health.UnrepairedChunks = append(k.Health.UnrepairedChunks, c)
+			}
+		}
+		if sc.PassEnded != 0 {
+			k.Health.ScrubAgeUs = ctx.Now - min(sc.PassEnded, ctx.Now)
+		}
 	}
 	if r := d.rep; r != nil {
 		k.Disk, k.Fill, k.Run, k.LogFill.LimitBlocks = r.Disk(), r.Fill(), r.Run(), r.LimitBlocks()
