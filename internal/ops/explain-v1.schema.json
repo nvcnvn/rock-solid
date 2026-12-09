@@ -579,6 +579,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "naming_retries": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "node": {
                 "minimum": 0,
                 "type": "integer"

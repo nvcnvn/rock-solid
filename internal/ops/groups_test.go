@@ -68,3 +68,21 @@ func TestStoppedNodesOnOnePathAreNoLostGroup(t *testing.T) {
 		t.Fatalf("every storage node stopped:\n%s", st.Text())
 	}
 }
+
+// A new voter whose disk's store keeps failing the round naming it for room has not started: status
+// says so in its group's item and explain gives the failures, rather than an empty replica no
+// leader reached.
+func TestAVoterWaitingForRoomToBeNamedSaysSo(t *testing.T) {
+	c := newCluster(1)
+	r := &c.node(3).Replicas[0]
+	r.Term, r.Commit, r.Leader, r.NamingRetries = 0, 0, 0, 4
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group 2") })
+	if i < 0 || !strings.Contains(st.Now[i].Text, "1 not started, its disk short of room for the round that names it") {
+		t.Fatalf("items %+v", st.Now)
+	}
+	out, err := st.Explain("group", "2")
+	if err != nil || !strings.Contains(out, "replica 3 on disk 3, not started: the round naming it on its disk failed for room 4 times") {
+		t.Fatalf("explain group 2: %v\n%s", err, out)
+	}
+}

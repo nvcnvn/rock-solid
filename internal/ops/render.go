@@ -924,6 +924,9 @@ func (d *DiskStatus) rejoinText() string {
 // replicaRead is what a metadata replica's node reported of it: its term, commit index, the leader
 // it follows, which a leader's own line says, and the voters of the configuration it applied.
 func replicaRead(r GroupReplica) string {
+	if r.Term == 0 && r.Commit == 0 && r.NamingRetries > 0 {
+		return fmt.Sprintf("not started: the round naming it on its disk failed for room %d times, written again until the disk has room", r.NamingRetries)
+	}
 	if r.Term == 0 && r.Commit == 0 {
 		return "empty: term 0, nothing committed, no leader has reached it"
 	}

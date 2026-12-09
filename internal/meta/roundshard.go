@@ -93,6 +93,8 @@ type RoundShard struct {
 	snap                             raftpb.Snapshot
 	snapRound                        uint64
 	snapTaken, snapFlush, snapNaming bool
+	// retries counts the times the store failed its pending name or snapName round for room.
+	retries uint32
 }
 
 // NewRoundShard puts the replica cfg describes on l, its rounds going to lg; the disk's store
@@ -131,6 +133,10 @@ func (a *RoundShard) Shard() *Shard { return a.shard }
 // Storage is the replica's Raft storage.
 func (a *RoundShard) Storage() *raftshard.Storage { return a.st }
 
+// NamingRetries is how many times the store failed for room the name or snapName round the
+// replica waits on, each written again; 0 once that round is durable.
+func (a *RoundShard) NamingRetries() uint32 { return a.retries }
+
 // Err is why the replica stopped for good: its disk failed its round other than for room, or its
 // runs or blobs do not restore.
 func (a *RoundShard) Err() error { return a.err }
@@ -142,6 +148,11 @@ func (a *RoundShard) writeBoot() {
 
 func (a *RoundShard) writeName() {
 	a.rs.Write(nameRound, &raftshard.Round{Snapshot: raftpb.Snapshot{Metadata: a.boot}})
+	a.l.Mark(a.id)
+}
+
+func (a *RoundShard) writeSnapName() {
+	a.rs.Write(snapNameRound, &raftshard.Round{})
 	a.l.Mark(a.id)
 }
 
@@ -267,14 +278,21 @@ func (a *RoundShard) Ready(items []disklog.Item) []disklog.Item {
 
 // Durable implements loop.Shard: the replica takes its round, or starts once its boot round is
 // durable if a durable manifest names it; a round of its that the log failed for room starts it
-// again (restart), any other it failed stops it, and one of Rounds' own a later Rewrite writes
-// again.
+// again (restart), and a name or snapName round failed for room it writes again, as each restates
+// what is already durable; any other failed round stops it, and one of Rounds' own a later Rewrite
+// writes again.
 func (a *RoundShard) Durable(ctx *core.Context, err error, refs []disklog.BlobRef, out []core.Action) []core.Action {
 	round, err := a.rs.Durable(err, refs)
 	switch {
 	case round == 0:
 	case err != nil && a.restartable(round, err):
 		a.restart(ctx)
+	case err != nil && a.err == nil && round == nameRound && errors.Is(err, disklog.ErrNoSpace):
+		a.retries++
+		a.writeName()
+	case err != nil && a.err == nil && round == snapNameRound && errors.Is(err, disklog.ErrNoSpace):
+		a.retries++
+		a.writeSnapName()
 	case err != nil:
 		a.fail(fmt.Errorf("meta: round %d of shard %d: %w", round, a.cfg.Owner, err))
 	case a.err != nil:
@@ -285,14 +303,14 @@ func (a *RoundShard) Durable(ctx *core.Context, err error, refs []disklog.BlobRe
 			a.writeName()
 		}
 	case round == nameRound:
-		a.named = true
+		a.named, a.retries = true, 0
 		a.start(ctx)
 	case round == a.snapRound && !a.snapTaken:
 		a.snapTaken = true
 		a.fail(a.state.Restore(a.snap.Metadata.Index, a.snap.Data))
 		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyFull, Owner: a.cfg.Owner})
 	case round == snapNameRound:
-		round, a.snap, a.snapRound, a.snapTaken, a.snapNaming = a.snapRound, raftpb.Snapshot{}, 0, false, false
+		round, a.snap, a.snapRound, a.snapTaken, a.snapNaming, a.retries = a.snapRound, raftpb.Snapshot{}, 0, false, false, 0
 		a.shard.Durable(ctx, round, &a.out)
 	default:
 		a.shard.Durable(ctx, round, &a.out)
@@ -565,8 +583,7 @@ func (a *RoundShard) checkpointed(base uint64) {
 	}
 	if a.snapFlush {
 		a.snapFlush, a.snapNaming = false, true
-		a.rs.Write(snapNameRound, &raftshard.Round{})
-		a.l.Mark(a.id)
+		a.writeSnapName()
 	}
 	if a.mark > a.st.Base().Index {
 		a.fail(a.rs.Compact(a.mark, a.conf))

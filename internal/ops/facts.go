@@ -811,10 +811,11 @@ type Replica struct {
 	HaltIndex uint64    `json:"halt_index,omitempty"`
 	HaltCause string    `json:"halt_cause,omitempty" name:"no"`
 	HaltAgeUs core.Tick `json:"halt_age_us,omitempty"`
-	// Error is why a replica stopped for good, its disk failing one of its rounds or its runs or
-	// blobs not restoring on replay; such a replica reports nothing else.
-	Error     string     `json:"error,omitempty" name:"no"`
-	Followers []Follower `json:"followers,omitempty"`
+	// Error is why a replica stopped for good, a round, its runs or its blobs failing; it reports
+	// nothing else. NamingRetries is how often its disk failed the round naming it for room.
+	Error         string     `json:"error,omitempty" name:"no"`
+	NamingRetries uint32     `json:"naming_retries,omitempty"`
+	Followers     []Follower `json:"followers,omitempty"`
 	// Voters are the replica's applied configuration's voters, its incoming half while joint.
 	Voters   []uint64 `json:"voters,omitempty"`
 	Incoming []uint64 `json:"joint_incoming,omitempty"`

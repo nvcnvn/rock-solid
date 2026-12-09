@@ -7,9 +7,11 @@ import (
 
 	"go.etcd.io/raft/v3"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
 // A MetaStore replica on the device loop proposing a Txn with each chunk write that fills its
@@ -63,4 +65,104 @@ func dropped(rep *metaRep) bool {
 		}
 	}
 	return false
+}
+
+// A new MetaStore replica whose boot round is durable is told a due checkpoint's manifest names
+// it only once its disk is full, so its name round fails for room. It writes the round again,
+// counting each failure for its device's facts, rather than stop, which would leave its boot round's replay LSN pinning the floor until a
+// process restart (floorf1 review F1).
+func TestAMetaReplicaWhoseNameRoundFailsForRoomWritesItAgain(t *testing.T) {
+	sh := newMetaShards(t, roomConfig(), 1)
+	var held []raftshard.Mail
+	hold := true
+	sh.r.Mail = func(m *raftshard.Mail) {
+		if hold && m.Kind == raftshard.MailCheckpointed {
+			held = append(held, *m)
+			return
+		}
+		sh.mail(m)
+	}
+	sh.r.Settle()
+	rep := sh.reps[1]
+	if len(held) == 0 || rep.a.Shard() != nil {
+		t.Fatalf("%d checkpoints held back, the replica started %v", len(held), rep.a.Shard() != nil)
+	}
+	fillToNoSpace(t, sh.r)
+	hold = false
+	for i := range held {
+		sh.mail(&held[i])
+	}
+	sh.wake(1)
+	log := sh.r.S.Log()
+	if rep.a.Shard() != nil || !log.Stalled() {
+		t.Fatalf("the name round did not wait for room: started %v", rep.a.Shard() != nil)
+	}
+	for c := range 2 {
+		// The punch fails for room on this full disk too: it only makes the store pass that fails
+		// the stalled round.
+		sh.r.Punch(storetest.Chunk(uint32(100+c)), 0, core.ChunkSize, 0)
+		sh.wake(1)
+		if err := rep.a.Err(); err != nil {
+			t.Fatalf("the replica stopped with %v", err)
+		}
+		if !log.Stalled() || rep.a.NamingRetries() != uint32(c+1) {
+			t.Fatalf("the name round failed for room was not written again: %d items queued, %d retries", log.Queued(), rep.a.NamingRetries())
+		}
+	}
+}
+
+// A new MetaStore replica placed on a full disk has its boot round failed for room: it stops with
+// ErrNoSpace, which its device's facts report as the replica's error, holding nothing on the disk,
+// and its leader replaces it as a voter that never started (Control.countStuck).
+func TestAMetaReplicaWhoseBootRoundFailsForRoomStops(t *testing.T) {
+	sh := newMetaShards(t, roomConfig())
+	fillToNoSpace(t, sh.r)
+	sh.on = []int{1}
+	sh.opened(sh.r.S, false)
+	sh.wake(1)
+	sh.r.Punch(storetest.Chunk(100), 0, core.ChunkSize, 0)
+	sh.wake(1)
+	if a := sh.reps[1].a; a.Shard() != nil || !errors.Is(a.Err(), disklog.ErrNoSpace) {
+		t.Fatalf("the replica started %v, stopped with %v", a.Shard() != nil, a.Err())
+	}
+}
+
+// roomConfig is a store's settings for a disk filled to no room: the default log scaled to it.
+func roomConfig() chunkstore.Config {
+	cfg := storetest.Config()
+	cfg.Log = disklog.DefaultConfig().ScaledTo(storetest.DiskBytes)
+	cfg.Log.Check = true
+	return cfg
+}
+
+// wake has loop i run a pass, as the store's calls from the rig, outside any loop, start none,
+// and settles.
+func (sh *metaShards) wake(i int) {
+	sh.loops[i].Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: metaTxnTimer})
+	sh.r.Settle()
+}
+
+// fillToNoSpace writes chunks from 100 up, 32 KiB at a time and then a block at a time, until the
+// store refuses a write of each size for room.
+func fillToNoSpace(t *testing.T, r *storetest.Rig) {
+	c := 0
+	for _, size := range []int{32 << 10, core.BlockSize} {
+		data := storetest.Fill(size, 7)
+		per := core.ChunkSize / size
+		for n := 0; ; n++ {
+			if n == 2*int(storetest.DiskBytes)/size {
+				t.Fatalf("the disk never filled for %d-byte writes", size)
+			}
+			id := r.Write(storetest.Chunk(uint32(100+c+n/per)), uint32(n%per*size), data, 0)
+			r.Settle()
+			reply, _ := r.Reply(id)
+			if errors.Is(reply.Err, disklog.ErrNoSpace) {
+				c += n/per + 1
+				break
+			}
+			if reply.Err != nil {
+				t.Fatalf("write %d of %d bytes: %v", n, size, reply.Err)
+			}
+		}
+	}
 }

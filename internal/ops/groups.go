@@ -66,6 +66,8 @@ type GroupReplica struct {
 	Voters   []uint64 `json:"voters,omitempty"`
 	Progress string   `json:"progress" name:"no"`
 	Behind   uint64   `json:"entries_behind"`
+	// NamingRetries is the replica's facts' NamingRetries.
+	NamingRetries uint32 `json:"naming_retries,omitempty"`
 }
 
 // groupVoters is meta.Voters, the voters the leader places in every metadata group.
@@ -144,11 +146,11 @@ func (v *view) groups() []GroupStatus {
 		for _, f := range v.read {
 			for _, r := range f.Replicas {
 				if r.Group == g.Group {
-					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters})
+					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters, NamingRetries: r.NamingRetries})
 				}
 			}
 		}
-		var live, empty, read, blanks uint32
+		var live, empty, read, blanks, naming uint32
 		var causes, lost []string
 		var seats []seat
 		var lead *Replica
@@ -181,6 +183,9 @@ func (v *view) groups() []GroupStatus {
 							halted, causes = true, append(causes, r.HaltCause)
 						case r.Term == 0 && r.Commit == 0:
 							blank = true
+							if r.NamingRetries > 0 {
+								naming++
+							}
 						}
 						s.Leader, read, seen = max(s.Leader, r.Leader), read+1, true
 					}
@@ -223,6 +228,9 @@ func (v *view) groups() []GroupStatus {
 		}
 		if empty > 0 {
 			s.Text += fmt.Sprintf("; %d up but empty, at term 0 with nothing committed", empty)
+		}
+		if naming > 0 {
+			s.Text += fmt.Sprintf("; %d not started, its disk short of room for the round that names it", naming)
 		}
 		if read > 0 && s.Leader == 0 {
 			s.noLeader(v.in.leaderless(g.Group))

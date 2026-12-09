@@ -139,8 +139,15 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, Error: a.Err().Error(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
 			continue
 		}
+		if a != nil && a.Err() == nil && a.Shard() == nil && a.NamingRetries() > 0 {
+			var r *ops.Replica
+			f.Replicas, r = grow(f.Replicas)
+			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, NamingRetries: a.NamingRetries(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+			continue
+		}
 		if sh := d.running(i); sh != nil {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
+			f.Replicas[len(f.Replicas)-1].NamingRetries = a.NamingRetries()
 			if r := &f.Replicas[len(f.Replicas)-1]; r.Leader == r.ID {
 				p := ops.PurgeFacts{HasTable: d.rep != nil && d.rep.Table().Epoch != 0}
 				if !p.HasTable {
