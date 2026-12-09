@@ -407,17 +407,6 @@ func TestPlantedReadBelowFloorBreaksTheLockRead(t *testing.T) {
 	}
 }
 
-// Planted, a primary that serves a read while a version of its chunk ordered below the read's floor
-// waits to commit (the sessions model's neg-read-settle-skipped) breaks the lock read of the fence run
-// at seed 209.
-func TestPlantedReadUnsettledBreaksTheLockRead(t *testing.T) {
-	t.Parallel()
-	err := runReadRun(t, 209, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.d.replicaPlants.readUnsettled = true }})
-	if err == nil || !strings.Contains(err.Error(), invLockRead) {
-		t.Fatalf("seed 209: %v", err)
-	}
-}
-
 // Seed 464 of the old-table run and seed 209 of the fence run (review readfloor, blocker B1): node
 // 0, its store holding the fence and a session 1 write ordered before it still waiting for its
 // members, answers the next holder's read with the version below, then acknowledges the write.

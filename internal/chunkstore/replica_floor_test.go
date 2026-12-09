@@ -96,11 +96,28 @@ func TestAReadAboveTheStoresSessionTableIsNeverServedBelowItsFloor(t *testing.T)
 // the version before it (review readfloor, blocker B1; the sessions model's LockRead).
 func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 	t.Parallel()
+	if err := readAroundAHeldWrite(t, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Planted, a primary that serves a read while a version of its chunk ordered below the read's floor
+// waits to commit (the sessions model's neg-read-settle-skipped) lets the next holder's read miss the
+// fenced holder's write that is then acknowledged.
+func TestPlantedReadUnsettledBreaksTheLockRead(t *testing.T) {
+	t.Parallel()
+	if err := readAroundAHeldWrite(t, true); err == nil {
+		t.Fatal("the planted primary served the read at the floor while a write ordered below it waited")
+	}
+}
+
+func readAroundAHeldWrite(t *testing.T, readUnsettled bool) error {
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
 	c.settle()
 	p := c.primary(pg0)
+	c.reps[p].plant.readUnsettled = readUnsettled
 	for m := range c.reps {
 		if m != p {
 			c.s.Queue(uint32(m), uint32(p), 2_000_000)
@@ -117,15 +134,7 @@ func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 		}
 	}
 	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
-	c.nextID++
-	rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
-	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
-		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
-		return append(acts, a)
-	})
-	c.until(rd.ID)
-	read := c.reply(rd.ID)
+	read, b := c.floorRead(ch, 9, p)
 	if read.Status != StatusOK {
 		t.Fatalf("the next holder's read at floor 9, its primary holding version 9: %+v", read)
 	}
@@ -134,8 +143,9 @@ func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 	}
 	c.settle()
 	if rp, ok := c.cl.replies[w]; ok && rp.Status == StatusOK && rp.Version > read.Version {
-		t.Fatalf("the fenced holder's write was acknowledged as %#x after the next holder's read at its floor returned %#x, byte %d", rp.Version, read.Version, c.cl.data[rd.ID][0])
+		return fmt.Errorf("the fenced holder's write was acknowledged as %#x after the next holder's read at its floor returned %#x, byte %d", rp.Version, read.Version, b)
 	}
+	return nil
 }
 
 // The fenced holder's write 1.2 is ordered, and stored by disks 1 and 2, before the fence; disk 3's
@@ -280,4 +290,23 @@ func TestNoFailedWriteAppearsAfterAReadAtItsFloorWhileTheNextIntervalPeers(t *te
 	if first.Status == StatusOK && second.Status == StatusOK && b1 != b2 {
 		t.Fatalf("the next holder read %#x (byte %d) at its floor while interval 2 peered, then %#x (byte %d) with no write of its own", first.Version, b1, second.Version, b2)
 	}
+}
+
+// floorRead reads the first block of chunk ch of pg0 through disk to's replica, naming session-table
+// floor, and returns the answer and, when it is OK, the block's first byte.
+func (c *rcluster) floorRead(ch core.ChunkID, floor uint64, to int) (Response, byte) {
+	c.t.Helper()
+	c.nextID++
+	rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: floor}
+	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(to)}
+		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
+		return append(acts, a)
+	})
+	c.until(rd.ID)
+	rp := c.reply(rd.ID)
+	if rp.Status != StatusOK {
+		return rp, 0
+	}
+	return rp, c.cl.data[rd.ID][0]
 }
