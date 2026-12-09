@@ -267,16 +267,20 @@ func TestManifestEditApplies(t *testing.T) {
 		"adds a run its base holds": func(e *disklog.ManifestEdit) {
 			e.Indexes[1].Removed, e.Indexes[1].Added = nil, e.Indexes[1].Removed
 		},
-		"frees a quarantined segment": func(e *disklog.ManifestEdit) { e.Segments[1] = disklog.SegmentUsage{Segment: 3} },
-		"uses a quarantined segment":  func(e *disklog.ManifestEdit) { e.Segments[1].Segment = 3 },
-		"goes back in base LSN":       func(e *disklog.ManifestEdit) { e.BaseLSN = m.BaseLSN - 1 },
-		"goes back in NextSeq":        func(e *disklog.ManifestEdit) { e.NextSeq = m.NextSeq - 1 },
+		"uses a quarantined segment": func(e *disklog.ManifestEdit) { e.Segments[1].Segment = 3 },
+		"goes back in base LSN":      func(e *disklog.ManifestEdit) { e.BaseLSN = m.BaseLSN - 1 },
+		"goes back in NextSeq":       func(e *disklog.ManifestEdit) { e.NextSeq = m.NextSeq - 1 },
 	} {
 		e := sampleEdit()
 		change(&e)
 		if _, err := disklog.ApplyManifestEdit(&m, &e); !errors.Is(err, disklog.ErrMalformed) {
 			t.Fatalf("an edit that %s: %v", name, err)
 		}
+	}
+	freed := sampleEdit()
+	freed.Segments[1] = disklog.SegmentUsage{Segment: 3}
+	if got, err := disklog.ApplyManifestEdit(&m, &freed); err != nil || slices.ContainsFunc(got.Segments, func(u disklog.SegmentUsage) bool { return u.Segment == 3 }) {
+		t.Fatalf("an edit that frees a quarantined segment the cleaner emptied: %+v, %v", got.Segments, err)
 	}
 }
 

@@ -32,7 +32,7 @@ Continues [On-disk format](on-disk-format.md#on-disk-format). Every write append
 | Failure | Mechanism | Checked by |
 | --- | --- | --- |
 | A write lands while its blocks are being cleaned | A move applies only where a map still points at the source | (no spec checks this yet) `TestCopyAppliesWhereAMapStillPointsAtTheSource` |
-| A victim holds a rotten block | The victim is quarantined, nothing copied | (no spec checks this yet) `TestAVictimWithABadBlockIsQuarantined` |
+| A victim holds a rotten block | The victim is quarantined, nothing copied; once read repair moves a block out of it, or after a restart, a later pass reads it again and frees it if every live block reads whole | (no spec checks this yet) `TestAVictimWithABadBlockIsQuarantined`, `TestAQuarantinedSegmentWhoseBadBlockWasRepairedIsFreed` |
 | A read is in flight on a victim | The victim is freed only after the read | (no spec checks this yet) `TestAReadIssuedBeforeACopyNeverReadsTheReusedVictim` |
 | A crash after a segment is freed or reused | Free only what no loadable manifest needs; `NextSeq` | [log segments study](../../studies/log-segments/) model; (no spec checks this yet) `TestCrashOrderTrimmed` |
 | A gated write is replayed after its segment was cleaned | The replay floor holds what it overwrote; a failed floor checkpoint is begun again | (no spec checks this yet) `TestTheCleanerKeepsWhatAGatedWriteOverwroteUntilTheFloorPassesIt`, `TestAFailedCheckpointDoesNotStopTheStoreCheckpointingForSlotsWaitingOnTheFloor`, `TestAStallAfterAFailedCheckpointStillCheckpoints` |

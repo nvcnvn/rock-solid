@@ -344,7 +344,7 @@ func (r *reader) rows(base uint64, edit bool) ([]SegmentUsage, error) {
 	return rows, nil
 }
 
-// ApplyManifestEdit is m with e applied: e's indexes in its order, each keeping its runs in m not removed, then the added ones, and taking e's bounds; and m's usage table with e's rows. Removing a run m does not hold, adding one it does, a bound on a run the index does not hold, changing a quarantined row or going back in base LSN or NextSeq is ErrMalformed.
+// ApplyManifestEdit is m with e applied: e's indexes in its order, each keeping its runs in m not removed, then the added ones, and taking e's bounds; and m's usage table with e's rows. Removing a run m does not hold, adding one it does, a bound on a run the index does not hold, changing a quarantined row but to free or going back in base LSN or NextSeq is ErrMalformed.
 func ApplyManifestEdit(m *Manifest, e *ManifestEdit) (Manifest, error) {
 	if e.BaseLSN < m.BaseLSN || e.NextSeq < m.NextSeq {
 		return Manifest{}, ErrMalformed
@@ -361,7 +361,7 @@ func ApplyManifestEdit(m *Manifest, e *ManifestEdit) (Manifest, error) {
 			old = old[1:]
 		}
 		if len(old) > 0 && old[0].Segment == u.Segment {
-			if old[0].State == SegmentQuarantined && u.State != SegmentQuarantined {
+			if old[0].State == SegmentQuarantined && u.State != SegmentQuarantined && u.State != SegmentFree {
 				return Manifest{}, ErrMalformed
 			}
 			old = old[1:]

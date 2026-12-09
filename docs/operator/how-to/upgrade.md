@@ -27,3 +27,10 @@ HEALTHY before the next; it does not make a mix of builds work.
 If the new build's release, the number `status` prints on its `releases` line, is above the cluster's
 format level, run `rock-solid upgrade --finalize -ctl $CTL` once every node runs it. New record kinds are
 written only from then on, and an older build refuses to start, so there is no going back after it.
+
+Before `--finalize`, a node can go back to the build it came from, with one exception. When a disk's cleaner
+frees a segment it had quarantined for a bad block, once read repair has moved the block out or a restart
+finds it overwritten, the disk records that as an edit of its manifest, and the previous build refuses the
+edit and fails the disk as corrupt. The disk opens again on the older build only after a full manifest
+snapshot replaces its chain of edits, which it writes on its own after enough checkpoints and which nothing
+forces. Do not go back on a node whose disks have freed a quarantined segment since the upgrade.

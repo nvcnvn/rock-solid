@@ -194,3 +194,96 @@ func TestTheScrubFetchesASnapshotsBlockAtItsMapsVersion(t *testing.T) {
 		t.Fatalf("the repaired block holds % x...", got[:8])
 	}
 }
+
+// quarantinedWith has the cleaner quarantine a victim with n of its live blocks rotted; it returns
+// the victim, a fetch of each bad block and its good bytes.
+func quarantinedWith(t *testing.T, n int) (*harness, uint32, []BaseFetch, [][]byte) {
+	h := primed(t)
+	log := h.s.Log()
+	h.freeEmpty()
+	var bad uint32
+	for _, v := range h.s.chooseVictims() {
+		if u, stream := log.Usage(v); stream != disklog.Meta && u.Live >= uint32(n) {
+			bad = v
+			break
+		}
+	}
+	lo := cleanGeo.LBA(bad, 0)
+	var fs []BaseFetch
+	for _, c := range []core.ChunkID{chunk(1), chunk(2)} {
+		for b := range uint16(64) {
+			if e, ok := h.s.Index().Lookup(testPool, c, b); ok && e.Header >= lo && e.Header < lo+core.LBA(cleanGeo.SegmentBlocks) && len(fs) < n {
+				fs = append(fs, BaseFetch{Pool: testPool, Chunk: c, Block: b, Version: e.Version, LBA: e.BlockLBA(b)})
+			}
+		}
+	}
+	if len(fs) < n {
+		t.Fatalf("victim %d holds %d live blocks", bad, len(fs))
+	}
+	h.inv.Off(invReads)
+	var goods [][]byte
+	for _, f := range fs {
+		good := h.disk.Read(f.LBA, 1)
+		goods = append(goods, good)
+		corrupt := slices.Clone(good)
+		corrupt[100] ^= 0xff
+		h.disk.Put(f.LBA, corrupt)
+	}
+	h.clean(100)
+	if u, _ := log.Usage(bad); u.State != disklog.SegmentQuarantined {
+		t.Fatalf("victim %d is %+v", bad, u)
+	}
+	return h, bad, fs, goods
+}
+
+func (h *harness) stillQuarantined(seg uint32, f BaseFetch) {
+	h.t.Helper()
+	if u, _ := h.s.Log().Usage(seg); u.State != disklog.SegmentQuarantined {
+		h.t.Fatalf("segment %d holding an unrepaired bad block is %+v, stats %+v", seg, u, h.s.CleanStats())
+	}
+	if e, _ := h.s.Index().Lookup(testPool, f.Chunk, f.Block); e.BlockLBA(f.Block) != f.LBA {
+		h.t.Fatalf("the unrepaired block moved to %d", e.BlockLBA(f.Block))
+	}
+	if why, _, _ := h.s.judge(seg, h.s.log.CleanerRoom()); why != whyNotCleanable {
+		h.t.Fatalf("segment %d, its bad block read again, is still a candidate: %s", seg, why)
+	}
+}
+
+// A repair of one of a quarantined segment's two bad blocks lets the cleaner read it again, but
+// the other's bad copy keeps it quarantined, mapped where it is, and no candidate again, before
+// and after a restart.
+func TestAQuarantinedSegmentWithAnUnrepairedBlockStaysQuarantined(t *testing.T) {
+	h, bad, fs, goods := quarantinedWith(t, 2)
+	h.supplyGood(fs[0], goods[0])
+	for range 4 {
+		h.clean(100)
+	}
+	h.stillQuarantined(bad, fs[1])
+	h.disk.Crash(func(int, core.LBA) bool { return true })
+	h.recoverStore(disklog.ModeOpen)
+	for range 4 {
+		h.clean(100)
+	}
+	h.stillQuarantined(bad, fs[1])
+}
+
+// A quarantined segment whose bad block was overwritten, not repaired, is read again after a
+// restart and freed.
+func TestARestartFreesAQuarantinedSegmentWhoseBadBlockDied(t *testing.T) {
+	h, bad, fs, _ := quarantinedWith(t, 1)
+	h.sync(h.write(fs[0].Chunk, uint32(fs[0].Block)*core.BlockSize, fill(core.BlockSize, 0x5a), 0))
+	for range 4 {
+		h.clean(100)
+	}
+	if u, _ := h.s.Log().Usage(bad); u.State != disklog.SegmentQuarantined {
+		t.Fatalf("segment %d is %+v before the restart", bad, u)
+	}
+	h.disk.Crash(func(int, core.LBA) bool { return true })
+	h.recoverStore(disklog.ModeOpen)
+	for range 4 {
+		h.clean(100)
+	}
+	if u, _ := h.s.Log().Usage(bad); u.State != disklog.SegmentFree {
+		t.Fatalf("segment %d is %+v after a restart, stats %+v", bad, u, h.s.CleanStats())
+	}
+}

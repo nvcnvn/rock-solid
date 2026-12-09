@@ -156,6 +156,10 @@ type cleaner struct {
 	items     []disklog.Item
 	tickets   []disklog.Ticket
 	relog     relog
+	// retry is the quarantined chunk segments worth reading again: those a repair moved a block
+	// out of, and every one quarantined when the store opened, which seeded marks done.
+	retry  []uint32
+	seeded bool
 	// noVictim, when set, sees each time the store fails the items waiting for room for want of
 	// a victim, before it fails them, as the test of that invariant does.
 	noVictim func()
@@ -286,6 +290,9 @@ func (s *Store) pickVictims() (victims []uint32, snapshot bool) {
 	room := s.log.CleanerRoom()
 	s.cl.candidate, s.cl.floorSegs = s.cl.candidate[:0], s.cl.floorSegs[:0]
 	for seg := uint32(1); seg < s.sb.Geometry.SegmentCount; seg++ {
+		if u, _ := s.log.Usage(seg); !s.cl.seeded && u.State == disklog.SegmentQuarantined {
+			s.cl.retry = append(s.cl.retry, seg)
+		}
 		switch why, _, score := s.judge(seg, room); why {
 		case whyFloor:
 			s.cl.floorSegs = append(s.cl.floorSegs, seg)
@@ -295,6 +302,7 @@ func (s *Store) pickVictims() (victims []uint32, snapshot bool) {
 			s.cl.candidate = append(s.cl.candidate, victimScore{seg, score})
 		}
 	}
+	s.cl.seeded = true
 	slices.SortStableFunc(s.cl.candidate, func(a, b victimScore) int { return cmp.Compare(b.score, a.score) })
 	for _, c := range s.cl.candidate[:min(len(s.cl.candidate), disklog.VictimsPerPass)] {
 		victims = append(victims, c.segment)
@@ -319,7 +327,10 @@ const (
 // lane can reach, what copying or rewriting it costs once that is known, and a candidate's score.
 func (s *Store) judge(seg uint32, room uint64) (why string, cost uint64, score float64) {
 	geo := s.sb.Geometry
+	u, stream := s.log.Usage(seg)
 	switch {
+	case u.State == disklog.SegmentQuarantined && (stream == disklog.Meta || !slices.Contains(s.cl.retry, seg)):
+		return whyNotCleanable, 0, 0
 	case !s.log.Cleanable(seg):
 		return whyNotCleanable, 0, 0
 	case s.isVictim(seg):
@@ -329,7 +340,6 @@ func (s *Store) judge(seg uint32, room uint64) (why string, cost uint64, score f
 	case s.log.HoldsManifestPiece(seg):
 		return whyManifest, 0, 0
 	}
-	u, stream := s.log.Usage(seg)
 	if stream == disklog.Meta {
 		held, steps, extra := false, 0, uint64(0)
 		s.cl.pieces = s.cl.pieces[:0]
@@ -529,7 +539,7 @@ func (s *Store) InstallClean(ctx *core.Context, j *CleanJob, out *Output) {
 // one's copies go to the log.
 func (s *Store) endJob(ctx *core.Context, p *cleanPass) {
 	j := &p.job
-	if j.bad {
+	if u, _ := s.log.Usage(j.segment); j.bad && u.State != disklog.SegmentQuarantined {
 		if err := s.log.Quarantine(j.segment); err != nil {
 			panic("chunkstore: a victim the cleaner read is not used: " + err.Error())
 		}
@@ -730,6 +740,7 @@ func (s *Store) copyResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 func (s *Store) finishVictim(ctx *core.Context, p *cleanPass) {
 	j := &p.job
 	s.freePieces(ctx, &j.CleanJob)
+	s.cl.retry = slices.DeleteFunc(s.cl.retry, func(seg uint32) bool { return seg == j.segment })
 	if !j.failed && !j.bad && s.free(ctx, j.segment) == nil {
 		s.cl.stats.Freed++
 		p.freed++

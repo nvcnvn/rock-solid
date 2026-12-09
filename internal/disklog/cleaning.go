@@ -279,12 +279,12 @@ func copiesPerRecord(recordBlocks uint32) (per, header uint64) {
 	return 1, 1
 }
 
-// Cleanable reports whether the cleaner may take segment: used, not the open segment of any lane,
+// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane,
 // and holding no record past the replay points of the oldest manifest recovery may still load,
 // which replay reads before it applies anything. Before a segment header names a manifest,
 // nothing is.
 func (l *Log) Cleanable(segment uint32) bool {
-	if segment == 0 || segment >= l.sb.SegmentCount || l.usage[segment].State != SegmentUsed || len(l.live) == 0 {
+	if st := l.usage[segment].State; segment == 0 || segment >= l.sb.SegmentCount || st != SegmentUsed && st != SegmentQuarantined || len(l.live) == 0 {
 		return false
 	}
 	for i := range l.lanes {
@@ -333,7 +333,8 @@ func (l *Log) Free(ctx *core.Context, segment uint32, out *Output) error {
 }
 
 // Quarantine marks a used segment quarantined, as the cleaner does with a victim holding a block
-// whose checksum fails: never a victim again, never reused, and reported for repair.
+// whose checksum fails: never opened again, and reported for repair. Free, once the cleaner has
+// moved everything live out of it after a repair, is all that frees it.
 func (l *Log) Quarantine(segment uint32) error {
 	if segment == 0 || segment >= l.sb.SegmentCount || l.usage[segment].State != SegmentUsed {
 		return ErrMalformed

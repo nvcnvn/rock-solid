@@ -286,7 +286,8 @@ func (s *Store) rewrite(ctx *core.Context, f BaseFetch, buf core.IOBuf) {
 }
 
 // repairResolved takes a repair's copy the log resolved, reporting whether ticket t was one:
-// durable as entry i of ev, it applies as replay would, and frees a chunk slot it emptied.
+// durable as entry i of ev, it applies as replay would, frees a chunk slot it emptied, and lets the
+// cleaner read again a quarantined segment it moved the block out of.
 func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 	k := slices.Index(s.rep.sent, t)
 	if k < 0 {
@@ -304,6 +305,10 @@ func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool 
 	s.reportLive()
 	if s.rec == nil {
 		s.freeSlots(false)
+	}
+	seg := uint32(uint64(ev.Entries[i].Source) / uint64(s.sb.SegmentBlocks))
+	if u, _ := s.log.Usage(seg); u.State == disklog.SegmentQuarantined && !slices.Contains(s.cl.retry, seg) {
+		s.cl.retry = append(s.cl.retry, seg)
 	}
 	s.rep.stats.Repaired++
 	return true

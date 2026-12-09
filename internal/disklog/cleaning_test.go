@@ -101,8 +101,9 @@ func TestWhatTheCleanerMayFree(t *testing.T) {
 		}
 	}
 	q := uint32(2)
-	if err := h.log.Quarantine(q); err != nil || h.log.Cleanable(q) {
-		t.Fatalf("quarantined segment %d: %v, cleanable %v", q, err, h.log.Cleanable(q))
+	cleanable := h.log.Cleanable(q)
+	if err := h.log.Quarantine(q); err != nil || h.log.Cleanable(q) != cleanable {
+		t.Fatalf("quarantined segment %d: %v, cleanable %v, before %v", q, err, h.log.Cleanable(q), cleanable)
 	}
 	if u, _ := h.log.Usage(q); u.State != disklog.SegmentQuarantined {
 		t.Fatalf("segment %d is %+v", q, u)
