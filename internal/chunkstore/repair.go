@@ -162,9 +162,7 @@ func (s *Store) verify(ctx *core.Context, fi int32, failed bool) error {
 // repair asks the caller for each bad block of fetch f, which failed its checksum or its read,
 // from another member, and reports whether op o waits for them: a primary's gated write or client
 // read whose earlier fetches all succeeded. A read served for another member asks for nothing, so
-// members whose copies are all bad never ask one another in turn. A block in a chunk slot is
-// never rewritten: a copy entry moving one block out of a slot would leave the slot in use with no
-// map naming it as a slot.
+// members whose copies are all bad never ask one another in turn.
 func (s *Store) repair(f *fetch, o *op, out *Output) bool {
 	checksum := errors.Is(f.err, disklog.ErrBadChecksum)
 	if !checksum && !errors.Is(f.err, core.DiskIO) || o.req.Base || len(s.rep.bad) == 0 && checksum {
@@ -176,9 +174,8 @@ func (s *Store) repair(f *fetch, o *op, out *Output) bool {
 		}
 	}
 	wait := o.req.Gated && !o.req.Recover && o.err == nil
-	_, inSlot := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header})
 	for _, b := range s.rep.bad {
-		bf := BaseFetch{Pool: o.req.Pool, Chunk: o.req.Chunk, Block: f.first + b.k, Version: f.version, LBA: f.lba + core.LBA(b.k), Sum: b.sum, Summed: b.summed, Slot: inSlot}
+		bf := BaseFetch{Pool: o.req.Pool, Chunk: o.req.Chunk, Block: f.first + b.k, Version: f.version, LBA: f.lba + core.LBA(b.k), Sum: b.sum, Summed: b.summed}
 		if wait {
 			bf.ID = o.req.ID
 			o.remote++
@@ -254,12 +251,8 @@ func (s *Store) SupplyBase(ctx *core.Context, f BaseFetch, buf core.IOBuf, err e
 	}
 }
 
-// rewrite logs block f.Block of buf as the cleaner's copy of its bad block at f.LBA, unless in a slot.
+// rewrite logs block f.Block of buf as the cleaner's copy of its bad block at f.LBA.
 func (s *Store) rewrite(ctx *core.Context, f BaseFetch, buf core.IOBuf) {
-	if f.Slot {
-		ctx.Pool.Free(buf)
-		return
-	}
 	b, err := ctx.Pool.Alloc(core.BlockSize)
 	if err == nil {
 		copy(ctx.Pool.Bytes(b), ctx.Pool.Bytes(buf)[:core.BlockSize])
@@ -285,7 +278,7 @@ func (s *Store) rewrite(ctx *core.Context, f BaseFetch, buf core.IOBuf) {
 }
 
 // repairResolved takes a repair's copy the log resolved, reporting whether ticket t was one:
-// durable as entry i of ev, it applies as replay would.
+// durable as entry i of ev, it applies as replay would, and frees a chunk slot it emptied.
 func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 	k := slices.Index(s.rep.sent, t)
 	if k < 0 {
@@ -301,6 +294,9 @@ func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool 
 		panic("chunkstore: the index refused a repair's copy: " + err.Error())
 	}
 	s.reportLive()
+	if s.rec == nil {
+		s.freeSlots(false)
+	}
 	s.rep.stats.Repaired++
 	return true
 }

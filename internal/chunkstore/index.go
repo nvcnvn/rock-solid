@@ -745,6 +745,11 @@ func (x *Index) refer(pool core.PoolID, e Extent, n int, own bool) {
 	} else {
 		x.addLive(e.Header, n)
 	}
+	x.referSlot(e, n)
+}
+
+// referSlot counts n more of the extent's blocks referred to against its chunk slot, if it lies in one.
+func (x *Index) referSlot(e Extent, n int) {
 	if slot, ok := x.slotOf(e); ok {
 		if x.countSlot(slot, e.Header, n) == 0 {
 			x.freed = append(x.freed, slot)
@@ -1141,6 +1146,7 @@ func (x *Index) move(pool core.PoolID, c core.ChunkID, version uint64, first, co
 				x.put(x.extentKey(pool, c, v, uint16(hi)), e.shifted(uint16(hi)))
 			}
 			x.addLive(e.Header, lo-hi)
+			x.referSlot(e, lo-hi)
 			x.addLive(header, hi-lo)
 			blocks += hi - lo
 			changed = true

@@ -129,16 +129,16 @@ type Reply struct {
 	Err     error
 }
 
-// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed; Slot marks a copy in a chunk slot.
+// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed.
 type BaseFetch struct {
-	ID           uint64
-	Pool         core.PoolID
-	Chunk        core.ChunkID
-	Block        uint16
-	Version      uint64
-	LBA          core.LBA
-	Sum          uint32
-	Summed, Slot bool
+	ID      uint64
+	Pool    core.PoolID
+	Chunk   core.ChunkID
+	Block   uint16
+	Version uint64
+	LBA     core.LBA
+	Sum     uint32
+	Summed  bool
 }
 
 // Output is the actions and replies of calls into the store, reused by the caller: Bases asks for gated writes' bases from other members; Ordered hands over each gated write's or punch's merged blocks as it is ordered (a write's whole blocks, a punch's merged edge blocks, none for a punch without them) in a buffer the caller frees, and Logged answers it once its records are durable or have failed; Mail is what a restart's replay sends the shards on the round driver, for the caller to hand each one's loop; Rebuilt reports that the index started a rebuild, after which the store holds what a restart would.
