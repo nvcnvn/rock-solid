@@ -15,7 +15,7 @@ Build a distributed storage system in Go ([Runtime in Go](modularity.md#runtime-
 5. **Low CPU per operation**, so storage does not eat the cluster.
 6. **Permissive license** (Apache 2.0).
 
-**Performance targets.** Stated as round trips, because absolute numbers depend on the network and drives. Measured figures and their setup are in [FUSE single-node overhead](../benchmarks/fuse-single-node.md); its write figures are today's write path, since the daemon writes through until **Write-back buffer under space grants** ([phase 6](../checklist/phase-6.md#phase-6-file-frontend)) lands.
+**Performance targets.** Stated as round trips, because absolute numbers depend on the network and drives. Measured figures and their setup are in [FUSE single-node overhead](../benchmarks/fuse-single-node.md), and bytes on disk per stored byte in [Storage overhead](../benchmarks/storage-overhead.md); the FUSE record's write figures are today's write path, since the daemon writes through until **Write-back buffer under space grants** ([phase 6](../checklist/phase-6.md#phase-6-file-frontend)) lands.
 
 | Operation | Target cost |
 | --- | --- |

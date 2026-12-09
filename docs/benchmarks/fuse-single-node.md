@@ -19,6 +19,44 @@ shows; `sw1m-buf` and ext4's 1 MiB `fsync`/`fdatasync` rows are too noisy to com
 
 Each entry names its commit; the full `fio` table of an entry is in the message of the commit that adds it.
 
+### 2026-12-09, main be7106aa
+
+| | ext4 | local | remote |
+|---|---|---|---|
+| `fio` rr4k-qd1-direct | 82.5 | 151.5 | 148.0 |
+| `fio` rw4k-qd1-direct | 11.0 | 507.9 | 496.8 |
+| `fio` rw4k-qd1-fdatasync | 322.6 | 525.4 | 508.0 |
+| `fio` rw4k-qd1-fsync | 504.0 | 991.4 | 957.5 |
+| `fio` rr4k-qd32-direct, IOPS | 205,832 | 55,637 | 56,280 |
+| `fio` rw4k-qd32-direct, IOPS | 291,820 | 15,850 | 16,464 |
+| `fio` sr1m-direct, MiB/s | 921 | 314 | 331 |
+| `fio` sw1m-direct, MiB/s | 2,383 | 181 | 196 |
+| `fio` sw1m-fdatasync | 1,804 | 6,172 | 5,912 |
+| metadata create | 24.5 | 2,050 | 1,824 |
+| metadata stat | 2.4 | 78.0 | 75.8 |
+| metadata unlink | 7.3 | 1,060 | 1,033 |
+| untar of 2,538 entries plus sync, s | 0.10 | 7.07 | 6.88 |
+
+Per layer, µs, as in the entry below.
+
+| request | local | remote |
+|---|---|---|
+| WRITE 4K, `O_DIRECT` | 11.0 / 32.8 / 0.2 / 438.7 / 55.7 / 8.7 = 547.2 | 3.5 / 31.0 / 0 / 377.8 / 47.3 / 8.0 = 467.7 |
+| READ 4K, `O_DIRECT` | 4.9 / 24.6 / 0 / 131.6 / 29.9 / 9.1 = 200.2 | 3.8 / 18.0 / 0 / 122.5 / 20.9 / 7.2 = 172.3 |
+| CREATE | 3.6 / 62.6 / 0 / 369.0 / 59.3 / 8.8 = 503.3 | 10.0 / 63.9 / 0 / 402.1 / 87.8 / 10.3 = 574.0 |
+| UNLINK | 3.9 / 22.9 / 42.5 / 429.0 / 50.2 / 7.9 = 556.5 | 4.4 / 22.3 / 77.2 / 382.1 / 45.9 / 8.4 = 540.4 |
+
+The box was not quiet throughout: its `soak.sh --forever` cluster kept the 1-minute load at 2 to 3 between soak
+runs' quiet spells, and no GitHub runner job overlapped a measured config. Remote ran at load 0.2 and local at 0.2,
+ext4 at 2.4. No `fio` row of local or remote moved past 10% from 45372364, nor a metadata row past ±15%; the untar
+tree grew from 2,052 to 2,538 entries, 2.8 ms an entry against 2.6. ext4's `fsync` and `fdatasync` rows fell by a
+third with no change of kernel or setup, the drive's own variance. The 4K READ split rose by 25 to 45%, its disk part
+from 94 to 123–132 µs, against 3 to 6% for the `fio` row of the same request: the code did not move it. Run back to
+back at load 2 (soak), the split read 201.5 µs at 45372364, 164.1 just before the paced scrub (69a8ae43), 157.9 at it
+and 148.8 at be7106aa, while `fio` rr4k-qd1-direct read 161.6 to 164.5 µs at all four. Local's WRITE and UNLINK
+splits rose by about 20%, all of it in the disk part (439 against 366 µs, 429 against 328), while remote's fell or
+held and the `fio` write rows held: one sample each, the drive's flush.
+
 ### 2026-12-02, main 45372364 (after FUSE round 2)
 
 | | ext4 | local | remote |
