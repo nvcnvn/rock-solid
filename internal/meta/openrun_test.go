@@ -739,6 +739,7 @@ func TestOpenRunsThatOnceEvictedARunningClient(t *testing.T) {
 // its grace period (seed 2), and one whose grace period ends by time alone (seed 12) each free an
 // orphan a live session has open.
 func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		p    regPlants
 		seed uint64
@@ -749,18 +750,18 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		{regPlants{orphanInGrace: true}, 2, seeds.For(45, 99)},
 		{regPlants{graceByTime: true}, 12, seeds.For(10, 99)},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			var v *sim.Violation
 			err := newOpenRun(t, seed, c.p, slewedClocks).run()
 			return errors.As(err, &v) && v.Name == invOrphanOpen, err
 		}) {
-			t.Errorf("plant %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, invOrphanOpen)
+			t.Errorf("plant %+v: the scan from seed %d broke no %q", c.p, c.seed, invOrphanOpen)
 		}
 	}
 }
 
-// plantBudget is the package's scans' seeds past their first.
-var plantBudget = seeds.Budget{Seeds: 3000}
+// plantBudget is the seeds one test's plant scans may run past their first.
+const plantBudget = 3000
 
 // No owner evicts a running client's session while the old owner's node is cut off from every
 // other node past core.PeerTimeout, as the soak's partition of storage node 4 for 19 s cut off

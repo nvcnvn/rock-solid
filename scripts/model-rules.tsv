@@ -138,7 +138,7 @@ purge/neg-orphan-in-grace	meta.orphanInGrace	TestPlantedRegistryBugsFreeAnOpenOr
 purge/neg-overwrite-entry	meta.overwriteEntry	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-progress-before-punch	meta.progressBeforePunch	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-purger-no-lease	meta.noLease	TestAPurgerSendsNoPunchOnceItsLeaseLapsed	node.keepClient	TestPlantedPurgeHostBugsFailThePurgeRun
-purge/neg-purger-no-term	meta.noTerm	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
+purge/neg-purger-no-term	meta.noTerm	TestAPurgersPunchCarriesItsTerm
 purge/neg-raise-after-write	fsclient.raiseAfterWrite	TestARaiseAfterItsChunkWriteFailsTheMountsRun
 purge/neg-release-on-commit	meta.releaseOnCommit	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes

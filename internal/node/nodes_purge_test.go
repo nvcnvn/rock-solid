@@ -548,6 +548,7 @@ func TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles(t *testing.T) {
 
 // Each planted bug of the purge host fails the purge run at a seed from its first.
 func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
 		name  string
 		seed  uint64
@@ -558,8 +559,8 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 		{"a term's client kept past its lease", 0, seeds.For(51, 60), purgePlants{keepClient: true}, invPunch},
 		{"a dropped punch answered OK", 0, seeds.For(41, 60), purgePlants{droppedOK: true}, invPurged},
 	} {
-		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runPurge(t, seed, p.plant), p.inv) }) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, p.inv)
+		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runPurge(t, seed, p.plant), p.inv) }) {
+			t.Errorf("%s: the scan from seed %d broke no %q", p.name, p.seed, p.inv)
 		}
 	}
 }

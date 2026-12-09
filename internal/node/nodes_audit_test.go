@@ -209,7 +209,10 @@ func haltVoter(r *nodesRun, off int, plant bool) {
 }
 
 // auditPlants are each check's planted bug, each set through its package's setter, the first seed
-// whose run the auditor confirms it on, and the seeds its scan takes.
+// whose run the auditor confirms it on, and the seeds its scan takes. voteEveryone, which the run
+// reaches about once in 220 seeds, runs its seed alone: raftshard's
+// TestVotingForEveryCandidateBreaksTheOneLeaderInvariant has the plant break the one-leader
+// invariant, and ops' TestAuditChecksFireOnTheirViolations has AtMostOneLeader fire on two leaders.
 var auditPlants = []struct {
 	check, plant string
 	seed         uint64
@@ -217,7 +220,7 @@ var auditPlants = []struct {
 	disk         runDisk
 	set          func(r *nodesRun)
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 160, seeds.For(1, 220), runDisk{}, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 160, 1, runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
@@ -262,8 +265,9 @@ func TestAuditorQuietOnAHaltedReplica(t *testing.T) {
 // Each check whose planted bug the nodes run reaches fires on it, confirmed by a second read; the
 // others say in --explain why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range auditPlants {
-		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
 			r, a := newAuditRun(t, seed, loopPlants{}, p.disk)
 			p.set(r)
 			err := r.run()
@@ -272,7 +276,7 @@ func TestAuditorCatchesPlants(t *testing.T) {
 			}
 			return slices.Contains(a.confirmed, p.check), err
 		}) {
-			t.Errorf("%s: the auditor confirmed no %s in %d seeds from %d", p.plant, p.check, p.n, p.seed)
+			t.Errorf("%s: the auditor confirmed no %s in the scan from seed %d", p.plant, p.check, p.seed)
 		}
 	}
 }

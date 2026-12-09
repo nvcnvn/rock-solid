@@ -911,8 +911,10 @@ func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 // owner's ask to re-register answered with no file, and an open the old owner answered before a
 // leader move handed out on that answer, each letting the owner free an orphan a process holds
 // through a handle of its daemon's session; and a handle of a session the mount left still served,
-// whose read finds its file freed and fails ENOENT.
+// whose read finds its file freed and fails ENOENT. A READ sent past a WRITE of its bytes, caught
+// about once in 60 seeds, runs its seed alone: TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt has it.
 func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		p    plants
 		seed uint64
@@ -932,14 +934,14 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{noReclaim: true}, 0, seeds.For(8, 59), invOrphanOpen},
 		{plants{handOutFirst: true}, 28, seeds.For(9, 59), invOrphanOpen},
 		{plants{fencedServed: true}, 7, seeds.For(17, 59), invErrno},
-		{plants{readPastWrite: true}, 246, seeds.For(5, 300), invOwnWrites},
+		{plants{readPastWrite: true}, 246, 1, invOwnWrites},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
 			r.inv.Only(c.inv)
 			return breaks(r.run(), c.inv)
 		}) {
-			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, c.inv)
+			t.Errorf("planted %+v: the scan from seed %d broke no %q", c.p, c.seed, c.inv)
 		}
 	}
 }
@@ -974,6 +976,7 @@ func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
 // kernel, whose timeouts stood still, trusts the attributes of an open file; and a chunk write
 // sent while the lease lapsed.
 func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		p    plants
 		seed uint64
@@ -984,13 +987,13 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		{plants{keepOnResume: true}, 2, seeds.For(34, 59), invResumeTrust},
 		{plants{writeLapsed: true}, 2, seeds.For(50, 59), invLapsedWrite},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
 			r.lapsing = true
 			r.inv.Only(c.inv)
 			return breaks(r.run(), c.inv)
 		}) {
-			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, c.inv)
+			t.Errorf("planted %+v: the scan from seed %d broke no %q", c.p, c.seed, c.inv)
 		}
 	}
 }

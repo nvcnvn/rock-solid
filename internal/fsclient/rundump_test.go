@@ -111,48 +111,50 @@ func (r *fsRun) dumpAt() {
 	}
 }
 
-// plantedRun is the failure of the first seed from 698 of the write-back adoption run with the
-// handle of a failed resent OPEN kept, which no process holds; and the handle the failure names.
-func plantedRun(t *testing.T) (v *sim.Violation, handle string) {
-	if n := seeds.For(1, 763); !seeds.Catch(t, &plantBudget, 698, n, func(seed uint64) (bool, error) {
-		r := newFSRun(t, seed, plants{failedOpenKept: true})
-		r.adopting, r.writeBack = true, true
+// failedRun is the first failure, from seed 0, of the write-back adoption run whose end check
+// counts no process's handle, so it names a handle a process holds, and that handle: a failure
+// scripted to need no seed a rare planted bug catches at. 37 of seeds 0-39 fail so.
+func failedRun(t *testing.T) (v *sim.Violation, handle string) {
+	n := seeds.For(37, 40)
+	if !seeds.Catch(t, &seeds.Budget{Seeds: n}, 0, n, func(seed uint64) (bool, error) {
+		r := newFSRun(t, seed, plants{})
+		r.adopting, r.writeBack, r.procsUnseen = true, true, true
 		r.inv.Only(invAdopted)
 		err := r.run()
 		return errors.As(err, &v), err
 	}) {
-		t.Fatalf("no seed of %d from 698 broke %q", n, invAdopted)
+		t.Fatal("counting no process's handle, the scan from seed 0 failed no run")
 	}
 	_, after, ok := strings.Cut(v.Err.Error(), "holds handle ")
 	fh, _, ok2 := strings.Cut(after, ",")
 	if !ok || !ok2 {
-		t.Fatalf("the planted run failed naming no handle: %v", v.Err)
+		t.Fatalf("the failed run named no handle: %v", v.Err)
 	}
 	return v, "handle fh " + strings.Replace(fh, " of node ", " node ", 1)
 }
 
 // A run's state dump at a failed check is the same bytes on every run of its seed.
 func TestARunsStateDumpIsTheSameForItsSeed(t *testing.T) {
-	a, _ := plantedRun(t)
-	b, _ := plantedRun(t)
+	a, _ := failedRun(t)
+	b, _ := failedRun(t)
 	if len(a.Dump) == 0 || !bytes.Equal(a.Dump, b.Dump) {
 		t.Fatalf("two runs of the seed dumped %d and %d bytes, not the same", len(a.Dump), len(b.Dump))
 	}
 }
 
-// The state dump of the planted run's failure lists the handle its daemon holds that no process
-// does, in the machine that holds it.
-func TestAFailedRunsDumpNamesThePlantedBugsHandle(t *testing.T) {
-	v, handle := plantedRun(t)
+// The state dump of the failed run lists the handle its failure names, in the machine that holds
+// it.
+func TestAFailedRunsDumpNamesTheHandleItsFailureNames(t *testing.T) {
+	v, handle := failedRun(t)
 	if !bytes.Contains(v.Dump, []byte(handle)) {
 		t.Fatalf("the dump lists no %q:\n%s", handle, v.Dump)
 	}
 }
 
-// The planted run's failure lists the processes' operations on the node it names, its open among
+// The failed run's message lists the processes' operations on the node it names, its open among
 // them.
 func TestAFailedRunsMessageListsTheNodesOperations(t *testing.T) {
-	v, handle := plantedRun(t)
+	v, handle := failedRun(t)
 	_, node, _ := strings.Cut(handle, " node ")
 	msg := v.Err.Error()
 	if !strings.Contains(msg, "operations on inode "+node+",") || !strings.Contains(msg, " open flags ") {

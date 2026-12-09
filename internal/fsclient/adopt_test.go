@@ -421,32 +421,44 @@ func TestAFailedResentOpenDropsTheHandleItsFirstSendListed(t *testing.T) {
 
 // A resent OPEN of a handle the successor adopted under its own session that fails releases that
 // handle as its RELEASE would: the kernel never holds it, and the file's last open deregisters.
+// Planted (failedOpenKept), the machine keeps the handle, which no process holds, for the mount's
+// life, and the file stays registered.
 func TestAFailedResentOpenReleasesTheAdoptedHandleItsFirstSendListed(t *testing.T) {
-	h := newMount(t, Config{})
-	ino, fh := h.create(meta.RootInode, "f")
-	h.open(ino)
-	u := h.unique
-	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
-	listed := h.m.Handles(nil)
-	h.m = New(h.m.cfg)
-	h.m.left = meta.SessionLease
-	h.m.nextFh = 1 << 40
-	h.m.adopt(listed, &h.out)
-	h.regs, h.replies, h.held = nil, nil, true
-	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
-	h.serve()
-	h.held = false
-	for _, rd := range h.reads {
-		h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
-	}
-	h.serve()
-	h.errno(u|fuseproto.UniqueResend, EIO)
-	if len(h.replies) != 1 {
-		t.Fatalf("replies %x, want only the OPEN's", h.replies)
-	}
-	h.wantRegs(meta.RegOpen, meta.RegRelease)
-	if got := h.m.Handles(nil); len(got) != 0 || len(h.m.held) != 0 {
-		t.Fatalf("after the failed resent OPEN the machine holds %+v, files %v", got, h.m.held)
+	for _, planted := range []bool{false, true} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.open(ino)
+		u := h.unique
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+		listed := h.m.Handles(nil)
+		h.m = New(h.m.cfg)
+		h.m.plant.failedOpenKept = planted
+		h.m.left = meta.SessionLease
+		h.m.nextFh = 1 << 40
+		h.m.adopt(listed, &h.out)
+		h.regs, h.replies, h.held = nil, nil, true
+		h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpOpen, Unique: u | fuseproto.UniqueResend, NodeID: ino}, &h.out)
+		h.serve()
+		h.held = false
+		for _, rd := range h.reads {
+			h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+		}
+		h.serve()
+		h.errno(u|fuseproto.UniqueResend, EIO)
+		if len(h.replies) != 1 {
+			t.Fatalf("planted %v: replies %x, want only the OPEN's", planted, h.replies)
+		}
+		if planted {
+			h.wantRegs(meta.RegOpen)
+			if got := h.m.Handles(nil); len(got) != 1 {
+				t.Fatalf("planted, after the failed resent OPEN the machine holds %+v", got)
+			}
+			continue
+		}
+		h.wantRegs(meta.RegOpen, meta.RegRelease)
+		if got := h.m.Handles(nil); len(got) != 0 || len(h.m.held) != 0 {
+			t.Fatalf("after the failed resent OPEN the machine holds %+v, files %v", got, h.m.held)
+		}
 	}
 }
 

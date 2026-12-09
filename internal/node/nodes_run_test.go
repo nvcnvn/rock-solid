@@ -720,6 +720,7 @@ func TestNodesRunSeed8679ADampedDiskStaysDown(t *testing.T) {
 }
 
 func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
 		name  string
 		seed  uint64
@@ -730,14 +731,15 @@ func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
 		{"a table handed before the start dropped", 0, seeds.For(60, 60), loopPlants{dropPreStartTable: true}, invStart},
 		{"the first voter kept past a move", 0, seeds.For(60, 60), loopPlants{keepFirstVoter: true}, invAuthority},
 	} {
-		if !seeds.Catch(t, &plantBudget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runNodes(t, seed, p.plant), p.inv) }) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, p.inv)
+		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runNodes(t, seed, p.plant), p.inv) }) {
+			t.Errorf("%s: the scan from seed %d broke no %q", p.name, p.seed, p.inv)
 		}
 	}
 }
 
-// plantBudget is the package's scans' seeds past their first, at 1 to 2 s a seed on a hosted runner.
-var plantBudget = seeds.Budget{Seeds: 400}
+// plantBudget is the seeds one test's plant scans may run past their first, at 1 to 2 s a seed on a
+// hosted runner.
+const plantBudget = 400
 
 // breaks reports whether err, a run's, is a failure of invariant inv, and err.
 func breaks(err error, inv string) (bool, error) {

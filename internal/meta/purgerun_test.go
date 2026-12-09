@@ -709,13 +709,13 @@ func TestPurgeRunsThatOnceFailed(t *testing.T) {
 
 // A new purge range that replaces the pending one (seed 1) leaves a truncated file's chunks past
 // the alloc_end its unlink read. Progress recorded while the punches before it are in flight (seed
-// 1) leaves the chunk of one that a newer term fenced, which its successor resumed past. Punches
-// that carry no term (seed 107) let an older term's punch land after the chunk was written again,
-// losing a written byte. A run removed without its checks (seed 5), as a blind Delete repeated
-// after an election is, removes an entry added inside it. A first punch that leaves the rest of
-// its partial block (seed 3), or a truncate's range from the next chunk (seed 2), leaves a byte the
-// truncate cut.
+// 1) leaves the chunk of one that a newer term fenced, which its successor resumed past. A run
+// removed without its checks (seed 5), as a blind Delete repeated after an election is, removes an
+// entry added inside it. A first punch that leaves the rest of its partial block (seed 3), or a
+// truncate's range from the next chunk (seed 2), leaves a byte the truncate cut. Punches that carry
+// no term, which the run catches about once in 250 seeds, have TestAPurgersPunchCarriesItsTerm.
 func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		p    purgePlants
 		over bool
@@ -725,17 +725,16 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 	}{
 		{purgePlants{}, true, 1, seeds.For(82, 99), "of deleted inode"},
 		{purgePlants{progressBeforePunch: true}, false, 1, seeds.For(9, 99), "of deleted inode"},
-		{purgePlants{noTerm: true}, false, 107, seeds.For(2, 500), "before its unlink"},
 		{purgePlants{uncheckedRemoval: true}, false, 5, seeds.For(20, 99), "of deleted inode"},
 		{purgePlants{skipPartialBlock: true}, false, 3, seeds.For(78, 99), "want 0x0"},
 		{purgePlants{truncAtChunk: true}, false, 2, seeds.For(72, 99), "want 0x0"},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			var v *sim.Violation
 			err := newPurgeRun(t, seed, c.p, c.over, slewedClocks).run()
 			return errors.As(err, &v) && v.Name == invPurged && strings.Contains(err.Error(), c.lost), err
 		}) {
-			t.Errorf("plant %+v, overwrite %v: no seed of %d from %d lost %q", c.p, c.over, c.n, c.seed, c.lost)
+			t.Errorf("plant %+v, overwrite %v: the scan from seed %d lost no %q", c.p, c.over, c.seed, c.lost)
 		}
 	}
 }

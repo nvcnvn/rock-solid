@@ -101,3 +101,34 @@ func TestAPurgersPunchNamesItsServersAcknowledgedVersion(t *testing.T) {
 		}
 	}
 }
+
+// A purger's punch carries its term as the incarnation of the purger's session, so a store that
+// took a newer term's punch refuses an older term's still in flight, which would land after the
+// chunk was written again. Planted (noTerm), every punch carries incarnation 1, whatever the term
+// (the purge model's neg-purger-no-term).
+func TestAPurgersPunchCarriesItsTerm(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		c := newGroup(t, 3, false)
+		c.renewLeases()
+		old := c.elect()
+		c.cut[old] = true
+		c.settle()
+		l := c.elect()
+		c.renewLeases()
+		c.heartbeat()
+		key := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: 1 << SeqBits, Tag: SlotPurge, ID: 1<<SeqBits | 3})
+		c.txn(l, Txn{Ops: []Op{putRecord(1, 1), Put(key, AppendPurge(nil, Purge{Start: 0, End: 1}))}}, 1)
+		c.settle()
+		sv := NewServer()
+		sv.pplant.noTerm = plant
+		var ps []PurgePunch
+		c.call(l, func(ctx *core.Context, out *Output) { ps = purgeHeld(ctx, sv, c.n[l].s, out) })
+		want := c.n[l].s.raft.Term()
+		if plant {
+			want = 1
+		}
+		if len(ps) != 1 || ps[0].Incarnation != want || c.n[l].s.raft.Term() < 2 {
+			t.Fatalf("planted %v, the purger of term %d sent %+v, want incarnation %d", plant, c.n[l].s.raft.Term(), ps, want)
+		}
+	}
+}

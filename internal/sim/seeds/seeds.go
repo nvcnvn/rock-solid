@@ -98,9 +98,10 @@ func Replay(t testing.TB, seed uint64) string {
 	return cmd
 }
 
-// Budget is the seeds a package's plant scans may run past their first seeds, together, so that a
-// change hiding every plant fails each scan after about one run rather than past the package's
-// timeout.
+// Budget is the seeds the plant scans of one test may run past their first seeds, together, so
+// that a change hiding every plant fails each scan after about one run rather than past the
+// package's timeout. A test should make its own, so its result does not depend on which tests ran
+// before it, as with -run or -count; raftshard's and lease's are still one per package.
 type Budget struct{ Seeds int }
 
 // For is how many seeds a scan takes to catch, 999 times in 1,000, a plant measured catching at
@@ -115,13 +116,15 @@ func For(caught, seeds int) int {
 // is the one that caught it when its test was written; a change to the runs' draws, such as more
 // reads at a disk's start, moves the seed that catches it, and the scan follows rather than failing.
 // Each seed past first takes one from b, and once b is spent a scan runs first alone. A catch past
-// first is logged, to move first there; a scan that catches nothing logs first's error.
+// first is logged, to move first there; a scan that catches nothing logs first's error, how many
+// seeds it ran and where to move first to scan on.
 func Catch(t testing.TB, b *Budget, first uint64, n int, caught func(seed uint64) (bool, error)) bool {
 	t.Helper()
 	var firstErr error
 	for i := range uint64(n) {
 		if i > 0 && b.Seeds == 0 {
-			t.Logf("seed %d %s; the package's scan budget ran out at seed %d of %d", first, ended(firstErr), first+i, n)
+			t.Logf("seed %d %s; the test's scan budget ran out after %d of the scan's %d seeds: move its first seed to %d to scan on from there",
+				first, ended(firstErr), i, n, first+i)
 			return false
 		}
 		if i > 0 {
@@ -138,7 +141,7 @@ func Catch(t testing.TB, b *Budget, first uint64, n int, caught func(seed uint64
 			firstErr = err
 		}
 	}
-	t.Logf("seed %d %s; no seed of %d caught the plant", first, ended(firstErr), n)
+	t.Logf("seed %d %s; none of the scan's %d seeds from it caught the plant: move its first seed to one that does", first, ended(firstErr), n)
 	return false
 }
 

@@ -11,7 +11,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
-	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 const invExportCheck = "once the run is quiet, the shard's metadata passes an export's checks (meta.ExportCheck): entries, link counts, each slot's byte counter against its files' sizes and the shard's sum against the counters, orphans and purges"
@@ -495,9 +494,11 @@ func TestAShardSumOffItsCountersFailsTheRun(t *testing.T) {
 	}
 }
 
-// plantBudget is the package's scans' seeds past their first: about 1,000 s of mount runs on a
-// hosted runner, so a change hiding every plant fails inside the gate's 30 minutes.
-var plantBudget = seeds.Budget{Seeds: 600}
+// plantBudget is the seeds one test's plant scans may run past their first: the mount test spent it
+// in 564 s on a hosted runner, so a change hiding every plant fails the package inside the gate's
+// 30 minutes. That worst case is the sum over the package's plant tests: one more of them means
+// measuring the package, plants off, in the gate's shape against its 1,800 s again.
+const plantBudget = 200
 
 // breaks reports whether err, a run's, is a failure of invariant inv, and err.
 func breaks(err error, inv string) (bool, error) {

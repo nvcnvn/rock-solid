@@ -410,17 +410,18 @@ func lapseRun(t *testing.T, pl grantPlants) error {
 // counting a session at no more than it says it holds, at seed 16 of the tight run (73 of the first 1,000);
 // and grants capped and held per pool only, in the tight run with two pools (129 of the first 200).
 func TestPlantedGrantBugsOverrun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	if err := lapseRun(t, grantPlants{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := lapseRun(t, grantPlants{dropLapsed: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
 		t.Errorf("no lapsed count, lapse while others ask: %v", err)
 	}
-	if n := seeds.For(5, 99); !seeds.Catch(t, &plantBudget, 16, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(5, 99); !seeds.Catch(t, &budget, 16, n, func(seed uint64) (bool, error) {
 		err := grantsRun(t, seed, true, 1, grantPlants{unheardZero: true}, grantClientPlants{})
 		return err != nil && strings.Contains(err.Error(), invGrantRoom), err
 	}) {
-		t.Errorf("no failover count broke nothing in %d seeds from 16 of the tight run", n)
+		t.Error("no failover count broke nothing in the scan from seed 16 of the tight run")
 	}
 	if !grantRoomBreaksWithin(t, 6, 1, grantPlants{noGapCap: true}, grantClientPlants{}) {
 		t.Error("grants capped by half of available only broke nothing in 6 seeds of the tight run")
@@ -452,6 +453,7 @@ func grantRoomBreaksWithin(t *testing.T, n uint64, pools int, pl grantPlants, dp
 // takes a falling count for a restarted one and charges a whole window, so
 // TestAHeartbeatReportsItsFlushesCumulatively plants that one.
 func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	if !grantRoomBreaksWithin(t, 12, 1, grantPlants{}, grantClientPlants{wholeLease: true}) {
 		t.Error("a grant reused for the whole lease broke nothing in 12 seeds of the tight run")
 	}
@@ -464,11 +466,11 @@ func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
 		{"window from the reply", 81, seeds.For(15, 1000), grantClientPlants{fromReply: true}},
 		{"floor reused", 109, seeds.For(19, 1000), grantClientPlants{floorReused: true}},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			err := grantsRun(t, seed, true, 2, grantPlants{}, c.dp, invGrantRoom)
 			return err != nil && strings.Contains(err.Error(), invGrantRoom), err
 		}) {
-			t.Errorf("%s broke nothing in %d seeds from %d of the tight run with two pools", c.name, c.n, c.seed)
+			t.Errorf("%s broke nothing in the scan from seed %d of the tight run with two pools", c.name, c.seed)
 		}
 	}
 }

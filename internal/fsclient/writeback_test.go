@@ -152,6 +152,7 @@ func TestAMountsHistoriesKeepTheirInvariantsWritingBackOnTheirFoundSeeds(t *test
 // refusal, and a flush the chunk client refused for want of pool, failed rather than sent again,
 // loses acknowledged bytes to a shortage of the node's own memory.
 func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		p    plants
 		seed uint64
@@ -163,13 +164,13 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		{plants{lossKept: true}, 0, seeds.For(39, 59), invErrno},
 		{plants{flushDropped: true}, 0, seeds.For(28, 59), invErrno},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
 			r.writeBack = true
 			r.inv.Only(c.inv)
 			return breaks(r.run(), c.inv)
 		}) {
-			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, c.n, c.seed, c.inv)
+			t.Errorf("planted %+v: the scan from seed %d broke no %q", c.p, c.seed, c.inv)
 		}
 	}
 }
@@ -178,13 +179,14 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 // lost, fails the mounts' run: the writer's failed fsync reports the refused flush's loss, not
 // this one's, so its clean close after covers this write. Seed 3 reads it back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheMountsRun(t *testing.T) {
-	if n := seeds.For(25, 59); !seeds.Catch(t, &plantBudget, 3, n, func(seed uint64) (bool, error) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(25, 59); !seeds.Catch(t, &budget, 3, n, func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{})
 		r.writeBack, r.zeroOwed = true, true
 		r.inv.Only(invCloseToOpen)
 		return breaks(r.run(), invCloseToOpen)
 	}) {
-		t.Errorf("no seed of %d from 3 broke %q", n, invCloseToOpen)
+		t.Errorf("the scan from seed 3 broke no %q", invCloseToOpen)
 	}
 }
 

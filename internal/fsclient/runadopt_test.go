@@ -26,9 +26,10 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
 // the adoptions that resumed their session, by node, faults kept apart from faultAt. adoptions, cuts and
 // failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
+// procsUnseen has the end check count no process's handle, a failure scripted for the dump tests.
 type adoptRun struct {
-	adopting bool
-	adopt    struct {
+	adopting, procsUnseen bool
+	adopt                 struct {
 		kept                    [clientNodes]*daemon
 		lostOpens               map[lostOpen]bool
 		failedAt                map[int]bool
@@ -253,7 +254,7 @@ func (r *fsRun) adoptedErr() error {
 			continue
 		}
 		for _, fh := range d.g.m.files {
-			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !d.mount.Closing(fh) && !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh }) {
+			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !d.mount.Closing(fh) && (r.procsUnseen || !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh })) {
 				return r.inodeErrorf(h.ino, "at the end daemon %d holds handle %d of node %#x, which no process holds", d.k, fh, h.ino)
 			}
 		}

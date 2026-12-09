@@ -357,9 +357,11 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 // Each truncate bug the purge model plants fails the truncate run: a drain that leaves the node's
 // writes past the cut, which a later commit grows the file over once the purge zeroed them
 // (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a purge
-// that does not wait for the openers' drains (neg-no-drain), with writes landing at their send or,
-// writing back, at their flush.
+// that does not wait for the openers' drains (neg-no-drain), writing back, with writes landing at
+// their flush. Writing through, the run catches no-drain about once in 300 seeds; meta's
+// TestAPurgeOfAnOpenFileWaitsForItsDrain has it.
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
 		p         plants
 		seed      uint64
@@ -368,16 +370,15 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	}{
 		{plants{noCut: true}, 0, seeds.For(59, 59), false},
 		{plants{extendOverPurge: true}, 0, seeds.For(59, 59), false},
-		{plants{noDrain: true}, 158, seeds.For(1, 300), false},
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
 	} {
-		if !seeds.Catch(t, &plantBudget, c.seed, c.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newTruncRun(t, seed, c.p)
 			r.writeBack = c.writeBack
 			r.inv.Only(invTruncCut)
 			return breaks(r.run(), invTruncCut)
 		}) {
-			t.Errorf("planted %+v, writing back %v: no seed of %d from %d broke %q", c.p, c.writeBack, c.n, c.seed, invTruncCut)
+			t.Errorf("planted %+v, writing back %v: the scan from seed %d broke no %q", c.p, c.writeBack, c.seed, invTruncCut)
 		}
 	}
 }
@@ -426,24 +427,26 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 // lost, fails the truncate run: the handle's failed fsync after it reports the refused flush's
 // loss, not this one's, whose write had landed. Seed 0 reads such a write back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheTruncateRun(t *testing.T) {
-	if n := seeds.For(23, 59); !seeds.Catch(t, &plantBudget, 0, n, func(seed uint64) (bool, error) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(23, 59); !seeds.Catch(t, &budget, 0, n, func(seed uint64) (bool, error) {
 		r := newTruncRun(t, seed, plants{})
 		r.writeBack, r.zeroOwed = true, true
 		r.inv.Only(invTruncCut)
 		return breaks(r.run(), invTruncCut)
 	}) {
-		t.Errorf("no seed of %d from 0 broke %q", n, invTruncCut)
+		t.Errorf("the scan from seed 0 broke no %q", invTruncCut)
 	}
 }
 
 // Planted, a raise of alloc_end after the chunk write past it leaves, at a daemon crash between
 // them, a chunk that neither alloc_end nor the purge entry of its file covers; seed 1 catches it.
 func TestARaiseAfterItsChunkWriteFailsTheMountsRun(t *testing.T) {
-	if n := seeds.For(56, 59); !seeds.Catch(t, &plantBudget, 1, n, func(seed uint64) (bool, error) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(56, 59); !seeds.Catch(t, &budget, 1, n, func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{raiseAfterWrite: true})
 		r.inv.Only(invPurgeMisses)
 		return breaks(r.run(), invPurgeMisses)
 	}) {
-		t.Fatalf("no seed of %d from 1 broke %q", n, invPurgeMisses)
+		t.Fatalf("the scan from seed 1 broke no %q", invPurgeMisses)
 	}
 }
