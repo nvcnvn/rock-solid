@@ -127,12 +127,9 @@ func (s *Store) passEnded(ctx *core.Context) {
 }
 
 // startScrub reads chunk c's live map, reporting whether the scrub may go on to the next chunk
-// now: it read nothing, the chunk being listed or holding no block on the disk.
+// now: it read nothing, the chunk holding no block on the disk.
 func (s *Store) startScrub(ctx *core.Context, c PoolChunk) bool {
 	sc := &s.scrub
-	if ch, _ := s.ix.Chunk(c.Pool, c.Chunk); ch.ListedIn != 0 {
-		return true
-	}
 	sc.exts = s.ix.overlapping(sc.exts[:0], c.Pool, c.Chunk, 0, 0, core.BlocksPerChunk)
 	first, end, blocks := core.BlocksPerChunk, 0, 0
 	for _, e := range sc.exts {
