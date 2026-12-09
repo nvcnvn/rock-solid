@@ -260,3 +260,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-08T23:31:07Z	a4c781c98c494b154ccb300abce73fe48dd353a3	1073742416	21289	8	90.8	fail	TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles@42949673332,TestAResumedProcessEndsItsLeaseBeforeItsMountsSession@?,TestAStoppedStorageProcessResumesEveryLoop@?,TestARestartedProcessAdoptsOrMountsAnew@?,?@?
 2026-12-08T23:45:19Z	a4c781c98c494b154ccb300abce73fe48dd353a3	8	182488	6	598.5	fail	TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles@324
 2026-12-09T00:00:28Z	a4c781c98c494b154ccb300abce73fe48dd353a3	1048576	0	1	0.0	incomplete	-
+2026-12-09T00:12:19Z	a4c781c98c494b154ccb300abce73fe48dd353a3	11	182469	6	569.1	fail	TestAMountsHistoriesKeepTheirInvariantsWritingBack@1688
