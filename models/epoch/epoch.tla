@@ -2678,8 +2678,8 @@ EndTransfer(n) ==
 \* recovery write logs its version afresh (Rewritten). Recovery reads a
 \* source's bad copy as its version's bytes: wider than the store, whose read
 \* of it fails, so no property loses by it. The disk's replica asks another up member of its PG's interval
-\* (Fetch), which serves the block its map holds, at whatever version, unless
-\* it lists the chunk, holds a bad copy too, or is in another interval. The
+\* (Fetch), which serves the block its map holds, at whatever version, listing
+\* the chunk or not, unless it holds a bad copy too or is in another interval. The
 \* asker takes a copy whose bytes are its bad copy's, as the checksum its record
 \* header gives tells, or, the header unsound, one under its own label; it maps
 \* the copy only where its map still holds the block at the bad copy's version
@@ -2715,7 +2715,6 @@ Fetch(d, m, c, b) ==
        /\ dnode[m] # 0
        /\ Running(dnode[m])
        /\ IvAt(dnode[m], p) = IvAt(n, p)
-       /\ miss[m][c] = NoMiss
        /\ w # 0
        /\ ~Damaged(m, c, b, MapOf(m, c))
        /\ w = v \/ Label(m, c, b) = Label(d, c, b) \/ Bug("RepairAnyVersion")

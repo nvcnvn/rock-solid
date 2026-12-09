@@ -1178,7 +1178,7 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 	if err == nil {
 		ch, _ := s.ix.Chunk(pool, r.Chunk)
 		mapVer, zeros, err = s.readable(r, ch.Version)
-		if ch.ListedIn != 0 && !r.Recover {
+		if ch.ListedIn != 0 && !r.Recover && !r.Base {
 			err = ErrMissing
 		}
 	}
