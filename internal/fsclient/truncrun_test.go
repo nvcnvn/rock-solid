@@ -369,7 +369,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{noCut: true}, 0, false},
 		{plants{extendOverPurge: true}, 0, false},
 		{plants{noDrain: true}, 158, false},
-		{plants{noDrain: true}, 18, true},
+		{plants{noDrain: true}, 3, true},
 	} {
 		r := newTruncRun(t, c.seed, c.p)
 		r.writeBack = c.writeBack
