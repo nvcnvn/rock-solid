@@ -146,6 +146,7 @@ type primaryRun struct {
 	// whose versions a restart's replay gated and that the disk dropped once no interval of their PG named it.
 	crashLeaving bool
 	leftDrops    int
+	rot          *rotRun
 }
 
 type blockVersion struct {
@@ -452,7 +453,7 @@ func (r *primaryRun) inject() {
 		}
 		a.down[primary], r.tainted[primary] = now, true
 		a.edits = append(a.edits, Edit{PG: pg0, Disks: r.order(ms[next].Disk, primary)})
-		if r.rng.Chance(1, 2) {
+		if r.rng.Chance(1, 2) && !r.rot.rotted(c.node(primary)) {
 			c.s.CrashRandom(uint32(c.node(primary)))
 		}
 	case 1:
@@ -461,7 +462,7 @@ func (r *primaryRun) inject() {
 			return
 		}
 		a.down[m], r.tainted[m] = now, true
-		if r.rng.Chance(1, 2) {
+		if r.rng.Chance(1, 2) && !r.rot.rotted(c.node(m)) {
 			c.s.CrashRandom(uint32(c.node(m)))
 		}
 	case 2:
@@ -477,7 +478,7 @@ func (r *primaryRun) inject() {
 			}
 		}
 	case 3:
-		if all {
+		if all && !r.rot.rotted(c.node(primary)) {
 			c.s.CrashRandom(uint32(c.node(primary)))
 		}
 	case 4:
@@ -618,7 +619,7 @@ func (r *primaryRun) recover() {
 		p := c.reps[c.node(r.members()[0].Disk)]
 		i := p.lead(pg0)
 		for _, ch := range r.chunks {
-			if i >= 0 && p.leads[i].isUnfound(ch) {
+			if i >= 0 && p.leads[i].isUnfound(ch) || r.rot.gone(ch) {
 				continue
 			}
 			for _, m := range r.members() {
@@ -678,7 +679,7 @@ func (r *primaryRun) readEach(x *chunkHist) {
 		r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: ds})
 		r.publish()
 		r.settled()
-		if unread := x.readBack(2*faultSpan, r.chunks[:]...); len(unread) > 0 && !r.c.planted {
+		if unread := x.readBack(2*faultSpan, r.chunks[:]...); len(unread) > 0 && !r.c.planted && !r.rot.lost(unread) {
 			r.c.t.Fatalf("disk %d as primary answered no read back of %v", m.Disk, unread)
 		}
 	}
@@ -714,7 +715,7 @@ func runPrimaryRun(t *testing.T, seed uint64, plant *peerPlant, crashLeaving boo
 
 // runPrimaryRunAt is runPrimaryRun on a pool with min_live minLive.
 func runPrimaryRunAt(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int) (*primaryRun, error) {
-	return runPrimaryRunOn(t, seed, plant, crashLeaving, minLive, false, false, true)
+	return runPrimaryRunOn(t, seed, plant, crashLeaving, minLive, false, false, true, nil)
 }
 
 // primaryTraceName names an unplanted primary-change run's trace for scripts/conform.sh.
@@ -732,8 +733,8 @@ func primaryTraceName(seed uint64, crashLeaving, real, resend bool) string {
 	return fmt.Sprintf("%s-%d", name, seed)
 }
 
-// runPrimaryRunOn is runPrimaryRunAt, on the real control plane if real.
-func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend, slew bool) (*primaryRun, error) {
+// runPrimaryRunOn is runPrimaryRunAt, on the real control plane if real, with rot's sticky bad regions if set.
+func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend, slew bool, rot *rotRun) (*primaryRun, error) {
 	set := sim.DefaultSettings()
 	if slew {
 		set.SlewClocks()
@@ -754,7 +755,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
 	}
 	c := newRClusterWith(t, tbl, s, func(cfg *Config) {
-		cfg.Log.MaxRecordBytes = 3 * core.BlockSize
+		cfg.Log.MaxRecordBytes, cfg.ScrubPeriod = 3*core.BlockSize, rot.scrubPeriod()
 		// A quarter of the seeds keep two rounds in flight, so a crash can leave a gap in the log and a traced run reaches the gap half of the spec's LostAbove; none of them is a planted bug's seed.
 		if seed%8 == 4 || seed%8 == 7 {
 			cfg.Log.CommitDepth = 2
@@ -772,6 +773,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		version: map[core.RequestID][]uint64{}, kept: map[uint32][]keptChunk{}, tainted: map[uint32]bool{},
 		sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
 	r.returns, r.crashLeaving, r.resend = r.rng.Chance(1, 2), crashLeaving, resend
+	rot.attach(r)
 	if resend {
 		c.sessions = SessionTable{Next: 3, Live: []uint64{1, 2}}
 		for n := range c.reps {
@@ -842,6 +844,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		if c.found != nil && !r.runOn {
 			return r, c.found
 		}
+		rot.inject()
 		// In the leaving variant a lever pulled while a down mark waits stacks on the PG as it was, and every leaving member's crash lands after the clients end.
 		if busy() && !(crashLeaving && a.cutting()) && r.rng.Chance(1, 40) && (c.active() || r.duringPeering && r.rng.Chance(1, 10)) && !slices.ContainsFunc(r.members(), func(m Member) bool { return m.Mark == MarkUp && !r.running(m) }) {
 			r.inject()
@@ -864,6 +867,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		return r, c.found
 	}
 	r.recover()
+	rot.settle()
 	r.check()
 	r.readEach(x)
 	r.ended = true
@@ -905,7 +909,7 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne(t *testing.T)
 func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, true, false, true); err != nil {
+		if _, err := runPrimaryRunOn(t, seed, nil, false, 2, true, false, true, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
@@ -930,7 +934,7 @@ func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *te
 func runLeftDown(t *testing.T, real bool) {
 	run, left := 0, 0
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true)
+		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true, nil)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -957,7 +961,7 @@ func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 // Seed 67 formats node 1's disk again, crashes cut that format and the next short, and the disk comes back as disk 7 while the table still names gone disk 6 a down member no node serves: the run must not mark it up.
 func TestPeeringNeverMarksUpADiskNoNodeServes(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRunOn(t, 67, nil, false, 2, false, false, false); err != nil {
+	if _, err := runPrimaryRunOn(t, 67, nil, false, 2, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -967,7 +971,7 @@ func TestPeeringNeverMarksUpADiskNoNodeServes(t *testing.T) {
 // not uncount a member that logged the version.
 func TestAnOKAnsweredWhileThePrimaryPeersCountsItsOwnLoggedCopy(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRunOn(t, 194, nil, false, 2, false, false, false); err != nil {
+	if _, err := runPrimaryRunOn(t, 194, nil, false, 2, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -29,6 +29,7 @@ internal/chunkstore	TestRecoveryAndRebuildEqualLiveIndex	829
 internal/chunkstore	TestReplayBuildsScenario	415
 internal/chunkstore	TestReplayPastPendingWrites	90
 internal/chunkstore	TestReplicatedWritesSurviveFaults	1813
+internal/chunkstore	TestRotAmongFaultsIsRepairedOrTrulyLost	50
 internal/chunkstore	TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost	21
 internal/chunkstore	TestSubBlockWrites	102
 internal/chunkstore	TestSubBlockWritesMatchTheByteOracle	572
