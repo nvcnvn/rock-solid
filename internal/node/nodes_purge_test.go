@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -547,7 +546,7 @@ func TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles(t *testing.T) {
 	})
 }
 
-// Each planted bug of the purge host fails the purge run at its recorded seed.
+// Each planted bug of the purge host fails the purge run at a seed from its first.
 func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 	for _, p := range []struct {
 		name  string
@@ -558,8 +557,8 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 		{"a term's client kept past its lease", 0, purgePlants{keepClient: true}, invPunch},
 		{"a dropped punch answered OK", 0, purgePlants{droppedOK: true}, invPurged},
 	} {
-		if err := runPurge(t, p.seed, p.plant); err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runPurge(t, seed, p.plant), p.inv) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
 		}
 	}
 }

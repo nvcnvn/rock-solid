@@ -208,8 +208,8 @@ func haltVoter(r *nodesRun, off int, plant bool) {
 	}
 }
 
-// auditPlants are each check's planted bug, each set through its package's setter, and the seed
-// whose run the auditor confirms it on.
+// auditPlants are each check's planted bug, each set through its package's setter, and the first
+// seed whose run the auditor confirms it on.
 var auditPlants = []struct {
 	check, plant string
 	seed         uint64
@@ -262,14 +262,16 @@ func TestAuditorQuietOnAHaltedReplica(t *testing.T) {
 // others say in --explain why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
 	for _, p := range auditPlants {
-		r, a := newAuditRun(t, p.seed, loopPlants{}, p.disk)
-		p.set(r)
-		err := r.run()
-		if !slices.Contains(a.confirmed, p.check) {
-			t.Errorf("%s at seed %d: the auditor confirmed %v; the run: %v", p.plant, p.seed, a.confirmed, err)
-		}
-		if err != nil {
-			t.Logf("%s at seed %d: the planted run ended with %v, as a plant may", p.plant, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+			r, a := newAuditRun(t, seed, loopPlants{}, p.disk)
+			p.set(r)
+			err := r.run()
+			if err != nil {
+				t.Logf("%s at seed %d: the planted run ended with %v, as a plant may", p.plant, seed, err)
+			}
+			return slices.Contains(a.confirmed, p.check)
+		}) {
+			t.Errorf("%s: the auditor confirmed no %s in %d seeds from %d", p.plant, p.check, plantSeeds, p.seed)
 		}
 	}
 }

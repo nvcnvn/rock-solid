@@ -416,8 +416,11 @@ func TestPlantedGrantBugsOverrun(t *testing.T) {
 	if err := lapseRun(t, grantPlants{dropLapsed: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
 		t.Errorf("no lapsed count, lapse while others ask: %v", err)
 	}
-	if err := grantsRun(t, 16, true, 1, grantPlants{unheardZero: true}, grantClientPlants{}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
-		t.Errorf("no failover count at seed 16 of the tight run: %v", err)
+	if !seeds.Catch(t, 16, plantSeeds, func(seed uint64) bool {
+		err := grantsRun(t, seed, true, 1, grantPlants{unheardZero: true}, grantClientPlants{})
+		return err != nil && strings.Contains(err.Error(), invGrantRoom)
+	}) {
+		t.Errorf("no failover count broke nothing in %d seeds from 16 of the tight run", plantSeeds)
 	}
 	if !grantRoomBreaksWithin(t, 6, 1, grantPlants{noGapCap: true}, grantClientPlants{}) {
 		t.Error("grants capped by half of available only broke nothing in 6 seeds of the tight run")
@@ -457,8 +460,11 @@ func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
 		seed uint64
 		dp   grantClientPlants
 	}{{"window from the reply", 81, grantClientPlants{fromReply: true}}, {"floor reused", 109, grantClientPlants{floorReused: true}}} {
-		if err := grantsRun(t, c.seed, true, 2, grantPlants{}, c.dp, invGrantRoom); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
-			t.Errorf("%s at seed %d of the tight run with two pools: %v", c.name, c.seed, err)
+		if !seeds.Catch(t, c.seed, 300, func(seed uint64) bool {
+			err := grantsRun(t, seed, true, 2, grantPlants{}, c.dp, invGrantRoom)
+			return err != nil && strings.Contains(err.Error(), invGrantRoom)
+		}) {
+			t.Errorf("%s broke nothing in 300 seeds from %d of the tight run with two pools", c.name, c.seed)
 		}
 	}
 }

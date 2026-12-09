@@ -5,7 +5,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -437,8 +436,8 @@ func TestWritesPassTheWriteLimitOnlyWhereAdmitted(t *testing.T) {
 func TestPlantedLimitBugBreaksTheLimitRun(t *testing.T) {
 	t.Parallel()
 	for _, inv := range []string{invWriteLimit, invLimitRoom} {
-		if err := runLimit(t, 0, inv); err == nil || !strings.Contains(err.Error(), inv) {
-			t.Errorf("%s at seed 0: %v", inv, err)
+		if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool { return broke(runLimit(t, seed, inv), inv) }) {
+			t.Errorf("no seed of %d from 0 broke %q", plantSeeds, inv)
 		}
 	}
 }

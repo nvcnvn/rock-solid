@@ -5,7 +5,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -985,8 +984,8 @@ func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 		{"session checked on arrival", 21, true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
 		{"member takes a fenced session's write", 5, true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.memberNoFence = true }}},
 	} {
-		if err := runReadsWith(t, p.seed, p.fence, &p.readPlant); err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runReadsWith(t, seed, p.fence, &p.readPlant), p.inv) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
 		}
 	}
 }

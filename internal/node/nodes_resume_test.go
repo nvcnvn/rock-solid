@@ -3,7 +3,6 @@ package node
 import (
 	"fmt"
 
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -118,11 +117,12 @@ func TestAStopOutlastingTheFaultsEndsBeforeTheQuietTime(t *testing.T) {
 // With 622581ce's leading session handoff planted back, a resume hands the mount the lease its
 // clocks showed before the stop.
 func TestAPlantedLeadingSessionHandoffFailsTheResumeRun(t *testing.T) {
-	_, err := runResumed(t, 3, procPlants{resumeSession: true})
-	if err == nil || !strings.Contains(err.Error(), invWbResumed) {
-		t.Fatalf("a resume's leading session handoff fails no seed for its rule: %v", err)
+	if !seeds.Catch(t, 3, plantSeeds, func(seed uint64) bool {
+		_, err := runResumed(t, seed, procPlants{resumeSession: true})
+		return broke(err, invWbResumed)
+	}) {
+		t.Fatalf("a resume's leading session handoff fails no seed of %d from 3 for its rule", plantSeeds)
 	}
-	t.Log(err)
 }
 
 // pauseStore stops storage node 5 or 6, unless one is down or stopped, so min_live holds.

@@ -96,3 +96,21 @@ func Replay(t testing.TB, seed uint64) string {
 	})
 	return cmd
 }
+
+// Catch reports whether caught, a run with a planted bug, catches it at one of the n seeds from
+// first, stopping at the first that does. A plant's first seed is the one that caught it when its
+// test was written; a change to the runs' draws, such as more reads at a disk's start, moves the
+// seed that catches it, and the scan follows rather than failing. A catch past first is logged, to
+// move first there.
+func Catch(t testing.TB, first uint64, n int, caught func(seed uint64) bool) bool {
+	t.Helper()
+	for seed := first; seed < first+uint64(n); seed++ {
+		if caught(seed) {
+			if seed != first {
+				t.Logf("caught at seed %d, %d past its first seed %d", seed, seed-first, first)
+			}
+			return true
+		}
+	}
+	return false
+}

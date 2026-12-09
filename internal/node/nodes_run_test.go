@@ -729,11 +729,17 @@ func TestPlantedNodeGlueBugsFailTheNodesRun(t *testing.T) {
 		{"a table handed before the start dropped", 0, loopPlants{dropPreStartTable: true}, invStart},
 		{"the first voter kept past a move", 0, loopPlants{keepFirstVoter: true}, invAuthority},
 	} {
-		if err := runNodes(t, p.seed, p.plant); err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runNodes(t, seed, p.plant), p.inv) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
 		}
 	}
 }
+
+// plantSeeds is how many seeds from its first a planted run scans for one that catches its plant.
+const plantSeeds = 40
+
+// broke reports whether err is a failure of invariant inv.
+func broke(err error, inv string) bool { return err != nil && strings.Contains(err.Error(), inv) }
 
 // A leader stopped with its connections open, every storage node whose first voter follows
 // restarted meanwhile: a follower that has not yet heard of the stop names the stopped leader, and the

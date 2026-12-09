@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -380,8 +379,11 @@ func TestAClonedDiskIsRefused(t *testing.T) {
 
 // A record that takes the clone as a new disk has its log up under two disk IDs.
 func TestPlantedCloneJoinsBreaksTheDiskIDs(t *testing.T) {
-	if _, err := cloneRun(t, 0, true); err == nil || !strings.Contains(err.Error(), invDiskIDs) {
-		t.Fatalf("a record taking the clone: %v", err)
+	if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool {
+		_, err := cloneRun(t, seed, true)
+		return broke(err, invDiskIDs)
+	}) {
+		t.Fatalf("a record taking the clone broke no %q in %d seeds from 0", invDiskIDs, plantSeeds)
 	}
 }
 

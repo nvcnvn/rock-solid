@@ -748,12 +748,17 @@ func TestPlantedRegistryBugsFreeAnOpenOrphan(t *testing.T) {
 		{regPlants{orphanInGrace: true}, 2},
 		{regPlants{graceByTime: true}, 12},
 	} {
-		var v *sim.Violation
-		if err := newOpenRun(t, c.seed, c.p, slewedClocks).run(); !errors.As(err, &v) || v.Name != invOrphanOpen {
-			t.Errorf("plant %+v, seed %d: %v", c.p, c.seed, err)
+		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			var v *sim.Violation
+			return errors.As(newOpenRun(t, seed, c.p, slewedClocks).run(), &v) && v.Name == invOrphanOpen
+		}) {
+			t.Errorf("plant %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, invOrphanOpen)
 		}
 	}
 }
+
+// plantSeeds is how many seeds from its first a planted run scans for one that catches its plant.
+const plantSeeds = 40
 
 // No owner evicts a running client's session while the old owner's node is cut off from every
 // other node past core.PeerTimeout, as the soak's partition of storage node 4 for 19 s cut off

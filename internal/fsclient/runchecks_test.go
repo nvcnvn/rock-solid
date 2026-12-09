@@ -493,3 +493,9 @@ func TestAShardSumOffItsCountersFailsTheRun(t *testing.T) {
 		t.Fatalf("a shard sum one byte off its counters: %v", err)
 	}
 }
+
+// plantSeeds is how many seeds from its first a planted run scans for one that catches its plant.
+const plantSeeds = 50
+
+// broke reports whether err is a failure of invariant inv.
+func broke(err error, inv string) bool { return err != nil && strings.Contains(err.Error(), inv) }

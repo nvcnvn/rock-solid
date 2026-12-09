@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -371,11 +370,13 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{noDrain: true}, 158, false},
 		{plants{noDrain: true}, 3, true},
 	} {
-		r := newTruncRun(t, c.seed, c.p)
-		r.writeBack = c.writeBack
-		r.inv.Only(invTruncCut)
-		if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
-			t.Errorf("planted %+v, seed %d, writing back %v: %v", c.p, c.seed, c.writeBack, err)
+		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			r := newTruncRun(t, seed, c.p)
+			r.writeBack = c.writeBack
+			r.inv.Only(invTruncCut)
+			return broke(r.run(), invTruncCut)
+		}) {
+			t.Errorf("planted %+v, writing back %v: no seed of %d from %d broke %q", c.p, c.writeBack, plantSeeds, c.seed, invTruncCut)
 		}
 	}
 }
@@ -424,10 +425,24 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 // lost, fails the truncate run: the handle's failed fsync after it reports the refused flush's
 // loss, not this one's, whose write had landed. Seed 0 reads such a write back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheTruncateRun(t *testing.T) {
-	r := newTruncRun(t, 0, plants{})
-	r.writeBack, r.zeroOwed = true, true
-	r.inv.Only(invTruncCut)
-	if err := r.run(); err == nil || !strings.Contains(err.Error(), invTruncCut) {
-		t.Errorf("seed 0: %v", err)
+	if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool {
+		r := newTruncRun(t, seed, plants{})
+		r.writeBack, r.zeroOwed = true, true
+		r.inv.Only(invTruncCut)
+		return broke(r.run(), invTruncCut)
+	}) {
+		t.Errorf("no seed of %d from 0 broke %q", plantSeeds, invTruncCut)
+	}
+}
+
+// Planted, a raise of alloc_end after the chunk write past it leaves, at a daemon crash between
+// them, a chunk that neither alloc_end nor the purge entry of its file covers; seed 1 catches it.
+func TestARaiseAfterItsChunkWriteFailsTheMountsRun(t *testing.T) {
+	if !seeds.Catch(t, 1, plantSeeds, func(seed uint64) bool {
+		r := newFSRun(t, seed, plants{raiseAfterWrite: true})
+		r.inv.Only(invPurgeMisses)
+		return broke(r.run(), invPurgeMisses)
+	}) {
+		t.Fatalf("no seed of %d from 1 broke %q", plantSeeds, invPurgeMisses)
 	}
 }

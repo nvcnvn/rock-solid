@@ -642,11 +642,18 @@ func TestPlantedLeaseBugsBreakThePair(t *testing.T) {
 		if p.noResume {
 			c.Resume = 0
 		}
-		if err := runPair(p.seed, p.pl, c); err == nil || !strings.Contains(err.Error(), p.want) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+			err := runPair(seed, p.pl, c)
+			return err != nil && strings.Contains(err.Error(), p.want)
+		}) {
+			t.Errorf("%s: no seed of %d from %d %s", p.name, plantSeeds, p.seed, p.want)
 		}
 	}
 }
+
+// plantSeeds is how many seeds from its first a planted pair run scans for one that catches its
+// plant: 3 / the rarest plant's rate (the exact margin's, 3 of 5,000), as a pair run takes well under a millisecond.
+const plantSeeds = 5000
 
 // keptAcrossRunTrace is the trace of a lease kept across a grantor's new run ID, which the pair run, stopping one side at a time, never reaches: the holder stops in place 1 s after its lease formed while the grantor's heartbeats are lost; the grantor resumes with a new run ID at 2 s and heartbeats once more, its grant ends, and the holder continues at 5 s with only that heartbeat queued.
 func keptAcrossRunTrace(pl plants) error {

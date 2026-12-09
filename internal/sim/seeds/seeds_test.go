@@ -85,3 +85,14 @@ func TestAShardWithNoSeedSkipsTheTest(t *testing.T) {
 		t.Fatalf("exit %v, output:\n%s", err, out)
 	}
 }
+
+func TestCatchStopsAtTheFirstSeedThatCatches(t *testing.T) {
+	var ran []uint64
+	if !Catch(t, 3, 10, func(seed uint64) bool { ran = append(ran, seed); return seed == 5 }) || !slices.Equal(ran, []uint64{3, 4, 5}) {
+		t.Fatalf("ran %v", ran)
+	}
+	ran = nil
+	if Catch(t, 3, 4, func(seed uint64) bool { ran = append(ran, seed); return seed == 7 }) || !slices.Equal(ran, []uint64{3, 4, 5, 6}) {
+		t.Fatalf("ran %v past the range, or caught", ran)
+	}
+}

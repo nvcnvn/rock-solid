@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -344,13 +343,13 @@ func TestPlantedGrantRoomBugsBreakTheRefillRun(t *testing.T) {
 	t.Parallel()
 	for _, name := range slices.Sorted(maps.Keys(grantPlants)) {
 		plant := grantPlants[name]
-		if err := runGrantRoom(t, 0, plant, invGrantedLands); err == nil || !strings.Contains(err.Error(), invGrantedLands) {
-			t.Errorf("%s at seed 0: %v", name, err)
+		if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool { return broke(runGrantRoom(t, seed, plant, invGrantedLands), invGrantedLands) }) {
+			t.Errorf("%s: no seed of %d from 0 broke %q", name, plantSeeds, invGrantedLands)
 		}
 	}
 	uncounted := func(a *authority, c *rcluster) { plantAll(c, func(p *replicaPlants) { p.grantsUncounted = true }) }
-	if err := runGrantRoom(t, 0, uncounted, invWriteLimit); err == nil || !strings.Contains(err.Error(), invWriteLimit) {
-		t.Errorf("grants uncounted at seed 0: %v", err)
+	if !seeds.Catch(t, 0, plantSeeds, func(seed uint64) bool { return broke(runGrantRoom(t, seed, uncounted, invWriteLimit), invWriteLimit) }) {
+		t.Errorf("grants uncounted: no seed of %d from 0 broke %q", plantSeeds, invWriteLimit)
 	}
 }
 

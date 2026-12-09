@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/anishathalye/porcupine"
@@ -13,6 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/lincheck"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // scripted is an operation of a history written by hand on one chunk, with its call and return, 0
@@ -134,8 +134,8 @@ func TestPlantedBugsBreakChunkHistories(t *testing.T) {
 			return runPrimaries(t, seed, &peerPlant{invLinearizable, func(r *primaryRun) { r.c.storePlants.settleSubset = true }})
 		}},
 	} {
-		if err := p.run(p.seed); err == nil || !strings.Contains(err.Error(), invLinearizable) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(p.run(seed), invLinearizable) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, invLinearizable)
 		}
 	}
 }

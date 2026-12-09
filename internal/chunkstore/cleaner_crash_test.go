@@ -235,11 +235,12 @@ func TestCleanerCrashSeedsFailWritesBeforeTheirEventMakesAVictim(t *testing.T) {
 // writes waiting for room while an older pass still copies, as at seed 12, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 	t.Parallel()
-	_, err := cleanerCrash(t, 12, plants{newPassOnly: true})
-	if violationOf(err) != invNoSpace {
-		t.Fatalf("broke %v", err)
+	if !seeds.Catch(t, 12, plantSeeds, func(seed uint64) bool {
+		_, err := cleanerCrash(t, seed, plants{newPassOnly: true})
+		return violationOf(err) == invNoSpace
+	}) {
+		t.Fatalf("no seed of %d from 12 broke %q", plantSeeds, invNoSpace)
 	}
-	t.Log(err)
 }
 
 // Planted violations of the log's bookkeeping, each named by invNamed at the seed given, since the
@@ -261,11 +262,12 @@ func TestPlantedLogBugsBreakNamed(t *testing.T) {
 		{"RecoveryForgetsNewest", disklog.Plants{RecoveryForgetsNewest: true}, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, err := cleanerCrashLog(t, c.seed, plants{}, c.plant, nil)
-			if violationOf(err) != invNamed {
-				t.Fatalf("broke %v", err)
+			if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+				_, _, err := cleanerCrashLog(t, seed, plants{}, c.plant, nil)
+				return violationOf(err) == invNamed
+			}) {
+				t.Fatalf("no seed of %d from %d broke %q", plantSeeds, c.seed, invNamed)
 			}
-			t.Log(err)
 		})
 	}
 }
@@ -275,11 +277,12 @@ func TestPlantedLogBugsBreakNamed(t *testing.T) {
 // rewrites write a segment or more, and invRewrite, counting the blocks they wrote, names it at
 // seed 47, the only one of the first 120 it names.
 func TestARewriteChargedBelowWhatItWritesBreaksRewrite(t *testing.T) {
-	_, err := cleanerCrash(t, 47, plants{rewriteNoSteps: true})
-	if violationOf(err) != invRewrite {
-		t.Fatalf("broke %v", err)
+	if !seeds.Catch(t, 47, plantSeeds, func(seed uint64) bool {
+		_, err := cleanerCrash(t, seed, plants{rewriteNoSteps: true})
+		return violationOf(err) == invRewrite
+	}) {
+		t.Fatalf("no seed of %d from 47 broke %q", plantSeeds, invRewrite)
 	}
-	t.Log(err)
 }
 
 // Planted bug: replay mapping a copy's blocks as a write, whether or not a map still stores them

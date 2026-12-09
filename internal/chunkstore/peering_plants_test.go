@@ -3,6 +3,8 @@ package chunkstore
 import (
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // A recovery write that leaves out the blocks covered when it read its source, not when it was
@@ -12,8 +14,11 @@ import (
 // list keeps any write off a chunk while its recovery runs.
 func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 	t.Parallel()
-	if _, err := runFaultsOn(t, 208, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead, c.replicaPlants.writeOnLister = true, true }}, false, true, true); err == nil {
-		t.Fatalf("seed 208 kept %q", invOneVersion)
+	if !seeds.Catch(t, 208, plantSeeds, func(seed uint64) bool {
+		_, err := runFaultsOn(t, seed, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead, c.replicaPlants.writeOnLister = true, true }}, false, true, true)
+		return err != nil
+	}) {
+		t.Fatalf("%d seeds from 208 kept %q", plantSeeds, invOneVersion)
 	}
 }
 
@@ -49,8 +54,11 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 		{"a write held on an unfound chunk", 9, false, faultPlant{invHeldOrdered, func(c *rcluster) { c.replicaPlants.writeOnUnfound = true }}},
 		{"no ask after a failed version", 3, false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
 	} {
-		if _, err := runFaultsOn(t, p.seed, 2, 24, &p.faultPlant, false, !p.standIn, true); err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+			_, err := runFaultsOn(t, seed, 2, 24, &p.faultPlant, false, !p.standIn, true)
+			return broke(err, p.inv)
+		}) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
 		}
 	}
 }
@@ -100,18 +108,30 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		{"activation reported once decided", 0, peerPlant{invActivations, func(r *primaryRun) { r.c.replicaPlants.reportDecided = true }}},
 		{"members never recovered", 0, peerPlant{invRecovered, func(r *primaryRun) { r.c.replicaPlants.recoverSelfOnly = true }}},
 	} {
-		if err := runPrimaries(t, p.seed, &p.peerPlant); err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runPrimaries(t, seed, &p.peerPlant), p.inv) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
 		}
 	}
-	if _, err := runPrimaryRunAt(t, 58, &peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.peerInOldInterval = true }}, false, 1); err == nil || !strings.Contains(err.Error(), invOneVersion) {
-		t.Errorf("restart in the old interval at min_live 1, seed 58: %v", err)
-	}
-	if _, err := runPrimaryRunAt(t, 62, &peerPlant{invHasSource, func(r *primaryRun) { r.c.replicaPlants.listerOrders, r.c.replicaPlants.writeOnLister = true, true }}, false, 1); err == nil || !strings.Contains(err.Error(), invHasSource) {
-		t.Errorf("a write ordered by a primary that lists its chunk, beside a member that does, at min_live 1, seed 62: %v", err)
-	}
-	if _, err := runPrimaryRunAt(t, 184, &peerPlant{invHasSource, func(r *primaryRun) { r.c.replicaPlants.writeOnLister = true }}, false, 1); err == nil || !strings.Contains(err.Error(), invHasSource) {
-		t.Errorf("a write ordered while a member lists its chunk at min_live 1, seed 184: %v", err)
+	for _, p := range []struct {
+		name string
+		seed uint64
+		peerPlant
+	}{
+		{"restart in the old interval", 58, peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.peerInOldInterval = true }}},
+		{"a write ordered by a primary that lists its chunk, beside a member that does", 62, peerPlant{invHasSource, func(r *primaryRun) { r.c.replicaPlants.listerOrders, r.c.replicaPlants.writeOnLister = true, true }}},
+		{"a write ordered while a member lists its chunk", 184, peerPlant{invHasSource, func(r *primaryRun) { r.c.replicaPlants.writeOnLister = true }}},
+	} {
+		// A seed counts only if it is clean without its plant, so the row fails through the plant.
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+			_, err := runPrimaryRunAt(t, seed, &p.peerPlant, false, 1)
+			if !broke(err, p.inv) {
+				return false
+			}
+			_, err = runPrimaryRunAt(t, seed, nil, false, 1)
+			return err == nil
+		}) {
+			t.Errorf("%s at min_live 1: no seed of %d from %d clean without its plant broke %q", p.name, plantSeeds, p.seed, p.inv)
+		}
 	}
 	if err := fullParkRun(t, func(a *authority) { a.plant.swapFull = true }, false); err == nil || !strings.Contains(err.Error(), invStranded) {
 		t.Errorf("a full member swapped out: %v", err)
@@ -128,13 +148,8 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 	}
 }
 
-// The seeds the min_live 1 rows plant at keep every invariant with no plant, so each row
-// fails only through its plant.
-func TestThePlantedMinLiveOneSeedsAreCleanWithoutTheirPlants(t *testing.T) {
-	t.Parallel()
-	for _, seed := range []uint64{58, 62, 184} {
-		if _, err := runPrimaryRunAt(t, seed, nil, false, 1); err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-	}
-}
+// plantSeeds is how many seeds from its first a planted run scans for one that catches its plant.
+const plantSeeds = 40
+
+// broke reports whether err is a failure of invariant inv.
+func broke(err error, inv string) bool { return err != nil && strings.Contains(err.Error(), inv) }

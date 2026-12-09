@@ -729,9 +729,12 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		{purgePlants{skipPartialBlock: true}, false, 3, "want 0x0"},
 		{purgePlants{truncAtChunk: true}, false, 2, "want 0x0"},
 	} {
-		var v *sim.Violation
-		if err := newPurgeRun(t, c.seed, c.p, c.over, slewedClocks).run(); !errors.As(err, &v) || v.Name != invPurged || !strings.Contains(err.Error(), c.lost) {
-			t.Errorf("plant %+v, overwrite %v, seed %d: %v", c.p, c.over, c.seed, err)
+		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			var v *sim.Violation
+			err := newPurgeRun(t, seed, c.p, c.over, slewedClocks).run()
+			return errors.As(err, &v) && v.Name == invPurged && strings.Contains(err.Error(), c.lost)
+		}) {
+			t.Errorf("plant %+v, overwrite %v: no seed of %d from %d lost %q", c.p, c.over, plantSeeds, c.seed, c.lost)
 		}
 	}
 }

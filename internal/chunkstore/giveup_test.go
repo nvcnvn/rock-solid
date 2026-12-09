@@ -281,8 +281,11 @@ func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
 		{"not stopped", 13, placementPlants{giveUpNotStopped: true}},
 	} {
 		plantGiveUp = tc.bug
-		if _, err := giveUpRun(t, tc.seed); err == nil || !strings.Contains(err.Error(), invOnlyLost) {
-			t.Errorf("%s, seed %d: %v", tc.name, tc.seed, err)
+		if !seeds.Catch(t, tc.seed, plantSeeds, func(seed uint64) bool {
+			_, err := giveUpRun(t, seed)
+			return broke(err, invOnlyLost)
+		}) {
+			t.Errorf("%s: no seed of %d from %d broke %q", tc.name, plantSeeds, tc.seed, invOnlyLost)
 		}
 	}
 }

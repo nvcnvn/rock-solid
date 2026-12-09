@@ -639,11 +639,19 @@ func TestAConfigurationChangeAppliedBeforeItsCommitIsDurableIsForgotten(t *testi
 	t.Fatal("5 seeds whose replicas apply configuration changes before their commit is durable broke no durable-commit invariant")
 }
 
-// plantBreaks fails t unless seed's run of cluster breaks inv with p planted and finishes with it off.
+// plantBreaks fails t unless a run of cluster from seed breaks inv with p planted, within 40 seeds,
+// and that seed's run finishes with it off.
 func plantBreaks(t *testing.T, seed uint64, inv string, p plants, cluster func(uint64, plants) *simCluster) {
 	t.Helper()
-	if !cluster(seed, p).breaks(t, seed, inv) {
-		t.Fatalf("seed %d: the planted run kept %q", seed, inv)
+	const n = 40
+	if !seeds.Catch(t, seed, n, func(s uint64) bool {
+		if !cluster(s, p).breaks(t, s, inv) {
+			return false
+		}
+		seed = s
+		return true
+	}) {
+		t.Fatalf("%d seeds from %d: the planted run kept %q", n, seed, inv)
 	}
 	if !cluster(seed, plants{}).run(t, seed).done {
 		t.Fatalf("seed %d: the run does not finish with the plant off", seed)

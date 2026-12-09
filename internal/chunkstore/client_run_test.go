@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -391,9 +390,10 @@ func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testin
 // sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 59.
 func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
 	t.Parallel()
-	err := runReadRun(t, 59, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }})
-	if err == nil || !strings.Contains(err.Error(), invLockOrder) {
-		t.Fatalf("seed 59: %v", err)
+	if !seeds.Catch(t, 59, plantSeeds, func(seed uint64) bool {
+		return broke(runReadRun(t, seed, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }}), invLockOrder)
+	}) {
+		t.Fatalf("no seed of %d from 59 broke %q", plantSeeds, invLockOrder)
 	}
 }
 
@@ -401,9 +401,10 @@ func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
 // sessions model's neg-read-floor-skipped) breaks the lock read of the old-table run at seed 88.
 func TestPlantedReadBelowFloorBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
-	err := runReadRun(t, 88, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.readBelowFloor = true, true }})
-	if err == nil || !strings.Contains(err.Error(), invLockRead) {
-		t.Fatalf("seed 88: %v", err)
+	if !seeds.Catch(t, 88, plantSeeds, func(seed uint64) bool {
+		return broke(runReadRun(t, seed, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.readBelowFloor = true, true }}), invLockRead)
+	}) {
+		t.Fatalf("no seed of %d from 88 broke %q", plantSeeds, invLockRead)
 	}
 }
 
@@ -440,9 +441,10 @@ func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 		{"a refused write completed OK", 0, clientPlants{refusedOK: true}, invClientAnswers},
 		{"a write sent again after its final answer", 0, clientPlants{keepAnswered: true}, invClientAnswers},
 	} {
-		err := runReadRun(t, p.seed, true, true, &readPlant{inv: p.inv, set: func(r *readRun) { r.clientPlant = p.plant }})
-		if err == nil || !strings.Contains(err.Error(), p.inv) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool {
+			return broke(runReadRun(t, seed, true, true, &readPlant{inv: p.inv, set: func(r *readRun) { r.clientPlant = p.plant }}), p.inv)
+		}) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, p.inv)
 		}
 	}
 }

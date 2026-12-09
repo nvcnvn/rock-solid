@@ -162,11 +162,13 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		{plants{lossKept: true}, 0, invErrno},
 		{plants{flushDropped: true}, 0, invErrno},
 	} {
-		r := newFSRun(t, c.seed, c.p)
-		r.writeBack = true
-		r.inv.Only(c.inv)
-		if err := r.run(); err == nil || !strings.Contains(err.Error(), c.inv) {
-			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			r := newFSRun(t, seed, c.p)
+			r.writeBack = true
+			r.inv.Only(c.inv)
+			return broke(r.run(), c.inv)
+		}) {
+			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, c.inv)
 		}
 	}
 }
@@ -175,11 +177,13 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 // lost, fails the mounts' run: the writer's failed fsync reports the refused flush's loss, not
 // this one's, so its clean close after covers this write. Seed 3 reads it back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheMountsRun(t *testing.T) {
-	r := newFSRun(t, 3, plants{})
-	r.writeBack, r.zeroOwed = true, true
-	r.inv.Only(invCloseToOpen)
-	if err := r.run(); err == nil || !strings.Contains(err.Error(), invCloseToOpen) {
-		t.Errorf("seed 3: %v", err)
+	if !seeds.Catch(t, 3, plantSeeds, func(seed uint64) bool {
+		r := newFSRun(t, seed, plants{})
+		r.writeBack, r.zeroOwed = true, true
+		r.inv.Only(invCloseToOpen)
+		return broke(r.run(), invCloseToOpen)
+	}) {
+		t.Errorf("no seed of %d from 3 broke %q", plantSeeds, invCloseToOpen)
 	}
 }
 

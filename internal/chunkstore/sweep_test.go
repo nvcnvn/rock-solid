@@ -237,9 +237,10 @@ func TestSweepRunSeed13246DampedDiskSweepsOnItsReturn(t *testing.T) {
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
-	err := runSweepRun(t, 16, sweepPlants{sweptOnSend: true})
-	if err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
-		t.Fatalf("the planted sweep at seed 16: %v", err)
+	if !seeds.Catch(t, 16, plantSeeds, func(seed uint64) bool {
+		return broke(runSweepRun(t, seed, sweepPlants{sweptOnSend: true}), invVolumeSwept)
+	}) {
+		t.Fatalf("the planted sweep broke no %q in %d seeds from 16", invVolumeSwept, plantSeeds)
 	}
 }
 
@@ -257,8 +258,8 @@ func TestPlantedListingBugsLeaveAChunk(t *testing.T) {
 		{"writes of a listed volume ordered", 0, plants{writeAfterDeleting: true}},
 		{"listing acknowledged at once", 37, plants{ackBeforeAnswered: true}},
 	} {
-		if err := runDeleteRun(t, p.seed, sweepPlants{}, p.plants); err == nil || !strings.Contains(err.Error(), invVolumeSwept) {
-			t.Errorf("%s at seed %d: %v", p.name, p.seed, err)
+		if !seeds.Catch(t, p.seed, plantSeeds, func(seed uint64) bool { return broke(runDeleteRun(t, seed, sweepPlants{}, p.plants), invVolumeSwept) }) {
+			t.Errorf("%s: no seed of %d from %d broke %q", p.name, plantSeeds, p.seed, invVolumeSwept)
 		}
 	}
 }

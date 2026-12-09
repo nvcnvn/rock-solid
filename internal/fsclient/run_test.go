@@ -933,21 +933,13 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{fencedServed: true}, 7, invErrno},
 		{plants{readPastWrite: true}, 246, invOwnWrites},
 	} {
-		r := newFSRun(t, c.seed, c.p)
-		r.inv.Only(c.inv)
-		if err := r.run(); err == nil || !strings.Contains(err.Error(), c.inv) {
-			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			r := newFSRun(t, seed, c.p)
+			r.inv.Only(c.inv)
+			return broke(r.run(), c.inv)
+		}) {
+			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, c.inv)
 		}
-	}
-}
-
-// Planted, a raise of alloc_end after the chunk write past it leaves, at a daemon crash between
-// them, a chunk that neither alloc_end nor the purge entry of its file covers; seed 1 catches it.
-func TestARaiseAfterItsChunkWriteFailsTheMountsRun(t *testing.T) {
-	r := newFSRun(t, 1, plants{raiseAfterWrite: true})
-	r.inv.Only(invPurgeMisses)
-	if err := r.run(); err == nil || !strings.Contains(err.Error(), invPurgeMisses) {
-		t.Fatalf("the planted run gave %v", err)
 	}
 }
 
@@ -990,11 +982,13 @@ func TestPlantedLeaseBugsFailTheLapseRun(t *testing.T) {
 		{plants{keepOnResume: true}, 2, invResumeTrust},
 		{plants{writeLapsed: true}, 2, invLapsedWrite},
 	} {
-		r := newFSRun(t, c.seed, c.p)
-		r.lapsing = true
-		r.inv.Only(c.inv)
-		if err := r.run(); err == nil || !strings.Contains(err.Error(), c.inv) {
-			t.Errorf("planted %+v, seed %d: %v", c.p, c.seed, err)
+		if !seeds.Catch(t, c.seed, plantSeeds, func(seed uint64) bool {
+			r := newFSRun(t, seed, c.p)
+			r.lapsing = true
+			r.inv.Only(c.inv)
+			return broke(r.run(), c.inv)
+		}) {
+			t.Errorf("planted %+v: no seed of %d from %d broke %q", c.p, plantSeeds, c.seed, c.inv)
 		}
 	}
 }
