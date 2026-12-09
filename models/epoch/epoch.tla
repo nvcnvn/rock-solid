@@ -2934,6 +2934,11 @@ NothingCommittedDropped ==
        /\ \A x \in ActDecs : (x.p = ChunkPG[c] /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
        /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
 
+\* The loss NothingCommittedDropped excuses (LostOnEveryCopy) is one: a version
+\* a peering records as lost on every copy is whole on no disk as it found them.
+LostOnEveryCopyHeldNowhere ==
+    [][\A x \in dec' \ dec : \A c \in Chunk : \A v \in x.dl[c] : \A d \in Disk : Reply(d, c).whole < v]_vars
+
 \* 5. The versions peering drops are a suffix of each chunk's pending
 \* versions: every member peering counts as holding a kept version holds the
 \* bytes of every version it was merged on.
