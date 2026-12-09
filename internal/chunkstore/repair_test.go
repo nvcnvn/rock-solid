@@ -448,3 +448,56 @@ func TestAnUnreadableBlockInAnAcknowledgedLastRecordLosesNoWrite(t *testing.T) {
 		})
 	}
 }
+
+// A victim the cleaner quarantined for a bad block holds nothing it cannot copy once read repair
+// moved the block out, so a later pass cleans and frees it.
+func TestAQuarantinedSegmentWhoseBadBlockWasRepairedIsFreed(t *testing.T) {
+	h := primed(t)
+	log := h.s.Log()
+	h.freeEmpty()
+	var bad uint32
+	for _, v := range h.s.chooseVictims() {
+		if u, stream := log.Usage(v); stream != disklog.Meta && u.Live > 0 {
+			bad = v
+			break
+		}
+	}
+	lo := cleanGeo.LBA(bad, 0)
+	var f BaseFetch
+	for _, c := range []core.ChunkID{chunk(1), chunk(2)} {
+		for b := range uint16(64) {
+			if e, ok := h.s.Index().Lookup(testPool, c, b); ok && e.Header >= lo && e.Header < lo+core.LBA(cleanGeo.SegmentBlocks) && f.LBA == 0 {
+				f = BaseFetch{Pool: testPool, Chunk: c, Block: b, Version: e.Version, LBA: e.BlockLBA(b)}
+			}
+		}
+	}
+	if f.LBA == 0 {
+		t.Fatalf("no live block in victim %d", bad)
+	}
+	good := h.disk.Read(f.LBA, 1)
+	h.inv.Off(invReads)
+	corrupt := slices.Clone(good)
+	corrupt[100] ^= 0xff
+	h.disk.Put(f.LBA, corrupt)
+	h.clean(100)
+	if u, _ := log.Usage(bad); u.State != disklog.SegmentQuarantined {
+		t.Fatalf("victim %d is %+v, stats %+v", bad, u, h.s.CleanStats())
+	}
+	buf, err := h.pool.Alloc(core.BlockSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(h.pool.Bytes(buf), good)
+	h.s.SupplyBase(&h.ctx, f, buf, nil, &h.out)
+	h.take()
+	h.settle()
+	if e, _ := h.s.Index().Lookup(testPool, f.Chunk, f.Block); e.BlockLBA(f.Block) == f.LBA || h.s.RepairStats().Repaired != 1 {
+		t.Fatalf("the repair left the block at %d: %+v", e.BlockLBA(f.Block), h.s.RepairStats())
+	}
+	for range 4 {
+		h.clean(100)
+	}
+	if u, _ := log.Usage(bad); u.State != disklog.SegmentFree {
+		t.Fatalf("the quarantined segment %d whose bad block was repaired is %+v, stats %+v", bad, u, h.s.CleanStats())
+	}
+}
