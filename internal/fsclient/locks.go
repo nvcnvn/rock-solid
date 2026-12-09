@@ -206,6 +206,21 @@ func (fl *fileLocks) after(id uint64, r *fuseproto.Request) (w lockOwner, need b
 	return w, need
 }
 
+// weakens reports whether r unlocks, or asks for a mode no stronger than its owner holds over
+// every byte it names.
+func (fl *fileLocks) weakens(r *fuseproto.Request) bool {
+	mode := lockMode(r.Lock.Type)
+	if mode == 0 {
+		return true
+	}
+	i := fl.owner(r.LockOwner)
+	// ponytail: one held range must cover r's bytes; a weakening across adjacent ranges is
+	// refused as before. Merge the owner's ranges first if that ever matters.
+	return i >= 0 && slices.ContainsFunc(fl.owners[i].ranges, func(h lockRange) bool {
+		return h.start <= r.Lock.Start && h.end >= r.Lock.End && h.mode >= mode
+	})
+}
+
 // SetSessions takes the newest session table the node holds, which says whose lock keys are free;
 // its acknowledged version is the floor of every chunk write the mount sends from then on.
 func (g *Mount) SetSessions(t *chunkstore.SessionTable) {
@@ -372,9 +387,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.weaken(o, fl, out)
 		}
 		switch {
-		case errors.Is(err, meta.ErrLocked) && lockMode(o.req.Lock.Type) == 0:
+		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req):
 			// Another session took the key the owners' other locks need: this one's was freed
-			// by its fence, which loses those locks, but an unlock always lets go.
+			// by its fence, which loses those locks, but an unlock always lets go and a
+			// downgrade always weakens.
 			m.granted(o, fl, out)
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
