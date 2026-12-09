@@ -36,7 +36,7 @@ CONSTANTS
     Windows,        \* renewals are messages and clients measure leaders' rates (FALSE: one step)
     WithLock,       \* clients contend for one lock
     MaxTerms, MaxReboots, MaxRises, MaxStops, MaxStalls, MaxEvicts, MaxCrashes,
-    MaxPartitions, MaxWrites, MaxInFlight, MaxLost, MaxRestarts,
+    MaxPartitions, MaxWrites, MaxReads, MaxInFlight, MaxLost, MaxRestarts,
     NewSessions,    \* sessions a fenced client of the same node may start later, at first absent
     OnNode          \* sessions of the node an operator may mark out of service
 
@@ -67,8 +67,13 @@ CONSTANTS
                             \* incarnation that sent it
     RefuseWhileStale,       \* a node's sessions write nothing while an application relies
                             \* on a lock of a session the node left
-    FloorBeforeOrder        \* a primary orders a write only once it holds the session-table
+    FloorBeforeOrder,       \* a primary orders a write only once it holds the session-table
                             \* version acknowledged when the writer took its lock
+    FloorBeforeRead,        \* a primary serves a read only once it holds that version
+    SettleBeforeRead,       \* and only once every write it ordered while it held an older
+                            \* one has committed or ended
+    StopReadsOnFail         \* nor one naming a floor once a write it ordered in its interval
+                            \* failed, until the next interval activates
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -110,12 +115,13 @@ VARIABLES
     intv, liveAt, activated, ctr,      \* the PG's intervals, live members, last activated, counters
     actd,       \* per storage node, the interval it last activated as primary
     app,        \* per storage node, the writes it has applied
-    writes,     \* client writes in flight, queued, or replicating
+    writes,     \* client writes in flight, queued, replicating, or held by every member
+                \* until their primary commits them
     lockHolder, lockGen,
     budget,
     ops,        \* sessions not yet started, the node's out-of-service fact, and the leader's
                 \* staged starts and fact with what their Txns check
-    hist        \* history: completed writes and violation flags
+    hist        \* history: completed and (with reads) ordered writes, reads, violation flags
 
 vars == <<fage, cl, rate, run, rose, term, lnode, holding, stalled, timer, meas, evicting,
           req, rep, tver, fencedAt, acked, incs, nver, nint, reach, down, unreach, intv, liveAt,
@@ -178,10 +184,11 @@ Init ==
     /\ lockGen = IF WithLock THEN 1 ELSE 0
     /\ budget = [reboot |-> MaxReboots, rise |-> MaxRises, stop |-> MaxStops,
                  stall |-> MaxStalls, evict |-> MaxEvicts, crash |-> MaxCrashes,
-                 part |-> MaxPartitions, w |-> MaxWrites, lost |-> MaxLost, restart |-> MaxRestarts]
+                 part |-> MaxPartitions, w |-> MaxWrites, r |-> MaxReads, lost |-> MaxLost, restart |-> MaxRestarts]
     /\ ops = [fresh |-> NewSessions, fact |-> FALSE, head |-> None, starts |-> {}]
     /\ hist = [done |-> {}, fenceInLease |-> FALSE, fencedApplied |-> FALSE,
-               misordered |-> FALSE, trip |-> FALSE, outApplied |-> FALSE]
+               misordered |-> FALSE, trip |-> FALSE, outApplied |-> FALSE,
+               ordered |-> {}, kept |-> {}, reads |-> {}, readMissed |-> FALSE]
 
 Leased(c) == cl[c].on /\ cl[c].age < cl[c].len
 \* The client can act: its VM runs, its daemon is alive, and it has not learned of a fence.
@@ -570,14 +577,21 @@ MarkUp(s) ==
 
 \* The interval's primary activates it once it has peered: every interval since the last
 \* activated one had a live member adopt this one, so none of their writes can complete.
+\* Its peering may keep any write ordered in the interval activated before, a failed one
+\* included, since the primary that ordered it holds it; one ordered in an older interval
+\* than that was left out of that interval's peering already.
 Activate ==
     /\ activated < intv /\ Primary(intv) # 0 /\ nint[Primary(intv)] = intv
     /\ PeeringStops =>
          \A j \in activated .. intv - 1 : liveAt[j] = {} \/ \E s \in liveAt[j] : nint[s] > j
     /\ activated' = intv
     /\ actd' = [actd EXCEPT ![Primary(intv)] = intv]
+    /\ LET kept == {o \in hist.ordered : o.tag >= activated}
+       IN hist' = [hist EXCEPT !.kept = @ \cup {o.id : o \in kept},
+                               !.readMissed = @ \/ \E r \in hist.reads, o \in kept :
+                                                         o.gen < r.gen /\ o.id \notin r.base]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
-                   intv, liveAt, ctr, app, writes, lockHolder, lockGen, budget, hist>>
+                   intv, liveAt, ctr, app, writes, lockHolder, lockGen, budget>>
 
 -----------------------------------------------------------------------------
 \* Writes and the lock.
@@ -602,7 +616,7 @@ Write(c) ==
        /\ budget' = [budget EXCEPT !.w = @ - 1]
        /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> g, tag |-> j,
                                   at |-> Primary(j), st |-> "net", v |-> <<0, 0>>, acks |-> {},
-                                  base |-> {}, inc |-> cl[c].inc, floor |-> cl[c].floor,
+                                  base |-> {}, inc |-> cl[c].inc, floor |-> cl[c].floor, ov |-> 0,
                                   late |-> ops.fact /\ c \in OnNode]}
     /\ cl' = [cl EXCEPT ![c].inflight = @ + 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, hist>>
@@ -617,32 +631,41 @@ Arrive(w) ==
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen,
                    budget, hist>>
 
-\* A write every live member of its interval holds is complete, whenever its answer then
-\* reaches the client. A completed write of an older lock generation must be ordered before
-\* every completed write of a newer one, in its version and in the history (base) its
-\* primary held when it ordered the newer one.
+\* A write completes when its primary commits it, once every live member of its interval holds
+\* it, whenever its answer then reaches the client. A completed write of an older lock
+\* generation must be ordered before every completed write of a newer one, in its version and
+\* in the history (base) its primary held when it ordered the newer one.
 Completes(w) ==
     [hist EXCEPT
        !.done = @ \cup {[gen |-> w.gen, v |-> w.v, id |-> w.id, base |-> w.base]},
+       !.readMissed = @ \/ \E r \in hist.reads : r.gen > w.gen /\ w.id \notin r.base,
        !.misordered = @ \/ \E d \in hist.done :
             \/ d.gen > w.gen /\ w.id \notin d.base
             \/ d.gen < w.gen /\ d.id \notin w.base
             \/ d.gen < w.gen /\ (d.v[1] > w.v[1] \/ (d.v[1] = w.v[1] /\ d.v[2] > w.v[2]))]
 Held(w, acks) == liveAt[w.tag] \ {w.at} \subseteq acks
 
+\* A write every live member holds waits for its primary's commit (Commit). Only a read sees
+\* that lag or the version a write was ordered on, so with MaxReads = 0 a write commits in the
+\* step its last member stores it and notes no version: every other property reads a write's
+\* completion only in pairs, whichever completes second, and its answer can lag anyway.
+Reads == MaxReads > 0
+HeldSt == IF Reads THEN "held" ELSE "ended"
+
 \* The primary orders a queued write in the interval it itself activated, checking the fence
 \* then, and applies it. A write it held across an interval change is ordered again only if
-\* no other primary led the PG since; otherwise it is refused. It orders none whose floor is
-\* above the session-table version it holds: it fetches the table first.
+\* it led every interval since, one with no live member included; otherwise it is refused. It
+\* orders none whose floor is above the session-table version it holds: it fetches the table
+\* first. The write notes that version (ov).
 Order(w) ==
     /\ w \in writes /\ w.st = "queued"
     /\ LET p == w.at
            k == nint[p]
-           other == \E j \in w.tag + 1 .. k : Primary(j) \notin {0, p}
+           other == \E j \in w.tag + 1 .. k : Primary(j) # p
            fenced == CheckWhenOrdered /\ Refused(nver[p], w)
            \* Peering brought every write a reached member holds into p's history; the
            \* model takes every write any member has applied, which only weakens the check.
-           w2 == [w EXCEPT !.tag = k, !.v = <<k, ctr[k] + 1>>,
+           w2 == [w EXCEPT !.tag = k, !.v = <<k, ctr[k] + 1>>, !.ov = IF Reads THEN nver[p] ELSE 0,
                            !.base = UNION {app[s] : s \in Storage}]
        IN /\ Primary(k) = p /\ actd[p] = k
           /\ FloorBeforeOrder => nver[p] >= w.floor
@@ -651,11 +674,13 @@ Order(w) ==
                   /\ UNCHANGED <<ctr, app, hist>>
              ELSE /\ ctr' = [ctr EXCEPT ![k] = @ + 1]
                   /\ writes' = (writes \ {w}) \cup
-                               {[w2 EXCEPT !.st = IF Held(w2, {}) THEN "ended" ELSE "replicating"]}
+                               {[w2 EXCEPT !.st = IF Held(w2, {}) THEN HeldSt ELSE "replicating"]}
                   /\ app' = [app EXCEPT ![p] = @ \cup {w.id}]
-                  /\ LET h == IF Held(w2, {}) THEN Completes(w2) ELSE hist
+                  /\ LET h == IF Held(w2, {}) /\ ~Reads THEN Completes(w2) ELSE hist
                      IN hist' = [h EXCEPT !.fencedApplied = @ \/ Refused(nver[p], w),
-                                          !.outApplied = @ \/ w.late]
+                                          !.outApplied = @ \/ w.late,
+                                          !.ordered = IF Reads THEN @ \cup {[id |-> w.id, gen |-> w.gen, tag |-> k]}
+                                                      ELSE @]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
                    intv, liveAt, activated, actd, lockHolder, lockGen, budget>>
 
@@ -667,14 +692,52 @@ Replicate(w, s) ==
     /\ IF w.tag < nint[s] \/ (ReplicaChecks /\ Refused(nver[s], w))
        THEN writes' = (writes \ {w}) \cup {[w EXCEPT !.st = "ended"]} /\ UNCHANGED <<app, hist>>
        ELSE LET acks == w.acks \cup {s}
-                h == IF Held(w, acks) THEN Completes(w) ELSE hist
+                h == IF Held(w, acks) /\ ~Reads THEN Completes(w) ELSE hist
             IN /\ writes' = (writes \ {w}) \cup
-                            {[w EXCEPT !.acks = acks, !.st = IF Held(w, acks) THEN "ended" ELSE @]}
+                            {[w EXCEPT !.acks = acks, !.st = IF Held(w, acks) THEN HeldSt ELSE @]}
                /\ app' = [app EXCEPT ![s] = @ \cup {w.id}]
                /\ hist' = [h EXCEPT !.fencedApplied = @ \/ Refused(nver[s], w),
                                     !.outApplied = @ \/ w.late]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
                    intv, liveAt, activated, actd, ctr, lockHolder, lockGen, budget>>
+
+\* The primary commits a write every live member holds once their answers reach it, whatever
+\* session table it holds by then: the table applies to writes it has yet to order.
+Commit(w) ==
+    /\ w \in writes /\ w.st = "held"
+    /\ writes' = (writes \ {w}) \cup {[w EXCEPT !.st = "ended"]}
+    /\ hist' = Completes(w)
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, budget>>
+
+\* A read returns the committed writes and those an activation kept.
+ReadBase == {d.id : d \in hist.done} \cup hist.kept
+
+\* A write ordered in interval k failed: it ended neither committed nor still replicating, so k
+\* is ending and peering of the next interval decides whether the write stays.
+Failed(k) ==
+    \E o \in hist.ordered :
+        /\ o.tag = k /\ o.id \notin {d.id : d \in hist.done}
+        /\ ~\E w \in writes : w.id = o.id /\ w.st \in {"replicating", "held"}
+
+\* A client that may write under a lock reads through the primary of whichever interval since
+\* the last activated one its table shows, which answers while it serves its own interval. It
+\* serves none whose floor is above the session-table version it holds: it fetches the table
+\* first; nor while a write it ordered on an older version than the floor has yet to commit or
+\* end; nor one with a floor while its interval is ending over a failed write.
+Read(c) ==
+    /\ budget.r > 0 /\ Acting(c) /\ Leased(c)
+    /\ ~(RefuseWhileStale /\ Stale(c) # {})
+    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0}, j \in activated .. intv :
+       LET p == Primary(j)
+           k == nint[p]
+       IN /\ p # 0 /\ j <= k /\ Primary(k) = p /\ actd[p] = k
+          /\ FloorBeforeRead => nver[p] >= cl[c].floor
+          /\ SettleBeforeRead =>
+               \A w \in writes : w.at = p /\ w.st \in {"replicating", "held"} => w.ov >= cl[c].floor
+          /\ StopReadsOnFail /\ cl[c].floor # 0 => ~Failed(k)
+          /\ budget' = [budget EXCEPT !.r = @ - 1]
+          /\ hist' = [hist EXCEPT !.reads = @ \cup {[gen |-> g, base |-> ReadBase]}]
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen>>
 
 \* An application relying on the lock of a session that learned of its fence lets go of it,
 \* as its close or unlock does.
@@ -758,7 +821,7 @@ CommitFact ==
 Next ==
     \/ Tick
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
-                          \/ Evict(c) \/ Write(c) \/ Grant(c) \/ StageStart(c)
+                          \/ Evict(c) \/ Write(c) \/ Read(c) \/ Grant(c) \/ StageStart(c)
                           \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ RaiseInc(c)
                           \/ LateUnlock(c) \/ LetGo(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
@@ -769,7 +832,7 @@ Next ==
     \/ \E n \in Leaders : Elect(n) \/ Reboot(n) \/ Rise(n)
     \/ \E s \in Storage : \/ ApplyTable(s) \/ AdoptInterval(s) \/ Partition(s) \/ Heal(s)
                           \/ MarkDown(s) \/ MarkUp(s)
-    \/ \E w \in writes : \/ Arrive(w) \/ Order(w) \/ Answered(w)
+    \/ \E w \in writes : \/ Arrive(w) \/ Order(w) \/ Commit(w) \/ Answered(w)
                          \/ \E s \in Storage : Replicate(w, s)
 
 Spec == Init /\ [][Next]_vars
@@ -810,6 +873,17 @@ NoFencedWriteApplied == ~hist.fencedApplied
 \* to such a member, which orders it only once it holds the fence and so refuses the old
 \* write from then on.
 LockOrder == ~hist.misordered
+
+\* A read under a lock never misses a write of an earlier holder that a later read returns: no
+\* write of an older lock generation completes, nor is ordered in an interval older than one
+\* that activates, after a read under a newer one was answered without it. Otherwise the data
+\* under a lock would change with no live writer: the next holder reads on an older placement
+\* table through a primary cut off from the control plane, which then orders the fenced
+\* holder's late write; through a primary that holds the fence, which then commits a write of
+\* the fenced holder it ordered, and every member stored, before; or through one whose interval
+\* ends over such a write that failed, which peering then keeps. Reads are answered only at the
+\* last activated interval, so the activation check covers every read that could follow.
+LockRead == ~hist.readMissed
 
 \* At most one client holds the lock and may act on it.
 AtMostOneHolder ==

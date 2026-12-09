@@ -278,6 +278,8 @@ sessions/ci-evict.cfg	26
 sessions/ci-faults.cfg	68
 sessions/ci-fence.cfg	394
 sessions/ci-lease.cfg	91
+sessions/ci-read.cfg	9
+sessions/ci-read-fail.cfg	108
 sessions/ci-rates.cfg	117
 sessions/neg-ack-reachable-only.cfg	354
 sessions/neg-ack-waits-down.cfg	1
@@ -293,6 +295,9 @@ sessions/neg-ignore-resumed.cfg	3
 sessions/neg-no-drift.cfg	3
 sessions/neg-no-full-lease.cfg	2
 sessions/neg-peering-skipped.cfg	455
+sessions/neg-read-after-fail.cfg	19
+sessions/neg-read-floor-skipped.cfg	3
+sessions/neg-read-settle-skipped.cfg	2
 sessions/neg-release-on-commit.cfg	2
 sessions/neg-replica-no-check.cfg	1
 sessions/neg-two-holders.cfg	1

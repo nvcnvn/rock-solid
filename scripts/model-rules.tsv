@@ -122,6 +122,9 @@ sessions/neg-start-out-of-service	meta.acceptOutStart	TestOutOfServiceRefusesSta
 sessions/neg-start-no-fact-check	meta.startNoFactCheck	TestOutOfServiceRefusesStarts
 sessions/neg-fact-no-head-check	meta.factNoHeadCheck	TestOutOfServiceFailsOnRacingStart
 sessions/neg-floor-skipped	chunkstore.belowFloor	TestPlantedBelowFloorBreaksTheLockOrder
+sessions/neg-read-floor-skipped	chunkstore.readBelowFloor	TestPlantedReadBelowFloorBreaksTheLockRead
+sessions/neg-read-settle-skipped	chunkstore.readUnsettled	TestPlantedReadUnsettledBreaksTheLockRead
+sessions/neg-read-after-fail	chunkstore.readAfterFail	TestPlantedReadAfterFailBreaksTheLockRead
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
