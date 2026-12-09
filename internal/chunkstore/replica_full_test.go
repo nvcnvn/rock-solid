@@ -78,7 +78,7 @@ func (d *dcluster) activatedWithout() error {
 	if err := d.inactive(); err != nil {
 		return err
 	}
-	return d.heldWrites()
+	return d.heldWrites(nil)
 }
 
 // A member whose log fills for good is marked down as full within a heartbeat, and PG 0 peers and

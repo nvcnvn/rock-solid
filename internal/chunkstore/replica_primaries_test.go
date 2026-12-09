@@ -797,7 +797,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		if !r.ended {
 			return nil
 		}
-		return c.heldWrites()
+		return c.heldWrites(r.rot.gone)
 	})
 	// Drawn from the seed so other draws keep their order.
 	r.duringPeering = seed%4 == 3

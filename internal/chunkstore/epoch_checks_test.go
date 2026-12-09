@@ -24,15 +24,24 @@ const (
 	invAsks          = "once the run settles, no running primary still leads an interval a failed version or a restart ended"
 )
 
-// heldWrites is the first active lead on a running node that holds a client write (property 22, checked once the run settles).
-func (c *rcluster) heldWrites() error {
+// heldWrites is the first active lead on a running node that holds a client write (property 22, checked once the run settles),
+// but for writes to a chunk skip reports, if skip is not nil.
+func (c *rcluster) heldWrites(skip func(core.ChunkID) bool) error {
 	for n, r := range c.reps {
 		if r == nil || !c.s.Node(uint32(n)).Up() {
 			continue
 		}
 		for i := range r.leads {
-			if l := &r.leads[i]; l.active && len(l.held) > 0 {
-				return fmt.Errorf("%s: disk %d holds %d client writes of %v", invHeldOrdered, c.ids[n], len(l.held), l.pg)
+			l := &r.leads[i]
+			held := 0
+			for _, h := range l.held {
+				var u Update
+				if skip == nil || DecodeUpdate(h.msg.Inline(), dataLen(c.s.Node(uint32(n)).Pool(), h.msg.Buf), &u) != nil || !skip(u.Chunk) {
+					held++
+				}
+			}
+			if l.active && held > 0 {
+				return fmt.Errorf("%s: disk %d holds %d client writes of %v", invHeldOrdered, c.ids[n], held, l.pg)
 			}
 		}
 	}

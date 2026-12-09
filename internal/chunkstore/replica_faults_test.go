@@ -873,7 +873,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		if !f.ended {
 			return nil
 		}
-		return c.heldWrites()
+		return c.heldWrites(nil)
 	})
 	c.inv.Register(invFreed, func() error {
 		if !f.ended {
