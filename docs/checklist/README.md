@@ -42,6 +42,8 @@ One file per phase, or per part of a long one, in build order:
   - Operating the cluster
 - [Phase 6: metadata repair, automation and overrides](phase-6-repair.md)
   - Metadata repair · Automation and overrides
+- [Phase 6: data repair and recovery under load](phase-6-data-repair.md)
+  - Recovery under load · Data repair
 - [Phase 6: the web UI](phase-6-web-ui.md)
   - Web UI
 - [Phase 6: file system test runs](phase-6-testing.md)

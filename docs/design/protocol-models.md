@@ -46,7 +46,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | 26 `FoundRecovered` | `invRecovered`; for a source down only because its log is full, the full-member tests (`TestPlantedFullDiskBugsBreakTheRun`), as no seeded run fills a disk |
 | | `FullLateServes` | None: no seeded run fills a disk; the full-member tests in `replica_full_test.go` (`TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound`) |
 | | `IdsLogged` | None: conformance compares the store's resend table with the spec's at each `resends` line of an epoch trace |
-| | 27 `RepairStutters`, `RightBytes` | None yet: the item **Read repair's model rules have plants** ([phase 6 repair](../checklist/phase-6-repair.md)) owes the sticky-region run's check that every acknowledged write reads back whole from every member, and the store's `Repaired` record, which conformance takes as a stutter whose bytes are the version its map holds the block at |
+| | 27 `RepairStutters`, `RightBytes` | None yet: the item **Read repair's model rules have plants** ([phase 6 repair](../checklist/phase-6-data-repair.md#phase-6-data-repair-and-recovery-under-load)) owes the sticky-region run's check that every acknowledged write reads back whole from every member, and the store's `Repaired` record, which conformance takes as a stutter whose bytes are the version its map holds the block at |
 | Sessions and fencing | `NoFenceWhileLeased` | `meta`'s `invSessionLease` |
 | | `NoFencedWriteApplied` | `chunkstore`'s `invFencedWrite` |
 | | `LockOrder` | `chunkstore`'s `invLockOrder`, and `meta`'s on the leader side |
