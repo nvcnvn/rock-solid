@@ -79,7 +79,7 @@ func wireCases() []wireCase {
 		{"peer", &Peering{Kind: KindPeer, ID: 12, PG: wirePG, Disk: 3}, 0},
 		{"peer_reply", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Decided: 40, Chunks: []ChunkPeer{
 			{Chunk: wireChunk, Whole: MakeVersion(40, 1), Logged: v, Listed: true, Kept: MakeVersion(40, 1)},
-			{Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 5}, Whole: v, Logged: v}}}, 0},
+			{Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 5}, Whole: v, Logged: v, Doubt: v + 1}}}, 0},
 		{"peer_reply_empty", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3}, 0},
 		{"peer_reply_full", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Decided: 40, Chunks: []ChunkPeer{{Chunk: wireChunk, Whole: v, Logged: v, Full: true}}}, 0},
 		{"persist", &Peering{Kind: KindPersist, ID: 13, PG: wirePG, Disk: 3,

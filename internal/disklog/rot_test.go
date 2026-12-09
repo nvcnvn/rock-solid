@@ -56,6 +56,9 @@ func TestReplayEndsTheLogAtABadBlockNoHeaderNamesDurable(t *testing.T) {
 	if res.erased != 1 || h.disk.StickyBadLeft(22, 22) != 1 {
 		t.Fatalf("%d headers erased, bad block left %d", res.erased, h.disk.StickyBadLeft(22, 22))
 	}
+	if len(res.doubted) != 1 || res.doubted[0].Kind != disklog.EntryWrite || res.doubted[0].Version != 5 {
+		t.Fatalf("doubted %+v, want the dropped record's write at version 5", res.doubted)
+	}
 }
 
 // A bad record header with durable records after it loses what the record held, which no read

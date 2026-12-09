@@ -399,13 +399,17 @@ func TestABadBlockInTheReplayRangeIsRepairedAfterARestart(t *testing.T) {
 // bad with effect on the secondary, whose last record v2's is, crashes it with nothing in flight and restarts it. With otherDown the primary
 // is then lost and declared. It fails the test if a read answers v1's bytes or, the primary
 // up, the primary no longer holds v2.
-func lastRecordGoesBad(t *testing.T, effect sim.FaultEffect, otherDown bool) {
+func lastRecordGoesBad(t *testing.T, effect sim.FaultEffect, otherDown bool, plants replicaPlants) error {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
 	c := r.c
+	c.replicaPlants = plants
+	for _, rep := range c.reps {
+		rep.plant = plants
+	}
 	a := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
 	c.settle()
@@ -429,12 +433,13 @@ func lastRecordGoesBad(t *testing.T, effect sim.FaultEffect, otherDown bool) {
 	} else {
 		r.tick(30_000_000)
 		if got := c.newest(c.node(p), a); got < v {
-			t.Errorf("the primary rolled acknowledged v2 (%d) back to %d", v, got)
+			return fmt.Errorf("the primary rolled acknowledged v2 (%d) back to %d", v, got)
 		}
 	}
 	if rp, data := r.read(a); rp.Status == StatusOK && data[0] != 0xcc {
-		t.Fatalf("acknowledged v2 reads as % x... (status %d)", data[:4], rp.Status)
+		return fmt.Errorf("acknowledged v2 reads as % x... (status %d)", data[:4], rp.Status)
 	}
+	return nil
 }
 
 // The secondary's last record, acknowledged v2, has a block that fails its read at the restart.
@@ -444,7 +449,9 @@ func TestAnUnreadableBlockInAnAcknowledgedLastRecordLosesNoWrite(t *testing.T) {
 	t.Parallel()
 	for _, otherDown := range []bool{false, true} {
 		t.Run(fmt.Sprintf("other down %v", otherDown), func(t *testing.T) {
-			lastRecordGoesBad(t, sim.FailIO, otherDown)
+			if err := lastRecordGoesBad(t, sim.FailIO, otherDown, replicaPlants{}); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -508,7 +515,67 @@ func TestABadChecksumInAnAcknowledgedLastRecordLosesNoWrite(t *testing.T) {
 	t.Parallel()
 	for _, otherDown := range []bool{false, true} {
 		t.Run(fmt.Sprintf("other down %v", otherDown), func(t *testing.T) {
-			lastRecordGoesBad(t, sim.DamageRead, otherDown)
+			if err := lastRecordGoesBad(t, sim.DamageRead, otherDown, replicaPlants{}); err != nil {
+				t.Fatal(err)
+			}
 		})
+	}
+}
+
+// With forgetDoubt, the primary's peering counts the member's version in doubt as never logged and
+// rolls the PG back to the version before it.
+func TestForgetDoubtRollsAnAcknowledgedWriteBack(t *testing.T) {
+	t.Parallel()
+	if err := lastRecordGoesBad(t, sim.DamageRead, false, replicaPlants{forgetDoubt: true}); err == nil {
+		t.Fatal("the planted bug kept the version in doubt")
+	}
+}
+
+// Review blocker: the secondary's copy of acknowledged v2 rots in its last record while the
+// primary, the one member holding v2 whole, is cut off. The secondary restarts with v2 in doubt
+// and the PG peers without the primary, so no reached member holds v2 whole. Dropping v2 then
+// loses an acknowledged write the primary still holds: a read must not answer v1, while the
+// primary is down or once it is back.
+func TestAVersionInDoubtWhoseWholeHolderIsDownIsNotDropped(t *testing.T) {
+	t.Parallel()
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	a := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	p, s := ms[0].Disk, ms[1].Disk
+	ns, np := uint32(c.node(s)), uint32(c.node(p))
+	id := c.write(pg0, a, 0, bytes.Repeat([]byte{0xcc}, core.BlockSize))
+	if rp, ok := r.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("v2 answered %+v %v", rp, ok)
+	}
+	c.rotAt(int(ns), a, 0, sim.DamageRead)
+	for o := range uint32(len(c.reps)) + 2 {
+		if o != ns {
+			c.s.Partition(ns, o, false)
+		}
+	}
+	c.s.Crash(ns, func(int, int, core.LBA) bool { return false })
+	c.s.Restart(ns)
+	r.lose(p)
+	r.tick(500_000)
+	for o := range uint32(len(c.reps)) + 2 {
+		if o != ns && o != np {
+			c.s.Heal(ns, o)
+		}
+	}
+	r.tick(DegradedRefillAfter + 10_000_000)
+	if rp, data := r.read(a); rp.Status == StatusOK && data[0] != 0xcc {
+		t.Fatalf("with the primary down, acknowledged v2 reads as % x...", data[:4])
+	}
+	r.back(p)
+	r.tick(60_000_000)
+	if rp, data := r.read(a); rp.Status != StatusOK || data[0] != 0xcc {
+		t.Fatalf("with the primary back, acknowledged v2 reads as % x... (status %d)", data[:min(4, len(data))], rp.Status)
 	}
 }

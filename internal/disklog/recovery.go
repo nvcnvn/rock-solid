@@ -215,6 +215,7 @@ type Recovery struct {
 	minReplay   uint64
 	expected    uint64
 	gapped      bool
+	doubted     []Entry
 	maxKnown    uint64
 	maxDurable  uint64
 	maxSeq      uint64
@@ -492,9 +493,6 @@ func (r *Recovery) noteFound(s, block uint32, seq, lsn, durable uint64) {
 	r.maxDurable = max(r.maxDurable, durable)
 	r.maxSeq = max(r.maxSeq, seq)
 }
-
-// hasFirst reports whether a used segment's block 1 holds the record written with its header.
-func (info *segInfo) hasFirst() bool { return info.first.ok && info.first.seq == info.seq }
 
 type prelude struct {
 	headerBlocks uint32
@@ -1064,6 +1062,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.expected = lsn + 1
 		return
 	}
+	r.doubt(d, torn)
 	r.gapped = !r.pastGaps
 	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, unread: d.unread})
 }

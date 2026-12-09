@@ -282,7 +282,7 @@ type ChunkVersion struct {
 	Version uint64
 }
 
-// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read.
+// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read. Doubt is the newest version whose record its replay dropped as a torn tail with a bad chunk block, which may have been acknowledged and rotted since, 0 for none.
 type ChunkPeer struct {
 	Chunk  core.ChunkID
 	Whole  uint64
@@ -290,6 +290,7 @@ type ChunkPeer struct {
 	Listed bool
 	Kept   uint64
 	Full   bool
+	Doubt  uint64
 }
 
 // Peering asks member disk Disk to adopt the interval in PG (KindPeer); the member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, and each chunk of the PG it logged or lists (KindPeerReply). The primary then hands it its missing list, each chunk's kept version (KindPersist), which a KindPersistAck answers once durable with the interval in Decided, or refuses with Decided 0 and the member's own PG fields.
@@ -605,7 +606,7 @@ const (
 	poolLiveSize  = 12
 	leadStateSize = 30
 	chunkVerSize  = core.ChunkIDSize + 8
-	chunkPeerSize = core.ChunkIDSize + 8 + 8 + 1 + 8
+	chunkPeerSize = core.ChunkIDSize + 8 + 8 + 1 + 8 + 8
 )
 
 // AppendReport appends rp's frame.
@@ -750,7 +751,7 @@ func AppendPeering(dst []byte, p *Peering) []byte {
 		if c.Full {
 			f |= peerFull
 		}
-		dst = le.AppendUint64(append(dst, f), c.Kept)
+		dst = le.AppendUint64(le.AppendUint64(append(dst, f), c.Kept), c.Doubt)
 	}
 	return appendChunkVersions(dst, p.Missing)
 }
@@ -773,8 +774,8 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 	for n := r.count(chunkPeerSize); n > 0; n-- {
 		c := ChunkPeer{Chunk: r.chunk(), Whole: r.u64(), Logged: r.u64()}
 		f := r.u8()
-		c.Listed, c.Full, c.Kept = f&peerListed != 0, f&peerFull != 0, r.u64()
-		if f > peerListed|peerFull || !validVersion(c.Kept) || !c.Listed && c.Kept != 0 || !validVersion(c.Whole) || !validVersion(c.Logged) {
+		c.Listed, c.Full, c.Kept, c.Doubt = f&peerListed != 0, f&peerFull != 0, r.u64(), r.u64()
+		if f > peerListed|peerFull || !validVersion(c.Kept) || !c.Listed && c.Kept != 0 || !validVersion(c.Whole) || !validVersion(c.Logged) || !validVersion(c.Doubt) {
 			r.bad = true
 		}
 		p.Chunks = append(p.Chunks, c)
