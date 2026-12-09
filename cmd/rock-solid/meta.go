@@ -28,9 +28,10 @@ const metaUsage = `usage:
       control plane, whose status raises At risk once none is recorded for twice -every (24h by
       default, how often the export runs); exit 4 when it fails the checks, 1 on any other error,
       a verdict the control plane did not record included, even after failed checks
-  rock-solid meta restore -from <export> -ctl node=host:port,... -peers node=host:port,... [-disks <path>,...]
+  rock-solid meta restore -from <export> -ctl node=host:port,... -peers node=host:port,... [-disks <path>,...] [-yes]
       with every storage node and client stopped: list the chunks on the stopped disks named that
-      no inode of the export names, replace every metadata group with an empty one, wait (up to
+      no inode of the export names, say what the restore loses and ask to confirm (-yes skips it),
+      replace every metadata group with an empty one, wait (up to
       -timeout, 10m by default) for the nodes to be started again, and load the groups from the
       export, which must have verified; with -disks and no -ctl, only list the chunks, as on every
       other host of the cluster
@@ -55,11 +56,12 @@ type metaConfig struct {
 	To            string
 	Daily, Weekly int
 	Every         time.Duration
-	// From, Disks and Restore are restore's: the export, the stopped disks to list chunks of, and
-	// that the command is restore.
+	// From, Disks, Restore and Yes are restore's: the export, the stopped disks to list chunks of,
+	// that the command is restore, and to skip its confirm.
 	From    string
 	Disks   []string
 	Restore bool
+	Yes     bool
 	// Replace is replace-voter's fenced voter, With the new one; Readdress is voter-addr's voter at
 	// its new address.
 	Replace   uint32
@@ -68,7 +70,7 @@ type metaConfig struct {
 }
 
 // runMeta runs `rock-solid meta`, args after the program's name, and returns its exit code.
-func runMeta(args []string, stdout, stderr io.Writer) int {
+func runMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, err := parseMeta(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, metaUsage)
@@ -103,7 +105,7 @@ func runMeta(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if cfg.Restore {
-		if err := restoreMeta(cfg, stdout); err != nil {
+		if err := restoreMeta(cfg, stdin, stdout); err != nil {
 			_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
 			return 1
 		}
@@ -133,6 +135,7 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
 	fs.DurationVar(&cfg.Every, "every", 24*time.Hour, "how often the export runs")
 	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
+	fs.BoolVar(&cfg.Yes, "yes", false, "restore: skip the confirm")
 	disks := fs.String("disks", "", "the stopped disks a restore lists unnamed chunks of, comma-separated")
 	replace := fs.Uint("node", 0, "the fenced voter replace-voter replaces")
 	with := fs.String("with", "", "the voter replace-voter adds, as node=host:port")
@@ -277,7 +280,7 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 	if err := syncDir(cfg.To); err != nil {
 		return false, err
 	}
-	keys, findings, err := verifyExport(path)
+	keys, _, findings, err := verifyExport(path)
 	verdict, mark := "verified", ".verified"
 	if err != nil || len(findings) > 0 {
 		verdict, mark = "failed verification", ".failed"
@@ -514,21 +517,25 @@ func readExport(path string, fn func(b *meta.ExportBlock) error) error {
 }
 
 // verifyExport reads the export at path whole and runs the metadata checks over it, returning its
-// key count and their findings.
-func verifyExport(path string) (uint64, []string, error) {
+// key count, when it was written and their findings.
+func verifyExport(path string) (uint64, time.Time, []string, error) {
 	var c meta.ExportCheck
 	var keys uint64
+	var at int64
 	err := readExport(path, func(b *meta.ExportBlock) error {
 		for _, kv := range b.KVs {
 			c.Feed(kv.Key, kv.Value)
 		}
 		keys += uint64(len(b.KVs))
+		if b.Kind == meta.ExportEnd {
+			at = b.At
+		}
 		return nil
 	})
 	if err != nil {
-		return keys, nil, err
+		return keys, time.Time{}, nil, err
 	}
-	return keys, c.Findings(), nil
+	return keys, time.Unix(0, at).UTC(), c.Findings(), nil
 }
 
 // pruneExports removes the exports in dir, with their verdicts, that retention does not keep, and

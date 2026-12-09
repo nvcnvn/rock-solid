@@ -142,7 +142,7 @@ func (r *restoreRun) restore(path string) string {
 	cfg.From, cfg.Disks = path, []string{r.dev}
 	var said bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- restoreMeta(cfg, &said) }()
+	go func() { done <- restoreMeta(cfg, strings.NewReader("y\n"), &said) }()
 	var failed error
 	if !within(2*time.Minute, func() bool {
 		select {

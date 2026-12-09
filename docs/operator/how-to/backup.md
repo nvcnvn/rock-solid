@@ -44,7 +44,8 @@ deleted after it may have lost its bytes. The control plane itself is not restor
     $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL -peers $PEERS
     ```
 
-    It replaces every metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to
+    It says what the restore loses, from the time the export was written, and asks you to confirm (`-yes`
+    skips it). Then it replaces every metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to
     start the storage nodes again, and loads the groups from the export.
 
 4. Start the storage nodes, then the mounters and workloads.

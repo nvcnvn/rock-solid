@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -171,12 +170,8 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	if *dry {
 		return 0
 	}
-	if !*yes {
-		_, _ = fmt.Fprint(stdout, "run it? [y/N] ")
-		if ans, _ := bufio.NewReader(stdin).ReadString('\n'); !slices.Contains([]string{"y", "yes"}, strings.ToLower(strings.TrimSpace(ans))) {
-			_, _ = fmt.Fprintln(stdout, "not run")
-			return 1
-		}
+	if err := confirm(stdin, stdout, *yes); err != nil {
+		return fail(err)
 	}
 	a.Audit = meta.AuditInfo{At: uint64(at.Unix()), Command: "node " + args[0], Args: strings.Join(args[1:], " "), Operator: operator(c.kubectl)}
 	if overrode != "" {

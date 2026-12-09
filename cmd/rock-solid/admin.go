@@ -31,6 +31,7 @@ type adminConfig struct {
 	Timeout          time.Duration
 	Out              string
 	Nodes, AdminPort string
+	Yes              bool
 }
 
 // attemptWait is how long the command line waits on one voter before it sends the command again,
@@ -38,22 +39,27 @@ type adminConfig struct {
 const attemptWait = 5 * time.Second
 
 const adminUsage = `usage:
-  rock-solid disk lost <disk> -ctl node=host:port,...      declare a down disk lost for good
+  rock-solid disk lost <disk> -ctl node=host:port,... [-yes]  declare a down disk lost for good, after a confirm -yes skips
   rock-solid disk drain <disk> -ctl node=host:port,...     move every PG member off a disk
   rock-solid disk undrain <disk> -ctl node=host:port,...   end a disk's drain
   rock-solid disk remove <disk> -ctl node=host:port,...    remove a drained disk, or an empty one no pool takes
   rock-solid disk failed -ctl node=host:port,... [-o text|json] [-nodes admin addrs] [-admin-port port]
                                                            list the devices nodes left failed at start, with each one's path and reason
   rock-solid pool <pool> -ctl node=host:port,... [settings] create or change a pool
-  rock-solid pg give-up <pool> <pg> -ctl node=host:port,...  give up what a PG's lost disks alone held
+  rock-solid pg give-up <pool> <pg> -ctl node=host:port,... [-yes]  give up what a PG's lost disks alone held, after a confirm -yes skips
   rock-solid pg edit <pool> <pg> <disk,...> -ctl node=host:port,...    reorder a PG's members, primary first, unpinned
   rock-solid pg pin <pool> <pg> [<disk,...>] -ctl node=host:port,...   pin a PG, in that order if given
   rock-solid pg unpin <pool> <pg> -ctl node=host:port,...              unpin a PG`
 
 // runAdmin runs an operator's command line, args after the program's name, and returns its exit
-// code: 0 once the command took effect, 1 when the leader refused it or none answered,
-// ops.ExitUsage for a command line that does not parse.
-func runAdmin(args []string, stdout, stderr io.Writer) int {
+// code: 0 once the command took effect, 1 when the leader refused it, none answered or the operator
+// did not confirm it, ops.ExitUsage for a command line that does not parse.
+func runAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return adminWith(func(cfg adminConfig, a *meta.Admin) (meta.AdminAnswer, error) { return sendAdmin(cfg, a, nil) }, args, stdin, stdout, stderr)
+}
+
+// adminWith is runAdmin sending through send, which tests stand in for.
+func adminWith(send func(adminConfig, *meta.Admin) (meta.AdminAnswer, error), args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	a, cfg, err := parseAdmin(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, adminUsage)
@@ -61,7 +67,7 @@ func runAdmin(args []string, stdout, stderr io.Writer) int {
 	}
 	var unfound uint32
 	if a.Op == meta.AdminGiveUp {
-		an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminPG, Pool: a.Pool, PG: a.PG}, nil)
+		an, err := send(cfg, &meta.Admin{Op: meta.AdminPG, Pool: a.Pool, PG: a.PG})
 		if err == nil && an.Refused != "" {
 			err = refusal(an.Refused)
 		}
@@ -71,7 +77,14 @@ func runAdmin(args []string, stdout, stderr io.Writer) int {
 		}
 		a.Interval, unfound = an.GiveUp.Interval, an.Unfound
 	}
-	an, err := sendAdmin(cfg, &a, nil)
+	if a.Op == meta.AdminLost || a.Op == meta.AdminGiveUp {
+		printLoss(stdout, &a, unfound)
+		if err := confirm(stdin, stdout, cfg.Yes); err != nil {
+			printFailure(stderr, err)
+			return 1
+		}
+	}
+	an, err := send(cfg, &a)
 	an.Unfound = unfound
 	switch {
 	case err != nil:
@@ -145,6 +158,21 @@ func printFailure(stderr io.Writer, err error) {
 	_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
 }
 
+// printLoss prints what disk lost or pg give-up, command a, gives up for good; for a give-up,
+// unfound is the chunks its PG's primary reports unfound in the interval it gives up.
+func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32) {
+	if a.Op == meta.AdminLost {
+		_, _ = fmt.Fprintf(stdout, "disk %d is declared lost for good: the cluster refuses its log from then on, and a chunk only it held stays unfound until pg give-up drops it\n", a.Disk)
+		return
+	}
+	_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d is given up: ", a.Pool, a.PG, a.Interval)
+	if unfound > 0 {
+		_, _ = fmt.Fprintf(stdout, "the %d chunks its primary reports unfound are dropped, and what they held is gone\n", unfound)
+		return
+	}
+	_, _ = fmt.Fprintln(stdout, "its primary reports no chunk unfound, so if the interval never activated every chunk is kept as the members left hold it, and a write only the lost disks held is gone")
+}
+
 // printDone prints what command a, answered an, did; for a give-up, an.Unfound is the chunks its PG's primary reported
 // unfound before it.
 func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
@@ -198,6 +226,7 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	fs.StringVar(&cfg.Nodes, "nodes", "", "disk failed: comma-separated admin addresses to read the nodes' facts from, in place of ROCK_SOLID_NODES and the saved list")
 	fs.StringVar(&cfg.AdminPort, "admin-port", "9400", "disk failed: the admin port of the voters' hosts and of a -nodes address given without one")
 	pool := poolFlags(fs)
+	fs.BoolVar(&cfg.Yes, "yes", false, "disk lost and pg give-up: skip the confirm")
 	pos, err := parseMixed(fs, args)
 	if err != nil {
 		return a, cfg, err

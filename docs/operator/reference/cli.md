@@ -286,6 +286,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-sealed` |  | sealed: how idle data is kept, replicated; ec is refused, not built yet |
 | `-timeout` | `30s` | how long to keep trying the voters |
 | `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
+| `-yes` |  | disk lost and pg give-up: skip the confirm |
 
 ## pool
 
@@ -313,6 +314,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-sealed` |  | sealed: how idle data is kept, replicated; ec is refused, not built yet |
 | `-timeout` | `30s` | how long to keep trying the voters |
 | `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
+| `-yes` |  | disk lost and pg give-up: skip the confirm |
 
 ## pg give-up, pg edit, pg pin, pg unpin
 
@@ -343,6 +345,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-sealed` |  | sealed: how idle data is kept, replicated; ec is refused, not built yet |
 | `-timeout` | `30s` | how long to keep trying the voters |
 | `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
+| `-yes` |  | disk lost and pg give-up: skip the confirm |
 
 ## volume create, volume show, volume list
 
@@ -382,6 +385,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-voter` |  | the voter voter-addr corrects, at its new address, as node=host:port |
 | `-weekly` | `4` | how many weeks to keep a verified export of |
 | `-with` |  | the voter replace-voter adds, as node=host:port |
+| `-yes` |  | restore: skip the confirm |
 
 ## upgrade
 

@@ -87,8 +87,9 @@ cluster stops waiting for it:
 $ rock-solid disk lost 4 -ctl $CTL
 ```
 
-This is final: the cluster refuses that disk's log from then on, so it can't rejoin under its old ID.
-What only it held stays unfound. Then add the new drive as in [Add a disk](#add-a-disk); it joins under a
+It says what it gives up and asks you to confirm (`-yes` skips it, for a script). This is final: the
+cluster refuses that disk's log from then on, so it can't rejoin under its old ID. What only it held stays
+unfound. Then add the new drive as in [Add a disk](#add-a-disk); it joins under a
 new ID.
 
 ## Give up chunks no disk holds
@@ -105,7 +106,8 @@ to must be restored from your own backups.
     $ rock-solid pg give-up 1 3 -ctl $CTL
     ```
 
-    It prints each chunk it dropped, by volume, inode and index, and says when more stay unfound: run it
+    It names the PG's interval and how many chunks its primary reports unfound, and asks you to confirm
+    (`-yes` skips it). It prints each chunk it dropped, by volume, inode and index, and says when more stay unfound: run it
     again for those.
 
 3. **Check:** `explain pg 1.3` no longer lists unfound chunks, and `status` no longer reads UNAVAILABLE

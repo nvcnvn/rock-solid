@@ -15,9 +15,10 @@ import (
 
 // restoreMeta restores cfg.From: it refuses an export that does not verify, lists the chunks on
 // cfg.Disks no inode of the export names, and, given the control plane, replaces every metadata
-// group with an empty one, waits for the nodes to place them, and loads them with the export's pairs.
-func restoreMeta(cfg metaConfig, stdout io.Writer) error {
-	keys, findings, err := verifyExport(cfg.From)
+// group with an empty one once the operator confirms it on stdin, waits for the nodes to place
+// them, and loads them with the export's pairs.
+func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
+	keys, at, findings, err := verifyExport(cfg.From)
 	switch {
 	case err != nil:
 		return err
@@ -32,6 +33,10 @@ func restoreMeta(cfg metaConfig, stdout io.Writer) error {
 	}
 	if len(cfg.Ctls) == 0 {
 		return nil
+	}
+	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and one deleted since may have lost its bytes\n", at.Format(time.RFC3339))
+	if err := confirm(stdin, stdout, cfg.Yes); err != nil {
+		return err
 	}
 	end := time.Now().Add(cfg.Timeout)
 	for {

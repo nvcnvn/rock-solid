@@ -247,7 +247,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon,
 		p, err := newNode(cfg)
 		return p, 0, err
 	case cmd == "disk" || cmd == "pool" || cmd == "pg":
-		return nil, runAdmin(args, stdout, stderr), nil
+		return nil, runAdmin(args, stdin, stdout, stderr), nil
 	case cmd == "inspect":
 		return nil, runInspect(args[1:], stdout, stderr), nil
 	case cmd == "volume":
@@ -271,7 +271,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) (daemon,
 	case cmd == "csi":
 		return nil, runCSI(args[1:], stderr), nil
 	case cmd == "meta":
-		return nil, runMeta(args, stdout, stderr), nil
+		return nil, runMeta(args, stdin, stdout, stderr), nil
 	case cmd == "upgrade":
 		return nil, runUpgrade(args[1:], stdout, stderr), nil
 	case cmd == "holder":

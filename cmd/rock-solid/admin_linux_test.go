@@ -18,8 +18,8 @@ import (
 // code and what it printed.
 func admin(p *ctl, args ...string) (int, string) {
 	var out bytes.Buffer
-	args = append(args, "-ctl", fmt.Sprintf("1=127.0.0.1:%d", p.Port), "-group", fmt.Sprint(ctlGroup), "-timeout", "20s")
-	code := runAdmin(args, &out, &out)
+	args = append(args, "-ctl", fmt.Sprintf("1=127.0.0.1:%d", p.Port), "-group", fmt.Sprint(ctlGroup), "-timeout", "20s", "-yes")
+	code := runAdmin(args, strings.NewReader(""), &out, &out)
 	return code, out.String()
 }
 
