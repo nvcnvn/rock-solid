@@ -79,7 +79,8 @@ epoch/ci-restarts-at2.cfg	287
 epoch/ci-restarts-at3.cfg	309
 epoch/ci-restarts-moved.cfg	394
 epoch/ci-rot-down.cfg	107
-epoch/ci-rot-every-copy.cfg	45
+epoch/ci-rot-every-copy.cfg	70
+epoch/neg-doubt-reached-only.cfg	41
 epoch/ci-rot-refill.cfg	86
 epoch/ci-rot.cfg	144
 epoch/ci-sources-lister-one.cfg	597
