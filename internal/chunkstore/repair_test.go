@@ -501,3 +501,14 @@ func TestAQuarantinedSegmentWhoseBadBlockWasRepairedIsFreed(t *testing.T) {
 		t.Fatalf("the quarantined segment %d whose bad block was repaired is %+v, stats %+v", bad, u, h.s.CleanStats())
 	}
 }
+
+// The same with a block that reads but fails its checksum: the disk cannot tell it from a torn
+// tail, so the member must report its tail in doubt for peering to refill it, not roll v2 back.
+func TestABadChecksumInAnAcknowledgedLastRecordLosesNoWrite(t *testing.T) {
+	t.Parallel()
+	for _, otherDown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other down %v", otherDown), func(t *testing.T) {
+			lastRecordGoesBad(t, sim.DamageRead, otherDown)
+		})
+	}
+}
