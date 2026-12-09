@@ -24,13 +24,20 @@ const (
 
 // holdsCheck is a deletion waiting on its fresh answers: the round asked, 0 before a delete, when
 // it began, and the answers of that round; durable once the deletion is, the host then telling its
-// peers until an answer holds it deleted.
+// peers until an answer holds it deleted, or until none answers for deletedUnheard (heard is
+// when one last did).
 type holdsCheck struct {
 	round   uint64
 	at      core.Tick
 	answers []nodeAnswer
 	durable bool
+	heard   core.Tick
 }
+
+// deletedUnheard is how long a deleted replica tells peers none of which answers before it stops, as
+// they were replaced since; peers cut off that long and never told only keep it uncommitted, a
+// liveness cost the next start or leader ends.
+const deletedUnheard = 60 * reportInterval
 
 func decodeHolds(pool core.BufPool, msg *core.Msg) (uint64, error) {
 	b, err := untokened(pool, KindHolds, msg)
@@ -220,6 +227,7 @@ func (h *CtlHost) deletedRecv(ctx *core.Context, ev *core.Event, out *CtlHostOut
 	if group, kind, _, ok := Peek(&ev.Msg); !h.del.durable || !ok || group != h.group || kind != KindHoldsAnswer || decodeAnswer(ctx.Pool, KindHoldsAnswer, &ev.Msg, &a) != nil {
 		return
 	}
+	h.del.heard = ctx.Now
 	if self, _ := h.shard.Raft().Node(h.id); slices.Contains(a.deleted, self.Node) {
 		h.fail(ErrDeleted, out)
 	}

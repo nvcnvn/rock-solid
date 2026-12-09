@@ -135,7 +135,7 @@ const deletionRound = math.MaxUint64
 const reportInterval = core.Tick(1_000_000)
 
 // ErrDeleted reports a host whose replica the group's leader deleted, now or before a restart, once
-// an answer shows the group committed it deleted: the
+// an answer shows the group committed it deleted, or none answers for deletedUnheard: the
 // replica learned its removal and the plan that dropped it is complete.
 var ErrDeleted = errors.New("meta: the control-plane group dropped this voter and its plan is complete")
 
@@ -301,6 +301,8 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 				h.reportOwn(ctx, out)
 				h.step(ctx, out)
 				h.armLeases(ctx, out)
+			} else if h.del.durable && ctx.Now-min(h.del.heard, ctx.Now) >= deletedUnheard {
+				h.fail(ErrDeleted, out)
 			} else if h.del.durable && ctx.Now >= h.reportAt {
 				h.reportAt = ctx.Now + reportInterval
 				h.tellDeleted(ctx, out)
@@ -782,7 +784,7 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				case d.Owner == recordsOwner:
 					err = h.recordsDurable(ctx, d.Round, out)
 				case d.Round == deletionRound:
-					h.del.durable = true
+					h.del.durable, h.del.heard = true, ctx.Now
 					h.tellDeleted(ctx, out)
 				case h.deletion.Deleted:
 				case h.shard == nil:
@@ -815,7 +817,7 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				switch err = h.recs.load(); {
 				case err != nil:
 				case st.Deleted():
-					h.deletion, h.del.durable = raftshard.Round{Removed: true, Deleted: true}, true
+					h.deletion, h.del.durable, h.del.heard = raftshard.Round{Removed: true, Deleted: true}, true, ctx.Now
 					if err = h.start(ctx, out); err == nil {
 						h.tellDeleted(ctx, out)
 					}

@@ -212,6 +212,38 @@ func TestCtlDeletedVoterIsCommittedDeletedThoughItsNoticeIsLost(t *testing.T) {
 	}
 }
 
+// TestADeletedVoterThatReachesNoPeerStops: the dropped voter's deletion is durable and every
+// notice it sends is lost; restarted with every peer out of reach, as once each was replaced, it
+// hears no answer and stops with ErrDeleted rather than run for good.
+func TestADeletedVoterThatReachesNoPeerStops(t *testing.T) {
+	r, l, dropped, plan := dropFollower(t)
+	r.pass = func(w *hostWork) bool {
+		in := w.a.Msg.Inline()
+		return w.from != dropped || len(in) <= kindAt || in[kindAt] != KindDeleted
+	}
+	if err := r.hs[l].Control().SetShardMap(ctlPlan(plan...)); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); r.hs[dropped].del.durable {
+			break
+		}
+	}
+	if !r.hs[dropped].del.durable || r.deleted(dropped) {
+		t.Fatalf("the dropped voter's deletion durable %v, stopped %v", r.hs[dropped].del.durable, r.deleted(dropped))
+	}
+	r.pass = func(w *hostWork) bool { return w.from != dropped && w.at != dropped }
+	r.restart(dropped)
+	for range 2 * deletedUnheard / StepInterval {
+		if r.run(StepInterval); r.hs[dropped].Err() != nil {
+			break
+		}
+	}
+	if !r.deleted(dropped) {
+		t.Fatalf("the deleted voter that reaches no peer stopped with %v", r.hs[dropped].Err())
+	}
+}
+
 // TestCtlDeletedVoterResendsALostNoticeUntilCommitted: the dropped voter's first KindDeleted
 // notices are lost while it runs; once the network heals, with no restart, its resends get it
 // committed deleted and it stops.
