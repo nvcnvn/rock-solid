@@ -296,6 +296,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EINTR, out)
 			return
 		}
+		if m.fenced(&o.req) {
+			m.fail(o, EIO, out)
+			return
+		}
 		if fl.busy != nil && fl.busy != o {
 			fl.waiting = append(fl.waiting, o)
 			return

@@ -620,7 +620,7 @@ func (r *lockRun) heal() error {
 // and each owner takes flocks or fcntl locks as its seed draws.
 func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	var grants, blocked, flocks, deadlocks, fences, restarts, resent, interrupts, crashes int
-	seeds.Run(t, 1, 20, func(seed uint64) {
+	seeds.Run(t, 1, 50, func(seed uint64) {
 		r := newLockRun(t, seed, plants{})
 		r.takeFlocks(seed)
 		if seed%2 == 1 {
