@@ -292,3 +292,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-09T16:32:02Z	9eed4601e434422eaae441bb4e08319bd4e4fca0	0	183194	6	735.5	ok	-
 2026-12-09T16:37:49Z	9eed4601e434422eaae441bb4e08319bd4e4fca0	1073742484	11467	4	32.4	ok	-
 2026-12-09T16:49:24Z	9eed4601e434422eaae441bb4e08319bd4e4fca0	1073742492	11486	4	49.5	ok	-
+2026-12-09T16:58:20Z	9eed4601e434422eaae441bb4e08319bd4e4fca0	15	182502	6	638.1	fail	TestTheLockRunKeepsItsInvariants@30654,TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen@30833,TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther@2360
