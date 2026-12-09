@@ -50,7 +50,7 @@ type write struct {
 // it, before its decision: they punch the chunk the reply named whole, so they go after the decision's peer line.
 type reply struct {
 	decided uint64
-	chunks  map[uint64][3]uint64
+	chunks  map[uint64][4]uint64
 	late    []string
 }
 
@@ -184,8 +184,8 @@ func (g *gen) landOpen(n int) {
 	}
 }
 
-// crash writes a process crash: a write in flight may have reached the disk, so the lines before the restart let the versions a member had not reported durable land, and those the node's own log had not lose their record.
-func (g *gen) crash(n int) {
+// crash writes a process crash: a write in flight may have reached the disk, so the lines before the restart let the versions a member had not reported durable land, and those the node's own log had not lose their record. The restart line names the versions its replay left in doubt (replayDoubts).
+func (g *gen) crash(n int, rest []trace.Record) {
 	g.landOpen(n)
 	for _, x := range g.recovering[n] {
 		f := g.chunkField(x[0])
@@ -207,7 +207,42 @@ func (g *gen) crash(n int) {
 			delete(g.landAt, k)
 		}
 	}
-	g.line(`k |-> "restart", n |-> %d`, n)
+	g.line(`k |-> "restart", n |-> %d, dbt |-> <<%s>>`, n, g.replayDoubts(n, rest))
+}
+
+// replayDoubts is, for each chunk, the version node n's replay leaves in doubt, as the first reply of its disk for the
+// chunk's PG in rest reports it, or -1 when none comes before the node crashes again or formats its disk, or the disk
+// persists a decision of the PG, which ends the doubt.
+func (g *gen) replayDoubts(n int, rest []trace.Record) string {
+	d := g.specDisk(n)
+	got := make([]string, len(g.chunks))
+	for c := range got {
+		got[c] = "-1"
+	}
+	ended := map[uint64]bool{}
+	for j := 0; j < len(rest); j++ {
+		r := &rest[j]
+		switch {
+		case int(r.Node)+1 == n && (r.Name == trace.EvCrash || r.Name == trace.OutFormat):
+			return strings.Join(got, ", ")
+		case r.Name == trace.OutPersisted && g.disk(r.Fields[2]) == d:
+			ended[r.Fields[0]] = true
+		case r.Name == trace.OutReply && g.disk(r.Fields[2]) == d && !ended[r.Fields[0]]:
+			ended[r.Fields[0]] = true
+			doubt := map[uint64]uint64{}
+			for k := j + 1; k < len(rest) && rest[k].Node == r.Node && (rest[k].Name == trace.OutReplyChunk || rest[k].Name == trace.OutReplyDoubt); k++ {
+				if rest[k].Name == trace.OutReplyDoubt {
+					doubt[rest[k].Fields[1]] = rest[k].Fields[2]
+				}
+			}
+			for c, h := range g.chunks {
+				if got[c] == "-1" && g.chunkPG[c] == g.pg(r.Fields[0]) {
+					got[c] = ver(doubt[h])
+				}
+			}
+		}
+	}
+	return strings.Join(got, ", ")
 }
 
 // leave marks that node n leaves PG f's activated interval at the next line.
@@ -749,9 +784,16 @@ func (g *gen) run(recs []trace.Record) {
 			if g.replies[key] == nil {
 				g.replies[key] = map[uint64]*reply{}
 			}
-			x := &reply{decided: r.Fields[3], chunks: map[uint64][3]uint64{}}
-			for ; i < len(recs) && recs[i].Name == trace.OutReplyChunk && recs[i].Node == r.Node; i++ {
-				x.chunks[recs[i].Fields[1]] = [3]uint64{recs[i].Fields[2], recs[i].Fields[3], recs[i].Fields[4]}
+			x := &reply{decided: r.Fields[3], chunks: map[uint64][4]uint64{}}
+			for ; i < len(recs) && (recs[i].Name == trace.OutReplyChunk || recs[i].Name == trace.OutReplyDoubt) && recs[i].Node == r.Node; i++ {
+				f := &recs[i].Fields
+				if recs[i].Name == trace.OutReplyDoubt {
+					cv := x.chunks[f[1]]
+					cv[3] = f[2]
+					x.chunks[f[1]] = cv
+					continue
+				}
+				x.chunks[f[1]] = [4]uint64{f[2], f[3], f[4]}
 			}
 			g.replies[key][r.Fields[2]] = x
 		case trace.OutOwnFail:
@@ -805,7 +847,7 @@ func (g *gen) run(recs []trace.Record) {
 				}
 			}
 			g.heard(func(c uint64, x refusal) bool { return x.node == n || g.primary[g.chunkField(c)] == n })
-			g.crash(n)
+			g.crash(n, recs[i:])
 		default:
 			if !slices.Contains(belowProtocol, r.Name) {
 				fatal("record %v at node %d has no mapping", r.Name, n)

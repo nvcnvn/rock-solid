@@ -39,7 +39,8 @@ CONSTANTS
     RawRates,   \* [Node -> SUBSET Nat]: CLOCK_MONOTONIC_RAW's rate, per mille of real time
     Slews,      \* [Node -> SUBSET Int]: CLOCK_BOOTTIME's slew, per mille of the raw rate
     MaxTime,    \* real time bound, in units of 10 ms
-    TornLists,  \* TRUE: Peer may find members holding part of a later version (U)
+    TornLists,  \* TRUE: a crash may tear a write: Peer may find members holding part of a later version (U),
+                \* and a replay may hold a torn version in doubt (TornDoubts)
     Bugs
 
 \* Lease constants of docs/design/epochs.md "Lease time", in units of 10 ms and per mille.
@@ -2484,13 +2485,26 @@ NetFault(h, g, to) ==
 \* rotted from a torn one when no later header vouches for it, a version logged
 \* since the disk's last decision marker: it drops such a version from the log
 \* and its resend table, and the disk reports it in doubt (dbt) until it
-\* persists its PG's next decision. With "stop2",
+\* persists its PG's next decision. With TornLists, a write the crash, or the
+\* primary's own failed write before it, tore on the disk is in doubt the same
+\* way (TornDoubts). With "stop2",
 \* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1.
 Doubtful(d) ==
     {c \in Chunk : LET v == Newest(dlog[d][c])
                   IN /\ v # 0
                      /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
                      /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0}
+
+\* The versions of c a replay of disk d, its log L after the replay, may find
+\* torn: a client version of an interval the disk was an up member of, at or
+\* past its last decision marker, above every version it logged.
+TornDoubts(d, c, L) ==
+    IF TornLists
+    THEN {v \in {x.v : x \in {y \in vers : y.c = c}} :
+            /\ v > Newest(L)
+            /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
+            /\ d \in UpIn(ChunkPG[c], IvOfV(v))}
+    ELSE {}
 
 RestartState(n) ==
     /\ run' = [run EXCEPT ![n] = @ + 1]
@@ -2513,7 +2527,9 @@ RestartState(n) ==
        LET d == ddisk[n]
            top(c) == Newest(dlog[d][c])
        IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> IF c \in D THEN dlog[d][c] \ {top(c)} ELSE dlog[d][c]]]
-          /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in D THEN Max({dbt[d][c], top(c)}) ELSE dbt[d][c]]]
+          /\ \E t \in [Chunk -> {0} \cup UNION {TornDoubts(d, c, dlog'[d][c]) : c \in Chunk}] :
+               /\ \A c \in Chunk : t[c] \in {0} \cup TornDoubts(d, c, dlog'[d][c])
+               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({dbt[d][c], t[c]} \cup (IF c \in D THEN {top(c)} ELSE {}))]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~(g.c \in D /\ g.v = top(g.c))}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~(e.c \in D /\ e.v = top(e.c))}]
     /\ \E ck \in IF ldrp[ddisk[n]] = {} THEN {FALSE} ELSE BOOLEAN :

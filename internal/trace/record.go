@@ -228,6 +228,8 @@ const (
 	// copy's bytes, the bad copy's, and mapped the version the live map stores the block at in the copy, 0 when it
 	// mapped nothing.
 	OutRepaired
+	// OutReplyDoubt follows the OutReplyChunk of a chunk its member holds a version of in doubt: disk chunk doubt.
+	OutReplyDoubt
 	numNames
 )
 
@@ -380,6 +382,7 @@ var schemas = [numNames]schema{
 	OutFull:           {"Full", KindOutput, nil},
 	OutFullRead:       {"FullRead", KindOutput, []field{fChunk, fDisk}},
 	OutRepaired:       {"Repaired", KindOutput, []field{fChunk, {"block", typeNum}, fVer, {"mapped", typeNum}}},
+	OutReplyDoubt:     {"PeerDoubt", KindOutput, []field{fDisk, fChunk, {"doubt", typeNum}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
