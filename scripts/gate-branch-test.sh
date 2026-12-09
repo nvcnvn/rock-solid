@@ -208,6 +208,11 @@ for m in 1 2; do
 	[ "$longest" -le 900 ] ||
 		{ echo "gate-branch-test: --seeds, 110 hosted jobs elsewhere, $m Mac runners: a Mac job planned for $longest s" >&2; exit 1; }
 done
+# 12-08: in a burst of gates the first took both Macs and every later one planned none, though the Macs' backlog
+# was 15 minutes and hosted's 100: another run's job on a self-hosted runner delays it, it doesn't remove it.
+jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] + [range(4) | {status: "queued", labels: ["self-hosted", "rs-mac"]}]
+	+ [{status: "in_progress", labels: ["self-hosted", "sys2"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+seedsplan "a crowded GitHub, the Macs and sys2 with jobs of another gate" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 # 10 hosted jobs running and none queued leave 10 runners free: the plan of an idle GitHub.
 jq -n '[range(10) | {status: "in_progress", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
 seedsplan "10 hosted jobs running elsewhere" "hosted rs-mac sys2" GITHUB_RUN_ID=6

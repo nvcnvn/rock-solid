@@ -13,9 +13,10 @@
 # gate-plan.sh --seeds prints the JSON matrix of gate.yml's seeds job: each test of scripts/seeds.sh's
 # list split into parts of about 120 s by its seconds in scripts/seed-times.tsv (600 s unlisted), the
 # time one process takes over all its seeds on a hosted runner; longest first, each part to the runner
-# that would end it first: each idle rs-mac runner (by --self-hosted's rules) as a hosted one's 4
-# processes at 3 times their speed but given no part of internal/node, whose seeded tests run much
-# slower on macOS than on a hosted runner, an idle sys2 at a hosted one's speed, and as many hosted
+# that would end it first: each rs-mac runner the plan counts as a hosted one's 4 processes at 3 times
+# their speed but given no part of internal/node, whose seeded tests run much slower on macOS than on a
+# hosted runner, sys2 at a hosted one's speed, each behind the jobs other runs have queued or running
+# on its label, 300 s each over that label's runners, and as many hosted
 # ones as take about 600 s each, at most 20 less the gate's test jobs and, with CONFORM=true, its
 # conform jobs. A hosted job starts behind the hosted jobs other runs have queued or running, 300 s
 # each over the 20 runners less the nightly models' jobs, while the self-hosted runners take parts the
@@ -150,7 +151,6 @@ if [ "${1:-}" = --self-hosted ]; then
 	exit 0
 fi
 if [ "${1:-}" = --seeds ]; then
-	m=$((mac - $(grep -cx rs-mac <<<"$busy" || true))) s=$((sys2 - $(grep -cx sys2 <<<"$busy" || true)))
 	h=$(grep -cx hosted <<<"$busy" || true) n=$(grep -cx nightly <<<"$busy" || true) q=$(grep -cx queued <<<"$busy" || true)
 	# Running hosted jobs delay ours only while no runner is free, which a queued one shows.
 	wait=$((q > 0 ? h * 300 / (n < 20 ? 20 - n : 1) : 0))
@@ -161,14 +161,16 @@ if [ "${1:-}" = --seeds ]; then
 	# their plan. A runner given more takes its jobs one after another.
 	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3' | while read -r pkg test n; do
 		printf '%s %s %s %s\n' "$pkg" "$test" "$n" "$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)"
-	done | jq -Rnc --argjson mac $((m > 0 ? m : 0)) --argjson sys2 $((s > 0 ? s : 0)) --argjson fixed "$fixed" --argjson wait "$wait" '
+	done | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
+		--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" '
 		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | if . == "" then 600 else tonumber end)}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
 			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)", secs: ($t.secs / $k), mac: ($t.pkg != "internal/node")}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
-		| ([1, ([(($total - ($mac * 12 + $sys2 * 4) * (600 + $wait)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
-		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: 12, load: 0, units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: 0, units: []}]
+		| (if $mac > 0 then $bm * 300 / $mac else 0 end) as $dm | ($bs * 300) as $ds
+		| ([1, ([(($total - $mac * 12 * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
+		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: 12, load: ($dm * 12), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
 				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
 			(to_entries | map(select(.value.runner != "rs-mac" or $u.mac)) | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
 			| .[$i].load += $u.secs | .[$i].units += [$u])
