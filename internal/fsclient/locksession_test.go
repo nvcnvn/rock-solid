@@ -45,3 +45,35 @@ func TestAFlockDowngradeWeakensThoughTheSessionLostItsKey(t *testing.T) {
 		t.Fatalf("left locks %+v", h.m.leftLocks)
 	}
 }
+
+// A SETLKW through a handle of session 7, held out by another owner of the mount when the mount
+// takes session 8, is answered EIO: the change frees the owner's lock, and waking nothing would leave
+// the process waiting for a lock nobody holds until a signal.
+func TestASetlkwHeldOutByAnOwnerAcrossASessionChangeIsAnswered(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	fh2 := h.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	w := h.send(lk(fuseproto.OpSetlkw, ino, fh2, 2, 0, wholeFile, fuseproto.LockWrite, false))
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1})
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, LockOwner: 1})
+	if len(h.m.leftLocks) != 0 {
+		t.Fatalf("left locks %+v", h.m.leftLocks)
+	}
+	h.errno(w, EIO)
+}
+
+// A downgrade over two adjacent ranges its owner holds weakens them though the session lost its
+// key, as one over a single range does: Linux never refuses a downgrade.
+func TestADowngradeOverAdjacentRangesWithoutTheKeyWeakens(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 10, 19, fuseproto.LockWrite, false)))
+	b := otherNode(h)
+	b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 9, Live: []uint64{8}})
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 19, fuseproto.LockRead, false)))
+}
