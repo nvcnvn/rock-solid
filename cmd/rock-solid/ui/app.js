@@ -310,7 +310,8 @@ function diskScreen(x) {
   const wear = h("section", {}, h("h2", {}, "Wear", learn("05-the-cleaner-and-free-space.md", "write-amplification-from-scratch", "write amplification")),
     facts(
       x.write_amplification ? fact("write amplification", x.write_amplification.toFixed(1) + " · " + x.write_amplification_verdict,
-        "blocks written per block of data since its store opened, " + x.write_amplification_why) : fact("write amplification", "not measured", "its log has written no data since its store opened, or its node runs a release before the counters"),
+        "blocks written per block of data since its store opened, " + x.write_amplification_why)
+        : d.not_reported_by_its_node ? fact("write amplification", "not reported", "its node was not read, or its report does not name it") : fact("write amplification", "not measured", "its log has written no data since its store opened, or its node runs a release before the counters"),
       d.not_reported_by_its_node ? fact("SMART", "not reported", "its node was not read, or its report does not name it") : hl.smart_error ? fact("SMART", "unread", hl.smart_error) :
         fact("endurance used", hl.wear_percent + "%", "of the drive's rated endurance, as it reports it"),
       !d.not_reported_by_its_node && !hl.smart_error && hl.temperature_kelvin ? fact("temperature", (hl.temperature_kelvin - 273) + " °C",
@@ -428,7 +429,7 @@ function nodesScreen(st) {
     h("td", {}, screenLink("disk", d.disk, "disk " + d.disk), h("div", { class: "none" }, nodeName(d.node))),
     h("td", { class: "s" + d.state }, h("b", { class: "fg" }, d.state_name), d.concerns.map((w) => h("div", { class: "none" }, w))),
     h("td", {}, d.mark, d.drain || d.class_drain ? h("div", { class: "none" }, "draining") : null),
-    h("td", {}, d.not_reported_by_its_node ? h("span", { class: "none" }, "not reported") : d.blocks ? pct(100 * d.fill_blocks / d.blocks) : ""),
+    h("td", {}, d.not_reported_by_its_node ? h("span", { class: "none" }, "not reported") : d.blocks ? pct(100 * d.fill_blocks / d.blocks) : h("span", { class: "none" }, "no size reported")),
     h("td", {}, d.member_ack_p99_us ? (d.member_ack_p99_us / 1000).toFixed(1) + " ms" : h("span", { class: "none" }, "none reported")),
     h("td", {}, errors(d)), h("td", {}, smart(d))));
   const log = g ? [...g.audit_log].reverse() : [];

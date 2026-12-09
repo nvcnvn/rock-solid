@@ -231,62 +231,68 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 }
 
 // diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the
-// same fact rates it: not up (Unavailable, as it serves nothing); holding blocks no copy can give
-// (unrepaired_block, AtRisk); failing (failing_disk, Degraded, or
-// failing_needed, AtRisk, while a degraded PG or group keeps a copy on it); at its write limit, which
-// makes its pool full (pool_full, Unavailable), or within 10 points of it (near_full, Degraded); not
-// reported by its node, so nothing above can be told (Degraded); write amplification "high" once its
-// data written reaches a tenth of its size, so a near-empty or just-opened store's headers and
-// manifests do not count; past its rated endurance, or reaching it within a year (wear); outside
-// its temperature thresholds by the drive's own warning; drained, by an operator or as its class is
-// not its pool's, or in maintenance (maintenance); and, while up, PGs its loss leaves with fewer
-// clean copies than their pool keeps after one loss, at most two, or whose copies no report gives
-// (pg_unknown).
+// same fact rates it, so no disk reads worse than status on the same facts: down in the cluster
+// map (member_down); holding blocks no copy can give (unrepaired_block); failing (failing_disk, or
+// failing_needed while a degraded PG or group keeps a copy on it); at its write limit, which makes
+// its pool full (pool_full), or within 10 points of it (near_full); not reported by its node, so
+// nothing below can be told (node_unreached); write amplification "high" once its data written
+// reaches a tenth of its size, so a near-empty or just-opened store's headers and manifests do not
+// count, or reaching its rated endurance within a year (wear, a forecast, so they only inform);
+// past its rated endurance (worn_out); outside its temperature thresholds by the drive's own warning (over_temperature); in
+// maintenance (maintenance); and, while up, PGs its loss leaves with fewer clean copies than their
+// pool keeps after one loss, at most two (pg_short, as they are short already), or whose copies
+// no report gives (pg_unknown). Draining, by an operator or as its class is not its pool's, only
+// informs, as no rule raises a move.
 func (st *Status) diskVerdict(d *DiskStatus) {
 	d.State, d.Concerns = Healthy, nil
-	raise := func(s State, text string) { d.State, d.Concerns = max(d.State, s), append(d.Concerns, text) }
+	raise := func(rule, text string) {
+		if rule != "" {
+			d.State = max(d.State, RuleByID(rule).Raises)
+		}
+		d.Concerns = append(d.Concerns, text)
+	}
 	up := d.Mark == "up"
 	if !up {
-		raise(Unavailable, d.Mark+" in the cluster map")
+		raise("member_down", d.Mark+" in the cluster map")
 	}
 	if d.Health.Unrepaired > 0 {
-		raise(AtRisk, unrepaired(&d.Health))
+		raise("unrepaired_block", unrepaired(&d.Health))
 	}
 	if d.Failing != "" {
-		s := Degraded
+		rule := "failing_disk"
 		if up && st.keepsNeededCopy(d.Disk) {
-			s = AtRisk
+			rule = "failing_needed"
 		}
-		raise(s, "failing: "+d.Failing)
+		raise(rule, "failing: "+d.Failing)
 	}
 	if up && d.Unreported {
-		raise(Degraded, "not reported by its node: its fill, errors and SMART are not known")
+		raise("node_unreached", "not reported by its node: its fill, errors and SMART are not known")
 	}
 	if d.Blocks > 0 && d.LogFill.LimitBlocks > 0 {
 		fill, limit := 100*float64(d.Fill)/float64(d.Blocks), 100*float64(d.LogFill.LimitBlocks)/float64(d.Blocks)
 		switch {
 		case d.Fill >= d.LogFill.LimitBlocks:
-			raise(Unavailable, fmt.Sprintf("full: %.0f%% live, at its %.0f%% write limit, so its pool refuses writes that add data", fill, limit))
+			raise("pool_full", fmt.Sprintf("full: %.0f%% live, at its %.0f%% write limit, so its pool refuses writes that add data", fill, limit))
 		case fill >= limit-10:
-			raise(Degraded, fmt.Sprintf("near full: %.0f%% live against its %.0f%% write limit", fill, limit))
+			raise("near_full", fmt.Sprintf("near full: %.0f%% live against its %.0f%% write limit", fill, limit))
 		}
 	}
 	if a, verdict, _ := d.writeAmp(); verdict == "high" && d.Blocks > 0 && d.Writes.Data >= d.Blocks/10 {
-		raise(Degraded, fmt.Sprintf("wears fast: write amplification %.1f", a))
+		raise("wear", fmt.Sprintf("wears fast: write amplification %.1f", a))
 	}
 	if h := &d.Health; h.WearPercent >= 100 {
-		raise(Degraded, fmt.Sprintf("past its rated endurance: %d%% used", h.WearPercent))
+		raise("worn_out", fmt.Sprintf("past its rated endurance: %d%% used", h.WearPercent))
 	} else if days, ok := WearDays(h); ok && days < 365 {
-		raise(Degraded, fmt.Sprintf("reaches its wear rating in %d days", days))
+		raise("wear", fmt.Sprintf("reaches its wear rating in %d days", days))
 	}
 	if d.OverTemperature {
-		raise(Degraded, "outside its temperature thresholds, by the drive's own warning")
+		raise("over_temperature", "outside its temperature thresholds, by the drive's own warning")
 	}
 	if d.Drain || d.ClassDrain != "" {
-		raise(Degraded, strings.TrimSuffix("draining: "+d.ClassDrain, ": "))
+		raise("", strings.TrimSuffix("draining: "+d.ClassDrain, ": "))
 	}
 	if d.Maintenance {
-		raise(Degraded, "in maintenance")
+		raise("maintenance", "in maintenance")
 	}
 	if !up {
 		d.StateName = StateName(d.State)
@@ -299,10 +305,10 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 		}
 	}
 	if len(short) > 0 {
-		raise(Degraded, fmt.Sprintf("if it fails, %s left with one clean copy or none: %s", count(len(short), "PG"), pgNames(short)))
+		raise("pg_short", fmt.Sprintf("if it fails, %s left with one clean copy or none: %s", count(len(short), "PG"), pgNames(short)))
 	}
 	if _, unknown := st.oneCopyLeft(d.Disk); len(unknown) > 0 {
-		raise(Degraded, fmt.Sprintf("no report gives the copies of %s: %s", count(len(unknown), "PG"), pgNames(unknown)))
+		raise("pg_unknown", fmt.Sprintf("no report gives the copies of %s: %s", count(len(unknown), "PG"), pgNames(unknown)))
 	}
 	d.StateName = StateName(d.State)
 }

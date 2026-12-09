@@ -471,8 +471,8 @@ func TestNodesScreen(t *testing.T) {
 		for _, d := range st.Disks {
 			latency, temperature = latency || d.AckP99Us > 0, temperature || d.Health.TemperatureK > 0
 			unreadUp := slices.ContainsFunc(st.Nodes, func(n ops.NodeStatus) bool { return n.Node == d.Node && !n.Read }) && d.Mark == "up"
-			if dir == "testdata/rep2" && d.State != ops.Healthy || unreadUp && d.State == ops.Healthy {
-				t.Errorf("%s: disk %d %s %q: a rep2 pool's clean disk is healthy, an up disk on a node not read is not", dir, d.Disk, d.StateName, d.Concerns)
+			if dir == "testdata/rep2" && d.State != ops.Healthy || unreadUp && !d.Unreported || d.State > st.State {
+				t.Errorf("%s: disk %d %s %q under %s: a rep2 pool's clean disk is healthy, an up disk on a node not read says so, and no disk is worse than the cluster", dir, d.Disk, d.StateName, d.Concerns, st.Name)
 			}
 		}
 		for _, g := range st.Groups {

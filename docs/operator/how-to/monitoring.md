@@ -58,10 +58,11 @@ verdict as a document (with `--watch`, one per line). Each command reads the nod
 as one page: the state with its margin, next deadline and action, Now and Coming up, nodes, disks, PGs,
 metadata groups and mounts by state, capacity, rebuilds, and the cluster map beside each node's own report.
 A PG, a disk or a metadata group named opens its own screen, drawn from `explain -o json`'s document for
-it: a PG's copies, each up to date or behind, the mounts it serves and what happens next; a disk's state
-with why it is not healthy (down, failing, near or at its write limit, not reported by its node, wearing
-fast, near or past its rated endurance, outside its temperature thresholds, draining, or a PG its loss
-would leave with fewer clean copies than its pool keeps), the PGs left with one copy if it fails (while it is
+it: a PG's copies, each up to date or behind, the mounts it serves and what happens next; a disk's state,
+never worse than the overview's on the same facts, with each concern: down, failing, near or at its
+write limit, past its rated endurance, outside its temperature thresholds, in maintenance, or a PG its loss
+would leave with fewer clean copies than its pool keeps, and, only informing, not reported by its node,
+wearing fast, reaching its rated endurance within a year, or draining, the PGs left with one copy if it fails (while it is
 down, the PGs short now and when the rebuild starts), its fill, segments, write amplification and wear, and
 its drain command; a group's voters, each up to date, catching up or cut off from the leader, and whether it
 can lose one more node. The metadata groups tile opens every group, worst first, with whether metadata can

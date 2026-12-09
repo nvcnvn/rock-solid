@@ -34,7 +34,7 @@ error    dial tcp 10.0.0.3:9400: i/o timeout
 disk 3    down
 $ rock-solid explain disk 3
 disk 3  down, on node-3
-state    unavailable: down in the cluster map
+state    degraded: down in the cluster map
 down     since 2026-11-28 14:04:30 UTC
 cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)
 heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window

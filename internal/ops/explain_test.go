@@ -396,15 +396,40 @@ func TestDiskVerdictWeighsFillWearAndIfLost(t *testing.T) {
 		{"high amplification on little data", DiskStatus{Disk: 1, Mark: "up", Blocks: 1000, Writes: LogWrites{Data: 99, Disk: 990}}, 3, Healthy, nil},
 		{"too hot", DiskStatus{Disk: 1, Mark: "up", OverTemperature: true}, 3, Degraded, []string{"outside its temperature thresholds, by the drive's own warning"}},
 		{"failing, a short PG keeps its copy", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, 2, AtRisk, []string{"failing: 3 media errors in the last day", "if it fails, 1 PG left with one clean copy or none: 1.0"}},
-		{"wearing out", DiskStatus{Disk: 1, Mark: "up", Health: DiskHealth{WearPercent: 90, WrittenBytes: 90, WrittenDayBytes: 1}}, 3, Degraded, []string{"reaches its wear rating in 10 days"}},
+		{"wearing out", DiskStatus{Disk: 1, Mark: "up", Health: DiskHealth{WearPercent: 90, WrittenBytes: 90, WrittenDayBytes: 1}}, 3, Healthy, []string{"reaches its wear rating in 10 days"}},
 		{"failing", DiskStatus{Disk: 1, Mark: "up", Failing: "3 media errors in the last day"}, 3, Degraded, []string{"failing: 3 media errors in the last day"}},
-		{"down", DiskStatus{Disk: 1, Mark: "down"}, 2, Unavailable, []string{"down in the cluster map"}},
+		{"down", DiskStatus{Disk: 1, Mark: "down"}, 2, Degraded, []string{"down in the cluster map"}},
 	} {
 		st := &Status{PGs: []PGStatus{members(tc.clean)}}
 		d := tc.disk
 		st.diskVerdict(&d)
 		if d.State != tc.state || d.StateName != StateName(tc.state) || !slices.Equal(d.Concerns, tc.want) {
 			t.Errorf("%s: %s (%d) %q, want %s %q", tc.name, d.StateName, d.State, d.Concerns, StateName(tc.state), tc.want)
+		}
+	}
+}
+
+// One fact has one severity: no disk's verdict is worse than the state status gives the same
+// facts, over every rule's scenario and the facts a disk's verdict reads that no rule raises.
+func TestNoDiskIsWorseThanItsCluster(t *testing.T) {
+	disk := map[string]func(c *cluster){
+		"write amplification 6": func(c *cluster) {
+			d := &c.node(1).Disks[0]
+			d.Blocks, d.Writes = 1000, LogWrites{Data: 500, Disk: 3000}
+		},
+		"draining": func(c *cluster) { c.node(10).Ctl.Disks[0].Drain = true },
+	}
+	for id := range scenarios {
+		disk["rule "+id] = scenarios[id]
+	}
+	for name, set := range disk {
+		c := newCluster(1)
+		set(c)
+		st := c.status()
+		for _, d := range st.Disks {
+			if d.State > st.State {
+				t.Errorf("%s: disk %d is %s (%q) while status is %s: %+v", name, d.Disk, d.StateName, d.Concerns, st.Name, st.Now)
+			}
 		}
 	}
 }
@@ -454,12 +479,12 @@ func TestDiskVerdictTakesThePoolsCopiesAsHealthy(t *testing.T) {
 }
 
 // An up disk whose node this collector did not read has no fill, errors or SMART behind its
-// verdict, so it is not called healthy.
-func TestDiskVerdictOnAnUnreadNodeIsNotHealthy(t *testing.T) {
+// verdict, which says so; like node_unreached, that only informs.
+func TestDiskVerdictOnAnUnreadNodeSaysSo(t *testing.T) {
 	c := newCluster(1)
 	c.unread = []uint32{3}
 	for _, d := range c.status().Disks {
-		if d.Disk == 3 && d.State == Healthy {
+		if d.Disk == 3 && !slices.Equal(d.Concerns, []string{"not reported by its node: its fill, errors and SMART are not known"}) {
 			t.Errorf("disk 3 on unread node-3: %s %q", d.StateName, d.Concerns)
 		}
 	}
