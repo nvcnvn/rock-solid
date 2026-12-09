@@ -7,7 +7,9 @@ import (
 )
 
 // SegmentView is a segment that is not free as the cleaner judges it: its state, stream, live
-// blocks and newest record's LSN, what copying or rewriting it would cost once that is known, and
+// blocks, counting those of the durable gated writes not mapped yet (after a restart, every write
+// of a decided PG past the last checkpoint, which the store counted live before it stopped), and
+// its newest record's LSN, what copying or rewriting it would cost once that is known, and
 // Why, "candidate" for a segment the next pass may take, else what keeps it, one of the why*
 // constants or "open" (a lane's), "slot", "quarantined", "no manifest named yet" (no durable
 // segment header names one, so nothing is cleanable) and "past the replay floor" (Newest above
@@ -32,6 +34,7 @@ func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
 		open = append(open, l.Segment)
 	}
 	room, floor := s.log.CleanerRoom(), s.log.ReplayFloor()
+	gated := s.unmappedBlocks()
 	for seg := uint32(1); seg < s.sb.Geometry.SegmentCount; seg++ {
 		u, stream := s.log.Usage(seg)
 		if u.State == disklog.SegmentFree {
@@ -39,7 +42,7 @@ func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
 		}
 		v := SegmentView{Segment: seg, State: [...]string{disklog.SegmentUsed: "used", disklog.SegmentQuarantined: "quarantined",
 			disklog.SegmentSlot: "slot"}[u.State], Stream: [...]string{disklog.Hot: "hot", disklog.Cold: "cold", disklog.Meta: "meta"}[stream],
-			Live: u.Live, Newest: u.Newest}
+			Live: u.Live + gated[seg], Newest: u.Newest}
 		v.Why, v.Cost, _ = s.judge(seg, room)
 		if v.Why == whyNotCleanable {
 			switch {
@@ -56,6 +59,22 @@ func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
 		dst = append(dst, v)
 	}
 	return dst
+}
+
+// unmappedBlocks is each segment's blocks of durable gated writes not mapped yet, which
+// unmappedLive keeps out of the log's live counts.
+func (s *Store) unmappedBlocks() []uint32 {
+	n := make([]uint32, s.sb.SegmentCount)
+	for i := range s.ops {
+		if o := &s.ops[i]; o.kind != 0 && o.req.Gated && !o.mapped && !o.dropped && o.err == nil {
+			for j := range o.items {
+				if it := &o.items[j]; it.state == itemDurable && (it.entry.Kind == disklog.EntryWrite || it.entry.Kind == disklog.EntrySlot) {
+					n[uint64(it.lba)/uint64(s.sb.SegmentBlocks)] += uint32(it.entry.Count)
+				}
+			}
+		}
+	}
+	return n
 }
 
 // Persisting is how many missing lists the store is persisting, whose records are not yet durable.

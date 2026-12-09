@@ -1,8 +1,11 @@
 package chunkstore
 
 import (
+	"maps"
 	"slices"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // The cleaner view agrees with the pass it describes: its candidates are the segments pickVictims
@@ -45,5 +48,35 @@ func TestTheCleanerViewAgreesWithThePass(t *testing.T) {
 	}
 	if len(candidates) == 0 && len(floor) == 0 {
 		t.Fatal("the view shows neither a candidate nor a segment the floor holds")
+	}
+}
+
+// A restart leaves the writes of a decided PG past the last checkpoint unmapped, held for the
+// next decision, so the log's recount gives their segments none of their blocks: the view counts
+// them live as the store did before it stopped, so that inspect on a stopped disk reads what facts read.
+func TestTheCleanerViewCountsTheWritesReplayHolds(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	h.inv.Off(invReads)
+	z := chunk(3)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.gated(z, 0, fill(8*core.BlockSize, 0x5a), 2)
+	h.settle()
+	h.settleChunk(z, h.s.Newest(testPool, z))
+	live := func() map[uint32]uint32 {
+		m := map[uint32]uint32{}
+		for _, v := range h.s.CleanerView(nil) {
+			m[v.Segment] = v.Live
+		}
+		return m
+	}
+	before := live()
+	h.inv.Off(invReplay)
+	restart(h)
+	if g := h.s.Gated(testPool, 1); g[0] != 1 {
+		t.Fatalf("after the restart PG 0 holds %v gated writes, want 1", g)
+	}
+	if after := live(); !maps.Equal(after, before) {
+		t.Fatalf("live blocks per segment %v after the restart, %v before", after, before)
 	}
 }
