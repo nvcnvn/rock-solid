@@ -497,10 +497,10 @@ type replicaPlants struct {
 	// another primary led, so its held writes are ordered again; memberNoFence has a member take a
 	// replicated write without checking its session; belowFloor and readBelowFloor order a write
 	// and serve a read below its floor; readUnsettled serves a read while a version ordered below
-	// its floor waits to commit.
-	fenceOnArrival                                           bool
-	reorderAfterOther                                        bool
-	memberNoFence, belowFloor, readBelowFloor, readUnsettled bool
+	// its floor waits to commit; readAfterFail serves one naming a floor while its interval ends.
+	fenceOnArrival                                                          bool
+	reorderAfterOther                                                       bool
+	memberNoFence, belowFloor, readBelowFloor, readUnsettled, readAfterFail bool
 	// admitPastLimit orders a plain write that adds live data past a member's write_limit.
 	admitPastLimit bool
 	// commitOnOwnLog commits a version once the primary's own log holds it, before its members do;
@@ -1360,7 +1360,7 @@ func (r *Replica) unready() uint64 {
 	return 1
 }
 
-// read serves a client's read at the PG's primary while it may serve reads, once its store holds the read's floor and every version of the chunk it ordered below that floor has committed or failed, a read of a frozen version at any member, and at a member a base its primary fetches, the blocks at the version the primary's index names; it reports whether it parked the read for a newer table.
+// read serves a client's read at the PG's primary while it may serve reads, once its store holds the read's floor and every version of the chunk it ordered below that floor has committed, and, for a read naming a floor, while its interval is not ending: a failed version stays in its store and members until peering decides, which may keep it; a read of a frozen version at any member, and at a member a base its primary fetches, the blocks at the version the primary's index names; it reports whether it parked the read for a newer table.
 func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) (parked bool) {
 	if rd.Recover {
 		return r.recoveryAsked(ctx, ev, rd, out)
@@ -1377,7 +1377,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 	i := r.lead(rd.PG.PG)
 	primary := e != nil && i >= 0 && r.leads[i].serving && rd.PG.Interval >= r.leads[i].since && rd.PG.Interval <= r.leads[i].interval && r.readable(ctx, p, e)
 	base := e != nil && rd.HasAt && rd.PG.Interval == e.Interval && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk != r.cfg.Disk && r.addr(m.Disk) == ev.Peer })
-	if below || e == nil || i >= 0 && !primary {
+	if below || e == nil || i >= 0 && !primary || primary && rd.Floor != 0 && r.leads[i].asking && !r.plant.readAfterFail {
 		rp := r.refusal(rd.PG.PG)
 		rp.Kind = KindReadReply
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)

@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -138,18 +139,34 @@ func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 }
 
 // The fenced holder's write 1.2 is ordered, and stored by disks 1 and 2, before the fence; disk 3's
-// disk fails it, so the primary fails the version and from then on counts it settled. The next
-// holder's read at its floor is answered with 1.1; interval 2 marks disk 3 down and peering keeps
-// 1.2, which every member it reached holds. The next holder, which wrote nothing, then reads the
-// fenced holder's bytes: its data changed under its lock after a read at its floor missed them
-// (check readfloor, item 2: a failed version is settled at the primary, not on its members).
+// disk fails it, so the primary fails the version and its interval ends. A read of the next holder
+// at its floor answered then would return 1.1; interval 2 marks disk 3 down and peering keeps 1.2,
+// which every member it reached holds, so the next holder, which wrote nothing, would then read the
+// fenced holder's bytes: its data changed under its lock (check readfloor, blocker B2; the sessions
+// model's neg-read-after-fail). The primary refuses the read while its interval ends.
 func TestNoFencedHoldersFailedWriteAppearsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 	t.Parallel()
+	if err := readAroundAFailedWrite(t, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Planted, a primary that serves a read naming a floor while its interval ends over a failed
+// version (the sessions model's neg-read-after-fail) lets the next holder's data change under it.
+func TestPlantedReadAfterFailBreaksTheLockRead(t *testing.T) {
+	t.Parallel()
+	if err := readAroundAFailedWrite(t, true); err == nil {
+		t.Fatal("the planted primary served the read at the floor while its interval ended")
+	}
+}
+
+func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
 	c.settle()
 	p := c.primary(pg0)
+	c.reps[p].plant.readAfterFail = readAfterFail
 	c.s.Queue(1, uint32(p), 2_000_000)
 	c.s.Node(2).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
 	w := c.write(pg0, ch, 0, []byte{2})
@@ -179,6 +196,39 @@ func TestNoFencedHoldersFailedWriteAppearsAfterAReadAtItsFloorMissedIt(t *testin
 	c.settle()
 	second, b2 := read()
 	if first.Status == StatusOK && second.Status == StatusOK && b1 != b2 {
-		t.Fatalf("the next holder read %#x (byte %d) at its floor, then %#x (byte %d) with no write of its own", first.Version, b1, second.Version, b2)
+		return fmt.Errorf("the next holder read %#x (byte %d) at its floor, then %#x (byte %d) with no write of its own", first.Version, b1, second.Version, b2)
+	}
+	return nil
+}
+
+// A read at its floor does not wait behind a write ordered at that floor, the lock holder's own:
+// only a version ordered on an older session table may be a fenced holder's.
+func TestAReadAtItsFloorDoesNotWaitForAWriteOrderedAtIt(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 2, Live: []uint64{1}}, 0, 1, 2)
+	atFloor := func(u *Update) { u.Floor = 9 }
+	c.until(c.update(c.pgFields(pg0), ch, 0, []byte{1}, 0, atFloor))
+	c.settle()
+	p := c.primary(pg0)
+	for m := range c.reps {
+		if m != p {
+			c.s.Queue(uint32(m), uint32(p), 2_000_000)
+		}
+	}
+	w := c.update(c.pgFields(pg0), ch, 0, []byte{2}, 0, atFloor)
+	c.runFor(100_000)
+	c.nextID++
+	rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
+	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(p)}
+		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
+		return append(acts, a)
+	})
+	c.runFor(100_000)
+	_, written := c.cl.replies[w]
+	if rp, ok := c.cl.replies[rd.ID]; written || !ok || rp.Status != StatusOK {
+		t.Fatalf("a read at floor 9 beside a write ordered at 9 and held: write answered %v, read answered %v %+v", written, ok, rp)
 	}
 }

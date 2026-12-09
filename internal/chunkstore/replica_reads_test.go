@@ -21,7 +21,7 @@ const (
 	invReadMissing = "a read of a chunk some live member holds is never answered missing while min_live holds"
 	invFencedWrite = "no fenced session's write is applied"
 	invLockOrder   = "every write of a fenced lock holder that completes is ordered before every write of the next holder"
-	invLockRead    = "no write of a fenced lock holder is first acknowledged after a read of the next holder returned a lower version"
+	invLockRead    = "no write of a fenced lock holder is first acknowledged, or read by the next holder, after a read of the next holder returned a lower version"
 	// The epoch change model's AppliedOnce and StaleOnlyHeard as a client sees them.
 	invAppliedOnce    = "a write sent again under its request ID is answered OK under one version"
 	invStaleOnlyHeard = "a write is answered stale only once its client heard a final answer to it"
@@ -66,7 +66,7 @@ type readRun struct {
 	verSession map[chunkVersion]uint64
 	// nextReads is each read of the lock's next holder by its request ID, lowRead the lowest
 	// version such a read of each chunk was answered OK with, and readErr the first session 1
-	// write first acknowledged above it after it was answered.
+	// write first acknowledged, or read by the next holder, above it after it was answered.
 	nextReads map[core.RequestID]core.ChunkID
 	lowRead   map[core.ChunkID]uint64
 	readErr   error
@@ -216,6 +216,9 @@ func (r *readRun) pass(d int, acts []core.Action) {
 			r.acked[k] = true
 		}
 		if ch, ok := r.nextReads[rp.ID]; ok && rp.Kind == KindReadReply {
+			if low, read := r.lowRead[ch]; read && low < rp.Version && r.verSession[chunkVersion{ch, rp.Version}] == 1 && r.readErr == nil {
+				r.readErr = fmt.Errorf("%s: node %d answers the next holder's read %d of %v with session 1's %#x after it read %#x", invLockRead, d, rp.ID, ch, rp.Version, low)
+			}
 			if low, ok := r.lowRead[ch]; !ok || rp.Version < low {
 				r.lowRead[ch] = rp.Version
 			}
