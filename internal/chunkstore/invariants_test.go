@@ -204,7 +204,7 @@ func (h *harness) expectIndex(name string) {
 }
 
 // recoveredIndex compares the index a recovery finished with the one expectIndex kept. It leaves out the chunks either
-// index lists and those replay left gated, with the counts of the records their extents name: replay holds back every
+// index lists and those replay left gated, with the counts of the records and chunk slots their extents name: replay holds back every
 // version of an interval at or past its PG's newest decision, so it may drop or gate what the store had mapped.
 func (h *harness) recoveredIndex() {
 	if h.indexBefore == nil {
@@ -228,7 +228,10 @@ func (h *harness) recoveredIndex() {
 		if c, ok := chunkOfKey(kv[0]); ok && skip[c] {
 			out[kv[0]] = true
 			if e, ok := decodeExtent([]byte(kv[0]), []byte(kv[1])); ok {
-				out[string(binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(nil, uint32(RecordPool)), uint64(e.Header)))] = true
+				out[string(h.s.ix.recordKey(e.Header))] = true
+				if slot, ok := h.s.ix.slotOf(e); ok {
+					out[string(h.s.ix.recordKey(slot))] = true
+				}
 			}
 		}
 	}

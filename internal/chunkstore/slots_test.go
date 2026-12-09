@@ -90,7 +90,6 @@ func TestAGatedWholeChunkWriteGoesToASlot(t *testing.T) {
 	if got := h.readNow(chunkC, 0, core.ChunkSize); !bytes.Equal(got, data) {
 		t.Fatalf("byte %d differs", firstDiff(got, data))
 	}
-	h.inv.Off(invReplay)
 	restart(h)
 	h.holds()
 	h.sync(h.persist(0, 1, 3, nil))

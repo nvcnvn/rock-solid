@@ -306,10 +306,15 @@ func minDiskMiB(cfg Config) uint64 {
 	return lo
 }
 
-// CheckSlots verifies that the chunk slots the log holds in use are exactly those the index's maps refer to and those
-// waiting for the replay floor to pass the gated write that emptied them.
+// CheckSlots verifies that the chunk slots the log holds in use are exactly those the index's maps refer to, those
+// waiting for the replay floor to pass the gated write that emptied them, and those a gated op's durable slot write pins.
 func (s *Store) CheckSlots() error {
 	var referred []core.LBA
+	for _, lba := range s.log.SlotsInUse(nil) {
+		if s.pinned[lba] > 0 {
+			referred = append(referred, lba)
+		}
+	}
 	for _, lba := range s.freed {
 		if s.replayRemaps(uint32(uint64(lba) / uint64(s.sb.SegmentBlocks))) {
 			referred = append(referred, lba)

@@ -138,6 +138,7 @@ func (s *Store) gateFailed(o *op, out *Output) {
 	for j := range o.items {
 		if it := &o.items[j]; it.state == itemDurable {
 			s.unmappedLive(it, -1)
+			// A slot write is its op's last item, so only a failed log leaves one durable in a failed op.
 			s.pinSlot(it)
 		}
 	}
