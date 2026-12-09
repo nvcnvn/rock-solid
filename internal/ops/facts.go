@@ -712,11 +712,12 @@ type LeaderDisk struct {
 	Damped      bool      `json:"damped,omitempty"`
 	Normal      bool      `json:"normal,omitempty"`
 	NormalAgeUs core.Tick `json:"normal_age_us,omitempty"`
-	// Needed is set while a PG the down disk belongs to cannot serve without it, which lifts its
-	// rejoin's wait, and Refilled while placement would refill its member in each such PG, which
-	// keeps flap damping from lifting all the same.
-	Needed   bool `json:"needed_by_pg,omitempty"`
-	Refilled bool `json:"refilled_elsewhere,omitempty"`
+	// Needed is set while a PG the down disk belongs to cannot serve without it, which lifts its rejoin's wait,
+	// Refilled while placement would refill its member in each such PG, which keeps flap damping from lifting
+	// all the same, and Nowhere names the first PG of the down disk whose member placement finds no disk for.
+	Needed   bool    `json:"needed_by_pg,omitempty"`
+	Refilled bool    `json:"refilled_elsewhere,omitempty"`
+	Nowhere  *PGName `json:"no_destination,omitempty"`
 	// SlowKept is set while the disk has been slow for slow_disk_window and stays up, as marking it down would leave a PG below min_live.
 	SlowKept bool `json:"slow_kept,omitempty"`
 }

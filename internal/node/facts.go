@@ -290,6 +290,7 @@ type CtlReport struct {
 	leader  ops.Leader
 	gaps    []meta.DiskGap
 	staged  []meta.Replica
+	disks   []chunkstore.Disk
 	stalls  chunkstore.StallScratch
 	applied uint64
 	held    bool
@@ -423,6 +424,10 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 			ld := ops.LeaderDisk{Disk: d.ID, Mark: marks[mark], HeardAgeUs: now - min(heard, now), Flaps: uint32(flaps)}
 			if mark == chunkstore.MarkDown {
 				ld.DownAgeUs = now - min(since, now)
+				r.disks = c.AppendDisks(r.disks[:0])
+				if pg, none := c.NoDestination(d.ID, r.disks); none {
+					ld.Nowhere = &ops.PGName{Pool: uint32(pg.Pool), PG: pg.Index}
+				}
 				if st, ok := det.Down(d.ID); ok {
 					ld.Cause, ld.Damped, ld.Normal = downCause(st), st.Damped, st.Normal
 					if st.Normal {

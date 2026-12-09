@@ -11,19 +11,20 @@ func (st *Status) coming(rule string) int {
 }
 
 // A rebuild past its time names why it has not started: three copies, each on its own node, with
-// one of three nodes down leave no node to refill on; on a pool whose domain is the disk, a second
-// disk on an up node takes them, so the leader's next pass places them.
+// one of three nodes down leave no node to refill on, and the leader names the first PG stuck; with
+// none named, the leader's next pass places them.
 func TestStatusRebuildWithNowhereToGo(t *testing.T) {
 	c := newCluster(1)
 	c.down(3, 2*3600_000_000)
+	l := c.node(10).Leader
+	l.Disks[2].Nowhere = &PGName{Pool: 1, PG: 0}
 	st := c.status()
 	i := st.coming("rebuild_pending")
-	if i < 0 || !strings.Contains(st.Coming[i].Text, "rebuild of 6 PGs on disk 3 (node-3) has nowhere to go for 6 PGs: pool 1 puts each of its 3 copies on its own node, and only 2 nodes have an up disk to take one") {
+	if i < 0 || !strings.Contains(st.Coming[i].Text, "rebuild of 6 PGs on disk 3 (node-3) has nowhere to go for PG 1.0: pool 1 puts each of its 3 copies on its own node, and only 2 nodes have an up disk to take one") {
 		t.Fatalf("a due rebuild with no node to go to:\n%s", st.Text())
 	}
 	k := c.node(10).Ctl
-	k.Pools[0].FailureDomain = "disk"
-	k.Disks = append(k.Disks, RecordedDisk{Disk: 4, Log: 104, Node: 1, Device: 4, Up: true, Class: "ssd"})
+	l.Disks[2].Nowhere = nil
 	st = c.status()
 	if i := st.coming("rebuild_pending"); i < 0 || !strings.Contains(st.Coming[i].Text, "is due and has not started: each of its PGs has a disk to refill on") {
 		t.Fatalf("a due rebuild with a disk to go to:\n%s", st.Text())
@@ -31,6 +32,22 @@ func TestStatusRebuildWithNowhereToGo(t *testing.T) {
 	k.Disks[2].Hold, k.Disks[2].HoldLeftUs = true, 600_000_000
 	if st = c.status(); !strings.Contains(st.Text(), "rebuild of 6 PGs on disk 3 (node-3) is held until 2026") {
 		t.Fatalf("a held rebuild:\n%s", st.Text())
+	}
+}
+
+// The leader's placement, not a copy of it, says a rebuild has nowhere to go: on an erasure-coded
+// pool with no max_per_domain, which placement reads as no member to any domain, a spare disk of
+// the failure domain does not take the down disk's members.
+func TestStatusRebuildNowhereFromTheLeader(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Pools[0].Replicas, k.Pools[0].Data, k.Pools[0].Parity, k.Pools[0].MaxPerDomain, k.Pools[0].FailureDomain = 0, 4, 2, 0, "disk"
+	k.Disks = append(k.Disks, RecordedDisk{Disk: 4, Log: 104, Node: 1, Device: 4, Up: true, Class: "ssd"})
+	c.down(3, 2*3600_000_000)
+	c.node(10).Leader.Disks[2].Nowhere = &PGName{Pool: 1, PG: 2}
+	st := c.status()
+	if i := st.coming("rebuild_pending"); i < 0 || !strings.Contains(st.Coming[i].Text, "has nowhere to go for PG 1.2: pool 1 puts its 6 members at most 0 to a disk, and only 3 disks have an up disk to take one") {
+		t.Fatalf("a due rebuild placement finds nowhere for:\n%s", st.Text())
 	}
 }
 

@@ -212,6 +212,47 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 	}
 }
 
+// A storage node down past node_down_after while every other disk drains leaves its disk's members
+// nowhere to go, and the leader's facts name the first PG placement finds no disk for.
+func TestLeaderFactsNameAPGWithNowhereToGo(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	r.until(5*Interval, func() bool { return false })
+	l := r.leader()
+	if l < 0 {
+		t.Fatal("no voter leads")
+	}
+	id, c := uint32(l)+firstVoter, r.vs[l].h.Control()
+	down := uint32(firstStore + len(devicesOn) - 1)
+	var disk uint32
+	c.EachDisk(func(d meta.DiskEntry) {
+		if d.Node == down {
+			disk = d.ID
+		} else if err := c.Drain(d.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	r.crash(down, 600*Interval, r.s.Time()+600*Interval)
+	ctx := r.s.Node(id).Context()
+	var rep CtlReport
+	var f ops.Facts
+	var ld ops.LeaderDisk
+	if !r.until(60*Interval, func() bool {
+		f.Reset()
+		rep.Facts(&ctx, r.vs[l].h, id, 1, &f)
+		i := slices.IndexFunc(f.Leader.Disks, func(d ops.LeaderDisk) bool { return d.Disk == disk })
+		ld = f.Leader.Disks[i]
+		return ld.Mark == "down"
+	}) {
+		t.Fatalf("disk %d on the crashed node never read down: %+v", disk, ld)
+	}
+	if ld.Nowhere == nil || !slices.ContainsFunc(f.Ctl.Table.Pools[0].PGs[ld.Nowhere.PG].Members, func(m ops.TableMember) bool { return m.Disk == disk }) {
+		t.Fatalf("the leader names %+v for down disk %d", ld.Nowhere, disk)
+	}
+}
+
 // A facts request copies the device's part on its loop between writes, reusing the part's arrays:
 // the copy allocates nothing, and writes allocate as often with facts requested as without. The
 // allocs/op and B/op reported are the device's own, the simulated disk's and the harness's left

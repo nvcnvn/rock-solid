@@ -79,78 +79,48 @@ func (v *view) rebuildItems(st *Status) {
 		case after > d.DownAgeUs:
 			text = head + " starts " + at(int64(after-d.DownAgeUs)) + " unless it returns"
 		default:
-			text = head + " " + v.nowhere(st, d.Disk)
+			text = head + " " + v.nowhere(d.Disk)
 		}
 		st.Coming = append(st.Coming, item("rebuild_pending", text, explainDisk(d.Disk)))
 	}
 }
 
-// nowhere says why a due rebuild of disk's members has not started: the first pool whose failure
-// domains leave a PG of it no disk to refill on, or, with a disk for each, that the leader has not
-// placed them yet.
-//
-// ponytail: eligibility is placement's (chunkstore placer.eligible) over the record's marks, less
-// the log reserve and the target, which only the leader's fills give; a full disk the pool still
-// counts reads as a destination.
-func (v *view) nowhere(st *Status, disk uint32) string {
-	if v.ctl == nil {
-		return "is due and has not started; no control-plane voter was read to say why"
+// nowhere says why a due rebuild of disk's members has not started: the first PG the leader's
+// placement finds no disk for, with its pool's failure-domain rule and the domains holding an up
+// disk, or, with none, that the leader has not placed them yet.
+func (v *view) nowhere(disk uint32) string {
+	if v.ctl == nil || v.leader == nil {
+		return "is due and has not started; no leading control-plane voter was read to say why"
 	}
-	rec := func(id uint32) *RecordedDisk {
-		i := slices.IndexFunc(v.ctl.Disks, func(x RecordedDisk) bool { return x.Disk == id })
-		if i < 0 {
-			return nil
-		}
-		return &v.ctl.Disks[i]
+	i := slices.IndexFunc(v.leader.Disks, func(l LeaderDisk) bool { return l.Disk == disk })
+	if i < 0 || v.leader.Disks[i].Nowhere == nil {
+		return "is due and has not started: each of its PGs has a disk to refill on, so the leader's next pass places them"
 	}
-	for _, p := range v.ctl.Pools {
-		domain, per, width := cmp.Or(p.FailureDomain, chunkstore.DomainNode), max(p.MaxPerDomain, 1), p.Data+p.Parity
-		if width == 0 {
-			per, width = 1, p.Replicas
+	pg := *v.leader.Disks[i].Nowhere
+	text := fmt.Sprintf("has nowhere to go for PG %d.%d", pg.Pool, pg.PG)
+	j := slices.IndexFunc(v.ctl.Pools, func(p Pool) bool { return p.Pool == pg.Pool })
+	if j < 0 {
+		return text
+	}
+	p := v.ctl.Pools[j]
+	domain := cmp.Or(p.FailureDomain, chunkstore.DomainNode)
+	var room []uint32
+	for _, x := range v.ctl.Disks {
+		of := x.Node
+		if domain == chunkstore.DomainDisk {
+			of = x.Disk
 		}
-		of := func(x *RecordedDisk) uint32 {
-			if domain == chunkstore.DomainDisk {
-				return x.Disk
-			}
-			return x.Node
-		}
-		var room []uint32
-		for i := range v.ctl.Disks {
-			x := &v.ctl.Disks[i]
-			if x.Up && !x.Gone && !x.Drain && !x.Maintenance && (p.DiskClass == "" || x.Class == p.DiskClass) && !slices.Contains(room, of(x)) {
-				room = append(room, of(x))
-			}
-		}
-		stuck := 0
-		for _, pg := range st.PGs {
-			if pg.Pool != p.Pool || !slices.ContainsFunc(pg.Members, func(m PGMember) bool { return m.Disk == disk && !m.Leaving }) {
-				continue
-			}
-			free := false
-			for _, dom := range room {
-				used := 0
-				for _, m := range pg.Members {
-					if x := rec(m.Disk); m.Disk != disk && !m.Leaving && x != nil && of(x) == dom {
-						used++
-					}
-				}
-				free = free || used < int(per)
-			}
-			if !free {
-				stuck++
-			}
-		}
-		if stuck > 0 {
-			each := fmt.Sprintf("each of its %d copies on its own %s", width, domain)
-			if per > 1 {
-				each = fmt.Sprintf("its %d members at most %d to a %s", width, per, domain)
-			}
-			has := count(len(room), domain) + " have"
-			if len(room) == 1 {
-				has = "1 " + domain + " has"
-			}
-			return fmt.Sprintf("has nowhere to go for %s: pool %d puts %s, and only %s an up disk to take one", count(stuck, "PG"), p.Pool, each, has)
+		if x.Up && !x.Gone && !x.Drain && !x.Maintenance && (p.DiskClass == "" || x.Class == p.DiskClass) && !slices.Contains(room, of) {
+			room = append(room, of)
 		}
 	}
-	return "is due and has not started: each of its PGs has a disk to refill on, so the leader's next pass places them"
+	each := fmt.Sprintf("each of its %d copies on its own %s", p.Replicas, domain)
+	if p.Data > 0 {
+		each = fmt.Sprintf("its %d members at most %d to a %s", p.Data+p.Parity, p.MaxPerDomain, domain)
+	}
+	has := count(len(room), domain) + " have"
+	if len(room) == 1 {
+		has = "1 " + domain + " has"
+	}
+	return fmt.Sprintf("%s: pool %d puts %s, and only %s an up disk to take one", text, p.Pool, each, has)
 }
