@@ -47,7 +47,7 @@ func TestRecoveryLateOnlyForAReplyItsDecisionReads(t *testing.T) {
 		{"a later interval decides next", []trace.Record{decide(iv + 2)}, false},
 	} {
 		g := &gen{decisions: map[[3]uint64]bool{{node, pg, iv}: true}, replies: map[[3]uint64]map[uint64]*reply{
-			{node, pg, iv + 1}: {node: {chunks: map[uint64][3]uint64{chunk: {0, 0, 1}}}},
+			{node, pg, iv + 1}: {node: {chunks: map[uint64][4]uint64{chunk: {0, 0, 1}}}},
 		}}
 		if got := g.repliedLater(node, pg, chunk, iv, c.rest); got != c.want {
 			t.Errorf("%s: repliedLater %v, want %v", c.name, got, c.want)
@@ -69,7 +69,7 @@ func TestRecoveryLateForAReplyListingNothingThatItsDecisionListed(t *testing.T) 
 	const node, pg, chunk, iv = 1, 7, 9, 3
 	for _, listed := range []bool{false, true} {
 		g := &gen{decisions: map[[3]uint64]bool{{node, pg, iv}: true, {node + 1, pg, iv + 1}: true}, listedBy: map[[4]uint64]bool{},
-			replies: map[[3]uint64]map[uint64]*reply{{node + 1, pg, iv + 1}: {node: {chunks: map[uint64][3]uint64{chunk: {5, 5, 0}}}}}}
+			replies: map[[3]uint64]map[uint64]*reply{{node + 1, pg, iv + 1}: {node: {chunks: map[uint64][4]uint64{chunk: {5, 5, 0}}}}}}
 		if listed {
 			g.listedBy[[4]uint64{pg, iv + 1, node, chunk}] = true
 		}
@@ -157,6 +157,47 @@ func TestRunCountsADecisionsListingInRepliedLater(t *testing.T) {
 		}
 		if got := runOf(pg, recs...).repliedLater(1, pg, c, iv, nil); got != listed {
 			t.Errorf("decision listed %v: repliedLater %v", listed, got)
+		}
+	}
+}
+
+func TestRunWritesAReplysDoubtInItsPeerLine(t *testing.T) {
+	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
+	recs := []trace.Record{rec(0, trace.OutSend, 1, c, pg, 4096, 1),
+		rec(1, trace.OutReply, pg, iv, 1, 1), rec(1, trace.OutReplyChunk, 1, c, v, v, 0),
+		rec(1, trace.OutReply, pg, iv, 2, 1), rec(1, trace.OutReplyChunk, 2, c, 0, 0, 0), rec(1, trace.OutReplyDoubt, 2, c, v+1),
+		rec(1, trace.OutDecide, pg, iv)}
+	g := runOf(pg, recs...)
+	peer := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"peer"`) })
+	if peer < 0 {
+		t.Fatalf("no peer line: lines %q", g.lines)
+	}
+	for _, want := range []string{"[d |-> 1, c |-> 1, whole |-> " + ver(v) + ", logged |-> " + ver(v) + ", list |-> -1, decided |-> 1, doubt |-> 0]",
+		"[d |-> 2, c |-> 1, whole |-> 0, logged |-> 0, list |-> -1, decided |-> 1, doubt |-> " + ver(v+1) + "]"} {
+		if !strings.Contains(g.lines[peer], want) {
+			t.Errorf("peer line %q lacks %q", g.lines[peer], want)
+		}
+	}
+}
+
+func TestRunWritesARestartsDoubtFromItsDisksNextReply(t *testing.T) {
+	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
+	send := rec(0, trace.OutSend, 1, c, pg, 4096, 1)
+	reply := []trace.Record{rec(0, trace.OutReply, pg, iv, 2, 1), rec(0, trace.OutReplyChunk, 2, c, 0, 0, 0), rec(0, trace.OutReplyDoubt, 2, c, v)}
+	for _, tc := range []struct {
+		name string
+		recs []trace.Record
+		want string
+	}{
+		{"its reply", append([]trace.Record{send, rec(1, trace.EvCrash)}, reply...), "dbt |-> <<" + ver(v) + ">>"},
+		{"no reply", []trace.Record{send, rec(1, trace.EvCrash)}, "dbt |-> <<-1>>"},
+		{"a reply after the next crash", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.EvCrash)}, reply...), "dbt |-> <<-1>>"},
+		{"a reply after a persisted decision", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.OutPersisted, pg, iv, 2)}, reply...), "dbt |-> <<-1>>"},
+	} {
+		g := runOf(pg, tc.recs...)
+		restart := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"restart"`) })
+		if restart < 0 || !strings.Contains(g.lines[restart], tc.want) {
+			t.Errorf("%s: restart line %d lacks %q: lines %q", tc.name, restart, tc.want, g.lines)
 		}
 	}
 }

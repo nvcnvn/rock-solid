@@ -326,6 +326,9 @@ func noteReply(pg core.PGID, interval, disk, decided uint32, chunks []ChunkPeer,
 			list = c.Kept + 1
 		}
 		out.note(trace.OutReplyChunk, uint64(disk), c.Chunk.Hash(), c.Whole, c.Logged, list)
+		if c.Doubt != 0 {
+			out.note(trace.OutReplyDoubt, uint64(disk), c.Chunk.Hash(), c.Doubt, 0, 0)
+		}
 	}
 }
 

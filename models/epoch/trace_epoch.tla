@@ -59,6 +59,17 @@ RecoveryTorn(r) ==
     \E i \in 1..line - 1 : /\ Trace[i].k = "mayrecover" /\ Trace[i].n = dnode[r.d]
                           /\ Trace[i].c = r.c /\ Trace[i].v = r.logged
 
+\* The versions in doubt after a restart line's replay: those the disk's next
+\* reply reports (dbt), or, where none comes before the doubt ends or the node
+\* restarts again (-1), a rotted record's alone, as no torn one is read: the
+\* next restart's line names it if its replay finds it again.
+RestartDoubts(l) ==
+    LET d == ddisk[l.n]
+    IN \A c \in Chunk :
+         IF l.dbt[c] >= 0
+         THEN dbt'[d][c] = l.dbt[c]
+         ELSE dbt'[d][c] \in {dbt[d][c], Max({dbt[d][c], Newest(dlog[d][c])})}
+
 \* On a chunk the disk lists, the store's replay may drop fewer of the versions
 \* it logged than Held does: ReplayDrops gates every version past the disk's
 \* persisted decision, where the store holds back only those past its replay
@@ -81,6 +92,7 @@ ReplyMatches(l) ==
               /\ r.list # NoMiss
               /\ RecoveryTorn(r)
         /\ Reply(r.d, r.c).list = r.list
+        /\ Reply(r.d, r.c).doubt = r.doubt
         /\ Decided1(Reply(r.d, r.c).decided) = Decided1(r.decided)
 
 \* The decision's U: the up members whose reply shows a version logged above the
@@ -272,6 +284,7 @@ Line(l) ==
              /\ \E r \in {x \in ownw : x.c = l.c /\ x.v = l.v} : OwnFail(l.n, r)
     \/ /\ l.k = "restart"
        /\ Restart(l.n)
+       /\ RestartDoubts(l)
     \/ /\ l.k = "format"
        /\ Format(l.n)
     \/ /\ l.k = "lost"

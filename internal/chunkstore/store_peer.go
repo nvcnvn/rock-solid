@@ -157,11 +157,16 @@ func (s *Store) gates(e *disklog.Entry) bool {
 	return d != 0 && intervalOf(e.Version) >= d
 }
 
-// doubted keeps the chunk writes replay dropped as a torn tail, as items of their versions.
+// doubted keeps the chunk writes replay dropped as a torn tail, as items of their versions, but for those of an
+// interval before the newest decision the disk persisted for their PG: written after that marker, such a write is a
+// recovery's copy of a version the decision settled, and the chunk stays listed for it.
 func (s *Store) doubted(es []disklog.Entry) []item {
 	d := s.doubt[:0]
+	const finest = 1 << 31
 	for _, e := range es {
-		d = append(d, item{entry: e})
+		if intervalOf(e.Version) >= s.ix.Decided(e.Pool, core.PGIndexOf(e.Chunk.Hash(), finest), finest) {
+			d = append(d, item{entry: e})
+		}
 	}
 	return d
 }

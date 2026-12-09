@@ -466,3 +466,16 @@ func TestAMemberLeftOffUnderAPartNoCrashLeftReadsTheKeptVersion(t *testing.T) {
 		}
 	}
 }
+
+// A torn write of an interval before the disk's decision for its PG, a recovery's copy logged after that
+// marker, is left out of doubt; one of the decided interval or later stays in it.
+func TestReplayDoubtsNoVersionBeforeTheDisksDecision(t *testing.T) {
+	h := newHarness(t, testConfig())
+	c := inPG(0, 1, 1)[0]
+	h.sync(h.persist(0, 1, 6, nil))
+	got := h.s.doubted([]disklog.Entry{{Kind: disklog.EntryWrite, Pool: testPool, Chunk: c, Version: MakeVersion(5, 18)},
+		{Kind: disklog.EntryWrite, Pool: testPool, Chunk: c, Version: MakeVersion(6, 1)}})
+	if len(got) != 1 || got[0].entry.Version != MakeVersion(6, 1) {
+		t.Fatalf("in doubt %+v, want version 6.1 alone", got)
+	}
+}

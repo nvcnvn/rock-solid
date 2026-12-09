@@ -94,7 +94,7 @@ func (g *gen) peerText(key [3]uint64, kept, listed []string) string {
 			if cv[2] != 0 {
 				list = ver(cv[2] - 1)
 			}
-			rep = append(rep, fmt.Sprintf("[d |-> %d, c |-> %d, whole |-> %s, logged |-> %s, list |-> %s, decided |-> %d]", g.disk(d), g.chunk(h), ver(cv[0]), ver(cv[1]), list, x.decided))
+			rep = append(rep, fmt.Sprintf("[d |-> %d, c |-> %d, whole |-> %s, logged |-> %s, list |-> %s, decided |-> %d, doubt |-> %s]", g.disk(d), g.chunk(h), ver(cv[0]), ver(cv[1]), list, x.decided, ver(cv[3])))
 		}
 	}
 	return fmt.Sprintf(`k |-> "peer", n |-> %d, p |-> %d, iv |-> %d, j |-> {%s}, kept |-> <<%s>>, listed |-> {%s}, rep |-> {%s}`,

@@ -82,6 +82,7 @@ epoch/ci-rot-down.cfg	107
 epoch/ci-rot-every-copy.cfg	70
 epoch/neg-doubt-reached-only.cfg	41
 epoch/ci-rot-refill.cfg	86
+epoch/ci-rot-torn.cfg	200
 epoch/ci-rot.cfg	144
 epoch/ci-sources-lister-one.cfg	597
 epoch/ci-sources-lister.cfg	147
