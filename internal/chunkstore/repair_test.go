@@ -244,4 +244,17 @@ func TestABadBlockInAChunkSlotIsLeftInItsSlot(t *testing.T) {
 	if sc := c.reps[m].Store().ScrubStats(); sc.Passes == 0 {
 		t.Fatalf("the scrub made no pass: %+v", sc)
 	}
+	if lost := c.reps[m].Store().Unrepaired(); len(lost) != 0 {
+		t.Fatalf("a slot block another member gave counts lost: %+v", lost)
+	}
+	for d := range 3 {
+		if d != m {
+			c.rotAt(d, ch, 5, 0)
+		}
+	}
+	c.runFor(10_000_000)
+	c.settle()
+	if lost := c.reps[m].Store().Unrepaired(); len(lost) != 1 || lost[0].Block != 5 || lost[0].LBA != bad {
+		t.Fatalf("a slot block no member holds whole: unrepaired %+v", lost)
+	}
 }
