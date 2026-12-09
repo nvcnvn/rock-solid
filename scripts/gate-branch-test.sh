@@ -129,7 +129,8 @@ for plant in $(sed -n 's/^	{"\([a-zA-Z]*\)", func(r \*primaryRun).*/\1/p' intern
 	for part in resend slow rest1 rest2; do ! mine "$plant" || parts+=" $part"; done
 	[ "$(wc -w <<<"$parts")" -eq 1 ] || { echo "gate-branch-test: conform.sh plants: $plant is in parts:$parts" >&2; exit 1; }
 done
-plan "the Mac running seeds jobs" "hosted rs-mac sys2" SEEDS="$seeds"
+# Mac seeds jobs of a million seconds outlast the plan whatever scripts/model-times.tsv says.
+plan "the Mac running seeds jobs" "hosted sys2" SEEDS="$(jq -c 'map(if .runner == "rs-mac" then .secs = 1e6 else . end)' <<<"$seeds")"
 [ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$jobs")" -lt "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$idle")" ] ||
 	{ echo "gate-branch-test: plan, the Mac running seeds jobs: as many model jobs on rs-mac as with the Mac idle" >&2; exit 1; }
 # The heartbeat's ":F", the Mac ledger's cpu free of other work, counts one runner per 4 cpu, a runner's job's booking.
