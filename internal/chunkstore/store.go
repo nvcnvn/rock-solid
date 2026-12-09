@@ -129,19 +129,6 @@ type Reply struct {
 	Err     error
 }
 
-// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed; Map is the frozen map's version the copy was read from, 0 for the live map.
-type BaseFetch struct {
-	ID      uint64
-	Pool    core.PoolID
-	Chunk   core.ChunkID
-	Block   uint16
-	Version uint64
-	Map     uint64
-	LBA     core.LBA
-	Sum     uint32
-	Summed  bool
-}
-
 // Output is the actions and replies of calls into the store, reused by the caller: Bases asks for gated writes' bases from other members; Ordered hands over each gated write's or punch's merged blocks as it is ordered (a write's whole blocks, a punch's merged edge blocks, none for a punch without them) in a buffer the caller frees, and Logged answers it once its records are durable or have failed; Mail is what a restart's replay sends the shards on the round driver, for the caller to hand each one's loop; Rebuilt reports that the index started a rebuild, after which the store holds what a restart would.
 type Output struct {
 	Actions []core.Action
@@ -339,6 +326,10 @@ type plants struct {
 	rewriteNoSteps bool
 	// mapOnCommit maps a gated op when it commits, ahead of earlier versions still uncommitted.
 	mapOnCommit bool
+	// repairLate maps a repair's copy over whatever version the live map stores the block at when it
+	// lands, repairAnyVersion takes any member's copy, mergeOnRot merges a partial write on a base
+	// whose checksum failed (models/epoch's neg-repair-late, neg-repair-any-version, neg-repair-merge-on-rot).
+	repairLate, repairAnyVersion, mergeOnRot bool
 }
 
 // Store is the single-node ChunkStore of one disk: its log, its chunk index and the operations on them.

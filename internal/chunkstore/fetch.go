@@ -146,11 +146,14 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, part uint64, derr core.Di
 			return
 		}
 	}
+	oi := f.op
+	o := &s.ops[oi]
+	if s.plant.mergeOnRot && o.kind != opRead && errors.Is(f.err, disklog.ErrBadChecksum) {
+		f.err = nil
+	}
 	if f.err == nil {
 		s.keep(ctx, f)
 	}
-	oi := f.op
-	o := &s.ops[oi]
 	remote := s.repair(f, o, out)
 	if f.err != nil && o.err == nil && !remote {
 		o.err = f.err

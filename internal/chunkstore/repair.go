@@ -31,13 +31,35 @@ const MaxUnrepaired = 4096
 // errNoCopy ends a base fetch every other member was asked for and none could give.
 var errNoCopy = errors.New("chunkstore: no member holds a good copy of the block")
 
+// BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed; Map is the frozen map's version the copy was read from, 0 for the live map.
+type BaseFetch struct {
+	ID      uint64
+	Pool    core.PoolID
+	Chunk   core.ChunkID
+	Block   uint16
+	Version uint64
+	Map     uint64
+	LBA     core.LBA
+	Sum     uint32
+	Summed  bool
+}
+
 // repairs is read repair's state: the bad blocks of the fetch being verified, with the checksum
 // their record header gives when it is sound, the copies sent to the log, and the blocks lost here.
 type repairs struct {
 	bad   []badBlock
 	sent  []disklog.Ticket
 	lost  []UnrepairedBlock
+	done  []repaired
 	stats RepairStats
+}
+
+// repaired is a repair's copy made durable, for the replica's Repaired trace record: the version of
+// its bytes and the version the live map stores the block at in the copy, 0 when it mapped nothing.
+type repaired struct {
+	chunk           core.ChunkID
+	block           uint16
+	version, mapped uint64
 }
 
 // baseFetch is a block the replica asks the PG's other members for in turn, from member tried,
@@ -270,7 +292,7 @@ func (s *Store) rewrite(ctx *core.Context, f BaseFetch, buf core.IOBuf) {
 		return
 	}
 	sum := f.Sum
-	if !f.Summed {
+	if !f.Summed || s.plant.repairAnyVersion {
 		sum = core.CRC32C(ctx.Pool.Bytes(b))
 	}
 	it := []disklog.Item{{Entry: disklog.CopyEntry(f.Pool, f.Chunk, f.Version, f.Block, 1, f.LBA), Buf: b, CRCs: []uint32{sum}}}
@@ -298,10 +320,19 @@ func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool 
 		return true
 	}
 	s.entry[0], s.payload[0] = ev.Entries[i], ev.Payloads[i]
+	c := &s.entry[0]
+	if cur, _ := s.ix.Lookup(c.Pool, c.Chunk, c.First); s.plant.repairLate && cur.LBA != 0 {
+		c.Version, c.Source = cur.Version, cur.BlockLBA(c.First)
+	}
 	s.apply = disklog.Event{Kind: disklog.Durable, LSN: ev.LSN, LBA: ev.LBA, HeaderBlocks: ev.HeaderBlocks, Entries: s.entry[:], Payloads: s.payload[:]}
 	if err := s.ix.Apply(&s.apply); err != nil {
 		panic("chunkstore: the index refused a repair's copy: " + err.Error())
 	}
+	d := repaired{chunk: c.Chunk, block: c.First, version: ev.Entries[i].Version}
+	if e, _ := s.ix.Lookup(c.Pool, c.Chunk, c.First); e.BlockLBA(c.First) == ev.LBA+core.LBA(ev.HeaderBlocks)+core.LBA(ev.Payloads[i]/core.BlockSize) {
+		d.mapped = e.Version
+	}
+	s.rep.done = append(s.rep.done, d)
 	s.reportLive()
 	if s.rec == nil {
 		s.freeSlots(false)
@@ -348,7 +379,7 @@ func (r *Replica) baseReply(ctx *core.Context, rp *Response, buf core.IOBuf, out
 	if i < 0 {
 		return false
 	}
-	if !r.bases[i].answered(ctx, rp, buf) {
+	if !r.bases[i].answered(ctx, rp, buf) && !(r.st.plant.repairAnyVersion && rp.Status == StatusOK && buf != core.NoBuf) {
 		freeBuf(ctx, buf)
 		r.askBase(ctx, i, out)
 		return true

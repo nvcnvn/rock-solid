@@ -41,6 +41,10 @@ func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
 		}
 		x.trims = x.trims[:0]
 	}
+	for _, d := range r.st.rep.done {
+		out.note(trace.OutRepaired, d.chunk.Hash(), uint64(d.block), d.version, d.mapped, 0)
+	}
+	r.st.rep.done = r.st.rep.done[:0]
 	r.reportRecovered(false, out)
 	r.storeHealth(ctx, out)
 	out.Actions = append(out.Actions, r.sout.Actions...)
