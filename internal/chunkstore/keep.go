@@ -147,7 +147,7 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 	}
 	for _, c := range g {
 		for _, v := range [2]uint64{c.Whole, c.Doubt} {
-			if v > k.kept && (own || intervalOf(v) >= ls) && (v == c.Whole || sourced(e, replies, g, v)) && keeps(e, replies, g, v, plant) {
+			if v > k.kept && (own || intervalOf(v) >= ls) && (v == c.Whole || sourced(e, replies, g, v, plant)) && keeps(e, replies, g, v, plant) {
 				k.kept = v
 			}
 		}
@@ -159,9 +159,12 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 // member up in v's interval was not reached and may. One every member up in its interval answered for without holding
 // it whole, as a crash tearing it on every member leaves it, is dropped rather than kept with no source; one a member
 // down at peering may hold is kept, unfound until that member answers.
-func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64) bool {
+func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant replicaPlants) bool {
 	if slices.ContainsFunc(g, func(c replyChunk) bool { return c.Whole >= v }) {
 		return true
+	}
+	if plant.doubtReachedOnly {
+		return false
 	}
 	return slices.ContainsFunc(membersIn(e, intervalOf(v)), func(m Member) bool {
 		return m.Mark == MarkUp && !slices.ContainsFunc(replies, func(r peerReply) bool { return r.disk == m.Disk })
