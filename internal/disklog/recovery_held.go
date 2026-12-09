@@ -164,3 +164,25 @@ func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
 	}
 	return true
 }
+
+// hasFirst reports whether a used segment's block 1 holds the record written with its header.
+func (info *segInfo) hasFirst() bool { return info.first.ok && info.first.seq == info.seq }
+
+// doubt keeps the chunk writes of a record replay drops past the end of the log when it is torn,
+// a chunk block of it bad with no header vouching for it, or follows one: rot and a torn write look
+// alike there, so the record may have been acknowledged, and its owner reports its versions in
+// doubt rather than as never logged.
+func (r *Recovery) doubt(d *DecodedRecord, torn bool) {
+	if !torn && len(r.doubted) == 0 {
+		return
+	}
+	for _, e := range d.Entries {
+		if e.Kind == EntryWrite || e.Kind == EntryPunch || e.Kind == EntrySlot {
+			r.doubted = append(r.doubted, e)
+		}
+	}
+}
+
+// Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
+// headers checked: each may have been acknowledged before a block of it rotted.
+func (r *Recovery) Doubted() []Entry { return r.doubted }

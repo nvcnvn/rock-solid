@@ -42,7 +42,7 @@ func (s *Store) PeerState(pool core.PoolID, pg, pgs uint32, dst []ChunkPeer) ([]
 			dst = s.peerGated(dst, n, cs)
 		}
 	}
-	return dst, s.ix.Decided(pool, pg, pgs), nil
+	return s.peerDoubt(dst, n, pool, pg, pgs), s.ix.Decided(pool, pg, pgs), nil
 }
 
 // peerGated folds chunk cs's gated writes and punches into its report among dst[from:], adding
@@ -143,4 +143,54 @@ func (s *Store) gateFailed(o *op, out *Output) {
 			}
 		}
 	}
+}
+
+// gates reports whether replay holds entry e back: a write, punch or writer of an interval at or past the
+// newest decision the disk persisted for a PG holding its chunk, at any PG count.
+func (s *Store) gates(e *disklog.Entry) bool {
+	if !heldKind(e.Kind) || s.plant.mapOnReplay {
+		return false
+	}
+	// ponytail: up to 32 index lookups per replayed entry; cache per PG if replay time matters.
+	const finest = 1 << 31
+	d := s.ix.Decided(e.Pool, core.PGIndexOf(e.Chunk.Hash(), finest), finest)
+	return d != 0 && intervalOf(e.Version) >= d
+}
+
+// doubted keeps the chunk writes replay dropped as a torn tail, as items of their versions.
+func (s *Store) doubted(es []disklog.Entry) []item {
+	d := s.doubt[:0]
+	for _, e := range es {
+		d = append(d, item{entry: e})
+	}
+	return d
+}
+
+// undoubt forgets the versions in doubt of the PG whose decision marker e the disk persisted: the
+// decision kept such a version and lists the chunk for it, or dropped it.
+func (s *Store) undoubt(e *disklog.Entry) {
+	if e.Kind != disklog.EntryDecision {
+		return
+	}
+	s.doubt = slices.DeleteFunc(s.doubt, func(it item) bool {
+		return it.entry.Pool == e.Pool && core.PGIndexOf(it.entry.Chunk.Hash(), uint32(e.Length)) == e.Owner
+	})
+}
+
+// peerDoubt folds the versions in doubt of PG pg into its report among dst[from:], adding one for a
+// chunk the report does not name.
+func (s *Store) peerDoubt(dst []ChunkPeer, from int, pool core.PoolID, pg, pgs uint32) []ChunkPeer {
+	for i := range s.doubt {
+		e := &s.doubt[i].entry
+		if e.Pool != pool || core.PGIndexOf(e.Chunk.Hash(), pgs) != pg {
+			continue
+		}
+		j := slices.IndexFunc(dst[from:], func(c ChunkPeer) bool { return c.Chunk == e.Chunk })
+		if j < 0 {
+			dst = append(dst, ChunkPeer{Chunk: e.Chunk})
+			j = len(dst) - 1 - from
+		}
+		dst[from+j].Doubt = max(dst[from+j].Doubt, e.Version)
+	}
+	return dst
 }

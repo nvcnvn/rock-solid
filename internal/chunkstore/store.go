@@ -362,8 +362,9 @@ type Store struct {
 	// persists is the ops persisting missing lists, until their records are durable or failed.
 	persists []int32
 	// held is the replayed writes and punches, in log order, of an interval at or past their PG's
-	// newest decision the disk persisted, which no later marker has settled yet.
-	held []item
+	// newest decision the disk persisted, which no later marker has settled yet; doubt, the chunk
+	// writes replay dropped as a torn tail that may have been acknowledged (disklog's Doubted).
+	held, doubt []item
 	// issued is every disk read, write and flush not yet done, in the order the store issued them, with when.
 	issued    []issuedIO
 	fetches   []fetch
@@ -1499,6 +1500,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 		if err := s.ix.Apply(&s.apply); err != nil {
 			panic("chunkstore: the index refused the store's own missing list: " + err.Error())
 		}
+		s.undoubt(&s.marks[len(s.marks)-1])
 		if last := o.items[len(o.items)-1].entry; last.Kind == disklog.EntryDropped {
 			s.reportLive()
 			if s.rec == nil {
@@ -1842,7 +1844,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			}
 		}
 	case disklog.Recovered:
-		s.erased = s.rec.Erased()
+		s.erased, s.doubt = s.rec.Erased(), s.doubted(s.rec.Doubted())
 		log, err := s.rec.Log(ctx)
 		if err != nil {
 			s.recoveryFailed(ctx, err)
@@ -1902,18 +1904,6 @@ func (s *Store) replay(ev *disklog.Event) error {
 		}
 	}
 	return nil
-}
-
-// gates reports whether replay holds entry e back: a write, punch or writer of an interval at or past the
-// newest decision the disk persisted for a PG holding its chunk, at any PG count.
-func (s *Store) gates(e *disklog.Entry) bool {
-	if !heldKind(e.Kind) || s.plant.mapOnReplay {
-		return false
-	}
-	// ponytail: up to 32 index lookups per replayed entry; cache per PG if replay time matters.
-	const finest = 1 << 31
-	d := s.ix.Decided(e.Pool, core.PGIndexOf(e.Chunk.Hash(), finest), finest)
-	return d != 0 && intervalOf(e.Version) >= d
 }
 
 // settleHeld settles the held versions of decision marker d's PG as Settle does, by the version

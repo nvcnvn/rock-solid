@@ -34,20 +34,24 @@ func compareChunk(a, b core.ChunkID) int {
 	return cmp.Or(cmp.Compare(a.Volume, b.Volume), cmp.Compare(a.Inode, b.Inode), cmp.Compare(a.Index, b.Index))
 }
 
-// upIn reports whether disk was an up member of interval i of the PG in e: its current interval or one of the past intervals the entry lists.
-func upIn(e *PGEntry, disk, i uint32) bool {
-	ms := e.Members
-	if i != e.Interval {
-		j := slices.IndexFunc(e.Past, func(p PastInterval) bool { return p.Interval == i })
-		if j < 0 {
-			return false
-		}
-		ms = e.Past[j].Members
+// membersIn returns the members of interval i of the PG in e: its current interval or one of the past intervals the entry lists, else none.
+func membersIn(e *PGEntry, i uint32) []Member {
+	if i == e.Interval {
+		return e.Members
 	}
-	return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == disk && m.Mark == MarkUp })
+	j := slices.IndexFunc(e.Past, func(p PastInterval) bool { return p.Interval == i })
+	if j < 0 {
+		return nil
+	}
+	return e.Past[j].Members
 }
 
-// keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. Members report only their newest whole version, which suffices: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it. A member is left off the list only if it holds the kept version as its newest, logged nothing later and lists nothing.
+// upIn reports whether disk was an up member of interval i of the PG in e.
+func upIn(e *PGEntry, disk, i uint32) bool {
+	return slices.ContainsFunc(membersIn(e, i), func(m Member) bool { return m.Disk == disk && m.Mark == MarkUp })
+}
+
+// keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. A version in doubt counts as held: its record's block may have rotted after it was acknowledged, and the member, holding less, is listed and refilled. Members report their newest whole version, which suffices beside the version in doubt: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it, unless a member that lost it holds it in doubt while the others hold it only below a newer version; so a version in doubt is a candidate too, unless sourced finds it lost on every copy. A member is left off the list only if it holds the kept version as its newest, logged nothing later and lists nothing.
 func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, plant replicaPlants) ([]replyChunk, []keptChunk) {
 	ls := e.Activated
 	for _, r := range replies {
@@ -57,6 +61,9 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 	for i := range replies {
 		replies[i].list = replies[i].list[:0]
 		for _, c := range replies[i].chunks {
+			if plant.forgetDoubt {
+				c.Doubt = 0
+			}
 			all = append(all, replyChunk{ChunkPeer: c, reply: i})
 		}
 	}
@@ -139,11 +146,26 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 		}
 	}
 	for _, c := range g {
-		if v := c.Whole; v > k.kept && (own || intervalOf(v) >= ls) && keeps(e, replies, g, v, plant) {
-			k.kept = v
+		for _, v := range [2]uint64{c.Whole, c.Doubt} {
+			if v > k.kept && (own || intervalOf(v) >= ls) && (v == c.Whole || sourced(e, replies, g, v)) && keeps(e, replies, g, v, plant) {
+				k.kept = v
+			}
 		}
 	}
 	return k
+}
+
+// sourced reports whether a version in doubt is a candidate: a reply of the chunk's group holds v or later whole, or a
+// member up in v's interval was not reached and may. One every member up in its interval answered for without holding
+// it whole, as a crash tearing it on every member leaves it, is dropped rather than kept with no source; one a member
+// down at peering may hold is kept, unfound until that member answers.
+func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64) bool {
+	if slices.ContainsFunc(g, func(c replyChunk) bool { return c.Whole >= v }) {
+		return true
+	}
+	return slices.ContainsFunc(membersIn(e, intervalOf(v)), func(m Member) bool {
+		return m.Mark == MarkUp && !slices.ContainsFunc(replies, func(r peerReply) bool { return r.disk == m.Disk })
+	})
 }
 
 // keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, its say worth no more than the part, or when every up member of e's interval holds v, so the one lacking it is a disk recovery cannot read.
@@ -175,10 +197,10 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 	return true
 }
 
-// holds reports whether reply i of the chunk's group holds v or later, whole or listed.
+// holds reports whether reply i of the chunk's group holds v or later, whole, listed or in doubt.
 func holds(g []replyChunk, i int, v uint64) bool {
 	j := slices.IndexFunc(g, func(c replyChunk) bool { return c.reply == i })
-	return j >= 0 && (g[j].Whole >= v || g[j].Listed && g[j].Kept >= v)
+	return j >= 0 && (g[j].Whole >= v || g[j].Listed && g[j].Kept >= v || g[j].Doubt >= v)
 }
 
 // lists reports whether reply i of the chunk's group lists it.
