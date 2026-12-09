@@ -45,11 +45,23 @@ type repairs struct {
 // the block, so the fetch's end does not prove the block lost.
 type baseFetch struct {
 	BaseFetch
-	pg     core.PGID
-	tried  int
-	rid    core.RequestID
-	asked  core.NodeID
-	unsure bool
+	pg       core.PGID
+	tried    int
+	interval uint32
+	rid      core.RequestID
+	asked    core.NodeID
+	unsure   bool
+}
+
+// entry is table t's entry of f's PG. A new interval since f's last ask may order the members
+// otherwise, so the count tried no longer names whom f asked: f is then unsure.
+func (f *baseFetch) entry(t *Table) *PGEntry {
+	_, e := t.entry(f.pg)
+	if e != nil {
+		f.unsure = f.unsure || f.tried > 0 && e.Interval != f.interval
+		f.interval = e.Interval
+	}
+	return e
 }
 
 // answered takes a member's answer to f, reporting whether buf is the block f lost.

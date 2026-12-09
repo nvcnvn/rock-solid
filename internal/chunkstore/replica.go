@@ -1173,7 +1173,7 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 // askBase sends the next up member of the PG whose loop it knows a read of the base block, or fails the fetch once none is left to ask: after a member's refusal, a copy that is not the block the fetch lost, or a lost connection.
 func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 	f := &r.bases[i]
-	_, e := r.table.entry(f.pg)
+	e := f.entry(&r.table)
 	for e != nil && f.tried < len(e.Members) {
 		m := e.Members[f.tried]
 		f.tried++
