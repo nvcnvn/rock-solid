@@ -914,6 +914,19 @@
               "needed_by_pg": {
                 "type": "boolean"
               },
+              "no_destination": {
+                "properties": {
+                  "pg": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pool": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "normal": {
                 "type": "boolean"
               },

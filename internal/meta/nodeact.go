@@ -384,6 +384,19 @@ func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 	for i := range ds {
 		ds[i].Drain = ds[i].Drain || ds[i].ID == id
 	}
+	if pg, none := c.noDestination(id, ds); none {
+		return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(pg))
+	}
+	return nil
+}
+
+// NoDestination is the first PG of the committed table with a member on disk id, not leaving,
+// that placement finds no other disk of disks for, false for none.
+func (c *Control) NoDestination(id uint32, disks []chunkstore.Disk) (core.PGID, bool) {
+	return c.noDestination(id, c.poolDisks(disks))
+}
+
+func (c *Control) noDestination(id uint32, ds []chunkstore.Disk) (core.PGID, bool) {
 	for _, cp := range c.nextPools() {
 		j, ok := c.tablePool(cp.ID)
 		if !ok {
@@ -391,10 +404,10 @@ func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 		}
 		pin := c.poolInputs(cp, ds)
 		if pg, none := chunkstore.NoDestination(&c.table.Pools[j], &pin, id, c.now); none {
-			return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(core.PGID{Pool: cp.ID, Index: pg}))
+			return core.PGID{Pool: cp.ID, Index: pg}, true
 		}
 	}
-	return nil
+	return core.PGID{}, false
 }
 
 // outFact is an out-of-service fact staged for node, or with !on its end.
