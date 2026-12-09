@@ -166,7 +166,11 @@ func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32) {
 		return
 	}
 	_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d is given up: ", a.Pool, a.PG, a.Interval)
-	if unfound > 0 {
+	switch {
+	case unfound > chunkstore.MaxReportUnfound:
+		_, _ = fmt.Fprintf(stdout, "its primary reports %d chunks unfound: the %d its report names are dropped, and what they held is gone; the other %d stay unfound for another give-up\n", unfound, chunkstore.MaxReportUnfound, unfound-chunkstore.MaxReportUnfound)
+		return
+	case unfound > 0:
 		_, _ = fmt.Fprintf(stdout, "the %d chunks its primary reports unfound are dropped, and what they held is gone\n", unfound)
 		return
 	}
@@ -349,6 +353,8 @@ type poolSettings struct {
 }
 
 func poolFlags(fs *flag.FlagSet) *poolSettings {
+	before := map[string]bool{}
+	fs.VisitAll(func(f *flag.Flag) { before[f.Name] = true })
 	p := &poolSettings{
 		preset:        fs.String("preset", "", "start from a preset pool: none, rep2 or rep3"),
 		replicas:      fs.Int("replicas", 0, "replicas: copies of each chunk (default 3)"),
@@ -367,7 +373,7 @@ func poolFlags(fs *flag.FlagSet) *poolSettings {
 	}
 	p.names = map[string]bool{}
 	fs.VisitAll(func(f *flag.Flag) {
-		p.names[f.Name] = !slices.Contains([]string{"ctl", "group", "timeout", "o", "nodes", "admin-port"}, f.Name)
+		p.names[f.Name] = !before[f.Name]
 	})
 	return p
 }

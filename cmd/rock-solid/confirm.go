@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// errNotRun is a confirm answered with anything but y or yes.
+// errNotRun is a confirm answered with anything but y or yes, or not answered.
 var errNotRun = errors.New("not run")
 
 // confirm asks on stdout whether to run a command that loses data, the lines before it saying
@@ -26,7 +26,11 @@ func confirm(stdin io.Reader, stdout io.Writer, yes bool) error {
 		}
 	}
 	_, _ = fmt.Fprint(stdout, "run it? [y/N] ")
-	if ans, _ := bufio.NewReader(stdin).ReadString('\n'); !slices.Contains([]string{"y", "yes"}, strings.ToLower(strings.TrimSpace(ans))) {
+	ans, err := bufio.NewReader(stdin).ReadString('\n')
+	switch {
+	case err != nil && strings.TrimSpace(ans) == "":
+		return fmt.Errorf("%w: stdin ended before an answer; run it with -yes to skip the confirm", errNotRun)
+	case !slices.Contains([]string{"y", "yes"}, strings.ToLower(strings.TrimSpace(ans))):
 		return errNotRun
 	}
 	return nil
