@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -28,8 +29,10 @@ type rotRun struct {
 	r       *primaryRun
 	rng     *core.Rand
 	regions []rotRegion
-	// ended is set once the run has settled and the scrub passed three times.
-	ended bool
+	// unrepaired is repairedOrLost's answer once the run has settled and the scrub passed three times.
+	unrepaired error
+	// slots runs on disks with chunk slots, the clients writing a whole chunk one write in 8.
+	slots bool
 }
 
 type rotRegion struct {
@@ -53,6 +56,35 @@ func (rr *rotRun) scrubPeriod() core.Tick {
 	return rotScrubPeriod
 }
 
+// settings is the run's simulator settings: with slots, a pool for whole-chunk writes.
+func (rr *rotRun) settings() sim.Settings {
+	set := sim.DefaultSettings()
+	if rr != nil && rr.slots {
+		set.PoolBytes = 128 << 20
+	}
+	return set
+}
+
+// geometry is how the run cuts its disks: with chunk slots, or as the default for diskBytes.
+func (rr *rotRun) geometry(t *testing.T) disklog.Geometry {
+	if rr != nil && rr.slots {
+		return slotSeedGeometry
+	}
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return geo
+}
+
+// span is the bytes of each chunk the run checks: with slots, a whole chunk.
+func (rr *rotRun) span() uint32 {
+	if rr != nil && rr.slots {
+		return core.ChunkSize
+	}
+	return 2 * faultSpan
+}
+
 // attach joins rr to the run r and registers its invariants.
 func (rr *rotRun) attach(r *primaryRun) {
 	if rr == nil {
@@ -60,7 +92,7 @@ func (rr *rotRun) attach(r *primaryRun) {
 	}
 	rr.r, r.rot = r, rr
 	r.c.inv.Register(invLostTruly, rr.lostTruly)
-	r.c.inv.Register(invRotRepairedOrLost, rr.repairedOrLost)
+	r.c.inv.Register(invRotRepairedOrLost, func() error { return rr.unrepaired })
 }
 
 // inject now and then makes a few blocks of a live extent on a random serving disk stay bad until written.
@@ -74,15 +106,27 @@ func (rr *rotRun) inject() {
 		return
 	}
 	ch := rr.r.chunks[rr.rng.Below(2)]
-	e, ok := c.reps[n].Store().Index().Lookup(testPool, ch, uint16(rr.rng.Below(2*faultSpan/core.BlockSize)))
+	b := rr.rng.Below(2 * faultSpan / core.BlockSize)
+	if rr.slots && rr.rng.Chance(1, 2) {
+		b = rr.rng.Below(core.BlocksPerChunk)
+	}
+	e, ok := c.reps[n].Store().Index().Lookup(testPool, ch, uint16(b))
 	if !ok || e.LBA == 0 {
 		return
 	}
 	effect := []sim.FaultEffect{sim.FailIO, sim.DamageRead}[rr.rng.Below(2)]
-	first := e.LBA + core.LBA(rr.rng.Below(uint64(e.Count)))
-	last := first + core.LBA(rr.rng.Below(uint64(e.LBA)+uint64(e.Count)-uint64(first)))
+	first, last := badRegion(rr.rng, e)
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	rr.regions = append(rr.regions, rotRegion{n, first, last})
+}
+
+// maxBadBlocks bounds a sticky bad region: a few bad sectors, not a whole chunk slot.
+const maxBadBlocks = 16
+
+// badRegion draws a region of up to maxBadBlocks blocks within extent e.
+func badRegion(rng *core.Rand, e Extent) (first, last core.LBA) {
+	first = e.LBA + core.LBA(rng.Below(uint64(e.Count)))
+	return first, first + core.LBA(rng.Below(min(uint64(e.LBA)+uint64(e.Count)-uint64(first), maxBadBlocks)))
 }
 
 // serving is the nodes of PG 0's members up in the table whose stores serve.
@@ -137,18 +181,30 @@ func (rr *rotRun) lostTruly() error {
 	return nil
 }
 
-// repairedOrLost checks, once the run ended, that no member maps a block of its chunks on a bad
-// block while another member holds a good copy of it: the scrub has read it and repaired it. A
-// bad block no member holds a good copy of is lost, whether listed or not: a member answering at
-// another version proves nothing.
-func (rr *rotRun) repairedOrLost() error {
-	if !rr.ended {
-		return nil
+// mappedBad is the blocks of ch in the run's span that node n's live map stores on a bad block:
+// one index read per extent, where bad reads one per block.
+func (rr *rotRun) mappedBad(n int, ch core.ChunkID) []uint16 {
+	disk, blocks := rr.r.c.s.Node(uint32(n)).Disk(0), int(rr.r.span/core.BlockSize)
+	var bs []uint16
+	for _, e := range rr.r.c.reps[n].Store().ix.overlapping(nil, testPool, ch, 0, 0, blocks) {
+		for b := e.First; e.LBA != 0 && int(b) < min(e.end(), blocks); b++ {
+			if at := e.BlockLBA(b); disk.StickyBadLeft(at, at) > 0 {
+				bs = append(bs, b)
+			}
+		}
 	}
+	return bs
+}
+
+// repairedOrLost checks that no member maps a block of its chunks on a bad block while another
+// member holds a good copy of it: the scrub has read it and repaired it. A bad block no member
+// holds a good copy of is lost, whether listed or not: a member answering at another version
+// proves nothing.
+func (rr *rotRun) repairedOrLost() error {
 	c := rr.r.c
 	for _, n := range rr.serving() {
 		for _, ch := range rr.r.chunks {
-			for b := range uint16(2 * faultSpan / core.BlockSize) {
+			for _, b := range rr.mappedBad(n, ch) {
 				if _, o := rr.bad(n, ch, b); o >= 0 {
 					return fmt.Errorf("disk %d maps block %d of %v on a bad block, and disk %d holds it whole", c.ids[n], b, ch, c.ids[o])
 				}
@@ -165,7 +221,7 @@ func (rr *rotRun) gone(ch core.ChunkID) bool {
 		return false
 	}
 	return slices.ContainsFunc(rr.serving(), func(n int) bool {
-		for b := range uint16(2 * faultSpan / core.BlockSize) {
+		for _, b := range rr.mappedBad(n, ch) {
 			if bad, o := rr.bad(n, ch, b); bad && o < 0 {
 				return true
 			}
@@ -191,17 +247,12 @@ func (rr *rotRun) settle() {
 		c.step()
 	}
 	rr.r.settled()
-	rr.ended = true
+	rr.unrepaired = rr.repairedOrLost()
 }
 
-// lost reports whether every chunk of chs is gone.
-func (rr *rotRun) lost(chs []core.ChunkID) bool {
-	return rr != nil && !slices.ContainsFunc(chs, func(ch core.ChunkID) bool { return !rr.gone(ch) })
-}
-
-// runRot runs the primary-change run of seed with sticky bad regions.
-func runRot(t *testing.T, seed uint64) error {
-	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707)})
+// runRot runs the primary-change run of seed with sticky bad regions, on disks with chunk slots if slots.
+func runRot(t *testing.T, seed uint64, slots bool) error {
+	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), slots: slots})
 	return err
 }
 
@@ -215,7 +266,19 @@ func runRot(t *testing.T, seed uint64) error {
 func TestRotAmongFaultsIsRepairedOrTrulyLost(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		if err := runRot(t, seed); err != nil {
+		if err := runRot(t, seed, false); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
+// The rot run on disks with chunk slots, its clients writing a whole chunk one write in 8, so the
+// primary's and the members' copies of a chunk sit in slots under the small writes' log records,
+// and bad regions land on both: read repair, the scrub and recovery move a slot's bad blocks out.
+func TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost(t *testing.T) {
+	t.Parallel()
+	seeds.Run(t, 0, 2, func(seed uint64) {
+		if err := runRot(t, seed, true); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
@@ -227,7 +290,7 @@ func TestRotAmongFaultsIsRepairedOrTrulyLost(t *testing.T) {
 // is recovery's only source the chunk never recovers.
 func TestABadBlockIsRepairedFromAMemberListingItsChunk(t *testing.T) {
 	t.Parallel()
-	if err := runRot(t, 110); err != nil {
+	if err := runRot(t, 110, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -264,7 +327,7 @@ func TestAPrimaryWithAnUnfoundChunkIsNoProofABlockIsLost(t *testing.T) {
 // recovery, whose only source the member is, never ends.
 func TestAnUnreadableBlockOfARefilledMemberIsRepaired(t *testing.T) {
 	t.Parallel()
-	if err := runRot(t, 96); err != nil {
+	if err := runRot(t, 96, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -274,7 +337,7 @@ func TestAnUnreadableBlockOfARefilledMemberIsRepaired(t *testing.T) {
 // listed chunks, so the copy stayed bad.
 func TestTheScrubRepairsABadBlockOfAListedChunk(t *testing.T) {
 	t.Parallel()
-	if err := runRot(t, 589); err != nil {
+	if err := runRot(t, 589, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -284,7 +347,7 @@ func TestTheScrubRepairsABadBlockOfAListedChunk(t *testing.T) {
 // first; the fetch's count of members tried skips it, and the member lists the block lost.
 func TestABaseFetchAcrossATableChangeListsNothingItDidNotAsk(t *testing.T) {
 	t.Parallel()
-	if err := runRot(t, 414); err != nil {
+	if err := runRot(t, 414, false); err != nil {
 		t.Fatal(err)
 	}
 }
