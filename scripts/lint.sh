@@ -2,7 +2,8 @@
 # Runs the model gate, the file size limits, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the
-# plants analyzer, gate-branch's plan and the SQLite helper, the ops test that reads the design and the operator pages' tests, run when the change
+# plants analyzer, gate-branch's plan and the SQLite helper, the ops test that reads the design, the operator pages' tests,
+# internal/ops's golden tests and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
 set -euo pipefail
@@ -67,6 +68,12 @@ fi
 # documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/operator/*' 'cmd/*' 'internal/ops/*'; then
 	go_tests ./cmd/rock-solid $(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T) {$/\1/p' cmd/rock-solid/docs_test.go)
+fi
+# A new facts or status field (internal/ops) fails internal/ops's schema goldens and the fixture those pages read,
+# the facts of a run of internal/node, which only a run of the whole package reached.
+if [ -n "$full" ] || [ -z "$base" ] || touches 'internal/ops/*' 'internal/node/*' 'cmd/rock-solid/testdata/operator/*'; then
+	go_tests ./internal/ops $(sed -n 's/^func \(Test[A-Za-z0-9_]*Golden\)(t \*testing\.T) {$/\1/p' internal/ops/*_test.go)
+	go_tests ./internal/node TestOperatorFixture
 fi
 
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
