@@ -21,7 +21,9 @@ import (
 )
 
 const (
-	// stemLayout names a recorder file by the UTC time it was opened, so names sort oldest first.
+	// stemLayout names a recorder file by the UTC time it was opened, so names sort oldest first;
+	// one opened while the wall clock reads at or before the newest file's name is named a
+	// microsecond after it, so a step back of the wall clock keeps the order.
 	stemLayout = "20060102T150405.000000Z"
 	// rotateAfter is how long a recorder file is written before the next one opens.
 	rotateAfter = time.Hour
@@ -90,7 +92,7 @@ func appendSynced(f *os.File, b []byte) error {
 	return err
 }
 
-// open opens a new trace file when opens says so.
+// open opens a new trace file when opens says so, named after every file in dir.
 func (r *recWriter) open(now time.Time) error {
 	if r.opens(now) {
 		if r.f != nil {
@@ -101,6 +103,9 @@ func (r *recWriter) open(now time.Time) error {
 			return err
 		}
 		stem := now.UTC().Format(stemLayout)
+		if fs, err := recFiles(r.dir, now); err == nil && len(fs) > 0 && stem <= fs[len(fs)-1].stem {
+			stem = fs[len(fs)-1].From.Add(time.Microsecond).Format(stemLayout)
+		}
 		f, err := os.OpenFile(filepath.Join(r.dir, stem+traceSuffix), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
 		if err != nil {
 			return err
