@@ -3638,6 +3638,10 @@ PeerPlansReplica ==
     {RemovedAndBack, MaintKeepsPrimary, ReplicaThenPrimary, BelowMinLive, MaintMerges, LateReport}
 PeerPlansPrimary == {PrimaryBack, PrimaryAway, PrimaryThenMaint}
 PeerPlans == PeerPlansReplica \cup PeerPlansPrimary
+\* The one plan that breaks neg-recovery-covers-at-read, and the one that
+\* breaks neg-reorder-after-other-primary, fastest within the budget.
+PrimaryBackPlans == {PrimaryBack}
+PrimaryAwayPlans == {PrimaryAway}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
 \* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
 \* At step 2 ReplicaThenMaint, whose moved replica stays a leaving member, is
@@ -3717,10 +3721,13 @@ StayAsPrimary == Plan(<<AddM(2, 2, 1), Mark(3, "down"), StayM(2, 2, 3)>>, Sessio
 StayForNew == Plan(<<AddM(2, 3, 1), Mark(1, "down"), StayM(2, 3, 1)>>, Session, {})
 StayStale == Plan(<<AddM(2, 3, 1), Mark(3, "down"), Mark(3, "up"), Mark(2, "down"), StayM(2, 3, 2)>>, Session, {})
 MovePlans == {MoveReplica, MovePrimary, MoveLeavingDown, MoveRestart, MoveMaint, MoveRefill}
-\* ci-moves-faults splits off the moves with a restart or a format, each config
-\* under the 300 s budget.
-MoveCleanPlans == WithFlags({MoveReplica, MovePrimary, MoveLeavingDown, MoveMaint}, {"late"})
-MoveFaultPlans == WithFlags({MoveRestart, MoveRefill}, {"past", "late"})
+\* ci-moves-faults splits off the move with a restart, ci-moves-refill the one
+\* with a format, and ci-moves-maint the one with maintenance, each config
+\* under the budget.
+MoveCleanPlans == WithFlags({MoveReplica, MovePrimary, MoveLeavingDown}, {"late"})
+MoveMaintPlans == WithFlags({MoveMaint}, {"late"})
+MoveFaultPlans == WithFlags({MoveRestart}, {"past", "late"})
+MoveRefillPlans == WithFlags({MoveRefill}, {"past", "late"})
 \* ci-stays splits the stays off, each config under the 300 s budget.
 StayForPrimaryPlans == {StayForPrimary}
 StayAsPrimaryPlans == WithFlags({StayAsPrimary}, {"late"})
@@ -3791,6 +3798,9 @@ EditAway == Plan(<<Ed(1, <<2, 3, 1>>, <<"up", "up", "down">>),
 EditReorder == Plan(<<Ed(1, <<3, 2, 1>>, <<"up", "up", "up">>),
                       Ed(1, <<3, 1, 2>>, <<"up", "up", "up">>)>>, Partial, {})
 EditPlans == {EditAway, EditReorder}
+\* ci-edits and ci-edits-reorder check one each, under the budget.
+EditAwayPlans == {EditAway}
+EditReorderPlans == {EditReorder}
 \* ci-asks checks the failure plans with no restart or format under fairness.
 AskPlans == {MemberFails, OwnFails, FailMoved, OwnFailMoved}
 \* The full-log plans: a disk's log fills at any time, around PG 1's peering

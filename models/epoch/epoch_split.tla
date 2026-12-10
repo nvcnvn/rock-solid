@@ -30,4 +30,16 @@ SpecIn4 == Init /\ [][RestartIn(4, 4)]_vars
 SpecIn5 == Init /\ [][RestartIn(5, 5)]_vars
 SpecIn6on == Init /\ [][RestartIn(6, Len(plan.m) + 1)]_vars
 SpecNoRestart == Init /\ [][Next /\ run' = run]_vars
+
+\* For a plan with no restart, by the interval the first version is ordered
+\* in, which every later state keeps in vers: up to k, or after k. A behavior
+\* that orders nothing is in both.
+FirstOrderBy(k) == Next /\ (vers # {} \/ \A r \in vers' : IvOfV(r.v) <= k)
+FirstOrderAfter(k) == Next /\ (vers # {} \/ \A r \in vers' : IvOfV(r.v) > k)
+SpecFirstBy2 == Init /\ [][FirstOrderBy(2)]_vars
+SpecFirstAfter2 == Init /\ [][FirstOrderAfter(2)]_vars
+SpecFirstBy3 == Init /\ [][FirstOrderBy(3)]_vars
+SpecFirstAfter3 == Init /\ [][FirstOrderAfter(3)]_vars
+SpecFirstBy1 == Init /\ [][FirstOrderBy(1)]_vars
+SpecFirstAfter1 == Init /\ [][FirstOrderAfter(1)]_vars
 =============================================================================
