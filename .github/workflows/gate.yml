@@ -278,6 +278,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           RECHECK: ${{ inputs.recheck }}
+          CODE: ${{ needs.changes.outputs.code }}
+          CONFORM: ${{ needs.changes.outputs.conform }}
           SEEDS: ${{ needs.changes.outputs.seeds }}
         run: |
           jobs=$(scripts/gate-plan.sh)

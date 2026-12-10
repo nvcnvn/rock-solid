@@ -84,6 +84,16 @@ for w in conform conform-explore; do
 done
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
+# selfsecs JOBS: the seconds, by scripts/model-times.tsv, of the configurations JOBS gives the self-hosted runners.
+selfsecs() {
+	awk -F'\t' '!/^#/ { print $1 "\t" $2 }' scripts/model-times.tsv | jq -Rn --argjson jobs "$1" '[inputs | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
+		| from_entries as $t | [$jobs[] | select(.runner != "hosted") | .configs | split(" ")[] | $t[.] // 600] | add'
+}
+# 12-09: the conform jobs of an epoch.tla change held 8 of the 20 hosted runners for 7 to 17 minutes, which the plan
+# left out, and hosted model jobs queued 46 minutes while the Macs idled: they give the self-hosted runners more.
+plan "the gate's conform jobs" "hosted rs-mac sys2" CONFORM=true
+[ "$(selfsecs "$jobs")" -gt "$(selfsecs "$idle")" ] ||
+	{ echo "gate-branch-test: plan with the gate's conform jobs: no more self-hosted work than without" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
 # request, nor a part of internal/node; with conform, the gate's hosted jobs stay within 20.
@@ -227,6 +237,15 @@ plan "every runner 300 s back, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$jobs" = "$idle" ] || { echo "gate-branch-test: plan, every runner 300 s back: not the plan of an idle GitHub" >&2; exit 1; }
 [ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 0 sys2 0" ] ||
 	{ echo "gate-branch-test: --self-hosted with 4 rs-mac and 1 sys2 jobs busy: not \"rs-mac 0 sys2 0\"" >&2; exit 1; }
+# A hosted job running elsewhere, as a try job, holds its runner, where a queued one delays every runner 300 s / 20:
+# 6 running give the self-hosted runners more than 6 queued.
+jq -n '[range(6) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+plan "6 hosted jobs queued elsewhere, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
+queued6=$jobs
+jq -n '[range(6) | {status: "in_progress", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+plan "6 hosted jobs running elsewhere, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
+[ "$(selfsecs "$jobs")" -gt "$(selfsecs "$queued6")" ] ||
+	{ echo "gate-branch-test: plan, 6 hosted jobs running elsewhere: no more self-hosted work than 6 queued" >&2; exit 1; }
 # 12-07: 93 hosted jobs queued or running elsewhere give the self-hosted runners more.
 jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
 [ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh --self-hosted)" = "rs-mac 2 sys2 1" ] ||
