@@ -145,7 +145,7 @@ jobs:
           go-version-file: go.mod
           cache: ${{ matrix.runner == 'hosted' }}
           cache-dependency-path: go.sum
-      # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+      # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
       - run: ${RS_WRAP:-} scripts/seeds.sh
         env:
           UNITS: ${{ matrix.units }}
@@ -308,7 +308,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+      # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
       - run: ${RS_WRAP:-} scripts/models.sh ci $CONFIGS | tee models.log
         env:
           CONFIGS: ${{ matrix.configs }}

@@ -1,8 +1,8 @@
 # An agent's mid-work check of the commit sha, pushed to the try/<name> branch, started by tryrun.sh from
 # main, so a change to this file reaches every branch once it lands: runs one command split across the
 # parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs in
-# the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the Mac,
-# macOS) or sys2 (the SYS-2, Linux); tryrun.sh picks a free one by default.
+# the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the Mac's Lima
+# VM rs-ci, Linux arm64) or sys2 (the SYS-2, Linux amd64); tryrun.sh picks a free one by default.
 name: try
 run-name: try ${{ inputs.branch }} ${{ inputs.sha }}
 
@@ -93,7 +93,7 @@ jobs:
           *) [ "$SHARD" = 0 ] || { echo "only the first part runs $COMMAND"; exit 0; } ;;
           esac
           echo "part $SHARD of $SHARDS: $*"
-          # RS_WRAP, set only in a Mac runner's .env, reserves the run's cpu and memory in that machine's ledger.
+          # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
           if [[ ${!i:-} != go || " $* " != *" -run"* ]]; then
             ${RS_WRAP:-} env "$@"
             exit

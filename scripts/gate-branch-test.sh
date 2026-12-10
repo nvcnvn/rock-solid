@@ -209,12 +209,22 @@ printf '%s\n' '#!/bin/sh' 'cat <<L' 'capacity 12 cpu 52 GB; running 12 cpu 18 GB
 	'  running     4 cpu     6 GB    27m  pid 29815  the-farm: m4-shelf gate' \
 	'  running     8 cpu    12 GB     0m  pid 39848  rock-solid fleet: range 1073741832 part 2/8' 'L' >"$hb/home/.claude/bin/res"
 printf '#!/bin/sh\nexit 0\n' >"$hb/bin/limactl"
-printf '#!/bin/sh\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' >"$hb/bin/gh"
+printf '#!/bin/sh\ncase $2 in */runners) echo 0; exit ;; esac\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' >"$hb/bin/gh"
 printf '#!/bin/sh\nkill -KILL $PPID\n' >"$hb/bin/sleep"
 chmod +x "$hb/home/.claude/bin/res" "$hb"/bin/*
 env HOME="$hb/home" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh heartbeat || true
 [ "$(sed 's/.*://' "$hb/out")" = 8 ] ||
 	{ echo "gate-branch-test: mac-runners.sh heartbeat, the fleet holding 8 of 12 cpu and an agent 4: \"$(cat "$hb/out")\", want 8 free" >&2; exit 1; }
+# beat offers the runners only while every online rs-mac runner is an rs-ci one, and with GB only while the
+# ledger has GB free (rs-ci.sh offering a stopped VM).
+for c in "1 0 no" "0 35 no" "0 34 yes"; do
+	read -r bad gb want <<<"$c"
+	rm -f "$hb/out"
+	printf '#!/bin/sh\ncase $2 in */runners) echo %s; exit ;; esac\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' "$bad" >"$hb/bin/gh"
+	env HOME="$hb/home" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh beat "$gb" 2>/dev/null || true
+	[ "$([ -e "$hb/out" ] && echo yes || echo no)" = "$want" ] ||
+		{ echo "gate-branch-test: mac-runners.sh beat with $bad non-rs-ci runners online and $gb GB wanted of 34 free: offered, want $want" >&2; exit 1; }
+done
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
 # runner, so it shares no cache key; a try run, 5; gate runs 7, on this tree with one spec changed, and 8,
