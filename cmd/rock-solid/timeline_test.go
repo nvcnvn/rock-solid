@@ -201,6 +201,40 @@ func TestTimelineSlowNodeSharesOneBoundedRead(t *testing.T) {
 	}
 }
 
+// A node whose older recorder file takes past the deadline still shows its newest file's records,
+// and its reach says older files were left unread and why.
+func TestTimelineKeepsWhatWasReadBeforeAFailure(t *testing.T) {
+	defer func(d time.Duration) { timelineDeadline = d }(timelineDeadline)
+	timelineDeadline = time.Second
+	now := time.Now().UTC()
+	old, cur := now.Add(-2*time.Hour), now.Add(-time.Minute)
+	list, _ := json.Marshal([]recFile{
+		{Name: old.Format(stemLayout) + traceSuffix, From: old, Until: cur},
+		{Name: cur.Format(stemLayout) + traceSuffix, From: cur, Until: now},
+	})
+	curText := fmt.Sprintf("1 65535 output pass=0 Clock boot=1 raw=1 wall=%d run=1 stalled=0\n1001 1 event pass=1 Resumed\n", cur.UnixMicro())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/recorder":
+			_, _ = w.Write(list)
+		case "/recorder/" + cur.Format(stemLayout) + traceSuffix:
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(curText))
+		default:
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+	u := testUI(t, "--from", "testdata/timeline", "--kubectl", "none")
+	u.poll.c.kubectl = "none"
+	u.poll.last, u.poll.at = &ops.Status{Nodes: []ops.NodeStatus{{Node: 1, Addr: srv.Listener.Addr().String(), Read: true, Recorder: ops.Recorder{Dir: "/r"}}}}, now
+	a := u.get("GET", "/api/timeline?window=24h")
+	var tl ops.Timeline
+	if err := json.Unmarshal(a.Body.Bytes(), &tl); err != nil || len(tl.Events) != 1 || len(tl.Recorders) != 1 ||
+		!strings.Contains(tl.Recorders[0].Text, "Older files were left unread: they took past the 1s") {
+		t.Fatalf("answered %d: %s", a.Code, a.Body)
+	}
+}
+
 // Saved answers' recorder files are the trace files whose names parse, not macOS tar's ._ copies.
 func TestTimelineFileSkipsAppleDouble(t *testing.T) {
 	if !timelineFile("nodes/1/recorder/20261208T090000.000000Z.trace") || timelineFile("nodes/1/recorder/._20261208T090000.000000Z.trace") {

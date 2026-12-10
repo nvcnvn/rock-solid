@@ -134,15 +134,15 @@ func (c *collector) liveTimeline(st *ops.Status, in *ops.TimelineInput) {
 
 // recorderTimeline is node's recorder files at addr that end after from, newest first, as far
 // back as ops.MaxRecorderRead bytes reach, the oldest read from its first clock line past the
-// cut, placed on the wall clock; ctx bounds the read.
+// cut, placed on the wall clock; ctx bounds the read, and a file that fails after newer ones were
+// read cuts it there.
 func recorderTimeline(ctx context.Context, addr string, node uint32, from time.Time) (ops.RecorderRead, []trace.Placed) {
 	rd := ops.RecorderRead{Node: node}
-	fail := func(err error) (ops.RecorderRead, []trace.Placed) {
-		rd.Err = err.Error()
+	why := func(err error) string {
 		if ctx.Err() != nil {
-			rd.Err = "they took past the " + timelineDeadline.String() + " the timeline gives a read"
+			return "they took past the " + timelineDeadline.String() + " the timeline gives a read"
 		}
-		return rd, nil
+		return err.Error()
 	}
 	list, _, err := fetch(ctx, addr, "/recorder", 1<<20)
 	var all []recFile
@@ -150,7 +150,8 @@ func recorderTimeline(ctx context.Context, addr string, node uint32, from time.T
 		err = json.Unmarshal(list, &all)
 	}
 	if err != nil {
-		return fail(err)
+		rd.Err = why(err)
+		return rd, nil
 	}
 	var traces []recFile
 	for _, f := range all {
@@ -169,8 +170,13 @@ func recorderTimeline(ctx context.Context, addr string, node uint32, from time.T
 			break
 		}
 		b, cut, err := fetch(ctx, addr, "/recorder/"+f.Name, left)
+		if err != nil && len(files) == 0 {
+			rd.Err = why(err)
+			return rd, nil
+		}
 		if err != nil {
-			return fail(err)
+			rd.Cut, rd.CutBy = true, why(err)
+			break
 		}
 		left -= int64(len(b))
 		if cut {

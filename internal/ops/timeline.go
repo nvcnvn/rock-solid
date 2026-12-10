@@ -65,11 +65,13 @@ type RecorderReach struct {
 }
 
 // RecorderRead is what the collector read of a node's recorder files: its oldest record's time,
-// whether older files in the window were left unread past the fetch limit, or why none were read.
+// whether older files in the window were left unread, past the fetch limit or for CutBy's reason,
+// or why none were read.
 type RecorderRead struct {
 	Node  uint32
 	Since time.Time
 	Cut   bool
+	CutBy string
 	Err   string
 }
 
@@ -232,7 +234,10 @@ func (st *Status) recorderReach(reads []RecorderRead) []RecorderReach {
 			}
 			r.Since = timeStamp(rd.Since)
 			r.Text = fmt.Sprintf("%s's records here start at %s; %s.", name, Stamp(rd.Since), keep)
-			if rd.Cut {
+			switch {
+			case rd.CutBy != "":
+				r.Text += " Older files were left unread: " + strings.TrimSuffix(rd.CutBy, ".") + "; a support bundle saves them all."
+			case rd.Cut:
 				r.Text += " Older files were left unread: the UI reads at most the newest " + mib(MaxRecorderRead) + " a node; a support bundle saves them all."
 			}
 		}
