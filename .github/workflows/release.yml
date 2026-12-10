@@ -93,12 +93,13 @@ jobs:
           cache-dependency-path: go.sum
       - name: Build
         run: |
-          build=${GITHUB_REF_NAME#v}
-          [ "$GITHUB_REF_TYPE" = tag ] || build=sha-${GITHUB_SHA::8}
+          build=${GITHUB_REF_NAME#v} chart=${GITHUB_REF_NAME#v}
+          [ "$GITHUB_REF_TYPE" = tag ] || build=sha-${GITHUB_SHA::8} chart=0.0.0-main-${GITHUB_SHA::8}
           for a in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-X main.tag=$build" -o "dist/rock-solid-linux-$a" ./cmd/rock-solid
           done
-          cd dist && sha256sum rock-solid-linux-* > SHA256SUMS && cat SHA256SUMS
+          echo "$chart" > dist/CHART_VERSION
+          cd dist && sha256sum rock-solid-linux-* CHART_VERSION > SHA256SUMS && cat SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -108,7 +109,7 @@ jobs:
             rel=v0.0.0-edge short=${GITHUB_SHA::8} owner=${GITHUB_REPOSITORY_OWNER,,}
             # Delete, move the tag, then create: gh uploads into a draft it publishes last, so a failed
             # run leaves the old release or none, never binaries and SHA256SUMS of two commits.
-            if gh release view "$rel" >/dev/null 2>&1; then gh release delete "$rel" --yes; fi
+            err=$(gh release delete "$rel" --yes 2>&1) || [[ $err == *'release not found'* ]] || { echo "$err" >&2; exit 1; }
             git push --force origin "$GITHUB_SHA:refs/tags/$rel"
             gh release create "$rel" --verify-tag --prerelease --latest=false --title "edge: main at $short" --notes "A development build of main at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, replaced on every push to main, with no compatibility promise.
 
@@ -125,3 +126,16 @@ jobs:
             fi
           fi
           gh release view "$rel" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the pages' download
+        if: ${{ github.ref_type == 'branch' }}
+        run: |
+          # Runs each page's block that downloads from the release as a reader would, but for the install,
+          # and checks it fetched this run's files and the chart they name.
+          for page in docs/operator/how-to/install.md docs/operator/getting-started.md; do
+            steps=$(awk '/^```/ { if (b && blk ~ /releases\/download/) { printf "%s", blk; exit } b = !b; blk = ""; next } b { blk = blk $0 "\n" }' "$page" |
+              sed -e 's/^\$ //' -e '/^sudo install /d' -e 's/ && install .*//')
+            [ -n "$steps" ] || { echo "$page: no block downloads from the release" >&2; exit 1; }
+            d=$(mktemp -d)
+            (cd "$d" && bash -ec "$steps" && cmp SHA256SUMS "$GITHUB_WORKSPACE/dist/SHA256SUMS" &&
+              { [ ! -e CHART_VERSION ] || helm show chart oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/rock-solid --version "$(cat CHART_VERSION)"; })
+          done

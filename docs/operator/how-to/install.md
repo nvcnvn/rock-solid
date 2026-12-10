@@ -40,18 +40,19 @@ and storage nodes, runs either:
 Each [release](https://github.com/nvcnvn/rock-solid/releases) `v<version>` publishes the image
 `ghcr.io/nvcnvn/rock-solid:<version>`, the chart `oci://ghcr.io/nvcnvn/charts/rock-solid` version
 `<version>`, and the static `rock-solid` binary for linux amd64 and arm64 that the image holds. Install
-the binary, checked against its `SHA256SUMS`, where you will run `rock-solid status`:
+the binary, checked against its `SHA256SUMS`, where you will run `rock-solid status`, and keep the
+release's `CHART_VERSION` for step 2:
 
 ```sh
 V=v0.0.0-edge A=amd64   # or arm64
 U=https://github.com/nvcnvn/rock-solid/releases/download/$V
-curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS
+curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS -O $U/CHART_VERSION
 sha256sum -c --ignore-missing SHA256SUMS && install -m 755 rock-solid-linux-$A /usr/local/bin/rock-solid
 ```
 
 Use `V=v0.0.0-edge` until a release is tagged: a development build of `main`, replaced on every push to
-it, with no compatibility promise between two of them. Its chart and image are `0.0.0-edge`, from the
-same commit, which [its release](https://github.com/nvcnvn/rock-solid/releases/tag/v0.0.0-edge) names.
+it, with no compatibility promise between two of them. Its `CHART_VERSION`, `0.0.0-main-<commit>`, names
+the chart built from the same commit as the binary, which a later push does not move.
 
 ## 2. Let the chart form the cluster
 
@@ -86,8 +87,7 @@ csi:
 ```
 
 ```sh
-V=<the release from step 1>
-helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version ${V#v} \
+helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version $(cat CHART_VERSION) \
   --namespace rock-solid --create-namespace -f rock-solid.yaml
 ```
 
