@@ -75,6 +75,8 @@ type CtlHost struct {
 	id    uint64
 	group uint64
 	ctl   *Control
+	// maint is the nodes in maintenance as the Control, while this replica runs one, reads them.
+	maint []uint32
 	// release is the format level this build writes; scan reads the committed one.
 	release uint32
 	scan    ScanResult
@@ -751,6 +753,13 @@ func (h *CtlHost) after(ctx *core.Context, out *CtlHostOutput) {
 	}
 	if h.ctl != nil {
 		h.settle(ctx, out)
+	}
+	if h.shard != nil {
+		h.maint = h.maint[:0]
+		if h.ctl != nil {
+			h.maint = h.ctl.Maintained(h.maint)
+		}
+		h.shard.Raft().SetMaintenance(h.maint)
 	}
 	out.Actions = append(out.Actions, h.sout.Raft.Actions...)
 	h.tag(out.Actions)

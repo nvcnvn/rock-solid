@@ -219,6 +219,18 @@ func (c *Control) maintained(node uint32) bool {
 	return slices.ContainsFunc(c.nodeDisks(node), func(id uint32) bool { _, ok := c.marked(id, false); return ok })
 }
 
+// Maintained appends to dst each node with a disk the committed record holds in maintenance, in
+// rising order, once each.
+func (c *Control) Maintained(dst []uint32) []uint32 {
+	for i := range c.disks {
+		if d := &c.disks[i]; d.Maint && !slices.Contains(dst, d.Node) {
+			dst = append(dst, d.Node)
+		}
+	}
+	slices.Sort(dst)
+	return dst
+}
+
 // downNode reports whether every disk of ids is down and none in maintenance.
 func (c *Control) downNode(ids []uint32) bool {
 	for _, id := range ids {

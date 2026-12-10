@@ -22,7 +22,6 @@ internal/meta/ctlhost_test.go 1311
 internal/chunkstore/index.go 1173
 internal/raftshard/host.go 1247
 internal/loop/looptest/round_test.go 1148
-internal/raftshard/shard.go 1046
 internal/meta/members_test.go 1038
 '
 

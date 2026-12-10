@@ -25,8 +25,9 @@ running. Run it from a machine that has the new `rock-solid` binary and reaches 
     ```
 
     It takes a metadata export and checks it, then for each node: checks it is safe to stop, marks it in
-    maintenance, deletes its pod, waits until the new pod answers, ends the mark, and waits for HEALTHY
-    before the next. The control-plane leader goes last. Then, one Kubernetes node at a time, it deletes
+    maintenance, waits for it to hand the metadata groups it leads to other nodes (up to 30 seconds,
+    printing where each went), deletes its pod, waits until the new pod answers, ends the mark, and waits
+    for HEALTHY before the next. The control-plane leader goes last. Then, one Kubernetes node at a time, it deletes
     the `rs-mounter` pod and waits, then the `rs-csi-node` pod and waits.
     `--dry-run` prints the order first.
 

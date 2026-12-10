@@ -29,8 +29,9 @@ const upgradeUsage = `usage: rock-solid upgrade [--restart 'command {node} {id}'
        rock-solid upgrade --pause [--cluster name]
        rock-solid upgrade --finalize [-ctl node=host:port,...] [-group 1] [status flags]
   Restarts the nodes one at a time, the control-plane leader of each read last, starting only from
-  Healthy. Before each node it asks safe-to-stop and takes the node's maintenance mark; it ends the
-  mark once the node answers under a new run, and takes the next node once status reads Healthy
+  Healthy. Before each node it asks safe-to-stop and takes the node's maintenance mark, under which
+  the node's Raft leaders hand their groups to voters on other nodes, and waits up to 30s for the
+  node to lead no group; it ends the mark once the node answers under a new run, and takes the next node once status reads Healthy
   again. --restart is run once per node through sh, {node} replaced by its name (else its host) and
   {id} by its ID; it must restart only node {id}'s process, not every node on its host, and return
   once the new binary runs. Without it, on Kubernetes, the walk deletes the node's pod (label
@@ -118,10 +119,7 @@ type walk struct {
 func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	var leader uint32
 	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
-		g := st.Groups[i]
-		if j := slices.IndexFunc(g.Replicas, func(r ops.GroupReplica) bool { return r.ID == g.Leader }); j >= 0 && g.Leader != 0 {
-			leader = g.Replicas[j].Node
-		}
+		leader = leaderNode(st.Groups[i])
 	}
 	var voters []uint32
 	var ns []ops.NodeStatus
@@ -280,6 +278,9 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 			return fmt.Errorf("the maintenance mark on %s: %w", ops.NodeName(n.Node), err)
 		}
 	}
+	if marked {
+		w.movedOff(st, n.Node, w.now().Add(moveOffWait))
+	}
 	fmt.Fprintf(w.out, "restarting %s\n", ops.NodeName(n.Node))
 	if err := w.restart(n); err != nil {
 		err = fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
@@ -303,6 +304,65 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 		}
 		return true, nil
 	})
+}
+
+// moveOffWait bounds how long the walk waits for a marked node's Raft leaders to hand their
+// leaderships on: a try that fails takes an election timeout, about 2 s, before the next.
+const moveOffWait = 30 * time.Second
+
+// movedOff waits, until end, for node, under its maintenance mark, to lead none of the groups it
+// led in was, and says where each leadership went. A group it still leads at end elects a new
+// leader once the node stops, as after a crash.
+func (w *walk) movedOff(was *ops.Status, node uint32, end time.Time) {
+	led := ledBy(was, node)
+	if len(led) == 0 {
+		return
+	}
+	for {
+		st, _ := w.read()
+		if still := ledBy(st, node); len(still) == 0 || !w.now().Before(end) {
+			var left []string
+			for _, g := range st.Groups {
+				switch {
+				case slices.Contains(still, g.Group):
+					left = append(left, groupName(g))
+				case slices.Contains(led, g.Group):
+					fmt.Fprintf(w.out, "%s handed the leadership of %s to %s\n", ops.NodeName(node), groupName(g), ops.NodeName(leaderNode(g)))
+				}
+			}
+			if len(left) != 0 {
+				fmt.Fprintf(w.out, "%s still leads %s after %v; they elect new leaders once it stops\n", ops.NodeName(node), strings.Join(left, ", "), moveOffWait)
+			}
+			return
+		}
+		w.sleep(w.poll)
+	}
+}
+
+// ledBy is the groups whose leader's replica st reads on node.
+func ledBy(st *ops.Status, node uint32) []uint64 {
+	var gs []uint64
+	for _, g := range st.Groups {
+		if g.Leader != 0 && leaderNode(g) == node {
+			gs = append(gs, g.Group)
+		}
+	}
+	return gs
+}
+
+// leaderNode is the node of g's leader's replica, or 0.
+func leaderNode(g ops.GroupStatus) uint32 {
+	if j := slices.IndexFunc(g.Replicas, func(r ops.GroupReplica) bool { return r.ID == g.Leader }); j >= 0 && g.Leader != 0 {
+		return g.Replicas[j].Node
+	}
+	return 0
+}
+
+func groupName(g ops.GroupStatus) string {
+	if g.Control {
+		return "the control plane"
+	}
+	return fmt.Sprintf("group %d", g.Group)
 }
 
 // rollPod restarts app's pod on Kubernetes node k and waits for its new pod and Healthy.

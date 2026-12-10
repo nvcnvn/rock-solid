@@ -284,3 +284,22 @@ func TestADevicesReportNamesItsHaltedReplica(t *testing.T) {
 		t.Fatalf("the leader's device reported halts %+v", hs)
 	}
 }
+
+// A device whose node is in maintenance hands the leadership of each group it leads to a voter on
+// another node, as its membership names the node, and the group stays led off it.
+func TestADeviceOnANodeInMaintenanceLeadsNoGroup(t *testing.T) {
+	tr := newMetaTrio(t)
+	l := tr.leader()
+	tr.run(10_000_000)
+	for _, m := range tr.ds {
+		m.taking.Maint = []uint32{tr.ds[l].node}
+	}
+	tr.run(5_000_000)
+	if n := tr.leader(); n == l {
+		t.Fatalf("device %d leads on, its node in maintenance", l)
+	}
+	tr.run(10_000_000)
+	if n := tr.leader(); n == l {
+		t.Fatalf("device %d leads again, its node in maintenance", l)
+	}
+}

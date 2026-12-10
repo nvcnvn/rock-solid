@@ -551,6 +551,7 @@ func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) 
 	// its disks may hold before they recover; an answer past core.MaxMsgData is not sent, so send
 	// a node only its own groups past a start once maps grow to thousands of groups.
 	m.MapV, m.Plans, m.Acked, m.Format = c.smapV, c.smap.Groups, c.sess.Acked, c.format
+	m.Maint = c.Maintained(m.Maint[:0])
 }
 
 func (c *Control) diskOfLog(log uint64) uint32 {
