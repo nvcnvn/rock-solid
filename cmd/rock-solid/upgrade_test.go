@@ -19,7 +19,7 @@ import (
 // upgradeCluster is a cluster a walk reads and restarts: a restarted node answers no read for a
 // seeded few, under a new run after, and status reads Degraded for a seeded few more, as does a
 // restarted client pod, which runs again after a seeded few reads. Node 4 holds no disk, so the
-// cluster map names it with no mark.
+// cluster map names it with no mark; it is a control-plane voter.
 type upgradeCluster struct {
 	t                  *testing.T
 	rng                *rand.Rand
@@ -52,7 +52,7 @@ func (c *upgradeCluster) walk() *walk {
 	return &walk{
 		read: func() (*ops.Status, map[uint32]uint64) {
 			c.reads++
-			st := &ops.Status{State: ops.Healthy, Name: "Healthy", Groups: []ops.GroupStatus{{Group: 1, Control: true, Leader: 7, Replicas: []ops.GroupReplica{{ID: 7, Node: c.leader}}}}}
+			st := &ops.Status{State: ops.Healthy, Name: "Healthy", Groups: []ops.GroupStatus{{Group: 1, Control: true, Leader: 7, Replicas: []ops.GroupReplica{{ID: 7, Node: c.leader}}, Voters: []ops.Voter{{ID: 7, Node: c.leader}, {ID: 8, Node: 4}}}}}
 			runs := map[uint32]uint64{}
 			for id, run := range c.runs {
 				n := ops.NodeStatus{Node: id, Read: true, Mark: "up"}

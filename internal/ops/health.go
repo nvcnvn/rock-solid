@@ -656,14 +656,14 @@ func (v *view) classDrains() []string {
 // report is what the PG's primary says of it, else what its last heartbeat told the leader. A
 // first up member whose node answered whole and lists itself primary of no such interval does not
 // lead it, as a node restarted under its up mark does not until its new run takes the PG again:
-// the leader's report is then the old run's, and the PG reads as peering.
+// the leader's report is then the old run's, and the PG reads as peering, from "unled".
 func (v *view) report(pool, pg uint32, e *PG) (rep LeadPG, from string) {
 	interval := e.Interval
 	if m := v.primary(pool, pg, interval); m != nil {
 		return LeadPG{Pool: pool, PG: pg, Interval: interval, Active: m.Active, Unfound: m.Unfound, Lacking: m.Lacking, Short: m.Short}, "primary"
 	}
 	if i := slices.IndexFunc(e.Members, func(m TableMember) bool { return m.Mark == "up" }); i >= 0 && v.answeredWhole(v.diskNode(e.Members[i].Disk)) {
-		return LeadPG{Pool: pool, PG: pg, Interval: interval}, "primary"
+		return LeadPG{Pool: pool, PG: pg, Interval: interval}, "unled"
 	}
 	if v.leader != nil {
 		for _, l := range v.leader.PGs {

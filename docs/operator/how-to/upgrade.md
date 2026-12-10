@@ -54,11 +54,13 @@ It stops at a node rather than go on past a problem, and says why: status not HE
 to stop, or a node that did not come back within `--wait` (30 minutes). Exit code 1 means it stopped
 at a node, 3 paused, 4 refused before restarting anything.
 
-- Fix what it names, then `rock-solid upgrade --resume` continues from that node. A plain run starts
-  over and says what the earlier walk did.
-- `rock-solid upgrade --pause` from another terminal stops a running walk before its next node.
-- A maintenance mark the walk took ends on its own at its deadline, or end it with
-  `rock-solid node maintenance <node> -end -ctl $CTL`.
+1. Fix what it names. If it stopped at a node that did not come back, that node is still in
+   maintenance, so status can't read HEALTHY: once the node is back, end the mark with
+   `rock-solid node maintenance <node> -end -ctl $CTL` (or wait for its deadline).
+2. `rock-solid upgrade --resume` continues from that node. A plain run starts over and says what the
+   earlier walk did.
+
+`rock-solid upgrade --pause` from another terminal stops a running walk before its next node.
 
 ## Going back
 

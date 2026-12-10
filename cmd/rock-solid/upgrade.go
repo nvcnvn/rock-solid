@@ -51,6 +51,10 @@ const (
 	csiNodeApp = ops.DaemonApp + "-csi-node"
 )
 
+// markMargin is how long a node's maintenance mark outlasts the walk's wait for it, which counts
+// from the mark, so the leader's clock ending the mark never comes before the walk gives up.
+const markMargin = time.Minute
+
 // The exit codes of rock-solid upgrade beside 0, 1 and ops.ExitUsage.
 const (
 	exitUpgradePaused  = 3
@@ -108,7 +112,9 @@ type walk struct {
 }
 
 // plan is the nodes the walk restarts, in order: by ID, the node of the control-plane leader's
-// replica last, so the group fails over once; skipped and done nodes left out, and an address that answered as no node.
+// replica last, so the group fails over once; skipped and done nodes left out, an address that
+// answered as no node, and a node the cluster map holds no disk of that is no control-plane voter:
+// a mount daemon, which its mounter pod's restart restarts.
 func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	var leader uint32
 	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
@@ -117,8 +123,17 @@ func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 			leader = g.Replicas[j].Node
 		}
 	}
+	var voters []uint32
 	var ns []ops.NodeStatus
+	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
+		for _, v := range st.Groups[i].Voters {
+			voters = append(voters, v.Node)
+		}
+	}
 	for _, n := range st.Nodes {
+		if n.Mark == "" && !slices.Contains(voters, n.Node) {
+			continue
+		}
 		if n.Node != 0 && !slices.Contains(w.skip, n.Node) && !slices.Contains(done, n.Node) {
 			ns = append(ns, n)
 		}
@@ -188,7 +203,7 @@ func (w *walk) run() error {
 	}
 	clients, err := w.clients()
 	if err != nil {
-		return refuse(fmt.Sprintf("listing the client pods: %v", err))
+		fmt.Fprintf(w.out, "no client pod is restarted: no Kubernetes read (%v)\n", err)
 	}
 	clients = slices.DeleteFunc(clients, func(k string) bool { return slices.Contains(s.Rolled, k) })
 	if len(clients) > 0 {
@@ -258,6 +273,7 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 	if stop := st.SafeToStop(n.Node); !stop.Safe {
 		return fmt.Errorf("%s is not safe to stop: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(n.Node), strings.Join(stop.Reasons, "; "))
 	}
+	end := w.now().Add(w.limit)
 	marked := n.Mark != ""
 	if marked {
 		if err := w.mark(n.Node, false); err != nil {
@@ -266,9 +282,15 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 	}
 	fmt.Fprintf(w.out, "restarting %s\n", ops.NodeName(n.Node))
 	if err := w.restart(n); err != nil {
-		return fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
+		err = fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
+		if marked {
+			if merr := w.mark(n.Node, true); merr != nil {
+				err = fmt.Errorf("%w; ending its maintenance mark: %w", err, merr)
+			}
+		}
+		return err
 	}
-	return w.settle(ops.NodeName(n.Node), func(runs map[uint32]uint64) (bool, error) {
+	return w.settle(ops.NodeName(n.Node), end, func(runs map[uint32]uint64) (bool, error) {
 		run, ok := runs[n.Node]
 		if !ok || run == was {
 			return false, nil
@@ -290,12 +312,11 @@ func (w *walk) rollPod(k, app string) error {
 	if err := w.roll(k, app); err != nil {
 		return fmt.Errorf("restarting %s: %w", what, err)
 	}
-	return w.settle(what, func(map[uint32]uint64) (bool, error) { return w.rolled(k, app), nil })
+	return w.settle(what, w.now().Add(w.limit), func(map[uint32]uint64) (bool, error) { return w.rolled(k, app), nil })
 }
 
-// settle waits until back reports what came back, then until status reads Healthy.
-func (w *walk) settle(what string, back func(runs map[uint32]uint64) (bool, error)) error {
-	end := w.now().Add(w.limit)
+// settle waits until back reports what came back, then until status reads Healthy, giving up at end.
+func (w *walk) settle(what string, end time.Time, back func(runs map[uint32]uint64) (bool, error)) error {
 	came := false
 	for {
 		st, runs := w.read()
@@ -463,7 +484,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		if cfg.Ctls, err = upgradeVoters(&c, *ctls); err != nil {
 			return err
 		}
-		an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminMaintenance, Node: node, For: core.Tick(*wait / time.Microsecond), End: end,
+		an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminMaintenance, Node: node, For: core.Tick((*wait + markMargin) / time.Microsecond), End: end,
 			Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade", Args: map[bool]string{false: "maintenance", true: "maintenance -end"}[end] + " " + ops.NodeName(node), Operator: operator(c.kubectl)}}, nil)
 		if err == nil && an.Refused != "" {
 			err = errors.New(an.Refused)
@@ -483,8 +504,8 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return deletePods(c.kubectl, "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k)
 	}
 	w.rolled = func(k, app string) bool {
-		out, err := kubectlOut(c.kubectl, "get", "pods", "-A", "-l", "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k, "-o", `jsonpath={range .items[*]}{.status.phase}{" "}{.metadata.deletionTimestamp}{"\n"}{end}`)
-		return err == nil && out == "Running"
+		out, err := kubectlOut(c.kubectl, "get", "pods", "-A", "-l", "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k, "-o", `jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{" "}{.metadata.deletionTimestamp}{"\n"}{end}`)
+		return err == nil && out == "True"
 	}
 	w.export = func() error {
 		if *exportTo == "" {
