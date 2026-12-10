@@ -40,6 +40,7 @@ epoch/neg-edit-keeps-interval	chunkstore.editKeepsInterval	TestPlantedPeeringBug
 # or re-reads it (TestMaintenanceExpiryStartsInterval).
 epoch/neg-expiry-keeps-interval	chunkstore.expiryKeepsInterval	TestMaintenanceExpiryStartsInterval
 epoch/neg-fence-on-arrival	chunkstore.fenceOnArrival,listerOrders	TestPlantedReadBugsBreakTheReadRun
+epoch/neg-doubt-in-memory	disklog.DoubtInMemory	TestDoubtInMemoryForgetsTheVersionAtASecondCrash
 epoch/neg-forget-doubt	chunkstore.forgetDoubt	TestForgetDoubtRollsAnAcknowledgedWriteBack
 epoch/neg-fresh-grant-no-table-check	chunkstore.freshGrantNoCheck	TestPlantedBugsBreakTheirTraces
 epoch/neg-gone-while-up	chunkstore.goneWhileUp	TestPlantedPeeringBugsBreakTheOracle
