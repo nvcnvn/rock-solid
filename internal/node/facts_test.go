@@ -305,3 +305,54 @@ func TestANodeCountsTheSessionTablesItRefusesAsMalformed(t *testing.T) {
 		t.Fatalf("facts after one malformed table and one good %+v", f.Map)
 	}
 }
+
+// A disk past a record its replay could not read names its PGs still lost in its facts, also once a
+// checkpoint passed the record and a later replay no longer sees it.
+func TestADisksFactsNameItsLostPGsPastACheckpoint(t *testing.T) {
+	disk := sim.NewDisk(devBlocks)
+	open := func() *devRun {
+		r := newDevRun(t, disk)
+		r.tune = func(c *chunkstore.Config) { c.Log.MaxReplayBytes = 256 << 10 }
+		return writing(r)
+	}
+	d := open()
+	c := core.ChunkID{Volume: 1, Inode: 7}
+	for core.PGIndexOf(c.Hash(), 2) != 1 {
+		c.Inode++
+	}
+	write := func(block uint16, version uint64) {
+		buf, err := d.ctx.Pool.AllocZeroed(core.BlockSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o chunkstore.Output
+		d.d.st.Write(&d.ctx, chunkstore.Request{Pool: 1, ID: version, Chunk: c, Off: uint32(block) * core.BlockSize, Len: core.BlockSize, Buf: buf, Version: version}, &o)
+		d.work = append(d.work, o.Actions...)
+		d.settle()
+	}
+	write(0, chunkstore.MakeVersion(1, 1))
+	write(1, chunkstore.MakeVersion(1, 2))
+	x, ok := d.d.st.Index().Lookup(1, c, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of the chunk's block")
+	}
+	disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	d = open()
+	want, lost := []ops.PGName{{Pool: 1, PG: 0}, {Pool: 1, PG: 1}}, d.d.st.LostLSN()
+	var f ops.Facts
+	d.d.Facts(&d.ctx, &f)
+	if fl := f.Disks[0].Floor; lost == 0 || fl.Lost != lost || !slices.Equal(fl.LostPGs, want) {
+		t.Fatalf("after the lossy restart: lost LSN %d, floor %+v; want PGs 1.0 and 1.1 lost", lost, fl)
+	}
+	for i := uint32(1); d.d.st.Log().ReplayFloor() <= lost; i++ {
+		if i == 2000 {
+			t.Fatalf("replay floor %d, not past the lost record %d", d.d.st.Log().ReplayFloor(), lost)
+		}
+		write(uint16(i%8), chunkstore.MakeVersion(2, i))
+	}
+	d, f = open(), ops.Facts{}
+	d.d.Facts(&d.ctx, &f)
+	if fl := f.Disks[0].Floor; d.d.st.LostLSN() != 0 || fl.Lost != 0 || !slices.Equal(fl.LostPGs, want) {
+		t.Fatalf("past a checkpoint: lost LSN %d, floor %+v; want PGs 1.0 and 1.1 still lost", d.d.st.LostLSN(), fl)
+	}
+}

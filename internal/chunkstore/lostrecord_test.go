@@ -509,3 +509,71 @@ func passLostRecord(t *testing.T, h *harness, lost uint64, c core.ChunkID, inter
 	}
 	return floor
 }
+
+// record: the next replay passes it again, and the model's RestartState makes every PG lost again.
+func TestACrashBeforeTheFirstCheckpointMakesADecidedPGLostAgain(t *testing.T) {
+	h := newRecoveryHarness(t)
+	pg1 := core.PGID{Pool: testPool, Index: 1}
+	a, c := chunkIn(pg0, 2, 0), chunkIn(pg1, 2, 0)
+	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
+	h.sync(h.memberWrite(c, 0, 1, MakeVersion(3, 1), 2))
+	x, ok := h.s.Index().Lookup(testPool, c, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of c's block")
+	}
+	h.sync(h.memberWrite(a, 1, 1, MakeVersion(3, 2), 3))
+	lost := restartPastALostRecord(t, h, x.Header)
+	h.changed = true
+	h.sync(h.persist(1, 2, 5, nil))
+	if h.s.LostPG(testPool, 1, 2) || !h.s.LostPG(testPool, 0, 2) {
+		t.Fatalf("after PG 1's decision: PG 0 lost %v, PG 1 lost %v", h.s.LostPG(testPool, 0, 2), h.s.LostPG(testPool, 1, 2))
+	}
+	if f := h.s.Log().ReplayFloor(); f > lost {
+		t.Fatalf("floor %d already past the lost record %d", f, lost)
+	}
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() == 0 {
+		t.Fatalf("the second open: %v, lost LSN %d; want the replay to pass the lost record again", h.s.Err(), h.s.LostLSN())
+	}
+	if !h.s.LostPG(testPool, 1, 2) || !h.s.LostPG(testPool, 0, 2) {
+		t.Fatalf("a second lossy restart: PG 0 lost %v, PG 1 lost %v; want both", h.s.LostPG(testPool, 0, 2), h.s.LostPG(testPool, 1, 2))
+	}
+	if err := h.s.Index().Check(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A decision of a split child ends that child's lostness and its own children's, not its
+// sibling's nor its parent's, before and after a checkpoint and a restart.
+func TestASplitChildsDecisionEndsOnlyItsSubtree(t *testing.T) {
+	h := newRecoveryHarness(t)
+	pg1 := core.PGID{Pool: testPool, Index: 1}
+	a, c := chunkIn(pg0, 2, 0), chunkIn(pg1, 2, 0)
+	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
+	h.sync(h.memberWrite(c, 0, 1, MakeVersion(3, 1), 2))
+	x, ok := h.s.Index().Lookup(testPool, c, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of c's block")
+	}
+	h.sync(h.memberWrite(a, 1, 1, MakeVersion(3, 2), 3))
+	lost := restartPastALostRecord(t, h, x.Header)
+	h.changed = true
+	h.sync(h.persist(2, 4, 5, nil))
+	check := func(when string) {
+		t.Helper()
+		for _, w := range []struct {
+			pg, pgs uint32
+			lost    bool
+		}{{2, 4, false}, {4, 8, false}, {5, 8, false}, {3, 4, true}, {6, 8, true}, {1, 2, true}, {0, 2, true}, {0, 1, true}} {
+			if got := h.s.LostPG(testPool, w.pg, w.pgs); got != w.lost {
+				t.Errorf("%s: PG %d of %d lost %v, want %v", when, w.pg, w.pgs, got, w.lost)
+			}
+		}
+	}
+	check("live")
+	passLostRecord(t, h, lost, a, 6)
+	check("past a checkpoint")
+	if err := h.s.Index().Check(); err != nil {
+		t.Fatal(err)
+	}
+}
