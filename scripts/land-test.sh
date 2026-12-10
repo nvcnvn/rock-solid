@@ -12,7 +12,8 @@ cat >"$tmp/bin/gh" <<'EOF'
 case "$1 $2" in
 "run list") awk -F'\t' -v OFS='\t' 'NF {print $0, $1}' "$FAKE/runs" ;;
 "run view")
-	if [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
+	if [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
+	elif [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
 	else printf '1\t%s\tsuccess\n' "$3"; fi ;;
 "workflow run")
 	echo "$*" >>"$FAKE/dispatched"
@@ -75,6 +76,16 @@ posixjobs='1\tposix\tskipped\n' expect 1 "$all" 0 "posix ran no job"
 # A gate whose failed job cancelled the rest (gate.yml's gh run cancel) failed; it was not cancelled.
 gatejobs="${head}4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tfailure\n6\tgate\tcancelled\n" \
 	expect 1 "gate\tcompleted\tcancelled\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is failure"
+# A gate cancelled by a newer push (no job failed) still reads cancelled, and refuses.
+gatejobs="${head}4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tcancelled\n6\tgate\tcancelled\n" \
+	expect 1 "gate\tcompleted\tcancelled\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is cancelled"
+# A cancelled gate whose job list fails to load (HTTP 502) refuses to land.
+touch "$tmp/fail-gate"
+expect 1 "gate\tcompleted\tcancelled\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is cancelled"
+# A cancelled posix (not the gate) with a 502 on its jobs still refuses.
+rm -f "$tmp/fail-gate"; touch "$tmp/fail-posix"
+expect 1 "${ok}posix\tcompleted\tcancelled\ngetting-started\tcompleted\tsuccess\n" 0 "posix is cancelled"
+rm -f "$tmp/fail-posix"
 
 # The workflows required are the gate commit's, read as lists on one line or several, quoted or not.
 printf 'name: q\non:\n  push:\n    branches:\n      - main\n      - "gate/**"\n    paths: ["cmd/**"]\n' >.github/workflows/q.yml
