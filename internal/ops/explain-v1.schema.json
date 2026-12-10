@@ -219,6 +219,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "index_over_limit_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "index_run_limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "index_runs": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "log_fill": {
             "properties": {
               "floor_index": {
@@ -363,12 +375,20 @@
           "not_reported_by_its_node": {
             "type": "boolean"
           },
+          "oldest_job_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "over_temperature": {
             "type": "boolean"
           },
           "path": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "read_bytes_per_s": {
+            "minimum": 0,
+            "type": "integer"
           },
           "refilled_elsewhere": {
             "type": "boolean"
@@ -391,6 +411,26 @@
               "lag_bytes": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "lost_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lost_pgs": {
+                "items": {
+                  "properties": {
+                    "pg": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "pool": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
               },
               "pg": {
                 "minimum": 0,
@@ -496,6 +536,10 @@
           "state_name": {
             "type": "string",
             "x-rock-solid-name": false
+          },
+          "written_bytes_per_s": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"

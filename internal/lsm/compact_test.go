@@ -45,6 +45,9 @@ func TestAutoRunLimit(t *testing.T) {
 	if tr.runLimit() != 5 {
 		t.Fatalf("fixed limit 5 gives %d", tr.runLimit())
 	}
+	if tr, _ := New(Config{MaxPiece: 512, RunLimit: 1}); tr.MostRuns() != compactTrigger-1 {
+		t.Fatalf("limit 1 keeps %d runs, the trigger %d", tr.MostRuns(), compactTrigger)
+	}
 	if _, err := New(Config{MaxPiece: 512, RunLimit: -1}); !errors.Is(err, ErrBadConfig) {
 		t.Fatalf("negative run limit: %v", err)
 	}

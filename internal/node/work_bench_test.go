@@ -11,11 +11,11 @@ func BenchmarkDeviceDueWhenNoneIsDue(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, ok := r.d.Due(); ok {
+		if _, ok := r.d.Due(&r.ctx); ok {
 			b.Fatal("a job was due")
 		}
 	}
-	if n := testing.AllocsPerRun(100, func() { r.d.Due() }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { r.d.Due(&r.ctx) }); n != 0 {
 		b.Errorf("Due allocates %v times when no job is due", n)
 	}
 }

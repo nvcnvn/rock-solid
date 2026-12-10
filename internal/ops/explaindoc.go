@@ -344,14 +344,15 @@ func (f ReplayFloor) slotsWait() string {
 // diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the
 // same fact rates it, so no disk reads worse than status on the same facts, nor better than an
 // item naming it: down in the cluster map (member_down); holding blocks no copy can give
-// (unrepaired_block); failing (failing_disk, or failing_needed while a degraded PG or group keeps
+// (unrepaired_block); past a lost record, with PGs it answers peering of as lost (disk_lost_record); failing (failing_disk, or failing_needed while a degraded PG or group keeps
 // a copy on it); its size unknown to the leader (disk_unsized); at its write limit or within 10
 // points of it, rated by its pool's condition as the leader counts it (pool_full, near_full), and
 // only informing before the leader has raised one; not reported by its node, so nothing below can
 // be told (node_unreached); write amplification "high" once its data written reaches a tenth of
 // its size, so a near-empty or just-opened store's headers and manifests do not count, or
 // reaching its rated endurance within a year (wear, a forecast, so both only inform); past its
-// rated endurance (worn_out); its replay floor held past two windows (floor_held); outside its temperature thresholds by the drive's own warning
+// rated endurance (worn_out); its replay floor held past two windows (floor_held); a merge step or
+// cleaner job out, or its index over the runs it keeps with no merge step, past StuckWork (disk_work_stuck); outside its temperature thresholds by the drive's own warning
 // (over_temperature); in maintenance on the disk record (maintenance); and, while up, PGs its loss
 // leaves with fewer clean copies than their pool keeps after one loss, at most two (pg_short, as
 // they are short already), or whose copies no report gives (pg_unknown). Draining, by an operator
@@ -370,6 +371,9 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	}
 	if d.Health.Unrepaired > 0 {
 		raise("unrepaired_block", unrepaired(&d.Health))
+	}
+	if n := len(d.Floor.LostPGs); n > 0 {
+		raise("disk_lost_record", fmt.Sprintf("past a record its replay could not read, %s answer peering as lost", count(n, "PG")))
 	}
 	if d.Failing != "" {
 		rule := "failing_disk"
@@ -411,6 +415,9 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	}
 	if why := d.floorHeld(); why != "" {
 		raise("floor_held", strings.TrimPrefix(why, "has its "))
+	}
+	if why := d.workStuck(); why != "" {
+		raise("disk_work_stuck", strings.TrimPrefix(why, "has "))
 	}
 	if d.OverTemperature {
 		raise("over_temperature", "outside its temperature thresholds, by the drive's own warning")

@@ -156,6 +156,59 @@ func (s *Store) gates(e *disklog.Entry) bool {
 	return d != 0 && intervalOf(e.Version) >= d
 }
 
+// Settle is peering's decision on chunk c of pool's gated writes and punches not mapped yet, given as the version keep it kept: those on keep's chain, at keep or below it in keep's interval, and every one before such a one, are mapped in version order, and the others dropped, never mapped, even if committed, the chunk's version and snapshot epoch given back to what the first dropped one found. One ordered in an earlier interval than keep's with none of keep's interval after it is dropped even if keep is above it by number, since an interval this disk missed may have dropped it and built keep on an older version. It returns the newest version it keeps, 0 for none. Dropped records stay in the log until recovery supersedes their blocks, and the caller numbers the chunk's next versions from a later interval, since members may have logged the dropped ones. It returns ErrUnresolved, settling nothing, while a write or punch of the chunk waits to be ordered or has records neither durable nor failed.
+func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64, out *Output) (uint64, error) {
+	return s.settle(ctx, pool, c, keep, true, out)
+}
+
+// recoveredLog is the log a recovery opened. Past a lost record the store answers peering of every
+// PG as lost until it persists that PG's next decision (LostPG); a store hosting Raft shards fails
+// as on a corrupt log, as a replica cannot forget a round it acknowledged.
+func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
+	if lsn := s.rec.Lost(); lsn != 0 && s.raft != nil {
+		return nil, &disklog.CorruptError{LSN: lsn}
+	}
+	s.lost.lsn = s.rec.Lost()
+	return s.rec.Log(ctx)
+}
+
+// lostRecord is what the store knows of a lost record its replay passed: its LSN, 0 for none; every
+// entry logged after it that names a chunk, as the chunk's image may rest on what the record held
+// (a recovery logs its blocks and its RecoveredEntry in separate records); and the decision markers
+// persisted since the store opened, each ending its PG's lostness. A second restart before then
+// finds the record lost again, unless a checkpoint passed it.
+type lostRecord struct {
+	lsn     uint64
+	after   []disklog.Entry
+	decided []disklog.Entry
+}
+
+// noteLost keeps the entries naming a chunk of a replayed record logged after the lost record.
+func (s *Store) noteLost(ev *disklog.Event) {
+	if lsn := s.rec.Lost(); lsn == 0 || ev.LSN <= lsn {
+		return
+	}
+	for _, e := range ev.Entries {
+		switch {
+		case e.Kind == disklog.EntryDecision && s.plant.lostReplayClears:
+			s.lost.decided = append(s.lost.decided, e)
+		case e.Kind != disklog.EntryDecision && e.Kind != disklog.EntryBlob:
+			s.lost.after = append(s.lost.after, e)
+		}
+	}
+}
+
+// LostLSN is the LSN of the lost record the store's replay passed, 0 for none.
+func (s *Store) LostLSN() uint64 { return s.lost.lsn }
+
+// LostPG reports whether the store answers peering of PG pg of pool's pgs PGs as lost: replay passed
+// a lost record, and the store has persisted no decision of the PG since.
+func (s *Store) LostPG(pool core.PoolID, pg, pgs uint32) bool {
+	return s.lost.lsn != 0 && !slices.ContainsFunc(s.lost.decided, func(e disklog.Entry) bool {
+		return e.Pool == pool && e.Owner == pg && uint32(e.Length) == pgs
+	})
+}
+
 // doubted keeps the chunk writes replay dropped as a torn tail, as items of their versions, but for those of an
 // interval before the newest decision the disk persisted for their PG: written after that marker, such a write is a
 // recovery's copy of a version the decision settled, and the chunk stays listed for it.
@@ -179,22 +232,39 @@ func (s *Store) undoubt(e *disklog.Entry) {
 	s.doubt = slices.DeleteFunc(s.doubt, func(it item) bool {
 		return it.entry.Pool == e.Pool && core.PGIndexOf(it.entry.Chunk.Hash(), uint32(e.Length)) == e.Owner
 	})
+	if s.lost.lsn != 0 {
+		s.lost.decided = append(s.lost.decided, *e)
+	}
 }
 
 // peerDoubt folds the versions in doubt of PG pg into its report among dst[from:], adding one for a
-// chunk the report does not name.
+// chunk the report does not name: those replay dropped as a torn tail, and the chunks written after
+// a lost record, which it holds whole at no version.
 func (s *Store) peerDoubt(dst []ChunkPeer, from int, pool core.PoolID, pg, pgs uint32) []ChunkPeer {
 	for i := range s.doubt {
-		e := &s.doubt[i].entry
-		if e.Pool != pool || core.PGIndexOf(e.Chunk.Hash(), pgs) != pg {
-			continue
+		dst = foldDoubt(dst, from, &s.doubt[i].entry, pool, pg, pgs, false)
+	}
+	if s.LostPG(pool, pg, pgs) {
+		for i := range s.lost.after {
+			dst = foldDoubt(dst, from, &s.lost.after[i], pool, pg, pgs, true)
 		}
-		j := slices.IndexFunc(dst[from:], func(c ChunkPeer) bool { return c.Chunk == e.Chunk })
-		if j < 0 {
-			dst = append(dst, ChunkPeer{Chunk: e.Chunk})
-			j = len(dst) - 1 - from
-		}
-		dst[from+j].Doubt = max(dst[from+j].Doubt, e.Version)
+	}
+	return dst
+}
+
+func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg, pgs uint32, unwhole bool) []ChunkPeer {
+	if e.Pool != pool || core.PGIndexOf(e.Chunk.Hash(), pgs) != pg {
+		return dst
+	}
+	j := slices.IndexFunc(dst[from:], func(c ChunkPeer) bool { return c.Chunk == e.Chunk })
+	if j < 0 {
+		dst = append(dst, ChunkPeer{Chunk: e.Chunk})
+		j = len(dst) - 1 - from
+	}
+	c := &dst[from+j]
+	c.Doubt = max(c.Doubt, e.Version)
+	if unwhole {
+		c.Whole = 0
 	}
 	return dst
 }

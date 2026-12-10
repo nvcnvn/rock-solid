@@ -82,6 +82,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if x := d.st.Index(); x != nil {
 			k.IndexRuns = uint32(x.Tree().Runs())
 		}
+		limit, over := d.st.IndexOver(ctx.Now)
+		k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs = uint32(limit), over, d.oldestJob(ctx)
+		k.ReadPerSec, k.WrittenPerSec = d.st.Throughput(ctx.Now)
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		k.Space = ops.SpaceOf(d.st)
 		fv := d.st.FillView()
@@ -96,6 +99,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		fl := d.st.ReplayFloor()
 		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Unreadable: fl.Unreadable, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
 			Segments: uint32(fl.Segments), Slots: uint32(fl.Slots), CleanerShort: fl.Short, WindowBytes: fl.WindowBytes}
+		if k.Floor.Lost = d.st.LostLSN(); k.Floor.Lost != 0 && d.rep != nil {
+			k.Floor.LostPGs = lostPGs(d.st, d.rep.Table(), d.rep.Disk())
+		}
 		if fl.Held {
 			k.Floor.AgeUs = ctx.Now - min(fl.At, ctx.Now)
 			if d.rep != nil {
@@ -489,4 +495,17 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 		}
 		ps.Stalls = c.Stalls(p.ID, now, &r.stalls[i])
 	}
+}
+
+// lostPGs names the PGs of t that have disk among their members and whose peering st answers as lost.
+func lostPGs(st *chunkstore.Store, t *chunkstore.Table, disk uint32) []ops.PGName {
+	var out []ops.PGName
+	for _, p := range t.Pools {
+		for i, e := range p.PGs {
+			if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == disk }) && st.LostPG(p.ID, uint32(i), uint32(len(p.PGs))) {
+				out = append(out, ops.PGName{Pool: uint32(p.ID), PG: uint32(i)})
+			}
+		}
+	}
+	return out
 }

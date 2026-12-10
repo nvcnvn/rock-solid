@@ -4,9 +4,11 @@
 # or N in a block the page marks <!-- exits: N -->; in a block marked <!-- output: exact --> it must also
 # print what the page shows, `rock-solid: waiting:` lines aside. It stops at the first command that does
 # not, prints it and the tails of the daemons' logs, lazily unmounts /mnt/rs whoever mounted it and stops
-# the daemons. The page's clone from GitHub clones this checkout's HEAD instead. Like the page, it
-# installs over /usr/local/bin/rock-solid and needs Go, sudo, FUSE and an empty /mnt/rs and
-# /var/lib/rock-solid. A shell block, or an indented console block, which it would skip, fails it.
+# the daemons. The page downloads the published build of main, but the check is of this checkout, so its
+# curl from the release, $U, builds this checkout's HEAD instead, with the SHA256SUMS the page then
+# checks (release.yml runs the page's download itself). Like the page, it installs over
+# /usr/local/bin/rock-solid and needs Go, sudo, FUSE and an empty /mnt/rs and /var/lib/rock-solid. A
+# shell block, or an indented console block, which it would skip, fails it.
 # .github/workflows/getting-started.yml runs it on a hosted runner.
 set -o pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -55,7 +57,8 @@ cd "$work"
 n=0
 while IFS=$'\t' read -r -u 3 want exact cmd shown; do
 	n=$((n + 1))
-	cmd=${cmd//https:\/\/github.com\/nvcnvn\/rock-solid.git/$(printf %q "$repo") rock-solid}
+	[[ $cmd != curl\ *'$U/'* ]] ||
+		cmd="(cd $(printf %q "$repo") && CGO_ENABLED=0 go build -trimpath -o $(printf %q "$work")/rock-solid-linux-\$A ./cmd/rock-solid) && sha256sum rock-solid-linux-\$A >SHA256SUMS"
 	echo "+ step $n: $cmd"
 	if ((exact)); then
 		eval "$cmd" >"$work/step.out" 2>&1

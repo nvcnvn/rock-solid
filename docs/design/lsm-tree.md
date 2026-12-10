@@ -44,6 +44,7 @@ No TLA+ spec covers the tree; its Go tests, metamorphic ones included, check eac
 | A checkpoint fails | The frozen memtable is kept for the next | (no spec checks this yet) `TestFlushFailedKeepsFrozen`, `TestFailedCheckpointDuringSteps` |
 | A crash between merge steps | A restart resumes past the bound | (no spec checks this yet) `TestRestartBetweenSteps` |
 | A filter skips the run holding a range removal | Filters hold no fragments; fragments are checked regardless | (no spec checks this yet) `TestFilterHoldsNoFragments` |
+| Merges stop: a worker never returns its step, or no worker takes one | `status` raises `disk_work_stuck` once a step has been out a minute, or the runs have stayed over the most the tree keeps that long with no step of its merges installed ([Runtime in Go](modularity.md#runtime-in-go)) | (no spec checks this yet) `TestHeldJobsAndAnIndexOverItsLimitShowInTheFacts`, `TestAMergeInstallingStepsKeepsTheIndexClockDown`, `TestAShardsMergeStepsLeaveTheIndexClockRunning`, `TestAStuckMergeOrCleanerIsNamed` |
 | The indexes outgrow memory | Each node reports index memory against its limit | (no spec checks this yet) |
 
 ## The memtable

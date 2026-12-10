@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // recoverAll reports every PG of pool 1 recovered at its current interval and commits it.
@@ -177,6 +178,11 @@ func TestMaintenanceExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.settle(in)
+	var m Membership
+	r.ctl.Membership(lease.Time{}, &m, func(*DiskEntry) (core.NodeID, bool) { return core.NodeID{}, true })
+	if !slices.Equal(m.Maint, []uint32{0}) {
+		t.Fatalf("the membership names %v in maintenance, not node 0", m.Maint)
+	}
 	epoch := r.ctl.Table().Epoch
 	r.run(deadline-sec-r.now, 0)
 	r.settle(in)
@@ -187,8 +193,8 @@ func TestMaintenanceExpiry(t *testing.T) {
 	r.run(sec, 0)
 	r.settle(in)
 	allMarked(t, r.ctl.Table(), 1, chunkstore.MarkDown)
-	if d := r.disk(1); d.Maint {
-		t.Fatalf("disk 1 committed as %+v after the deadline", d)
+	if d := r.disk(1); d.Maint || len(r.ctl.Maintained(nil)) != 0 {
+		t.Fatalf("disk 1 committed as %+v after the deadline, nodes %v in maintenance", d, r.ctl.Maintained(nil))
 	}
 	r.run(chunkstore.RefillAfter-sec, 0)
 	r.settle(in)

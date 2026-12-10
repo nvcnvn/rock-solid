@@ -1,6 +1,8 @@
 package node
 
 import (
+	"slices"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
@@ -22,24 +24,41 @@ func (j Job) Run(pool core.BufPool) {
 	j.clean.Run(pool)
 }
 
-// Due returns the store's next merge step or cleaner job, false when none is due.
-func (d *Device) Due() (Job, bool) {
+// Due returns the store's next merge step or cleaner job, false when none is due, and notes it
+// out until Install takes it back.
+func (d *Device) Due(ctx *core.Context) (Job, bool) {
 	if d.st == nil {
 		return Job{}, false
 	}
-	if c := d.st.MergeDue(); c != nil {
-		return Job{merge: c}, true
+	j := Job{merge: d.st.MergeDue()}
+	if j.merge == nil {
+		if j.clean = d.st.CleanDue(); j.clean == nil {
+			return Job{}, false
+		}
 	}
-	if j := d.st.CleanDue(); j != nil {
-		return Job{clean: j}, true
+	d.jobsOut = append(d.jobsOut, jobOut{j, ctx.Now})
+	return j, true
+}
+
+// jobOut is a job Due handed out and when.
+type jobOut struct {
+	job Job
+	at  core.Tick
+}
+
+// oldestJob is the age of the oldest job out, 0 for none.
+func (d *Device) oldestJob(ctx *core.Context) core.Tick {
+	if len(d.jobsOut) == 0 {
+		return 0
 	}
-	return Job{}, false
+	return ctx.Now - min(d.jobsOut[0].at, ctx.Now)
 }
 
 // Install takes back a job Due returned once its Run has finished. A job of a store that has
 // failed since is dropped, a cleaner job's buffers left unfreed in the device's pool: a failed
 // device takes no more work, and its pool is unmapped whole when the node stops.
 func (d *Device) Install(ctx *core.Context, j Job, out *DeviceOutput) {
+	d.jobsOut = slices.DeleteFunc(d.jobsOut, func(o jobOut) bool { return o.job == j })
 	switch {
 	case d.st == nil:
 	case d.rep != nil && j.merge != nil:

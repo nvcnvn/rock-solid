@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -25,19 +26,6 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 		t.Skip("the holder answers root peers only")
 	}
 	for _, reachable := range []bool{true, false} {
-		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = unix.Close(fds[0]); _ = unix.Close(fds[1]) })
-		if err := unix.SetNonblock(fds[1], true); err != nil {
-			t.Fatal(err)
-		}
-		readOnly, err := os.Open(os.DevNull)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = readOnly.Close() })
 		sock := filepath.Join(t.TempDir(), "holder.sock")
 		l, err := fuse.Listen(sock)
 		if err != nil {
@@ -45,24 +33,10 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = l.Close() })
 		go func() { _ = fuse.NewHolder().Serve(l) }()
-		ctx := core.Context{Now: 1, Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
-		in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
-		o, _ := fsclient.Negotiate(&in)
-		pr := &node.Process{Holder: true}
-		m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/a", Holder: sock}, nil, pr)
-		k, err := loop.NewEpoll("/nonexistent/vmclock0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(k.Close)
-		m.mail = &mail{in: loop.New(loop.Config{Node: 2}, k, nil, m.drv).Inbox()}
-		st := fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}
-		if err := m.Adopt(&ctx, fuse.Device{Fd: fds[1]}, &st, int(readOnly.Fd()), 9); err != nil {
-			t.Fatal(err)
-		}
-		m.hold(&ctx, pr)
+		m, pr, ctx := adoptedMount(t, sock)
+		m.hold(ctx, pr)
 		<-m.holding
-		m.mail.run(&ctx)
+		m.mail.run(ctx)
 		if got, err := fuse.Take(sock, m.path); err != nil || len(got) != 2 {
 			t.Fatalf("not held: %v, %v", got, err)
 		} else {
@@ -72,14 +46,14 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 			_ = l.Close()
 			_ = os.Remove(sock)
 		}
-		m.SetSession(&ctx, 8, core.TickFromDuration(time.Second), nil)
+		m.SetSession(ctx, 8, core.TickFromDuration(time.Second), nil)
 		if reachable {
 			if got, err := fuse.Take(sock, m.path); err != nil || len(got) != 0 {
 				closeFds(got)
 				t.Fatalf("still held after the state write failed: %v, %v", got, err)
 			}
 		}
-		if _, err := m.Serve(&ctx, nil); (err == nil) != reachable {
+		if _, err := m.Serve(ctx, nil); (err == nil) != reachable {
 			t.Fatalf("with the holder reachable %v the mount serves on with %v", reachable, err)
 		}
 	}
@@ -117,4 +91,96 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 	if pr.Cfg.Resume != 0 || pr.Cfg.Incarnation != 0 || pr.Mounted() {
 		t.Fatalf("a failed adoption resumes session %d under incarnation %d", pr.Cfg.Resume, pr.Cfg.Incarnation)
 	}
+}
+
+// adoptedMount is a mount adopted from a predecessor, on a datagram pair standing in for
+// /dev/fuse, whose holder listens at sock, with its process and a context.
+func adoptedMount(t *testing.T, sock string) (*mount, *node.Process, *core.Context) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fds[0]); _ = unix.Close(fds[1]) })
+	if err := unix.SetNonblock(fds[1], true); err != nil {
+		t.Fatal(err)
+	}
+	readOnly, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = readOnly.Close() })
+	ctx := &core.Context{Now: 1, Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
+	in := fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10, Flags: fuseproto.FlagParallelDirops}
+	o, _ := fsclient.Negotiate(&in)
+	pr := &node.Process{Holder: true}
+	m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/a", Holder: sock}, nil, pr)
+	k, err := loop.NewEpoll("/nonexistent/vmclock0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(k.Close)
+	m.mail = &mail{in: loop.New(loop.Config{Node: 2}, k, nil, m.drv).Inbox()}
+	st := fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}
+	if err := m.Adopt(ctx, fuse.Device{Fd: fds[1]}, &st, int(readOnly.Fd()), 9); err != nil {
+		t.Fatal(err)
+	}
+	return m, pr, ctx
+}
+
+// A landed hold's connection closing, as its holder exits, mails the loop the process's
+// HolderLost, so the process holds the mount again HoldRetry later; nothing is mailed while the
+// holder lives.
+func TestAHolderThatExitsMailsHolderLost(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the holder answers root peers only")
+	}
+	sock := filepath.Join(t.TempDir(), "holder.sock")
+	l, err := fuse.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	exit := make(chan struct{})
+	go func() {
+		c, err := l.AcceptUnix()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		b, oob := make([]byte, 4096), make([]byte, unix.CmsgSpace(4*8))
+		_, oobn, _, _, _ := c.ReadMsgUnix(b, oob)
+		if msgs, err := unix.ParseSocketControlMessage(oob[:oobn]); err == nil {
+			for _, msg := range msgs {
+				fds, _ := unix.ParseUnixRights(&msg)
+				closeFds(fds)
+			}
+		}
+		const holderVersion, answerOK = 1, 0
+		_, _ = c.Write([]byte{holderVersion, answerOK})
+		<-exit
+	}()
+	m, pr, ctx := adoptedMount(t, sock)
+	m.hold(ctx, pr)
+	<-m.holding
+	deadline := time.Now().Add(5 * time.Second)
+	for !m.mail.waiting.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	m.mail.run(ctx)
+	time.Sleep(100 * time.Millisecond)
+	if m.mail.waiting.Load() {
+		t.Fatal("a call was mailed while the holder lives")
+	}
+	close(exit)
+	deadline = time.Now().Add(5 * time.Second)
+	for !m.mail.waiting.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	m.mail.mu.Lock()
+	fs := m.mail.fs
+	m.mail.mu.Unlock()
+	if len(fs) != 1 || reflect.ValueOf(fs[0]).Pointer() != reflect.ValueOf(pr.HolderLost).Pointer() {
+		t.Fatalf("the holder exited and the loop was mailed %d calls, not the process's HolderLost", len(fs))
+	}
+	m.mail.run(ctx)
 }

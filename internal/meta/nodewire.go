@@ -70,6 +70,9 @@ type Membership struct {
 	Acked uint64
 	// Format is the committed format level, which a node of an older release stops on.
 	Format uint32
+	// Maint is the nodes in maintenance, in rising order, whose replicas hand their leaderships on;
+	// none from a leader of a release before it.
+	Maint []uint32
 }
 
 // DiskAddr is a disk of the committed membership record: its ID, its log, the loop that owns it,
@@ -250,6 +253,15 @@ func (d *decoder) count() uint64 {
 		return 0
 	}
 	return n
+}
+
+// optCount is a list's length as count reads it, or 0 for a field an older sender's message ends
+// before.
+func (d *decoder) optCount() uint64 {
+	if len(d.b) == 0 {
+		return 0
+	}
+	return d.count()
 }
 
 // EncodeSessionFetch writes a node's ask for the newest session table under token into msg.
@@ -447,14 +459,18 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 		body = appendBytes(binary.AppendUvarint(body, m.Plans[i].ID), appendGroup(nil, &m.Plans[i]))
 	}
 	body = binary.AppendUvarint(binary.AppendUvarint(body, m.Acked), uint64(m.Format))
+	body = binary.AppendUvarint(body, uint64(len(m.Maint)))
+	for _, n := range m.Maint {
+		body = binary.AppendUvarint(body, uint64(n))
+	}
 	return encodeBody(pool, group, KindDisks, 0, body, msg)
 }
 
 // DecodeDisks decodes a disk membership message into m, reusing its slices; one that does not
 // decode, has a token, or whose disk IDs are not nonzero and rising, pool IDs not rising or write
-// limits over 100 or format level past 32 bits, is ErrMalformed.
+// limits over 100, format level past 32 bits, or nodes in maintenance not rising, is ErrMalformed.
 func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
-	m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
+	m.Disks, m.Grants, m.Plans, m.Maint = m.Disks[:0], m.Grants[:0], m.Plans[:0], m.Maint[:0]
 	b, err := untokened(pool, KindDisks, msg)
 	if err != nil {
 		return err
@@ -493,8 +509,16 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 	m.Acked = d.uvarint()
 	f := d.uvarint()
 	m.Format = uint32(f)
+	for n := d.optCount(); n > 0 && !d.bad; n-- {
+		x := d.uvarint()
+		if x > math.MaxUint32 || len(m.Maint) != 0 && uint32(x) <= m.Maint[len(m.Maint)-1] {
+			d.bad = true
+			break
+		}
+		m.Maint = append(m.Maint, uint32(x))
+	}
 	if d.bad || f > math.MaxUint32 {
-		m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
+		m.Disks, m.Grants, m.Plans, m.Maint = m.Disks[:0], m.Grants[:0], m.Plans[:0], m.Maint[:0]
 		return ErrMalformed
 	}
 	return nil

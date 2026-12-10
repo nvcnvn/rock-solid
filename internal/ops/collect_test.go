@@ -109,7 +109,8 @@ func (c *cluster) node(id uint32) *Facts {
 	return nil
 }
 
-// down marks node n's disk down in the cluster map, since ageUs ago.
+// down marks node n's disk down in the cluster map, since ageUs ago, its PGs' next up member
+// leading those it led.
 func (c *cluster) down(n uint32, ageUs int64) {
 	k := c.node(10).Ctl
 	k.Disks[n-1].Up, k.Disks[n-1].DownAgeUs = false, core.Tick(ageUs)
@@ -117,10 +118,15 @@ func (c *cluster) down(n uint32, ageUs int64) {
 		l.Disks[n-1].Mark, l.Disks[n-1].DownAgeUs = "down", core.Tick(ageUs)
 	}
 	for _, p := range k.Table.Pools {
-		for _, g := range p.PGs {
+		for j, g := range p.PGs {
 			for i := range g.Members {
 				if g.Members[i].Disk == n {
 					g.Members[i].Mark = "down"
+				}
+			}
+			if i := slices.IndexFunc(g.Members, func(m TableMember) bool { return m.Mark == "up" }); i > 0 && g.Members[0].Disk == n {
+				if f := c.node(g.Members[i].Disk); f != nil {
+					f.Members = append(f.Members, Member{Disk: g.Members[i].Disk, Pool: p.Pool, PG: uint32(j), Interval: g.Interval, Role: "primary", Active: true, State: "active"})
 				}
 			}
 		}
@@ -824,5 +830,26 @@ func TestStatusNamesAPoolNotReady(t *testing.T) {
 	}
 	if st.State != Degraded || !slices.Equal(named, []string{"pool 1: figures not ready, waiting on disk 3's size", "disk 3: size unknown, its node has not reported to this leader"}) {
 		t.Fatalf("past the grace: %s %q", st.Name, named)
+	}
+}
+
+// A node restarted inside node_down_after keeps its up mark, and until its new run leads its PGs
+// again the leader still holds the old run's last report of them, active and clean; the node's own
+// answer, listing itself a member of each and primary of none, is the fresher, so those PGs are
+// peering and status reads no Healthy for them.
+func TestARestartedPrimarysOwnAnswerOutweighsTheLeadersLastReport(t *testing.T) {
+	c := newCluster(1)
+	for i := range c.node(2).Members {
+		m := &c.node(2).Members[i]
+		m.Role, m.Active, m.State = "member", false, ""
+	}
+	st := c.status()
+	if st.State == Healthy {
+		t.Fatalf("node 2's PGs, which its new run does not lead yet, read Healthy")
+	}
+	for _, p := range st.PGs {
+		if p.Members[0].Node == 2 && (p.State != "peering" || p.Known) {
+			t.Fatalf("PG %d.%d, its primary's run not leading it, reads %+v", p.Pool, p.PG, p)
+		}
 	}
 }

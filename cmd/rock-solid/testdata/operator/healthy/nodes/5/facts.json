@@ -36,6 +36,8 @@
     "written_bytes": 0,
     "written_last_day_bytes": 0
    },
+   "index_over_limit_age_us": 0,
+   "index_run_limit": 3,
    "index_runs": 0,
    "log": "11697860625778796333",
    "log_fill": {
@@ -72,7 +74,9 @@
    "loop": 1,
    "member_ack_p99": null,
    "oldest_io_age_us": 0,
+   "oldest_job_age_us": 0,
    "path": "",
+   "read_bytes_per_s": 0,
    "replay_floor": {
     "age_us": 0,
     "cleaner_short": false,
@@ -129,7 +133,8 @@
    },
    "session_table_version": 0,
    "state": "open",
-   "table_epoch": 4
+   "table_epoch": 4,
+   "written_bytes_per_s": 0
   },
   {
    "blocks": 65536,
@@ -161,6 +166,8 @@
     "written_bytes": 0,
     "written_last_day_bytes": 0
    },
+   "index_over_limit_age_us": 0,
+   "index_run_limit": 3,
    "index_runs": 1,
    "log": "4312775216440299822",
    "log_fill": {
@@ -197,7 +204,9 @@
    "loop": 2,
    "member_ack_p99": null,
    "oldest_io_age_us": 0,
+   "oldest_job_age_us": 0,
    "path": "",
+   "read_bytes_per_s": 0,
    "replay_floor": {
     "age_us": 0,
     "cleaner_short": false,
@@ -254,7 +263,8 @@
    },
    "session_table_version": 0,
    "state": "open",
-   "table_epoch": 4
+   "table_epoch": 4,
+   "written_bytes_per_s": 0
   }
  ],
  "evictions_asked": null,

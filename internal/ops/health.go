@@ -101,6 +101,8 @@ type Status struct {
 	// Rule is the rule of the first item now, the one Action and the summary name.
 	Rule     string     `json:"rule" name:"no"`
 	Capacity []Capacity `json:"capacity"`
+	// PoolIO is each pool's latency and throughput, from its disks.
+	PoolIO []PoolIO `json:"pool_io"`
 	// Volumes are the volumes mounted or, while Kubernetes was read (KubeRead), named by a persistent volume.
 	Volumes  []VolumeStatus `json:"volumes"`
 	KubeRead bool           `json:"kubernetes_read"`
@@ -224,6 +226,14 @@ type DiskStatus struct {
 	OverTemperature bool `json:"over_temperature"`
 	// AckP99Us is the slowest 99th-percentile acknowledgment time a PG primary reports of it, 0 while none does.
 	AckP99Us core.Tick `json:"member_ack_p99_us"`
+	// IndexRuns, IndexRunLimit, IndexOverUs, OldestJobUs, ReadPerSec and WrittenPerSec are its
+	// index's runs and merges, its oldest job out and its reads and writes, as Disk has them.
+	IndexRuns     uint32    `json:"index_runs"`
+	IndexRunLimit uint32    `json:"index_run_limit"`
+	IndexOverUs   core.Tick `json:"index_over_limit_age_us"`
+	OldestJobUs   core.Tick `json:"oldest_job_age_us"`
+	ReadPerSec    uint64    `json:"read_bytes_per_s"`
+	WrittenPerSec uint64    `json:"written_bytes_per_s"`
 	// State is the disk's verdict, the worst of its Concerns, each why it is not healthy.
 	State     State    `json:"state"`
 	StateName string   `json:"state_name" name:"no"`
@@ -388,6 +398,7 @@ func Assess(in *Input) *Status {
 	}
 	v.items(st)
 	st.Capacity = capacities(st.Pools)
+	st.PoolIO = st.poolIO()
 	st.Volumes, st.KubeRead = volumes(st, in.Kube), in.Kube != nil
 	st.Rebuilds = v.rebuilds(st)
 	for _, it := range st.Now {
@@ -598,6 +609,8 @@ func (v *view) disks() []DiskStatus {
 					s.Unreported = false
 					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
+					s.IndexRuns, s.IndexRunLimit, s.IndexOverUs, s.OldestJobUs = k.IndexRuns, k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs
+					s.ReadPerSec, s.WrittenPerSec = k.ReadPerSec, k.WrittenPerSec
 				}
 			}
 		}
@@ -653,10 +666,17 @@ func (v *view) classDrains() []string {
 	return why
 }
 
-// report is what the PG's primary says of it, else what its last heartbeat told the leader.
-func (v *view) report(pool, pg, interval uint32) (rep LeadPG, from string) {
+// report is what the PG's primary says of it, else what its last heartbeat told the leader. A
+// first up member whose node answered whole and lists itself primary of no such interval does not
+// lead it, as a node restarted under its up mark does not until its new run takes the PG again:
+// the leader's report is then the old run's, and the PG reads as peering, from "unled".
+func (v *view) report(pool, pg uint32, e *PG) (rep LeadPG, from string) {
+	interval := e.Interval
 	if m := v.primary(pool, pg, interval); m != nil {
 		return LeadPG{Pool: pool, PG: pg, Interval: interval, Active: m.Active, Unfound: m.Unfound, Lacking: m.Lacking, Short: m.Short}, "primary"
+	}
+	if i := slices.IndexFunc(e.Members, func(m TableMember) bool { return m.Mark == "up" }); i >= 0 && v.answeredWhole(v.diskNode(e.Members[i].Disk)) {
+		return LeadPG{Pool: pool, PG: pg, Interval: interval}, "unled"
 	}
 	if v.leader != nil {
 		for _, l := range v.leader.PGs {
@@ -666,6 +686,11 @@ func (v *view) report(pool, pg, interval uint32) (rep LeadPG, from string) {
 		}
 	}
 	return LeadPG{}, ""
+}
+
+// answeredWhole reports whether node answered with every loop's part.
+func (v *view) answeredWhole(node uint32) bool {
+	return node != 0 && slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == node && len(f.Unanswered) == 0 })
 }
 
 // primary is PG pool.pg's primary in interval as its node reports it, nil when none read does.
@@ -685,7 +710,7 @@ func (v *view) pgs() []PGStatus {
 	for _, p := range v.table.Pools {
 		for i, e := range p.PGs {
 			s := PGStatus{Pool: p.Pool, PG: uint32(i), Interval: e.Interval, Replicas: uint32(p.Replicas), MinLive: uint32(p.MinLive)}
-			rep, from := v.report(p.Pool, uint32(i), e.Interval)
+			rep, from := v.report(p.Pool, uint32(i), &e)
 			s.Writes = v.writes(p.Pool, uint32(i), e.Interval)
 			s.From, s.Known, s.Unfound, s.Lacking = from, from != "" && rep.Active, rep.Unfound, rep.Lacking
 			stopped := !s.Known && v.stopped(p.Pool, uint32(i))

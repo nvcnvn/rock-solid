@@ -181,6 +181,11 @@ type raftRig struct {
 	remoteSent  int
 	remoteRuns  func() ([]disklog.BlobRef, []disklog.MergeBound)
 	remoteRefs  []disklog.BlobRef
+	// indexMerge, with holdIndex set, is the chunk index's merge step held out; shardSteps counts
+	// the steps of the shards' merges installed.
+	holdIndex  bool
+	indexMerge *lsm.Compaction
+	shardSteps int
 }
 
 type heldRound struct {
@@ -305,9 +310,16 @@ func (r *raftRig) step() bool {
 	r.s.OnEvent(&r.ctx, &ev, &r.out)
 	r.take()
 	for c := r.s.MergeDue(); c != nil; c = r.s.MergeDue() {
+		if r.holdIndex && c.Tree() == r.s.ix.Tree() {
+			r.indexMerge = c
+			continue
+		}
 		c.Run()
 		if err := r.s.InstallMerge(&r.ctx, c, &r.out); err != nil {
 			r.t.Fatal(err)
+		}
+		if c.Tree() != r.s.ix.Tree() {
+			r.shardSteps++
 		}
 		r.take()
 	}

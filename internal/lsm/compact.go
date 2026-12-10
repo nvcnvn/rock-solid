@@ -205,6 +205,9 @@ func (c *Compaction) Rewrite() (disklog.BlobRef, bool) {
 	return c.inputs[0].root(), true
 }
 
+// Tree is the tree the merge belongs to.
+func (c *Compaction) Tree() *Tree { return c.tree }
+
 // Worker is the merge worker, from 1, whose lane of the metadata stream the merge's output fills.
 func (c *Compaction) Worker() int { return c.worker }
 
@@ -494,6 +497,10 @@ func (t *Tree) runLimit() int {
 	}
 	return autoLimit(largest, t.limitBuffer, sizeRatio)
 }
+
+// MostRuns is the most runs the tree keeps once its merges catch up: its run limit, or one under
+// the trigger below which it merges nothing, whichever is more.
+func (t *Tree) MostRuns() int { return max(t.runLimit(), compactTrigger-1) }
 
 // score is the tree's runs no compaction holds over its run limit, RocksDB's universal score
 // (VersionStorageInfo::ComputeCompactionScore), as a fraction.

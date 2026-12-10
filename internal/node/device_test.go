@@ -117,7 +117,7 @@ func (r *devRun) take() {
 	}
 	r.failed = r.failed || r.out.Failed
 	r.out.Actions = r.out.Actions[:0]
-	for j, ok := r.d.Due(); ok; j, ok = r.d.Due() {
+	for j, ok := r.d.Due(&r.ctx); ok; j, ok = r.d.Due(&r.ctx) {
 		r.jobs = append(r.jobs, devJob{Job: j})
 	}
 }

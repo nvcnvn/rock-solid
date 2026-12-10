@@ -22,6 +22,9 @@ import (
 
 const (
 	// stemLayout names a recorder file by the UTC time it was opened, so names sort oldest first.
+	// One opened while the wall clock reads at or before the newest name's time is named
+	// <that time plus 1 µs>-<the time it was opened>, so names keep the order files were written
+	// in after the wall clock steps back, and still say when each was opened (stemFrom).
 	stemLayout = "20060102T150405.000000Z"
 	// rotateAfter is how long a recorder file is written before the next one opens.
 	rotateAfter = time.Hour
@@ -90,7 +93,7 @@ func appendSynced(f *os.File, b []byte) error {
 	return err
 }
 
-// open opens a new trace file when opens says so.
+// open opens a new trace file when opens says so, named after every file in dir.
 func (r *recWriter) open(now time.Time) error {
 	if r.opens(now) {
 		if r.f != nil {
@@ -101,6 +104,11 @@ func (r *recWriter) open(now time.Time) error {
 			return err
 		}
 		stem := now.UTC().Format(stemLayout)
+		if fs, err := recFiles(r.dir, now); err == nil && len(fs) > 0 {
+			if last, _ := time.Parse(stemLayout, fs[len(fs)-1].stem[:len(stemLayout)]); stem <= last.Format(stemLayout) {
+				stem = last.Add(time.Microsecond).Format(stemLayout) + "-" + stem
+			}
+		}
 		f, err := os.OpenFile(filepath.Join(r.dir, stem+traceSuffix), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
 		if err != nil {
 			return err
@@ -135,10 +143,10 @@ func (r *recWriter) close() {
 
 // steady is a facts document with what moves while the cluster's state stays left out or made
 // coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
-// written, recovery rates, writes in flight, log LSNs, eviction asks', lost sends' and no_buffer closes' ages, and a mount's
+// written, recovery rates and throughput, writes in flight, log LSNs, eviction asks', lost sends' and no_buffer closes' ages, and a mount's
 // session ages, answer counts and rate, request ages and state dump (its lease clocks) left out; I/O, a mount's and the oldest primary write ages,
 // member latencies in bands from 4 ms, sends lost, no_buffer closes and queued log items in bands, log lags in bands from 64 entries,
-// fill and held blocks in sixteenths.
+// fill and held blocks in sixteenths, a disk's merge and cleaner ages left out below ops.StuckWork and in bands past it.
 // A value keeps the band last, the steady form of the document last written, gave it until it leaves that band by a
 // margin (stick), so a value on a band's edge does not write a document each minute. A document that does not decode is itself.
 func steady(doc, last []byte) []byte {
@@ -154,6 +162,8 @@ func steady(doc, last []byte) []byte {
 		d, w := &f.Disks[i], at(was.Disks, i)
 		d.Fill = stick(w.Fill, d.Fill, d.Blocks/64, func(v uint64) uint64 { return sixteenths(v, d.Blocks) })
 		d.OldestIOUs = core.Tick(stickBand(uint64(w.OldestIOUs), uint64(d.OldestIOUs)>>12))
+		d.OldestJobUs, d.IndexOverUs = stuckAge(w.OldestJobUs, d.OldestJobUs), stuckAge(w.IndexOverUs, d.IndexOverUs)
+		d.ReadPerSec, d.WrittenPerSec = 0, 0
 		s := &d.Space
 		s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN = 0, 0, 0, 0
 		s.Queued = uint32(stickBand(uint64(w.Space.Queued), uint64(s.Queued)))
@@ -227,6 +237,14 @@ func stick(was, v, margin uint64, bandOf func(uint64) uint64) uint64 {
 // stickBand is stick for band, with a margin of a quarter of v.
 func stickBand(was, v uint64) uint64 { return stick(was, v, v/4, band) }
 
+// stuckAge is age in bands past ops.StuckWork and 0 below it, where a busy healthy disk's ages move each read.
+func stuckAge(was, age core.Tick) core.Tick {
+	if age < ops.StuckWork {
+		return 0
+	}
+	return core.Tick(stickBand(uint64(was), uint64(age)>>12))
+}
+
 // at is s[i], the zero value past s's end.
 func at[T any](s []T, i int) T {
 	var zero T
@@ -251,7 +269,7 @@ func sixteenths(part, whole uint64) uint64 {
 }
 
 // recFile is a recorder file: its name, size, and the span it covers, from its opening to the
-// next file's.
+// next file's by name, on the wall clock, so after a step back the span can end before it starts.
 type recFile struct {
 	Name  string    `json:"name"`
 	Bytes int64     `json:"bytes"`
@@ -272,7 +290,7 @@ func recFiles(dir string, now time.Time) ([]recFile, error) {
 		if !ok {
 			stem, ok = strings.CutSuffix(e.Name(), factsSuffix)
 		}
-		at, err := time.Parse(stemLayout, stem)
+		at, err := stemFrom(stem)
 		info, ierr := e.Info()
 		if !ok || err != nil || ierr != nil || !e.Type().IsRegular() {
 			continue
@@ -290,6 +308,16 @@ func recFiles(dir string, now time.Time) ([]recFile, error) {
 		}
 	}
 	return fs, nil
+}
+
+// stemFrom is when the recorder file of stem was opened: stem itself in stemLayout, or the part
+// after the order time and its "-".
+func stemFrom(stem string) (time.Time, error) {
+	order, at, stepped := strings.Cut(stem, "-")
+	if _, err := time.Parse(stemLayout, order); err != nil || !stepped {
+		return time.Parse(stemLayout, stem)
+	}
+	return time.Parse(stemLayout, at)
 }
 
 // retired are the files of fs, oldest first, to delete: oldest first while they hold more than

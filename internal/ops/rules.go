@@ -48,6 +48,7 @@ var Rules = []Rule{
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if it never held rock-solid data and is meant for the cluster, zero its first 64 MiB and restart the node; if it held or may have, treat it as a dead disk, zeroing it only once no PG needs it; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
 	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "see why the PG explain disk names has not decided the write (explain pg); if it is below min_live, bring a member back"},
+	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than it keeps with no merge step installed", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node: a disk whose cleaner stops takes no writes once its free segments run out"},
 	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
@@ -78,6 +79,7 @@ var Rules = []Rule{
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},
 	{"recorder_not_writing", Healthy, "the flight recorder's last write", "#flight-recorder-and-support-bundle", "free the recorder's directory"},
 	{"session_evicting", Healthy, "the sessions the control-plane leader evicts and the time left before each is fenced", "#sessions-and-fencing", "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"},
+	{"disk_lost_record", Degraded, "the PGs a disk's store answers peering of as lost, past a record its last replay could not read", "#peering", "nothing while another member of each interval the disk was up in is up; bring such a member back, or give the PG's chunks up if none will return"},
 	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
 	{"purge_stalled", Degraded, "each led metadata group's purger: whether it runs and how long it has held entries without finishing one", "#freeing-space", "find why the purger's leader finishes none: a mount that does not answer its drain, a PG refusing punches, or no purger"},
 	{"worn_out", Degraded, "each disk's wear against its rating, as the drive reports it", "#volume-size-and-capacity", "replace the disk: drain it, then remove it"},
@@ -307,6 +309,9 @@ func (v *view) ruleItems(st *Status) {
 		if why := d.floorHeld(); why != "" {
 			st.Now = append(st.Now, item("floor_held", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), why), explainDisk(d.Disk)))
 		}
+		if why := d.workStuck(); why != "" {
+			st.Now = append(st.Now, item("disk_work_stuck", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), why), explainDisk(d.Disk)))
+		}
 		if d.OverTemperature {
 			st.Now = append(st.Now, item("over_temperature", fmt.Sprintf("disk %d (%s) is outside its temperature thresholds, by the drive's own warning", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
 		}
@@ -443,6 +448,54 @@ func (d *DiskStatus) floorHeld() string {
 		s += fmt.Sprintf("; its log last refused writes for room %s ago", us(d.LogFill.RefusedAgeUs))
 	}
 	return s
+}
+
+// StuckWork is how long a disk's merge step or cleaner job may stay out with a worker, or its
+// index hold more runs than it keeps with no merge step installed, before status names the disk:
+// a step or a job takes well under a second.
+const StuckWork = core.Tick(60_000_000)
+
+// workStuck is why the disk's merges or cleaner look stopped, "" while they do not.
+func (d *DiskStatus) workStuck() string {
+	switch {
+	case d.OldestJobUs >= StuckWork:
+		return fmt.Sprintf("has had a merge step or cleaner job out with a worker for %s", us(d.OldestJobUs).Round(time.Second))
+	case d.IndexOverUs >= StuckWork:
+		return fmt.Sprintf("has held %d index runs, over the %d it keeps, with no merge step for %s", d.IndexRuns, d.IndexRunLimit, us(d.IndexOverUs).Round(time.Second))
+	}
+	return ""
+}
+
+// PoolIO is a pool's latency and throughput: the slowest member_ack_p99 of its disks, and the
+// bytes a second its disks' stores read and wrote over the last minute, copies and recovery
+// included. A disk holding members of several pools counts in each.
+type PoolIO struct {
+	Pool          uint32    `json:"pool"`
+	AckP99Us      core.Tick `json:"member_ack_p99_us"`
+	ReadPerSec    uint64    `json:"read_bytes_per_s"`
+	WrittenPerSec uint64    `json:"written_bytes_per_s"`
+}
+
+func (st *Status) poolIO() []PoolIO {
+	var out []PoolIO
+	counted := map[[2]uint32]bool{}
+	for _, p := range st.PGs {
+		i := slices.IndexFunc(out, func(o PoolIO) bool { return o.Pool == p.Pool })
+		if i < 0 {
+			out, i = append(out, PoolIO{Pool: p.Pool}), len(out)
+		}
+		for _, m := range p.Members {
+			if counted[[2]uint32{p.Pool, m.Disk}] {
+				continue
+			}
+			counted[[2]uint32{p.Pool, m.Disk}] = true
+			if j := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk }); j >= 0 {
+				d, o := &st.Disks[j], &out[i]
+				o.AckP99Us, o.ReadPerSec, o.WrittenPerSec = max(o.AckP99Us, d.AckP99Us), o.ReadPerSec+d.ReadPerSec, o.WrittenPerSec+d.WrittenPerSec
+			}
+		}
+	}
+	return out
 }
 
 func explainDisk(d uint32) string {

@@ -273,7 +273,7 @@ func TestCapacityReadsDocumentFields(t *testing.T) {
 
 // docVars are the variables the page reads each document type off, as app.js's header names them.
 var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops.DiskStatus{}, "p": ops.PGStatus{}, "g": ops.GroupStatus{},
-	"m": ops.MountStatus{}, "c": ops.Capacity{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
+	"m": ops.MountStatus{}, "c": ops.Capacity{}, "pio": ops.PoolIO{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
 	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}, "x": ops.ExplainDoc{}, "pm": ops.PGMember{}, "src": ops.Source{}, "pn": ops.PGName{},
 	"wd": ops.WaitedDisk{}, "gr": ops.GroupReplica{}, "vo": ops.Voter{}, "vc": ops.VoterChange{}, "hl": ops.DiskHealth{}, "lf": ops.LogFill{},
 	"sg": ops.Segments{}, "au": ops.AuditRecord{}, "vl": ops.VolumeStatus{},

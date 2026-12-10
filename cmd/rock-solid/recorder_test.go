@@ -193,3 +193,51 @@ func TestRecorderFactsSteadyLeavesOutAMountsCountersAndAges(t *testing.T) {
 		t.Errorf("a mount a minute later, in the same state: steady state %s, want %s", k, written)
 	}
 }
+
+// A disk merging steadily, read a minute apart, is one steady state: a merge step out for tens of
+// milliseconds, its index over the runs it keeps for a few seconds between two steps, or its
+// throughput, does not write a facts document each minute; a merge stuck past ops.StuckWork does.
+func TestRecorderFactsSteadyLeavesOutAHealthyDisksWorkAges(t *testing.T) {
+	doc := func(over, job core.Tick) []byte {
+		b, err := json.Marshal(ops.Facts{Disks: []ops.Disk{{Blocks: 1600, IndexRuns: 4, IndexRunLimit: 3, IndexOverUs: over, OldestJobUs: job,
+			ReadPerSec: uint64(job), WrittenPerSec: uint64(over)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	written := steady(doc(200_000, 0), nil)
+	for _, later := range [][]byte{doc(3_000_000, 40_000), doc(0, 0), doc(9_000_000, 300_000)} {
+		if k := steady(later, written); !bytes.Equal(k, written) {
+			t.Errorf("a busy healthy disk a minute later reads %s in its steady form, the one written %s", k, written)
+		}
+	}
+	if k := steady(doc(2*ops.StuckWork, 0), written); bytes.Equal(k, written) {
+		t.Errorf("a merge stuck two minutes reads as the healthy disk's steady form %s", k)
+	}
+}
+
+// A wall clock set a year ahead and then stepped back to the right time still has the recorder
+// delete files ended before -recorder-keep ago, by the time they were written.
+func TestRecorderKeepAfterTheClockStepsBack(t *testing.T) {
+	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	w := &recWriter{dir: t.TempDir(), keep: 5 * time.Hour, bytes: 1 << 30}
+	defer w.close()
+	if err := w.write(t0.Add(365*24*time.Hour), 0, []byte("x\n")); err != nil {
+		t.Fatal(err)
+	}
+	w.close()
+	w = &recWriter{dir: w.dir, keep: 5 * time.Hour, bytes: 1 << 30}
+	for i := range 48 {
+		if err := w.write(t0.Add(time.Duration(i)*time.Hour), 0, []byte("x\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs, err := recFiles(w.dir, t0.Add(47*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) > 8 {
+		t.Fatalf("a 5 h keep holds %d hourly files two days after the step back", len(fs))
+	}
+}

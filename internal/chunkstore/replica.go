@@ -473,7 +473,7 @@ type replicaPlants struct {
 	reportDecided     bool
 	relistNever       bool
 	listTorn          bool
-	// listerVetoes has a member that lists a chunk veto a version it lacks, forgetDoubt one holding it in doubt; doubtReachedOnly drops a version in doubt no reached member holds whole though a member up in its interval was not reached; keepPastMember has a
+	// listerVetoes has a member that lists a chunk veto a version it lacks, forgetDoubt one holding it in doubt; doubtReachedOnly drops a version in doubt no reached member holds whole though a member up in its interval was not reached; lostCounts counts a reply answering lost as evidence; keepPastMember has a
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;
 	// forgetImage has a decision forget that the lead's last one found the primary's image at the
@@ -481,10 +481,10 @@ type replicaPlants struct {
 	// not up; ignoreImageFlag has a restarted disk carry no image until it decides again; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped.
-	listerVetoes, forgetDoubt, doubtReachedOnly bool
-	keepPastMember                              bool
-	writeOnUnfound                              bool
-	neverUnfound                                bool
+	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
+	keepPastMember                                          bool
+	writeOnUnfound                                          bool
+	neverUnfound                                            bool
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
 	skipPastGiveUp           bool
 	forgetImage              bool

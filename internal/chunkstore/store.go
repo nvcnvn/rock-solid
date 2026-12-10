@@ -278,9 +278,9 @@ type plants struct {
 	// replay, mapping the part of a later version a crash tore.
 	settleTorn bool
 	// mapOnReplay has replay map every write and punch, holding none back for a decision; replayForgetsDrops has a
-	// decision marker map the versions replay held back that its decision dropped.
-	mapOnReplay        bool
-	replayForgetsDrops bool
+	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
+	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears).
+	mapOnReplay, replayForgetsDrops, lostReplayClears bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
 	replayCopyAsWrite bool
 	mergeCommitted    bool
@@ -365,6 +365,7 @@ type Store struct {
 	// newest decision the disk persisted, which no later marker has settled yet; doubt, the chunk
 	// writes replay dropped as a torn tail that may have been acknowledged (disklog's Doubted).
 	held, doubt []item
+	lost        lostRecord
 	// issued is every disk read, write and flush not yet done, in the order the store issued them, with when.
 	issued    []issuedIO
 	fetches   []fetch
@@ -454,8 +455,10 @@ type Store struct {
 
 	// ioErrs and sumErrs count the reads the disk failed and the blocks that failed their checksum.
 	ioErrs, sumErrs ErrorCount
-	// recovered meters the recovery writes the store took to log.
-	recovered RateMeter
+	// recovered meters the recovery writes the store took to log, read and wrote every read and write.
+	recovered, read, wrote RateMeter
+	// overAt is when its index went over the most runs it keeps or, over them, last merged; 0 within.
+	overAt core.Tick
 }
 
 func newStore(cfg Config) *Store {
@@ -488,16 +491,6 @@ func Open(ctx *core.Context, cfg Config, diskBlocks uint64, out *Output) (*Store
 	s.pump(ctx, out)
 	return s, nil
 }
-
-// Erased is how many record headers past the durable end the store's recovery erased: none when
-// the last stop cut no write short.
-func (s *Store) Erased() int { return s.erased }
-
-// Index is the store's chunk index: nil until recovery loads the manifest, partial until Serving.
-func (s *Store) Index() *Index { return s.ix }
-
-// Log is the store's disk log, nil while it recovers.
-func (s *Store) Log() *disklog.Log { return s.log }
 
 func (s *Store) logIO() core.IOID {
 	s.logGen++
@@ -582,6 +575,7 @@ func (s *Store) Seal(core.ChunkID) error { return ErrSeal }
 // Write writes r.Len bytes at r.Off, merging the blocks it covers in part against the chunk's newest ordered version.
 func (s *Store) Write(ctx *core.Context, r Request, out *Output) {
 	if ok := s.admit(ctx, r, opWrite, out); ok {
+		s.wrote.Add(ctx.Now, uint64(r.Len))
 		if r.Recover && !r.Relay {
 			s.recovered.Add(ctx.Now, uint64(r.Len))
 		}
@@ -1165,6 +1159,7 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 		out.Replies = append(out.Replies, Reply{ID: r.ID, Err: err})
 		return
 	}
+	s.read.Add(ctx.Now, uint64(r.Len))
 	if r.Recover {
 		oi := s.newOp(opRead, r)
 		ch, _ := s.ix.Chunk(pool, r.Chunk)
@@ -1271,11 +1266,6 @@ func (s *Store) Commit(ctx *core.Context, pool core.PoolID, c core.ChunkID, id u
 		}
 	}
 	s.mapResolved(ctx, ci, out)
-}
-
-// Settle is peering's decision on chunk c of pool's gated writes and punches not mapped yet, given as the version keep it kept: those on keep's chain, at keep or below it in keep's interval, and every one before such a one, are mapped in version order, and the others dropped, never mapped, even if committed, the chunk's version and snapshot epoch given back to what the first dropped one found. One ordered in an earlier interval than keep's with none of keep's interval after it is dropped even if keep is above it by number, since an interval this disk missed may have dropped it and built keep on an older version. It returns the newest version it keeps, 0 for none. Dropped records stay in the log until recovery supersedes their blocks, and the caller numbers the chunk's next versions from a later interval, since members may have logged the dropped ones. It returns ErrUnresolved, settling nothing, while a write or punch of the chunk waits to be ordered or has records neither durable nor failed.
-func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64, out *Output) (uint64, error) {
-	return s.settle(ctx, pool, c, keep, true, out)
 }
 
 // settle is Settle, which with commit false only drops, leaving the versions it keeps gated.
@@ -1807,6 +1797,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 		}
 		s.piecesDead(dead)
 		s.checkpointing, s.rebuilt = false, false
+		s.watchRuns(ctx.Now, false)
 		s.shardsCheckpointed(ctx, out)
 	case disklog.CheckpointFailed:
 		s.piecesDead(s.ix.Tree().FlushFailed())
@@ -1845,7 +1836,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 		}
 	case disklog.Recovered:
 		s.erased, s.doubt = s.rec.Erased(), s.doubted(s.rec.Doubted())
-		log, err := s.rec.Log(ctx)
+		log, err := s.recoveredLog(ctx)
 		if err != nil {
 			s.recoveryFailed(ctx, err)
 			return
@@ -1874,6 +1865,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 // one, may drop it, and only the next marker says which. A decision marker settles the held
 // versions of its PG, and a drop drops those of its chunk.
 func (s *Store) replay(ev *disklog.Event) error {
+	s.noteLost(ev)
 	for i := range ev.Entries {
 		e := &ev.Entries[i]
 		if s.gates(e) {
@@ -2388,6 +2380,8 @@ func (s *Store) InstallMerge(ctx *core.Context, c *lsm.Compaction, out *Output) 
 	}
 	if errors.Is(err, lsm.ErrCheck) {
 		s.indexBroken(ctx, err, out)
+	} else if err == nil {
+		s.watchRuns(ctx.Now, c.Tree() == s.ix.Tree())
 	}
 	s.pump(ctx, out)
 	return err

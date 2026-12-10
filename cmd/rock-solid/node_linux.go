@@ -320,7 +320,7 @@ func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.A
 	if !wake(ev) {
 		m.dl.OnEvent(ctx, ev)
 	}
-	return m.done(acts)
+	return m.done(ctx, acts)
 }
 
 // take hands the device what the node's machine output.
@@ -342,14 +342,14 @@ func (m *deviceMachine) take(ctx *core.Context, o *node.Output) {
 func (m *deviceMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
 	m.dl.Out.Reset()
 	m.dl.OnLog(ctx, ev)
-	return m.done(acts)
+	return m.done(ctx, acts)
 }
 
 // OnReply hands the device what a MetaStore replica on its loop replied the store.
 func (m *deviceMachine) OnReply(_ *loop.Log, r loop.Reply) { m.dl.OnReply(r) }
 
 // done serves the loop the store's log and hands on what the device output.
-func (m *deviceMachine) done(acts []core.Action) []core.Action {
+func (m *deviceMachine) done(ctx *core.Context, acts []core.Action) []core.Action {
 	if m.lg != nil && m.dl.D != nil {
 		var log *disklog.Log
 		if st := m.dl.D.Store(); st != nil {
@@ -368,7 +368,7 @@ func (m *deviceMachine) done(acts []core.Action) []core.Action {
 	}
 	if d := m.dl.D; d != nil {
 		nl := m.p.loops[m.dl.Cfg.Loop]
-		for j, ok := d.Due(); ok; j, ok = d.Due() {
+		for j, ok := d.Due(ctx); ok; j, ok = d.Due(ctx) {
 			m.p.jobs.Go(func() {
 				j.Run(nl.pool)
 				nl.mail.post(func(ctx *core.Context) { d.Install(ctx, j, &m.dl.Out) })

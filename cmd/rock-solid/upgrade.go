@@ -18,26 +18,43 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
-const upgradeUsage = `usage: rock-solid upgrade --restart 'command {node} {id}' [--skip id,...] [--dry-run] [--wait 30m] [--resume]
+const upgradeUsage = `usage: rock-solid upgrade [--restart 'command {node} {id}'] [--skip id,...] [--dry-run] [--wait 30m] [--resume]
           [--export-to dir -ctl node=host:port,... -peers node=host:port,...]
           [--cluster name] [--nodes addr,...] [--admin-port port] [--kubectl path|none] [--timeout 3s]
        rock-solid upgrade --pause [--cluster name]
        rock-solid upgrade --finalize [-ctl node=host:port,...] [-group 1] [status flags]
-  Restarts the nodes one at a time, the control-plane leader last, starting only from Healthy and
-  taking the next node only once the last answers under a new run and status reads Healthy again.
-  --restart is run once per node through sh, {node} replaced by its name (else its host) and {id}
-  by its ID; it must restart only node {id}'s process, not every node on its host, and return once
-  the new binary runs. A verified metadata export is taken before the first node. --pause stops the
-  running walk before its next node; --resume continues a paused or stopped walk, which a plain run
-  starts over instead. --finalize, once every node runs this release, raises the cluster's format
-  level to it, asking the voters -ctl names or else those the nodes' facts name: new entry and record
-  kinds are written from then on, and an older release refuses to start.
+  Restarts the nodes one at a time, the control-plane leader of each read last, starting only from
+  Healthy. Before each node it asks safe-to-stop and takes the node's maintenance mark, under which
+  the node's Raft leaders hand their groups to voters on other nodes, and waits up to 30s for the
+  node to lead no group; it ends the mark once the node answers under a new run, and takes the next node once status reads Healthy
+  again. --restart is run once per node through sh, {node} replaced by its name (else its host) and
+  {id} by its ID; it must restart only node {id}'s process, not every node on its host, and return
+  once the new binary runs. Without it, on Kubernetes, the walk deletes the node's pod (label
+  rock-solid.io/node), and its OnDelete DaemonSet starts it on the new spec. On Kubernetes it then
+  restarts each node's client pods, the mounter and then the CSI node plugin, each once the one before
+  runs again and status reads Healthy. A verified metadata export is taken before the first node.
+  --pause stops the running walk before its next node; --resume continues a paused or stopped walk,
+  which a plain run starts over instead. --finalize, once every node runs this release, raises the
+  cluster's format level to it, asking the voters -ctl names or else those the nodes' facts name: new
+  entry and record kinds are written from then on, and an older release refuses to start.
   Exit codes: 0 every node restarted (or a dry run, or a pause recorded), 1 the walk stopped at a node,
   3 paused, 4 refused before restarting anything, 64 a command line it cannot parse.`
+
+// The app.kubernetes.io/name labels of the chart's client pods: the daemon that serves the node's
+// mounts, and the node plugin that holds their descriptors.
+const (
+	mounterApp = ops.DaemonApp + "-mounter"
+	csiNodeApp = ops.DaemonApp + "-csi-node"
+)
+
+// markMargin is how long a node's maintenance mark outlasts the walk's wait for it, which counts
+// from the mark, so the leader's clock ending the mark never comes before the walk gives up.
+const markMargin = time.Minute
 
 // The exit codes of rock-solid upgrade beside 0, 1 and ops.ExitUsage.
 const (
@@ -48,7 +65,9 @@ const (
 // upgradeState is a walk's progress, kept beside the cluster's saved node list so that a paused or
 // stopped walk continues where it left off.
 type upgradeState struct {
-	Done    []uint32 `json:"done"`
+	Done []uint32 `json:"done"`
+	// Rolled are the Kubernetes nodes whose client pods the walk restarted.
+	Rolled  []string `json:"rolled,omitempty"`
 	Paused  bool     `json:"paused"`
 	Walking bool     `json:"walking"`
 }
@@ -72,7 +91,14 @@ type walk struct {
 	// read is the cluster's status and the run of each node it read.
 	read    func() (*ops.Status, map[uint32]uint64)
 	restart func(n ops.NodeStatus) error
-	export  func() error
+	// mark takes the maintenance mark on node for the walk's limit, or with end ends it.
+	mark   func(node uint32, end bool) error
+	export func() error
+	// clients lists the Kubernetes nodes that run client pods, none off Kubernetes; roll deletes
+	// app's pod on one, and rolled reports whether its new pod runs.
+	clients func() ([]string, error)
+	roll    func(kubeNode, app string) error
+	rolled  func(kubeNode, app string) bool
 	// state loads the walk's progress and save stores it.
 	state  func() upgradeState
 	save   func(upgradeState) error
@@ -86,12 +112,26 @@ type walk struct {
 	poll, limit time.Duration
 }
 
-// plan is the nodes the walk restarts, in order: by ID, the control-plane leader last, so the
-// group fails over once; skipped and done nodes left out, and an address that answered as no node.
+// plan is the nodes the walk restarts, in order: by ID, the node of the control-plane leader's
+// replica last, so the group fails over once; skipped and done nodes left out, an address that
+// answered as no node, and a node the cluster map holds no disk of that is no control-plane voter:
+// a mount daemon, which its mounter pod's restart restarts.
 func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
-	leader := uint32(st.Groups[0].Leader)
+	var leader uint32
+	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
+		leader = leaderNode(st.Groups[i])
+	}
+	var voters []uint32
 	var ns []ops.NodeStatus
+	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
+		for _, v := range st.Groups[i].Voters {
+			voters = append(voters, v.Node)
+		}
+	}
 	for _, n := range st.Nodes {
+		if n.Mark == "" && !slices.Contains(voters, n.Node) {
+			continue
+		}
 		if n.Node != 0 && !slices.Contains(w.skip, n.Node) && !slices.Contains(done, n.Node) {
 			ns = append(ns, n)
 		}
@@ -159,38 +199,54 @@ func (w *walk) run() error {
 	for i, n := range plan {
 		fmt.Fprintf(w.out, "%d. %s %s\n", i+1, ops.NodeName(n.Node), n.Name)
 	}
+	clients, err := w.clients()
+	if err != nil {
+		fmt.Fprintf(w.out, "no client pod is restarted: no Kubernetes read (%v)\n", err)
+	}
+	clients = slices.DeleteFunc(clients, func(k string) bool { return slices.Contains(s.Rolled, k) })
+	if len(clients) > 0 {
+		fmt.Fprintf(w.out, "then the client pods, %s then %s, on %s\n", mounterApp, csiNodeApp, strings.Join(clients, ", "))
+	}
 	if w.dry {
 		return nil
 	}
-	if len(plan) == 0 {
+	if len(plan)+len(clients) == 0 {
 		return w.save(upgradeState{})
 	}
-	if len(s.Done) == 0 {
+	if len(s.Done)+len(s.Rolled) == 0 {
 		if err := w.export(); err != nil {
 			return refuse(fmt.Sprintf("the metadata export before the first node: %v", err))
 		}
 	}
-	for _, n := range plan {
+	for {
+		st, runs := w.read()
+		left := w.plan(st, s.Done)
+		if len(left) == 0 {
+			break
+		}
 		if w.state().Paused {
 			return errPaused
 		}
-		st, runs := w.read()
-		was, ok := runs[n.Node]
-		switch {
-		case st.State != ops.Healthy:
-			return fmt.Errorf("status reads %s (%s) before %s", st.Name, st.Summary, ops.NodeName(n.Node))
-		case !ok:
-			return fmt.Errorf("%s did not answer the read before its restart, so the walk could not tell its new run", ops.NodeName(n.Node))
-		}
-		fmt.Fprintf(w.out, "restarting %s\n", ops.NodeName(n.Node))
-		if err := w.restart(n); err != nil {
-			return fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
-		}
-		if err := w.settle(n.Node, was); err != nil {
+		if err := w.node(st, runs, left[0]); err != nil {
 			return err
 		}
 		s = w.state()
-		s.Done = append(s.Done, n.Node)
+		s.Done = append(s.Done, left[0].Node)
+		if err := w.save(s); err != nil {
+			return err
+		}
+	}
+	for _, k := range clients {
+		if w.state().Paused {
+			return errPaused
+		}
+		for _, app := range []string{mounterApp, csiNodeApp} {
+			if err := w.rollPod(k, app); err != nil {
+				return err
+			}
+		}
+		s = w.state()
+		s.Rolled = append(s.Rolled, k)
 		if err := w.save(s); err != nil {
 			return err
 		}
@@ -202,22 +258,146 @@ func (w *walk) run() error {
 	return w.save(upgradeState{})
 }
 
-// settle waits until node answers under a run other than was and status reads Healthy.
-func (w *walk) settle(node uint32, was uint64) error {
+// node restarts n from st, the read before it: from Healthy, once safe-to-stop answers yes, under
+// a maintenance mark the settle ends.
+func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) error {
+	was, ok := runs[n.Node]
+	switch {
+	case st.State != ops.Healthy:
+		return fmt.Errorf("status reads %s (%s) before %s", st.Name, st.Summary, ops.NodeName(n.Node))
+	case !ok:
+		return fmt.Errorf("%s did not answer the read before its restart, so the walk could not tell its new run", ops.NodeName(n.Node))
+	}
+	if stop := st.SafeToStop(n.Node); !stop.Safe {
+		return fmt.Errorf("%s is not safe to stop: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(n.Node), strings.Join(stop.Reasons, "; "))
+	}
 	end := w.now().Add(w.limit)
+	marked := n.Mark != ""
+	if marked {
+		if err := w.mark(n.Node, false); err != nil {
+			return fmt.Errorf("the maintenance mark on %s: %w", ops.NodeName(n.Node), err)
+		}
+	}
+	if marked {
+		w.movedOff(st, n.Node, w.now().Add(moveOffWait))
+	}
+	fmt.Fprintf(w.out, "restarting %s\n", ops.NodeName(n.Node))
+	if err := w.restart(n); err != nil {
+		err = fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
+		if marked {
+			if merr := w.mark(n.Node, true); merr != nil {
+				err = fmt.Errorf("%w; ending its maintenance mark: %w", err, merr)
+			}
+		}
+		return err
+	}
+	return w.settle(ops.NodeName(n.Node), end, func(runs map[uint32]uint64) (bool, error) {
+		run, ok := runs[n.Node]
+		if !ok || run == was {
+			return false, nil
+		}
+		if marked {
+			marked = false
+			if err := w.mark(n.Node, true); err != nil {
+				return false, fmt.Errorf("ending the maintenance mark on %s: %w", ops.NodeName(n.Node), err)
+			}
+		}
+		return true, nil
+	})
+}
+
+// moveOffWait bounds how long the walk waits for a marked node's Raft leaders to hand their
+// leaderships on: a try that fails takes an election timeout, about 2 s, before the next.
+const moveOffWait = 30 * time.Second
+
+// movedOff waits, until end, for node, under its maintenance mark, to lead none of the groups it
+// led in was, and says where each leadership went. A group it still leads at end elects a new
+// leader once the node stops, as after a crash.
+func (w *walk) movedOff(was *ops.Status, node uint32, end time.Time) {
+	led := ledBy(was, node)
+	if len(led) == 0 {
+		return
+	}
+	for {
+		st, _ := w.read()
+		if still := ledBy(st, node); len(still) == 0 || !w.now().Before(end) {
+			var left []string
+			for _, g := range st.Groups {
+				switch {
+				case slices.Contains(still, g.Group):
+					left = append(left, groupName(g))
+				case slices.Contains(led, g.Group) && g.Leader == 0:
+					fmt.Fprintf(w.out, "%s no longer leads %s, which is electing a leader\n", ops.NodeName(node), groupName(g))
+				case slices.Contains(led, g.Group):
+					fmt.Fprintf(w.out, "%s handed the leadership of %s to %s\n", ops.NodeName(node), groupName(g), ops.NodeName(leaderNode(g)))
+				}
+			}
+			if len(left) != 0 {
+				fmt.Fprintf(w.out, "%s still leads %s after %v; they elect new leaders once it stops\n", ops.NodeName(node), strings.Join(left, ", "), moveOffWait)
+			}
+			return
+		}
+		w.sleep(w.poll)
+	}
+}
+
+// ledBy is the groups whose leader's replica st reads on node.
+func ledBy(st *ops.Status, node uint32) []uint64 {
+	var gs []uint64
+	for _, g := range st.Groups {
+		if g.Leader != 0 && leaderNode(g) == node {
+			gs = append(gs, g.Group)
+		}
+	}
+	return gs
+}
+
+// leaderNode is the node of g's leader's replica, or 0.
+func leaderNode(g ops.GroupStatus) uint32 {
+	if j := slices.IndexFunc(g.Replicas, func(r ops.GroupReplica) bool { return r.ID == g.Leader }); j >= 0 && g.Leader != 0 {
+		return g.Replicas[j].Node
+	}
+	return 0
+}
+
+func groupName(g ops.GroupStatus) string {
+	if g.Control {
+		return "the control plane"
+	}
+	return fmt.Sprintf("group %d", g.Group)
+}
+
+// rollPod restarts app's pod on Kubernetes node k and waits for its new pod and Healthy.
+func (w *walk) rollPod(k, app string) error {
+	what := app + " on " + k
+	fmt.Fprintf(w.out, "restarting %s\n", what)
+	if err := w.roll(k, app); err != nil {
+		return fmt.Errorf("restarting %s: %w", what, err)
+	}
+	return w.settle(what, w.now().Add(w.limit), func(map[uint32]uint64) (bool, error) { return w.rolled(k, app), nil })
+}
+
+// settle waits until back reports what came back, then until status reads Healthy, giving up at end.
+func (w *walk) settle(what string, end time.Time, back func(runs map[uint32]uint64) (bool, error)) error {
+	came := false
 	for {
 		st, runs := w.read()
-		run, ok := runs[node]
-		if ok && run != was && st.State == ops.Healthy {
-			fmt.Fprintf(w.out, "%s is back and status reads Healthy\n", ops.NodeName(node))
+		if !came {
+			var err error
+			if came, err = back(runs); err != nil {
+				return err
+			}
+		}
+		if came && st.State == ops.Healthy {
+			fmt.Fprintf(w.out, "%s is back and status reads Healthy\n", what)
 			return nil
 		}
 		if !w.now().Before(end) {
 			why := "it has not answered under a new run"
-			if ok && run != was {
+			if came {
 				why = fmt.Sprintf("status reads %s (%s)", st.Name, st.Summary)
 			}
-			return fmt.Errorf("%s after %v: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(node), w.limit, why)
+			return fmt.Errorf("%s after %v: %s; the walk stops here, and rock-solid upgrade --resume continues it", what, w.limit, why)
 		}
 		w.sleep(w.poll)
 	}
@@ -278,14 +458,14 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c.flags(fs)
-	restart := fs.String("restart", "", "the command that restarts one node on its new release, {node} its name and {id} its ID")
+	restart := fs.String("restart", "", "the command that restarts one node on its new release, {node} its name and {id} its ID; without it, on Kubernetes, the walk deletes the node's pod")
 	skip := fs.String("skip", "", "comma-separated node IDs the walk leaves alone")
 	dry := fs.Bool("dry-run", false, "print the plan and change nothing")
 	pause := fs.Bool("pause", false, "stop the running walk before its next node")
 	resume := fs.Bool("resume", false, "continue a paused or stopped walk")
 	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for a node to come back and status to read Healthy")
 	exportTo := fs.String("export-to", "", "the directory the export before the first node goes to")
-	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export and --finalize")
+	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export, the maintenance marks and --finalize")
 	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, for the export")
 	finalize := fs.Bool("finalize", false, "raise the cluster's format level to this release")
 	group := fs.Uint64("group", 1, "the control-plane group's ID, for --finalize")
@@ -312,8 +492,8 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "format level %d committed\n", release)
 		return 0
-	case *restart == "" && !*dry && !*pause:
-		fmt.Fprintln(stderr, "rock-solid upgrade: --restart names no command\n"+upgradeUsage)
+	case *restart == "" && !*dry && !*pause && c.kubectl == "none":
+		fmt.Fprintln(stderr, "rock-solid upgrade: --restart names no command, and with --kubectl none no pod restarts a node\n"+upgradeUsage)
 		return ops.ExitUsage
 	}
 	files := upgradeFiles{path: c.upgradePath()}
@@ -354,7 +534,41 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		}
 		return st, runs
 	}
-	w.restart = func(n ops.NodeStatus) error { return restartNode(*restart, n, stdout, stderr) }
+	w.restart = func(n ops.NodeStatus) error {
+		if *restart == "" {
+			return deletePods(c.kubectl, "rock-solid.io/node="+strconv.FormatUint(uint64(n.Node), 10))
+		}
+		return restartNode(*restart, n, stdout, stderr)
+	}
+	w.mark = func(node uint32, end bool) error {
+		cfg := adminConfig{Group: *group, Timeout: 30 * time.Second}
+		var err error
+		if cfg.Ctls, err = upgradeVoters(&c, *ctls); err != nil {
+			return err
+		}
+		an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminMaintenance, Node: node, For: core.Tick((*wait + markMargin) / time.Microsecond), End: end,
+			Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade", Args: map[bool]string{false: "maintenance", true: "maintenance -end"}[end] + " " + ops.NodeName(node), Operator: operator(c.kubectl)}}, nil)
+		if err == nil && an.Refused != "" {
+			err = errors.New(an.Refused)
+		}
+		return err
+	}
+	w.clients = func() ([]string, error) {
+		if c.kubectl == "none" {
+			return nil, nil
+		}
+		out, err := kubectlOut(c.kubectl, "get", "pods", "-A", "-l", "app.kubernetes.io/name in ("+mounterApp+","+csiNodeApp+")", "-o", `jsonpath={range .items[*]}{.spec.nodeName}{"\n"}{end}`)
+		ks := strings.Fields(out)
+		slices.Sort(ks)
+		return slices.Compact(ks), err
+	}
+	w.roll = func(k, app string) error {
+		return deletePods(c.kubectl, "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k)
+	}
+	w.rolled = func(k, app string) bool {
+		out, err := kubectlOut(c.kubectl, "get", "pods", "-A", "-l", "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k, "-o", `jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{" "}{.metadata.deletionTimestamp}{"\n"}{end}`)
+		return err == nil && out == "True"
+	}
 	w.export = func() error {
 		if *exportTo == "" {
 			return errors.New("--export-to names no directory")
@@ -382,21 +596,37 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// deletePods deletes the pods kubectl selects with label and args in every namespace, and fails
+// when it selects none; the walk's settle waits for their successors.
+func deletePods(bin, label string, args ...string) error {
+	out, err := kubectlOut(bin, append([]string{"delete", "pods", "-A", "-l", label, "--wait=false", "-o", "name"}, args...)...)
+	if err == nil && out == "" {
+		err = fmt.Errorf("no pod is labelled %s; name the restart with --restart", label)
+	}
+	return err
+}
+
+// upgradeVoters is the control-plane voters ctls names or, with none named, those the facts of the
+// nodes c last read name, reading them first when c has read nothing.
+func upgradeVoters(c *collector, ctls string) ([]voter, error) {
+	if ctls != "" {
+		return parseAddrs("-ctl", ctls)
+	}
+	if len(c.last) == 0 {
+		c.collectOnce()
+	}
+	if vs := factsVoters(c.last); len(vs) > 0 {
+		return vs, nil
+	}
+	return nil, errors.New("no node read names a control-plane voter's address; name them with -ctl")
+}
+
 // finalizeFormat asks the control-plane leader to raise the format level to this release, through
-// the voters ctls names or, with none named, the voters the facts of the nodes c reads name.
+// the voters upgradeVoters finds.
 func finalizeFormat(c *collector, ctls string, group uint64) error {
 	cfg := adminConfig{Group: group, Timeout: 30 * time.Second}
 	var err error
-	if ctls != "" {
-		cfg.Ctls, err = parseAddrs("-ctl", ctls)
-	} else {
-		c.collectOnce()
-		cfg.Ctls = factsVoters(c.last)
-		if len(cfg.Ctls) == 0 {
-			err = errors.New("no node read names a control-plane voter's address; name them with -ctl")
-		}
-	}
-	if err != nil {
+	if cfg.Ctls, err = upgradeVoters(c, ctls); err != nil {
 		return err
 	}
 	an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminFinalize, Level: release, Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade --finalize", Operator: operator(c.kubectl)}}, nil)

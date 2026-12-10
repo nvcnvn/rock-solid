@@ -42,7 +42,8 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
     It refuses a node that `safe-to-stop` answers no for; `-force` overrides a last-copy no, never a group
     left without a majority.
 
-3. Stop the node, do the work, start it again.
+3. Stop the node, do the work, start it again. On Kubernetes, `kubectl drain` comes after the mark: it
+   moves the workloads but leaves the rock-solid pods running and tells rock-solid nothing.
 4. **Check:** `rock-solid status` reads as before. End the mark early with
    `rock-solid node maintenance 6 -end -ctl $CTL`; otherwise it ends at its deadline.
 

@@ -1,7 +1,7 @@
 "use strict";
 // Each document field is read as var.field off a variable named for its type, which
 // TestPageReadsDocumentFields checks against the json tags of internal/ops: st Status, n NodeStatus,
-// d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, r Rebuild, it Item, v Violation,
+// d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, pio PoolIO, r Rebuild, it Item, v Violation,
 // cm MapSource, pl PoolState, pd PoolDisk; of explain's document x ExplainDoc, pm PGMember, src Source,
 // pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, hl DiskHealth, lf LogFill,
 // sg Segments and au AuditRecord; of the timeline's document tl Timeline, ev TimelineEvent, inc Incident
@@ -165,6 +165,18 @@ function recovery(st) {
         h("td", {}, explainLink("rock-solid explain disk " + r.source_disk, "disk " + r.source_disk)),
         h("td", {}, (r.destination_disks || []).map((id) => "disk " + id).join(", ")), h("td", {}, bytes(r.estimated_bytes)),
         h("td", {}, r.estimate || h("span", { class: "none" }, "no rate measured yet")))))));
+}
+
+// poolIO is each pool's latency beside its throughput: the slowest acknowledgement p99 a primary
+// reports of its disks, and what its disks read and wrote, copies included.
+function poolIO(st) {
+  if (!st.pool_io.length) return null;
+  return h("section", {}, h("h2", {}, "Latency and throughput"),
+    h("div", { class: "scroll" }, h("table", {}, h("tr", {}, ["pool", "slowest disk's ack p99", "read", "written"].map((t) => h("th", {}, t))),
+      st.pool_io.map((pio) => h("tr", {}, h("td", {}, "Pool " + pio.pool),
+        h("td", {}, pio.member_ack_p99_us ? ms(pio.member_ack_p99_us) : h("span", { class: "none" }, "none reported")),
+        h("td", {}, bytes(pio.read_bytes_per_s) + "/s"), h("td", {}, bytes(pio.written_bytes_per_s) + "/s"))))),
+    h("div", { class: "none" }, "Over the last minute, on the pool's disks: a write counts once per copy, and a disk shared by pools counts in each."));
 }
 
 function mapSource(cm) {
@@ -628,7 +640,7 @@ function overview(st) {
       st.action ? h("div", { class: "next" }, h("b", {}, "Next:"), command(st.action), st.rule ? h("span", { class: "rule" }, st.rule) : null) : null),
     viol,
     h("div", { class: "cols" }, items("Now", st.now), items("Coming up", st.coming_up)),
-    tiles(st), capacity(st), recovery(st), clusterMap(st)];
+    tiles(st), capacity(st), poolIO(st), recovery(st), clusterMap(st)];
 }
 
 function render(st) {

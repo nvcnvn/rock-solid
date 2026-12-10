@@ -154,7 +154,8 @@ func TestAGroupMessageIsNeverAChunkstoreFrame(t *testing.T) {
 }
 
 // fuzzNodeWire fuzzes a node-wire decoder, which reads the fields it knows and ignores the bytes
-// after them: a message it decodes encodes again as a prefix of its body.
+// after them: a message it decodes encodes again as a prefix of its body, or as its body followed by
+// the zeros of the fields an older sender's message ends before.
 func fuzzNodeWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool)) {
 	fuzzRecoded(f, seed, decode, false)
 }
@@ -164,6 +165,11 @@ func fuzzNodeWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decod
 func fuzzExactWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool)) {
 	fuzzRecoded(f, seed, decode, true)
 }
+
+// appendedFields is, per node-wire kind, how many one-byte fields came after the first release: a
+// message an older sender cut before them encodes again with that many zeros appended, and no
+// more, as every first-release field stays required.
+var appendedFields = map[byte]int{KindDisks: 1}
 
 func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool), exact bool) {
 	addWire(f, seed)
@@ -180,7 +186,7 @@ func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode
 			in, errIn := msgBody(pool, k, &m)
 			same := bytes.Equal(wireBytes(pool, &again), wireBytes(pool, &m))
 			if !exact {
-				same = errOut == nil && errIn == nil && g == g2 && k == k2 && tok == tok2 && bytes.HasPrefix(in, out)
+				same = errOut == nil && errIn == nil && g == g2 && k == k2 && tok == tok2 && (bytes.HasPrefix(in, out) || bytes.HasPrefix(out, in) && len(out)-len(in) <= appendedFields[k] && !slices.ContainsFunc(out[len(in):], func(b byte) bool { return b != 0 }))
 			}
 			if !same {
 				t.Fatalf("decoded and encoded again:\n%x\nwas\n%x", wireBytes(pool, &again), wireBytes(pool, &m))
@@ -298,30 +304,30 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 	gs := []PoolGrant{{Pool: 0, Grant: 5}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100, Available: 1 << 60}}
 	plans := []Group{{ID: 1, LastID: 3, Boot: 3, Voters: []Replica{{ID: 1, Node: 1}, {ID: 2, Node: 2}, {ID: 3, Node: 3}}},
 		{ID: 9, Start: []byte("k"), LastID: 5, Boot: 1, Voters: []Replica{{ID: 4, Node: 7, Disk: 1 << 31}, {ID: 5, Node: 8, Disk: 2}}}}
-	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans, Acked: 1 << 45, Format: 1 << 31}} {
+	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans, Acked: 1 << 45, Format: 1 << 31, Maint: []uint32{2, 1 << 31}}} {
 		if err := EncodeDisks(pool, 1, &sent, &m); err != nil {
 			t.Fatal(err)
 		}
 		got := Membership{Disks: []DiskAddr{{Disk: 9}}, Grants: []PoolGrant{{Pool: 9}}, Plans: []Group{{ID: 9}}}
 		err := DecodeDisks(pool, &m, &got)
-		if err != nil || !slices.Equal(got.Disks, sent.Disks) || !slices.Equal(got.Grants, sent.Grants) || got.MapV != sent.MapV || got.Acked != sent.Acked ||
+		if err != nil || !slices.Equal(got.Disks, sent.Disks) || !slices.Equal(got.Grants, sent.Grants) || got.MapV != sent.MapV || got.Acked != sent.Acked || !slices.Equal(got.Maint, sent.Maint) ||
 			!slices.EqualFunc(got.Plans, sent.Plans, func(a, b Group) bool { return bytes.Equal(appendGroup(nil, &a), appendGroup(nil, &b)) && a.ID == b.ID }) {
 			t.Fatalf("decoded %v: %d disks, %d pools and %d plans, sent %d, %d and %d", err, len(got.Disks), len(got.Grants), len(got.Plans), len(sent.Disks), len(sent.Grants), len(sent.Plans))
 		}
 		free(&core.Context{Pool: pool}, &m)
 	}
 	golden := Membership{Disks: []DiskAddr{{Disk: 1, Log: 2, At: core.NodeID{Node: 3, Loop: 4}, Blocks: 300, Reserve: 6, Live: 7, Filled: true}, {Disk: 2, Log: 8}},
-		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}, Acked: 3, Format: 5}
+		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}, Acked: 3, Format: 5, Maint: []uint32{2, 5}}
 	if err := EncodeDisks(pool, 1, &golden, &m); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b00000305" {
+	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b00000305020205" {
 		t.Errorf("membership body %x", b)
 	}
 	free(&core.Context{Pool: pool}, &m)
 	for _, bad := range []Membership{{Disks: []DiskAddr{{Disk: 0}}}, {Disks: []DiskAddr{{Disk: 3}, {Disk: 3}}}, {Disks: []DiskAddr{{Disk: 4}, {Disk: 2}}},
 		{Grants: []PoolGrant{{Pool: 2}, {Pool: 2}}}, {Grants: []PoolGrant{{Pool: 3}, {Pool: 1}}}, {Grants: []PoolGrant{{Pool: 1, WriteLimit: 101}}},
-		{Plans: []Group{{ID: 2, LastID: 1, Boot: 2}}}, {Plans: []Group{{ID: 2, LastID: 1, Voters: []Replica{{ID: 2}}}}}} {
+		{Plans: []Group{{ID: 2, LastID: 1, Boot: 2}}}, {Plans: []Group{{ID: 2, LastID: 1, Voters: []Replica{{ID: 2}}}}}, {Maint: []uint32{5, 5}}, {Maint: []uint32{5, 2}}} {
 		_ = EncodeDisks(pool, 1, &bad, &m)
 		if err := DecodeDisks(pool, &m, &Membership{}); err != ErrMalformed {
 			t.Errorf("membership %+v decode: %v", bad, err)

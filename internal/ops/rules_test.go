@@ -52,6 +52,7 @@ var scenarios = map[string]func(c *cluster){
 		c.node(1).Disks[0].Floor = ReplayFloor{Held: true, Gated: true, Unreadable: true, LagBytes: 640 << 20, WindowBytes: 64 << 20}
 	},
 	"over_temperature": func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = temperatureWarning },
+	"disk_work_stuck":  func(c *cluster) { c.node(1).Disks[0].OldestJobUs = StuckWork },
 	"unrepaired_block": func(c *cluster) {
 		h := &c.node(1).Disks[0].Health
 		h.Unrepaired, h.UnrepairedChunks = 2, []Chunk{{Volume: 1, Inode: 7, Index: 0}}
@@ -113,8 +114,11 @@ var scenarios = map[string]func(c *cluster){
 		c.node(10).Ctl.VotersFenced = []uint32{11}
 	},
 	"rebuild_pending": func(c *cluster) { c.down(3, 0) },
-	"older_spec":      func(c *cluster) { c.kube = behind() },
-	"group_lost":      lostVoter,
+	"disk_lost_record": func(c *cluster) {
+		c.node(1).Disks[0].Floor = ReplayFloor{Lost: 9, LostPGs: []PGName{{Pool: 1, PG: 0}}}
+	},
+	"older_spec": func(c *cluster) { c.kube = behind() },
+	"group_lost": lostVoter,
 	"session_evicting": func(c *cluster) {
 		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
 	},

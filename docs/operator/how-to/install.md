@@ -5,8 +5,8 @@ through FUSE on every node whose pods use it, and storage nodes on your hosts ke
 assumes you know Kubernetes, Helm and CSI.
 
 **It is early:** run it only on a test cluster, with data you can lose. [Guarantees and
-limits](../concepts/guarantees.md#what-does-not-yet) lists what does not work yet, such as upgrades
-across builds, and the [build checklist](../../checklist/README.md) what is still to come.
+limits](../concepts/guarantees.md#what-does-not-yet) lists what does not work yet, such as rolling
+upgrades between builds that change a wire, and the [build checklist](../../checklist/README.md) what is still to come.
 
 ## Two ways to install
 
@@ -40,20 +40,19 @@ and storage nodes, runs either:
 Each [release](https://github.com/nvcnvn/rock-solid/releases) `v<version>` publishes the image
 `ghcr.io/nvcnvn/rock-solid:<version>`, the chart `oci://ghcr.io/nvcnvn/charts/rock-solid` version
 `<version>`, and the static `rock-solid` binary for linux amd64 and arm64 that the image holds. Install
-the binary, checked against its `SHA256SUMS`, where you will run `rock-solid status`:
+the binary, checked against its `SHA256SUMS`, where you will run `rock-solid status`, and keep the
+release's `CHART_VERSION` for step 2:
 
 ```sh
-V=<the release, such as v0.1.0> A=amd64   # or arm64
+V=v0.0.0-edge A=amd64   # or arm64
 U=https://github.com/nvcnvn/rock-solid/releases/download/$V
-curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS
+curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS -O $U/CHART_VERSION
 sha256sum -c --ignore-missing SHA256SUMS && install -m 755 rock-solid-linux-$A /usr/local/bin/rock-solid
 ```
 
-No release has been tagged yet: until one is, use a build of `main`. Each build of `main` publishes the
-image `ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart version `0.0.0-main-<commit>`, `<commit>`
-being the first 8 characters of the commit, but no binary: build it from a clone at that commit with
-`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o rock-solid ./cmd/rock-solid`, and install the
-chart with `--version 0.0.0-main-<commit>` in step 2.
+Use `V=v0.0.0-edge` until a release is tagged: a development build of `main`, replaced on every push to
+it, with no compatibility promise between two of them. Its `CHART_VERSION`, `0.0.0-main-<commit>`, names
+the chart built from the same commit as the binary, which a later push does not move.
 
 ## 2. Let the chart form the cluster
 
@@ -88,8 +87,7 @@ csi:
 ```
 
 ```sh
-V=<the release from step 1>
-helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version ${V#v} \
+helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version $(cat CHART_VERSION) \
   --namespace rock-solid --create-namespace -f rock-solid.yaml
 ```
 

@@ -11,17 +11,21 @@ You need:
   and FUSE loaded (`sudo modprobe fuse`).
 - Root, through `sudo`: the storage node opens its disk with `O_DIRECT` and mounts through `/dev/fuse`
   ([RHEL and its relatives](how-to/troubleshoot.md#sudo-cant-find-rock-solid)).
-- Go 1.27 and git, to build the binary. No release is published yet, so every install builds from a clone.
+- `curl`, to download the binary.
 - About 5 GiB free under `/var/lib`.
 
-## 1. Build the binary
+## 1. Get the binary
 
 ```console
-$ git clone https://github.com/nvcnvn/rock-solid.git
-$ cd rock-solid
-$ CGO_ENABLED=0 go build -trimpath -o rock-solid ./cmd/rock-solid
-$ sudo install -m 755 rock-solid /usr/local/bin/rock-solid
+$ V=v0.0.0-edge A=amd64
+$ U=https://github.com/nvcnvn/rock-solid/releases/download/$V
+$ curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS
+$ sha256sum -c --ignore-missing SHA256SUMS
+$ sudo install -m 755 rock-solid-linux-$A /usr/local/bin/rock-solid
 ```
+
+On arm64, set `A=arm64`. `v0.0.0-edge` is a development build of `main`, replaced on every push to it,
+with no compatibility promise; once a release is tagged, set `V` to it.
 
 `rock-solid` with no arguments lists every command; the [command line reference](reference/cli.md) has
 them with their flags.
@@ -112,7 +116,7 @@ Your times, release, applied index and table will differ from these:
 ```console
 $ rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9400 --kubectl none
 default · 2026-12-07 14:39:30 UTC · read 2 of 2 nodes
-releases  1 (v0.0.0-20261207143832-c3ff02d5386a) on node-1, node-2 · format level 1
+releases  1 (sha-c3ff02d5) on node-1, node-2 · format level 1
 DEGRADED
 Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. metadata group 2: 1 of 3 voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata.
 → next: rock-solid explain group 2

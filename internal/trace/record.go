@@ -108,7 +108,7 @@ const (
 	OutLogged
 	// OutCommitted, a client answered OK: chunk version.
 	OutCommitted
-	// OutReply, a member's answer to peering reaching its primary: pg interval disk decided. One OutReplyChunk per chunk follows.
+	// OutReply, a member's answer to peering reaching its primary: pg interval disk decided lost. One OutReplyChunk per chunk follows.
 	OutReply
 	// OutReplyChunk is one chunk of the OutReply before it: disk chunk whole logged list; list is the listed version plus 1, or 0 for none.
 	OutReplyChunk
@@ -334,7 +334,7 @@ var schemas = [numNames]schema{
 	OutOrder:          {"Order", KindOutput, []field{{"id", typeNum}, fChunk, fVer, {"identity", typeNum}}},
 	OutLogged:         {"Logged", KindOutput, []field{fChunk, fVer}},
 	OutCommitted:      {"Committed", KindOutput, []field{fChunk, fVer}},
-	OutReply:          {"PeerReply", KindOutput, []field{fPG, fIv, fDisk, {"decided", typeNum}}},
+	OutReply:          {"PeerReply", KindOutput, []field{fPG, fIv, fDisk, {"decided", typeNum}, {"lost", typeBool}}},
 	OutReplyChunk:     {"PeerChunk", KindOutput, []field{fDisk, fChunk, {"whole", typeNum}, {"logged", typeNum}, {"list", typeNum}}},
 	OutDecide:         {"Decide", KindOutput, []field{fPG, fIv}},
 	OutKept:           {"Kept", KindOutput, []field{fChunk, {"kept", typeNum}}},
@@ -617,6 +617,10 @@ func (e *UnknownNameError) Error() string {
 
 func (e *UnknownNameError) Unwrap() error { return ErrSyntax }
 
+// ErrExtraFields is Parse's error for a known name's line with fields past its schema's, as a newer
+// release's line has; Parse returns the record of the fields it knows with it. It is an ErrSyntax.
+var ErrExtraFields = fmt.Errorf("%w: extra fields", ErrSyntax)
+
 // Parse reads one line, without its newline, into a record, accepting only the form Append writes.
 func Parse(line []byte) (Record, error) {
 	var r Record
@@ -679,10 +683,19 @@ func Parse(line []byte) (Record, error) {
 			return Record{}, fmt.Errorf("%s: %w", f.key, err)
 		}
 	}
-	if !p.done() {
-		return Record{}, fmt.Errorf("%w: extra field after %s's fields", ErrSyntax, r.Name)
+	if p.done() {
+		return r, nil
 	}
-	return r, nil
+	for !p.done() {
+		tok, err := p.token("extra field")
+		if err != nil {
+			return Record{}, err
+		}
+		if key, _, ok := cut(tok, '='); !ok || len(key) == 0 || fieldIndex(fields, key) >= 0 {
+			return Record{}, fmt.Errorf("%w: %s's extra field %q is no new key=value", ErrSyntax, r.Name, tok)
+		}
+	}
+	return r, fmt.Errorf("%w after %s's fields", ErrExtraFields, r.Name)
 }
 
 type lineParser struct {

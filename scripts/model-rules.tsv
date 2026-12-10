@@ -68,6 +68,8 @@ epoch/neg-keep-disk-id	chunkstore.keepID	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-keep-lease-on-new-run	lease.keepOnNewRun	TestALeaseKeptAcrossANewRunBreaksItsTrace
 epoch/neg-lease-before-bound	lease.beforeBound	TestPlantedLeaseBugsBreakThePair
 epoch/neg-lease-before-bound-half-drift	lease.beforeBound,halfStep	TestPlantedLeaseBugsBreakThePair
+epoch/neg-lost-counts	chunkstore.lostCounts	TestLostCountsDropsAWriteItsDownHolderHolds
+epoch/neg-lost-replay-clears	chunkstore.lostReplayClears	TestLostReplayClearsEndsLostnessOnReplay
 epoch/neg-log-out-of-order	chunkstore.resendNewestFirst	TestPlantedPeeringBugsBreakTheFaultRun
 epoch/neg-margin-exact	lease.marginExact	TestPlantedLeaseBugsBreakThePair
 epoch/neg-merge-before-kept	chunkstore.mergeWhileLacking,listerOrders	TestPlantedPeeringBugsBreakTheOracle
@@ -237,6 +239,7 @@ voters/neg-reset-forgets-support	raftshard.restartForgetsSupport	TestARestartTha
 voters/neg-joint-report-counts	meta.jointCounts	TestCountingJointReportsDeletesWhileAVoterAppliedOnlyTheJointConfiguration
 voters/neg-ask-newest	meta.newestAnswers	TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter
 voters/neg-lost-log-rejoins	meta.lostLogRejoins	TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders
+voters/neg-transfer-keeps-lease	raftshard.transferKeepsLease	TestALeaderInMaintenanceHandsOffToAVoterNotInIt
 epoch/neg-give-up-found	chunkstore.giveUpFound	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-give-up-candidate	chunkstore.giveUpWithCandidate	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-skip-past-give-up	chunkstore.skipPastGiveUp	TestPeeringPastAGiveUpKeepsLaterWrites

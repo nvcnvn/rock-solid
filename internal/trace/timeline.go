@@ -28,7 +28,8 @@ type Recording struct {
 
 // Merge places every record of each recording on the wall clock, as Scenario.Add does, and returns
 // them oldest first, ties in the recordings' order. A record before any clock line, or a line that
-// does not parse but for an unknown name, fails the merge.
+// does not parse but for an unknown name or extra fields, fails the merge; a known name's extra
+// fields are left out.
 func Merge(recs []Recording) ([]Placed, error) {
 	var out []Placed
 	for _, rec := range recs {
@@ -42,7 +43,7 @@ func Merge(recs []Recording) ([]Placed, error) {
 			r, err := Parse(l)
 			var unknown *UnknownNameError
 			switch {
-			case err != nil && !errors.As(err, &unknown):
+			case err != nil && !errors.As(err, &unknown) && !errors.Is(err, ErrExtraFields):
 				return nil, fmt.Errorf("node %d line %d: %w", rec.Node, line, err)
 			case r.Name == OutClock:
 				wall := int64(r.Fields[2])

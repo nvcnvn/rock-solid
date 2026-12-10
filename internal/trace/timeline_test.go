@@ -44,3 +44,19 @@ func TestTimelineMerge(t *testing.T) {
 		t.Fatalf("a record before any clock line merged: %v", err)
 	}
 }
+
+// A newer release's record of a known name with a field this release does not know places with
+// the fields this release knows, a clock line too; a line whose extra token is no new key=value
+// still fails the merge.
+func TestTimelineMergeKeepsANewerRecordsFields(t *testing.T) {
+	got, err := Merge([]Recording{{1, []byte("1000 65535 output pass=0 Clock boot=1000 raw=1000 wall=1764410000000000 run=7 stalled=0 zone=3\n" +
+		"1500 2 event pass=1 Resumed why=2\n")}})
+	if err != nil || len(got) != 1 || got[0].Record.Name != EvResumed || got[0].Unknown != "" || got[0].Wall != 1764410000000500 {
+		t.Fatalf("merged %+v, %v", got, err)
+	}
+	for _, bad := range []string{"1500 2 event pass=1 Resumed \n", "1500 2 event pass=1 Resumed why\n"} {
+		if _, err := Merge([]Recording{{1, []byte("1000 65535 output pass=0 Clock boot=1000 raw=1000 wall=1764410000000000 run=7 stalled=0\n" + bad)}}); err == nil {
+			t.Fatalf("%q merged", bad)
+		}
+	}
+}

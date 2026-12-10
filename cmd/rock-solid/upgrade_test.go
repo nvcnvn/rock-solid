@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +17,9 @@ import (
 )
 
 // upgradeCluster is a cluster a walk reads and restarts: a restarted node answers no read for a
-// seeded few, under a new run after, and status reads Degraded for a seeded few more.
+// seeded few, under a new run after, and status reads Degraded for a seeded few more, as does a
+// restarted client pod, which runs again after a seeded few reads. Node 4 holds no disk, so the
+// cluster map names it with no mark; it is a control-plane voter.
 type upgradeCluster struct {
 	t                  *testing.T
 	rng                *rand.Rand
@@ -27,29 +32,49 @@ type upgradeCluster struct {
 	reads        int
 	pauseAt      int
 	at           time.Time
+	// leader is the control-plane leader, moveTo the node it moves to once the first node restarted.
+	leader, moveTo uint32
+	// marked is the node under the maintenance mark, 0 for none; events the marks, restarts and
+	// client pod restarts in order.
+	marked  uint32
+	events  []string
+	clients []string
+	pending int
+	// unsafe is a node safe-to-stop answers no for: it holds a PG's last clean copy.
+	unsafe uint32
 }
 
 func newUpgradeCluster(t *testing.T, seed uint64) *upgradeCluster {
-	return &upgradeCluster{t: t, rng: rand.New(rand.NewPCG(seed, seed)), runs: map[uint32]uint64{1: 10, 2: 20, 3: 30, 4: 40}, healthyAfter: true, at: time.Unix(0, 0)}
+	return &upgradeCluster{t: t, rng: rand.New(rand.NewPCG(seed, seed)), runs: map[uint32]uint64{1: 10, 2: 20, 3: 30, 4: 40}, healthyAfter: true, at: time.Unix(0, 0), leader: 1}
 }
 
 func (c *upgradeCluster) walk() *walk {
 	return &walk{
 		read: func() (*ops.Status, map[uint32]uint64) {
 			c.reads++
-			st := &ops.Status{State: ops.Healthy, Name: "Healthy", Groups: []ops.GroupStatus{{Leader: 1}}}
+			st := &ops.Status{State: ops.Healthy, Name: "Healthy", Groups: []ops.GroupStatus{{Group: 1, Control: true, Leader: 7, Replicas: []ops.GroupReplica{{ID: 7, Node: c.leader}}, Voters: []ops.Voter{{ID: 7, Node: c.leader}, {ID: 8, Node: 4}}}}}
 			runs := map[uint32]uint64{}
 			for id, run := range c.runs {
-				st.Nodes = append(st.Nodes, ops.NodeStatus{Node: id, Read: true})
+				n := ops.NodeStatus{Node: id, Read: true, Mark: "up"}
+				if id == 4 {
+					n.Mark = ""
+				}
+				st.Nodes = append(st.Nodes, n)
 				runs[id] = run
+			}
+			if c.unsafe != 0 {
+				st.PGs = []ops.PGStatus{{Known: true, Members: []ops.PGMember{{Node: c.unsafe, Mark: "up"}}}}
 			}
 			switch {
 			case c.down > 0:
 				c.down--
 				delete(runs, c.restarted[len(c.restarted)-1])
 				st.State, st.Name = ops.Degraded, "Degraded"
-			case c.degraded > 0:
-				c.degraded--
+			case c.degraded > 0, c.marked != 0:
+				c.degraded = max(c.degraded-1, 0)
+				st.State, st.Name = ops.Degraded, "Degraded"
+			case c.pending > 0:
+				c.pending--
 				st.State, st.Name = ops.Degraded, "Degraded"
 			default:
 				c.healthyAfter = true
@@ -63,11 +88,43 @@ func (c *upgradeCluster) walk() *walk {
 			if !c.healthyAfter {
 				c.t.Fatalf("node %d restarted before status read Healthy with node %d back", n.Node, c.restarted[len(c.restarted)-1])
 			}
+			if want := n.Node; n.Mark != "" && c.marked != want || n.Mark == "" && c.marked != 0 {
+				c.t.Fatalf("node %d restarted under the mark of node %d", n.Node, c.marked)
+			}
 			c.restarted = append(c.restarted, n.Node)
+			c.events = append(c.events, fmt.Sprintf("restart %d", n.Node))
 			c.runs[n.Node]++
 			c.down, c.degraded, c.healthyAfter = c.rng.IntN(4), c.rng.IntN(4), false
+			if c.moveTo != 0 {
+				c.leader, c.moveTo = c.moveTo, 0
+			}
 			return nil
 		},
+		mark: func(node uint32, end bool) error {
+			switch {
+			case !end && c.marked != 0:
+				c.t.Fatalf("node %d marked while node %d still is", node, c.marked)
+			case end && c.marked != node:
+				c.t.Fatalf("the mark of node %d ended, node %d marked", node, c.marked)
+			case end:
+				c.marked = 0
+				c.events = append(c.events, fmt.Sprintf("end %d", node))
+			default:
+				c.marked = node
+				c.events = append(c.events, fmt.Sprintf("mark %d", node))
+			}
+			return nil
+		},
+		clients: func() ([]string, error) { return c.clients, nil },
+		roll: func(k, app string) error {
+			if !c.healthyAfter {
+				c.t.Fatalf("%s on %s restarted before status read Healthy", app, k)
+			}
+			c.events = append(c.events, app+" "+k)
+			c.pending, c.healthyAfter = c.rng.IntN(4), false
+			return nil
+		},
+		rolled: func(k, app string) bool { return c.pending == 0 },
 		export: func() error {
 			c.exports = append(c.exports, uint32(len(c.restarted)))
 			return nil
@@ -94,6 +151,34 @@ func TestUpgradeTakesTheNextNodeOnlyWhenHealthy(t *testing.T) {
 		}
 		if !slices.Equal(c.restarted, []uint32{2, 3, 4, 1}) || !slices.Equal(c.exports, []uint32{0}) || len(c.state.Done) != 0 {
 			t.Fatalf("seed %d: restarted %v, exported before %v nodes, left %+v", seed, c.restarted, c.exports, c.state)
+		}
+	})
+	t.Run("MarksEachNodeAndRollsClientsAfter", func(t *testing.T) {
+		seeds.Run(t, 1, 50, func(seed uint64) {
+			c := newUpgradeCluster(t, seed)
+			c.clients = []string{"worker-a", "worker-b"}
+			if err := c.walk().run(); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"mark 2", "restart 2", "end 2", "mark 3", "restart 3", "end 3", "restart 4", "mark 1", "restart 1", "end 1",
+				"rock-solid-mounter worker-a", "rock-solid-csi-node worker-a", "rock-solid-mounter worker-b", "rock-solid-csi-node worker-b"}
+			if !slices.Equal(c.events, want) || len(c.state.Rolled) != 0 {
+				t.Fatalf("seed %d: events %q, left %+v", seed, c.events, c.state)
+			}
+		})
+	})
+	t.Run("NotSafeToStop", func(t *testing.T) {
+		c := newUpgradeCluster(t, 1)
+		c.unsafe = 3
+		if err := c.walk().run(); err == nil || !strings.Contains(err.Error(), "node-3 is not safe to stop") || !slices.Equal(c.restarted, []uint32{2}) || c.marked != 0 {
+			t.Fatalf("a node safe-to-stop answers no for: %v, restarted %v, marked %d", err, c.restarted, c.marked)
+		}
+	})
+	t.Run("LeaderMovesMidWalk", func(t *testing.T) {
+		c := newUpgradeCluster(t, 1)
+		c.moveTo = 3
+		if err := c.walk().run(); err != nil || !slices.Equal(c.restarted, []uint32{2, 1, 4, 3}) {
+			t.Fatalf("a leader that moved to node 3 after node 2: %v, restarted %v", err, c.restarted)
 		}
 	})
 	t.Run("NotFromDegraded", func(t *testing.T) {
@@ -275,5 +360,28 @@ func TestUpgradeStartsOverAfterAWalkThatLeftMixedBuilds(t *testing.T) {
 	}
 	if len(c.restarted) != 4 {
 		t.Fatalf("restarted %v", c.restarted)
+	}
+}
+
+// Off --restart the walk deletes a node's pod by its rock-solid.io/node label without waiting, and
+// a label that selects no pod fails rather than passing for a restart.
+func TestUpgradeDeletesANodesPodByItsLabel(t *testing.T) {
+	tmp := t.TempDir()
+	calls, kubectl := filepath.Join(tmp, "calls"), filepath.Join(tmp, "kubectl")
+	script := "#!/bin/sh\necho \"$*\" >> " + calls + "\nprintf %s \"$FAKE_DELETED\"\n"
+	if err := os.WriteFile(kubectl, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_DELETED", "pod/rs-storage-2-x7k")
+	if err := deletePods(kubectl, "rock-solid.io/node=2"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_DELETED", "")
+	if err := deletePods(kubectl, "rock-solid.io/node=3"); err == nil || !strings.Contains(err.Error(), "--restart") {
+		t.Fatalf("a label selecting no pod: %v", err)
+	}
+	b, _ := os.ReadFile(calls)
+	if got := strings.Split(strings.TrimSpace(string(b)), "\n")[0]; got != "delete pods -A -l rock-solid.io/node=2 --wait=false -o name" {
+		t.Fatalf("kubectl %s", got)
 	}
 }

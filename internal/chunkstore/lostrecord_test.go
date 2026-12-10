@@ -1,0 +1,354 @@
+package chunkstore
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// A held write whose header rotted is marked unreadable; a restart while it is still undecided
+// must keep every acknowledged write logged after it and still hold the gated write or, its
+// record lost and so its chunk unknown, answer its PG's peering as lost.
+func TestARestartWithAHeldWritesHeaderRottenKeepsEveryAcknowledgedWrite(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name         string
+		header, fail bool
+	}{{"header damaged", true, false}, {"header unreadable", true, true}, {"blocks unreadable", false, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			x := newHeldRun(t)
+			at := x.dataLBA()
+			if c.header {
+				at = x.it.lba
+			}
+			if c.fail {
+				x.h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {
+					return covers(op, at)
+				}})
+			} else {
+				x.h.disk.FlipBit(at, 100, 1)
+			}
+			x.writes(t, 3*int(x.cfg.Log.MaxReplayBytes)/(4*core.BlockSize))
+			if f := x.h.s.ReplayFloor(); !f.Unreadable {
+				t.Fatalf("floor %+v not marked unreadable", f)
+			}
+			x.h.inv.Off(invReplay)
+			x.h.crashIf = nil
+			x.h.disk.Crash(func(int, core.LBA) bool { return false })
+			if !x.h.reopen(disklog.ModeOpen) {
+				t.Fatalf("the store does not serve after the restart: %v", x.h.s.Err())
+			}
+			x.checkAcked(t)
+			if g := x.h.s.Gated(testPool, 1); g[0] != 1 && !x.h.s.LostPG(testPool, 0, 1) {
+				t.Fatalf("after the restart PG 0 holds %v gated writes and is not lost", g)
+			}
+		})
+	}
+}
+
+// A member's record of an acknowledged write, with acknowledged records after it, has its header
+// rot or fail every read that spans it before a restart. The member's store opens, the primary
+// keeps the write, every acknowledged write reads back, and the member is refilled with it.
+func TestARottenHeaderMidLogLosesNoAcknowledgedWrite(t *testing.T) {
+	t.Parallel()
+	for _, effect := range []sim.FaultEffect{sim.DamageRead, sim.FailIO} {
+		t.Run(fmt.Sprint(effect), func(t *testing.T) {
+			t.Parallel()
+			geo, err := disklog.GeometryFor(diskBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+			c := r.c
+			a, b := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+			c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
+			c.until(c.write(pg0, b, 0, bytes.Repeat([]byte{0xbb}, core.BlockSize)))
+			c.settle()
+			ms := r.members()
+			p, s := c.node(ms[0].Disk), c.node(ms[1].Disk)
+			for _, w := range []struct {
+				ch core.ChunkID
+				v  byte
+			}{{a, 0xcc}, {b, 0xdd}} {
+				if rp, ok := r.answered(c.write(pg0, w.ch, 0, bytes.Repeat([]byte{w.v}, core.BlockSize)), 10_000_000); !ok || rp.Status != StatusOK {
+					t.Fatalf("write %x answered %+v %v", w.v, rp, ok)
+				}
+			}
+			c.settle()
+			va := c.newest(p, a)
+			e, ok := c.reps[s].Store().Index().Lookup(testPool, a, 0)
+			if !ok || e.Header == 0 {
+				t.Fatal("the member maps no block 0 of a")
+			}
+			c.s.Node(uint32(s)).Disk(0).StickyBad(e.Header, e.Header, effect)
+			c.s.Crash(uint32(s), func(int, int, core.LBA) bool { return false })
+			c.s.Restart(uint32(s))
+			r.tick(30_000_000)
+			if st := c.reps[s].Store(); st == nil || st.Err() != nil {
+				t.Fatalf("the member's store does not serve after the restart: %v", st.Err())
+			}
+			if got := c.newest(p, a); got < va {
+				t.Fatalf("the primary rolled acknowledged %d back to %d", va, got)
+			}
+			for _, w := range []struct {
+				ch core.ChunkID
+				v  byte
+			}{{a, 0xcc}, {b, 0xdd}} {
+				if rp, data := r.read(w.ch); rp.Status != StatusOK || data[0] != w.v {
+					t.Fatalf("acknowledged %x reads as % x... (status %d)", w.v, data[:min(4, len(data))], rp.Status)
+				}
+			}
+			c.blockIs(s, a, 0, 0xcc)
+		})
+	}
+}
+
+// A member whose record of acknowledged v2 is lost restarts while the primary, v2's other copy, is
+// down: its reply is lost, so peering waits for the primary rather than keep v1.
+func TestALostRecordWaitsForItsDownHolder(t *testing.T) {
+	t.Parallel()
+	if err := lostHolderDown(t, replicaPlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With lostCounts, peering takes the lost member's v1 as evidence and drops acknowledged v2.
+func TestLostCountsDropsAWriteItsDownHolderHolds(t *testing.T) {
+	t.Parallel()
+	if err := lostHolderDown(t, replicaPlants{lostCounts: true}); err == nil {
+		t.Fatal("the planted bug kept acknowledged v2")
+	}
+}
+
+// lostHolderDown loses the secondary's record of acknowledged v2 of a, a later write to b vouching
+// for its LSN, restarts it while the primary is down, then brings the primary back, and reports a
+// read of a that answers other than v2 once it may.
+func lostHolderDown(t *testing.T, plants replicaPlants) error {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	c.replicaPlants = plants
+	for _, rep := range c.reps {
+		rep.plant = plants
+	}
+	a, b := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+	c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	p, s := ms[0].Disk, ms[1].Disk
+	ns, np := uint32(c.node(s)), uint32(c.node(p))
+	for _, w := range []struct {
+		ch core.ChunkID
+		v  byte
+	}{{a, 0xcc}, {b, 0xdd}} {
+		if rp, ok := r.answered(c.write(pg0, w.ch, 0, bytes.Repeat([]byte{w.v}, core.BlockSize)), 10_000_000); !ok || rp.Status != StatusOK {
+			t.Fatalf("write %x answered %+v %v", w.v, rp, ok)
+		}
+	}
+	c.settle()
+	e, ok := c.reps[ns].Store().Index().Lookup(testPool, a, 0)
+	if !ok || e.Header == 0 {
+		t.Fatal("the member maps no block 0 of a")
+	}
+	c.s.Node(ns).Disk(0).StickyBad(e.Header, e.Header, sim.DamageRead)
+	for o := range uint32(len(c.reps)) + 2 {
+		if o != ns {
+			c.s.Partition(ns, o, false)
+		}
+	}
+	c.s.Crash(ns, func(int, int, core.LBA) bool { return false })
+	c.s.Restart(ns)
+	r.lose(p)
+	r.tick(500_000)
+	for o := range uint32(len(c.reps)) + 2 {
+		if o != ns && o != np {
+			c.s.Heal(ns, o)
+		}
+	}
+	r.tick(DegradedRefillAfter + 10_000_000)
+	if !c.reps[ns].Store().LostPG(testPool, 0, 1) && plants == (replicaPlants{}) {
+		t.Fatal("the member decided PG 0 with its other holder down")
+	}
+	if rp, data := r.read(a); rp.Status == StatusOK && data[0] != 0xcc {
+		return fmt.Errorf("with the primary down, acknowledged v2 reads as % x...", data[:4])
+	}
+	r.back(p)
+	r.tick(60_000_000)
+	if rp, data := r.read(a); rp.Status != StatusOK || data[0] != 0xcc {
+		return fmt.Errorf("with the primary back, acknowledged v2 reads as % x... (status %d)", data[:min(4, len(data))], rp.Status)
+	}
+	return nil
+}
+
+// A recovery write's block lands in one record
+// and the entry that ends it, which maps the chunk whole at the recovered version, in the next.
+// The first record is lost and the second durable: replay maps the chunk whole at the recovered
+// version over its old blocks. The store, answering lost, must still not report the chunk whole
+// and unlisted at that version, or the primary leaves it off the missing list, counts it as a
+// source and never refills it, and the member serves the old bytes as the kept version.
+func TestALostRecordUnderARecoveredEntryLeavesTheChunkInDoubt(t *testing.T) {
+	t.Parallel()
+	for _, effect := range []sim.FaultEffect{sim.DamageRead, sim.FailIO} {
+		t.Run(fmt.Sprint(effect), func(t *testing.T) {
+			t.Parallel()
+			h := newRecoveryHarness(t)
+			c := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
+			other := core.ChunkID{Volume: 1, Inode: 7, Index: 10}
+			kept := MakeVersion(3, 1)
+			h.sync(h.memberWrite(c, 0, 4, kept, 1))
+			h.sync(h.memberWrite(c, 2, 2, MakeVersion(3, 2), 9))
+			h.changed = true
+			h.sync(h.persist(0, 1, 4, []ChunkVersion{{Chunk: c, Version: kept}}))
+			h.sync(h.recoverWrite(Request{Pool: testPool, Chunk: c, HasVer: true, Ver: kept, Interval: 4, Buf: recoveryBuf(h, map[uint16]byte{0: 0x77})}))
+			h.sync(h.memberWrite(other, 0, 1, MakeVersion(4, 1), 3))
+			h.sync(h.memberWrite(other, 1, 1, MakeVersion(4, 2), 4))
+			x, ok := h.s.Index().Lookup(testPool, c, 0)
+			if !ok || x.Header == 0 {
+				t.Fatal("no mapping of the recovery's block")
+			}
+			var recLSN, writeLSN uint64
+			for _, r := range h.records {
+				for _, e := range r.entries {
+					if e.Chunk == c && e.Version == kept && e.Kind == disklog.EntryRecovered {
+						recLSN = r.lsn
+					}
+					if e.Chunk == c && e.Version == kept && e.Kind == disklog.EntryWrite && e.First == 0 && e.Count == 1 {
+						writeLSN = r.lsn
+					}
+				}
+			}
+			if recLSN <= writeLSN {
+				t.Fatalf("the recovered entry (LSN %d) is not after its write's record (LSN %d)", recLSN, writeLSN)
+			}
+			h.disk.StickyBad(x.Header, x.Header, effect)
+			h.inv.Off(invReplay)
+			h.inv.Off(invReads)
+			h.inv.Off(invAcked)
+			restart(h)
+			if h.s.Err() != nil {
+				t.Fatalf("the store does not open: %v", h.s.Err())
+			}
+			if h.s.LostLSN() != writeLSN || !h.s.LostPG(testPool, 0, 1) {
+				t.Fatalf("lost LSN %d (want %d), PG lost %v", h.s.LostLSN(), writeLSN, h.s.LostPG(testPool, 0, 1))
+			}
+			got, _ := h.peerState(0, 1)
+			for _, p := range got {
+				if p.Chunk == c && p.Whole == kept && !p.Listed {
+					b := h.readNow(c, 0, core.BlockSize)
+					t.Fatalf("the lost store reports %+v: whole at the recovered version and unlisted, while block 0 reads %#x, not the recovered 0x77", p, b[0])
+				}
+			}
+		})
+	}
+}
+
+// A decision marker logged after a lost record, replayed, does not end its PG's lostness: the lost
+// record may hold what that decision left the member off the list for. Only a decision persisted
+// after the restart does. lostReplayClears lets the replayed marker end it.
+func TestADecisionReplayedPastALostRecordLeavesItsPGLost(t *testing.T) {
+	if lost := replayedDecisionLost(t, plants{}); !lost {
+		t.Fatal("a decision replayed past the lost record ended PG 0's lostness")
+	}
+}
+
+func TestLostReplayClearsEndsLostnessOnReplay(t *testing.T) {
+	if lost := replayedDecisionLost(t, plants{lostReplayClears: true}); lost {
+		t.Fatal("with lostReplayClears, PG 0 is still lost")
+	}
+}
+
+func replayedDecisionLost(t *testing.T, p plants) bool {
+	h := newRecoveryHarness(t)
+	h.plant = p
+	c := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
+	h.sync(h.memberWrite(c, 0, 1, MakeVersion(3, 1), 1))
+	x, ok := h.s.Index().Lookup(testPool, c, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of the write's block")
+	}
+	h.changed = true
+	h.sync(h.persist(0, 1, 4, nil))
+	h.sync(h.memberWrite(c, 0, 1, MakeVersion(4, 1), 2))
+	h.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d; want open past a lost record", h.s.Err(), h.s.LostLSN())
+	}
+	return h.s.LostPG(testPool, 0, 1)
+}
+
+// A chunk named only before the lost record keeps its whole version in the lost store's report:
+// what replay applied before the record cannot rest on it.
+func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
+	h := newRecoveryHarness(t)
+	a, b := core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}
+	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
+	h.sync(h.memberWrite(b, 0, 1, MakeVersion(3, 1), 2))
+	x, ok := h.s.Index().Lookup(testPool, b, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of b's block")
+	}
+	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
+	h.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d; want open past a lost record", h.s.Err(), h.s.LostLSN())
+	}
+	got, _ := h.peerState(0, 1)
+	for _, p := range got {
+		if p.Chunk == a && (p.Whole != MakeVersion(3, 1) || p.Doubt != 0) {
+			t.Fatalf("a, written before the lost record, reports %+v", p)
+		}
+		if p.Chunk == b && p.Whole != 0 {
+			t.Fatalf("b, written after the lost record, reports %+v; want whole at no version", p)
+		}
+	}
+}
+
+// A store hosting a Raft shard still fails to open past a lost record, as on a corrupt log: the
+// record may hold a Raft entry or vote its replica acknowledged.
+func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
+	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
+	rep := disklog.Replica{Group: 10, ID: 2}
+	r.s.AddRemote(9, 2, 4, rep)
+	for i := range uint32(3) {
+		r.chunkWrite(chunk(i), fill(core.BlockSize, byte(i+1)))
+		r.settle()
+	}
+	x, ok := r.s.Index().Lookup(testPool, chunk(1), 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of chunk 1's block")
+	}
+	r.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	r.s.Close()
+	r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
+	r.pool = sim.NewPool(32<<20, 0)
+	r.ctx.Pool = r.pool
+	var err error
+	if r.s, err = Open(&r.ctx, r.cfg, r.disk.Blocks(), &r.out); err == nil {
+		r.s.AddRemote(9, 2, 4, rep)
+		r.take()
+		for n := 0; n < settleSteps && r.step(); n++ {
+		}
+		err = r.s.Err()
+	}
+	var corrupt *disklog.CorruptError
+	if !errors.As(err, &corrupt) {
+		t.Fatalf("the store hosting a shard opened past a lost record: %v", err)
+	}
+}

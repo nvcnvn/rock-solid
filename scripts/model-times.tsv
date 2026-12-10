@@ -46,6 +46,9 @@ epoch/ci-image.cfg	1487
 epoch/ci-late-ask.cfg	1821
 epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
+epoch/ci-lost.cfg	84
+epoch/ci-lost-fill-source.cfg	166
+epoch/ci-lost-two-blocks.cfg	459
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
 epoch/ci-moves-faults-at2.cfg	502
@@ -154,6 +157,8 @@ epoch/neg-left-never-settles.cfg	41
 epoch/neg-list-image-holder.cfg	102
 epoch/neg-log-out-of-order.cfg	13
 epoch/neg-log-past-failed.cfg	13
+epoch/neg-lost-counts.cfg	25
+epoch/neg-lost-replay-clears.cfg	17
 epoch/neg-map-on-demote.cfg	251
 epoch/neg-map-on-replay.cfg	273
 epoch/neg-margin-exact.cfg	130
@@ -329,6 +334,8 @@ voters/ci-leave-die-live.cfg	324
 voters/ci-leave.cfg	144
 voters/ci-live-moved.cfg	308
 voters/ci-live.cfg	12
+voters/ci-maint.cfg	162
+voters/ci-maint-live.cfg	72
 voters/ci-replace-crash-live.cfg	551
 voters/ci-replace-live.cfg	109
 voters/ci-replace-rounds.cfg	111
@@ -371,4 +378,5 @@ voters/neg-removed-keeps-lease.cfg	609
 voters/neg-removed-uncounted.cfg	383
 voters/neg-reset-forgets-support.cfg	5
 voters/neg-restart-commit-at-base.cfg	12
+voters/neg-transfer-keeps-lease.cfg	8
 voters/neg-voter-first.cfg	8

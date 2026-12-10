@@ -298,7 +298,7 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 }
 
 // gapNamedDurable damages the header of a random replayed record that a later whole header
-// names durable, checks that recovery ends Corrupt at it, and undoes the damage; it reports
+// names durable, checks that recovery passes it as lost or ends Corrupt at it, and undoes the damage; it reports
 // whether it found such a record.
 func gapNamedDurable(t *testing.T, h *harness, r *core.Rand, res *recovered, st *crashStats) bool {
 	t.Helper()
@@ -326,7 +326,7 @@ func gapNamedDurable(t *testing.T, h *harness, r *core.Rand, res *recovered, st 
 	}
 	off := int(r.Below(56))
 	h.disk.FlipBit(gap.LBA, off, 1)
-	wantCorrupt(t, h.recover(disklog.ModeOpen), gap.LSN)
+	wantLostOrCorrupt(t, h.recover(disklog.ModeOpen), gap.LSN)
 	h.disk.FlipBit(gap.LBA, off, 1)
 	return true
 }

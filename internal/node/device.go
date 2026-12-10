@@ -129,6 +129,7 @@ type Device struct {
 	heldData string
 	st       *chunkstore.Store
 	rep      *chunkstore.Replica
+	jobsOut  []jobOut
 	log      uint64
 	// restarted is set when the store was opened rather than formatted.
 	restarted bool
@@ -663,7 +664,7 @@ func (d *Device) Delta(ctx *core.Context, dl *chunkstore.Delta, out *DeviceOutpu
 }
 
 // Take hands the device what the node's machine output, o, holds for it: the voter it moved to,
-// the membership, the metadata replicas to delete, the plans, the session tables for this device,
+// the membership, the metadata replicas to delete, the plans and the nodes in maintenance, the session tables for this device,
 // and a placement table or delta. Each membership has the device report its MetaStore replicas. A
 // delete removes a closed replica whatever its term: a committed map dropped its group, whose ID no
 // map names again.
@@ -682,6 +683,14 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 	}
 	if o.Member {
 		d.Plans(o.Plans, o.Disks)
+		for _, a := range d.metas {
+			if a == nil {
+				continue
+			}
+			if sh := a.Shard(); sh != nil {
+				sh.Raft().SetMaintenance(o.Maint)
+			}
+		}
 		d.report(ctx, out)
 		d.sharePeers(ctx, out)
 	}

@@ -35,10 +35,11 @@ line is linked; this page says what to expect.
 - **A byte-range `fcntl` lock locks the whole file.**
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.
-- **No upgrades across builds:** daemons of different builds can't talk to each other; a new build means
-  stopping everything ([Upgrade](../how-to/upgrade.md)). `rock-solid upgrade` already walks the nodes one
-  at a time, the control-plane leader last, restarting each with a command you give and waiting for
-  `status` to read HEALTHY before the next, but it does not make a mix of builds work.
+- **Rolling upgrades only between builds that keep the wire:** daemons of two builds talk only while
+  the newer keeps the chunk store's, the metadata's and the admin requests' messages as they were; one
+  that changes them needs everything stopped ([Builds that change a
+  wire](../how-to/upgrade.md#builds-that-change-a-wire)). `rock-solid upgrade` stops at the first node
+  when they differ.
 - **No authentication or encryption** between daemons or on the admin port: anyone who reaches a port can
   read and write any volume ([Security](security.md)).
 - **Adding or replacing a storage node restarts every other daemon,** which learns the storage nodes from

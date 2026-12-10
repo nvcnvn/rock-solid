@@ -201,6 +201,104 @@ func TestTimelineSlowNodeSharesOneBoundedRead(t *testing.T) {
 	}
 }
 
+// A daemon that restarts after its wall clock stepped back an hour opens a file that still sorts
+// after the one it wrote before, so the timeline reads the newest file first.
+func TestTimelineReadsNewestFileAfterClockStep(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 12, 8, 9, 30, 0, 0, time.UTC)
+	for run, at := range []time.Time{t0, t0.Add(-time.Hour)} {
+		w := &recWriter{dir: dir, keep: 7 * 24 * time.Hour, bytes: 1 << 30}
+		if err := w.write(at, 1, fmt.Appendf(nil, "1 65535 output pass=0 Clock boot=1 raw=1 wall=%d run=%d stalled=0\n", at.UnixMicro(), run+1)); err != nil {
+			t.Fatal(err)
+		}
+		w.close()
+	}
+	fs, err := recFiles(dir, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := json.Marshal(fs)
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		if r.URL.Path == "/recorder" {
+			_, _ = w.Write(list)
+			return
+		}
+		http.ServeFile(w, r, filepath.Join(dir, filepath.Base(r.URL.Path)))
+	}))
+	defer srv.Close()
+	recorderTimeline(t.Context(), srv.Listener.Addr().String(), 1, t0.Add(-24*time.Hour))
+	if len(asked) < 2 {
+		t.Fatalf("asked for %v", asked)
+	}
+	first, err := os.ReadFile(filepath.Join(dir, filepath.Base(asked[1])))
+	if err != nil || !strings.Contains(string(first), " run=2 ") {
+		t.Fatalf("read %v first, holding %q", asked, first)
+	}
+}
+
+// A node whose older recorder file takes past the deadline still shows its newest file's records,
+// and its reach says older files were left unread and why.
+func TestTimelineKeepsWhatWasReadBeforeAFailure(t *testing.T) {
+	defer func(d time.Duration) { timelineDeadline = d }(timelineDeadline)
+	timelineDeadline = time.Second
+	now := time.Now().UTC()
+	old, cur := now.Add(-2*time.Hour), now.Add(-time.Minute)
+	list, _ := json.Marshal([]recFile{
+		{Name: old.Format(stemLayout) + traceSuffix, From: old, Until: cur},
+		{Name: cur.Format(stemLayout) + traceSuffix, From: cur, Until: now},
+	})
+	curText := fmt.Sprintf("1 65535 output pass=0 Clock boot=1 raw=1 wall=%d run=1 stalled=0\n1001 1 event pass=1 Resumed\n", cur.UnixMicro())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/recorder":
+			_, _ = w.Write(list)
+		case "/recorder/" + cur.Format(stemLayout) + traceSuffix:
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(curText))
+		default:
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+	u := testUI(t, "--from", "testdata/timeline", "--kubectl", "none")
+	u.poll.c.kubectl = "none"
+	u.poll.last, u.poll.at = &ops.Status{Nodes: []ops.NodeStatus{{Node: 1, Addr: srv.Listener.Addr().String(), Read: true, Recorder: ops.Recorder{Dir: "/r"}}}}, now
+	a := u.get("GET", "/api/timeline?window=24h")
+	var tl ops.Timeline
+	if err := json.Unmarshal(a.Body.Bytes(), &tl); err != nil || len(tl.Events) != 1 || len(tl.Recorders) != 1 ||
+		!strings.Contains(tl.Recorders[0].Text, "Older files were left unread: they took past the 1s") {
+		t.Fatalf("answered %d: %s", a.Code, a.Body)
+	}
+}
+
+// A file the node deleted between listing and sending it is passed over, not a failure, and an
+// older file whose connection drops cuts the read with plain words, not Go's error.
+func TestTimelinePassesOverADeletedFile(t *testing.T) {
+	now := time.Date(2026, 12, 8, 9, 30, 0, 0, time.UTC)
+	name := func(at time.Time) string { return at.Format(stemLayout) + traceSuffix }
+	old, mid, cur := now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour)
+	list, _ := json.Marshal([]recFile{{Name: name(old), From: old, Until: mid}, {Name: name(mid), From: mid, Until: cur}, {Name: name(cur), From: cur, Until: now}})
+	curText := fmt.Sprintf("1 65535 output pass=0 Clock boot=1 raw=1 wall=%d run=1 stalled=0\n1001 1 event pass=1 Resumed\n", cur.UnixMicro())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/recorder":
+			_, _ = w.Write(list)
+		case "/recorder/" + name(cur):
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(curText))
+		case "/recorder/" + name(mid):
+			http.NotFound(w, r)
+		default:
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer srv.Close()
+	rd, placed := recorderTimeline(t.Context(), srv.Listener.Addr().String(), 1, now.Add(-24*time.Hour))
+	if rd.Err != "" || !rd.Cut || rd.CutBy != "the node stopped answering" || !rd.Since.Equal(cur) || len(placed) != 1 {
+		t.Fatalf("read %+v, placed %d", rd, len(placed))
+	}
+}
+
 // Saved answers' recorder files are the trace files whose names parse, not macOS tar's ._ copies.
 func TestTimelineFileSkipsAppleDouble(t *testing.T) {
 	if !timelineFile("nodes/1/recorder/20261208T090000.000000Z.trace") || timelineFile("nodes/1/recorder/._20261208T090000.000000Z.trace") {

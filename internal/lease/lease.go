@@ -126,7 +126,7 @@ func compareNode(a, b core.NodeID) int {
 	return cmp.Or(cmp.Compare(a.Node, b.Node), cmp.Compare(a.Loop, b.Loop))
 }
 
-// Due reports whether the holder should ask grantor g now: at first contact or after a detection, RateGap after a window's first grant, when its lease ended, and a heartbeat after its last ask, renewals included; an ask unanswered for a heartbeat is asked again.
+// Due reports whether the holder should ask grantor g now: at first contact or after a detection, RateGap after a window's first grant, when its lease ended, RateGap after its last ask while its bound puts the margin at max_margin or more, and a heartbeat after its last ask, renewals included; an ask unanswered for a heartbeat is asked again.
 func (h *Holder) Due(g core.NodeID, t Time) bool {
 	p := h.find(g)
 	if p.asked && t.Boot-p.askAt < h.cfg.Heartbeat {
@@ -139,6 +139,8 @@ func (h *Holder) Due(g core.NodeID, t Time) bool {
 		return t.Raw-p.win[0].r >= h.cfg.RateGap
 	case !h.valid(p, t) && p.am < h.cfg.MaxMargin:
 		return true
+	case !p.gave:
+		return t.Boot-p.askAt >= h.cfg.RateGap
 	}
 	return t.Boot-p.askAt >= h.cfg.Heartbeat
 }
@@ -156,8 +158,11 @@ func (h *Holder) Next(g core.NodeID, t Time) core.Tick {
 	if len(p.win) > 0 && p.bound == 0 {
 		return t.Boot + sub(h.cfg.RateGap, t.Raw-p.win[0].r)
 	}
-	if p.gave {
+	switch {
+	case p.gave:
 		at = min(at, h.end(p, t))
+	case p.bound != 0:
+		at = p.askAt + h.cfg.RateGap
 	}
 	return max(at, t.Boot)
 }

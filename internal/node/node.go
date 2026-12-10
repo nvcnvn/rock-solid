@@ -52,7 +52,7 @@ type Hand struct {
 
 // Output is what a call into the node asks of its loop: actions; session tables to hand
 // replicas; a placement table or delta to hand every replica, with SetTable or ApplyDelta; the
-// committed disk membership and the pools' grants outstanding to hand every device; whether the node moved to another
+// committed disk membership, the pools' grants outstanding and the nodes in maintenance to hand every device; whether the node moved to another
 // control-plane voter, Ctl, which every replica then reports to with SetAuthority; the metadata
 // replicas to delete, each of which its last report showed had learned its removal or held no
 // configuration, or of a group the newest shard map lacks; and with the
@@ -67,6 +67,7 @@ type Output struct {
 	Epoch   uint64
 	Grants  []meta.PoolGrant
 	Plans   []meta.Group
+	Maint   []uint32
 	Member  bool
 	Moved   bool
 	Ctl     core.NodeID
@@ -82,7 +83,7 @@ func (o *Output) Reset() {
 // alias the node's buffers, which the next message overwrites; false when it holds nothing for a
 // device.
 func (o *Output) Clone() (Output, bool) {
-	c := Output{Disks: slices.Clone(o.Disks), Epoch: o.Epoch, Grants: slices.Clone(o.Grants), Plans: slices.Clone(o.Plans), Member: o.Member, Moved: o.Moved, Ctl: o.Ctl,
+	c := Output{Disks: slices.Clone(o.Disks), Epoch: o.Epoch, Grants: slices.Clone(o.Grants), Plans: slices.Clone(o.Plans), Maint: slices.Clone(o.Maint), Member: o.Member, Moved: o.Moved, Ctl: o.Ctl,
 		Deletes: slices.Clone(o.Deletes)}
 	for _, h := range o.Hands {
 		h.Table.Live, h.Table.Incs = slices.Clone(h.Table.Live), slices.Clone(h.Table.Incs)
@@ -537,7 +538,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			if ev.Peer == n.Ctl() {
 				n.served = lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 			}
-			out.Disks, out.Epoch, out.Grants, out.Member = n.disks.Disks, n.disks.Epoch, n.disks.Grants, true
+			out.Disks, out.Epoch, out.Grants, out.Maint, out.Member = n.disks.Disks, n.disks.Epoch, n.disks.Grants, n.disks.Maint, true
 			if n.disks.MapV >= n.mapV {
 				n.mapV, out.Plans, n.mapped = n.disks.MapV, n.disks.Plans, n.mapped[:0]
 				for _, g := range n.disks.Plans {

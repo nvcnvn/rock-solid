@@ -61,19 +61,23 @@ func TestReplayEndsTheLogAtABadBlockNoHeaderNamesDurable(t *testing.T) {
 	}
 }
 
-// A bad record header with durable records after it loses what the record held, which no read
-// can find again: the log is corrupt there, or failed for a read error, never ended early.
-func TestReplayOfABadHeaderBeforeDurableRecordsFails(t *testing.T) {
-	h := rotLog(t)
-	h.disk.StickyBad(9, 9, sim.DamageRead)
-	h.crashLanding()
-	wantCorrupt(t, h.recover(disklog.ModeOpen), 2)
-
-	h = rotLog(t)
-	h.disk.StickyBad(9, 9, sim.FailIO)
-	h.crashLanding()
-	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
-		t.Fatalf("recovery: %v, want Disk(Io)", res.err)
+// A bad record header with durable records after it loses a record no read can find again: replay
+// passes it, every record after it replays, and the disk reports the lost record.
+func TestReplayPassesABadHeaderBeforeDurableRecords(t *testing.T) {
+	for _, effect := range []sim.FaultEffect{sim.DamageRead, sim.FailIO} {
+		t.Run(fmt.Sprint(effect), func(t *testing.T) {
+			h := rotLog(t)
+			h.disk.StickyBad(9, 9, effect)
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, []uint64{1, 3, 4, 5})
+			if res.lost != 2 {
+				t.Fatalf("lost %d, want 2", res.lost)
+			}
+		})
 	}
 }
 
@@ -164,7 +168,7 @@ func mixedLog(t *testing.T) (*harness, core.LBA) {
 }
 
 // A record holding a chunk block and a blob, durable records after it: the bad chunk block is
-// rot and replays; the blob's first and last blocks, right after it, are not, and recovery fails.
+// rot and replays; a bad first or last block of the blob, right after it, loses the record.
 func TestReplayKeepsRotInAChunkBlockButNotInABlobBlock(t *testing.T) {
 	for _, effect := range []sim.FaultEffect{sim.FailIO, sim.DamageRead} {
 		t.Run(fmt.Sprintf("%d chunk", effect), func(t *testing.T) {
@@ -179,10 +183,10 @@ func TestReplayKeepsRotInAChunkBlockButNotInABlobBlock(t *testing.T) {
 				h.disk.StickyBad(data+off, data+off, effect)
 				h.crashLanding()
 				res := h.recover(disklog.ModeOpen)
-				var ce *disklog.CorruptError
-				if !(errors.As(res.err, &ce) && ce.LSN == 2) && !errors.Is(res.err, core.DiskIO) {
-					t.Fatalf("recovery: %v, replayed %v; want Corrupt(LSN 2) or Disk(Io)", res.err, res.lsns())
+				if res.err != nil || res.lost != 2 {
+					t.Fatalf("recovery: %v, lost %d, replayed %v; want record 2 lost", res.err, res.lost, res.lsns())
 				}
+				h.wantLSNs(res, []uint64{1, 3, 4, 5, 6})
 			})
 		}
 	}
@@ -197,4 +201,68 @@ func TestReplayFailsOnAnUnreadableBlockBetweenRecords(t *testing.T) {
 	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
 		t.Fatalf("recovery: %v, replayed %v; want Disk(Io)", res.err, res.lsns())
 	}
+}
+
+// Record 3's header damaged in its prelude no
+// longer names its place, so its LSN is missing with no hole there: what a replay bug or a
+// misdirected record leaves, which recovery reports Corrupt. A free block that fails its read
+// right after record 1 (block 3 of segment 1) is a hole that hides no record, and alone fails
+// recovery with the read error. Together, that hole must not stand for record 3's: holes are
+// counted, not matched to the missing LSN's place, so recovery passes LSN 3 as lost, hiding the
+// corrupt verdict and dropping the read error.
+func TestAHoleElsewhereDoesNotPassAMissingRecordMidLog(t *testing.T) {
+	h := rotLog(t)
+	h.disk.FlipBit(13, recOffsetByte, 1)
+	h.crashLanding()
+	wantCorrupt(t, h.recover(disklog.ModeOpen), 3)
+
+	h = rotLog(t)
+	h.disk.StickyBad(7, 7, sim.FailIO)
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
+		t.Fatalf("block 7 alone: recovery %v, lost %d; want Disk(Io)", res.err, res.lost)
+	}
+
+	h = rotLog(t)
+	h.disk.FlipBit(13, recOffsetByte, 1)
+	h.disk.StickyBad(7, 7, sim.FailIO)
+	h.crashLanding()
+	res := h.recover(disklog.ModeOpen)
+	t.Logf("both: %v lost %d replayed %v", res.err, res.lost, res.lsns())
+	if res.err == nil {
+		t.Fatalf("recovery opened with LSN %d lost, replayed %v: block 7's hole passed record 3, which has none", res.lost, res.lsns())
+	}
+}
+
+// Under commit_depth 2, records 4 and 5 are in flight together, so 5's header does not name 4
+// durable; 6's does. 4's header rotted: replay holds 5 until a later header shows 4 lost, not torn,
+// rather than end the log at 3 with 5 past it.
+func TestReplayHoldsARecordPastAMissingOneUntilALaterHeaderVouches(t *testing.T) {
+	cfg := testConfig(0)
+	cfg.CommitDepth = 2
+	h := formatted(t, gib, cfg)
+	for i := range 3 {
+		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
+	}
+	for i := 3; i < 5; i++ {
+		h.submit(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
+	}
+	h.run()
+	h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 6))
+	var bad core.LBA
+	for _, ev := range h.eventsOf(disklog.Durable) {
+		if ev.LSN == 4 {
+			bad = ev.LBA
+		}
+	}
+	if r := h.record(h.eventsOf(disklog.Durable)[4]); r.Record.LSN != 5 || r.Record.Durable >= 4 {
+		t.Fatalf("record 5 names %d durable; want 4 and 5 in flight together", r.Record.Durable)
+	}
+	h.disk.StickyBad(bad, bad, sim.DamageRead)
+	h.crashLanding()
+	res := h.recover(disklog.ModeOpen)
+	if res.err != nil || res.lost != 4 {
+		t.Fatalf("recovery %v, lost %d; want LSN 4 lost", res.err, res.lost)
+	}
+	h.wantLSNs(res, []uint64{1, 2, 3, 5, 6})
 }

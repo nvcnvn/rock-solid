@@ -2,7 +2,8 @@
 \* Voter replacement (docs/design/metastore-raft.md, "Replica placement and replacement"): one Raft group's
 \* log, terms and elections, its configurations as etcd-raft applies them, the replacement
 \* that joins as a learner, catches up and is swapped in for a dropped voter by one joint
-\* change that the leader then leaves, a leader the plan drops handing its leadership on,
+\* change that the leader then leaves, a leader the plan drops handing its leadership on, as
+\* does a leader whose node an operator put in maintenance, before the node stops,
 \* fortified leader leases, the removal notice that tells a replica which missed its
 \* removal, and the plan's completion, on which a removed replica deletes its state.
 \*
@@ -140,6 +141,8 @@ CONSTANTS
     HaltedGone,         \* the node of a halted replica that no longer leads answers an ask about
                         \* it as gone (FALSE: only once the replica learned its removal)
     RemovedStopsLease,  \* a leader serves no lease read once it applied its own removal
+    TransferEndsLease,  \* a leader that hands its leadership on serves no lease read from then on
+                        \* (FALSE: it counts its followers' support until it hears the next term)
     HaltHandsOff,       \* a halted leader hands its leadership to a voter it replicates to
     DurableCommit,      \* a restart takes the commit index its hard state was written with
                         \* (FALSE: the base's alone)
@@ -284,6 +287,9 @@ Persist(S, c) ==
 \* Only the replicas of Crashable crash or reset: a configuration that names fewer checks fewer
 \* interleavings, as a replica that never crashes loses nothing to a round made durable late.
 Crashable == Replicas
+\* The replicas whose node an operator put in maintenance: none, unless a configuration names
+\* some (Maintained <- KeptAlone).
+Maintained == {}
 SyncTo(S, l) ==
     synced' = IF LossLeft
               THEN [r \in Replicas |-> IF r \in S \cap Crashable THEN Len(l[r]) ELSE synced[r]]
@@ -540,7 +546,7 @@ Late(i, g) ==
     /\ \/ LastTerm(log[i]) > v.lt
        \/ LastTerm(log[i]) = v.lt /\ Len(log[i]) >= v.n
 
-Run(i, Q, from) ==
+Run(i, Q, from, ends) ==
     LET G == Q \cap nolog
         V == Q \ G
         nt == 1 + Max({term[j] : j \in V} \cup {ask[g].late.t : g \in G})
@@ -555,15 +561,15 @@ Run(i, Q, from) ==
     /\ Quorum(ac, Q)
     /\ nt <= MaxTerm
     /\ term' = [j \in Replicas |-> IF j \in V THEN nt ELSE term[j]]
-    /\ leader' = [j \in Replicas |-> IF j \in V THEN j = i ELSE leader[j] /\ j \notin from]
+    /\ leader' = [j \in Replicas |-> IF j \in V THEN j = i ELSE leader[j] /\ j \notin ends]
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(nt, NoConf))]
     /\ match' = [j \in Replicas |->
                     IF j = i THEN [k \in Replicas |-> IF k = i THEN Len(log[i]) + 1 ELSE 0]
-                    ELSE IF j \in V \cup from THEN NoMatch ELSE match[j]]
+                    ELSE IF j \in V \cup ends THEN NoMatch ELSE match[j]]
     /\ hbCommit' = [j \in Replicas |->
-                    IF j = i THEN commit[i] ELSE IF j \in V \cup from THEN 0 ELSE hbCommit[j]]
+                    IF j = i THEN commit[i] ELSE IF j \in V \cup ends THEN 0 ELSE hbCommit[j]]
     /\ support' = [j \in Replicas |-> IF j \in V THEN {} ELSE support[j]]
-    /\ fort' = [j \in Replicas |-> IF j \in V \cup from THEN {} ELSE fort[j]]
+    /\ fort' = [j \in Replicas |-> IF j \in V \cup ends THEN {} ELSE fort[j]]
     /\ elected' = elected \cup {<<nt, i>>}
     /\ Persist(V, commit)
     /\ SyncTo(V, log)
@@ -572,15 +578,17 @@ Run(i, Q, from) ==
     /\ UNCHANGED <<commit, applied, up, gone, crashes, resets, chosen, early, haltAt, out, dead, reported, lost,
                    nolog>>
 
-Elect(i, Q) == Run(i, Q, {})
+Elect(i, Q) == Run(i, Q, {}, {})
 
 \* A leader its plan drops, out of any joint configuration, hands its leadership to a voter of
 \* the plan, one it acts on (ActsOn); one past its own removal, joint or not, to a voter of any
 \* plan or of the incoming half it applied, since its node may hand it no plan; a halted leader to
-\* any voter it replicates to (handOff), joint or not; each serves no lease read from then on. The
-\* target is a voter that took an append of the leader's term, which the code's bar, a voter
-\* replicating at or past the mark, implies; the dropped and the removed leader hand off only once
-\* they committed an entry of their term (reconcile).
+\* any voter it replicates to (handOff), joint or not; a leader whose node is in maintenance
+\* (Maintained), halted or not, to a voter of its applied configuration's incoming half whose
+\* node is not, once that voter holds its whole log, so the transfer stalls no proposal; each
+\* serves no lease read from then on. The target is a voter that took an append of the leader's
+\* term, which the code's bar, a voter replicating at or past the mark, implies; the dropped and
+\* the removed leader hand off only once they committed an entry of their term (reconcile).
 Transfer(l, i, Q) ==
     LET ac == AppliedConf(l) IN
     /\ Leads(l) /\ i # l /\ match[l][i] > 0
@@ -588,7 +596,8 @@ Transfer(l, i, Q) ==
              \/ out[l] /\ (i \in Plan \cup CurPlan \cup ac.in)
           /\ commit[l] > 0 /\ log[l][commit[l]].t = term[l]
        \/ HaltHandsOff /\ Halted(l) /\ i \in Voters(ac)
-    /\ Run(i, Q, {l})
+       \/ l \in Maintained /\ i \in ac.in \ Maintained /\ match[l][i] = Len(log[l])
+    /\ Run(i, Q, {l}, IF TransferEndsLease THEN {l} ELSE {})
 
 \* A halted leader's hand-off whose election fails: the target campaigns in a term past both
 \* of theirs, wins no quorum, and answers the leader's next heartbeat with that term, on which
@@ -1246,6 +1255,9 @@ RemovedDeleted == \A r \in Replicas : out[r] ~> gone[r]
 
 \* With a voter down for good, the swap commits on the survivors.
 SwapCommits == <>(ChosenConf = Conf(CurPlan, {}, {}))
+
+\* A replica whose node is in maintenance ends up leading no term, while its peers run.
+MovedOff == <>[](\A r \in Maintained : ~Leads(r))
 
 \* After the swap, the group has a leader in the new configuration that has not halted, even
 \* when the leader that commits the leave is the dropped voter or halts.
