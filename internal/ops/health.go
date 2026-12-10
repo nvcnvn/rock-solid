@@ -653,10 +653,17 @@ func (v *view) classDrains() []string {
 	return why
 }
 
-// report is what the PG's primary says of it, else what its last heartbeat told the leader.
-func (v *view) report(pool, pg, interval uint32) (rep LeadPG, from string) {
+// report is what the PG's primary says of it, else what its last heartbeat told the leader. A
+// first up member whose node answered whole and lists itself primary of no such interval does not
+// lead it, as a node restarted under its up mark does not until its new run takes the PG again:
+// the leader's report is then the old run's, and the PG reads as peering.
+func (v *view) report(pool, pg uint32, e *PG) (rep LeadPG, from string) {
+	interval := e.Interval
 	if m := v.primary(pool, pg, interval); m != nil {
 		return LeadPG{Pool: pool, PG: pg, Interval: interval, Active: m.Active, Unfound: m.Unfound, Lacking: m.Lacking, Short: m.Short}, "primary"
+	}
+	if i := slices.IndexFunc(e.Members, func(m TableMember) bool { return m.Mark == "up" }); i >= 0 && v.answeredWhole(v.diskNode(e.Members[i].Disk)) {
+		return LeadPG{Pool: pool, PG: pg, Interval: interval}, "primary"
 	}
 	if v.leader != nil {
 		for _, l := range v.leader.PGs {
@@ -666,6 +673,11 @@ func (v *view) report(pool, pg, interval uint32) (rep LeadPG, from string) {
 		}
 	}
 	return LeadPG{}, ""
+}
+
+// answeredWhole reports whether node answered with every loop's part.
+func (v *view) answeredWhole(node uint32) bool {
+	return node != 0 && slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == node && len(f.Unanswered) == 0 })
 }
 
 // primary is PG pool.pg's primary in interval as its node reports it, nil when none read does.
@@ -685,7 +697,7 @@ func (v *view) pgs() []PGStatus {
 	for _, p := range v.table.Pools {
 		for i, e := range p.PGs {
 			s := PGStatus{Pool: p.Pool, PG: uint32(i), Interval: e.Interval, Replicas: uint32(p.Replicas), MinLive: uint32(p.MinLive)}
-			rep, from := v.report(p.Pool, uint32(i), e.Interval)
+			rep, from := v.report(p.Pool, uint32(i), &e)
 			s.Writes = v.writes(p.Pool, uint32(i), e.Interval)
 			s.From, s.Known, s.Unfound, s.Lacking = from, from != "" && rep.Active, rep.Unfound, rep.Lacking
 			stopped := !s.Known && v.stopped(p.Pool, uint32(i))
