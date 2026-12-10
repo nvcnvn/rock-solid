@@ -31,6 +31,19 @@ SpecIn5 == Init /\ [][RestartIn(5, 5)]_vars
 SpecIn6on == Init /\ [][RestartIn(6, Len(plan.m) + 1)]_vars
 SpecNoRestart == Init /\ [][Next /\ run' = run]_vars
 
+\* The same for the first client send, for a plan with no restart: a send only
+\* at a plan step from lo to hi, and no plan step past hi before one. With hi
+\* past the plan's end, the part also holds every behavior that sends nothing.
+SendIn(lo, hi) == LET sent == \E i \in DOMAIN sends : sends[i] > 0
+                  IN /\ Next
+                     /\ sends' = sends \/ step \in lo..hi \/ sent
+                     /\ step' <= hi \/ sent
+SpecSendIn1to2 == Init /\ [][SendIn(1, 2)]_vars
+SpecSendIn3on == Init /\ [][SendIn(3, Len(plan.m) + 1)]_vars
+SpecSendIn3 == Init /\ [][SendIn(3, 3)]_vars
+SpecSendIn4 == Init /\ [][SendIn(4, 4)]_vars
+SpecSendIn4on == Init /\ [][SendIn(4, Len(plan.m) + 1)]_vars
+
 \* For a plan with no restart, by the interval the first version is ordered
 \* in, which every later state keeps in vers: up to k, or after k. A behavior
 \* that orders nothing is in both.
