@@ -1222,7 +1222,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			rose[n] = true
 		}
 		// Now and then a node's or a client's time daemon, each on its own, sets a new slew.
-		if sw.IntN(500) == 0 && !steadySessionSeeds[seed] {
+		if sw.IntN(500) == 0 {
 			var clk *sessClock
 			if k := sw.IntN(len(nodes) + len(clients)); k < len(nodes) {
 				clk = &nodes[k]
@@ -1333,9 +1333,9 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		// stall's end, or MoveAfter, a heartbeat and node_down_after from the lease start, plus 3 s: two
 		// of the run's once-a-second detector events (a new leader's first, then the check that marks
 		// the disk down) on a boot clock up to 35% fast.
-		// A dead client's session is fenced within dead_wait, the longest wait, on the leader's
-		// clocks from its death, its start, the leader's lease start or a stall's end, whichever is
-		// last.
+		// A dead client's session is fenced within dead_wait on the leader's clocks from its death, its
+		// start, the leader's lease start or a stall's end, whichever is last, plus a run step (100 ms):
+		// the leader counts a start from its next step, where a real host steps after each answer.
 		tbl := r.ctl.SessionTable()
 		disks = r.ctl.Disks()
 		countable := now >= leaseFrom && !stalled
@@ -1361,7 +1361,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 				continue
 			}
 			a, b := nodes[r.l].at(max(c.diedAt, c.startedAt, leaseFrom, stallTo)), nodes[r.l].at(now)
-			if min(b.Boot-a.Boot, b.Raw-a.Raw) > DeadWait+sec/4 && late == nil {
+			if min(b.Boot-a.Boot, b.Raw-a.Raw) > DeadWait+sec/4+sec/10 && late == nil {
 				late = fmt.Errorf("dead client %d's session %d is not fenced at %v", i, c.sc.Session(), now)
 			}
 		}

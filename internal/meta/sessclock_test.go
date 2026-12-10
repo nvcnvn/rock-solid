@@ -25,10 +25,6 @@ func (c runClocks) settings() sim.Settings {
 	return set
 }
 
-// steadySessionSeeds are the session run's seeds pinned for a bug they found before the run
-// slewed its clocks, which they replay without the slew.
-var steadySessionSeeds = map[uint64]bool{26788: true}
-
 // sessClock is a node's two clocks in the session run: from each segment's real time on, they read
 // its readings plus the real time since times its rates.
 type sessClock struct{ segs []clockSeg }
