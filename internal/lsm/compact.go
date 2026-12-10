@@ -483,8 +483,8 @@ func (t *Tree) MarkRewrite(segment uint32) int {
 // cleaner weighs no segment of it as a victim: marking it again would free nothing.
 func (t *Tree) taken(r *run) bool { return r.held || slices.Contains(t.rewrite, r.root()) }
 
-// runLimit is the most runs the tree keeps before merging the newest whatever their sizes.
-func (t *Tree) runLimit() int {
+// RunLimit is the most runs the tree keeps before merging the newest whatever their sizes.
+func (t *Tree) RunLimit() int {
 	if t.cfg.RunLimit > 0 {
 		return t.cfg.RunLimit
 	}
@@ -503,7 +503,7 @@ func (t *Tree) score() (free, limit int) {
 			free++
 		}
 	}
-	return free, t.runLimit()
+	return free, t.RunLimit()
 }
 
 // maxRunBytes is the most a merge's inputs may hold for its output's root to list every piece. A

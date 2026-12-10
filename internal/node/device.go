@@ -129,6 +129,7 @@ type Device struct {
 	heldData string
 	st       *chunkstore.Store
 	rep      *chunkstore.Replica
+	jobsOut  []jobOut
 	log      uint64
 	// restarted is set when the store was opened rather than formatted.
 	restarted bool

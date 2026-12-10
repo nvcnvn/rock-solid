@@ -109,14 +109,14 @@ func (dm *devMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	if ev.Kind != core.EvTimer || ev.Timer != mailTimer {
 		dm.dl.OnEvent(ctx, ev)
 	}
-	return dm.done(acts)
+	return dm.done(ctx, acts)
 }
 
 func (dm *devMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
 	dm.began()
 	dm.dl.Out.Reset()
 	dm.dl.OnLog(ctx, ev)
-	return dm.done(acts)
+	return dm.done(ctx, acts)
 }
 
 // resumed checks the usage table of a store that starts serving on log against its index, before
@@ -138,7 +138,7 @@ func (dm *devMachine) began() {
 }
 
 // done serves the loop the store's log and mails the node what the device output for it.
-func (dm *devMachine) done(acts []core.Action) []core.Action {
+func (dm *devMachine) done(ctx *core.Context, acts []core.Action) []core.Action {
 	if d := dm.dl.D; d != nil && d.Replica() != nil && !dm.ran {
 		dm.ran = true
 		if e := d.Replica().Table().Epoch; e < dm.handed && dm.sr.r.startErr == nil {
@@ -159,7 +159,7 @@ func (dm *devMachine) done(acts []core.Action) []core.Action {
 		dm.sr.toNode(dm.dl.Cfg.Device, o)
 	}
 	if d := dm.dl.D; d != nil {
-		for j, ok := d.Due(); ok; j, ok = d.Due() {
+		for j, ok := d.Due(ctx); ok; j, ok = d.Due(ctx) {
 			dm.post(func(ctx *core.Context) {
 				j.Run(ctx.Pool)
 				d.Install(ctx, j, &dm.dl.Out)

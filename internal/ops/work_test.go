@@ -1,0 +1,70 @@
+package ops
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// Each pool's latency is the slowest member_ack_p99 its disks are reported at, and its throughput
+// the sum of its disks' reads and writes, as each disk's own report gives them.
+func TestStatusLatencyAndThroughput(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Disks[0].MemberAckUs = []Latency{{Disk: 2, Us: 3_000}, {Disk: 3, Us: 9_000}}
+	c.node(2).Disks[0].MemberAckUs = []Latency{{Disk: 3, Us: 5_000}, {Disk: 1, Us: 2_000}}
+	for n := uint32(1); n <= 3; n++ {
+		k := &c.node(n).Disks[0]
+		k.ReadPerSec, k.WrittenPerSec = uint64(n)<<20, uint64(n)<<21
+	}
+	st := c.status()
+	for _, d := range st.Disks {
+		if k := c.node(d.Node).Disks[0]; d.ReadPerSec != k.ReadPerSec || d.WrittenPerSec != k.WrittenPerSec {
+			t.Errorf("disk %d reads %d and writes %d a second in status, its node reports %d and %d", d.Disk, d.ReadPerSec, d.WrittenPerSec, k.ReadPerSec, k.WrittenPerSec)
+		}
+	}
+	want := PoolIO{Pool: 1, AckP99Us: 9_000, ReadPerSec: 6 << 20, WrittenPerSec: 6 << 21}
+	if len(st.PoolIO) != 1 || st.PoolIO[0] != want {
+		t.Fatalf("pool_io %+v, the disks' reports give %+v", st.PoolIO, want)
+	}
+}
+
+// A merge step or cleaner job out past StuckWork raises disk_work_stuck on its disk, and so does
+// an index over its run limit that long; a job out under the bound, or runs back within the limit,
+// raise nothing.
+func TestAStuckMergeOrCleanerIsNamed(t *testing.T) {
+	for _, c := range []struct {
+		why      string
+		job      core.Tick
+		runs     uint32
+		over     core.Tick
+		fires    bool
+		contains string
+	}{
+		{"a job out under the bound", StuckWork - 1, 4, 0, false, ""},
+		{"a job out past the bound", StuckWork, 4, 0, true, "merge step or cleaner job out with a worker for 1m0s"},
+		{"runs over the limit under the bound", 0, 9, StuckWork - 1, false, ""},
+		{"runs over the limit past the bound", 0, 9, StuckWork + 30_000_000, true, "9 index runs, over its limit of 6, for 1m30s"},
+	} {
+		cl := newCluster(1)
+		k := &cl.node(2).Disks[0]
+		k.OldestJobUs, k.IndexRuns, k.IndexRunLimit, k.IndexOverUs = c.job, c.runs, 6, c.over
+		st := cl.status()
+		if st.Fires("disk_work_stuck") != c.fires {
+			t.Errorf("%s: disk_work_stuck fires %v, items %+v", c.why, !c.fires, st.Now)
+			continue
+		}
+		if !c.fires {
+			continue
+		}
+		var d *DiskStatus
+		for i := range st.Disks {
+			if st.Disks[i].Disk == 2 {
+				d = &st.Disks[i]
+			}
+		}
+		if !strings.Contains(st.Now[0].Text, c.contains) || d.State != Degraded || !strings.Contains(strings.Join(d.Concerns, "; "), c.contains) {
+			t.Errorf("%s: item %q, disk state %d with %q", c.why, st.Now[0].Text, d.State, d.Concerns)
+		}
+	}
+}

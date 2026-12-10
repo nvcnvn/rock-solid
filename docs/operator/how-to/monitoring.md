@@ -73,13 +73,16 @@ directory every 2 s; the timeline then reads the bundle's own recorder files and
 What it shows:
 
 - **Overview:** what `status -o json` holds: the state with its margin, next deadline and action, Now and
-  Coming up, nodes, disks, PGs, metadata groups and mounts by state, capacity, rebuilds, and the cluster
-  map beside each node's own report. Any item or node opens `explain`'s answer for it.
+  Coming up, nodes, disks, PGs, metadata groups and mounts by state, capacity, each pool's latency (the
+  slowest acknowledgement p99 a PG primary reports of its disks) beside its bytes read and written a second
+  over the last minute, rebuilds, and the cluster map beside each node's own report. Throughput is what the
+  pool's disks did, so a write counts once per copy, recovery included, and a disk two pools share counts
+  in both. Any item or node opens `explain`'s answer for it.
 - **A PG** (from `explain -o json`, as are a disk and a group): its copies, each up to date or behind, the
   mounts it serves and what happens next.
 - **A disk:** its state, never worse than the overview's on the same facts, with each concern: down,
-  failing, near or at its write limit, past its rated endurance, outside its temperature thresholds, in
-  maintenance, or a PG its loss would leave with fewer clean copies than its pool keeps; and, only
+  failing, near or at its write limit, past its rated endurance, outside its temperature thresholds, its
+  merges or cleaner stopped (`disk_work_stuck`), in maintenance, or a PG its loss would leave with fewer clean copies than its pool keeps; and, only
   informing, not reported by its node (shown grey, healthy as far as reported), wearing fast, reaching its
   rated endurance within a year, or draining. Then the status items behind those concerns, the PGs left
   with one copy if it fails (while it is down, the PGs short now and when the rebuild starts), its fill,

@@ -82,6 +82,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if x := d.st.Index(); x != nil {
 			k.IndexRuns = uint32(x.Tree().Runs())
 		}
+		limit, over := d.st.IndexOver(ctx.Now)
+		k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs = uint32(limit), over, d.oldestJob(ctx)
+		k.ReadPerSec, k.WrittenPerSec = d.st.Throughput(ctx.Now)
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		k.Space = ops.SpaceOf(d.st)
 		fv := d.st.FillView()

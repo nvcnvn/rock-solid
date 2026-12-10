@@ -292,8 +292,12 @@ type Map struct {
 }
 
 // Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last
-// heartbeat. IndexRuns is its chunk index's sorted runs, which grow without merges, and
-// CleanerWaiting its cleaner passes waiting on their job, which stay while the cleaner is stuck.
+// heartbeat. IndexRuns is its chunk index's sorted runs, which grow without merges, IndexRunLimit
+// the most it keeps before merging the newest, which tunes itself from its largest run, and
+// IndexOverUs how long it has held more with no merge step installed, 0 while it holds no more; CleanerWaiting is its cleaner passes
+// waiting on their job, which stay while the cleaner is stuck, and OldestJobUs the age of the
+// oldest merge step or cleaner job out with a worker, 0 for none. ReadPerSec and WrittenPerSec are
+// the bytes a second its store's reads and writes asked for over the last minute.
 // HeaderCache is the record headers its store keeps, 0 when the cache is off, as when its pool
 // could not hold it.
 type Disk struct {
@@ -321,8 +325,13 @@ type Disk struct {
 	HeldData string `json:"held_data,omitempty" name:"no"`
 
 	IndexRuns      uint32      `json:"index_runs"`
+	IndexRunLimit  uint32      `json:"index_run_limit"`
+	IndexOverUs    core.Tick   `json:"index_over_limit_age_us"`
 	CleanerWaiting uint32      `json:"cleaner_passes_waiting"`
+	OldestJobUs    core.Tick   `json:"oldest_job_age_us"`
 	HeaderCache    uint32      `json:"header_cache_blocks"`
+	ReadPerSec     uint64      `json:"read_bytes_per_s"`
+	WrittenPerSec  uint64      `json:"written_bytes_per_s"`
 	Floor          ReplayFloor `json:"replay_floor"`
 	Space          LogSpace    `json:"log_space"`
 	LogFill        LogFill     `json:"log_fill"`

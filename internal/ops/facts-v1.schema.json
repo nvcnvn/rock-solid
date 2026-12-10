@@ -580,6 +580,14 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "index_over_limit_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "index_run_limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "index_runs": {
             "minimum": 0,
             "type": "integer"
@@ -725,9 +733,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "oldest_job_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "path": {
             "type": "string",
             "x-rock-solid-name": true
+          },
+          "read_bytes_per_s": {
+            "minimum": 0,
+            "type": "integer"
           },
           "replay_floor": {
             "properties": {
@@ -880,6 +896,10 @@
             "x-rock-solid-name": false
           },
           "table_epoch": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "written_bytes_per_s": {
             "minimum": 0,
             "type": "integer"
           }

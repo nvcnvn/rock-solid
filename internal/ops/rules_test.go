@@ -52,6 +52,7 @@ var scenarios = map[string]func(c *cluster){
 		c.node(1).Disks[0].Floor = ReplayFloor{Held: true, Gated: true, Unreadable: true, LagBytes: 640 << 20, WindowBytes: 64 << 20}
 	},
 	"over_temperature": func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = temperatureWarning },
+	"disk_work_stuck":  func(c *cluster) { c.node(1).Disks[0].OldestJobUs = StuckWork },
 	"unrepaired_block": func(c *cluster) {
 		h := &c.node(1).Disks[0].Health
 		h.Unrepaired, h.UnrepairedChunks = 2, []Chunk{{Volume: 1, Inode: 7, Index: 0}}

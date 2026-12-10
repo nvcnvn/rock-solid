@@ -50,6 +50,11 @@ func (s *Store) Recovered(now core.Tick) (minute, last uint64) {
 	return s.recovered.Minute(now), s.recovered.Last()
 }
 
+// Throughput is the bytes a second the store's reads and writes asked for over the last minute.
+func (s *Store) Throughput(now core.Tick) (read, written uint64) {
+	return s.read.Minute(now), s.wrote.Minute(now)
+}
+
 // Serving reports whether the store takes operations.
 func (s *Store) Serving() bool { return s.phase == serving }
 
@@ -73,3 +78,38 @@ func (s *Store) stopFor(ev *disklog.Event) error {
 // decisions: a decision's persist failed for room, and the log has had no segment to open for one
 // since. While it is full the store fails with NoSpace each write and persist that does not fit its open segment.
 func (s *Store) Full() bool { return s.full }
+
+// Erased is how many record headers past the durable end the store's recovery erased: none when
+// the last stop cut no write short.
+func (s *Store) Erased() int { return s.erased }
+
+// Index is the store's chunk index: nil until recovery loads the manifest, partial until Serving.
+func (s *Store) Index() *Index { return s.ix }
+
+// Log is the store's disk log, nil while it recovers.
+func (s *Store) Log() *disklog.Log { return s.log }
+
+// watchRuns notes when the index went over its run limit as a checkpoint added a run, or a merge
+// step installed while it stays over: under steady writes a merge may end with a run more than
+// the limit, so only a merge making no progress keeps the time.
+func (s *Store) watchRuns(now core.Tick, merged bool) {
+	t := s.ix.Tree()
+	switch {
+	case t.Runs() <= t.RunLimit():
+		s.overAt = 0
+	case s.overAt == 0 || merged:
+		s.overAt = now
+	}
+}
+
+// IndexOver is its index's run limit and how long it has held more runs than that with no merge
+// step installed, 0 while it holds no more.
+func (s *Store) IndexOver(now core.Tick) (limit int, age core.Tick) {
+	if s.ix == nil {
+		return 0, 0
+	}
+	if s.overAt != 0 {
+		age = now - min(s.overAt, now)
+	}
+	return s.ix.Tree().RunLimit(), age
+}

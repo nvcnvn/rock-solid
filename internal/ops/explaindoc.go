@@ -351,7 +351,8 @@ func (f ReplayFloor) slotsWait() string {
 // be told (node_unreached); write amplification "high" once its data written reaches a tenth of
 // its size, so a near-empty or just-opened store's headers and manifests do not count, or
 // reaching its rated endurance within a year (wear, a forecast, so both only inform); past its
-// rated endurance (worn_out); its replay floor held past two windows (floor_held); outside its temperature thresholds by the drive's own warning
+// rated endurance (worn_out); its replay floor held past two windows (floor_held); a merge step or
+// cleaner job out, or its index over its run limit, past StuckWork (disk_work_stuck); outside its temperature thresholds by the drive's own warning
 // (over_temperature); in maintenance on the disk record (maintenance); and, while up, PGs its loss
 // leaves with fewer clean copies than their pool keeps after one loss, at most two (pg_short, as
 // they are short already), or whose copies no report gives (pg_unknown). Draining, by an operator
@@ -414,6 +415,9 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	}
 	if why := d.floorHeld(); why != "" {
 		raise("floor_held", strings.TrimPrefix(why, "has its "))
+	}
+	if why := d.workStuck(); why != "" {
+		raise("disk_work_stuck", strings.TrimPrefix(why, "has "))
 	}
 	if d.OverTemperature {
 		raise("over_temperature", "outside its temperature thresholds, by the drive's own warning")

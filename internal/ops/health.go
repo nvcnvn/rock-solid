@@ -101,6 +101,8 @@ type Status struct {
 	// Rule is the rule of the first item now, the one Action and the summary name.
 	Rule     string     `json:"rule" name:"no"`
 	Capacity []Capacity `json:"capacity"`
+	// PoolIO is each pool's latency and throughput, from its disks.
+	PoolIO []PoolIO `json:"pool_io"`
 	// Volumes are the volumes mounted or, while Kubernetes was read (KubeRead), named by a persistent volume.
 	Volumes  []VolumeStatus `json:"volumes"`
 	KubeRead bool           `json:"kubernetes_read"`
@@ -224,6 +226,14 @@ type DiskStatus struct {
 	OverTemperature bool `json:"over_temperature"`
 	// AckP99Us is the slowest 99th-percentile acknowledgment time a PG primary reports of it, 0 while none does.
 	AckP99Us core.Tick `json:"member_ack_p99_us"`
+	// IndexRuns, IndexRunLimit, IndexOverUs, OldestJobUs, ReadPerSec and WrittenPerSec are its
+	// index's runs and merges, its oldest job out and its reads and writes, as Disk has them.
+	IndexRuns     uint32    `json:"index_runs"`
+	IndexRunLimit uint32    `json:"index_run_limit"`
+	IndexOverUs   core.Tick `json:"index_over_limit_age_us"`
+	OldestJobUs   core.Tick `json:"oldest_job_age_us"`
+	ReadPerSec    uint64    `json:"read_bytes_per_s"`
+	WrittenPerSec uint64    `json:"written_bytes_per_s"`
 	// State is the disk's verdict, the worst of its Concerns, each why it is not healthy.
 	State     State    `json:"state"`
 	StateName string   `json:"state_name" name:"no"`
@@ -388,6 +398,7 @@ func Assess(in *Input) *Status {
 	}
 	v.items(st)
 	st.Capacity = capacities(st.Pools)
+	st.PoolIO = st.poolIO()
 	st.Volumes, st.KubeRead = volumes(st, in.Kube), in.Kube != nil
 	st.Rebuilds = v.rebuilds(st)
 	for _, it := range st.Now {
@@ -598,6 +609,8 @@ func (v *view) disks() []DiskStatus {
 					s.Unreported = false
 					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
+					s.IndexRuns, s.IndexRunLimit, s.IndexOverUs, s.OldestJobUs = k.IndexRuns, k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs
+					s.ReadPerSec, s.WrittenPerSec = k.ReadPerSec, k.WrittenPerSec
 				}
 			}
 		}

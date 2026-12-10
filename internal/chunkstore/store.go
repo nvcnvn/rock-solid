@@ -455,8 +455,10 @@ type Store struct {
 
 	// ioErrs and sumErrs count the reads the disk failed and the blocks that failed their checksum.
 	ioErrs, sumErrs ErrorCount
-	// recovered meters the recovery writes the store took to log.
-	recovered RateMeter
+	// recovered meters the recovery writes the store took to log, read and wrote every read and write.
+	recovered, read, wrote RateMeter
+	// overAt is when its index went over its run limit or, over it, last merged; 0 within it.
+	overAt core.Tick
 }
 
 func newStore(cfg Config) *Store {
@@ -489,16 +491,6 @@ func Open(ctx *core.Context, cfg Config, diskBlocks uint64, out *Output) (*Store
 	s.pump(ctx, out)
 	return s, nil
 }
-
-// Erased is how many record headers past the durable end the store's recovery erased: none when
-// the last stop cut no write short.
-func (s *Store) Erased() int { return s.erased }
-
-// Index is the store's chunk index: nil until recovery loads the manifest, partial until Serving.
-func (s *Store) Index() *Index { return s.ix }
-
-// Log is the store's disk log, nil while it recovers.
-func (s *Store) Log() *disklog.Log { return s.log }
 
 func (s *Store) logIO() core.IOID {
 	s.logGen++
@@ -583,6 +575,7 @@ func (s *Store) Seal(core.ChunkID) error { return ErrSeal }
 // Write writes r.Len bytes at r.Off, merging the blocks it covers in part against the chunk's newest ordered version.
 func (s *Store) Write(ctx *core.Context, r Request, out *Output) {
 	if ok := s.admit(ctx, r, opWrite, out); ok {
+		s.wrote.Add(ctx.Now, uint64(r.Len))
 		if r.Recover && !r.Relay {
 			s.recovered.Add(ctx.Now, uint64(r.Len))
 		}
@@ -1166,6 +1159,7 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 		out.Replies = append(out.Replies, Reply{ID: r.ID, Err: err})
 		return
 	}
+	s.read.Add(ctx.Now, uint64(r.Len))
 	if r.Recover {
 		oi := s.newOp(opRead, r)
 		ch, _ := s.ix.Chunk(pool, r.Chunk)
@@ -1803,6 +1797,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 		}
 		s.piecesDead(dead)
 		s.checkpointing, s.rebuilt = false, false
+		s.watchRuns(ctx.Now, false)
 		s.shardsCheckpointed(ctx, out)
 	case disklog.CheckpointFailed:
 		s.piecesDead(s.ix.Tree().FlushFailed())
@@ -2385,6 +2380,8 @@ func (s *Store) InstallMerge(ctx *core.Context, c *lsm.Compaction, out *Output) 
 	}
 	if errors.Is(err, lsm.ErrCheck) {
 		s.indexBroken(ctx, err, out)
+	} else if err == nil {
+		s.watchRuns(ctx.Now, true)
 	}
 	s.pump(ctx, out)
 	return err

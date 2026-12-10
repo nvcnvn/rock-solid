@@ -154,6 +154,9 @@ func steady(doc, last []byte) []byte {
 		d, w := &f.Disks[i], at(was.Disks, i)
 		d.Fill = stick(w.Fill, d.Fill, d.Blocks/64, func(v uint64) uint64 { return sixteenths(v, d.Blocks) })
 		d.OldestIOUs = core.Tick(stickBand(uint64(w.OldestIOUs), uint64(d.OldestIOUs)>>12))
+		d.OldestJobUs = core.Tick(stickBand(uint64(w.OldestJobUs), uint64(d.OldestJobUs)>>12))
+		d.IndexOverUs = core.Tick(stickBand(uint64(w.IndexOverUs), uint64(d.IndexOverUs)>>12))
+		d.ReadPerSec, d.WrittenPerSec = 0, 0
 		s := &d.Space
 		s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN = 0, 0, 0, 0
 		s.Queued = uint32(stickBand(uint64(w.Space.Queued), uint64(s.Queued)))

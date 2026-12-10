@@ -80,3 +80,35 @@ func facts(r *devRun) ops.Disk {
 	r.d.Facts(&r.ctx, &f)
 	return f.Disks[0]
 }
+
+// A job held out past ops.StuckWork shows in the facts as that old, and none once it is installed;
+// with its merges held, the index past its run limit shows how long it has been over.
+func TestHeldJobsAndAnIndexOverItsLimitShowInTheFacts(t *testing.T) {
+	r := newDevRun(t, sim.NewDisk(workBlocks))
+	r.blocks = workBlocks
+	r.tune = func(c *chunkstore.Config) { c.Log.MaxReplayBytes, c.Log.CompactionStepBytes = 256<<10, 256<<10 }
+	writing(r)
+	r.hold = true
+	var k ops.Disk
+	for i := uint64(1); len(r.jobs) == 0 || k.IndexOverUs == 0; i++ {
+		if i > workBlocks {
+			t.Fatalf("no job out or index over its limit after %d writes: %+v", i, k)
+		}
+		r.ctx.Now, r.ctx.Raw = r.ctx.Now+100, r.ctx.Raw+100
+		r.writeAt(i, 7, uint32(i%core.BlocksPerChunk)*core.BlockSize, core.BlockSize)
+		k = facts(r)
+	}
+	if k.IndexRuns <= k.IndexRunLimit {
+		t.Fatalf("the index over its limit holds %d runs against %d", k.IndexRuns, k.IndexRunLimit)
+	}
+	r.ctx.Now, r.ctx.Raw = r.ctx.Now+ops.StuckWork, r.ctx.Raw+ops.StuckWork
+	if k = facts(r); k.OldestJobUs < ops.StuckWork || k.IndexOverUs < ops.StuckWork {
+		t.Fatalf("held past the bound, the facts give the oldest job out %d µs, the index over its limit %d µs", k.OldestJobUs, k.IndexOverUs)
+	}
+	r.hold = false
+	r.settle()
+	if k = facts(r); k.OldestJobUs != 0 || len(r.jobs) != 0 || k.IndexOverUs != 0 {
+		t.Fatalf("with every job installed the oldest job out is %d µs old, %d left, the index %d runs over its limit of %d for %d µs",
+			k.OldestJobUs, len(r.jobs), k.IndexRuns, k.IndexRunLimit, k.IndexOverUs)
+	}
+}
