@@ -20,7 +20,8 @@ epoch/ci-answers-node3.cfg	15
 epoch/ci-answers.cfg	20
 epoch/ci-asks.cfg	53
 epoch/ci-bounce.cfg	670
-epoch/ci-edits.cfg	638
+epoch/ci-edits-reorder.cfg	375
+epoch/ci-edits.cfg	312
 epoch/ci-faults-more.cfg	117
 epoch/ci-faults-own-maint.cfg	267
 epoch/ci-faults-own-restart.cfg	69
@@ -47,8 +48,14 @@ epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
 epoch/ci-lone-clean-maint.cfg	5
 epoch/ci-maint-expiry.cfg	436
-epoch/ci-moves-faults.cfg	702
-epoch/ci-moves.cfg	917
+epoch/ci-moves-faults-at2.cfg	502
+epoch/ci-moves-faults-from3.cfg	215
+epoch/ci-moves-faults.cfg	405
+epoch/ci-moves-maint-at2.cfg	435
+epoch/ci-moves-maint-late.cfg	205
+epoch/ci-moves-maint.cfg	189
+epoch/ci-moves-refill.cfg	89
+epoch/ci-moves.cfg	195
 epoch/ci-parks-lost.cfg	77
 epoch/ci-parks.cfg	77
 epoch/ci-peer-ready.cfg	5

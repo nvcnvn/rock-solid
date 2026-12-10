@@ -1,6 +1,7 @@
 ----------------------------- MODULE epoch_split -----------------------------
-\* epoch, with ci configurations that restart a node split so that each part
-\* fits the ci budget, by the plan step the restart comes at.
+\* epoch, with ci configurations split so that each part fits the ci budget,
+\* by the plan step a restart comes at or the interval the first write is
+\* ordered in.
 EXTENDS epoch
 
 \* Next with a restart only while the plan is at step 1, step 2, or step 3 or
@@ -25,9 +26,19 @@ RestartIn(lo, hi) == /\ Next
 SpecIn1 == Init /\ [][RestartIn(1, 1)]_vars
 SpecIn2Node2 == Init /\ [][RestartIn(2, 2) /\ \A n \in Node \ {2} : run'[n] = run[n]]_vars
 SpecIn2Others == Init /\ [][RestartIn(2, 2) /\ run'[2] = run[2]]_vars
+SpecIn2 == Init /\ [][RestartIn(2, 2)]_vars
+SpecIn3on == Init /\ [][RestartIn(3, Len(plan.m) + 1)]_vars
 SpecIn1to3 == Init /\ [][RestartIn(1, 3)]_vars
 SpecIn4 == Init /\ [][RestartIn(4, 4)]_vars
 SpecIn5 == Init /\ [][RestartIn(5, 5)]_vars
 SpecIn6on == Init /\ [][RestartIn(6, Len(plan.m) + 1)]_vars
 SpecNoRestart == Init /\ [][Next /\ run' = run]_vars
+
+\* For a plan with no restart, by the interval the first version is ordered
+\* in, which every later state keeps in vers. A behavior that orders nothing is
+\* in every part.
+FirstOrderIn(P(_)) == Next /\ (vers # {} \/ \A r \in vers' : P(IvOfV(r.v)))
+SpecFirstBy1 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1)]_vars
+SpecFirstIn2 == Init /\ [][FirstOrderIn(LAMBDA k : k = 2)]_vars
+SpecFirstAfter2 == Init /\ [][FirstOrderIn(LAMBDA k : k > 2)]_vars
 =============================================================================
