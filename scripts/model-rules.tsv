@@ -159,8 +159,6 @@ recall/neg-append-size-first	open	Write-shared I/O
 recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLapseRun
 recall/neg-drain-holds-drop	open	Recalls at the daemon
 recall/neg-drain-inval-again	open	Recalls at the daemon
-recall/neg-drain-keeps-append	open	Write-shared I/O
-recall/neg-drain-keeps-append-at	open	Write-shared I/O
 recall/neg-drain-late-ask	open	A late drain ask cuts no write
 recall/neg-drain-no-drop	open	Recalls at the daemon
 recall/neg-evict-at-once	open	Cache modes under the seeded run
@@ -185,6 +183,8 @@ recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
 recall/neg-reval-same-mtime	open	Recalls at the daemon
 recall/neg-sync-no-mtime	open	Recalls at the daemon
 recall/neg-timeout-answer	open	Cache modes under the seeded run
+recall/neg-truncate-cuts-append	open	Write-shared I/O
+recall/neg-truncate-no-key	open	Write-shared I/O
 recall/neg-writer-keeps-attrs	open	Recalls at the daemon
 recall/neg-writer-no-mtime	open	Recalls at the daemon
 epoch/neg-answer-for-old-disk	chunkstore.answerForOldDisk	TestPlantedPeeringBugsBreakTheOracle

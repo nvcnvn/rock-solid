@@ -89,10 +89,8 @@ CONSTANTS
     FlushWaitsPurge,        \* a recall's flush that extends the file waits for a pending purge
     DrainCutsPending,       \* a drain ask cuts a daemon's writes only while the file's purge is pending
     DrainDrops,             \* a drain that lowers the size a kernel holds drops its attributes
-    AppendWaitsPurge,       \* an append takes its key only once no purge is pending, and one whose
-                            \* daemon drained since stores only then
-    DrainRestartsAppend     \* a drain sends its node's append in flight at or past the size it
-                            \* read back to store at that size
+    AppendWaitsPurge,       \* an append takes its key only once no purge is pending
+    TruncateWaitsAppend     \* a truncate commits only while the file's append key is free
 
 \* Not modelled beside a truncate: mapped reads, whose oracle keeps a floor for a cut region
 \* (hist.mfl) where a read() loses it, so a mapped read of the zeros a truncate left would count
@@ -293,7 +291,9 @@ OwnNewer(n, r, v) ==
 
 \* Region r stores n's own append. The kernel copied its bytes into the page its own size
 \* gave, which a truncate on another node leaves past the file's end: a read whose attribute
-\* answer the kernel dropped serves the page it held at r (step 4's window).
+\* answer the kernel dropped, whatever dropped it, serves the page it held at r. That page
+\* can be one of cut bytes a drain left (docs/checklist/phase-7.md, A page of cut bytes
+\* outlives its drain), which this exception hides until that item's oracle.
 OwnAppend(n, r) == \E w \in hist.acked : w.id = store[r] /\ w.n = n /\ w.a
 
 \* A read on node n of region r returning v: checks the properties.
@@ -656,13 +656,10 @@ AppendDone(n, id, cl) ==
                                !.closed = cl, !.wr[n] = TRUE]
 
 \* The daemon stores the append's bytes at the size it read, first committing a new mtime
-\* if it owes one. A truncate since the take leaves the store past the size: the daemon has
-\* not drained, its bytes are cut as they land, and its drain sends the append back here.
-\* From then on it knows of the purge, and stores once the entry is gone: the purge would
-\* zero bytes stored before it, which no truncate cut.
+\* if it owes one. No truncate has moved the size since: one waits for the key.
 AppendStore(n) ==
     /\ app[n].st \in {"took", "sized"} /\ Serving(n) /\ budget.w > 0
-    /\ dr[n].st = "no" /\ (AppendWaitsPurge => cut = NoCut \/ n \in stale)
+    /\ dr[n].st = "no"
     /\ IF WriterMtime /\ dflags[n].mt
        THEN MtimeMoves /\ dflags' = [dflags EXCEPT ![n].mt = FALSE]
        ELSE UNCHANGED <<kmt, kpo, dflags>>
@@ -672,10 +669,7 @@ AppendStore(n) ==
           /\ IF app[n].st = "sized"
              THEN AppendDone(n, id, Superseded(hist.closed, {app[n].r}))
              ELSE /\ app' = [app EXCEPT ![n].st = "stored", ![n].id = id]
-                  /\ hist' = [hist EXCEPT
-                         !.closed = Superseded(@, {app[n].r}),
-                         !.failed = IF n \in stale /\ app[n].r >= size /\ cut # NoCut
-                                    THEN @ \cup {id} ELSE @]
+                  /\ hist' = [hist EXCEPT !.closed = Superseded(@, {app[n].r})]
                   /\ UNCHANGED <<akey, pc, ksize, fetch>>
     /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
                    attr, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg>>
@@ -972,11 +966,14 @@ AttrExpire(n) ==
 \* behind a drain of the file on its node. The daemon drops its buffered writes past the
 \* size; its kernel takes the new attributes and drops every page (fuse_do_setattr). Every
 \* write acknowledged past the size is cut, a buffered one on another node at that node's
-\* drain, and so are the bytes an append in flight stored there. The other nodes with the file
-\* open keep the size they last read until they drain. The kernel's inode lock keeps a
-\* truncate behind an append on its own node.
+\* drain. The other nodes with the file open keep the size they last read until they drain.
+\* The transaction commits only while the file's append key is free, so no append is in
+\* flight on a live node: one would store at an offset the truncate moved, or have stored
+\* bytes it cut. A fenced appender's key is free, and the bytes it stored past the size are
+\* cut. The kernel's inode lock keeps a truncate behind an append on its own node.
 Truncate(n, s) ==
     /\ Serving(n) /\ budget.t > 0 /\ s < size /\ dr[n].st = "no" /\ app[n].st = "none"
+    /\ TruncateWaitsAppend => akey = "none"
     /\ budget' = [budget EXCEPT !.t = @ - 1]
     /\ size' = s
     /\ cut' = s
@@ -1041,9 +1038,7 @@ DrainFlushed(n) ==
 \* drops the kernel's attributes, unless the daemon already revalidates the file: the drop
 \* would discard a revalidating read's answer in flight, and the read serve the pages it
 \* holds, as a second drop by a recall would. (not DropBesideDrain) a recall's step 2 held
-\* is written now. An append in flight whose bytes lie at or past the size has lost them to
-\* the truncate, or would store them past the file's end: it goes back to store at the size
-\* read here, still holding its key.
+\* is written now.
 DrainAnswer(n) ==
     /\ dr[n].st = "held" /\ Serving(n)
     /\ dr' = [dr EXCEPT ![n].st = "no"]
@@ -1054,11 +1049,9 @@ DrainAnswer(n) ==
                    \/ n \in hdrop
        IN /\ attr' = IF drop THEN [attr EXCEPT ![n] = FALSE] ELSE attr
           /\ fetch' = IF drop THEN Moved(n, "stale") ELSE fetch
-    /\ app' = IF DrainRestartsAppend /\ app[n].st \in {"took", "stored"} /\ app[n].r >= size
-              THEN [app EXCEPT ![n] = [@ EXCEPT !.st = "took", !.r = size, !.id = 0]] ELSE app
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
                    hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, akey, mp, budget, hist, cut, tf>>
+                   fenced, rereg, tier2, held, avars, mp, budget, hist, cut, tf>>
 
 \* Every member answered or left: the purger zeroes the cut regions and removes the entry.
 Punch ==
@@ -1178,7 +1171,8 @@ NoStaleReadWriteShared == ~hist.staleWS
 CloseToOpen == ~hist.staleCTO
 
 \* Each acknowledged append's bytes stay at its region until a write acknowledged there
-\* overwrites them or a truncate cuts them: two appends never share an offset.
+\* overwrites them or a truncate cuts them: two appends never share an offset. A truncate
+\* cuts only after the acknowledgment (AppendLive).
 AppendsKept ==
     \A w \in hist.acked : w.a /\ w.id \notin hist.failed =>
         \E v \in hist.acked : v.r = w.r /\ v.id = store[w.r] /\ v.id >= w.id
@@ -1200,7 +1194,7 @@ NoAppendZeros == ~hist.zero
 NeverDeletesNewer == ~tf.lost
 
 \* Once the file's purge has run, no region past the size holds bytes, but those an append
-\* in flight stored and has yet to commit the size over.
+\* in flight stored and has yet to commit the size over, which no truncate cut (AppendLive).
 TruncatedBytesZero ==
     cut = NoCut => \A r \in Regions : r >= size /\ store[r] # 0 =>
                       \E n \in Nodes : app[n].st = "stored" /\ app[n].id = store[r]
@@ -1208,9 +1202,11 @@ TruncatedBytesZero ==
 \* No extension brings back bytes a truncate cut.
 ExtensionNeverExposes == \A r \in Regions : r < size => store[r] \notin hist.failed
 
-\* An append lands at the file's end: with no purge pending, no live node's append in flight
-\* is aimed past the size, where its commit would leave a gap before its bytes.
-AppendsAtEnd == cut = NoCut => \A n \in Nodes : app[n].st # "none" /\ ~fenced[n] => app[n].r <= size
+\* No truncate overtakes an append in flight on a live node: the append aims at the file's
+\* end or inside it, where its commit leaves no gap before its bytes, and the bytes it
+\* stored are not cut, so none is acknowledged over a cut.
+AppendLive == \A n \in Nodes : app[n].st # "none" /\ ~fenced[n] =>
+                 app[n].r <= size /\ app[n].id \notin hist.failed
 
 \* A node that took a truncate, its own or at its drain, trusts no page of the bytes it cut.
 \* It does not hold where the node's own write brings its kernel's size back before the next
