@@ -298,7 +298,7 @@ type CtlReport struct {
 	gaps    []meta.DiskGap
 	staged  []meta.Replica
 	disks   []chunkstore.Disk
-	stalls  chunkstore.StallScratch
+	stalls  []chunkstore.StallScratch
 	applied uint64
 	held    bool
 }
@@ -460,7 +460,7 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 		}
 	}
 	l.Pools = l.Pools[:0]
-	for _, p := range c.Pools() {
+	for i, p := range c.Pools() {
 		var ps *ops.PoolState
 		l.Pools, ps = grow(l.Pools)
 		if fig, cond, ok := c.Capacity(p.ID); ok {
@@ -479,6 +479,9 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 		if since, ps.Unsized, ok = c.Unready(p.ID, ps.Unsized); ok && !ps.Ready {
 			ps.NotReadyUs = now - min(since, now)
 		}
-		ps.Stalls = c.Stalls(p.ID, now, &r.stalls)
+		if i == len(r.stalls) {
+			r.stalls = append(r.stalls, chunkstore.StallScratch{})
+		}
+		ps.Stalls = c.Stalls(p.ID, now, &r.stalls[i])
 	}
 }

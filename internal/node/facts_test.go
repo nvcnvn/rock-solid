@@ -172,9 +172,11 @@ func TestAWriteAgesFromTheEndOfALoopStop(t *testing.T) {
 	}
 }
 
-// The leading voter's facts, its soft state among them, reuse the arrays of its last answer.
+// The leading voter's facts, its soft state among them, reuse the arrays of its last answer, the
+// placement stalls of two pools a drain leaves outside their margins included.
 func TestLeaderFactsAllocateNothing(t *testing.T) {
 	r := newNodesRun(t, 0, loopPlants{})
+	r.pools = 2
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +198,7 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 		t.Fatalf("the leader's facts hold no soft state to copy: %+v", f.Leader)
 	}
 	c, disk := r.vs[l].h.Control(), f.Leader.Disks[0].Disk
-	for i, op := range []meta.AdminOp{meta.AdminDrain, meta.AdminUndrain} {
+	for i, op := range []meta.AdminOp{meta.AdminDrain, meta.AdminUndrain, meta.AdminDrain} {
 		a := meta.Admin{Op: op, Disk: disk, Audit: meta.AuditInfo{At: 1, Command: "disk drain", Args: "1", Operator: "ops"}}
 		if err := c.Drain(disk, op == meta.AdminDrain); err != nil {
 			t.Fatal(err)
@@ -206,7 +208,9 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 			t.Fatalf("command %d's audit entry never reached the leader's facts", i)
 		}
 	}
-	r.until(Interval, func() bool { return false })
+	if fill(); len(f.Leader.Pools) != 2 || len(f.Leader.Pools[0].Stalls) == 0 || len(f.Leader.Pools[1].Stalls) == 0 {
+		t.Fatal("the leader's facts explain no stall of the drain under way in each pool")
+	}
 	if n := testing.AllocsPerRun(100, fill); n != 0 {
 		t.Fatalf("the leader's facts allocate %v times per answer", n)
 	}
