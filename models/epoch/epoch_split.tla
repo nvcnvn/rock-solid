@@ -47,14 +47,11 @@ SpecSendIn4 == Init /\ [][SendIn(4, 4)]_vars
 SpecSendIn4on == Init /\ [][SendIn(4, Len(plan.m) + 1)]_vars
 
 \* For a plan with no restart, by the interval the first version is ordered
-\* in, which every later state keeps in vers: up to k, or after k. A behavior
-\* that orders nothing is in both.
-FirstOrderBy(k) == Next /\ (vers # {} \/ \A r \in vers' : IvOfV(r.v) <= k)
-FirstOrderAfter(k) == Next /\ (vers # {} \/ \A r \in vers' : IvOfV(r.v) > k)
-SpecFirstBy2 == Init /\ [][FirstOrderBy(2)]_vars
-SpecFirstAfter2 == Init /\ [][FirstOrderAfter(2)]_vars
-SpecFirstBy3 == Init /\ [][FirstOrderBy(3)]_vars
-SpecFirstAfter3 == Init /\ [][FirstOrderAfter(3)]_vars
-SpecFirstBy1 == Init /\ [][FirstOrderBy(1)]_vars
-SpecFirstAfter1 == Init /\ [][FirstOrderAfter(1)]_vars
+\* in, which every later state keeps in vers. A behavior that orders nothing is
+\* in every part.
+FirstOrderIn(P(_)) == Next /\ (vers # {} \/ \A r \in vers' : P(IvOfV(r.v)))
+SpecFirstBy1 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1)]_vars
+SpecFirstIn2 == Init /\ [][FirstOrderIn(LAMBDA k : k = 2)]_vars
+SpecFirstAfter2 == Init /\ [][FirstOrderIn(LAMBDA k : k > 2)]_vars
+SpecFirstBy3 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 3)]_vars
 =============================================================================
