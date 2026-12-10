@@ -54,11 +54,12 @@ printf '#!/bin/sh\ncase "$*" in *%%s) echo 1000300 ;; *%%w) echo "${DOW:-3}" ;; 
 chmod +x "$XDG_CACHE_HOME"/bin/*
 : >"$XDG_CACHE_HOME/passed"
 configs=$(cd models && ls -- */ci*.cfg */neg-*.cfg | grep -c .)
-# plan WHAT RUNNERS [VAR=VALUE...]: the plan holds every configuration once, on exactly RUNNERS.
+# plan WHAT RUNNERS [VAR=VALUE...]: the plan holds every configuration once, on exactly RUNNERS; gp names another
+# tree's gate-plan.sh.
 plan() {
 	local what=$1 want=$2 got
 	shift 2
-	jobs=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh)
+	jobs=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r "$@" "${gp:-scripts/gate-plan.sh}")
 	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$jobs")
 	[ "$got" = "$want" ] || { echo "gate-branch-test: plan, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
 	[ "$(jq '[.[].configs | split(" ")[]] | length' <<<"$jobs")" = "$configs" ] || { echo "gate-branch-test: plan, $what: not every configuration once" >&2; exit 1; }
@@ -84,19 +85,37 @@ for w in conform conform-explore; do
 done
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
-# selfsecs JOBS: the seconds, by scripts/model-times.tsv, of the configurations JOBS gives the self-hosted runners.
+# Which way a change of the runners' load tips the self-hosted share is a property of the greedy packing over a
+# given set of times, which any row of scripts/model-times.tsv can flip (two rows did, 12-11): the comparisons of
+# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs and 8 conform ones.
+fixed=$XDG_CACHE_HOME/fixed
+mkdir -p "$fixed/scripts" "$fixed/models/m" "$fixed/.github/workflows"
+cp scripts/gate-plan.sh scripts/models.sh "$fixed/scripts"
+echo '        pkgs: [a, b, c, d]' >"$fixed/.github/workflows/gate.yml"
+echo "inputs.scripted && '[{},{},{},{},{},{},{},{}]'" >"$fixed/.github/workflows/conform.yml"
+: >"$fixed/models/m/m.tla"
+for i in $(seq 40); do
+	c=m/$([ "$i" = 1 ] && echo neg || echo ci)-$i.cfg
+	: >"$fixed/models/$c"
+	printf '%s\t290\n' "$c"
+done >"$fixed/scripts/model-times.tsv"
+# fplan WHAT [VAR=VALUE...]: plan on the fixed tree.
+fplan() { configs=40 gp=$fixed/scripts/gate-plan.sh plan "$1" "hosted rs-mac sys2" "${@:2}"; }
+fplan "Mac and sys2 up, fixed tree"
+fidle=$jobs
+# selfsecs JOBS: the seconds of the configurations the fixed tree's JOBS gives the self-hosted runners.
 selfsecs() {
-	awk -F'\t' '!/^#/ { print $1 "\t" $2 }' scripts/model-times.tsv | jq -Rn --argjson jobs "$1" '[inputs | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
-		| from_entries as $t | [$jobs[] | select(.runner != "hosted") | .configs | split(" ")[] | $t[.] // 600] | add'
+	jq -Rn --argjson jobs "$1" '[inputs | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
+		| from_entries as $t | [$jobs[] | select(.runner != "hosted") | .configs | split(" ")[] | $t[.]] | add' <"$fixed/scripts/model-times.tsv"
 }
 # 12-09: the conform jobs of an epoch.tla change held 8 of the 20 hosted runners for 7 to 17 minutes, which the plan
 # left out, and hosted model jobs queued 46 minutes while the Macs idled: they give the self-hosted runners more.
-plan "the gate's conform jobs" "hosted rs-mac sys2" CONFORM=true
-[ "$(selfsecs "$jobs")" -gt "$(selfsecs "$idle")" ] ||
+fplan "the gate's conform jobs" CONFORM=true
+[ "$(selfsecs "$jobs")" -gt "$(selfsecs "$fidle")" ] ||
 	{ echo "gate-branch-test: plan with the gate's conform jobs: no more self-hosted work than without" >&2; exit 1; }
 # A change with no Go code runs no test jobs, so their hosted runners take model jobs: less self-hosted work.
-plan "no Go change" "hosted rs-mac sys2" CODE=false
-[ "$(selfsecs "$jobs")" -lt "$(selfsecs "$idle")" ] ||
+fplan "no Go change" CODE=false
+[ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
 	{ echo "gate-branch-test: plan with CODE=false: no less self-hosted work than with the test jobs" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
@@ -252,10 +271,10 @@ plan "every runner 300 s back, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 # A hosted job running elsewhere, as a try job, holds its runner, where a queued one delays every runner 300 s / 20:
 # 6 running give the self-hosted runners more than 6 queued.
 jq -n '[range(6) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-plan "6 hosted jobs queued elsewhere, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
+fplan "6 hosted jobs queued elsewhere, run 6" GITHUB_RUN_ID=6
 queued6=$jobs
 jq -n '[range(6) | {status: "in_progress", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-plan "6 hosted jobs running elsewhere, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
+fplan "6 hosted jobs running elsewhere, run 6" GITHUB_RUN_ID=6
 [ "$(selfsecs "$jobs")" -gt "$(selfsecs "$queued6")" ] ||
 	{ echo "gate-branch-test: plan, 6 hosted jobs running elsewhere: no more self-hosted work than 6 queued" >&2; exit 1; }
 # 12-07: 93 hosted jobs queued or running elsewhere give the self-hosted runners more.
