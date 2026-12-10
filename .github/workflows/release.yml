@@ -1,12 +1,17 @@
 # Publishes the multi-arch image to ghcr.io/<owner>/rock-solid and the chart to
 # oci://ghcr.io/<owner>/charts/rock-solid, whose appVersion is the image's tag:
-#   push to main      image main and sha-<short>, chart 0.0.0-main-<short>
+#   push to main      image main, sha-<short> and 0.0.0-edge, chart 0.0.0-main-<short> and 0.0.0-edge
 #   tag v1.2.3        image 1.2.3, chart 1.2.3
 #   workflow_dispatch image <branch>-<short>, chart 0.0.0-<branch>-<short>:
 #                     gh workflow run release --ref <branch>
 # A tag's release carries static linux/amd64 and linux/arm64 binaries and their SHA256SUMS, built as
-# the Dockerfile builds the image's. workflow_dispatch on a tag rehearses that alone, into a draft
-# release, and publishes no image or chart: push a v0.0.0-test.<n> tag, which starts no run, then
+# the Dockerfile builds the image's. A push to main publishes the same, with the image and chart
+# 0.0.0-edge, as the one pre-release v0.0.0-edge, so a release's install steps work with V=v0.0.0-edge:
+# the run moves the tag itself, as a tag moved with GITHUB_TOKEN starts no run, and the tag trigger
+# leaves v0.0.0-edge out. Chart 0.0.0-edge's appVersion is sha-<short>, so a node pulls that commit's
+# image whatever it has cached as 0.0.0-edge. workflow_dispatch on a tag rehearses a tag's binaries
+# alone, into a draft release, and publishes no image or chart: push a v0.0.0-test.<n> tag, which
+# starts no run, then
 #   gh workflow run release --ref v0.0.0-test.<n>
 # The short commit joins its prerelease with a hyphen: as a dot-separated identifier, one of all
 # digits with a leading zero is not semver, and helm refuses it. Gate and try branches never publish.
@@ -15,7 +20,7 @@ name: release
 on:
   push:
     branches: [main]
-    tags: ['v*', '!v0.0.0-test.*']
+    tags: ['v*', '!v0.0.0-test.*', '!v0.0.0-edge']
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +28,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 defaults:
   run:
@@ -34,6 +38,9 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/heads/gate/') && !startsWith(github.ref, 'refs/heads/try/') && !(github.ref_type == 'tag' && github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Names
@@ -41,7 +48,7 @@ jobs:
           short=${GITHUB_SHA::8}
           case $GITHUB_REF_TYPE/$GITHUB_EVENT_NAME in
           tag/*) v=${GITHUB_REF_NAME#v}; tags=$v chart=$v app=$v ;;
-          branch/push) tags="main sha-$short" chart=0.0.0-main-$short app=sha-$short ;;
+          branch/push) tags="main sha-$short 0.0.0-edge" chart="0.0.0-main-$short 0.0.0-edge" app=sha-$short ;;
           *) b=$(printf %s "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9' -); tags=$b-$short chart=0.0.0-$b-$short app=$b-$short ;;
           esac
           owner=${GITHUB_REPOSITORY_OWNER,,}
@@ -65,12 +72,15 @@ jobs:
             "${args[@]}" .
       - name: Chart
         run: |
-          helm package charts/rock-solid --version "$CHART" --app-version "$APP" -d "$RUNNER_TEMP"
-          helm push "$RUNNER_TEMP/rock-solid-$CHART.tgz" "$CHARTS"
-          echo "published $IMAGE:{${TAGS// /,}} and $CHARTS/rock-solid --version $CHART" >> "$GITHUB_STEP_SUMMARY"
+          for c in $CHART; do
+            helm package charts/rock-solid --version "$c" --app-version "$APP" -d "$RUNNER_TEMP"
+            helm push "$RUNNER_TEMP/rock-solid-$c.tgz" "$CHARTS"
+          done
+          echo "published $IMAGE:{${TAGS// /,}} and $CHARTS/rock-solid --version {${CHART// /,}}" >> "$GITHUB_STEP_SUMMARY"
 
   binaries:
-    if: ${{ github.ref_type == 'tag' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result != 'failure' && ((github.ref_type == 'tag' && github.ref_name != 'v0.0.0-edge') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -83,20 +93,35 @@ jobs:
           cache-dependency-path: go.sum
       - name: Build
         run: |
+          build=${GITHUB_REF_NAME#v}
+          [ "$GITHUB_REF_TYPE" = tag ] || build=sha-${GITHUB_SHA::8}
           for a in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-X main.tag=${GITHUB_REF_NAME#v}" -o "dist/rock-solid-linux-$a" ./cmd/rock-solid
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-X main.tag=$build" -o "dist/rock-solid-linux-$a" ./cmd/rock-solid
           done
           cd dist && sha256sum rock-solid-linux-* > SHA256SUMS && cat SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          flags=()
-          [ "$GITHUB_EVENT_NAME" = push ] || flags+=(--draft)
-          [[ $GITHUB_REF_NAME != *-* ]] || flags+=(--prerelease)
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload --clobber "$GITHUB_REF_NAME" dist/*
+          rel=$GITHUB_REF_NAME
+          if [ "$GITHUB_REF_TYPE" = branch ]; then
+            rel=v0.0.0-edge short=${GITHUB_SHA::8} owner=${GITHUB_REPOSITORY_OWNER,,}
+            # Delete, move the tag, then create: gh uploads into a draft it publishes last, so a failed
+            # run leaves the old release or none, never binaries and SHA256SUMS of two commits.
+            if gh release view "$rel" >/dev/null 2>&1; then gh release delete "$rel" --yes; fi
+            git push --force origin "$GITHUB_SHA:refs/tags/$rel"
+            gh release create "$rel" --verify-tag --prerelease --latest=false --title "edge: main at $short" --notes "A development build of main at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, replaced on every push to main, with no compatibility promise.
+
+          - image \`ghcr.io/$owner/rock-solid:0.0.0-edge\`, also \`sha-$short\`
+          - chart \`oci://ghcr.io/$owner/charts/rock-solid\` version \`0.0.0-edge\`, also \`0.0.0-main-$short\`" dist/*
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" dist/*
+            flags=()
+            [ "$GITHUB_EVENT_NAME" = push ] || flags+=(--draft)
+            [[ $rel != *-* ]] || flags+=(--prerelease)
+            if gh release view "$rel" >/dev/null 2>&1; then
+              gh release upload --clobber "$rel" dist/*
+            else
+              gh release create "$rel" --verify-tag --generate-notes "${flags[@]}" dist/*
+            fi
           fi
-          gh release view "$GITHUB_REF_NAME" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}' >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$rel" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}' >> "$GITHUB_STEP_SUMMARY"

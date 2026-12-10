@@ -43,17 +43,15 @@ Each [release](https://github.com/nvcnvn/rock-solid/releases) `v<version>` publi
 the binary, checked against its `SHA256SUMS`, where you will run `rock-solid status`:
 
 ```sh
-V=<the release, such as v0.1.0> A=amd64   # or arm64
+V=v0.0.0-edge A=amd64   # or arm64
 U=https://github.com/nvcnvn/rock-solid/releases/download/$V
 curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS && install -m 755 rock-solid-linux-$A /usr/local/bin/rock-solid
 ```
 
-No release has been tagged yet: until one is, use a build of `main`. Each build of `main` publishes the
-image `ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart version `0.0.0-main-<commit>`, `<commit>`
-being the first 8 characters of the commit, but no binary: build it from a clone at that commit with
-`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o rock-solid ./cmd/rock-solid`, and install the
-chart with `--version 0.0.0-main-<commit>` in step 2.
+Use `V=v0.0.0-edge` until a release is tagged: a development build of `main`, replaced on every push to
+it, with no compatibility promise between two of them. Its chart and image are `0.0.0-edge`, from the
+same commit, which [its release](https://github.com/nvcnvn/rock-solid/releases/tag/v0.0.0-edge) names.
 
 ## 2. Let the chart form the cluster
 

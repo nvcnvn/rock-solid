@@ -10,7 +10,7 @@ Kubernetes](install.md).
 
 - Everything in [Install on Kubernetes](install.md#requirements): Linux and whole drives on the hosts,
   `/dev/fuse` and privileged pods on the Kubernetes nodes that mount volumes.
-- **The release's `rock-solid` binary** on each host, run as root ([step 1 of the
+- **The `rock-solid` binary** on each host, run as root ([step 1 of the
   install](install.md#1-pick-a-release-and-get-the-binary)).
 - **Ports open** between every host and every Kubernetes node: the voters' and storage nodes' ports and
   admin ports. The client daemons on the Kubernetes nodes only dial out.
