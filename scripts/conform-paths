@@ -10,6 +10,7 @@ internal/node/**
 internal/ops/**
 internal/raftshard/**
 internal/sim/**
+internal/testenv/**
 internal/trace/**
 third_party/raft/**
 tools/leasedata/**
