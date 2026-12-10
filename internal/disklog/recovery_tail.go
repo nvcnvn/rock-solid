@@ -45,10 +45,12 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, mark: mark})
 }
 
-// hole is a place a lane's scan read no record at, an unreadable block or a header that failed to
-// decode, which may hide a lost record: one of LSN lo to hi, between the lane's records around it.
+// hole is a place in segment seg a lane's scan read no record at, an unreadable block or a header
+// that failed to decode, which may hide a lost record: one of LSN lo to hi, between the lane's
+// records around it.
 type hole struct {
 	lane   int
+	seg    uint32
 	lo, hi uint64
 	used   bool
 }

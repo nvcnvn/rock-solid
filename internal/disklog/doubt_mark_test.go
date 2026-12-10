@@ -204,7 +204,6 @@ func TestTheCleanerLeavesAMarksSegmentAfterASecondRestart(t *testing.T) {
 	}
 }
 
-
 // A segment whose last record a restart finds lost (its header unreadable, records after it
 // durable) is left by the cleaner, though a manifest named before the crash passes every record
 // it keeps, until a checkpoint taken since the restart is the oldest a restart may load. Reused
