@@ -109,8 +109,6 @@ VARIABLES
     rdrp,     \* [Disk -> SUBSET [c, v]]: versions a replay drops at a decision marker, mapped until a restart
     ldrp,     \* [Disk -> SUBSET [c, v]]: gated versions a store dropped of a PG that left its disk, or with
               \* IgnoreImageFlag at an image entry, until a restart
-    lgat,     \* [Disk -> SUBSET [c, v]]: versions a lost lead left gated, which this run of the disk's node never
-              \* mapped; a restart forgets which they are
     mrecv,    \* [Disk -> SUBSET [p, k, ent, se]]: with ActivateBeforeDurable, lists not yet durable
     gat,      \* [Disk -> SUBSET [c, v]]: versions a store keeps gated, unsettled, after a restart or a lost lead
     failed,   \* [Disk -> SUBSET [c, v]]: versions of its current intervals a member refused or
@@ -159,7 +157,7 @@ VARIABLES
     rterm, rlead, fort, fby, xfer, xto, xt
 
 ctlVars == <<tbl, ivs, reqIv, reports, recd, plan, step>>
-nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, gat, failed, ids, wm, rot, fix>>
+nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv, gat, failed, ids, wm, rot, fix>>
 priVars == <<pr, pv, pin, known, sf, cf, dec, act>>
 dataVars == <<rm, vers, ackd, wst, sends, dmn, bad, pend, refd, ownw>>
 leaseVars == <<gr, hl, rw>>
@@ -348,7 +346,6 @@ Init ==
     /\ drp = [d \in Disk |-> {}]
     /\ rdrp = [d \in Disk |-> {}]
     /\ ldrp = [d \in Disk |-> {}]
-    /\ lgat = [d \in Disk |-> {}]
     /\ mrecv = [d \in Disk |-> {}]
     /\ gat = [d \in Disk |-> {}]
     /\ failed = [d \in Disk |-> {}]
@@ -672,7 +669,7 @@ Lost(d) ==
     /\ \A p \in PG : d \in Mem(p, Cur(p)) => St(p, Cur(p), d) = "down"
     /\ dnode' = [dnode EXCEPT ![d] = 0]
     /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, reqIv, reports, recd, plan, ep, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv,
-                   miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
+                   miss, persIv, drp, rdrp, ldrp, dbt, mrecv, gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 LostPlanned ==
     /\ step <= Len(plan.m)
@@ -754,7 +751,6 @@ Adopt(n, e) ==
           /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN NoMiss ELSE @[c]]]
           /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c \notin W}]
           /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c \notin W}]
-          /\ lgat' = [lgat EXCEPT ![d] = {g \in @ \cup Demoted : g.c \notin W}]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
     /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, mrecv,
@@ -1044,16 +1040,12 @@ OwnListed(own, ls) == {c \in Chunk : own \in DOMAIN ls /\ c \in DOMAIN ls[own] /
 Decided(n, p, k) == \E x \in dec : x.p = p /\ x.k = k /\ x.n = n /\ x.r = run[n]
 TheDec(n, p, k) == CHOOSE x \in dec : x.p = p /\ x.k = k /\ x.n = n /\ x.r = run[n]
 
-\* The versions of c on disk d that its node's process never mapped: as the
-\* primary of interval k of p, every version it keeps gated, its own unsettled
-\* ones and those a lost lead or a restart's replay left; otherwise those a
-\* lost lead left. A member maps a version as it logs it, so one a replay
-\* gated may have been mapped before the restart. The primary's replay-gated
-\* versions count: the cleaner keeps what a version replay gates overwrote
-\* until the replay floor passes it, which this spec does not model.
-Unmapped(d, p, k, c) ==
-    IF d = PrimDisk(p, k) THEN GatedOn(dnode[d], d, c)
-    ELSE {g.v : g \in {y \in lgat[d] \cap gat[d] : y.c = c}}
+\* The versions of c on disk d that its node's process never mapped: every
+\* version its store keeps gated, on the primary or a member alike. A replay-
+\* gated version may have been mapped before the restart, but the cleaner keeps
+\* what it overwrote until the replay floor passes it, which this spec does not
+\* model, and a version behind the floor comes back mapped, not gated.
+Unmapped(d, c) == GatedOn(dnode[d], d, c)
 
 \* Whether d's copy of c is the image of the kept version K: it lists nothing,
 \* holds K once settling drops the versions above it it never mapped, and its
@@ -1065,7 +1057,7 @@ Unmapped(d, p, k, c) ==
 \* ForgetImage the primary.
 IsImage(d, p, k, c, K) ==
     /\ miss[d][c] = NoMiss
-    /\ \/ Newest(Held(d, c) \ Unkept(Unmapped(d, p, k, c), K)) = K
+    /\ \/ Newest(Held(d, c) \ Unkept(Unmapped(d, c), K)) = K
        \/ Bug("MergeOnDropped") /\ d = PrimDisk(p, k) /\ K \in dlog[d][c] \cup {0}
     /\ \/ rcv[d][c].v <= K
        \/ Bug("ImageOverDroppedRecovery") /\ d = PrimDisk(p, k)
@@ -1098,7 +1090,6 @@ PersistAll(P, p, k, ls, se, a) ==
     /\ rdrp' = [d \in Disk |-> IF d \in P
                   THEN rdrp[d] \cup ReplayDrops(d, p, ReplayEntry(ls[d], se[d]))
                   ELSE rdrp[d]]
-    /\ UNCHANGED lgat
     /\ dbt' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN 0 ELSE dbt[d][c]] ELSE dbt[d]]
     /\ gat' = [d \in Disk |->
                  IF d = PrimDisk(p, k) /\ a THEN {g \in gat[d] : ChunkPG[g.c] # p}
@@ -1173,7 +1164,7 @@ PeerOn(n, p, J, P, U) ==
         \* versions above K it never mapped, and a version off K's chain its
         \* store dropped, at a decision or when the PG left its disk, stays in
         \* its log but is never mapped.
-        settled(s, c) == IF s \in ims[c] THEN dlog[s][c] \ Unkept(Unmapped(s, p, k, c), K[c]) ELSE dlog[s][c]
+        settled(s, c) == IF s \in ims[c] THEN dlog[s][c] \ Unkept(Unmapped(s, c), K[c]) ELSE dlog[s][c]
         torn == \E c \in ChunksOf(p) : K[c] # 0 /\
                   \E s \in src(c) : Content(c, {v \in settled(s, c) : v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]})
                                           # Content(c, Chain(c, K[c]))
@@ -1199,7 +1190,7 @@ PeerOn(n, p, J, P, U) ==
                                THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d]]}
                                ELSE mrecv[d]]
                /\ Activated(n, p, k, K, lists)
-               /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ldrp, dbt, lgat, gat>>
+               /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ldrp, dbt, gat>>
           ELSE IF CanStall(n, p, k)
           THEN /\ PersistAll(P, p, k, lists, se, FALSE)
                /\ reports' = IF Bug("ReportBeforeActivate") THEN reports \cup {Rep(n, p, k)}
@@ -1253,7 +1244,6 @@ Persist(d) ==
        /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, ReplayEntry(x.ent, x.se))]
        /\ ldrp' = [ldrp EXCEPT ![d] = @ \cup (Drops(d, x.p, x.se) \ Drops(d, x.p, ReplayEntry(x.ent, x.se)))]
        /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, ReplayEntry(x.ent, x.se))]
-       /\ UNCHANGED lgat
        /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN 0 ELSE dbt[d][c]]]
        /\ gat' = [gat EXCEPT ![d] = {g \in @ : ChunkPG[g.c] # x.p}]
        /\ mrecv' = [mrecv EXCEPT ![d] = mrecv[d] \ {x}]
@@ -1271,7 +1261,7 @@ Fill(d) ==
     /\ dnode[d] # 0
     /\ Fault("fill")
     /\ full' = full \cup {d}
-    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt,
                    mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR, slew, runId,
                    frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
@@ -1464,7 +1454,7 @@ RecoverFrom(n, p, c, d, m, rv) ==
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ Rewritten(d, c, k)
-       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lgat, mrecv, gat, failed,
+       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, mrecv, gat, failed,
                       pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 Recover(n, p, c, d) ==
@@ -1517,7 +1507,7 @@ RecoverLate(n, c, x) ==
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c # c \/ g.v \in dlog'[d][c]}]
        /\ miss' = IF persIv[d][x.p] <= x.k THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
        /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp,
-                      ldrp, dbt, lgat, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
+                      ldrp, dbt, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether the primary's next activated decision of its run after x keeps
 \* its copy to v, as Store.Settle keeps a gated version the spec's Unkept leaves.
@@ -1551,7 +1541,7 @@ CopyMaps(n, c, x, v, s) ==
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ CarryFence(s, d)
        /\ Rewritten(d, c, x.k)
-       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lgat, mrecv, gat,
+       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* A copy that CopyKept maps at that decision's activation: the disk stays
@@ -1711,7 +1701,7 @@ ApplyFence(n) ==
     /\ sf' = sf \cup {n}
     /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : g.w # 1}]
     /\ wm' = [wm EXCEPT ![ddisk[n]] = @ \ {1}]
-    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv,
                    gat, failed, pr, pv, pin, known, cf, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether a held or fenced write must be refused when it is ordered. One on an
@@ -1807,7 +1797,7 @@ Order(n, x) ==
                           d \in UpIn(p, k) \ {own}}
        /\ pend' = pend \cup {r}
        /\ ownw' = ownw \cup {r}
-       /\ UNCHANGED <<fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, gat, failed,
+       /\ UNCHANGED <<fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv, gat, failed,
                       pr, known, sf, cf, dec, act, ackd, wst, sends, dmn, bad, refd, leaseVars, clockVars, raftVars>>
 
 \* A write sent again that an earlier attempt took effect for is answered with
@@ -1881,7 +1871,7 @@ Trim(d, i) ==
        ELSE /\ i \notin wm[d]
             /\ wm' = [wm EXCEPT ![d] = @ \cup {i}]
     /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w # i}]
-    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv,
                    gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The primary refuses a write it may not order; the client retries.
@@ -1925,7 +1915,7 @@ Deliver(m) ==
        /\ dlog' = logs
        /\ ids' = AddIds(d, m.c, m.v, r.w)
        /\ bad' = IF IvAt(dnode[d], m.p) > m.iv THEN bad \cup {"late"} ELSE bad
-       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, gat, failed,
+       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv, gat, failed,
                       priVars, rm, vers, ackd, wst, sends, dmn, pend, refd, ownw, leaseVars, clockVars, raftVars>>
 
 \* The primary's own record of a version it ordered becomes durable, in the run
@@ -1950,7 +1940,7 @@ RefusalHeard(m) ==
              /\ refd' = refd \cup out
        /\ pr' = IF r \in pend /\ pr[m.from][m.p].iv = m.iv
                 THEN [pr EXCEPT ![m.from][m.p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, gat,
+       /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv, gat,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, ownw,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -2069,7 +2059,7 @@ OwnFail(n, r) ==
        /\ refd' = refd \ {r}
        /\ ownw' = ownw \ {r}
        /\ pr' = IF Leads(n, p) THEN [pr EXCEPT ![n][p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, failed,
+       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv, failed,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -2383,7 +2373,7 @@ Isolate(n) ==
     /\ "isolate2" \in plan.f
     /\ stale = {}
     /\ stale' = {n}
-    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv, gat, failed,
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv, gat, failed,
                    priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 Taint(n) ==[h \in Node |-> [g \in Node |-> dirty[h][g] \/ h = n \/ g = n]]
@@ -2578,7 +2568,7 @@ Restart(n) ==
                   ELSE [hl[h] EXCEPT ![n].has = @ /\ ~waited]]
     /\ rstAt' = [rstAt EXCEPT ![n] = [r |-> raw[n], b |-> boot[n]]]
     /\ dirty' = Taint(n)
-    /\ UNCHANGED <<fix, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, rcv, miss, persIv, lgat,
+    /\ UNCHANGED <<fix, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, rcv, miss, persIv,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, raw, boot, rawR, bootR, slew, frz, suspAt, rq, gm, hbm,
                    lastAsk, lastHb, net, arrived, hs, rterm, xto, xt>>
@@ -2605,7 +2595,7 @@ Reboot(n) ==
     /\ dirty' = Taint(n)
     /\ frz' = [frz EXCEPT ![n] = "boot"]
     /\ suspAt' = [suspAt EXCEPT ![n] = now]
-    /\ UNCHANGED <<fix, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, rcv, miss, persIv, lgat,
+    /\ UNCHANGED <<fix, wm, tbl, ivs, plan, step, reports, recd, ep, dnode, ddisk, dhost, fmts, full, stale, rcv, miss, persIv,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad,
                    now, slew, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    hs, rterm, xto, xt>>
@@ -2638,14 +2628,13 @@ Format(n) ==
             /\ rdrp' = [rdrp EXCEPT ![d] = {}]
             /\ ldrp' = [ldrp EXCEPT ![d] = {}]
             /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> 0]]
-            /\ lgat' = [lgat EXCEPT ![d] = {}]
             /\ mrecv' = [mrecv EXCEPT ![d] = {}]
             /\ UNCHANGED <<rot, fix, dnode, ddisk, dhost>>
        ELSE LET x == Cardinality(Node) + fmts + 1 IN
             /\ dnode' = [dnode EXCEPT ![x] = n, ![ddisk[n]] = 0]
             /\ ddisk' = [ddisk EXCEPT ![n] = x]
             /\ dhost' = [dhost EXCEPT ![x] = n]
-            /\ UNCHANGED <<rot, fix, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lgat, mrecv>>
+            /\ UNCHANGED <<rot, fix, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, mrecv>>
     /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, full, stale, run, rsIv, gat, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                    slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    dirty, hs, raftVars>>
@@ -2765,7 +2754,7 @@ EndTransfer(n) ==
 \* version the disk holds the block at once the answer comes, as a copy entry
 \* whose source LBA a newer version reused would.
 notRepair == <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp,
-               ldrp, dbt, lgat, mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
+               ldrp, dbt, mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
 RotBlock(d, c, b) ==
