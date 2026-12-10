@@ -47,7 +47,7 @@ var Rules = []Rule{
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if it never held rock-solid data and is meant for the cluster, zero its first 64 MiB and restart the node; if it held or may have, treat it as a dead disk, zeroing it only once no PG needs it; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
-	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "bring the PG explain disk names back to min_live so it decides the write; until then its disk fills and refuses writes"},
+	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "see why the PG explain disk names has not decided the write (explain pg); if it is below min_live, bring a member back"},
 	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},

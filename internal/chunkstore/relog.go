@@ -130,15 +130,20 @@ func (s *Store) heldItem() *item {
 // relogFailed notes that held record lsn failed to read or decode, and puts the next look off a
 // quarter window doubled per failure of the record in a row, up to 8 windows: a transient error
 // delays the floor by half a window, and a bad sector or a damaged header is read once per 8
-// windows rather than every quarter. The floor holds at the record meanwhile, as ReplayFloor says;
-// once its PG decides it, read repair fetches its mapped blocks from another member.
+// windows rather than every quarter. The look comes no later than half the free segments outside
+// the reserve, nor sooner than a segment: written bytes, which pace it, stop once the held floor
+// fills the disk, so a later look would never come after the error cleared. The floor holds at the
+// record meanwhile, as ReplayFloor says; once its PG decides it, read repair fetches its mapped
+// blocks from another member.
 func (s *Store) relogFailed(lsn uint64) {
 	rl := &s.cl.relog
 	if rl.unreadable != lsn {
 		rl.unreadable, rl.fails = lsn, 0
 	}
 	rl.fails++
-	rl.next = s.writtenBytes() + s.cfg.Log.MaxReplayBytes/4<<min(rl.fails, 5)
+	segment := uint64(s.sb.SegmentBlocks) * core.BlockSize
+	room := uint64(max(s.log.FreeOutsideReserve(), 0)) * segment
+	rl.next = s.writtenBytes() + min(s.cfg.Log.MaxReplayBytes/4<<min(rl.fails, 5), max(room/2, segment))
 }
 
 // relogRead reads the given number of blocks at lba into a new buffer at *buf, as read number
