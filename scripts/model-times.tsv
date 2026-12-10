@@ -43,10 +43,11 @@ epoch/ci-hide.cfg	100
 epoch/ci-image-holder.cfg	446
 epoch/ci-image-restart.cfg	571
 epoch/ci-image.cfg	564
-epoch/ci-late-ask.cfg	634
+epoch/ci-late-ask.cfg	192
 epoch/ci-late-ask-after2.cfg	20
 epoch/ci-late-ask-in2.cfg	78
-epoch/ci-late-ask-w2.cfg	795
+epoch/ci-late-ask-r2.cfg	353
+epoch/ci-late-ask-r3.cfg	351
 epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
 epoch/ci-lost.cfg	50

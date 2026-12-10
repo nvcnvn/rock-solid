@@ -41,8 +41,15 @@ FirstOrderIn(P(_)) == Next /\ (vers # {} \/ \A r \in vers' : P(IvOfV(r.v)))
 SpecFirstBy1 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1)]_vars
 SpecFirstIn2 == Init /\ [][FirstOrderIn(LAMBDA k : k = 2)]_vars
 SpecFirstAfter2 == Init /\ [][FirstOrderIn(LAMBDA k : k > 2)]_vars
-\* The interval-1 part again, by the write the first version ordered is of.
+\* The interval-1 part again, by the write the first version ordered is of
+\* and the node that restarts, if one does: a behavior with no restart is in
+\* every part of its write.
 FirstOfWrite(i) == Next /\ (vers # {} \/ \A r \in vers' : r.w = i)
-SpecFirstBy1W1 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1) /\ FirstOfWrite(1)]_vars
-SpecFirstBy1W2 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1) /\ FirstOfWrite(2)]_vars
+By1Restarting(i, m) == FirstOrderIn(LAMBDA k : k <= 1) /\ FirstOfWrite(i) /\ \A n \in Node \ {m} : run'[n] = run[n]
+SpecBy1W1R1 == Init /\ [][By1Restarting(1, 1)]_vars
+SpecBy1W1R2 == Init /\ [][By1Restarting(1, 2)]_vars
+SpecBy1W1R3 == Init /\ [][By1Restarting(1, 3)]_vars
+SpecBy1W2R1 == Init /\ [][By1Restarting(2, 1)]_vars
+SpecBy1W2R2 == Init /\ [][By1Restarting(2, 2)]_vars
+SpecBy1W2R3 == Init /\ [][By1Restarting(2, 3)]_vars
 =============================================================================
