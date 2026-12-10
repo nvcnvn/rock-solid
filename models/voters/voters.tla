@@ -1133,6 +1133,11 @@ Unfortified == \A r \in Replicas : fort[r] = {}
 \* its entries not.
 NoEntriesTaken == \A i, j \in Replicas : i # j => match[i][j] = 0
 
+\* The last term's election goes only to a replica the first plan keeps and the second drops
+\* (a state constraint): elected only grows, so of two plans' runs it keeps those where that
+\* replica leads the second plan's joint configuration.
+LastWonByPlanOnly == \A e \in elected : e[1] = MaxTerm => e[2] \in Plan \ Plan2
+
 \* The followers of JointInit that both configurations keep, as Crashable: a restart from a base can
 \* rewind one past both changes.
 KeptFollowers == (BaseVoters \cap Plan) \ {Kept}
