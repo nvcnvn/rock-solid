@@ -89,3 +89,75 @@ func TestDoubtInMemoryForgetsTheVersionAtASecondCrash(t *testing.T) {
 		t.Fatalf("second restart: doubted versions %v, want none with the plant", got)
 	}
 }
+
+// A segment whose last record recovery marks in doubt is left by the cleaner, though a manifest
+// named before the crash passes every record it keeps, until a checkpoint taken since the restart
+// is the oldest a restart may load: a restart before then must find the mark.
+func TestTheCleanerLeavesAMarksSegmentUntilACheckpointAfterTheRestart(t *testing.T) {
+	type logged struct {
+		h       *harness
+		seg     uint32
+		version uint64
+	}
+	hot := func(l *logged) disklog.Event {
+		l.version++
+		tk := l.h.submit(disklog.Hot, l.h.chunkWrite(uint32(l.version%16), 0, 1, l.version))
+		l.h.run()
+		return l.h.durableOf(tk)
+	}
+	start := func() *logged {
+		l := &logged{h: formatted(t, 1<<16*core.BlockSize, testConfig(0))}
+		first := hot(l).Segment
+		for l.seg = first; l.seg == first; l.seg = hot(l).Segment {
+		}
+		return l
+	}
+	name := func(l *logged) {
+		l.h.checkpointPieces(nil, 1, 100)
+		from := uint32(0)
+		for i := uint64(1); ; i++ {
+			tk := l.h.submit(disklog.Cold, l.h.chunkWrite(100, 0, 1, i))
+			l.h.run()
+			s := l.h.durableOf(tk).Segment
+			if from != 0 && s != from {
+				return
+			}
+			from = s
+		}
+	}
+	dry := start()
+	fits := 1
+	for hot(dry).Segment == dry.seg {
+		fits++
+	}
+	l := start()
+	for range fits - 2 {
+		hot(l)
+	}
+	name(l)
+	doomed := hot(l)
+	if doomed.Segment != l.seg {
+		t.Fatalf("the last record went to segment %d, not %d", doomed.Segment, l.seg)
+	}
+	data := doomed.LBA + core.LBA(doomed.HeaderBlocks)
+	l.h.disk.StickyBad(data, data, sim.FailIO)
+	l.h.crashLanding()
+	if got := doubtedVersions(l.h.reopen()); !slices.Equal(got, []uint64{l.version}) {
+		t.Fatalf("doubted versions %v, want [%d]", got, l.version)
+	}
+	if hot(l).Segment == l.seg {
+		t.Fatal("the next record still went to the mark's segment")
+	}
+	if u, _ := l.h.log.Usage(l.seg); u.Newest > l.h.log.ReplayFloor() || l.h.log.ReplayFloor() == 0 {
+		t.Fatalf("segment %d (%+v) is past the replay floor %d: no test of the hold", l.seg, u, l.h.log.ReplayFloor())
+	}
+	if l.h.log.Cleanable(l.seg) {
+		t.Fatalf("segment %d, holding the mark, is cleanable before a checkpoint since the restart", l.seg)
+	}
+	for i := 0; !l.h.log.Cleanable(l.seg); i++ {
+		if i == 3 {
+			t.Fatalf("segment %d is held past %d checkpoints since the restart (replay floor %d)", l.seg, i, l.h.log.ReplayFloor())
+		}
+		name(l)
+	}
+}

@@ -254,11 +254,16 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 }
 
 // heldMarks keeps the segments holding a mark past the manifest's replay floor from the cleaner
-// until a checkpoint taken after this restart.
-func (r *Recovery) heldMarks() []markHold {
+// until a checkpoint taken after this restart. A slot segment a round in flight opened again, which
+// recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
+func (r *Recovery) heldMarks(l *Log) []markHold {
 	var held []markHold
 	for _, s := range r.markSegs {
 		held = append(held, markHold{segment: s, until: r.durable + 1})
+		if r.segs[s].state == segFree {
+			l.free[s/64] &^= 1 << (s % 64)
+			l.usage[s], l.streams[s] = SegmentUsage{State: SegmentUsed}, streamOfLane(r.segs[s].lane)
+		}
 	}
 	return held
 }

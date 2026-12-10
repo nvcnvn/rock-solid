@@ -1208,7 +1208,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 			l.slots.setTaken(s, info.slots)
 		}
 	}
-	l.markHolds = r.heldMarks()
+	l.markHolds = r.heldMarks(l)
 	if r.mode == ModeRebuild && r.hasManifest {
 		l.pinnedLSN = r.manifestPos.LSN
 	} else {

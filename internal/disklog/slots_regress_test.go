@@ -266,3 +266,38 @@ func TestAStallFailsBothHotLanes(t *testing.T) {
 	}
 	h.wantSlots(h.geo.SlotLBA(2, 0))
 }
+
+// A slot segment freed with its last slot and opened again by a round in flight, whose segment
+// header and record header landed and whose data did not: recovery marks the record in doubt
+// there and leaves the segment out of every lane, and the segment must not be reused before a
+// checkpoint since the restart, or the next restart finds no mark and forgets the doubt.
+func TestAMarkInASlotSegmentOpenedAgainSurvivesTheNextRestart(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.submit(disklog.Hot, h.write(1, 1, 1))
+	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
+	h.run()
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.submit(disklog.Hot, h.write(3, 1, 3))
+	h.run()
+	h.submit(disklog.Cold, h.write(4, 1, 4))
+	if len(h.pending) != 2 || h.pending[0].act.LBA != h.geo.LBA(2, 0) {
+		t.Fatalf("pending %+v", h.pending)
+	}
+	h.step(0)
+	h.crashLanding(h.geo.LBA(2, 0), h.geo.LBA(2, 1))
+	if got := doubtedVersions(h.reopen()); !slices.Equal(got, []uint64{4}) {
+		t.Fatalf("first restart: doubted versions %v, want [4]", got)
+	}
+	for i := range uint32(8) {
+		h.submit(disklog.Hot, h.whole(10+i, 1, chunkData(10+i, 1)))
+		h.submit(disklog.Cold, h.write(20+i, 1, uint64(20+i)))
+	}
+	h.run()
+	h.crashLanding()
+	if got := doubtedVersions(h.reopen()); !slices.Equal(got, []uint64{4}) {
+		t.Fatalf("second restart: doubted versions %v, want [4]", got)
+	}
+}
