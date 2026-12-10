@@ -41,4 +41,8 @@ FirstOrderIn(P(_)) == Next /\ (vers # {} \/ \A r \in vers' : P(IvOfV(r.v)))
 SpecFirstBy1 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1)]_vars
 SpecFirstIn2 == Init /\ [][FirstOrderIn(LAMBDA k : k = 2)]_vars
 SpecFirstAfter2 == Init /\ [][FirstOrderIn(LAMBDA k : k > 2)]_vars
+\* The interval-1 part again, by the write the first version ordered is of.
+FirstOfWrite(i) == Next /\ (vers # {} \/ \A r \in vers' : r.w = i)
+SpecFirstBy1W1 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1) /\ FirstOfWrite(1)]_vars
+SpecFirstBy1W2 == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1) /\ FirstOfWrite(2)]_vars
 =============================================================================
