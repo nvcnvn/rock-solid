@@ -153,7 +153,7 @@ epoch/neg-no-end-on-resume.cfg	139
 epoch/neg-no-epoch-bump.cfg	89
 epoch/neg-no-full-fail-bound.cfg	9
 epoch/neg-no-full-fail.cfg	4
-epoch/neg-no-list-above.cfg	5
+epoch/neg-no-list-above.cfg	15
 epoch/neg-no-restart-wait.cfg	58
 epoch/neg-no-resume-margin.cfg	41
 epoch/neg-no-run-window.cfg	469
@@ -206,7 +206,7 @@ epoch/neg-swap-full.cfg	160
 epoch/neg-transfer-keeps-lease.cfg	24
 epoch/neg-widen-past-two-drift.cfg	148
 epoch/neg-write-on-lister.cfg	24
-epoch/neg-write-on-lister-maint.cfg	4
+epoch/neg-write-on-lister-maint.cfg	42
 epoch/neg-write-on-unfound.cfg	16
 format/ci.cfg	314
 format/neg-boot-every-leader.cfg	1
