@@ -84,7 +84,8 @@ func TestReplayPassesABadHeaderBeforeDurableRecords(t *testing.T) {
 // The last record, acknowledged durable, has a block that fails its read at the restart. An
 // acknowledged record survives, or the disk says it lost one, never ends the log before it with
 // nothing said, which a member then reports as never having had the write. No header vouches for
-// the record: a chunk block's writes go in doubt, and a blob block's read error fails recovery.
+// the record: a chunk block's writes go in doubt, as a slot block's do
+// (TestAnUnreadableSlotBlockOfTheLastRecordIsInDoubt), and a blob block's read error fails recovery.
 func TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) {
 	check := func(t *testing.T, h *harness, last uint64, bad core.LBA) {
 		d := h.eventsOf(disklog.Durable)
@@ -117,12 +118,6 @@ func TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) 
 		h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 7, 2*core.BlockSize, 2))
 		d := h.eventsOf(disklog.Durable)
 		check(t, h, 2, d[len(d)-1].LBA+core.LBA(d[len(d)-1].HeaderBlocks)+1)
-	})
-	t.Run("slot block", func(t *testing.T) {
-		h := slotHarness(t, 4096, 8, testConfig(0))
-		h.put(disklog.Hot, h.write(1, 1, 1))
-		h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
-		check(t, h, 2, h.geo.SlotLBA(2, 0)+500)
 	})
 }
 

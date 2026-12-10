@@ -232,6 +232,7 @@ type Recovery struct {
 	held        []heldRecord
 	unread      []core.LBA
 	blanks      []core.LBA
+	slotsLeft   []uint32
 	unreadErr   error
 
 	durable     uint64
@@ -711,10 +712,7 @@ func (r *Recovery) startQuarantine(ctx *core.Context, out *Output) {
 // were freed, and if its header is damaged, durable records may follow.
 func (r *Recovery) startScan(ctx *core.Context, out *Output) {
 	r.markSlots()
-	r.scan = slices.DeleteFunc(r.scan, func(s uint32) bool {
-		info := &r.segs[s]
-		return info.state == segSlot && !(info.first.ok && info.first.seq >= r.nextSeq)
-	})
+	r.scan = slices.DeleteFunc(r.scan, r.slotSegment)
 	r.dropSlotHeads()
 	r.phase, r.qPos = recQuarantine, 1
 	r.pumpQuarantine(ctx, out)

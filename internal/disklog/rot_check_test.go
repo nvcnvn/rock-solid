@@ -11,29 +11,43 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// The last record writes a slot in a segment an earlier durable record's slot already holds,
-// so the scan after replay skips that segment and does not read the slot again: the slot block
-// that fails its read in checkSlots is the only read that sees it, and recovery fails on it
-// rather than end the log before an acknowledged record.
-func TestAnUnreadableSlotBlockInASlotSegmentFailsRecovery(t *testing.T) {
-	h := slotHarness(t, 4096, 8, testConfig(0))
-	h.put(disklog.Hot, h.write(1, 1, 1))
-	h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
-	h.put(disklog.Hot, h.whole(3, 3, chunkData(3, 3)))
-	h.wantSlots(h.geo.SlotLBA(2, 0), h.geo.SlotLBA(2, 1))
-	d := h.eventsOf(disklog.Durable)
-	if len(d) == 0 || d[len(d)-1].LSN != 3 {
-		t.Fatalf("durable events %+v, want the last at LSN 3", d)
-	}
-	bad := h.geo.SlotLBA(2, 1) + 500
-	h.disk.StickyBad(bad, bad, sim.FailIO)
-	h.crashLanding()
-	res := h.recover(disklog.ModeOpen)
-	if res.err == nil && res.durable < 3 {
-		t.Fatalf("recovery ended the log at LSN %d with no error; LSN 3 was acknowledged", res.durable)
-	}
-	if res.err != nil && !errors.Is(res.err, core.DiskIO) {
-		t.Fatalf("recovery: %v, want Disk(Io)", res.err)
+// The last record, which no header vouches for, writes a whole chunk to a slot whose block then
+// fails its read: the record ends the log, as one whose slot does not check does, and its slot
+// write is in doubt. In a fresh slot segment (regression: seeds 127, 220 and 1263 of
+// TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost) the segment's first block is chunk data,
+// which reads as no segment header; the slot write of the dropped record names it a freed slot
+// segment, which is not read in full. In a segment an earlier durable record's slot holds, the
+// slot check is the only read that sees the block.
+func TestAnUnreadableSlotBlockOfTheLastRecordIsInDoubt(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		shared bool
+	}{{"fresh slot segment", false}, {"segment a durable slot holds", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := slotHarness(t, 4096, 8, testConfig(0))
+			h.put(disklog.Hot, h.write(1, 1, 1))
+			last, slot := uint64(2), uint16(0)
+			if c.shared {
+				h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
+				last, slot = 3, 1
+			}
+			h.put(disklog.Hot, h.whole(3, last, chunkData(3, last)))
+			d := h.eventsOf(disklog.Durable)
+			if len(d) == 0 || d[len(d)-1].LSN != last {
+				t.Fatalf("durable events %+v, want the last at LSN %d", d, last)
+			}
+			bad := h.geo.SlotLBA(2, slot) + 500
+			h.disk.StickyBad(bad, bad, sim.FailIO)
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, lsnRange(1, last-1))
+			if len(res.doubted) != 1 || res.doubted[0].Kind != disklog.EntrySlot || res.doubted[0].Version != last {
+				t.Fatalf("doubted %+v, want the dropped record's slot write at version %d", res.doubted, last)
+			}
+		})
 	}
 }
 

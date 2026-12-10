@@ -279,3 +279,29 @@ func (r *Recovery) endsBetween(lo, hi core.LBA) bool {
 	}
 	return false
 }
+
+// leaveSlots takes the slots a record dropped past the end of the log writes: their blocks hold
+// only its data, so one that failed its read in the slot check is no loss, and their segments
+// were free when its round took them, so none holds a record replay needs.
+func (r *Recovery) leaveSlots(d *DecodedRecord) {
+	for i := range d.Entries {
+		if e := &d.Entries[i]; e.Kind == EntrySlot {
+			pos := uint32(e.Slot) * core.BlocksPerChunk
+			r.unreadIn(e.Segment, pos, pos+core.BlocksPerChunk)
+			r.slotsLeft = append(r.slotsLeft, e.Segment)
+		}
+	}
+}
+
+// slotSegment reports a segment the scan need not read in full, as its first block is chunk data:
+// one replay found a slot segment, or an unlisted one a record dropped past the end of the log
+// writes a slot of, which endReplay frees. Either is read all the same when its block 1 holds a
+// record of this log at NextSeq or more: a round opened it again for records once its slots were
+// freed, and if its header is damaged, durable records may follow.
+func (r *Recovery) slotSegment(s uint32) bool {
+	info := &r.segs[s]
+	if info.first.ok && info.first.seq >= r.nextSeq {
+		return false
+	}
+	return info.state == segSlot || !info.listed && info.state == segSuspect && slices.Contains(r.slotsLeft, s)
+}

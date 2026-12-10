@@ -37,6 +37,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		return
 	}
 	r.doubt(d, torn || d.unread)
+	r.leaveSlots(d)
 	r.gapped = !r.pastGaps
 	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn})
 }
