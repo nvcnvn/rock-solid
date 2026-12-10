@@ -4,7 +4,9 @@
 \* node's daemon (write-back buffer, what it last learned of the mode) and kernel (page
 \* cache, attribute cache, cached and direct-I/O handles), the file's stored bytes and
 \* size, session leases and fences abstracted from the sessions model, owner failover
-\* with its grace period, and paused daemons whose kernels keep serving.
+\* with its grace period, and paused daemons whose kernels keep serving. A truncate, the
+\* owner's drain of the file and the purge that zeroes the cut are here as far as they meet
+\* a recall (docs/design/freeing-space.md; the purge model checks them on their own).
 \*
 \* The kernel follows Linux's fs/fuse as sim.Mount does: it holds a size and an mtime,
 \* drops every page when an attribute answer it takes differs in either, reads no region
@@ -42,6 +44,8 @@ CONSTANTS
     MaxResends,            \* recalls the owner sends again
     MaxAppends,            \* O_APPEND writes, part of MaxWrites
     MaxMaps,               \* nodes on which a process maps the file
+    MaxTruncates,          \* truncates to a smaller size,
+    TruncSizes,            \* and the sizes, in regions, one may set
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
@@ -77,7 +81,15 @@ CONSTANTS
     AppendStoreFirst,       \* an append stores its bytes before it commits the size
     KeepCacheCheck,         \* Tier 1: an open drops pages if the file changed since cached
     ReadWaitsWrite,         \* a READ waits for the WRITEs of its bytes the kernel sent before it
-    OpenRecallsHolder       \* a second node's open of an Exclusive file recalls the holder
+    OpenRecallsHolder,      \* a second node's open of an Exclusive file recalls the holder
+    DropBesideDrain,        \* a recall's step 2 is written while a drain of the file runs
+    SharedFlush,            \* a recall that finds a drain's flush in flight waits for it
+    DrainInvalOnce,         \* a drain drops no attributes of a file the daemon already revalidates
+    FlushWaitsPurge         \* a recall's flush that extends the file waits for a pending purge
+
+\* Appends, mapped reads and a size committed after the acknowledgment are not modelled
+\* beside a truncate.
+ASSUME MaxTruncates = 0 \/ (MaxAppends = 0 /\ MaxMaps = 0 /\ SizeBeforeAck)
 
 NoPage == -1
 \* No attribute request in flight. One in flight, for a read of region r that must return
@@ -90,6 +102,9 @@ NoFetch == [st |-> "none", r |-> 0, fl |-> 0, rd |-> FALSE]
 \* given as the bytes land, the offset ko the kernel's size gave it and whether its handle
 \* is cached.
 NoAppend == [st |-> "none", r |-> 0, id |-> 0, ko |-> 0, c |-> FALSE]
+\* No purge pending.
+NoCut == -1
+NoDrain == [on |-> FALSE, wait |-> {}]
 Max(a, b) == IF a >= b THEN a ELSE b
 SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : x >= y
 \* What a daemon answered in mode m learns: it buffers, opens direct, answers attribute
@@ -134,13 +149,25 @@ VARIABLES
     app,                \* per node, the append in progress, or NoAppend
     mp,                 \* per node, a process maps the file
     budget,             \* writes, failovers, lost messages, pauses, lapses and resends left
-    hist                \* history: acked and failed writes, close and open floors, flags
+    hist,               \* history: acked and failed writes, close and open floors, flags
+    cut,                \* the file's purge entry: the first region a truncate cut, or NoCut
+    drain,              \* the owner's drain of the entry: asked, and the members yet to answer
+    dr,                 \* per node, the daemon's drain: "no", its "flush" in flight, or "held"
+                        \* (flushed, new writes and attribute changes waiting), and the
+                        \* term of the owner that asked
+    stale,              \* nodes that had the file open at a truncate and have not drained
+                        \* since: their daemons may still hold the size from before it
+    hdrop,              \* (not DropBesideDrain) nodes whose recall's step 2 a drain holds
+    tf                  \* history: a purge zeroed a write it had not cut (lost), a daemon
+                        \* served the cut bytes of a write-shared file (win)
 
 kvars == <<ksize, kmt, kpo, fetch>>
 avars == <<akey, app>>
-vars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
-          hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-          rereg, tier2, held, avars, mp, budget, hist>>
+tvars == <<cut, drain, dr, stale, hdrop, tf>>
+rvars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+           hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
+           rereg, tier2, held, avars, mp, budget, hist>>
+vars == <<rvars, tvars>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -165,7 +192,12 @@ Init ==
     /\ akey = "none" /\ app = [n \in Nodes |-> NoAppend]
     /\ mp = [n \in Nodes |-> FALSE]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
-                 x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps]
+                 x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps,
+                 t |-> MaxTruncates]
+    /\ cut = NoCut /\ drain = NoDrain
+    /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0]]
+    /\ stale = {} /\ hdrop = {}
+    /\ tf = [lost |-> FALSE, win |-> FALSE]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
@@ -181,8 +213,8 @@ Serving(n) == ~paused[n] /\ lease[n] /\ ~fenced[n]
 DV(n, r) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < size THEN store[r] ELSE 0
 \* The size the daemon knows: storage's, or past it to its buffered writes.
 DSize(n) == Max(size, SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
-\* Every write acknowledged under Tier 2 and not lost to a fence, per region: Tier 1's
-\* concurrent buffered writes end as the last flush stores them.
+\* Every write acknowledged under Tier 2 and neither lost to a fence nor cut by a truncate,
+\* per region: Tier 1's concurrent buffered writes end as the last flush stores them.
 Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed
                                                      /\ x.id > hist.t1}})
 \* What a node's mapped reads must return once it fetches attributes while it maps the file:
@@ -246,7 +278,8 @@ Buffered(n) == {r \in Regions : buf[n][r] # 0}
 Unstored == {app[m].r : m \in {x \in Nodes : app[x].st = "sized"}}
 
 \* A read on node n returning v older than what region r stores, which n wrote.
-OwnNewer(n, r, v) == v < store[r] /\ \E w \in hist.acked : w.id = store[r] /\ w.n = n
+OwnNewer(n, r, v) ==
+    v < store[r] /\ store[r] \notin hist.failed /\ \E w \in hist.acked : w.id = store[r] /\ w.n = n
 
 \* A read on node n of region r returning v: checks the properties.
 Check(n, r, v) ==
@@ -397,7 +430,9 @@ WrotePage(n, r, id, cachedHandle, buffered) ==
 \* acknowledged. A daemon writing direct first commits a new mtime if it owes one: writes
 \* inside a write-shared file commit none, and a fenced writer never closes. A write through
 \* a cached handle fills the kernel's page. The write's completion moves the node's attribute version and extends
-\* the kernel's size. fl is what the daemon learned, as of this write.
+\* the kernel's size. fl is what the daemon learned, as of this write. A write buffered past
+\* the size while a purge is pending is cut as the truncate's are: its daemon has not
+\* drained, and the drain ends its claim on the size.
 DoWrite(n, r, cachedHandle, fl) ==
     LET id == MaxWrites - budget.w + 1
         buffered == fl.buffer
@@ -417,6 +452,8 @@ DoWrite(n, r, cachedHandle, fl) ==
        /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
        /\ fetch' = Moved(n, "local")
        /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n, a |-> FALSE]},
+                               !.failed = IF buffered /\ r >= size /\ cut # NoCut
+                                          THEN @ \cup {id} ELSE @,
                                !.closed = IF buffered THEN @ ELSE Superseded(@, {r}),
                                !.wr[n] = TRUE,
                                !.bufd[n] = IF buffered THEN @ \cup {id} ELSE @]
@@ -482,6 +519,7 @@ FlushBuf(n, bump) ==
 \* Exclusive.
 Close(n) ==
     /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ fetch[n].st = "none" /\ app[n].st = "none"
+    /\ dr[n].st = "no"
     /\ \E cachedHandle \in {b \in BOOLEAN : IF b THEN hc[n] > 0 ELSE hd[n] > 0} :
          IF cachedHandle THEN hc' = [hc EXCEPT ![n] = @ - 1] /\ UNCHANGED hd
                          ELSE hd' = [hd EXCEPT ![n] = @ - 1] /\ UNCHANGED hc
@@ -494,10 +532,13 @@ Close(n) ==
             /\ iw' = [iw EXCEPT ![n] = FALSE]
             /\ hist' = [hist EXCEPT !.closed = [Superseded(@, Buffered(n)) EXCEPT ![n] =
                            [r \in Regions |->
-                              IF \E w \in hist.acked : w.n = n /\ w.r = r /\ w.id = store'[r]
+                              IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = store'[r]
+                                                       /\ w.id \notin hist.failed
                               THEN store'[r] ELSE @[r]]],
                                     !.wr[n] = FALSE, !.bufd[n] = {}]
-       ELSE UNCHANGED <<store, size, buf, kmt, kpo, members, wrote, mode, iw, hist>>
+            /\ stale' = stale \ {n}
+            /\ drain' = [drain EXCEPT !.wait = @ \ {n}]
+       ELSE UNCHANGED <<store, size, buf, kmt, kpo, members, wrote, mode, iw, hist, stale, drain>>
     /\ UNCHANGED <<sizeq, pend, epoch, grace, rmsg, amsg, pc, attr, ksize, fetch, dflags, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
 
@@ -641,17 +682,26 @@ AppendCommit(n) ==
 \* now on and revalidates its old handles, then acknowledges, saying whether it has
 \* written. Recalled from Exclusive by a second open, a daemon that has not written only
 \* stops buffering, so that its first write registers, and keeps its cache: the file
-\* becomes ReadShared.
+\* becomes ReadShared. A drain of the file on the node shares the flush: a recall that
+\* finds the drain's flush in flight waits for it, and never for the drain's answer, which
+\* holds new writes and attribute changes the kernel asks for but not step 2.
 Recalled(n, msg) ==
     /\ msg \in rmsg /\ msg.to = n /\ Serving(n)
+    /\ SharedFlush => dr[n].st # "flush"
     /\ rmsg' = rmsg \ {msg}
     /\ LET full == ~msg.q \/ iw[n]
+           flush == RecallFlush /\ dr[n].st # "flush"
            drop == /\ RecallDrop /\ full
                    /\ ~RecallInvalOnce \/ ~dflags[n].rv
                    /\ RecallInvalAlways \/ fetch[n].st = "none"
-       IN /\ IF RecallFlush THEN FlushBuf(n, FALSE) ELSE UNCHANGED <<store, size, buf, kmt, kpo>>
-          /\ attr' = IF drop THEN [attr EXCEPT ![n] = FALSE] ELSE attr
-          /\ fetch' = IF drop THEN Moved(n, "stale") ELSE fetch
+           now == drop /\ (DropBesideDrain \/ dr[n].st = "no")
+       IN /\ IF flush THEN FlushBuf(n, FALSE) ELSE UNCHANGED <<store, size, buf, kmt, kpo>>
+          /\ attr' = IF now THEN [attr EXCEPT ![n] = FALSE] ELSE attr
+          /\ fetch' = IF now THEN Moved(n, "stale") ELSE fetch
+          /\ hdrop' = IF drop /\ ~now THEN hdrop \cup {n} ELSE hdrop
+          /\ hist' = IF flush
+                     THEN [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
+                     ELSE hist
           /\ dflags' = [dflags EXCEPT ![n] = [buffer |-> FALSE,
                                               direct |-> (RecallDirect /\ full) \/ @.direct,
                                               reval |-> (RecallReval /\ full) \/ @.reval,
@@ -659,9 +709,6 @@ Recalled(n, msg) ==
                                               rv |-> (drop /\ ((RecallReval /\ full) \/ @.reval))
                                                      \/ @.rv]]
     /\ amsg' = amsg \cup {[from |-> n, ep |-> msg.ep, no |-> msg.no, wrote |-> iw[n]]}
-    /\ hist' = IF RecallFlush
-               THEN [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
-               ELSE hist
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, hc, hd, pc, ksize, iw, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
 
@@ -798,13 +845,18 @@ Fence(n) ==
                THEN [pend EXCEPT !.wait = @ \ {n}] ELSE pend
     /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {}]
     /\ akey' = IF akey = n THEN "none" ELSE akey
+    /\ stale' = stale \ {n} /\ hdrop' = hdrop \ {n}
+    /\ drain' = [drain EXCEPT !.wait = @ \ {n}]
+    /\ dr' = [dr EXCEPT ![n].st = "no"]
     /\ UNCHANGED <<store, size, sizeq, epoch, grace, rmsg, amsg, hc, hd, pc, attr, kvars,
                    dflags, buf, iw, oq, wq, lease, paused, evicted, rereg, app, budget>>
 
 \* The owner fails over: its registry and any recall in progress are lost, and the new
-\* owner, in a newer term, starts a grace period. Waiting opens and writes are sent again.
+\* owner, in a newer term, starts a grace period. Waiting opens and writes are sent again,
+\* and the purger asks the new owner for the drain.
 OwnerFailover ==
     /\ budget.o > 0
+    /\ drain' = NoDrain
     /\ budget' = [budget EXCEPT !.o = @ - 1]
     /\ epoch' = epoch + 1
     /\ members' = {} /\ wrote' = {} /\ mode' = "none" /\ pend' = <<>>
@@ -890,26 +942,177 @@ AttrExpire(n) ==
                    fenced, rereg, budget, hist>>
 
 -----------------------------------------------------------------------------
+\* Truncates, drains and the purge.
+
+\* truncate() to s regions through n's daemon: one transaction commits the size, a new mtime
+\* and the purge entry, and truncate returns. It registers nothing with the owner, and waits
+\* behind a drain of the file on its node. The daemon drops its buffered writes past the
+\* size; its kernel takes the new attributes and drops every page (fuse_do_setattr). Every
+\* write acknowledged past the size is cut, a buffered one on another node at that node's
+\* drain. The other nodes with the file open keep the size they last read until they drain.
+Truncate(n, s) ==
+    /\ Serving(n) /\ budget.t > 0 /\ s < size /\ dr[n].st = "no"
+    /\ budget' = [budget EXCEPT !.t = @ - 1]
+    /\ size' = s
+    /\ cut' = s
+    /\ drain' = NoDrain
+    /\ stale' = (stale \ {n}) \cup {m \in Nodes \ {n} : Open(m) /\ ~fenced[m]}
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r >= s THEN 0 ELSE @[r]]]
+    /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
+    /\ ksize' = [ksize EXCEPT ![n] = s]
+    /\ kmt' = [m \in Nodes |-> m = n] /\ kpo' = [m \in Nodes |-> FALSE]
+    /\ attr' = [attr EXCEPT ![n] = IF Open(n) THEN ~dflags[n].reval ELSE @]
+    /\ fetch' = Moved(n, "local")
+    /\ hist' = [hist EXCEPT
+           !.failed = @ \cup {w.id : w \in {x \in hist.acked : x.r >= s}},
+           !.closed = Superseded(@, {r \in Regions : r >= s}),
+           !.floor = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]]]
+    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
+                   dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
+                   avars, mp, dr, hdrop, tf>>
+
+\* Before the purger runs the entry it asks the owner to drain the file, and the owner asks
+\* every member, out of its grace period; a truncate since starts the drain again.
+DrainAsk ==
+    /\ cut # NoCut /\ ~drain.on /\ ~grace /\ \A n \in Nodes : ~rereg[n]
+    /\ drain' = [on |-> TRUE, wait |-> members]
+    /\ UNCHANGED <<rvars, cut, dr, stale, hdrop, tf>>
+
+\* A daemon takes the owner's ask: it sends its buffered writes to storage and holds the
+\* file's new writes, truncates and closes until it answers. An ask reaches a daemon only
+\* while the owner waits for its answer: the model has no late ask, as the purge model has
+\* none, and one taken after its purge ran would cut the writes buffered since.
+DrainTake(n) ==
+    /\ drain.on /\ n \in drain.wait /\ Serving(n) /\ dr[n].st = "no"
+    /\ dr' = [dr EXCEPT ![n] = [st |-> IF Buffered(n) # {} THEN "flush" ELSE "held",
+                                ep |-> epoch]]
+    /\ UNCHANGED <<rvars, cut, drain, stale, hdrop, tf>>
+
+\* The drain's flush lands. It commits no size: the writes it stored past the size have lost
+\* their claim on it, and the purge zeroes them.
+DrainFlushed(n) ==
+    /\ dr[n].st = "flush" /\ Serving(n)
+    /\ dr' = [dr EXCEPT ![n].st = "held"]
+    /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+    /\ hist' = [hist EXCEPT !.bufd[n] = {},
+                            !.closed = Superseded(@, {r \in Buffered(n) : r < size})]
+    /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc,
+                   attr, kvars, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2,
+                   held, avars, mp, budget, cut, drain, stale, hdrop, tf>>
+
+\* The daemon answers with a read of the attributes marked drained, which the owner counts
+\* in the term that asked, and takes the size from it; a size lower than its kernel holds
+\* drops the kernel's attributes, unless the daemon already revalidates the file: the drop
+\* would discard a revalidating read's answer in flight, and the read serve the pages it
+\* holds, as a second drop by a recall would. (not DropBesideDrain) a recall's step 2 held
+\* is written now.
+DrainAnswer(n) ==
+    /\ dr[n].st = "held" /\ Serving(n)
+    /\ dr' = [dr EXCEPT ![n].st = "no"]
+    /\ drain' = IF dr[n].ep = epoch THEN [drain EXCEPT !.wait = @ \ {n}] ELSE drain
+    /\ stale' = stale \ {n}
+    /\ hdrop' = hdrop \ {n}
+    /\ LET drop == \/ ksize[n] > size /\ (~DrainInvalOnce \/ ~dflags[n].rv)
+                   \/ n \in hdrop
+       IN /\ attr' = IF drop THEN [attr EXCEPT ![n] = FALSE] ELSE attr
+          /\ fetch' = IF drop THEN Moved(n, "stale") ELSE fetch
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
+                   hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, budget, hist, cut, tf>>
+
+\* Every member answered or left: the purger zeroes the cut regions and removes the entry.
+Punch ==
+    /\ cut # NoCut /\ drain.on /\ drain.wait = {}
+    /\ store' = [r \in Regions |-> IF r >= cut THEN 0 ELSE store[r]]
+    /\ tf' = [tf EXCEPT !.lost = @ \/ \E r \in Regions :
+                                         r >= cut /\ store[r] # 0 /\ store[r] \notin hist.failed]
+    /\ cut' = NoCut
+    /\ drain' = NoDrain
+    /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc,
+                   attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, hist, dr, stale, hdrop>>
+
+\* A daemon that has not drained since a truncate answers a READ inside the size it last
+\* read from the chunks, which hold the cut bytes until the purge: read() on a direct handle,
+\* or a page the kernel fills while it trusts a size from before the truncate. The model lets
+\* any such daemon do so, though one that fetched the attributes since would not. The window
+\* is the design's: truncate returns before its drain (TruncateSeen).
+ReadStale(n, r) ==
+    /\ n \in stale /\ Serving(n) /\ r >= size /\ buf[n][r] = 0 /\ store[r] # 0
+    /\ \/ hd[n] > 0 /\ UNCHANGED pc
+       \/ /\ hc[n] > 0 /\ attr[n] /\ fetch[n].st = "none" /\ r < ksize[n] /\ pc[n][r] = NoPage
+          /\ pc' = [pc EXCEPT ![n][r] = store[r]]
+    /\ tf' = [tf EXCEPT !.win = @ \/ SharedWritten]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
+                   hd, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, hist, cut, drain, dr, stale, hdrop>>
+
+\* Its write there, straight to the chunks, is acknowledged and commits no size: the write
+\* is cut as it lands, and the purge zeroes it.
+WriteStale(n, r) ==
+    /\ n \in stale /\ Serving(n) /\ r >= size /\ budget.w > 0 /\ dr[n].st = "no"
+    /\ Open(n) /\ iw[n] /\ ~dflags[n].buffer /\ wq[n] = NoPage
+    /\ LET id == MaxWrites - budget.w + 1
+       IN /\ budget' = [budget EXCEPT !.w = @ - 1]
+          /\ store' = [store EXCEPT ![r] = id]
+          /\ \E c \in {b \in BOOLEAN : IF b THEN hc[n] > 0 ELSE hd[n] > 0} :
+               \E p \in WrotePage(n, r, id, c, FALSE) : pc' = [pc EXCEPT ![n][r] = p]
+          /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n, a |-> FALSE]},
+                                  !.failed = @ \cup {id}, !.wr[n] = TRUE]
+    /\ IF WriterMtime /\ dflags[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+    /\ dflags' = [dflags EXCEPT ![n].mt = FALSE]
+    /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
+    /\ fetch' = Moved(n, "local")
+    /\ tf' = [tf EXCEPT !.win = @ \/ SharedWritten]
+    /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
+                   attr, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
+                   avars, mp, cut, drain, dr, stale, hdrop>>
+
+\* An extension, a flush's or a write's, waits for a pending purge of the file.
+PurgeFirst == size' > size => cut = NoCut
+\* A draining daemon holds the file's new writes, and one that took the truncate holds a
+\* write past the size until the purge, where one that has not buffers it under the size it
+\* last read.
+HoldsWrites == \A w \in hist'.acked \ hist.acked :
+                  dr[w.n].st = "no" /\ (w.r >= size /\ cut # NoCut => w.n \in stale)
+
+-----------------------------------------------------------------------------
 
 Next ==
-    \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
-          \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Close(n) \/ Fsync(n) \/ Fdatasync(n)
-                              \/ AttrReply(n)
-                              \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n)
-                              \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
-          \/ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)
-          \/ \E a \in amsg : AckRecv(a)
-          \/ \E r \in Regions : CommitSize(r)
-          \/ Complete \/ Lose
-       /\ UNCHANGED <<tier2, held, avars, mp>>
-    \/ /\ \E n \in Nodes : Fence(n) \/ AppendTake(n) \/ AppendStore(n) \/ AppendCommit(n)
-       /\ UNCHANGED <<tier2, held, mp>>
-    \/ /\ \/ \E n \in Nodes : Map(n) \/ Stat(n)
-          \/ \E n \in Nodes, r \in Regions : MapRead(n, r)
-       /\ UNCHANGED <<tier2, held, avars>>
-    \/ /\ \/ \E n \in Nodes : Reregister(n)
-          \/ OwnerFailover \/ EndGrace \/ Raise \/ RaiseDone
-       /\ UNCHANGED <<avars, mp>>
+    \/ /\ \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
+                \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Fsync(n) \/ Fdatasync(n)
+                                    \/ AttrReply(n)
+                                    \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n)
+                                    \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
+                \/ \E a \in amsg : AckRecv(a)
+                \/ \E r \in Regions : CommitSize(r)
+                \/ Complete \/ Lose
+             /\ UNCHANGED <<tier2, held, avars, mp>>
+          \/ /\ \E n \in Nodes : AppendTake(n) \/ AppendStore(n) \/ AppendCommit(n)
+             /\ UNCHANGED <<tier2, held, mp>>
+          \/ /\ \/ \E n \in Nodes : Map(n) \/ Stat(n)
+                \/ \E n \in Nodes, r \in Regions : MapRead(n, r)
+             /\ UNCHANGED <<tier2, held, avars>>
+          \/ /\ \/ \E n \in Nodes : Reregister(n)
+                \/ EndGrace \/ Raise \/ RaiseDone
+             /\ UNCHANGED <<avars, mp>>
+       /\ UNCHANGED tvars
+       /\ PurgeFirst /\ HoldsWrites
+    \/ /\ \E n \in Nodes : Close(n)
+       /\ UNCHANGED <<tier2, held, avars, mp, cut, dr, hdrop, tf>>
+       /\ PurgeFirst
+    \/ /\ \E n \in Nodes, msg \in rmsg : Recalled(n, msg)
+       /\ UNCHANGED <<tier2, held, avars, mp, cut, drain, dr, stale, tf>>
+       /\ FlushWaitsPurge => PurgeFirst
+    \/ /\ \E n \in Nodes : Fence(n)
+       /\ UNCHANGED <<tier2, held, mp, cut, tf>>
+    \/ /\ OwnerFailover
+       /\ UNCHANGED <<avars, mp, cut, dr, stale, hdrop, tf>>
+    \/ \E n \in Nodes : \/ \E s \in TruncSizes : Truncate(n, s)
+                        \/ DrainTake(n) \/ DrainFlushed(n) \/ DrainAnswer(n)
+                        \/ \E r \in Regions : ReadStale(n, r) \/ WriteStale(n, r)
+    \/ DrainAsk \/ Punch
 
 Spec == Init /\ [][Next]_vars
 
@@ -953,5 +1156,20 @@ ReadsOwnWrites == ~hist.staleOwn
 \* A read never returns zeros where an append lands: the size covers an append's region
 \* only once its bytes are stored.
 NoAppendZeros == ~hist.zero
+
+\* A purge never zeroes a write no truncate cut.
+NeverDeletesNewer == ~tf.lost
+
+\* Once the file's purge has run, no region past the size holds bytes.
+TruncatedBytesZero == cut = NoCut => \A r \in Regions : r >= size => store[r] = 0
+
+\* No extension brings back bytes a truncate cut.
+ExtensionNeverExposes == \A r \in Regions : r < size => store[r] \notin hist.failed
+
+\* A truncate is seen at once: no daemon serves the bytes it cut from a write-shared file.
+\* It does not hold, and no configuration checks it: until a node drains, its direct reads
+\* inside the size it last read return the cut bytes, and its writes there are acknowledged
+\* and then cut (ReadStale, WriteStale).
+TruncateSeen == ~tf.win
 
 =============================================================================

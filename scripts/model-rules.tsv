@@ -156,6 +156,8 @@ recall/neg-any-ack	open	Cache modes under the seeded run
 recall/neg-append-no-key	open	Write-shared I/O
 recall/neg-append-size-first	open	Write-shared I/O
 recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLapseRun
+recall/neg-drain-holds-drop	open	Recalls at the daemon
+recall/neg-drain-inval-again	open	Recalls at the daemon
 recall/neg-evict-at-once	open	Cache modes under the seeded run
 recall/neg-grace-by-time	open	Cache modes under the seeded run
 recall/neg-keep-cache	open	Cache modes under the seeded run
@@ -169,7 +171,9 @@ recall/neg-open-skips-holder	open	Cache modes under the seeded run
 recall/neg-raise-no-commit	open	Tier 2 turned on by the format level
 recall/neg-raise-no-recall	open	Tier 2 turned on by the format level
 recall/neg-read-past-write	fsclient.readPastWrite	TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt
+recall/neg-recall-flush-over-purge	open	Recalls at the daemon
 recall/neg-recall-inval-again	open	Recalls at the daemon
+recall/neg-recall-skips-drain-flush	open	Recalls at the daemon
 recall/neg-recall-spares-held	open	Recalls at the daemon
 recall/neg-rereg-no-mode	open	Cache modes at the owner
 recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
