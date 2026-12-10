@@ -36,7 +36,7 @@ $ sudo fallocate -l 4G /var/lib/rock-solid/disk1
 ```
 
 On a real host you name a whole drive by its `/dev/disk/by-id/` path instead, after zeroing its first
-64 MiB ([Install on Kubernetes](how-to/install.md#requirements)).
+64 MiB ([Which drives a node formats](how-to/disks.md#which-drives-a-node-formats)).
 
 ## 3. Start the voter and the storage node
 

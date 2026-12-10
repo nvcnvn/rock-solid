@@ -1,8 +1,8 @@
 # Nodes
 
 Recipes for taking nodes out and putting them back. The commands below use `$CTL` and `$PEERS` as set in
-[Install on Kubernetes](install.md#5-check-health); `-ctl $CTL` tells a command where the control-plane
-voters are.
+[Install on Kubernetes](install.md#4-check-health); `-ctl $CTL` tells a command where the control-plane
+voters are. Steps marked "Externally" are for a cluster [run outside Kubernetes](external-cluster.md).
 
 Nothing here is automatic yet ([Automation and overrides](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/automation.md)).
 The chart's DaemonSets restart a pod only when you delete it, so a `helm upgrade` that changes a node's

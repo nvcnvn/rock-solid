@@ -29,7 +29,13 @@ which is where it is slowest against a local filesystem.
 ## Sizing
 
 - **Nodes:** three storage nodes for `rep3`, one per host, plus one or three voters (they can share the
-  hosts). Metadata groups always want three nodes that hold metadata.
+  hosts): a pool's copies go to different storage nodes, so one per host puts them on different hosts.
+  Metadata groups always want three nodes that hold metadata. One or two hosts work for a trial, with no
+  failover; `status` then reads DEGRADED, as the first metadata group needs three storage nodes. With two
+  hosts: one voter, a storage node on each, preset `rep2`, and a third, small machine running a storage
+  node with `role: meta`, which holds metadata on its drive and never data. Metadata groups are always
+  three voters, so without it each keeps two, one per host, and losing either host's drive loses them.
+  Writes stop while either data node is down.
 - **Drives:** whole drives, NVMe or SATA SSD. Usable space under `rep3` is a third of raw, and a pool is
   full when its fullest disk is: keep the disks of a pool about the same size. `status` and
   `explain pool` report raw, usable, stored and free, and whether the pool still fits after losing its

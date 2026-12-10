@@ -35,7 +35,7 @@ The [design overview](docs/design/overview.md) explains the goals, how rock-soli
 
 ## Try it
 
-[Getting started](docs/operator/getting-started.md) runs a whole cluster on one Linux machine in ten minutes. [Install on Kubernetes](docs/operator/how-to/install.md): requirements (Linux 6.12, whole drives, three hosts for failover), then one `helm install` that forms the cluster on your Kubernetes nodes, or a chart that connects to voters and storage nodes you run on hosts yourself. The [operator's guide](https://nvcnvn.github.io/rock-solid/) covers running, monitoring and repairing it.
+[Getting started](docs/operator/getting-started.md) runs a whole cluster on one Linux machine in ten minutes. [Install on Kubernetes](docs/operator/how-to/install.md): requirements (Linux 6.12, whole drives, three hosts for failover), then one `helm install` that forms the cluster on your Kubernetes nodes, or a chart that connects to voters and storage nodes [you run on hosts yourself](docs/operator/how-to/external-cluster.md). The [operator's guide](https://nvcnvn.github.io/rock-solid/) covers running, monitoring and repairing it.
 
 ## What is different
 

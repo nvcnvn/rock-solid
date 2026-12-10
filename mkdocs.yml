@@ -65,6 +65,7 @@ nav:
       - docs/operator/how-to/install.md
       - docs/operator/how-to/troubleshoot.md
       - docs/operator/how-to/nodes.md
+      - docs/operator/how-to/external-cluster.md
       - docs/operator/how-to/disks.md
       - docs/operator/how-to/monitoring.md
       - docs/operator/how-to/backup.md

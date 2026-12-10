@@ -4,84 +4,43 @@ rock-solid gives a Kubernetes cluster ReadWriteMany filesystem volumes: a CSI dr
 through FUSE on every node whose pods use it, and storage nodes on your hosts keep the data. This guide
 assumes you know Kubernetes, Helm and CSI.
 
-**It is early.** Run it only on a test cluster, with data you can lose:
-
-- No upgrades across builds: daemons of different builds cannot talk to each other, so a new build
-  means stopping the workloads and every daemon ([Upgrade to a new build](upgrade.md)).
-  `rock-solid upgrade` only restarts nodes one at a time.
-- Every daemon learns the storage nodes from its command line, so adding or replacing a storage node
-  means restarting every other daemon ([Add or replace a storage node](nodes.md#add-or-replace-a-storage-node)).
-- Metadata restore is offline: `rock-solid meta export` (daily from the chart) writes a verified copy of
-  the metadata, and `rock-solid meta restore -from <export>` loads it into new metadata groups with
-  every storage node and client stopped and the control plane running, losing every change since the
-  export. The control plane itself is not restored: a control-plane voter whose disk is lost is replaced
-  ([Replace a control-plane voter](nodes.md#replace-a-control-plane-voter)), one at a time, but losing most voters' disks at
-  once loses the cluster, and with one voter, losing its disk does.
-- A deleted PVC's space returns once every disk of the cluster is up or declared lost and a lost
-  disk's PGs have refilled on the others; a pool with no disk to refill them on keeps it.
-- A PVC's size is a quota on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
-  shows it as the volume's size. Each node checks against a sum up to 5 s old, so writers on several
-  nodes can overshoot it by a few seconds' writes.
-- `flock` and `fcntl` locks hold across nodes, but a byte-range `fcntl` lock locks the whole file.
-- Use pool 1 for every StorageClass: a mount writes in pool 1 whatever its class says.
-- No port authenticates: the cluster network must be trusted. Encrypt it with WireGuard under the
-  cluster ([Security](../concepts/security.md#what-exists-today)).
-- A mount survives a restart of its node's mounter pod, but deleting a node's `rs-csi-node` pod drops
-  the descriptors it keeps, so after that a daemon crash or a mounter restart ends the node's mounts.
-
-The [build checklist](../../checklist/README.md) lists what is still to come.
+**It is early:** run it only on a test cluster, with data you can lose. [Guarantees and
+limits](../concepts/guarantees.md#what-does-not-yet) lists what does not work yet, such as upgrades
+across builds, and the [build checklist](../../checklist/README.md) what is still to come.
 
 ## Two ways to install
 
 The chart always runs the CSI controller, a node plugin and a mounter on every node that mounts
 volumes, an exporter, two StorageClasses (`rock-solid`, and `rock-solid-smb` for case-insensitive
-names), and optionally a ServiceMonitor and alert rules. Then pick one:
+names), and optionally a ServiceMonitor and alert rules. The cluster itself, its control-plane voters
+and storage nodes, runs either:
 
-- **Let the chart form the cluster** (`mode: incluster`, [step 2](#2-let-the-chart-form-the-cluster)):
-  it also runs the control-plane voters and a storage node on the Kubernetes nodes and drives you
-  name, and creates pool 1. `helm install` is the whole install.
-- **Create a cluster yourself first** (`mode: external`, [step 3](#3-or-create-a-cluster-yourself-first)):
-  you run the voters (`rock-solid ctl`) and storage nodes (`rock-solid node`) on hosts, outside
-  Kubernetes, and the chart connects to them.
+- **on your Kubernetes nodes** (`mode: incluster`): the chart runs the voters and a storage node on the
+  nodes and drives you name, and creates pool 1, so `helm install` is the whole install. This page
+  follows that path.
+- **on hosts you run yourself, outside Kubernetes** (`mode: external`): you start the voters and storage
+  nodes, and the chart connects to them. See [Run the cluster outside Kubernetes](external-cluster.md).
 
 ## Requirements
 
-- **Linux** on every host and node, amd64 or arm64: 6.12 or later is what it is built for; 6.9 is
-  the oldest on which a mount outlives its daemon. io_uring enabled (`sysctl kernel.io_uring_disabled`
-  is 0), and `/dev/fuse` on every node that mounts (`modprobe fuse`).
-- **Disks:** whole drives named by `/dev/disk/by-id/...`, never a `/dev/sdX` name, which can change
-  across reboots. A storage node formats a drive only if its first 4 KiB and the place of its superblock
-  copy (the last 4 KiB of its first segment, at most 64 MiB in) read as zeros, and no rock-solid
-  superblock sits where a drive of another size keeps its copy. Never shrink a partition or logical
-  volume that holds a rock-solid disk: shrunk below its copy's place with its first 4 KiB also zeroed,
-  it reads as blank and is formatted, destroying the log that growing it back would have restored. A
-  drive with a partition table or a filesystem fails that check and is reported failed, never written.
-  Data elsewhere on the drive is not looked for, so name only drives you mean to give it, and zero their
-  first 64 MiB. For a trial, a loop device over a file will do (`fallocate -l 4G disk.img && losetup -f
-  --show disk.img`).
-- **Space in `/var/lib/rock-solid`** on each host and node: 1 GiB for a voter's log, and up to 2 GiB of
-  flight-recorder files per daemon, each mount's daemon included (`-recorder-bytes`).
-- **Hosts** (Kubernetes nodes, in-cluster): three, each running a voter and one storage node: a pool's
-  copies go to different storage nodes, so one per host puts them on different hosts. One or two
-  hosts work for a trial, with no failover; `status` then reads DEGRADED, as the first metadata group
-  needs three storage nodes. With two hosts: one voter, a storage node on each, preset `rep2`, and a
-  third, small machine running a storage node with `role: meta`, which holds metadata on its drive and
-  never data. Metadata groups are always three voters, so without it each keeps two, one per host,
-  and losing either host's drive loses them. Writes stop while either data node is down.
-- **Ports,** open between all hosts and every Kubernetes node: a voter's port (7000 below) and admin
-  port (9401); a storage node's first port and one more per drive (7100 and 7101 for one drive) and its
-  admin port (9400). Client daemons on the nodes only dial out.
-- **Kubernetes:** privileged pods with `hostNetwork` and Bidirectional mount propagation (label the
-  namespace `pod-security.kubernetes.io/enforce=privileged` if Pod Security is enforced), kubelet's
-  directory at `/var/lib/kubelet` (else set `csi.kubeletDir`), and Helm 3.8 or later.
+- **Linux 6.12 or later** (6.9 at the oldest), amd64 or arm64, with io_uring enabled (`sysctl
+  kernel.io_uring_disabled` is 0), and `/dev/fuse` on every node that mounts volumes (`modprobe fuse`).
+- **Whole drives**, named by `/dev/disk/by-id/...` and zeroed in their first 64 MiB
+  ([which drives a node formats](disks.md#which-drives-a-node-formats)).
+- **Three nodes** for failover, each running a voter and a storage node ([Sizing](../concepts/performance.md#sizing):
+  one or two for a trial, and the local disk space each node needs).
+- **Ports open** between the nodes: a voter's port (7000 below) and admin port (9401), a storage node's
+  first port and one more per drive (7100 and 7101 for one drive) and its admin port (9400).
+- **Privileged pods** with `hostNetwork` and Bidirectional mount propagation (label the namespace
+  `pod-security.kubernetes.io/enforce=privileged` if Pod Security is enforced), kubelet's directory at
+  `/var/lib/kubelet` (else set `csi.kubeletDir`), and Helm 3.8 or later.
 
 ## 1. Pick a release and get the binary
 
 Each [release](https://github.com/nvcnvn/rock-solid/releases) `v<version>` publishes the image
 `ghcr.io/nvcnvn/rock-solid:<version>`, the chart `oci://ghcr.io/nvcnvn/charts/rock-solid` version
-`<version>`, and the static `rock-solid` binary for linux amd64 and arm64 that the image holds. The
-`rock-solid` command, and an external cluster's hosts, run the release's binary, checked against its
-`SHA256SUMS`. No release has been tagged yet: until one is, use a build of `main`, below.
+`<version>`, and the static `rock-solid` binary for linux amd64 and arm64 that the image holds. Install
+the binary, checked against its `SHA256SUMS`, where you will run `rock-solid status`:
 
 ```sh
 V=<the release, such as v0.1.0> A=amd64   # or arm64
@@ -90,9 +49,9 @@ curl -fL -O $U/rock-solid-linux-$A -O $U/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS && install -m 755 rock-solid-linux-$A /usr/local/bin/rock-solid
 ```
 
-On hosts, the commands below run as root. Each build of `main` also publishes the image
-`ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart version `0.0.0-main-<commit>`, `<commit>` being
-the first 8 characters of the commit, but no binary: build it from a clone at that commit with
+No release has been tagged yet: until one is, use a build of `main`. Each build of `main` publishes the
+image `ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart version `0.0.0-main-<commit>`, `<commit>`
+being the first 8 characters of the commit, but no binary: build it from a clone at that commit with
 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o rock-solid ./cmd/rock-solid` (`go install`
 cannot, as `go.mod` replaces etcd-raft with `third_party/raft`), and install the chart with
 `--version 0.0.0-main-<commit>` in step 2.
@@ -144,57 +103,12 @@ A voter keeps its log in `/var/lib/rock-solid` on its node, and a storage node's
 prints none. Add `tolerations` to run voters and storage nodes on tainted nodes.
 
 If the install fails in its post-install hook, `kubectl -n rock-solid logs job/rs-pool-1` says why,
-and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 5) lists a drive a node would not format.
+and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 4) lists a drive a node would not format.
 If its reason is `disk holds no valid superblock but is not blank` on a drive new to the cluster, zero it
 ([other reasons](disks.md#a-drive-a-node-would-not-open) mean something else), delete its storage pod (`kubectl -n rock-solid delete pod -l
 rock-solid.io/node=<id>`), and run `helm upgrade` with the same file.
 
-## 3. Or: create a cluster yourself first
-
-With hosts 10.0.0.1 to 10.0.0.3 and the node IDs of step 2:
-
-```sh
-CTL=1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000
-PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100
-DEV=/dev/disk/by-id/nvme-EXAMPLE
-
-# on each host, once: zero the drive's first 64 MiB so the storage node formats it
-dd if=/dev/zero of=$DEV bs=1M count=64 oflag=direct
-mkdir -p /var/lib/rock-solid
-
-# on 10.0.0.1 (on the others, -node 2 or 3, 12 or 13, and that host's address)
-rock-solid ctl -node 1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -format -admin 10.0.0.1:9401
-rock-solid node -node 11 -ctl $CTL -peers $PEERS -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400
-```
-
-The voter's first start formats its log, and a later start with `-format` opens it; `-format`
-refuses a file holding anything else. Run both under a supervisor that restarts them, such as
-`systemd-run --unit rs-ctl -p Restart=always -p RestartSec=5 <the command>` or a `.service` file.
-Add `-device` once per drive, and `-memory <MiB>` to bound a daemon's memory.
-
-Once the storage nodes are up, create pool 1 with three copies, each on another node (`-preset rep2`
-for two, `-preset none` for one host). It fails until the voters have a leader and the drives have
-joined, so retry:
-
-```sh
-until rock-solid pool 1 -ctl $CTL -preset rep3; do sleep 2; done
-```
-
-Then install the chart with step 2's `helm install` and this values file, with `monitoring` and
-`csi` as there (`--set` would split the addresses at the commas):
-
-```yaml
-# rock-solid.yaml
-mode: external
-cluster:
-  ctl: "1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000"
-  peers: "11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100"   # every storage node
-  admin: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401"            # the voters' admin ports
-exporter:
-  nodes: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400"
-```
-
-## 4. A volume shared by pods on two nodes
+## 3. A volume shared by pods on two nodes
 
 ```yaml
 apiVersion: v1
@@ -229,7 +143,7 @@ spec:
 Once both pods run, `kubectl exec deploy/rwx-demo -- ls /data` lists both pods' files. A pod's
 `fsGroup` becomes the group of the volume's root, and nothing below the root is changed.
 
-## 5. Check health
+## 4. Check health
 
 `rock-solid status` reads every daemon's admin port directly and sets what each reports beside the
 control plane's record and what `kubectl` shows; run it from any machine that reaches the admin ports.
@@ -268,7 +182,7 @@ VolumeAttachments are never detached: remove their finalizers (`kubectl patch vo
 --type=merge -p '{"metadata":{"finalizers":null}}'`, the same for each PV), delete the PVs, then
 uninstall.
 
-Then, for an external cluster, stop `rock-solid node` and `rock-solid ctl` on each host. On each host
-and Kubernetes node, zero each drive's first 64 MiB as in step 2, and remove `/var/lib/rock-solid`
-(the voters' logs, the mounter's state and the flight recorder's files). Remove `~/.config/rock-solid`
-where you ran `status`.
+Then, on each Kubernetes node, zero each drive's first 64 MiB as in step 2, and remove
+`/var/lib/rock-solid` (the voters' logs, the mounter's state and the flight recorder's files). Remove
+`~/.config/rock-solid` where you ran `status`. An external cluster's hosts are wiped as in [Run the
+cluster outside Kubernetes](external-cluster.md#remove-the-cluster).

@@ -18,8 +18,8 @@ What holds today, and what does not. The design behind each line is linked; this
   session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
   files opened before the fence with `EIO`, and the application must reopen them.
   ([Sessions and fencing](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#sessions-and-fencing))
-- **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`. Each
-  node checks against a sum up to 5 s old, so writers on several nodes can overshoot by a few seconds'
+- **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
+  shows it as the volume's size. Each node checks against a sum up to 5 s old, so writers on several nodes can overshoot by a few seconds'
   writes.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
   Deleting a node's `rs-csi-node` pod drops what the holder keeps, so after that a daemon crash or a
@@ -39,10 +39,14 @@ What holds today, and what does not. The design behind each line is linked; this
 - **No authentication or encryption** between daemons or on the admin port: anyone who reaches a port can
   read and write any volume ([Security](security.md)).
 - **Adding or replacing a storage node restarts every other daemon,** which learns the storage nodes from
-  its command line.
-- **Metadata restore is offline** and loses every change since the export; the control plane itself is
-  not restored. With one voter, losing its disk loses the cluster; with three, losing two at once does.
-- **A deleted PVC's space returns** only once every disk is up or declared lost.
+  its command line ([Add or replace a storage node](../how-to/nodes.md#add-or-replace-a-storage-node)).
+- **Metadata restore is offline** and loses every change since the export
+  ([Back up and restore metadata](../how-to/backup.md)); the control plane itself is not restored. A voter
+  whose disk is lost is replaced, one at a time
+  ([Replace a control-plane voter](../how-to/nodes.md#replace-a-control-plane-voter)), but with one voter,
+  losing its disk loses the cluster; with three, losing two at once does.
+- **A deleted PVC's space returns** only once every disk is up or declared lost and a lost disk's PGs
+  have refilled on the others; a pool with no disk to refill them on keeps it.
 - **Every StorageClass writes to pool 1,** whatever its pool says.
 - **Not built:** block volumes, per-file cache modes for files written from several nodes at once, erasure
   coding, snapshots, S3. Shared-writable `mmap` across nodes and hard links across directories are not
