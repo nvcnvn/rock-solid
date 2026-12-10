@@ -715,3 +715,24 @@ func TestALeaseKeptAcrossANewRunBreaksItsTrace(t *testing.T) {
 		t.Fatalf("planted: %v", err)
 	}
 }
+
+// A window's second grant whose grantor read its raw clock 60 ms late, as a busy loop at start does, bounds the rate at 1.6: the margin passes max_margin and gives no lease, so the holder asks again rate_gap later, waking at the time Next names, and holds a lease within a few rate gaps of start rather than a heartbeat.
+func TestADelayedSecondGrantCostsNoMoreThanAFewRateGaps(t *testing.T) {
+	h := NewHolder(cfg)
+	const g0 = 50_000_000
+	grants(h, [3]core.Tick{0, 1_000, g0 + 500}, [3]core.Tick{101_000, 162_000, g0 + 161_500})
+	for at := core.Tick(162_000); at < 500_000; {
+		now := Time{Boot: at, Raw: at}
+		if h.Valid(grantor, now) {
+			return
+		}
+		if h.Due(grantor, now) {
+			grants(h, [3]core.Tick{at, at + 1_000, g0 + at + 500})
+			at += 1_000
+			continue
+		}
+		at = h.Next(grantor, now)
+	}
+	m, _ := h.Margin(grantor)
+	t.Fatalf("no lease 500 ms after the grantor started: margin %d ppm, bound %d", m, h.Bound(grantor))
+}

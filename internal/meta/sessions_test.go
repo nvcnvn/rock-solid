@@ -1222,7 +1222,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			rose[n] = true
 		}
 		// Now and then a node's or a client's time daemon, each on its own, sets a new slew.
-		if sw.IntN(500) == 0 && !steadySessionSeeds[seed] {
+		if sw.IntN(500) == 0 {
 			var clk *sessClock
 			if k := sw.IntN(len(nodes) + len(clients)); k < len(nodes) {
 				clk = &nodes[k]
