@@ -292,6 +292,16 @@ func TestABadBlockIsRepairedFromAMemberListingItsChunk(t *testing.T) {
 	}
 }
 
+// Regression (seed 1915 of the rot run): block 2 of acknowledged 3.5 rots on both members that
+// held it, one of which replay then drops it from in doubt, and the third never held it: the
+// primary calls the chunk unfound with every disk kept, a true loss the source check must excuse.
+func TestAVersionRottedOnEveryCopyIsUnfound(t *testing.T) {
+	t.Parallel()
+	if err := runRot(t, 1915, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A primary answers a member's read for a block with StatusUnfound while its lead holds the
 // chunk unfound, which the member takes as the primary's copy being bad too: with the third
 // member's copy bad, the member lists the block lost though the primary holds it whole (seed 170
