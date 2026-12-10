@@ -124,7 +124,7 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			k := st.Disks[i]
 			d.Disks, d.PGs, d.FloorUnnamed = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k)
 			d.OneCopyLeft, d.CopiesUnknown = st.oneCopyLeft(k.Disk)
-			d.OnlyCopy, _ = st.splitOneCopy(d.OneCopyLeft)
+			d.OnlyCopy, _ = st.splitOneCopy(k.Disk, d.OneCopyLeft)
 			d.WriteAmp, d.WriteAmpIs, d.WriteAmpWhy = k.writeAmp()
 			if k.Mark == "down" {
 				for l := range strings.Lines(k.rejoinText()) {
@@ -265,7 +265,7 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 // with one clean copy or none, and no report gives the copies of some.
 func (st *Status) ifLost(disk uint32) string {
 	one, unknown := st.oneCopyLeft(disk)
-	single, rest := st.splitOneCopy(one)
+	single, rest := st.splitOneCopy(disk, one)
 	if len(single) > 0 && len(rest)+len(unknown) == 0 && len(single) == len(st.pgsOf(disk)) {
 		return "every PG it holds (one copy)"
 	}
@@ -282,10 +282,12 @@ func (st *Status) ifLost(disk uint32) string {
 	return cmp.Or(strings.Join(lost, "; "), "every PG it holds keeps two clean copies or more")
 }
 
-// splitOneCopy splits PGs into those of pools that keep one copy and the rest.
-func (st *Status) splitOneCopy(pgs []PGName) (single, rest []PGName) {
+// splitOneCopy splits PGs of st.PGs into those of pools that keep one copy whose only clean copy is on
+// disk, lost with it, and the rest: a one-copy PG moving off disk has a clean copy on its new member.
+func (st *Status) splitOneCopy(disk uint32, pgs []PGName) (single, rest []PGName) {
 	for _, n := range pgs {
-		if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == n.Pool && p.PG == n.PG }); i >= 0 && st.PGs[i].Replicas == 1 {
+		i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == n.Pool && p.PG == n.PG })
+		if off, _ := cleanOff(&st.PGs[i], disk); st.PGs[i].Replicas == 1 && off == 0 {
 			single = append(single, n)
 		} else {
 			rest = append(rest, n)
@@ -318,7 +320,7 @@ func (g Segments) streamsText() string {
 		b.WriteString(fmt.Sprintf("streams  %s; %d live blocks of MetaStore Raft blobs among the chunk streams'\n", strings.Join(each, "; "), g.RaftBlobBlocks))
 	}
 	if g.SlotsPerSegment > 0 {
-		b.WriteString(fmt.Sprintf("slots    %d of %d chunk slots hold a chunk, %d a slot segment; %d emptied, not given back yet\n",
+		b.WriteString(fmt.Sprintf("slots    %d of %d chunk slots in use, %d a slot segment; %d of them emptied and not given back yet\n",
 			g.SlotsInUse, g.Slot*g.SlotsPerSegment, g.SlotsPerSegment, g.SlotsReleasing))
 	}
 	return b.String()
@@ -326,10 +328,14 @@ func (g Segments) streamsText() string {
 
 // slotsWait is explain disk's floor line for chunk slots waiting on a replay floor not held past
 // its window: an emptied slot is given back once the floor passes the write that emptied it, which
-// a checkpoint does after about max_replay_bytes more log, or sooner when the store is short of room.
+// a checkpoint does after about max_replay_bytes more log, or sooner when the store is short of room;
+// while an undecided gated write holds the floor, not before its PG decides it.
 func (f ReplayFloor) slotsWait() string {
 	after := "free once the floor passes the writes that emptied them"
-	if f.WindowBytes != 0 {
+	switch {
+	case f.Held && f.Gated:
+		after = fmt.Sprintf("free once PG %d.%d decides the gated write holding the floor, and a checkpoint passes them", f.Pool, f.PG)
+	case f.WindowBytes != 0:
 		after = fmt.Sprintf("free after about %s more log (max_replay_bytes)", mib(f.WindowBytes))
 	}
 	return fmt.Sprintf("floor    %s wait for the replay floor: %s, or sooner once the store is short of room\n", count(int(f.Slots), "chunk slot"), after)

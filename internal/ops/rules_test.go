@@ -732,7 +732,8 @@ func TestExplainDiskNamesTheWriteHoldingTheReplayFloor(t *testing.T) {
 	c := newCluster(1)
 	f := &c.node(1).Disks[0].Floor
 	*f = ReplayFloor{Held: true, Gated: true, Pool: 1, PG: 3, AgeUs: 4_200_000, LagBytes: 32 << 20, Segments: 3, Slots: 12, WindowBytes: 64 << 20}
-	if s, err := c.status().Explain("disk", "1"); err != nil || strings.Contains(s, "held by") || !strings.Contains(s, "\nfloor    12 chunk slots wait for the replay floor") {
+	if s, err := c.status().Explain("disk", "1"); err != nil || strings.Contains(s, "held by") ||
+		!strings.Contains(s, "\nfloor    12 chunk slots wait for the replay floor: free once PG 1.3 decides the gated write holding the floor, and a checkpoint passes them, or sooner once the store is short of room\n") {
 		t.Fatalf("a floor within its window: %v\n%s", err, s)
 	}
 	f.LagBytes = 96 << 20

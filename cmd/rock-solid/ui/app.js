@@ -308,7 +308,7 @@ function diskScreen(x) {
       fact("used segments", sg.used, "segments holding records, live or not"),
       sg.quarantined ? fact("quarantined", sg.quarantined, "segments set aside after a read error; never written again") : null,
       fact("chunk-slot segments", sg.slot, "segments holding whole chunks written at once"),
-      sg.slots_per_segment ? fact("chunk slots in use", sg.slots_in_use + " of " + sg.slot * sg.slots_per_segment, sg.slots_releasing + " emptied and not given back yet, most waiting for the replay floor to pass the write that emptied them") : null,
+      sg.slots_per_segment ? fact("chunk slots in use", sg.slots_in_use + " of " + sg.slot * sg.slots_per_segment, sg.slots_releasing + " of them emptied and not given back yet, most waiting for the replay floor to pass the write that emptied them") : null,
       ...(sg.streams || []).filter((sm) => sm.stream).map((sm) => fact(sm.stream + " stream", sm.used + " segments", sm.live_blocks + " live blocks" +
         (sm.stream === "meta" ? ": index runs, the MetaStore's among them, and manifests" : sm.stream === "hot" ? ", " + sg.raft_blob_blocks + " of MetaStore Raft blobs among the chunk streams'" : "")))),
       h("div", { class: "hist", title: "used segments by live share" }, tenths.map((c, i) => h("div", { class: "col", title: c + " used segments " + i * 10 + "–" + (i + 1) * 10 + "% live" },

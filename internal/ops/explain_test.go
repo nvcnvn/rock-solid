@@ -679,7 +679,7 @@ func TestExplainDiskGivesItsStreamsAndSlots(t *testing.T) {
 	s, _ := c.status().Explain("disk", "1")
 	for _, want := range []string{
 		"\nstreams  hot 3 used, 900 live blocks; cold 1 used, 200 live blocks; meta 1 used, 40 live blocks; 30 live blocks of MetaStore Raft blobs among the chunk streams'\n",
-		"\nslots    20 of 32 chunk slots hold a chunk, 16 a slot segment; 4 emptied, not given back yet\n",
+		"\nslots    20 of 32 chunk slots in use, 16 a slot segment; 4 of them emptied and not given back yet\n",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("explain disk lacks %q:\n%s", want, s)
@@ -687,9 +687,9 @@ func TestExplainDiskGivesItsStreamsAndSlots(t *testing.T) {
 	}
 }
 
-// Review: a PG of a one-copy pool moving off a disk holds a second clean copy on its new member:
+// A PG of a one-copy pool moving off a disk holds a second clean copy on its new member:
 // losing the disk loses nothing of it, so "if lost" must not say it goes with the disk.
-func TestReviewExplainDiskOfAOneCopyPoolMidMoveKeepsTheNewCopy(t *testing.T) {
+func TestExplainDiskOfAOneCopyPoolMidMoveKeepsTheNewCopy(t *testing.T) {
 	c := newCluster(1)
 	k := c.node(10).Ctl
 	k.Pools[0].Replicas, k.Pools[0].MinLive = 1, 1

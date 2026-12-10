@@ -80,3 +80,47 @@ func TestTheCleanerViewCountsTheWritesReplayHolds(t *testing.T) {
 		t.Fatalf("live blocks per segment %v after the restart, %v before", after, before)
 	}
 }
+
+func viewLive(h *harness) (view, log map[uint32]uint32) {
+	view, log = map[uint32]uint32{}, map[uint32]uint32{}
+	for _, v := range h.s.CleanerView(nil) {
+		view[v.Segment] = v.Live
+		u, _ := h.s.log.Usage(v.Segment)
+		log[v.Segment] = u.Live
+	}
+	return view, log
+}
+
+// A decision's missing list that keeps the older of two held writes leaves the newer
+// dropped behind it, still pending, until the older is mapped: the view never counts it.
+func TestTheCleanerViewSkipsADroppedWriteStillPending(t *testing.T) {
+	h := newHarness(t, testConfig())
+	h.inv.Off(invReads)
+	z := chunk(3)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.gated(z, 0, fill(8*core.BlockSize, 0x5a), 2)
+	h.settle()
+	v1 := h.s.Newest(testPool, z)
+	h.gated(z, 0, fill(8*core.BlockSize, 0x5b), 2)
+	h.settle()
+	h.settleChunk(z, h.s.Newest(testPool, z))
+	h.inv.Off(invReplay)
+	h.inv.Off(invMove)
+	restart(h)
+	h.sync(h.persist(0, 1, 3, []ChunkVersion{{Chunk: z, Version: v1}}))
+	dropped := 0
+	for i := range h.s.ops {
+		if o := &h.s.ops[i]; o.kind != 0 && o.dropped {
+			dropped++
+		}
+	}
+	if g := h.s.Gated(testPool, 1); g[0] != 1 || dropped != 1 {
+		t.Fatalf("PG 0 holds %v gated writes and %d dropped ones, want the kept one and the dropped one behind it", g, dropped)
+	}
+	pending, _ := viewLive(h)
+	h.settleChunk(z, v1)
+	view, log := viewLive(h)
+	if !maps.Equal(view, log) || !maps.Equal(pending, view) {
+		t.Fatalf("the view counts %v live with the dropped write pending, %v once settled, the log %v", pending, view, log)
+	}
+}

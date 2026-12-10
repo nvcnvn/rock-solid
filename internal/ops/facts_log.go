@@ -7,8 +7,9 @@ import "github.com/nvcnvn/rock-solid/internal/core"
 // Streams are the used segments of the hot, cold and metadata streams and their live blocks: the
 // chunk streams' count chunk data and the MetaStore's Raft blobs, RaftBlobBlocks of them; the
 // metadata stream's every index's runs, the MetaStore replicas' among them, and the manifests.
-// SlotsInUse are the chunk slots holding a chunk, SlotsPerSegment those a slot segment holds, and
-// SlotsReleasing those emptied and not given back yet (waiting_slots of them wait on the replay floor).
+// SlotsInUse are the chunk slots the log has in use, SlotsPerSegment those a slot segment holds, and
+// SlotsReleasing those in use that the index emptied and the store has not given back yet
+// (waiting_slots of them wait on the replay floor).
 type Segments struct {
 	Free            uint32       `json:"free"`
 	Used            uint32       `json:"used"`
