@@ -92,7 +92,12 @@ func (rr *rotRun) attach(r *primaryRun) {
 	}
 	rr.r, r.rot = r, rr
 	r.c.inv.Register(invLostTruly, rr.lostTruly)
-	r.c.inv.Register(invRotRepairedOrLost, func() error { return rr.unrepaired })
+	r.c.inv.Register(invRotRepairedOrLost, func() error {
+		if r.ended {
+			return rr.repairedOrLost()
+		}
+		return rr.unrepaired
+	})
 }
 
 // inject now and then makes a few blocks of a live extent on a random serving disk stay bad until written.
