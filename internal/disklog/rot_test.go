@@ -77,6 +77,23 @@ func TestReplayOfABadHeaderBeforeDurableRecordsFails(t *testing.T) {
 	}
 }
 
+// A bad record header with durable records after it loses a record no read can find again: replay
+// passes it, every record after it replays, and the disk reports the lost record.
+func TestReplayPassesABadHeaderBeforeDurableRecords(t *testing.T) {
+	for _, effect := range []sim.FaultEffect{sim.DamageRead, sim.FailIO} {
+		t.Run(fmt.Sprint(effect), func(t *testing.T) {
+			h := rotLog(t)
+			h.disk.StickyBad(9, 9, effect)
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, []uint64{1, 3, 4, 5})
+		})
+	}
+}
+
 // The last record, acknowledged durable, has a block that fails its read at the restart. An
 // acknowledged record survives, or the disk says it lost one: no header vouches for the record,
 // so recovery fails on the read error; it never ends the log before it with no error, which a
