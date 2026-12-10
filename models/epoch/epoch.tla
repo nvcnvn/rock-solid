@@ -1048,8 +1048,9 @@ TheDec(n, p, k) == CHOOSE x \in dec : x.p = p /\ x.k = k /\ x.n = n /\ x.r = run
 \* primary of interval k of p, every version it keeps gated, its own unsettled
 \* ones and those a lost lead or a restart's replay left; otherwise those a
 \* lost lead left. A member maps a version as it logs it, so one a replay
-\* gated may have been mapped before the restart, and the blocks below it
-\* reused.
+\* gated may have been mapped before the restart. The primary's replay-gated
+\* versions count: the cleaner keeps what a version replay gates overwrote
+\* until the replay floor passes it, which this spec does not model.
 Unmapped(d, p, k, c) ==
     IF d = PrimDisk(p, k) THEN GatedOn(dnode[d], d, c)
     ELSE {g.v : g \in {y \in lgat[d] \cap gat[d] : y.c = c}}
