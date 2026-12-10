@@ -249,8 +249,9 @@ purge/neg-unchecked-removal.cfg	3
 purge/neg-unlink-open.cfg	1
 recall/ci-append-fence.cfg	162
 recall/ci-append.cfg	203
-recall/ci-drain-zero.cfg	56
-recall/ci-drain.cfg	493
+recall/ci-drain-append.cfg	65
+recall/ci-drain-resend.cfg	175
+recall/ci-drain-zero.cfg	59
 recall/ci-failover.cfg	196
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
@@ -264,10 +265,14 @@ recall/neg-ack-before-size.cfg	1
 recall/neg-answer-early.cfg	1
 recall/neg-any-ack.cfg	4
 recall/neg-append-no-key.cfg	2
+recall/neg-append-over-purge.cfg	3
 recall/neg-append-size-first.cfg	1
 recall/neg-attr-past-lease.cfg	1
 recall/neg-drain-holds-drop.cfg	7
 recall/neg-drain-inval-again.cfg	14
+recall/neg-drain-keeps-append.cfg	2
+recall/neg-drain-late-ask.cfg	1
+recall/neg-drain-no-drop.cfg	1
 recall/neg-evict-at-once.cfg	1
 recall/neg-grace-by-time.cfg	1
 recall/neg-keep-cache.cfg	1

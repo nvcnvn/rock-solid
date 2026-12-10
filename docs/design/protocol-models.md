@@ -56,7 +56,8 @@ When each run happens in CI is under **Continuous integration** below.
 | | `NoWriteAfterOutOfService` | None: no seeded run takes a node out of service; `meta`'s `TestOutOfServiceRefusesStarts` and `TestOutOfServiceFailsOnRacingStart` |
 | Cache-mode recall | `NoStaleReadWriteShared` | None yet: phase 7 (Tier 2) registers it |
 | | `CloseToOpen` | None needed: the consistency checker checks close-to-open on every history, and `fsclient`'s `invCloseToOpen` on its runs |
-| | `AppendsKept`, `NoAppendZeros`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
+| | `AppendsKept`, `NoAppendZeros`, `AppendsAtEnd`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
+| | `SeenAfterDrain` | None yet: phase 7's **A page of cut bytes outlives its drain** settles its rule first |
 | | `ReadsOwnWrites` | `fsclient`'s `invOwnWrites` |
 | | `NeverDeletesNewer`, `TruncatedBytesZero`, `ExtensionNeverExposes` (a truncate beside a recall) | The purge model's rows below |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
