@@ -192,9 +192,9 @@ epoch/neg-write-on-unfound	chunkstore.writeOnUnfound	TestWriteOnUnfoundHoldsAWri
 epoch/neg-write-on-lister	chunkstore.writeOnLister	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-write-on-lister-maint	chunkstore.writeOnLister	TestALoneCleanCopyBesideMaintenanceKeepsAnAcknowledgedWriteAtMinLiveTwo
 epoch/neg-forget-image	chunkstore.forgetImage	TestForgetImageLeavesTheChunkUnfound
+epoch/neg-list-image-holder	chunkstore.listImageHolder	TestListImageHolderLeavesTheChunkUnfound
 epoch/neg-map-on-replay	chunkstore.mapOnReplay	TestReplayRollbackPlantsLoseX
 epoch/neg-map-on-demote	chunkstore.mapOnDemote	TestReplayRollbackPlantsLoseX
-epoch/neg-forget-image-down	chunkstore.forgetImageDown	TestReplayRollbackPlantsLoseX
 epoch/neg-ignore-image-flag	chunkstore.ignoreImageFlag	TestReplayRollbackPlantsLoseX
 epoch/neg-replay-forgets-drops	chunkstore.replayForgetsDrops	TestReplayRollbackPlantsLoseX
 epoch/neg-image-over-dropped-recovery	chunkstore.imageOverDroppedRecovery,writeOnLister	TestARecoveryDroppedWithItsVersionLeavesTheCopyLacking

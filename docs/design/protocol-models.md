@@ -25,7 +25,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | 5 `DropsAreSuffix` | `invKeptAfterDrop`, `invRecovered` |
 | | 6 `OneWritePerVersion`, `VersionsGrow` | `invVersions`, `invOneVersion` |
 | | 7 `UnchangedIntervalAccepts` | `invSameInterval` |
-| | 8 `MergesOnKept`, `ImageRecoveryKept` | `invReads`, the byte-range oracle, which a merge on a missing base breaks |
+| | 8 `MergesOnKept` | `invReads`, the byte-range oracle, which a merge on a missing base breaks |
 | | 9 `TablesForward`, `Monotonic` | `invForward`, `invActivations` |
 | | 10 `LeaseForms` | The lease pair run's quiet seeds, in which the step check never trips between a pair no fault touched |
 | | 11 `NoResurrectedWrite` | `invReads`, `invIncarnation` |
@@ -97,7 +97,7 @@ Some rules and properties of the epoch model have no negative configuration, and
 - A primary asks for the next interval only once nothing of the PG waits (`AskNext`). Removing it leaves every `ci-faults` property passing, since a version a request came too soon for is settled by peering like any other; what the rule saves is refusing clients whose write would have completed, which no property states.
 - A member that logged a version in part is left off the list by its newest whole version. The model's logs hold whole versions, so `ci-tears` draws such members (`U`) only for their say in the keep rule; that the member holds the part gated, after a crash or a failed write, and drops it as it settles rests on the store (`TestAMemberLeftOffUnderAPartNoCrashLeftReadsTheKeptVersion`, and the plant `settleTorn` in `TestSettleTornMapsADroppedVersion`), and that listing it leaves a chunk unfound on the replica plant `listTorn` (`TestListTornLeavesTheKeptVersionUnfound`).
 - Such a member gives way to a version an up member holds clean (the `U` case of `Kept`). Removing it leaves every `ci-tears` property passing, since the member left off is a source of the older version peering then keeps; what the rule saves is dropping a version other members hold clean and recovering them from the torn member alone, which no property states (`TestAMemberHoldingAVersionInPartDoesNotVetoIt`).
-- Properties 3 and 9, and 8's `ImageRecoveryKept`, have no negative configuration of their own, since the only rules whose removal breaks them are the ones they restate. 8's `MergesOnKept` has three (`neg-merge-on-dropped`, `neg-recover-from-listed`, `neg-recover-no-source`).
+- Properties 3 and 9 have no negative configuration of their own, since the only rules whose removal breaks them are the ones they restate. 8's `MergesOnKept` has three (`neg-merge-on-dropped`, `neg-recover-from-listed`, `neg-recover-no-source`).
 - Read repair's two rules on who serves (`Fetch`: a member up in the asker's table, in its interval) have no negative configuration. Removing both leaves `ci-rot` and `ci-rot-refill` passing: the asker takes a copy only on its own checksum or label, and that check is what `RightBytes` rests on, so a member that lists the chunk serves too, as the store's base read does. The rules match the store's. Property 27's `RepairStutters` has no negative configuration either: it restates that `Fetch` and `Mend` change only read repair's own variables, which no flag of the spec can break.
 
 **From spec to code.** The aim of this layer is to know that the code runs a protocol TLC has checked. New bugs are welcome, but they are not what it is measured by. That splits into two questions, with two checks:
