@@ -322,6 +322,8 @@ voters/ci-leave-die-live.cfg	324
 voters/ci-leave.cfg	144
 voters/ci-live-moved.cfg	308
 voters/ci-live.cfg	12
+voters/ci-maint.cfg	162
+voters/ci-maint-live.cfg	72
 voters/ci-replace-crash-live.cfg	551
 voters/ci-replace-live.cfg	109
 voters/ci-replace-rounds.cfg	111
@@ -364,4 +366,5 @@ voters/neg-removed-keeps-lease.cfg	609
 voters/neg-removed-uncounted.cfg	383
 voters/neg-reset-forgets-support.cfg	5
 voters/neg-restart-commit-at-base.cfg	12
+voters/neg-transfer-keeps-lease.cfg	8
 voters/neg-voter-first.cfg	8
