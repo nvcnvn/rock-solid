@@ -94,6 +94,10 @@ selfsecs() {
 plan "the gate's conform jobs" "hosted rs-mac sys2" CONFORM=true
 [ "$(selfsecs "$jobs")" -gt "$(selfsecs "$idle")" ] ||
 	{ echo "gate-branch-test: plan with the gate's conform jobs: no more self-hosted work than without" >&2; exit 1; }
+# A change with no Go code runs no test jobs, so their hosted runners take model jobs: less self-hosted work.
+plan "no Go change" "hosted rs-mac sys2" CODE=false
+[ "$(selfsecs "$jobs")" -lt "$(selfsecs "$idle")" ] ||
+	{ echo "gate-branch-test: plan with CODE=false: no less self-hosted work than with the test jobs" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
 # request, nor a part of internal/node; with conform, the gate's hosted jobs stay within 20.
