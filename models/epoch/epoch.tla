@@ -3481,6 +3481,12 @@ RefillPlans == WithFlags({Refilled(RefillDone)}, {"past", "late"})
 \* primary keeps v1, the old primary holds the kept version's image under a
 \* gated version of its own.
 ImageHolderPlans == {[Plan(<<Rot(1)>>, TwoWhole, {"rot", "rot3", "restart", "stop2"}) EXCEPT !.k = 2]}
+\* ci-lost-image: v1 acknowledged, v2 on the old primary alone, a rotation moves the lead to
+\* member 2, whose peering keeps v1 with the old primary its image member; the old primary
+\* restarts past a lost record that takes v1 before the activation persists its image entry,
+\* and member 2 then orders v3 (LostImagePlans).
+ThreeWhole == TwoWhole \o <<[OneWhole[1] EXCEPT !.after = 1]>>
+LostImagePlans == {[Plan(<<Rot(1)>>, ThreeWhole, {"lostrec", "restart", "aimed1"}) EXCEPT !.k = 1]}
 ImagePlans == {Plan(<<AddM(2, 3, 1), RemoveM(2), Mark(1, "down"), Mark(1, "up"),
                    Tab(2, <<2, 4>>, <<"up", "up">>, {})>>, Partial2, {"format"})}
 \* ci-bounce: the primary marked down and back after the move, so the other
