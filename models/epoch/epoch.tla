@@ -1436,7 +1436,7 @@ RecoverFrom(n, p, c, d, m, rv) ==
                /\ K = 0 \/ K \in dlog[s][c] \/ old \/ Bug("RecoverNoSource")
                /\ at = Ver(k, 0) \/ Bug("RecoveryCoversAtRead")
                /\ dlog' = [dlog EXCEPT ![d][c] =
-                             {v \in dlog[s][c] \ Uncopied(s, c) : v <= K \/ Bug("RecoverFromListed")}
+                             {v \in Held(s, c) : v <= K \/ Bug("RecoverFromListed")}
                              \cup {v \in dlog[d][c] : IvOfV(v) = k /\ (v <= at \/ ~Bug("RecoveryCoversAtRead"))}]
                /\ LET W == wm[d] \cup IF Bug("RecoveryForgetsIds") THEN {} ELSE {i \in wm[s] : ChunkPG[Writes[i].c] = p}
                       live == {Content(c, dlog'[d][c])[b] : b \in 1..Blocks[c]}
