@@ -758,7 +758,7 @@ func (s *Store) resetCleaner(ctx *core.Context) {
 		}
 	}
 	s.cl.passes, s.cl.sent, s.cl.sentHead, s.cl.tried = nil, s.cl.sent[:0], 0, false
-	s.cl.relog.slot, s.cl.relog.lsn, s.cl.relog.sent, s.cl.relog.next, s.cl.relog.bytes, s.cl.relog.unreadable = 0, 0, false, 0, 0, 0
+	s.cl.relog.slot, s.cl.relog.lsn, s.cl.relog.sent, s.cl.relog.next, s.cl.relog.bytes, s.cl.relog.unreadable, s.cl.relog.fails = 0, 0, false, 0, 0, 0, 0
 }
 
 // Room is the live blocks the store's log holds outside its reserve while its cleaner can still

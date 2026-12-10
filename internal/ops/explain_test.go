@@ -271,8 +271,8 @@ func TestExplainDiskSaysItIsKeptUpSlowAndItsQueue(t *testing.T) {
 }
 
 // Explain disk's floor line says when the gated write's PG no longer names the disk, which drops
-// the write at its next activated interval, when its record failed to read, so it is not logged
-// again (heldrot), and when the store has stopped, which drops nothing (recrate B4).
+// the write at its next activated interval, when its record failed to read, so it is logged again
+// only on a backoff (heldrot), and when the store has stopped, which drops nothing (recrate B4).
 func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
 	c := newCluster(1)
 	k := &c.node(1).Disks[0]
@@ -287,10 +287,29 @@ func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
 	if d, _ := c.status().ExplainDoc("disk", "1"); !d.FloorUnnamed {
 		t.Errorf("explain disk's document misses that the floor's PG no longer names the disk")
 	}
-	for _, want := range []string{" no longer names this disk, so its store drops the write once the PG activates an interval without it", "; its record failed to read, so the store cannot log it again", "; its store has stopped, so nothing drops the write until it opens again\n"} {
+	for _, want := range []string{" no longer names this disk, so its store drops the write once the PG activates an interval without it", "; its record failed to read when the store went to log it again, which it retries", "; its store has stopped, so nothing drops the write until it opens again\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("explain disk lacks %q:\n%s", want, s)
 		}
+	}
+}
+
+// A disk whose replay floor an unreadable held write keeps ten windows behind, its log refusing
+// writes for room, raises a status item naming it, which its explain document lists (heldrot
+// review F2): before, only explain disk said why, and status read healthy.
+func TestAFloorHeldByAnUnreadableWriteRefusingWritesRaisesAStatusItem(t *testing.T) {
+	c := newCluster(1)
+	k := &c.node(1).Disks[0]
+	k.Floor = ReplayFloor{Held: true, Gated: true, Unreadable: true, Pool: 1, PG: 0, AgeUs: 3_600_000_000, LagBytes: 640 << 20, WindowBytes: 64 << 20}
+	k.LogFill.Refused, k.LogFill.RefusedAgeUs = chunkstore.RefusedRoom, 1
+	st := c.status()
+	d, _ := st.ExplainDoc("disk", "1")
+	if !st.Fires("floor_held") || len(d.Now) == 0 || !strings.Contains(d.Now[0].Text, "record failing to read; its log last refused writes for room") {
+		t.Fatalf("no status item names disk 1 while its floor is held and its log refuses writes:\n%s", st.Text())
+	}
+	k.Floor.LagBytes = 96 << 20
+	if c.status().Fires("floor_held") {
+		t.Fatal("a floor under two windows behind raises floor_held")
 	}
 }
 

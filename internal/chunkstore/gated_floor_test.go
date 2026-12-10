@@ -2,7 +2,6 @@ package chunkstore
 
 import (
 	"bytes"
-	"cmp"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -254,9 +253,10 @@ func oldestHeld(s *Store) *item {
 }
 
 // A held write whose record fails to read or decode when the store goes to log it again (its
-// blocks or its header unreadable, or its header damaged) is read once, not again every quarter
-// window: the floor stays held and says why, and the PG's decision still maps the write, whose
-// read then asks the PG's other members for any block it cannot verify, as read repair does.
+// blocks or its header unreadable, or its header damaged) is tried again after half a window, then
+// a window, doubling: three reads over three windows of other writes, not one every quarter window.
+// The floor stays held and says why, and the PG's decision still maps the write, whose read then
+// asks the PG's other members for any block it cannot verify, as read repair does.
 func TestAHeldWriteWhoseRecordFailsToReadIsNotReadAgainEachQuarterWindow(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -304,7 +304,7 @@ func TestAHeldWriteWhoseRecordFailsToReadIsNotReadAgainEachQuarterWindow(t *test
 					t.Fatalf("write %d: %v", i, err)
 				}
 			}
-			if f := h.s.ReplayFloor(); reads != 1 || !f.Held || !f.Unreadable || f.LagBytes < 2*f.WindowBytes {
+			if f := h.s.ReplayFloor(); reads != 3 || !f.Held || !f.Unreadable || f.LagBytes < 2*f.WindowBytes {
 				t.Fatalf("the held write's record was read %d times, floor %+v", reads, f)
 			}
 			h.sync(h.persist(0, 1, 3, nil))
@@ -322,29 +322,41 @@ func TestAHeldWriteWhoseRecordFailsToReadIsNotReadAgainEachQuarterWindow(t *test
 }
 
 // A held write is logged again only once it lags a replay window, so a disk whose room outside the
-// reserve, clean_free aside, is under one window fills before its first relog. Every disk the store
-// accepts, from 16 MiB to 64 TiB at the scaled default config and at windows an operator may set,
-// leaves one.
+// reserve, clean_free aside, is under one window fills before its first relog. Over disks of 16 MiB
+// to 64 TiB: the default window, scaled as a node scales it, leaves one on every disk of 256 MiB or
+// more, the smallest the defaults fit, with no check needed; at windows of 1 MiB to 1 GiB left
+// unscaled, roomForReserve accepts only disks that leave one (a mutant that lets it accept a disk
+// with an eighth of its need fails here).
 func TestEveryAcceptedDiskHoldsAReplayWindowOutsideItsReserve(t *testing.T) {
 	t.Parallel()
-	accepted := 0
+	checked := 0
+	holds := func(cfg Config, size uint64, g disklog.Geometry) {
+		checked++
+		room, _ := logRoom(cfg, g)
+		if seg := g.SegmentBytes(); room*seg < cfg.Log.MaxReplayBytes+uint64(cfg.cleanFree())*seg {
+			t.Errorf("a %d MiB disk at a %d MiB window keeps %d segments of %d KiB outside its reserve", size>>20, cfg.Log.MaxReplayBytes>>20, room, seg>>10)
+		}
+	}
 	for _, w := range []uint64{0, 1 << 20, 16 << 20, 256 << 20, 1 << 30} {
 		for size := uint64(16 << 20); size <= 64<<40; size += size / 16 &^ (core.BlockSize - 1) {
-			cfg := Config{Log: disklog.DefaultConfig()}
-			cfg.Log.MaxReplayBytes = cmp.Or(w, cfg.Log.MaxReplayBytes)
-			cfg.Log = cfg.Log.ScaledTo(size)
 			g, err := disklog.GeometryFor(size)
-			if err != nil || roomForReserve(cfg, g) != nil {
+			if err != nil {
 				continue
 			}
-			accepted++
-			room, _ := logRoom(cfg, g)
-			if seg := g.SegmentBytes(); room*seg < cfg.Log.MaxReplayBytes+uint64(cfg.cleanFree())*seg {
-				t.Errorf("a %d MiB disk at a %d MiB window keeps %d segments of %d KiB outside its reserve", size>>20, cfg.Log.MaxReplayBytes>>20, room, seg>>10)
+			cfg := Config{Log: disklog.DefaultConfig()}
+			if w == 0 {
+				if cfg.Log = cfg.Log.ScaledTo(size); size >= 256<<20 {
+					holds(cfg, size, g)
+				}
+				continue
+			}
+			cfg.Log.MaxReplayBytes = w
+			if roomForReserve(cfg, g) == nil {
+				holds(cfg, size, g)
 			}
 		}
 	}
-	if accepted < 1000 {
-		t.Fatalf("only %d disks accepted", accepted)
+	if checked < 900 {
+		t.Fatalf("only %d disks checked", checked)
 	}
 }

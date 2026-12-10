@@ -15,9 +15,8 @@ const relogIOBit = 1 << 61
 // while a slot write's header goes out, and once sent, its ticket. An lsn of 0 is none. bytes is
 // what relogs have made durable since the log opened. The store looks for the next only once
 // writtenBytes reaches next, a quarter window after it last looked or a relog failed, at once after one landed: the
-// look scans every op. unreadable is the LSN of a held record whose blocks or header failed to read or
-// decode, which is never read again: the floor holds at it until its PG decides it, and read repair
-// then fetches the mapped blocks from another member.
+// look scans every op. unreadable is the LSN of the held record whose blocks or header last failed to
+// read or decode, and fails how many times in a row (relogFailed).
 type relog struct {
 	entry      disklog.Entry
 	lsn        uint64
@@ -30,6 +29,7 @@ type relog struct {
 	next       uint64
 	bytes      uint64
 	unreadable uint64
+	fails      uint
 }
 
 // writtenBytes is the bytes the log has made durable since it opened but for relogs and the
@@ -57,10 +57,10 @@ func (s *Store) relogHeld(ctx *core.Context) {
 	}
 	rl.next = s.writtenBytes() + s.cfg.Log.MaxReplayBytes/4
 	it, held := s.oldestHeld()
-	if it == nil || it.lsn == rl.unreadable || held >= s.cfg.Log.MaxReplayBytes || s.writtenBytes()-min(it.pos, s.writtenBytes()) < s.cfg.Log.MaxReplayBytes || !s.gates(&it.entry) {
+	if it == nil || held >= s.cfg.Log.MaxReplayBytes || s.writtenBytes()-min(it.pos, s.writtenBytes()) < s.cfg.Log.MaxReplayBytes || !s.gates(&it.entry) {
 		return
 	}
-	*rl = relog{entry: it.entry, lsn: it.lsn, next: rl.next, bytes: rl.bytes, unreadable: rl.unreadable}
+	*rl = relog{entry: it.entry, lsn: it.lsn, next: rl.next, bytes: rl.bytes, unreadable: rl.unreadable, fails: rl.fails}
 	switch it.entry.Kind {
 	case disklog.EntryWrite:
 		s.relogRead(ctx, &rl.data, it.lba+core.LBA(it.headerBlocks)+core.LBA(it.payload/core.BlockSize), uint32(it.entry.Count), 0)
@@ -127,6 +127,20 @@ func (s *Store) heldItem() *item {
 	return nil
 }
 
+// relogFailed notes that held record lsn failed to read or decode, and puts the next look off a
+// quarter window doubled per failure of the record in a row, up to 8 windows: a transient error
+// delays the floor by half a window, and a bad sector or a damaged header is read once per 8
+// windows rather than every quarter. The floor holds at the record meanwhile, as ReplayFloor says;
+// once its PG decides it, read repair fetches its mapped blocks from another member.
+func (s *Store) relogFailed(lsn uint64) {
+	rl := &s.cl.relog
+	if rl.unreadable != lsn {
+		rl.unreadable, rl.fails = lsn, 0
+	}
+	rl.fails++
+	rl.next = s.writtenBytes() + s.cfg.Log.MaxReplayBytes/4<<min(rl.fails, 5)
+}
+
 // relogRead reads the given number of blocks at lba into a new buffer at *buf, as read number
 // part of the relog (0 the blocks, 1 the header); with no buffer the relog fails.
 func (s *Store) relogRead(ctx *core.Context, buf *core.IOBuf, lba core.LBA, blocks uint32, part uint64) {
@@ -146,7 +160,8 @@ func (s *Store) relogReadDone(ctx *core.Context, derr core.DiskError) {
 	rl.reads--
 	if derr != core.DiskOK {
 		s.ioErrs.add(ctx.Now)
-		rl.failed, rl.unreadable = true, rl.lsn
+		rl.failed = true
+		s.relogFailed(rl.lsn)
 	}
 	if rl.reads > 0 {
 		return
@@ -181,7 +196,7 @@ func (s *Store) sendRelog(ctx *core.Context) {
 				crcs[k], _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(it.payload/core.BlockSize)+uint32(k))
 			}
 			if err != nil {
-				rl.unreadable = it.lsn
+				s.relogFailed(it.lsn)
 				s.endRelog(ctx)
 				return
 			}

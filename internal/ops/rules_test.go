@@ -46,8 +46,11 @@ var scenarios = map[string]func(c *cluster){
 			}
 		}
 	},
-	"halted_replica":   func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
-	"failing_disk":     func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"halted_replica": func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
+	"failing_disk":   func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"floor_held": func(c *cluster) {
+		c.node(1).Disks[0].Floor = ReplayFloor{Held: true, Gated: true, Unreadable: true, LagBytes: 640 << 20, WindowBytes: 64 << 20}
+	},
 	"over_temperature": func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = temperatureWarning },
 	"unrepaired_block": func(c *cluster) {
 		h := &c.node(1).Disks[0].Health

@@ -47,6 +47,7 @@ var Rules = []Rule{
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if it never held rock-solid data and is meant for the cluster, zero its first 64 MiB and restart the node; if it held or may have, treat it as a dead disk, zeroing it only once no PG needs it; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
+	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "bring the PG explain disk names back to min_live so it decides the write; until then its disk fills and refuses writes"},
 	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
@@ -303,6 +304,9 @@ func (v *view) ruleItems(st *Status) {
 		if d.Health.Unrepaired > 0 {
 			st.Now = append(st.Now, item("unrepaired_block", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), unrepaired(&d.Health)), explainDisk(d.Disk)))
 		}
+		if why := d.floorHeld(); why != "" {
+			st.Now = append(st.Now, item("floor_held", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), why), explainDisk(d.Disk)))
+		}
 		if d.OverTemperature {
 			st.Now = append(st.Now, item("over_temperature", fmt.Sprintf("disk %d (%s) is outside its temperature thresholds, by the drive's own warning", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
 		}
@@ -422,6 +426,23 @@ func unrepaired(h *DiskHealth) string {
 		orMore = " or more"
 	}
 	return fmt.Sprintf("holds %d%s blocks no copy can give, in %s%s", h.Unrepaired, orMore, strings.Join(names, ", "), more)
+}
+
+// floorHeld says why d's replay floor is stuck, "" while it is not: held past two replay windows,
+// which relogs keep a held write under while they can, so its cleaner frees nothing written since.
+func (d *DiskStatus) floorHeld() string {
+	f := &d.Floor
+	if !f.Held || f.WindowBytes == 0 || f.LagBytes < 2*f.WindowBytes {
+		return ""
+	}
+	s := fmt.Sprintf("has its replay floor held by a write of PG %d.%d, %s of log past it against a %s window", f.Pool, f.PG, mib(f.LagBytes), mib(f.WindowBytes))
+	if f.Unreadable {
+		s += ", the write's record failing to read"
+	}
+	if d.LogFill.Refused == chunkstore.RefusedRoom {
+		s += fmt.Sprintf("; its log last refused writes for room %s ago", us(d.LogFill.RefusedAgeUs))
+	}
+	return s
 }
 
 func explainDisk(d uint32) string {
