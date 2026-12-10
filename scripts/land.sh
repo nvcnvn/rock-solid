@@ -65,6 +65,16 @@ for wf in $(git ls-tree --name-only "$sha" .github/workflows/ | grep '\.yml$'); 
 done
 echo "land.sh: gate/$name at ${sha:0:8} needs: ${required[*]}"
 
+# jobs_of ID prints the run's jobs, "id<TAB>name<TAB>conclusion" a line: the jobs read of a gate's 100+ jobs
+# often fails once (HTTP 502).
+jobs_of() {
+	local try
+	for try in 1 2 3 4; do
+		gh run view "$1" --json jobs --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv' && return
+		sleep $((try * 5))
+	done
+	return 1
+}
 runs() {
 	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion \
 		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion, .databaseId] | @tsv'
@@ -93,7 +103,7 @@ done
 # A failed job cancels the rest of a gate run (gh run cancel in gate.yml), which then reads as cancelled.
 table=$(while IFS=$'\t' read -r w s c id; do
 	[[ -n $w ]] || continue
-	[[ $c != cancelled ]] || ! gh run view "$id" --json jobs --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv' |
+	[[ $c != cancelled ]] || ! jobs_of "$id" |
 		awk -F'\t' '$3 == "failure" || $3 == "timed_out" {f=1} END {exit !f}' || c=failure
 	printf '%s\t%s\t%s\t%s\n' "$w" "$s" "$c" "$id"
 done <<<"$table")
@@ -113,7 +123,7 @@ done <<<"$table"
 # changes, plan, lint and gate jobs passed (the gate job fails when planned model jobs did not pass).
 for w in "${required[@]}"; do
 	id=$(awk -F'\t' -v w="$w" '$1 == w {print $4}' <<<"$table")
-	jobs=$(gh run view "$id" --json jobs --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv')
+	jobs=$(jobs_of "$id")
 	awk -F'\t' '$3 == "success" {found=1} END {exit !found}' <<<"$jobs" || { echo "land.sh: $w ran no job on ${sha:0:8}" >&2; fail=1; }
 	while IFS=$'\t' read -r _ job c; do
 		[[ $c == success || $c == skipped ]] || { echo "land.sh: $w's job $job is $c on ${sha:0:8}" >&2; fail=1; }
