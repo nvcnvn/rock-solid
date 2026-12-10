@@ -77,5 +77,9 @@ func (s *Store) unmappedBlocks() []uint32 {
 	return n
 }
 
+// SlotsReleasing is how many chunk slots the index emptied that the store has not given back to
+// the log yet: they wait for the replay floor, a read or a gated write holding them.
+func (s *Store) SlotsReleasing() int { return len(s.freed) }
+
 // Persisting is how many missing lists the store is persisting, whose records are not yet durable.
 func (s *Store) Persisting() int { return len(s.persists) }

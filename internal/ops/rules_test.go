@@ -726,12 +726,13 @@ func TestExplainNodeDevices(t *testing.T) {
 }
 
 // explain disk names the write holding the disk's replay floor once the log past it passes the
-// replay window or what waits on the floor keeps the cleaner short of clean_free, and not before.
+// replay window or what waits on the floor keeps the cleaner short of clean_free, and not before:
+// till then it gives only the chunk slots waiting.
 func TestExplainDiskNamesTheWriteHoldingTheReplayFloor(t *testing.T) {
 	c := newCluster(1)
 	f := &c.node(1).Disks[0].Floor
 	*f = ReplayFloor{Held: true, Gated: true, Pool: 1, PG: 3, AgeUs: 4_200_000, LagBytes: 32 << 20, Segments: 3, Slots: 12, WindowBytes: 64 << 20}
-	if s, err := c.status().Explain("disk", "1"); err != nil || strings.Contains(s, "floor") {
+	if s, err := c.status().Explain("disk", "1"); err != nil || strings.Contains(s, "held by") || !strings.Contains(s, "\nfloor    12 chunk slots wait for the replay floor") {
 		t.Fatalf("a floor within its window: %v\n%s", err, s)
 	}
 	f.LagBytes = 96 << 20

@@ -17,7 +17,8 @@ func blobRef(ev disklog.Event, tk disklog.Ticket) disklog.BlobRef {
 }
 
 // A record's Raft blobs count live until their shard reports them dead, a block two of them share
-// until both are, and an open recounts the blobs it replayed beside the owner's chunk counts.
+// until both are, and an open recounts the blobs it replayed beside the owner's chunk counts;
+// Segments counts their live blocks once.
 func TestRaftBlobsStayLiveUntilTheirShardReportsThemDead(t *testing.T) {
 	h := formatted(t, gib, testConfig(0))
 	h.submit(disklog.Hot, h.write(1, 1, 1))
@@ -33,6 +34,9 @@ func TestRaftBlobsStayLiveUntilTheirShardReportsThemDead(t *testing.T) {
 	if h.liveOf(seg) != 3 {
 		t.Fatalf("segment %d counts %d live blocks, want the two writes' and the blobs' shared one", seg, h.liveOf(seg))
 	}
+	if n := h.log.Segments().RaftBlocks; n != 1 {
+		t.Fatalf("the log counts %d live Raft blob blocks, want the two blobs' shared one", n)
+	}
 
 	h.reopen()
 	chunk := make([]uint32, h.geo.SegmentCount)
@@ -47,6 +51,9 @@ func TestRaftBlobsStayLiveUntilTheirShardReportsThemDead(t *testing.T) {
 	}
 	if err := h.log.RaftBlobsDead([]disklog.BlobRef{rb}); err != nil || h.liveOf(seg) != 2 {
 		t.Fatalf("with both blobs dead segment %d counts %d live blocks, want 2: %v", seg, h.liveOf(seg), err)
+	}
+	if n := h.log.Segments().RaftBlocks; n != 0 {
+		t.Fatalf("with both blobs dead the log counts %d live Raft blob blocks", n)
 	}
 	if err := h.log.RaftBlobsDead([]disklog.BlobRef{rb}); !errors.Is(err, disklog.ErrMalformed) {
 		t.Fatalf("a blob reported dead twice: %v", err)

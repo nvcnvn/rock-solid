@@ -95,24 +95,32 @@ func (p *pieceSet) drop(ref BlobRef) uint32 {
 // coverage sets live[s] to the blocks of segment s some live piece touches, for every segment holding one.
 func (p *pieceSet) coverage(live []uint32) {
 	for i := range p.recs {
-		rec := &p.recs[i]
-		var lo, hi uint32
-		for _, s := range sortedSpans(rec.spans) {
-			if s.lo >= hi {
-				live[rec.segment] += hi - lo
-				lo, hi = s.lo, s.hi
-				continue
-			}
-			hi = max(hi, s.hi)
-		}
-		live[rec.segment] += hi - lo
+		live[p.recs[i].segment] += p.recs[i].covered()
 	}
 }
 
-func sortedSpans(spans []pieceSpan) []pieceSpan {
-	out := slices.Clone(spans)
-	slices.SortFunc(out, func(a, b pieceSpan) int { return int(a.lo) - int(b.lo) })
-	return out
+// blocks is the blocks some live piece touches, over every segment.
+func (p *pieceSet) blocks() uint64 {
+	var n uint64
+	for i := range p.recs {
+		n += uint64(p.recs[i].covered())
+	}
+	return n
+}
+
+// covered is the blocks some live piece of the record touches; it sorts the record's spans.
+func (r *pieceRecord) covered() uint32 {
+	slices.SortFunc(r.spans, func(a, b pieceSpan) int { return int(a.lo) - int(b.lo) })
+	var n, lo, hi uint32
+	for _, s := range r.spans {
+		if s.lo >= hi {
+			n += hi - lo
+			lo, hi = s.lo, s.hi
+			continue
+		}
+		hi = max(hi, s.hi)
+	}
+	return n + hi - lo
 }
 
 type dyingPiece struct {

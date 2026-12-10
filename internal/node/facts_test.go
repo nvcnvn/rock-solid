@@ -136,14 +136,17 @@ func (r *factsRun) step(facts bool) {
 	}
 }
 
-// A device's facts, its members' and replicas' among them, reuse the arrays of its last answer,
-// also while its primary's oldest write waits on a disk.
+// A device's facts, its members' and replicas' and its log's streams among them, reuse the arrays
+// of its last answer, also while its primary's oldest write waits on a disk.
 func TestDeviceFactsAllocateNothing(t *testing.T) {
 	r := newFactsRun(t)
 	for range 3 {
 		r.step(false)
 	}
 	r.fill()
+	if g := r.f.Disks[0].Segments; g.Streams[0].Stream != "hot" || g.Streams[2].Stream != "meta" || g.Streams[0].Used+g.Streams[1].Used+g.Streams[2].Used != g.Used || g.Streams[0].Live == 0 {
+		t.Fatalf("the device's segments by stream %+v", g)
+	}
 	if n := testing.AllocsPerRun(100, r.fill); n != 0 {
 		t.Fatalf("a device's facts allocate %v times per answer", n)
 	}

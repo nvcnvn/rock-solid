@@ -252,6 +252,9 @@ func TestSlotAllocationFillsTheFullestSegmentFirst(t *testing.T) {
 		}
 	}
 	h.absorb()
+	if c := h.log.Segments(); c.SlotsPer != 16 || c.SlotsInUse != 32-12 {
+		t.Fatalf("segments count %d slots in use of %d a segment, want 20 of 16", c.SlotsInUse, c.SlotsPer)
+	}
 	h.submit(disklog.Hot, h.write(98, 1, 98))
 	h.run()
 	h.submit(disklog.Hot, h.whole(40, 1, data))

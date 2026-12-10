@@ -91,7 +91,28 @@
    "segments": {
     "free": 4091,
     "quarantined": 0,
+    "raft_blob_blocks": 6,
     "slot": 0,
+    "slots_in_use": 0,
+    "slots_per_segment": 0,
+    "slots_releasing": 0,
+    "streams": [
+     {
+      "live_blocks": 6,
+      "stream": "hot",
+      "used": 3
+     },
+     {
+      "live_blocks": 0,
+      "stream": "cold",
+      "used": 0
+     },
+     {
+      "live_blocks": 1,
+      "stream": "meta",
+      "used": 1
+     }
+    ],
     "used": 4,
     "used_by_live_tenth": [
      2,

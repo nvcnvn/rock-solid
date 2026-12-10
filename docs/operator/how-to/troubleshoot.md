@@ -85,6 +85,9 @@ down     since 2026-12-01 09:00:21 UTC
 cause    silent: no heartbeat for node_down_after, or no answer to a probe
 rejoin   at its next normal heartbeat
 heard    2026-12-01 09:00:16 UTC, 1 marks within flap_window
+writes   not reported: its node was not read, or its report does not name it
+now      6 PGs with fewer clean copies than they should have
+now      node-6 is down in the cluster map
 next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
 pgs      1.1 1.2 1.3 1.5 1.6 1.7
 if lost  every PG it holds keeps two clean copies or more

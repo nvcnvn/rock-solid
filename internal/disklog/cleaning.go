@@ -129,25 +129,40 @@ func (l *Log) LiveBlocks() uint64 {
 // SegmentCounts is a log's segments by state, the superblock's aside and the reserve among the
 // free, and its used ones by live share: LiveTenths[i] counts
 // those whose live blocks are at least i tenths of a segment's blocks past its header, the last
-// tenth holding the full ones too.
+// tenth holding the full ones too. Streams are the used segments of each stream, by Stream, and
+// their live blocks; RaftBlocks the live blocks of Raft blobs, which the chunk streams' count;
+// SlotsInUse the chunk slots in use, of SlotsPer a slot segment holds.
 type SegmentCounts struct {
 	Free, Used, Quarantined, Slot uint32
 	LiveTenths                    [10]uint32
+	Streams                       [3]StreamCount
+	RaftBlocks                    uint64
+	SlotsInUse                    uint32
+	SlotsPer                      uint16
+}
+
+// StreamCount is a stream's used segments and their live blocks.
+type StreamCount struct {
+	Used uint32
+	Live uint64
 }
 
 // Segments is the log's SegmentCounts.
 func (l *Log) Segments() SegmentCounts {
-	c := SegmentCounts{Free: l.freeCount()}
+	c := SegmentCounts{Free: l.freeCount(), RaftBlocks: l.raft.blocks(), SlotsPer: l.slots.per}
 	data := uint64(l.sb.SegmentBlocks - 1)
 	for i := range l.usage {
 		switch u := &l.usage[i]; u.State {
 		case SegmentUsed:
 			c.Used++
 			c.LiveTenths[min(9, uint64(u.Live)*10/data)]++
+			c.Streams[l.streams[i]].Used++
+			c.Streams[l.streams[i]].Live += uint64(u.Live)
 		case SegmentQuarantined:
 			c.Quarantined++
 		case SegmentSlot:
 			c.Slot++
+			c.SlotsInUse += uint32(bits.OnesCount32(u.Live))
 		}
 	}
 	return c

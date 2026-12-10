@@ -429,9 +429,45 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "raft_blob_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "slot": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "slots_in_use": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slots_per_segment": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slots_releasing": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "streams": {
+                "items": {
+                  "properties": {
+                    "live_blocks": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "stream": {
+                      "type": "string",
+                      "x-rock-solid-name": false
+                    },
+                    "used": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
               },
               "used": {
                 "minimum": 0,
@@ -1451,6 +1487,22 @@
       "type": "array"
     },
     "pgs_left_one_copy_if_lost": {
+      "items": {
+        "properties": {
+          "pg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "pgs_of_one_copy_pools": {
       "items": {
         "properties": {
           "pg": {

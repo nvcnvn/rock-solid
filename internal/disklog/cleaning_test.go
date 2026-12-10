@@ -280,7 +280,7 @@ func TestCopyCostBoundsWhatAVictimsCopiesTake(t *testing.T) {
 }
 
 // Segments counts every segment but the superblock's by state, the free ones as the free list
-// holds them, and the used ones by their live share, as the usage table has them.
+// holds them, and the used ones by their live share and by stream, as the usage table has them.
 func TestSegmentsCountsByStateAndLiveShare(t *testing.T) {
 	h, _, _, _ := usedLog(t)
 	if err := h.log.Quarantine(2); err != nil {
@@ -288,10 +288,12 @@ func TestSegmentsCountsByStateAndLiveShare(t *testing.T) {
 	}
 	want := disklog.SegmentCounts{Free: uint32(disklog.FreeSegments(h.log))}
 	for s := uint32(1); s < h.geo.SegmentCount; s++ {
-		switch u, _ := h.log.Usage(s); u.State {
+		switch u, stream := h.log.Usage(s); u.State {
 		case disklog.SegmentUsed:
 			want.Used++
 			want.LiveTenths[min(9, uint64(u.Live)*10/uint64(h.geo.SegmentBlocks-1))]++
+			want.Streams[stream].Used++
+			want.Streams[stream].Live += uint64(u.Live)
 		case disklog.SegmentQuarantined:
 			want.Quarantined++
 		case disklog.SegmentSlot:
@@ -299,7 +301,8 @@ func TestSegmentsCountsByStateAndLiveShare(t *testing.T) {
 		}
 	}
 	got := h.log.Segments()
-	if got != want || got.Quarantined != 1 || got.Used == 0 || got.Free+got.Used+got.Quarantined+got.Slot != h.geo.SegmentCount-1 {
+	if got != want || got.Quarantined != 1 || got.Streams[disklog.Hot].Used == 0 || got.Streams[disklog.Meta].Used == 0 ||
+		got.Free+got.Used+got.Quarantined+got.Slot != h.geo.SegmentCount-1 {
 		t.Fatalf("segments %+v, want %+v of %d", got, want, h.geo.SegmentCount-1)
 	}
 }

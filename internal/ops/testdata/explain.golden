@@ -38,6 +38,10 @@ state    degraded: down in the cluster map
 down     since 2026-11-28 14:04:30 UTC
 cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)
 heard    2026-11-28 14:06:29 UTC, 0 marks within flap_window
+writes   not reported: its node was not read, or its report does not name it
+now      1 PG with one clean copy of some chunk
+now      5 PGs with fewer clean copies than they should have
+now      node-3 is down in the cluster map
 next     rebuild of 6 PGs on disk 3 (node-3) starts 2026-11-28 14:14:30 UTC unless it returns
 pgs      1.0 1.1 1.2 1.3 1.4 1.5
 if lost  PGs left with one clean copy or none: 1.1

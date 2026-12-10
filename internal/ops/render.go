@@ -505,6 +505,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString("; its store has stopped, so nothing drops the write until it opens again")
 			}
 			b.WriteString("\n")
+		} else if f.Slots > 0 {
+			b.WriteString(f.slotsWait())
 		}
 		if s := d.Space; s.ReserveSegments != 0 {
 			b.WriteString(fmt.Sprintf("log      %d segments free, reserve %d, %d lent; durable LSN %d, a restart loads the manifest at LSN %d, replay floor %d, newest replay point %d",
@@ -543,10 +545,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				}
 			}
 			b.WriteString(fmt.Sprintf("segments %d free, %d used, %d quarantined, %d of chunk slots; used by live share: %s\n", g.Free, g.Used, g.Quarantined, g.Slot, cmp.Or(strings.Join(tenths, ", "), "none")))
+			b.WriteString(g.streamsText())
 		}
-		if a, verdict, why := d.writeAmp(); a > 0 {
-			b.WriteString(fmt.Sprintf("writes   amplification %.1f since its store opened, the blocks it wrote over the data blocks it was given: %s, %s\n", a, verdict, why))
-		}
+		b.WriteString(d.writesText())
 		if h := d.Health; h.SMARTError == "" && h.SMARTAgeUs != 0 {
 			b.WriteString(fmt.Sprintf("wear     %d%% of its rated endurance used, %s written in the last day\n", h.WearPercent, gibOrMib(h.WrittenDayBytes)))
 		}
@@ -568,21 +569,16 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		case d.Health.SMARTError != "":
 			b.WriteString(fmt.Sprintf("smart    unread: %s\n", d.Health.SMARTError))
 		}
+		for _, it := range st.diskNow(&d) {
+			b.WriteString(fmt.Sprintf("now      %s\n", it.Text))
+		}
 		for _, it := range st.Coming {
 			if it.Explain == "rock-solid explain disk "+name {
 				b.WriteString(fmt.Sprintf("next     %s\n", it.Text))
 			}
 		}
 		b.WriteString(fmt.Sprintf("pgs      %s\n", cmp.Or(pgNames(st.pgsOf(d.Disk)), "none")))
-		one, unknown := st.oneCopyLeft(d.Disk)
-		var lost []string
-		if len(one) > 0 {
-			lost = append(lost, "PGs left with one clean copy or none: "+pgNames(one))
-		}
-		if len(unknown) > 0 {
-			lost = append(lost, "PGs whose copies no report gives: "+pgNames(unknown))
-		}
-		b.WriteString("if lost  " + cmp.Or(strings.Join(lost, "; "), "every PG it holds keeps two clean copies or more") + "\n")
+		b.WriteString("if lost  " + st.ifLost(d.Disk) + "\n")
 	case "pool":
 		i := slices.IndexFunc(st.Pools, func(p PoolState) bool { return strconv.Itoa(int(p.Pool)) == name })
 		if i < 0 {

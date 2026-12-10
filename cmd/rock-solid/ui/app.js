@@ -283,13 +283,17 @@ function diskScreen(x) {
     d.maintenance ? fact("maintenance", "on", "an operator's mark: no refill while it lasts") : null,
     fact("flaps", d.flaps, "times it was marked within flap_window; many mean an unstable disk or link"));
   const pgsOf = (list) => list.map((pn, i) => [i ? ", " : "", screenLink("pg", pn.pool + "." + pn.pg, pn.pool + "." + pn.pg)]);
-  const one = x.pgs_left_one_copy_if_lost || [], unknown = x.pgs_copies_unknown || [], pgs = x.pgs || [], down = d.mark === "down";
+  const only = x.pgs_of_one_copy_pools || [], unknown = x.pgs_copies_unknown || [], pgs = x.pgs || [], down = d.mark === "down";
+  const one = (x.pgs_left_one_copy_if_lost || []).filter((pn) => !only.some((o) => o.pool === pn.pool && o.pg === pn.pg));
+  const every = only.length && only.length === pgs.length && !one.length && !unknown.length;
   const rebuild = (x.coming_up || []).find((it) => it.rule === "rebuild_pending");
   const lost = h("section", {}, h("h2", {}, down ? "While it is down" : "If it fails"),
     down && pgs.length ? h("p", {}, "Its copies are unavailable, so " + (pgs.length === 1 ? "the PG with a member here is" : "the " + pgs.length + " PGs with a member here are each") + " short a copy" + (rebuild ? "; " + rebuild.text + "." : ".")) : null,
+    every ? h("p", {}, h("b", {}, "Every PG it holds (one copy)"), down ? ": their only copy is here." : " goes with it if it fails: its pool keeps one copy.")
+      : only.length ? h("p", {}, h("b", {}, plural(only.length, "PG") + " of one-copy pools" + (down ? ", their only copy here: " : ", lost with it: ")), pgsOf(only)) : null,
     one.length ? h("p", {}, h("b", {}, plural(one.length, "PG") + (down ? " at one clean copy or none: " : " left with one clean copy or none if it fails: ")), pgsOf(one)) : null,
     unknown.length ? h("p", {}, h("b", {}, "Copies not known for " + plural(unknown.length, "PG") + ": "), pgsOf(unknown), ", as no active primary's report gives them.") : null,
-    !down && !one.length && !unknown.length ? h("p", {}, "Every PG it holds keeps two clean copies or more.") : null,
+    !down && !one.length && !only.length && !unknown.length ? h("p", {}, "Every PG it holds keeps two clean copies or more.") : null,
     h("div", { class: "none" }, pgs.length ? [plural(pgs.length, "PG") + " with a member here: ", pgsOf(pgs)] : "No PG has a member here."));
   const tenths = sg.used_by_live_tenth, most = Math.max(1, ...tenths);
   const unread = d.not_reported_by_its_node ? h("div", { class: "none" }, "Not reported: its node was not read, or its report does not name it, so nothing says how full it is.")
@@ -303,7 +307,10 @@ function diskScreen(x) {
       fact("free segments", sg.free, "empty segments, the reserve among them, ready for new writes"),
       fact("used segments", sg.used, "segments holding records, live or not"),
       sg.quarantined ? fact("quarantined", sg.quarantined, "segments set aside after a read error; never written again") : null,
-      fact("chunk-slot segments", sg.slot, "segments holding whole chunks written at once")),
+      fact("chunk-slot segments", sg.slot, "segments holding whole chunks written at once"),
+      sg.slots_per_segment ? fact("chunk slots in use", sg.slots_in_use + " of " + sg.slot * sg.slots_per_segment, sg.slots_releasing + " emptied and not given back yet, most waiting for the replay floor to pass the write that emptied them") : null,
+      ...(sg.streams || []).filter((sm) => sm.stream).map((sm) => fact(sm.stream + " stream", sm.used + " segments", sm.live_blocks + " live blocks" +
+        (sm.stream === "meta" ? ": index runs, the MetaStore's among them, and manifests" : sm.stream === "hot" ? ", " + sg.raft_blob_blocks + " of MetaStore Raft blobs among the chunk streams'" : "")))),
       h("div", { class: "hist", title: "used segments by live share" }, tenths.map((c, i) => h("div", { class: "col", title: c + " used segments " + i * 10 + "–" + (i + 1) * 10 + "% live" },
         h("span", { style: "height:" + Math.round(100 * c / most) + "%" }), h("small", {}, i * 10 + "%")))),
       h("div", { class: "none" }, "Used segments by the share of their blocks still live. The cleaner frees the emptiest first, so segments to the left cost little to clean.")]

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -22,8 +23,8 @@ const ExplainV1 = "rock-solid.io/explain/v1"
 // raw, usable, grant cap and fit figures are not known. Now and Coming are the items now and
 // coming up that name it, for a PG those naming its members' disks too; a PG's Mounts are those of its pool's volumes, PeeringWaited the disks its
 // peering waits on, and NoAddressFor the nodes of members its primary's node has no address for; a
-// disk's OneCopyLeft the PGs left with one clean copy or none if it is lost, CopiesUnknown those
-// whose copies no report gives, and its write
+// disk's OneCopyLeft the PGs left with one clean copy or none if it is lost, OnlyCopy those of them
+// whose pool keeps one copy, lost with it, CopiesUnknown those whose copies no report gives, and its write
 // amplification with its verdict and why.
 type ExplainDoc struct {
 	Schema  string        `json:"schema" name:"no"`
@@ -41,6 +42,7 @@ type ExplainDoc struct {
 	Mounts  []MountStatus `json:"mounts,omitempty"`
 
 	OneCopyLeft    []PGName     `json:"pgs_left_one_copy_if_lost,omitempty"`
+	OnlyCopy       []PGName     `json:"pgs_of_one_copy_pools,omitempty"`
 	CopiesUnknown  []PGName     `json:"pgs_copies_unknown,omitempty"`
 	WriteAmp       float64      `json:"write_amplification,omitempty"`
 	WriteAmpIs     string       `json:"write_amplification_verdict,omitempty" name:"no"`
@@ -122,6 +124,7 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			k := st.Disks[i]
 			d.Disks, d.PGs, d.FloorUnnamed = []DiskStatus{k}, st.pgsOf(k.Disk), st.floorUnnamed(&k)
 			d.OneCopyLeft, d.CopiesUnknown = st.oneCopyLeft(k.Disk)
+			d.OnlyCopy, _ = st.splitOneCopy(d.OneCopyLeft)
 			d.WriteAmp, d.WriteAmpIs, d.WriteAmpWhy = k.writeAmp()
 			if k.Mark == "down" {
 				for l := range strings.Lines(k.rejoinText()) {
@@ -153,9 +156,13 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 			}
 		}
 	}
-	for _, it := range st.Now {
-		if it.Explain == cmd || kind == "disk" && len(d.Disks) == 1 && st.aboutDisk(&d.Disks[0], it) {
-			d.Now = append(d.Now, it)
+	if kind == "disk" && len(d.Disks) == 1 {
+		d.Now = st.diskNow(&d.Disks[0])
+	} else {
+		for _, it := range st.Now {
+			if it.Explain == cmd {
+				d.Now = append(d.Now, it)
+			}
 		}
 	}
 	if d.PG != nil {
@@ -168,6 +175,17 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 		}
 	}
 	return d, nil
+}
+
+// diskNow is the items now that name disk k, its node, a PG with a member on it or a pool holding it.
+func (st *Status) diskNow(k *DiskStatus) []Item {
+	var out []Item
+	for _, it := range st.Now {
+		if it.Explain == explainDisk(k.Disk) || st.aboutDisk(k, it) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // aboutDisk reports that item it names disk k's node, a PG with a member on k or a pool holding k,
@@ -241,6 +259,80 @@ func (st *Status) oneCopyLeft(disk uint32) (one, unknown []PGName) {
 		}
 	}
 	return one, unknown
+}
+
+// ifLost is what losing disk costs its PGs: those of one-copy pools go with it, others are left
+// with one clean copy or none, and no report gives the copies of some.
+func (st *Status) ifLost(disk uint32) string {
+	one, unknown := st.oneCopyLeft(disk)
+	single, rest := st.splitOneCopy(one)
+	if len(single) > 0 && len(rest)+len(unknown) == 0 && len(single) == len(st.pgsOf(disk)) {
+		return "every PG it holds (one copy)"
+	}
+	var lost []string
+	if len(single) > 0 {
+		lost = append(lost, "PGs of one-copy pools, lost with it: "+pgNames(single))
+	}
+	if len(rest) > 0 {
+		lost = append(lost, "PGs left with one clean copy or none: "+pgNames(rest))
+	}
+	if len(unknown) > 0 {
+		lost = append(lost, "PGs whose copies no report gives: "+pgNames(unknown))
+	}
+	return cmp.Or(strings.Join(lost, "; "), "every PG it holds keeps two clean copies or more")
+}
+
+// splitOneCopy splits PGs into those of pools that keep one copy and the rest.
+func (st *Status) splitOneCopy(pgs []PGName) (single, rest []PGName) {
+	for _, n := range pgs {
+		if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == n.Pool && p.PG == n.PG }); i >= 0 && st.PGs[i].Replicas == 1 {
+			single = append(single, n)
+		} else {
+			rest = append(rest, n)
+		}
+	}
+	return single, rest
+}
+
+// writesText is explain disk's writes line, as the disk page gives it: not reported for a disk
+// its node's report does not name, not measured before its log wrote data.
+func (d *DiskStatus) writesText() string {
+	a, verdict, why := d.writeAmp()
+	switch {
+	case d.Unreported:
+		return "writes   not reported: its node was not read, or its report does not name it\n"
+	case a == 0:
+		return "writes   not measured: its log has written no data since its store opened, or its node runs a release before the counters\n"
+	}
+	return fmt.Sprintf("writes   amplification %.1f since its store opened, the blocks it wrote over the data blocks it was given: %s, %s\n", a, verdict, why)
+}
+
+// streamsText is explain disk's lines on its log's streams and chunk slots, those its node reports.
+func (g Segments) streamsText() string {
+	var b strings.Builder
+	if g.Streams[0].Stream != "" {
+		var each []string
+		for _, s := range g.Streams {
+			each = append(each, fmt.Sprintf("%s %d used, %d live blocks", s.Stream, s.Used, s.Live))
+		}
+		b.WriteString(fmt.Sprintf("streams  %s; %d live blocks of MetaStore Raft blobs among the chunk streams'\n", strings.Join(each, "; "), g.RaftBlobBlocks))
+	}
+	if g.SlotsPerSegment > 0 {
+		b.WriteString(fmt.Sprintf("slots    %d of %d chunk slots hold a chunk, %d a slot segment; %d emptied, not given back yet\n",
+			g.SlotsInUse, g.Slot*g.SlotsPerSegment, g.SlotsPerSegment, g.SlotsReleasing))
+	}
+	return b.String()
+}
+
+// slotsWait is explain disk's floor line for chunk slots waiting on a replay floor not held past
+// its window: an emptied slot is given back once the floor passes the write that emptied it, which
+// a checkpoint does after about max_replay_bytes more log, or sooner when the store is short of room.
+func (f ReplayFloor) slotsWait() string {
+	after := "free once the floor passes the writes that emptied them"
+	if f.WindowBytes != 0 {
+		after = fmt.Sprintf("free after about %s more log (max_replay_bytes)", mib(f.WindowBytes))
+	}
+	return fmt.Sprintf("floor    %s wait for the replay floor: %s, or sooner once the store is short of room\n", count(int(f.Slots), "chunk slot"), after)
 }
 
 // diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the

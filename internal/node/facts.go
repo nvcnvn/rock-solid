@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -66,7 +67,11 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if l := d.st.Log(); l != nil {
 			sc, w := l.Segments(), l.Writes()
 			k.Reserve, k.Writes = l.ReserveBlocks(), ops.LogWrites{Data: w.Data, Disk: w.Disk}
-			k.Segments = ops.Segments{Free: sc.Free, Used: sc.Used, Quarantined: sc.Quarantined, Slot: sc.Slot, LiveTenths: sc.LiveTenths}
+			k.Segments = ops.Segments{Free: sc.Free, Used: sc.Used, Quarantined: sc.Quarantined, Slot: sc.Slot, LiveTenths: sc.LiveTenths,
+				RaftBlobBlocks: sc.RaftBlocks, SlotsInUse: sc.SlotsInUse, SlotsPerSegment: uint32(sc.SlotsPer), SlotsReleasing: uint32(d.st.SlotsReleasing())}
+			for i, name := range [...]string{disklog.Hot: "hot", disklog.Cold: "cold", disklog.Meta: "meta"} {
+				k.Segments.Streams[i] = ops.StreamUse{Stream: name, Used: sc.Streams[i].Used, Live: sc.Streams[i].Live}
+			}
 		}
 		k.OldestIOUs = d.st.Oldest(ctx.Now, ctx.Stood)
 		if err := d.st.Err(); err != nil {

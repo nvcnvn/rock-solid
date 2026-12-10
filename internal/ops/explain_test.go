@@ -603,3 +603,86 @@ func TestExplainDiskGivesRepairsAndTheScrubsProgress(t *testing.T) {
 		t.Errorf("explain disk at the list's cap:\n%s", s)
 	}
 }
+
+// Chunk slots a delete or an overwrite emptied wait for the replay floor to pass it, which on a
+// disk with room takes about a replay window more log: explain disk says so whenever slots wait,
+// not only once the floor is held past its window (fusebench: 128 slot segments stayed after a
+// delete with nothing saying why).
+func TestExplainDiskSaysSlotsWaitForTheReplayFloor(t *testing.T) {
+	c := newCluster(1)
+	k := &c.node(1).Disks[0]
+	k.Floor = ReplayFloor{Slots: 3, WindowBytes: 64 << 20}
+	s, _ := c.status().Explain("disk", "1")
+	if want := "\nfloor    3 chunk slots wait for the replay floor: free after about 64.0 MiB more log (max_replay_bytes), or sooner once the store is short of room\n"; !strings.Contains(s, want) {
+		t.Errorf("explain disk lacks %q:\n%s", want, s)
+	}
+	k.Floor.Slots = 0
+	if s, _ := c.status().Explain("disk", "1"); strings.Contains(s, "\nfloor ") {
+		t.Errorf("explain disk gives a floor line with no slot waiting and the floor within its window:\n%s", s)
+	}
+}
+
+// A disk of a one-copy pool loses every PG it holds with it: "if lost" says so in a phrase rather
+// than listing each PG as left with one clean copy or none.
+func TestExplainDiskOfAOneCopyPoolSaysEveryPG(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Pools[0].Replicas, k.Pools[0].MinLive = 1, 1
+	k.Table.Pools[0].Replicas, k.Table.Pools[0].MinLive = 1, 1
+	for j := range k.Table.Pools[0].PGs {
+		k.Table.Pools[0].PGs[j].Members = k.Table.Pools[0].PGs[j].Members[:1]
+	}
+	s, _ := c.status().Explain("disk", "1")
+	if want := "\nif lost  every PG it holds (one copy)\n"; !strings.Contains(s, want) {
+		t.Errorf("explain disk lacks %q:\n%s", want, s)
+	}
+}
+
+// Explain disk's text gives what its -o json document gives: the items now naming the disk, and a
+// writes line for a disk whose node does not report it or whose log wrote no data yet, as the
+// disk page says.
+func TestExplainDiskTextGivesItsDocumentsItems(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 1_000_000)
+	st := c.status()
+	d, _ := st.ExplainDoc("disk", "3")
+	s, _ := st.Explain("disk", "3")
+	if len(d.Now) == 0 {
+		t.Fatal("no item now names down disk 3")
+	}
+	for _, it := range d.Now {
+		if !strings.Contains(s, "\nnow      "+it.Text+"\n") {
+			t.Errorf("explain disk 3 lacks the item %q:\n%s", it.Text, s)
+		}
+	}
+	for disk, want := range map[string]string{
+		"3": "\nwrites   not reported: its node was not read, or its report does not name it\n",
+		"1": "\nwrites   not measured: its log has written no data since its store opened, or its node runs a release before the counters\n",
+	} {
+		if s, _ := st.Explain("disk", disk); !strings.Contains(s, want) {
+			t.Errorf("explain disk %s lacks %q:\n%s", disk, want, s)
+		}
+	}
+}
+
+// Explain disk breaks its log's live blocks down by stream, with the MetaStore's Raft blobs among
+// them, and gives its chunk slots in use and those emptied but not given back, once its node
+// reports them.
+func TestExplainDiskGivesItsStreamsAndSlots(t *testing.T) {
+	c := newCluster(1)
+	k := &c.node(1).Disks[0]
+	if s, _ := c.status().Explain("disk", "1"); strings.Contains(s, "\nstreams ") || strings.Contains(s, "\nslots ") {
+		t.Fatalf("explain disk gives streams or slots its node does not report:\n%s", s)
+	}
+	k.Segments = Segments{Free: 10, Used: 5, Slot: 2, Streams: [3]StreamUse{{"hot", 3, 900}, {"cold", 1, 200}, {"meta", 1, 40}},
+		RaftBlobBlocks: 30, SlotsInUse: 20, SlotsPerSegment: 16, SlotsReleasing: 4}
+	s, _ := c.status().Explain("disk", "1")
+	for _, want := range []string{
+		"\nstreams  hot 3 used, 900 live blocks; cold 1 used, 200 live blocks; meta 1 used, 40 live blocks; 30 live blocks of MetaStore Raft blobs among the chunk streams'\n",
+		"\nslots    20 of 32 chunk slots hold a chunk, 16 a slot segment; 4 emptied, not given back yet\n",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain disk lacks %q:\n%s", want, s)
+		}
+	}
+}
