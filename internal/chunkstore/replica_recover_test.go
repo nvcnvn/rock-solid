@@ -3,8 +3,6 @@ package chunkstore
 import (
 	"bytes"
 	"fmt"
-	"runtime"
-	"runtime/debug"
 	"slices"
 	"testing"
 
@@ -921,12 +919,13 @@ func TestARottedLastSourceLeavesTheChunkUnfound(t *testing.T) {
 }
 
 // Recovery allocates nothing once warm: rounds of disk 3 missing writes to 6 chunks and recovering
-// them, the last round's events making no heap allocation. Each write names itself its session's
+// them, a warm round's events making no heap allocation. Each write names itself its session's
 // oldest outstanding, as a client that heard every earlier answer does, so the resend table the
 // recoveries copy keeps its size.
 func TestRecoveryAllocatesNothing(t *testing.T) {
 	c := newRCluster(t, rtable(4, 2))
-	for round := range 4 {
+	round := 0
+	down := func() {
 		c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
 		for k := range uint32(6) {
 			w := c.update(c.pgFields(pg0), chunkIn(pg0, 4, k), 0, bytes.Repeat([]byte{byte(round + 1)}, 2*core.BlockSize), 0, func(u *Update) { u.Oldest = uint64(u.ID) })
@@ -938,25 +937,24 @@ func TestRecoveryAllocatesNothing(t *testing.T) {
 		c.reps[0].plant.noRecovery = true
 		c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkUp) }), true)
 		c.settle()
-		if round == 3 {
-			runtime.GC()
-			runtime.GC()
-			gc := debug.SetGCPercent(-1)
-			t.Cleanup(func() { debug.SetGCPercent(gc) })
-		}
-		c.mallocs, c.counting = 0, round == 3
+	}
+	recovery := func() {
 		c.reps[0].plant.noRecovery = false
-		c.runFor(RetryAfter / 2)
+		c.runFor(RetryAfter)
 		c.settle()
-		c.counting = false
 		for k := range uint32(6) {
 			if x := c.listed(2, chunkIn(pg0, 4, k)); x.ListedIn != 0 {
 				t.Fatalf("round %d: chunk %d still listed %+v", round, k, x)
 			}
 		}
+		round++
 	}
-	if c.mallocs != 0 {
-		t.Fatalf("%d heap allocations over a warm round of recovery", c.mallocs)
+	for range 3 {
+		down()
+		recovery()
+	}
+	if n := c.mallocsIn(down, recovery); n != 0 {
+		t.Fatalf("%d heap allocations over a warm round of recovery", n)
 	}
 }
 

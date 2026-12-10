@@ -2,8 +2,6 @@ package chunkstore
 
 import (
 	"fmt"
-	"runtime"
-	"runtime/debug"
 	"slices"
 	"testing"
 
@@ -396,16 +394,13 @@ func TestReportingAllocatesNothingPerWrite(t *testing.T) {
 	for i := range 200 {
 		write(i)
 	}
-	runtime.GC()
-	runtime.GC()
-	defer debug.SetGCPercent(debug.SetGCPercent(-1))
-	d.counting = true
-	for i := range 100 {
-		write(i)
-	}
-	d.run(3 * sec)
-	if d.mallocs != 0 {
-		t.Fatalf("%d heap allocations over 100 writes' events and 3 heartbeats", d.mallocs)
+	if n := d.mallocsIn(func() {}, func() {
+		for i := range 100 {
+			write(i)
+		}
+		d.run(3 * sec)
+	}); n != 0 {
+		t.Fatalf("%d heap allocations over 100 writes' events and 3 heartbeats", n)
 	}
 }
 

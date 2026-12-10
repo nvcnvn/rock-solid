@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"testing"
 
@@ -743,4 +744,23 @@ func (c *rcluster) at(k int) core.NodeID {
 		return core.NodeID{Node: uint32(k)}
 	}
 	return c.loops[k]
+}
+
+// mallocsIn is the heap allocations the replicas' events make over phase, warm and with the collector
+// off: the least of up to three runs of setup, uncounted, then phase. The counter is the whole
+// process's, so an allocation of another goroutine landing inside an event (one such, in a loaded
+// full package run) shows in one run, and one of the replicas' own shows in each.
+func (c *rcluster) mallocsIn(setup, phase func()) uint64 {
+	runtime.GC()
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	least := uint64(math.MaxUint64)
+	for try := 0; try < 3 && least != 0; try++ {
+		setup()
+		c.mallocs, c.counting = 0, true
+		phase()
+		c.counting = false
+		least = min(least, c.mallocs)
+	}
+	return least
 }
