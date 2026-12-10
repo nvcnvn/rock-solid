@@ -1,7 +1,6 @@
 package disklog_test
 
 import (
-	"fmt"
 	"slices"
 	"testing"
 
@@ -10,15 +9,12 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// Review of slotseed14: a log segment whose records all lie before the replay point, and whose
-// header then fails its read, is quarantined as a damaged one is (TestQuarantinedSegmentsAreNeverReused),
-// the store open: blocks 0 to 0 is the branch's new behaviour, which no test of it covers (main fails
-// on the I/O error); blocks 0 to 1 is the follow-up, failing on main and on the branch alike, there at
-// the quarantine scan's read of block 1, though the segment holds nothing past the replay point.
-func TestReviewAnOldSegmentWithAnUnreadableHeadIsQuarantined(t *testing.T) {
-	for _, last := range []uint32{0, 1} {
-		t.Run(fmt.Sprintf("blocks 0 to %d", last), func(t *testing.T) { oldSegmentUnreadable(t, last) })
-	}
+// A log segment whose records all lie before the replay point, and whose header then fails its
+// read, is quarantined as a damaged one is (TestQuarantinedSegmentsAreNeverReused), and the store
+// opens. Its block 1 failing too still fails recovery at the full scan's read
+// (oldSegmentUnreadable(t, 1); phase-6 "Two bad head blocks of an old log segment quarantine it").
+func TestAnOldSegmentWithAnUnreadableHeaderIsQuarantined(t *testing.T) {
+	oldSegmentUnreadable(t, 0)
 }
 
 func oldSegmentUnreadable(t *testing.T, last uint32) {

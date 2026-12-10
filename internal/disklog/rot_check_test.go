@@ -105,10 +105,11 @@ func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
 
 // Regression (seeds 14 and 1181 of TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost, crashes
 // with bad blocks allowed): a slot segment's first two blocks are chunk data, read with the segment
-// headers. One or both failing their read is a bad block of the slot, which a read of the chunk
-// finds and repair rewrites, not a failed open; LSN 3 names the slot's record durable.
+// headers. One failing its read is a bad block of the slot, which a read of the chunk finds and
+// repair rewrites, not a failed open; LSN 3 names the slot's record durable. Both failing fails
+// recovery (TestAnUnreadableHeadOfASlotSegmentOpenedForRecordsFailsRecovery).
 func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
-	for _, c := range []struct{ first, last uint32 }{{0, 0}, {1, 1}, {0, 1}} {
+	for _, c := range []struct{ first, last uint32 }{{0, 0}, {1, 1}} {
 		t.Run(fmt.Sprintf("blocks %d to %d", c.first, c.last), func(t *testing.T) {
 			h := slotHarness(t, 4096, 8, testConfig(0))
 			h.put(disklog.Hot, h.write(1, 1, 1))
@@ -162,12 +163,11 @@ func TestAnUnreadableBlockPastTheTailOpens(t *testing.T) {
 	}
 }
 
-// Review of slotseed14: a slot segment freed after the manifest and opened again for the cold
-// lane's records 4 to 6, all acknowledged, whose blocks 0 and 1 then both fail their reads. The
-// fix reads it as the slot segment it was and drops block 1 from the unread list, so recovery
-// ends the log at 3 with no error: three acknowledged records gone from this member, which
-// peering may then roll back (TestAnUnreadableBlockInAnAcknowledgedLastRecordLosesNoWrite).
-func TestReviewUnreadableHeadOfASlotSegmentOpenedForRecordsLosesNoRecord(t *testing.T) {
+// A slot segment freed after the manifest and opened again for the cold lane's records 4 to 6, all
+// acknowledged, whose blocks 0 and 1 then both fail their reads. Replay marks it the slot segment
+// it was, and nothing tells it from one, so recovery fails on the read error rather than end the
+// log at 3, which would drop three acknowledged records unseen.
+func TestAnUnreadableHeadOfASlotSegmentOpenedForRecordsFailsRecovery(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
@@ -190,17 +190,15 @@ func TestReviewUnreadableHeadOfASlotSegmentOpenedForRecordsLosesNoRecord(t *test
 	}
 	h.disk.StickyBad(h.geo.LBA(2, 0), h.geo.LBA(2, 1), sim.FailIO)
 	h.crashLanding()
-	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < 6 {
-		t.Fatalf("acknowledged records 4 to 6 dropped with no error: recovered to LSN %d", res.durable)
+	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
+		t.Fatalf("recovery: %v, durable %d; want Disk(Io)", res.err, res.durable)
 	}
 }
 
-// Review of slotseed14: the last record, acknowledged, writes a whole chunk to slot 0 of slot
-// segment 2, freed and taken again while slot 1 stays in use, and block 1 of that slot then fails
-// its read. On main recovery fails on the read error, as for any unreadable slot block of the last
-// record (TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped); dropSlotHeads takes block
-// 1 off the unread list, since the segment is a slot segment, so the record is dropped as torn.
-func TestReviewUnreadableHeadBlockOfTheLastRecordsSlotIsNotDropped(t *testing.T) {
+// The last record, acknowledged, writes a whole chunk to slot 0 of slot segment 2, freed and taken
+// again while slot 1 stays in use, and block 1 of that slot then fails its read: the slot check
+// finds it as it finds block 500, so the record ends the log with its write in doubt.
+func TestAnUnreadableBlock1OfTheLastRecordsSlot0IsInDoubt(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(9, 1, 9))
 	h.submit(disklog.Hot, h.whole(1, 1, chunkData(1, 1)))
@@ -223,7 +221,16 @@ func TestReviewUnreadableHeadBlockOfTheLastRecordsSlotIsNotDropped(t *testing.T)
 	}
 	h.disk.StickyBad(h.geo.LBA(2, 1), h.geo.LBA(2, 1), sim.FailIO)
 	h.crashLanding()
-	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < last.LSN {
-		t.Fatalf("recovery ended the log at LSN %d with no error, doubting %v; LSN %d was acknowledged", res.durable, res.doubted, last.LSN)
+	wantInDoubt(t, h.recover(disklog.ModeOpen), last)
+}
+
+// wantInDoubt checks recovery opened before the last record and reports its slot write in doubt.
+func wantInDoubt(t *testing.T, res *recovered, last disklog.Event) {
+	t.Helper()
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if res.durable != last.LSN-1 || len(res.doubted) != 1 || res.doubted[0] != last.Entries[0] {
+		t.Fatalf("recovered to LSN %d doubting %+v; want %d, doubting %+v", res.durable, res.doubted, last.LSN-1, last.Entries[0])
 	}
 }

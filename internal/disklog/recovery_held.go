@@ -229,10 +229,15 @@ func (r *Recovery) doubt(d *DecodedRecord, torn bool) {
 func (r *Recovery) Doubted() []Entry { return r.doubted }
 
 // headerOnly takes a segment header whose read with block 1 failed and alone did not: block 1
-// reads as zeros and is kept in unread, as a replay window's block that fails alone is.
+// reads as zeros and is kept in unread, as a replay window's block that fails alone is. A first
+// block with no segment header's magic may be a slot's chunk data, and its block 1 that slot's.
 func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
-	clear(ctx.Pool.Bytes(r.hdrBufs[slot])[core.BlockSize : 2*core.BlockSize])
-	r.unread = append(r.unread, r.sb.LBA(r.slotSeg[slot], 1))
+	img, lba := ctx.Pool.Bytes(r.hdrBufs[slot]), r.sb.LBA(r.slotSeg[slot], 1)
+	clear(img[core.BlockSize : 2*core.BlockSize])
+	r.unread = append(r.unread, lba)
+	if string(img[:len(segmentMagic)]) != segmentMagic {
+		r.slotHeads = append(r.slotHeads, lba)
+	}
 	if r.unreadErr == nil {
 		r.unreadErr = core.DiskIO
 	}
@@ -242,7 +247,9 @@ func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
 // headerUnread takes a segment whose first block failed its read, with block 1 read alone: a header
 // that does not read is damage, and the segment suspect, unless the table or replay finds it a slot
 // segment, whose first block is chunk data a read of its slot finds bad. Block 1 failing too reads
-// as zeros and is kept in unread, as headerOnly keeps it.
+// as zeros and is kept in unread, which fails recovery: with both blocks gone nothing tells a slot
+// segment from one a round opened again for records once its slots were freed, whose acknowledged
+// records would otherwise be dropped unseen.
 func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError, out *Output) {
 	s, img := r.slotSeg[slot], ctx.Pool.Bytes(r.hdrBufs[slot])
 	if err != core.DiskOK {
@@ -257,12 +264,13 @@ func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError,
 	r.nextHeader(ctx, slot, out)
 }
 
-// dropSlotHeads drops from unread block 1 of each slot segment under no header of this log: it is
-// a bad block of the segment's first slot, which a read of that chunk finds, not of a record.
+// dropSlotHeads drops from unread block 1 of each slot segment whose first block read with no
+// segment header's magic: it is a bad block of the segment's first slot, which a read of that chunk
+// finds, not of a record.
 func (r *Recovery) dropSlotHeads() {
+	n := core.LBA(r.sb.SegmentBlocks)
 	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
-		s, slot, ok := r.sb.SlotOf(l - 1)
-		return ok && slot == 0 && r.segs[s].state == segSlot && r.segs[s].seq == 0
+		return slices.Contains(r.slotHeads, l) && r.segs[l/n].state == segSlot
 	})
 }
 

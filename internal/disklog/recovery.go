@@ -232,6 +232,7 @@ type Recovery struct {
 	held        []heldRecord
 	unread      []core.LBA
 	blanks      []core.LBA
+	slotHeads   []core.LBA
 	slotsLeft   []uint32
 	unreadErr   error
 

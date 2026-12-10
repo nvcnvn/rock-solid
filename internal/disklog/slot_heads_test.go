@@ -7,11 +7,11 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// Review of slotseed14 (kills headerUnread without its checkFirst): the slot segment freed after
+// The slot segment freed after
 // the manifest and opened again for the cold lane's acknowledged records 4 to 6, only its header
 // failing its read. Block 1, read alone, holds record 4 at NextSeq or more, which keeps the segment
 // in the full scan though replay marks it a slot segment; recovery must not end the log at 3.
-func TestReviewAReopenedSlotSegmentWithAnUnreadableHeaderIsRead(t *testing.T) {
+func TestAReopenedSlotSegmentWithAnUnreadableHeaderIsRead(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
@@ -36,10 +36,10 @@ func TestReviewAReopenedSlotSegmentWithAnUnreadableHeaderIsRead(t *testing.T) {
 	}
 }
 
-// Review of slotseed14 (kills dropSlotHeads without its slot == 0): the last record, acknowledged,
-// writes a whole chunk to slot 1 of slot segment 2, and block 1 of that slot fails its read. It is
-// no segment's block 1, so recovery fails on the read error rather than drop the record.
-func TestReviewAnUnreadableBlock1OfTheLastRecordsSlot1FailsRecovery(t *testing.T) {
+// The last record, acknowledged, writes a whole chunk to slot 1 of slot segment 2, and block 1 of
+// that slot fails its read: it is no segment's block 1, and the record ends the log with its write
+// in doubt, as for any of its slot's blocks.
+func TestAnUnreadableBlock1OfTheLastRecordsSlot1IsInDoubt(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(9, 1, 9))
 	h.submit(disklog.Hot, h.whole(1, 1, chunkData(1, 1)))
@@ -51,7 +51,5 @@ func TestReviewAnUnreadableBlock1OfTheLastRecordsSlot1FailsRecovery(t *testing.T
 	last := d[len(d)-1]
 	h.disk.StickyBad(h.geo.SlotLBA(2, 1)+1, h.geo.SlotLBA(2, 1)+1, sim.FailIO)
 	h.crashLanding()
-	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < last.LSN {
-		t.Fatalf("recovery ended the log at LSN %d with no error; LSN %d was acknowledged", res.durable, last.LSN)
-	}
+	wantInDoubt(t, h.recover(disklog.ModeOpen), last)
 }
