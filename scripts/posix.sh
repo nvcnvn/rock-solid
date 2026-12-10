@@ -29,7 +29,8 @@ root=$PWD
 
 PJDFSTEST_URL=https://github.com/pjd/pjdfstest.git
 PJDFSTEST_SHA=85a8aea9e685999ef0540392fd80535f873d7ff7
-XFSTESTS_URL=https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git
+# GitHub's mirror first: git.kernel.org's outages failed the gate; a commit is the same wherever it comes from.
+XFSTESTS_URL="https://github.com/kdave/xfstests.git https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git"
 XFSTESTS_SHA=d07dca72d2455f4ba8c660ad4c008541ccccb707
 SQLITE_URL=https://sqlite.org/2026/sqlite-src-3540100.zip
 SQLITE_SHA3=877c6f4996ce7adb368686bce21638de9e3d91534832ad3d9d119037d1bc22ad
@@ -97,12 +98,14 @@ sqlite=$src/sqlite-$(declare -f sqlite_patch | sha256sum | cut -c1-12)/$(basenam
 ops=${FSX_OPS:-20000}
 seed=${FSX_SEED:-1}
 
-# fetch clones $1 at commit $3 into $src/$2 once.
+# fetch clones commit $3 into $src/$2 once, from the first of the URLs $1 that has it.
 fetch() {
+	local u
 	[ -e "$src/$2/.fetched-$3" ] && return
 	rm -rf "${src:?}/$2" && mkdir -p "$src/$2"
 	git -C "$src/$2" init -q
-	git -C "$src/$2" fetch -q --depth 1 "$1" "$3"
+	for u in $1; do git -C "$src/$2" fetch -q --depth 1 "$u" "$3" && break; done
+	git -C "$src/$2" rev-parse -q --verify FETCH_HEAD >/dev/null || { echo "posix.sh: no URL of $1 has $2's commit $3" >&2; exit 1; }
 	git -C "$src/$2" checkout -q FETCH_HEAD
 	touch "$src/$2/.fetched-$3"
 }

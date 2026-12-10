@@ -86,6 +86,15 @@ for rc in 0 1; do
 		{ echo "posix-selftest FAIL: an eof run whose posix-eof exits $rc: posix.sh failed" >&2; failed=1; }
 done
 
+# fetch takes the pinned commit from the next URL when one fails, as git.kernel.org did on 12-09.
+(
+	src=$t/fetch
+	eval "$(sed -n '/^fetch() {/,/^}/p' scripts/posix.sh)"
+	xsha=$(sed -n 's/^XFSTESTS_SHA=//p' scripts/posix.sh)
+	fetch "file://$t/nosuchrepo $(sed -n 's/^XFSTESTS_URL="\([^ ]*\) .*/\1/p' scripts/posix.sh)" xfstests "$xsha" 2>/dev/null
+	[ "$(git -C "$src/xfstests" rev-parse HEAD)" = "$xsha" ]
+) || { echo "posix-selftest FAIL: fetch did not fall back to the next URL" >&2; failed=1; }
+
 # A SQLite run whose testrunner ran no test file.
 rc=0
 (cd "$root" && RS_POSIX_BASE=$t/base RS_POSIX_MINUTES=15 RS_SQLITE_FILES=nosuchtestfile scripts/posix.sh sqlitefull) || rc=$?
