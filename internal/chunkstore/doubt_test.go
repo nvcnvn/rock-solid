@@ -74,3 +74,20 @@ func TestAVersionInDoubtOnAChunksFirstWriteIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A second crash before the PG's decision must not forget the doubt (unticked item).
+func TestAVersionInDoubtSurvivesASecondCrash(t *testing.T) {
+	if err := doubtRun(t, doubtCase{crashTwice: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Regression (seed 1375 of the rot run): a restart puts an acknowledged write in doubt and erases its
+// record's header; a second restart before the PG decides sees a blank there and drops the record's
+// unreadable block behind it, forgetting the version.
+func TestAVersionInDoubtSurvivesASecondRestartAmongFaults(t *testing.T) {
+	t.Parallel()
+	if err := runRot(t, 1375, false); err != nil {
+		t.Fatal(err)
+	}
+}
