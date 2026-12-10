@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -92,6 +93,11 @@ func TestARottenHeaderMidLogLosesNoAcknowledgedWrite(t *testing.T) {
 			r.tick(30_000_000)
 			if st := c.reps[s].Store(); st == nil || st.Err() != nil {
 				t.Fatalf("the member's store does not serve after the restart: %v", st.Err())
+			}
+			view := c.reps[s].Store().CleanerView(nil)
+			seg := uint32(uint64(e.Header) / uint64(geo.SegmentBlocks))
+			if i := slices.IndexFunc(view, func(v SegmentView) bool { return v.Segment == seg }); i < 0 || view[i].Why != whyHeld {
+				t.Fatalf("the cleaner view of the lost record's segment %d: %+v", seg, view)
 			}
 			if got := c.newest(p, a); got < va {
 				t.Fatalf("the primary rolled acknowledged %d back to %d", va, got)

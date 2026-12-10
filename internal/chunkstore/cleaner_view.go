@@ -48,6 +48,8 @@ func (s *Store) CleanerView(dst []SegmentView) []SegmentView {
 			switch {
 			case slices.Contains(open, seg):
 				v.Why = "open"
+			case s.log.Held(seg):
+				v.Why = whyHeld
 			case u.State != disklog.SegmentUsed:
 				v.Why = v.State
 			case s.log.NamedLSN() == 0:

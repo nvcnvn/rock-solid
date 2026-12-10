@@ -307,7 +307,7 @@ func (l *Log) Cleanable(segment uint32) bool {
 			return false
 		}
 	}
-	if slices.ContainsFunc(l.markHolds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until }) {
+	if l.Held(segment) {
 		return false
 	}
 	return l.usage[segment].Newest <= l.ReplayFloor() || l.cfg.Plants.CleanableIgnoresReplay
@@ -320,6 +320,11 @@ func (l *Log) Cleanable(segment uint32) bool {
 type markHold struct {
 	segment uint32
 	until   uint64
+}
+
+// Held reports whether a lost record's hole or a doubt mark keeps segment from the cleaner and from slot writes until a checkpoint since the restart is named.
+func (l *Log) Held(segment uint32) bool {
+	return slices.ContainsFunc(l.markHolds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until })
 }
 
 // ReplayFloor is the LSN the oldest manifest recovery may still load replays after, 0 before a

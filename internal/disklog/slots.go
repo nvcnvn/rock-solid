@@ -135,9 +135,10 @@ func (l *Log) slotFor() (segment uint32, slot uint16, open bool, ok bool) {
 			continue
 		}
 		for w, set := range t.fill[k] {
-			if set != 0 {
-				s := uint32(w*64 + bits.TrailingZeros64(set))
-				return s, uint16(bits.TrailingZeros16(^t.taken[s])), false, true
+			for ; set != 0; set &= set - 1 {
+				if s := uint32(w*64 + bits.TrailingZeros64(set)); !l.Held(s) {
+					return s, uint16(bits.TrailingZeros16(^t.taken[s])), false, true
+				}
 			}
 		}
 	}
@@ -219,11 +220,23 @@ func (l *Log) releaseHeld(out *Output) {
 			return false
 		}
 		if t.setTaken(h.segment, t.taken[h.segment]&^(1<<h.slot)); t.taken[h.segment] == 0 {
-			l.trimSlotSegment(h.segment, out)
+			l.freeSlotSegment(h.segment, out)
 		}
 		return true
 	})
 	l.checkSlots()
+}
+
+// freeSlotSegment TRIMs a slot segment freed with its last slot, unless a markHold keeps it: then
+// it holds a lost record's hole, and it stays used and empty for the cleaner to free once the
+// hold ends, as heldMarks lists a held segment recovery found free.
+func (l *Log) freeSlotSegment(s uint32, out *Output) {
+	if !l.Held(s) {
+		l.trimSlotSegment(s, out)
+		return
+	}
+	l.usage[s] = SegmentUsage{State: SegmentUsed}
+	l.changed[s/64] |= 1 << (s % 64)
 }
 
 // slotTrimDone frees a freed slot segment once its TRIM, or with TRIM off its write of zeros,
