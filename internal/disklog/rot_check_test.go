@@ -161,3 +161,36 @@ func TestAnUnreadableBlockPastTheTailOpens(t *testing.T) {
 		})
 	}
 }
+
+// Review of slotseed14: a slot segment freed after the manifest and opened again for the cold
+// lane's records 4 to 6, all acknowledged, whose blocks 0 and 1 then both fail their reads. The
+// fix reads it as the slot segment it was and drops block 1 from the unread list, so recovery
+// ends the log at 3 with no error: three acknowledged records gone from this member, which
+// peering may then roll back (TestAnUnreadableBlockInAnAcknowledgedLastRecordLosesNoWrite).
+func TestReviewUnreadableHeadOfASlotSegmentOpenedForRecordsLosesNoRecord(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.submit(disklog.Hot, h.write(1, 1, 1))
+	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
+	h.run()
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.submit(disklog.Hot, h.write(3, 1, 3))
+	h.run()
+	for i := range uint32(3) {
+		h.submit(disklog.Cold, h.write(4+i, 1, uint64(4+i)))
+		h.run()
+	}
+	if got := h.segmentHeader(2); got.Stream != disklog.Cold {
+		t.Fatalf("segment 2 not opened for the cold records: %+v", got)
+	}
+	if d := h.eventsOf(disklog.Durable); len(d) == 0 || d[len(d)-1].LSN != 6 {
+		t.Fatalf("durable events %+v, want the last at LSN 6", d)
+	}
+	h.disk.StickyBad(h.geo.LBA(2, 0), h.geo.LBA(2, 1), sim.FailIO)
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < 6 {
+		t.Fatalf("acknowledged records 4 to 6 dropped with no error: recovered to LSN %d", res.durable)
+	}
+}
