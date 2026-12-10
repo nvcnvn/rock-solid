@@ -160,6 +160,7 @@ recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLap
 recall/neg-drain-holds-drop	open	Recalls at the daemon
 recall/neg-drain-inval-again	open	Recalls at the daemon
 recall/neg-drain-keeps-append	open	Write-shared I/O
+recall/neg-drain-keeps-append-at	open	Write-shared I/O
 recall/neg-drain-late-ask	open	A late drain ask cuts no write
 recall/neg-drain-no-drop	open	Recalls at the daemon
 recall/neg-evict-at-once	open	Cache modes under the seeded run

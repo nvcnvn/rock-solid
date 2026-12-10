@@ -271,6 +271,7 @@ recall/neg-attr-past-lease.cfg	1
 recall/neg-drain-holds-drop.cfg	7
 recall/neg-drain-inval-again.cfg	14
 recall/neg-drain-keeps-append.cfg	2
+recall/neg-drain-keeps-append-at.cfg	72
 recall/neg-drain-late-ask.cfg	1
 recall/neg-drain-no-drop.cfg	1
 recall/neg-evict-at-once.cfg	1
