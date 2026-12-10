@@ -13,4 +13,21 @@ NextAt3 == Next /\ (run' = run \/ step >= 3)
 SpecAt1 == Init /\ [][NextAt1]_vars
 SpecAt2 == Init /\ [][NextAt2]_vars
 SpecAt3 == Init /\ [][NextAt3]_vars
+
+\* For Spec alone, parts that share less: a restart only at a plan step from lo
+\* to hi, and no plan step past hi before one; or no restart. A behavior with
+\* its one restart is in the part of its step, one with none in NoRestart; at
+\* step 2 a part may take node 2's restart or another's.
+\* Stopping the plan breaks fairness, so a FairSpec configuration uses NextAt.
+RestartIn(lo, hi) == /\ Next
+                     /\ run' = run \/ step \in lo..hi
+                     /\ step' <= hi \/ \E n \in Node : run[n] > 1
+SpecIn1 == Init /\ [][RestartIn(1, 1)]_vars
+SpecIn2Node2 == Init /\ [][RestartIn(2, 2) /\ \A n \in Node \ {2} : run'[n] = run[n]]_vars
+SpecIn2Others == Init /\ [][RestartIn(2, 2) /\ run'[2] = run[2]]_vars
+SpecIn1to3 == Init /\ [][RestartIn(1, 3)]_vars
+SpecIn4 == Init /\ [][RestartIn(4, 4)]_vars
+SpecIn5 == Init /\ [][RestartIn(5, 5)]_vars
+SpecIn6on == Init /\ [][RestartIn(6, Len(plan.m) + 1)]_vars
+SpecNoRestart == Init /\ [][Next /\ run' = run]_vars
 =============================================================================
