@@ -72,6 +72,9 @@ skipped="${head}4\tlint\tsuccess\n5\tmodels (\${{ matrix.name }})\tskipped\n"
 gatejobs="${skipped}6\tgate\tsuccess\n" expect 0 "$all" 0 "would land"
 gatejobs="${skipped}6\tgate\tfailure\n" expect 1 "$all" 0 "gate's job gate is failure"
 posixjobs='1\tposix\tskipped\n' expect 1 "$all" 0 "posix ran no job"
+# A gate whose failed job cancelled the rest (gate.yml's gh run cancel) failed; it was not cancelled.
+gatejobs="${head}4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tfailure\n6\tgate\tcancelled\n" \
+	expect 1 "gate\tcompleted\tcancelled\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is failure"
 
 # The workflows required are the gate commit's, read as lists on one line or several, quoted or not.
 printf 'name: q\non:\n  push:\n    branches:\n      - main\n      - "gate/**"\n    paths: ["cmd/**"]\n' >.github/workflows/q.yml

@@ -90,6 +90,13 @@ while :; do
 	dispatched=$((dispatched + 1))
 	sleep 60
 done
+# A failed job cancels the rest of a gate run (gh run cancel in gate.yml), which then reads as cancelled.
+table=$(while IFS=$'\t' read -r w s c id; do
+	[[ -n $w ]] || continue
+	[[ $c != cancelled ]] || ! gh run view "$id" --json jobs --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv' |
+		awk -F'\t' '$3 == "failure" || $3 == "timed_out" {f=1} END {exit !f}' || c=failure
+	printf '%s\t%s\t%s\t%s\n' "$w" "$s" "$c" "$id"
+done <<<"$table")
 echo "$table"
 fail=
 for w in "${required[@]}"; do
