@@ -409,7 +409,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	}
 	if ev.Err != core.DiskOK {
-		r.fail(ctx, ev.Err, out)
+		r.fail(ctx, r.failedRead(p, ev.Err), out)
 		return
 	}
 	switch p.kind {

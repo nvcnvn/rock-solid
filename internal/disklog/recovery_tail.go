@@ -93,7 +93,7 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
 	if len(r.unread) > 0 && r.lost == 0 {
-		r.fail(ctx, r.unreadErr, out)
+		r.fail(ctx, &UnreadError{Rule: "a block outside any record, which may hide one, failed its read", LBA: r.unread[0], Err: r.unreadErr}, out)
 		return
 	}
 	var damaged, repeated uint64
@@ -127,8 +127,9 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
 	}
-	if r.lost == 0 && r.dropsUnread() {
-		r.fail(ctx, r.unreadErr, out)
+	if i := r.dropsUnread(); r.lost == 0 && i >= 0 {
+		f := r.found[i]
+		r.fail(ctx, &UnreadError{Rule: "a block of a record past the end of the log, which no doubt covers, failed its read", LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
 		return
 	}
 	for _, f := range r.found {

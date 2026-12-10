@@ -131,7 +131,7 @@ func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
 // run): a lane's records lie end to end, so a block past a free one that reads whole holds no
 // record that was ever acknowledged, and failing its read past the tail opens the disk. At the
 // tail's own block, where the next record's header would lie, it may hide the last acknowledged
-// record and fails recovery.
+// record and fails recovery, naming the block.
 func TestAnUnreadableBlockPastTheTailOpens(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -148,8 +148,9 @@ func TestAnUnreadableBlockPastTheTailOpens(t *testing.T) {
 			h.crashLanding()
 			res := h.recover(disklog.ModeOpen)
 			if !c.opens {
-				if !errors.Is(res.err, core.DiskIO) {
-					t.Fatalf("recovery: %v, replayed %v; want Disk(Io)", res.err, res.lsns())
+				var ue *disklog.UnreadError
+				if !errors.Is(res.err, core.DiskIO) || !errors.As(res.err, &ue) || ue.LBA != bad {
+					t.Fatalf("recovery: %v, replayed %v; want Disk(Io) naming block %d", res.err, res.lsns(), bad)
 				}
 				return
 			}

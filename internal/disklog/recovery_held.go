@@ -163,12 +163,36 @@ func (r *Recovery) claim(d *DecodedRecord, seg, pos, headerBlocks, writes, block
 	return err
 }
 
-// dropsUnread reports whether the log ends before a record replay could not take, a block of
-// which failed its read: no header past it vouched for it, but it may have been acknowledged
-// before the block went bad, and with no doubt to report for it, recovery fails on the read error.
-// A record replay takes reports its chunk writes in doubt instead.
-func (r *Recovery) dropsUnread() bool {
-	return slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
+// dropsUnread is the index in found of a record the log ends before and replay could not take, a
+// block of which failed its read, -1 for none: no header past it vouched for it, but it may have
+// been acknowledged before the block went bad, and with no doubt to report for it, recovery fails
+// on the read error. A record replay takes reports its chunk writes in doubt instead.
+func (r *Recovery) dropsUnread() int {
+	return slices.IndexFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
+}
+
+// UnreadError is a read error that failed recovery, with the rule that could not pass it and the
+// block: the first that failed for a block outside any record, else the header of the record.
+type UnreadError struct {
+	Rule string
+	LBA  core.LBA
+	Err  error
+}
+
+// Error names the rule, the block and the read error.
+func (e *UnreadError) Error() string { return fmt.Sprintf("%s: block %d: %v", e.Rule, e.LBA, e.Err) }
+
+// Unwrap is the read error.
+func (e *UnreadError) Unwrap() error { return e.Err }
+
+// failedRead is the error a read recovery cannot pass fails it with: a segment read in full names
+// the window's first block, as a read error there may hide a record past the end of the log.
+func (r *Recovery) failedRead(p pendingIO, err core.DiskError) error {
+	if p.kind != ioWindow || r.phase != recQuarantine {
+		return err
+	}
+	win := &r.win[p.slot]
+	return &UnreadError{Rule: "a segment read in full, damaged or holding a round in flight at block 1, failed its read", LBA: r.sb.LBA(win.seg, win.start), Err: err}
 }
 
 // slotsValid reports whether every slot a record writes is one the geometry has, outside the
