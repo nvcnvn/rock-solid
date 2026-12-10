@@ -164,6 +164,11 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			continue
 		}
 		seg := st.segs[len(st.segs)-1]
+		if slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg }) {
+			// The lane would resume over the hole hiding a lost record, which a replay before
+			// the next checkpoint must find again: it opens a new segment instead.
+			continue
+		}
 		c := cursor{segment: seg, seq: r.segs[seg].seq, next: 1}
 		for _, t := range st.tail {
 			if t.seg == seg && (t.lsn <= r.durable || r.marking(t)) {
