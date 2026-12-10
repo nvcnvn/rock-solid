@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -358,5 +359,48 @@ func TestEveryAcceptedDiskHoldsAReplayWindowOutsideItsReserve(t *testing.T) {
 	}
 	if checked < 900 {
 		t.Fatalf("only %d disks checked", checked)
+	}
+}
+
+// A member write ordered behind the versions replay held past its PG's newest decision waits to be
+// mapped, its block durable and counted live, which CheckUsage allows and the harness's exact count
+// does not, until peering settles the held ones: then it maps and the counts agree again. A cluster
+// reaches the wait only while the PG stays in the interval of the held versions; a replica settles
+// them as the decision that ends it is persisted (TestARestartedMemberAnswersPeeringWithAWriteBehindItsGatedOnes).
+func TestAWriteBehindHeldVersionsIsCountedLiveUntilTheyAreSettled(t *testing.T) {
+	h := newRecoveryHarness(t)
+	a := chunkIn(pg0, 2, 0)
+	h.changed = true
+	h.sync(h.persist(0, 2, 4, nil))
+	for i := uint32(1); i < 4; i++ {
+		h.sync(h.memberWrite(a, uint16(i), 1, MakeVersion(5, i), byte(i)))
+	}
+	restart(h)
+	if got := chunksOf(h.s.Unsettled(nil)); !slices.Equal(got, []core.ChunkID{a}) {
+		t.Fatalf("replay left %v gated, want the chunk", got)
+	}
+	h.inv.Off(invUsage)
+	h.inv.Off(invPools)
+	h.inv.Off(invReads)
+	id := h.memberWrite(a, 4, 1, MakeVersion(5, 4), 4)
+	h.settle()
+	if _, ok := h.replies[id]; ok {
+		t.Fatal("the write behind the held versions was answered before they settled")
+	}
+	if err := h.s.CheckUsage(); err != nil {
+		t.Fatal(err)
+	}
+	if h.usageErr() == nil {
+		t.Fatal("the waiting write's block is not counted live: no test of the wait")
+	}
+	h.inv.On(invUsage)
+	h.inv.On(invPools)
+	h.settleChunk(a, h.s.Settled(testPool, a))
+	h.settle()
+	if r := h.reply(id); r.Err != nil {
+		t.Fatalf("the write behind the held versions: %v", r.Err)
+	}
+	if x, ok := h.s.Index().Lookup(testPool, a, 4); !ok || x.Version != MakeVersion(5, 4) {
+		t.Fatalf("block 4 maps %+v, %v", x, ok)
 	}
 }
