@@ -3,6 +3,7 @@ package disklog_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -38,7 +39,9 @@ func TestAnUnreadableSlotBlockInASlotSegmentFailsRecovery(t *testing.T) {
 
 // At depth 2 records 4 and 5 are acknowledged from one batch of rounds in flight; record 5 names
 // 3 durable. A chunk block of record 3, which record 4 names durable, that fails its read is rot
-// and replays; one of record 4, which no header vouches for, fails recovery rather than drop it.
+// and replays. One of record 4, which no header vouches for, ends the log before it, as a block
+// failing its checksum does, and the writes of records 4 and 5 are in doubt (regression: seeds
+// 207, 1007 and 1547 of TestRotAmongFaultsIsRepairedOrTrulyLost, 271 of its slot-disk run).
 func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -71,8 +74,16 @@ func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
 				h.wantLSNs(res, lsnRange(1, 5))
 				return
 			}
-			if !errors.Is(res.err, core.DiskIO) {
-				t.Fatalf("recovery: %v, durable %d; want Disk(Io)", res.err, res.durable)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, lsnRange(1, 3))
+			var vs []uint64
+			for _, e := range res.doubted {
+				vs = append(vs, e.Version)
+			}
+			if !slices.Equal(vs, []uint64{4, 5}) {
+				t.Fatalf("doubted versions %v, want [4 5]", vs)
 			}
 		})
 	}

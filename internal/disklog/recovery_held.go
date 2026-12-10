@@ -163,10 +163,10 @@ func (r *Recovery) claim(d *DecodedRecord, seg, pos, headerBlocks, writes, block
 	return err
 }
 
-// dropsUnread reports whether the log ends before a record a block of which failed its read.
-// No header past it vouched for it, but it may have been acknowledged before the block went
-// bad: dropping it would have this member report never having had its writes, and peering roll
-// the PG back to that report. Recovery fails on the read error instead, as for any read error.
+// dropsUnread reports whether the log ends before a record replay could not take, a block of
+// which failed its read: no header past it vouched for it, but it may have been acknowledged
+// before the block went bad, and with no doubt to report for it, recovery fails on the read error.
+// A record replay takes reports its chunk writes in doubt instead.
 func (r *Recovery) dropsUnread() bool {
 	return slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
 }
@@ -186,9 +186,9 @@ func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
 func (info *segInfo) hasFirst() bool { return info.first.ok && info.first.seq == info.seq }
 
 // doubt keeps the chunk writes of a record replay drops past the end of the log when it is torn,
-// a chunk block of it bad with no header vouching for it, or follows one: rot and a torn write look
-// alike there, so the record may have been acknowledged, and its owner reports its versions in
-// doubt rather than as never logged.
+// a chunk block of it bad or unreadable with no header vouching for it, or follows one: rot and a
+// torn write look alike there, so the record may have been acknowledged, and its owner reports its
+// versions in doubt rather than as never logged.
 func (r *Recovery) doubt(d *DecodedRecord, torn bool) {
 	if !torn && len(r.doubted) == 0 {
 		return

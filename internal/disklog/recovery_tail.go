@@ -36,9 +36,9 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.expected = lsn + 1
 		return
 	}
-	r.doubt(d, torn)
+	r.doubt(d, torn || d.unread)
 	r.gapped = !r.pastGaps
-	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, unread: d.unread})
+	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn})
 }
 
 // hole is a place a lane's scan read no record at, an unreadable block or a header that failed to
