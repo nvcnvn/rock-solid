@@ -239,7 +239,7 @@ func TestExplainDiskNamesALostRecordAndThePGsStillLost(t *testing.T) {
 	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
 	k.Floor.Lost, k.Floor.LostPGs = 812, []PGName{{Pool: 1, PG: 0}, {Pool: 1, PG: 2}}
 	s, _ := c.status().Explain("disk", "3")
-	if want := "lost     replay passed a durable record at LSN 812 it could not read; PG 1.0, 1.2 answer peering as lost until"; !strings.Contains(s, want) {
+	if want := "lost     replay passed a durable record at LSN 812 it could not read; PGs 1.0, 1.2 answer peering as lost until"; !strings.Contains(s, want) {
 		t.Errorf("explain disk lacks %q:\n%s", want, s)
 	}
 	k.Floor.LostPGs = nil
@@ -247,7 +247,7 @@ func TestExplainDiskNamesALostRecordAndThePGsStillLost(t *testing.T) {
 		t.Errorf("explain disk does not say every PG decided:\n%s", s)
 	}
 	k.Floor.Lost, k.Floor.LostPGs = 0, []PGName{{Pool: 1, PG: 2}}
-	if s, _ = c.status().Explain("disk", "3"); !strings.Contains(s, "lost     an earlier replay passed a durable record it could not read; PG 1.2 answer peering as lost until") {
+	if s, _ = c.status().Explain("disk", "3"); !strings.Contains(s, "lost     an earlier replay passed a durable record it could not read; PG 1.2 answers peering as lost until it persists") {
 		t.Errorf("explain disk does not name a PG still lost from an earlier replay:\n%s", s)
 	}
 }
