@@ -126,7 +126,7 @@ epoch/neg-give-up-not-stopped.cfg	1
 epoch/neg-gone-while-up.cfg	3
 epoch/neg-grantor-faster-clock.cfg	258
 epoch/neg-holder-slower-clock.cfg	209
-epoch/neg-ignore-image-flag.cfg	543
+epoch/neg-ignore-image-flag.cfg	475
 epoch/neg-image-over-dropped-recovery.cfg	148
 epoch/neg-instant-reboot.cfg	204
 epoch/neg-keep-disk-id.cfg	148

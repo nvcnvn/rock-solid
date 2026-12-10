@@ -107,7 +107,8 @@ VARIABLES
     persIv,   \* [Disk -> [PG -> Nat]]: the interval whose missing list a disk persisted
     drp,      \* [Disk -> SUBSET [c, v]]: versions a store dropped at a decision its disk persisted
     rdrp,     \* [Disk -> SUBSET [c, v]]: versions a replay drops at a decision marker, mapped until a restart
-    ldrp,     \* [Disk -> SUBSET [c, v]]: gated versions a store dropped of a PG that left its disk, until a restart
+    ldrp,     \* [Disk -> SUBSET [c, v]]: gated versions a store dropped of a PG that left its disk, or with
+              \* IgnoreImageFlag at an image entry, until a restart
     lgat,     \* [Disk -> SUBSET [c, v]]: versions a lost lead left gated, which this run of the disk's node never
               \* mapped; a restart forgets which they are
     mrecv,    \* [Disk -> SUBSET [p, k, ent, se]]: with ActivateBeforeDurable, lists not yet durable
@@ -1073,6 +1074,10 @@ IsImage(d, p, k, c, K) ==
 \* missing list's (Lists) and the version its store settles at (Settles).
 Lists(d, c, K, I) == IF d \in I THEN NoMiss ELSE Entry(d, c, K)
 Settles(d, c, K, I) == IF d \in I THEN K ELSE Entry(d, c, K)
+\* What replay settles by at the marker of a member's entries ls and se: se.
+\* With IgnoreImageFlag replay reads only the missing list, so the store's
+\* drops at an image entry hold only until a restart (ldrp).
+ReplayEntry(ls, se) == IF Bug("IgnoreImageFlag") THEN ls ELSE se
 
 \* The members in P persist, with interval k, their lists from ls and the
 \* versions se settles at, and their stores drop by se the versions of p they
@@ -1084,12 +1089,15 @@ PersistAll(P, p, k, ls, se, a) ==
                    ELSE miss[d]]
     /\ persIv' = [d \in Disk |-> IF d \in P THEN [persIv[d] EXCEPT ![p] = k] ELSE persIv[d]]
     /\ drp' = [d \in Disk |-> IF d \in P
-                  THEN drp[d] \cup Drops(d, p, se[d])
+                  THEN drp[d] \cup Drops(d, p, ReplayEntry(ls[d], se[d]))
                   ELSE drp[d]]
+    /\ ldrp' = [d \in Disk |-> IF d \in P
+                   THEN ldrp[d] \cup (Drops(d, p, se[d]) \ Drops(d, p, ReplayEntry(ls[d], se[d])))
+                   ELSE ldrp[d]]
     /\ rdrp' = [d \in Disk |-> IF d \in P
-                  THEN rdrp[d] \cup ReplayDrops(d, p, IF Bug("IgnoreImageFlag") THEN ls[d] ELSE se[d])
+                  THEN rdrp[d] \cup ReplayDrops(d, p, ReplayEntry(ls[d], se[d]))
                   ELSE rdrp[d]]
-    /\ UNCHANGED <<ldrp, lgat>>
+    /\ UNCHANGED lgat
     /\ dbt' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN 0 ELSE dbt[d][c]] ELSE dbt[d]]
     /\ gat' = [d \in Disk |->
                  IF d = PrimDisk(p, k) /\ a THEN {g \in gat[d] : ChunkPG[g.c] # p}
@@ -1241,9 +1249,10 @@ Persist(d) ==
        /\ d \notin full
        /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN x.ent[c] ELSE miss[d][c]]]
        /\ persIv' = [persIv EXCEPT ![d][x.p] = x.k]
-       /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, x.se)]
-       /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, IF Bug("IgnoreImageFlag") THEN x.ent ELSE x.se)]
-       /\ UNCHANGED <<ldrp, lgat>>
+       /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, ReplayEntry(x.ent, x.se))]
+       /\ ldrp' = [ldrp EXCEPT ![d] = @ \cup (Drops(d, x.p, x.se) \ Drops(d, x.p, ReplayEntry(x.ent, x.se)))]
+       /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, ReplayEntry(x.ent, x.se))]
+       /\ UNCHANGED lgat
        /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN 0 ELSE dbt[d][c]]]
        /\ gat' = [gat EXCEPT ![d] = {g \in @ : ChunkPG[g.c] # x.p}]
        /\ mrecv' = [mrecv EXCEPT ![d] = mrecv[d] \ {x}]
