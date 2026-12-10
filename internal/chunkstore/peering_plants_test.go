@@ -30,8 +30,8 @@ func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 // member mapping other bytes once recovery settles; a version decided by its own interval's members
 // after a later interval kept it (neg-decide-by-own-interval) and a primary activating before every
 // member persisted its missing list (neg-activate-before-durable) each drop a write the primary
-// answered; a later peering that clears a missing-list entry recovery has not done
-// (neg-peering-clears-missing) leaves a member mapping other bytes once recovery settles; a primary
+// answered; a later peering that clears a missing-list entry recovery has not done (its negative
+// retired, see scripts/model-rules.tsv) leaves a member mapping other bytes once recovery settles; a primary
 // that holds a write to a chunk it called unfound rather than answering it (neg-write-on-unfound)
 // still holds it once the run settles; and a primary whose interval a failed version ended that
 // never asks for the next (neg-never-ask) still leads it once the run settles. A restarted member

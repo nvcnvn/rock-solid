@@ -157,7 +157,6 @@ epoch/neg-no-run-window.cfg	469
 epoch/neg-no-step-check.cfg	155
 epoch/neg-order-past-failed.cfg	17
 epoch/neg-park-unpaired.cfg	5
-epoch/neg-peering-clears-missing.cfg	251
 epoch/neg-reach-last-activated-only.cfg	89
 epoch/neg-read-below-min-live.cfg	6
 epoch/neg-reads-before-peer-messages.cfg	141

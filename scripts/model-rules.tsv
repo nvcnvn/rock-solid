@@ -48,6 +48,14 @@ epoch/neg-edit-keeps-interval	chunkstore.editKeepsInterval	TestPlantedPeeringBug
 # lister-orders past 1,500 s with none). The guards stay in the spec and in chunkstore, whose plants
 # keepPastMember, listerVetoes, listerOrders and writeOnLister keep their tests until the image entry
 # lands there.
+# Retired the same way: the PeeringClearsMissing guard (neg-peering-clears-missing). A member listing a
+# chunk takes no write until recovery and logs no holes, so its newest held version is the kept one only
+# once replay or a store drop took what it held above it, leaving the kept version's chain whole. Main's
+# trace broke the torn check only by counting the primary's dropped, never-mapped version as content. With
+# the bug planted these pass exhaustively: the negative's constants under every safety invariant
+# (1,195,544 states), ci-peering, ci-peering-primary, ci-restarts-at1, -at2, -at2-maint, -at3, -moved and
+# ci-tears. The guard stays in the spec and in chunkstore, whose plants relistNever and clearListed keep
+# TestPlantedPeeringBugsBreakTheFaultRun.
 epoch/neg-expiry-keeps-interval	chunkstore.expiryKeepsInterval	TestMaintenanceExpiryStartsInterval
 epoch/neg-fence-on-arrival	chunkstore.fenceOnArrival,listerOrders	TestPlantedReadBugsBreakTheReadRun
 epoch/neg-forget-doubt	chunkstore.forgetDoubt	TestForgetDoubtRollsAnAcknowledgedWriteBack
@@ -75,7 +83,6 @@ epoch/neg-no-restart-wait	lease.noRestartWait	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-resume-margin	lease.Resume	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-run-window	lease.noRunWindow	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-step-check	lease.noStepCheck	TestPlantedLeaseBugsBreakThePair
-epoch/neg-peering-clears-missing	chunkstore.relistNever,clearListed	TestPlantedPeeringBugsBreakTheFaultRun
 epoch/neg-reach-last-activated-only	chunkstore.lastActivatedOnly	TestPlantedBugsBreakTheirTraces
 epoch/neg-read-below-min-live	chunkstore.readBelowMinLive	TestPlantedBugsBreakTheirTraces
 epoch/neg-reads-before-peer-messages	sim.ReadsFirst	TestPlantedBugsBreakTheirTraces
