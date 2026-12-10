@@ -62,8 +62,24 @@ So none of them takes a new wire version: each write and punch carries its volum
 
 A frame of another version is refused as such; any other mismatch (a truncated or overlong frame, a data length other than the block count times 4,096, a bad version, range or interval, a status its reply kind does not take) is malformed. Neither panics: a bad message is an event. Only the sender's own mistake, such as a long frame given a data buffer, is a broken invariant. A read reply does not repeat its range, so the requester checks the data's length against its own read. After the first release a change to any frame takes a new version byte.
 
+## Across releases
+
+A rolling upgrade runs two releases side by side, so a message one encodes the other must read. On the node wire (the messages a storage node, a client daemon's session and the control-plane voters exchange with the control plane, `internal/meta/nodewire.go`, `voterwire.go` and `ctldelete.go`) the rule is:
+
+- **A field is only ever appended**, at the end of its message's body; a field of a list's items goes in a list of its own at the end, in the items' order, as a report's halt causes do.
+- **A decoder reads the fields it knows and ignores the bytes after them**, so an older node reads a newer leader's answer, and a field missing from an older sender's message reads as zero, which must mean what the older release meant. Where zero would be unsafe, as an empty list of volumes still pending reads as none pending, the reader relies on the field only from a sender whose release (a report's `Release`) or the format level has reached the release that sends it. Every field of the first release is required.
+- **A field an older reader must not ignore is not sent until it can be read**: the sender writes it, or a new kind for it, only once the [format level](file-frontend-ops.md#daemon-restart-and-upgrade) reaches the release that reads it, as a stored kind is. An older node drops a kind it does not know.
+- **Two bodies are canonical and stay exact**: the placement table and its delta, whose CRC a node compares with the leader's, so a node that skipped a field would fetch the table forever. A change to either, like one to a stored entry a message carries (a shard-map entry in the membership answer), is a stored-format change under the format level. Their decoders refuse trailing bytes.
+
+The rule binds from the first release, whose body of every kind is frozen in `internal/meta/testdata/nodewire_golden.txt`, so a field changed in place rather than appended fails a test; until then any encoding changes in place and its golden file is regenerated.
+
+Rejected: a version per message, which needs either a receiver that decodes every older version (a decoder per release, kept forever) or a sender that knows each peer's release and encodes for it, and still needs the format level for a field that must not be ignored; a tag and length per field (protobuf), which lets a field be inserted anywhere for a byte or two per field on every report and heartbeat, where appending already covers every change and a list item's field costs one list; refusing trailing bytes and gating every new field by the format level, which leaves a newer leader's answer undecodable by an older node during the walk unless the leader encodes for the oldest node it heard, the same per-peer encoding.
+
+The chunkstore frames, the MetaStore wire and the admin wire keep refusing a frame of another version or trailing bytes; their rule across releases is still open ([Rolling upgrade](../checklist/phase-6-restarts.md)). Under this rule a flag added to a frame with lists, such as a peering reply's, goes after its last list, read as false when absent.
+
 ## Map
 
 - **Code.** `internal/chunkstore/wire.go` (every kind's encoder and decoder), `internal/chunkstore/testdata/wire_golden.txt` (the frozen frames), the network driver (connection framing and CRC32C).
+- **Node wire.** `internal/meta/nodewire.go`, `voterwire.go`, `ctldelete.go`; `nodewire_compat_test.go` and `testdata/nodewire_golden.txt` hold each kind's sample and its first-release body.
 - **Specs.** The fields leases and peering carry are those of [`models/epoch`](../../models/epoch/epoch.tla); the encoding itself has fuzz and golden tests, no model.
 - **The version byte** is `WireVersion`, which is `core.ProtoChunk`, the protocol byte that tells a chunkstore frame from a group message on a shared connection ([The router on the wire](metastore-sharding.md#metastore-sharding-and-hosts)).

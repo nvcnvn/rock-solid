@@ -39,7 +39,7 @@ func decodeHolds(pool core.BufPool, msg *core.Msg) (uint64, error) {
 	}
 	d := decoder{b: b}
 	round := d.uvarint()
-	if d.bad || len(d.b) != 0 {
+	if d.bad {
 		return 0, ErrMalformed
 	}
 	return round, nil
@@ -230,7 +230,7 @@ func (h *CtlHost) deletedRecv(ctx *core.Context, ev *core.Event, out *CtlHostOut
 // which commits the voter deleted, whichever voter leads.
 func (h *CtlHost) voterDeleted(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	node := ev.Peer.Node
-	if b, err := untokened(ctx.Pool, KindDeleted, &ev.Msg); err != nil || len(b) != 0 || !slices.ContainsFunc(h.recs.peers, func(p peerLog) bool { return p.node == node && p.log != 0 }) {
+	if _, err := untokened(ctx.Pool, KindDeleted, &ev.Msg); err != nil || !slices.ContainsFunc(h.recs.peers, func(p peerLog) bool { return p.node == node && p.log != 0 }) {
 		return
 	}
 	_, cs := h.shard.Applied()

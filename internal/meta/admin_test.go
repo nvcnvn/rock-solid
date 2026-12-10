@@ -660,7 +660,7 @@ func FuzzDecodeAdmin(f *testing.F) {
 		{Op: AdminReplaceVoter, Node: 3, Voter: Replica{ID: 5, Node: 5}, Addr: "10.0.0.5:7000"}, {Op: AdminVoterAddr, Node: 5, Addr: "10.0.0.15:7000"}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdmin(pool, 1, 4, &a, m) })
 	}
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
+	fuzzExactWire(f, func(pool core.BufPool, m *core.Msg) {
 		_ = EncodeAdmin(pool, 1, 4, &Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{Replicas: new(2), Overcommit: new(true), DiskClass: "ssd"}}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
@@ -682,7 +682,7 @@ func FuzzDecodeAdminAnswer(f *testing.F) {
 		{Refused: "x", Failed: []FailedDevice{{Node: 1, Device: 2}}, Preview: &chunkstore.Delta{}}, {Preview: &chunkstore.Delta{Epoch: 2, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 2, MinLive: 1, PGCount: 2}}, Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 1}, Entry: chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 1}}, Interval: 1}}}}}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdminAnswer(pool, 1, 4, &a, m) })
 	}
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
+	fuzzExactWire(f, func(pool core.BufPool, m *core.Msg) {
 		_ = EncodeAdminAnswer(pool, 1, 4, &AdminAnswer{Refused: "no", Failed: []FailedDevice{{Node: 2, Device: 9}}}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg

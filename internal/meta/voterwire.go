@@ -40,7 +40,7 @@ func decodeVoterAsk(pool core.BufPool, msg *core.Msg) (log, round uint64, err er
 	}
 	d := decoder{b: b}
 	log, round = d.uvarint(), d.uvarint()
-	if d.bad || len(d.b) != 0 || log == 0 {
+	if d.bad || log == 0 {
 		return 0, 0, ErrMalformed
 	}
 	return log, round, nil
@@ -88,7 +88,7 @@ func decodeAnswer(pool core.BufPool, kind byte, msg *core.Msg, a *voterAnswer) e
 	a.round = d.uvarint()
 	a.fenced = d.nodes(a.fenced[:0])
 	a.deleted = d.nodes(a.deleted[:0])
-	if d.bad || len(d.b) != 0 || logged > 1 {
+	if d.bad || logged > 1 {
 		return ErrMalformed
 	}
 	return nil

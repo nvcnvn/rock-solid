@@ -636,7 +636,7 @@ func TestARestartedClientIgnoresItsEarlierStartsAnswers(t *testing.T) {
 }
 
 func FuzzDecodeReclaim(f *testing.F) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeReclaim(pool, 5, 7, 1<<40, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
+	fuzzExactWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeReclaim(pool, 5, 7, 1<<40, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
 		g, s, term, err := DecodeReclaim(pool, m)
 		if err != nil {

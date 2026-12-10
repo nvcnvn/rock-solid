@@ -3,7 +3,6 @@ package meta
 import (
 	"bytes"
 	"encoding/hex"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -98,27 +97,6 @@ func TestAHaltOfAnUnknownCauseDecodesAsUnknown(t *testing.T) {
 	}
 }
 
-// A report from before halts had causes ends at its replicas; its halts are decodes, the one cause then.
-func TestAReportWithoutHaltCausesHaltsByDecode(t *testing.T) {
-	pool := sim.NewPool(1<<20, 0)
-	in := NodeReport{Node: 1, Halts: []HaltReport{{Group: 1, ID: 2, Index: 3, Age: 4}, {Group: 1, ID: 5, Index: 6, Age: 7}}, Replicas: []ReplicaReport{{Group: 1, ID: 3, Voters: []uint64{1, 3}}}}
-	var m core.Msg
-	if err := EncodeNodeReport(pool, 1, &in, &m); err != nil {
-		t.Fatal(err)
-	}
-	m.Len -= uint16(len(in.Halts)) + 5
-	var nr NodeReport
-	if err := DecodeNodeReport(pool, &m, &nr); err != nil {
-		t.Fatal(err)
-	}
-	for i := range in.Halts {
-		in.Halts[i].Cause = HaltDecode
-	}
-	if !slices.Equal(nr.Halts, in.Halts) || len(nr.Replicas) != 1 || !slices.Equal(nr.Replicas[0].Voters, in.Replicas[0].Voters) {
-		t.Fatalf("decoded %+v %+v, want %+v %+v", nr.Halts, nr.Replicas, in.Halts, in.Replicas)
-	}
-}
-
 func TestASessionTableWhoseLiveIDsDoNotRiseBelowNextIsMalformed(t *testing.T) {
 	pool := sim.NewPool(1<<16, 0)
 	for _, live := range [][]uint64{{0}, {3, 3}, {4, 2}, {9}} {
@@ -175,7 +153,19 @@ func TestAGroupMessageIsNeverAChunkstoreFrame(t *testing.T) {
 	}
 }
 
+// fuzzNodeWire fuzzes a node-wire decoder, which reads the fields it knows and ignores the bytes
+// after them: a message it decodes encodes again as a prefix of its body.
 func fuzzNodeWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool)) {
+	fuzzRecoded(f, seed, decode, false)
+}
+
+// fuzzExactWire fuzzes a decoder that refuses bytes past its fields: a message it decodes encodes
+// again as the same bytes.
+func fuzzExactWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool)) {
+	fuzzRecoded(f, seed, decode, true)
+}
+
+func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool), exact bool) {
 	addWire(f, seed)
 	f.Fuzz(func(t *testing.T, inline, body []byte) {
 		pool := sim.NewPool(1<<20, 0)
@@ -184,8 +174,16 @@ func fuzzNodeWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decod
 			return
 		}
 		if again, ok := decode(pool, &m); ok {
-			if out, in := wireBytes(pool, &again), wireBytes(pool, &m); !bytes.Equal(out, in) {
-				t.Fatalf("decoded and encoded again:\n%x\nwas\n%x", out, in)
+			g, k, tok, _ := Peek(&m)
+			g2, k2, tok2, _ := Peek(&again)
+			out, errOut := msgBody(pool, k, &again)
+			in, errIn := msgBody(pool, k, &m)
+			same := bytes.Equal(wireBytes(pool, &again), wireBytes(pool, &m))
+			if !exact {
+				same = errOut == nil && errIn == nil && g == g2 && k == k2 && tok == tok2 && bytes.HasPrefix(in, out)
+			}
+			if !same {
+				t.Fatalf("decoded and encoded again:\n%x\nwas\n%x", wireBytes(pool, &again), wireBytes(pool, &m))
 			}
 			if again.Buf != core.NoBuf {
 				pool.Free(again.Buf)
@@ -207,55 +205,11 @@ func addWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg)) {
 }
 
 func FuzzDecodeNodeReport(f *testing.F) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		nr := NodeReport{Node: 2, Release: 1, Meta: true, Sessions: 3, Opened: []OpenedDisk{{Device: 5, Log: 6, Blocks: 7, Class: "ssd", Loop: 2}},
-			Failed: []uint64{9}, Halts: []HaltReport{{Group: 1, ID: 1, Index: 4, Cause: HaltCompare, Age: 5}},
-			Replicas: []ReplicaReport{{Group: 2, ID: 3, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 4}}},
-			Unacked:  []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}, Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}, {Pool: 2, Volume: 1}},
-			Swept: []SweptVolume{{Disk: 3, Pool: 1, Volume: 4, Round: 2}}, Fenced: []uint32{102}, Deleted: []uint32{103}}
-		_ = EncodeNodeReport(pool, 1, &nr, m)
-	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
-		var nr NodeReport
-		var again core.Msg
-		g, _, _, _ := Peek(m)
-		if DecodeNodeReport(pool, m, &nr) != nil {
-			return again, false
-		}
-		if err := EncodeNodeReport(pool, g, &nr, &again); err != nil {
-			panic(err)
-		}
-		if len(wireBytes(pool, &again)) > len(wireBytes(pool, m)) {
-			// An older release's report lacks the halt causes, the volume lists or the fences: it decodes to the
-			// longer current form, which must itself decode to the same report.
-			var nr2 NodeReport
-			if err := DecodeNodeReport(pool, &again, &nr2); err != nil || !bytes.Equal(appendNodeReport(nil, &nr2), appendNodeReport(nil, &nr)) {
-				panic(fmt.Sprintf("an older report decodes to %+v, which decodes to %+v (%v)", nr, nr2, err))
-			}
-			if again.Buf != core.NoBuf {
-				pool.Free(again.Buf)
-			}
-			return core.Msg{}, false
-		}
-		return again, true
-	})
+	fuzzNodeWire(f, nodeWire["NodeReport"].seed, nodeWire["NodeReport"].recode)
 }
 
 func FuzzDecodeSessions(f *testing.F) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		_ = EncodeSessions(pool, 1, 4, &chunkstore.SessionTable{Version: 2, Acked: 1, Next: 9, Live: []uint64{3, 8},
-			Deleting: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4, Since: 1, Round: 2, Next: 9, Acked: true, Swept: true}, {Pool: 1, Volume: 5, Since: 2, Round: 2, Next: 9}}}, m)
-	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
-		var st chunkstore.SessionTable
-		var again core.Msg
-		g, _, tok, _ := Peek(m)
-		if DecodeSessions(pool, m, &st) != nil {
-			return again, false
-		}
-		if err := EncodeSessions(pool, g, tok, &st, &again); err != nil {
-			panic(err)
-		}
-		return again, true
-	})
+	fuzzNodeWire(f, nodeWire["Sessions"].seed, nodeWire["Sessions"].recode)
 }
 
 func TestPlacementAndLeaderMessagesCrossTheWireWhole(t *testing.T) {
@@ -294,40 +248,22 @@ func TestPlacementAndLeaderMessagesCrossTheWireWhole(t *testing.T) {
 	}
 }
 
-// fuzzRecode fuzzes a decoder of a message with no token through fuzzNodeWire: decode, then
-// encode again into the same group.
-func fuzzRecode[T any](f *testing.F, seed T, enc func(core.BufPool, uint64, *T, *core.Msg) error, dec func(core.BufPool, *core.Msg) (T, error)) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) { _ = enc(pool, 1, &seed, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
-		var again core.Msg
-		g, _, _, _ := Peek(m)
-		v, err := dec(pool, m)
-		if err != nil {
-			return again, false
-		}
-		if err := enc(pool, g, &v, &again); err != nil {
-			panic(err)
-		}
-		return again, true
-	})
-}
-
 // seedTable is a table with a pool of two PGs, one with a past interval, so a fuzzer's seed reaches
 // the body decoder.
 func seedTable() chunkstore.Table {
-	ms := []chunkstore.Member{{Disk: 1}, {Disk: 2, Leaving: true}}
-	return chunkstore.Table{Epoch: 3, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 2, MinLive: 1, PGs: []chunkstore.PGEntry{
-		{Members: ms, Interval: 3, Activated: 1, Past: []chunkstore.PastInterval{{Interval: 2, MinLive: 1, Members: ms[:1]}}},
-		{Members: ms[:1], Interval: 1, Activated: 1, Pinned: true, Recovered: true},
+	ms := []chunkstore.Member{{Disk: 11}, {Disk: 12, Leaving: true}}
+	return chunkstore.Table{Epoch: 300, Pools: []chunkstore.PoolTable{{ID: 7, Replicas: 3, MinLive: 2, PGs: []chunkstore.PGEntry{
+		{Members: ms, Interval: 9, Activated: 2, Past: []chunkstore.PastInterval{{Interval: 5, MinLive: 1, Members: ms[:1]}}},
+		{Members: ms[:1], Interval: 4, Activated: 3, Pinned: true, Recovered: true},
 	}}}}
 }
 
 func FuzzDecodeTableMsg(f *testing.F) {
-	fuzzRecode(f, seedTable(), EncodeTable, DecodeTable)
+	fuzzExactWire(f, nodeWire["TableMsg"].seed, nodeWire["TableMsg"].recode)
 }
 
 func FuzzDecodeDeltaMsg(f *testing.F) {
-	t := seedTable()
-	fuzzRecode(f, chunkstore.MakeDelta(&chunkstore.Table{Epoch: 2}, &t), EncodeDelta, DecodeDelta)
+	fuzzExactWire(f, nodeWire["DeltaMsg"].seed, nodeWire["DeltaMsg"].recode)
 }
 
 type leaderMsg struct {
@@ -336,14 +272,7 @@ type leaderMsg struct {
 }
 
 func FuzzDecodeLeader(f *testing.F) {
-	fuzzRecode(f, leaderMsg{core.NodeID{Node: 2, Loop: 3}, true},
-		func(pool core.BufPool, g uint64, l *leaderMsg, m *core.Msg) error {
-			return EncodeLeader(pool, g, l.at, l.known, m)
-		},
-		func(pool core.BufPool, m *core.Msg) (leaderMsg, error) {
-			at, known, err := DecodeLeader(pool, m)
-			return leaderMsg{at, known}, err
-		})
+	fuzzNodeWire(f, nodeWire["Leader"].seed, nodeWire["Leader"].recode)
 }
 
 func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
@@ -404,30 +333,11 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 }
 
 func FuzzDecodeStarted(f *testing.F) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeStarted(pool, 1, 4, 9, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
-		var again core.Msg
-		g, _, tok, _ := Peek(m)
-		id, err := DecodeStarted(pool, m)
-		if err != nil {
-			return again, false
-		}
-		if err := EncodeStarted(pool, g, tok, id, &again); err != nil {
-			panic(err)
-		}
-		return again, true
-	})
+	fuzzNodeWire(f, nodeWire["Started"].seed, nodeWire["Started"].recode)
 }
 
 func FuzzDecodeDisks(f *testing.F) {
-	fuzzRecode(f, Membership{Disks: []DiskAddr{{Disk: 1, Log: 5, At: core.NodeID{Node: 2, Loop: 1}, Blocks: 9, Reserve: 2, Live: 3, Filled: true}, {Disk: 4, Log: 6, At: core.NodeID{Node: 3}}},
-		Epoch: 6, Grants: []PoolGrant{{Pool: 1, Grant: 7, WriteLimit: 90, Available: 11}, {Pool: 3}}, MapV: 4, Plans: []Group{{ID: 2, Start: []byte{1}, LastID: 4, Boot: 3, Voters: []Replica{{ID: 4, Node: 2, Disk: 1}}}}, Format: 2},
-		func(pool core.BufPool, g uint64, m *Membership, msg *core.Msg) error {
-			return EncodeDisks(pool, g, m, msg)
-		},
-		func(pool core.BufPool, msg *core.Msg) (Membership, error) {
-			var m Membership
-			return m, DecodeDisks(pool, msg, &m)
-		})
+	fuzzNodeWire(f, nodeWire["Disks"].seed, nodeWire["Disks"].recode)
 }
 
 func TestAsksCrossTheWireWhole(t *testing.T) {
@@ -459,11 +369,7 @@ func TestAsksCrossTheWireWhole(t *testing.T) {
 }
 
 func FuzzDecodeAsks(f *testing.F) {
-	fuzzRecode(f, []chunkstore.PGFields{{Epoch: 3, PG: core.PGID{Pool: 1, Index: 2}, Interval: 4}, {Epoch: 3, PG: core.PGID{Pool: 1}, Interval: 9}},
-		func(pool core.BufPool, g uint64, fs *[]chunkstore.PGFields, m *core.Msg) error {
-			return EncodeAsks(pool, g, *fs, m)
-		},
-		func(pool core.BufPool, m *core.Msg) ([]chunkstore.PGFields, error) { return DecodeAsks(pool, m, nil) })
+	fuzzNodeWire(f, nodeWire["Asks"].seed, nodeWire["Asks"].recode)
 }
 
 func TestDeletesCrossTheWireWhole(t *testing.T) {
@@ -496,11 +402,7 @@ func TestDeletesCrossTheWireWhole(t *testing.T) {
 }
 
 func FuzzDecodeDelete(f *testing.F) {
-	fuzzRecode(f, []ReplicaRef{{Group: 3, ID: 4}, {Group: 1 << 40, ID: 9}},
-		func(pool core.BufPool, g uint64, rs *[]ReplicaRef, m *core.Msg) error {
-			return EncodeDelete(pool, g, *rs, m)
-		},
-		func(pool core.BufPool, m *core.Msg) ([]ReplicaRef, error) { return DecodeDelete(pool, m, nil) })
+	fuzzNodeWire(f, nodeWire["Delete"].seed, nodeWire["Delete"].recode)
 }
 
 // Every message kind the package declares, a constant named Kind*, has a byte of its own: two
@@ -552,47 +454,13 @@ func TestEveryMessageKindIsDistinct(t *testing.T) {
 }
 
 func FuzzDecodeSessionBeat(f *testing.F) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		b := SessionBeat{Session: 3, Incarnation: 1 << 40, Request: 1<<32 | 5, Sent: 70, Answered: 1<<32 | 4, Arrived: 60, Issuer: Issuer{Term: 2, Start: 9},
-			Pools: []PoolBeat{{Pool: 1, Ask: 2, Buffered: 3, Held: 4, Flushed: 5}}}
-		_ = EncodeSessionBeat(pool, 1, &b, m)
-	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
-		var b SessionBeat
-		var again core.Msg
-		g, _, _, _ := Peek(m)
-		if DecodeSessionBeat(pool, m, &b) != nil {
-			return again, false
-		}
-		if err := EncodeSessionBeat(pool, g, &b, &again); err != nil {
-			panic(err)
-		}
-		return again, true
-	})
+	fuzzNodeWire(f, nodeWire["SessionBeat"].seed, nodeWire["SessionBeat"].recode)
 }
 
 func FuzzDecodeRenewed(f *testing.F) {
-	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
-		a := SessionAnswer{Request: 1<<32 | 5, Incarnation: 1 << 40, Raw: 80, Status: SessionRenewed, Issuer: Issuer{Term: 2, Start: 9}, Grants: []PoolGrant{{Pool: 1, Grant: 7}}}
-		_ = EncodeRenewed(pool, 1, 6, &a, m)
-	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
-		var a SessionAnswer
-		var again core.Msg
-		g, _, _, _ := Peek(m)
-		run, err := DecodeRenewed(pool, m, &a)
-		if err != nil {
-			return again, false
-		}
-		if err := EncodeRenewed(pool, g, run, &a, &again); err != nil {
-			panic(err)
-		}
-		return again, true
-	})
+	fuzzNodeWire(f, nodeWire["Renewed"].seed, nodeWire["Renewed"].recode)
 }
 
 func FuzzDecodeEvict(f *testing.F) {
-	fuzzRecode(f, []uint64{3, 1 << 40},
-		func(pool core.BufPool, g uint64, ids *[]uint64, m *core.Msg) error {
-			return EncodeEvict(pool, g, *ids, m)
-		},
-		func(pool core.BufPool, m *core.Msg) ([]uint64, error) { return DecodeEvict(pool, m, nil) })
+	fuzzNodeWire(f, nodeWire["Evict"].seed, nodeWire["Evict"].recode)
 }

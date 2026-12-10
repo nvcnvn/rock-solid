@@ -14,7 +14,9 @@ import (
 // log, blocks, reserve, class and loop, a count and each failed device, a count and each halt's group,
 // ID, index and age, a count and each metadata replica's group, ID, configuration index, a flags
 // byte (1 Joint, 2 Removed), a count and each voter, then each halt's cause byte (1 decode, 2
-// comparison), which a report from before causes lacks, as its halts were all decodes. A session fetch has no body; its token is the node's. A session table's
+// comparison), the volumes not yet acknowledged and those being deleted, each a count and each
+// volume's pool and ID, a count and each swept volume's disk, pool, ID and round, and the voters
+// fenced and deleted, each a count and each node. A session fetch has no body; its token is the node's. A session table's
 // token is the fetch it answers, 0 when pushed unasked, and its body is its version, next ID, a
 // count and each live ID as its gap above the one before. A placement table's body is
 // chunkstore.AppendTable's encoding and a delta's AppendDelta's, both with token 0; a table fetch
@@ -32,7 +34,10 @@ import (
 // its session, send time, the answer it names and that answer's arrival, its issuer's term and
 // start, and a count and each pool's ID, ask, buffered, held and flushed blocks; its answer's token
 // is the request it answers and its body the leader's run ID and raw time, the status, the issuer's
-// term and start, and a count and each pool's ID and grant.
+// term and start, and a count and each pool's ID and grant. A decoder ignores bytes past the fields it
+// knows, and a later release appends a field at the end of the body, a list item's as a list of its
+// own in the items' order, its absence read as zero (Across releases in
+// docs/design/wire-messages.md); a placement table or delta, whose CRC a node compares, refuses them.
 const (
 	KindNodeReport   byte = 0x42
 	KindSessionFetch byte = 0x43
@@ -217,41 +222,24 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 			r.Voters = append(r.Voters, d.uvarint())
 		}
 	}
-	old := len(d.b) == 0
 	for i := range nr.Halts {
-		if nr.Halts[i].Cause = HaltDecode; !old {
-			nr.Halts[i].Cause = HaltCause(d.byte())
-		}
+		nr.Halts[i].Cause = HaltCause(d.byte())
 	}
-	if len(d.b) != 0 {
-		nr.Unacked = d.volumes(nr.Unacked)
-		nr.Deleting = d.volumes(nr.Deleting)
-	}
-	for n := d.countIf(); n > 0; n-- {
+	nr.Unacked = d.volumes(nr.Unacked)
+	nr.Deleting = d.volumes(nr.Deleting)
+	for n := d.count(); n > 0; n-- {
 		disk, pool, v := d.uvarint(), d.uvarint(), d.uvarint()
 		if disk > math.MaxUint32 || pool > math.MaxUint32 || v > math.MaxUint32 {
 			d.bad = true
 		}
 		nr.Swept = append(nr.Swept, SweptVolume{Disk: uint32(disk), Pool: core.PoolID(pool), Volume: core.VolumeID(v), Round: d.uvarint()})
 	}
-	if len(d.b) != 0 {
-		nr.Fenced = d.nodes(nr.Fenced)
-	}
-	if len(d.b) != 0 {
-		nr.Deleted = d.nodes(nr.Deleted)
-	}
-	if d.bad || len(d.b) != 0 {
+	nr.Fenced = d.nodes(nr.Fenced)
+	nr.Deleted = d.nodes(nr.Deleted)
+	if d.bad {
 		return ErrMalformed
 	}
 	return nil
-}
-
-// countIf is a count, or 0 at the end of the bytes, where an older release's message ends.
-func (d *decoder) countIf() uint64 {
-	if len(d.b) == 0 {
-		return 0
-	}
-	return d.count()
 }
 
 // count is a count of items of at least a byte each, or 0 and bad for more than the bytes left.
@@ -327,7 +315,7 @@ func DecodeSessions(pool core.BufPool, msg *core.Msg, t *chunkstore.SessionTable
 		}
 		t.Deleting = append(t.Deleting, e)
 	}
-	if d.bad || len(d.b) != 0 || t.Acked > t.Version || len(t.Live) > 0 && last >= t.Next {
+	if d.bad || t.Acked > t.Version || len(t.Live) > 0 && last >= t.Next {
 		return ErrMalformed
 	}
 	return nil
@@ -405,7 +393,7 @@ func DecodeLeader(pool core.BufPool, msg *core.Msg) (core.NodeID, bool, error) {
 	if known == 1 {
 		n, l = d.uvarint(), d.uvarint()
 	}
-	if d.bad || len(d.b) != 0 || known > 1 || n > 0xffffffff || l > 0xffffffff {
+	if d.bad || known > 1 || n > 0xffffffff || l > 0xffffffff {
 		return core.NodeID{}, false, ErrMalformed
 	}
 	return core.NodeID{Node: uint32(n), Loop: uint32(l)}, known == 1, nil
@@ -430,7 +418,7 @@ func DecodeStarted(pool core.BufPool, msg *core.Msg) (uint64, error) {
 	}
 	d := decoder{b: b}
 	id := d.uvarint()
-	if d.bad || len(d.b) != 0 || id == 0 {
+	if d.bad || id == 0 {
 		return 0, ErrMalformed
 	}
 	return id, nil
@@ -505,7 +493,7 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 	m.Acked = d.uvarint()
 	f := d.uvarint()
 	m.Format = uint32(f)
-	if d.bad || len(d.b) != 0 || f > math.MaxUint32 {
+	if d.bad || f > math.MaxUint32 {
 		m.Disks, m.Grants, m.Plans = m.Disks[:0], m.Grants[:0], m.Plans[:0]
 		return ErrMalformed
 	}
@@ -534,7 +522,7 @@ func DecodeDelete(pool core.BufPool, msg *core.Msg, dst []ReplicaRef) ([]Replica
 	for n := d.count(); n > 0; n-- {
 		dst = append(dst, ReplicaRef{Group: d.uvarint(), ID: d.uvarint()})
 	}
-	if d.bad || len(d.b) != 0 {
+	if d.bad {
 		return dst[:0], ErrMalformed
 	}
 	return dst, nil
@@ -566,7 +554,7 @@ func DecodeAsks(pool core.BufPool, msg *core.Msg, dst []chunkstore.PGFields) ([]
 		}
 		dst = append(dst, chunkstore.PGFields{Epoch: epoch, PG: core.PGID{Pool: core.PoolID(p), Index: uint32(index)}, Interval: uint32(iv)})
 	}
-	if d.bad || len(d.b) != 0 {
+	if d.bad {
 		return dst[:0], ErrMalformed
 	}
 	return dst, nil
@@ -604,7 +592,7 @@ func DecodeSessionBeat(pool core.BufPool, msg *core.Msg, b *SessionBeat) error {
 		d.bad = d.bad || id > 0xffffffff
 		b.Pools = append(b.Pools, p)
 	}
-	if d.bad || len(d.b) != 0 || b.Session == 0 || request == 0 {
+	if d.bad || b.Session == 0 || request == 0 {
 		b.Pools = b.Pools[:0]
 		return ErrMalformed
 	}
@@ -642,7 +630,7 @@ func DecodeRenewed(pool core.BufPool, msg *core.Msg, a *SessionAnswer) (uint64, 
 		d.bad = d.bad || id > 0xffffffff
 		a.Grants = append(a.Grants, PoolGrant{Pool: core.PoolID(id), Grant: g})
 	}
-	if d.bad || len(d.b) != 0 || request == 0 || status < uint64(SessionRenewed) || status > uint64(SessionFenced) {
+	if d.bad || request == 0 || status < uint64(SessionRenewed) || status > uint64(SessionFenced) {
 		a.Grants = a.Grants[:0]
 		return 0, ErrMalformed
 	}
@@ -670,7 +658,7 @@ func DecodeEvict(pool core.BufPool, msg *core.Msg, dst []uint64) ([]uint64, erro
 	for n := d.count(); n > 0; n-- {
 		dst = append(dst, d.uvarint())
 	}
-	if d.bad || len(d.b) != 0 {
+	if d.bad {
 		return dst, ErrMalformed
 	}
 	return dst, nil
