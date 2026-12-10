@@ -1120,7 +1120,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		h, err := DecodeHeader(img, place, left, st.ents[:0])
 		if err != nil {
-			r.holes = append(r.holes, hole{lane: s, lo: st.lastLSN + 1, hi: openHole})
+			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole})
 			st.searching, st.pos = true, pos+1
 			continue
 		}
@@ -1144,7 +1144,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
 		st.pos = pos + n
 		if err != nil {
-			r.holes = append(r.holes, hole{lane: s, lo: lsn, hi: lsn})
+			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: lsn, hi: lsn})
 		}
 		switch {
 		case err != nil || lsn <= st.lastLSN:

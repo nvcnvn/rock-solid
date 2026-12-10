@@ -313,9 +313,10 @@ func (l *Log) Cleanable(segment uint32) bool {
 	return l.usage[segment].Newest <= l.ReplayFloor() || l.cfg.Plants.CleanableIgnoresReplay
 }
 
-// markHold keeps a segment holding a record marked in doubt from the cleaner until the replay
-// floor reaches until, the first LSN of the log recovery resumed: only a checkpoint taken since
-// holds the doubt in the store's index, so until then the mark must stay readable.
+// markHold keeps a segment holding a record marked in doubt, or the hole of a lost record, from the
+// cleaner until the replay floor reaches until, the first LSN of the log recovery resumed: only a
+// checkpoint taken since holds the doubt or the loss in the store's index, so until then a replay
+// must find the mark or the hole again.
 type markHold struct {
 	segment uint32
 	until   uint64
