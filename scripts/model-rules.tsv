@@ -227,6 +227,7 @@ voters/neg-reset-forgets-support	raftshard.restartForgetsSupport	TestARestartTha
 voters/neg-joint-report-counts	meta.jointCounts	TestCountingJointReportsDeletesWhileAVoterAppliedOnlyTheJointConfiguration
 voters/neg-ask-newest	meta.newestAnswers	TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter
 voters/neg-lost-log-rejoins	meta.lostLogRejoins	TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders
+voters/neg-transfer-keeps-lease	open	Rolling upgrade
 epoch/neg-give-up-found	chunkstore.giveUpFound	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-give-up-candidate	chunkstore.giveUpWithCandidate	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-skip-past-give-up	chunkstore.skipPastGiveUp	TestPeeringPastAGiveUpKeepsLaterWrites
