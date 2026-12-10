@@ -172,3 +172,46 @@ func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
 		t.Fatalf("acknowledged v2 reads %+v % x", rp, data[:min(len(data), 4)])
 	}
 }
+
+// rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated as it waits for the member, when
+// an edit puts the member first, both up, so the old primary keeps v2 gated. The member then restarts with v1's block
+// rotted, holding v1 in doubt and nothing whole. Its peering keeps v1, which the old primary maps under its gated v2.
+func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
+	t.Parallel()
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	p, m := ms[0].Disk, ms[1].Disk
+	pn, mn := c.node(p), c.node(m)
+	v1 := c.newest(pn, ch)
+	r.recovery(false)
+	c.s.Partition(uint32(pn), uint32(mn), true)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	c.runFor(5_000)
+	r.a.edits = []Edit{{PG: pg0, Disks: []uint32{m, p}}}
+	r.publish()
+	c.runFor(5_000)
+	c.rotAt(mn, ch, 0, sim.DamageRead)
+	c.s.Crash(uint32(mn), func(int, int, core.LBA) bool { return false })
+	c.s.Heal(uint32(pn), uint32(mn))
+	c.s.Restart(uint32(mn))
+	r.tick(10_000_000)
+	if ms := r.members(); ms[0].Disk != m || ms[1].Disk != p || ms[1].Mark != MarkUp || ms[0].Mark != MarkUp {
+		t.Fatalf("members %v: the shape needs disk %d primary and disk %d an up member", ms, m, p)
+	}
+	if l := c.listed(pn, ch); l.Version != v1 {
+		t.Fatalf("old primary %+v: the shape needs it mapping v1 %#x", l, v1)
+	}
+	r.recovery(true)
+	r.tick(30_000_000)
+	if rp, data := r.read(ch); rp.Status != StatusOK || len(data) == 0 || data[0] != 0x11 {
+		t.Fatalf("acknowledged v1 reads %+v % x", rp, data[:min(len(data), 4)])
+	}
+}
