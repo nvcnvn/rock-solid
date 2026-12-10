@@ -192,7 +192,7 @@ epoch/neg-write-on-unfound	chunkstore.writeOnUnfound	TestWriteOnUnfoundHoldsAWri
 epoch/neg-write-on-lister	chunkstore.writeOnLister	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-write-on-lister-maint	chunkstore.writeOnLister	TestALoneCleanCopyBesideMaintenanceKeepsAnAcknowledgedWriteAtMinLiveTwo
 epoch/neg-forget-image	chunkstore.forgetImage	TestForgetImageLeavesTheChunkUnfound
-epoch/neg-list-image-holder	chunkstore.listImageHolder	TestListImageHolderLeavesTheChunkUnfound
+epoch/neg-list-image-holder	open	A member's own image
 epoch/neg-map-on-replay	chunkstore.mapOnReplay	TestReplayRollbackPlantsLoseX
 epoch/neg-map-on-demote	chunkstore.mapOnDemote	TestReplayRollbackPlantsLoseX
 epoch/neg-ignore-image-flag	chunkstore.ignoreImageFlag	TestReplayRollbackPlantsLoseX
