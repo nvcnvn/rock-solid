@@ -6,12 +6,12 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 // owner is a three-replica group's leader serving the open registry, as a host drives its Server.
@@ -595,14 +595,14 @@ func TestClosingAFencedSessionsOpensIsLinear(t *testing.T) {
 		sv := NewServer()
 		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}}, 0)
 		runtime.GC()
-		start := cpuTime(t)
+		start := testenv.CPUTime(t)
 		for i := range n {
 			sv.reg.insert(openRow{openKey: openKey{inodeAt{1, 1, uint64(i)}, opener{1, 1}}})
 		}
-		insert := cpuTime(t) - start
-		start = cpuTime(t)
+		insert := testenv.CPUTime(t) - start
+		start = testenv.CPUTime(t)
 		sv.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 2}, 0)
-		ratio = min(ratio, float64(cpuTime(t)-start)/float64(max(insert, time.Microsecond)))
+		ratio = min(ratio, float64(testenv.CPUTime(t)-start)/float64(max(insert, time.Microsecond)))
 		if len(sv.reg.rows) != 0 || len(sv.reg.frees) != n {
 			t.Fatalf("%d opens left and %d orphans to look at, want 0 and %d", len(sv.reg.rows), len(sv.reg.frees), n)
 		}
@@ -610,15 +610,6 @@ func TestClosingAFencedSessionsOpensIsLinear(t *testing.T) {
 	if ratio > 8 {
 		t.Fatalf("closing %d opens took %.1f times the CPU registering them did", n, ratio)
 	}
-}
-
-// cpuTime is the CPU time the process has used, user and system.
-func cpuTime(t *testing.T) time.Duration {
-	var u syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
-		t.Fatal(err)
-	}
-	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
 // A replica on the round driver that has not started its shard frees nothing and keeps the

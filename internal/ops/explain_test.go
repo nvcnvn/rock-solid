@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 	"math"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 // Explain pg says of each member whether recovery can read from it and why: an up member of the
@@ -565,9 +567,12 @@ func TestADiskOfAnotherClassSaysItDrainsForIt(t *testing.T) {
 }
 
 // A status build's disks beside 200 disks of a class no pool takes cost about one pass over the
-// classed pool's table, not one per disk.
+// classed pool's table more than with no classed pool, not one pass per disk. Twenty builds are
+// measured against twenty unclassed builds and passes, which allocate as much, in the process's CPU
+// time with the collector off, so neither a runner that deschedules the test nor what the machine
+// pays for fresh heap moves the ratio.
 func TestDisksPassAClassedPoolsTableOnce(t *testing.T) {
-	const n, pgs = 200, 16384
+	const n, pgs, reps = 200, 65536, 20
 	k := &Ctl{Pools: []Pool{{Pool: 1, DiskClass: "ssd"}}, Table: Table{Pools: []PoolTable{{Pool: 1, PGs: make([]PG, pgs)}}}}
 	for i := range k.Table.Pools[0].PGs {
 		for j := range 3 {
@@ -578,27 +583,36 @@ func TestDisksPassAClassedPoolsTableOnce(t *testing.T) {
 		k.Disks = append(k.Disks, RecordedDisk{Disk: uint32(i + 1), Up: true, Class: map[bool]string{true: "ssd", false: "hdd"}[i < n]})
 	}
 	v := &view{ctl: k, table: &k.Table}
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	ratio := math.Inf(1)
+	var ds []DiskStatus
 	for range 5 {
-		start := time.Now()
+		k.Pools[0].DiskClass = ""
+		start := testenv.CPUTime(t)
 		on := 0
-		for _, e := range k.Table.Pools[0].PGs {
-			for _, m := range e.Members {
-				if m.Disk == 2*n {
-					on++
+		for range reps {
+			for _, e := range k.Table.Pools[0].PGs {
+				for _, m := range e.Members {
+					if m.Disk == 2*n {
+						on++
+					}
 				}
 			}
+			ds = v.disks()
 		}
-		pass := time.Since(start)
-		start = time.Now()
-		ds := v.disks()
-		ratio = min(ratio, float64(time.Since(start))/float64(pass))
+		plain := testenv.CPUTime(t) - start
+		k.Pools[0].DiskClass = "ssd"
+		start = testenv.CPUTime(t)
+		for range reps {
+			ds = v.disks()
+		}
+		ratio = min(ratio, float64(testenv.CPUTime(t)-start)/float64(max(plain, time.Microsecond)))
 		if on != 0 || len(ds) != 2*n || ds[2*n-1].ClassDrain != "" {
 			t.Fatalf("%d members on an hdd disk, %d disks, the last %+v", on, len(ds), ds[2*n-1])
 		}
 	}
 	if ratio > 8 {
-		t.Fatalf("the disks beside %d disks of another class took %.0f times one pass over the pool's table", n, ratio)
+		t.Fatalf("the disks beside %d disks of another class took %.0f times the CPU of one pass over the pool's table and a build with no classed pool", n, ratio)
 	}
 }
 

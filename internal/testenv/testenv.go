@@ -4,7 +4,9 @@ package testenv
 
 import (
 	"os"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Skip skips t, saying what the machine lacks, or fails it when CI is "true".
@@ -15,4 +17,14 @@ func Skip(t testing.TB, format string, args ...any) {
 		return
 	}
 	t.Skipf(format, args...)
+}
+
+// CPUTime is the CPU time the process has used, user and system.
+func CPUTime(t testing.TB) time.Duration {
+	t.Helper()
+	var u syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
