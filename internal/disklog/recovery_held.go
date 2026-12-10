@@ -215,17 +215,19 @@ func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
 	r.onHeader(ctx, slot, out)
 }
 
-// headerUnread takes a segment whose first block failed its read and whose block 1, read alone,
-// did not: a header that does not read is damage, and the segment suspect, unless the table or
-// replay finds it a slot segment, whose first block is chunk data a read of its slot finds bad.
-// With block 1 unreadable too a slot segment's first slot cannot be told from records a round
-// wrote there once its slots were freed, so recovery fails on the read error.
+// headerUnread takes a segment whose first block failed its read, with block 1 read alone: a header
+// that does not read is damage, and the segment suspect, unless the table or replay finds it a slot
+// segment, whose first block is chunk data a read of its slot finds bad. Block 1 failing too reads
+// as zeros and is kept in unread, as headerOnly keeps it.
 func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError, out *Output) {
-	if err != core.DiskOK {
-		r.fail(ctx, err, out)
-		return
-	}
 	s, img := r.slotSeg[slot], ctx.Pool.Bytes(r.hdrBufs[slot])
+	if err != core.DiskOK {
+		clear(img[:core.BlockSize])
+		r.unread = append(r.unread, r.sb.LBA(s, 1))
+		if r.unreadErr == nil {
+			r.unreadErr = err
+		}
+	}
 	r.segs[s] = segInfo{state: segSuspect}
 	r.checkFirst(s, img[:core.BlockSize])
 	r.nextHeader(ctx, slot, out)
