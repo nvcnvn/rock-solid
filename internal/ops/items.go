@@ -130,6 +130,10 @@ func (v *view) items(st *Status) {
 		if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == d.Node }); d.Mark == "down" && (i < 0 || st.Nodes[i].Mark != "down") {
 			st.Now = append(st.Now, item("member_down", fmt.Sprintf("disk %d (%s) is down in the cluster map", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
 		}
+		if len(d.Floor.LostPGs) > 0 {
+			text := fmt.Sprintf("disk %d (%s) passed a record it could not read; %s answer peering as lost, each waiting for another member up in every interval the disk was", d.Disk, NodeName(d.Node), count(len(d.Floor.LostPGs), "PG"))
+			st.Now = append(st.Now, item("disk_lost_record", text, explainDisk(d.Disk)))
+		}
 	}
 	for _, r := range v.in.Reads {
 		if f := r.Facts; f != nil && f.Recorder.Error != "" {

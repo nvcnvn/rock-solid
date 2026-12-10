@@ -193,11 +193,12 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 			}
 		}
 		r.answers = slices.Delete(r.answers, i, i+1)
+		lost := r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)))
 		if a.local {
-			r.peerReply(ctx, r.cfg.Disk, a.pg, a.interval, a.id, decided, chunks, out)
+			r.peerReply(ctx, r.cfg.Disk, a.pg, a.interval, a.id, decided, lost, chunks, out)
 			continue
 		}
-		r.frame = AppendPeering(r.frame[:0], &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Chunks: chunks})
+		r.frame = AppendPeering(r.frame[:0], &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Lost: lost, Chunks: chunks})
 		r.sendLong(ctx, a.peer, out)
 	}
 }
@@ -267,12 +268,12 @@ func (r *Replica) peerReplied(ctx *core.Context, peer core.NodeID, p *Peering, o
 		return
 	}
 	if r.peerDisks = r.peerDisksOf(e, r.peerDisks[:0]); slices.Contains(r.peerDisks, p.Disk) || downIn(e, p.Disk) {
-		r.peerReply(ctx, p.Disk, p.PG.PG, p.PG.Interval, p.ID, p.Decided, p.Chunks, out)
+		r.peerReply(ctx, p.Disk, p.PG.PG, p.PG.Interval, p.ID, p.Decided, p.Lost, p.Chunks, out)
 	}
 }
 
-// peerReply records disk's answer to the lead's peering and decides once every up member of the interval answered and a member up in each past interval that could have taken writes did: those since the last activated one with min_live live members and one up.
-func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interval uint32, id core.RequestID, decided uint32, chunks []ChunkPeer, out *ReplicaOutput) {
+// peerReply records disk's answer to the lead's peering and decides once every up member of the interval answered and a member up in each past interval that could have taken writes did, not answering lost: those since the last activated one with min_live live members and one up.
+func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interval uint32, id core.RequestID, decided uint32, lost bool, chunks []ChunkPeer, out *ReplicaOutput) {
 	i := r.lead(pg)
 	if i < 0 {
 		return
@@ -282,8 +283,8 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 	if pr == nil || pr.id != id || l.interval != interval || pr.decided {
 		return
 	}
-	noteReply(pg, interval, disk, decided, chunks, out)
-	rp := peerReply{disk: disk, decided: decided, chunks: slices.Clone(chunks)}
+	noteReply(pg, interval, disk, decided, lost, chunks, out)
+	rp := peerReply{disk: disk, decided: decided, lost: lost, chunks: slices.Clone(chunks)}
 	if j := slices.IndexFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }); j >= 0 {
 		pr.replies[j] = rp
 	} else {
@@ -292,7 +293,7 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 	pl, e := r.table.entry(pg)
 	answered := func(ms []Member, all bool) bool {
 		for _, m := range ms {
-			got := m.Mark == MarkUp && slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == m.Disk })
+			got := m.Mark == MarkUp && slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == m.Disk && (all || vouches(&p, r.plant)) })
 			if all && m.Mark == MarkUp && !got {
 				return false
 			}
@@ -317,8 +318,12 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 	r.decide(ctx, i, out)
 }
 
-func noteReply(pg core.PGID, interval, disk, decided uint32, chunks []ChunkPeer, out *ReplicaOutput) {
-	out.note(trace.OutReply, pgField(pg), uint64(interval), uint64(disk), uint64(decided), 0)
+func noteReply(pg core.PGID, interval, disk, decided uint32, lost bool, chunks []ChunkPeer, out *ReplicaOutput) {
+	var l uint64
+	if lost {
+		l = 1
+	}
+	out.note(trace.OutReply, pgField(pg), uint64(interval), uint64(disk), uint64(decided), l)
 	for j := range chunks {
 		c := &chunks[j]
 		var list uint64

@@ -1,6 +1,11 @@
 package ops
 
-import "github.com/nvcnvn/rock-solid/internal/core"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 // Segments is a disk log's segments by state, the reserve among the free, and its used ones by
 // live share: LiveTenths[i] counts those whose live blocks fill at least i tenths of a segment.
@@ -90,7 +95,9 @@ type LogSpace struct {
 // floor (Held, whether gated, its PG and age, and whether its record failed to read when the store went to log it again), the log bytes the store's own writes made durable
 // since it, relogs and cleaning aside (since the store opened, for a write replay held), the segments and chunk slots the
 // cleaner keeps for the floor, whether the store is short of clean_free while they wait, and the
-// disk's replay window, max_replay_bytes.
+// disk's replay window, max_replay_bytes. Lost is the LSN of a durable record past the floor that
+// the store's last replay could not read, 0 for none, and LostPGs the disk's PGs that answer
+// peering as lost until each persists its next decision.
 type ReplayFloor struct {
 	Held         bool      `json:"held"`
 	Gated        bool      `json:"gated"`
@@ -103,4 +110,22 @@ type ReplayFloor struct {
 	Slots        uint32    `json:"waiting_slots"`
 	CleanerShort bool      `json:"cleaner_short"`
 	WindowBytes  uint64    `json:"window_bytes"`
+	Lost         uint64    `json:"lost_lsn,omitempty"`
+	LostPGs      []PGName  `json:"lost_pgs,omitempty"`
+}
+
+// lostText is explain disk's line on a lost record its store's replay passed, "" for none.
+func (f *ReplayFloor) lostText() string {
+	if f.Lost == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("lost     replay passed a durable record at LSN %d it could not read; ", f.Lost)
+	if len(f.LostPGs) == 0 {
+		return s + "every PG of the disk has decided since, listing it for what it may lack\n"
+	}
+	names := make([]string, len(f.LostPGs))
+	for i, p := range f.LostPGs {
+		names[i] = fmt.Sprintf("%d.%d", p.Pool, p.PG)
+	}
+	return s + fmt.Sprintf("PG %s answer peering as lost until each persists its next decision, which waits for another member of each interval the disk was up in and lists it for what it may lack\n", strings.Join(names, ", "))
 }

@@ -451,6 +451,26 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "lost_lsn": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lost_pgs": {
+                "items": {
+                  "properties": {
+                    "pg": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "pool": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "pg": {
                 "minimum": 0,
                 "type": "integer"

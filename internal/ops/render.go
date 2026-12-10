@@ -511,6 +511,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		} else if f.Slots > 0 {
 			b.WriteString(f.slotsWait())
 		}
+		b.WriteString(d.Floor.lostText())
 		if s := d.Space; s.ReserveSegments != 0 {
 			b.WriteString(fmt.Sprintf("log      %d segments free, reserve %d, %d lent; durable LSN %d, a restart loads the manifest at LSN %d, replay floor %d, newest replay point %d",
 				s.FreeSegments, s.ReserveSegments, s.LentSegments, s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN))

@@ -300,6 +300,7 @@ type Peering struct {
 	PG      PGFields
 	Disk    uint32
 	Decided uint32
+	Lost    bool
 	Chunks  []ChunkPeer
 	Missing []ChunkVersion
 }
@@ -741,7 +742,7 @@ func DecodeProbeReply(b []byte, data int, p *ProbeReply) error {
 // AppendPeering appends p's frame.
 func AppendPeering(dst []byte, p *Peering) []byte {
 	dst = le.AppendUint32(le.AppendUint32(appendPG(appendHead(dst, p.Kind, p.ID), &p.PG), p.Disk), p.Decided)
-	dst = le.AppendUint32(dst, uint32(len(p.Chunks)))
+	dst = le.AppendUint32(appendBool(dst, p.Lost), uint32(len(p.Chunks)))
 	for _, c := range p.Chunks {
 		dst = le.AppendUint64(le.AppendUint64(c.Chunk.AppendTo(dst), c.Whole), c.Logged)
 		f := byte(0)
@@ -769,7 +770,7 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 	r, err := open(b, data, KindPeer, KindPeerReply, KindPersist, KindPersistAck)
 	p.Kind, p.ID = r.kind, r.id
 	p.PG = r.pg()
-	p.Disk, p.Decided = r.u32(), r.u32()
+	p.Disk, p.Decided, p.Lost = r.u32(), r.u32(), r.bool()
 	p.Chunks = p.Chunks[:0]
 	for n := r.count(chunkPeerSize); n > 0; n-- {
 		c := ChunkPeer{Chunk: r.chunk(), Whole: r.u64(), Logged: r.u64()}
@@ -781,7 +782,7 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 		p.Chunks = append(p.Chunks, c)
 	}
 	p.Missing = r.chunkVersions(p.Missing[:0])
-	if p.Disk == 0 || p.Kind != KindPeerReply && len(p.Chunks) > 0 || p.Kind != KindPersist && len(p.Missing) > 0 ||
+	if p.Disk == 0 || p.Kind != KindPeerReply && (len(p.Chunks) > 0 || p.Lost) || p.Kind != KindPersist && len(p.Missing) > 0 ||
 		p.Decided != 0 && p.Kind != KindPeerReply && p.Kind != KindPersistAck {
 		r.bad = true
 	}

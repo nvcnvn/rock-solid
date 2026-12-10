@@ -233,6 +233,21 @@ func TestStatusItemsShowTheirRulesAction(t *testing.T) {
 // Explain disk of a full disk gives the store's side, whether it is full and the decision room
 // (free segments against the reserve, the segment lent to decisions), and its rejoin line never
 // says "sooner": no PG's need brings back a disk with no room for a decision.
+func TestExplainDiskNamesALostRecordAndThePGsStillLost(t *testing.T) {
+	c := degraded()
+	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Floor.Lost, k.Floor.LostPGs = 812, []PGName{{Pool: 1, PG: 0}, {Pool: 1, PG: 2}}
+	s, _ := c.status().Explain("disk", "3")
+	if want := "lost     replay passed a durable record at LSN 812 it could not read; PG 1.0, 1.2 answer peering as lost until"; !strings.Contains(s, want) {
+		t.Errorf("explain disk lacks %q:\n%s", want, s)
+	}
+	k.Floor.LostPGs = nil
+	if s, _ = c.status().Explain("disk", "3"); !strings.Contains(s, "at LSN 812 it could not read; every PG of the disk has decided since") {
+		t.Errorf("explain disk does not say every PG decided:\n%s", s)
+	}
+}
+
 func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
 	c := degraded()
 	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })

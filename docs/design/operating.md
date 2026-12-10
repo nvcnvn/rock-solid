@@ -178,7 +178,7 @@ Ceph's three levels were rejected: `HEALTH_WARN` covers both a rebuilding PG and
 | The newest metadata export failed verification | At risk | The metadata may already be damaged, and a restore from the newest verified export, which retention always keeps, loses every change since it ([Metadata exports](safe-operations.md#metadata-exports)) |
 | No metadata export recorded for twice the time within which the next is due | At risk | Exports have stopped: a run that fails before its verdict records nothing, and every day without one is a day a restore would lose ([Metadata exports](safe-operations.md#metadata-exports)) |
 | The control-plane group, or a metadata group with a majority up, electing a leader, within a failover | Degraded | Sessions renew, and the group commits, again once it has one ([Health states](#health-states)) |
-| A member down, refill pending | Degraded | [Down is not gone](epochs.md#epoch-changes-and-failure-detection): the deadline is its refill |
+| A member down, refill pending | Degraded | [Down is not gone](down-members.md#down-is-not-gone): the deadline is its refill |
 | A node in `maintenance` | Degraded | Its PGs write to fewer copies by the operator's choice ([Writes and `min_live`](pools.md#pools-and-redundancy)) |
 | A PG primary's oldest client write unanswered for 5 s, five `member_timeout`s | Degraded | A member silent that long should be marked down and the write answered on the rest, so the write waits on what the detector misses: a member that acknowledges nothing yet answers probes, its own log, a flush, or a hold behind a recovery or a new interval; the item and `explain pg` name the disks it waits on |
 | A halted replica | Degraded | It serves nothing until replaced; mixed releases halt more |

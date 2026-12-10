@@ -1,0 +1,207 @@
+package disklog
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// take puts the next record in LSN order into the chain, or past its end.
+func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
+	lsn := d.Record.LSN
+	if lsn > r.expected && !torn && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
+		r.lost = cmp.Or(r.lost, r.expected)
+		r.expected = lsn
+	}
+	switch {
+	case torn || r.gapped:
+	case lsn == r.expected:
+		r.count(d, seg)
+		if !merge {
+			r.deliver(d, seg, block, out)
+		}
+		r.expected++
+		return
+	case lsn < r.expected:
+		r.fail(ctx, &CorruptError{LSN: lsn}, out)
+		return
+	case r.pastGaps:
+		r.count(d, seg)
+		if !merge {
+			r.deliver(d, seg, block, out)
+		}
+		r.expected = lsn + 1
+		return
+	}
+	r.doubt(d, torn)
+	r.gapped = !r.pastGaps
+	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, unread: d.unread})
+}
+
+// hole is a place a lane's scan read no record at, an unreadable block or a header that failed to
+// decode, which may hide a lost record: one of LSN lo to hi, between the lane's records around it.
+type hole struct {
+	lane   int
+	lo, hi uint64
+	used   bool
+}
+
+// openHole is the hi of a hole no header after it in its lane bounds yet.
+const openHole = math.MaxUint64
+
+// placeHoles bounds the open holes of lane s by the header found after them, of LSN lsn.
+func (r *Recovery) placeHoles(s int, lsn uint64) {
+	for i := range r.holes {
+		if h := &r.holes[i]; h.lane == s && h.hi == openHole {
+			h.hi = lsn - 1
+		}
+	}
+}
+
+// fillHoles reports whether each missing LSN from g up to lsn has an unused hole placed to hide it,
+// and uses them: a hole elsewhere in the log hides no record of these LSNs.
+func (r *Recovery) fillHoles(g, lsn uint64) bool {
+	var pick []int
+	for m := g; m < lsn; m++ {
+		i := 0
+		for ; i < len(r.holes); i++ {
+			if h := &r.holes[i]; !h.used && h.lo <= m && m <= h.hi && !slices.Contains(pick, i) {
+				break
+			}
+		}
+		if i == len(r.holes) {
+			return false
+		}
+		pick = append(pick, i)
+	}
+	for _, i := range pick {
+		r.holes[i].used = true
+	}
+	return true
+}
+
+// endReplay applies the rules of "Recovery" in docs/design/on-disk-format.md. A segment header fits in one
+// sector, so a torn write leaves it whole or as it was, and a damaged one over records past
+// the replay point is damage. The first missing LSN g ends the log only if no record header
+// names g or later durable, every record header found past it lies within the commit_depth
+// rounds that can be in flight, and no durable manifest lies past it; the manifest's LSN is past every LSN its usage table lists, so
+// replay cannot miss a record of a segment the table lists without ending before it.
+func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+	if len(r.unread) > 0 && r.lost == 0 {
+		r.fail(ctx, r.unreadErr, out)
+		return
+	}
+	var damaged, repeated uint64
+	for _, f := range r.found {
+		info := &r.segs[f.segment]
+		if info.state != segSuspect && info.state != segQuarantined {
+			if f.repeat && (repeated == 0 || f.lsn < repeated) {
+				repeated = f.lsn
+			}
+			continue
+		}
+		if f.lsn > r.minReplay && (damaged == 0 || f.lsn < damaged) {
+			damaged = f.lsn
+		}
+		info.state = segQuarantined
+		info.newest = max(info.newest, f.lsn)
+	}
+	g := r.expected
+	switch {
+	case damaged != 0:
+		r.fail(ctx, &CorruptError{LSN: damaged}, out)
+		return
+	case repeated != 0:
+		r.fail(ctx, &CorruptError{LSN: repeated}, out)
+		return
+	case r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.maxDurable >= g || r.manifestPos.LSN >= g:
+		r.fail(ctx, &CorruptError{LSN: g}, out)
+		return
+	}
+	r.durable = g - 1
+	if r.stopEarly && r.durable > 0 {
+		r.durable--
+	}
+	if r.lost == 0 && r.dropsUnread() {
+		r.fail(ctx, r.unreadErr, out)
+		return
+	}
+	for _, f := range r.found {
+		if info := &r.segs[f.segment]; f.lsn > r.durable && info.state == segSlot {
+			// A round in flight opened the segment for records, which it does only once every
+			// slot of it was freed: the slots the table or replay name were rewritten since.
+			info.state, info.slots = segFree, 0
+		}
+	}
+	for s := range r.segs {
+		info := &r.segs[s]
+		if info.state == segSuspect && info.listed {
+			info.state = segQuarantined
+		}
+		switch info.state {
+		case segSuspect:
+			info.state = segFree
+		case segQuarantined:
+			r.quarantined = append(r.quarantined, uint32(s))
+		}
+	}
+	r.resume = make([]cursor, len(r.lanes))
+	for s := range r.lanes {
+		st := &r.lanes[s]
+		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state != segUsed })
+		if len(st.segs) == 0 {
+			continue
+		}
+		seg := st.segs[len(st.segs)-1]
+		c := cursor{segment: seg, seq: r.segs[seg].seq, next: 1}
+		for _, t := range st.tail {
+			if t.seg == seg && t.lsn <= r.durable {
+				c.next = max(c.next, t.end)
+			}
+		}
+		r.resume[s] = c
+	}
+	for _, f := range r.found {
+		if f.lsn > r.durable {
+			if r.segs[f.segment].state == segSlot {
+				panic(fmt.Sprintf("disklog: erasing a record at block %d of slot segment %d, whose slots are in use", f.block, f.segment))
+			}
+			r.erase = append(r.erase, f)
+		}
+	}
+	r.phase = recErase
+	if len(r.erase) == 0 {
+		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+		return
+	}
+	zero := r.hdrBufs[0]
+	clear(ctx.Pool.Bytes(zero))
+	r.eraseLeft = len(r.erase)
+	for _, f := range r.erase {
+		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+	}
+}
+
+// markSlots makes a slot segment of each segment the records replayed past the manifest's base
+// write slots of, whatever its first block holds, which is chunk data that may even read as a
+// segment header of this log. Only records of the segment's own newer than every slot write
+// make it a log segment, opened again once its slots were freed; a segment opened again whose
+// first round never became durable holds nothing, and its slots, freed, free it. A segment read
+// in full because its first block did not decode is not damaged: records found there lie in chunk
+// data, or are a round in flight that opened it again, and are erased as any past the end.
+func (r *Recovery) markSlots() {
+	for s := range r.segs {
+		info := &r.segs[s]
+		switch {
+		case info.marks == 0, info.state == segQuarantined:
+		case info.state == segUsed && info.newest > info.markNewest:
+		case info.state == segSlot:
+			info.slots, info.newest = info.slots|info.marks, max(info.newest, info.markNewest)
+		default:
+			info.state, info.slots, info.newest = segSlot, info.marks, info.markNewest
+		}
+	}
+}

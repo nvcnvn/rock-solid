@@ -108,7 +108,7 @@ const (
 	OutLogged
 	// OutCommitted, a client answered OK: chunk version.
 	OutCommitted
-	// OutReply, a member's answer to peering reaching its primary: pg interval disk decided. One OutReplyChunk per chunk follows.
+	// OutReply, a member's answer to peering reaching its primary: pg interval disk decided lost. One OutReplyChunk per chunk follows.
 	OutReply
 	// OutReplyChunk is one chunk of the OutReply before it: disk chunk whole logged list; list is the listed version plus 1, or 0 for none.
 	OutReplyChunk
@@ -334,7 +334,7 @@ var schemas = [numNames]schema{
 	OutOrder:          {"Order", KindOutput, []field{{"id", typeNum}, fChunk, fVer, {"identity", typeNum}}},
 	OutLogged:         {"Logged", KindOutput, []field{fChunk, fVer}},
 	OutCommitted:      {"Committed", KindOutput, []field{fChunk, fVer}},
-	OutReply:          {"PeerReply", KindOutput, []field{fPG, fIv, fDisk, {"decided", typeNum}}},
+	OutReply:          {"PeerReply", KindOutput, []field{fPG, fIv, fDisk, {"decided", typeNum}, {"lost", typeBool}}},
 	OutReplyChunk:     {"PeerChunk", KindOutput, []field{fDisk, fChunk, {"whole", typeNum}, {"logged", typeNum}, {"list", typeNum}}},
 	OutDecide:         {"Decide", KindOutput, []field{fPG, fIv}},
 	OutKept:           {"Kept", KindOutput, []field{fChunk, {"kept", typeNum}}},

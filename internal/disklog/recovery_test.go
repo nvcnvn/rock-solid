@@ -29,6 +29,20 @@ func (h *harness) wantLSNs(res *recovered, want []uint64) {
 	}
 }
 
+// recOffsetByte is a byte of a record header's own block offset: a header damaged there no longer
+// names its place, so replay cannot tell it from a missing record and finds the log corrupt.
+const recOffsetByte = 13
+
+// wantLostOrCorrupt fails the test unless recovery passed lsn as a lost record or found the log
+// corrupt there, as for a damaged header whichever byte of its prelude the damage hit.
+func wantLostOrCorrupt(t testing.TB, res *recovered, lsn uint64) {
+	t.Helper()
+	if res.err == nil && res.lost == lsn {
+		return
+	}
+	wantCorrupt(t, res, lsn)
+}
+
 func wantCorrupt(t testing.TB, res *recovered, lsn uint64) {
 	t.Helper()
 	var ce *disklog.CorruptError
@@ -597,7 +611,7 @@ func TestRecoverRefusesToDropADurableManifest(t *testing.T) {
 	h.submit(disklog.Hot, h.chunkWrite(30, 0, 2, 30))
 	h.step(0)
 	h.crashLanding(h.geo.LBA(3, 0))
-	h.disk.FlipBit(r21.LBA, 10, 1)
+	h.disk.FlipBit(r21.LBA, recOffsetByte, 1)
 	wantCorrupt(t, h.recover(disklog.ModeRebuild), 21)
 	res := h.reopen()
 	if res.durable != 22 || res.manifest != m {
@@ -659,7 +673,6 @@ func TestRecoveryThatEndsCorruptWritesNothing(t *testing.T) {
 		lsn    uint64
 	}{
 		{"none", func(*harness) {}, 0},
-		{"a bit of record 2's header", func(h *harness) { h.disk.FlipBit(9, 30, 0x80) }, 2},
 		{"a bit of segment 3's header", func(h *harness) { h.disk.FlipBit(12, 30, 1) }, 3},
 	}
 	modes := []struct {
@@ -894,17 +907,17 @@ func TestRecoverEndsTheLogOnlyWhereNoLaterHeaderNamesItDurable(t *testing.T) {
 		},
 		{
 			name: "depth 1, record 4's header damaged", depth: 1, open: 1, write: allDurable,
-			lose:  func(h *harness) { h.disk.FlipBit(74, 60, 1) },
+			lose:  func(h *harness) { h.disk.FlipBit(74, recOffsetByte, 1) },
 			names: map[core.LBA]uint64{lsn5: 4}, corrupt: 4,
 		},
 		{
 			name: "depth 1, record 3's header damaged", depth: 1, open: 1, write: allDurable,
-			lose:  func(h *harness) { h.disk.FlipBit(71, 60, 1) },
+			lose:  func(h *harness) { h.disk.FlipBit(71, recOffsetByte, 1) },
 			names: map[core.LBA]uint64{lsn4: 3, lsn5: 4}, corrupt: 3,
 		},
 		{
 			name: "depth 2, round 5 begun after round 4 was durable, record 4's header damaged", depth: 2, open: 2, write: allDurable,
-			lose:  func(h *harness) { h.disk.FlipBit(74, 60, 1) },
+			lose:  func(h *harness) { h.disk.FlipBit(74, recOffsetByte, 1) },
 			names: map[core.LBA]uint64{lsn5: 4}, corrupt: 4,
 		},
 		{
@@ -919,7 +932,7 @@ func TestRecoverEndsTheLogOnlyWhereNoLaterHeaderNamesItDurable(t *testing.T) {
 		},
 		{
 			name: "written at depth 1, opened at depth 2, record 4's header damaged", depth: 1, open: 2, write: allDurable,
-			lose:  func(h *harness) { h.disk.FlipBit(74, 60, 1) },
+			lose:  func(h *harness) { h.disk.FlipBit(74, recOffsetByte, 1) },
 			names: map[core.LBA]uint64{lsn5: 4}, corrupt: 4,
 		},
 		{

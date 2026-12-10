@@ -44,6 +44,9 @@ epoch/ci-image.cfg	654
 epoch/ci-late-ask.cfg	386
 epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
+epoch/ci-lost.cfg	84
+epoch/ci-lost-fill-source.cfg	166
+epoch/ci-lost-two-blocks.cfg	459
 epoch/ci-lone-clean-maint.cfg	5
 epoch/ci-maint-expiry.cfg	436
 epoch/ci-moves-faults.cfg	702
@@ -139,6 +142,8 @@ epoch/neg-lister-orders.cfg	300
 epoch/neg-lister-vetoes.cfg	197
 epoch/neg-log-out-of-order.cfg	13
 epoch/neg-log-past-failed.cfg	13
+epoch/neg-lost-counts.cfg	25
+epoch/neg-lost-replay-clears.cfg	17
 epoch/neg-map-on-demote.cfg	251
 epoch/neg-map-on-replay.cfg	273
 epoch/neg-margin-exact.cfg	130

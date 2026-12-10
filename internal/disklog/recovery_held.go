@@ -28,6 +28,23 @@ func (r *Recovery) unsure(d *DecodedRecord) bool {
 	return !r.gapped && lsn == r.expected && (d.Layout.SlotBlocks > 0 || d.rot) && lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
+// waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
+// header found so far vouches for, which a later header may yet show lost rather than torn.
+func (r *Recovery) waits(d *DecodedRecord) bool {
+	return r.unsure(d) || !r.gapped && d.Record.LSN > r.expected && !r.vouched(r.expected)
+}
+
+// vouched reports a missing LSN g that was durable, by the tail rule: a header found names it
+// durable or lies commit_depth or more LSNs past it, or a segment header names a manifest at or
+// past it.
+func (r *Recovery) vouched(g uint64) bool {
+	return r.maxDurable >= g || r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.manifestPos.LSN >= g
+}
+
+// Lost is the first LSN of a durable record replay passed because no read found it, 0 for none:
+// what it held is unknown.
+func (r *Recovery) Lost() uint64 { return r.lost }
+
 // hold copies a lane's head out of the lane's window, so the lane reads on.
 func (r *Recovery) hold(x *laneScan, merge bool) {
 	img := slices.Clone(x.headImg)

@@ -7,13 +7,17 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, its chunks, and, for an up member of the interval peered, the missing list the decision gives it.
+// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), its chunks, and, for an up member of the interval peered, the missing list the decision gives it.
 type peerReply struct {
 	disk    uint32
 	decided uint32
+	lost    bool
 	chunks  []ChunkPeer
 	list    []ChunkVersion
 }
+
+// vouches reports whether a reply counts as evidence for the keep rule. One answering lost does not: its log passed a record of unknown content, so it vetoes nothing, raises no interval, offers no candidate and stands for no interval it was up in, as a member peering did not reach; it still gets its list.
+func vouches(r *peerReply, plant replicaPlants) bool { return !r.lost || plant.lostCounts }
 
 // keptChunk is peering's decision on a chunk: the version it keeps, whether no member it reached holds that version whole with nothing newer logged and nothing listed, so none can serve it, whether the primary's copy is its image (pgImage), and whether that copy may differ from the kept version's, so a merge on it waits for recovery: its index maps another version once it settled the chunk, or it is no image, its store having listed the chunk before, which leaves blocks below the chunk's newest version that may miss a kept version or hold a dropped one.
 type keptChunk struct {
@@ -54,8 +58,10 @@ func upIn(e *PGEntry, disk, i uint32) bool {
 // keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. A version in doubt counts as held: its record's block may have rotted after it was acknowledged, and the member, holding less, is listed and refilled. Members report their newest whole version, which suffices beside the version in doubt: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it, unless a member that lost it holds it in doubt while the others hold it only below a newer version; so a version in doubt is a candidate too, unless sourced finds it lost on every copy. A member is left off the list only if it holds the kept version as its newest, logged nothing later and lists nothing.
 func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, plant replicaPlants) ([]replyChunk, []keptChunk) {
 	ls := e.Activated
-	for _, r := range replies {
-		ls = max(ls, r.decided)
+	for i := range replies {
+		if vouches(&replies[i], plant) {
+			ls = max(ls, replies[i].decided)
+		}
 	}
 	all = all[:0]
 	for i := range replies {
@@ -78,7 +84,9 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		g := all[lo:hi]
 		k := keepChunk(e, replies, g, ls, plant)
 		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *ChunkPeer) bool { return leftOff(c, k.kept, plant) }) && !plant.neverUnfound &&
-			!slices.ContainsFunc(g, func(c replyChunk) bool { return downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept) })
+			!slices.ContainsFunc(g, func(c replyChunk) bool {
+				return vouches(&replies[c.reply], plant) && downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept)
+			})
 		dst = append(dst, k)
 		for i := range replies {
 			r := &replies[i]
@@ -138,7 +146,7 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 	own := plant.ownInterval
 	for _, c := range g {
 		switch {
-		case own || replies[c.reply].decided != ls:
+		case own || replies[c.reply].decided != ls || !vouches(&replies[c.reply], plant):
 		case c.Listed:
 			k.kept = max(k.kept, c.Kept)
 		case intervalOf(c.Whole) < ls:
@@ -146,6 +154,9 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 		}
 	}
 	for _, c := range g {
+		if !vouches(&replies[c.reply], plant) {
+			continue
+		}
 		for _, v := range [2]uint64{c.Whole, c.Doubt} {
 			if v > k.kept && (own || intervalOf(v) >= ls) && (v == c.Whole || sourced(e, replies, g, v, plant)) && keeps(e, replies, g, v, plant) {
 				k.kept = v
@@ -160,14 +171,14 @@ func keepChunk(e *PGEntry, replies []peerReply, g []replyChunk, ls uint32, plant
 // it whole, as a crash tearing it on every member leaves it, is dropped rather than kept with no source; one a member
 // down at peering may hold is kept, unfound until that member answers.
 func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant replicaPlants) bool {
-	if slices.ContainsFunc(g, func(c replyChunk) bool { return c.Whole >= v }) {
+	if slices.ContainsFunc(g, func(c replyChunk) bool { return c.Whole >= v && vouches(&replies[c.reply], plant) }) {
 		return true
 	}
 	if plant.doubtReachedOnly {
 		return false
 	}
 	return slices.ContainsFunc(membersIn(e, intervalOf(v)), func(m Member) bool {
-		return m.Mark == MarkUp && !slices.ContainsFunc(replies, func(r peerReply) bool { return r.disk == m.Disk })
+		return m.Mark == MarkUp && !slices.ContainsFunc(replies, func(r peerReply) bool { return r.disk == m.Disk && vouches(&r, plant) })
 	})
 }
 
@@ -175,7 +186,7 @@ func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant re
 func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant replicaPlants) bool {
 	lister, other := false, false
 	for i, r := range replies {
-		if upIn(e, r.disk, intervalOf(v)) && !holds(g, i, v) {
+		if vouches(&r, plant) && upIn(e, r.disk, intervalOf(v)) && !holds(g, i, v) {
 			if lists(g, i) || upIn(e, r.disk, e.Interval) && torn(g, i) {
 				lister = true
 			} else {
@@ -193,7 +204,7 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 		return false
 	}
 	for i, r := range replies {
-		if upIn(e, r.disk, e.Interval) && !holds(g, i, v) {
+		if vouches(&r, plant) && upIn(e, r.disk, e.Interval) && !holds(g, i, v) {
 			return false
 		}
 	}

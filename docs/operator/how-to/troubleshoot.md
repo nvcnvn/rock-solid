@@ -130,6 +130,11 @@ uses it.
 - **Unfound chunks:** a PG lists chunks that no copy it can reach holds clean, after disks were lost.
   `explain pg` names them and which disks could still hold them. Bring a disk back if you can. If none
   will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
+- **A disk past a lost record** (`disk_lost_record`): a restart found a log record it could not read
+  on that disk, and its PGs don't trust what the disk says until each decides again. That needs
+  another member of each PG up; usually it clears by itself within seconds. A PG that stays stuck had
+  no other member up while the disk was: `explain disk` names the PGs and `explain pg` what its
+  peering waits on. Bring one of them back; if none will return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds).
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.

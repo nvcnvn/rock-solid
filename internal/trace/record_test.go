@@ -51,7 +51,7 @@ var everyName = []string{
 	"1000255 2 output pass=81 Order id=1 chunk=9 version=4294967297 identity=4294967297",
 	"1000255 2 output pass=81 Logged chunk=9 version=4294967297",
 	"1000255 2 output pass=81 Committed chunk=9 version=4294967297",
-	"1000255 2 output pass=81 PeerReply pg=1 interval=2 disk=2 decided=1",
+	"1000255 2 output pass=81 PeerReply pg=1 interval=2 disk=2 decided=1 lost=0",
 	"1000255 2 output pass=81 PeerChunk disk=2 chunk=9 whole=4294967297 logged=4294967297 list=0",
 	"1000255 2 output pass=81 Decide pg=1 interval=2",
 	"1000255 2 output pass=81 Kept chunk=9 kept=4294967297",
