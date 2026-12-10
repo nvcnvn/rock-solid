@@ -216,3 +216,28 @@ func TestRecorderFactsSteadyLeavesOutAHealthyDisksWorkAges(t *testing.T) {
 		t.Errorf("a merge stuck two minutes reads as the healthy disk's steady form %s", k)
 	}
 }
+
+// A wall clock set a year ahead and then stepped back to the right time still has the recorder
+// delete files ended before -recorder-keep ago, by the time they were written.
+func TestRecorderKeepAfterTheClockStepsBack(t *testing.T) {
+	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	w := &recWriter{dir: t.TempDir(), keep: 5 * time.Hour, bytes: 1 << 30}
+	defer w.close()
+	if err := w.write(t0.Add(365*24*time.Hour), 0, []byte("x\n")); err != nil {
+		t.Fatal(err)
+	}
+	w.close()
+	w = &recWriter{dir: w.dir, keep: 5 * time.Hour, bytes: 1 << 30}
+	for i := range 48 {
+		if err := w.write(t0.Add(time.Duration(i)*time.Hour), 0, []byte("x\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs, err := recFiles(w.dir, t0.Add(47*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) > 8 {
+		t.Fatalf("a 5 h keep holds %d hourly files two days after the step back", len(fs))
+	}
+}
