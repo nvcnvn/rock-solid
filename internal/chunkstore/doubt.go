@@ -13,16 +13,27 @@ import (
 // decision of its PG is applied; no chunk may use it.
 const DoubtPool core.PoolID = ResendPool - 1
 
+// LostPool is the pool ID the index keeps, laid out as under DoubtPool, the chunks a replay found
+// named after a lost record, which the store reports whole at no version until their PG decides.
+const LostPool core.PoolID = DoubtPool - 1
+
 const doubtKeySize = 4 + chunkKeySize
 
-func (x *Index) doubtKey(pool core.PoolID, c core.ChunkID) []byte {
-	x.key = appendChunkPrefix(binary.BigEndian.AppendUint32(x.key[:0], uint32(DoubtPool)), pool, c)
-	return x.key
-}
-
 // KeepDoubt keeps version v of chunk c in doubt, unless the index keeps a newer one already.
-func (x *Index) KeepDoubt(pool core.PoolID, c core.ChunkID, v uint64) {
-	k := x.doubtKey(pool, c)
+func (x *Index) KeepDoubt(pool core.PoolID, c core.ChunkID, v uint64) { x.keep(DoubtPool, pool, c, v) }
+
+// KeepLost keeps chunk c, named at version v after a lost record, unless the index keeps a newer one.
+func (x *Index) KeepLost(pool core.PoolID, c core.ChunkID, v uint64) { x.keep(LostPool, pool, c, v) }
+
+// Doubts appends the versions the index keeps in doubt, as chunk writes.
+func (x *Index) Doubts(dst []disklog.Entry) []disklog.Entry { return x.kept(DoubtPool, dst) }
+
+// Lost appends the chunks the index keeps as named after a lost record, as chunk writes.
+func (x *Index) Lost(dst []disklog.Entry) []disklog.Entry { return x.kept(LostPool, dst) }
+
+func (x *Index) keep(under, pool core.PoolID, c core.ChunkID, v uint64) {
+	k := appendChunkPrefix(binary.BigEndian.AppendUint32(x.key[:0], uint32(under)), pool, c)
+	x.key = k
 	if old, ok := x.tree.Get(k); ok && binary.LittleEndian.Uint64(old) >= v {
 		return
 	}
@@ -30,9 +41,8 @@ func (x *Index) KeepDoubt(pool core.PoolID, c core.ChunkID, v uint64) {
 	x.must(x.tree.Put(k, x.val))
 }
 
-// Doubts appends the versions the index keeps in doubt, as chunk writes.
-func (x *Index) Doubts(dst []disklog.Entry) []disklog.Entry {
-	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(DoubtPool))
+func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(under))
 	x.tree.Iter(&x.it)
 	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
 		k := x.it.Key()
@@ -46,16 +56,18 @@ func (x *Index) Doubts(dst []disklog.Entry) []disklog.Entry {
 	return dst
 }
 
-// decideDoubt applies decision marker e, which also ends the doubt of its PG's chunks: the
-// decision kept such a version and lists the chunk for it, or dropped it.
+// decideDoubt applies decision marker e, which also ends the doubt and lostness of its PG's chunks:
+// the decision kept such a version and lists the chunk for it, or dropped it.
 func (x *Index) decideDoubt(e *disklog.Entry) {
 	x.decide(e)
-	x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(DoubtPool)), uint32(e.Pool))
 	var gone [][]byte
-	x.tree.Iter(&x.it)
-	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
-		if k := x.it.Key(); core.PGIndexOf(binary.BigEndian.Uint64(k[8:]), uint32(e.Length)) == e.Owner {
-			gone = append(gone, bytes.Clone(k))
+	for _, under := range []core.PoolID{DoubtPool, LostPool} {
+		x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(under)), uint32(e.Pool))
+		x.tree.Iter(&x.it)
+		for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
+			if k := x.it.Key(); core.PGIndexOf(binary.BigEndian.Uint64(k[8:]), uint32(e.Length)) == e.Owner {
+				gone = append(gone, bytes.Clone(k))
+			}
 		}
 	}
 	for _, k := range gone {

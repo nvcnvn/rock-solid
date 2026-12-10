@@ -352,3 +352,45 @@ func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
 		t.Fatalf("the store hosting a shard opened past a lost record: %v", err)
 	}
 }
+
+// A checkpoint past the lost record, then a second restart before PG 0 decides: replay no longer
+// passes the record, and the store must still report b, written after it, whole at no version.
+func TestALostRecordsChunksStayInDoubtPastACheckpoint(t *testing.T) {
+	h := newRecoveryHarness(t)
+	a, b := core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}
+	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
+	h.sync(h.memberWrite(b, 0, 1, MakeVersion(3, 1), 2))
+	x, ok := h.s.Index().Lookup(testPool, b, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of b's block")
+	}
+	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
+	h.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	restart(h)
+	lost := h.s.LostLSN()
+	if h.s.Err() != nil || lost == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d; want open past a lost record", h.s.Err(), lost)
+	}
+	for i := uint32(1); h.s.Log().ReplayFloor() <= lost; i++ {
+		if i == 500 {
+			t.Fatalf("replay floor %d, not past the lost record %d after %d writes", h.s.Log().ReplayFloor(), lost, i)
+		}
+		h.sync(h.memberWrite(a, uint16(i%8), 1, MakeVersion(4, i), byte(i)))
+	}
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() != 0 {
+		t.Fatalf("the second open: %v, lost LSN %d; want a replay past the checkpoint alone", h.s.Err(), h.s.LostLSN())
+	}
+	if !h.s.LostPG(testPool, 0, 1) {
+		t.Fatal("PG 0 is no longer lost after the second restart")
+	}
+	got, _ := h.peerState(0, 1)
+	for _, p := range got {
+		if p.Chunk == b && p.Whole != 0 {
+			t.Fatalf("b, written after the lost record, reports %+v after the second restart; want whole at no version", p)
+		}
+	}
+}

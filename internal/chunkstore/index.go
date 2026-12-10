@@ -1108,7 +1108,7 @@ func (x *Index) Check() error {
 				return fmt.Errorf("resend table key %x outside its PGs", k)
 			}
 			prefix = prefix[:0]
-		case len(k) == doubtKeySize && core.PoolID(binary.BigEndian.Uint32(k)) == DoubtPool && len(v) == 8:
+		case len(k) == doubtKeySize && (core.PoolID(binary.BigEndian.Uint32(k)) == DoubtPool || core.PoolID(binary.BigEndian.Uint32(k)) == LostPool) && len(v) == 8:
 			prefix = prefix[:0]
 		case len(k) == chunkKeySize:
 			if _, ok := decodeChunk(v); !ok {

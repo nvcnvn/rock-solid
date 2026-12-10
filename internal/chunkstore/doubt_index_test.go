@@ -7,8 +7,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
-// The index keeps a chunk's newest version in doubt across checkpoints, and a decision of the
-// chunk's PG ends it, sparing the other PGs' doubt.
+// The index keeps a chunk's newest version in doubt, and a chunk named after a lost record, across
+// checkpoints, and a decision of the chunk's PG ends both, sparing the other PGs'.
 func TestTheIndexKeepsAVersionInDoubtUntilItsPGDecides(t *testing.T) {
 	x := newIndex(t)
 	pg1 := core.PGID{Pool: testPool, Index: 1}
@@ -16,6 +16,8 @@ func TestTheIndexKeepsAVersionInDoubtUntilItsPGDecides(t *testing.T) {
 	x.KeepDoubt(testPool, a, 9)
 	x.KeepDoubt(testPool, a, 5)
 	x.KeepDoubt(testPool, b, 3)
+	x.KeepLost(testPool, a, 7)
+	x.KeepLost(testPool, b, 6)
 	if err := x.Check(); err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +30,9 @@ func TestTheIndexKeepsAVersionInDoubtUntilItsPGDecides(t *testing.T) {
 	}
 	if got := x.Doubts(nil); len(got) != 1 || got[0].Chunk != b || got[0].Version != 3 {
 		t.Fatalf("doubts after PG 0 decided: %+v, want b at 3 alone", got)
+	}
+	if got := x.Lost(nil); len(got) != 1 || got[0].Chunk != b || got[0].Version != 6 {
+		t.Fatalf("lost chunks after PG 0 decided: %+v, want b at 6 alone", got)
 	}
 	x.KeepDoubt(testPool, b, 2)
 	if got := x.Doubts(nil); got[0].Version != 3 {

@@ -317,5 +317,5 @@ func (x *Index) dropCopies(pool core.PoolID, c core.ChunkID) {
 
 // Reserved reports whether pool is one the index keeps its own entries under, which no chunk may use.
 func Reserved(pool core.PoolID) bool {
-	return pool == RecordPool || pool == DecisionPool || pool == ResendPool || pool == DoubtPool
+	return pool == RecordPool || pool == DecisionPool || pool == ResendPool || pool == DoubtPool || pool == LostPool
 }
