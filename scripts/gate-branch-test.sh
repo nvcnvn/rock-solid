@@ -100,7 +100,7 @@ plan "no Go change" "hosted rs-mac sys2" CODE=false
 	{ echo "gate-branch-test: plan with CODE=false: no less self-hosted work than with the test jobs" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
-# request, nor a part of internal/node; with conform, the gate's hosted jobs stay within 20.
+# request; with conform, the gate's hosted jobs stay within 20.
 seedsplan() {
 	local what=$1 want=$2 got
 	shift 2
@@ -117,8 +117,6 @@ seedsplan "the Mac down" "hosted sys2" MAC_RUNNERS=
 seedsplan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
 seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
-[ "$(jq -r '.[] | select(.runner == "rs-mac") | .units' <<<"$seeds" | grep -c '^internal/node ')" = 0 ] ||
-	{ echo "gate-branch-test: --seeds: a part of internal/node, slow on macOS, on rs-mac" >&2; exit 1; }
 [ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
 	$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
@@ -210,7 +208,7 @@ mkdir -p "$hb/home/.claude/bin" "$hb/bin"
 printf '%s\n' '#!/bin/sh' 'cat <<L' 'capacity 12 cpu 52 GB; running 12 cpu 18 GB; free 0 cpu 34 GB' \
 	'  running     4 cpu     6 GB    27m  pid 29815  the-farm: m4-shelf gate' \
 	'  running     8 cpu    12 GB     0m  pid 39848  rock-solid fleet: range 1073741832 part 2/8' 'L' >"$hb/home/.claude/bin/res"
-printf '#!/bin/sh\nexit 0\n' >"$hb/bin/pgrep"
+printf '#!/bin/sh\nexit 0\n' >"$hb/bin/limactl"
 printf '#!/bin/sh\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' >"$hb/bin/gh"
 printf '#!/bin/sh\nkill -KILL $PPID\n' >"$hb/bin/sleep"
 chmod +x "$hb/home/.claude/bin/res" "$hb"/bin/*
@@ -258,7 +256,7 @@ plan "a crowded GitHub, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$jobs")" -gt "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$idle")" ] ||
 	{ echo "gate-branch-test: plan, a crowded GitHub: no more self-hosted jobs than with GitHub idle" >&2; exit 1; }
 # 12-08: the Macs ended their parts in 12 to 30 minutes and idled while 7 or 8 hosted seeds jobs queued for hours.
-seedsplan "a crowded GitHub" "hosted rs-mac sys2" GITHUB_RUN_ID=6
+seedsplan "a crowded GitHub" "rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")" -gt "$idlemac" ] ||
 	{ echo "gate-branch-test: --seeds, a crowded GitHub: no more parts on rs-mac than with GitHub idle" >&2; exit 1; }
 # While GitHub is backed up each Mac runner takes jobs of at most 900 s one after another, rather than one and

@@ -14,8 +14,7 @@
 # list split into parts of about 120 s by its seconds in scripts/seed-times.tsv (600 s unlisted), the
 # time one process takes over all its seeds on a hosted runner; longest first, each part to the runner
 # that would end it first: each rs-mac runner the plan counts as a hosted one's 4 processes at 3 times
-# their speed but given no part of internal/node, whose seeded tests run much slower on macOS than on a
-# hosted runner, sys2 at a hosted one's speed, each behind the jobs other runs have queued or running
+# their speed, sys2 at a hosted one's speed, each behind the jobs other runs have queued or running
 # on its label, 300 s each over that label's runners, and as many hosted
 # ones as take about 600 s each, at most 20 less the gate's test jobs and, with CONFORM=true, its
 # conform jobs. A hosted job starts behind the hosted jobs other runs have queued or running, 300 s
@@ -60,7 +59,7 @@ keys() {
 }
 
 # reached: the packages of scripts/seeds.sh's list that the change in CHANGED_FILE (one path a line) can reach, or
-# "all". A package is reached when its test binary, built for Linux or macOS (go list -test -deps), holds a package
+# "all". A package is reached when its test binary, built for Linux (go list -test -deps), holds a package
 # whose files changed: a .go file in its directory, a file under its testdata, or one it or its tests embed; or when
 # a changed path is under one its own files name by a "../" literal (cmd/rock-solid's tests read docs/operator).
 # Every package is reached when the change touches go.mod or go.sum, seeds.sh, gate.yml or this script, a .go file
@@ -79,7 +78,7 @@ reached() {
 	reads=$(for p in $seeded; do
 		grep -ho '"\.\./[^"]*"' "$p"/*.go 2>/dev/null | tr -d '"' | sed "s|^|$p/|" || true
 	done | jq -Rn '[inputs | select(. != "")]')
-	lists=$(GOOS=linux go list -json -deps -test ./... && GOOS=darwin go list -json -deps -test ./...) || { echo all; return; }
+	lists=$(GOOS=linux go list -json -deps -test ./...) || { echo all; return; }
 	jq -rn --arg mod "$(go list -m)/" --arg root "$PWD/" --arg changed "$changed" --arg seeded "$seeded" --argjson reads "$reads" '
 		def norm: reduce (split("/")[]) as $s ([]; if $s == ".." then .[:-1] elif $s == "." or $s == "" then . else . + [$s] end) | join("/");
 		[inputs] as $all
@@ -224,14 +223,14 @@ if [ "${1:-}" = --seeds ]; then
 		--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" '
 		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | if . == "" then 600 else tonumber end)}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
-			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)", secs: ($t.secs / $k), mac: ($t.pkg != "internal/node")}]
+			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)", secs: ($t.secs / $k)}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
 		| (if $mac > 0 then $bm * 300 / $mac else 0 end) as $dm | ($bs * 300) as $ds
 		| ([1, ([(($total - $mac * 12 * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
 		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: 12, load: ($dm * 12), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
 				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
-			(to_entries | map(select(.value.runner != "rs-mac" or $u.mac)) | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
+			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
 			| .[$i].load += $u.secs | .[$i].units += [$u])
 		| map(. as $r | reduce .units[] as $u ([];
 				if length > 0 and ($r.runner == "hosted" or .[-1].load + $u.secs <= $r.rate * 900) then .[-1].load += $u.secs | .[-1].units += [$u.unit]
