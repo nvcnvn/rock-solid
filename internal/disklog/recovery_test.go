@@ -259,13 +259,13 @@ func TestRecoverReadErrorsOnBothSuperblocks(t *testing.T) {
 	}
 }
 
-func TestRecoverReadErrorInASegmentFails(t *testing.T) {
+// A segment header that fails its read is damaged, as one that fails its checksum is: the segment
+// is read in full, and its durable records past the replay point make the log corrupt.
+func TestRecoverReadErrorInASegmentHeaderIsCorruption(t *testing.T) {
 	h := formatted(t, gib, testConfig(0))
 	h.twoBlockWrites(3)
 	h.disk.FailReads(h.geo.LBA(1, 0))
-	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
-		t.Fatalf("unreadable segment header: %v", res.err)
-	}
+	wantCorrupt(t, h.recover(disklog.ModeOpen), 1)
 }
 
 func TestRecoverManySegmentsEveryLane(t *testing.T) {
