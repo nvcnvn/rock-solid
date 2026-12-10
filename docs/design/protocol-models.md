@@ -58,6 +58,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `CloseToOpen` | None needed: the consistency checker checks close-to-open on every history, and `fsclient`'s `invCloseToOpen` on its runs |
 | | `AppendsKept`, `NoAppendZeros`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
 | | `ReadsOwnWrites` | `fsclient`'s `invOwnWrites` |
+| | `NeverDeletesNewer`, `TruncatedBytesZero`, `ExtensionNeverExposes` (a truncate beside a recall) | The purge model's rows below |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
 | | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
