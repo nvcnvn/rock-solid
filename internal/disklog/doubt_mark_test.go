@@ -126,6 +126,12 @@ func (l *segLog) name() {
 // seg and not that one.
 func lastOfASegment(t *testing.T) (*segLog, disklog.Event) {
 	t.Helper()
+	return lastOfASegmentWith(t, (*segLog).hot)
+}
+
+// lastOfASegmentWith is lastOfASegment with last logging the segment's last record.
+func lastOfASegmentWith(t *testing.T, last func(*segLog) disklog.Event) (*segLog, disklog.Event) {
+	t.Helper()
 	start := func() *segLog {
 		l := &segLog{h: formatted(t, 1<<16*core.BlockSize, testConfig(0))}
 		first := l.hot().Segment
@@ -143,11 +149,11 @@ func lastOfASegment(t *testing.T) (*segLog, disklog.Event) {
 		l.hot()
 	}
 	l.name()
-	last := l.hot()
-	if last.Segment != l.seg {
-		t.Fatalf("the last record went to segment %d, not %d", last.Segment, l.seg)
+	ev := last(l)
+	if ev.Segment != l.seg {
+		t.Fatalf("the last record went to segment %d, not %d", ev.Segment, l.seg)
 	}
-	return l, last
+	return l, ev
 }
 
 // A segment whose last record recovery marks in doubt is left by the cleaner, though a manifest
