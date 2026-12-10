@@ -59,3 +59,48 @@ func TestALostRecordAloneInItsSegmentKeepsItsHole(t *testing.T) {
 		t.Fatalf("second restart, no checkpoint since the first: %v, lost %d, want %d", res.err, res.lost, lost.LSN)
 	}
 }
+
+// The cleaner holds a lost record's segment whichever way the record is lost: a header that reads
+// damaged (a hole where its decode failed), a header block whose read fails (a hole where the
+// lane found no header), or a blob block whose read fails (the record itself counted missing).
+func TestTheCleanerHoldsALostRecordsSegmentForEveryKindOfHole(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		effect sim.FaultEffect
+		blob   bool
+	}{
+		{"damaged header", sim.DamageRead, false},
+		{"unreadable header", sim.FailIO, false},
+		{"unreadable blob block", sim.FailIO, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			last := (*segLog).hot
+			if tc.blob {
+				last = func(l *segLog) disklog.Event {
+					tk := l.h.submit(disklog.Hot, l.h.blob(disklog.BlobRaftEntries, 7, core.BlockSize, 9))
+					l.h.run()
+					return l.h.durableOf(tk)
+				}
+			}
+			l, lost := lastOfASegmentWith(t, last)
+			bad := lost.LBA
+			if tc.blob {
+				bad += core.LBA(lost.HeaderBlocks)
+			}
+			for range 4 {
+				l.hot()
+			}
+			l.h.disk.StickyBad(bad, bad, tc.effect)
+			l.h.crashLanding()
+			if res := l.h.reopen(); res.err != nil || res.lost != lost.LSN {
+				t.Fatalf("restart: %v, lost %d, want %d", res.err, res.lost, lost.LSN)
+			}
+			if u, _ := l.h.log.Usage(l.seg); u.Newest > l.h.log.ReplayFloor() || l.h.log.ReplayFloor() == 0 {
+				t.Fatalf("segment %d (%+v) is past the replay floor %d: no test of the hold", l.seg, u, l.h.log.ReplayFloor())
+			}
+			if l.h.log.Cleanable(l.seg) {
+				t.Fatalf("segment %d, holding the lost record, is cleanable before a checkpoint since the restart", l.seg)
+			}
+		})
+	}
+}
