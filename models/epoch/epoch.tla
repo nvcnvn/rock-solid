@@ -3904,12 +3904,11 @@ RotPlans == {[x EXCEPT !.k = 2] : x \in {Plan(<<>>, TwoWhole, {"rot", "restart"}
 \* for member 1 rather than drop. RotEveryCopyPlans rots and restarts both
 \* members of PG 2 (rep 2), so the version in doubt on each copy is dropped,
 \* the loss NothingCommittedDropped names.
-\* RotTwicePlans restarts member 2 twice after its copy rots, so its second
-\* replay may come before the decision that settles the first one's doubt: with
-\* both other copies up, or, as in RotDownPlans, with member 1, the other whole
-\* copy, down, where a doubt forgotten drops the acknowledged write.
-RotTwicePlans == {[x EXCEPT !.k = 3] : x \in {Plan(<<>>, TwoWhole, {"rot", "restart", "aimed"}),
-                                             Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"})}}
+\* RotTwicePlans is RotDownPlans with member 2 restarted twice, so its second
+\* replay may come before the decision that settles the first one's doubt,
+\* while member 1, the other whole copy, is down: a doubt forgotten drops the
+\* acknowledged write. With both other copies up the primary keeps it whole.
+RotTwicePlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"}) EXCEPT !.k = 3]}
 RotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"}) EXCEPT !.k = 2]}
 \* LostPlans: a restart's replay passes a lost record, around two writes, on
 \* any node or, in the second plan, on member 2 while member 1, the other
