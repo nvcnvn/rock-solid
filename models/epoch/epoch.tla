@@ -3067,11 +3067,12 @@ RemovalKeepsCopies ==
 \* acknowledged ones, and with its one holder dead the chunk stays unfound
 \* though a member holds them all. A holder down only because its log is full
 \* is not dead: it stays a source (26).
-HoldsAcked(d, c) ==
-    LET want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
+HoldsAckedOf(d, c, A) ==
+    LET want == Content(c, UNION {Chain(c, v) : v \in A})
         got == Content(c, dlog[d][c] \ Uncopied(d, c))
     IN /\ dnode[d] # 0
        /\ \A b \in 1..Blocks[c] : got[b] >= want[b]
+HoldsAcked(d, c) == HoldsAckedOf(d, c, AckedV(c))
 
 CanServe(d, c) == HoldsAcked(d, c) /\ miss[d][c] = NoMiss
 
@@ -3094,7 +3095,9 @@ NoStranded ==
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
 
 \* 19. An activated primary has a source: for a chunk with an acknowledged
-\* write, a member of its interval can serve them all. A holder that truly dies leaves none, so it is claimed only
+\* write of its interval or before, a member of its interval can serve them
+\* all. A primary a later interval left behind, not yet told, has none of the
+\* writes acknowledged there, and serves no read without its lease. A holder that truly dies leaves none, so it is claimed only
 \* while no disk has gone. A write of a primary that lists the chunk would leave
 \* none, landing on members that list it alone while its clean copies are down,
 \* and so would a write its clean copies log beyond a member that lists the
@@ -3110,18 +3113,19 @@ NoStranded ==
 \* stops.
 PrimarySource ==
     \A p \in PG, n \in Node, c \in Chunk :
-       (/\ \A d \in Node : dnode[d] # 0
-        /\ ChunkPG[c] = p
-        /\ Leads(n, p)
-        /\ pr[n][p].act
-        /\ AckedV(c) # {}
-        /\ Decided(n, p, IvAt(n, p)))
-       => \/ \E d \in Mem(p, IvAt(n, p)) :
-                /\ HoldsAcked(d, c)
-                /\ \/ miss[d][c] = NoMiss
-                   \/ /\ miss[d][c] > Newest(AckedV(c))
-                      /\ d = PrimDisk(p, IvOfV(miss[d][c]))
-                      /\ miss[d][c] \notin dlog[d][c]
+       LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
+       IN (/\ \A d \in Node : dnode[d] # 0
+           /\ ChunkPG[c] = p
+           /\ Leads(n, p)
+           /\ pr[n][p].act
+           /\ A # {}
+           /\ Decided(n, p, IvAt(n, p)))
+          => \/ \E d \in Mem(p, IvAt(n, p)) :
+                   /\ HoldsAckedOf(d, c, A)
+                   /\ \/ miss[d][c] = NoMiss
+                      \/ /\ miss[d][c] > Newest(A)
+                         /\ d = PrimDisk(p, IvOfV(miss[d][c]))
+                         /\ miss[d][c] \notin dlog[d][c]
 
 \* The versions of c a later activated decision does not rest on.
 Dropped(c) ==
@@ -3586,11 +3590,14 @@ UnfoundPlans == {Plan(<<Mark(3, "maint"), Mark(3, "up"), Mark(2, "down")>>, <<Pa
 \* 3, which peers alone; disk 2 comes back a member.
 LoneCleanPlans == {Plan(<<Mark(3, "down"), Mark(3, "up"), Ed(2, <<3, 2>>, <<"up", "down">>), Mark(2, "up")>>,
                         <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}
-\* ci-lone-clean-maint and neg-write-on-lister-maint, at min_live 2 on PG 2 of
-\* disks 2, 3 and 1: the same with disk 1 in maintenance, which counts toward
-\* min_live, each change once the interval before it activated.
+\* ci-lone-clean-maint, at min_live 2 on PG 2 of disks 2, 3 and 1: the same
+\* with disk 1 in maintenance, which counts toward min_live, each change once
+\* the interval before it activated. neg-write-on-lister-maint restarts node 2
+\* as well: until a restart, disk 2 holds W1 as its image under W2, which its
+\* lost lead left gated, and is the source.
 LoneCleanMaintPlans == {Plan(<<Mark(1, "maint"), Mark(3, "down"), Mark(3, "up"), Ed(2, <<3, 1, 2>>, <<"up", "maint", "down">>), Mark(2, "up")>>,
                              <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {"settled"})}
+LoneCleanMaintRestartPlans == WithFlags(LoneCleanMaintPlans, {"restart", "aimed"})
 \* neg-keep-past-member and neg-lister-vetoes: the shapes of ci-sources, with the
 \* primary moved to the other member holding Y where the restart was. A restarted
 \* primary keeps Y gated, so it drops Y and is the source of X; the new primary
