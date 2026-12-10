@@ -193,3 +193,25 @@ func TestRecorderFactsSteadyLeavesOutAMountsCountersAndAges(t *testing.T) {
 		t.Errorf("a mount a minute later, in the same state: steady state %s, want %s", k, written)
 	}
 }
+
+// opsview review: a disk merging steadily, read a minute apart, is one steady state: a merge step
+// out for tens of milliseconds, or its index over its limit for a few seconds between two steps,
+// is far below ops.StuckWork, and must not write a facts document each minute.
+func TestRecorderFactsSteadyLeavesOutAHealthyDisksWorkAges(t *testing.T) {
+	doc := func(over, job core.Tick) []byte {
+		b, err := json.Marshal(ops.Facts{Disks: []ops.Disk{{Blocks: 1600, IndexRuns: 4, IndexRunLimit: 3, IndexOverUs: over, OldestJobUs: job}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	written := steady(doc(200_000, 0), nil)
+	for _, later := range [][]byte{doc(3_000_000, 40_000), doc(0, 0), doc(9_000_000, 300_000)} {
+		if k := steady(later, written); !bytes.Equal(k, written) {
+			var a, b ops.Facts
+			_, _ = json.Unmarshal(k, &a), json.Unmarshal(written, &b)
+			t.Errorf("a busy healthy disk a minute later: steady index_over_limit_age_us %d, oldest_job_age_us %d, want %d and %d",
+				a.Disks[0].IndexOverUs, a.Disks[0].OldestJobUs, b.Disks[0].IndexOverUs, b.Disks[0].OldestJobUs)
+		}
+	}
+}
