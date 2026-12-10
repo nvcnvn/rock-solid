@@ -99,7 +99,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		fl := d.st.ReplayFloor()
 		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Unreadable: fl.Unreadable, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
 			Segments: uint32(fl.Segments), Slots: uint32(fl.Slots), CleanerShort: fl.Short, WindowBytes: fl.WindowBytes}
-		if k.Floor.Lost = d.st.LostLSN(); k.Floor.Lost != 0 && d.rep != nil {
+		if k.Floor.Lost = d.st.LostLSN(); d.rep != nil {
 			k.Floor.LostPGs = lostPGs(d.st, d.rep.Table(), d.rep.Disk())
 		}
 		if fl.Held {

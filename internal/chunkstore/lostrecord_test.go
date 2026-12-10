@@ -394,3 +394,118 @@ func TestALostRecordsChunksStayInDoubtPastACheckpoint(t *testing.T) {
 		}
 	}
 }
+
+// A replay past a lost record answers every PG lost until its next decision, as the epoch model's
+// lost[d] = PG does across restarts. PG 1's only write sat in the lost record, so no entry after it
+// names a chunk of PG 1: once a checkpoint passes the record, the second restart still answers PG 1
+// lost. A restart past another lost record makes it lost again after its decision, and a decision of
+// the PG it split from ends that.
+func TestAPGWrittenOnlyInALostRecordStaysLostPastACheckpoint(t *testing.T) {
+	h := newRecoveryHarness(t)
+	pg1 := core.PGID{Pool: testPool, Index: 1}
+	a, c := chunkIn(pg0, 2, 0), chunkIn(pg1, 2, 0)
+	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
+	h.sync(h.memberWrite(c, 0, 1, MakeVersion(3, 1), 2))
+	x, ok := h.s.Index().Lookup(testPool, c, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of c's block")
+	}
+	h.sync(h.memberWrite(a, 1, 1, MakeVersion(3, 2), 3))
+	lost := restartPastALostRecord(t, h, x.Header)
+	passLostRecord(t, h, lost, a, 4)
+	if !h.s.LostPG(testPool, 1, 2) {
+		t.Fatal("PG 1, whose only write the lost record held, is no longer lost after a checkpoint and a second restart")
+	}
+	h.changed = true
+	h.sync(h.persist(1, 2, 5, nil))
+	if h.s.LostPG(testPool, 1, 2) || !h.s.LostPG(testPool, 0, 2) {
+		t.Fatalf("after PG 1's decision: PG 0 lost %v, PG 1 lost %v; want only PG 0", h.s.LostPG(testPool, 0, 2), h.s.LostPG(testPool, 1, 2))
+	}
+	h.sync(h.memberWrite(a, 2, 1, MakeVersion(6, 1), 6))
+	x, ok = h.s.Index().Lookup(testPool, a, 2)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of a's block 2")
+	}
+	h.sync(h.memberWrite(a, 3, 1, MakeVersion(6, 2), 7))
+	restartPastALostRecord(t, h, x.Header)
+	if !h.s.LostPG(testPool, 1, 2) {
+		t.Fatal("a restart past a second lost record leaves PG 1 not lost, by its decision after the first")
+	}
+	h.sync(h.persist(0, 1, 7, nil))
+	if h.s.LostPG(testPool, 1, 2) {
+		t.Fatal("PG 1 is still lost after a decision of the PG it split from")
+	}
+}
+
+// A decision logged after the lost record but before the restart that found it, replayed again by
+// a later restart whose replay starts between the two (a write held for its PG's
+// decision keeps the floor there), does not
+// end its PG's lostness: only a decision logged since that restart does, replayed too.
+func TestADecisionLoggedBeforeTheLossLeavesItsPGLostOnALaterReplay(t *testing.T) {
+	h := newRecoveryHarness(t)
+	pg1 := core.PGID{Pool: testPool, Index: 1}
+	a, w := chunkIn(pg0, 2, 0), chunkIn(pg1, 2, 0)
+	h.changed = true
+	h.sync(h.persist(1, 2, 2, nil))
+	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
+	x, ok := h.s.Index().Lookup(testPool, a, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of a's block")
+	}
+	h.sync(h.memberWrite(a, 1, 1, MakeVersion(3, 2), 2))
+	h.sync(h.memberWrite(w, 0, 1, MakeVersion(3, 1), 3))
+	h.changed = true
+	h.sync(h.persist(0, 2, 4, nil))
+	decision := h.records[len(h.records)-1].lsn
+	lost := restartPastALostRecord(t, h, x.Header)
+	if !h.s.LostPG(testPool, 0, 2) {
+		t.Fatal("PG 0 is not lost after the restart past the lost record")
+	}
+	if floor := passLostRecord(t, h, lost, a, 5); floor > decision {
+		t.Fatalf("replay floor %d is past the decision's record %d: the case needs a replay of it", floor, decision)
+	}
+	if !h.s.LostPG(testPool, 0, 2) {
+		t.Fatal("the decision logged before the restart that found the disk lost ended PG 0's lostness on a later replay")
+	}
+	h.changed = true
+	h.sync(h.persist(0, 2, 6, nil))
+	if h.s.LostPG(testPool, 0, 2) || !h.s.LostPG(testPool, 1, 2) {
+		t.Fatalf("after PG 0's next decision: PG 0 lost %v, PG 1 lost %v; want only PG 1", h.s.LostPG(testPool, 0, 2), h.s.LostPG(testPool, 1, 2))
+	}
+	restart(h)
+	if h.s.LostPG(testPool, 0, 2) || !h.s.LostPG(testPool, 1, 2) {
+		t.Fatalf("after a restart that replays PG 0's next decision: PG 0 lost %v, PG 1 lost %v; want only PG 1", h.s.LostPG(testPool, 0, 2), h.s.LostPG(testPool, 1, 2))
+	}
+}
+
+// restartPastALostRecord rots the header at lba and restarts, returning the lost record's LSN.
+func restartPastALostRecord(t *testing.T, h *harness, lba core.LBA) uint64 {
+	t.Helper()
+	h.disk.StickyBad(lba, lba, sim.DamageRead)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d; want open past a lost record", h.s.Err(), h.s.LostLSN())
+	}
+	return h.s.LostLSN()
+}
+
+// passLostRecord writes chunk c at interval until the replay floor passes LSN lost, then restarts,
+// returning that floor.
+func passLostRecord(t *testing.T, h *harness, lost uint64, c core.ChunkID, interval uint32) uint64 {
+	t.Helper()
+	for i := uint32(1); h.s.Log().ReplayFloor() <= lost; i++ {
+		if i == 500 {
+			t.Fatalf("replay floor %d, not past the lost record %d after %d writes", h.s.Log().ReplayFloor(), lost, i)
+		}
+		h.sync(h.memberWrite(c, uint16(i%8), 1, MakeVersion(interval, i), byte(i)))
+	}
+	floor := h.s.Log().ReplayFloor()
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() != 0 {
+		t.Fatalf("the second open: %v, lost LSN %d; want a replay past the checkpoint alone", h.s.Err(), h.s.LostLSN())
+	}
+	return floor
+}

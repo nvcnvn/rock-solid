@@ -97,7 +97,7 @@ type LogSpace struct {
 // cleaner keeps for the floor, whether the store is short of clean_free while they wait, and the
 // disk's replay window, max_replay_bytes. Lost is the LSN of a durable record past the floor that
 // the store's last replay could not read, 0 for none, and LostPGs the disk's PGs that answer
-// peering as lost until each persists its next decision.
+// peering as lost, from a replay that passed such a record, until each persists its next decision.
 type ReplayFloor struct {
 	Held         bool      `json:"held"`
 	Gated        bool      `json:"gated"`
@@ -116,10 +116,13 @@ type ReplayFloor struct {
 
 // lostText is explain disk's line on a lost record its store's replay passed, "" for none.
 func (f *ReplayFloor) lostText() string {
-	if f.Lost == 0 {
+	if f.Lost == 0 && len(f.LostPGs) == 0 {
 		return ""
 	}
-	s := fmt.Sprintf("lost     replay passed a durable record at LSN %d it could not read; ", f.Lost)
+	s := "lost     an earlier replay passed a durable record it could not read; "
+	if f.Lost != 0 {
+		s = fmt.Sprintf("lost     replay passed a durable record at LSN %d it could not read; ", f.Lost)
+	}
 	if len(f.LostPGs) == 0 {
 		return s + "every PG of the disk has decided since, listing it for what it may lack\n"
 	}

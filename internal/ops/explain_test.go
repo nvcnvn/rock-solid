@@ -246,6 +246,10 @@ func TestExplainDiskNamesALostRecordAndThePGsStillLost(t *testing.T) {
 	if s, _ = c.status().Explain("disk", "3"); !strings.Contains(s, "at LSN 812 it could not read; every PG of the disk has decided since") {
 		t.Errorf("explain disk does not say every PG decided:\n%s", s)
 	}
+	k.Floor.Lost, k.Floor.LostPGs = 0, []PGName{{Pool: 1, PG: 2}}
+	if s, _ = c.status().Explain("disk", "3"); !strings.Contains(s, "lost     an earlier replay passed a durable record it could not read; PG 1.2 answer peering as lost until") {
+		t.Errorf("explain disk does not name a PG still lost from an earlier replay:\n%s", s)
+	}
 }
 
 func TestExplainDiskGivesAFullStoresSide(t *testing.T) {

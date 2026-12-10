@@ -13,8 +13,11 @@ import (
 // decision of its PG is applied; no chunk may use it.
 const DoubtPool core.PoolID = ResendPool - 1
 
-// LostPool is the pool ID the index keeps, laid out as under DoubtPool, the chunks a replay found
-// named after a lost record, which the store reports whole at no version until their PG decides.
+// LostPool is the pool ID the index keeps a disk's lostness under: from a replay that passed a lost
+// record, a key of LostPool alone valued the newest LSN that replay applied; a decision key of each
+// PG that logged a decision past that LSN, with DecisionPool's layout and value; and, laid out as
+// under DoubtPool, the chunks the replay found named after the lost record, which the store reports
+// whole at no version until their PG decides.
 const LostPool core.PoolID = DoubtPool - 1
 
 const doubtKeySize = 4 + chunkKeySize
@@ -46,6 +49,9 @@ func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
 	x.tree.Iter(&x.it)
 	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
 		k := x.it.Key()
+		if len(k) != doubtKeySize {
+			continue
+		}
 		dst = append(dst, disklog.Entry{
 			Kind:    disklog.EntryWrite,
 			Pool:    core.PoolID(binary.BigEndian.Uint32(k[4:])),
@@ -65,7 +71,7 @@ func (x *Index) decideDoubt(e *disklog.Entry) {
 		x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(under)), uint32(e.Pool))
 		x.tree.Iter(&x.it)
 		for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
-			if k := x.it.Key(); core.PGIndexOf(binary.BigEndian.Uint64(k[8:]), uint32(e.Length)) == e.Owner {
+			if k := x.it.Key(); len(k) == doubtKeySize && core.PGIndexOf(binary.BigEndian.Uint64(k[8:]), uint32(e.Length)) == e.Owner {
 				gone = append(gone, bytes.Clone(k))
 			}
 		}
@@ -73,6 +79,74 @@ func (x *Index) decideDoubt(e *disklog.Entry) {
 	for _, k := range gone {
 		x.must(x.tree.Delete(k))
 	}
+}
+
+// MarkLost keeps that a replay passed a lost record and applied records up to LSN lsn: every PG of
+// the disk is lost until it logs a decision past lsn, whatever restarts come first.
+func (x *Index) MarkLost(lsn uint64) {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+	var gone [][]byte
+	x.tree.Iter(&x.it)
+	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
+		if len(x.it.Key()) == decisionSize {
+			gone = append(gone, bytes.Clone(x.it.Key()))
+		}
+	}
+	for _, k := range gone {
+		x.must(x.tree.Delete(k))
+	}
+	x.val = binary.LittleEndian.AppendUint64(x.val[:0], lsn)
+	x.must(x.tree.Put(x.lo, x.val))
+}
+
+// LostDecided keeps that decision marker e, logged at LSN lsn, ends its PG's lostness, if the disk
+// is lost and lsn is past the replay that found it so.
+func (x *Index) LostDecided(e *disklog.Entry, lsn uint64) {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+	if v, ok := x.tree.Get(x.lo); !ok || lsn <= binary.LittleEndian.Uint64(v) {
+		return
+	}
+	x.val = binary.LittleEndian.AppendUint32(x.val[:0], e.Interval)
+	x.must(x.tree.Put(x.lostPGKey(e.Pool, e.Owner, uint32(e.Length)), x.val))
+}
+
+// LostPG reports whether the disk is lost and has logged no decision since of PG pg of the pool's
+// pgs PGs, or of the PG it split from.
+func (x *Index) LostPG(pool core.PoolID, pg, pgs uint32) bool {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+	if _, ok := x.tree.Get(x.lo); !ok {
+		return false
+	}
+	for {
+		if _, ok := x.tree.Get(x.lostPGKey(pool, pg, pgs)); ok {
+			return false
+		}
+		if pgs <= 1 {
+			return true
+		}
+		pg, pgs = pg/2, pgs/2
+	}
+}
+
+func (x *Index) lostPGKey(pool core.PoolID, pg, pgs uint32) []byte {
+	k := x.decisionKey(pool, pg, pgs)
+	binary.BigEndian.PutUint32(k, uint32(LostPool))
+	return k
+}
+
+// lostOrDoubtKey reports whether k, v is a key and value the index keeps under DoubtPool or LostPool.
+func lostOrDoubtKey(k, v []byte) bool {
+	switch {
+	case len(k) < 4:
+		return false
+	case core.PoolID(binary.BigEndian.Uint32(k)) == DoubtPool:
+		return len(k) == doubtKeySize && len(v) == 8
+	case core.PoolID(binary.BigEndian.Uint32(k)) != LostPool:
+		return false
+	case len(k) == decisionSize:
+		return len(v) == 4 && k[8] <= 31 && binary.BigEndian.Uint32(k[9:]) < 1<<k[8]
+	}
+	return (len(k) == 4 || len(k) == doubtKeySize) && len(v) == 8
 }
 
 // keepDoubt is the versions in doubt the store opens with: those replay dropped or found marked
