@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -134,15 +136,24 @@ func (c *collector) liveTimeline(st *ops.Status, in *ops.TimelineInput) {
 
 // recorderTimeline is node's recorder files at addr that end after from, newest first, as far
 // back as ops.MaxRecorderRead bytes reach, the oldest read from its first clock line past the
-// cut, placed on the wall clock; ctx bounds the read, and a file that fails after newer ones were
-// read cuts it there.
+// cut, placed on the wall clock; ctx bounds the read, a file that fails after newer ones were
+// read cuts it there, and one the node deleted since it listed it is passed over.
 func recorderTimeline(ctx context.Context, addr string, node uint32, from time.Time) (ops.RecorderRead, []trace.Placed) {
 	rd := ops.RecorderRead{Node: node}
 	why := func(err error) string {
-		if ctx.Err() != nil {
+		var ue *url.Error
+		switch {
+		case ctx.Err() != nil:
 			return "they took past the " + timelineDeadline.String() + " the timeline gives a read"
+		case errors.As(err, &ue):
+			return "the node stopped answering"
 		}
 		return err.Error()
+	}
+	since := func(at time.Time) {
+		if rd.Since.IsZero() || at.Before(rd.Since) {
+			rd.Since = at
+		}
 	}
 	list, _, err := fetch(ctx, addr, "/recorder", 1<<20)
 	var all []recFile
@@ -163,13 +174,16 @@ func recorderTimeline(ctx context.Context, addr string, node uint32, from time.T
 	left := int64(ops.MaxRecorderRead)
 	for _, f := range slices.Backward(traces) {
 		if f.Until.Before(from) {
-			break
+			continue
 		}
 		if left == 0 {
 			rd.Cut = true
 			break
 		}
 		b, cut, err := fetch(ctx, addr, "/recorder/"+f.Name, left)
+		if errors.Is(err, errGone) {
+			continue
+		}
 		if err != nil && len(files) == 0 {
 			rd.Err = why(err)
 			return rd, nil
@@ -181,15 +195,19 @@ func recorderTimeline(ctx context.Context, addr string, node uint32, from time.T
 		left -= int64(len(b))
 		if cut {
 			if b, at := fromClock(b); b != nil {
-				files[f.Name], rd.Since = b, at
+				files[f.Name] = b
+				since(at)
 			}
 			rd.Cut = true
 			break
 		}
-		files[f.Name], rd.Since = b, f.From
+		files[f.Name] = b
+		since(f.From)
 	}
-	if len(traces) > 0 && !rd.Cut {
-		rd.Since = traces[0].From
+	if !rd.Cut {
+		for _, f := range traces {
+			since(f.From)
+		}
 	}
 	p, err := placeRecords(node, files)
 	if err != nil {
@@ -197,6 +215,9 @@ func recorderTimeline(ctx context.Context, addr string, node uint32, from time.T
 	}
 	return rd, p
 }
+
+// errGone is fetch's error for a path the node does not hold.
+var errGone = errors.New("not found")
 
 // fetch is at most the last n bytes of addr's answer to GET path within ctx, asked for by a range
 // request, and whether they start past the answer's start; an answer past n bytes is an error.
@@ -214,6 +235,8 @@ func fetch(ctx context.Context, addr, path string, n int64) ([]byte, bool, error
 	switch resp.StatusCode {
 	case http.StatusRequestedRangeNotSatisfiable:
 		return nil, false, nil
+	case http.StatusNotFound:
+		return nil, false, errGone
 	case http.StatusOK, http.StatusPartialContent:
 	default:
 		return nil, false, fmt.Errorf("%s%s answered %s", addr, path, resp.Status)
@@ -235,7 +258,7 @@ func fromClock(b []byte) ([]byte, time.Time) {
 		if !ok {
 			break
 		}
-		if r, err := trace.Parse(l); err == nil && r.Name == trace.OutClock {
+		if r, err := trace.Parse(l); (err == nil || errors.Is(err, trace.ErrExtraFields)) && r.Name == trace.OutClock {
 			return b, time.UnixMicro(int64(r.Fields[2])).UTC()
 		}
 		b = rest
@@ -297,8 +320,11 @@ func savedTimeline(d savedDir, st *ops.Status, in *ops.TimelineInput) {
 		case !ok:
 			rd.Err = "the saved answers hold none of its recorder files."
 		default:
-			oldest := slices.Sorted(maps.Keys(fs))[0]
-			rd.Since, _ = time.Parse(stemLayout, strings.TrimSuffix(oldest, traceSuffix))
+			for name := range fs {
+				if at, err := stemFrom(strings.TrimSuffix(name, traceSuffix)); err == nil && (rd.Since.IsZero() || at.Before(rd.Since)) {
+					rd.Since = at
+				}
+			}
 			p, err := placeRecords(n.Node, fs)
 			if err != nil {
 				rd.Err = err.Error()
@@ -330,7 +356,7 @@ func savedTimeline(d savedDir, st *ops.Status, in *ops.TimelineInput) {
 // kube/Event.json.
 func timelineFile(name string) bool {
 	stem, ok := strings.CutSuffix(path.Base(name), traceSuffix)
-	_, err := time.Parse(stemLayout, stem)
+	_, err := stemFrom(stem)
 	return name == "kube/Event.json" || ok && err == nil && strings.HasPrefix(name, "nodes/") && path.Base(path.Dir(name)) == "recorder"
 }
 

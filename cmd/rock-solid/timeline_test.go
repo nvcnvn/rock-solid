@@ -272,6 +272,33 @@ func TestTimelineKeepsWhatWasReadBeforeAFailure(t *testing.T) {
 	}
 }
 
+// A file the node deleted between listing and sending it is passed over, not a failure, and an
+// older file whose connection drops cuts the read with plain words, not Go's error.
+func TestTimelinePassesOverADeletedFile(t *testing.T) {
+	now := time.Date(2026, 12, 8, 9, 30, 0, 0, time.UTC)
+	name := func(at time.Time) string { return at.Format(stemLayout) + traceSuffix }
+	old, mid, cur := now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour)
+	list, _ := json.Marshal([]recFile{{Name: name(old), From: old, Until: mid}, {Name: name(mid), From: mid, Until: cur}, {Name: name(cur), From: cur, Until: now}})
+	curText := fmt.Sprintf("1 65535 output pass=0 Clock boot=1 raw=1 wall=%d run=1 stalled=0\n1001 1 event pass=1 Resumed\n", cur.UnixMicro())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/recorder":
+			_, _ = w.Write(list)
+		case "/recorder/" + name(cur):
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(curText))
+		case "/recorder/" + name(mid):
+			http.NotFound(w, r)
+		default:
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer srv.Close()
+	rd, placed := recorderTimeline(t.Context(), srv.Listener.Addr().String(), 1, now.Add(-24*time.Hour))
+	if rd.Err != "" || !rd.Cut || rd.CutBy != "the node stopped answering" || !rd.Since.Equal(cur) || len(placed) != 1 {
+		t.Fatalf("read %+v, placed %d", rd, len(placed))
+	}
+}
+
 // Saved answers' recorder files are the trace files whose names parse, not macOS tar's ._ copies.
 func TestTimelineFileSkipsAppleDouble(t *testing.T) {
 	if !timelineFile("nodes/1/recorder/20261208T090000.000000Z.trace") || timelineFile("nodes/1/recorder/._20261208T090000.000000Z.trace") {
