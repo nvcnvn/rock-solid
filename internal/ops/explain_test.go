@@ -686,3 +686,26 @@ func TestExplainDiskGivesItsStreamsAndSlots(t *testing.T) {
 		}
 	}
 }
+
+// Review: a PG of a one-copy pool moving off a disk holds a second clean copy on its new member:
+// losing the disk loses nothing of it, so "if lost" must not say it goes with the disk.
+func TestReviewExplainDiskOfAOneCopyPoolMidMoveKeepsTheNewCopy(t *testing.T) {
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Pools[0].Replicas, k.Pools[0].MinLive = 1, 1
+	k.Table.Pools[0].Replicas, k.Table.Pools[0].MinLive = 1, 1
+	for j := range k.Table.Pools[0].PGs {
+		k.Table.Pools[0].PGs[j].Members = k.Table.Pools[0].PGs[j].Members[:1]
+	}
+	pgs := k.Table.Pools[0].PGs
+	pgs[0].Members = append(pgs[0].Members, TableMember{Disk: 2, Mark: "up"})
+	st := c.status()
+	if p := st.PGs[0]; p.Clean != 2 {
+		t.Fatalf("PG 1.0 moving from disk 1 to disk 2 counts %d clean copies, want 2: %+v", p.Clean, p)
+	}
+	s, _ := st.Explain("disk", "1")
+	d, _ := st.ExplainDoc("disk", "1")
+	if strings.Contains(s, "every PG it holds (one copy)") || slices.Contains(d.OnlyCopy, PGName{1, 0}) {
+		t.Errorf("explain disk 1 says PG 1.0 goes with it while disk 2 holds a clean copy (%v):\n%s", d.OnlyCopy, s)
+	}
+}
