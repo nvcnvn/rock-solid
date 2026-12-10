@@ -43,7 +43,7 @@ func (s *schedule) apply(f *faultRun) {
 		switch {
 		case n < 0 || ft.Kind == trace.FaultCut && (peer < 0 || peer == n):
 			s.outside++
-		case !f.c.s.Node(uint32(n)).Up() || ft.Kind == trace.FaultRestart && f.rotted(n):
+		case !f.c.s.Node(uint32(n)).Up():
 			s.down++
 		case ft.Kind == trace.FaultRestart:
 			f.crash(n)

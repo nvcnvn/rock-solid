@@ -461,7 +461,7 @@ func (r *primaryRun) inject() {
 		}
 		a.down[primary], r.tainted[primary] = now, true
 		a.edits = append(a.edits, Edit{PG: pg0, Disks: r.order(ms[next].Disk, primary)})
-		if r.rng.Chance(1, 2) && !r.rot.rotted(c.node(primary)) {
+		if r.rng.Chance(1, 2) {
 			c.s.CrashRandom(uint32(c.node(primary)))
 		}
 	case 1:
@@ -470,7 +470,7 @@ func (r *primaryRun) inject() {
 			return
 		}
 		a.down[m], r.tainted[m] = now, true
-		if r.rng.Chance(1, 2) && !r.rot.rotted(c.node(m)) {
+		if r.rng.Chance(1, 2) {
 			c.s.CrashRandom(uint32(c.node(m)))
 		}
 	case 2:
@@ -486,7 +486,7 @@ func (r *primaryRun) inject() {
 			}
 		}
 	case 3:
-		if all && !r.rot.rotted(c.node(primary)) {
+		if all {
 			c.s.CrashRandom(uint32(c.node(primary)))
 		}
 	case 4:

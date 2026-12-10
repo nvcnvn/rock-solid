@@ -40,14 +40,6 @@ type rotRegion struct {
 	first, last core.LBA
 }
 
-// rotted reports whether node n's disk still has a bad block, which the log's replay would read
-// as a durable record lost and fail the store: such a node is not crashed.
-func (rr *rotRun) rotted(n int) bool {
-	return rr != nil && slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
-		return g.node == n && rr.r.c.s.Node(uint32(n)).Disk(0).StickyBadLeft(g.first, g.last) > 0
-	})
-}
-
 // scrubPeriod is the scrub_period the run's stores take: none without rot.
 func (rr *rotRun) scrubPeriod() core.Tick {
 	if rr == nil {
@@ -263,8 +255,8 @@ func runRot(t *testing.T, seed uint64, slots bool) error {
 
 // Sticky bad regions, failing reads or damaging them, land on live blocks of random disks at
 // random times during the primary-change run, its primary moved, members marked down and up,
-// restarted, formatted again and drained, with the scrub on every 2 s; a disk with a bad block
-// left is not crashed. Besides the run's own checks (every acknowledged write kept and read back,
+// restarted, formatted again and drained, with the scrub on every 2 s, a node crashed whether or
+// not its disk has a bad block left. Besides the run's own checks (every acknowledged write kept and read back,
 // no member holding other bytes under a version), no member lists a block lost while another
 // member holds it whole, and once the scrub has passed every bad block another member holds whole
 // is repaired.
