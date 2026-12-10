@@ -194,3 +194,36 @@ func TestReviewUnreadableHeadOfASlotSegmentOpenedForRecordsLosesNoRecord(t *test
 		t.Fatalf("acknowledged records 4 to 6 dropped with no error: recovered to LSN %d", res.durable)
 	}
 }
+
+// Review of slotseed14: the last record, acknowledged, writes a whole chunk to slot 0 of slot
+// segment 2, freed and taken again while slot 1 stays in use, and block 1 of that slot then fails
+// its read. On main recovery fails on the read error, as for any unreadable slot block of the last
+// record (TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped); dropSlotHeads takes block
+// 1 off the unread list, since the segment is a slot segment, so the record is dropped as torn.
+func TestReviewUnreadableHeadBlockOfTheLastRecordsSlotIsNotDropped(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.submit(disklog.Hot, h.write(9, 1, 9))
+	h.submit(disklog.Hot, h.whole(1, 1, chunkData(1, 1)))
+	h.run()
+	h.submit(disklog.Hot, h.whole(1, 2, chunkData(1, 2)))
+	h.run()
+	h.wantSlots(h.geo.SlotLBA(2, 0), h.geo.SlotLBA(2, 1))
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.submit(disklog.Hot, h.write(8, 1, 8))
+	h.run()
+	h.submit(disklog.Hot, h.whole(3, 1, chunkData(3, 1)))
+	h.run()
+	d := h.eventsOf(disklog.Durable)
+	last := d[len(d)-1]
+	if e := last.Entries[0]; e.Segment != 2 || e.Slot != 0 {
+		t.Fatalf("the last chunk went to slot %d of segment %d, want slot 0 of segment 2", e.Slot, e.Segment)
+	}
+	h.disk.StickyBad(h.geo.LBA(2, 1), h.geo.LBA(2, 1), sim.FailIO)
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < last.LSN {
+		t.Fatalf("recovery ended the log at LSN %d with no error, doubting %v; LSN %d was acknowledged", res.durable, res.doubted, last.LSN)
+	}
+}
