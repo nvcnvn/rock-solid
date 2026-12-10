@@ -498,6 +498,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if f.CleanerShort {
 				b.WriteString(", and the cleaner is short of clean_free")
 			}
+			if f.Unreadable {
+				b.WriteString("; its record failed to read, so the store cannot log it again and the floor holds until the PG decides it, when read repair fetches its blocks from another member")
+			}
 			if st.floorUnnamed(&d) {
 				b.WriteString(fmt.Sprintf("; PG %d.%d no longer names this disk, so its store drops the write once the PG activates an interval without it", f.Pool, f.PG))
 			}

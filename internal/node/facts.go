@@ -94,7 +94,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			k.LogFill.RefusedAgeUs = ctx.Now - min(fv.RefusedAt, ctx.Now)
 		}
 		fl := d.st.ReplayFloor()
-		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
+		k.Floor = ops.ReplayFloor{Held: fl.Held, Gated: fl.Gated, Unreadable: fl.Unreadable, Pool: uint32(fl.Pool), LagBytes: fl.LagBytes,
 			Segments: uint32(fl.Segments), Slots: uint32(fl.Slots), CleanerShort: fl.Short, WindowBytes: fl.WindowBytes}
 		if fl.Held {
 			k.Floor.AgeUs = ctx.Now - min(fl.At, ctx.Now)

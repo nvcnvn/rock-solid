@@ -43,12 +43,13 @@ type item struct {
 
 // ReplayFloor is what holds a store's replay floor and what waits on it: the oldest item durable but
 // not yet mapped, as a gated write its PG has not decided is, past which no checkpoint's replay point
-// moves; whether it is gated, its chunk, when it became durable and the log bytes made durable since
+// moves; whether it is gated, whether its record failed to read when the store went to log it again, its chunk, when it became durable and the log bytes made durable since
 // its newest record (since the store opened, for one replay held), relogs and the cleaner's aside; the segments the
 // cleaner last found cleanable but for the floor and the chunk slots emptied past it; whether the
 // store is short of clean_free while they wait; and max_replay_bytes, the window replay is paced by.
 type ReplayFloor struct {
 	Held, Gated     bool
+	Unreadable      bool
 	Pool            core.PoolID
 	Chunk           core.ChunkID
 	At              core.Tick
@@ -73,6 +74,7 @@ func (s *Store) ReplayFloor() ReplayFloor {
 		for j := range o.items {
 			if it := &o.items[j]; it.state == itemDurable && (!f.Held || it.lsn < lsn) {
 				lsn, f.Held, f.Gated, f.Pool, f.Chunk, f.At = it.lsn, true, o.req.Gated, o.req.Pool, o.req.Chunk, it.at
+				f.Unreadable = it.lsn == s.cl.relog.unreadable
 				f.LagBytes = s.writtenBytes() - min(it.pos, s.writtenBytes())
 			}
 		}

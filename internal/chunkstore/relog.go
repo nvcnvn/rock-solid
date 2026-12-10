@@ -15,18 +15,21 @@ const relogIOBit = 1 << 61
 // while a slot write's header goes out, and once sent, its ticket. An lsn of 0 is none. bytes is
 // what relogs have made durable since the log opened. The store looks for the next only once
 // writtenBytes reaches next, a quarter window after it last looked or a relog failed, at once after one landed: the
-// look scans every op.
+// look scans every op. unreadable is the LSN of a held record whose blocks or header failed to read or
+// decode, which is never read again: the floor holds at it until its PG decides it, and read repair
+// then fetches the mapped blocks from another member.
 type relog struct {
-	entry     disklog.Entry
-	lsn       uint64
-	hdr, data core.IOBuf
-	reads     int
-	failed    bool
-	slot      core.LBA
-	ticket    disklog.Ticket
-	sent      bool
-	next      uint64
-	bytes     uint64
+	entry      disklog.Entry
+	lsn        uint64
+	hdr, data  core.IOBuf
+	reads      int
+	failed     bool
+	slot       core.LBA
+	ticket     disklog.Ticket
+	sent       bool
+	next       uint64
+	bytes      uint64
+	unreadable uint64
 }
 
 // writtenBytes is the bytes the log has made durable since it opened but for relogs and the
@@ -54,10 +57,10 @@ func (s *Store) relogHeld(ctx *core.Context) {
 	}
 	rl.next = s.writtenBytes() + s.cfg.Log.MaxReplayBytes/4
 	it, held := s.oldestHeld()
-	if it == nil || held >= s.cfg.Log.MaxReplayBytes || s.writtenBytes()-min(it.pos, s.writtenBytes()) < s.cfg.Log.MaxReplayBytes || !s.gates(&it.entry) {
+	if it == nil || it.lsn == rl.unreadable || held >= s.cfg.Log.MaxReplayBytes || s.writtenBytes()-min(it.pos, s.writtenBytes()) < s.cfg.Log.MaxReplayBytes || !s.gates(&it.entry) {
 		return
 	}
-	*rl = relog{entry: it.entry, lsn: it.lsn, next: rl.next, bytes: rl.bytes}
+	*rl = relog{entry: it.entry, lsn: it.lsn, next: rl.next, bytes: rl.bytes, unreadable: rl.unreadable}
 	switch it.entry.Kind {
 	case disklog.EntryWrite:
 		s.relogRead(ctx, &rl.data, it.lba+core.LBA(it.headerBlocks)+core.LBA(it.payload/core.BlockSize), uint32(it.entry.Count), 0)
@@ -143,7 +146,7 @@ func (s *Store) relogReadDone(ctx *core.Context, derr core.DiskError) {
 	rl.reads--
 	if derr != core.DiskOK {
 		s.ioErrs.add(ctx.Now)
-		rl.failed = true
+		rl.failed, rl.unreadable = true, rl.lsn
 	}
 	if rl.reads > 0 {
 		return
@@ -178,6 +181,7 @@ func (s *Store) sendRelog(ctx *core.Context) {
 				crcs[k], _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(it.payload/core.BlockSize)+uint32(k))
 			}
 			if err != nil {
+				rl.unreadable = it.lsn
 				s.endRelog(ctx)
 				return
 			}

@@ -63,6 +63,7 @@ type harness struct {
 	s       *Store
 	out     Output
 	queue   []core.Action
+	bases   []BaseFetch
 	replies map[uint64]Reply
 	order   []uint64
 	nextID  uint64
@@ -322,7 +323,7 @@ func newHarnessOn(t testing.TB, cfg Config, geo disklog.Geometry) *harness {
 
 // take moves the store's actions to the queue and its replies to the reply book.
 func (h *harness) take() {
-	h.queue = append(h.queue, h.out.Actions...)
+	h.queue, h.bases = append(h.queue, h.out.Actions...), append(h.bases, h.out.Bases...)
 	if !h.light {
 		h.acts = append(h.acts, h.out.Actions...)
 	}

@@ -400,6 +400,9 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "unreadable": {
+                "type": "boolean"
+              },
               "waiting_segments": {
                 "minimum": 0,
                 "type": "integer"

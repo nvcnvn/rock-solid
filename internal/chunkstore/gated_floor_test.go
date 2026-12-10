@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"cmp"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -250,4 +251,100 @@ func TestHeldWritesOverAWindowAreNotLoggedAgainForever(t *testing.T) {
 func oldestHeld(s *Store) *item {
 	it, _ := s.oldestHeld()
 	return it
+}
+
+// A held write whose record fails to read or decode when the store goes to log it again (its
+// blocks or its header unreadable, or its header damaged) is read once, not again every quarter
+// window: the floor stays held and says why, and the PG's decision still maps the write, whose
+// read then asks the PG's other members for any block it cannot verify, as read repair does.
+func TestAHeldWriteWhoseRecordFailsToReadIsNotReadAgainEachQuarterWindow(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name         string
+		header, fail bool
+	}{{"blocks unreadable", false, true}, {"header unreadable", true, true}, {"header damaged", true, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			geo := disklog.Geometry{SegmentBlocks: 64, SegmentCount: 96}
+			cfg := testConfig()
+			cfg.Log.MaxReplayBytes = 8 * uint64(geo.SegmentBlocks) * core.BlockSize
+			cfg.Log.CompactionStepBytes = core.BlockSize
+			cfg.Log.NoReserve, cfg.Log.Reserve = false, cfg.formulaReserve(geo.SegmentBlocks)
+			cfg.CleanFree = 4
+			h := newHarnessOn(t, cfg, geo)
+			h.inv.Off(invReads)
+			z := chunk(3)
+			h.sync(h.persist(0, 1, 2, nil))
+			h.gated(z, 0, fill(2*core.BlockSize, 0x5a), 2)
+			h.settle()
+			v := h.s.Newest(testPool, z)
+			it := oldestHeld(h.s)
+			at := it.lba + core.LBA(it.headerBlocks) + core.LBA(it.payload/core.BlockSize)
+			if c.header {
+				at = it.lba
+			}
+			if !c.fail {
+				h.disk.FlipBit(at, 100, 1)
+			}
+			reads := 0
+			h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {
+				hit := op.Kind == core.ActDiskRead && op.LBA == at
+				if hit {
+					reads++
+				}
+				return hit && c.fail
+			}})
+			r := core.NewRand(7)
+			for i := range 3 * int(cfg.Log.MaxReplayBytes) / (4 * core.BlockSize) {
+				data := make([]byte, 4*core.BlockSize)
+				r.Fill(data)
+				id := h.write(chunk(1+uint32(r.Below(2))), uint32(r.Below(16))*4*core.BlockSize, data, 0)
+				h.settle()
+				if err := h.reply(id).Err; err != nil {
+					t.Fatalf("write %d: %v", i, err)
+				}
+			}
+			if f := h.s.ReplayFloor(); reads != 1 || !f.Held || !f.Unreadable || f.LagBytes < 2*f.WindowBytes {
+				t.Fatalf("the held write's record was read %d times, floor %+v", reads, f)
+			}
+			h.sync(h.persist(0, 1, 3, nil))
+			h.settleChunk(z, v)
+			if f := h.s.ReplayFloor(); f.Held {
+				t.Fatalf("the decided write still holds the floor: %+v", f)
+			}
+			id := h.read(z, 0, 2*core.BlockSize)
+			h.settle()
+			if err := h.reply(id).Err; err == nil || len(h.bases) != 2 || h.bases[0].Chunk != z || h.bases[0].Version != v {
+				t.Fatalf("the read of the decided write answered %v and asked for %+v", err, h.bases)
+			}
+		})
+	}
+}
+
+// A held write is logged again only once it lags a replay window, so a disk whose room outside the
+// reserve, clean_free aside, is under one window fills before its first relog. Every disk the store
+// accepts, from 16 MiB to 64 TiB at the scaled default config and at windows an operator may set,
+// leaves one.
+func TestEveryAcceptedDiskHoldsAReplayWindowOutsideItsReserve(t *testing.T) {
+	t.Parallel()
+	accepted := 0
+	for _, w := range []uint64{0, 1 << 20, 16 << 20, 256 << 20, 1 << 30} {
+		for size := uint64(16 << 20); size <= 64<<40; size += size / 16 &^ (core.BlockSize - 1) {
+			cfg := Config{Log: disklog.DefaultConfig()}
+			cfg.Log.MaxReplayBytes = cmp.Or(w, cfg.Log.MaxReplayBytes)
+			cfg.Log = cfg.Log.ScaledTo(size)
+			g, err := disklog.GeometryFor(size)
+			if err != nil || roomForReserve(cfg, g) != nil {
+				continue
+			}
+			accepted++
+			room, _ := logRoom(cfg, g)
+			if seg := g.SegmentBytes(); room*seg < cfg.Log.MaxReplayBytes+uint64(cfg.cleanFree())*seg {
+				t.Errorf("a %d MiB disk at a %d MiB window keeps %d segments of %d KiB outside its reserve", size>>20, cfg.Log.MaxReplayBytes>>20, room, seg>>10)
+			}
+		}
+	}
+	if accepted < 1000 {
+		t.Fatalf("only %d disks accepted", accepted)
+	}
 }

@@ -271,8 +271,8 @@ func TestExplainDiskSaysItIsKeptUpSlowAndItsQueue(t *testing.T) {
 }
 
 // Explain disk's floor line says when the gated write's PG no longer names the disk, which drops
-// the write at its next activated interval, and when the store has stopped, which drops nothing
-// (recrate B4).
+// the write at its next activated interval, when its record failed to read, so it is not logged
+// again (heldrot), and when the store has stopped, which drops nothing (recrate B4).
 func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
 	c := newCluster(1)
 	k := &c.node(1).Disks[0]
@@ -282,12 +282,12 @@ func TestExplainDiskSaysWhatDropsTheWriteHoldingTheFloor(t *testing.T) {
 		t.Fatalf("a floor held for a PG not in the map:\n%s", s)
 	}
 	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[0].Disk = 7
-	k.Floor.PG, k.Error = 0, "in doubt"
+	k.Floor.PG, k.Floor.Unreadable, k.Error = 0, true, "in doubt"
 	s, _ = c.status().Explain("disk", "1")
 	if d, _ := c.status().ExplainDoc("disk", "1"); !d.FloorUnnamed {
 		t.Errorf("explain disk's document misses that the floor's PG no longer names the disk")
 	}
-	for _, want := range []string{" no longer names this disk, so its store drops the write once the PG activates an interval without it", "; its store has stopped, so nothing drops the write until it opens again\n"} {
+	for _, want := range []string{" no longer names this disk, so its store drops the write once the PG activates an interval without it", "; its record failed to read, so the store cannot log it again", "; its store has stopped, so nothing drops the write until it opens again\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("explain disk lacks %q:\n%s", want, s)
 		}
