@@ -5,7 +5,10 @@
 \* node learns it from the membership answer to its report, writes no entry or record kind above
 \* the level it learned, and stops once it learns a level above its release, so an older release
 \* refuses to start and one still running stops. A replica reaching an entry kind above its
-\* release halts at it, as at any entry it cannot decode.
+\* release halts at it, as at any entry it cannot decode. Level 1, the first release's, is every
+\* release's floor: the code writes its kinds on any answer, including the answers of level 0 a
+\* leader gives before the first one commits a level. The spec leaves those answers and writes
+\* out, as every release reads a kind of level 1: no rollback or halt can meet one it cannot read.
 \*
 \* A kind is the level that introduced it, and a release writes and reads the kinds up to its own
 \* level. The data every node replicates is one log, which each node applies in order and keeps
