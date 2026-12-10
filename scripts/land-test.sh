@@ -86,6 +86,10 @@ expect 1 "gate\tcompleted\tcancelled\nposix\tcompleted\tsuccess\ngetting-started
 rm -f "$tmp/fail-gate"; touch "$tmp/fail-posix"
 expect 1 "${ok}posix\tcompleted\tcancelled\ngetting-started\tcompleted\tsuccess\n" 0 "posix is cancelled"
 rm -f "$tmp/fail-posix"
+# A passing gate whose job list fails to load once (HTTP 502, common on a gate's 100+ jobs) stops land.sh: retry the read.
+touch "$tmp/fail-gate"
+expect 0 "${ok}posix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "would land"
+rm -f "$tmp/fail-gate"
 
 # The workflows required are the gate commit's, read as lists on one line or several, quoted or not.
 printf 'name: q\non:\n  push:\n    branches:\n      - main\n      - "gate/**"\n    paths: ["cmd/**"]\n' >.github/workflows/q.yml
