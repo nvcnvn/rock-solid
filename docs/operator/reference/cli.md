@@ -395,7 +395,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin-port` | `9400` | the admin port of a seed given without one |
 | `-cluster` | `default` | the cluster's name, which names its saved node list |
-| `-ctl` |  | the control-plane voters as node=host:port, for the export and --finalize |
+| `-ctl` |  | the control-plane voters as node=host:port, for the export, the maintenance marks and --finalize |
 | `-dry-run` |  | print the plan and change nothing |
 | `-export-to` |  | the directory the export before the first node goes to |
 | `-finalize` |  | raise the cluster's format level to this release |
@@ -405,7 +405,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-pause` |  | stop the running walk before its next node |
 | `-peers` |  | the storage nodes as node=host:port of their first loop, for the export |
-| `-restart` |  | the command that restarts one node on its new release, {node} its name and {id} its ID |
+| `-restart` |  | the command that restarts one node on its new release, {node} its name and {id} its ID; without it, on Kubernetes, the walk deletes the node's pod |
 | `-resume` |  | continue a paused or stopped walk |
 | `-skip` |  | comma-separated node IDs the walk leaves alone |
 | `-timeout` | `3s` | how long to wait for each node |

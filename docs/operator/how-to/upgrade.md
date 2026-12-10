@@ -2,26 +2,82 @@
 
 **When:** moving the cluster to a new release or build of `main`.
 
-A new build means stopping every workload and every daemon, then starting them all on the new one:
-daemons of different builds can't talk to each other yet.
+`rock-solid upgrade` restarts the nodes one at a time onto the new build while the workloads keep
+running. Run it from a machine that has the new `rock-solid` binary and reaches the cluster, as for
+`status`.
 
-1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`), and wait until
-   `kubectl get volumeattachment` lists none of the driver's.
-2. Take a metadata export ([Back up and restore metadata](backup.md)) and check it verified.
-3. Upgrade the chart:
+## On Kubernetes
+
+1. Check that `rock-solid status` reads HEALTHY. The walk refuses to start otherwise.
+2. Upgrade the chart:
 
     ```sh
     helm upgrade rs oci://ghcr.io/nvcnvn/charts/rock-solid --version <new> -n rock-solid -f rock-solid.yaml
     ```
 
-    The CSI controller and the exporter restart on the new image at once; nothing else does.
+    The CSI controller and the exporter restart on the new image at once. The daemon pods don't: they
+    wait for the walk.
 
-4. Delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node` and the
-   `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` process and start each on
-   the new binary.
-5. **Check:** `rock-solid status` reads as before, then start the workloads again.
-6. If the new build's release, the number `status` prints on its `releases` line, is above the cluster's
-   format level, run `rock-solid upgrade --finalize -ctl $CTL` once every node runs it. New record kinds
-   are written only from then on, and an older build refuses to start, so there is no going back after
-   it. Going back before it: [A disk fails as corrupt after going back to the previous
-   build](troubleshoot.md#a-disk-fails-as-corrupt-after-going-back-to-the-previous-build).
+3. Walk the nodes:
+
+    ```sh
+    rock-solid upgrade --export-to /var/backups/rock-solid -ctl $CTL -peers $PEERS
+    ```
+
+    It takes a metadata export and checks it, then for each node: checks it is safe to stop, marks it in
+    maintenance, deletes its pod, waits until the new pod answers, ends the mark, and waits for HEALTHY
+    before the next. The control-plane leader goes last. Then, one Kubernetes node at a time, it deletes
+    the `rs-mounter` pod and waits, then the `rs-csi-node` pod and waits.
+    `--dry-run` prints the order first.
+
+4. **Check:** `rock-solid status` reads HEALTHY and its `releases` line lists one build.
+5. If the new build's release, the number on that `releases` line, is above the cluster's format level,
+   run `rock-solid upgrade --finalize -ctl $CTL`. New record kinds are written only from then on, and an
+   older build refuses to start, so there is no going back after it.
+
+## Outside Kubernetes
+
+The same walk, with the command that restarts one node's process on the new binary. `{node}` is the
+node's name or host, `{id}` its ID:
+
+```sh
+rock-solid upgrade --restart 'ssh {node} sudo systemctl restart rock-solid@{id}' \
+  --export-to /var/backups/rock-solid -ctl $CTL -peers $PEERS
+```
+
+Install the new binary on every host first. The command must restart that node alone, not every
+`rock-solid` process on the host, and return once the new one runs. Then finalize as in step 5.
+
+## If the walk stops
+
+It stops at a node rather than go on past a problem, and says why: status not HEALTHY, a node not safe
+to stop, or a node that did not come back within `--wait` (30 minutes). Exit code 1 means it stopped
+at a node, 3 paused, 4 refused before restarting anything.
+
+- Fix what it names, then `rock-solid upgrade --resume` continues from that node. A plain run starts
+  over and says what the earlier walk did.
+- `rock-solid upgrade --pause` from another terminal stops a running walk before its next node.
+- A maintenance mark the walk took ends on its own at its deadline, or end it with
+  `rock-solid node maintenance <node> -end -ctl $CTL`.
+
+## Going back
+
+Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
+new walk. One exception: [A disk fails as corrupt after going back to the previous
+build](troubleshoot.md#a-disk-fails-as-corrupt-after-going-back-to-the-previous-build).
+
+## Builds that change a wire
+
+A node of one build and a node of the next talk only while the next build keeps the chunk store's,
+the metadata's and the admin requests' messages as they were ([What does not work
+yet](../concepts/guarantees.md#what-does-not-yet)). If it changes one, the first node never reads
+HEALTHY again and the walk stops there: put that node back on the previous build, then upgrade with
+everything stopped:
+
+1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`), and wait until
+   `kubectl get volumeattachment` lists none of the driver's.
+2. Take a metadata export ([Back up and restore metadata](backup.md)) and check it verified.
+3. Upgrade the chart, then delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node`
+   and the `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` process and start
+   each on the new binary.
+4. **Check:** `rock-solid status` reads as before, then start the workloads again, and finalize as above.

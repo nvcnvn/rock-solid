@@ -5,8 +5,8 @@ through FUSE on every node whose pods use it, and storage nodes on your hosts ke
 assumes you know Kubernetes, Helm and CSI.
 
 **It is early:** run it only on a test cluster, with data you can lose. [Guarantees and
-limits](../concepts/guarantees.md#what-does-not-yet) lists what does not work yet, such as upgrades
-across builds, and the [build checklist](../../checklist/README.md) what is still to come.
+limits](../concepts/guarantees.md#what-does-not-yet) lists what does not work yet, such as rolling
+upgrades between builds that change a wire, and the [build checklist](../../checklist/README.md) what is still to come.
 
 ## Two ways to install
 
