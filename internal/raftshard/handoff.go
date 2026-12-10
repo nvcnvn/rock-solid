@@ -109,10 +109,10 @@ func (s *Shard) SetMaintenance(nodes []uint32) { s.maint = append(s.maint[:0], n
 // moveOff has a leader whose node is in maintenance, with no transfer pending, hand its leadership
 // to the next replicating voter of its configuration's incoming half on a node that is not, and
 // whose lease it holds, so the node leads nothing once it stops; etcd-raft sends the MsgTimeoutNow
-// once the target holds its whole log, as the voters model's Transfer has it. A halted or removed
-// leader hands its leadership on already.
+// once the target holds its whole log, as the voters model's Transfer has it, halted or removed
+// alike: handOff and transfer, run first, leave it a transfer pending whenever they start one.
 func (s *Shard) moveOff(ctx *core.Context) {
-	if s.halted || s.removed || s.gone() || !s.maintained(s.cfg.ID) {
+	if s.gone() || !s.maintained(s.cfg.ID) {
 		return
 	}
 	if st := s.rn.BasicStatus(); st.RaftState != raft.StateLeader || st.LeadTransferee != 0 {

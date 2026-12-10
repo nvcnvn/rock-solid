@@ -7,9 +7,9 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
-// Review leadxfer: a control-plane leader whose node the record holds in maintenance hands the
-// group's leadership to a voter on another node (CtlHost.after's SetMaintenance), and the group stays led off it.
-func TestReviewAControlPlaneLeaderInMaintenanceHandsItsLeadershipOn(t *testing.T) {
+// A control-plane leader whose node the record holds in maintenance hands the group's leadership
+// to a voter on another node (CtlHost.after's SetMaintenance), and the group stays led off it.
+func TestAControlPlaneLeaderInMaintenanceHandsItsLeadershipOn(t *testing.T) {
 	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) { r.leasing = true })
 	l := r.leading()
 	if l < 0 {

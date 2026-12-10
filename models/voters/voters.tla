@@ -1256,11 +1256,11 @@ RemovedDeleted == \A r \in Replicas : out[r] ~> gone[r]
 \* With a voter down for good, the swap commits on the survivors.
 SwapCommits == <>(ChosenConf = Conf(CurPlan, {}, {}))
 
-\* After the swap, the group has a leader in the new configuration that has not halted, even
-\* when the leader that commits the leave is the dropped voter or halts.
 \* A replica whose node is in maintenance ends up leading no term, while its peers run.
 MovedOff == <>[](\A r \in Maintained : ~Leads(r))
 
+\* After the swap, the group has a leader in the new configuration that has not halted, even
+\* when the leader that commits the leave is the dropped voter or halts.
 HasNewLeader == \E r \in CurPlan : Leads(r) /\ ~Halted(r) /\ AppliedConf(r) = Conf(CurPlan, {}, {})
 NewLeader == <>[]HasNewLeader
 =============================================================================

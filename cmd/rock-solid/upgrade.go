@@ -326,6 +326,8 @@ func (w *walk) movedOff(was *ops.Status, node uint32, end time.Time) {
 				switch {
 				case slices.Contains(still, g.Group):
 					left = append(left, groupName(g))
+				case slices.Contains(led, g.Group) && g.Leader == 0:
+					fmt.Fprintf(w.out, "%s no longer leads %s, which is electing a leader\n", ops.NodeName(node), groupName(g))
 				case slices.Contains(led, g.Group):
 					fmt.Fprintf(w.out, "%s handed the leadership of %s to %s\n", ops.NodeName(node), groupName(g), ops.NodeName(leaderNode(g)))
 				}

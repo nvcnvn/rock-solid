@@ -166,6 +166,11 @@ func fuzzExactWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), deco
 	fuzzRecoded(f, seed, decode, true)
 }
 
+// appendedFields is, per node-wire kind, how many one-byte fields came after the first release: a
+// message an older sender cut before them encodes again with that many zeros appended, and no
+// more, as every first-release field stays required.
+var appendedFields = map[byte]int{KindDisks: 1}
+
 func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool), exact bool) {
 	addWire(f, seed)
 	f.Fuzz(func(t *testing.T, inline, body []byte) {
@@ -181,7 +186,7 @@ func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode
 			in, errIn := msgBody(pool, k, &m)
 			same := bytes.Equal(wireBytes(pool, &again), wireBytes(pool, &m))
 			if !exact {
-				same = errOut == nil && errIn == nil && g == g2 && k == k2 && tok == tok2 && (bytes.HasPrefix(in, out) || bytes.HasPrefix(out, in) && !slices.ContainsFunc(out[len(in):], func(b byte) bool { return b != 0 }))
+				same = errOut == nil && errIn == nil && g == g2 && k == k2 && tok == tok2 && (bytes.HasPrefix(in, out) || bytes.HasPrefix(out, in) && len(out)-len(in) <= appendedFields[k] && !slices.ContainsFunc(out[len(in):], func(b byte) bool { return b != 0 }))
 			}
 			if !same {
 				t.Fatalf("decoded and encoded again:\n%x\nwas\n%x", wireBytes(pool, &again), wireBytes(pool, &m))
