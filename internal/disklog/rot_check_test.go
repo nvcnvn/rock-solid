@@ -2,6 +2,7 @@ package disklog_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -73,6 +74,31 @@ func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
 			if !errors.Is(res.err, core.DiskIO) {
 				t.Fatalf("recovery: %v, durable %d; want Disk(Io)", res.err, res.durable)
 			}
+		})
+	}
+}
+
+// Regression (seed 14 of TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost, crashes with bad
+// blocks allowed): a slot segment's first two blocks are chunk data, read with the segment headers.
+// One that fails its read is a bad block of the slot, which a read of the chunk finds and repair
+// rewrites, not a failed open; LSN 3 names the slot's record durable.
+func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
+	for _, block := range []uint32{0, 1} {
+		t.Run(fmt.Sprint("block ", block), func(t *testing.T) {
+			h := slotHarness(t, 4096, 8, testConfig(0))
+			h.put(disklog.Hot, h.write(1, 1, 1))
+			h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
+			h.put(disklog.Hot, h.write(3, 1, 3))
+			h.put(disklog.Hot, h.write(4, 1, 4))
+			h.wantSlots(h.geo.SlotLBA(2, 0))
+			bad := h.geo.LBA(2, block)
+			h.disk.StickyBad(bad, bad, sim.FailIO)
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, lsnRange(1, 4))
 		})
 	}
 }
