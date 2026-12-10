@@ -35,3 +35,29 @@ func TestARelogReadErrorThatClearsAfterAFewTriesDoesNotStallTheDisk(t *testing.T
 		})
 	}
 }
+
+// After a restart replay holds a PG's member writes of its current interval until the PG's next
+// decision; while that PG peers, other writes must not take the floor past two windows, which
+// status would raise as floor_held.
+func TestAPeeringAfterARestartKeepsTheFloorUnderTwoWindows(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{8, 16, 24, 30} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
+			x := newHeldRun(t)
+			h := x.h
+			x.h.settleChunk(x.z, x.v)
+			for i := range n {
+				h.writeReq(chunk(20+uint32(i)), 0, fill(16*core.BlockSize, byte(i+1)), Request{Version: MakeVersion(2, 1)})
+				h.settle()
+			}
+			h.inv.Off(invReplay)
+			restart(h)
+			_, held := h.s.oldestHeld()
+			x.writes(t, 4*int(x.cfg.Log.MaxReplayBytes)/(4*core.BlockSize))
+			if f := h.s.ReplayFloor(); f.Held && f.LagBytes >= 2*f.WindowBytes {
+				t.Fatalf("%d member writes held (%d bytes, window %d): floor %+v", n, held, f.WindowBytes, f)
+			}
+		})
+	}
+}
