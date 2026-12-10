@@ -3,12 +3,15 @@ package disklog
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 const (
 	recordMagic = "RSRC"
+	// doubtMagic replaces recordMagic in the header of a record recovery dropped in doubt.
+	doubtMagic  = "RSRD"
 	preludeSize = 56
 
 	writeEntrySize    = 34
@@ -575,7 +578,10 @@ type RecordHeader struct {
 	Record  Record
 	Layout  Layout
 	Entries []Entry
-	crcs    []byte
+	// Doubt marks a record recovery dropped past the end of the log with its writes in doubt.
+	Doubt bool
+	crcs  []byte
+	raw   []byte
 }
 
 // DataCRC is the stored checksum of data block i.
@@ -605,7 +611,8 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	if len(img) < len(recordMagic) {
 		return RecordHeader{}, ErrTruncated
 	}
-	if string(img[:len(recordMagic)]) != recordMagic {
+	doubt := string(img[:len(doubtMagic)]) == doubtMagic
+	if string(img[:len(recordMagic)]) != recordMagic && !doubt {
 		return RecordHeader{}, ErrBadMagic
 	}
 	if len(img) < preludeSize {
@@ -668,7 +675,16 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	if !isZero(h[crcEnd:]) {
 		return RecordHeader{}, ErrMalformed
 	}
-	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], crcs: h[pos:crcEnd]}, nil
+	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], Doubt: doubt, crcs: h[pos:crcEnd], raw: h}, nil
+}
+
+// doubtBlock is the first block of h's header marked in doubt: only its magic and checksum, both in
+// the first sector, change, so a torn write of it leaves the header whole, marked or as it was.
+func (h *RecordHeader) doubtBlock() []byte {
+	b := slices.Clone(h.raw)
+	copy(b, doubtMagic)
+	core.PutCRC32C(b[recCRC:], headerCRC(b, recCRC))
+	return b[:core.BlockSize]
 }
 
 // DecodedRecord is a record whose header and every data block were verified; a slot write's blocks lie outside it.

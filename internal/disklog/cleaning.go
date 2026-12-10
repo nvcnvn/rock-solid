@@ -307,7 +307,18 @@ func (l *Log) Cleanable(segment uint32) bool {
 			return false
 		}
 	}
+	if slices.ContainsFunc(l.markHolds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until }) {
+		return false
+	}
 	return l.usage[segment].Newest <= l.ReplayFloor() || l.cfg.Plants.CleanableIgnoresReplay
+}
+
+// markHold keeps a segment holding a record marked in doubt from the cleaner until the replay
+// floor reaches until, the first LSN of the log recovery resumed: only a checkpoint taken since
+// holds the doubt in the store's index, so until then the mark must stay readable.
+type markHold struct {
+	segment uint32
+	until   uint64
 }
 
 // ReplayFloor is the LSN the oldest manifest recovery may still load replays after, 0 before a

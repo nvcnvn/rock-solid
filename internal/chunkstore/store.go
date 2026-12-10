@@ -1835,7 +1835,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			}
 		}
 	case disklog.Recovered:
-		s.erased, s.doubt = s.rec.Erased(), s.doubted(s.rec.Doubted())
+		s.erased, s.doubt = s.rec.Erased(), s.keepDoubt(s.rec.Doubted())
 		log, err := s.recoveredLog(ctx)
 		if err != nil {
 			s.recoveryFailed(ctx, err)

@@ -98,6 +98,7 @@ type foundHeader struct {
 	lsn     uint64
 	repeat  bool
 	unread  bool
+	mark    []byte
 }
 
 type window struct {
@@ -188,6 +189,7 @@ type Recovery struct {
 	hdrsDone  uint32
 	win       []window
 	one       []core.IOBuf
+	markBufs  []core.IOBuf
 	scratch   []Entry
 
 	segs   []segInfo
@@ -220,6 +222,9 @@ type Recovery struct {
 	lost        uint64
 	holes       []hole
 	doubted     []Entry
+	marks       []uint64
+	marked      []Entry
+	markSegs    []uint32
 	maxKnown    uint64
 	maxDurable  uint64
 	maxSeq      uint64
@@ -300,6 +305,10 @@ func (r *Recovery) release(ctx *core.Context) {
 			r.one[i] = core.NoBuf
 		}
 	}
+	for _, b := range r.markBufs {
+		ctx.Pool.Free(b)
+	}
+	r.markBufs = nil
 }
 
 // Close returns recovery's buffers without resuming a log; it refuses while a read or write is in flight.
@@ -510,6 +519,9 @@ func (r *Recovery) checkFirst(s uint32, img []byte) {
 }
 
 func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
+	if h.Doubt {
+		return
+	}
 	r.segs[s].first = firstRecord{ok: true, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
 }
 
@@ -528,7 +540,7 @@ type prelude struct {
 }
 
 func peekRecord(b []byte) (prelude, bool) {
-	if len(b) < preludeSize || string(b[:len(recordMagic)]) != recordMagic {
+	if len(b) < preludeSize || string(b[:len(recordMagic)]) != recordMagic && string(b[:len(doubtMagic)]) != doubtMagic {
 		return prelude{}, false
 	}
 	return prelude{
@@ -733,7 +745,9 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 			if st == seekEnd {
 				break
 			}
-			r.noteFound(s, b, h.Record.Seq, h.Record.LSN, h.Record.Durable)
+			if !h.Doubt {
+				r.noteFound(s, b, h.Record.Seq, h.Record.LSN, h.Record.Durable)
+			}
 			r.qPos = b + uint32(h.Layout.Blocks())
 		}
 		r.qi++
@@ -1110,12 +1124,16 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			st.searching, st.pos = true, pos+1
 			continue
 		}
-		r.placeHoles(s, h.Record.LSN)
-		r.maxDurable = max(r.maxDurable, h.Record.Durable)
 		n := uint32(h.Layout.Blocks())
 		if img, ok = r.need(ctx, s, seg, pos, n, out); !ok {
 			return
 		}
+		if h.Doubt {
+			r.passMark(st, seg, pos, &h)
+			continue
+		}
+		r.placeHoles(s, h.Record.LSN)
+		r.maxDurable = max(r.maxDurable, h.Record.Durable)
 		d, err := decodeRotten(img, place, left, st.ents[:0])
 		if err == nil && !r.slotsValid(&d, seg) {
 			err = ErrMalformed
@@ -1136,48 +1154,6 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		default:
 			st.lastLSN = lsn
 			st.head, st.headSeg, st.headBlock, st.hasHead, st.headImg = d, seg, pos, true, img[:n*core.BlockSize]
-		}
-	}
-}
-
-func (r *Recovery) deliver(d *DecodedRecord, seg, block uint32, out *Output) {
-	ev := Event{
-		Kind:         Replayed,
-		LSN:          d.Record.LSN,
-		Segment:      seg,
-		Block:        block,
-		LBA:          r.sb.LBA(seg, block),
-		HeaderBlocks: d.Layout.HeaderBlocks,
-	}
-	out.emitRecord(ev, d)
-	r.replayed += d.Layout.Blocks() * core.BlockSize
-	ev = out.Events[len(out.Events)-1]
-	for i := range ev.Entries {
-		if e := &ev.Entries[i]; e.IsRaft() {
-			lo, hi := spanOf(block, ev.HeaderBlocks, ev.Payloads[i], e.Length)
-			r.raft.add(BlobRef{Segment: seg, Block: block, LSN: ev.LSN, Entry: uint16(i)}, lo, hi)
-		}
-	}
-}
-
-// count restores what group commit counted for a record as it retired: the replay and hold
-// bytes after the manifest's replay floor, which a step checkpoint leaves behind its base, and
-// after its base, its segment's usage row and the slots it writes.
-func (r *Recovery) count(d *DecodedRecord, seg uint32) {
-	if d.Record.LSN > r.replayFrom {
-		r.replayBytes += d.Layout.Blocks() * core.BlockSize
-		r.heldBytes += ordinaryBytes(d.Entries, d.Layout)
-	}
-	if d.Record.LSN > r.baseLSN {
-		info := &r.segs[seg]
-		info.live += d.Layout.DataBlocks + d.Layout.SlotBlocks
-		info.newest = d.Record.LSN
-		for i := range d.Entries {
-			if e := &d.Entries[i]; e.Kind == EntrySlot {
-				s := &r.segs[e.Segment]
-				s.marks |= 1 << e.Slot
-				s.markNewest = d.Record.LSN
-			}
 		}
 	}
 }
@@ -1232,6 +1208,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 			l.slots.setTaken(s, info.slots)
 		}
 	}
+	l.markHolds = r.heldMarks()
 	if r.mode == ModeRebuild && r.hasManifest {
 		l.pinnedLSN = r.manifestPos.LSN
 	} else {

@@ -238,7 +238,7 @@ index: 9 blocks, every block reads back, as the oracle expects at LSN 5
   chunk 1 blocks 0-1 v2 pool 1 at 69-70
   chunk 2 blocks 0-1 v3 pool 1 at 72-73
   chunk 3 blocks 0-1 v4 pool 1 at 75-76
-  chunk 5 block 0 v6 pool 1 at 78
+  chunk 5 block 0 v6 pool 1 at 81
 
 # Commit depth 2, both rounds in flight landed whole: a hot and a cold write written but not
 # flushed recover as LSNs 2 and 3.

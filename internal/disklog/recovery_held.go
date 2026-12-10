@@ -210,23 +210,82 @@ func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
 func (info *segInfo) hasFirst() bool { return info.first.ok && info.first.seq == info.seq }
 
 // doubt keeps the chunk writes of a record replay drops past the end of the log when it is torn,
-// a chunk block of it bad or unreadable with no header vouching for it, or follows one: rot and a
-// torn write look alike there, so the record may have been acknowledged, and its owner reports its
-// versions in doubt rather than as never logged.
-func (r *Recovery) doubt(d *DecodedRecord, torn bool) {
-	if !torn && len(r.doubted) == 0 {
-		return
+// a chunk block of it bad or unreadable with no header vouching for it, or follows one, or a
+// record an earlier recovery marked in doubt within commit_depth LSNs before it, whose mark
+// landed before a crash stopped that recovery marking this one: rot and a torn write look alike
+// there, so the record may have been acknowledged, and its owner reports its versions in doubt
+// rather than as never logged. It returns the record's first header block marked in doubt,
+// which endReplay writes in place of the header's erasure, nil for a record not in doubt.
+func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
+	lsn := d.Record.LSN
+	follows := slices.ContainsFunc(r.marks, func(m uint64) bool { return m < lsn && lsn < m+uint64(r.cfg.CommitDepth) })
+	if !torn && len(r.doubted) == 0 && !follows {
+		return nil
 	}
-	for _, e := range d.Entries {
+	r.doubted = appendDoubt(r.doubted, d.Entries)
+	return d.doubtBlock()
+}
+
+func appendDoubt(dst, es []Entry) []Entry {
+	for _, e := range es {
 		if e.Kind == EntryWrite || e.Kind == EntryPunch || e.Kind == EntrySlot {
-			r.doubted = append(r.doubted, e)
+			dst = append(dst, e)
 		}
 	}
+	return dst
+}
+
+// passMark passes a record an earlier recovery dropped and marked in doubt. Its writes are in
+// doubt again, it is no record of the chain (the log went on from its LSN), and its blocks and
+// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too. Past
+// the manifest's replay floor, no checkpoint since the restart that marked it may hold its doubt
+// in the store's index, so the cleaner leaves its segment as it does one marked now (heldMarks).
+func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
+	end := pos + uint32(h.Layout.Blocks())
+	r.unreadIn(seg, pos, end)
+	r.marks = append(r.marks, h.Record.LSN)
+	if h.Record.LSN > r.replayFrom {
+		r.markSegs = append(r.markSegs, seg)
+	}
+	r.marked = appendDoubt(r.marked, h.Entries)
+	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
+	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
+	st.pos = end
+}
+
+// heldMarks keeps the segments holding a mark past the manifest's replay floor from the cleaner
+// until a checkpoint taken after this restart.
+func (r *Recovery) heldMarks() []markHold {
+	var held []markHold
+	for _, s := range r.markSegs {
+		held = append(held, markHold{segment: s, until: r.durable + 1})
+	}
+	return held
+}
+
+// marking reports a record of a lane's tail that endReplay marks in doubt: the lane resumes past it.
+func (r *Recovery) marking(t tailRecord) bool {
+	return slices.ContainsFunc(r.found, func(f foundHeader) bool {
+		return f.mark != nil && f.segment == t.seg && f.lsn == t.lsn
+	})
+}
+
+// markBuf is a buffer holding a header block marked in doubt, freed with recovery's.
+func (r *Recovery) markBuf(ctx *core.Context, mark []byte, out *Output) core.IOBuf {
+	buf, err := ctx.Pool.Alloc(core.BlockSize)
+	if err != nil {
+		r.fail(ctx, err, out)
+		return core.NoBuf
+	}
+	copy(ctx.Pool.Bytes(buf), mark)
+	r.markBufs = append(r.markBufs, buf)
+	return buf
 }
 
 // Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
-// headers checked: each may have been acknowledged before a block of it rotted.
-func (r *Recovery) Doubted() []Entry { return r.doubted }
+// headers checked, and of the records earlier recoveries marked so: each may have been
+// acknowledged before a block of it rotted.
+func (r *Recovery) Doubted() []Entry { return append(slices.Clip(r.doubted), r.marked...) }
 
 // headerOnly takes a segment header whose read with block 1 failed and alone did not: block 1
 // reads as zeros and is kept in unread, as a replay window's block that fails alone is. A first
