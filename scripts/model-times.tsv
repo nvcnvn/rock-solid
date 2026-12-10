@@ -103,7 +103,7 @@ epoch/neg-abort-keeps-term.cfg	6
 epoch/neg-accept-old-report.cfg	144
 epoch/neg-ack-on-lone-copy.cfg	6
 epoch/neg-activate-before-durable.cfg	241
-epoch/neg-activate-without-full.cfg	3
+epoch/neg-activate-without-full.cfg	7
 epoch/neg-answer-for-old-disk.cfg	39
 epoch/neg-check-before-bound.cfg	5
 epoch/neg-compare-member-lists.cfg	34
