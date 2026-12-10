@@ -3907,7 +3907,7 @@ RotPlans == {[x EXCEPT !.k = 2] : x \in {Plan(<<>>, TwoWhole, {"rot", "restart"}
 \* RotTwicePlans is RotDownPlans with member 2 restarted twice, so its second
 \* replay may come before the decision that settles the first one's doubt,
 \* while member 1, the other whole copy, is down: a doubt forgotten drops the
-\* acknowledged write. With both other copies up the primary keeps it whole.
+\* acknowledged write.
 RotTwicePlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"}) EXCEPT !.k = 3]}
 RotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"}) EXCEPT !.k = 2]}
 \* LostPlans: a restart's replay passes a lost record, around two writes, on
