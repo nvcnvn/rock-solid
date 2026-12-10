@@ -147,6 +147,8 @@ type primaryRun struct {
 	crashLeaving bool
 	leftDrops    int
 	rot          *rotRun
+	// span is the bytes of each chunk the run checks: a whole chunk when its clients write whole chunks.
+	span uint32
 }
 
 type blockVersion struct {
@@ -219,14 +221,20 @@ func (pc *primaryClient) Next(ctx *core.Context, acts []core.Action) []core.Acti
 	}
 	if id == 0 {
 		pc.left--
-		off := uint32(pc.rng.Below(faultSpan))
-		n := min(1+uint32(pc.rng.Below(300)), core.ChunkSize-off)
-		if pc.rng.Chance(1, 4) {
-			off, n = uint32(pc.rng.Below(3))*core.BlockSize, uint32(1+pc.rng.Below(2))*core.BlockSize
-		}
-		data := make([]byte, n)
-		for i := range data {
-			data[i] = byte(pc.rng.Below(255) + 1)
+		var off, n uint32
+		var data []byte
+		if r.span == core.ChunkSize && pc.rng.Chance(1, 8) {
+			n, data = core.ChunkSize, pattern(pc.rng.Uint64(), core.ChunkSize)
+		} else {
+			off = uint32(pc.rng.Below(faultSpan))
+			n = min(1+uint32(pc.rng.Below(300)), core.ChunkSize-off)
+			if pc.rng.Chance(1, 4) {
+				off, n = uint32(pc.rng.Below(3))*core.BlockSize, uint32(1+pc.rng.Below(2))*core.BlockSize
+			}
+			data = make([]byte, n)
+			for i := range data {
+				data[i] = byte(pc.rng.Below(255) + 1)
+			}
 		}
 		c.nextID++
 		id = c.nextID
@@ -569,7 +577,7 @@ func (r *primaryRun) check() {
 	for _, ch := range r.chunks {
 		for _, m := range r.members() {
 			if n := c.node(m.Disk); r.running(m) {
-				for b := range uint16(2 * faultSpan / core.BlockSize) {
+				for b := range uint16(r.span / core.BlockSize) {
 					if e, ok := c.reps[n].Store().Index().Lookup(testPool, ch, b); ok {
 						r.sameData(blockVersion{ch, b, e.Version}, c.diskBlock(n, ch, b), m.Disk)
 					}
@@ -581,7 +589,7 @@ func (r *primaryRun) check() {
 		return
 	}
 	for _, ch := range r.chunks {
-		want := make([]byte, 2*faultSpan)
+		want := make([]byte, r.span)
 		for _, k := range all {
 			if op := r.ops[k.id]; op.c == ch {
 				copy(want[op.off:], op.data)
@@ -664,7 +672,8 @@ func (r *primaryRun) settled() {
 }
 
 // readEach reads PG 0's chunks back, recorded, with each up member its primary in turn, so a member
-// holding other bytes than the primary shows in the history once it leads.
+// holding other bytes than the primary shows in the history once it leads; a chunk the rot run
+// made gone it leaves unread, as no read of it answers.
 func (r *primaryRun) readEach(x *chunkHist) {
 	for _, m := range slices.Clone(r.members()) {
 		if m.Mark != MarkUp || !r.running(m) {
@@ -679,7 +688,7 @@ func (r *primaryRun) readEach(x *chunkHist) {
 		r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: ds})
 		r.publish()
 		r.settled()
-		if unread := x.readBack(2*faultSpan, r.chunks[:]...); len(unread) > 0 && !r.c.planted && !r.rot.lost(unread) {
+		if unread := x.readBack(r.span, slices.DeleteFunc(slices.Clone(r.chunks[:]), r.rot.gone)...); len(unread) > 0 && !r.c.planted {
 			r.c.t.Fatalf("disk %d as primary answered no read back of %v", m.Disk, unread)
 		}
 	}
@@ -735,7 +744,7 @@ func primaryTraceName(seed uint64, crashLeaving, real, resend bool) string {
 
 // runPrimaryRunOn is runPrimaryRunAt, on the real control plane if real, with rot's sticky bad regions if set.
 func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend, slew bool, rot *rotRun) (*primaryRun, error) {
-	set := sim.DefaultSettings()
+	set := rot.settings()
 	if slew {
 		set.SlewClocks()
 	}
@@ -754,13 +763,13 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		var empty Table
 		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
 	}
-	c := newRClusterWith(t, tbl, s, func(cfg *Config) {
+	c := newRClusterOnDisks(t, tbl, s, func(cfg *Config) {
 		cfg.Log.MaxRecordBytes, cfg.ScrubPeriod = 3*core.BlockSize, rot.scrubPeriod()
 		// A quarter of the seeds keep two rounds in flight, so a crash can leave a gap in the log and a traced run reaches the gap half of the spec's LostAbove; none of them is a planted bug's seed.
 		if seed%8 == 4 || seed%8 == 7 {
 			cfg.Log.CommitDepth = 2
 		}
-	})
+	}, rot.geometry(t))
 	if real {
 		a.attach(c)
 	}
@@ -771,7 +780,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	}
 	r := &primaryRun{c: c, a: a, rng: core.NewRand(seed ^ 0x9e3), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)}, ops: map[core.RequestID]faultOp{},
 		version: map[core.RequestID][]uint64{}, kept: map[uint32][]keptChunk{}, tainted: map[uint32]bool{},
-		sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
+		sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}, span: rot.span()}
 	r.returns, r.crashLeaving, r.resend = r.rng.Chance(1, 2), crashLeaving, resend
 	rot.attach(r)
 	if resend {

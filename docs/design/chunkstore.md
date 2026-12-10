@@ -81,7 +81,7 @@ sequenceDiagram
 | A member is down while its PG moves | The leaving member stays until the move recovers | `RemovalKeepsCopies`, `NoStranded` (`ci-moves*.cfg`); `neg-remove-before-recovered`, `neg-drop-all-leaving` |
 | A merge's base block is rotten | Read the block from another member at the same version | (no spec checks this yet) `TestBaseReadFails`, `TestTwoRottenEdgeBlocksAreBothFetched` |
 | A read hits a block that fails its checksum or its read | Fetch the block from another member at its version, rewrite it as a copy | (no spec checks this yet) `TestARottenBlockIsReadFromAMemberAndRewritten`, `TestAnUnreadableBlockIsRepaired`, `TestARepairLosesToANewerWrite` |
-| Rot in a block nobody reads | The scrub reads every live block once per `scrub_period` | (no spec checks this yet) `TestTheScrubRepairsRotNobodyReads`, `TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost` |
+| Rot in a block nobody reads | The scrub reads every live block once per `scrub_period` | (no spec checks this yet) `TestTheScrubRepairsRotNobodyReads`, `TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost`; in chunk slots, `TestStickyBadRegionsOnSlotDisksAreRepaired`, `TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost` |
 | The disk fails with records in flight | `ErrInDoubt`; recovery decides at the next open | (no spec checks this yet) `TestInDoubt` |
 | A node skips a table or a delta arrives corrupt | CRC check, then fetch the whole table | (no spec checks this yet) `TestTablesAreAppliedAsDeltasAndFetchedWholeAfterAGap` |
 | Disks fill | Admission against `write_limit`, `NoSpace` | (no spec checks this yet) `TestWriteLimitAdmission` |
