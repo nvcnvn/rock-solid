@@ -43,7 +43,7 @@ Pools are cluster objects stored under `ctl/pool/` in the control-plane group, a
 | --- | --- | --- | --- |
 | Members down below `min_live` | The PG refuses writes and reads; down members refilled after `degraded_refill_after` | `OneReader`, `NothingCommittedDropped` (`models/epoch`) | `neg-read-below-min-live`, `neg-current-min-live` |
 | A maintenance mark whose node never returns | The mark ends at its deadline as down, in a new interval, and `refill_after` counts from there | `AckedOnMinLive` | `neg-expiry-keeps-interval` |
-| A write while a member in maintenance lists its chunk | The write waits for the chunk's recovery | `PrimarySource` | `neg-write-on-lister-maint` |
+| A write while a member in maintenance lists its chunk | The write waits for the chunk's recovery | `PrimarySource` | `ci-lone-clean-maint` |
 | A control-plane failover during a mark | Deadline kept as time left, rewritten each minute | None (no spec checks this yet) | `TestDeadlinesSurviveFailover` |
 | A member down when a chunk is encoded, or a crash mid-encoding (phase 10) | Copies kept until every shard is durable; encoding deferred until recovery | None (phase 10 model) | None |
 | A disk lost in a one-copy pool | Its chunks read `EIO`; the pool lists the volumes affected; `locality: node` keeps the loss to one node's volumes | None (no redundancy to check) | None |

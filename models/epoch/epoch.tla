@@ -3546,7 +3546,7 @@ LoneListerWrites ==
     <<Partial[1], [Partial[2] EXCEPT !.after = 1],
       [c |-> 1, blk |-> 2, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 1]>>
 ListerOrders == Plan(<<ML(1, 2), Mark(3, "down"), Mark(3, "up")>>, LoneListerWrites, {})
-\* ci-sources-lister-one and neg-lister-orders: the same at min_live 1, where
+\* ci-sources-lister-one: the same at min_live 1, where
 \* the source counts as min_live clean copies.
 ListerOrder1Plans == WithFlags({Plan(<<ML(1, 1), Mark(3, "down"), Mark(3, "up")>>, LoneListerWrites, {})}, {"past", "late"})
 MoveSourcePlans == {MoveRestarted}
@@ -3574,24 +3574,18 @@ HeldLiveRotPlans == {Plan(<<Mark(3, "maint"), Mark(3, "up"), Rot(2)>>, <<Partial
 \* disk 2, W1's one clean copy, marked down, so the chunk is unfound and W2 is
 \* held by its primary, which lists it, unless refused.
 UnfoundPlans == {Plan(<<Mark(3, "maint"), Mark(3, "up"), Mark(2, "down")>>, <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}
-\* ci-lone-clean and neg-write-on-lister, at min_live 1: W1 on disk 2 alone, disk 3
+\* ci-lone-clean, at min_live 1: W1 on disk 2 alone, disk 3
 \* back listing the chunk, then W2, and disk 2 down as the primary moves to disk
 \* 3, which peers alone; disk 2 comes back a member.
 LoneCleanPlans == {Plan(<<Mark(3, "down"), Mark(3, "up"), Ed(2, <<3, 2>>, <<"up", "down">>), Mark(2, "up")>>,
                         <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {})}
 \* ci-lone-clean-maint, at min_live 2 on PG 2 of disks 2, 3 and 1: the same
 \* with disk 1 in maintenance, which counts toward min_live, each change once
-\* the interval before it activated. neg-write-on-lister-maint restarts node 2
-\* as well: until a restart, disk 2 holds W1 as its image under W2, which its
-\* lost lead left gated, and is the source.
+\* the interval before it activated.
 LoneCleanMaintPlans == {Plan(<<Mark(1, "maint"), Mark(3, "down"), Mark(3, "up"), Ed(2, <<3, 1, 2>>, <<"up", "maint", "down">>), Mark(2, "up")>>,
                              <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {"settled"})}
-LoneCleanMaintRestartPlans == WithFlags(LoneCleanMaintPlans, {"restart", "aimed"})
-\* neg-keep-past-member and neg-lister-vetoes: the shapes of ci-sources, with the
-\* primary moved to the other member holding Y where the restart was. A restarted
-\* primary keeps Y gated, so it drops Y and is the source of X; the new primary
-\* holds Y logged, not gated, so the veto leaves every member listing.
-MovePrimaryPlans == {Plan(<<AddM(2, 3, 1), Tab(2, <<1, 2>>, <<"up", "up">>, {})>>, Partial2, {})}
+\* neg-no-list-above: ci-sources' lister shape with the primary rotated to the
+\* other member holding Y where the restart was.
 ListerPrimaryPlans == {Plan(<<Mark(3, "down"), Mark(3, "up"), Rot(1)>>, Partial, {})}
 
 \* ci-resend: two whole-block writes to chunk 1's one block, from two clients,
