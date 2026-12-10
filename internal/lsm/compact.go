@@ -205,6 +205,9 @@ func (c *Compaction) Rewrite() (disklog.BlobRef, bool) {
 	return c.inputs[0].root(), true
 }
 
+// Tree is the tree the merge belongs to.
+func (c *Compaction) Tree() *Tree { return c.tree }
+
 // Worker is the merge worker, from 1, whose lane of the metadata stream the merge's output fills.
 func (c *Compaction) Worker() int { return c.worker }
 
@@ -483,8 +486,8 @@ func (t *Tree) MarkRewrite(segment uint32) int {
 // cleaner weighs no segment of it as a victim: marking it again would free nothing.
 func (t *Tree) taken(r *run) bool { return r.held || slices.Contains(t.rewrite, r.root()) }
 
-// RunLimit is the most runs the tree keeps before merging the newest whatever their sizes.
-func (t *Tree) RunLimit() int {
+// runLimit is the most runs the tree keeps before merging the newest whatever their sizes.
+func (t *Tree) runLimit() int {
 	if t.cfg.RunLimit > 0 {
 		return t.cfg.RunLimit
 	}
@@ -495,6 +498,10 @@ func (t *Tree) RunLimit() int {
 	return autoLimit(largest, t.limitBuffer, sizeRatio)
 }
 
+// MostRuns is the most runs the tree keeps once its merges catch up: its run limit, or one under
+// the trigger below which it merges nothing, whichever is more.
+func (t *Tree) MostRuns() int { return max(t.runLimit(), compactTrigger-1) }
+
 // score is the tree's runs no compaction holds over its run limit, RocksDB's universal score
 // (VersionStorageInfo::ComputeCompactionScore), as a fraction.
 func (t *Tree) score() (free, limit int) {
@@ -503,7 +510,7 @@ func (t *Tree) score() (free, limit int) {
 			free++
 		}
 	}
-	return free, t.RunLimit()
+	return free, t.runLimit()
 }
 
 // maxRunBytes is the most a merge's inputs may hold for its output's root to list every piece. A

@@ -352,7 +352,7 @@ func (f ReplayFloor) slotsWait() string {
 // its size, so a near-empty or just-opened store's headers and manifests do not count, or
 // reaching its rated endurance within a year (wear, a forecast, so both only inform); past its
 // rated endurance (worn_out); its replay floor held past two windows (floor_held); a merge step or
-// cleaner job out, or its index over its run limit, past StuckWork (disk_work_stuck); outside its temperature thresholds by the drive's own warning
+// cleaner job out, or its index over the runs it keeps with no merge step, past StuckWork (disk_work_stuck); outside its temperature thresholds by the drive's own warning
 // (over_temperature); in maintenance on the disk record (maintenance); and, while up, PGs its loss
 // leaves with fewer clean copies than their pool keeps after one loss, at most two (pg_short, as
 // they are short already), or whose copies no report gives (pg_unknown). Draining, by an operator

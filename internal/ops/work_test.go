@@ -30,7 +30,7 @@ func TestStatusLatencyAndThroughput(t *testing.T) {
 }
 
 // A merge step or cleaner job out past StuckWork raises disk_work_stuck on its disk, and so does
-// an index over its run limit that long; a job out under the bound, or runs back within the limit,
+// an index over the runs it keeps that long; a job out under the bound, or runs back within them,
 // raise nothing.
 func TestAStuckMergeOrCleanerIsNamed(t *testing.T) {
 	for _, c := range []struct {
@@ -44,7 +44,7 @@ func TestAStuckMergeOrCleanerIsNamed(t *testing.T) {
 		{"a job out under the bound", StuckWork - 1, 4, 0, false, ""},
 		{"a job out past the bound", StuckWork, 4, 0, true, "merge step or cleaner job out with a worker for 1m0s"},
 		{"runs over the limit under the bound", 0, 9, StuckWork - 1, false, ""},
-		{"runs over the limit past the bound", 0, 9, StuckWork + 30_000_000, true, "9 index runs, over its limit of 6, for 1m30s"},
+		{"runs over the limit past the bound", 0, 9, StuckWork + 30_000_000, true, "9 index runs, over the 6 it keeps, with no merge step for 1m30s"},
 	} {
 		cl := newCluster(1)
 		k := &cl.node(2).Disks[0]

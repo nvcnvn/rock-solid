@@ -37,7 +37,7 @@
     "written_last_day_bytes": 0
    },
    "index_over_limit_age_us": 0,
-   "index_run_limit": 1,
+   "index_run_limit": 3,
    "index_runs": 0,
    "log": "11697860625778796333",
    "log_fill": {
@@ -167,7 +167,7 @@
     "written_last_day_bytes": 0
    },
    "index_over_limit_age_us": 0,
-   "index_run_limit": 1,
+   "index_run_limit": 3,
    "index_runs": 1,
    "log": "4312775216440299822",
    "log_fill": {

@@ -135,10 +135,10 @@ func (r *recWriter) close() {
 
 // steady is a facts document with what moves while the cluster's state stays left out or made
 // coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
-// written, recovery rates, writes in flight, log LSNs, eviction asks', lost sends' and no_buffer closes' ages, and a mount's
+// written, recovery rates and throughput, writes in flight, log LSNs, eviction asks', lost sends' and no_buffer closes' ages, and a mount's
 // session ages, answer counts and rate, request ages and state dump (its lease clocks) left out; I/O, a mount's and the oldest primary write ages,
 // member latencies in bands from 4 ms, sends lost, no_buffer closes and queued log items in bands, log lags in bands from 64 entries,
-// fill and held blocks in sixteenths.
+// fill and held blocks in sixteenths, a disk's merge and cleaner ages left out below ops.StuckWork and in bands past it.
 // A value keeps the band last, the steady form of the document last written, gave it until it leaves that band by a
 // margin (stick), so a value on a band's edge does not write a document each minute. A document that does not decode is itself.
 func steady(doc, last []byte) []byte {
@@ -154,8 +154,7 @@ func steady(doc, last []byte) []byte {
 		d, w := &f.Disks[i], at(was.Disks, i)
 		d.Fill = stick(w.Fill, d.Fill, d.Blocks/64, func(v uint64) uint64 { return sixteenths(v, d.Blocks) })
 		d.OldestIOUs = core.Tick(stickBand(uint64(w.OldestIOUs), uint64(d.OldestIOUs)>>12))
-		d.OldestJobUs = core.Tick(stickBand(uint64(w.OldestJobUs), uint64(d.OldestJobUs)>>12))
-		d.IndexOverUs = core.Tick(stickBand(uint64(w.IndexOverUs), uint64(d.IndexOverUs)>>12))
+		d.OldestJobUs, d.IndexOverUs = stuckAge(w.OldestJobUs, d.OldestJobUs), stuckAge(w.IndexOverUs, d.IndexOverUs)
 		d.ReadPerSec, d.WrittenPerSec = 0, 0
 		s := &d.Space
 		s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN = 0, 0, 0, 0
@@ -229,6 +228,14 @@ func stick(was, v, margin uint64, bandOf func(uint64) uint64) uint64 {
 
 // stickBand is stick for band, with a margin of a quarter of v.
 func stickBand(was, v uint64) uint64 { return stick(was, v, v/4, band) }
+
+// stuckAge is age in bands past ops.StuckWork and 0 below it, where a busy healthy disk's ages move each read.
+func stuckAge(was, age core.Tick) core.Tick {
+	if age < ops.StuckWork {
+		return 0
+	}
+	return core.Tick(stickBand(uint64(was), uint64(age)>>12))
+}
 
 // at is s[i], the zero value past s's end.
 func at[T any](s []T, i int) T {

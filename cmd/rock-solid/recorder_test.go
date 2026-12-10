@@ -194,12 +194,13 @@ func TestRecorderFactsSteadyLeavesOutAMountsCountersAndAges(t *testing.T) {
 	}
 }
 
-// opsview review: a disk merging steadily, read a minute apart, is one steady state: a merge step
-// out for tens of milliseconds, or its index over its limit for a few seconds between two steps,
-// is far below ops.StuckWork, and must not write a facts document each minute.
+// A disk merging steadily, read a minute apart, is one steady state: a merge step out for tens of
+// milliseconds, its index over the runs it keeps for a few seconds between two steps, or its
+// throughput, does not write a facts document each minute; a merge stuck past ops.StuckWork does.
 func TestRecorderFactsSteadyLeavesOutAHealthyDisksWorkAges(t *testing.T) {
 	doc := func(over, job core.Tick) []byte {
-		b, err := json.Marshal(ops.Facts{Disks: []ops.Disk{{Blocks: 1600, IndexRuns: 4, IndexRunLimit: 3, IndexOverUs: over, OldestJobUs: job}}})
+		b, err := json.Marshal(ops.Facts{Disks: []ops.Disk{{Blocks: 1600, IndexRuns: 4, IndexRunLimit: 3, IndexOverUs: over, OldestJobUs: job,
+			ReadPerSec: uint64(job), WrittenPerSec: uint64(over)}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,10 +209,10 @@ func TestRecorderFactsSteadyLeavesOutAHealthyDisksWorkAges(t *testing.T) {
 	written := steady(doc(200_000, 0), nil)
 	for _, later := range [][]byte{doc(3_000_000, 40_000), doc(0, 0), doc(9_000_000, 300_000)} {
 		if k := steady(later, written); !bytes.Equal(k, written) {
-			var a, b ops.Facts
-			_, _ = json.Unmarshal(k, &a), json.Unmarshal(written, &b)
-			t.Errorf("a busy healthy disk a minute later: steady index_over_limit_age_us %d, oldest_job_age_us %d, want %d and %d",
-				a.Disks[0].IndexOverUs, a.Disks[0].OldestJobUs, b.Disks[0].IndexOverUs, b.Disks[0].OldestJobUs)
+			t.Errorf("a busy healthy disk a minute later reads %s in its steady form, the one written %s", k, written)
 		}
+	}
+	if k := steady(doc(2*ops.StuckWork, 0), written); bytes.Equal(k, written) {
+		t.Errorf("a merge stuck two minutes reads as the healthy disk's steady form %s", k)
 	}
 }

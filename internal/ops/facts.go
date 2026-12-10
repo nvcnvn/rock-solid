@@ -293,8 +293,8 @@ type Map struct {
 
 // Disk is one device as the loop that owns it holds it; MemberAckUs is from its replica's last
 // heartbeat. IndexRuns is its chunk index's sorted runs, which grow without merges, IndexRunLimit
-// the most it keeps before merging the newest, which tunes itself from its largest run, and
-// IndexOverUs how long it has held more with no merge step installed, 0 while it holds no more; CleanerWaiting is its cleaner passes
+// the most it keeps once its merges catch up, its run limit, which tunes itself from its largest
+// run, or the three below which it merges nothing, whichever is more, and IndexOverUs how long it has held more with no merge step installed, 0 while it holds no more; CleanerWaiting is its cleaner passes
 // waiting on their job, which stay while the cleaner is stuck, and OldestJobUs the age of the
 // oldest merge step or cleaner job out with a worker, 0 for none. ReadPerSec and WrittenPerSec are
 // the bytes a second its store's reads and writes asked for over the last minute.

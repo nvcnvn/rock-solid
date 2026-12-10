@@ -42,8 +42,11 @@ func TestAutoRunLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.RunLimit() != 5 {
-		t.Fatalf("fixed limit 5 gives %d", tr.RunLimit())
+	if tr.runLimit() != 5 {
+		t.Fatalf("fixed limit 5 gives %d", tr.runLimit())
+	}
+	if tr, _ := New(Config{MaxPiece: 512, RunLimit: 1}); tr.MostRuns() != compactTrigger-1 {
+		t.Fatalf("limit 1 keeps %d runs, the trigger %d", tr.MostRuns(), compactTrigger)
 	}
 	if _, err := New(Config{MaxPiece: 512, RunLimit: -1}); !errors.Is(err, ErrBadConfig) {
 		t.Fatalf("negative run limit: %v", err)
@@ -586,7 +589,7 @@ func TestFlushSequencesRealTree(t *testing.T) {
 			if fi > half {
 				res.rewritten += float64(all - mem)
 			}
-			if limit := tr.RunLimit(); tr.Runs() > limit+1 {
+			if limit := tr.runLimit(); tr.Runs() > limit+1 {
 				t.Fatalf("%s flush %d: %d runs, limit %d", w.name, fi, tr.Runs(), limit)
 			}
 			for {
@@ -607,7 +610,7 @@ func TestFlushSequencesRealTree(t *testing.T) {
 				largest = max(largest, r.bytes)
 			}
 			bound := 2 + math.Log2(max(float64(largest), float64(tr.limitBuffer))/float64(tr.limitBuffer)) + 1
-			if limit := tr.RunLimit(); tr.Runs() > limit || float64(limit) > bound {
+			if limit := tr.runLimit(); tr.Runs() > limit || float64(limit) > bound {
 				t.Fatalf("%s flush %d: %d runs, limit %d, bound %.1f", w.name, fi, tr.Runs(), limit, bound)
 			}
 			if measure {

@@ -457,7 +457,7 @@ type Store struct {
 	ioErrs, sumErrs ErrorCount
 	// recovered meters the recovery writes the store took to log, read and wrote every read and write.
 	recovered, read, wrote RateMeter
-	// overAt is when its index went over its run limit or, over it, last merged; 0 within it.
+	// overAt is when its index went over the most runs it keeps or, over them, last merged; 0 within.
 	overAt core.Tick
 }
 
@@ -2381,7 +2381,7 @@ func (s *Store) InstallMerge(ctx *core.Context, c *lsm.Compaction, out *Output) 
 	if errors.Is(err, lsm.ErrCheck) {
 		s.indexBroken(ctx, err, out)
 	} else if err == nil {
-		s.watchRuns(ctx.Now, true)
+		s.watchRuns(ctx.Now, c.Tree() == s.ix.Tree())
 	}
 	s.pump(ctx, out)
 	return err

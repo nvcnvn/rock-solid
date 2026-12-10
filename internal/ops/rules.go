@@ -48,7 +48,7 @@ var Rules = []Rule{
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if it never held rock-solid data and is meant for the cluster, zero its first 64 MiB and restart the node; if it held or may have, treat it as a dead disk, zeroing it only once no PG needs it; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
 	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "see why the PG explain disk names has not decided the write (explain pg); if it is below min_live, bring a member back"},
-	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than its run limit", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node: a disk whose cleaner stops takes no writes once its free segments run out"},
+	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than it keeps with no merge step installed", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node: a disk whose cleaner stops takes no writes once its free segments run out"},
 	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
@@ -451,8 +451,8 @@ func (d *DiskStatus) floorHeld() string {
 }
 
 // StuckWork is how long a disk's merge step or cleaner job may stay out with a worker, or its
-// index hold more runs than its limit, before status names the disk: a step or a job takes well
-// under a second, and a busy worker brings the runs back within one merge.
+// index hold more runs than it keeps with no merge step installed, before status names the disk:
+// a step or a job takes well under a second.
 const StuckWork = core.Tick(60_000_000)
 
 // workStuck is why the disk's merges or cleaner look stopped, "" while they do not.
@@ -461,7 +461,7 @@ func (d *DiskStatus) workStuck() string {
 	case d.OldestJobUs >= StuckWork:
 		return fmt.Sprintf("has had a merge step or cleaner job out with a worker for %s", us(d.OldestJobUs).Round(time.Second))
 	case d.IndexOverUs >= StuckWork:
-		return fmt.Sprintf("has held %d index runs, over its limit of %d, for %s", d.IndexRuns, d.IndexRunLimit, us(d.IndexOverUs).Round(time.Second))
+		return fmt.Sprintf("has held %d index runs, over the %d it keeps, with no merge step for %s", d.IndexRuns, d.IndexRunLimit, us(d.IndexOverUs).Round(time.Second))
 	}
 	return ""
 }

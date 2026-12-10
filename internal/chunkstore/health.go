@@ -89,27 +89,27 @@ func (s *Store) Index() *Index { return s.ix }
 // Log is the store's disk log, nil while it recovers.
 func (s *Store) Log() *disklog.Log { return s.log }
 
-// watchRuns notes when the index went over its run limit as a checkpoint added a run, or a merge
-// step installed while it stays over: under steady writes a merge may end with a run more than
-// the limit, so only a merge making no progress keeps the time.
+// watchRuns notes when the index went over the most runs it keeps as a checkpoint added a run, or
+// a step of its own merges installed while it stays over: a merge's inputs count until its last
+// step installs, so a long merge holds the index over while it works.
 func (s *Store) watchRuns(now core.Tick, merged bool) {
 	t := s.ix.Tree()
 	switch {
-	case t.Runs() <= t.RunLimit():
+	case t.Runs() <= t.MostRuns():
 		s.overAt = 0
 	case s.overAt == 0 || merged:
 		s.overAt = now
 	}
 }
 
-// IndexOver is its index's run limit and how long it has held more runs than that with no merge
-// step installed, 0 while it holds no more.
-func (s *Store) IndexOver(now core.Tick) (limit int, age core.Tick) {
+// IndexOver is the most runs its index keeps and how long it has held more than that with no step
+// of its merges installed, 0 while it holds no more.
+func (s *Store) IndexOver(now core.Tick) (most int, age core.Tick) {
 	if s.ix == nil {
 		return 0, 0
 	}
 	if s.overAt != 0 {
 		age = now - min(s.overAt, now)
 	}
-	return s.ix.Tree().RunLimit(), age
+	return s.ix.Tree().MostRuns(), age
 }
