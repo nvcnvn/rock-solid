@@ -1,5 +1,6 @@
 #!/bin/bash
-# posix-selftest.sh: scripts/posix.sh must fail a run whose suites did not really run on a mount.
+# posix-selftest.sh: scripts/posix.sh must fail a run whose suites did not really run on a mount, and
+# pass eof's either way.
 # Needs what posix.sh needs (Linux, root through sudo, /dev/fuse) but no suite sources: each case
 # gives posix.sh a stub pjdfstest, but for the SQLite case, which builds SQLite into posix.sh's usual
 # cache once (tcl-dev and unzip). Takes a few minutes.
@@ -76,6 +77,14 @@ fi
 rm -rf "$t/repo" && mkdir "$t/repo" && git archive HEAD | tar -x -C "$t/repo"
 sed -i 's|^\tint n = 0;|&\n\tdie("planted: mmap");|' "$t/repo/scripts/posix-eof.c"
 run "an eof run that never read a gap" "$t/repo" eof
+
+# eof, listed "may pass", passes the run whether posix-eof finds a gap holding mapped bytes (exit 1) or not (0).
+for rc in 0 1; do
+	rm -rf "$t/repo" && mkdir "$t/repo" && git archive HEAD | tar -x -C "$t/repo"
+	sed -i "s|^\tint n = 0;|&\n\treturn $rc;|" "$t/repo/scripts/posix-eof.c"
+	(cd "$t/repo" && RS_POSIX_SRC=$t/src RS_POSIX_BASE=$t/base RS_POSIX_MINUTES=15 scripts/posix.sh eof) ||
+		{ echo "posix-selftest FAIL: an eof run whose posix-eof exits $rc: posix.sh failed" >&2; failed=1; }
+done
 
 # A SQLite run whose testrunner ran no test file.
 rc=0

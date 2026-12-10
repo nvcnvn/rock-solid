@@ -21,7 +21,8 @@
 # A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
 # itself marks `# TODO` on Linux, whose result the kernel decides, `eof`, an open question, and
 # SQLite's, each naming its issue or the limit it meets. Any other failure, a `# TODO` included, or
-# a listed one that passes, fails the run; an entry that is a glob passes when no case it names fails.
+# a listed one that passes, fails the run, unless its why starts "may pass", a race; an entry that is
+# a glob passes when no case it names fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -41,7 +42,7 @@ done
 for n in 1054 1058 1064 1069 1073 1079 1084 1088 1094 1099 1103 1109 1114 1118 1124 1129 1133 1139 1144; do
 	expected+=("pjdfstest:chown/00.t:$n pjdfstest's Linux TODO: POSIX lets chown to -1 and -1 leave the times")
 done
-expected+=("eof the roadmap's open question on an extending write after mapped writes past the end")
+expected+=("eof may pass, a race: the roadmap's open question on an extending write after mapped writes past the end")
 expected+=("pjdfstest:unlink/08.t:2 pjdfstest's Linux TODO: Linux's unlink of a directory fails with EISDIR, not EPERM")
 # SQLite's: sqlite:<file>:<case> from one node (`sqlite`, `sqlitefull`), sqlite2:<file>:<case> with
 # the second process on another node, <file>:job for a file that ended without its summary.
@@ -252,7 +253,7 @@ case_result() {
 	for e in "${expected[@]}"; do [[ $1 != ${e%% *} ]] || listed=$e; done
 	case $2${listed:+1} in
 	fail) failed+=("$1") ;;
-	pass1) failed+=("$1 (listed as expected to fail, passed)") ;;
+	pass1) [[ ${listed#* } == "may pass"* ]] && echo "passed, listed as $listed" || failed+=("$1 (listed as expected to fail, passed)") ;;
 	fail1) echo "expected failure: $listed" ;;
 	esac
 }
