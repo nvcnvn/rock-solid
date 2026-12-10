@@ -179,11 +179,11 @@ epoch/neg-read-below-min-live.cfg	6
 epoch/neg-reads-before-peer-messages.cfg	141
 epoch/neg-recover-from-listed.cfg	17
 epoch/neg-recover-no-source.cfg	293
-epoch/neg-recovery-covers-at-read.cfg	641
+epoch/neg-recovery-covers-at-read.cfg	162
 epoch/neg-recovery-read-old-disk.cfg	16
 epoch/neg-refill-sole-holder.cfg	42
 epoch/neg-remove-before-recovered.cfg	5
-epoch/neg-reorder-after-other-primary.cfg	631
+epoch/neg-reorder-after-other-primary.cfg	79
 epoch/neg-repair-any-version.cfg	3
 epoch/neg-repair-late.cfg	3
 epoch/neg-repair-merge-on-rot.cfg	1
@@ -211,7 +211,7 @@ epoch/neg-settle-by-number.cfg	214
 epoch/neg-settle-left-early.cfg	7
 epoch/neg-skip-past-give-up.cfg	54
 epoch/neg-stay-keeps-interval.cfg	42
-epoch/neg-stay-sole-holder.cfg	850
+epoch/neg-stay-sole-holder.cfg	221
 epoch/neg-step-half-drift.cfg	10
 epoch/neg-step-on-grants-only.cfg	148
 epoch/neg-stop-previous-only.cfg	15

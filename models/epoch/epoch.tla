@@ -3638,6 +3638,10 @@ PeerPlansReplica ==
     {RemovedAndBack, MaintKeepsPrimary, ReplicaThenPrimary, BelowMinLive, MaintMerges, LateReport}
 PeerPlansPrimary == {PrimaryBack, PrimaryAway, PrimaryThenMaint}
 PeerPlans == PeerPlansReplica \cup PeerPlansPrimary
+\* neg-recovery-covers-at-read and neg-reorder-after-other-primary each run
+\* the one plan of PeerPlans that breaks it within the budget.
+PrimaryBackPlans == {PrimaryBack}
+PrimaryAwayPlans == {PrimaryAway}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
 \* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
 \* At step 2 ReplicaThenMaint, whose moved replica stays a leaving member, is
@@ -3739,6 +3743,9 @@ StayStalePlans == WithFlags({Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, 
                                     Mark(3, "up"), Mark(2, "down"), StayM(2, 3, 2)>>, Session, {})}, {"past", "late"})
 StayStrandPlans == {[StayStale EXCEPT !.w = Partial2]}
 StayStaleDeepPlans == {StayStale} \cup StayStrandPlans
+\* neg-stay-sole-holder: the partial writes on ci-stays-stale's plan, which
+\* breaks within the budget where StayStrandPlans takes past it.
+StayStrandOnePlans == {[x EXCEPT !.w = Partial2, !.f = {}] : x \in StayStalePlans}
 \* ci-stays-gone and neg-stay-keeps-interval: a primary still marked up once its
 \* disk is formatted away, two versions in flight, the member that left going
 \* with the move.
