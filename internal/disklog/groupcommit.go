@@ -72,6 +72,8 @@ type Plants struct {
 	LiveChainNewestOnly bool
 	// RecoveryForgetsNewest records every used segment's newest LSN as 0 at recovery.
 	RecoveryForgetsNewest bool
+	// DoubtInMemory has recovery erase a record it drops in doubt rather than mark it.
+	DoubtInMemory bool
 }
 
 const (
@@ -199,17 +201,14 @@ type Output struct {
 func (o *Output) Reset() {
 	o.Actions = o.Actions[:0]
 	clear(o.Events)
-	o.Events = o.Events[:0]
-	o.entries = o.entries[:0]
+	o.Events, o.entries = o.Events[:0], o.entries[:0]
 	o.tickets = o.tickets[:0]
-	o.payloads = o.payloads[:0]
-	o.data = o.data[:0]
+	o.payloads, o.data = o.payloads[:0], o.data[:0]
 }
 
 func (o *Output) emitDurable(ev Event, r *round) {
 	es, ps := len(o.entries), len(o.payloads)
-	o.entries = append(o.entries, r.entries...)
-	o.payloads = append(o.payloads, r.payloads...)
+	o.entries, o.payloads = append(o.entries, r.entries...), append(o.payloads, r.payloads...)
 	ev.Entries = o.entries[es:len(o.entries):len(o.entries)]
 	ev.Payloads = o.payloads[ps:len(o.payloads):len(o.payloads)]
 	ts := len(o.tickets)
@@ -526,6 +525,7 @@ type Log struct {
 	durableLSN uint64
 	free       []uint64
 	usage      []SegmentUsage
+	markHolds  []markHold
 	changed    []uint64
 	streams    []Stream
 	written    uint64

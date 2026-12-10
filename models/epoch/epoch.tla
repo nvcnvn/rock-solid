@@ -2503,7 +2503,8 @@ NetFault(h, g, to) ==
 \* rotted from a torn one when no later header vouches for it, a version logged
 \* since the disk's last decision marker: it drops such a version from the log
 \* and its resend table, and the disk reports it in doubt (dbt) until it
-\* persists its PG's next decision. With TornLists, a write the crash, or the
+\* persists its PG's next decision, across later restarts too (DoubtInMemory
+\* forgets it at the next one). With TornLists, a write the crash, or the
 \* primary's own failed write before it, tore on the disk is in doubt the same
 \* way (TornDoubts). With "stop2",
 \* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1.
@@ -2582,7 +2583,7 @@ RestartState(n) ==
                      ELSE lsrc
           /\ \E t \in [Chunk -> {0} \cup UNION {TornDoubts(d, c, dlog'[d][c]) : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in {0} \cup TornDoubts(d, c, dlog'[d][c])
-               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({dbt[d][c], t[c]} \cup (IF c \in D THEN {top(c)} ELSE {}))]]
+               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF c \in D THEN {top(c)} ELSE {}))]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
     /\ \E ck \in IF ldrp[ddisk[n]] = {} THEN {FALSE} ELSE BOOLEAN :
@@ -3902,6 +3903,11 @@ RotPlans == {[x EXCEPT !.k = 2] : x \in {Plan(<<>>, TwoWhole, {"rot", "restart"}
 \* for member 1 rather than drop. RotEveryCopyPlans rots and restarts both
 \* members of PG 2 (rep 2), so the version in doubt on each copy is dropped,
 \* the loss NothingCommittedDropped names.
+\* RotTwicePlans is RotDownPlans with member 2 restarted twice, so its second
+\* replay may come before the decision that settles the first one's doubt,
+\* while member 1, the other whole copy, is down: a doubt forgotten drops the
+\* acknowledged write.
+RotTwicePlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"}) EXCEPT !.k = 3]}
 RotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"rot", "restart", "aimed"}) EXCEPT !.k = 2]}
 \* LostPlans: a restart's replay passes a lost record, around two writes, on
 \* any node or, in the second plan, on member 2 while member 1, the other

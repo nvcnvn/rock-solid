@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -162,38 +163,68 @@ func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 }
 
 // recoveredLog is the log a recovery opened. Past a lost record the store answers peering of every
-// PG as lost until it persists that PG's next decision (LostPG); a store hosting Raft shards fails
-// as on a corrupt log, as a replica cannot forget a round it acknowledged.
+// PG as lost until it persists that PG's next decision (LostPG), whatever restarts come first; a
+// store hosting Raft shards fails as on a corrupt log, as a replica cannot forget a round it
+// acknowledged.
 func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 	if lsn := s.rec.Lost(); lsn != 0 && s.raft != nil {
 		return nil, &disklog.CorruptError{LSN: lsn}
 	}
 	s.lost.lsn = s.rec.Lost()
-	return s.rec.Log(ctx)
+	log, err := s.rec.Log(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.lost.lsn != 0 {
+		s.ix.MarkLost(log.DurableLSN())
+		for i := range s.lost.decided {
+			s.ix.LostDecided(&s.lost.decided[i], math.MaxUint64)
+		}
+	}
+	s.keepLost()
+	return log, nil
+}
+
+// keepLost keeps in the index the chunks replay found named after a lost record, but those of a PG
+// whose replayed decision ended its lostness, and opens with all the index keeps so: once a
+// checkpoint passes the record, the next replay no longer finds it.
+func (s *Store) keepLost() {
+	for _, e := range s.lost.after {
+		if !slices.ContainsFunc(s.lost.decided, func(d disklog.Entry) bool { return ofPG(&e, d.Pool, d.Owner, uint32(d.Length)) }) {
+			s.ix.KeepLost(e.Pool, e.Chunk, e.Version)
+		}
+	}
+	s.lost.after = s.ix.Lost(s.lost.after[:0])
+}
+
+func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
+	return e.Pool == pool && core.PGIndexOf(e.Chunk.Hash(), pgs) == pg
 }
 
 // lostRecord is what the store knows of a lost record its replay passed: its LSN, 0 for none; every
 // entry logged after it that names a chunk, as the chunk's image may rest on what the record held
-// (a recovery logs its blocks and its RecoveredEntry in separate records); and the decision markers
-// persisted since the store opened, each ending its PG's lostness. A second restart before then
-// finds the record lost again, unless a checkpoint passed it.
+// (a recovery logs its blocks and its RecoveredEntry in separate records), with those the index kept
+// from earlier restarts; and, with lostReplayClears, the decision markers replayed after it. The
+// index keeps which PGs are lost (Index.LostPG).
 type lostRecord struct {
 	lsn     uint64
 	after   []disklog.Entry
 	decided []disklog.Entry
 }
 
-// noteLost keeps the entries naming a chunk of a replayed record logged after the lost record.
+// noteLost keeps the entries naming a chunk of a replayed record logged after the lost record, and
+// in the index each replayed decision logged since an earlier restart found the disk lost.
 func (s *Store) noteLost(ev *disklog.Event) {
-	if lsn := s.rec.Lost(); lsn == 0 || ev.LSN <= lsn {
-		return
-	}
-	for _, e := range ev.Entries {
-		switch {
-		case e.Kind == disklog.EntryDecision && s.plant.lostReplayClears:
-			s.lost.decided = append(s.lost.decided, e)
-		case e.Kind != disklog.EntryDecision && e.Kind != disklog.EntryBlob:
-			s.lost.after = append(s.lost.after, e)
+	past := s.rec.Lost() != 0 && ev.LSN > s.rec.Lost()
+	for i := range ev.Entries {
+		switch e := &ev.Entries[i]; {
+		case e.Kind == disklog.EntryDecision:
+			s.ix.LostDecided(e, ev.LSN)
+			if past && s.plant.lostReplayClears {
+				s.lost.decided = append(s.lost.decided, *e)
+			}
+		case past && e.Kind != disklog.EntryBlob:
+			s.lost.after = append(s.lost.after, *e)
 		}
 	}
 }
@@ -201,13 +232,9 @@ func (s *Store) noteLost(ev *disklog.Event) {
 // LostLSN is the LSN of the lost record the store's replay passed, 0 for none.
 func (s *Store) LostLSN() uint64 { return s.lost.lsn }
 
-// LostPG reports whether the store answers peering of PG pg of pool's pgs PGs as lost: replay passed
-// a lost record, and the store has persisted no decision of the PG since.
-func (s *Store) LostPG(pool core.PoolID, pg, pgs uint32) bool {
-	return s.lost.lsn != 0 && !slices.ContainsFunc(s.lost.decided, func(e disklog.Entry) bool {
-		return e.Pool == pool && e.Owner == pg && uint32(e.Length) == pgs
-	})
-}
+// LostPG reports whether the store answers peering of PG pg of pool's pgs PGs as lost: a replay
+// passed a lost record, and the store has persisted no decision of the PG since.
+func (s *Store) LostPG(pool core.PoolID, pg, pgs uint32) bool { return s.ix.LostPG(pool, pg, pgs) }
 
 // doubted keeps the chunk writes replay dropped as a torn tail, as items of their versions, but for those of an
 // interval before the newest decision the disk persisted for their PG: written after that marker, such a write is a
@@ -232,9 +259,7 @@ func (s *Store) undoubt(e *disklog.Entry) {
 	s.doubt = slices.DeleteFunc(s.doubt, func(it item) bool {
 		return it.entry.Pool == e.Pool && core.PGIndexOf(it.entry.Chunk.Hash(), uint32(e.Length)) == e.Owner
 	})
-	if s.lost.lsn != 0 {
-		s.lost.decided = append(s.lost.decided, *e)
-	}
+	s.ix.LostDecided(e, s.log.DurableLSN())
 }
 
 // peerDoubt folds the versions in doubt of PG pg into its report among dst[from:], adding one for a
@@ -253,7 +278,7 @@ func (s *Store) peerDoubt(dst []ChunkPeer, from int, pool core.PoolID, pg, pgs u
 }
 
 func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg, pgs uint32, unwhole bool) []ChunkPeer {
-	if e.Pool != pool || core.PGIndexOf(e.Chunk.Hash(), pgs) != pg {
+	if !ofPG(e, pool, pg, pgs) {
 		return dst
 	}
 	j := slices.IndexFunc(dst[from:], func(c ChunkPeer) bool { return c.Chunk == e.Chunk })

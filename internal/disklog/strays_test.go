@@ -29,11 +29,14 @@ func TestStraysNameALaneOpenInAFreeSegment(t *testing.T) {
 	}
 }
 
-// A slot segment recovery frees under its own segment header, its torn record erased, keeps a
-// header of this log at NextSeq or more, which the next recovery would take as used: a stray
-// (review of issue #76).
+// A slot segment recovery frees under its own segment header, its record whole but past a round
+// that never landed, so erased and in no doubt, keeps a header of this log at NextSeq or more,
+// which the next recovery would take as used: a stray (review of issue #76). A record that landed
+// torn is marked in doubt instead, which keeps its segment used.
 func TestStraysNameAFreeSegmentUnderAHeaderPastNextSeq(t *testing.T) {
-	h := slotHarness(t, 4096, 8, testConfig(0))
+	cfg := testConfig(0)
+	cfg.CommitDepth = 2
+	h := slotHarness(t, 4096, 8, cfg)
 	h.submit(disklog.Hot, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
 	h.run()
@@ -43,10 +46,16 @@ func TestStraysNameAFreeSegmentUnderAHeaderPastNextSeq(t *testing.T) {
 	h.absorb()
 	h.submit(disklog.Hot, h.write(3, 1, 3))
 	h.run()
-	h.submit(disklog.Cold, h.write(4, 1, 4))
-	h.step(0)
-	h.crashLanding(h.geo.LBA(2, 0), h.geo.LBA(2, 1))
-	h.reopen()
+	h.submit(disklog.Hot, h.write(4, 1, 4))
+	h.submit(disklog.Cold, h.write(5, 1, 5))
+	if len(h.pending) != 3 || h.pending[2].act.LBA != h.geo.LBA(2, 0) {
+		t.Fatalf("pending %+v", h.pending)
+	}
+	h.step(2)
+	h.crashLanding(h.geo.LBA(2, 0), h.geo.LBA(2, 1), h.geo.LBA(2, 2))
+	if res := h.reopen(); res.durable != 3 || res.erased != 1 || len(res.doubted) != 0 {
+		t.Fatalf("recovered to LSN %d, %d headers erased, %d writes in doubt; want 3, 1 and none", res.durable, res.erased, len(res.doubted))
+	}
 	if _, segs := h.log.Strays(h.block0); !slices.Equal(segs, []uint32{2}) {
 		t.Fatalf("free segments under a header past NextSeq: %v, want [2]", segs)
 	}

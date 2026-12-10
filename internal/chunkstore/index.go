@@ -360,7 +360,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 		case disklog.EntryMissing, disklog.EntryImage:
 			x.unmarked = append(x.unmarked, *e)
 		case disklog.EntryDecision:
-			x.decide(e)
+			x.decideDoubt(e)
 		case disklog.EntryWriter:
 			x.waitWhole(e)
 		case disklog.EntryResend:
@@ -529,8 +529,7 @@ func (x *Index) insert(pool core.PoolID, c core.ChunkID, ext Extent, last bool) 
 	}
 	ranged := inside >= 2 && !x.pointRemovals
 	if ranged {
-		x.lo = AppendKey(x.lo[:0], Key{Pool: pool, Chunk: c, First: ext.First + 1})
-		x.hi = AppendKey(x.hi[:0], Key{Pool: pool, Chunk: c, First: uint16(ext.end())})
+		x.lo, x.hi = AppendKey(x.lo[:0], Key{Pool: pool, Chunk: c, First: ext.First + 1}), AppendKey(x.hi[:0], Key{Pool: pool, Chunk: c, First: uint16(ext.end())})
 		x.must(x.tree.DeleteRange(x.lo, x.hi))
 	}
 	for _, o := range x.exts {
@@ -592,8 +591,7 @@ func (x *Index) removeMap(pool core.PoolID, c core.ChunkID, version uint64, exts
 	}
 	x.hi = appendChunkPrefix(x.hi[:0], pool, c)
 	if version == math.MaxUint64 {
-		x.hi = binary.BigEndian.AppendUint64(x.hi, version)
-		x.hi = append(x.hi, 0xff, 0xff, 0xff)
+		x.hi = append(binary.BigEndian.AppendUint64(x.hi, version), 0xff, 0xff, 0xff)
 	} else {
 		x.hi = binary.BigEndian.AppendUint64(x.hi, version+1)
 	}
@@ -1109,6 +1107,8 @@ func (x *Index) Check() error {
 			if k[8] > 31 || binary.BigEndian.Uint32(k[9:]) >= 1<<k[8] {
 				return fmt.Errorf("resend table key %x outside its PGs", k)
 			}
+			prefix = prefix[:0]
+		case lostOrDoubtKey(k, v):
 			prefix = prefix[:0]
 		case len(k) == chunkKeySize:
 			if _, ok := decodeChunk(v); !ok {

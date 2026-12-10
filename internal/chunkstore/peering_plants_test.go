@@ -49,7 +49,7 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 		faultPlant
 	}{
 		{"no ask after a restart", 26, seeds.For(1, 99), false, faultPlant{invActivates, func(c *rcluster) { c.replicaPlants.neverAsk = true }}},
-		{"no ask after a member's restart", 357, seeds.For(1, 100), true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
+		{"no ask after a member's restart", 565, seeds.For(1, 100), true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
 		{"logged out of order", 13, seeds.For(2, 99), false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.resendNewestFirst = true }}},
 		{"decided by its own interval", 50, seeds.For(2, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.ownInterval = true }}},
 		{"activated before lists are durable", 5, seeds.For(28, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},

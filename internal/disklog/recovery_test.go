@@ -135,8 +135,8 @@ func TestRecoverOverwritesATornTail(t *testing.T) {
 	h.crashLanding(95, 97, 99)
 	res := h.reopen()
 	h.wantLSNs(res, lsnRange(1, 10))
-	if !isZeroBlock(h.read(95, 1)) {
-		t.Fatal("the torn record's header was not erased")
+	if b := h.read(95, 1); !isZeroBlock(b) && string(b[:4]) != "RSRD" {
+		t.Fatal("the torn record's header was neither erased nor marked in doubt")
 	}
 	n.live = res.index
 	for i := range 5 {
@@ -259,13 +259,13 @@ func TestRecoverReadErrorsOnBothSuperblocks(t *testing.T) {
 	}
 }
 
-func TestRecoverReadErrorInASegmentFails(t *testing.T) {
+// A segment header that fails its read is damaged, as one that fails its checksum is: the segment
+// is read in full, and its durable records past the replay point make the log corrupt.
+func TestRecoverReadErrorInASegmentHeaderIsCorruption(t *testing.T) {
 	h := formatted(t, gib, testConfig(0))
 	h.twoBlockWrites(3)
 	h.disk.FailReads(h.geo.LBA(1, 0))
-	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
-		t.Fatalf("unreadable segment header: %v", res.err)
-	}
+	wantCorrupt(t, h.recover(disklog.ModeOpen), 1)
 }
 
 func TestRecoverManySegmentsEveryLane(t *testing.T) {
@@ -721,7 +721,7 @@ func (h *harness) wantNoRecordIn(lba core.LBA, n uint64) {
 		seg, block := uint32(uint64(at)/uint64(h.geo.SegmentBlocks)), uint32(uint64(at)%uint64(h.geo.SegmentBlocks))
 		left := h.geo.SegmentBlocks - block
 		place := disklog.Place{LogID: h.logID, Seq: h.segmentSeq(seg), Offset: block}
-		if hdr, err := disklog.DecodeHeader(h.read(at, uint64(left)), place, left, nil); err == nil {
+		if hdr, err := disklog.DecodeHeader(h.read(at, uint64(left)), place, left, nil); err == nil && !hdr.Doubt {
 			h.t.Fatalf("LBA %d reads as LSN %d", at, hdr.Record.LSN)
 		}
 	}
@@ -938,7 +938,7 @@ func TestRecoverEndsTheLogOnlyWhereNoLaterHeaderNamesItDurable(t *testing.T) {
 		{
 			name: "depth 3, rounds 3, 4 and 5 in flight, record 3 torn", depth: 3, open: 3, write: inFlight(2),
 			lose:  func(h *harness) { h.crashLanding(71, 72, 74, 75, 76, 77, 78, 79) },
-			names: map[core.LBA]uint64{71: 2, lsn4: 2, lsn5: 2}, lsns: lsnRange(1, 2), zeroedHeader: []core.LBA{lsn4, lsn5},
+			names: map[core.LBA]uint64{71: 2, lsn4: 2, lsn5: 2}, lsns: lsnRange(1, 2),
 		},
 		{
 			name: "depth 2, rounds 4 and 5 in flight, record 4 damaged, record 5's prelude torn", depth: 2, open: 2, write: inFlight(3),

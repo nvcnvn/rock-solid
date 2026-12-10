@@ -1,0 +1,164 @@
+package chunkstore
+
+import (
+	"bytes"
+	"encoding/binary"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// DoubtPool is the pool ID the index keeps the versions a replay left in doubt under, one key per
+// chunk after DoubtPool and the chunk's own key prefix, valued its newest version in doubt, until a
+// decision of its PG is applied; no chunk may use it.
+const DoubtPool core.PoolID = ResendPool - 1
+
+// LostPool is the pool ID the index keeps a disk's lostness under: from a replay that passed a lost
+// record, a key of LostPool alone valued the newest LSN that replay applied; a decision key of each
+// PG that logged a decision past that LSN, with DecisionPool's layout and value; and, laid out as
+// under DoubtPool, the chunks the replay found named after the lost record, which the store reports
+// whole at no version until their PG decides.
+const LostPool core.PoolID = DoubtPool - 1
+
+const doubtKeySize = 4 + chunkKeySize
+
+// KeepDoubt keeps version v of chunk c in doubt, unless the index keeps a newer one already.
+func (x *Index) KeepDoubt(pool core.PoolID, c core.ChunkID, v uint64) { x.keep(DoubtPool, pool, c, v) }
+
+// KeepLost keeps chunk c, named at version v after a lost record, unless the index keeps a newer one.
+func (x *Index) KeepLost(pool core.PoolID, c core.ChunkID, v uint64) { x.keep(LostPool, pool, c, v) }
+
+// Doubts appends the versions the index keeps in doubt, as chunk writes.
+func (x *Index) Doubts(dst []disklog.Entry) []disklog.Entry { return x.kept(DoubtPool, dst) }
+
+// Lost appends the chunks the index keeps as named after a lost record, as chunk writes.
+func (x *Index) Lost(dst []disklog.Entry) []disklog.Entry { return x.kept(LostPool, dst) }
+
+func (x *Index) keep(under, pool core.PoolID, c core.ChunkID, v uint64) {
+	k := appendChunkPrefix(binary.BigEndian.AppendUint32(x.key[:0], uint32(under)), pool, c)
+	x.key = k
+	if old, ok := x.tree.Get(k); ok && binary.LittleEndian.Uint64(old) >= v {
+		return
+	}
+	x.val = binary.LittleEndian.AppendUint64(x.val[:0], v)
+	x.must(x.tree.Put(k, x.val))
+}
+
+func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(under))
+	x.tree.Iter(&x.it)
+	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
+		k := x.it.Key()
+		if len(k) != doubtKeySize {
+			continue
+		}
+		dst = append(dst, disklog.Entry{
+			Kind:    disklog.EntryWrite,
+			Pool:    core.PoolID(binary.BigEndian.Uint32(k[4:])),
+			Chunk:   core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[16:doubtKeySize])),
+			Version: binary.LittleEndian.Uint64(x.it.Value()),
+		})
+	}
+	return dst
+}
+
+// decideDoubt applies decision marker e, which also ends the doubt and lostness of its PG's chunks:
+// the decision kept such a version and lists the chunk for it, or dropped it.
+func (x *Index) decideDoubt(e *disklog.Entry) {
+	x.decide(e)
+	var gone [][]byte
+	for _, under := range []core.PoolID{DoubtPool, LostPool} {
+		x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(under)), uint32(e.Pool))
+		x.tree.Iter(&x.it)
+		for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
+			if k := x.it.Key(); len(k) == doubtKeySize && core.PGIndexOf(binary.BigEndian.Uint64(k[8:]), uint32(e.Length)) == e.Owner {
+				gone = append(gone, bytes.Clone(k))
+			}
+		}
+	}
+	for _, k := range gone {
+		x.must(x.tree.Delete(k))
+	}
+}
+
+// MarkLost keeps that a replay passed a lost record and applied records up to LSN lsn: every PG of
+// the disk is lost until it logs a decision past lsn, whatever restarts come first.
+func (x *Index) MarkLost(lsn uint64) {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+	var gone [][]byte
+	x.tree.Iter(&x.it)
+	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
+		if len(x.it.Key()) == decisionSize {
+			gone = append(gone, bytes.Clone(x.it.Key()))
+		}
+	}
+	for _, k := range gone {
+		x.must(x.tree.Delete(k))
+	}
+	x.val = binary.LittleEndian.AppendUint64(x.val[:0], lsn)
+	x.must(x.tree.Put(x.lo, x.val))
+}
+
+// LostDecided keeps that decision marker e, logged at LSN lsn, ends its PG's lostness, if the disk
+// is lost and lsn is past the replay that found it so.
+func (x *Index) LostDecided(e *disklog.Entry, lsn uint64) {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+	if v, ok := x.tree.Get(x.lo); !ok || lsn <= binary.LittleEndian.Uint64(v) {
+		return
+	}
+	x.val = binary.LittleEndian.AppendUint32(x.val[:0], e.Interval)
+	x.must(x.tree.Put(x.lostPGKey(e.Pool, e.Owner, uint32(e.Length)), x.val))
+}
+
+// LostPG reports whether the disk is lost and has logged no decision since of PG pg of the pool's
+// pgs PGs, or of the PG it split from.
+func (x *Index) LostPG(pool core.PoolID, pg, pgs uint32) bool {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+	if _, ok := x.tree.Get(x.lo); !ok {
+		return false
+	}
+	for {
+		if _, ok := x.tree.Get(x.lostPGKey(pool, pg, pgs)); ok {
+			return false
+		}
+		if pgs <= 1 {
+			return true
+		}
+		pg, pgs = pg/2, pgs/2
+	}
+}
+
+func (x *Index) lostPGKey(pool core.PoolID, pg, pgs uint32) []byte {
+	k := x.decisionKey(pool, pg, pgs)
+	binary.BigEndian.PutUint32(k, uint32(LostPool))
+	return k
+}
+
+// lostOrDoubtKey reports whether k, v is a key and value the index keeps under DoubtPool or LostPool.
+func lostOrDoubtKey(k, v []byte) bool {
+	switch {
+	case len(k) < 4:
+		return false
+	case core.PoolID(binary.BigEndian.Uint32(k)) == DoubtPool:
+		return len(k) == doubtKeySize && len(v) == 8
+	case core.PoolID(binary.BigEndian.Uint32(k)) != LostPool:
+		return false
+	case len(k) == decisionSize:
+		return len(v) == 4 && k[8] <= 31 && binary.BigEndian.Uint32(k[9:]) < 1<<k[8]
+	}
+	return (len(k) == 4 || len(k) == doubtKeySize) && len(v) == 8
+}
+
+// keepDoubt is the versions in doubt the store opens with: those replay dropped or found marked
+// and those the index kept, as doubted filters them, each kept in the index. A version in doubt
+// lasts until its PG's next decision whatever restarts come first: the disk keeps a dropped
+// record's header marked in doubt until a checkpoint taken since the store opened, which holds
+// these keys, lets its segment be reused.
+func (s *Store) keepDoubt(es []disklog.Entry) []item {
+	d := s.doubted(s.ix.Doubts(es))
+	for i := range d {
+		e := &d[i].entry
+		s.ix.KeepDoubt(e.Pool, e.Chunk, e.Version)
+	}
+	return d
+}

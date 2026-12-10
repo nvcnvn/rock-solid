@@ -117,8 +117,7 @@ func (f *faultRun) sound() bool {
 	return f.failing == [3]bool{} && f.gone == [3]bool{}
 }
 
-// rotted reports whether bits rotted on node n's disk, whose log would then fail to replay: such a
-// node is neither crashed, rebuilt nor given a disk fault, whose stop a restart would follow.
+// rotted reports whether bits rotted on node n's disk.
 func (f *faultRun) rotted(n int) bool {
 	for k := range f.flips {
 		if k.node == n {
@@ -544,11 +543,11 @@ func (f *faultRun) inject() {
 	case 0:
 		f.cut(p, m, 30_000)
 	case 1:
-		if up && f.crashes[m] == 0 && !f.rotted(m) {
+		if up && f.crashes[m] == 0 {
 			f.crashes[m] = c.s.Time() + 1 + core.Tick(f.rng.Below(20_000))
 		}
 	case 2:
-		if up && f.sound() && !f.rotted(m) {
+		if up && f.sound() {
 			f.failing[m] = true
 			c.s.Node(uint32(m)).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
 		}
@@ -583,16 +582,16 @@ func (f *faultRun) inject() {
 			f.newInterval(-1)
 		}
 	case 6:
-		if !f.primaryFailed && f.rng.Chance(1, 40) && c.s.Node(uint32(p)).Up() && f.sound() && !f.rotted(p) {
+		if !f.primaryFailed && f.rng.Chance(1, 40) && c.s.Node(uint32(p)).Up() && f.sound() {
 			f.primaryFailed, f.failing[p] = true, true
 			c.s.Node(uint32(p)).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
 		}
 	case 7:
-		if !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && !f.rotted(p) {
+		if !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() {
 			f.crash(p)
 		}
 	case 8:
-		if !f.rebuilt && !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && c.reps[p].Store().Serving() && !f.rotted(p) {
+		if !f.rebuilt && !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && c.reps[p].Store().Serving() {
 			f.rebuilt = true
 			c.call(p, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 				r.st.indexBroken(ctx, lsm.ErrCheck, &r.sout)
@@ -629,7 +628,7 @@ func (f *faultRun) tend(all bool) {
 	for m := range 3 {
 		if at := f.crashes[m]; at != 0 && (all || now >= at || f.inPart(m)) {
 			f.crashes[m] = 0
-			if c.s.Node(uint32(m)).Up() && !f.rotted(m) {
+			if c.s.Node(uint32(m)).Up() {
 				f.crash(m)
 				if f.rng.Chance(1, 2) {
 					f.cut(f.p(), m, 40_000)

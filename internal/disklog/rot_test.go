@@ -82,9 +82,10 @@ func TestReplayPassesABadHeaderBeforeDurableRecords(t *testing.T) {
 }
 
 // The last record, acknowledged durable, has a block that fails its read at the restart. An
-// acknowledged record survives, or the disk says it lost one: no header vouches for the record,
-// so recovery fails on the read error; it never ends the log before it with no error, which a
-// member then reports as never having had the write.
+// acknowledged record survives, or the disk says it lost one, never ends the log before it with
+// nothing said, which a member then reports as never having had the write. No header vouches for
+// the record: a chunk block's writes go in doubt, as a slot block's do
+// (TestAnUnreadableSlotBlockOfTheLastRecordIsInDoubt), and a blob block's read error fails recovery.
 func TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) {
 	check := func(t *testing.T, h *harness, last uint64, bad core.LBA) {
 		d := h.eventsOf(disklog.Durable)
@@ -99,7 +100,17 @@ func TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) 
 		}
 	}
 	t.Run("chunk block", func(t *testing.T) {
-		check(t, rotLog(t), 5, 22)
+		h := rotLog(t)
+		h.disk.StickyBad(22, 22, sim.FailIO)
+		h.crashLanding()
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		h.wantLSNs(res, lsnRange(1, 4))
+		if len(res.doubted) != 1 || res.doubted[0].Version != 5 {
+			t.Fatalf("doubted %+v, want the dropped record's write at version 5", res.doubted)
+		}
 	})
 	t.Run("blob block", func(t *testing.T) {
 		h := formatted(t, gib, testConfig(0))
@@ -107,12 +118,6 @@ func TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) 
 		h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 7, 2*core.BlockSize, 2))
 		d := h.eventsOf(disklog.Durable)
 		check(t, h, 2, d[len(d)-1].LBA+core.LBA(d[len(d)-1].HeaderBlocks)+1)
-	})
-	t.Run("slot block", func(t *testing.T) {
-		h := slotHarness(t, 4096, 8, testConfig(0))
-		h.put(disklog.Hot, h.write(1, 1, 1))
-		h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
-		check(t, h, 2, h.geo.SlotLBA(2, 0)+500)
 	})
 }
 

@@ -163,12 +163,36 @@ func (r *Recovery) claim(d *DecodedRecord, seg, pos, headerBlocks, writes, block
 	return err
 }
 
-// dropsUnread reports whether the log ends before a record a block of which failed its read.
-// No header past it vouched for it, but it may have been acknowledged before the block went
-// bad: dropping it would have this member report never having had its writes, and peering roll
-// the PG back to that report. Recovery fails on the read error instead, as for any read error.
-func (r *Recovery) dropsUnread() bool {
-	return slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
+// dropsUnread is the index in found of a record the log ends before and replay could not take, a
+// block of which failed its read, -1 for none: no header past it vouched for it, but it may have
+// been acknowledged before the block went bad, and with no doubt to report for it, recovery fails
+// on the read error. A record replay takes reports its chunk writes in doubt instead.
+func (r *Recovery) dropsUnread() int {
+	return slices.IndexFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
+}
+
+// UnreadError is a read error that failed recovery, with the rule that could not pass it and the
+// block: the first that failed for a block outside any record, else the header of the record.
+type UnreadError struct {
+	Rule string
+	LBA  core.LBA
+	Err  error
+}
+
+// Error names the rule, the block and the read error.
+func (e *UnreadError) Error() string { return fmt.Sprintf("%s: block %d: %v", e.Rule, e.LBA, e.Err) }
+
+// Unwrap is the read error.
+func (e *UnreadError) Unwrap() error { return e.Err }
+
+// failedRead is the error a read recovery cannot pass fails it with: a segment read in full names
+// the window's first block, as a read error there may hide a record past the end of the log.
+func (r *Recovery) failedRead(p pendingIO, err core.DiskError) error {
+	if p.kind != ioWindow || r.phase != recQuarantine {
+		return err
+	}
+	win := &r.win[p.slot]
+	return &UnreadError{Rule: "a segment read in full, damaged or holding a round in flight at block 1, failed its read", LBA: r.sb.LBA(win.seg, win.start), Err: err}
 }
 
 // slotsValid reports whether every slot a record writes is one the geometry has, outside the
@@ -186,20 +210,194 @@ func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
 func (info *segInfo) hasFirst() bool { return info.first.ok && info.first.seq == info.seq }
 
 // doubt keeps the chunk writes of a record replay drops past the end of the log when it is torn,
-// a chunk block of it bad with no header vouching for it, or follows one: rot and a torn write look
-// alike there, so the record may have been acknowledged, and its owner reports its versions in
-// doubt rather than as never logged.
-func (r *Recovery) doubt(d *DecodedRecord, torn bool) {
-	if !torn && len(r.doubted) == 0 {
+// a chunk block of it bad or unreadable with no header vouching for it, or follows one, or a
+// record an earlier recovery marked in doubt within commit_depth LSNs before it, whose mark
+// landed before a crash stopped that recovery marking this one: rot and a torn write look alike
+// there, so the record may have been acknowledged, and its owner reports its versions in doubt
+// rather than as never logged. It returns the record's first header block marked in doubt,
+// which endReplay writes in place of the header's erasure, nil for a record not in doubt.
+func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
+	lsn := d.Record.LSN
+	follows := slices.ContainsFunc(r.marks, func(m uint64) bool { return m < lsn && lsn < m+uint64(r.cfg.CommitDepth) })
+	if !torn && len(r.doubted) == 0 && !follows {
+		return nil
+	}
+	r.doubted = appendDoubt(r.doubted, d.Entries)
+	return d.doubtBlock()
+}
+
+func appendDoubt(dst, es []Entry) []Entry {
+	for _, e := range es {
+		if e.Kind == EntryWrite || e.Kind == EntryPunch || e.Kind == EntrySlot {
+			dst = append(dst, e)
+		}
+	}
+	return dst
+}
+
+// passMark passes a record an earlier recovery dropped and marked in doubt. Its writes are in
+// doubt again, it is no record of the chain (the log went on from its LSN), and its blocks and
+// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too. Past
+// the manifest's replay floor, no checkpoint since the restart that marked it may hold its doubt
+// in the store's index, so the cleaner leaves its segment as it does one marked now (heldMarks).
+func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
+	end := pos + uint32(h.Layout.Blocks())
+	r.unreadIn(seg, pos, end)
+	r.marks = append(r.marks, h.Record.LSN)
+	if h.Record.LSN > r.replayFrom {
+		r.markSegs = append(r.markSegs, seg)
+	}
+	r.marked = appendDoubt(r.marked, h.Entries)
+	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
+	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
+	st.pos = end
+}
+
+// heldMarks keeps the segments holding a mark past the manifest's replay floor from the cleaner
+// until a checkpoint taken after this restart. A slot segment a round in flight opened again, which
+// recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
+func (r *Recovery) heldMarks(l *Log) []markHold {
+	var held []markHold
+	for _, s := range r.markSegs {
+		held = append(held, markHold{segment: s, until: r.durable + 1})
+		if r.segs[s].state == segFree {
+			l.free[s/64] &^= 1 << (s % 64)
+			l.usage[s], l.streams[s] = SegmentUsage{State: SegmentUsed}, streamOfLane(r.segs[s].lane)
+		}
+	}
+	return held
+}
+
+// marking reports a record of a lane's tail that endReplay marks in doubt: the lane resumes past it.
+func (r *Recovery) marking(t tailRecord) bool {
+	return slices.ContainsFunc(r.found, func(f foundHeader) bool {
+		return f.mark != nil && f.segment == t.seg && f.lsn == t.lsn
+	})
+}
+
+// markBuf is a buffer holding a header block marked in doubt, freed with recovery's.
+func (r *Recovery) markBuf(ctx *core.Context, mark []byte, out *Output) core.IOBuf {
+	buf, err := ctx.Pool.Alloc(core.BlockSize)
+	if err != nil {
+		r.fail(ctx, err, out)
+		return core.NoBuf
+	}
+	copy(ctx.Pool.Bytes(buf), mark)
+	r.markBufs = append(r.markBufs, buf)
+	return buf
+}
+
+// Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
+// headers checked, and of the records earlier recoveries marked so: each may have been
+// acknowledged before a block of it rotted.
+func (r *Recovery) Doubted() []Entry { return append(slices.Clip(r.doubted), r.marked...) }
+
+// headerOnly takes a segment header whose read with block 1 failed and alone did not: block 1
+// reads as zeros and is kept in unread, as a replay window's block that fails alone is. A first
+// block with no segment header's magic may be a slot's chunk data, and its block 1 that slot's.
+func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
+	img, lba := ctx.Pool.Bytes(r.hdrBufs[slot]), r.sb.LBA(r.slotSeg[slot], 1)
+	clear(img[core.BlockSize : 2*core.BlockSize])
+	r.unread = append(r.unread, lba)
+	if string(img[:len(segmentMagic)]) != segmentMagic {
+		r.slotHeads = append(r.slotHeads, lba)
+	}
+	if r.unreadErr == nil {
+		r.unreadErr = core.DiskIO
+	}
+	r.onHeader(ctx, slot, out)
+}
+
+// headerUnread takes a segment whose first block failed its read, with block 1 read alone: a header
+// that does not read is damage, and the segment suspect, unless the table or replay finds it a slot
+// segment, whose first block is chunk data a read of its slot finds bad. Block 1 failing too reads
+// as zeros and is kept in unread, which fails recovery: with both blocks gone nothing tells a slot
+// segment from one a round opened again for records once its slots were freed, whose acknowledged
+// records would otherwise be dropped unseen.
+func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError, out *Output) {
+	s, img := r.slotSeg[slot], ctx.Pool.Bytes(r.hdrBufs[slot])
+	if err != core.DiskOK {
+		clear(img[:core.BlockSize])
+		r.unread = append(r.unread, r.sb.LBA(s, 1))
+		if r.unreadErr == nil {
+			r.unreadErr = err
+		}
+	}
+	r.segs[s] = segInfo{state: segSuspect}
+	r.checkFirst(s, img[:core.BlockSize])
+	r.nextHeader(ctx, slot, out)
+}
+
+// dropSlotHeads drops from unread block 1 of each slot segment whose first block read with no
+// segment header's magic: it is a bad block of the segment's first slot, which a read of that chunk
+// finds, not of a record.
+func (r *Recovery) dropSlotHeads() {
+	n := core.LBA(r.sb.SegmentBlocks)
+	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
+		return slices.Contains(r.slotHeads, l) && r.segs[l/n].state == segSlot
+	})
+}
+
+// noHeader takes block pos of lane s's segment seg, where the lane's next record would start and
+// no record header of the segment lies: one whose read failed is a hole, and one that read is a
+// blank, past which no record of the segment was written whole.
+func (r *Recovery) noHeader(s int, seg, pos uint32) {
+	lba := r.sb.LBA(seg, pos)
+	if slices.Contains(r.unread, lba) {
+		r.holes = append(r.holes, hole{lane: s, lo: r.lanes[s].lastLSN + 1, hi: openHole})
 		return
 	}
-	for _, e := range d.Entries {
-		if e.Kind == EntryWrite || e.Kind == EntryPunch || e.Kind == EntrySlot {
-			r.doubted = append(r.doubted, e)
+	r.blanks = append(r.blanks, lba)
+}
+
+// dropPastBlanks drops from unread each block that lies past a blank of its segment with no record
+// of the segment found ending between them. A lane writes its records end to end and a round's
+// record is acknowledged only once every round before it is durable, so a record past a blank,
+// where an earlier round's header never landed, was never acknowledged: a bad block there, such as
+// a dead block of a segment reopened past the tail, hides nothing replay owes.
+func (r *Recovery) dropPastBlanks() {
+	n := core.LBA(r.sb.SegmentBlocks)
+	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
+		return slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
+			return b < l && b/n == l/n && !r.endsBetween(b, l)
+		})
+	})
+}
+
+// endsBetween reports whether a record the lanes' scans found ends after block lo and at or before hi.
+func (r *Recovery) endsBetween(lo, hi core.LBA) bool {
+	for i := range r.lanes {
+		for _, t := range r.lanes[i].tail {
+			if e := r.sb.LBA(t.seg, t.end); e > lo && e <= hi {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// leaveSlots takes the slots a record dropped past the end of the log writes: their blocks hold
+// only its data, so one that failed its read in the slot check is no loss, and their segments
+// were free when its round took them, so none holds a record replay needs.
+func (r *Recovery) leaveSlots(d *DecodedRecord) {
+	for i := range d.Entries {
+		if e := &d.Entries[i]; e.Kind == EntrySlot {
+			pos := uint32(e.Slot) * core.BlocksPerChunk
+			r.unreadIn(e.Segment, pos, pos+core.BlocksPerChunk)
+			r.slotsLeft = append(r.slotsLeft, e.Segment)
 		}
 	}
 }
 
-// Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
-// headers checked: each may have been acknowledged before a block of it rotted.
-func (r *Recovery) Doubted() []Entry { return r.doubted }
+// slotSegment reports a segment the scan need not read in full, as its first block is chunk data:
+// one replay found a slot segment, or an unlisted one a record dropped past the end of the log
+// writes a slot of, which endReplay frees. Either is read all the same when its block 1 holds a
+// record of this log at NextSeq or more: a round opened it again for records once its slots were
+// freed, and if its header is damaged, durable records may follow.
+func (r *Recovery) slotSegment(s uint32) bool {
+	info := &r.segs[s]
+	if info.first.ok && info.first.seq >= r.nextSeq {
+		return false
+	}
+	return info.state == segSlot || !info.listed && info.state == segSuspect && slices.Contains(r.slotsLeft, s)
+}

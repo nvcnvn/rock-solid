@@ -36,9 +36,13 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.expected = lsn + 1
 		return
 	}
-	r.doubt(d, torn)
+	mark := r.doubt(d, torn || d.unread)
+	if r.cfg.Plants.DoubtInMemory {
+		mark = nil
+	}
+	r.leaveSlots(d)
 	r.gapped = !r.pastGaps
-	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, unread: d.unread})
+	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, mark: mark})
 }
 
 // hole is a place a lane's scan read no record at, an unreadable block or a header that failed to
@@ -90,8 +94,9 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 // rounds that can be in flight, and no durable manifest lies past it; the manifest's LSN is past every LSN its usage table lists, so
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+	r.dropPastBlanks()
 	if len(r.unread) > 0 && r.lost == 0 {
-		r.fail(ctx, r.unreadErr, out)
+		r.fail(ctx, &UnreadError{Rule: "a block outside any record, which may hide one, failed its read", LBA: r.unread[0], Err: r.unreadErr}, out)
 		return
 	}
 	var damaged, repeated uint64
@@ -125,8 +130,9 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
 	}
-	if r.lost == 0 && r.dropsUnread() {
-		r.fail(ctx, r.unreadErr, out)
+	if i := r.dropsUnread(); r.lost == 0 && i >= 0 {
+		f := r.found[i]
+		r.fail(ctx, &UnreadError{Rule: "a block of a record past the end of the log, which no doubt covers, failed its read", LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
 		return
 	}
 	for _, f := range r.found {
@@ -158,7 +164,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		seg := st.segs[len(st.segs)-1]
 		c := cursor{segment: seg, seq: r.segs[seg].seq, next: 1}
 		for _, t := range st.tail {
-			if t.seg == seg && t.lsn <= r.durable {
+			if t.seg == seg && (t.lsn <= r.durable || r.marking(t)) {
 				c.next = max(c.next, t.end)
 			}
 		}
@@ -170,6 +176,9 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 				panic(fmt.Sprintf("disklog: erasing a record at block %d of slot segment %d, whose slots are in use", f.block, f.segment))
 			}
 			r.erase = append(r.erase, f)
+			if f.mark != nil {
+				r.markSegs = append(r.markSegs, f.segment)
+			}
 		}
 	}
 	r.phase = recErase
@@ -181,7 +190,13 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	clear(ctx.Pool.Bytes(zero))
 	r.eraseLeft = len(r.erase)
 	for _, f := range r.erase {
-		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+		buf := zero
+		if f.mark != nil {
+			if buf = r.markBuf(ctx, f.mark, out); buf == core.NoBuf {
+				return
+			}
+		}
+		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: buf, Len: core.BlockSize}, out)
 	}
 }
 
@@ -202,6 +217,48 @@ func (r *Recovery) markSlots() {
 			info.slots, info.newest = info.slots|info.marks, max(info.newest, info.markNewest)
 		default:
 			info.state, info.slots, info.newest = segSlot, info.marks, info.markNewest
+		}
+	}
+}
+
+func (r *Recovery) deliver(d *DecodedRecord, seg, block uint32, out *Output) {
+	ev := Event{
+		Kind:         Replayed,
+		LSN:          d.Record.LSN,
+		Segment:      seg,
+		Block:        block,
+		LBA:          r.sb.LBA(seg, block),
+		HeaderBlocks: d.Layout.HeaderBlocks,
+	}
+	out.emitRecord(ev, d)
+	r.replayed += d.Layout.Blocks() * core.BlockSize
+	ev = out.Events[len(out.Events)-1]
+	for i := range ev.Entries {
+		if e := &ev.Entries[i]; e.IsRaft() {
+			lo, hi := spanOf(block, ev.HeaderBlocks, ev.Payloads[i], e.Length)
+			r.raft.add(BlobRef{Segment: seg, Block: block, LSN: ev.LSN, Entry: uint16(i)}, lo, hi)
+		}
+	}
+}
+
+// count restores what group commit counted for a record as it retired: the replay and hold
+// bytes after the manifest's replay floor, which a step checkpoint leaves behind its base, and
+// after its base, its segment's usage row and the slots it writes.
+func (r *Recovery) count(d *DecodedRecord, seg uint32) {
+	if d.Record.LSN > r.replayFrom {
+		r.replayBytes += d.Layout.Blocks() * core.BlockSize
+		r.heldBytes += ordinaryBytes(d.Entries, d.Layout)
+	}
+	if d.Record.LSN > r.baseLSN {
+		info := &r.segs[seg]
+		info.live += d.Layout.DataBlocks + d.Layout.SlotBlocks
+		info.newest = d.Record.LSN
+		for i := range d.Entries {
+			if e := &d.Entries[i]; e.Kind == EntrySlot {
+				s := &r.segs[e.Segment]
+				s.marks |= 1 << e.Slot
+				s.markNewest = d.Record.LSN
+			}
 		}
 	}
 }

@@ -184,6 +184,8 @@ type epochChecks struct {
 	prims map[pgInterval]uint32
 	// tears is set for a run whose crashes leave versions in part, where every copy can be torn and property 19 is not claimed.
 	tears bool
+	// rotted, if set, reports a chunk a block of which rotted on every copy, whose loss property 19 does not claim.
+	rotted func(core.ChunkID) bool
 }
 
 type pgInterval struct {
@@ -540,7 +542,7 @@ func (x *epochChecks) sources() error {
 				}) {
 					return fmt.Errorf("%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
-				if a := x.acked[k.chunk]; k.unfound && claimed && a != 0 && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
+				if a := x.acked[k.chunk]; k.unfound && claimed && a != 0 && (x.rotted == nil || !x.rotted(k.chunk)) && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
 					return fmt.Errorf("%s: disk %d calls %v unfound with every disk kept, no member holding its acknowledged %#x", invHasSource, r.cfg.Disk, k.chunk, a)
 				}
 			}
