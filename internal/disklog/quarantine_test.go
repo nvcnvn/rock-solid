@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -141,6 +142,14 @@ func TestQuarantineReplayThroughADamagedSegmentIsCorruption(t *testing.T) {
 		last := h.eventsOf(disklog.Durable)[59]
 		first := slices.IndexFunc(h.eventsOf(disklog.Durable), func(ev disklog.Event) bool { return ev.Segment == last.Segment })
 		h.disk.FlipBit(h.geo.LBA(last.Segment, 0), 30, 1)
+		wantCorrupt(t, h.recover(disklog.ModeOpen), uint64(first+1))
+	})
+	t.Run("the newest segment's header unreadable", func(t *testing.T) {
+		h := formatted(t, 1<<16*core.BlockSize, testConfig(0))
+		oneBlockWrites(h, 60)
+		last := h.eventsOf(disklog.Durable)[59]
+		first := slices.IndexFunc(h.eventsOf(disklog.Durable), func(ev disklog.Event) bool { return ev.Segment == last.Segment })
+		h.disk.StickyBad(h.geo.LBA(last.Segment, 0), h.geo.LBA(last.Segment, 0), sim.FailIO)
 		wantCorrupt(t, h.recover(disklog.ModeOpen), uint64(first+1))
 	})
 	t.Run("the newest segment with one record", func(t *testing.T) {

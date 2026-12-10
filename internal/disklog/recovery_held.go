@@ -203,3 +203,39 @@ func (r *Recovery) doubt(d *DecodedRecord, torn bool) {
 // Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
 // headers checked: each may have been acknowledged before a block of it rotted.
 func (r *Recovery) Doubted() []Entry { return r.doubted }
+
+// headerOnly takes a segment header whose read with block 1 failed and alone did not: block 1
+// reads as zeros and is kept in unread, as a replay window's block that fails alone is.
+func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
+	clear(ctx.Pool.Bytes(r.hdrBufs[slot])[core.BlockSize : 2*core.BlockSize])
+	r.unread = append(r.unread, r.sb.LBA(r.slotSeg[slot], 1))
+	if r.unreadErr == nil {
+		r.unreadErr = core.DiskIO
+	}
+	r.onHeader(ctx, slot, out)
+}
+
+// headerUnread takes a segment whose first block failed its read and whose block 1, read alone,
+// did not: a header that does not read is damage, and the segment suspect, unless the table or
+// replay finds it a slot segment, whose first block is chunk data a read of its slot finds bad.
+// With block 1 unreadable too a slot segment's first slot cannot be told from records a round
+// wrote there once its slots were freed, so recovery fails on the read error.
+func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError, out *Output) {
+	if err != core.DiskOK {
+		r.fail(ctx, err, out)
+		return
+	}
+	s, img := r.slotSeg[slot], ctx.Pool.Bytes(r.hdrBufs[slot])
+	r.segs[s] = segInfo{state: segSuspect}
+	r.checkFirst(s, img[:core.BlockSize])
+	r.nextHeader(ctx, slot, out)
+}
+
+// dropSlotHeads drops from unread block 1 of each slot segment under no header of this log: it is
+// a bad block of the segment's first slot, which a read of that chunk finds, not of a record.
+func (r *Recovery) dropSlotHeads() {
+	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
+		s, slot, ok := r.sb.SlotOf(l - 1)
+		return ok && slot == 0 && r.segs[s].state == segSlot && r.segs[s].seq == 0
+	})
+}

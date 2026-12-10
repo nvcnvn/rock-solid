@@ -147,6 +147,7 @@ const (
 	ioEraseSync
 	ioBlock
 	ioHeaderOnly
+	ioSecond
 )
 
 type pendingIO struct {
@@ -395,6 +396,11 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 			r.headerOnly(ctx, p.slot, out)
 			return
 		}
+		r.issue(ioSecond, p.slot, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(r.slotSeg[p.slot], 1), Buf: r.hdrBufs[p.slot], Len: core.BlockSize}, out)
+		return
+	case ioSecond:
+		r.headerUnread(ctx, p.slot, ev.Err, out)
+		return
 	}
 	if ev.Err != core.DiskOK && p.kind == ioWindow && r.phase == recReplay {
 		r.split(ctx, p.slot, ev.Err, out)
@@ -446,19 +452,12 @@ func (r *Recovery) readHeader(slot int, out *Output) {
 	r.issue(ioHeader, slot, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(s, 0), Buf: r.hdrBufs[slot], Len: 2 * core.BlockSize}, out)
 }
 
-// headerOnly takes a segment header whose read with block 1 failed and alone did not: block 1
-// reads as zeros and is kept in unread, as a replay window's block that fails alone is.
-func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
-	clear(ctx.Pool.Bytes(r.hdrBufs[slot])[core.BlockSize : 2*core.BlockSize])
-	r.unread = append(r.unread, r.sb.LBA(r.slotSeg[slot], 1))
-	if r.unreadErr == nil {
-		r.unreadErr = core.DiskIO
-	}
-	r.onHeader(ctx, slot, out)
-}
-
 func (r *Recovery) onHeader(ctx *core.Context, slot int, out *Output) {
 	r.classify(r.slotSeg[slot], ctx.Pool.Bytes(r.hdrBufs[slot])[:2*core.BlockSize])
+	r.nextHeader(ctx, slot, out)
+}
+
+func (r *Recovery) nextHeader(ctx *core.Context, slot int, out *Output) {
 	r.readHeader(slot, out)
 	if r.hdrsDone++; r.hdrsDone == r.sb.SegmentCount-1 {
 		r.phase = recManifest
@@ -715,6 +714,7 @@ func (r *Recovery) startScan(ctx *core.Context, out *Output) {
 		info := &r.segs[s]
 		return info.state == segSlot && !(info.first.ok && info.first.seq >= r.nextSeq)
 	})
+	r.dropSlotHeads()
 	r.phase, r.qPos = recQuarantine, 1
 	r.pumpQuarantine(ctx, out)
 }
