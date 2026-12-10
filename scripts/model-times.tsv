@@ -39,6 +39,7 @@ epoch/ci-held-rotated.cfg	23
 epoch/ci-held.cfg	268
 epoch/ci-hide-clocks.cfg	489
 epoch/ci-hide.cfg	67
+epoch/ci-image-holder.cfg	446
 epoch/ci-image-restart.cfg	486
 epoch/ci-image.cfg	654
 epoch/ci-late-ask.cfg	386
@@ -134,6 +135,7 @@ epoch/neg-keep-past-member.cfg	50
 epoch/neg-lease-before-bound-half-drift.cfg	174
 epoch/neg-lease-before-bound.cfg	184
 epoch/neg-left-never-settles.cfg	41
+epoch/neg-list-image-holder.cfg	102
 epoch/neg-lister-orders.cfg	300
 epoch/neg-lister-vetoes.cfg	197
 epoch/neg-log-out-of-order.cfg	13

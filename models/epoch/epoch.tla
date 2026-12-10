@@ -2750,7 +2750,7 @@ EndTransfer(n) ==
 \* the copy only where its map still holds the block at the bad copy's version
 \* (Mend). A repair writes no record of a version and changes no map, so it is
 \* a stutter of the protocol (RepairStutters), and every copy it writes holds
-\* its version's bytes (RightBytes).
+\* its version's bytes (RightBytes). With "rot3" only disk 3 rots.
 \* RepairAnyVersion takes any member's copy; RepairLate maps it over whatever
 \* version the disk holds the block at once the answer comes, as a copy entry
 \* whose source LBA a newer version reused would.
@@ -2761,6 +2761,7 @@ notRepair == <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, d
 RotBlock(d, c, b) ==
     LET v == Content(c, MapOf(d, c))[b]
     IN /\ dnode[d] # 0
+       /\ "rot3" \in plan.f => d = 3
        /\ v # 0
        /\ ~Damaged(d, c, b, MapOf(d, c))
        /\ Fault("rot")
@@ -3410,13 +3411,12 @@ RefillPlans == WithFlags({Refilled(RefillDone)}, {"past", "late"})
 \* ci-image: Y on the primary alone, dropped while the member is down, so the
 \* primary holds X as its image; the member's disk is formatted and replaced,
 \* and only the removed disk 3 holds X clean.
-\* ci-image-holder: member 3 restarts with acknowledged v2's block rotted, so
-\* it reports v2 in doubt over v1, while v3 reached members 1 and 2 alone,
-\* and a rotation moves the lead to member 2 with the old primary up: before
-\* or after a peering of the old primary keeps v2, the old primary holds the
-\* kept version's image under gated versions of its own.
-ImageHolderPlans == {[Plan(<<Rot(1)>>, TwoWhole \o <<[OneWhole[1] EXCEPT !.after = 2]>>, {"rot", "restart", "stop2"})
-                      EXCEPT !.k = 2]}
+\* ci-image-holder: member 3 restarts with acknowledged v1's block rotted,
+\* while v2 reached members 1 and 2 alone, and a rotation moves the lead to
+\* member 2 with the old primary up: before or after a peering of the old
+\* primary keeps v1, the old primary holds the kept version's image under a
+\* gated version of its own.
+ImageHolderPlans == {[Plan(<<Rot(1)>>, TwoWhole, {"rot", "rot3", "restart", "stop2"}) EXCEPT !.k = 2]}
 ImagePlans == {Plan(<<AddM(2, 3, 1), RemoveM(2), Mark(1, "down"), Mark(1, "up"),
                    Tab(2, <<2, 4>>, <<"up", "up">>, {})>>, Partial2, {"format"})}
 \* ci-bounce: the primary marked down and back after the move, so the other
