@@ -231,6 +231,7 @@ type Recovery struct {
 	replayed    uint64
 	held        []heldRecord
 	unread      []core.LBA
+	blanks      []core.LBA
 	unreadErr   error
 
 	durable     uint64
@@ -1097,9 +1098,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		p, ok := r.candidate(img, pos, seq, false)
 		if !ok {
-			if slices.Contains(r.unread, r.sb.LBA(seg, pos)) {
-				r.holes = append(r.holes, hole{lane: s, lo: st.lastLSN + 1, hi: openHole})
-			}
+			r.noHeader(s, seg, pos)
 			st.searching, st.pos = true, pos+1
 			continue
 		}

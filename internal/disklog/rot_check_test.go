@@ -112,3 +112,37 @@ func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
 		})
 	}
 }
+
+// Regression (seed 515 of TestRotAmongFaultsIsRepairedOrTrulyLost, 1047 and 1115 of its slot-disk
+// run): a lane's records lie end to end, so a block past a free one that reads whole holds no
+// record that was ever acknowledged, and failing its read past the tail opens the disk. At the
+// tail's own block, where the next record's header would lie, it may hide the last acknowledged
+// record and fails recovery.
+func TestAnUnreadableBlockPastTheTailOpens(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		after core.LBA
+		opens bool
+	}{{"past a free block", 5, true}, {"at the tail", 0, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := formatted(t, gib, testConfig(0))
+			h.twoBlockWrites(3)
+			d := h.eventsOf(disklog.Durable)
+			last := d[len(d)-1]
+			bad := last.LBA + core.LBA(last.HeaderBlocks) + 2 + c.after
+			h.disk.StickyBad(bad, bad, sim.FailIO)
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if !c.opens {
+				if !errors.Is(res.err, core.DiskIO) {
+					t.Fatalf("recovery: %v, replayed %v; want Disk(Io)", res.err, res.lsns())
+				}
+				return
+			}
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, lsnRange(1, 3))
+		})
+	}
+}

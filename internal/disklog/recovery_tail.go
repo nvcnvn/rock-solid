@@ -90,6 +90,7 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 // rounds that can be in flight, and no durable manifest lies past it; the manifest's LSN is past every LSN its usage table lists, so
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+	r.dropPastBlanks()
 	if len(r.unread) > 0 && r.lost == 0 {
 		r.fail(ctx, r.unreadErr, out)
 		return

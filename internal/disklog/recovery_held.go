@@ -241,3 +241,41 @@ func (r *Recovery) dropSlotHeads() {
 		return ok && slot == 0 && r.segs[s].state == segSlot && r.segs[s].seq == 0
 	})
 }
+
+// noHeader takes block pos of lane s's segment seg, where the lane's next record would start and
+// no record header of the segment lies: one whose read failed is a hole, and one that read is a
+// blank, past which no record of the segment was written whole.
+func (r *Recovery) noHeader(s int, seg, pos uint32) {
+	lba := r.sb.LBA(seg, pos)
+	if slices.Contains(r.unread, lba) {
+		r.holes = append(r.holes, hole{lane: s, lo: r.lanes[s].lastLSN + 1, hi: openHole})
+		return
+	}
+	r.blanks = append(r.blanks, lba)
+}
+
+// dropPastBlanks drops from unread each block that lies past a blank of its segment with no record
+// of the segment found ending between them. A lane writes its records end to end and a round's
+// record is acknowledged only once every round before it is durable, so a record past a blank,
+// where an earlier round's header never landed, was never acknowledged: a bad block there, such as
+// a dead block of a segment reopened past the tail, hides nothing replay owes.
+func (r *Recovery) dropPastBlanks() {
+	n := core.LBA(r.sb.SegmentBlocks)
+	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
+		return slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
+			return b < l && b/n == l/n && !r.endsBetween(b, l)
+		})
+	})
+}
+
+// endsBetween reports whether a record the lanes' scans found ends after block lo and at or before hi.
+func (r *Recovery) endsBetween(lo, hi core.LBA) bool {
+	for i := range r.lanes {
+		for _, t := range r.lanes[i].tail {
+			if e := r.sb.LBA(t.seg, t.end); e > lo && e <= hi {
+				return true
+			}
+		}
+	}
+	return false
+}
