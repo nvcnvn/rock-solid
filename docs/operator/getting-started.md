@@ -9,7 +9,8 @@ You need:
 
 - Linux 6.12 or later, amd64 or arm64, with io_uring enabled (`sysctl kernel.io_uring_disabled` prints 0)
   and FUSE loaded (`sudo modprobe fuse`).
-- Root, through `sudo`: the storage node opens its disk with `O_DIRECT` and mounts through `/dev/fuse`.
+- Root, through `sudo`: the storage node opens its disk with `O_DIRECT` and mounts through `/dev/fuse`
+  ([RHEL and its relatives](how-to/troubleshoot.md#sudo-cant-find-rock-solid)).
 - Go 1.27 and git, to build the binary. No release is published yet, so every install builds from a clone.
 - About 5 GiB free under `/var/lib`.
 
@@ -46,9 +47,6 @@ stop a background job on its prompt:
 ```console
 $ sudo -v
 ```
-
-On RHEL and its relatives, `sudo`'s `secure_path` leaves out `/usr/local/bin`: write
-`sudo /usr/local/bin/rock-solid` there.
 
 The control-plane voter keeps the cluster map: the pools, where each piece of data lives, which disks
 are up. Its first start with `-format` creates its log file:
@@ -130,14 +128,15 @@ mounts    1: 1 working, 0 cut off, 0 waiting or failed, 0 on nodes this collecto
 map       the leading voter node-1's, applied index 13, table 7
 ```
 
-`status` reads every daemon's admin port directly, sets each report beside the cluster map, and prints
-one state with the sentence behind it, the items under **now** and **coming up**, each with what to do and the
-command that explains it, and a summary. Its exit code is the state (here 1, Degraded). The file's metadata lives
-in a metadata group, replicated by three voters on three nodes that hold metadata; with one storage node it
-has one, so this cluster reads **DEGRADED**. That is expected here: on three storage nodes the same steps
-read **HEALTHY**. `--nodes` names where
-to start reading; after its first full read `status` saves the node list and finds the nodes again by
-itself. [Read why the cluster is not healthy](how-to/troubleshoot.md) walks through the output.
+**DEGRADED** is expected here: file metadata lives in a metadata group, which wants three voters on three
+nodes that hold metadata, and this cluster has one. On three storage nodes the same steps read
+**HEALTHY**.
+
+`status` reads every daemon's admin port directly, sets each report beside the cluster map, and prints one
+state with the sentence behind it, the items under **now** and **coming up**, each with what to do and the
+command that explains it, and a summary. Its exit code is the state (here 1, Degraded). `--nodes` names
+where to start reading; after its first full read `status` saves the node list and finds the nodes again
+by itself. [Troubleshoot](how-to/troubleshoot.md) walks through the output.
 
 ## Clean up
 

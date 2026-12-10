@@ -30,26 +30,14 @@ which is where it is slowest against a local filesystem.
 
 - **Nodes:** three storage nodes for `rep3`, one per host, plus one or three voters (they can share the
   hosts): a pool's copies go to different storage nodes, so one per host puts them on different hosts.
-  Metadata groups always want three nodes that hold metadata. One or two hosts work for a trial, with no
-  failover; `status` then reads DEGRADED, as the first metadata group needs three storage nodes. With two
-  hosts: one voter, a storage node on each, preset `rep2`, and a third, small machine running a storage
-  node with `role: meta`, which holds metadata on its drive and never data. Metadata groups are always
-  three voters, so without it each keeps two, one per host, and losing either host's drive loses them.
-  Writes stop while either data node is down.
+  Metadata groups always want three nodes that hold metadata. One or two hosts:
+  [Small or unusual setups](guarantees.md#small-or-unusual-setups).
 - **Drives:** whole drives, NVMe or SATA SSD. Usable space under `rep3` is a third of raw, and a pool is
   full when its fullest disk is: keep the disks of a pool about the same size. `status` and
   `explain pool` report raw, usable, stored and free, and whether the pool still fits after losing its
   largest node.
-- **Deleted data** leaves the pool's stored and free figures and its disks' fill as soon as the delete
-  is made, but the disk segments it took come free only when the disk gets round to them: a whole 4 MiB
-  chunk's slot once the disk has logged about `max_replay_bytes` (64 MiB) more of other writes, or at
-  once when the disk runs short of free segments, and its segment once all 16 of its slots have; a
-  segment of smaller writes when the cleaner takes it, which it does only once the disk is short. So a nearly empty disk shows its segments in use
-  long after a delete; the fill is what `write_limit` counts. `explain disk` says how many chunk slots wait
-  for the replay floor and about how much more log frees them, its `slots` line the slots in use and those
-  emptied but not given back, and its `streams` line the live blocks of the hot, cold and metadata streams,
-  the MetaStore's Raft blobs among them (`facts`: `segments` and `replay_floor.waiting_slots`)
-  ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/on-disk-format.md#chunk-slots)).
+- **Deleted data** leaves the pool's stored and free figures at once; a disk's segments come free later
+  ([A disk's segments stay in use after a delete](../how-to/troubleshoot.md#a-disks-segments-stay-in-use-after-a-delete)).
 - **Memory:** `-memory <MiB>` (`memory` in a chart storage node's entry) bounds a daemon: the Go heap is
   held at the budget less the buffers mapped outside it. 0, the default, sets no bound.
 - **Local disk:** 1 GiB per voter for its log, and up to 2 GiB of flight-recorder files per daemon under

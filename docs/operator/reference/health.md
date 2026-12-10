@@ -39,7 +39,7 @@ lists every check.
 | Cluster map | The control plane's record: pools, which disks hold each PG and their marks, disks, sessions |
 | Node report | What one node says about itself on its admin port |
 | Down | The cluster map marks the disk or node down. Nothing else makes it down |
-| Can't reach | This machine got no answer from the node: may be your network, not the cluster |
+| Can't reach | This machine got no answer from the node: may be your network, not the cluster. A mount's daemon on a Kubernetes node has no admin port, so it always reads can't reach (in `status mounts`, `can't reach node-<id> session <n>`) while its PGs read healthy |
 | Cut off | A mount whose session the cluster fenced; files opened before it fail with `EIO` |
 | Halted | A metadata replica stopped at an entry it can't apply, usually a node on an older build |
 | Rebuild | Copying a down disk's data to a new member; *recovering* while it runs |

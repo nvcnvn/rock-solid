@@ -1,6 +1,8 @@
-# Read why the cluster is not healthy
+# Troubleshoot
 
-**When:** `rock-solid status` prints anything but HEALTHY, or an alert fired.
+**When:** `rock-solid status` prints anything but HEALTHY, or an alert fired. Steps 1 to 4 walk through
+reading a cluster that is not healthy; [Problems and fixes](#problems-and-fixes) lists symptoms by what you
+see.
 
 `status` answers two questions first: is the data safe, and what to do next. Everything below it is the
 evidence. You follow it down with `explain`, one thing at a time, until the cause is plain. Each command
@@ -140,6 +142,118 @@ uses it.
 outlived the deadline the protocol gives it, hiding the ones still settling. A row marked `act` is one
 nothing in the cluster will resolve; `never` is a fact the protocol forbids. `rock-solid facts <node>`
 prints one node's whole report as JSON.
+
+## Problems and fixes
+
+### sudo can't find rock-solid
+
+`sudo: rock-solid: command not found` after installing to `/usr/local/bin`: on RHEL and its relatives,
+`sudo`'s `secure_path` leaves that directory out. Write `sudo /usr/local/bin/rock-solid`.
+
+### go install fails
+
+`go install` can't build `rock-solid`, as `go.mod` replaces etcd-raft with `third_party/raft`. Build from
+a clone with `CGO_ENABLED=0 go build -trimpath -o rock-solid ./cmd/rock-solid`.
+
+### The install's pool Job never finishes
+
+`helm install` fails in its post-install hook, or the pool Job keeps retrying. `kubectl -n rock-solid
+logs job/rs-pool-1` says why. When it is waiting for drives, `rock-solid disk failed -ctl $CTL` lists each
+drive a node would not format (`$CTL` as in [Check health](install.md#4-check-health)): see [the next entry](#a-drive-a-node-would-not-open). After fixing a drive,
+delete its storage pod (`kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`) and run `helm
+upgrade` with the same file.
+
+### A drive a node would not open
+
+The install's pool Job never finishes, or a node starts with a disk missing.
+
+```console
+$ rock-solid disk failed -ctl $CTL
+```
+
+It lists each device a node left failed at start, with its path, the reason, and whether the drive ever
+held rock-solid data. Zeroing a drive destroys whatever it holds, so go by that last clause:
+
+| Line ends | Means | Do |
+| --- | --- | --- |
+| `it never held rock-solid data` | The node found the drive blank and its format failed: the drive is too small, or a write failed | Fix the cause or take the drive off the node's devices; zeroing it loses nothing |
+| `it may have held rock-solid data` | The node found something other than a rock-solid superblock where the superblocks go (`disk holds no valid superblock but is not blank`), or could not open or read it: a partition table or filesystem on a drive you just gave it, a rock-solid disk whose superblocks were damaged past recognition, or a wrong path | A drive new to the cluster whose old contents you don't need: zero its first 64 MiB and restart the node. A wrong path: fix it. Any other: a dead disk, below |
+| `it held rock-solid data`, after `unsupported format version` | A rock-solid disk of another format version: written by a newer build, or by an older one this build no longer reads | Start the node on a build that reads it; never zero a drive the cluster still needs. To retire it, zero its first 64 MiB once `status` lists no unfound chunk |
+| `it held rock-solid data`, after `the device shrank since its format` | A rock-solid disk on a partition, logical volume or LUN made smaller since its format | Grow the device back to its size at format and restart the node; never zero it |
+| `it held rock-solid data`, after `which recovery never chooses between` | More than one superblock where the copy can sit, with block 0 unusable: a damaged copy beside a valid one, or a disk formatted again after a resize, which keeps the old format's copy | Put the device back to the size of its last format if you know it; no command picks between the copies yet, so otherwise a dead disk, below. Never zero it |
+| `it held rock-solid data` | A rock-solid disk whose log can't be opened (`log corrupt`, block 0 damaged beside a valid copy, or superblocks that hold rock-solid's mark but are damaged), or one the control-plane leader refused (`its node opened it, and the control-plane leader refused its log`): declared lost, or from another cluster | A dead disk, below |
+
+A dead disk that held this cluster's data may hold the last clean copy of some chunks. Don't zero it:
+`rock-solid explain disk <id>` says what it holds and when its rebuild starts, and
+[Replace a dead disk](disks.md#replace-a-dead-disk) says what to do. Zero it for reuse only after it is
+declared lost and `status` lists no unfound chunk.
+
+### A read fails with EIO and status names lost blocks
+
+A block whose every other copy was read and found bad too, or holding other data, is lost: `status` shows
+its disk as at risk and names the chunks (volume, inode and chunk index) that hold such blocks, and a read
+of one fails with `EIO`. Restore the files of those inodes from a backup, or write the data again; a
+write over a lost block clears it. A block whose other copies sit on disks that are down or unreachable
+is not counted lost: the next read or scrub pass tries it again. The daemon forgets lost blocks when it
+restarts, and the scrub's next pass finds them again
+([Read repair and scrub](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/chunkstore.md#read-repair-and-scrub)).
+
+### A disk's segments stay in use after a delete
+
+Deleted data leaves the pool's stored and free figures and its disks' fill as soon as the delete is made,
+but the disk segments it took come free only when the disk gets round to them: a whole 4 MiB chunk's slot
+once the disk has logged about `max_replay_bytes` (64 MiB) more of other writes, or at once when the disk
+runs short of free segments, and its segment once all 16 of its slots have; a segment of smaller writes
+when the cleaner takes it, which it does only once the disk is short. So a nearly empty disk shows its
+segments in use long after a delete; the fill is what `write_limit` counts. `explain disk` says how many
+chunk slots wait for the replay floor and about how much more log frees them, its `slots` line the slots
+in use and those emptied but not given back, and its `streams` line the live blocks of the hot, cold and
+metadata streams, the MetaStore's Raft blobs among them (`facts`: `segments` and
+`replay_floor.waiting_slots`)
+([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/on-disk-format.md#chunk-slots)).
+
+### I/O hangs on a mount after its mounter restarted
+
+A mounter restarted while requests waited on its mount, such as during [Add or replace a storage
+node](nodes.md#add-or-replace-a-storage-node), can leave them hung. Abort the mount's connection on that
+node (`echo 1 > /sys/fs/fuse/connections/<n>/abort`) and restart its pods. Restart mounters while no I/O is
+stuck on their mounts.
+
+### meta replace-voter keeps refusing
+
+`meta replace-voter` is refused while the group's configuration is changing and while a voter removed
+earlier awaits its deletion; `status` names what it waits on. A voter removed earlier that went down for good before its
+deletion holds the refusal until the leader changes: restart the leading voter, and run the command again.
+
+### A voter swap never finishes
+
+The address given to the new voter is wrong, or it moved. Correct it without a restart:
+
+```console
+$ rock-solid meta voter-addr -voter 4=10.0.0.5:7000 -ctl $CTL
+```
+
+### A disk fails as corrupt after going back to the previous build
+
+Before `upgrade --finalize`, a node can go back to the build it came from, with one exception. When a
+disk's cleaner frees a segment it had quarantined for a bad block, once read repair has moved the block out
+or a restart finds it overwritten, the disk records that as an edit of its manifest, and the previous build
+refuses the edit and fails the disk as corrupt. The disk opens again on the older build only after a full
+manifest snapshot replaces its chain of edits, which it writes on its own after enough checkpoints and
+which nothing forces. Don't go back on a node whose disks have freed a quarantined segment since the
+upgrade; start the new build again instead.
+
+### The UI says a volume's pool is not known
+
+A volume created by an older build names no pool in its persistent volume, so until a node mounts it the
+volumes screen can't tell its pool.
+
+### PVs stay Released after uninstall
+
+On a cluster that no longer serves its metadata (`status` names a metadata group with no leader), the PVs
+stay `Released` and their VolumeAttachments are never detached. Remove their finalizers (`kubectl patch
+volumeattachment <name> --type=merge -p '{"metadata":{"finalizers":null}}'`, the same for each PV), delete
+the PVs, then uninstall.
 
 ## Collect a support bundle
 

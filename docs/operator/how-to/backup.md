@@ -6,8 +6,9 @@ checked before it counts.
 
 ## Exports
 
-**When:** always. The chart runs one daily (`metaExport.schedule`) to a PersistentVolumeClaim of its own;
-off Kubernetes, run it from cron.
+**When:** always. The chart runs one daily (`metaExport.schedule`) to a PersistentVolumeClaim of its own,
+`rs-meta-exports`, in the default class or `metaExport.storageClass`; a `WaitForFirstConsumer` class
+(k3s's `local-path`, most cloud classes) binds it at the first export. Off Kubernetes, run it from cron.
 
 ```console
 $ rock-solid meta export -to /var/backups/rock-solid -ctl $CTL -peers $PEERS
@@ -31,8 +32,9 @@ A restore loses every metadata change since the export: a file created after it 
 deleted after it may have lost its bytes. The control plane itself is not restored, and must be running.
 
 1. Stop every workload that mounts a volume, every mounter and every storage node.
-2. On each host, list the chunks on its stopped disks that the export names no file for, to look at
-   before anything frees them:
+2. Pick the newest `.rsx` file in the export directory with a `.verified` beside it. On each host, list
+   the chunks on its stopped disks that the export names no file for, to look at before anything frees
+   them:
 
     ```console
     $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -disks /dev/disk/by-id/nvme-EXAMPLE
@@ -50,6 +52,3 @@ deleted after it may have lost its bytes. The control plane itself is not restor
 
 4. Start the storage nodes, then the mounters and workloads.
 5. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led.
-
-The export file's suffix and directory are what `meta export` wrote; `ls` the directory for the newest
-`.rsx` with a `.verified` beside it.

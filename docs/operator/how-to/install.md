@@ -52,18 +52,17 @@ sha256sum -c --ignore-missing SHA256SUMS && install -m 755 rock-solid-linux-$A /
 No release has been tagged yet: until one is, use a build of `main`. Each build of `main` publishes the
 image `ghcr.io/nvcnvn/rock-solid:sha-<commit>` and the chart version `0.0.0-main-<commit>`, `<commit>`
 being the first 8 characters of the commit, but no binary: build it from a clone at that commit with
-`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o rock-solid ./cmd/rock-solid` (`go install`
-cannot, as `go.mod` replaces etcd-raft with `third_party/raft`), and install the chart with
-`--version 0.0.0-main-<commit>` in step 2.
+`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o rock-solid ./cmd/rock-solid`, and install the
+chart with `--version 0.0.0-main-<commit>` in step 2.
 
 ## 2. Let the chart form the cluster
 
-With Kubernetes nodes `worker-1` to `worker-3` at 10.0.0.1 to 10.0.0.3 (each `name` is the node's
-`kubernetes.io/hostname` label: `kubectl get nodes -L kubernetes.io/hostname`), voters 1 to 3 and
-storage nodes 11 to 13 (node IDs are yours to choose, each used once, below 16,777,216), first zero
-each drive's first 64 MiB on its node, so its storage node formats it; the chart never does. This
-destroys what the drive holds: check the by-id path names the drive you mean (`lsblk -o
-NAME,SIZE,MODEL,SERIAL`, `ls -l /dev/disk/by-id/`):
+The example has Kubernetes nodes `worker-1` to `worker-3` at 10.0.0.1 to 10.0.0.3 (each `name` is the
+node's `kubernetes.io/hostname` label: `kubectl get nodes -L kubernetes.io/hostname`), voters 1 to 3 and
+storage nodes 11 to 13 (node IDs are yours to choose, each used once, below 16,777,216).
+
+First, on each node, zero each drive's first 64 MiB, so its storage node formats it. This destroys what
+the drive holds: check the by-id path first (`lsblk -o NAME,SIZE,MODEL,SERIAL`, `ls -l /dev/disk/by-id/`):
 
 ```sh
 dd if=/dev/zero of=/dev/disk/by-id/nvme-EXAMPLE bs=1M count=64 oflag=direct
@@ -95,18 +94,9 @@ helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version ${V#v} \
 ```
 
 The install ends once pool 1 exists: a Job creates it, retried until the voters have a leader and
-the drives have joined; `--wait` also waits for every pod to run. The daily export's
-PersistentVolumeClaim is made in the default class, or `metaExport.storageClass`; a
-`WaitForFirstConsumer` class (k3s's `local-path`, most cloud classes) binds it at the first export.
-A voter keeps its log in `/var/lib/rock-solid` on its node, and a storage node's admin port is
-9400, a voter's 9401. Helm prints notes only for a value still missing, so a complete install
-prints none. Add `tolerations` to run voters and storage nodes on tainted nodes.
-
-If the install fails in its post-install hook, `kubectl -n rock-solid logs job/rs-pool-1` says why,
-and `rock-solid disk failed -ctl $CTL` (`CTL` as in step 4) lists a drive a node would not format.
-If its reason is `disk holds no valid superblock but is not blank` on a drive new to the cluster, zero it
-([other reasons](disks.md#a-drive-a-node-would-not-open) mean something else), delete its storage pod (`kubectl -n rock-solid delete pod -l
-rock-solid.io/node=<id>`), and run `helm upgrade` with the same file.
+the drives have joined; `--wait` also waits for every pod to run. Helm prints notes only for a value
+still missing, so a complete install prints none. If the install fails, see [The install's pool Job never
+finishes](troubleshoot.md#the-installs-pool-job-never-finishes).
 
 ## 3. A volume shared by pods on two nodes
 
@@ -158,15 +148,15 @@ rock-solid volume show <PV name> -ctl $CTL -peers $PEERS   # a volume's record a
 rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 ```
 
-Each mount is served by a daemon on its Kubernetes node, which has no admin port, so `status` lists it
-as a node it can't reach (`node-<id>`, with a "next" step), and `status mounts` as `can't reach node-<id>
-session <n>`, while its PGs read healthy; `explain volume` finds nothing to explain. `volume show`
-names the Kubernetes node behind each of those IDs. [Health states](../reference/health.md) says what each
-state means, and [Read why the cluster is not healthy](troubleshoot.md) how to follow one.
+`status` also lists each mount's daemon as a node it can't reach (`node-<id>`): that daemon has no admin
+port, and it is expected. `volume show` names the Kubernetes node behind each such ID. [Health
+states](../reference/health.md) says what each state means, and [Troubleshoot](troubleshoot.md) how to
+follow one.
 
 ## Uninstall and wipe the disks
 
-Delete the workloads and their PVCs first, while the provisioner still runs to delete their PVs:
+Copy the metadata exports out of the claim `rs-meta-exports` if you want them: deleting the namespace
+deletes it. Then delete the workloads and their PVCs, while the provisioner still runs to delete their PVs:
 
 ```sh
 kubectl delete deploy/rwx-demo pvc/shared
@@ -175,12 +165,7 @@ helm uninstall rs --namespace rock-solid
 kubectl delete namespace rock-solid
 ```
 
-The uninstall keeps the metadata exports' PersistentVolumeClaim, `rs-meta-exports`, but deleting the
-namespace deletes it: copy the exports out first if you want them. On a cluster that no longer serves
-its metadata (`status` names a metadata group with no leader), the PVs stay `Released` and their
-VolumeAttachments are never detached: remove their finalizers (`kubectl patch volumeattachment <name>
---type=merge -p '{"metadata":{"finalizers":null}}'`, the same for each PV), delete the PVs, then
-uninstall.
+PVs that stay `Released`: [Troubleshoot](troubleshoot.md#pvs-stay-released-after-uninstall).
 
 Then, on each Kubernetes node, zero each drive's first 64 MiB as in step 2, and remove
 `/var/lib/rock-solid` (the voters' logs, the mounter's state and the flight recorder's files). Remove

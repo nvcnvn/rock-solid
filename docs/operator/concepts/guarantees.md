@@ -1,6 +1,7 @@
 # Guarantees and limits
 
-What holds today, and what does not. The design behind each line is linked; this page says what to expect.
+What holds today, what does not yet, and what changes on a small or unusual setup. The design behind each
+line is linked; this page says what to expect.
 
 ## What holds
 
@@ -13,17 +14,14 @@ What holds today, and what does not. The design behind each line is linked; this
 - **Close-to-open consistency across nodes:** a file closed on one node and opened on another shows every
   write made before the close, and an open by path finds the file a create or rename committed before it.
   ([Cache coherence](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#cache-coherence-tiers))
-- **`flock` and `fcntl` locks hold across nodes.** A byte-range `fcntl` lock locks the whole file.
+- **`flock` and `fcntl` locks hold across nodes.**
 - **A node cut off from the control plane stops writing** before the cluster hands its work elsewhere: its
   session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
   files opened before the fence with `EIO`, and the application must reopen them.
   ([Sessions and fencing](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#sessions-and-fencing))
 - **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
-  shows it as the volume's size. Each node checks against a sum up to 5 s old, so writers on several nodes can overshoot by a few seconds'
-  writes.
+  shows it as the volume's size.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
-  Deleting a node's `rs-csi-node` pod drops what the holder keeps, so after that a daemon crash or a
-  mounter restart ends the node's mounts.
 - **A planned stop can't lose data by itself:** `node maintenance` and `node safe-to-stop` refuse a stop
   that would take a chunk's last clean copy or a metadata group's majority.
 
@@ -34,12 +32,19 @@ What holds today, and what does not. The design behind each line is linked; this
   the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
   file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
   ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
+- **A byte-range `fcntl` lock locks the whole file.**
+- **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
+  overshoot a PVC's size by a few seconds' writes.
 - **No upgrades across builds:** daemons of different builds can't talk to each other; a new build means
-  stopping everything ([Upgrade](../how-to/upgrade.md)).
+  stopping everything ([Upgrade](../how-to/upgrade.md)). `rock-solid upgrade` already walks the nodes one
+  at a time, the control-plane leader last, restarting each with a command you give and waiting for
+  `status` to read HEALTHY before the next, but it does not make a mix of builds work.
 - **No authentication or encryption** between daemons or on the admin port: anyone who reaches a port can
   read and write any volume ([Security](security.md)).
 - **Adding or replacing a storage node restarts every other daemon,** which learns the storage nodes from
   its command line ([Add or replace a storage node](../how-to/nodes.md#add-or-replace-a-storage-node)).
+- **Deleting a node's `rs-csi-node` pod** drops what the descriptor holder keeps, so after that a daemon
+  crash or a mounter restart ends the node's mounts.
 - **Metadata restore is offline** and loses every change since the export
   ([Back up and restore metadata](../how-to/backup.md)); the control plane itself is not restored. A voter
   whose disk is lost is replaced, one at a time
@@ -51,3 +56,31 @@ What holds today, and what does not. The design behind each line is linked; this
 - **Not built:** block volumes, per-file cache modes for files written from several nodes at once, erasure
   coding, snapshots, S3. Shared-writable `mmap` across nodes and hard links across directories are not
   planned for the first release. ([Roadmap](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/roadmap.md#roadmap-and-open-questions))
+
+## Small or unusual setups
+
+The guides assume three hosts, each with a voter and a storage node on whole drives, and pool 1 under
+`rep3`. Elsewhere:
+
+- **One or two hosts** work for a trial, with no failover. `status` reads DEGRADED, as a metadata group
+  wants three nodes that hold metadata. For two hosts: one voter, a storage node on each, preset `rep2`,
+  and a third, small machine running a storage node with `role: meta`, which holds metadata on its drive
+  and never data. Without it each metadata group keeps two voters, one per host, and losing either host's
+  drive loses them. Writes stop while either data node is down. To replace a storage node there, start the
+  new node ID on the old node's drives as they are, never zeroed, or the metadata groups with a voter on
+  them are lost and only [`meta restore`](../how-to/backup.md) brings them back.
+- **`rep2`, or a node in maintenance while another member is down:** a node marked with `node maintenance`
+  still counts toward `min_live`, so its PGs keep taking writes on the copies left, however few. Under
+  `rep2`, or `rep3` with another member already down, that is one copy: a write acknowledged then lives
+  only there until the node returns and catches up, and losing that disk meanwhile loses it. Keep the mark
+  as short as the work. Once the node is back, a write to a chunk it missed waits until recovery, which
+  takes that chunk first, has copied it there.
+- **A loop device over a file** will do as a drive for a trial (`fallocate -l 4G disk.img && losetup -f
+  --show disk.img`).
+- **Never shrink a partition, logical volume or LUN that holds a rock-solid disk.** A node formats a device
+  only if its first 4 KiB and the place of its superblock copy (the last 4 KiB of its first segment, at most
+  64 MiB in) read as zeros, and no rock-solid superblock sits where a device of another size keeps its
+  copy. A shrunk device normally fails to open with `the device shrank since its format`; grow it back. One
+  case is not caught: a device shrunk below the place of its superblock copy whose first 4 KiB is also
+  zeroed reads as blank, and its node formats it, destroying the log that growing it back would have
+  restored ([Superblock repair](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/log-cleaning.md#superblock-repair)).
