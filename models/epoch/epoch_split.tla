@@ -25,6 +25,8 @@ RestartIn(lo, hi) == /\ Next
 SpecIn1 == Init /\ [][RestartIn(1, 1)]_vars
 SpecIn2Node2 == Init /\ [][RestartIn(2, 2) /\ \A n \in Node \ {2} : run'[n] = run[n]]_vars
 SpecIn2Others == Init /\ [][RestartIn(2, 2) /\ run'[2] = run[2]]_vars
+SpecIn2 == Init /\ [][RestartIn(2, 2)]_vars
+SpecIn3on == Init /\ [][RestartIn(3, Len(plan.m) + 1)]_vars
 SpecIn1to3 == Init /\ [][RestartIn(1, 3)]_vars
 SpecIn4 == Init /\ [][RestartIn(4, 4)]_vars
 SpecIn5 == Init /\ [][RestartIn(5, 5)]_vars
