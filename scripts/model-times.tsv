@@ -48,6 +48,9 @@ epoch/ci-late-ask-after2.cfg	20
 epoch/ci-late-ask-in2.cfg	78
 epoch/ci-late-ask-r2.cfg	353
 epoch/ci-late-ask-r3.cfg	351
+epoch/ci-late-ask-w2.cfg	173
+epoch/ci-late-ask-w2-r2.cfg	341
+epoch/ci-late-ask-w2-r3.cfg	308
 epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
 epoch/ci-lost.cfg	50
