@@ -566,6 +566,10 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	// election timeout with proposals dropped; it is stepped once no round is.
 	case m.Type == raftpb.MsgTimeoutNow && s.round != 0:
 		s.timeoutTerm, s.timeoutFrom = m.Term, m.From
+	// etcd-raft restores a snapshot's configuration as it steps it, so a configuration change the
+	// round in flight hands over would then apply on top of the snapshot's. The leader sends
+	// another a heartbeat later (reportSnapshots).
+	case m.Type == raftpb.MsgSnap && s.round != 0 && slices.ContainsFunc(s.rd.CommittedEntries, func(e raftpb.Entry) bool { return e.Type != raftpb.EntryNormal }):
 	case kind == kindRaft && s.lostLog(&m):
 	case m.Type == raftpb.MsgSnap && s.cfg.CheckSnapshot != nil && (m.Snapshot == nil || !s.cfg.CheckSnapshot(m.Snapshot.Data)):
 		s.stats.Undecodable++

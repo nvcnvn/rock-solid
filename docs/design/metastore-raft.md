@@ -101,9 +101,9 @@ A `Ready` that must be durable (etcd-raft's `MustSync`: entries, a new term, a v
 - every round writes the newest hard state etcd-raft handed out (it hands one out only where it changed): `NewestHardState`, `neg-hard-state-old`;
 - a `Ready` that commits a configuration change, or whose committed entries stop short of the commit index its messages carry (entries come in pages of up to 1 MiB), is a round that sends nothing before its flush: `DurableConfCommit`, `neg-conf-commit-not-durable`.
 
-etcd-raft drops a transfer's `MsgTimeoutNow` while a committed configuration change is unapplied, so the shard keeps one that arrives mid-round and steps it after.
+etcd-raft drops a transfer's `MsgTimeoutNow` while a committed configuration change is unapplied, so the shard keeps one that arrives mid-round and steps it after. etcd-raft restores a snapshot's configuration as it steps the `MsgSnap`, so a follower drops one that arrives while its round hands over a configuration change, which would otherwise apply over the snapshot's; the leader sends another a heartbeat later. Applying the round's change first was rejected: it cannot apply before the round is durable.
 
-Asynchronous storage writes stay off: with them a restored snapshot can overtake committed configuration changes queued for apply, which panics upstream ([study](../../studies/etcd-raft-async-snapshot-apply/README.md)). Turning them on needs two guards: dropping apply work a restored snapshot covers, and never compacting past the durable commit index.
+Asynchronous storage writes stay off. A restored snapshot can overtake committed configuration changes even with synchronous writes, through a round the shard holds until durable (above); with asynchronous writes it can also overtake changes queued for apply, which panics upstream ([study](../../studies/etcd-raft-async-snapshot-apply/README.md)). Turning them on needs two guards: dropping apply work a restored snapshot covers, and never compacting past the durable commit index.
 
 ## Ticks and messages
 

@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"go.etcd.io/raft/v3"
+	"go.etcd.io/raft/v3/quorum"
 	"go.etcd.io/raft/v3/raftpb"
+	"go.etcd.io/raft/v3/tracker"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -66,6 +68,7 @@ type simCluster struct {
 	stale      error
 	removed    error
 	unended    error
+	confSplit  error
 	// disk, if set, runs each replica on a disk log, which a restart replays.
 	disk *diskRun
 	// cutOff is the leader's node cut off from every other node until healAt, if healAt is set;
@@ -194,6 +197,7 @@ func newCluster(seed uint64, p plants, set sim.Settings, rep *replacement, disk 
 	c.inv.Register(invCaughtUp, func() error { return c.promoted })
 	c.inv.Register(invOnlyRemoved, func() error { return c.removed })
 	c.inv.Register(invTransferEnds, func() error { return c.unended })
+	c.inv.Register(invOneConf, func() error { return c.confSplit })
 	nodes := simNodes
 	if rep != nil {
 		nodes++
@@ -459,6 +463,9 @@ const (
 	invNewLeader              = "a replica leads having applied the plan's configuration within newLeaderBound of the faults stopping"
 	invHaltedStill            = "a halted replica neither votes nor takes appends after it restarts"
 	invTransferEnds           = "a leader with no transfer pending leads no term a MsgTimeoutNow of its left in"
+	// invOneConf is checked with no round in flight, when every snapshot etcd-raft restored has been
+	// handed out, and with one in flight that hands over a configuration change, when none may be restored.
+	invOneConf = "etcd-raft counts votes and quorums in the configuration its replica applied"
 	// newLeaderBound is 15 election timeouts, past the longest wait a run allows once its faults
 	// stop: a pause drawn before then holds a leader's node up to 5 s, its followers' grants to it
 	// lapse primary_lease and a heartbeat after its last renewal, they campaign raft_lapse_campaign
@@ -676,6 +683,13 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 	if r.leads {
 		c.leaders[st.Term] = r.id
 	}
+	if s := r.s; (s.round == 0 || slices.ContainsFunc(s.rd.CommittedEntries, func(e raftpb.Entry) bool { return e.Type != raftpb.EntryNormal })) && !s.gone() && c.confSplit == nil {
+		applied := s.conf
+		applied.AutoLeave = false
+		if err := applied.Equivalent(confOf(s.rn.Status().Config)); err != nil {
+			c.confSplit = fmt.Errorf("replica %d applied a configuration etcd-raft does not count in: %v", r.id, err)
+		}
+	}
 	if s := r.s; r.leads && s.round == 0 && !s.halted && !s.removed && s.transferred == st.Term && st.LeadTransferee == 0 && c.unended == nil {
 		c.unended = fmt.Errorf("replica %d leads term %d, which its MsgTimeoutNow left in, with no transfer pending", r.id, st.Term)
 	}
@@ -691,6 +705,12 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 		}
 	}
 	return acts
+}
+
+// confOf is the configuration c as a ConfState, its AutoLeave left out, as etcd-raft's Status
+// drops it in cloning the configuration.
+func confOf(c tracker.Config) raftpb.ConfState {
+	return raftpb.ConfState{Voters: c.Voters[0].Slice(), VotersOutgoing: c.Voters[1].Slice(), Learners: quorum.MajorityConfig(c.Learners).Slice(), LearnersNext: quorum.MajorityConfig(c.LearnersNext).Slice()}
 }
 
 // leaseReader is a replica other than skip that may serve a lease read now: its node runs, and a pass now would neither see Resumed first nor find its lease ended.
