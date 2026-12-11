@@ -294,7 +294,7 @@ func copiesPerRecord(recordBlocks uint32) (per, header uint64) {
 	return 1, 1
 }
 
-// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane,
+// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane, with no chunk slot taken,
 // and holding no record past the replay points of the oldest manifest recovery may still load,
 // which replay reads before it applies anything. Before a segment header names a manifest,
 // nothing is.
@@ -307,7 +307,7 @@ func (l *Log) Cleanable(segment uint32) bool {
 			return false
 		}
 	}
-	if l.Held(segment) {
+	if l.Held(segment) || int(segment) < len(l.slots.taken) && l.slots.taken[segment] != 0 {
 		return false
 	}
 	return l.usage[segment].Newest <= l.ReplayFloor() || l.cfg.Plants.CleanableIgnoresReplay

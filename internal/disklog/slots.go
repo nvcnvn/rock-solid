@@ -204,6 +204,10 @@ func (l *Log) FreeSlot(lba core.LBA, out *Output) error {
 	u.Live &^= 1 << slot
 	if u.Live == 0 {
 		*u = SegmentUsage{}
+		if l.Held(s) {
+			// It holds a lost record's hole: used and empty, the cleaner frees it once the hold ends.
+			u.State = SegmentUsed
+		}
 	}
 	l.changed[s/64] |= 1 << (s % 64)
 	l.slots.held = append(l.slots.held, heldSlot{segment: s, slot: slot, until: l.nextLSN})
@@ -212,31 +216,19 @@ func (l *Log) FreeSlot(lba core.LBA, out *Output) error {
 }
 
 // releaseHeld makes the held slots whose round is durable free, and queues the TRIM of each
-// segment that frees with the log's paced TRIMs.
+// segment that frees with the log's paced TRIMs; one FreeSlot left used for a hold the cleaner frees.
 func (l *Log) releaseHeld(out *Output) {
 	t := &l.slots
 	t.held = slices.DeleteFunc(t.held, func(h heldSlot) bool {
 		if h.until > l.durableLSN {
 			return false
 		}
-		if t.setTaken(h.segment, t.taken[h.segment]&^(1<<h.slot)); t.taken[h.segment] == 0 {
-			l.freeSlotSegment(h.segment, out)
+		if t.setTaken(h.segment, t.taken[h.segment]&^(1<<h.slot)); t.taken[h.segment] == 0 && l.usage[h.segment].State != SegmentUsed {
+			l.trimSlotSegment(h.segment, out)
 		}
 		return true
 	})
 	l.checkSlots()
-}
-
-// freeSlotSegment TRIMs a slot segment freed with its last slot, unless a markHold keeps it: then
-// it holds a lost record's hole, and it stays used and empty for the cleaner to free once the
-// hold ends, as heldMarks lists a held segment recovery found free.
-func (l *Log) freeSlotSegment(s uint32, out *Output) {
-	if !l.Held(s) {
-		l.trimSlotSegment(s, out)
-		return
-	}
-	l.usage[s] = SegmentUsage{State: SegmentUsed}
-	l.changed[s/64] |= 1 << (s % 64)
 }
 
 // slotTrimDone frees a freed slot segment once its TRIM, or with TRIM off its write of zeros,

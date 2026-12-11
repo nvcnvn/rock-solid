@@ -1,8 +1,10 @@
 package disklog_test
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -10,6 +12,16 @@ import (
 // lostInASlotSegment is a slot harness restarted with a lost record in slot segment 2, whose
 // last slot the store has freed again since.
 func lostInASlotSegment(t *testing.T) (*harness, disklog.Event) {
+	h, lost := lostInASlotSegmentInUse(t)
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	return h, lost
+}
+
+// lostInASlotSegmentInUse is lostInASlotSegment before the store frees the replayed slot.
+func lostInASlotSegmentInUse(t *testing.T) (*harness, disklog.Event) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
@@ -33,10 +45,6 @@ func lostInASlotSegment(t *testing.T) (*harness, disklog.Event) {
 	if res := h.reopen(); res.lost != lost.LSN {
 		t.Fatalf("first restart: lost %d", res.lost)
 	}
-	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
-		t.Fatal(err)
-	}
-	h.absorb()
 	return h, lost
 }
 
@@ -77,6 +85,41 @@ func TestAHeldSlotSegmentIsFreedAfterACheckpoint(t *testing.T) {
 	h.reopen()
 	if u, _ := h.log.Usage(2); u.State != disklog.SegmentUsed {
 		t.Fatalf("segment 2 after a restart: %+v, want used as the manifest lists it", u)
+	}
+}
+
+// A hold that ends while the freed slot still waits for its release leaves the used, empty
+// segment to the cleaner only after the release: freed before, it would get the release's TRIM
+// under a lane that opened it since.
+func TestAHeldSlotSegmentIsNotCleanableWhileItsSlotIsTaken(t *testing.T) {
+	h, _ := lostInASlotSegmentInUse(t)
+	h.submit(disklog.Hot, h.write(19, 1, 19))
+	h.run()
+	h.checkpointRuns(nil, 1)
+	for i := uint32(0); !slices.ContainsFunc(h.pending, func(p pendingIO) bool {
+		return p.act.Kind == core.ActDiskWrite && uint64(p.act.LBA)%uint64(h.geo.SegmentBlocks) == 0
+	}); i++ {
+		if i == 3000 {
+			t.Fatal("no round opened a segment")
+		}
+		h.run()
+		h.submit(disklog.Hot, h.write(20+i%50, 40, uint64(100+i)))
+	}
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.run()
+	if h.log.Held(2) {
+		t.Fatal("segment 2 still held: no test of a hold ending before the release")
+	}
+	if u, _ := h.log.Usage(2); u.State != disklog.SegmentUsed || h.log.Cleanable(2) {
+		t.Fatalf("segment 2 before its slot's release: %+v, cleanable %v", u, h.log.Cleanable(2))
+	}
+	h.submit(disklog.Hot, h.write(19, 1, 20))
+	h.run()
+	if !h.log.Cleanable(2) {
+		t.Fatal("segment 2 not cleanable after its slot's release")
 	}
 }
 
