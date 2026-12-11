@@ -2,6 +2,7 @@
 # gate-plan.sh: prints the gate's model jobs, the JSON matrix of gate.yml's models job, for the ci and
 # negative configurations with no pass cached under the hash of their model's modules, the configuration
 # and models.sh. Only passes saved by a push to main or gate/** count; RECHECK=true ignores them all.
+# It fails when a key cannot be computed, or when the planned and cached configurations are not every one of models/.
 # Reads EVENT, MAC_RUNNERS, RECHECK, GH_REPO, CODE, CONFORM and SEEDS, the --seeds plan; appends what it decided to
 # GITHUB_STEP_SUMMARY.
 # gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
@@ -51,9 +52,10 @@ trap 'rm -rf "$trees"' EXIT
 # models.sh, which pins TLC and decides what passes. In C's collation, as on the runners, so a Mac
 # computes the same keys.
 keys() {
-	local c sum LC_ALL=C
-	for c in $(cd "$1/models" && ls -- */ci*.cfg */neg-*.cfg); do
-		sum=$(cat "$1/models/${c%%/*}"/*.tla "$1/models/$c" "$1/scripts/models.sh" | sha256sum)
+	local c cs sum LC_ALL=C
+	cs=$(cd "$1/models" && ls -- */ci*.cfg */neg-*.cfg) || return
+	for c in $cs; do
+		sum=$(cat "$1/models/${c%%/*}"/*.tla "$1/models/$c" "$1/scripts/models.sh" | sha256sum) || return
 		printf '%s\tmodels-ci-%s-%s\n' "$c" "${c/\//-}" "${sum%% *}"
 	done
 }
@@ -242,6 +244,8 @@ if [ "${1:-}" = --seeds ]; then
 fi
 echo "self-hosted: $mac rs-mac, $sys2 sys2; other runs' jobs: $(grep -cx hosted <<<"$busy" || true) hosted ($(grep -cx running <<<"$busy" || true) running, $(grep -cx queued <<<"$busy" || true) queued) and $(grep -cx nightly <<<"$busy" || true) nightly models ones, $(grep -cx rs-mac <<<"$busy" || true) rs-mac, $(grep -cx sys2 <<<"$busy" || true) sys2" >>"$summary"
 
+# Not read from a process substitution, whose failure set -e ignores: an empty plan skips the models job.
+all=$(keys .)
 todo= skipped=0
 while IFS=$'\t' read -r c key; do
 	if grep -qxF "$key" <<<"$passed"; then
@@ -250,7 +254,7 @@ while IFS=$'\t' read -r c key; do
 		continue
 	fi
 	todo+=$(printf '%s\t%s\t%s' "$c" "$key" "$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)")$'\n'
-done < <(keys .)
+done <<<"$all"
 echo "$(grep -c . <<<"$todo" || true) configurations to check, $skipped skipped" >>"$summary"
 seeds=${SEEDS:-[]}
 other=$(($(gatejobs) + $(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds")))
@@ -275,5 +279,8 @@ jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key
 	| .out' \
 	--argjson other "$other" --argjson seedsmac "$seedsmac" --argjson seedssys2 "$seedssys2" --argjson mac "$mac" --argjson sys2 "$sys2" \
 	--argjson busy "{\"hosted\": $(grep -cx hosted <<<"$busy" || true), \"running\": $(grep -cx running <<<"$busy" || true), \"nightly\": $(grep -cx nightly <<<"$busy" || true), \"mac\": $(grep -cx rs-mac <<<"$busy" || true), \"sys2\": $(grep -cx sys2 <<<"$busy" || true)}")
+n=$(cd models && ls -- */ci*.cfg */neg-*.cfg | grep -c .)
+[ $(($(jq '[.[].configs | split(" ")[]] | length' <<<"$jobs") + skipped)) -eq "$n" ] ||
+	{ echo "gate-plan: planned and cached configurations are not the $n of models/" >&2; exit 1; }
 jq -r 'group_by(.runner) | map("\(.[0].runner): \(length) jobs") | join(", ")' <<<"$jobs" >>"$summary"
 echo "$jobs"

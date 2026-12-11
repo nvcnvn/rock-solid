@@ -85,6 +85,14 @@ for w in conform conform-explore; do
 done
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
+# A tool failing inside keys fails the plan: a short or empty list of configurations would skip their checks.
+for t in ls sha256sum; do
+	mkdir -p "$XDG_CACHE_HOME/no-$t"
+	printf '#!/bin/sh\nexit 1\n' >"$XDG_CACHE_HOME/no-$t/$t"
+	chmod +x "$XDG_CACHE_HOME/no-$t/$t"
+	! env PATH="$XDG_CACHE_HOME/no-$t:$XDG_CACHE_HOME/bin:$PATH" EVENT=push SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh >/dev/null 2>&1 ||
+		{ echo "gate-branch-test: plan with $t failing: passed" >&2; exit 1; }
+done
 # Which way a change of the runners' load tips the self-hosted share is a property of the greedy packing over a
 # given set of times, which any row of scripts/model-times.tsv can flip (two rows did, 12-11): the comparisons of
 # self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs and 8 conform ones.
