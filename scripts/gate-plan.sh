@@ -7,7 +7,7 @@
 # GITHUB_STEP_SUMMARY.
 # gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
 # rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell.
-# gate-plan.sh --earlier prints the push gate runs in progress, started before this one (GITHUB_RUN_ID),
+# gate-plan.sh --earlier prints the push gate runs in progress or queued, started before this one (GITHUB_RUN_ID),
 # that have a configuration at one of this tree's cache keys; gate-plan.sh --wait ID... returns once none
 # of those runs has its plan or a model job left, or after an hour, so this run's plan finds their
 # passes cached rather than check them again.
@@ -201,8 +201,10 @@ case ${1:-} in
 --earlier)
 	[ "${EVENT:-}" != pull_request ] && [ "${RECHECK:-}" != true ] || exit 0
 	mine=$(keys . | cut -f2)
-	{ gh run list --workflow gate.yml --status in_progress --limit 100 --json databaseId,event,headSha \
-		-q '.[] | select(.event != "pull_request") | "\(.databaseId) \(.headSha)"' || true; } | while read -r id sha; do
+	for status in in_progress queued; do
+		gh run list --workflow gate.yml --status $status --limit 100 --json databaseId,event,headSha \
+			-q '.[] | select(.event != "pull_request") | "\(.databaseId) \(.headSha)"' || echo "gate-plan --earlier: no $status gate runs listed" >&2
+	done | while read -r id sha; do
 		((id < ${GITHUB_RUN_ID:-0})) && { git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"; } &&
 			mkdir "$trees/$id" && git archive "$sha" models scripts/models.sh 2>/dev/null | tar -x -C "$trees/$id" &&
 			keys "$trees/$id" | cut -f2 | grep -xFf <(echo "$mine") >/dev/null && echo "$id"
