@@ -474,6 +474,46 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 	}
 }
 
+// A take fails each Txn held while the lease lapsed once, after the machine holds the new session,
+// and holds what their failures ask again until the new lease runs: a failed inode reservation
+// that a blocked CREATE asks again for is no longer held onto the list being failed, which looped
+// for good (the truncate run's seed 93).
+func TestATakeFailsTheTxnsHeldBeforeItOnce(t *testing.T) {
+	h := newMount(t, Config{})
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644)})
+	for i := 0; i < 10 && len(h.sent) == 0 && len(h.reads) > 0; i++ {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if len(h.sent) != 1 {
+		t.Fatalf("%d Txns sent for the first CREATE, want its inode reservation", len(h.sent))
+	}
+	ctx := &h.ctx
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	var out MountOutput
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+	g.SetTable(ctx, &tbl, nil, &out)
+	g.SetSession(ctx, 7, 0, &out)
+	g.held = append(g.held, h.sent...)
+	out.Reset()
+	g.SetSession(ctx, 8, 0, &out)
+	if len(g.held) != 1 || g.held[0].Token == h.sent[0].Token {
+		t.Fatalf("held %+v after the take, want the reservation asked again", g.held)
+	}
+	g.SetSession(ctx, 8, meta.SessionLease, &out)
+	if len(g.held) != 0 {
+		t.Fatalf("%d Txns still held once the lease runs", len(g.held))
+	}
+}
+
 // A chunk write the machine makes while the mount takes a new session, as a refused write of the
 // old one fails, fails at once rather than go to the old session's client, which the pass abandons,
 // freeing the buffer a send of the pass would name; the pass's sends are made only once it ends
