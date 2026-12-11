@@ -402,7 +402,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.weaken(o, fl, out)
 		}
 		switch {
-		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req):
+		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req) && !m.plant.weakenRefused(lockMode(o.req.Lock.Type)):
 			// Another session took the key the owners' other locks need: this one's was freed
 			// by its fence, which loses those locks, but an unlock always lets go and a
 			// downgrade always weakens.

@@ -87,14 +87,12 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsCopying(t *testing.T) {
 // has not ended yet (issue #43), 10962 opens a file whose RELEASE a crash cut after its
 // deregistration, which the successor counted as an open (issue #102).
 func TestTheMountsAdoptionRunKeepsItsInvariantsCopyingOnTheirFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{7, 59, 987, 10962} {
-		r := newFSRun(t, seed, plants{})
+	runFound(t, []found{{7, plants{lossRead: true}}, {59, plants{lossRead: true}}, {987, plants{}}, {10962, plants{}}}, func(seed uint64, p plants) *fsRun {
+		r := newFSRun(t, seed, p)
 		r.adopting, r.writeBack = true, true
 		r.copies()
-		if err := r.run(); err != nil {
-			t.Errorf("seed %d: %v", seed, err)
-		}
-	}
+		return r
+	})
 }
 
 // The crash run, its writers copying too, writing through.

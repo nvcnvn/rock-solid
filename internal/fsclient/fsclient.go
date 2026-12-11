@@ -190,6 +190,19 @@ type plants struct {
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
 	// session the mount left, and flockReleaseLost lets go of no flock at its open file's RELEASE.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
+	// lossRead serves a read through a fenced handle or one holding an unreported loss.
+	lossRead bool
+	// bootSteady gives an attribute timeout the lease's time left as if CLOCK_BOOTTIME ran no slower
+	// than the raw clock that may end the lease.
+	bootSteady bool
+	// unlockRefused and downgradeRefused refuse an unlock or a downgrade whose key another session
+	// took once its fence freed this one's, as before 63b8499a and a7524521.
+	unlockRefused, downgradeRefused bool
+}
+
+// weakenRefused reports whether a refused lock of mode, a weakening, is planted to stay refused.
+func (p *plants) weakenRefused(mode byte) bool {
+	return mode == 0 && p.unlockRefused || mode != 0 && p.downgradeRefused
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

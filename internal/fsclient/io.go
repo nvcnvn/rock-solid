@@ -275,11 +275,11 @@ func (m *Machine) read(o *op, out *Output) {
 		m.unlock(o, out)
 		o.step = 0
 	}
-	if m.fenced(&o.req) {
+	if m.fenced(&o.req) && !m.plant.lossRead {
 		m.fail(o, EIO, out)
 		return
 	}
-	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 {
+	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 && !m.plant.lossRead {
 		m.fail(o, h.lost, out)
 		return
 	}

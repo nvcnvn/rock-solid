@@ -430,6 +430,9 @@ func (m *Machine) cacheFor() core.Tick {
 	if m.plant.attrPastLease {
 		return cacheTime
 	}
+	if m.plant.bootSteady {
+		return min(cacheTime, remaining(m.left, leaseSlack))
+	}
 	return min(cacheTime, remaining(m.left*bootSlowest/1000, leaseSlack))
 }
 

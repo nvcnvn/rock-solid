@@ -137,13 +137,11 @@ func TestAMountsHistoriesKeepTheirInvariantsWritingBack(t *testing.T) {
 
 // The write-back run's found seeds, kept as regression runs.
 func TestAMountsHistoriesKeepTheirInvariantsWritingBackOnTheirFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{98, 1184, 13027} {
-		r := newFSRun(t, seed, plants{})
+	runFound(t, []found{{98, plants{attrPastLease: true}}, {1184, plants{bootSteady: true}}, {13027, plants{}}}, func(seed uint64, p plants) *fsRun {
+		r := newFSRun(t, seed, p)
 		r.writeBack = true
-		if err := r.run(); err != nil {
-			t.Errorf("seed %d: %v", seed, err)
-		}
-	}
+		return r
+	})
 }
 
 // Planted, a refused flush's error set on the flushing request's handle alone lets another handle

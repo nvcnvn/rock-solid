@@ -384,7 +384,8 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 }
 
 // Seeds of the truncate run that once failed, with the plants that bring back the timing they
-// failed at. 1800: a daemon cut off from renewing answered no drain, was fenced once its lease ran
+// failed at, and for a seed re-found on the run as it is now, the plant that puts its bug's fix
+// back, which must fail it. 670 (found as 1800, re-found under txnLapsed): a daemon cut off from renewing answered no drain, was fenced once its lease ran
 // out and left the owner's registry, then a flush whose size commit failed its check sent the
 // next, committing its writes over the purged range. 5039, its Txns sent while lapsed: a flush
 // failed, the last close deregistered the daemon, and the fsync of its next open claimed the
@@ -405,20 +406,24 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 	for _, c := range []struct {
 		p    plants
 		seed uint64
+		bug  plants
 	}{
-		{plants{}, 1800},
-		{plants{txnLapsed: true}, 5039},
-		{plants{txnLapsed: true}, 4024},
-		{plants{}, 93},
-		{plants{}, 4561},
-		{plants{}, 5623},
-		{plants{}, 8506},
-		{plants{}, 4715},
-		{plants{}, 4960},
-		{plants{}, 10871},
+		{plants{}, 670, plants{txnLapsed: true}},
+		{plants{txnLapsed: true}, 5039, plants{}},
+		{plants{txnLapsed: true}, 4024, plants{}},
+		{plants{}, 93, plants{}},
+		{plants{}, 4561, plants{}},
+		{plants{}, 5623, plants{}},
+		{plants{}, 8506, plants{}},
+		{plants{}, 4715, plants{}},
+		{plants{}, 4960, plants{}},
+		{plants{}, 10871, plants{}},
 	} {
 		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)
+		}
+		if c.bug != (plants{}) && newTruncRun(t, c.seed, c.bug).run() == nil {
+			t.Errorf("seed %d passes with its bug's fix planted back (%+v): it no longer reaches the bug", c.seed, c.bug)
 		}
 	}
 }
