@@ -3,6 +3,7 @@ package toy_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -17,6 +18,8 @@ const (
 	steps = 3000
 	// commitSeeds are the seeds every commit runs, within which each planted bug must be found.
 	commitSeeds = 100
+	// quiet is the run's quiet period, past every retry deadline of the protocol.
+	quiet = 100_000
 )
 
 func chaos() sim.Settings {
@@ -37,6 +40,9 @@ func TestTheFixedProtocolKeepsEveryAcknowledgedWrite(t *testing.T) {
 	seeds.Run(t, 0, commitSeeds, func(seed uint64) {
 		ran++
 		c, err := run(seed, chaos(), toy.NoBug)
+		if err == nil {
+			err = c.Settle(steps, quiet)
+		}
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -46,6 +52,18 @@ func TestTheFixedProtocolKeepsEveryAcknowledgedWrite(t *testing.T) {
 	})
 	if ran >= commitSeeds && (acked < ran*ops*3/4 || crashes < uint64(ran)) {
 		t.Fatalf("%d writes acknowledged and %d crashes over %d seeds", acked, crashes, ran)
+	}
+}
+
+// A write whose acknowledgment never comes fails the run once its faults stop and its quiet period runs.
+func TestADroppedAnswerFailsTheRun(t *testing.T) {
+	c := toy.NewCluster(0, chaos(), ops, toy.NoBug)
+	c.Calls().Drop = 1
+	if err := c.Run(steps); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Settle(steps, quiet); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a dropped answer at seed 0: %v", err)
 	}
 }
 
