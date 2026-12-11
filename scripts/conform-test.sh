@@ -1,0 +1,58 @@
+#!/bin/bash
+# Tests how scripts/conform.sh plants lease judges the lease plants, on seed 0 with go, leasedata and java stubbed: a
+# trace's content names the verdict the stub TLC gives it (pass, reject, crash), "nodata" has leasedata fail, and a
+# plant the go stub's STUB map names "missing" leaves no trace. A plant is caught only by a real violation; a missing
+# trace, no data or a TLC crash fails it, and each seed's verdict prints.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+mkdir -p "$d/bin" "$d/cache/rock-solid"
+: >"$d/cache/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar"
+cat >"$d/bin/go" <<'EOF'
+#!/bin/bash
+case $1 in
+test)
+	echo base >"$CONFORM_DIR/lease-0.trace"
+	for p in $STUB; do
+		case ${p#*=} in
+		missing) ;;
+		same) echo base >"$CONFORM_DIR/lease-plant-${p%%=*}-0.trace" ;;
+		*) echo "${p#*=}" >"$CONFORM_DIR/lease-plant-${p%%=*}-0.trace" ;;
+		esac
+	done
+	;;
+build) printf '#!/bin/sh\n[ -f "$1" ] && ! grep -q nodata "$1" || exit 1\nprintf "Trace == <<\\n%%s\\n>>\\n====\\n" "$(cat "$1")"\n' >"$3" && chmod +x "$3" ;;
+esac
+EOF
+cat >"$d/bin/java" <<'EOF'
+#!/bin/sh
+case $(cat trace_data.tla) in
+*crash*) echo "Exception in thread main"; exit 3 ;;
+*reject*) printf 'Error: Invariant LeaseSafe is violated.\n/\\ line = 2\n' ;;
+*) echo "Error: Invariant TraceIncomplete is violated." ;;
+esac
+EOF
+chmod +x "$d/bin"/*
+failed=0
+# lease STUB WANT_STATUS PATTERN...: conform.sh plants lease on the plants STUB names exits WANT_STATUS and prints a line
+# matching each grep -E pattern.
+lease() {
+	local stub=$1 want=$2 out rc=0
+	shift 2
+	out=$(env PATH="$d/bin:$PATH" XDG_CACHE_HOME="$d/cache" STUB="$stub" PLANTS="$(sed "s/=[a-z]*//g" <<<"$stub")" FIRST=0 COUNT=1 \
+		scripts/conform.sh plants lease 2>&1) || rc=$?
+	[ "$rc" = "$want" ] || { echo "conform-test: $stub: exit $rc, want $want:"$'\n'"$out" >&2; failed=1; }
+	for p in "$@"; do
+		grep -qE -- "$p" <<<"$out" || { echo "conform-test: $stub: no \"$p\" in:"$'\n'"$out" >&2; failed=1; }
+	done
+}
+lease "slowerClock=reject noResumedEnd=same" 0 "^lease slowerClock: caught, rejected on 1 of the 1 " \
+	"^lease-plant-slowerClock-0: rejected, invariant LeaseSafe broken by line 1 of 1" "^lease-plant-noResumedEnd-0: not fired$"
+lease "slowerClock=pass" 1 "^FAIL lease slowerClock: fired on 1 seeds and rejected on none" "^lease-plant-slowerClock-0: PASSED"
+lease "slowerClock=missing" 1 "^FAIL lease slowerClock: no data or no verdict on 1 seeds" "^lease-plant-slowerClock-0: NO VERDICT, no data"
+lease "fasterClock=nodata" 1 "^FAIL lease fasterClock: no data or no verdict on 1 seeds"
+lease "beforeBound=crash" 1 "^FAIL lease beforeBound: no data or no verdict on 1 seeds" \
+	"^lease-plant-beforeBound-0: NO VERDICT, no verdict: TLC exited 3"
+lease "noResumedEnd=crash" 1 "^FAIL lease noResumedEnd: no data or no verdict"
+exit $failed

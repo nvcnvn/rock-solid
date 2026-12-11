@@ -17,7 +17,8 @@
 #                                       on none; then each voter plant's
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
-#                                       catches passes; then the lease plants, as the epoch plants
+#                                       catches passes; then the lease plants, as the epoch plants but
+#                                       failing too when a plant trace gives no data or verdict
 #   scripts/conform.sh plants lease     the lease plants alone
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
 #                                       a part of the plants: the resend plants; the primary-change
@@ -357,7 +358,9 @@ mine() {
 # leaseplants checks each seed's lease trace and, on seeds whose trace passes, the trace under each lease plant of PLANTS
 # (default all): internal/lease's leaseConformPlants and noResumeMargin, a holder with Resume 0. The lease trace compares
 # the lease and grant the code holds, at each change and every whole second, with the spec's, so a plant that changes
-# one is rejected; lcaught lists those, each firing on some of seeds 0 to 9. noResumedEnd fires on none: every fault
+# one is rejected; lcaught lists those, each firing on some of seeds 0 to 9. Each plant's row per seed says whether it fired
+# and TLC's verdict; only a broken invariant or a line no state takes counts as a rejection, and a missing trace, no data or
+# no verdict fails the plant. noResumedEnd fires on none: every fault
 # lasts a whole second or more, so a heartbeat queues for the stopped holder and, delivered after the wake, trips the
 # step check, which ends the lease whether or not Resumed does. noStepCheck and stepOnGrantsOnly fire on the same seeds
 # and are rejected at the same heartbeat, as no grant trips the step check, so the run does not tell them apart.
@@ -386,16 +389,27 @@ leaseplants() {
 	done
 	each plain ${rows[@]+"${rows[@]}"}
 	for plant in $lplants; do
-		fired=0 rejected=0
+		fired=0 rejected=0 none=0
 		for seed in $seeds; do
 			f=$tmp/traces/lease-plant-$plant-$seed.trace
 			grep -q '^ok' "$tmp/check/lease-$seed/line" || continue
-			cmp -s "$tmp/traces/lease-$seed.trace" "$f" && continue
-			fired=$((fired + 1))
-			grep -q '^ok' "$tmp/check/lease-plant-$plant-$seed/line" || rejected=$((rejected + 1))
+			if [ -f "$f" ] && cmp -s "$tmp/traces/lease-$seed.trace" "$f"; then
+				echo "lease-plant-$plant-$seed: not fired"
+				continue
+			fi
+			line=$(head -1 "$tmp/check/lease-plant-$plant-$seed/line" 2>/dev/null || echo "no line")
+			case $line in
+			"ok   "*) fired=$((fired + 1)) v=PASSED ;;
+			*": no step for line "* | *": invariant "*" broken by line "*) fired=$((fired + 1)) rejected=$((rejected + 1)) v=rejected ;;
+			*) none=$((none + 1)) v="NO VERDICT" ;;
+			esac
+			echo "lease-plant-$plant-$seed: $v, ${line#*"lease-plant-$plant-$seed: "}"
 		done
 		case " $lcaught " in *" $plant "*) want=caught ;; *) want="not caught" ;; esac
-		if [ "$want" != caught ]; then
+		if [ $none -gt 0 ]; then
+			echo "FAIL lease $plant: no data or no verdict on $none seeds, rejected on $rejected of the $fired seeds with a verdict it fired on"
+			failed=1
+		elif [ "$want" != caught ]; then
 			echo "lease $plant: not caught, rejected on $rejected of the $fired seeds it fired on"
 		elif [ $fired -eq 0 ] && [ "${FIRST:-0}" -eq 0 ] && [ "${COUNT:-10}" -ge 40 ]; then
 			echo "FAIL lease $plant: fired on none of seeds 0 to 39, where the record has it fire"

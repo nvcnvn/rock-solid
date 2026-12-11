@@ -2,7 +2,7 @@
 # Runs the model gate, the file size limits, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the
-# plants analyzer, gate-branch's plan and the SQLite helper, the ops test that reads the design, the operator pages' tests,
+# plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
@@ -48,6 +48,7 @@ script_test sqlite-test.sh 'scripts/sqlite*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/mac-runners.sh .github/workflows/gate.yml '.github/workflows/conform*.yml'
+script_test conform-test.sh 'scripts/conform*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
 # go_tests PKG TEST...: runs the named tests of PKG, failing unless each of them ran and passed.
 go_tests() {
