@@ -76,3 +76,17 @@ func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
 	ch, _ := s.ix.Chunk(pool, c)
 	return ch.Version
 }
+
+// Whole is the newest version of chunk c of pool the disk holds whole, mapped or gated.
+func (s *Store) Whole(pool core.PoolID, c core.ChunkID) uint64 {
+	var ch Chunk
+	if s.ix != nil {
+		ch, _ = s.ix.Chunk(pool, c)
+	}
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
+	if !ok {
+		return ch.Whole
+	}
+	whole, _ := s.gatedHeld(&s.chunks[ci], ch.Whole, ch.Version)
+	return whole
+}

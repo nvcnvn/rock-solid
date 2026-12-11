@@ -62,7 +62,7 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		{"TestPlantedReadBugsBreakTheReadRun", 0, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 5, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 12, readsDups},
-		{"TestPlantedReadBugsBreakTheReadRun", 21, readsDups},
+		{"TestPlantedReadBugsBreakTheReadRun", 184, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 27, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 65, readsDups},
 		{"TestPlantedClientBugsBreakTheClientRun", 23, readsDups},

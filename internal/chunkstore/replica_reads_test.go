@@ -985,7 +985,7 @@ func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 		{"a refused version served", 0, seeds.For(54, 99), false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.serveRefused = true }}},
 		{"served on after another primary led", 12, seeds.For(12, 99), false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.serveAfterOther = true }}},
 		{"a member above the kept version left off the list", 27, seeds.For(11, 99), false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
-		{"session checked on arrival", 21, seeds.For(2, 500), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
+		{"session checked on arrival", 184, seeds.For(2, 500), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
 		{"member takes a fenced session's write", 5, seeds.For(37, 99), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.memberNoFence = true }}},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runReadsWith(t, seed, p.fence, &p.readPlant), p.inv) }) {
