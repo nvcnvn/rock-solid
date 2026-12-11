@@ -53,7 +53,6 @@ var owed = map[string]bool{
 	"TestCleanerSurvivesCrashes":                                            true,
 	"TestCommittedEntriesSurviveCrashesOnTheDiskLog":                        true,
 	"TestCommittedEntriesSurviveRoundsFailedForRoom":                        true,
-	"TestFaultsKeepTheDriverContractAndTheResumedRule":                      true,
 	"TestGiveUpsUnderFaultsLoseOnlyWhatIsLost":                              true,
 	"TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer":                   true,
 	"TestMetaReplicasOnADeviceCheckpointCompactAndRecover":                  true,
