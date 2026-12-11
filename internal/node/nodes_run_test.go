@@ -69,7 +69,12 @@ const (
 	invZeroSend  = "no device sends to the zero address, which names no loop"
 	invUsage     = "every running store's usage table counts the blocks its index refers to"
 	invRestored  = "every MetaStore replica a store restores holds a log contiguous from its base through its commit index"
+	invStorm     = "no millisecond takes over stormSteps steps, as a message storm does"
 )
+
+// stormSteps is far above the busiest millisecond of a passing run, which averages a few steps a
+// millisecond, and below what a storm takes in a few seconds.
+const stormSteps = 20_000
 
 // cut is a link cut between nodes a and b until healAt.
 type cut struct {
@@ -89,8 +94,11 @@ type nodesRun struct {
 	cuts []cut
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
-	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr error
-	epoch, sessions                                                                       uint64
+	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr, stormErr error
+	epoch, sessions                                                                                 uint64
+	// stormAt and stormFrom are the time and step count the current millisecond began at.
+	stormAt   core.Tick
+	stormFrom uint64
 	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for
 	// none; planted plants a bug in each voter's host running, every step; with evicts the
 	// leader evicts node 4's session at evictAt, drawn from erng once a round.
@@ -133,7 +141,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.PoolBytes = 32 << 20
 	set.MsgType = chunkstore.MsgType
 	set.SlewClocks()
-	set.DrawDups(seed ^ 0xd04b)
+	set.DrawDups(seed ^ 0xd00a)
 	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Record(invVoters, &r.voterErr)
@@ -146,6 +154,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	r.inv.Record(invZeroSend, &r.zeroErr)
 	r.inv.Register(invUsage, r.usage)
 	r.inv.Register(invRestored, r.restored)
+	r.inv.Record(invStorm, &r.stormErr)
 	r.ring = &factsRing{r: r, seed: seed}
 	r.inv.Dump(r.ring.write)
 	var ctls []core.NodeID
@@ -361,8 +370,10 @@ func (r *nodesRun) until(within core.Tick, done func() bool) bool {
 }
 
 // stopped reports whether the auditor confirmed a violation or a store resumed with a usage table
-// short of its index, either of which ends the run.
-func (r *nodesRun) stopped() bool { return r.audit != nil && r.audit.err != nil || r.usageErr != nil }
+// short of its index, or a message storm began, any of which ends the run.
+func (r *nodesRun) stopped() bool {
+	return r.audit != nil && r.audit.err != nil || r.usageErr != nil || r.stormErr != nil
+}
 
 // step takes a step, healing a link once due and evicting once due.
 func (r *nodesRun) step() {
@@ -379,6 +390,11 @@ func (r *nodesRun) step() {
 	})
 	if !r.s.Step() {
 		r.s.Advance(now + 1000)
+	}
+	if steps := r.s.Steps(); now >= r.stormAt+1000 {
+		r.stormAt, r.stormFrom = now, steps
+	} else if steps-r.stormFrom > stormSteps && r.stormErr == nil {
+		r.stormErr = fmt.Errorf("%d steps from %d to %d", steps-r.stormFrom, r.stormAt, r.s.Time())
 	}
 	if r.planted != nil {
 		r.planted()
@@ -429,7 +445,7 @@ func (r *nodesRun) setup() error {
 		l := r.leader()
 		return l >= 0 && len(r.vs[l].h.Control().Disks()) == disks
 	}) {
-		return errors.New("the disks never joined")
+		return errors.Join(errors.New("the disks never joined"), r.stormErr)
 	}
 	l := r.leader()
 	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {

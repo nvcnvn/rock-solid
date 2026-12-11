@@ -101,7 +101,8 @@ func TestAResumedProcessEndsItsLeaseBeforeItsMountsSession(t *testing.T) {
 }
 
 // A stop of node 4 that outlasts the faults ends before the quiet time starts, so every call it
-// held returns within that time, as seed 442 of the resume run showed at dd4f0728 (#94).
+// held returns within that time, as seed 442 of the resume run showed at dd4f0728 (#94); the seed
+// draws duplicates, which led its mount into a table-fetch storm before the fetch kept its interval.
 func TestAStopOutlastingTheFaultsEndsBeforeTheQuietTime(t *testing.T) {
 	w := newWbRun(t, 442)
 	w.endPause = 3*meta.SessionLease - 1

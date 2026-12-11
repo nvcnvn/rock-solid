@@ -225,6 +225,16 @@ func (n *Node) FetchTable(ctx *core.Context, out *Output) {
 	}
 }
 
+// tableArrived ends a fetch with a table or delta at epoch. Only a newer epoch lets the next fetch
+// go at once: one no newer cannot be what a fetch still wanted waits for, and fetching again at each
+// such answer would trade messages with the leader as fast as the network carries them.
+func (n *Node) tableArrived(epoch uint64) {
+	if epoch > n.epoch {
+		n.tableAt = 0
+	}
+	n.wanted, n.epoch = false, max(n.epoch, epoch)
+}
+
 // New is a node at its start, which talks to its first voter.
 func New(cfg Config) *Node {
 	n := &Node{cfg: cfg, rng: core.NewRand(cfg.Seed)}
@@ -495,12 +505,14 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	case meta.KindTable:
 		if n.placed, err = meta.DecodeTable(ctx.Pool, &ev.Msg); err == nil {
-			out.Table, n.tableAt, n.wanted, n.epoch = &n.placed, 0, false, max(n.epoch, n.placed.Epoch)
+			out.Table = &n.placed
+			n.tableArrived(n.placed.Epoch)
 		}
 		return
 	case meta.KindDelta:
 		if n.delta, err = meta.DecodeDelta(ctx.Pool, &ev.Msg); err == nil {
-			out.Delta, n.tableAt, n.wanted, n.epoch = &n.delta, 0, false, max(n.epoch, n.delta.Epoch)
+			out.Delta = &n.delta
+			n.tableArrived(n.delta.Epoch)
 		}
 		return
 	case meta.KindDelete:
