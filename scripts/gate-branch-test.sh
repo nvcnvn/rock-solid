@@ -34,16 +34,17 @@ for m in $(git ls-tree --name-only dae4f3bcd:models/ | while read -r m; do [ "$(
 done
 
 # The gate's model plan (scripts/gate-plan.sh) on this tree, with gh, systemctl and date stubbed:
-# gh lists the cached passes in $XDG_CACHE_HOME/passed, the runs in runs-<status>.json (gate runs in
+# gh lists the cached passes in $XDG_CACHE_HOME/passed (or, through the plan's filter, passed.json), the runs in runs-<status>.json (gate runs in
 # gate-runs-<status>.json, a conform workflow's in runs-<file>.json) and a run's jobs in jobs-<id>.json,
 # through the plan's own filters; systemctl answers SYS2_UP, date says NOW, DOW (default 3) for +%w, or
 # 1000300 for +%s.
 mkdir -p "$XDG_CACHE_HOME/bin"
 cat >"$XDG_CACHE_HOME/bin/gh" <<'EOF'
 #!/bin/bash
-[ "$1" != cache ] || exec cat "$XDG_CACHE_HOME/passed"
+[ "$1" != cache ] || [ -f "$XDG_CACHE_HOME/passed.json" ] || exec cat "$XDG_CACHE_HOME/passed"
 [ "$1 $2" != "run view" ] || exec cat "$XDG_CACHE_HOME/log"
 f= g= q=.
+[ "$1" != cache ] || f=$XDG_CACHE_HOME/passed.json
 while [ $# -gt 0 ]; do
 	case $1 in
 	--workflow) case $2 in gate.yml) g=gate- ;; conform*.yml) f=$XDG_CACHE_HOME/runs-$2.json ;; *) exit 0 ;; esac ;;
@@ -398,6 +399,36 @@ rm "$XDG_CACHE_HOME"/*runs-*.json
 jq -r '.[].keys | fromjson[]' <<<"$jobs" >"$XDG_CACHE_HOME/passed"
 configs=0 plan "every pass cached, as after the wait for an earlier run on this tree" ""
 [ "$jobs" = "[]" ] || { echo "gate-branch-test: plan, every pass cached: $jobs" >&2; exit 1; }
+# --passes: the configurations a try run's models.sh ci log says passed, keyed as the plan keys them, 16 a job; a
+# pass cached from a try/** branch counts as one from gate/**, one from another branch does not.
+passes() { scripts/gate-plan.sh --passes "$XDG_CACHE_HOME/models.log" "$@"; }
+want=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request RECHECK=true scripts/gate-plan.sh | jq -c '[.[] | [(.configs | split(" ")), (.keys | fromjson)] | transpose[]
+	| select(.[0] | test("^epoch/")) | {(.[0]): .[1]}] | add')
+jq -r 'keys[:17][] | "ok   \(.): depth 3, 10 distinct states, 5s"' <<<"$want" >"$XDG_CACHE_HOME/models.log"
+printf 'FAIL epoch/ci-gone.cfg: over its 2000s budget\nok   epoch/near-x.cfg: depth 1\nok   epoch/ci-gone.cfg: depth 1\n' >>"$XDG_CACHE_HOME/models.log"
+got=$(passes env CI_LIMIT=2000 scripts/models.sh ci epoch)
+[ "$(jq -c '[.[].keys | length]' <<<"$got")" = "[16,1]" ] &&
+	[ "$(jq -Sc '[.[] | [.keys, (.lines | map(split(":")[0][5:]))] | transpose[] | {(.[1]): .[0]}] | add' <<<"$got")" = "$(jq -Sc 'to_entries | sort_by(.key)[:17] | from_entries' <<<"$want")" ] ||
+	{ echo "gate-branch-test: --passes: not the 17 passed configurations at the plan's keys, 16 a job: $got" >&2; exit 1; }
+# models.sh hands CI_LIMIT to perl's alarm, which reads it in decimal and takes 0 as no limit at all.
+for cmd in "env CI_LIMIT=2001 scripts/models.sh ci epoch" "env CI_LIMIT=0 scripts/models.sh ci epoch" "env CI_LIMIT=09999 scripts/models.sh ci epoch" "WORKERS=16 scripts/models.sh ci epoch" "env HEAP=8g scripts/models.sh ci epoch" "scripts/models.sh deep epoch" "go test ./internal/sim" "bash -c scripts/models.sh"; do
+	[ "$(passes $cmd)" = "[]" ] || { echo "gate-branch-test: --passes for \"$cmd\": not []" >&2; exit 1; }
+done
+[ "$(CI_LIMIT=5000 passes scripts/models.sh ci)" = "[]" ] && [ "$(WORKERS=8 passes scripts/models.sh ci)" = "[]" ] &&
+	[ "$(passes WORKERS=4 HEAP=4g scripts/models.sh | jq length)" = 2 ] ||
+	{ echo "gate-branch-test: --passes: CI_LIMIT=5000 or WORKERS=8 from the environment counted, or models.sh's default ci mode not" >&2; exit 1; }
+: >"$XDG_CACHE_HOME/empty.log"
+[ "$(scripts/gate-plan.sh --passes "$XDG_CACHE_HOME/empty.log" scripts/models.sh ci epoch)" = "[]" ] ||
+	{ echo "gate-branch-test: --passes with no pass is not [], so try.yml's passes job starts for nothing" >&2; exit 1; }
+first=$(jq -r 'to_entries[0] | .key' <<<"$want") second=$(jq -r 'to_entries[1] | .key' <<<"$want")
+jq -n --arg a "$(jq -r --arg c "$first" '.[$c]' <<<"$want")" --arg b "$(jq -r --arg c "$second" '.[$c]' <<<"$want")" \
+	'[{key: $a, ref: "refs/heads/try/x"}, {key: $b, ref: "refs/heads/feature"}]' >"$XDG_CACHE_HOME/passed.json"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request scripts/gate-plan.sh | jq -r '[.[].configs | split(" ")[]]')
+[ "$(jq --arg a "$first" --arg b "$second" 'index($a) == null and index($b) != null' <<<"$got")" = true ] ||
+	{ echo "gate-branch-test: plan: a try/** pass not skipped, or another branch's skipped" >&2; exit 1; }
+rm "$XDG_CACHE_HOME/passed.json"
+[ "$(grep -c "^      - { if: \"hashFiles('pass/[0-9]*/result') != ''\", uses: actions/cache/save@[0-9a-f]*, with: { path: pass/[0-9]*, key: \"\${{ matrix.keys\[[0-9]*\] }}\" } }$" .github/workflows/try.yml)" = 16 ] ||
+	{ echo "gate-branch-test: try.yml's passes job does not save 16 passes a job" >&2; exit 1; }
 # Each input of a configuration's result changes its cache key: the plan of a copy of this tree, every
 # pass cached, lists the configuration once that input changes.
 tree=$XDG_CACHE_HOME/tree
