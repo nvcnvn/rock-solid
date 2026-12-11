@@ -163,10 +163,9 @@ type plants struct {
 	// noReclaim re-registers none of the mount's open files when a new owner asks, and handOutFirst
 	// marks no open in flight then, so the old owner's answer hands out its handle.
 	noReclaim, handOutFirst bool
-	// keepOnResume drops none of the kernel's pages on a resume, and txnLapsed and writeLapsed send
-	// a Txn and a chunk write while the lease has lapsed; txnLapsed brings back the timing at which
-	// two seeds of the truncate run found other bugs.
-	keepOnResume, txnLapsed, writeLapsed bool
+	// keepOnResume drops none of the kernel's pages on a resume, and writeLapsed sends a chunk write
+	// while the lease has lapsed.
+	keepOnResume, writeLapsed bool
 	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
 	// (neg-no-cut), extendOverPurge extends a file without waiting for its purge
 	// (neg-extend-over-purge), and lateAskCuts cuts them at an ask with no purge of the file
