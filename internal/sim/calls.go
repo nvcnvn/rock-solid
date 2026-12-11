@@ -11,7 +11,8 @@ import (
 // waits for. Safety invariants pass a run that hangs, so a run opens each call as it sends it,
 // answers it as its answer arrives and forgets the calls of a client that crashed or gave up; once
 // its faults stop and a quiet period as long as every bound it relies on has run, Unanswered
-// reports every call that was open when the faults stopped.
+// reports every call still open that was sent by a cut-off: the time its faults stopped, or its
+// end less that quiet period, which checks the calls it sent once the faults stopped too.
 type Calls struct {
 	open []openCall
 	// Drop plants a lost answer: the Drop-th answer, counted from 1, leaves its call open.
@@ -57,12 +58,12 @@ func (c *Calls) ForgetAll() { c.open = c.open[:0] }
 // Len is the calls open.
 func (c *Calls) Len() int { return len(c.open) }
 
-// Unanswered reports the calls opened at or before quiet, when the run's faults stopped, that are still open.
-func (c *Calls) Unanswered(quiet core.Tick) error {
+// Unanswered reports the calls opened at or before cutoff that are still open.
+func (c *Calls) Unanswered(cutoff core.Tick) error {
 	var b strings.Builder
 	n := 0
 	for _, o := range c.open {
-		if o.at > quiet {
+		if o.at > cutoff {
 			continue
 		}
 		if n++; n <= 8 {
@@ -72,7 +73,7 @@ func (c *Calls) Unanswered(quiet core.Tick) error {
 	if n == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d calls open when faults stopped at %v still unanswered after the quiet period:%s", n, quiet, b.String())
+	return fmt.Errorf("%d calls sent by %v still unanswered after the quiet period:%s", n, cutoff, b.String())
 }
 
 func (c *Calls) index(id uint64) int {

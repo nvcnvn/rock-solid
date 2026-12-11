@@ -144,7 +144,7 @@ func (w *wbRun) pauseStore() {
 // loops resuming in seeded orders with mail in flight between them and the node's loop, answers
 // every chunk write of node 4's mount while min_live holds (#35).
 func TestAStoppedStorageProcessResumesEveryLoop(t *testing.T) {
-	resumes := 0
+	resumes, ran := 0, 0
 	seeds.Run(t, 1, 3, func(seed uint64) {
 		w := newWbRun(t, seed)
 		w.pauses, w.pauseStores = true, true
@@ -152,9 +152,10 @@ func TestAStoppedStorageProcessResumesEveryLoop(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		resumes += w.resumes
+		ran++
 	})
-	if seeds.Default() && resumes == 0 {
-		t.Fatal("no seed stopped a storage node")
+	if (seeds.Default() || ran >= 10) && resumes == 0 {
+		t.Fatalf("none of %d seeds stopped a storage node", ran)
 	}
 }
 

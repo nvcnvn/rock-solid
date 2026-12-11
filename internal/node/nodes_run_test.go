@@ -100,7 +100,10 @@ type nodesRun struct {
 	// in its slot before its node restarts; wiped is each wiped device's log before the wipe.
 	// voterWipes draws a voter's: the voter stays fenced, so the run draws no voter fault after it.
 	wipes, voterWipes *core.Rand
-	wiped             []chunkstore.RecordedDisk
+	// wipeOne stops the storage wipes after the first, for a run whose filesystem group's voters
+	// sit on the storage disks: two wipes may take that group's majority, which waits for an operator.
+	wipeOne bool
+	wiped   []chunkstore.RecordedDisk
 	// stormAt and stormFrom are the time and step count the current millisecond began at.
 	stormAt   core.Tick
 	stormFrom uint64
@@ -595,12 +598,15 @@ func (r *nodesRun) crash(id uint32, d, end core.Tick) {
 		if d := r.ns[id-firstStore].dms[k].dl.D; d != nil && d.log != 0 {
 			r.wiped = append(r.wiped, chunkstore.RecordedDisk{Node: id, Device: d.cfg.Device, Log: d.log})
 		}
+		if r.wipeOne {
+			r.wipes = nil
+		}
 	}
 }
 
 // rejoined is the first wiped disk whose device is not up at the leader under another log and
-// disk ID than before its wipe, as a reformatted drive joins as a new disk, or the first wiped
-// voter its peers did not fence.
+// disk ID than before its wipe, as a reformatted drive joins as a new disk, or whose old disk ID is
+// up again, or the first wiped voter its peers did not fence.
 func (r *nodesRun) rejoined() error {
 	for i, v := range r.vs {
 		if !v.wiped {
@@ -625,6 +631,9 @@ func (r *nodesRun) rejoined() error {
 		}) {
 			return fmt.Errorf("device %#x wiped from log %#x is not up under a new log and disk ID: %+v", w.Device, w.Log, ds)
 		}
+		if was >= 0 && ds[was].Up {
+			return fmt.Errorf("disk %d, device %#x's log %#x before its wipe, is up again: %+v", ds[was].ID, w.Device, w.Log, ds)
+		}
 	}
 	return nil
 }
@@ -633,11 +642,16 @@ func (r *nodesRun) rejoined() error {
 // voter's disk at one of its crashes, from sources of their own, so the seeds that draw none run as
 // before.
 func (r *nodesRun) drawWipes(seed uint64) {
-	if core.NewRand(seed^0xd1e0).Chance(1, 3) {
-		r.wipes = core.NewRand(seed ^ 0xd1e1)
-	}
+	r.drawStoreWipes(seed)
 	if core.NewRand(seed^0xd1e2).Chance(1, 4) {
 		r.voterWipes = core.NewRand(seed ^ 0xd1e3)
+	}
+}
+
+// drawStoreWipes is drawWipes' storage disks alone.
+func (r *nodesRun) drawStoreWipes(seed uint64) {
+	if core.NewRand(seed^0xd1e0).Chance(1, 3) {
+		r.wipes = core.NewRand(seed ^ 0xd1e1)
 	}
 }
 

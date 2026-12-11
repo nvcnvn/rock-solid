@@ -724,21 +724,29 @@ func (c *wbCounts) short() []string {
 }
 
 // Over its seeds, the write-back run's mount buffers under the leader's grants with nothing
-// acknowledged lost, no granted flush refused for space, no flush granted under a session no
+// acknowledged lost across a storage disk wiped, which rejoins as a new disk, no granted flush refused for space, no flush granted under a session no
 // answer granted, and each flush's failure reported at a FSYNC or FLUSH of each handle; and the
 // runs show grants shrinking as the pool fills, budgets used up with writes sent through until
 // the next answer, which gives the budget back, early heartbeats, and writes refused past
 // write_limit.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
+	wiped := 0
 	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {
-		c, err := newWbRun(t, seed).run()
+		w := newWbRun(t, seed)
+		w.drawStoreWipes(seed)
+		w.wipeOne = true
+		c, err := w.run()
+		if err == nil {
+			err = w.rejoined()
+		}
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		all.add(c)
+		wiped += len(w.wiped)
 	})
-	t.Logf("%+v", all)
+	t.Logf("%+v, %d disks wiped", all, wiped)
 	if s := all.short(); seeds.Default() && len(s) != 0 {
 		t.Errorf("over the seeds no run showed %v", s)
 	}
