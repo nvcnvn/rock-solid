@@ -578,12 +578,14 @@ type Leader struct {
 
 // RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps until
 // the group commits the voter deleted, however long it is silent: its node and replica, the
-// report's age, and whether the leader tells it, or would once it reports again, to delete itself,
+// report's age, or NotHeard for one the committed record holds removed that this leader never
+// heard, and whether the leader tells it, or would once it reports again, to delete itself,
 // the plan that removed it being complete.
 type RemovedVoter struct {
 	Node       uint32    `json:"node"`
 	Replica    uint64    `json:"replica"`
 	HeardAgeUs core.Tick `json:"heard_age_us"`
+	NotHeard   bool      `json:"not_heard_by_leader,omitempty"`
 	Told       bool      `json:"told_to_delete"`
 }
 

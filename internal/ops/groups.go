@@ -591,6 +591,9 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 				continue
 			}
 			c := VoterChange{Node: r.Node, Text: fmt.Sprintf("%s, removed, last heard %s ago, ", NodeName(r.Node), us(r.HeardAgeUs).Round(time.Millisecond))}
+			if r.NotHeard {
+				c.Text = NodeName(r.Node) + ", removed, not heard since this leader took office, "
+			}
 			if r.Told {
 				c.Text += "told to delete itself: it does once the voters it asks hold its records"
 			} else {

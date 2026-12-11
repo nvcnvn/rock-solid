@@ -228,7 +228,8 @@ stuck on their mounts.
 
 `meta replace-voter` is refused while the group's configuration is changing and while a voter removed
 earlier awaits its deletion; `status` names what it waits on. A voter removed earlier that went down for good before its
-deletion holds the refusal until the leader changes: restart the leading voter, and run the command again.
+deletion holds the refusal until it is fenced: start it again on an empty disk under its node ID, where it is refused and
+fenced, then run the command again.
 
 ### A voter swap never finishes
 

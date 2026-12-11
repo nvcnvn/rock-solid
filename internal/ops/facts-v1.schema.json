@@ -1285,6 +1285,9 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "not_heard_by_leader": {
+                "type": "boolean"
+              },
               "replica": {
                 "minimum": 0,
                 "type": "integer"

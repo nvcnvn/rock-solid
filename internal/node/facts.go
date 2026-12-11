@@ -431,7 +431,11 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	})
 	l.RemovedVoters = l.RemovedVoters[:0]
 	c.EachRemovedVoter(func(node uint32, id uint64, heard core.Tick, told bool) {
-		l.RemovedVoters = append(l.RemovedVoters, ops.RemovedVoter{Node: node, Replica: id, HeardAgeUs: now - min(heard, now), Told: told})
+		v := ops.RemovedVoter{Node: node, Replica: id, NotHeard: heard == 0, Told: told}
+		if heard != 0 {
+			v.HeardAgeUs = now - min(heard, now)
+		}
+		l.RemovedVoters = append(l.RemovedVoters, v)
 	})
 	slices.SortFunc(l.RemovedVoters, func(a, b ops.RemovedVoter) int { return cmp.Compare(a.Node, b.Node) })
 	r.staged, l.StagedAddr, _ = c.StagedReplacement(r.staged[:0])
