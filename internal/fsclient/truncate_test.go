@@ -260,6 +260,46 @@ func TestATruncateAboveTheCommittedSizeWaitsForThePurge(t *testing.T) {
 	}
 }
 
+// An extension after the node's own truncate commits once the purge ran, though another node
+// changes the file's attributes before each round of its reads is answered, as one writing and
+// committing the same file does (truncate-run seed 2241, writing through): taking each change as
+// a truncate that may have left a purge, it read the entry, then the attributes again, for ever.
+func TestAnExtensionCommitsWhileAnotherNodeKeepsChangingTheFile(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	size := func(s uint64) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: s}})
+	}
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(size(40))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = true
+	u := size(80)
+	for i := 0; i < 20 && !h.replied(u); i++ {
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+		ss := h.sent
+		h.sent = nil
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 80 {
+		t.Fatalf("extension stored %+v", a)
+	}
+}
+
 const invPurgeMisses = "a purge never misses a chunk written before a crash"
 
 // scanner reads at most limit keys of [start, end) from a MetaStore state.
