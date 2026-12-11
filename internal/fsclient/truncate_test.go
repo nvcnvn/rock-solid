@@ -46,14 +46,7 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	old := h.attr(ino)
-	a := old
-	a.Mtime++
-	f := meta.FS{Volume: vol}
-	if err := f.Truncate(ino, &old, &a, nil); err != nil {
-		t.Fatal(err)
-	}
-	h.apply(&f.Txn)
+	h.truncatedElsewhere(ino)
 	h.replies = nil
 	h.m.Drain(&h.ctx, ino, 1, &h.out)
 	h.serve()
@@ -619,35 +612,64 @@ func TestAnFsyncCommitsAWriteNoDrainCut(t *testing.T) {
 // claim writes its purge zeroed (the truncate run's seed 670, found as 1800).
 func TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite(t *testing.T) {
 	h := newMount(t, Config{})
-	ctx := &h.ctx
-	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.m = h.m
-	var out MountOutput
-	g.SetSession(ctx, 7, meta.SessionLease, &out)
-	tbl := runTable()
-	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
-	g.SetTable(ctx, &tbl, nil, &out)
+	g, out := h.gate(7)
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, words(1, 0, 128)))
-	old := h.attr(ino)
-	a := old
-	a.Mtime++
-	f := meta.FS{Volume: vol}
-	if err := f.Truncate(ino, &old, &a, nil); err != nil {
-		t.Fatal(err)
-	}
-	h.apply(&f.Txn)
-	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
-	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
 	h.held = true
 	h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	h.ctx.Now = g.until
+	h.truncatedElsewhere(ino)
+	h.purgeEnds(ino)
 	for _, s := range h.sent {
 		h.answerTxn(s)
 	}
 	h.sent = nil
 	h.serve()
-	ctx.Now = g.until
-	for i := 0; i < 10 && len(h.reads)+len(h.sent) > 0; i++ {
+	h.leaseLapses(g)
+	h.nextSessionApplies(g, out, 8)
+	if size := h.attr(ino).Size; size != 0 {
+		t.Fatalf("the size grew to %d over the purge of the truncate to 0", size)
+	}
+}
+
+// gate is a Mount over h's machine holding session, with the run's disks and table.
+func (h *mount) gate(session uint64) (*Mount, *MountOutput) {
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	out := &MountOutput{}
+	g.SetSession(&h.ctx, session, meta.SessionLease, out)
+	tbl := runTable()
+	g.SetMembership(&h.ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, out)
+	g.SetTable(&h.ctx, &tbl, nil, out)
+	return g, out
+}
+
+// truncatedElsewhere commits another node's truncate of ino to 0, leaving its purge pending.
+func (h *mount) truncatedElsewhere(ino uint64) {
+	old := h.attr(ino)
+	a := old
+	a.Mtime++
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &old, &a, nil); err != nil {
+		h.t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+}
+
+// purgeEnds ends ino's pending purge, as the shard's leader does once the cut bytes are zero.
+func (h *mount) purgeEnds(ino uint64) {
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+}
+
+// leaseLapses moves time to the end of g's lease and answers every Read and Txn until none is
+// left, each Txn through g, which holds those it must not send.
+func (h *mount) leaseLapses(g *Mount) {
+	h.ctx.Now = g.until
+	for i := 0; len(h.reads)+len(h.sent) > 0; i++ {
+		if i == 10 {
+			h.t.Fatalf("after 10 rounds the mount still sends %d Reads and %d Txns", len(h.reads), len(h.sent))
+		}
 		rs, ss := h.reads, h.sent
 		h.reads, h.sent = nil, nil
 		for _, rd := range rs {
@@ -655,25 +677,26 @@ func TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite(t *testing.T) {
 		}
 		for _, s := range ss {
 			n := len(g.held)
-			if g.txn(ctx, s); len(g.held) == n {
+			if g.txn(&h.ctx, s); len(g.held) == n {
 				h.answerTxn(s)
 			}
 		}
 		h.serve()
 	}
+}
+
+// nextSessionApplies has g take session and applies the Txns that sends.
+func (h *mount) nextSessionApplies(g *Mount, out *MountOutput, session uint64) {
 	out.Reset()
-	g.SetSession(ctx, 8, meta.SessionLease, &out)
+	g.SetSession(&h.ctx, session, meta.SessionLease, out)
 	for _, act := range out.Actions {
 		var txn meta.Txn
 		if _, kind, _, ok := meta.Peek(&act.Msg); act.Kind == core.ActNetSend && ok && kind == meta.KindTxn {
-			if err := meta.DecodeTxn(ctx.Pool, &act.Msg, &txn); err != nil {
-				t.Fatal(err)
+			if err := meta.DecodeTxn(h.ctx.Pool, &act.Msg, &txn); err != nil {
+				h.t.Fatal(err)
 			}
 			h.apply(&txn)
 		}
-	}
-	if size := h.attr(ino).Size; size != 0 {
-		t.Fatalf("the size grew to %d over the purge of the truncate to 0", size)
 	}
 }
 
