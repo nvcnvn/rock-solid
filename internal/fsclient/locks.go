@@ -322,7 +322,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), true)
 	switch o.step {
 	case 0:
-		if o.intr {
+		if o.intr && !fl.weakens(&o.req) {
 			m.fail(o, EINTR, out)
 			return
 		}
@@ -584,7 +584,11 @@ func locking(o *op) bool {
 }
 
 // interrupt fails the SETLKW unique names with EINTR: at once while an owner holds it out, or
-// once its read or Txn in flight answers and it holds no lock. One already answered is gone.
+// once its read or Txn in flight answers and it holds no lock. One already answered is gone. One
+// that, when it would fail, unlocks or asks for no more than its owner holds runs to its end, as
+// Linux never blocks one: its process relies on no more than it asked for, so failing it would keep
+// a lock nobody lets go of. That is judged then, not as the interrupt comes, since a request of
+// the owner's ahead of it, an unlock or a flock upgrade, can make it an acquire meanwhile.
 func (m *Machine) interrupt(unique uint64, out *Output) {
 	i := slices.IndexFunc(m.ops, func(o *op) bool {
 		return o.req.Opcode == fuseproto.OpSetlkw && o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
@@ -593,8 +597,9 @@ func (m *Machine) interrupt(unique uint64, out *Output) {
 		return
 	}
 	o := m.ops[i]
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
 	o.intr = true
-	if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) {
+	if o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) && !fl.weakens(&o.req) {
 		m.fail(o, EINTR, out)
 	}
 }

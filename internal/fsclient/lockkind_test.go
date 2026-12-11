@@ -297,3 +297,83 @@ func TestARefusedFlockUpgradeLeavesNoLock(t *testing.T) {
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[1], 2, 0, wholeFile, fuseproto.LockUnlock, true)))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fhs[2], 3, 0, wholeFile, fuseproto.LockWrite, true)))
 }
+
+// A flock downgrade interrupted while it waits behind the successor's settling of the key still
+// downgrades, as Linux never blocks one: its process relies on no more than the shared lock it
+// asked for, so another node shares the file.
+func TestAnInterruptedFlockDowngradeStillShares(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.held = true
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	down := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: down})
+	h.held = false
+	h.settle()
+	if errno, _ := b.reply(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, true))); errno != 0 {
+		t.Fatalf("another node's shared flock answered %d after the process asked to share the file", errno)
+	}
+}
+
+// A flock downgrade interrupted behind the successor's settling, whose open file a forked process
+// sharing it unlocks first, asks for a lock its owner no longer holds: once another node takes
+// the file exclusive, it must answer the interrupt, as Linux answers a blocked flock's signal,
+// rather than wait for the other node to let go.
+func TestADowngradeThatAnUnlockAheadMadeAnAcquireStillAnswersItsInterrupt(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.held = true
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	unlock := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, true))
+	down := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: down})
+	for !h.replied(unlock) {
+		if i := slices.IndexFunc(h.reads, func(rd Read) bool { return !rd.Poll }); i >= 0 {
+			rd := h.reads[i]
+			h.reads = slices.Delete(h.reads, i, i+1)
+			h.answerRead(rd)
+		} else if len(h.sent) > 0 {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+		} else {
+			t.Fatal("the unlock waits on nothing held")
+		}
+		h.serve()
+	}
+	h.ok(unlock)
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.settle()
+	for range 5 {
+		h.pollOnce()
+	}
+	if !h.replied(down) {
+		t.Fatal("an interrupted SETLKW waits for another node's exclusive flock with no end")
+	}
+	h.errno(down, EINTR)
+}
+
+// A flock unlock (LOCK_UN, sent as a SETLKW) interrupted while it waits behind the successor's
+// settling still lets go, as Linux never blocks one: another node then takes the file exclusive.
+func TestAnInterruptedFlockUnlockStillLetsGo(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.held = true
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	un := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, true))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: un})
+	h.held = false
+	h.settle()
+	if errno, _ := b.reply(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, true))); errno != 0 {
+		t.Fatalf("another node's exclusive flock answered %d after the process let go of the file", errno)
+	}
+}
