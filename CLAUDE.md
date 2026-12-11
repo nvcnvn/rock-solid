@@ -1,7 +1,7 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
   govulncheck, the dependency license check, the model gate, file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), and the tests of
-  model-gate, sizes, dep-paths, land, the plants analyzer, gate-branch's plan, the SQLite helper and the operator
+  model-gate, sizes, dep-paths, land, the plants analyzer, gate-branch's plan, conform's plant verdicts, the SQLite helper and the operator
   pages (`cmd/rock-solid`'s docs tests) when the change touches what they read; `scripts/lint.sh --full`, which the gate runs, runs them all. Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
 - Build commands with `scripts/build.sh`, which writes to the ignored `bin/`; lint refuses a committed binary.
