@@ -146,6 +146,34 @@ func TestExplainPGGivesEachCopysLag(t *testing.T) {
 	}
 }
 
+// Explain group gives the group's last leader changes, newest first, from its replicas' facts: a
+// failover is one change, the new leader at its term, dated by the replica that learned it first,
+// however many replicas report it.
+func TestExplainGroupLeaderChanges(t *testing.T) {
+	c := newCluster(1)
+	for n, ch := range map[uint32][]LeaderChange{
+		1: {{Term: 2, Leader: 1, AgeUs: 5_000_000}, {Term: 1, Leader: 2, AgeUs: 60_000_000}},
+		2: {{Term: 2, Leader: 1, AgeUs: 7_000_000}, {Term: 1, Leader: 2, AgeUs: 59_000_000}},
+		3: {{Term: 2, Leader: 1, AgeUs: 4_000_000}},
+	} {
+		c.node(n).Replicas[0].LeaderChanges = ch
+	}
+	st := c.status()
+	d, err := st.ExplainDoc("group", "2")
+	if want := []LeaderChange{{Term: 2, Leader: 1, AgeUs: 7_000_000}, {Term: 1, Leader: 2, AgeUs: 60_000_000}}; err != nil || !slices.Equal(d.Group.LeaderChanges, want) {
+		t.Fatalf("explain group -o json gives leader changes %+v, not %+v: %v", d.Group.LeaderChanges, want, err)
+	}
+	s, _ := st.Explain("group", "2")
+	for _, want := range []string{
+		"leader   term 2: replica 1 on node-1, at " + Stamp(at.Add(-7*time.Second)) + "\n",
+		"leader   term 1: replica 2 on node-2, at " + Stamp(at.Add(-time.Minute)) + "\n",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("explain group lacks %q:\n%s", want, s)
+		}
+	}
+}
+
 func TestExplainGroupNamesEachReplicasAppliedConfiguration(t *testing.T) {
 	c := newCluster(1)
 	c.node(2).Replicas[0].Voters = []uint64{1, 2}

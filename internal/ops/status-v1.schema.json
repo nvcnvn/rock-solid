@@ -694,6 +694,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "leader_changes": {
+            "items": {
+              "properties": {
+                "age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "leader": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "term": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "no_majority": {
             "type": "boolean"
           },

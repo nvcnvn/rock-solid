@@ -283,7 +283,13 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	group, id := sh.Name()
 	st := sh.Raft().Status()
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
-		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0],
+		LeaderChanges: r.LeaderChanges[:0]}
+	for _, c := range sh.LeaderChanges() {
+		if c.Term != 0 {
+			r.LeaderChanges = append(r.LeaderChanges, ops.LeaderChange{Term: c.Term, Leader: c.Leader, AgeUs: ctx.Now - min(c.At, ctx.Now)})
+		}
+	}
 	for _, h := range halts {
 		if h.Group == group && h.ID == id && h.Index == r.HaltIndex {
 			r.HaltAgeUs = ctx.Now - min(h.Since, ctx.Now)

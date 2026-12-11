@@ -416,6 +416,13 @@
    "group": 8,
    "id": 1,
    "leader": 1,
+   "leader_changes": [
+    {
+     "age_us": 7778540,
+     "leader": 1,
+     "term": 1
+    }
+   ],
    "leader_lease": true,
    "loop": 1,
    "purge": {

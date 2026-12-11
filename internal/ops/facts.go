@@ -748,6 +748,15 @@ type Replica struct {
 	Outgoing []uint64 `json:"joint_outgoing,omitempty"`
 	// Purge is the state of the purger of a metadata group this replica leads on a storage node, nil for any other replica.
 	Purge *PurgeFacts `json:"purge,omitempty"`
+	// LeaderChanges are the last leaders the replica learned of since it started, newest first.
+	LeaderChanges []LeaderChange `json:"leader_changes,omitempty"`
+}
+
+// LeaderChange is a leader a replica learned of: its term, its replica ID and how long ago.
+type LeaderChange struct {
+	Term   uint64    `json:"term"`
+	Leader uint64    `json:"leader"`
+	AgeUs  core.Tick `json:"age_us"`
 }
 
 // PurgeFacts is a led group's purger: whether one runs, whether its node holds the placement table it waits for

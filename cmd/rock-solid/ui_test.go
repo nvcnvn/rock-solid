@@ -276,7 +276,7 @@ var docVars = map[string]any{"st": ops.Status{}, "n": ops.NodeStatus{}, "d": ops
 	"m": ops.MountStatus{}, "c": ops.Capacity{}, "pio": ops.PoolIO{}, "r": ops.Rebuild{}, "it": ops.Item{}, "v": ops.Violation{}, "cm": ops.MapSource{},
 	"pl": ops.PoolState{}, "pd": ops.PoolDisk{}, "x": ops.ExplainDoc{}, "pm": ops.PGMember{}, "src": ops.Source{}, "pn": ops.PGName{},
 	"wd": ops.WaitedDisk{}, "gr": ops.GroupReplica{}, "vo": ops.Voter{}, "vc": ops.VoterChange{}, "hl": ops.DiskHealth{}, "lf": ops.LogFill{},
-	"sg": ops.Segments{}, "au": ops.AuditRecord{}, "vl": ops.VolumeStatus{},
+	"sg": ops.Segments{}, "au": ops.AuditRecord{}, "vl": ops.VolumeStatus{}, "lc": ops.LeaderChange{},
 	"tl": ops.Timeline{}, "ev": ops.TimelineEvent{}, "inc": ops.Incident{}, "rr": ops.RecorderReach{}}
 
 // Every field the page reads off a document is a field of that document's type in status -o json or
@@ -404,12 +404,13 @@ func TestGroupsScreen(t *testing.T) {
 		}
 		return out
 	}, screenFixtures...)
-	lost := false
+	lost, changes := false, false
 	for _, d := range docs {
 		lost = lost || d.Group != nil && !d.Group.Spare
+		changes = changes || d.Group != nil && len(d.Group.LeaderChanges) > 0
 	}
-	if !lost {
-		t.Errorf("no fixture's group lacks a spare voter to render")
+	if !lost || !changes {
+		t.Errorf("no fixture's group lacks a spare voter (%v) or has leader changes (%v) to render", lost, changes)
 	}
 	if !regexp.MustCompile(`groupRank = \(g\) => g\.halted > 0 \? 10 : g\.health;`).MatchString(uiFile(t, "app.js")) ||
 		!strings.Contains(screenFunc(t, "groupsScreen"), "sort((a, b) => groupRank(b) - groupRank(a))") {
@@ -417,7 +418,7 @@ func TestGroupsScreen(t *testing.T) {
 	}
 	for name, wants := range map[string][]string{
 		"groupsScreen": {"st.groups_short_a_voter", "st.groups_losing_majority_if_one_more_node_stops", "Halted: ", "it.action", `"what-metadata-is-and-why-it-is-not-chunk-data"`},
-		"groupScreen":  {`"up to date"`, `"catching up"`, `"cut off"`, "gr.entries_behind", "g.keeps_majority_losing_one_more", "g.halted", "itemsOf(x)"}} {
+		"groupScreen":  {`"up to date"`, `"catching up"`, `"cut off"`, "gr.entries_behind", "g.keeps_majority_losing_one_more", "g.halted", "itemsOf(x)", "g.leader_changes", "lc.term", "lc.age_us"}} {
 		for _, want := range wants {
 			if !strings.Contains(screenFunc(t, name), want) {
 				t.Errorf("%s lacks %s", name, want)

@@ -936,3 +936,22 @@ func TestAReplicaItIsNotIsAnsweredGone(t *testing.T) {
 		}
 	}
 }
+
+// A replica keeps the leaders it learned of, newest first, each with its term and when it learned
+// it: a failover adds one change, the new leader at its term, and the old one stays below it.
+func TestAReplicaKeepsItsLastLeaderChanges(t *testing.T) {
+	c := newGroup(t, 3, false)
+	l := c.elect()
+	first := c.n[l].s.Raft().Term()
+	c.cut[l] = true
+	nl := c.elect()
+	c.cut[l] = false
+	c.heartbeat()
+	term := c.n[nl].s.Raft().Term()
+	for i, r := range c.n {
+		ch := r.s.LeaderChanges()
+		if ch[0].Term != term || ch[0].Leader != uint64(nl)+1 || ch[2] != (LeaderChange{}) || (ch[1].Term != first || ch[1].Leader != uint64(l)+1 || ch[1].At >= ch[0].At) {
+			t.Fatalf("replica %d keeps leader changes %+v after replica %d at term %d took over from replica %d at term %d", i+1, ch, nl+1, term, l+1, first)
+		}
+	}
+}
