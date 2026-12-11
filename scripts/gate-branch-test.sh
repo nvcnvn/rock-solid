@@ -387,6 +387,12 @@ cp "$XDG_CACHE_HOME/saved-jobs" "$XDG_CACHE_HOME/jobs-5.json"
 earlier() { env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r GITHUB_RUN_ID=$1 scripts/gate-plan.sh --earlier; }
 e6=$(earlier 6) e9=$(earlier 9)
 [ "$e6" = "" ] && [ "$e9" = "7 8" ] || { echo "gate-branch-test: --earlier: \"$e6\" for run 6, \"$e9\" for run 9" >&2; exit 1; }
+# A run whose jobs all wait for runners reads as queued (12-10: a stacked gate's plan missed its base's, 48530590644,
+# and checked its 49 epoch configurations again).
+jq '[.[] | select(.databaseId == 8)]' "$XDG_CACHE_HOME/gate-runs-in_progress.json" >"$XDG_CACHE_HOME/gate-runs-queued.json"
+jq '[.[] | select(.databaseId != 8)]' "$XDG_CACHE_HOME/gate-runs-in_progress.json" >"$XDG_CACHE_HOME/gate-runs-in_progress.json.new"
+mv "$XDG_CACHE_HOME/gate-runs-in_progress.json.new" "$XDG_CACHE_HOME/gate-runs-in_progress.json"
+[ "$(earlier 9)" = "7 8" ] || { echo "gate-branch-test: --earlier: \"$(earlier 9)\" for run 9 with run 8 queued" >&2; exit 1; }
 waits() { env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r WAIT_SECS=0 scripts/gate-plan.sh --wait 7 8 | sort | uniq -c | awk '{ $1 = $1 } 1'; }
 jq -n '{jobs: [{name: "plan", status: "completed"}, {name: "models (a)", status: "completed"}]}' >"$XDG_CACHE_HOME/jobs-7.json"
 jq -n '{jobs: [{name: "plan", status: "completed"}, {name: "models (b)", status: "in_progress"}]}' >"$XDG_CACHE_HOME/jobs-8.json"
