@@ -173,7 +173,8 @@ type plants struct {
 	// pending (neg-drain-late-ask).
 	noCut, extendOverPurge, lateAskCuts bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
-	noDrain bool
+	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
+	noDrain, shortRead bool
 	// noIncFence serves a resumed session before its incarnation is acknowledged
 	// (neg-no-incarnation-fence).
 	noIncFence bool

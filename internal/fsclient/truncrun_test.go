@@ -231,9 +231,10 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 
 // checkRead checks what pr's read at off returned, in a handle opened after the cuts it is checked
 // against: no word another node's write wrote before a cut lies at or past the cut's size, and no
-// word an fsync or close of a write's handle covered before the open is zero, unless a cut at or
-// below it came while the write was in flight, its call's tick included, or before the writer's node took it, by a truncate
-// of its own process or the end of its purge.
+// word an fsync or close of a write's handle covered before the open is zero or short of what the
+// read asked for, unless a cut at or below it came while the write was in flight, its call's tick
+// included, or before the writer's node took it, by a truncate of its own process or the end of
+// its purge; a read that may have stopped short (mayStopShort) is checked only on what it returned.
 func (r *fsRun) checkRead(pr *runProc, off uint64) {
 	if r.tg.err != nil {
 		return
@@ -259,6 +260,10 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			}
 		}
 	}
+	asked := off + r.hist.Ops()[pr.op].Input[2]
+	if r.mayStopShort(pr.op, pr.openAt) {
+		asked = 0
+	}
 	for _, w := range r.tg.byIno[ino] {
 		if w.synced == 0 || w.synced >= pr.openAt {
 			continue
@@ -272,7 +277,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 				return
 			}
 		}
-		for o := max(w.off, off+uint64(len(data))); o < min(w.end, off+r.hist.Ops()[pr.op].Input[2]); o += 8 {
+		for o := max(w.off, off+uint64(len(data))); o < min(w.end, asked); o += 8 {
 			if !r.mayCut(w, o, cs) {
 				r.tg.err = r.inodeErrorf(ino, "client %d read %d bytes at %d of inode %#x, short of %d, which write %d covered, synced at %d before the open at %d", pr.client, len(data), off, ino, o, w.op, w.synced, pr.openAt)
 				return
@@ -414,6 +419,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{extendOverPurge: true}, 0, seeds.For(59, 59), false},
 		{plants{lateAskCuts: true}, 19, seeds.For(4, 40), false},
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
+		{plants{shortRead: true}, 0, seeds.For(40, 40), false},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newTruncRun(t, seed, c.p)

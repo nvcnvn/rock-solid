@@ -338,9 +338,7 @@ func (r *fsRun) unfaulted() []sim.Op {
 			opened[op.Client] = op.Invoke
 		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Input[1] >= copyAt:
 			op.Input[2], op.Output[1] = 0, 0
-		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 &&
-			(r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], opened[op.Client], op.Complete) ||
-				lost || within(r.refusedAt[k][op.Input[0]>>8], opened[op.Client], op.Complete) || r.freedReads[i]):
+		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 && r.mayStopShort(i, opened[op.Client]):
 			op.Input[2] = op.Output[1]
 		case kind == sim.FileClose && within(r.takes[k], opened[op.Client], op.Complete):
 			op.Output[0] = uint64(EIO)
@@ -427,6 +425,17 @@ func (r *fsRun) faulted(k int, invoke, complete core.Tick) bool {
 // none listed Lost has nothing to fail for, and under a mapping its EIO is a SIGBUS.
 func (r *fsRun) readFaulted(k int, invoke, complete core.Tick) bool {
 	return within(r.faultAt[k], invoke, complete)
+}
+
+// mayStopShort reports whether read i, through a handle opened at openAt, may have returned short
+// of the size: a fault on its node overlapped it, its daemon took a new session since the open, the
+// handle holds a loss to report, a crash's or a refused flush's since the open, which fails the
+// READ after the kernel copied some pages, or its file may have been freed under it.
+func (r *fsRun) mayStopShort(i int, openAt core.Tick) bool {
+	op := &r.hist.Ops()[i]
+	k := r.nodeOf[op.Client]
+	return r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], openAt, op.Complete) || r.adopt.lostOpens[lostOpen{op.Client, openAt}] ||
+		within(r.refusedAt[k][op.Input[0]>>8], openAt, op.Complete) || r.freedReads[i]
 }
 
 // within reports whether any of ts, in order, falls in [from, to].

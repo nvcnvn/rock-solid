@@ -303,7 +303,7 @@ func (m *Machine) read(o *op, out *Output) {
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
 		m.done(o)
 		return
-	case o.req.Offset >= size || o.req.Size == 0:
+	case o.req.Offset >= size || o.req.Size == 0 || m.plant.shortRead && o.req.Offset >= 16384 && o.req.Offset%8192 == 0:
 		m.empty(o, out)
 		return
 	}
