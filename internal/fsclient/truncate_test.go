@@ -318,6 +318,55 @@ func TestAnExtensionWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
 	}
 }
 
+// A truncate above the committed size but below the node's own writes, whose read of the purge
+// entry finds none, answered before another node's truncate whose attributes it then reads, waits
+// for that truncate's purge as an extension does: the other truncate lowered alloc_end, so its own
+// purge range is empty and its Txn checked no entry.
+func TestATruncateUpBelowTheNodesWritesWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 2*core.ChunkSize, bytes.Repeat([]byte{1}, 8)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: core.ChunkSize + core.ChunkSize/2}})
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a := h.attr(ino)
+	b := a
+	b.Size = 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	for range 5 {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if h.replied(u) {
+		t.Fatalf("a truncate up over a pending purge was answered, the file %+v", h.attr(ino))
+	}
+}
+
 // An extension after the node's own truncate commits once the purge ran, though another node
 // changes the file's attributes before each round of its reads is answered, as one writing and
 // committing the same file does (truncate-run seed 2241, writing through): taking each change as
