@@ -206,6 +206,30 @@ func TestReplayKeepsRotInAChunkBlockButNotInABlobBlock(t *testing.T) {
 	}
 }
 
+// A record lost mid-log for a bad blob block names its header's entries, the Raft blob's owner
+// among them, so its owner can tell whose data it held; one lost for a rotten header names none.
+func TestALostRecordNamesItsEntriesOnlyWhenItsHeaderChecked(t *testing.T) {
+	for _, header := range []bool{false, true} {
+		t.Run(fmt.Sprint("header rotten=", header), func(t *testing.T) {
+			h, data := mixedLog(t)
+			if header {
+				rotHeader(h, data-1)
+			} else {
+				h.disk.StickyBad(data+1, data+1, sim.DamageRead)
+			}
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil || len(res.lostRecords) != 1 || res.lostRecords[0].LSN != 2 {
+				t.Fatalf("recovery: %v, lost %+v; want record 2 lost", res.err, res.lostRecords)
+			}
+			named := slices.ContainsFunc(res.lostRecords[0].Entries, func(e disklog.Entry) bool { return e.IsRaft() && e.Owner == 7 })
+			if named == header || header && res.lostRecords[0].Entries != nil {
+				t.Fatalf("lost record 2 names %+v", res.lostRecords[0].Entries)
+			}
+		})
+	}
+}
+
 // An unreadable block between two records, in no record's data, fails recovery, even with rot
 // claimed in a record before it in the same window.
 func TestReplayFailsOnAnUnreadableBlockBetweenRecords(t *testing.T) {

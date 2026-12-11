@@ -349,6 +349,18 @@ func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
 // A store hosting a shard whose record of one of the shard's rounds is lost mid-log, rounds and
 // chunk writes after it, fails to open at two restarts in a row.
 func TestAStoreHostingRaftFailsOpenPastALostRoundRecord(t *testing.T) {
+	failsOpenPastALostRoundRecord(t, false)
+}
+
+// A lost round record whose header checks names the round, but a hosted shard cannot halt: the
+// store still fails to open as on a corrupt log.
+func TestAStoreHostingRaftFailsOpenPastALostRoundRecordWithACheckedHeader(t *testing.T) {
+	failsOpenPastALostRoundRecord(t, true)
+}
+
+// failsOpenPastALostRoundRecord flips a bit in the header of a record mid-log holding a round of a
+// hosted shard, or in its blob block when blob is set, and checks the store fails to open.
+func failsOpenPastALostRoundRecord(t *testing.T, blob bool) {
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
 	k := r.shards[0]
 	for i := range uint32(12) {
@@ -367,14 +379,17 @@ func TestAStoreHostingRaftFailsOpenPastALostRoundRecord(t *testing.T) {
 		left := uint32(raftGeometry.SegmentBlocks) - uint32(uint64(lba)%uint64(raftGeometry.SegmentBlocks))
 		h, err := disklog.DecodeHeader(r.disk.Read(lba, 16), at, left, nil)
 		if err == nil && slices.ContainsFunc(h.Entries, func(e disklog.Entry) bool { return e.IsRaft() && e.Owner == 7 }) {
-			rounds = append(rounds, lba)
+			flip := lba
+			if blob {
+				flip += core.LBA(h.Layout.HeaderBlocks)
+			}
+			rounds = append(rounds, flip)
 		}
 	}
 	if len(rounds) < 6 {
 		t.Fatalf("%d round records", len(rounds))
 	}
-	lost := rounds[len(rounds)/2]
-	r.disk.FlipBit(lost, 60, 1)
+	r.disk.FlipBit(rounds[len(rounds)/2], 60, 1)
 	r.failsOpenAtTwoRestarts(t, func() {
 		n := newKVShard(t, 7, r.maxPiece)
 		r.s.AddRaft(7, n.st, n)

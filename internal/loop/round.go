@@ -38,7 +38,8 @@ const (
 	// MailRewrite asks the shard to rewrite its runs with pieces in the segment of Ref, a victim of
 	// the cleaner.
 	MailRewrite
-	// MailRecovered ends the replay: every MailReplayed of the restart came before it.
+	// MailRecovered ends the replay: every MailReplayed of the restart came before it. Base, if
+	// not 0, is the LSN of a record of the shard's the replay passed as lost: the shard halts.
 	MailRecovered
 	// MailCheckpointed says the manifest of a due checkpoint is durable, Base the base of the due
 	// manifest before it: the shard compacts to what the checkpoint recorded for it, and writes
