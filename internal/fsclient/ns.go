@@ -334,9 +334,9 @@ func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 
 // setattr serves SETATTR of mode, owner, times and size. A larger size is EFBIG past the largest
 // file and counts against the volume's size as a WRITE's growth does; a smaller one is a truncate, which
-// cuts the node's own writes past it too; one past the committed size waits for a purge a
-// truncate the node took may have left pending, even below the node's own writes, as it commits
-// that size over the purge's range. A CREATE with O_TRUNC of a file another node created first truncates it
+// cuts the node's own writes past it too; one past the committed size waits while the file's
+// purge is pending, even below the node's own writes, as it commits that size over the purge's
+// range, its Txn checking the entry absent, as the read of it may precede the attributes'. A CREATE with O_TRUNC of a file another node created first truncates it
 // here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -385,7 +385,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.req.Opcode == fuseproto.OpFallocate {
 			s.Size = max(s.Size, shown(n).Size)
 		}
-		if resize && s.Size > a.Size && (!m.purged(o, n) || m.unpurged(n)) {
+		if resize && s.Size > a.Size && !m.purged(o, n) {
 			m.unlock(o, out)
 			o.step = writePurge
 			m.purge(o, ino, pending != nil, out)
@@ -436,6 +436,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
 		case resize && b.Size < shown(n).Size:
 			m.build(o, o.fs.Truncate(ino, &a, &b, pending), out)
+		case resize && b.Size > a.Size:
+			m.build(o, o.fs.Extend(ino, &a, &b), out)
 		default:
 			m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
 		}

@@ -274,6 +274,9 @@ func (r *fsRun) lossReported(pr *runProc) {
 // refuseOdds is the odds against a device refusing a flush for space in a run writing back.
 const refuseOdds = 20
 
+// truncRefuseOdds is refuseOdds in the truncate run.
+const truncRefuseOdds = 10
+
 // refuse answers ev, if a flush from a daemon whose node injects faults, with no space one time in
 // refuseOdds, as a replica past its write_limit would, and every resend of that flush the same,
 // even once the node no longer injects: the flush's acknowledged bytes are lost. A refusal whose
@@ -293,7 +296,11 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 	}
 	refused, seen := r.refusing[k][u.ID]
 	if r.injects(ev.Peer.Node) {
-		if chance := r.rng.Chance(1, refuseOdds); !seen {
+		odds := uint64(refuseOdds)
+		if r.truncating {
+			odds = truncRefuseOdds
+		}
+		if chance := r.rng.Chance(1, odds); !seen {
 			refused = chance
 			r.refusing[k][u.ID] = refused
 		}

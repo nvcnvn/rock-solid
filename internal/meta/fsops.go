@@ -677,28 +677,38 @@ func (f *FS) SetDirAttr(dir, up uint64, now int64, set ...Field) error {
 // SetAttr replaces inode's attributes, read as old, with b: a close, fsync, size change,
 // alloc_end raise or setattr of a file, or a shrink, which Truncate makes.
 func (f *FS) SetAttr(inode uint64, old, b *Attr, pending *Purge) error {
-	return f.setAttr(inode, old, b, pending, b.Size < old.Size)
+	return f.setAttr(inode, old, b, pending, b.Size < old.Size, false)
+}
+
+// Extend is SetAttr of a larger size that commits only while no purge of inode is pending, as
+// the purge would zero bytes the new size covers.
+func (f *FS) Extend(inode uint64, old, b *Attr) error {
+	return f.setAttr(inode, old, b, nil, false, true)
 }
 
 // Truncate sets inode's size, its attributes read as old, to b's, lowering alloc_end to the new
 // size's chunks and merging the bytes from the new size on into the purge entry, pending as read:
-// those a mount wrote past old's size before committing it are cut as well.
+// those a mount wrote past old's size before committing it are cut as well. A size above old's
+// commits only while no purge is pending, as Extend's does.
 func (f *FS) Truncate(inode uint64, old, b *Attr, pending *Purge) error {
-	return f.setAttr(inode, old, b, pending, true)
+	return f.setAttr(inode, old, b, pending, true, false)
 }
 
-func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut bool) error {
+func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend bool) error {
 	f.begin(slotOf(inode))
 	k := f.key(inode, InodeAttr, nil)
 	f.op(Check(k, f.attr(old), false))
 	n := *b
+	if extend {
+		f.op(CheckAbsent(f.slotKey(slotOf(inode), SlotPurge, inode), false))
+	}
 	if cut {
 		n.AllocEnd = min(n.AllocEnd, Chunks(n.Size))
 		r := Purge{n.Size, old.AllocEnd}
 		if f.truncAtChunk {
 			r.Start = Chunks(n.Size) * core.ChunkSize
 		}
-		if pending != nil || !r.empty() {
+		if pending != nil || !r.empty() || n.Size > old.Size {
 			f.purge(inode, pending, r)
 		}
 	}

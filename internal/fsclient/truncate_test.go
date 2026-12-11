@@ -260,6 +260,64 @@ func TestATruncateAboveTheCommittedSizeWaitsForThePurge(t *testing.T) {
 	}
 }
 
+// An extension whose read of the purge entry finds none, answered before another node's
+// truncate whose attributes it then reads, waits for that truncate's purge: its Txn checks the
+// entry absent.
+func TestAnExtensionWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 200}})
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a := h.attr(ino)
+	b := a
+	b.Size = 20
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	round := func() {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	for range 5 {
+		round()
+	}
+	if h.replied(u) {
+		t.Fatalf("an extension over a pending purge was answered, the file %+v", h.attr(ino))
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	for i := 0; i < 5 && !h.replied(u); i++ {
+		round()
+	}
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 200 {
+		t.Fatalf("extension stored %+v", a)
+	}
+}
+
 // An extension after the node's own truncate commits once the purge ran, though another node
 // changes the file's attributes before each round of its reads is answered, as one writing and
 // committing the same file does (truncate-run seed 2241, writing through): taking each change as
